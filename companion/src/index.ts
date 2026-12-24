@@ -173,6 +173,8 @@ const connectedDevices = createConnectedDeviceTracker();
 const proxy = createProxyHandler({
     harnessPort: HARNESS_PORT,
     mutationToken: parentPort ? () => mutationToken : undefined,
+    speechPaired: (id, route) => devices.records().some(device =>
+      device.id === id && (route !== "relay" || device.routes !== "local")),
     // Also stamps lastSeenAt.
     authenticate: (token) => devices.authenticate(token),
     redeem: (code, deviceName, pairRequestId, replacesToken) => devices.redeem(code, deviceName, pairRequestId, replacesToken),

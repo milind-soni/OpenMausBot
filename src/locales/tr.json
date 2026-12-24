@@ -1,4 +1,5 @@
 {
+  "native.update.restartDeferred": "Yeniden başlatma ertelendi. Tekrar denemek için uygulamayı yeniden başlatmadan önce sohbetlerin bitmesini bekleyin.",
   "native.voice.missing": "Dikte durdu. Ayarlar’dan gelişmiş modu açın. Ardından ses ayarlarından başka bir tanıma motoru seçin.",
   "settings.voice.external": "{engine} (bağlı klasör)",
   "botPanel.jobs.title": "Bitmemiş işler",
@@ -1333,6 +1334,7 @@
   "settings.licence.source.file": "Bu sunucuya kayıtlı bir lisans dosyasından (license.key)",
   "settings.licence.source.env": "Sunucunun .env dosyasındaki OMB_LICENSE_KEY'den",
   "settings.licence.source.lastGood": "Bu sunucunun sakladığı son lisansın kopyasından",
+  "settings.licence.source.renewed": "Bu sunucuya kaydedilen otomatik yenilemeden (license.last-good)",
   "settings.licence.seats": "Kullanıcı kontenjanı",
   "settings.licence.seatsUsed": "Kullanılan kontenjan: {used} / {seats}",
   "settings.licence.seatsNoLimit": "{used} kullanıcı, kontenjan sınırsız",
@@ -3143,9 +3145,6 @@
   "attach.downloading": "İndiriliyor…",
   "attach.downloaded": "İndirildi",
   "attach.showInFolder": "Klasörde göster",
-  "attach.openInApp": "Varsayılan uygulamada aç",
-  "attach.openBlocked": "Bu tür bir dosya buradan açılamaz. Bunun yerine Klasörde göster'i kullanın.",
-  "attach.openFailed": "Dosya açılamadı. Taşınmış veya silinmiş olabilir.",
   "attach.showInFinder": "Finder'da Göster",
   "attach.originalMissing": "Orijinal dosya taşındı veya silindi",
   "attach.folderEmpty": "Bu klasörde burada açılabilecek dosya yok",

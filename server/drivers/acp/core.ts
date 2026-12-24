@@ -59,7 +59,7 @@ import { appendNative } from "../native.ts";
 import { acpAnswersAlone, acpSessionOperationKey, acpShellRequest, permissionLaunchCwd } from "../permission-command.ts"; import { acpReadPaths } from "../../own-file-reads.ts"; import { acpMayAnswerAlone } from "../auto-approve-gate.ts";
 import { openQuestionRequest, questionRequestFor, type AcpQuestionRequest } from "./question-requests.ts";
 import { AcpToolTracker, acpToolEndEvents } from "./tool-items.ts"; import { isOwnScreenToolName, ownScreenMounts } from "../../mcp-tool-images.ts";
-import { AcpRetryPreparation, type AcpTurnOwner } from "./retry-preparation.ts";
+import { AcpRetryPreparation, raceAbort, runBeforeSpawn, type AcpTurnOwner } from "./retry-preparation.ts";
 import { AcpHost } from "./host.ts"; import { withSkillReads } from "../skill-reads.ts"; import { ACP_CLIENT_INFO, LiveSwitchRefused, SignInRequests, type AcpDriverHooks } from "./driver-hooks.ts";
 import { exitBeforeResult } from "./exit-report.ts"; import { readNodeVersion } from "./node-version.ts";
 import { decodeAcpConfig } from "./config-decode.ts"; import { ToolCallDetails } from "./tool-call-details.ts";
@@ -174,7 +174,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
     env: Record<string, string | undefined>,
     config: AcpConfig,
     instanceId: string, turn?: SendTurnInput,
-  ): Promise<{ command: string; args?: string[]; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] }>;
+  ): Promise<{ command: string; args?: string[]; ephemeralArgs?: (signal?: AbortSignal) => Promise<string[]>; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] }>;
   /** Snapshot override for agents whose binary has no conventional --version. */
   snapshot?(
     env: Record<string, string | undefined>,
@@ -260,7 +260,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
    * and take the model/mode over the wire (droid); a throw fails the turn rather than run another model. */
   configureSession?(ctx: {
     request: (method: string, params: unknown, timeoutMs?: number) => Promise<any>;
-    sessionId: string; instanceId: string;
+    sessionId: string; instanceId: string; child?: AcpSession["child"]; signal?: AbortSignal;
     env: Record<string, string | undefined>;
     config: AcpConfig;
     turn: SendTurnInput;
@@ -574,7 +574,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
 
           const toolCall = params.toolCall ?? {};
           const isQuestion = String(toolCall.toolCallId ?? "").startsWith("interaction_");
-          if (acpMayAnswerAlone({ agentSaysAlone: support.allowsAlone?.(instanceId, current.turn, toolCall) === true, fullAuto: current.turnConfig.fullAuto, approvalMode: current.turn.approvalMode, isQuestion, rawInput: toolCall.rawInput })) {
+          if (acpMayAnswerAlone({ agentSaysAlone: support.allowsAlone?.(instanceId, current.turn, toolCall, session.sessionConfigResult) === true, fullAuto: current.turnConfig.fullAuto, approvalMode: current.turn.approvalMode, isQuestion, rawInput: toolCall.rawInput })) {
             const allow = optionFor("allow");
             if (!allow) missing("allow");
             return send({ jsonrpc: "2.0", id: msg.id, result: allow ? { outcome: { outcome: "selected", optionId: allow } } : cancelled });
@@ -682,7 +682,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           const p = msg.params ?? {};
           if (p._meta?.isReplay === true) return;
           session.commands = advertisedCommands(p.update) ?? session.commands;
-          const updatedModeId = currentModeUpdateId(p.update); if (updatedModeId && (!p.sessionId || p.sessionId === session.sessionId)) { session.modeVersion += 1; session.sessionConfigResult = withSessionMode(session.sessionConfigResult, updatedModeId); return; }
+          const updatedModeId = currentModeUpdateId(p.update); if (updatedModeId && (!p.sessionId || p.sessionId === session.sessionId)) { session.modeVersion += 1; session.appliedConfig.clear(); session.sessionConfigResult = { ...withSessionMode(session.sessionConfigResult, updatedModeId), notifiedModeId: updatedModeId }; return; }
           const current = session.current;
           if (p.update?.sessionUpdate === "config_option_update" && (support.modelVariants || (!current && support.selectModel))) {
             return receiveConfigOptionUpdate(session, p.sessionId, p.update);
@@ -887,7 +887,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           resolvedModel !== undefined && resolvedModel !== turn.model
             ? { ...turn, model: resolvedModel }
             : turn;
-        let launch: { command: string; args?: string[]; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] };
+        let launch: { command: string; args?: string[]; ephemeralArgs?: (signal?: AbortSignal) => Promise<string[]>; env?: Record<string, string | undefined>; ro?: readonly string[]; rw?: readonly string[] };
         try {
           launch = withSkillReads(support.resolveCommand
             ? await support.resolveCommand(env, turnConfig, instanceId, turn)
@@ -920,8 +920,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         let launchedThisTurn = false;
         // The folder and the tool selection ride session/new, so threads differing only there can share a process (in the bot box, only one bot's); never two audiences of a Team Cloud, whose engine homes differ.
         const hostKey = support.shareProcess && inheritedScopeFingerprint === null ? JSON.stringify([...processContract, launchModel ?? null, engineHomes.scope(), sharedBoxScope(cwd)]) : null;
-        const launchSession = () => {
-          const opened = openSession(threadId, launch, [...(launch.args ?? []), ...spawnArgs], launchEnv, cwd, contractKey, hostKey);
+        const launchSession = (extra: string[] = []) => {
+          const opened = openSession(threadId, launch, [...(launch.args ?? []), ...extra, ...spawnArgs], launchEnv, cwd, contractKey, hostKey);
           opened.launchModel = launchModel; opened.effort = cliTurn.effort;
           launchedThisTurn = true; if (opened.host.opened === 1) clock.spawned(Date.now());
           return opened;
@@ -947,10 +947,10 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           const joining = sharedHost(hostKey, threadId, cwd);
           const admittingAt = Date.now();
           await turn.engineAdmission?.(joining ? "session" : "process", joining?.child.pid);
-          clock.waited("room", Date.now() - admittingAt);
+          clock.waited("room", Date.now() - admittingAt); const extra = joining || !launch.ephemeralArgs ? [] : await runBeforeSpawn(active, threadId, turnId, retry, launch.ephemeralArgs, () => { throw new TurnNotStartedError(turnId, "turn stopped"); }).catch((error) => { if (retryOf === undefined) finishClock(turnId, "not-started"); throw error; });
           requireAvailable();
           if (active.has(threadId) && active.get(threadId) !== retry) throw new Error("a turn is already running on this thread");
-          session = launchSession();
+          session = launchSession(extra);
           sessions.set(threadId, session);
         }
       // `session` rebinds when the establishment retry respawns the child: never capture its connection.
@@ -972,7 +972,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           rejectStartup = reject;
         }) : null;
         const asks = new Map<string, AcpAskFinish>();
-        let reportedModel = turn.model;
+        let reportedModel = turn.model; const stopAbort = new AbortController();
         let variant = turn.variant;
         let staleProcess = false, modelsMissing = false; // modelsMissing: the session listed no models, as Antigravity can just after a cold start
       // Still set if configuring throws: the pooled session may keep an earlier turn's looser mode.
@@ -1019,7 +1019,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         };
 
         const interrupt = () => {
-          state.stopped = true;
+          state.stopped = true; stopAbort.abort();
           if (session.sessionId) {
             session.acp.send({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: session.sessionId, ...(support.cancelMeta ? { _meta: support.cancelMeta } : {}) } });
             if (current.interruptTimer) clearTimeout(current.interruptTimer);
@@ -1032,7 +1032,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             closeSession(threadId, "stop");
           }
         };
-        const owner = { stop: () => { state.stopped = true; closeSession(threadId, "stop"); }, interrupt, turnId, asks };
+        const owner = { stop: () => { state.stopped = true; stopAbort.abort(); closeSession(threadId, "stop"); }, interrupt, turnId, asks };
         if (retry) retry.take(owner); else active.set(threadId, owner);
         if (retryOf === undefined) emit({ ...base(threadId, turnId), type: "turn.started" });
         session.current = current;
@@ -1154,7 +1154,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               if (cursor && liveSessionId === cursor) {
                 session.current = null;
                 closeSession(threadId, "reestablish");
-                session = launchSession();
+                try { if (state.settled || state.stopped) throw new Error("turn stopped"); const reArgs = launch.ephemeralArgs ? await raceAbort(launch.ephemeralArgs, stopAbort.signal) : []; if (state.settled || state.stopped) throw new Error("turn stopped"); session = launchSession(reArgs); } catch (error) { session.current = current; throw error; }
                 sessions.set(threadId, session);
                 session.current = current;
                 runtimeAcceptsImages = await handshake();
@@ -1218,11 +1218,11 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                     const modeVersion = session.modeVersion;
                     const result = await request(method, params, timeoutMs ?? SESSION_CONFIG_TIMEOUT).catch((error) => { session.appliedConfig.clear(); throw error; });
                     if (method === "session/set_model" && params && typeof params === "object" && "modelId" in params && typeof params.modelId === "string") session.sessionConfigResult = { ...session.sessionConfigResult, models: { ...session.sessionConfigResult?.models, currentModelId: params.modelId } };
-                    if (method === "session/set_mode" && params && typeof params === "object" && "modeId" in params && session.modeVersion === modeVersion) session.sessionConfigResult = withSessionMode(session.sessionConfigResult, params.modeId);
-                    if (method === "session/set_config_option" && Array.isArray(result?.configOptions)) session.sessionConfigResult = { ...session.sessionConfigResult, configOptions: result.configOptions };
+                    if (method === "session/set_mode" && params && typeof params === "object" && "modeId" in params && session.modeVersion === modeVersion) session.sessionConfigResult = { ...withSessionMode(session.sessionConfigResult, params.modeId), notifiedModeId: undefined };
+                    if (method === "session/set_config_option" && Array.isArray(result?.configOptions)) session.sessionConfigResult = { ...session.sessionConfigResult, configOptions: result.configOptions, ...(session.modeVersion === modeVersion ? { notifiedModeId: undefined } : {}) };
                     return result;
                   },
-                  sessionId, instanceId,
+                  sessionId, instanceId, child: session.child, signal: stopAbort.signal,
                   env: spawnEnv,
                   config: turnConfig,
                   turn: cliTurn,
@@ -1236,7 +1236,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                     emit({ ...base(threadId, turnId), type: "runtime.notice", message });
                   },
                 });
-                approvalUnconfirmed = false;
+                approvalUnconfirmed = false; if (session.sessionConfigResult?.notifiedModeId && Array.isArray(session.sessionConfigResult?.configOptions) && !session.sessionConfigResult.configOptions.some((o: any) => (o?.id === "mode" || o?.category === "mode") && o?.currentValue === session.sessionConfigResult.notifiedModeId)) session.appliedConfig.clear();
                 // initialize's currentModelId is the CLI default, not this turn's model.
                 if (!selectedModel && cliTurn.model) selectedModel = cliTurn.model;
               }

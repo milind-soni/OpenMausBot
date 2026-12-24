@@ -285,7 +285,9 @@ describe("apps each person connects", () => {
   it("answers a connection card for a person's app with the one plain line, never a card", () => {
     const { host } = setup({ requester: { "main-chat": "" } });
     host.scopes.set("app", "gmail", "person");
-    expect(host.connectRefusal({ threadId: "ada-chat", generation: "g" }, ["gmail"])).toContain("\"Connect your Gmail here: https://cloud.example.test/cloud/team/team-acme-1\"");
+    const refusal = host.connectRefusal({ threadId: "ada-chat", generation: "g" }, ["gmail"]);
+    expect(refusal).toContain("\"Connect your Gmail here: https://cloud.example.test/cloud/team/team-acme-1\"");
+    expect(refusal).toContain("If they ask to use the browser, prepend \"I can't use the browser because it may be signed in to a different account.");
     expect(host.connectRefusal({ threadId: "room-chat", generation: "g" }, ["gmail"]), "her own room line: where to connect hers").toContain("\"Connect your Gmail here: https://cloud.example.test/cloud/team/team-acme-1\"");
     expect(host.connectRefusal({ threadId: "main-chat", generation: "g" }, ["gmail"])).toMatch(/this work doesn't act for one person/);
     expect(host.connectRefusal({ threadId: "room-chat", generation: "g" }, ["slack"]), "a team app keeps its card").toBeNull();
@@ -408,11 +410,17 @@ describe("what the bot and the admins are told", () => {
     expect(shared).toContain("hand that part on: to yourself with start_thread, or to a teammate with coordinate_bots. It runs in that bot's chat with ada@acme.test");
     const cleos = setup({ requester: { "room-chat": CLEO } }).host;
     cleos.scopes.set("app", "gmail", "person");
-    expect(cleos.prompt("room-chat", "g", {}), "Cleo connected nothing yet").toMatch(/and this person hasn't connected any yet\. .*"Connect your <name> here: https:\/\/cloud\.example\.test\/cloud\/team\/team-acme-1"\./);
+    const roomPrompt = cleos.prompt("room-chat", "g", {});
+    expect(roomPrompt, "Cleo connected nothing yet").toMatch(/and this person hasn't connected any yet\. .*"Connect your <name> here: https:\/\/cloud\.example\.test\/cloud\/team\/team-acme-1"\./);
+    expect(roomPrompt).toContain("If they ask to use the browser, prepend \"I can't use the browser because it may be signed in to a different account.");
     const missing = host.prompt("ada-chat", "g", { custom: {} });
     expect(missing).toContain("Each person connects these for themselves, and ada@acme.test hasn't connected them yet, or their sign-in ended: Gmail, Outlook and mail.");
     expect(missing).toContain("\"Connect your <name> here: https://cloud.example.test/cloud/team/team-acme-1\"");
-    expect(missing).toContain("don't try it another way (the browser or another tool)");
+    for (const prompt of [roomPrompt, missing]) {
+      expect(prompt).toContain("If the task needs one, don't try it another way (the browser or another tool). Only in that case: Reply in one line");
+      expect(prompt).not.toContain("(the browser or another tool). Reply in one line");
+    }
+    expect(missing).toContain("If they ask to use the browser, prepend \"I can't use the browser because it may be signed in to a different account.");
     const nobody = host.prompt("main-chat", "g", {});
     expect(nobody).toContain("Gmail, Outlook and mail are each person's own in Acme: they work for the person whose own message started the work");
     expect(nobody).toContain("Ask me yourself and I'll use yours, or an admin can connect <name> for the whole team: https://cloud.example.test/cloud/team/team-acme-1/apps.");

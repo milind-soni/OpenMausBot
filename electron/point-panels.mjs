@@ -71,7 +71,7 @@ const webLink = (link) => {
 /** How long an open input may stay undrawn before its page is loaded again. */
 export const POINT_DRAW_WAIT_MS = 5_000;
 
-export function createPointCard({ BrowserWindow, screen, url, cloud = false, active = () => true, onClose, onMessage = () => {}, onWindow = () => {}, openExternal = () => {}, takesFocus = true, log = () => {},
+export function createPointCard({ BrowserWindow, screen, url, cloud = false, paired = null, active = () => true, onClose, onMessage = () => {}, onWindow = () => {}, openExternal = () => {}, takesFocus = true, log = () => {},
   setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now }) {
   let win = null, loaded = false, drawn = false, shown = false, anchor = null, side = null, size = { width: POINT_CARD.width, height: POINT_CARD.height };
   let mode = { chat: false, busy: false }, dragged = false, access = null, drawWatch = null, openedAt = null;
@@ -81,15 +81,36 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, act
    * that loads again is told again, and so is the next capture after a reset. */
   let alert = null;
   const live = () => win && !win.isDestroyed();
-  function accepts(page) {
-    if (!active()) return false;
-    if (!cloud) return true;
-    try { return page.getURL() === url() && page.mainFrame.url === url(); } catch { return false; }
+  let delivery;
+  function stopDelivery() {
+    delivery?.abort();
+    delivery = undefined;
+    paired?.stop?.();
   }
+  let announced = false;
+  let loadedFrame = null;
+  let measuredFrame = null;
+  function accepts(page, measuring = false) {
+    if (!active()) return false;
+    try {
+      if (paired && (loadedFrame ? page.mainFrame !== loadedFrame : !measuring)) return false;
+      return !cloud || (page.getURL() === url() && page.mainFrame.url === url());
+    } catch { return false; }
+  }
+  function acceptsMessage(page, event, measuring = false) {
+    if (!accepts(page, measuring)) return false;
+    if (!cloud && !paired) return true;
+    try {
+      const sender = event?.senderFrame;
+      return !!sender && sender === page.mainFrame;
+    } catch { return false; }
+  }
+  const pageAccepted = () => accepts(win.webContents);
   const deliver = (channel, value) => {
-    if (live() && loaded && accepts(win.webContents)) win.webContents.send(channel, value);
+    if (live() && loaded && pageAccepted()) win.webContents.send(channel, value);
   };
-  const seen = () => { if (alert && live() && loaded && drawn && shown && win.isVisible()) alert = null; };
+  const readyToShow = () => live() && loaded && drawn && shown && (!paired || pageAccepted());
+  const seen = () => { if (alert && readyToShow() && win.isVisible()) alert = null; };
 
   const send = (channel, value) => {
     if (channel === "point-card:access") access = [channel, value];
@@ -124,7 +145,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, act
 
   /** Shown once the page has drawn (it says its size), so an open input is never an empty window. */
   function present() {
-    if (!live() || !loaded || !drawn || !shown) return;
+    if (!readyToShow()) return;
     if (drawWatch) { clearTimer(drawWatch); drawWatch = null; }
     if (!win.isVisible()) {
       win.showInactive();
@@ -132,10 +153,16 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, act
       if (openedAt !== null) log(`point input shown ${now() - openedAt} ms after its capture arrived`);
       openedAt = null;
     }
+    if (paired?.picker && !announced && win.isVisible()) {
+      announced = true;
+      deliver("point-card:visible");
+    }
     seen();
   }
 
   function create() {
+    announced = false;
+    measuredFrame = loadedFrame = null;
     loaded = false;
     drawn = false;
     const target = new BrowserWindow({
@@ -162,26 +189,57 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, act
         nodeIntegration: false,
         spellcheck: false,
         backgroundThrottling: false,
+        ...(paired ? { additionalArguments: ["--paired-point", ...(paired.picker ? ["--signed-in-point"] : []), `--point-scope=${paired.scope}`] } : {}),
         preload: fileURLToPath(new URL("./point-preload.cjs", import.meta.url)),
       },
     });
     const contents = target.webContents;
+    if (paired) {
+      const allowed = event => win === target && live() && loaded && shown && drawn &&
+        target.isVisible() && acceptsMessage(contents, event);
+      const picker = paired.picker;
+      if (picker) {
+        const invoke = async (event, call) => {
+          if (!allowed(event)) return false;
+          const { signal } = delivery ??= new AbortController();
+          const result = await call(signal);
+          return !signal.aborted && allowed(event) ? result : false;
+        };
+        contents.ipc.handle("point-card:replies", event => invoke(event, signal => picker.replies(signal)));
+        contents.ipc.handle("point-card:list", event => invoke(event, signal => picker.list(signal)));
+        contents.ipc.handle("point-card:create", (event, botId, sendId) =>
+          invoke(event, signal => picker.create(botId, sendId, signal)));
+        contents.ipc.handle("point-card:send", (event, draft) => invoke(event, signal => picker.send(draft, signal)));
+      } else {
+        contents.ipc.handle("point-card:send", (event, draft) => allowed(event) && paired.send(draft));
+      }
+    }
     addTalkPanel(target);
     target.excludedFromShownWindowsMenu = true;
     target.setAlwaysOnTop(true, "screen-saver");
     // Electron/macOS: skipTransformProcessType keeps the Dock icon.
     target.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     // A web link in a reply opens in the person's browser; the page itself never goes anywhere.
-    contents.setWindowOpenHandler(({ url: link }) => { if (webLink(link)) openExternal(link); return { action: "deny" }; });
-    contents.on("will-navigate", (event, link) => { event.preventDefault(); if (webLink(link)) openExternal(link); });
+    const openReplyLink = link => {
+      if (win === target && live() && accepts(contents) && webLink(link)) openExternal(link);
+    };
+    contents.setWindowOpenHandler(({ url: link }) => { openReplyLink(link); return { action: "deny" }; });
+    contents.on("will-navigate", (event, link) => { event.preventDefault(); openReplyLink(link); });
     if (cloud) contents.on("will-redirect", event => event.preventDefault());
     contents.on("did-start-loading", () => {
       if (win !== target) return;
+      stopDelivery();
+      announced = false;
+      measuredFrame = loadedFrame = null;
       loaded = false;
       drawn = false;
     });
     contents.on("did-finish-load", () => {
       if (win !== target) return;
+      if (paired) {
+        try { loadedFrame = contents.mainFrame; } catch { drop(); return; }
+        drawn = drawn && measuredFrame === loadedFrame;
+      }
       if (!accepts(contents)) { drop(); return; }
       loaded = true;
       for (const [channel, value] of [...(access ? [access] : []), ...[...told.values()].flatMap(events => [...events]), ...(alert ? [alert] : [])]) deliver(channel, value);
@@ -206,8 +264,11 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, act
       if (win === target && shown && !mode.busy) close();
     });
     contents.on("ipc-message", (_event, channel, value) => {
-      if (win !== target || !accepts(contents) || (cloud && _event.senderFrame !== contents.mainFrame)) return;
-      if (channel === "point-card:retain" && Array.isArray(value?.ids) && Number.isSafeInteger(value.through)) {
+      if (win !== target || !acceptsMessage(contents, _event, channel === "point-card:size")) return;
+      if (channel === "point-card:open-in-app" && paired?.picker &&
+          (!readyToShow() || !target.isVisible() || !paired.picker.canOpen(value, delivery?.signal))) return;
+      if (channel === "point-card:cancel-send") stopDelivery();
+      else if (channel === "point-card:retain" && Array.isArray(value?.ids) && Number.isSafeInteger(value.through)) {
         const kept = new Set(value.ids.filter(id => Number.isSafeInteger(id) && id > 0));
         for (const id of told.keys()) if (id <= value.through && !kept.has(id)) told.delete(id);
       } else if (channel === "point-card:close") close();
@@ -223,13 +284,16 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, act
         const width = Number(value?.width), height = Number(value?.height);
         if (!Number.isFinite(width) || !Number.isFinite(height)) return;
         size = { width: Math.round(Math.min(Math.max(width, 120), POINT_CARD.maxWidth)), height: Math.round(Math.min(Math.max(height, 40), POINT_CARD.maxHeight)) };
+        if (paired) measuredFrame = contents.mainFrame;
         drawn = true;
         place();
         present();
       } else onMessage(channel, value);
     });
     target.on("closed", () => {
-      if (win === target) win = null;
+      if (win !== target) return;
+      win = null;
+      if (paired && shown) close();
     });
     target.loadURL(url()).catch(error => log(`point input did not load: ${error?.message ?? error}`));
     // Electron: a window's media source id is "window:<CGWindowID>:0"; the helper leaves that window out of pictures.
@@ -239,7 +303,9 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, act
   }
 
   function close() {
+    stopDelivery();
     const wasOpen = shown;
+    announced = false;
     shown = false;
     anchor = null;
     side = null;
@@ -274,7 +340,7 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, act
       if (alert) deliver(...alert);
       // macOS can take the panel off screen while Electron still calls it visible (a screen recorder, a Space change):
       // each capture puts it back in front.
-      if (live() && loaded && drawn && win.isVisible()) { win.showInactive(); win.moveTop(); }
+      if (readyToShow() && win.isVisible()) { win.showInactive(); win.moveTop(); }
       present();
       // A page that has not drawn by now is stuck (a development server that reloaded under it): it loads again and is
       // told everything again.

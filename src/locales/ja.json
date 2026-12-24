@@ -1,4 +1,5 @@
 {
+  "native.update.restartDeferred": "再起動を保留しました。チャットが終わってからアプリを再起動して、もう一度お試しください。",
   "native.voice.missing": "音声入力を停止しました。設定で詳細モードをオンにしてから、音声設定で別の認識エンジンを選んでください。",
   "settings.voice.external": "{engine}（リンク済みフォルダ）",
   "botPanel.jobs.title": "未完了のタスク",
@@ -1424,6 +1425,7 @@
   "settings.licence.source.file": "このサーバーに保存されたライセンスファイル（license.key）から",
   "settings.licence.source.env": "サーバーの .env ファイルにある OMB_LICENSE_KEY から",
   "settings.licence.source.lastGood": "このサーバーが保持している、前回のライセンスのコピーから",
+  "settings.licence.source.renewed": "このサーバーに保存された、自動更新のライセンス（license.last-good）から",
   "settings.licence.seats": "席",
   "settings.licence.seatsUsed": "{seats} 席中 {used} 席を使用",
   "settings.licence.seatsNoLimit": "{used} 席を使用中、上限なし",
@@ -3542,9 +3544,6 @@
   "attach.downloading": "ダウンロード中…",
   "attach.downloaded": "ダウンロード済み",
   "attach.showInFolder": "フォルダー内で表示",
-  "attach.openInApp": "既定のアプリで開く",
-  "attach.openBlocked": "この種類のファイルはここから開けません。代わりにフォルダに表示を使ってください。",
-  "attach.openFailed": "ファイルを開けませんでした。移動または削除された可能性があります。",
   "attach.showInFinder": "Finder で表示",
   "attach.originalMissing": "元のファイルは移動または削除されました",
   "attach.folderEmpty": "このフォルダーにはここで開けるファイルがありません",

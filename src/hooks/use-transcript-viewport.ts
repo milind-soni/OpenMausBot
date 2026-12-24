@@ -423,10 +423,12 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     return true;
   };
   const showEarlier = () => {
+    movingDown.current = false;
     setBottomFollow(false);
     stepWindow(windowEarlier);
   };
   const showLater = () => {
+    movingDown.current = true;
     setBottomFollow(false);
     stepWindow(windowLater);
   };

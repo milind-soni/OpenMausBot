@@ -39,6 +39,11 @@ describe("register() grace period", () => {
     expect(register({ licenseKey: key, now: at("2026-12-31T23:59:59Z") })?.expiresAt).toBe("2027-01-01");
   });
 
+  it("reads a long-expired key as of 1970, for core to tell a renewed licence's predecessor from a broken file; never a forged one", () => {
+    expect(register({ licenseKey: key, graceDays: 0, now: 0 })).toMatchObject({ customer: "Acme", issued: "2026-01-01" });
+    expect(() => register({ licenseKey: `${key.slice(0, -8)}AAAAAAAA`, graceDays: 0, now: 0 })).toThrow(/signature does not match/);
+  });
+
   it("clamps an oversized grace instead of trusting it", () => {
     expect(() => register({ licenseKey: key, graceDays: 1_000, now: at("2027-01-20T00:00:00Z") })).toThrow(/expired/);
     expect(() => register({ licenseKey: key, graceDays: Number.NaN, now: at("2027-01-02T00:00:00Z") })).toThrow(/expired/);
