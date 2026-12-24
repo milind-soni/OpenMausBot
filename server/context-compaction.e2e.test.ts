@@ -210,14 +210,16 @@ it("Stop cancels a stalled summary without writing a late record or starting an 
 }, true), 60_000);
 
 it.each([
-  { native: undefined, tokens: 190_000, compactions: 1 },
-  { native: "100000", tokens: 95_000, compactions: 1 },
-  { native: "off", tokens: 190_000, compactions: 0 },
-  { native: "auto", tokens: 190_000, compactions: 0 },
-])("respects the selected account's native compaction setting ($native)", ({ native, tokens, compactions }) => fixture(async f => {
+  { native: undefined, tokens: 190_000, compactions: 1, model: "claude-sonnet-4-6[1m]" },
+  { native: "100000", tokens: 95_000, compactions: 1, model: "claude-sonnet-4-6[1m]" },
+  { native: "off", tokens: 190_000, compactions: 0, model: "claude-sonnet-4-6[1m]" },
+  { native: "auto", tokens: 190_000, compactions: 0, model: "claude-sonnet-4-6[1m]" },
+  { native: "400000", tokens: 222_317, compactions: 0, model: "claude-opus-5-6" },
+  { native: "400000", tokens: 222_317, compactions: 0, model: "claude-haiku-5-5" },
+])("respects the selected account's native compaction setting ($native) on $model", ({ native, tokens, compactions, model }) => fixture(async f => {
   if (native !== undefined) await claudeEnvironment(f, { OMB_CLAUDE_AUTOCOMPACT: native });
   await f.api(`/api/bots/${f.bot.id}/tasks/${f.thread}`, {
-    modelSelection: { instanceId: "claude", model: "claude-sonnet-4-6[1m]" },
+    modelSelection: { instanceId: "claude", model },
   }, "PATCH");
   for (const text of ["FIRST historical request", "SECOND keep recent", "THIRD correction", "INCOMING follow-up"]) await f.send(text);
   expect(f.task().usage.context).toMatchObject({ tokens, window: 1_000_000 });
