@@ -589,7 +589,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       const dump = join(fx.scratch, "custom-compact.json");
       process.env.FAKE_CLAUDE_DUMP = dump;
       const { thread, bot, file } = botFolders(route, { env: { ANTHROPIC_BASE_URL: "https://gateway.invalid" } });
-      const inherited = route === "inherited" ? { OMB_CLAUDE_INHERIT_USER_CONFIG: "1", CLAUDE_CONFIG_DIR: join(bot, ".claude") } : {};
+      const inherited: Record<string, string> = route === "inherited" ? { OMB_CLAUDE_INHERIT_USER_CONFIG: "1", CLAUDE_CONFIG_DIR: join(bot, ".claude") } : {};
       await fx.create(undefined, { FAKE_CLAUDE_VERSION: "2.1.354", ...inherited });
       await fx.instance.snapshot();
       await fx.instance.adapter.sendTurn({ threadId: "t-custom", text: "hi", cwd: route === "folder" ? bot : thread,
