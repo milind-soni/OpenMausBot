@@ -57,6 +57,7 @@ export class ICloudCalendarStore {
         // Never log an unreadable file's contents.
         if (!this.unreadableWarned) console.warn("iCloud Calendar: the saved sign-in could not be opened; connect it again");
         this.unreadableWarned = true;
+        return null;
       }
     }
     this.cache = { account };

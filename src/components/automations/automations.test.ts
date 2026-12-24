@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { saveWebhookCredential } from "@/lib/webhook-credentials";
+import { loadWebhookCredentials, saveWebhookCredential } from "@/lib/webhook-credentials";
 import type { Bot } from "@/state/store";
 
 const fixture = vi.hoisted(() => ({
@@ -96,6 +96,43 @@ describe("+ New", () => {
     flushSync(() => button(container, "Continue").click());
     expect(onSetUpYourself).toHaveBeenCalledWith("webhook", "bot-a");
   });
+
+  it("creates a guided trigger paused, keeps its webhook credential and can open it in Automations", async () => {
+    credentials.items.clear();
+    const recipe = {
+      id: "github-pr-opened", provider: "github", kind: "webhook",
+      titleKey: "triggerRecipe.githubPrOpened.title", summaryKey: "triggerRecipe.githubPrOpened.summary", targetKey: "triggerRecipe.target.repository",
+      targetRequired: true, defaultName: "Review new pull requests", instructions: "Review the change.", eventTypes: ["pull_request"],
+    };
+    fixture.api.mockImplementation(async (path: unknown, init: unknown) => {
+      if (path === "/api/trigger-recipes" && !(init as { method?: string } | undefined)?.method) return { recipes: [recipe] };
+      if (path === "/api/trigger-recipes") return {
+        kind: "webhook",
+        trigger: { id: "hook-recipe", endpointId: "wh_recipe", name: recipe.defaultName, botId: "bot-a", enabled: false, verificationPending: true },
+        credential: { endpointUrl: "https://bots.example.test/hooks/wh_recipe", secret: "recipe-secret", url: "https://bots.example.test/hooks/wh_recipe/recipe-secret" },
+        verification: "Send one sample event to the address, then turn the automation on in Automations.",
+      };
+      return {};
+    });
+    const onOpenAutomation = vi.fn(), onClose = vi.fn();
+    const container = mount(createElement(NewAutomation, { onClose, onSetUpYourself: vi.fn(), onOpenAutomation }));
+    flushSync(() => button(container, "Use a recipe").click());
+    await vi.waitFor(() => expect(container.textContent).toContain("Review new pull requests"));
+    const recipeButton = [...container.querySelectorAll("button")].find((candidate) => candidate.textContent?.includes("Review new pull requests"));
+    flushSync(() => recipeButton!.click());
+    expect(container.textContent).toContain("the repository's webhooks settings page on GitHub");
+    const target = container.querySelector<HTMLInputElement>('input[placeholder="owner/repository"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(target, "acme/widgets");
+    flushSync(() => target.dispatchEvent(new Event("input", { bubbles: true })));
+    flushSync(() => button(container, "Create paused draft").click());
+    await vi.waitFor(() => expect(container.textContent).toContain("Send one sample event to the address"));
+    expect(container.textContent).toContain("Open in Automations to copy the address and secret");
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "webhookPatched", webhook: expect.objectContaining({ id: "hook-recipe", enabled: false }) });
+    expect((await loadWebhookCredentials(credentials.store as never))["hook-recipe"]?.secret).toBe("recipe-secret");
+    flushSync(() => button(container, "Open in Automations").click());
+    expect(onOpenAutomation).toHaveBeenCalledWith("hook-recipe");
+    expect(onClose).toHaveBeenCalled();
+  });
 });
 
 describe("the automation panel", () => {
@@ -180,12 +217,22 @@ describe("Copy address", () => {
     flushSync(() => button(container, "Copy address").click());
     await vi.waitFor(() => expect(copied.texts).toEqual([kept.url]));
     expect(fixture.api.mock.calls.map(([path]) => path)).not.toContain("/api/webhooks/hook-1/rotate");
-    expect(credentials.items.get("omb-webhook-credentials")).toContain(kept.url);
+    const decrypted = await loadWebhookCredentials(credentials.store);
+    expect(decrypted["hook-1"].url).toBe(kept.url);
+  });
+
+  it("does not rotate a live address after a transient lookup failure", async () => {
+    fixture.api.mockRejectedValue(Object.assign(new Error("offline"), { status: 503 }));
+    const container = panel();
+    flushSync(() => button(container, "Copy address").click());
+    await vi.waitFor(() => expect(container.textContent).toContain("offline"));
+    expect(fixture.api.mock.calls.map(([path]) => path)).not.toContain("/api/webhooks/hook-1/rotate");
+    expect(copied.texts).toEqual([]);
   });
 
   it("makes a new one only for an address from before addresses were kept that nothing here holds", async () => {
     fixture.api.mockImplementation(async (path: unknown) => {
-      if (path === "/api/webhooks/hook-1/address") throw Object.assign(new Error("this address was made before addresses were kept"), { status: 404 });
+      if (path === "/api/webhooks/hook-1/address") throw Object.assign(new Error("this address was made before addresses were kept"), { status: 404, body: { kept: false } });
       return { webhook, credential: fresh };
     });
     const container = panel();
@@ -212,6 +259,13 @@ describe("the Automations list switch", () => {
   const row = (id: string) => container.querySelector<HTMLElement>(`[data-automation="${id}"]`)!;
 
   beforeEach(() => { fixture.state.routines = [routine]; });
+
+  it("shows the schedule without actions when some assigned bots are hidden", () => {
+    const [automation] = automationsFrom({ routines: [{ ...routine, readOnly: true }] as never, webhooks: [], runs: [] });
+    const panel = mount(createElement(AutomationPanel, { automation: automation!, sentence: "A schedule", onClose: vi.fn(), onEdit: vi.fn(), onDeleted: vi.fn() }));
+    expect(panel.querySelector("h2")!.textContent).toBe(routine.name);
+    for (const label of ["Run now", "Pause", "Edit", "Delete"]) expect([...panel.querySelectorAll("button")].some((item) => item.textContent?.trim() === label)).toBe(false);
+  });
 
   it.each([
     ["a schedule", "Morning summary", "routine-1", "/api/routines/routine-1", (enabled: boolean) => ({ enabled }), (enabled: boolean) => ({ routine: { ...routine, enabled, nextRunAt: enabled ? now + 3_600_000 : null, updatedAt: now + (enabled ? 2 : 1) } })],
@@ -293,7 +347,82 @@ describe("the Automations list switch", () => {
     }
     const evening = { ...routine, id: "routine-2", name: "Evening digest" };
     const statuses = () => Object.fromEntries([...container.querySelectorAll<HTMLElement>("[data-automation]")].map((item) => [item.dataset.automation, item.dataset.automationStatus]));
-    afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
+    afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear(); });
+
+    it("excludes read-only schedules from Pause all", () => {
+      fixture.state.routines = [{ ...routine, readOnly: true }, evening];
+      fixture.state.webhooks = [];
+      mountPage();
+      expect(container.querySelectorAll("[data-automation]")).toHaveLength(2);
+      expect(setAll()).toBeNull();
+    });
+
+    it.each(["during", "after"])("remembers a skipped schedule when access returns %s Resume all", async (when) => {
+      fixture.state.routines = [routine, evening];
+      mountPage();
+      answerWrites();
+      const access = (readOnly: boolean) => {
+        fixture.state.routines = [{ ...routine, enabled: false, readOnly }, ...(fixture.state.routines as unknown[]).slice(1)];
+        flushSync(() => root!.render(createElement(TriggersPage, { onBack: vi.fn(), onOpenRoom: vi.fn() })));
+      };
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      access(true);
+      flushSync(() => setAll()!.click());
+      if (when === "during") access(false);
+      await vi.waitFor(() => expect(statuses()["hook-1"]).toBe("working"));
+      if (when === "after") {
+        await vi.waitFor(() => expect(setAll()!.textContent).toBe("Pause all"));
+        access(false);
+      }
+      expect(writes().slice(3)).toHaveLength(2);
+      expect(setAll()!.textContent).toBe("Resume all");
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(writes().at(-1)).toEqual(["/api/routines/routine-1", true]));
+    });
+
+    it("keeps the filtered list when a refresh returns an incomplete folder response", async () => {
+      fixture.state.routines = [routine, evening];
+      fixture.api.mockImplementation(async path => path === "/api/automation-folders"
+        ? { folders: { "schedule:routine-2": "Reports" } } : {});
+      mountPage();
+      await vi.waitFor(() => expect(container.querySelector("[data-folder-filter]")).not.toBeNull());
+      const select = container.querySelector<HTMLSelectElement>("select[data-folder-filter]")!;
+      flushSync(() => {
+        select.value = "Reports";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(row("routine-1")).toBeNull();
+      fixture.api.mockResolvedValue({});
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(container.querySelector("[role=alert]")).not.toBeNull());
+      expect(row("routine-1")).toBeNull();
+      expect(row("routine-2")).not.toBeNull();
+      expect(setAll()).toBeNull();
+      fixture.api.mockRejectedValue({ status: 403 });
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(container.querySelector("[data-folder-filter]")).toBeNull());
+      expect(container.textContent).not.toContain("Reports");
+    });
+
+    it("filters a private folder across bots and pauses only its members", async () => {
+      fixture.state.routines = [routine, { ...evening, botId: "bot-b" }];
+      fixture.api.mockImplementation(async path => path === "/api/automation-folders"
+        ? { folders: { "schedule:routine-2": "Reports", "webhook:hook-1": "Reports" } } : {});
+      mountPage();
+      await vi.waitFor(() => expect(container.querySelector("[data-folder-filter]")).not.toBeNull());
+      const select = container.querySelector<HTMLSelectElement>("select[data-folder-filter]")!;
+      flushSync(() => {
+        select.value = "Reports";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(row("routine-1")).toBeNull();
+      expect(row("routine-2")).not.toBeNull();
+      expect(row("hook-1")).not.toBeNull();
+      answerWrites();
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(sorted(writes())).toEqual([["/api/routines/routine-2", false], ["/api/webhooks/hook-1", false]]));
+    });
 
     it("pauses every automation listed without asking, offers Undo, and Undo turns them back on", async () => {
       fixture.state.routines = [routine, evening];
@@ -313,6 +442,59 @@ describe("the Automations list switch", () => {
       await vi.waitFor(() => expect(setAll()!.textContent).toBe("Pause all"));
       expect(sorted(writes().slice(3))).toEqual([["/api/routines/routine-1", true], ["/api/routines/routine-2", true], ["/api/webhooks/hook-1", true]]);
       expect(statuses()).toEqual({ "routine-1": "working", "routine-2": "working", "hook-1": "working" });
+    });
+
+    it("Undo leaves a schedule paused by hand in the automation panel", async () => {
+      fixture.state.routines = [routine, evening];
+      mountPage();
+      answerWrites();
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      flushSync(() => row(routine.id).querySelector("button")!.click());
+      const panel = container.querySelector<HTMLElement>('aside[aria-label="Automation"]')!;
+      for (const label of ["Resume", "Pause"]) {
+        await vi.waitFor(() => expect(button(panel, label).disabled).toBe(false));
+        flushSync(() => button(panel, label).click());
+        await vi.waitFor(() => expect(statuses()[routine.id]).toBe(label === "Resume" ? "working" : "paused"));
+      }
+      const before = writes().length;
+      flushSync(() => undo()!.click());
+      await vi.waitFor(() => expect(statuses()["hook-1"]).toBe("working"));
+      expect(statuses()[routine.id]).toBe("paused");
+      expect(sorted(writes().slice(before))).toEqual([["/api/routines/routine-2", true], ["/api/webhooks/hook-1", true]]);
+    });
+
+    it("Undo respects a manual pause even after leaving and returning to the same switch state", async () => {
+      fixture.state.routines = [routine, evening];
+      mountPage();
+      answerWrites();
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      for (const status of ["working", "paused"]) {
+        await vi.waitFor(() => expect(toggle("Morning summary").disabled).toBe(false));
+        flushSync(() => toggle("Morning summary").click());
+        await vi.waitFor(() => expect(statuses()["routine-1"]).toBe(status));
+      }
+      const before = writes().length;
+      flushSync(() => undo()!.click());
+      await vi.waitFor(() => expect(statuses()["hook-1"]).toBe("working"));
+      expect(statuses()["routine-1"]).toBe("paused");
+      expect(setAll()!.textContent).toBe("Pause all");
+      expect(writes().slice(before)).toHaveLength(2);
+    });
+
+    it("Undo reports the schedule that became read-only and leaves it paused", async () => {
+      fixture.state.routines = [routine, evening];
+      mountPage();
+      answerWrites();
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(setAll()!.textContent).toBe("Resume all"));
+      fixture.state.routines = [{ ...routine, enabled: false, readOnly: true }, { ...evening, enabled: false }];
+      flushSync(() => root!.render(createElement(TriggersPage, { onBack: vi.fn(), onOpenRoom: vi.fn() })));
+      flushSync(() => undo()!.click());
+      await vi.waitFor(() => expect(statuses()["hook-1"]).toBe("working"));
+      expect(writes().slice(3)).toHaveLength(2);
+      expect(container.querySelector("[role=alert]")?.textContent).toContain("Morning summary");
     });
 
     it("resumes only what it paused: one already paused stays off", async () => {
@@ -389,7 +571,8 @@ describe("the Automations list switch", () => {
       expect(setAll()!.textContent).toBe("Resume all");
     });
 
-    it("Undo still turns back on what Pause all paused after the list shown changed", async () => {
+    it.each([false, true])("Undo follows a filter change with storage blocked=%s", async (blocked) => {
+      if (blocked) vi.stubGlobal("sessionStorage", undefined);
       fixture.state.bots = [{ ...botA, section: "Social" }, { ...botB, section: "Dev" }] as unknown as Bot[];
       fixture.state.sections = ["Dev", "Social"];
       fixture.state.webhooks = [];
@@ -404,6 +587,30 @@ describe("the Automations list switch", () => {
       flushSync(() => pick("Social"));
       flushSync(() => undo()!.click());
       await vi.waitFor(() => expect(sorted(writes().slice(2))).toEqual([["/api/routines/dev-1", true], ["/api/routines/dev-2", true]]));
+    });
+
+    it("Undo leaves a schedule manually paused under another filter alone", async () => {
+      fixture.state.bots = [{ ...botA, section: "Social" }, { ...botB, section: "Dev" }] as unknown as Bot[];
+      fixture.state.sections = ["Dev", "Social"];
+      fixture.state.webhooks = [];
+      fixture.state.routines = [routine, evening, { ...routine, id: "dev-1", name: "Dev check", botId: "bot-b" }, { ...routine, id: "dev-2", name: "Dev deploy", botId: "bot-b" }];
+      mountPage();
+      answerWrites();
+      const department = container.querySelector<HTMLSelectElement>('select[aria-label="All departments"]')!;
+      const pick = (value: string) => { department.value = value; department.dispatchEvent(new Event("change", { bubbles: true })); };
+      flushSync(() => pick("Dev"));
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(document.querySelector("[role=status]")?.textContent).toContain("Paused 2 automations."));
+      flushSync(() => pick("all"));
+      for (const status of ["working", "paused"]) {
+        await vi.waitFor(() => expect(toggle("Dev check").disabled).toBe(false));
+        flushSync(() => toggle("Dev check").click());
+        await vi.waitFor(() => expect(statuses()["dev-1"]).toBe(status));
+      }
+      const before = writes().length;
+      flushSync(() => undo()!.click());
+      await vi.waitFor(() => expect(writes().slice(before)).toEqual([["/api/routines/dev-2", true]]));
+      expect(statuses()["dev-1"]).toBe("paused");
     });
 
     it("says a refusal below the list and keeps in the set only what it did turn off", async () => {
@@ -827,10 +1034,10 @@ describe("bots' check-backs and waits on the calendar", () => {
 
 describe("the secret, under More", () => {
   const secret = "whsec_fixture-secret-value";
-  beforeEach(() => {
+  beforeEach(async () => {
     copied.texts = [];
     credentials.items.clear();
-    saveWebhookCredential(credentials.store as never, "hook-1", { endpointUrl: "http://127.0.0.1:8800/hooks/wh_abc", url: `http://127.0.0.1:8800/hooks/wh_abc/${secret}`, secret });
+    await saveWebhookCredential(credentials.store as never, "hook-1", { endpointUrl: "http://127.0.0.1:8800/hooks/wh_abc", url: `http://127.0.0.1:8800/hooks/wh_abc/${secret}`, secret });
   });
   afterEach(() => { credentials.items.clear(); });
 
@@ -838,9 +1045,9 @@ describe("the secret, under More", () => {
     const [automation] = automationsFrom({ routines: [], webhooks: [webhook] as never, runs: [] });
     const props = { automation: automation!, sentence: "s", onClose: vi.fn(), onEdit: vi.fn(), onDeleted: vi.fn() };
     let container = mount(createElement(AutomationPanel, props));
+    await vi.waitFor(() => expect(container.querySelector("details")!.textContent).toContain("Secret: ••••••••"));
     const more = () => container.querySelector("details")!;
     expect(more().textContent).toContain("Recent calls");
-    expect(more().textContent).toContain("Secret: ••••••••");
     expect(container.innerHTML).not.toContain(secret);
     flushSync(() => container.querySelector<HTMLButtonElement>('button[aria-label="Copy the secret"]')!.click());
     await vi.waitFor(() => expect(copied.texts).toEqual([secret]));

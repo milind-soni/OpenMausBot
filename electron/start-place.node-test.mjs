@@ -5,7 +5,7 @@ import { openStartPlace } from "./start-place.mjs";
 
 /** A launch: the home window's word on each place (`opens`), the workspaces that open (`workspaces`), the servers that answer. */
 function launch({ remembered = null, kind = "cloud", opens = {}, workspaces = ["default", "work"], servers = [], declined = {}, profiles = true, stayed = null } = {}) {
-  const w = { remembered, steps: [], forgot: 0 };
+  const w = { remembered, steps: [], forgot: 0, windows: 0 };
   const args = {
     home: {
       refresh: async () => { w.steps.push("refresh"); return { kind }; },
@@ -14,6 +14,7 @@ function launch({ remembered = null, kind = "cloud", opens = {}, workspaces = ["
     },
     places: { remembered: () => w.remembered, remember: (place) => { w.remembered = place; w.forgot++; } },
     profiles: profiles ? { open: async (id) => { w.steps.push(`profile:${id}`); return workspaces.includes(id); }, stayed: () => stayed } : null,
+    ensureWindow: () => { w.windows++; },
     server: async (id) => { w.steps.push(`server:${id}`); if (id === "throws") throw new Error("boom"); return declined[id] ?? servers.includes(id); },
   };
   w.run = () => openStartPlace(args);
@@ -111,4 +112,20 @@ test("bots taken as home in a profile (one-home-stayed.mjs): that profile opens 
   const elsewhere = launch({ kind: "computer", stayed: "default", remembered: { cloud: "c-b" } });
   assert.equal(await elsewhere.run(), "remembered", "another place remembered still opens");
   assert.deepEqual(elsewhere.steps, ["refresh", "show"]);
+});
+
+test("a workspace that opens at launch gets a window; one that can't open leaves the window to home", async () => {
+  for (const [options, place] of [
+    [{ kind: "computer", remembered: { profile: "work" }, opens: { cloud: false } }, "remembered"],
+    [{ kind: "computer", stayed: "default" }, "remembered"],
+    [{ remembered: { profile: "gone" }, opens: { cloud: false } }, "this-mac"],
+  ]) {
+    const w = launch(options);
+    assert.equal(await w.run(), place, JSON.stringify(options));
+    assert.equal(w.windows, 1, JSON.stringify(options));
+  }
+  const gone = launch({ remembered: { profile: "gone" } });
+  assert.equal(await gone.run(), "cloud");
+  assert.equal(gone.windows, 0);
+  assert.equal(gone.steps.at(-1), "show");
 });

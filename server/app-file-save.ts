@@ -26,8 +26,6 @@ import { APP_FILES_PART, createAppFileSpace, type DiskReading, type SpaceRefusal
 import { linksIn, replacedLinks, stagedFileUrl, withheldFileLinks } from "./connector-file-links.ts";
 import { INBOX_FOLDER, inboxSenderPart, placeInInbox } from "./host/handoff-inbox.ts";
 
-export { APP_FILES_PART } from "./app-file-space.ts";
-
 export interface AppFileLimits {
   /** Bytes of one file. */
   fileBytes: number;
@@ -276,5 +274,3 @@ export function createAppFileSaver(deps: AppFileSaverDeps) {
     },
   };
 }
-
-export type AppFileSaver = ReturnType<typeof createAppFileSaver>;

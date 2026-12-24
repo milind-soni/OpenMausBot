@@ -386,6 +386,7 @@ describe("GitHub Copilot ACP driver", () => {
   });
 
   it("reports a missing login as a sign-in step, not a raw RPC error", async () => {
+    vi.stubEnv("OMB_DESKTOP_PARENT", "1");
     const { instance, recorder } = await create({ FAKE_ACP_MODE: "auth-required" });
     await instance.adapter.sendTurn({ threadId: "copilot-signed-out", text: "hello", model: "auto", approvalMode: "ask" }).catch(() => undefined);
     const error = await recorder.until((event) => event.type === "runtime.error");

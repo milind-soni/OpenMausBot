@@ -1,4 +1,5 @@
 import { openCodeRunsTypedModel, typedOpenCodeModel } from "../../../shared/opencode-model-id.ts";
+import { parseOpenCodeConfigContent } from "./opencode-config.ts";
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -10,16 +11,8 @@ function record(value: unknown): Record<string, unknown> {
 export function declareOpenCodeModels(env: Record<string, string | undefined>, byProvider: Readonly<Record<string, readonly string[]>>): void {
   const declared = Object.entries(byProvider).filter(([, ids]) => ids.length);
   if (!declared.length) return;
-  let config: Record<string, unknown> = {};
-  if (env.OPENCODE_CONFIG_CONTENT?.trim()) {
-    try {
-      const parsed = JSON.parse(env.OPENCODE_CONFIG_CONTENT) as unknown;
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
-      config = parsed as Record<string, unknown>;
-    } catch {
-      return;
-    }
-  }
+  const config = parseOpenCodeConfigContent(env.OPENCODE_CONFIG_CONTENT);
+  if (!config) return;
   const providers = { ...record(config.provider) };
   for (const [providerId, ids] of declared) {
     const provider = record(providers[providerId]);

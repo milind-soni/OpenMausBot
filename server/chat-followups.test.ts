@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as journal from "./message-db.ts";
 import { priorDirectSend, sendDirectSteer, type DirectSendInput } from "./direct-send.ts";
 import { cancelChannelMessage, drainChannelMessages, queuedChannelMessage, queueChannelMessage, restoreChannelMessages } from "./channel-queue.ts";
-import { cancelSteeredMessage, drainSteeredMessages, holdSteeredQueue, queuedSteerSnapshot, queueSteeredMessage, restoreSteeredMessages, type SteerStore } from "./steer-queue.ts";
+import { cancelSteeredMessage, drainSteeredMessages, holdSteeredQueue, queuedSteerSnapshot, queueSteeredMessage, reorderSteeredMessages, restoreSteeredMessages, type SteerStore } from "./steer-queue.ts";
 import type { BotRecord, Message } from "./store.ts";
 
 afterEach(() => {
@@ -265,6 +265,30 @@ describe("durable accepted follow-ups", () => {
       expect.objectContaining({ id: bot.id, status: "dispatching" }),
       expect.objectContaining({ id: channel.id, status: "dispatching" }),
     ]);
+  });
+
+  it("preserves the queue slots relative to other conversations", () => {
+    const first = queueSteeredMessage("bot", "thread", "first");
+    const other = queueSteeredMessage("peer", "other", "unrelated");
+    const last = queueSteeredMessage("bot", "thread", "last");
+    expect(reorderSteeredMessages("bot", "thread", [last.id, first.id])).toBe(true);
+    expect(journal.chatFollowups().map(row => row.id)).toEqual([last.id, other.id, first.id]);
+  });
+
+  it("persists a reordered bot queue across restart, overriding prior placement hints", () => {
+    const first = queueSteeredMessage("bot", "thread", "first", { first: true });
+    const second = queueSteeredMessage("bot", "thread", "second");
+    const third = queueSteeredMessage("bot", "thread", "third");
+    expect(reorderSteeredMessages("bot", "thread", [third.id, second.id, first.id])).toBe(true);
+    journal.closeMessageDb();
+    restoreSteeredMessages();
+    expect(queuedSteerSnapshot(() => true).thread?.map((item) => item.text)).toEqual(["third", "second", "first"]);
+    const run = vi.fn();
+    const store = storeFor("bot", "thread");
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls.map((call) => call[2]).join("\n\n")).toBe("third\n\nsecond\n\nfirst");
   });
 
   it("deleting a thread deletes pending work and cancellation tombstones", () => {

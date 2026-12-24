@@ -15,6 +15,10 @@ export const POINT_BOT_KEY = "openmausbot.pointBot.v1";
 /** Each bot's Show and tell conversation, by bot id. */
 export const POINT_THREADS_KEY = "openmausbot.pointThreads.v1";
 
+export function pointBotKey(scope?: string): string {
+  return scope ? `${POINT_BOT_KEY}.${scope}` : POINT_BOT_KEY;
+}
+
 export interface PointBot {
   id: string;
   name: string;
@@ -39,17 +43,17 @@ export function pointBot<T extends PointBot>(bots: readonly T[], last: string | 
     ?? null;
 }
 
-export function readPointBot(): string | null {
+export function readPointBot(key = POINT_BOT_KEY): string | null {
   try {
-    return globalThis.localStorage?.getItem(POINT_BOT_KEY) || null;
+    return globalThis.localStorage?.getItem(key) || null;
   } catch {
     return null;
   }
 }
 
-export function rememberPointBot(id: string): void {
+export function rememberPointBot(id: string, key = POINT_BOT_KEY): void {
   try {
-    globalThis.localStorage?.setItem(POINT_BOT_KEY, id);
+    globalThis.localStorage?.setItem(key, id);
   } catch {
     // A page without storage asks the default bot next time.
   }
@@ -96,9 +100,9 @@ export interface PointThread {
   threadId: string;
 }
 
-function savedThreads(): Record<string, string> {
+function savedThreads(key: string): Record<string, string> {
   try {
-    const saved = JSON.parse(globalThis.localStorage?.getItem(POINT_THREADS_KEY) ?? "{}") as unknown;
+    const saved = JSON.parse(globalThis.localStorage?.getItem(key) ?? "{}") as unknown;
     return saved && typeof saved === "object" && !Array.isArray(saved) ? saved as Record<string, string> : {};
   } catch {
     return {};
@@ -107,18 +111,27 @@ function savedThreads(): Record<string, string> {
 
 /** The bot's own Show and tell conversation, asked again each time: made quiet the first time (its turns end without
  * a "done" notice or an unread mark), and named for the feature, never for what was pointed at. */
-export async function pointThreadFor(bot: Pick<PointBot, "id" | "tasks">, sendId: string, signal?: AbortSignal): Promise<PointThread> {
-  const saved = savedThreads()[bot.id];
+export async function pointThreadFor(bot: Pick<PointBot, "id" | "tasks">, sendId: string, signal?: AbortSignal, key = POINT_THREADS_KEY,
+  paired?: import("../../shared/point-and-ask").PointCardBridge["paired"]): Promise<PointThread> {
+  signal?.throwIfAborted();
+  if (paired?.list || paired?.create) {
+    const threadId = await paired.create?.(bot.id, sendId);
+    signal?.throwIfAborted();
+    if (!threadId) throw new PointSendCancelled();
+    return { botId: bot.id, threadId };
+  }
+  const saved = savedThreads(key)[bot.id];
   if (saved && bot.tasks?.some((task) => task.threadId === saved)) return { botId: bot.id, threadId: saved };
   const made = await api<{ task?: { threadId?: string } }>(`/api/bots/${encodeURIComponent(bot.id)}/tasks`, {
     method: "POST",
     body: JSON.stringify({ select: false, quiet: true, sendId, title: t("point.thread.title") }),
     timeoutMs: 15_000, signal,
   });
+  signal?.throwIfAborted();
   const threadId = made.task?.threadId;
   if (!threadId) throw new Error("no conversation");
   try {
-    globalThis.localStorage?.setItem(POINT_THREADS_KEY, JSON.stringify({ ...savedThreads(), [bot.id]: threadId }));
+    globalThis.localStorage?.setItem(key, JSON.stringify({ ...savedThreads(key), [bot.id]: threadId }));
   } catch {
     // Without storage the next ask makes another one.
   }
@@ -174,7 +187,42 @@ async function recordingParts(recording: PointRecording, delivery: PointDelivery
   return { images, pick: { ...recording.pick, steps: recording.pick.steps.map(({ picture, ...step }) => (picture && sent.has(picture) ? { ...step, picture } : step)) } };
 }
 
-export async function sendPoint(thread: PointThread, words: string, captures: readonly PointCapture[], delivery: PointDelivery, recording: PointRecording | null = null): Promise<void> {
+export class PointSendCancelled extends Error {}
+
+export async function sendPoint(thread: PointThread, words: string, captures: readonly PointCapture[], delivery: PointDelivery, recording: PointRecording | null = null,
+  paired?: import("../../shared/point-and-ask").PointCardBridge["paired"]): Promise<void> {
+  if (paired) {
+    const { signal } = delivery.abort;
+    const pictures: Uint8Array[] = [];
+    const pointed: Array<ScreenPick | DemonstrationPick> = [];
+    for (const capture of captures) {
+      signal.throwIfAborted();
+      const picture = await pictureForUpload(capture);
+      if (picture) pictures.push(picture.bytes);
+      pointed.push(picture ? { ...capture.pick, picture: pictureName(capture),
+        ...(picture.region ? { pictureRect: picture.region } : {}) } : capture.pick);
+    }
+    if (recording) {
+      const frames = new Map(recording.frames.map(frame => [frame.name, frame.bytes]));
+      const steps = recording.pick.steps.map(({ picture, ...step }) => {
+        const bytes = picture && frames.get(picture);
+        if (!bytes) return step;
+        pictures.push(bytes);
+        return { ...step, picture };
+      });
+      pointed.push({ ...recording.pick, steps });
+    }
+    signal.throwIfAborted();
+    const cancel = () => paired.cancel();
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      if (!await paired.send({ ...thread, deliveryId: delivery.id, text: words, pointed, pictures })) throw new PointSendCancelled();
+      signal.throwIfAborted();
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+    return;
+  }
   const images = await Promise.all(captures.map(async capture => {
     let saved = delivery.uploads.get(capture.id);
     if (!saved) { saved = { id: randomUuid() }; delivery.uploads.set(capture.id, saved); }
