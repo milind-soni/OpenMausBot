@@ -95,3 +95,49 @@ it("sends one request for presses made before the first settles", async () => {
   await press();
   expect(startFreshCalls()).toHaveLength(2);
 });
+
+it("leaves the shortcut alone while a modal dialog is open or focus is inside a dialog", async () => {
+  const modal = document.createElement("div");
+  modal.setAttribute("role", "dialog");
+  modal.setAttribute("aria-modal", "true");
+  const input = document.createElement("input");
+  modal.append(input);
+  document.body.append(modal);
+  try {
+    const inside = new KeyboardEvent("keydown", { key: "K", metaKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(inside);
+    await Promise.resolve();
+    expect(inside.defaultPrevented).toBe(false);
+
+    const onWindow = new KeyboardEvent("keydown", { key: "K", metaKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    window.dispatchEvent(onWindow);
+    await Promise.resolve();
+    expect(onWindow.defaultPrevented).toBe(false);
+    expect(startFreshCalls()).toHaveLength(0);
+  } finally {
+    modal.remove();
+  }
+
+  const nativeDialog = document.createElement("dialog");
+  nativeDialog.setAttribute("open", "");
+  document.body.append(nativeDialog);
+  try {
+    await press();
+    expect(startFreshCalls()).toHaveLength(0);
+  } finally {
+    nativeDialog.remove();
+  }
+
+  const alertDialog = document.createElement("div");
+  alertDialog.setAttribute("role", "alertdialog");
+  const button = document.createElement("button");
+  alertDialog.append(button);
+  document.body.append(alertDialog);
+  try {
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "K", metaKey: true, shiftKey: true, bubbles: true }));
+    await Promise.resolve();
+    expect(startFreshCalls()).toHaveLength(0);
+  } finally {
+    alertDialog.remove();
+  }
+});

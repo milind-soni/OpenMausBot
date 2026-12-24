@@ -845,6 +845,15 @@ describe("what the panel of a bot open in place reads of its place", () => {
     ]);
   });
 
+  it("hands a Run now's own args to the place as the page wrote them, and an empty body for one that has none", async () => {
+    const args = { env: "staging", threadId: "cloud:someone-elses" };
+    expect((await ask("/api/places/cloud/routines/r1/run", { method: "POST", body: JSON.stringify({ args }) })).status).toBe(200);
+    expect((await ask("/api/places/cloud/routines/r1/run", { method: "POST" })).status).toBe(200);
+    expect(seen.filter(({ method }) => method !== "GET").map(({ method, url, body }) => `${method} ${url} ${body}`)).toEqual([
+      `POST /api/routines/r1/run ${JSON.stringify({ args })}`, "POST /api/routines/r1/run {}",
+    ]);
+  });
+
   it("answers nothing of a place with no bot open here, and nobody but the app's window", async () => {
     expect(await codeOf(await ask("/api/places/cloud/skills-library/rough-cut", {}, null))).toBe("place_unsupported");
     proxy.setSession(null);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WireMessage } from "../shared/wire.ts";
-import { assertRequestTarget, guardedRequestPath, requestNeedsInput, requestSourceForCard } from "./guarded-requests.ts";
+import { assertRequestTarget, guardedRequestPath, requestNeedsInput } from "./guarded-requests.ts";
 
 const source: WireMessage = { id: "source", role: "user", kind: "text", text: "request", at: 1, parentId: null, sendId: "fixture-send-id-1234" };
 const reply: WireMessage = { id: "reply", role: "bot", kind: "text", text: "reply", at: 2, parentId: source.id,
@@ -42,12 +42,6 @@ describe("guarded request ancestry", () => {
     const messages = [source];
     for (let i = 0; i < 500; i++) messages.push({ ...reply, id: `reply-${i}`, parentId: messages.at(-1)!.id });
     expect(() => path(messages)).toThrow(/response limit/);
-  });
-  it("binds a reviewed card to its own original ancestor, not a newer human turn", () => {
-    const card: WireMessage = { ...reply, id: "card", kind: "options" };
-    const later: WireMessage = { ...source, id: "new-person", parentId: card.id };
-    expect(requestSourceForCard([source, reply, card, later], card.id)).toBe(source.id);
-    expect(requestSourceForCard([source, { ...card, parentId: "missing" }], card.id)).toBeUndefined();
   });
   it("lets a completed run settle while its durable question stays open", () => {
     const card = { ...reply, card: { title: "Question", subtitle: "Choose in the workspace", options: [], requestId: "question-id" } };

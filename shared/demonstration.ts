@@ -29,8 +29,6 @@ export const DEMONSTRATION_MAX_MS = 15 * 60_000;
  */
 export type DemonstrationStepKind = "click" | "type" | "key" | "scroll" | "app" | "point" | "mark";
 
-export const DEMONSTRATION_STEP_KINDS: ReadonlySet<DemonstrationStepKind> = new Set(["click", "type", "key", "scroll", "app", "point", "mark"]);
-
 export interface DemonstrationStep {
   kind: DemonstrationStepKind;
   /** Milliseconds from the start of the recording. */

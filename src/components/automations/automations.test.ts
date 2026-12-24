@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { saveWebhookCredential } from "@/lib/webhook-credentials";
+import { loadWebhookCredentials, saveWebhookCredential } from "@/lib/webhook-credentials";
 import type { Bot } from "@/state/store";
 
 const fixture = vi.hoisted(() => ({
@@ -96,6 +96,43 @@ describe("+ New", () => {
     flushSync(() => button(container, "Continue").click());
     expect(onSetUpYourself).toHaveBeenCalledWith("webhook", "bot-a");
   });
+
+  it("creates a guided trigger paused, keeps its webhook credential and can open it in Automations", async () => {
+    credentials.items.clear();
+    const recipe = {
+      id: "github-pr-opened", provider: "github", kind: "webhook",
+      titleKey: "triggerRecipe.githubPrOpened.title", summaryKey: "triggerRecipe.githubPrOpened.summary", targetKey: "triggerRecipe.target.repository",
+      targetRequired: true, defaultName: "Review new pull requests", instructions: "Review the change.", eventTypes: ["pull_request"],
+    };
+    fixture.api.mockImplementation(async (path: unknown, init: unknown) => {
+      if (path === "/api/trigger-recipes" && !(init as { method?: string } | undefined)?.method) return { recipes: [recipe] };
+      if (path === "/api/trigger-recipes") return {
+        kind: "webhook",
+        trigger: { id: "hook-recipe", endpointId: "wh_recipe", name: recipe.defaultName, botId: "bot-a", enabled: false, verificationPending: true },
+        credential: { endpointUrl: "https://bots.example.test/hooks/wh_recipe", secret: "recipe-secret", url: "https://bots.example.test/hooks/wh_recipe/recipe-secret" },
+        verification: "Send one sample event to the address, then turn the automation on in Automations.",
+      };
+      return {};
+    });
+    const onOpenAutomation = vi.fn(), onClose = vi.fn();
+    const container = mount(createElement(NewAutomation, { onClose, onSetUpYourself: vi.fn(), onOpenAutomation }));
+    flushSync(() => button(container, "Use a recipe").click());
+    await vi.waitFor(() => expect(container.textContent).toContain("Review new pull requests"));
+    const recipeButton = [...container.querySelectorAll("button")].find((candidate) => candidate.textContent?.includes("Review new pull requests"));
+    flushSync(() => recipeButton!.click());
+    expect(container.textContent).toContain("the repository's webhooks settings page on GitHub");
+    const target = container.querySelector<HTMLInputElement>('input[placeholder="owner/repository"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(target, "acme/widgets");
+    flushSync(() => target.dispatchEvent(new Event("input", { bubbles: true })));
+    flushSync(() => button(container, "Create paused draft").click());
+    await vi.waitFor(() => expect(container.textContent).toContain("Send one sample event to the address"));
+    expect(container.textContent).toContain("Open in Automations to copy the address and secret");
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "webhookPatched", webhook: expect.objectContaining({ id: "hook-recipe", enabled: false }) });
+    expect((await loadWebhookCredentials(credentials.store as never))["hook-recipe"]?.secret).toBe("recipe-secret");
+    flushSync(() => button(container, "Open in Automations").click());
+    expect(onOpenAutomation).toHaveBeenCalledWith("hook-recipe");
+    expect(onClose).toHaveBeenCalled();
+  });
 });
 
 describe("the automation panel", () => {
@@ -180,12 +217,22 @@ describe("Copy address", () => {
     flushSync(() => button(container, "Copy address").click());
     await vi.waitFor(() => expect(copied.texts).toEqual([kept.url]));
     expect(fixture.api.mock.calls.map(([path]) => path)).not.toContain("/api/webhooks/hook-1/rotate");
-    expect(credentials.items.get("omb-webhook-credentials")).toContain(kept.url);
+    const decrypted = await loadWebhookCredentials(credentials.store);
+    expect(decrypted["hook-1"].url).toBe(kept.url);
+  });
+
+  it("does not rotate a live address after a transient lookup failure", async () => {
+    fixture.api.mockRejectedValue(Object.assign(new Error("offline"), { status: 503 }));
+    const container = panel();
+    flushSync(() => button(container, "Copy address").click());
+    await vi.waitFor(() => expect(container.textContent).toContain("offline"));
+    expect(fixture.api.mock.calls.map(([path]) => path)).not.toContain("/api/webhooks/hook-1/rotate");
+    expect(copied.texts).toEqual([]);
   });
 
   it("makes a new one only for an address from before addresses were kept that nothing here holds", async () => {
     fixture.api.mockImplementation(async (path: unknown) => {
-      if (path === "/api/webhooks/hook-1/address") throw Object.assign(new Error("this address was made before addresses were kept"), { status: 404 });
+      if (path === "/api/webhooks/hook-1/address") throw Object.assign(new Error("this address was made before addresses were kept"), { status: 404, body: { kept: false } });
       return { webhook, credential: fresh };
     });
     const container = panel();
@@ -294,6 +341,49 @@ describe("the Automations list switch", () => {
     const evening = { ...routine, id: "routine-2", name: "Evening digest" };
     const statuses = () => Object.fromEntries([...container.querySelectorAll<HTMLElement>("[data-automation]")].map((item) => [item.dataset.automation, item.dataset.automationStatus]));
     afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
+
+    it("keeps the filtered list when a refresh returns an incomplete folder response", async () => {
+      fixture.state.routines = [routine, evening];
+      fixture.api.mockImplementation(async path => path === "/api/automation-folders"
+        ? { folders: { "schedule:routine-2": "Reports" } } : {});
+      mountPage();
+      await vi.waitFor(() => expect(container.querySelector("[data-folder-filter]")).not.toBeNull());
+      const select = container.querySelector<HTMLSelectElement>("select[data-folder-filter]")!;
+      flushSync(() => {
+        select.value = "Reports";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(row("routine-1")).toBeNull();
+      fixture.api.mockResolvedValue({});
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(container.querySelector("[role=alert]")).not.toBeNull());
+      expect(row("routine-1")).toBeNull();
+      expect(row("routine-2")).not.toBeNull();
+      expect(setAll()).toBeNull();
+      fixture.api.mockRejectedValue({ status: 403 });
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(container.querySelector("[data-folder-filter]")).toBeNull());
+      expect(container.textContent).not.toContain("Reports");
+    });
+
+    it("filters a private folder across bots and pauses only its members", async () => {
+      fixture.state.routines = [routine, { ...evening, botId: "bot-b" }];
+      fixture.api.mockImplementation(async path => path === "/api/automation-folders"
+        ? { folders: { "schedule:routine-2": "Reports", "webhook:hook-1": "Reports" } } : {});
+      mountPage();
+      await vi.waitFor(() => expect(container.querySelector("[data-folder-filter]")).not.toBeNull());
+      const select = container.querySelector<HTMLSelectElement>("select[data-folder-filter]")!;
+      flushSync(() => {
+        select.value = "Reports";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(row("routine-1")).toBeNull();
+      expect(row("routine-2")).not.toBeNull();
+      expect(row("hook-1")).not.toBeNull();
+      answerWrites();
+      flushSync(() => setAll()!.click());
+      await vi.waitFor(() => expect(sorted(writes())).toEqual([["/api/routines/routine-2", false], ["/api/webhooks/hook-1", false]]));
+    });
 
     it("pauses every automation listed without asking, offers Undo, and Undo turns them back on", async () => {
       fixture.state.routines = [routine, evening];
@@ -827,10 +917,10 @@ describe("bots' check-backs and waits on the calendar", () => {
 
 describe("the secret, under More", () => {
   const secret = "whsec_fixture-secret-value";
-  beforeEach(() => {
+  beforeEach(async () => {
     copied.texts = [];
     credentials.items.clear();
-    saveWebhookCredential(credentials.store as never, "hook-1", { endpointUrl: "http://127.0.0.1:8800/hooks/wh_abc", url: `http://127.0.0.1:8800/hooks/wh_abc/${secret}`, secret });
+    await saveWebhookCredential(credentials.store as never, "hook-1", { endpointUrl: "http://127.0.0.1:8800/hooks/wh_abc", url: `http://127.0.0.1:8800/hooks/wh_abc/${secret}`, secret });
   });
   afterEach(() => { credentials.items.clear(); });
 
@@ -838,9 +928,9 @@ describe("the secret, under More", () => {
     const [automation] = automationsFrom({ routines: [], webhooks: [webhook] as never, runs: [] });
     const props = { automation: automation!, sentence: "s", onClose: vi.fn(), onEdit: vi.fn(), onDeleted: vi.fn() };
     let container = mount(createElement(AutomationPanel, props));
+    await vi.waitFor(() => expect(container.querySelector("details")!.textContent).toContain("Secret: ••••••••"));
     const more = () => container.querySelector("details")!;
     expect(more().textContent).toContain("Recent calls");
-    expect(more().textContent).toContain("Secret: ••••••••");
     expect(container.innerHTML).not.toContain(secret);
     flushSync(() => container.querySelector<HTMLButtonElement>('button[aria-label="Copy the secret"]')!.click());
     await vi.waitFor(() => expect(copied.texts).toEqual([secret]));

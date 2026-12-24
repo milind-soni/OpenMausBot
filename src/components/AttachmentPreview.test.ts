@@ -8,7 +8,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   AttachedFileChips,
-  AttachedImageGallery,
   AttachmentPreviewDialog,
   AttachmentThumbnail,
   MarkdownImagePreview,
@@ -16,7 +15,6 @@ import {
   canonicalDownloadFilename,
   contentDispositionFilename,
   externalImageHost,
-  imageGalleryLayout,
   isExternalImageSource,
   messageImagePreviewUrl,
   previewImage,
@@ -53,12 +51,6 @@ describe("attachment image navigation", () => {
     expect(previewKeyAction("ArrowRight", 3)).toBe("next");
     expect(previewKeyAction("ArrowRight", 1)).toBeNull();
     expect(previewKeyAction("Enter", 3)).toBeNull();
-  });
-
-  it("uses compact responsive grids for one, two, and many images", () => {
-    expect(imageGalleryLayout(1)).toContain("grid-cols-1");
-    expect(imageGalleryLayout(2)).toContain("grid-cols-2");
-    expect(imageGalleryLayout(3)).toContain("sm:grid-cols-3");
   });
 });
 
@@ -142,25 +134,22 @@ describe("external image privacy", () => {
 
 describe("attachment preview surfaces", () => {
   it("keeps a stable loading tile and the original image name", () => {
-    const html = renderToStaticMarkup(createElement(AttachedImageGallery, {
-      paths: [{
-        path: "/store/123e4567-e89b-12d3-a456-426614174000.png",
-        name: "Launch artwork.png",
-        private: true,
-      }],
+    const html = renderToStaticMarkup(createElement(AttachmentThumbnail, {
+      image: { src: "/api/attachments/one.png", name: "Launch artwork.png" },
+      onPreview: () => undefined,
     }));
 
     expect(html).toContain("aspect-[4/3]");
     expect(html).toContain("Loading Launch artwork.png");
     expect(html).toContain("Preview attached image Launch artwork.png");
-    expect(html).toContain("/api/attachments/123e4567-e89b-12d3-a456-426614174000.png");
     expect(html).toContain("loading=\"lazy\"");
     expect(html).not.toContain("fetchPriority=\"high\"");
   });
 
-  it("can prioritize a newly sent image without making old galleries eager", () => {
-    const html = renderToStaticMarkup(createElement(AttachedImageGallery, {
-      paths: ["/store/123e4567-e89b-12d3-a456-426614174000.png"],
+  it("loads a prioritized image eagerly", () => {
+    const html = renderToStaticMarkup(createElement(AttachmentThumbnail, {
+      image: { src: "/api/attachments/one.png", name: "one.png" },
+      onPreview: () => undefined,
       eager: true,
     }));
 
