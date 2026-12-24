@@ -22,6 +22,7 @@ describe("which sign-ins make pictures with the engine's own tool", () => {
     expect(engineImageTool(CHATGPT_PLAN)).toBeNull();
     expect(engineImageTool({ driverKind: "codex", snapshot: { ...signedIn, account: { method: "api-key" } } })).toBeNull();
     expect(engineImageTool({ driverKind: "codex", snapshot: { ...signedIn, billing: "metered" } })).toBeNull();
+    expect(engineImageTool({ driverKind: "codex", snapshot: { ...signedIn, billing: "local" } })).toBeNull();
     expect(engineImageTool({ ...CODEX_LOGIN, access: "api" })).toBeNull();
     expect(engineImageTool({ ...GROK, access: "custom" })).toBeNull();
   });

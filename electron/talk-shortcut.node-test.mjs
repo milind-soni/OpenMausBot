@@ -103,6 +103,8 @@ test("a shortcut not set up says it is unavailable, in the same shape as a real 
 test("a reported call blocks until it ends, its page navigates, or its renderer goes away", () => {
   const presence = createCallPresence(), page = Object.assign(new EventEmitter(), { id: 1 });
   presence.set(page, true); assert.equal(presence.active(), true);
+  assert.equal(presence.has(page), true);
+  assert.equal(presence.has(new EventEmitter()), false);
   presence.set(page, false); assert.equal(presence.active(), false);
   for (const event of ["did-navigate", "render-process-gone", "destroyed"]) {
     presence.set(page, true); page.emit(event); assert.equal(presence.active(), false, event);

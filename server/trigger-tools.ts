@@ -44,6 +44,7 @@ function instructionsOf(text: string, full = false, botId?: string) {
 }
 
 function agentSchedule(schedule: Routine["schedule"]) {
+  if (schedule.type === "event") return { type: "event" as const };
   if (schedule.type === "once") return { type: "once" as const, at: new Date(schedule.at).toISOString() };
   if (schedule.type === "cron") return { ...schedule };
   if (schedule.type === "limit_reset") {
@@ -115,7 +116,7 @@ export function agentRoutine(routine: Routine, latestRun?: RoutineRun, botId?: s
 
 export function agentWebhook(webhook: WebhookTrigger, latestRun?: RoutineRun, botId?: string) {
   return {
-    id: webhook.id,
+    id: webhook.id, ...(webhook.automationId ? { automation_id: webhook.automationId } : {}),
     kind: "webhook" as const,
     name: redactSecretsInText(webhook.name, botId),
     ...instructionsOf(webhook.prompt, false, botId),
@@ -137,7 +138,7 @@ export function agentAppTrigger(trigger: AppTrigger, latestRun?: RoutineRun, bot
     : trigger.problem?.text;
   const skipped = trigger.skipped ? trigger.skipped.dailyLimit + trigger.skipped.queueFull + trigger.skipped.expired + trigger.skipped.tooMany : 0;
   return {
-    id: trigger.id,
+    id: trigger.id, ...(trigger.automationId ? { automation_id: trigger.automationId } : {}),
     kind: "app_event" as const,
     name: redactSecretsInText(trigger.name, botId),
     ...instructionsOf(trigger.prompt, false, botId),
@@ -183,7 +184,9 @@ export function listTriggers(input: {
 }): TriggerListing {
   const latest = new Map<string, RoutineRun>();
   for (const run of input.runs) {
-    if (run.botId === input.botId && !latest.has(run.routineId)) latest.set(run.routineId, run);
+    if (run.botId !== input.botId) continue;
+    if (!latest.has(run.routineId)) latest.set(run.routineId, run);
+    if (run.webhookId && !latest.has(run.webhookId)) latest.set(run.webhookId, run);
   }
   const routines = input.routines.filter((routine) => routine.botId === input.botId);
   const webhooks = input.webhooks.filter((webhook) => webhook.botId === input.botId);
@@ -194,7 +197,7 @@ export function listTriggers(input: {
     const webhook = webhooks.find((candidate) => candidate.id === input.triggerId);
     const app = apps.find((candidate) => candidate.id === input.triggerId);
     if (!routine && !webhook && !app) return { ...header, error: NO_SUCH_TRIGGER, missing: true };
-    const fires = input.runs.filter((run) => run.botId === input.botId && run.routineId === input.triggerId).slice(0, FIRES_SHOWN).map((run) => agentRun(run, input.botId));
+    const fires = input.runs.filter((run) => run.botId === input.botId && (run.routineId === input.triggerId || run.webhookId === input.triggerId)).slice(0, FIRES_SHOWN).map((run) => agentRun(run, input.botId));
     const shown = routine ? agentRoutine(routine, latest.get(routine.id), input.botId, true) : webhook ? agentWebhook(webhook, latest.get(webhook.id), input.botId) : agentAppTrigger(app!, latest.get(app!.id), input.botId);
     const prompt = (routine ?? webhook ?? app)!.prompt;
     return { ...header, trigger: { ...shown, ...instructionsOf(prompt, true, input.botId), recentFires: fires } };

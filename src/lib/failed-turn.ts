@@ -6,6 +6,7 @@ import { failedTurnCause } from "../../shared/failed-turn";
 import { toolStepLabel } from "@/lib/tool-step-label";
 import { activityText, isNoticeCode } from "@/lib/activity-text";
 import { isClientCancellation, isStoppedTurnName } from "../../shared/client-cancel";
+import { codexUsageLimitReached } from "../../shared/codex-usage-limit";
 
 export const STATUS_MARKER = /^(?:recovery|notice):\s*/;
 
@@ -23,6 +24,16 @@ export function signedOutEngine(tool: ActivityTool, engine: InstanceInfo | undef
 
 export function claudeUpdateTarget(engine: InstanceInfo | undefined): InstanceInfo | undefined {
   return engine?.driverKind === "claudeAgent" && !engine.readOnly ? engine : undefined;
+}
+
+const USAGE_LIMIT_NOTICE = /^chat\.notice\.(?:usageLimit\w*|claudeLimit\w*|acpQuietUsageLimit)$/;
+/** The server's own limit sentences that carry no code: Cline's ClinePass wording, and a turn held at its start. */
+const USAGE_LIMIT_WORDS = /\busage limit is used up\b|^Your ClinePass allowance has run out\b|\bis at its usage limit\.$/;
+
+/** A turn an AI's usage limit stopped: waiting or another AI gets past it, so it is no alarm. */
+export function usageLimitRow(tool: ActivityTool): boolean {
+  const cause = failedTurnCause(tool.name) ?? "";
+  return typeof tool.limitResetsAt === "number" || USAGE_LIMIT_NOTICE.test(tool.nameCode ?? "") || codexUsageLimitReached(cause) || USAGE_LIMIT_WORDS.test(cause);
 }
 
 export function botEngine(bot: Bot | undefined, instances: InstanceInfo[]): InstanceInfo | undefined {

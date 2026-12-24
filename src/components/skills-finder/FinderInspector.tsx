@@ -1,5 +1,5 @@
 import { AlertTriangle, Copy, FilePlus2, FolderOpen, Pencil, Save, Trash2, X } from "lucide-react";
-import { useEffect, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 
 import { t } from "@/lib/i18n";
 import type { WorkspaceSkillItem } from "../../../shared/workspace-skills";
@@ -25,16 +25,21 @@ export function FinderInspector({
   locationLabel,
   selectedFile,
   botContextId,
+  pluginSkills,
+  busy,
   startEditing,
   onClearStartEditing,
   onSelectFile,
   onToggleEnabled,
   onSaveFile,
+  onSaveError,
   onCreateFile,
   onDeleteFile,
   onDuplicate,
   onCopyToWorkspace,
   onRemove,
+  onTogglePlugin,
+  onRemovePlugin,
   onReveal,
   onClose,
 }: {
@@ -42,16 +47,22 @@ export function FinderInspector({
   locationLabel: string;
   selectedFile: string;
   botContextId?: string;
+  pluginSkills: readonly WorkspaceSkillItem[];
+  busy: boolean;
   startEditing?: boolean;
   onClearStartEditing?: () => void;
   onSelectFile: (file: string) => void;
   onToggleEnabled: (skill: WorkspaceSkillItem) => void;
   onSaveFile: (skill: WorkspaceSkillItem, path: string, content: string) => Promise<void>;
+  /** A save that fails after the person moved to another file: the inspector no longer shows that file. */
+  onSaveError?: (message: string) => void;
   onCreateFile: (skill: WorkspaceSkillItem, path: string) => Promise<void>;
   onDeleteFile: (skill: WorkspaceSkillItem, path: string) => Promise<void>;
   onDuplicate: (skill: WorkspaceSkillItem) => void;
   onCopyToWorkspace: (skill: WorkspaceSkillItem) => void;
   onRemove: (skill: WorkspaceSkillItem) => void;
+  onTogglePlugin: (name: string, enabled: boolean) => void;
+  onRemovePlugin: (name: string) => void;
   onReveal?: (path: string) => void;
   onClose: () => void;
 }) {
@@ -64,12 +75,18 @@ export function FinderInspector({
   const [addingFile, setAddingFile] = useState(false);
   const [newFileName, setNewFileName] = useState("");
   const [error, setError] = useState("");
+  // The file on screen now: a save that finishes after a switch must not land on the file shown next.
+  const shownFile = useRef("");
+  shownFile.current = `${skill.id}:${selectedFile}`;
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setError("");
     setEditing(false);
+    // A file that fails to load must not leave the previous file's text on screen.
+    setContent("");
+    setDraft("");
     void readSkillFileApi(skill.id, selectedFile)
       .then((text) => {
         if (!alive) return;
@@ -89,15 +106,24 @@ export function FinderInspector({
 
   const enabledHere = botContextId ? skill.enabled && !skill.botOff.includes(botContextId) : skill.enabled;
 
+  const plugin = skill.plugin;
+  const pluginSkillsOn = pluginSkills.filter((item) => item.enabled);
+  const pluginOnHere = botContextId !== undefined && pluginSkillsOn.some((item) => !item.botOff.includes(botContextId));
+
   const save = async () => {
+    const saved = shownFile.current;
     setSaving(true);
     setError("");
     try {
       await onSaveFile(skill, selectedFile, draft);
-      setContent(draft);
-      setEditing(false);
+      if (shownFile.current === saved) {
+        setContent(draft);
+        setEditing(false);
+      }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("skills.error.update"));
+      const message = cause instanceof Error ? cause.message : t("skills.error.update");
+      if (shownFile.current === saved) setError(message);
+      else onSaveError?.(`${selectedFile}: ${message}`);
     } finally {
       setSaving(false);
     }
@@ -159,7 +185,7 @@ export function FinderInspector({
             {locationLabel && locationLabel !== skill.source ? `${locationLabel} · ${skill.source}` : skill.source}
           </div>
         </div>
-        {skill.origin !== "computer" && (
+        {skill.origin !== "computer" && skill.origin !== "library" && (
           <Switch
             checked={enabledHere}
             aria-label={t(enabledHere ? "skills.library.disable" : "skills.library.enable", { skill: skill.name })}
@@ -190,6 +216,32 @@ export function FinderInspector({
             <button type="button" onClick={() => onCopyToWorkspace(skill)} className="ui-button ui-button-sm ui-button-primary self-start">
               <Copy size={13} aria-hidden="true" />
               {t("skillsFinder.addToWorkspace")}
+            </button>
+          </div>
+        )}
+
+        {plugin && (
+          <div className="flex flex-col gap-2 rounded-xl border border-hairline bg-card p-3">
+            <div className="flex items-start gap-2">
+              <div className="min-w-0 flex-1 text-[12px] text-ink-secondary">
+                <div dir="auto" className="break-words">
+                  {t("skillsFinder.plugin.partOf", { name: plugin.version ? `${plugin.name} ${plugin.version}` : plugin.name })}
+                </div>
+                <div className="text-ink-tertiary">{t("skillsFinder.plugin.skillCount", { count: pluginSkills.length })}</div>
+                {botContextId && !pluginSkillsOn.length && <div className="text-ink-tertiary">{t("skillsFinder.plugin.allOff")}</div>}
+              </div>
+              {botContextId && (
+                <Switch
+                  checked={pluginOnHere}
+                  disabled={busy || !pluginSkillsOn.length}
+                  aria-label={t("skillsFinder.plugin.useWithBot")}
+                  onClick={() => onTogglePlugin(plugin.name, !pluginOnHere)}
+                />
+              )}
+            </div>
+            <button type="button" disabled={busy} onClick={() => onRemovePlugin(plugin.name)} className="ui-button ui-button-sm self-start text-danger hover:bg-danger/10">
+              <Trash2 size={13} aria-hidden="true" />
+              {t("skillsFinder.plugin.remove")}
             </button>
           </div>
         )}

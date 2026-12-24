@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Message } from "@/state/store";
+import { KEPT_FILES_MS } from "../../shared/digest";
 import { EXCERPT_SUMMARY_HEADER } from "../../shared/wire";
 import { CompactionChip, DigestChip } from "./DigestChip";
 
@@ -16,6 +17,20 @@ const message: Message = {
 };
 
 describe("DigestChip", () => {
+  it("offers to put a turn's files back only where they were kept and the conversation is the bot's own", () => {
+    const kept = { ...message, digest: { ...message.digest!, at: Date.now(), files: { changed: ["a.ts"], added: [], deleted: [], kept: true } } };
+    expect(renderToStaticMarkup(createElement(DigestChip, { message: kept, canPutBack: true }))).toContain("Put files back");
+    expect(renderToStaticMarkup(createElement(DigestChip, { message: kept }))).not.toContain("Put files back");
+    expect(renderToStaticMarkup(createElement(DigestChip, { message, canPutBack: true }))).not.toContain("Put files back");
+    const expired = { ...kept, digest: { ...kept.digest, at: Date.now() - KEPT_FILES_MS - 1 } };
+    expect(renderToStaticMarkup(createElement(DigestChip, { message: expired, canPutBack: true }))).not.toContain("Put files back");
+    const back = { ...message, digest: { ...message.digest!, files: { changed: ["a.ts"], added: [], deleted: [], kept: true, putBack: true } } };
+    const html = renderToStaticMarkup(createElement(DigestChip, { message: back, canPutBack: true }));
+    expect(html).toContain("Files put back.");
+    expect(html).toContain("Undo");
+    expect(html).not.toContain("Put files back");
+  });
+
   it("draws only how long a reply with no recorded work took, with its trace beside it", () => {
     for (const files of [undefined, { changed: [], added: [], deleted: [] }]) {
       const quiet = { ...message.digest!, tools: [], toolsDropped: 0, toolCalls: 0, files, memory: [], memoryDropped: 0 };

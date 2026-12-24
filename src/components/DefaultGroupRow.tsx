@@ -57,11 +57,6 @@ export function TeamHubDefaultRow({ bots, sections, draw, onOpened }: { bots: Bo
   return <DefaultGroupRow kind="team" memberIds={teamBots.filter((bot) => (bot.visibility ?? "everyone") === "everyone").map((bot) => bot.id)} draw={draw} onOpened={onOpened} />;
 }
 
-/** The bots a department's group will hold: the department's own, never a hidden bot or a person's default bot. */
-export function departmentGroupBots(bots: readonly Bot[], section: string | null): string[] {
-  return section ? bots.filter((bot) => !bot.hidden && !bot.defaultBot && (bot.section?.trim() ?? "") === section).map((bot) => bot.id) : [];
-}
-
 export function SidebarDepartmentDialogs({ peopleDepartment, onClosePeople, interDeptOpen, onCloseInterDept }: { peopleDepartment: string | null; onClosePeople: () => void; interDeptOpen: boolean; onCloseInterDept: () => void }) {
   return (<>{peopleDepartment && <DepartmentPeopleDialog section={peopleDepartment} onClose={onClosePeople} />}{interDeptOpen && <InterDepartmentDialog onClose={onCloseInterDept} />}</>);
 }

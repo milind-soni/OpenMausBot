@@ -53,6 +53,7 @@ describe("the pages", () => {
     expect(resolveSettingsTarget("backups", simple)).toEqual({ page: "transfer", anchor: "take-out" });
     expect(resolveSettingsTarget("import", simple)).toEqual({ page: "transfer", anchor: "bring-in" });
     expect(resolveSettingsTarget("decisionModel", simple)).toEqual({ page: "ai", anchor: "routing", advanced: true });
+    expect(resolveSettingsTarget("meetingDecisions", simple)).toEqual({ page: "ai", anchor: "meeting-decisions", advanced: true });
     expect(resolveSettingsTarget("phone", simple)).toEqual({ page: "devices", anchor: "phones" });
     expect(resolveSettingsTarget("notifications", simple), "the notifications status, where each mode shows it").toEqual({ page: "app", anchor: "notification-status" });
     expect(resolveSettingsTarget("notifications", fullContext())).toEqual({ page: "general", anchor: "notification-status" });
@@ -271,6 +272,14 @@ describe("search", () => {
       expect(SETTINGS_PAGES.some((page) => page.id === entry.page), entry.id).toBe(true);
     }
   });
+});
+
+it("shows Voice in Simple and Advanced on a Mac that can hear with a local model, on this computer's own page only", () => {
+  expect(ids(fullContext({ voice: true }))).toEqual([...PLACE_PAGES, "features", "account", "plan", "app", "general", "voice", "appearance", "privacy"]);
+  expect(ids(fullContext({ voice: true, advanced: false }))).toContain("voice");
+  expect(ids(fullContext())).not.toContain("voice");
+  expect(ids(fullContext({ voice: true, here: false }))).not.toContain("voice");
+  expect(ids(fullContext({ voice: true, client: true }))).not.toContain("voice");
 });
 
 it("the boot-light page list names every Settings page and no other", () => {

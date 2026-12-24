@@ -11,6 +11,7 @@ export interface RoutineIntervalWindow {
 }
 
 export type RoutineSchedule =
+  | { type: "event" }
   | RoutineCronSchedule
   | LimitResetSchedule
   | { type: "once"; at: number }
@@ -28,7 +29,7 @@ export type RoutineSchedule =
   };
 
 export type RoutineScheduleInput =
-  | Extract<RoutineSchedule, { type: "once" | "daily" | "cron" }>
+  | Extract<RoutineSchedule, { type: "once" | "daily" | "cron" | "event" }>
   | LimitResetScheduleInput
   | {
     type: "interval";
@@ -44,7 +45,7 @@ export type RoutineScheduleInput =
 
 export type RoutineRunOn = "maus" | "cloud";
 
-export type RoutineTarget = "bot" | "room-goal";
+export type RoutineTarget = "bot" | "room-goal" | "room-message";
 export type RoutineGoalStatus =
   | "completed"
   | "needs-input"
@@ -92,6 +93,8 @@ export interface RoutineScript {
 
 /** What a routine's script did last, and what it keeps for its next run. */
 export interface RoutineScriptRun {
+  /** A parked script resumes on a matching delivery or its absolute deadline. */
+  resume?: { types: string[]; key?: string; at?: number; token: string; external?: boolean };
   state?: RoutineScriptJson;
   /** Runs that ended without an error. */
   runs: number;
@@ -186,8 +189,11 @@ export interface Routine {
   botId: string;
   /** Present when a routine runs for several bots; the primary bot is first. */
   botIds?: string[];
-  /** The room a "room-goal" runs in; none runs the goal in the bot's own one-on-one chat, a room of one. */
+  /** The room a room target runs in; a room goal without one runs in the bot's own one-on-one chat. */
   groupId?: string;
+  /** The bots picked from the @ list for a room message's words, so a name several bots share reaches the one meant.
+   * A pick never adds a bot the words do not name. */
+  mentions?: string[];
   runOn: RoutineRunOn;
   /** May use the computer the person lends this server; on only when they saved it on, on a server only they use. */
   useLentComputer?: true;
@@ -206,6 +212,13 @@ export interface Routine {
   modelSelection?: ModelSelection;
   /** Also run once each time OpenMausBot starts. */
   runOnStartup?: boolean;
+  /** What a run missed while nothing could start it does once OpenMausBot is back: skip it, or run the newest one late. */
+  misfire?: "skip" | "catch_up";
+  /** How late the newest missed occurrence may still run, in minutes, 5 to 10080; only with `catch_up`. Missing means
+   * twelve hours. */
+  catchUpMaxMinutes?: number;
+  /** The person's own line, shown after the bot's name by the phone push of a finished run. Missing keeps the usual one. */
+  pushLine?: string;
   checks?: RoutineCheck[];
   /** The account its checks read in an app with several, kept only with `checks`. */
   accounts?: RoutineCheckAccounts;
@@ -258,6 +271,8 @@ export interface RoutineRun {
   target: RoutineTarget;
   goalStatus?: RoutineGoalStatus;
   botId: string;
+  /** Its lane's occurrence id when its routine ran for several bots; kept when the bots change. */
+  laneId?: string;
   groupId?: string;
   runOn: RoutineRunOn;
   /** The routine's opt-in as it stood when the run started; absent means this run lends nothing. */
@@ -306,6 +321,8 @@ export interface RoutineRun {
   report?: RoutineRunReport;
   access?: RoutineAccess;
   deliver?: RoutineDelivery;
+  /** The routine's push line as it stood before the run started. */
+  pushLine?: string;
   /** The items its routine's checks handed this run, so they are kept or released once it ends. */
   checkKey?: string;
   /** On a missed row that stands for occurrences skipped for one cause: how many, the first and last scheduled time,
@@ -315,12 +332,20 @@ export interface RoutineRun {
   seenAt?: number;
 }
 
+/** How many characters of a routine's push line are kept. */
+export const ROUTINE_PUSH_LINE_MAX = 100;
+
 export interface RoutineInput {
   name: string;
   prompt: string;
   target?: RoutineTarget;
   botId: string;
+  /** Bots it runs for, `botId` first. Omitted on an update, they stay; null or a list of `botId` alone clears the others. */
+  botIds?: string[] | null;
   groupId?: string | null;
+  /** The bots picked from the @ list for a room message's words. `null` clears them; omission preserves them on an
+   * update that keeps the words. */
+  mentions?: string[] | null;
   runOn?: RoutineRunOn;
   /** May use the person's lent computer; only a bot routine on a server only they use can. */
   useLentComputer?: boolean;
@@ -337,6 +362,12 @@ export interface RoutineInput {
   /** `null` removes it on updates; omission preserves it. */
   modelSelection?: ModelSelection | null;
   runOnStartup?: boolean;
+  /** Omission preserves it on updates; a routine created without it catches up the newest run it missed, within twelve hours. */
+  misfire?: "skip" | "catch_up" | null;
+  /** `null` clears it back to twelve hours; omission preserves it. Kept only with `misfire: "catch_up"`. */
+  catchUpMaxMinutes?: number | null;
+  /** `null` or an empty line removes it; omission preserves it on updates. */
+  pushLine?: string | null;
   /** `null` explicitly removes them on updates; omission preserves them. */
   checks?: RoutineCheck[] | null;
   /** `null` removes the choice, so every app reads the account its checks pick; omission preserves it. */

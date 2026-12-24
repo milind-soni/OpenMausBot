@@ -4,10 +4,12 @@ import { runsOnce } from "../shared/limit-reset.ts";
 import { cleanAttachments, cleanTimeoutMinutes } from "./routine-attachments.ts";
 import { routineComputer } from "./routine-computer.ts";
 import { cleanRoutineBots, routineBots, updatedRoutineBots } from "./routine-lanes.ts";
+import { routinePushLine } from "./routine-push-line.ts";
 import { checkAccountsShape, loadCheckAccounts, loadChecks, loadModelSelection } from "./routine-load.ts";
 import { jsonWithin, scanScript, SCRIPT_ARGS_BYTES, scriptSha256, type RoutineScriptInput } from "./routine-script.ts";
 import { scriptsRefused } from "./routine-script-place.ts";
 import { cleanSchedule, RoutineScheduleError } from "./routine-schedules.ts";
+import { parseMentionPicks } from "../shared/room-mentions.ts";
 import type { RoutineScript } from "../shared/routines.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import type { Routine, RoutineInput } from "./routines.ts";
@@ -98,7 +100,8 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   if (!prompt) throw new Error("Tell the bot what to do");
   if (!botId) throw new Error("Choose a bot");
   const target = input.target ?? "bot";
-  if (target !== "bot" && target !== "room-goal") throw new Error("Choose a valid routine target");
+  if (target !== "bot" && target !== "room-goal" && target !== "room-message") throw new Error("Choose a valid routine target");
+  const roomTarget = target !== "bot";
   // Security: a room goal is a team's, so only a bot routine may opt in to borrowing one person's computer.
   const useLentComputer = input.useLentComputer === true && target === "bot";
   const groupId = typeof input.groupId === "string" ? input.groupId.trim() : "";
@@ -106,12 +109,13 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   if (runOn !== "maus" && runOn !== "cloud") throw new Error("Choose where this routine runs");
   const attachments = cleanAttachments(input.attachments);
   const timeoutMinutes = cleanTimeoutMinutes(input.timeoutMinutes);
-  if (target === "room-goal" && runOn === "cloud") {
-    throw new Error("Room goals can only run on this computer");
+  if (roomTarget && runOn === "cloud") {
+    throw new Error("Room routines can only run on this computer");
   }
-  if (target === "room-goal" && attachments.length > 0) {
-    throw new Error("Room goals do not support attachments yet");
+  if (roomTarget && attachments.length > 0) {
+    throw new Error("Room routines do not support attachments yet");
   }
+  if (target === "room-message" && !groupId) throw new Error("Choose a room for this message");
   if (runOn === "cloud" && attachments.length > 0) {
     throw new Error("Attachments can only run on this computer until cloud file staging is available");
   }
@@ -119,16 +123,24 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   if (input.overlap !== undefined && input.overlap !== "skip" && input.overlap !== "queue") {
     throw new Error("Choose skip or queue for overlapping runs");
   }
-  if (continuity && target === "room-goal") {
-    throw new Error("Room goals do not carry continuity yet");
+  if (continuity && roomTarget) {
+    throw new Error(target === "room-goal" ? "Room goals do not carry continuity yet" : "Room messages do not carry continuity");
   }
   let sameConversation = input.sameConversation === true;
-  if (sameConversation && target === "room-goal") throw new Error("Room goals do not keep one conversation");
+  if (sameConversation && roomTarget) throw new Error(target === "room-goal" ? "Room goals do not keep one conversation" : "Room messages do not keep one conversation");
   if (sameConversation && useLentComputer) throw new Error("A routine that keeps one conversation can't use your lent computer: each run that uses it starts fresh");
   const modelSelection = input.modelSelection == null ? undefined : loadModelSelection(input.modelSelection);
-  if (input.modelSelection != null && !modelSelection) throw new Error("Choose a model: an engine, a model id, and an effort level or a variant, not both");
-  if (modelSelection && target === "room-goal") throw new Error("Room goals run on their bots' own models");
+  if (input.modelSelection != null && (!modelSelection || modelSelection.effort === "persistent")) throw new Error("Choose a model: an engine, a model id, and an effort level or a variant, not both");
+  if (modelSelection && roomTarget) throw new Error(target === "room-goal" ? "Room goals run on their bots' own models" : "Room messages run on their bots' own models");
   const schedule = cleanSchedule(input.schedule, after);
+  if (input.misfire != null && input.misfire !== "skip" && input.misfire !== "catch_up") throw new Error("Choose skip or catch up for runs missed while offline");
+  if (input.catchUpMaxMinutes != null && (!Number.isSafeInteger(input.catchUpMaxMinutes) || input.catchUpMaxMinutes < 5 || input.catchUpMaxMinutes > 10_080)) {
+    throw new Error("Choose how late a missed run may still run: between 5 minutes and 7 days");
+  }
+  // Left out, a routine keeps the catch-up it always had; only a saved choice of skip changes that.
+  const misfire = input.misfire === null ? undefined : input.misfire;
+  const catchUpMaxMinutes = misfire === "catch_up" ? (input.catchUpMaxMinutes ?? undefined) : undefined;
+  if (schedule.type === "event" && (!input.script && !kept || input.runOnStartup || input.target && input.target !== "bot" || input.botIds && input.botIds.length > 1)) throw new Error("Event automations require a script, one bot, and no startup run");
   if (modelSelection && schedule.type === "limit_reset") throw new Error("A limit-reset routine continues its conversation on that conversation's model");
   if (sameConversation && schedule.type === "limit_reset") throw new RoutineScheduleError("A limit-reset routine already continues its conversation");
   if (useLentComputer && schedule.type === "limit_reset") throw new RoutineScheduleError("A limit-reset routine continues its conversation, so it can't use your lent computer");
@@ -139,13 +151,15 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   // An account choice says which connected account each app's checks read; kept only for the apps the checks read.
   if (input.accounts != null && !checkAccountsShape(input.accounts)) throw new Error("Choose a connected account for each app this routine reads");
   const accounts = loadCheckAccounts(input.accounts, checks);
-  const script = input.script == null ? kept : cleanScript(input.script);
+  const script = input.script == null ? kept : cleanScript(input.script, schedule.type === "event");
   if (script && (target !== "bot" || checks || schedule.type === "limit_reset")) throw userErrorThrown("serverError.routine.script");
   if (input.access != null && input.access !== "read-and-draft") throw userErrorThrown("serverError.routine.access");
   if (input.deliver != null && (input.deliver !== "brief" || target !== "bot")) throw userErrorThrown("serverError.routine.deliver");
   if (input.computer != null && !routineComputer(input.computer, { target: "bot", runOn: "maus" })) throw new Error("Choose a computer for this routine");
   const computer = routineComputer(input.computer, { target, runOn });
   const botIds = cleanRoutineBots(botId, input.botIds);
+  const mentions = target === "room-message" ? parseMentionPicks(input.mentions) : undefined;
+  if (mentions === null) throw new Error("The bots picked from the @ list could not be read");
   if (botIds && (target !== "bot" || checks || input.deliver != null || sameConversation || schedule.type === "limit_reset")) throw userErrorThrown("serverError.routine.severalBots");
   if (script && botIds) throw userErrorThrown("serverError.routine.script");
   if (creating && input.sameConversation === undefined) sameConversation = keepsOneConversationByDefault({ target, schedule, useLentComputer, botIds, deliver: input.deliver });
@@ -155,7 +169,8 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
     target,
     botId,
     ...(botIds ? { botIds } : {}),
-    groupId: target === "room-goal" && groupId ? groupId : undefined,
+    groupId: roomTarget && groupId ? groupId : undefined,
+    ...(mentions?.length ? { mentions } : {}),
     runOn,
     ...(useLentComputer ? { useLentComputer: true as const } : {}),
     enabled: input.enabled !== false,
@@ -167,7 +182,10 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
     ...(sameConversation ? { sameConversation: true } : {}),
     ...(modelSelection ? { modelSelection } : {}),
     ...(input.overlap === "queue" ? { overlap: "queue" as const } : {}),
+    ...(misfire ? { misfire } : {}),
+    ...(catchUpMaxMinutes ? { catchUpMaxMinutes } : {}),
     ...(input.runOnStartup === true && !runsOnce(schedule) ? { runOnStartup: true } : {}),
+    pushLine: routinePushLine(input.pushLine),
     ...(checks ? { checks } : {}),
     ...(accounts ? { accounts } : {}),
     ...(script ? { script } : {}),
@@ -179,12 +197,12 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
 
 /** A script as a routine keeps it: its code read for the tools it uses (routine-script.ts), its args as JSON, and the
  * hash its approval is bound to. Throws a sentence the person or the bot can act on. */
-export function cleanScript(input: RoutineScriptInput): RoutineScript {
+export function cleanScript(input: RoutineScriptInput, eventOnly = false): RoutineScript {
   const refused = scriptsRefused();
-  if (refused) throw Object.assign(new Error(refused), { status: 400 });
   const code = typeof input?.code === "string" ? input.code.replace(/\r\n?/g, "\n").trim() : "";
   const scan = scanScript(code);
   if (!scan.ok) throw Object.assign(new Error(scan.error), { status: 400 });
+  if (refused && (!eventOnly || scan.uses.length)) throw Object.assign(new Error(refused), { status: 400 });
   const args = input.args === undefined || input.args === null ? undefined : jsonWithin(input.args, SCRIPT_ARGS_BYTES, "The script's args");
   if (args && !args.ok) throw Object.assign(new Error(args.error), { status: 400 });
   return { code, ...(args ? { args: args.value } : {}), sha256: scriptSha256(code), uses: scan.uses };

@@ -54,6 +54,7 @@ describe("a routine's own model", () => {
     const { routines } = manager();
     const create = (modelSelection: unknown, target: "bot" | "room-goal" = "bot") =>
       () => routines.create({ name: "Inbox sweep", prompt: "Sweep the inbox", botId: "maus-1", target, schedule: daily, modelSelection } as never);
+    expect(create({ instanceId: "codex", model: "astra", effort: "persistent" })).toThrow(/effort/);
     expect(create({ model: "claude-haiku-4-5" })).toThrow(/Choose a model/);
     expect(create({ instanceId: "claude", model: " " })).toThrow(/Choose a model/);
     expect(create({ ...HAIKU, effort: "low", variant: "fast" })).toThrow(/Choose a model/);

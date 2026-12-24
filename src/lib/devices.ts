@@ -271,8 +271,20 @@ function fromSession(session: SignedInDevice, route: DeviceRoute, now: number): 
 function fromLent(computer: LentDevice, route: DeviceRoute): Device {
   return {
     id: `lent:${computer.id}`, kind: "laptop", name: computer.name, status: computer.online ? "online" : "offline", ...(computer.online ? { live: true as const } : {}), route, routes: [route],
-    lastSeen: computer.lastSeenAt, sources: [{ type: "lent", id: computer.id }], canRunBots: false, canHostComputer: true, actions: [],
+    lastSeen: computer.lastSeenAt, sources: [{ type: "lent", id: computer.id }], canRunBots: false, canHostComputer: true,
+    // One that is away can be removed here: online, it still lends, and turning lending off on it is how that stops.
+    actions: computer.online ? [] : [{ type: "remove", source: { type: "lent", id: computer.id } }],
   };
+}
+
+/** What a Remove takes away: a phone's pairing and its app together; a lent computer's record together with the sign-in
+ * it lent with, when this row shows both (removing the record alone would leave that sign-in here), the record first so
+ * the server still refuses one that came back online; anything else alone. */
+export function removeSources(device: Device, action: Extract<DeviceAction, { type: "remove" }>): DeviceSource[] {
+  const all = device.actions.flatMap((one) => (one.type === "remove" ? [one.source] : []));
+  if (device.kind === "phone") return all;
+  if (action.source.type === "lent") return [action.source, ...all.filter((source) => source.type === "session")];
+  return [action.source];
 }
 
 function fromVps({ alias, name }: { alias: string; name?: string }): Device {

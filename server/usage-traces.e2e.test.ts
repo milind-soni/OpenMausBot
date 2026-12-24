@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
@@ -70,6 +70,37 @@ it("traces a person's message to the Chief through the teammate it delegated to 
     expect(root.durationMs).toBe(Math.max(...all.map((turn) => turn.endedAt!)) - first!.startedAt);
     const byResearcher = await api(`/api/usage/traces/${encodeURIComponent(`${research.threadId}~${research.turnId}`)}?at=${research.startedAt}`, undefined, "GET");
     expect(byResearcher.root.id).toBe(root.id);
+  } finally {
+    await session.close();
+  }
+}, 90_000);
+
+it("books a delegated teammate's turn to the model it ran, not the Chief's", async () => {
+  const session = await launchVerificationServer({ ...process.env }, undefined, undefined, undefined, undefined, { scripted: true });
+  const cli = (...args: string[]) => runControlOmb(args, { env: { OPENMAUSBOT_URL: session.info.url } }) as Promise<any>;
+  const api = (path: string, body?: unknown, method = "POST") => request(path, body === undefined ? {} : { method, body: JSON.stringify(body) }, session.info.url) as Promise<any>;
+  try {
+    const chief = (await cli("new-bot", "--name", "Clive", "--section", "Leadership")).bot;
+    const researcher = (await cli("new-bot", "--name", "Researcher", "--section", "Engineering")).bot;
+    await api(`/api/bots/${chief.id}`, { chiefOfStaff: true, managedSections: ["Engineering"], acknowledgePeerScope: true }, "PATCH");
+    await cli("set-model", "--bot", chief.id, "--instance", "claude", "--model", "claude-sonnet-5-5");
+    await cli("set-model", "--bot", researcher.id, "--instance", "claude", "--model", "claude-haiku-5-5");
+    writeFileSync(join(session.info.dataDir, "room-plan.json"), JSON.stringify({
+      [chief.id]: { steps: [{ arguments: { bot_ids: [researcher.id], message: "Compare the pricing pages" } }], reply: "Assigned", resumeReply: "Pricing compared" },
+      [researcher.id]: { steps: [{ tool: "list_bots", arguments: {} }], reply: "Two pages compared" },
+    }));
+    await cli("send", "--bot", chief.id, "--task", chief.activeTaskId, "--text", "Launch the new pricing page by Friday");
+    expect((await cli("wait", "--bot", chief.id, "--task", chief.activeTaskId, "--timeout", "30")).status).toBe("settled");
+    const file = join(session.info.dataDir, "usage", `${new Date().toISOString().slice(0, 7)}.jsonl`);
+    const rows = () => {
+      if (!existsSync(file)) return [] as Array<{ botId: string; model: string; turnId?: string }>;
+      const text = readFileSync(file, "utf8");
+      return text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map((line) => JSON.parse(line)) as Array<{ botId: string; model: string; turnId?: string }>;
+    };
+    const rowsWithTurnId = () => rows().filter((row) => row.turnId);
+    await expect.poll(() => rowsWithTurnId().filter((row) => row.botId === chief.id).length === 2 && rowsWithTurnId().some((row) => row.botId === researcher.id), { timeout: 20_000, interval: 250 }).toBe(true);
+    expect(rowsWithTurnId().filter((row) => row.botId === researcher.id).map((row) => row.model)).toEqual(["claude-haiku-5-5"]);
+    expect(rowsWithTurnId().filter((row) => row.botId === chief.id).map((row) => row.model)).toEqual(["claude-sonnet-5-5", "claude-sonnet-5-5"]);
   } finally {
     await session.close();
   }

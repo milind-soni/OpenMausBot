@@ -126,6 +126,10 @@ test("buying another Cloud: the plan, the name and the swatch go to the Admin, i
   f.add = () => [409, { error: "checkout_conflict", addBlocked: "cap" }];
   await f.client.addCloud({ tier: "pro", name: "Client C", source: "app_whats_new_team" });
   assert.deepEqual(f.requests.at(-1).body, { tier: "pro", interval: "month", name: "Client C", source: "app_whats_new_team" }, "where the person started, for the Admin's funnel");
+  for (const source of ["app_team_menu", "app_menu"]) {
+    await f.client.addCloud({ tier: "team", name: "Client D", source });
+    assert.deepEqual(f.requests.at(-1).body, { tier: "team", interval: "month", name: "Client D", source }, `${source} is sent as it is`);
+  }
   f.session = { ...f.session, clouds: [PRIMARY, entry({ id: "c-b", name: "Client B", status: "checkout", origin: null })] };
   f.timer(); await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(f.delay, 3_000, "still waiting for the payment");
@@ -320,4 +324,18 @@ test("starting a sign-in over a good one is refused, and goes once that one has 
   await f.client.signOut();
   await f.client.begin();
   assert.equal(f.requests.some(row => row.route === "/api/cloud/desktop/authorize"), true);
+});
+
+test("what adding a team plan's Cloud starts, as the session says it (`addTrialDays`), kept beside the Admin's word on adding; an older Admin's or a malformed one is not said", async t => {
+  const f = await admin(t);
+  f.session = { ...f.session, clouds: [PRIMARY], addTrialDays: { team: 1, business: 0 } };
+  await f.client.start();
+  assert.deepEqual(f.client.state().addCloud, { canAdd: true, trialDays: { team: 1, business: 0 } });
+  f.session = { ...f.session, canAdd: false, addBlocked: "cap", addTrialDays: { team: 0, business: 0 } };
+  assert.deepEqual((await f.client.refresh()).addCloud, { canAdd: false, blocked: "cap", trialDays: { team: 0, business: 0 } });
+  f.session = { ...f.session, canAdd: undefined, addBlocked: undefined };
+  for (const said of [undefined, null, [], 1, { team: -1 }, { team: 1.5 }, { team: "1" }, { team: 31 }, { "Team!": 1 }]) {
+    f.session = { ...f.session, addTrialDays: said };
+    assert.deepEqual((await f.client.refresh()).addCloud, { canAdd: true }, JSON.stringify(said) ?? "absent");
+  }
 });

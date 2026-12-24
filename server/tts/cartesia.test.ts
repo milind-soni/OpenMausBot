@@ -61,6 +61,18 @@ describe("Cartesia speech", () => {
     expect(await verifyKey("cartesia", key)).toEqual({ ok: true });
   });
 
+  it("refuses audio past the shared speech cap instead of holding it in memory", async () => {
+    const huge = new Uint8Array(8 * 1024 * 1024 + 1);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(huge, { headers: { "content-type": "audio/mpeg" } })));
+    let message = "";
+    try {
+      await speak(config, "Hello");
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toMatch(/larger than 8 MB/);
+  });
+
   it("rejects non-audio success responses and cancels synthesis when playback stops", async () => {
     const fetcher = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ error: "not audio" }));
     vi.stubGlobal("fetch", fetcher);

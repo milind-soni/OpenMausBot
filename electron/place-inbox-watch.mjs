@@ -1,7 +1,7 @@
 // How many inbox lines wait in each place the window isn't showing, for the rail's "{name}: needs you". Each place keeps its
 // own inbox and nothing syncs: main only asks each place for its count, as the signed-in person, and keeps the number.
 // A Cloud the Admin says is asleep is never asked, since any request would wake it; it keeps the last number it gave.
-import { BACKGROUND_HEADERS } from "./cloud-power.mjs";
+import { BACKGROUND_HEADERS, asleepAnswer } from "./cloud-power.mjs";
 
 export const INBOX_WATCH_MS = 120_000;
 const TIMEOUT_MS = 10_000;
@@ -27,6 +27,9 @@ export function createPlaceInboxWatch({ places, activeId, local, cloudFetch, asl
     const response = await (place.local
       ? local("/api/inbox/count", { signal })
       : cloudFetch(`${place.origin}/api/inbox/count`, { headers: BACKGROUND_HEADERS, credentials: "include", cache: "no-store", redirect: "error", signal }));
+    // Asleep, or not known to be awake (main's session sends nothing to a sleeping Cloud, cloud-quiet-fetch.mjs), or failing
+    // for now: it can't say, so it keeps the last number it gave.
+    if (asleepAnswer(response) || response?.status >= 500) { await response.body?.cancel?.().catch(() => {}); return undefined; }
     if (!response?.ok) return null;
     const body = await response.json().catch(() => null);
     return Number.isSafeInteger(body?.count) && body.count >= 0 ? body.count : null;

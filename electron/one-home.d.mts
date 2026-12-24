@@ -63,7 +63,6 @@ export declare const COPY_RETRY_MS: number[];
 export declare const CHECK_RESUME_MS: number;
 export declare const QUEUE_POLL_MS: number;
 export declare const FAILING_LINE_MS: number;
-export declare const KEPT_MS: number;
 export function parseJournal(value: unknown): Record<string, any> | null;
 export function rateLimited(error: unknown): boolean;
 /** Home is My Cloud by this journal. */
@@ -89,7 +88,6 @@ export function createOneHome(deps: {
     frozen(): Promise<boolean>;
     json(route: string): Promise<any>;
     call(method: string, route: string, body?: unknown): Promise<Answer>;
-    forget?(): Promise<void>;
     /** This computer's freeze marker: the Cloud it names (`cloud`), or the server of the person's own (`place`). */
     marker?(): Promise<{ frozen: boolean; cloud?: string; place?: string }>;
   };
@@ -113,7 +111,7 @@ export function createOneHome(deps: {
   ownCopy?(): boolean;
   /** The profile that runs, when it holds the bots that moved: turning keep on takes it as this computer's home. */
   stays?(): string | null;
-  /** A profile here holds the bots that moved: the frozen copy is never deleted by itself then. */
+  /** A profile here holds the bots that moved: My Cloud never comes home over the frozen copy by itself then. */
   heldInProfile?(): boolean;
   again?: { bring(): Promise<{ restored: string; switches: Record<string, boolean> } | { deleted: true } | { later: number }>; keep?(origin: string): Promise<{ kept: string } | { deleted: true } | { later: number } | { short: { need: number; free: number } }> };
   /** The person's choice to keep this computer's bots here. */

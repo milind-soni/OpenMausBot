@@ -11,6 +11,20 @@ describe("new-bot templates", () => {
     expect(resolveBotCreationDefaults(defaults, { settings: { toolScope: null } }).profile).toEqual({ toolScope: null });
     expect(newBotDefaultsSchema.safeParse({ profile: { toolScope: { deny: ["mcp:*:read"] } } }).success).toBe(false);
   });
+  it("saves per-app tool and phone limits, and lets a request override or clear them", () => {
+    const limits = { connectorTools: { gmail: { tools: ["GMAIL_FETCH_EMAILS"] } }, phoneApps: { calendar: "read" as const } };
+    const defaults = parseConfigPatch({ newBotDefaults: { profile: limits } }).newBotDefaults!;
+    expect(defaults.profile).toEqual(limits);
+    expect(resolveBotCreationDefaults(defaults, {}).profile).toEqual(limits);
+    expect(resolveBotCreationDefaults(defaults, { settings: { connectorTools: {}, phoneApps: {} } }).profile).toEqual({ connectorTools: {}, phoneApps: {} });
+    const cleared = resolveBotCreationDefaults(defaults, { settings: { connectorTools: null, phoneApps: null } }).profile;
+    expect([cleared.connectorTools, cleared.phoneApps]).toEqual([undefined, undefined]);
+    expect(JSON.stringify(newBotDefaultsSchema.parse({ profile: { connectorTools: null, phoneApps: null } }).profile)).toBe("{}");
+    for (const profile of [{ connectorTools: { gmail: { tools: [] } } }, { connectorTools: { gmail: "*" } }, { phoneApps: { health: "read" } }, { phoneApps: { calendar: "full" } }]) {
+      expect(newBotDefaultsSchema.safeParse({ profile }).success, JSON.stringify(profile)).toBe(false);
+    }
+  });
+
   it("stores Full as a plain preference, with no consent field, and creates new bots with it", () => {
     const defaults = newBotDefaultsSchema.parse({ profile: { name: "", approvalMode: "full" } });
     expect(defaults.profile).toEqual({ name: "", approvalMode: "full" });
@@ -51,6 +65,7 @@ describe("new-bot templates", () => {
       .newBotDefaults?.profile).toEqual({ notifications: false, computer: "off", mcpServers: [] });
     for (const profile of [
       { notifications: "false" }, { name: "one\ntwo" }, { cloudBackend: "made-up" },
+      { modelSelection: { instanceId: "codex", model: "astra", effort: "persistent" } },
       { modelSelection: { instanceId: "codex", model: "model", effort: "low", variant: "fast" } },
       { soul: "\u00e9".repeat(12_001) }, { avatarUrl: "https://external.test/avatar.png" },
     ]) expect(newBotDefaultsSchema.safeParse({ profile }).success).toBe(false);

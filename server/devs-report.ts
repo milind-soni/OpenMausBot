@@ -1,6 +1,7 @@
 // What one @devs report carries to the MausBot team's endpoint (POST /api/bug-reports on the Cloud origin): the person's
 // message, the bot's summary when it wrote one, and facts the server gathers itself. Never the conversation, never a
 // file. Everything passes redactReportText, and every field stays inside the endpoint's limits.
+import { contactAddress } from "../shared/contact-address.ts";
 import { withoutCitationMarkers } from "../src/lib/citations.ts";
 import { isSecretName, mask, redactSecretsInText } from "./redact.ts";
 import { clip, oneLine } from "./host/text-clip.ts";
@@ -98,18 +99,11 @@ export function environmentSecrets(env: NodeJS.ProcessEnv = process.env): string
 export function redactReportText(text: string, secrets: readonly string[] = environmentSecrets()): string {
   // A quote's encoded copy goes first: redaction cannot read inside it, and its readable fallback stays.
   let out = withoutCitationMarkers(text);
-  for (const secret of secrets) if (out.includes(secret)) out = out.split(secret).join(mask(secret));
   out = out.replace(URL_IN_TEXT, (url: string, at: number, whole: string) => (whole.startsWith(URL_MASK, at + url.length) ? url : redactUrl(url)));
+  for (const secret of secrets) if (out.includes(secret)) out = out.split(secret).join(mask(secret));
   out = out.replace(AUTHORIZATION, (_m, key: string, sep: string, value: string) => `${key}${sep}${mask(value)}`);
   out = out.replace(COOKIE, (_m, key: string, sep: string, value: string) => `${key}${sep}${mask(value.trim())}`);
   return redactSecretsInText(out);
-}
-
-const EMAIL = /^[^\s@<>()[\]\\,;:"]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
-/** An address the endpoint accepts, lower-cased, or nothing: a bad one would refuse the whole report. */
-export function contactAddress(value: string | null | undefined): string | undefined {
-  const email = value?.trim().toLowerCase() ?? "";
-  return email.length <= 254 && EMAIL.test(email) ? email : undefined;
 }
 
 const singleLine = (value: string) => oneLine(value.replace(/\p{Cc}+/gu, " "), DEVS_REPORT_LIMITS.field) || "unknown";

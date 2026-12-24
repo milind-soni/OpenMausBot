@@ -6,7 +6,7 @@ import { DESCRIPTION_MAX, isSkillName, parseSkillMd, yamlFrontmatterValue } from
 export const WRITTEN_SKILL_SOURCE = "written:bot settings";
 export const WRITTEN_INSTRUCTIONS_MAX = 16_000;
 /** Names the composer keeps for its own commands. */
-const RESERVED = ["goal", "learn", "setup"];
+const RESERVED = ["goal", "setup"];
 
 export interface WrittenSkillInput {
   name: string;

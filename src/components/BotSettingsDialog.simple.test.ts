@@ -7,6 +7,7 @@ import type { MemoryDoc } from "@/lib/memory";
 import type { Bot, BotSettingsSection, InstanceInfo } from "@/state/store";
 import { AVATAR_FOCUS_CENTER, AVATAR_ZOOM_MIN } from "../../shared/bot-avatar";
 import { EVERYDAY_BODY_IDS } from "../../shared/bot-body";
+import { winkfoldPackBodies } from "../../shared/winkfold-bodies";
 import type { ManagedSkill } from "./bot-settings/SkillsSection";
 import type { McpServerSummary } from "@/lib/mcp-servers";
 import type { BotApps } from "./bot-settings/useBotApps";
@@ -599,6 +600,8 @@ describe("the avatar editor", () => {
     expect(rendered.html.match(/aria-label="Use \w+ mascot color"/g)).toHaveLength(12);
     expect(rendered.html).not.toContain(">Halloween<");
     expect(rendered.html).not.toContain(">Diwali<");
+    expect(rendered.html).not.toContain(">Christmas<");
+    expect(rendered.html).not.toContain(">Winkfold<");
     expect(has(rendered, "data-avatar-face", "idle")).toBe(false);
     expect(find(rendered, "aria-label", "Use the Cursor body").props["aria-pressed"]).toBe(true);
     click(find(rendered, "aria-label", "Use the Blob body"));
@@ -618,9 +621,15 @@ describe("the avatar editor", () => {
     click(more);
     const open = editor(bot);
     expect(find(open, "data-avatar-more").props["aria-expanded"]).toBe(true);
-    expect(open.html.match(/aria-label="Use the [\w ]+ body"/g)).toHaveLength(EVERYDAY_BODY_IDS.length + 20);
+    expect(open.html.match(/aria-label="Use the [^"]+ body"/g)).toHaveLength(
+      EVERYDAY_BODY_IDS.length + 30 + winkfoldPackBodies("doodles").length,
+    );
+    expect(open.html).toContain(">Winkfold<");
+    expect(open.html).toMatch(/aria-pressed="true"[^>]*data-winkfold-pack="doodles"|data-winkfold-pack="doodles"[^>]*aria-pressed="true"/);
+    expect(open.html).toContain('aria-label="Use the Side-Eye body"');
     expect(open.html).toContain(">Halloween<");
     expect(open.html).toContain(">Diwali<");
+    expect(open.html).toContain(">Christmas<");
     click(find(open, "aria-label", "Use the Pumpkin body"));
     expect(patch).toHaveBeenLastCalledWith({ mascotBody: "pumpkin" });
     click(find(open, "aria-label", "Use the Kaju katli body"));
@@ -639,6 +648,18 @@ describe("the avatar editor", () => {
     expect(find(editor(makeBot({ mascotExpression: "proud" })), "data-avatar-more").props["aria-expanded"]).toBe(true);
     fresh();
     expect(find(editor(makeBot()), "data-avatar-more").props["aria-expanded"]).toBe(false);
+  });
+
+  it("hides the face picker for a Winkfold avatar, which has no faces", () => {
+    const bot = makeBot({ mascotBody: "wf-bauhaus-dizzy" });
+    let rendered = editor(bot);
+    if (find(rendered, "data-avatar-more").props["aria-expanded"] !== true) {
+      click(find(rendered, "data-avatar-more"));
+      rendered = editor(bot);
+    }
+    expect(find(rendered, "data-avatar-more").props["aria-expanded"]).toBe(true);
+    expect(rendered.html).toContain('aria-label="Use the Dizzy body"');
+    expect(has(rendered, "data-avatar-face", "idle")).toBe(false);
   });
 
   it("switches back to the mascot when a body is picked over a picture", () => {
@@ -1160,7 +1181,7 @@ describe("the Bot settings page", () => {
     click(find(rendered, "data-panel-row", "delete"));
     const confirming = settingsPage(makeBot()).nodes.find((node) => node.props.kind === "delete")!;
     const dialog = ofType(draw(confirming), ConfirmDialog)!.props as { open: boolean; title: string; onConfirm: () => void };
-    expect(dialog).toMatchObject({ open: true, title: "Delete Scout?" });
+    expect(dialog).toMatchObject({ open: true, title: "Delete Scout and all its chats?", confirmLabel: "Delete bot" });
     dialog.onConfirm();
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "deleteBot", botId: "scout" });
     expect(has(settingsPage(makeBot({ defaultBot: {} })), "data-panel-row", "archive")).toBe(false);
@@ -1717,6 +1738,35 @@ describe("the drill-in pages", () => {
     change(nodes(form.props.children).find((node) => node.type === "input")!, "/tmp/work");
     submit(find(body("folder"), "data-panel-form", "folder-path"));
     expect(fixture.api).toHaveBeenLastCalledWith("/api/bots/scout", { method: "PATCH", body: JSON.stringify({ cwd: "/tmp/work" }) });
+  });
+
+  it("on a Cloud shares a folder of this computer from My Cloud's own page, and elsewhere says where to, in place of a path box nobody can fill", async () => {
+    fixture.storeState = { ...fixture.storeState, config: { cloudHome: true } };
+    const rendered = body("folder");
+    expect(find(rendered, "data-panel-choice", "private").props.checked).toBe(true);
+    expect(has(rendered, "data-panel-choice", "pick")).toBe(false);
+    expect(has(rendered, "data-panel-form", "folder-path")).toBe(false);
+    expect(rendered.html).toContain("Files");
+    expect(rendered.html).not.toContain("Nothing on this computer is touched");
+
+    expect(has(rendered, "data-panel-link", "share-folder")).toBe(false);
+
+    const shareFolder = vi.fn(() => Promise.resolve({ name: "Clients" }));
+    (window as unknown as { ogb: unknown }).ogb = { home: { shareFolder } };
+    click(find(body("folder"), "data-panel-link", "share-folder"));
+    await Promise.resolve(); await Promise.resolve();
+    expect(shareFolder).toHaveBeenCalledOnce();
+    expect(body("folder").html).toContain("“Clients” is shared");
+    expect(fixture.api).not.toHaveBeenCalled();
+    fixture.storeState = { ...fixture.storeState, config: { cloudHome: true, team: { id: "t", name: "Team" } } };
+    expect(has(body("folder"), "data-panel-link", "share-folder")).toBe(false);
+    fixture.storeState = { ...fixture.storeState, config: { cloudHome: true } };
+    (window as unknown as { ogb: unknown }).ogb = {};
+
+    const set = body("folder", makeBot({ cwd: "/data/Synced/mac/site" }));
+    expect(find(set, "data-panel-choice", "pick").props.checked).toBe(true);
+    click(find(set, "data-panel-choice", "private"));
+    expect(fixture.api).toHaveBeenLastCalledWith("/api/bots/scout", { method: "PATCH", body: JSON.stringify({ cwd: null }) });
   });
 
   it("closes the Apps pop-up before Open browser shows the browser", () => {

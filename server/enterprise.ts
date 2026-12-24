@@ -37,6 +37,10 @@ const layerSchema = z.object({
   features: z.array(z.string().min(1)),
   expiresAt: z.string().nullable(),
   seats: z.number().int().positive().optional(),
+  /** Read as absent when malformed, never as zero; what it allows is the layer's `allowedTenants`. */
+  tenants: z.number().int().positive().optional().catch(undefined),
+  /** A problem that does not refuse the licence (a malformed `tenants`): logged once, reported as the licence's notice. */
+  warning: z.string().min(1).max(500).optional().catch(undefined),
   plan: z.string().min(1).optional(),
   sub: z.string().min(1).optional(),
   server: z.string().min(1).optional(),
@@ -65,6 +69,8 @@ function layerEntry(dir: string): string | undefined {
 
 let current: EditionStatus = { edition: "oss", features: [] };
 let workspaceAccessFactory: ((options: WorkspaceAccessOptions) => WorkspaceAccess) | undefined;
+/** The layer's `allowedTenants`: whether a licence allows more than core's one tenant (license-tenants.ts). */
+let tenantAllowance: ((layer: Layer) => unknown) | undefined;
 type Register = (options: { licenseKey: string; graceDays: number }) => unknown;
 /** What the last load saw, so a re-read uses the same layer, data folder and environment key. */
 let loaded: { entry: string | undefined; dataDir: string | undefined; envKey: string | undefined; keyAtStart: boolean; register?: Register } | null = null;
@@ -74,6 +80,8 @@ let held: { source: LicenseSource; layer: Layer; proof: string } | null = null;
 let acceptedProofs: ReadonlySet<string> = new Set();
 let everOffered = false;
 let clockWarned: string | undefined;
+/** The licence (licenseStateProof) whose layer warning was last logged. */
+let layerWarned: string | undefined;
 let lastChangeLog = Number.NEGATIVE_INFINITY;
 /** The last licence problem logged, so an hourly re-read of the same bad file logs it once. */
 let lastProblem: string | undefined;
@@ -162,6 +170,7 @@ export async function loadEnterpriseLayer(
   options: { dir?: string; licenseKey?: string; env?: NodeJS.ProcessEnv; serverRoot?: string; dataDir?: string; serverInstall?: boolean } = {},
 ): Promise<EditionStatus> {
   workspaceAccessFactory = undefined;
+  tenantAllowance = undefined;
   lastProblem = undefined;
   lastChangeLog = Number.NEGATIVE_INFINITY;
   const dirs = options.dir ? [options.dir] : enterpriseLayerDirs(options.env, options.serverRoot);
@@ -201,6 +210,8 @@ async function importLayer(entry: string): Promise<Register> {
   const imported: unknown = await import(pathToFileURL(entry).href);
   const access: unknown = Reflect.get(Object(imported), "createWorkspaceAccess");
   if (typeof access === "function") workspaceAccessFactory = access as (options: WorkspaceAccessOptions) => WorkspaceAccess;
+  const allowance: unknown = Reflect.get(Object(imported), "allowedTenants");
+  if (typeof allowance === "function") tenantAllowance = allowance as (layer: Layer) => unknown;
   const register: unknown = Reflect.get(Object(imported), "register");
   if (typeof register !== "function") throw new Error(`${entry} does not export register()`);
   return register as Register;
@@ -279,6 +290,10 @@ async function grant(reads: { file: LicenseFileRead; lastGood: LicenseFileRead }
     } else if (fileGone) note(`no licence in ${licenseFilePath(dataDir!)} any more; using ${sourceName(best.source)} instead`, log);
     else lastProblem = undefined;
     warnClock(layer, now, log);
+    if (layer.warning && layerWarned !== held.proof) {
+      layerWarned = held.proof;
+      log(layer.warning);
+    }
     if (dataDir) await writeLastGood(dataDir, best.key).catch((error: unknown) => note(`could not keep a copy of the licence: ${message(error)}`, log));
     return current;
   }
@@ -372,13 +387,14 @@ export function editionStatus(now: number = Date.now()): EditionStatus {
 
 /** The licence as the owner's Settings shows it (GET /api/license): never the key itself. `valid` while licensed features
  * work, grace included. `graceEndsAt` whenever the licence expires; `graceDaysLeft` only once it has expired: whole days
- * until the features stop, 0 after. `source`, `plan` and `seats` describe the last licence accepted, even once lapsed. */
+ * until the features stop, 0 after. `source`, `plan`, `seats` and `tenants` describe the last licence accepted, even once lapsed. */
 export interface LicenseState {
   valid: boolean;
   source: LicenseSource | null;
   customer: string | null;
   plan: string | null;
   seats: number | null;
+  tenants: number | null;
   features: string[];
   expiresAt: string | null;
   expiresInDays: number | null;
@@ -398,13 +414,22 @@ export function licenseState(now: number = Date.now()): LicenseState {
     customer: licensed ? current.customer ?? null : null,
     plan: licensed ? held?.layer.plan ?? null : null,
     seats: licensed ? held?.layer.seats ?? null : null,
+    tenants: licensed ? held?.layer.tenants ?? null : null,
     features: status.features,
     expiresAt: licensed ? current.expiresAt ?? null : null,
     expiresInDays: at === null ? null : Math.ceil((at - now) / DAY_MS),
     graceEndsAt: graceEnd === null ? null : new Date(graceEnd).toISOString().slice(0, 10),
     graceDaysLeft: at === null || graceEnd === null || now < at ? null : Math.max(0, Math.ceil((graceEnd - now) / DAY_MS)),
-    notice: status.notice ?? null,
+    notice: status.notice ?? (status.edition === "enterprise" ? held?.layer.warning : undefined) ?? null,
   };
+}
+
+/** The tenants the licence in force allows (grace included), as the layer's `allowedTenants` says; null: none beyond core's
+ * one, as with no licence, no layer, a layer without it, or a licence past its grace. */
+export function licensedTenants(now: number = Date.now()): number | null {
+  if (!tenantAllowance || !held || current.edition !== "enterprise" || expired(now)) return null;
+  const allowed = tenantAllowance(held.layer);
+  return typeof allowed === "number" && Number.isSafeInteger(allowed) && allowed >= 1 ? allowed : null;
 }
 
 /** Whether this server reads licence files (a server install, or a server run from a checkout or npm), so has a licence

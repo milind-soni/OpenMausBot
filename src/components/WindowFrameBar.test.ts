@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -36,6 +38,7 @@ import { setAdvancedMode } from "@/lib/interface-mode";
 import { tilesClearCorner } from "./SidebarTiles";
 import { NotificationRail } from "./NotificationsPanel";
 import { UpdateIndicator } from "./UpdateIndicator";
+import { PageBoundary } from "./PageBoundary";
 import { WindowFrameBar } from "./WindowFrameBar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -79,14 +82,14 @@ describe("the window frame's top bar", () => {
     expect(bar()!.hasAttribute("data-window-drag"), "the drag region every header marks (window-drag-regions.test.ts)").toBe(true);
     expect(host.querySelector("[data-frame-bar-start]")!.className).toContain("pl-20");
     const buttons = [...bar()!.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"));
-    expect(buttons, "the rail's button, then the app's settings; no update while there is none").toEqual(["Hide your computers", "Settings"]);
+    expect(buttons, "the rail's button, then Back and Forward and the app's settings; no update while there is none").toEqual(["Hide your computers", "Back", "Forward", "Settings"]);
     expect(bar()!.querySelector("[data-rail-toggle]")!.className).toContain("size-[22px]");
   });
 
   it("leaves the rail's button to Simple's sidebar while its corner is on screen", async () => {
     await mount(createElement(WindowFrameBar, { railInSidebar: true }));
     expect(bar()!.querySelector("[data-rail-toggle]")).toBeNull();
-    expect([...bar()!.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual(["Settings"]);
+    expect([...bar()!.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")), "Back and Forward stay: the sidebar shows its own only when there is no frame bar").toEqual(["Back", "Forward", "Settings"]);
   });
 
   it("spans the window under its rail, so the place it names sits in the window's middle with equal sides", async () => {
@@ -144,6 +147,10 @@ describe("the window frame's top bar", () => {
     expect(middle(), "two places: the tabs name them").toBeNull();
     expect(room().className.split(" "), "the bar's start, up to its middle, and the bar's height").toEqual(expect.arrayContaining(["flex-1", "h-10", "min-w-28"]));
     expect(bar()!.children, "the middle stays, empty, so the sides keep their share").toHaveLength(3);
+    // The rail's own view lies over the room and draws the tabs; a drag region of this page under it takes its clicks.
+    // jsdom drops -webkit-app-region, so read the stylesheet rule that cuts the room out of the bar's drag region.
+    const noDragRule = /([^{}]*)\{\s*-webkit-app-region:\s*no-drag;/u.exec(readFileSync(join(process.cwd(), "src/styles.css"), "utf8").split("Window drag regions.")[1] ?? "");
+    expect(noDragRule?.[1], "the tabs' room is no drag region, so clicks reach the tabs").toContain("[data-window-drag] [data-frame-tabs-room]");
   });
 
   it("leaves no room for tabs where the frame is off or the window has its own title bar", async () => {
@@ -207,7 +214,7 @@ describe("the window frame's top bar", () => {
     expect(bell().className.split(" ")).toEqual(expect.arrayContaining(["size-[22px]", "relative"]));
     expect(bell().getAttribute("aria-pressed")).toBe("false");
     const order = [...bar()!.querySelectorAll("button")].map((button) => button.hasAttribute("data-notification-bell") ? "bell" : button.getAttribute("aria-label"));
-    expect(order, "right before Settings, at the right end").toEqual(["Hide your computers", "bell", "Settings"]);
+    expect(order, "right before Settings, at the right end").toEqual(["Hide your computers", "Back", "Forward", "bell", "Settings"]);
     await act(async () => bell().click());
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleNotifications" });
     fixture.notificationsOpen = true;
@@ -231,7 +238,7 @@ describe("the window frame's top bar", () => {
     expect(arrow().querySelector("svg")!.getAttribute("class"), "it pulses while it downloads").toContain("animate-pulse");
     expect(host.querySelector("aside")!.innerHTML, "one update button in a framed window").toBe("");
     const order = [...bar()!.querySelectorAll("button")].map((button) => button.hasAttribute("data-update-indicator") ? "update" : button.getAttribute("aria-label"));
-    expect(order, "before Settings, at the right end").toEqual(["Hide your computers", "update", "Settings"]);
+    expect(order, "before Settings, at the right end").toEqual(["Hide your computers", "Back", "Forward", "update", "Settings"]);
     fixture.update = { status: "downloaded", version: "0.1.136" };
     await act(async () => root!.render(createElement(WindowFrameBar)));
     expect(arrow().getAttribute("aria-label")).toContain("0.1.136");
@@ -292,6 +299,20 @@ describe("the bell on the window's edge, for windows without the top bar", () =>
     fixture.notificationsOpen = true;
     await act(async () => root!.render(createElement(NotificationRail)));
     expect(host.querySelector("aside")).toBeNull();
+  });
+
+  it("keeps the page up when main says, after the first draw, that the person turned the window frame off", async () => {
+    // A Mac draws the frame until main's capabilities arrive; a saved "Window frame: off" then takes the bar away.
+    fixture.tabs = true;
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const page = () => createElement(PageBoundary, null, createElement(WindowFrameBar));
+    await mount(page());
+    expect(bar()).not.toBeNull();
+    fixture.windowFrame = false;
+    await act(async () => root!.render(page()));
+    quiet.mockRestore();
+    expect(host.querySelector('[role="alert"]')?.textContent ?? null).toBeNull();
+    expect(bar()).toBeNull();
   });
 });
 

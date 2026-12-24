@@ -6,6 +6,7 @@ import {
   botPersona,
   longCommandsPrompt,
   buildSystemPrompt,
+  codexRoomLaunchSections,
   CONVERSATIONAL_STYLE_PROMPT,
   CLOUD_HOME_PLACE,
   CLOUD_ENGINES_HERE,
@@ -47,6 +48,16 @@ import { PAGE_TOOL_DEFINITIONS } from "./drivers/agents-pages-tools.ts";
 import { HOSTING_TOOL_DEFINITIONS } from "./drivers/agents-hosting-tools.ts";
 
 describe("the stable half", () => {
+  it("restarts Codex rooms on a changed or withdrawn account scope, not a skills refresh", () => {
+    const launch = (account: string, skill: string) => codexRoomLaunchSections(buildSystemPrompt("Identity", "", [
+      { id: "composio", label: "Connected apps", text: account },
+      { id: "skills", label: "Skills index", text: skill },
+    ]).sections);
+    expect(launch("account A", "alpha")).not.toEqual(launch("account B", "alpha"));
+    expect(launch("account A", "alpha")).not.toEqual(launch("", "alpha"));
+    expect(launch("account A", "alpha")).toEqual(launch("account A", "beta"));
+  });
+
   it("leaves out a conversation's folder, so a new thread can read the bot's cached prompt", () => {
     const built = buildSystemPrompt("You are Kiwi.", "", [{ id: "files", label: "File locations", text: "folder: /tasks/thread-1" }]);
     expect(built.stable).not.toContain("thread-1");
@@ -119,6 +130,15 @@ describe("buildSystemPrompt", () => {
       .toBe(userProfileSystemPrompt({ aboutMe: "Short answers." }));
     expect(userProfileSystemPrompt({ aboutMe: "Short answers." })).not.toContain("person in this conversation");
   });
+  it("lays out the stable half by section id and length, in order", () => {
+    const built = buildSystemPrompt("You are Kiwi.", "", [
+      { id: "recall", label: "Recall", text: " Search past sessions." },
+      { id: "memory", label: "Memory", text: " Your memory: likes tea." },
+      { id: "roster", label: "Team roster", text: "\nBot A [id: a]" },
+    ]);
+    expect(built.stableLayout.map(([id]) => id)).toEqual(["persona", "recall", "roster", "reply-habits"]);
+    expect(built.stableLayout.reduce((sum, [, length]) => sum + length, 0)).toBe(built.stable.length);
+  });
   it("reports the mid-conversation half apart from the stable one", () => {
     const built = buildSystemPrompt("You are Kiwi.", "", [
       { id: "recall", label: "Recall", text: " Search past sessions." },
@@ -166,6 +186,14 @@ describe("buildSystemPrompt", () => {
     // a routine run that reports elsewhere reads the bot's own cached prefix
     expect(built.volatile).toContain(AUTOMATION_REPLY_PROMPT);
     expect(built.stable).toBe(`You are Kiwi. Set yourself up.${WEBHOOK_PROMPT}${REPLY_HABITS_PROMPT}`);
+  });
+
+  it("keeps the room's changing plan out of the cached stable prefix", () => {
+    const built = buildSystemPrompt("You are Kiwi.", "", [
+      { id: "room-plan", label: "Room plan", text: " Summary: ship it. Pages: Goal [goal]." },
+    ]);
+    expect(built.stable).not.toContain("ship it");
+    expect(built.volatile).toContain("Pages: Goal [goal].");
   });
 
   it("keeps the phone part and where the person is volatile, so a turn from the phone keeps the cached prefix", () => {
@@ -473,7 +501,8 @@ describe("cloudHomePrompt", () => {
     const text = cloudComputersNowPart(true, both).text;
     expect(text).toContain("Their computers right now: WIN-1 (PC): online, they are typing on it now; UBUNTU-1 (computer): online.");
     expect(text).toContain("When they say \"my computer\" or \"this computer\", they mean WIN-1.");
-    expect(cloudHomePrompt(true, [], both)).toContain("If they ask for something on their PC (WIN-1)");
+    expect(cloudHomePrompt(true, [], both), "the stable half follows neither typing nor who was seen last").toBe(cloudHomePrompt(true, [], [...both].reverse()));
+    expect(cloudHomePrompt(true, [], both)).toContain("If they ask for something on their own computer");
     expect(cloudComputersNowPart(true, both.map(({ typing: _typing, ...computer }) => computer)).text).not.toContain("typing");
   });
   it("says the bot runs in the cloud, offers what works there, and never asks for a place that cannot exist", () => {
@@ -511,7 +540,7 @@ describe("cloudHomePrompt", () => {
     const pc = cloudHomePrompt(true, [], [{ name: "ASH-PC", platform: "win32" }]);
     expect(pc).toContain("If they ask for something on their PC (ASH-PC), check list_shared_computers");
     expect(pc).toContain("otherwise ask them to open OpenMausBot on that PC, signed in to MausBot Cloud: it shares that PC with you by itself. It is a PC: call it that, never a Mac unless it is one.");
-    const mac = cloudHomePrompt(false, [], [{ name: "Ash’s MacBook", platform: "darwin" }, { name: "ASH-PC", platform: "win32" }]);
+    const mac = cloudHomePrompt(false, [], [{ name: "Ash’s MacBook", platform: "darwin" }]);
     expect(mac).toContain("You cannot see or use their Mac (Ash’s MacBook), its screen or its files from here.");
     for (const text of [pc, mac, cloudHomePrompt(true), cloudHomePrompt(true, [], [{ name: "box", platform: "linux" }])]) {
       expect(text).not.toMatch(/this Mac|OMB Cloud|OpenMausBot Cloud|Mac or PC/u);
@@ -627,6 +656,8 @@ describe("how every bot replies", () => {
       "Quick answers skip it.",
       "Answer first (verdict, result or answer), then support.",
       "Keep it short and easy to scan: most replies are a few lines, under about 120 words; no restating their question, no warm-up.",
+      "When they list several steps or tests, do them all, in order, before you reply, and report each; the length guide above is for that one report, never a reason to stop and wait for \"next\".",
+      "Only a step that cannot be undone, or that needs something only they have, waits for them.",
       "bullets for several points or steps; a table only when comparing things; code always in a fenced block.",
       "Go longer only when they ask for detail or the task needs it.",
       "Say in one line where and when looked-up facts came from",
@@ -686,6 +717,7 @@ describe("how every bot replies", () => {
 
   it("at Full access still asks first when the person says to, all at once", () => {
     expect(JUST_DO_IT_PROMPT).toContain("do not stop to ask the person to confirm a step or choose between options");
+    expect(JUST_DO_IT_PROMPT).toContain("The exception is a step that cannot be undone, such as booking, buying, paying, sending, signing up, or cancelling: it waits until they pick an option or say go");
     expect(JUST_DO_IT_PROMPT).toContain("If they ask (here or in your instructions) that you check with them first, ask clarifying questions or not assume, do that instead: ask everything in one message and wait for their answers before starting.");
   });
 });

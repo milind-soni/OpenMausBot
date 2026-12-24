@@ -49,8 +49,16 @@ export function acceptedSendMatch(
   return { kind: "match", message };
 }
 
+/** The sequencer key of a send to one bot's thread (acceptDirectSend). */
+export const directSendKey = (botId: string, threadId: string, sendId: string): string => `bot:${botId}:${threadId}:${sendId}`;
+
 export class SendSequencer {
   private readonly inFlight = new Map<string, { fingerprint: string; result: Promise<unknown> }>();
+
+  /** A send with this key is being accepted now: a caller that arrives now shares its receipt and adds no line of its own. */
+  pending(key: string): boolean {
+    return this.inFlight.has(key);
+  }
 
   async run<T>(
     key: string | undefined,

@@ -83,8 +83,24 @@ describe("a phone's PUT /api/config", () => {
     // Past the bound the reader drops the connection, whether or not its 400 got out first.
     await put(JSON.stringify({ mistral: { key: "k".repeat(9000) } })).catch(() => {});
     expect((await put(JSON.stringify({ mistral: { key: "k2" } }), "not-paired")).status).toBe(401);
-    expect(patches).toHaveLength(1);
+    for (const key of ["hsk_fixture", ""]) {
+      const patch = { hindsight: { key } };
+      expect((await put(JSON.stringify(patch))).status).toBe(200);
+      expect(patches.at(-1)).toEqual(patch);
+    }
+    expect(patches).toHaveLength(3);
     expect(harness).toEqual([]);
+  });
+
+  it("routes settings to the authenticated harness but keeps mixed credentials on the desktop", async () => {
+    const { harness, put } = await companion(async () => ({ status: 403, body: { error: "only keys" } }));
+    const settings = [{ hindsight: { enabled: true } }, { profile: { aboutMe: "Å" } }, { privacy: { usageData: false } }, { features: { threadTabs: true } }, { imageGen: { provider: null } }, { videoGen: { maxPerTurn: 1 } }];
+    for (const patch of settings) {
+      expect((await put(JSON.stringify(patch, null, 2))).status).toBe(200);
+      expect(harness.at(-1)?.body).toBe(JSON.stringify(patch));
+    }
+    expect((await put(JSON.stringify({ profile: {}, mistral: { key: "fixture" } }))).status).toBe(403);
+    expect(harness).toHaveLength(settings.length);
   });
 
   it("passes the desktop's refusal through", async () => {
@@ -108,7 +124,8 @@ describe("a provider key on the plain LAN listener", () => {
       patches.push(patch);
       return { status: 200, body: { mistral: { configured: true } } };
     }, "lan");
-    for (const [method, path] of [["PUT", "/api/config"], ["PUT", "/api/config?secretStorage=external"], ["POST", "/api/keys/test"],
+    for (const [method, path] of [["POST", "/api/github/sign-in/token"], ["POST", "/api/webhooks"],
+      ["POST", "/api/webhooks/demo/rotate"], ["POST", "/api/bots/demo/bot-api"], ["POST", "/api/bots/demo/bot-api/new-key"], ["PUT", "/api/config"], ["PUT", "/api/config?secretStorage=external"], ["POST", "/api/keys/test"],
       ["POST", "/api/instances/openai-compat"], ["POST", "/api/instances/claude-endpoint"], ["POST", "/api/instances/codex-endpoint"],
       ["PATCH", "/api/instances/claude-0b6c/claude-endpoint"], ["PATCH", "/api/instances/codex-endpoint-0b6c/codex-endpoint"]]) {
       const reply = await send(method, path, key);

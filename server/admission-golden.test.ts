@@ -2,7 +2,7 @@
 // surface's policy changed; pair an intentional change with an update here so the diff says so.
 import { describe, expect, it } from "vitest";
 
-import { admit, roomTurnHolds } from "./admission.ts";
+import { admit, engineAcceptsImageSteer, roomTurnHolds } from "./admission.ts";
 
 describe("admission golden tables", () => {
   it("direct-busy: steers plain text into a capable engine, parks everything else", () => {
@@ -71,10 +71,10 @@ describe("admission golden tables", () => {
   it("room-steer: only the head of a capable room's queue steers", () => {
     const head = { speakerPresent: true, engineCanSteer: true, isQueueHead: true };
     expect(admit("room-steer", head)).toEqual({ action: "steer" });
-    expect(admit("room-steer", { ...head, speakerPresent: false })).toEqual({ action: "queue" });
-    expect(admit("room-steer", { ...head, engineCanSteer: false })).toEqual({ action: "queue" });
+    expect(admit("room-steer", { ...head, speakerPresent: false })).toEqual({ action: "queue", blockedBy: "speaker" });
+    expect(admit("room-steer", { ...head, engineCanSteer: false })).toEqual({ action: "queue", blockedBy: "engine" });
     expect(admit("room-steer", { ...head, isQueueHead: false })).toEqual({ action: "refuse", code: "queue-head-only" });
-    expect(admit("room-steer", { speakerPresent: false, engineCanSteer: false, isQueueHead: false })).toEqual({ action: "queue" });
+    expect(admit("room-steer", { speakerPresent: false, engineCanSteer: false, isQueueHead: false })).toEqual({ action: "queue", blockedBy: "speaker" });
   });
 
   it("room-steer: a line meant for another bot stays queued instead of folding into the speaker", () => {
@@ -90,7 +90,7 @@ describe("admission golden tables", () => {
     expect(admit("room-steer", head)).toEqual({ action: "queue", blockedBy: "images" });
     expect(admit("room-steer", { ...head, isQueueHead: false })).toEqual({ action: "queue", blockedBy: "images" });
     expect(admit("room-steer", { ...head, engineCanSteerImages: true, isQueueHead: false })).toEqual({ action: "refuse", code: "queue-head-only" });
-    expect(admit("room-steer", { ...head, engineCanSteer: false })).toEqual({ action: "queue" });
+    expect(admit("room-steer", { ...head, engineCanSteer: false })).toEqual({ action: "queue", blockedBy: "engine" });
   });
 
   it("guarded: any busy shape refuses guarded_busy; it never queues or steers", () => {
@@ -142,5 +142,19 @@ describe("admission golden tables", () => {
     expect(admit("incident", {}, { threadBusy: true, atCapacity: true, groupTurn: true })).toEqual({ action: "queue", reason: "capacity" });
     expect(admit("incident", {}, { threadBusy: true, groupTurn: true })).toEqual({ action: "queue", reason: "group-turn" });
     expect(admit("incident", {}, { botBusy: true })).toEqual({ action: "start" });
+  });
+});
+
+const steering = (capabilities: { queueing?: boolean; steerImages?: boolean; nativeImageInput?: boolean; steerImagePaths?: boolean }, steer: unknown = () => "steered") =>
+  ({ adapter: { steer, capabilities } });
+
+describe("engineAcceptsImageSteer", () => {
+  it("accepts a picture when the engine delivers image bytes or keeps the saved path", () => {
+    expect(engineAcceptsImageSteer(steering({ queueing: true, steerImages: true, nativeImageInput: true }))).toBe(true);
+    expect(engineAcceptsImageSteer(steering({ queueing: true, steerImagePaths: true }))).toBe(true);
+    expect(engineAcceptsImageSteer(steering({ queueing: true, steerImages: true }))).toBe(false);
+    expect(engineAcceptsImageSteer(steering({ steerImagePaths: true }))).toBe(false);
+    expect(engineAcceptsImageSteer(steering({ queueing: true, steerImagePaths: true }, null))).toBe(false);
+    expect(engineAcceptsImageSteer(undefined)).toBe(false);
   });
 });

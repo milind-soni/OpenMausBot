@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { isOutboundTool } from "../../shared/outbound.ts";
 import { WIDGET_SAMPLES } from "../../shared/widget-samples.ts";
-import { AGENTS_ACTION_TOOLS, AGENTS_TOOL_ALIASES, agentsCallIdentities, agentsCallMember, resolveAgentsCall } from "../../shared/agents-tool-names.ts";
+import { AGENTS_ACTION_TOOLS, AGENTS_TOOL_ALIASES, agentsCallIdentities, agentsCallMember, RENAMED_AGENTS_TOOLS, resolveAgentsCall } from "../../shared/agents-tool-names.ts";
 import { allowsTool } from "../../shared/tool-scope.ts";
 import { isReadOnlyAgentTool } from "../agent-tool-policy.ts";
 import { callTool, type ToolCallContext } from "./agents-call.ts";
@@ -46,9 +46,9 @@ async function run(name: string, args: Json) {
 }
 
 describe("the agents tools' aliases", () => {
-  it("cover every member of every action tool that is not listed under its own name, and nothing else", () => {
+  it("cover every member of every action tool that is not listed under its own name, and every earlier tool name, and nothing else", () => {
     const members = [...new Set(Object.values(AGENTS_ACTION_TOOLS).flatMap((tool) => tool.members))].filter((member) => !LISTED.has(member));
-    expect(Object.keys(AGENTS_TOOL_ALIASES).sort()).toEqual(members.sort());
+    expect(Object.keys(AGENTS_TOOL_ALIASES).sort()).toEqual([...members, ...Object.keys(RENAMED_AGENTS_TOOLS)].sort());
     expect(Object.keys(CALLS).sort()).toEqual(members.sort());
     for (const [alias, { tools }] of Object.entries(AGENTS_TOOL_ALIASES)) {
       expect(LISTED.has(alias), alias).toBe(false);
@@ -82,6 +82,19 @@ describe("the agents tools' aliases", () => {
     expect(resolveAgentsCall("manage_trigger", deleted)).toEqual({ name: "delete_trigger", arguments: { trigger_id: "t-1" } });
     expect(await run("manage_trigger", deleted)).toEqual(await run("delete_trigger", { trigger_id: "t-1" }));
     expect((await run("manage_trigger", { ...deleted, changes: { name: "A" } })).result).toEqual({ text: "delete_trigger takes only trigger_id and for_bot_id.", isError: true });
+  });
+
+  it("answer burst, the swarm tool's earlier name, as swarm, and a selection naming either governs both", async () => {
+    const args = { task: "Research", instructions: "Find when each was founded.", items: ["Acme", "Globex"] };
+    expect(LISTED.has("swarm")).toBe(true);
+    expect(resolveAgentsCall("burst", args)).toEqual({ name: "swarm", arguments: args });
+    expect(await run("burst", args)).toEqual(await run("swarm", args));
+    for (const selector of ["mcp:agents:burst", "mcp:agents:swarm"]) {
+      for (const name of ["burst", "swarm"]) {
+        expect(allowsTool({ deny: [selector] }, { kind: "mcp", server: "agents", name }, args), `${selector} ${name}`).toBe(false);
+        expect(allowsTool({ allow: [selector] }, { kind: "mcp", server: "agents", name }), `${selector} ${name}`).toBe(true);
+      }
+    }
   });
 
   it("run only where the action tool is listed, as the proxy's unknown-tool check sees them", async () => {

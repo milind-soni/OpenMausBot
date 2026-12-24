@@ -54,6 +54,21 @@ describe("configured bot creation", () => {
     expect(f.bodies[1]).not.toHaveProperty("toolScope");
   });
 
+  it("sends app and phone limits in the creation request, never in the later update", async () => {
+    const limited = fixture("ask");
+    limited.draft.patch({ connectorTools: {}, phoneApps: { calendar: "read" } });
+    await createConfiguredBot(limited.draft, limited.request, persistBotUpdate, limited.approvals);
+    expect(limited.bodies[0]).toMatchObject({ settings: { connectorTools: {}, phoneApps: { calendar: "read" } } });
+    expect(limited.bodies[1]).not.toHaveProperty("connectorTools");
+    expect(limited.bodies[1]).not.toHaveProperty("phoneApps");
+    const cleared = fixture("ask");
+    cleared.draft.patch({ connectorTools: null, phoneApps: null });
+    await createConfiguredBot(cleared.draft, cleared.request, persistBotUpdate, cleared.approvals);
+    expect(cleared.bodies[0]).not.toHaveProperty("settings");
+    expect(cleared.bodies[1]).not.toHaveProperty("connectorTools");
+    expect(cleared.bodies[1]).not.toHaveProperty("phoneApps");
+  });
+
   it("keeps the server-completed workspace effort when applying draft settings", async () => {
     const selection = { instanceId: "claude", model: "sonnet", effort: "high" as const };
     const f = fixture("ask", 0, selection);
