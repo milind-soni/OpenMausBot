@@ -60,7 +60,7 @@ export function buildTask(bot: BotRecord, title?: string, projectId?: string, op
     ...(cwd !== undefined ? { cwd } : {}),
     ...(projectId ? { projectId } : {}),
     ...(openedBy ? { openedBy: structuredClone(openedBy) } : {}),
-    ...(replacementApplied ? { replacementApplied: true as const } : {}),
+    ...(replacementApplied && modelSelection ? { replacementApplied: structuredClone(modelSelection) } : {}),
     resumeCursors: {},
     ...(modelSelection && !sameModelSelection(modelSelection, bot.modelSelection) ? { modelSelection: structuredClone(modelSelection) } : {}),
     ...(typeof approvalMode === "string" ? { approvalMode, autoApprove: false, alwaysAllow: [] } : approvalMode ? levelFrom(bot, approvalMode.from) : botLevel(bot)),

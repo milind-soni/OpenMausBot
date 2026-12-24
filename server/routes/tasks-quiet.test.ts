@@ -149,10 +149,11 @@ it("revalidates a prepared task before landing but leaves ordinary retries alone
   expect(prepared.status).toBe(201);
   const { prepared: threadId } = await prepared.json() as { prepared: string };
   valid = false;
+  const originalThread = bot.threadId;
   const refused = await post({ sendId });
   expect(refused.status).toBe(400);
   expect(waiting.has(threadId)).toBe(true);
-  expect(store.bot(bot.id)?.threadId).toBe(bot.threadId);
+  expect(store.bot(bot.id)?.threadId).toBe(originalThread);
   expect((await post({ sendId, replacementModelSelection: selection })).status).toBe(409);
   expect((await post({ sendId, replacementModelSelection: selection })).status).toBe(409);
   valid = true;
@@ -191,7 +192,7 @@ it("replays the creation-time replacement acknowledgment without changing the ta
   valid = true;
 
   const restarted = new Store(() => selection);
-  expect(restarted.taskByThread(bot.id, original.threadId)?.replacementApplied).toBe(true);
+  expect(restarted.taskByThread(bot.id, original.threadId)?.replacementApplied).toEqual(replacement);
   const retryBase = await serve(restarted, {
     newThreadStart: () => ({ modelSelection: stale }),
     checkedModelSelection: (raw) => ({ ok: true, selection: raw as ModelSelection }),
@@ -201,6 +202,12 @@ it("replays the creation-time replacement acknowledgment without changing the ta
   });
   expect(retried.status).toBe(200);
   expect(await retried.json()).toMatchObject({ replacementApplied: true, task: { threadId: original.threadId } });
+  const changed = await fetch(`${retryBase}/api/bots/${bot.id}/tasks`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...body, replacementModelSelection: { ...replacement, variant: "low" } }),
+  });
+  expect(changed.status).toBe(200);
+  expect(await changed.json()).not.toHaveProperty("replacementApplied");
   expect(restarted.taskByThread(bot.id, original.threadId)).toEqual(taskBeforeRetry);
   expect(restarted.bot(bot.id)!.threadId).toBe(activeBeforeRetry);
   expect(restarted.bot(bot.id)!.threadId).toBe(other.threadId);

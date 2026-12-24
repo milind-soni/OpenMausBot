@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { refusalFor } from "../host/bot-access-gate.ts";
 import { approvalModeFor, approvalModeWidens, isApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { threadLinkUrl } from "../../shared/thread-link.ts";
@@ -281,7 +282,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (existing) {
         // The blank chat that made it ahead now sends into it: it opens as the new conversation.
         const landed = body.select !== false && deps.prepared?.threads.land(existing.threadId) ? store.switchTask(bot.id, existing.threadId) : null;
-        return json(res, 200, { ...(existing.replacementApplied ? { replacementApplied: true as const } : {}), bot: publicBot(landed ?? bot), task: wireTask(existing, bot.modelSelection) } satisfies TaskResponse);
+        return json(res, 200, { ...(existing.replacementApplied && isDeepStrictEqual(existing.replacementApplied, body.replacementModelSelection) ? { replacementApplied: true as const } : {}), bot: publicBot(landed ?? bot), task: wireTask(existing, bot.modelSelection) } satisfies TaskResponse);
       }
       let cwd: string | undefined;
       if (body.cwd !== undefined) {

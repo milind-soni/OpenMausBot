@@ -265,6 +265,18 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(pepper().tasks?.find((task) => task.threadId === "made")?.modelSelection).toEqual(picked);
   });
 
+  it("applies a confirmed switch before an explicit approval and a later effort pick", async () => {
+    const first = { instanceId: "codex", model: "gpt-5.6", effort: "high" } as const;
+    const final = { ...first, effort: "low" } as const;
+    openBlank();
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: first, resetApprovalToAsk: true }));
+    flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: { approvalMode: "auto" } }));
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: final }));
+    send("Use Codex");
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+    expect(taskPatchBodies).toEqual([{ modelSelection: first, resetApprovalToAsk: true }, { approvalMode: "auto" }, { modelSelection: final }]);
+  });
+
   it("keeps a confirmed Ask reset when a later effort pick supersedes the held model action", async () => {
     const codex = { instanceId: "codex", model: "gpt-5.6", effort: "high" } as const;
     const final = { ...codex, effort: "low" } as const;
