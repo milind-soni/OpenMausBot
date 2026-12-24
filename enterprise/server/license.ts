@@ -51,13 +51,30 @@ export const claimsSchema = z.object({
   /** When the key was issued, in epoch milliseconds: orders two keys issued the same day, so a seat change made today
    * cannot be undone by putting back this morning's key. */
   iat: z.number().int().nonnegative().optional(),
+  /** How many tenants may have an embedded platform installation on the server (more bots for a tenant already there are
+   * always allowed). Unlike the claims above, a malformed value does not refuse the licence: anything but a whole number
+   * of at least 1 reads as absent, and a licence without it allows one tenant, as no licence does. */
+  tenants: z.number().int().positive().optional().catch(undefined),
 });
 
 export type LicenseClaims = z.infer<typeof claimsSchema>;
 
+/** What an issuer signs: the claims above, with `tenants` checked strictly instead of dropped. */
+const issuedSchema = claimsSchema.extend({ tenants: z.number().int().positive().optional() });
+
+/** Whether a key carries a `tenants` claim that is read as absent because it is malformed, so the operator can be told.
+ * For a key verifyLicenseKey accepted. */
+export function tenantsClaimMalformed(key: string): boolean {
+  try {
+    const raw: unknown = JSON.parse(Buffer.from(key.trim().split(".")[1] ?? "", "base64url").toString("utf8"));
+    const value: unknown = raw && typeof raw === "object" ? Reflect.get(raw, "tenants") : undefined;
+    return value !== undefined && !issuedSchema.shape.tenants.safeParse(value).success;
+  } catch { return false; }
+}
+
 /** The claims as a server will read them, or an error naming the first problem: what an issuer checks before it signs. */
 export function validateClaims(claims: unknown): LicenseClaims {
-  const result = claimsSchema.safeParse(claims);
+  const result = issuedSchema.safeParse(claims);
   if (!result.success) throw new Error(`licence claims are malformed (${result.error.issues[0]?.path.join(".") || "claims"}: ${result.error.issues[0]?.message ?? "invalid"})`);
   return result.data;
 }
@@ -110,7 +127,7 @@ export function verifyLicenseKey(
 
 /** Issue a key; the private JWK never enters the repo. */
 export function issueLicenseKey(claims: LicenseClaims, privateJwk: JsonWebKeyInput["key"]): string {
-  const claimsPart = Buffer.from(JSON.stringify(claimsSchema.parse(claims)), "utf8").toString("base64url");
+  const claimsPart = Buffer.from(JSON.stringify(issuedSchema.parse(claims)), "utf8").toString("base64url");
   const signature = sign(null, Buffer.from(claimsPart, "utf8"), createPrivateKey({ key: privateJwk, format: "jwk" }));
   return `${PREFIX}.${claimsPart}.${signature.toString("base64url")}`;
 }

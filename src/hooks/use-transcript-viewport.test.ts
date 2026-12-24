@@ -86,6 +86,7 @@ import { useTranscriptViewport } from "./use-transcript-viewport";
 import { TRANSCRIPT_WINDOW_MAX, TRANSCRIPT_WINDOW_STEP } from "@/lib/transcript-window";
 import { forgetTranscriptPositions } from "@/lib/transcript-follow";
 import { noteLiveReplyEvent, resetLiveReplies } from "@/state/live-reply";
+import { keepReadingPlaceFor } from "@/lib/drafts";
 import type { RuntimeEvent } from "../../shared/runtime-events";
 
 type Row = { id: string; role?: "user" | "bot" };
@@ -133,7 +134,8 @@ let scroller: Scroller;
 let frames: FrameRequestCallback[];
 let keyListeners: Set<(event: Partial<KeyboardEvent>) => void>;
 let observers: number;
-let resized: (() => void)[];
+let resized: ((entries?: unknown[]) => void)[];
+let observed: unknown[];
 let dispatched: unknown[];
 let intersections: ((entries: { isIntersecting: boolean }[]) => void)[];
 
@@ -192,6 +194,7 @@ beforeEach(() => {
   keyListeners = new Set();
   observers = 0;
   resized = [];
+  observed = [];
   dispatched = [];
   intersections = [];
   forgetTranscriptPositions();
@@ -207,11 +210,13 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => { frames.push(frame); return requested.push(frame); });
   vi.stubGlobal("cancelAnimationFrame", (id: number) => { frames = frames.filter((frame) => frame !== requested[id - 1]); });
   vi.stubGlobal("ResizeObserver", class {
-    constructor(callback: () => void) {
+    constructor(callback: (entries: unknown[]) => void) {
       observers++;
-      resized.push(callback);
+      resized.push((entries: unknown[] = []) => callback(entries));
     }
-    observe() {}
+    observe(target: unknown) {
+      observed.push(target);
+    }
     disconnect() {}
   });
   vi.stubGlobal("IntersectionObserver", class {
@@ -855,6 +860,10 @@ describe("a long conversation read from its end to its start and back", () => {
 });
 
 describe("following a reply and coming back to a conversation", () => {
+  /** What a ResizeObserver reports: the transcript's or the scroller's new box. */
+  const relayout = (entries: { target: unknown; contentRect: { width: number; height: number } }[]) => {
+    for (const callback of resized) callback(entries);
+  };
   const readUpTo = (view: ReturnType<typeof mount>, scrollTop: number) => {
     view.act(() => view.current.scrollHandlers.onWheel({ deltaY: -40 } as never));
     view.act(() => {
@@ -900,6 +909,29 @@ describe("following a reply and coming back to a conversation", () => {
     expect(scroller.scrollTop).toBe(scroller.bottom);
   });
 
+  it("keeps the reader's place when they send from the Cite card", () => {
+    const view = mount({ messages: rows(60) });
+    readUpTo(view, 300);
+    keepReadingPlaceFor("cited");
+    view.rerender({ messages: [...rows(60), { id: "optimistic-cited", role: "user" }] });
+    expect(view.current.following).toBe(false);
+    expect(scroller.scrollTop).toBe(300);
+  });
+
+  it("lets go of the end for a Cite-card send from a reader still following but scrolled off it", () => {
+    const view = mount({ messages: rows(60) });
+    expect(view.current.following).toBe(true);
+    view.act(() => {
+      scroller.scrollTop = 300;
+      view.current.scrollHandlers.onScroll();
+    });
+    expect(view.current.following, "a scroll alone does not let go of the end").toBe(true);
+    keepReadingPlaceFor("cited-off-end");
+    view.rerender({ messages: [...rows(60), { id: "optimistic-cited-off-end", role: "user" }] });
+    expect(view.current.following).toBe(false);
+    expect(scroller.scrollTop).toBe(300);
+  });
+
   it("does not follow a message someone else sent while the reader is up the page", () => {
     const view = mount({ messages: rows(60) });
     readUpTo(view, 300);
@@ -943,6 +975,50 @@ describe("following a reply and coming back to a conversation", () => {
     grow();
     expect(scroller.calls.length - calls, "the reader scrolled up: growth leaves them where they are").toBe(0);
     expect(scroller.scrollTop).toBe(100);
+  });
+
+  it("keeps a reader at the end there when a pane opening beside the chat narrows and lengthens the transcript", () => {
+    const view = mount({ messages: rows(30) });
+    const transcript = {};
+    relayout([{ target: transcript, contentRect: { width: 720, height: 1500 } }, { target: scroller, contentRect: { width: 960, height: 400 } }]);
+    // A grab of the scrollbar already at the bottom lets go of following but leaves the reader at the end.
+    view.act(() => view.current.scrollHandlers.onPointerDown({ target: scroller, nativeEvent: { offsetX: 404 } } as never));
+    expect(view.current.following).toBe(false);
+    expect(view.current.atLatest).toBe(true);
+
+    scroller.extra = 300;
+    view.act(() => relayout([{ target: transcript, contentRect: { width: 560, height: 1800 } }]));
+    expect(scroller.scrollTop, "the rewrapped rows stay pinned to the end").toBe(scroller.bottom);
+    expect(view.current.atLatest).toBe(true);
+
+    readUpTo(view, 100);
+    scroller.extra = 360;
+    view.act(() => relayout([{ target: transcript, contentRect: { width: 500, height: 1860 } }]));
+    expect(scroller.scrollTop, "a reader up the page stays where they are").toBe(100);
+  });
+
+  it("leaves a reader who stopped a chase short of the end where they are when the layout changes", () => {
+    const view = mount({ messages: rows(30) });
+    const transcript = {};
+    relayout([{ target: transcript, contentRect: { width: 720, height: 1500 } }, { target: scroller, contentRect: { width: 960, height: 400 } }]);
+    // Still chasing a reply up from below the end, the reader flicks up before any scroll event lands.
+    scroller.scrollTop = scroller.bottom - 200;
+    view.act(() => view.current.scrollHandlers.onWheel({ deltaY: -40 } as never));
+    expect(view.current.following).toBe(false);
+
+    scroller.extra = 300;
+    view.act(() => relayout([{ target: transcript, contentRect: { width: 560, height: 1800 } }]));
+    expect(scroller.scrollTop).toBe(scroller.bottom - 300 - 200);
+  });
+
+  it("keeps a following transcript at its end when only the scroller around it changes size", () => {
+    const view = mount({ messages: rows(30) });
+    expect(observed, "the scroller is watched, not only the rows in it").toContain(scroller);
+    relayout([{ target: scroller, contentRect: { width: 960, height: 400 } }]);
+    expect(view.current.following).toBe(true);
+    scroller.clientHeight = 340;
+    view.act(() => relayout([{ target: scroller, contentRect: { width: 720, height: 340 } }]));
+    expect(scroller.scrollTop).toBe(scroller.bottom);
   });
 
   const takeovers: Array<[string, (view: ReturnType<typeof mount>) => void]> = [

@@ -80,6 +80,7 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
     child = spawn(process.execPath, [join(ROOT, "server/index.ts")], {
       cwd: ROOT,
       env: {
+        ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
         PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
         HOME: home, USERPROFILE: home, OMB_DATA_DIR: data, TEMP: home, TMP: home, TMPDIR: home,
         OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1),
@@ -128,10 +129,11 @@ describe("a cloud computer goes to sleep after use and wakes on the next", () =>
           row.name = body.name;
           return send(200, { ok: true, box: row });
         }
+        // A computer starting or waking is ready by the first look: the server's next look is 2.5 s later
+        // (boat.ts waitReady), which every wake here would otherwise wait out.
         if (!verb && req.method === "GET") {
-          const seen = { ...row };
           if (row.state === "provisioning" || row.state === "resuming") row.state = "ready";
-          return send(200, { ok: true, box: seen });
+          return send(200, { ok: true, box: { ...row } });
         }
         if (verb === "resume" && req.method === "POST") {
           row.state = "resuming";

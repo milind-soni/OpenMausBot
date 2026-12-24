@@ -6,7 +6,8 @@ import { initialState, type Bot } from "@/state/store";
 import { PinnedBotRoster } from "./PinnedCircleThreads";
 import type { BotRowProps } from "./Sidebar";
 
-vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => true }));
+const prefs = vi.hoisted(() => ({ showThreads: true }));
+vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => prefs.showThreads }));
 vi.mock("./Avatar", () => ({ BotAvatar: () => null }));
 vi.mock("./Sidebar", () => ({ BotListItem: () => null, BotThreadList: () => null }));
 
@@ -19,10 +20,10 @@ const bots = ["Atlas", "Beacon", "Comet"].map((name): Bot => ({
 }));
 let host: HTMLDivElement;
 let root: Root;
-function render(query = "", reveal: BotRowProps["reveal"] = null) {
+function render(query = "", reveal: BotRowProps["reveal"] = null, selectedId?: string) {
   act(() => root.render(createElement(PinnedBotRoster, {
     bots, density: "comfortable", circles: true, listItem: () => null,
-    row: (bot): BotRowProps => ({ bot, selected: false, deleting: false, mascotMotion: null,
+    row: (bot): BotRowProps => ({ bot, selected: bot.id === selectedId, deleting: false, mascotMotion: null,
       reveal: bot.tasks?.some(task => task.threadId === reveal?.threadId) ? reveal : null,
       pendingQueued: initialState.pendingQueued, instances: [], liveCall: null,
       locale: "en", density: "comfortable", query, dispatch: vi.fn(), onMenu: vi.fn() }),
@@ -41,7 +42,7 @@ beforeEach(() => {
   host = document.createElement("div");
   root = createRoot(host);
 });
-afterEach(() => { act(() => root.unmount()); vi.restoreAllMocks(); });
+afterEach(() => { act(() => root.unmount()); vi.restoreAllMocks(); prefs.showThreads = true; });
 
 it("switches within a row and across rows, then closes the last panel", () => {
   render();
@@ -65,4 +66,18 @@ it("shows one search match, restores the manual choice, and switches rows on rev
   expectOpen("Beacon");
   render("", { threadId: "Comet-1", nonce: 1 });
   expectOpen("Comet");
+});
+
+it("marks the selected circle with the soft row surface, never a hard accent ring", () => {
+  render("", null, "Beacon");
+  const tile = (id: string) => host.querySelector<HTMLButtonElement>(`[data-sidebar-pinned-circle="${id}"]`)!;
+  expect(tile("Beacon").getAttribute("aria-current")).toBe("page");
+  expect(tile("Beacon").className.split(" ")).toContain("bg-raised");
+  expect(tile("Atlas").className.split(" ")).not.toContain("bg-raised");
+  expect(host.querySelector(".ring-2, .ring-accent")).toBeNull();
+  render("", { threadId: "Beacon-1", nonce: 1 }, "Beacon");
+  expect(tile("Beacon").className.split(" ")).not.toContain("bg-raised");
+  prefs.showThreads = false;
+  render("", { threadId: "Beacon-1", nonce: 1 }, "Beacon");
+  expect(tile("Beacon").className.split(" ")).toContain("bg-raised");
 });

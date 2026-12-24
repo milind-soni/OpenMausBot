@@ -15,7 +15,7 @@ const AUDIO = { isMainFrame: true, mediaTypes: ["audio"] };
 const mainSource = readFileSync(new URL("./main.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 // The real handlers and environments authority, with main's dialog replaced by `ctx.answer` ("allow", "deny" or null).
-function harness(envState) {
+function harness(envState, extra = {}) {
   const mainContents = { getURL: () => "" };
   const ctx = { state: envState, main: mainContents, answer: null, asked: [], cloud: null, restoring: null };
   const handlers = appPermissionHandlers({
@@ -34,6 +34,7 @@ function harness(envState) {
         if (ctx.answer === "allow" && env?.origin === origin) ctx.state = environments.withMicrophone(ctx.state, env.id);
       });
     },
+    ...extra,
   });
   const request = (url, details = AUDIO, contents = mainContents, permission = "media") =>
     new Promise((resolve) => handlers.request(contents, permission, resolve, { requestingUrl: url, ...details }));
@@ -92,6 +93,41 @@ test("once allowed, the active server hears the microphone: main frame, main win
   assert.equal(await h.request(`${VPS}/`, AUDIO, h.mainContents, "camera"), false, "never another permission");
 });
 
+// macOS lists an app under Microphone only once it has asked, and Chromium refuses the microphone without that grant
+// (web_contents_permission_helper.cc, Electron 43.8.13): a grant macOS has not given yet is asked for before it is answered.
+test("asks macOS for this app's microphone before answering a grant macOS has not granted yet", async () => {
+  const asked = [];
+  const unasked = harness(environments.withMicrophone(viewing("vps"), "vps"), {
+    systemMicrophone: () => "not-determined",
+    askSystemMicrophone: () => { asked.push("microphone"); return Promise.resolve(true); },
+  });
+  assert.equal(await unasked.request(`${VPS}/chat`), true, "granted once macOS has been asked");
+  assert.deepEqual(asked, ["microphone"]);
+
+  const again = [];
+  const granted = harness(environments.withMicrophone(viewing("vps"), "vps"), {
+    systemMicrophone: () => "granted",
+    askSystemMicrophone: () => { again.push("microphone"); return Promise.resolve(true); },
+  });
+  assert.equal(await granted.request(`${VPS}/chat`), true);
+  assert.deepEqual(again, [], "macOS already granted it: nothing to ask");
+
+  const refused = [];
+  const other = harness(viewing("other"), {
+    systemMicrophone: () => "not-determined",
+    askSystemMicrophone: () => { refused.push("microphone"); return Promise.resolve(true); },
+  });
+  assert.equal(await other.request(`${VPS}/chat`), false, "another server's page");
+  assert.equal(await other.request(`${VPS}/chat`, { isMainFrame: true, mediaTypes: ["video"] }), false, "the camera");
+  assert.deepEqual(refused, [], "a refusal never asks the computer");
+
+  const failing = harness(environments.withMicrophone(viewing("vps"), "vps"), {
+    systemMicrophone: () => "not-determined",
+    askSystemMicrophone: () => Promise.reject(new Error("no prompt here")),
+  });
+  assert.equal(await failing.request(`${VPS}/chat`), true, "a prompt that fails never refuses what this app allows");
+});
+
 test("the answer belongs to one server: no carry-over on a switch, and forgetting takes it back", async () => {
   const h = harness(viewing("vps"));
   h.ctx.answer = "allow";
@@ -115,6 +151,18 @@ test("a switch while the dialog is open refuses the waiting request", async () =
   h.ctx.answer = "allow";
   h.ctx.beforeAnswer = () => { h.ctx.state = environments.withActive(h.ctx.state, "other"); };
   assert.equal(await h.request(`${VPS}/`), false);
+});
+
+test("a switch while macOS is asking for the microphone refuses the waiting request", async () => {
+  let finishSystemPrompt;
+  const h = harness(environments.withMicrophone(viewing("vps"), "vps"), {
+    systemMicrophone: () => "not-determined",
+    askSystemMicrophone: () => new Promise((resolve) => { finishSystemPrompt = resolve; }),
+  });
+  const pending = h.request(`${VPS}/chat`);
+  h.ctx.state = environments.withActive(h.ctx.state, "other");
+  finishSystemPrompt(true);
+  assert.equal(await pending, false);
 });
 
 test("the Cloud opened as the active server waits for its sign-in to restore instead of asking (the review's repro)", async () => {

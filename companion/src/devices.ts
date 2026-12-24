@@ -388,6 +388,7 @@ export class DeviceRegistry {
         expiresAt: window.expiresAt,
         result,
       };
+      if (this.replayExpiryTimer) clearTimeout(this.replayExpiryTimer);
       this.replayExpiryTimer = setTimeout(
         () => this.clearReplay(),
         Math.max(0, window.expiresAt - Date.now()),

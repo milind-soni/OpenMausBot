@@ -32,7 +32,7 @@ function render(cloudAdd: AppState["cloudAdd"], ogb?: unknown): { opened: Return
 
 afterEach(() => { delete (window as { ogb?: unknown }).ogb; vi.unstubAllGlobals(); });
 
-it("in a browser, Try Cloud opens the Cloud website's checkout in the same tap, counts it and leaves nothing waiting", () => {
+it("in a browser, Run bots 24/7 opens the Cloud website's checkout in the same tap, counts it and leaves nothing waiting", () => {
   const { opened, done } = render({ source: "app_onboarding" });
   try {
     expect(opened).toHaveBeenCalledExactlyOnceWith("https://cloud.openmausbot.com/pro/buy?src=app_onboarding", "_blank", "noopener,noreferrer");

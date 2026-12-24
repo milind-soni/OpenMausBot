@@ -1,8 +1,8 @@
 // Security: local files and videos load only after an explicit action, through the server's exact-message file
 // authorization.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { ChevronDown, ChevronUp, Download, Film, LoaderCircle, Music, Play, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Download, Film, LoaderCircle, Maximize2, Music, PanelRight, Play, X } from "lucide-react";
 import { attachmentBasename, PREVIEW_MAX_BYTES, type TranscriptFileAttachment, type TranscriptImageAttachment } from "@/lib/composer-attachments";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -18,13 +18,22 @@ import {
   type MessageAttachmentContext,
   type PreviewImage,
 } from "./AttachmentPreview";
+import { ELEVATED_CARD } from "./elevated";
 import { useRevealOriginalMenu } from "./RevealOriginalMenu";
 import { WhatChangedButton } from "./WhatChangedButton";
 import { useEditSources } from "@/lib/use-edit-sources";
+import { claimVideo, ensureVideo, hostVideo, lastStill, openingVideo, requestPlay, shownIn, useVideoEntry, videoEntry } from "./media-pane/media-element";
+import { speaker } from "@/lib/tts";
+import { videoKey } from "./media-pane/media-item";
+import { loadMediaPane, useBesideFits, useMediaBesideChat } from "./media-pane/open-media";
+import { resolvePreviewQueue, useTranscriptImageQueue } from "./image-preview-queue-context";
 
 export interface GalleryFile extends TranscriptFileAttachment {
   linked?: boolean;
   shownPath?: string;
+  /** Security: the message that holds this file, when the gallery draws the files of several. The server authorizes
+   * each file against its own message only. */
+  message?: MessageAttachmentContext;
 }
 
 type MarkdownNode = {
@@ -257,97 +266,169 @@ export function previewTooLarge(bytes: number): Error {
   return Object.assign(new Error(message), { code: "file_too_large" });
 }
 
-export function VideoAttachment({ file, message }: { file: GalleryFile; message: MessageAttachmentContext }) {
-  const [preview, setPreview] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [tooLarge, setTooLarge] = useState(false);
-  const request = useRef<AbortController | null>(null);
-  const playButton = useRef<HTMLButtonElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  useEffect(() => () => request.current?.abort(), []);
-  useEffect(() => {
-    if (preview) videoRef.current?.focus();
-    return () => { if (preview?.startsWith("blob:")) URL.revokeObjectURL(preview); };
-  }, [preview]);
+const CORNER_BUTTON = "flex size-7 items-center justify-center rounded-full bg-panel/90 text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
 
-  const load = async () => {
-    if (request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setLoading(true);
-    setError("");
-    setPreview(null);
-    try {
-      const source = await loadMessageVideo(file, message, controller.signal);
-      if (!controller.signal.aborted) setPreview(typeof source === "string" ? source : URL.createObjectURL(source));
-    } catch (reason) {
-      if (!controller.signal.aborted) {
-        setError(reason instanceof Error ? reason.message : t("attach.videoUnavailable"));
-        setTooLarge((reason as { code?: unknown } | null)?.code === "file_too_large");
-      }
-    } finally {
-      if (!controller.signal.aborted) setLoading(false);
-      if (request.current === controller) request.current = null;
-    }
+/**
+ * A clip in a message. Nothing loads until the person asks (security: see the top of this file). Clicking the card opens
+ * the clip beside the chat (or in full view), playing; the small play button plays it here instead. A paused clip
+ * scrolled well out of view gives back its decoder, keeping its place for the next play.
+ *
+ * `firstFrame`, the link a clip a bot made streams from, shows its first frame before any click in the same element
+ * that then plays. `bare` fills its parent (a media card's tile) without the card's frame and file line.
+ */
+export function VideoAttachment({ file, message, firstFrame, bare = false }: { file: GalleryFile; message: MessageAttachmentContext; firstFrame?: string; bare?: boolean }) {
+  const key = videoKey(message, file.path);
+  const entry = useVideoEntry(key);
+  const [inline, setInline] = useState(false);
+  // A first frame shown on its own is a picture until the person plays it.
+  const [touched, setTouched] = useState(false);
+  const focusVideo = useRef(false);
+  const card = useRef<HTMLDivElement>(null);
+  const slot = useRef<HTMLDivElement>(null);
+  const playButton = useRef<HTMLButtonElement>(null);
+  const besideChat = useMediaBesideChat();
+  const besideFits = useBesideFits(card);
+  const hostedHere = Boolean(entry && slot.current && shownIn(entry) === slot.current);
+  const elsewhere = Boolean(entry && entry.hosts.length > 0 && !hostedHere);
+
+  useLayoutEffect(() => {
+    if (!inline || !slot.current || !videoEntry(key)) return;
+    const unhost = hostVideo(key, slot.current, "card");
+    if (focusVideo.current) { focusVideo.current = false; videoEntry(key)?.video.focus({ preventScroll: true }); }
+    return unhost;
+  }, [inline, key, entry === undefined]);
+  useEffect(() => { if (inline && !entry) setInline(false); }, [inline, entry]);
+  // Remembered, so a clip paused (or handed back here) after it scrolled away still goes once idle.
+  const offScreen = useRef(false);
+  const releaseIfIdle = useCallback(() => {
+    const now = videoEntry(key);
+    if (offScreen.current && now && now.video.paused && !now.playWhenReady && now.hosts.length === 1 && now.hosts[0].container === slot.current) setInline(false);
+  }, [key]);
+  useEffect(() => {
+    const element = card.current;
+    if (!element || typeof IntersectionObserver !== "function") return;
+    const watch = new IntersectionObserver(([seen]) => {
+      offScreen.current = !seen?.isIntersecting;
+      releaseIfIdle();
+      if (!offScreen.current) showFirstFrame();
+    }, { rootMargin: "600px 0px" });
+    watch.observe(element);
+    return () => watch.disconnect();
+    // showFirstFrame reads only the link and the clip's key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [releaseIfIdle, firstFrame]);
+  useEffect(releaseIfIdle, [releaseIfIdle, entry?.playing, entry?.playWhenReady, entry?.hosts]);
+
+  // #t asks for a frame just past the start, which Chromium and WebKit paint once the metadata is in.
+  const showFirstFrame = () => {
+    if (!firstFrame || videoEntry(key)) return;
+    const link = firstFrame.includes("#") ? firstFrame : `${firstFrame}#t=0.1`;
+    ensureVideo(key, file, message, () => Promise.resolve(link));
+    setInline(true);
+  };
+  const load = () => ensureVideo(key, file, message, firstFrame ? () => Promise.resolve(firstFrame) : loadMessageVideo);
+  const start = () => { load(); requestPlay(key); };
+  const playHere = () => {
+    setTouched(true);
+    start();
+    focusVideo.current = true;
+    // It played here before going beside: take it back now.
+    if (inline) claimVideo(key, "card");
+    setInline(true);
+  };
+  const openElsewhere = (opener: HTMLElement, full: boolean, play: boolean) => {
+    const opening = { kind: "video" as const, file, message, poster: lastStill(key) };
+    const playing = entry ? !entry.video.paused : false;
+    openingVideo(key);
+    if (!besideChat(opening, opener, full)) { playHere(); return; }
+    if (play && !playing) start();
+    else load();
+    // The pane may already be open on this clip.
+    claimVideo(key, "viewer");
   };
   const close = () => {
-    request.current?.abort();
-    request.current = null;
-    setLoading(false);
-    setPreview(null);
-    setError("");
-    setTooLarge(false);
+    videoEntry(key)?.video.pause();
+    setTouched(false);
+    setInline(Boolean(firstFrame));
     requestAnimationFrame(() => playButton.current?.focus());
   };
 
+  const still = lastStill(key);
+  // Covered: the clip is not playing in this card (it is elsewhere, or it is only showing its first frame here).
+  const cover = !hostedHere || (Boolean(firstFrame) && !touched && !entry?.playing);
+  const framed = Boolean(still) || (hostedHere && entry?.status === "ready");
+  const failed = entry?.status === "error";
+  const loading = entry?.status === "loading" && (hostedHere || inline);
+  const label = failed && !entry?.tooLarge ? t("chat.retry") : elsewhere ? t("media.inViewer") : t("media.openVideo");
   return (
-    <div className="min-w-0 overflow-hidden rounded-xl border border-hairline/40 bg-inset/40">
-      <div className="relative flex aspect-[4/3] items-center justify-center bg-inset">
-        {preview && error ? (
-          <div className="flex size-full flex-col items-center justify-center gap-2 p-3 text-center">
+    <div ref={card} className={cn("min-w-0 overflow-hidden", bare ? "absolute inset-0 flex flex-col" : "rounded-xl border border-hairline/40 bg-inset/40")} onPointerEnter={() => { if (!entry) loadMediaPane().catch(() => undefined); }}>
+      <div className={cn("relative flex items-center justify-center overflow-hidden", bare ? "min-h-0 flex-1" : "aspect-[4/3] bg-inset")}>
+        {still && !hostedHere && <img src={still} alt="" aria-hidden="true" draggable={false} className="pointer-events-none absolute inset-0 m-auto max-h-full max-w-full object-contain" />}
+        <div ref={slot} className={cn("relative flex size-full items-center justify-center", !hostedHere && "hidden")} />
+        {loading && !still && (
+          <div role="status" className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-[12px] text-ink-secondary">
+            <LoaderCircle size={20} className="animate-spin motion-reduce:animate-none" /> {t("attach.videoLoading")}
+          </div>
+        )}
+        {failed && entry?.undecodable && entry.source ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-inset p-3 text-center">
             <Film size={24} className="text-ink-tertiary" aria-hidden="true" />
-            <p role="alert" className="text-[12px] text-ink-secondary">{error}</p>
-            <a href={preview} download={file.name} aria-label={t("attach.downloadAria", { name: file.name })}
+            <p role="alert" className="text-[12px] text-ink-secondary">{entry.error}</p>
+            <a href={entry.source} download={file.name} aria-label={t("attach.downloadAria", { name: file.name })}
               className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-accent-text hover:bg-ink/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
               <Download size={14} aria-hidden="true" />{t("attach.download")}
             </a>
           </div>
-        ) : preview ? (
-          <video
-            ref={videoRef}
-            src={preview}
-            tabIndex={0}
-            controls
-            playsInline
-            preload="metadata"
-            aria-label={t("attach.previewVideo", { name: file.name })}
-            className="max-h-full max-w-full"
-            onError={() => setError(t("attach.videoUnavailable"))}
-          />
-        ) : (
+        ) : (cover || failed) && (
           <button
-            ref={playButton}
             type="button"
-            disabled={loading || tooLarge}
-            onClick={() => void load()}
-            aria-label={t("attach.previewVideo", { name: file.name })}
-            className={`flex size-full flex-col items-center justify-center gap-2 p-3 text-center text-ink-secondary transition-colors hover:bg-raised/60 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 ${tooLarge ? "disabled:cursor-default" : "disabled:cursor-wait"} disabled:hover:bg-transparent`}
+            disabled={Boolean(entry?.tooLarge)}
+            onClick={(event) => {
+              if (failed) { ensureVideo(key, file, message, loadMessageVideo); return; }
+              openElsewhere(event.currentTarget, false, true);
+            }}
+            aria-label={failed ? t("chat.retry") : t("media.openVideoAria", { name: file.name })}
+            className={cn(
+              "absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:cursor-default",
+              framed ? "bg-black/20 text-white hover:bg-black/30" : "text-ink-secondary hover:bg-raised/60 hover:text-ink",
+            )}
           >
-            {loading ? <LoaderCircle size={24} className="animate-spin" /> : <Play size={24} />}
-            <span className="text-[12px]">{loading ? t("attach.videoLoading") : error && !tooLarge ? t("chat.retry") : t("attach.loadVideo")}</span>
-            {!error && !loading && <span className="text-[11px]">{t("attach.videoHintStreams")}</span>}
+            <span className={cn("flex size-11 items-center justify-center rounded-full", framed ? "bg-black/45" : "bg-panel/80")}><Play size={20} fill="currentColor" aria-hidden="true" /></span>
+            <span className="text-[12px] font-medium [text-shadow:0_1px_2px_rgb(0_0_0/0.25)]">{label}</span>
+            {!failed && !elsewhere && !framed && <span className="text-[11px]">{t("attach.videoHintStreams")}</span>}
           </button>
         )}
-        {(preview || loading || error) && (
-          <button type="button" aria-label={t("attach.closeVideo")} onClick={close} className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-panel/90 text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
-            <X size={14} />
+        {cover && !failed && !entry?.undecodable && (
+          <button ref={playButton} type="button" aria-label={t("media.playHereAria", { name: file.name })} title={t("media.playHere")} onClick={playHere}
+            className="absolute bottom-2 start-2 flex h-7 items-center gap-1 rounded-full bg-panel/90 ps-2 pe-2.5 text-[11px] text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
+            <Play size={11} fill="currentColor" aria-hidden="true" /> {t("media.playHere")}
           </button>
         )}
-        {!preview && !loading && <Film size={13} className="pointer-events-none absolute left-2 top-2 text-ink-secondary/50" />}
+        <div className="absolute end-2 top-2 z-10 flex items-center gap-1">
+          {!entry?.tooLarge && !entry?.undecodable && (
+            <>
+              {besideFits && (
+                <button type="button" aria-label={t("media.openBesideAria", { name: file.name })} title={t("media.showBeside")} onClick={(event) => openElsewhere(event.currentTarget, false, false)}
+                  className={CORNER_BUTTON}>
+                  <PanelRight size={14} />
+                </button>
+              )}
+              <button type="button" aria-label={t("media.fullViewAria", { name: file.name })} title={t("media.fullView")} onClick={(event) => openElsewhere(event.currentTarget, true, false)}
+                className={CORNER_BUTTON}>
+                <Maximize2 size={13} />
+              </button>
+            </>
+          )}
+          {!cover && (
+            <button type="button" aria-label={t("attach.closeVideo")} onClick={close} className={CORNER_BUTTON}>
+              <X size={14} />
+            </button>
+          )}
+        </div>
+        {!framed && cover && <Film size={13} className="pointer-events-none absolute start-2 top-2 text-ink-secondary/50" />}
       </div>
-      {error && !preview && <p role="alert" className="px-3 py-2 text-[11px] text-danger">{error}</p>}
-      <AttachedFileChip file={file} linked={file.linked} message={message} className="max-w-none rounded-none border-0 border-t border-hairline/30 bg-transparent" />
+      {failed && !entry?.undecodable && <p role="alert" className="px-3 py-2 text-[11px] text-danger">{entry?.error}</p>}
+      {!bare && <AttachedFileChip file={file} linked={file.linked} message={message} className="max-w-none rounded-none border-0 border-t border-hairline/30 bg-transparent" />}
     </div>
   );
 }
@@ -411,7 +492,10 @@ function AudioAttachment({ file, message }: { file: GalleryFile; message: Messag
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  // A sound file is one more voice in the chat: playing it pauses a clip, a voice note or read-aloud, and they pause it.
+  const releaseVoice = useRef<(() => void) | null>(null);
+  const giveBackVoice = () => { releaseVoice.current?.(); releaseVoice.current = null; };
+  useEffect(() => () => { request.current?.abort(); releaseVoice.current?.(); }, []);
   useEffect(() => () => { if (src?.startsWith("blob:")) URL.revokeObjectURL(src); }, [src]);
 
   const load = async () => {
@@ -445,7 +529,7 @@ function AudioAttachment({ file, message }: { file: GalleryFile; message: Messag
         {src && <a href={src} download={file.name} aria-label={t("attach.saveAria", { name: file.name })} title={t("attach.saveAria", { name: file.name })}
           className="shrink-0 rounded-lg p-1 text-ink-secondary hover:bg-raised hover:text-ink"><Download size={14} /></a>}
       </div>
-      {src && !error && <audio src={src} controls autoPlay preload="metadata" aria-label={t("attach.previewAudio", { name: file.name })} onError={() => { setSrc(null); setError(t("attach.audioUnavailable")); }} className="h-9 w-full" />}
+      {src && !error && <audio src={src} controls autoPlay preload="metadata" onPlay={(event) => { const audio = event.currentTarget; giveBackVoice(); releaseVoice.current = speaker.claimExternalVoice(() => audio.pause()); }} onPause={giveBackVoice} onEnded={giveBackVoice} aria-label={t("attach.previewAudio", { name: file.name })} onError={() => { setSrc(null); setError(t("attach.audioUnavailable")); }} className="h-9 w-full" />}
       {error && <p role="alert" className="text-[11px] text-danger">{error}</p>}
     </div>
   );
@@ -458,17 +542,33 @@ type GalleryItem = { key: string; source?: string } & (
 
 const BENEATH_LIMIT = 6;
 
-export function AttachmentGallery({ images = [], files = [], originals, message, eager = false, beneath = false, className }: {
+export function AttachedFilesCard({ threadId, messages, eager }: { threadId: string; messages: ReadonlyArray<{ id: string; attachments?: readonly MessageAttachmentEntry[] }>; eager?: boolean }) {
+  const all = useMemo(() => {
+    const parts = messages.map((message) => ({ ...splitMessageAttachments(message.attachments), message: { threadId, messageId: message.id } }));
+    return {
+      images: parts.flatMap((part) => part.images),
+      files: parts.flatMap((part) => part.files.map((file) => ({ ...file, message: part.message }))),
+      originals: Object.assign({}, ...parts.map((part) => part.originals)) as AttachmentOriginals,
+    };
+  }, [threadId, messages]);
+  return <AttachmentGallery {...all} message={{ threadId, messageId: messages[0]!.id }} eager={eager} beneath card />;
+}
+
+export function AttachmentGallery({ images = [], files = [], originals, message, wholePictures, eager = false, beneath = false, card = false, className }: {
   images?: Array<string | TranscriptImageAttachment>;
   files?: GalleryFile[];
   originals?: AttachmentOriginals;
   message?: MessageAttachmentContext;
+  /** Pictures shown whole, in their own shape: the browser picks' pictures the message names. */
+  wholePictures?: ReadonlySet<string>;
   eager?: boolean;
   beneath?: boolean;
+  /** With `beneath`: everything sits in one card under its count. */
+  card?: boolean;
   className?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [selected, setSelected] = useState<PreviewImage | null>(null);
+  const [dialogQueue, setDialogQueue] = useState<{ images: PreviewImage[]; initialIndex: number } | null>(null);
   const items = useMemo(() => {
     const seen = new Set<string>();
     const result: GalleryItem[] = [];
@@ -496,6 +596,8 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
   }, [images, files, originals, message]);
   const reveal = useRevealOriginalMenu();
   const edits = useEditSources(message, files);
+  const besideChat = useMediaBesideChat();
+  const transcriptQueue = useTranscriptImageQueue();
   if (!items.length) return null;
   const limit = beneath ? BENEATH_LIMIT : 4;
   const shown = expanded ? items : items.slice(0, limit);
@@ -503,8 +605,27 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
   const documents = shown.filter((item) => item.kind === "file" || item.kind === "audio");
   const previews = items.flatMap((item) => item.kind === "image" ? [item.image] : []);
   const label = items.length === 1 ? t("attach.gallerySingle") : t("attach.galleryCount", { count: items.length });
-  const dialog = selected && previews.some((image) => image.src === selected.src) && (
-    <LazyAttachmentPreviewDialog image={selected} images={previews} initialIndex={previews.findIndex((image) => image.src === selected.src)} onClose={() => setSelected(null)} />
+  const queueFor = (image: PreviewImage, key: string) =>
+    resolvePreviewQueue(transcriptQueue, {
+      messageId: message?.messageId,
+      kind: "attach",
+      matchKey: key,
+      image,
+      fallbackImages: previews,
+    });
+  const openImage = (image: PreviewImage, key: string, opener: HTMLElement, full: boolean) => {
+    const queue = queueFor(image, key);
+    if (!besideChat({ kind: "image", image: queue.images[queue.initialIndex] ?? image, images: queue.images, initialIndex: queue.initialIndex, message }, opener, full)) {
+      setDialogQueue(queue);
+    }
+  };
+  const dialog = dialogQueue && dialogQueue.images.length > 0 && (
+    <LazyAttachmentPreviewDialog
+      image={dialogQueue.images[dialogQueue.initialIndex] ?? dialogQueue.images[0]!}
+      images={dialogQueue.images}
+      initialIndex={dialogQueue.initialIndex}
+      onClose={() => setDialogQueue(null)}
+    />
   );
 
   if (beneath) {
@@ -512,12 +633,13 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
     const videos = shown.filter((item) => item.kind === "video");
     const rest = shown.filter((item) => item.kind === "file" || item.kind === "audio");
     return (
-      <section aria-label={label} className={cn("mt-2.5 flex max-w-full flex-col items-start gap-2 text-start whitespace-normal", className)}>
+      <section aria-label={label} data-files-card={card ? "" : undefined} className={cn("mt-2.5 flex max-w-full flex-col items-start gap-2 text-start whitespace-normal", card && `mt-0 w-full max-w-[600px] gap-2.5 rounded-4xl p-3 ${ELEVATED_CARD}`, className)}>
+        {card && <div className="text-[12px] leading-4 text-ink-secondary">{label}</div>}
         {thumbs.length > 0 && (
           <div className="flex max-w-full flex-wrap gap-2">
             {thumbs.map((item) => item.kind === "image" && (
               <div key={item.key} className="min-w-0" title={item.image.name} {...reveal.targetProps(item.source)}>
-                <AttachmentThumbnail key={item.image.src} image={item.image} eager={eager} onPreview={() => setSelected(item.image)} className="h-24 w-auto max-w-48 rounded-2xl border-0" />
+                <AttachmentThumbnail key={item.image.src} image={item.image} eager={eager} onPreview={(opener, full) => openImage(item.image, item.key, opener, full)} fullButton className="h-24 w-auto max-w-48 rounded-2xl border-0" />
               </div>
             ))}
           </div>
@@ -525,15 +647,15 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
         {videos.length > 0 && message && (
           <div className={cn("grid w-[min(34rem,70vw)] max-w-full gap-2", videos.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
             {videos.map((item) => item.kind === "video" && (
-              <span key={`${message.threadId}:${message.messageId}:${item.key}`} className="contents" {...reveal.targetProps(item.source)}><VideoAttachment file={item.file} message={message} /></span>
+              <span key={`${message.threadId}:${message.messageId}:${item.key}`} className="contents" {...reveal.targetProps(item.source)}><VideoAttachment file={item.file} message={item.file.message ?? message} /></span>
             ))}
           </div>
         )}
         {(rest.length > 0 || items.length > limit) && (
           <div className="flex max-w-full flex-wrap items-start gap-1.5">
             {rest.map((item) => item.kind === "audio" && message
-              ? <span key={`${message.threadId}:${message.messageId}:${item.key}`} className="contents" {...reveal.targetProps(item.source)}><AudioAttachment file={item.file} message={message} /></span>
-              : item.kind === "file" && <span key={item.key} className="contents" {...reveal.targetProps(item.source)}><AttachedFileChip file={item.file} linked={item.file.linked} message={message} compact />{message && edits.has(item.file.path) && <WhatChangedButton path={item.file.path} name={item.file.name} message={message} source={edits.get(item.file.path)!} compact />}</span>)}
+              ? <span key={`${message.threadId}:${message.messageId}:${item.key}`} className="contents" {...reveal.targetProps(item.source)}><AudioAttachment file={item.file} message={item.file.message ?? message} /></span>
+              : item.kind === "file" && <span key={item.key} className="contents" {...reveal.targetProps(item.source)}><AttachedFileChip file={item.file} linked={item.file.linked} message={item.file.message ?? message} compact />{message && edits.has(item.file.path) && <WhatChangedButton path={item.file.path} name={item.file.name} message={item.file.message ?? message} source={edits.get(item.file.path)!} compact />}</span>)}
             {items.length > limit && (
               <button type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded} className="inline-flex h-7 items-center rounded-full px-2.5 text-[13px] leading-none text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
                 {expanded ? t("attach.showLess") : t("attach.moreCount", { count: items.length - limit })}
@@ -552,7 +674,7 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
         <div className={cn("grid gap-2", media.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
           {media.map((item) => item.kind === "image" ? (
             <div key={item.key} className="min-w-0" title={item.image.name} {...reveal.targetProps(item.source)}>
-              <AttachmentThumbnail key={item.image.src} image={item.image} eager={eager} onPreview={() => setSelected(item.image)} className="max-h-72 rounded-2xl border-0 bg-transparent" />
+              <AttachmentThumbnail key={item.image.src} image={item.image} eager={eager} onPreview={(opener, full) => openImage(item.image, item.key, opener, full)} fullButton {...(item.image.name && wholePictures?.has(item.image.name) ? { whole: true, className: "max-h-[min(var(--image-h,18rem),18rem)] max-w-[var(--image-w,100%)] rounded-2xl border-0 bg-transparent" } : { className: "max-h-72 rounded-2xl border-0 bg-transparent" })} />
             </div>
           ) : item.kind === "video" && message ? (
             <span key={`${message.threadId}:${message.messageId}:${item.key}`} className="contents" {...reveal.targetProps(item.source)}><VideoAttachment file={item.file} message={message} /></span>

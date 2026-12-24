@@ -27,6 +27,8 @@ export interface BotComputersHost {
   cloudHome: boolean;
   /** The desktop app handed this server its computer's driver. */
   thisComputerConnected(): boolean;
+  /** Made ahead of a blank chat's first message and still empty (server/prepared-threads.ts): not a chat yet. */
+  prepared?(threadId: string): boolean;
 }
 
 export interface BotComputersRouteDeps {
@@ -151,7 +153,7 @@ export function botComputerRows(deps: BotComputersRouteDeps, visible: ReturnType
     const chats = store.tasks(bot.id).flatMap((task): BotComputerRow[] => {
       // Only a pin, or a pool seat for a bot on the Local VM, gives a chat a place of its own.
       if (task.archivedAt !== undefined || (task.surface === undefined && own.kind !== "vm" && own.autoKind !== "vm")) return [];
-      if (!visible.thread(task.threadId)) return [];
+      if (!visible.thread(task.threadId) || host.prepared?.(task.threadId)) return [];
       const chat = place(bot, task.threadId);
       return chat.kind === own.kind && chat.computerId === own.computerId ? [] : [{ botId: bot.id, threadId: task.threadId, ...chat }];
     });

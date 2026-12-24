@@ -46,7 +46,7 @@ async function scout(name: string) {
   const busy = async () => (await api("GET", "/api/bots?messages=0")).bots.find((candidate: any) => candidate.id === bot.id).busy;
   const settledTurn = () => expect.poll(busy, { timeout: 15_000 }).toBe(false);
   const transcript = async (): Promise<any[]> => (await api("GET", `/api/threads/${bot.threadId}/messages?limit=100`)).messages;
-  const send = (text: string) => runControlOmb(["send", "--bot", bot.id, "--task", bot.threadId, "--text", text, "--url", fixture.info.url]);
+  const send = (text: string, threadId = bot.threadId) => runControlOmb(["send", "--bot", bot.id, "--task", threadId, "--text", text, "--url", fixture.info.url]);
   return { folder, gate, api, bot, busy, settledTurn, transcript, send, turnPrompt, turnToken, close };
 }
 
@@ -108,6 +108,36 @@ it("continues successive waits in the same authorized chat after each completion
     expect((await transcript()).filter((m) => m.card?.waitRequest).map((m) => m.card.waitRequest)).toMatchObject([
       { label: "the build", settled: "fired" }, { label: "the tests", settled: "fired" },
     ]);
+  } finally {
+    await close();
+  }
+}, 120_000);
+
+it("waits for another thread to settle with no AI, and answers at once for an idle one, its own chat and one it cannot see", async () => {
+  const { gate, api, bot, settledTurn, transcript, send, turnPrompt, turnToken, close } = await scout("thread");
+  try {
+    const { task: notes } = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Release notes" }, 201);
+    const { task: quiet } = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Quiet one" }, 201);
+    const other = (await api("POST", "/api/bots", { name: "Other" }, 201)).bot;
+    await send("Draft the release notes", notes.threadId);
+    await expect.poll(turnPrompt, { timeout: 15_000 }).toContain("Draft the release notes");
+    await send("Tell me when the release notes are done");
+    await expect.poll(turnPrompt, { timeout: 15_000 }).toContain("Tell me when the release notes are done");
+    const token = await turnToken();
+    const wait = (thread: string, expected: number) => api("POST", "/api/internal/waits", { label: "the release notes", kind: "thread_idle", thread }, expected, token);
+
+    expect(await wait(bot.threadId, 400)).toEqual({ error: WAIT_MESSAGES.selfThread });
+    expect(await wait(other.threadId, 400)).toEqual({ error: WAIT_MESSAGES.noThread });
+    expect(await wait("no-such-thread", 400)).toEqual({ error: WAIT_MESSAGES.noThread });
+    expect((await wait(quiet.threadId, 200)).text).toMatch(/^#.+ is idle already\. Nothing was set up: tell the person now\.$/);
+    expect((await wait(notes.threadId, 201)).text).toContain("Waiting for the release notes");
+    const listed = (await api("GET", "/api/internal/waits", undefined, 200, token)).text as string;
+    const title = /until #(.+) is idle ·/.exec(listed)?.[1];
+    expect(title).toBeTruthy();
+
+    writeFileSync(gate, "finish"); await settledTurn();
+    await expect.poll(async () => (await transcript()).filter((m) => m.wait).map((m) => ({ status: m.wait.status, text: m.text, textCode: m.textCode, textParams: m.textParams })), { timeout: 30_000 })
+      .toEqual([{ status: "fired", text: `the release notes: done. #${title} finished.`, textCode: "chat.notice.waitDone.threadIdle", textParams: { label: "the release notes", title } }]);
   } finally {
     await close();
   }

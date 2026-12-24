@@ -46,12 +46,13 @@ describe("when the sidebar folds beside a side panel", () => {
 });
 
 describe("Simple's bot panel and the sidebar", () => {
-  it("never folds or narrows the sidebar, at any width: the chat makes the room, and below 920 the panel floats", () => {
-    expect(minWidth(SIDEBAR_AND_BOT_PANEL_FIT)).toBe(280 + 320 + 320);
-    for (const width of [760, 900, 919, 920, 1039, 1040, 1100, 1279, 1280, 1600]) {
+  it("never folds or narrows the sidebar, at any width: the chat makes the room, and below 970 the panel floats", () => {
+    expect(minWidth(SIDEBAR_AND_BOT_PANEL_FIT)).toBe(280 + 320 + 370);
+    expect(onlyNarrowSidePanels({ ...none, bot: true }), "at 370 it is wider than 320").toBe(false);
+    for (const width of [760, 900, 920, 969, 970, 1039, 1040, 1100, 1279, 1280, 1600]) {
       expect(folds({ bot: true }, width)).toBe(false);
       expect(anySidePanel(panelsMovingSidebar({ ...none, bot: true }))).toBe(false);
-      expect(botPanelFloats({ ...none, bot: true }, width >= minWidth(SIDEBAR_AND_BOT_PANEL_FIT))).toBe(width < 920);
+      expect(botPanelFloats({ ...none, bot: true }, width >= minWidth(SIDEBAR_AND_BOT_PANEL_FIT))).toBe(width < 970);
     }
   });
 

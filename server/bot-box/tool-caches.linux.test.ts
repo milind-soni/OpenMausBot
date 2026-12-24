@@ -33,6 +33,7 @@ function runInBox(boxHome: string, script: string): { output: string; env: Recor
 describe.skipIf(!available)(`tool caches in a real box (${available ? "bubblewrap works here" : `skipped: ${detection.reason}`})`, () => {
   beforeAll(() => {
     mkdirSync(cwd, { recursive: true });
+    mkdirSync(join(dataDir, "workspaces", "bot-a"), { recursive: true });
     mkdirSync(join(dataDir, "cache", "node-compile"), { recursive: true });
     writeFileSync(join(dataDir, "cache", "node-compile", "entry"), "the app's own");
     for (const audience of [ana, ben]) mkdirSync(audience, { recursive: true });

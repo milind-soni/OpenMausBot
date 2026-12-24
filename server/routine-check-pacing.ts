@@ -46,3 +46,7 @@ export function checkHold(runs: readonly RoutineRun[], routineId: string, now: n
   const until = checkBackoffUntil(runs, routineId);
   return until !== null && until > now ? "backoff" : undefined;
 }
+
+/** The routine runs code on each tick before any AI run: its checks or its script. Such a routine never misses a tick
+ * and starts an AI run only for what the code hands on. */
+export const codeFirst = (routine: { checks?: readonly unknown[]; script?: unknown }): boolean => Boolean(routine.checks || routine.script);

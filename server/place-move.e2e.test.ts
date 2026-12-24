@@ -110,7 +110,6 @@ beforeAll(async () => {
   familyKey = ownPlaceKey((await described(family.base)).environmentId);
   laptopEnv = (await described(fx.desktopBase)).environmentId;
   laptop = { id: `computer-${installationOf(laptopEnv)}`, name: "Work laptop" };
-  expect((await fx.local("PATCH", "/api/config", { features: { allPlaces: true, moveBetweenPlaces: true } })).status).toBe(200);
   main = wire();
   await placesKnown([garageKey]);
 }, hostTimeout(180_000));

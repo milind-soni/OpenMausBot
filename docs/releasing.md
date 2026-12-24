@@ -146,6 +146,155 @@ only to the canonical release. It is not a desktop updater artifact; the
 mirror checks permit that one extra file while still verifying the complete,
 byte-identical desktop asset set.
 
+## SDK package on npm
+
+`@mausbot/sdk` (`packages/mausbot-sdk`) is released on its own, separately from
+the app, by `.github/workflows/mausbot-sdk.yml`. Publishing stays disabled until
+the repository variable `MAUSBOT_SDK_PUBLISH_ENABLED` is set to `true`.
+Enable it only after configuring the protected `npm-sdk` environment and
+npm trusted publishing as described below. Tests and dry runs work without it.
+
+Push a tag
+`mausbot-sdk-v<version>` on a commit that is already on `main`, where
+`<version>` equals `packages/mausbot-sdk/package.json`'s version. The workflow
+then:
+
+- builds the package, runs the platform tests, and installs the packed tarball
+  in an empty project;
+- checks the registry and runs `npm publish --dry-run`, in a job with no
+  publishing rights;
+- waits for your approval in the `npm-sdk` environment, then publishes that
+  same tarball with `npm publish --access public --provenance`.
+
+A tag on a commit that is not on `main` stops before anything is built. A
+version with a hyphen (`0.2.0-rc.4`) is published under the dist-tag `next`.
+A plain version gets `latest`, applied by npm itself, which refuses to move
+`latest` back below a higher version. A version npm already has stops the run
+before anything is sent. Run the workflow by hand for a dry run. A manual run
+publishes only on a `mausbot-sdk-v*` tag with "dry run" unticked, which is how
+to retry a tag whose publish step failed (it asks for approval again). The
+workflow does not create a GitHub release: the `mausbot-sdk-v0.2.0-rc.1` to
+`rc.3` prereleases, with their tarballs, were made by hand.
+
+**What `latest` points at.** CI never points `latest` at a prerelease. A
+package's very first publish, though, very likely sets `latest` as well, even
+with `--tag next`. npm's documentation does not say this, but the registry
+records of new packages show it. So after the hand publish below, `latest` is
+probably 0.2.0-rc.3, and it stays there while CI publishes rc.4, rc.5 and so
+on under `next`. Until a plain version exists, a bare
+`npm install @mausbot/sdk` gets whatever `latest` points at, and
+`npm install @mausbot/sdk@next` gets the newest prerelease. To make the bare
+install get the newest one, run
+`npm dist-tag add @mausbot/sdk@<version> latest` by hand after each release
+candidate (it asks for your 2FA code), and check with
+`npm dist-tag ls @mausbot/sdk`. Leaving `latest` on the old version is also a
+choice.
+
+**Why the environment.** npm's trusted publisher matches only the GitHub user,
+repository, workflow file and environment, not the branch or tag. Without the
+environment, anyone with write access could copy the workflow onto a branch and
+publish from there. With it, npm accepts only runs in `npm-sdk`, and GitHub lets
+only `mausbot-sdk-v*` tags into that environment, after your approval.
+
+### One-time setup, in this order
+
+Sources: [trusted publishing](https://docs.npmjs.com/trusted-publishers),
+[`npm trust`](https://docs.npmjs.com/cli/v11/commands/npm-trust),
+[organisations](https://docs.npmjs.com/creating-an-organization),
+[GitHub environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments),
+[tag rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository).
+Menu names marked *(unverified)* are not quoted in those pages.
+
+1. **Merge** this workflow to `main`.
+2. **GitHub: environment and tag ruleset.** Do this before the first tag:
+   a run that names an environment that does not exist creates it with no
+   protection.
+   - Repository **Settings** → **Environments** → **New environment**, name
+     `npm-sdk`. Tick **Required reviewers** and add yourself. Leave **Prevent
+     self-review** unticked, since you push the tag and approve the run
+     yourself. Under **Deployment branches**, choose **Selected branches and
+     tags** → **Add deployment branch or tag rule** → **Ref type** Tag, name
+     pattern `mausbot-sdk-v*` → **Add rule**. Save *(unverified: the save
+     button's label)*.
+   - **Settings** → **Rulesets** → **New ruleset** → **New tag ruleset**. Name
+     it `sdk-release-tags` and set enforcement to **Active**.
+     - **Add bypass**: add the repository admin role, so only admins may create
+       these tags.
+     - **Target tags** → **Add a target**: include the pattern
+       `mausbot-sdk-v*`.
+     - Under **Tag protections**, tick **Restrict creations**, **Restrict
+       updates** and **Restrict deletions**.
+     - Click **Create**.
+3. **npm: sign in and create the organisation.** Sign in to npmjs.com with
+   two-factor authentication on. Then profile picture → **Add an
+   Organization** *(unverified wording)*, name `mausbot`, the free **Unlimited
+   public packages** plan, **Create**. The organisation's name is the package
+   scope.
+4. **First publish, by hand.** npm can only trust a workflow for a package
+   that already exists: "The package you're configuring must already exist on
+   the npm registry" (`npm trust` page). Publish the rc.3 tarball that is
+   already released on GitHub, from your own machine. Its bytes are already
+   public, and npm's rc.3 then equals GitHub's rc.3:
+
+   ```sh
+   mkdir sdk-first && cd sdk-first
+   gh release download mausbot-sdk-v0.2.0-rc.3 -R milind-soni/OpenMausBot \
+     -p mausbot-sdk-0.2.0-rc.3.tgz -p SHA256SUMS
+   shasum -a 256 -c SHA256SUMS
+   npm login
+   npm publish ./mausbot-sdk-0.2.0-rc.3.tgz --access public --tag next
+   npm dist-tag ls @mausbot/sdk
+   ```
+
+   npm 11 refuses a prerelease without `--tag`. This version has no provenance
+   (only a CI publish can have it), and CI can never publish 0.2.0-rc.3 again.
+   Expect `next`, and very likely `latest`, on 0.2.0-rc.3.
+5. **Raise the version.** Set `packages/mausbot-sdk/package.json` to
+   `0.2.0-rc.4` in a pull request and merge it when green. Optionally run the
+   workflow by hand on `main` as a dry run.
+6. **Only now, add the trusted publisher.** A new one that has not published
+   within 2 days expires and can no longer be used or edited; you would have to
+   delete it and add it again. Package page → **Settings** → **Trusted
+   Publisher** → **GitHub Actions** *(unverified wording: npm's page calls the
+   section "Trusted Publisher", with a "Select your publisher" choice)*. Fill in
+   exactly, since every field is case-sensitive and npm does not check them
+   when you save:
+   - Organization or user: `milind-soni`
+   - Repository: `OpenMausBot`
+   - Workflow filename: `mausbot-sdk.yml`
+   - Environment name: `npm-sdk`
+   - Allowed actions: tick **`npm publish`**. A configuration created since
+     Sep 3, 2026 otherwise allows only `npm stage publish`, and this workflow
+     runs `npm publish`.
+
+   The same from a terminal with npm 11.15 or later:
+
+   ```sh
+   npm trust github @mausbot/sdk --file mausbot-sdk.yml --repo milind-soni/OpenMausBot --env npm-sdk --allow-publish
+   ```
+
+7. **Tag and approve.** On the merged `main` commit that carries rc.4:
+
+   ```sh
+   git tag mausbot-sdk-v0.2.0-rc.4 <merged main commit>
+   git push origin mausbot-sdk-v0.2.0-rc.4
+   ```
+
+   Then open the run under Actions, wait for "publish to npm" to ask for the
+   `npm-sdk` deployment, and approve it.
+8. **Verify.** Run `npm dist-tag ls @mausbot/sdk`: `next` should be on
+   0.2.0-rc.4. Run `npm view @mausbot/sdk@0.2.0-rc.4 dist.attestations`: it
+   should print a provenance attestation, and the package page shows its
+   provenance *(unverified wording)*.
+9. **Optionally move `latest`.** Run
+   `npm dist-tag add @mausbot/sdk@0.2.0-rc.4 latest`, then
+   `npm dist-tag ls @mausbot/sdk` (see "What `latest` points at" above).
+   Repeat after each release candidate if you want bare installs to follow.
+10. **Close the token door.** Package **Settings** → **Publishing access** →
+    **Require two-factor authentication and disallow tokens** → **Update
+    Package Settings**. The trusted publisher keeps working; tokens stop. Then
+    run `npm logout` on the machine you used in step 4.
+
 ## Why the gates exist
 
 Each verification step in `release.yml` maps to a real incident from the

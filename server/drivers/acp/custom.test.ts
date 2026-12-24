@@ -131,6 +131,18 @@ describe("CustomAcpDriver turns (fake CLI)", () => {
     expect(recorder.events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
   });
 
+  it("respawns once when a fresh process lists no models and refuses the one asked for (#9907)", async () => {
+    const missing = join(scratch, "models-missing"), launches = join(scratch, "launches");
+    writeFileSync(missing, "");
+    await create({ FAKE_ACP_MODELS: "fixture-a,fixture-b", FAKE_ACP_MODELS_MISSING_ONCE: missing, FAKE_ACP_LAUNCH_COUNT_FILE: launches });
+    await instance.adapter.sendTurn({ threadId: "t-cold", text: "hi", model: "fixture-b" });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    expect(recorder.events.filter((e) => e.type === "runtime.error")).toEqual([]);
+    expect(recorder.events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
+    expect(readFileSync(launches, "utf8").trim()).toBe("2");
+  });
+
   it("names the person's own agent in what it tells them, never \"Custom (ACP)\"", async () => {
     process.env.FAKE_ACP_MODE = "empty-reply";
     await create();

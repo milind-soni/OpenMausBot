@@ -17,6 +17,7 @@ type Row = { threadId: string; name: string; ok: boolean };
 /** How a tool call came back. No `output`: the engine reported none. */
 type Result = { ok?: boolean; output?: string };
 type Start = { title?: string; summary?: string; input?: string };
+type PermissionCommand = Pick<Extract<RuntimeEvent, { type: "request.opened" }>, "command" | "commandLine">;
 
 /** The same failure every time: what a stuck command comes back with. */
 const SAME: Result = { ok: false, output: "fatal: not a git repository" };
@@ -106,8 +107,8 @@ function rig(options: {
     run: (command = "git status", result: Result = SAME, threadId = T) => play(bash(command), result, threadId),
     /** `count` runs of one command, back to back, each coming back the same (failing, unless told otherwise). */
     loop(count: number, command = "git status", result: Result = SAME, threadId = T) { times(count, () => this.run(command, result, threadId)); },
-    ask: (tool = "Bash", summary = "npm test", threadId = T) =>
-      emit({ ...base(threadId), type: "request.opened", requestType: "permission", tool, summary }),
+    ask: (tool = "Bash", summary = "npm test", threadId = T, details: PermissionCommand = {}) =>
+      emit({ ...base(threadId), type: "request.opened", requestType: "permission", tool, summary, ...details }),
     /** One of the thousands of events a turn streams that are no tool call. */
     delta: (threadId = T) => emit({ ...base(threadId), type: "content.delta", streamKind: "assistant_text", delta: "…" }),
     began: (threadId = T) => emit({ ...base(threadId), type: "turn.started" }),
@@ -150,6 +151,19 @@ describe("loop guard, setting off", () => {
       "Same call repeated 5× — Bash: npm test — it may be stuck",
       `Same call repeated 5× — tool: cat ${"x".repeat(76)}… — it may be stuck`,
     ]);
+  });
+
+  it.each(["shell", "Bash"])("counts %s permission requests by the full command and working directory", (tool) => {
+    const summary = `printf '%s' "${"x".repeat(186)}`;
+    const r = rig({ settings: { enabled: false } });
+    times(5, (index) => r.ask(tool, summary, T, { commandLine: `${summary}${index}"` }));
+    times(5, (index) => r.ask(tool, summary, T, { command: { command: `${summary}"`, cwd: `/fixture/${index}` } }));
+    times(5, (index) => r.ask(tool, summary, T, { commandLine: `${summary}${" ".repeat(index)}!"` }));
+    expect(r.notices()).toEqual([]);
+
+    times(20, () => r.ask(tool, summary, T, { command: { command: `${summary}!"`, cwd: "/fixture" } }));
+    expect(r.notices()).toEqual([5, 10, 20].map((count) =>
+      `Same call repeated ${count}× — ${tool}: ${summary.slice(0, 80)}… — it may be stuck`));
   });
 
   it("counts MCP calls by their input when the permission summary only names the tool", () => {

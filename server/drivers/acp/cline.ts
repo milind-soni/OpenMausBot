@@ -79,7 +79,7 @@ export function clinePlanLimit(error: unknown, now = Date.now()): AcpReportedFai
   const facts = { ...failure, ...(resetsAt === undefined ? {} : { limitResetsAt: resetsAt }) };
   if (!/\bclinepass\b/i.test(text)) return new AcpReportedFailure(facts, true);
   // limitFacts reads this message to hold only the ClinePass models, so the generic localized text cannot stand in.
-  const message = failure.message.replace("This Cline account has reached its usage limit", PASS_LIMIT)
+  const message = failure.message.replace("Your Cline usage limit is used up", PASS_LIMIT)
     .replace("switch this bot to another AI", "pick a free Cline model or another AI");
   return new AcpReportedFailure({ ...facts, message, text: undefined }, true);
 }

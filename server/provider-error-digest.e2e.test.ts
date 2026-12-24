@@ -6,6 +6,7 @@ import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.
 const REJECTIONS = [
   { status: 429, reason: "quota", state: "RESOURCE_EXHAUSTED", message: "Quota exceeded for metric: generate_content_free_tier_requests, limit: 20. Please retry in 11h32m" },
   { status: 503, reason: "server_error", state: "UNAVAILABLE", message: "This model is currently experiencing high demand" },
+  { status: 400, reason: "unknown_model", state: "INVALID_ARGUMENT", message: "No models loaded. Please load a model in the developer page or use the 'lms load' command." },
 ] as const;
 
 it.each(REJECTIONS)("a provider HTTP $status ends the turn as failed, with the provider's words in the chat and the digest, and its status in the server log", async ({ status, reason, state, message }) => {

@@ -38,7 +38,7 @@ export interface Place {
 
 /** The two places main lists today, as places. */
 export function placeOfHome(home: BotHome): Place {
-  return home === "cloud" ? { key: "cloud", kind: "my-cloud", label: t("cloudSetup.myCloud") } : { key: "computer", kind: "this-computer", label: t("place.local") };
+  return home === "cloud" ? { key: "cloud", kind: "my-cloud", label: t("cloudSetup.myCloud") } : { key: "computer", kind: "this-computer", label: t("rail.thisComputer") };
 }
 
 /** A bot's key in a list that holds several places: ids are unique only within one. */
@@ -181,9 +181,6 @@ export function otherPlaceDispatch(bot: PlacedBot, store?: Dispatch<Action>): Di
   openers.set(bot.id, { store, opener });
   return opener;
 }
-
-/** A row of the other place opens no menu here. */
-export const NO_MENU = (): void => {};
 
 /** The second line of a row of the other place: the start of its newest line, in the same plain words this page's own
  * rows use, while the other place sent one; else the title of the conversation it has open there; else its role in the

@@ -83,5 +83,3 @@ export function createRefusedLending(deps: RefusedLendingDeps) {
     },
   };
 }
-
-export type RefusedLending = ReturnType<typeof createRefusedLending>;
