@@ -125,7 +125,7 @@ export function AttachmentPreviewDialog({
         tabIndex={-1}
         className="animate-pop-in flex h-full max-h-[900px] w-full max-w-[1200px] flex-col overflow-hidden rounded-2xl border border-white/15 bg-black/70 shadow-2xl outline-none"
       >
-        <header className="flex shrink-0 items-center justify-between gap-4 border-b border-white/10 bg-black/45 px-4 py-3">
+        <header className="flex shrink-0 flex-col gap-1 border-b sm:flex-row sm:items-center sm:justify-between sm:gap-4 border-white/10 bg-black/45 px-4 py-3">
           <div className="min-w-0">
             <div className="truncate text-[13px] font-medium text-white">{current.name}</div>
             <div className="text-[11px] text-white/50">
@@ -134,12 +134,12 @@ export function AttachmentPreviewDialog({
                 : t("attach.imagePreview")}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1">
             <button
               type="button"
-              onClick={() => zoom.step(-1)}
-              disabled={zoom.scale === 1}
-              className="flex size-9 items-center justify-center rounded-lg text-white/65 hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-40"
+              onClick={zoom.scale === 1 ? undefined : () => zoom.step(-1)}
+              aria-disabled={zoom.scale === 1}
+              className="flex size-9 items-center justify-center rounded-lg text-white/65 hover:bg-white/10 hover:text-white aria-disabled:pointer-events-none aria-disabled:opacity-40"
               aria-label={t("attach.zoomOut")}
               title={t("attach.zoomOut")}
             >
@@ -147,9 +147,9 @@ export function AttachmentPreviewDialog({
             </button>
             <button
               type="button"
-              onClick={zoom.reset}
-              disabled={zoom.scale === 1}
-              className="h-9 min-w-12 rounded-lg px-1.5 text-[12px] tabular-nums text-white/65 hover:bg-white/10 hover:text-white disabled:pointer-events-none"
+              onClick={zoom.scale === 1 ? undefined : zoom.reset}
+              aria-disabled={zoom.scale === 1}
+              className="h-9 min-w-12 rounded-lg px-1.5 text-[12px] tabular-nums text-white/65 hover:bg-white/10 hover:text-white aria-disabled:pointer-events-none"
               aria-label={t("attach.zoomReset")}
               title={t("attach.zoomReset")}
             >
@@ -157,9 +157,9 @@ export function AttachmentPreviewDialog({
             </button>
             <button
               type="button"
-              onClick={() => zoom.step(1)}
-              disabled={zoom.scale >= PREVIEW_ZOOM_MAX}
-              className="flex size-9 items-center justify-center rounded-lg text-white/65 hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-40"
+              onClick={zoom.scale >= PREVIEW_ZOOM_MAX ? undefined : () => zoom.step(1)}
+              aria-disabled={zoom.scale >= PREVIEW_ZOOM_MAX}
+              className="flex size-9 items-center justify-center rounded-lg text-white/65 hover:bg-white/10 hover:text-white aria-disabled:pointer-events-none aria-disabled:opacity-40"
               aria-label={t("attach.zoomIn")}
               title={t("attach.zoomIn")}
             >
