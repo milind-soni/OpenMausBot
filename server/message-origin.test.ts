@@ -95,6 +95,14 @@ describe("message origin", () => {
     expect(Object.hasOwn(exportedLegacy!, "origin")).toBe(false);
   });
 
+  it("retains the origin of an unchanged routine goal without labeling edited text as scheduled", () => {
+    const store = new Store(() => sonnet);
+    const bot = store.createBot({ name: "Scout" }, { seedMessages: false });
+    const goal = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Daily brief", channelMode: "goal", origin: "routine" });
+    expect(store.branchMessage(bot.threadId, goal.id, "Daily brief")?.origin).toBe("routine");
+    expect(store.branchMessage(bot.threadId, goal.id, "Write a new brief")?.origin).toBe("client");
+  });
+
   it("keeps a bot handoff's origin on unchanged retry and reclassifies edited text", () => {
     const store = new Store(() => sonnet);
     const bot = store.createBot({ name: "Scout" }, { seedMessages: false });
