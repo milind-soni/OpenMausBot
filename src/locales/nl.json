@@ -1,4 +1,5 @@
 {
+  "native.update.restartDeferred": "Opnieuw starten is uitgesteld. Wacht tot de chats klaar zijn en start de app dan opnieuw om het nog eens te proberen.",
   "settings.externalMemory.group": "Extern geheugen",
   "settings.externalMemory.hindsight.line": "Langetermijngeheugen voor elke bot. Bots raadplegen het voordat ze antwoorden en voegen elk gesprek eraan toe.",
   "settings.externalMemory.hindsight.switch": "Hindsight-geheugen gebruiken",
@@ -1663,6 +1664,7 @@
   "settings.licence.source.file": "Uit een licentiebestand op deze server (license.key)",
   "settings.licence.source.env": "Uit OMB_LICENSE_KEY in het .env-bestand van de server",
   "settings.licence.source.lastGood": "Uit de kopie die deze server van zijn laatste licentie heeft bewaard",
+  "settings.licence.source.renewed": "Uit een automatische verlenging, opgeslagen op deze server (license.last-good)",
   "settings.licence.seats": "Plaatsen",
   "settings.licence.seatsUsed": "{used} van {seats} in gebruik",
   "settings.licence.seatsNoLimit": "{used} in gebruik, geen limiet",
