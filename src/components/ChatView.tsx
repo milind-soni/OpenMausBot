@@ -531,7 +531,7 @@ const MessagesList = memo(function MessagesList({
               return <RoutineRunRow message={m} botId={botId} />;
             case "call":
               return m.call ? <CallRecordRow message={m} transcript={transcript} botName={botName} threadId={threadId} busy={busy} hasMore={hasMore} /> : null;
-            case "activity": { if (m.modelSwitch) return <ModelSwitchRow message={m} />;
+            case "activity": {
               if (m.dataResult) return <DataResultChip message={m} />;
               if (isStatusActivity(m)) return <StatusActivityRow message={m} />;
               if (m.tool && failedTurnCause(m.tool.name) !== null) {
@@ -588,7 +588,7 @@ const MessagesList = memo(function MessagesList({
         return (
           <div key={rowKeys.get(m.id) ?? m.id} className="contents" data-mid={m.id} data-tuck={layout?.tucks[i] ? "" : undefined} data-earlier={i < latestFrom ? "" : undefined}>
             {newDay && <DaySeparator at={m.at} today={today} simple={simple} />}
-            {divider}
+            {divider}{m.modelSwitch && <ModelSwitchRow message={m} />}
             {m.automation && prev?.automation?.runId !== m.automation.runId && <AutomationCaption message={m} line={m.automation} botId={botId} />}{m.inbox && <InboxCaption message={m} />}
             <StreamingReplyContext value={isLiveReply(m)}>{row}</StreamingReplyContext>{m.role === "bot" && m.kind === "text" && <PublishedSiteCards message={m} />}{m.inbox?.answers && <InboxAnswers message={m} />}{m.inbox && <InboxCardSlot threadId={threadId} messageId={m.id} />}{m.setupOffer && <SetupOffer botId={botId} threadId={threadId} message={m} transcript={transcript} />}{m.savedSteps && <SavedStepsChip botId={botId} message={m} />}
           </div>

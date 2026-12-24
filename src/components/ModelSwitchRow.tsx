@@ -1,5 +1,4 @@
 import { ArrowLeftRight, ArrowRight } from "lucide-react";
-import { statusActivity } from "@/lib/activity-runs";
 import { t } from "@/lib/i18n";
 import { modelLabel } from "@/lib/model-label";
 import { useStoreSelector } from "@/state/store-select";
@@ -13,7 +12,7 @@ function Side({ ranOn, instances }: { ranOn: RanOn; instances: readonly Instance
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5 text-ink">
       {instance && <InstanceProviderMark instance={instance} size={14} />}
-      <span className="truncate">{modelLabel(instance, ranOn.model)}</span>
+      <span className="truncate" title={modelLabel(instance, ranOn.model)}>{modelLabel(instance, ranOn.model)}</span>
     </span>
   );
 }
@@ -21,8 +20,9 @@ function Side({ ranOn, instances }: { ranOn: RanOn; instances: readonly Instance
 export function ModelSwitchLine({ message, instances }: { message: Message; instances: readonly InstanceInfo[] }) {
   const change = message.modelSwitch;
   if (!change) return null;
+  const label = (side: RanOn) => modelLabel(instances.find(one => one.instanceId === side.instanceId), side.model);
   return (
-    <div role="separator" data-model-switch="" aria-label={statusActivity(message)?.text} className="flex items-center gap-3 py-1 text-[13px] leading-5 text-ink-secondary">
+    <div role="status" aria-live="polite" data-model-switch="" aria-label={t("chat.notice.modelSwitch", { from: label(change.from), to: label(change.to) })} className="flex items-center gap-3 py-1 text-[13px] leading-5 text-ink-secondary">
       <span aria-hidden="true" className="h-px flex-1 bg-hairline" />
       <span className="inline-flex min-w-0 items-center gap-2">
         <ArrowLeftRight size={14} aria-hidden="true" className="shrink-0" />

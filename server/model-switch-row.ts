@@ -1,17 +1,19 @@
-import type { RanOn } from "../shared/wire.ts";
-import { noticeTool } from "./chat-notices.ts";
-import type { Message, Store } from "./store.ts";
+import type { RanOn, WireMessage } from "../shared/wire.ts";
 
-export function modelSwitchRow(last: RanOn | undefined, next: RanOn, name: (ranOn: RanOn) => string): Omit<Message, "id" | "at"> | null {
-  if (!last || (last.instanceId === next.instanceId && last.model === next.model)) return null;
-  const tool = noticeTool("chat.notice.modelSwitch", { from: name(last), to: name(next) }, { ok: true });
-  return { role: "bot", kind: "activity", modelSwitch: { from: last, to: next }, tool: { ...tool, name: `notice: ${tool.name}` } };
-}
+type Reply = Pick<WireMessage, "id" | "role" | "kind" | "ranOn">;
 
-/** Writes the row before a turn that runs on another model than the thread's last one, and remembers what this turn runs on. */
-export function noteModelSwitch(store: Pick<Store, "taskByThread" | "appendMessage" | "patchTask">, botId: string, threadId: string, next: RanOn, name: (ranOn: RanOn) => string): void {
-  const last = store.taskByThread(botId, threadId)?.ranOn;
-  const row = modelSwitchRow(last, next, name);
-  if (row) store.appendMessage(threadId, row);
-  if (row || !last) store.patchTask(botId, threadId, { ranOn: next });
+export function modelSwitchFor(path: () => readonly Reply[], id: string, selection?: RanOn, routed?: string, instanceId?: string): Pick<WireMessage, "ranOn" | "modelSwitch"> {
+  if (!selection) return {};
+  const ranOn = { instanceId: instanceId ?? selection.instanceId, model: routed ?? selection.model };
+  const messages = path();
+  const end = messages.findLastIndex(message => message.id === id);
+  if (end < 0) return {};
+  for (let i = end - 1; i >= 0; i--) {
+    const previous = messages[i]!;
+    if (previous.role !== "bot" || previous.kind !== "text" || !previous.ranOn) continue;
+    const from = previous.ranOn;
+    if (from.instanceId === ranOn.instanceId && from.model === ranOn.model) break;
+    return { ranOn, modelSwitch: { from, to: ranOn } };
+  }
+  return { ranOn };
 }
