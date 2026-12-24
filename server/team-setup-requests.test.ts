@@ -248,7 +248,7 @@ describe("reviewed Chief team setup", () => {
     expect(() => h.propose([{ kind: "move", botId: h.peer.id, team: "Engineering" }]))
       .toThrow(/^operations\.0\.action: .+\. It takes action, key \(create\) or botId \(update\), fields\.$/);
     expect(() => h.propose([{ action: "update", botId: h.peer.id }]))
-      .toThrow(/^operations\.0\.fields: .+\. It takes chiefOfStaff, name, title, description, soul, soulAppend, cwd, section, modelSelection, mcpServers\.$/);
+      .toThrow(/^operations\.0\.fields: .+\. It takes chiefOfStaff, name, title, description, soul, soulAppend, cwd, section, modelSelection, fallback, mcpServers\.$/);
     expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { modelSelection: { instanceId: "codex" } } }]))
       .toThrow(/^operations\.0\.fields\.modelSelection\.model: .+\. It takes instanceId, model, effort, variant\.$/);
     expect(() => h.service.propose({ botId: h.chief.id, threadId: h.chief.threadId, plan: { operations: [{ action: "update", botId: h.peer.id, fields: { title: "Lead" } }] } }))
@@ -718,13 +718,14 @@ describe("a bot's MCP servers in team setup", () => {
   it("sets the same ordered backup AIs on existing bots without changing their model or effort", async () => {
     const h = harness();
     h.peer.modelSelection = { instanceId: "claude", model: "sonnet", effort: "high" };
-    h.peer.approvalMode = "full";
+    h.peer.approvalMode = "ask";
     const backups = [{ instanceId: "codex", model: "gpt-fixture" }, { instanceId: "claude", model: "opus" }];
-    const others = ["Bea", "Cara", "Drew", "Eden"].map((id) => h.bot(id, { modelSelection: { instanceId: "claude", model: "sonnet", effort: "high" }, approvalMode: "full" }));
+    const others = ["Bea", "Cara", "Drew", "Eden"].map((id) => h.bot(id, { modelSelection: { instanceId: "claude", model: "sonnet", effort: "high" }, approvalMode: "ask" }));
     const card = h.propose([h.peer, ...others].map((target) => ({ action: "update", botId: target.id, fields: { fallback: backups } })));
     expect(card.detail).toContain("Backup AIs, in order: none → codex/gpt-fixture, then claude/opus");
     expect((await h.resolve(card.requestId))?.result.state).toBe("applied");
     for (const target of [h.peer, ...others]) {
+      expect(target.approvalMode).toBe("ask");
       expect(target.fallback).toEqual(backups);
       expect(target.modelSelection).toEqual({ instanceId: "claude", model: "sonnet", effort: "high" });
     }
