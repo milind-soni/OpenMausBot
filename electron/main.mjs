@@ -1904,7 +1904,7 @@ function createWindow({ deferNavigation = false } = {}) {
   const primary = screen.getPrimaryDisplay();
   const displays = [primary, ...screen.getAllDisplays().filter((display) => display.id !== primary.id)];
   const restored = resolveWindowState(windowStateFile.read(), displays.map((display) => display.workArea));
-  const pagePreferences = { contextIsolation: true, backgroundThrottling: false, preload: path.join(__dirname, "preload.cjs"),
+  const pagePreferences = { contextIsolation: true, preload: path.join(__dirname, "preload.cjs"),
     additionalArguments: [...desktopCompanionRendererArguments(rendererOrigin(), desktopRemoteAccess),
       ...(app.isPackaged && !desktopRemoteAccess ? ["--omb-company-desktop=1"] : []), `--omb-app-version=${app.getVersion()}`, ...(linuxSoftwareRendering ? [SOFTWARE_RENDERING_ARG] : [])] };
   const win = new BrowserWindow({
@@ -2059,7 +2059,7 @@ ipcMain.handle("engine:open-terminal", localOnly("engine:open-terminal", async (
 ipcMain.handle("clipboard:write-text", localOnly("clipboard:write-text", (_event, text) => writeClipboardText(clipboard, text)));
 
 installFolderPickers({ ipcMain, dialog, windowFor: windowOf, mainWindow: () => mainWindow, remote: () => Boolean(desktopRemoteAccess), t: nativeT });
-
+ipcMain.handle("desktop:retry-delay", localOrHome("desktop:retry-delay", (_event, ms) => new Promise(resolve => setTimeout(resolve, Number.isInteger(ms) && ms >= 500 && ms <= 10000 ? ms : 10000))));
 // Secrets are never read, and the report is redacted again on the way out.
 ipcMain.handle("desktop:export-diagnostics", localOrHome("desktop:export-diagnostics", async (event) => {
   const owner = windowOf(event.sender) ?? undefined;

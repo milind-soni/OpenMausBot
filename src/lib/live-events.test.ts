@@ -126,6 +126,26 @@ describe("the chat's status line", () => {
 });
 
 describe("live events supervisor", () => {
+  it.each([true, false])("keeps a hidden desktop retry independent of page timers and respects stop=%s", async stopped => {
+    const test = harness({ visible: false });
+    let wake!: () => void;
+    const retryDelay = vi.fn(() => new Promise<void>(resolve => { wake = resolve; }));
+    vi.stubGlobal("window", { ogb: { platform: "linux", retryDelay } });
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, test.platform);
+    try {
+      test.sources[0].open();
+      test.sources[0].error();
+      expect(retryDelay).toHaveBeenCalledWith(500);
+      if (stopped) stop();
+      wake();
+      await Promise.resolve();
+      expect(test.sources).toHaveLength(stopped ? 1 : 2);
+      vi.advanceTimersByTime(600);
+      expect(test.sources).toHaveLength(stopped ? 1 : 2);
+      expect(test.platform.isVisible()).toBe(false);
+    } finally { stop(); }
+  });
+
   it("retries immediately with its saved cursor, cancels backoff, and removes the retry listener on stop", () => {
     const test = harness();
     vi.stubGlobal("window", {
