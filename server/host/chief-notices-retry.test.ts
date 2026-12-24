@@ -403,6 +403,41 @@ describe("the Chief's own run that failed on an error that may not repeat", () =
     expect(f.told).toHaveLength(1);
   });
 
+  it("does not retry after a stop during the delay", () => {
+    const f = ownFixture();
+    ask(f);
+    fails(f);
+    f.notices.cancelIncidentRetry("chief-main");
+    f.settle();
+    expect(f.continued).toHaveLength(0);
+  });
+
+  it("reserves one retry before dispatch and observes that reservation after restart", () => {
+    let reserved = "";
+    const f = ownFixture({ reserveRetry: (_bot, _thread, id) => { reserved = id; return true; } });
+    ask(f);
+    fails(f);
+    f.settle();
+    expect(reserved).toBeTruthy();
+    expect(f.continued).toHaveLength(1);
+    const restarted = ownFixture();
+    ask(restarted);
+    Object.assign(restarted.store.taskByThread("chief", "chief-main")!, { incidentRetryFor: reserved });
+    fails(restarted);
+    restarted.settle();
+    expect(restarted.continued).toHaveLength(0);
+    expect(restarted.told).toHaveLength(1);
+  });
+
+  it("cannot dispatch if the retry reservation fails", () => {
+    const f = ownFixture({ reserveRetry: () => { throw new Error("write failed"); } });
+    ask(f);
+    fails(f);
+    f.settle();
+    expect(f.continued).toHaveLength(0);
+    expect(f.told).toHaveLength(1);
+  });
+
   it("reports a late retry setup failure to the person", () => {
     const f = ownFixture({ continueRequest: async (_bot, _thread, _text, failed) => failed("engine unavailable") });
     ask(f);

@@ -39,6 +39,7 @@ export interface ChiefNoticeDeps {
    * of the person's. Absent: a run stopped for memory with no Chief to retry it is only reported. */
   continueRequest?(botId: string, threadId: string, text: string, onDispatchError: (message: string) => void): Promise<unknown>;
   /** Work the thread's failed run handed on is still running: its result resumes the thread, so nothing may start there. */
+  reserveRetry?(botId: string, threadId: string, requestId: string): boolean;
   handedOffWorkPending?(threadId: string): boolean;
   /** A self-hosted server where turns wait for room: a run stopped for memory there is the server's shortage, as a start
    * it had no room for is, and no Chief is asked about it. */
@@ -112,6 +113,7 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
   const later = deps.later ?? ((run: () => void, ms: number) => { setTimeout(run, ms).unref?.(); });
   /** Each thread's last request a run stopped for memory was started again for: once a request. */
   const roomRetries = new Map<string, string>();
+  const pending = new Map<string, symbol>();
 
   /** A run stopped for memory that no Chief retries starts once more by itself; the person hears only if that one fails too,
    * or can't start. Never a run whose thread someone wrote in since, or that is running or queued again. */
@@ -119,16 +121,24 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
     const continueRequest = deps.continueRequest;
     if (!continueRequest || deps.handedOffWorkPending?.(threadId)) return false;
     const asked = store.activePath(threadId).findLast((line) => line.role === "user")?.id ?? "";
-    if (roomRetries.get(threadId) === asked) { report({ retried: true }); return true; }
+    if (roomRetries.get(threadId) === asked || (asked && store.taskByThread(bot.id, threadId)?.incidentRetryFor === asked)) { report({ retried: true }); return true; }
     roomRetries.set(threadId, asked);
     if (roomRetries.size > 500) roomRetries.delete(roomRetries.keys().next().value!);
-    const failedAt = Date.now();
+    const token = Symbol();
+    pending.set(threadId, token);
     later(() => {
+      if (pending.get(threadId) !== token) return;
+      pending.delete(threadId);
       if (!store.bot(bot.id) || !store.taskByThread(bot.id, threadId)) return;
-      if (store.activePath(threadId).some((line) => line.role === "user" && line.at > failedAt)) return;
+      if ((store.activePath(threadId).findLast(line => line.role === "user")?.id ?? "") !== asked) return;
       if (deps.threadBusy(bot.id, threadId) || deps.threadQueued?.(bot.id, threadId) || deps.handedOffWorkPending?.(threadId)) return;
       const dispatchFailed = (message: string) => report({ notRetried: `its retry could not start (${message})` });
-      continueRequest(bot.id, threadId, text, dispatchFailed).catch(error => dispatchFailed(error instanceof Error ? error.message : String(error)));
+      try {
+        if (asked && deps.reserveRetry && !deps.reserveRetry(bot.id, threadId, asked)) return dispatchFailed("could not save the retry");
+        continueRequest(bot.id, threadId, text, dispatchFailed).catch(error => dispatchFailed(error instanceof Error ? error.message : String(error)));
+      } catch (error) {
+        dispatchFailed(error instanceof Error ? error.message : String(error));
+      }
     }, MEMORY_RETRY_MS);
     return true;
   }
@@ -315,8 +325,6 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
       if (group || input.kind === "routine-failed" || !retryForRoom(bot, threadId, person, noRoom ? ROOM_RETRY_TEXT : SERVER_MEMORY_RETRY_TEXT)) person();
       return;
     }
-    // A Chief has no Chief to retry its own thread: a run of its own that failed on an error that may not repeat starts
-    // once more by itself, as one stopped for memory does, in the thread's own request.
     const failed = input.kind === "failed";
     const stoppedForMemory = failed && memoryStopped(input.detail);
     const passing = failed && bot.chiefOfStaff && !chief && count.mayRetry && deps.confined?.(threadId) !== true
@@ -336,5 +344,5 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
     });
   }
 
-  return { reportIncident, incidentRefused, retryRefusal, retryThread };
+  return { reportIncident, incidentRefused, retryRefusal, retryThread, cancelIncidentRetry: (threadId: string) => pending.delete(threadId) };
 }
