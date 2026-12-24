@@ -1669,7 +1669,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       refreshModels,
       ...(startupModelRefresh ? { startupModelRefresh } : {}),
       snapshot,
-      ...signIn.calls, ...{ [personalLogin]: byHome },
+      ...signIn.calls, [personalLogin]: byHome,
       forgetAuthentication: () => { lastAuth = {}; }, readPlanUsage: () => config.requireApiKey || config.managed || config.endpointModels ? Promise.resolve(null) : readClaudePlanUsage({ cli: config.cli, env: environment(), hardened: botBox.hardensServerReads() }),
       adapter: {
         provider: DRIVER_KIND,
