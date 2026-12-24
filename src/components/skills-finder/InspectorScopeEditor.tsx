@@ -32,9 +32,9 @@ export function InspectorScopeEditor({
 }) {
   const [botQuery, setBotQuery] = useState("");
 
-  if (skill.origin === "computer") return null;
+  if (skill.origin === "computer" || (skill.origin === "workspace" && (skill.readOnly || !onUpdateScope))) return null;
 
-  const editableScope = skill.origin === "workspace" && Boolean(onUpdateScope);
+  const editableScope = skill.origin === "workspace" && !skill.readOnly && Boolean(onUpdateScope);
   if (!editableScope) {
     const hintKey = skill.origin === "library"
       ? "skillsFinder.scope.managedLibrary"

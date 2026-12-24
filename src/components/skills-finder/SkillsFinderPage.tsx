@@ -301,7 +301,7 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
   };
 
   const handleUpdateScope = async (skill: WorkspaceSkillItem, nextScope: WorkspaceSkillItem["scope"]) => {
-    if (skill.origin !== "workspace") return;
+    if (busy || skill.readOnly || skill.origin !== "workspace") return;
     const prevScope = skill.scope;
     setBusy(true);
     setStatusError("");
