@@ -63,6 +63,22 @@ describe("Linux lanes", () => {
     expect(summary).toContain("| slow pass | passed |");
   });
 
+  it.skipIf(process.platform === "win32")("starts no waiting lane after cancellation", async () => {
+    const dir = scratch();
+    const trace = join(dir, "trace");
+    writeFileSync(trace, "");
+    const listeners = new Set(process.listeners("SIGINT"));
+    const result = runLanes([
+      { name: "running", commands: ["sleep 10"] },
+      { name: "waiting", env: { TRACE: trace }, commands: ['echo started >> "$TRACE"'] },
+    ], { dir, timeoutMs: 15_000, atOnce: 1, log: () => {} });
+    const stop = process.listeners("SIGINT").find(listener => !listeners.has(listener));
+    expect(stop).toBeDefined();
+    stop!("SIGINT");
+    expect(await result).toEqual(["running"]);
+    expect(readFileSync(trace, "utf8")).toBe("");
+  });
+
   it.skipIf(process.platform === "win32")("runs at most atOnce lanes at a time, starting the next in plan order as one ends", async () => {
     const dir = scratch();
     const trace = join(dir, "trace.txt");

@@ -87,10 +87,11 @@ export async function runLanes(lanes, { dir, timeoutMs, atOnce = lanes.length, h
       done(code === 0 ? null : lane.name);
     });
   });
+  let cancelled = false;
   let nextLane = 0;
   const worker = async () => {
     const failures = [];
-    while (nextLane < lanes.length) {
+    while (!cancelled && nextLane < lanes.length) {
       const index = nextLane++;
       failures.push(await runLane(lanes[index], index));
     }
@@ -99,7 +100,7 @@ export async function runLanes(lanes, { dir, timeoutMs, atOnce = lanes.length, h
   const slots = Math.max(1, Math.min(lanes.length, Math.floor(atOnce) || lanes.length));
   const finished = Array.from({ length: slots }, worker);
   const heartbeat = setInterval(() => log(`${minutes(Date.now() - started)}: still running ${[...running.keys()].join(", ")}`), heartbeatMs);
-  const stop = () => { for (const child of running.values()) try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ } };
+  const stop = () => { cancelled = true; for (const child of running.values()) try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ } };
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
   const failed = (await Promise.all(finished)).flat().filter(Boolean);
