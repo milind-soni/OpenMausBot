@@ -446,6 +446,9 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
     "rail:draws-frame": () => null,
     // This harness keeps the rail at the window's edge (36px above): it lays no tabs in the page's top bar.
     "rail:tabs": () => null,
+    "rail:look": (event, look) => {
+      if (event.sender === windowRef?.webContents) railRef?.webContents.send("rail:look", look);
+    },
     "desktop-notices:state": () => ({ seen: [...NOTICES], cloud: false }),
     "desktop-notices:seen": () => null,
     "cloud-plan:state": () => ({ status: "paid", tier: "pro", home: true }),

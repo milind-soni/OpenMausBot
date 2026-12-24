@@ -100,7 +100,6 @@ const PAIR_FORM = "Boolean(document.querySelector('form input') && /pairing code
       world.account.state = signedIn;
       await world.home.changed();
       world.network.nameMissing = true;
-      // The person can see the setup screen; hidden windows defer their automatic retries.
       world.window.show();
       const cleared = world.hostCache.cleared;
       await world.home.openCloud();
@@ -179,10 +178,11 @@ const PAIR_FORM = "Boolean(document.querySelector('form input') && /pairing code
   }, hostTimeout(120_000));
 
   it("an ended Admin grant with a lapsed session shows one Sign in, and My Cloud opens by itself once signed in", async () => {
+    world.home.cancel();
+    await blank();
     const sessions = (await fx.onCloud("GET", "/api/auth/sessions")).body.sessions as Array<{ id: string; label: string }>;
     for (const session of sessions.filter((entry) => !entry.label.startsWith("OpenMausBot app (Cloud)"))) await fx.onCloud("DELETE", `/api/auth/sessions/${session.id}`);
     world.account.state = { status: "reauth-required", message: "access-ended", account: { id: "acct-fixture", email: "person@example.test" }, lastPlan: { tier: "pro", active: true } };
-    await blank();
     await world.home.show();
     await until(() => screen(), (value) => value === "signin");
     const buttons = await page<string[]>("[...document.querySelectorAll('button')].map((button) => button.textContent.trim())");
