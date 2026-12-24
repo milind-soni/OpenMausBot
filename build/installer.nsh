@@ -1,5 +1,5 @@
 ; Use the volume and file index, since junctions and hard links can give
-; one executable different paths. An unknown identity must never clear a match.
+; one executable different paths.
 !macro ombFileId path result missing
   System::Call 'kernel32::CreateFileW(w "${path}", i 0, i 7, p 0, i 3, i 0, p 0) p.R0 ?e'
   Pop $R2
@@ -23,7 +23,7 @@
   StrCmp $8 $9 omb_wait
 !macroend
 
-; Mirror installUtil.nsh's fallback for older registrations without InstallLocation.
+; Older installations may register only an UninstallString.
 !macro ombRegisteredDirectory root result
   ReadRegStr ${result} ${root} "${INSTALL_REGISTRY_KEY}" InstallLocation
   ${If} ${result} == ""
@@ -42,9 +42,6 @@
   ${EndIf}
 !macroend
 
-; The app alone decides whether it can quit while its server holds new chats.
-; This replaces electron-builder's process check in setup and uninstall, including
-; a shell launch without command-line flags. Never send a close request.
 !macro customCheckAppRunning
   System::Store S
   omb_check:
@@ -77,7 +74,7 @@
     System::Call 'kernel32::Process32NextW(p r1, p r0) i.r2 ?e'
     Pop $5
     StrCmp $2 0 0 omb_process
-    ; Only ERROR_NO_MORE_FILES proves that the snapshot was fully examined.
+    ; Process32NextW returns zero for both errors and the end of the snapshot.
     StrCmp $5 18 omb_clear omb_close
 
   omb_match:
