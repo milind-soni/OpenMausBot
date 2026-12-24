@@ -189,6 +189,8 @@ export interface Routine {
   botId: string;
   /** Present when a routine runs for several bots; the primary bot is first. */
   botIds?: string[];
+  /** Some assigned bots are hidden from this viewer. */
+  readOnly?: boolean;
   /** The room a room target runs in; a room goal without one runs in the bot's own one-on-one chat. */
   groupId?: string;
   /** The bots picked from the @ list for a room message's words, so a name several bots share reaches the one meant.
