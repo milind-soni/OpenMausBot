@@ -8,6 +8,8 @@ import { stillOpen, type BlockerSources } from "./meeting-blocker-sources.ts";
 import type { DirectorMember, DirectorRoom } from "./meeting-director.ts";
 import { meetingOpenItemCounts, meetingOpenItems, type OpenItemSources } from "./meeting-open-items.ts";
 import { refreshMeetingCard, writeMeetingRecord, type MeetingRecordDeps } from "./meeting-record.ts";
+import { meetingPick } from "./decider/meeting-routing.ts";
+import type { Decider } from "./decider/index.ts";
 import { routeMeetingLine } from "./meeting-router.ts";
 import { meetingLines, meetingRoster, meetingRouteHistory, planMeetingLine, type MeetingNote } from "./meeting-turn.ts";
 import { dispatchMeetingWork, type MeetingWorkDeps } from "./meeting-work.ts";
@@ -40,6 +42,7 @@ type SpokenPlan = MeetingRound & { route: ((signal: AbortSignal) => Promise<Meet
 export type MeetingPlanner = (members: BotRecord[], routable: BotRecord[]) => SpokenPlan;
 
 export interface MeetingHostDeps {
+  decision?: () => Decider | null;
   dataDir: string;
   store: Pick<Store, "group" | "groupByThread" | "groupTaskByThread" | "groupTasks" | "createGroupTask" | "createTask" | "messagesFor" | "activePath" | "botByThread" | "appendMessage" | "patchMessage" | "bot">;
   /** Why no meeting starts in this room now: a Cloud, the spend limit, a restart. */
@@ -412,11 +415,18 @@ export function createMeetingHost(deps: MeetingHostDeps) {
     };
     if (!planned.open && !facilitate) return immediate();
 
+    const decision = facilitate ? null : deps.decision?.();
     const id = meeting ? directorId(meeting) : roster[0]?.id;
     const writer = id ? deps.writer(id) : null;
-    if (!writer) return immediate();
+    if (!decision && !writer) return immediate();
     const membersById = new Map(roster.map(m => [m.id, m]));
     const route = async (signal: AbortSignal): Promise<MeetingRound | "cancelled"> => {
+      if (decision) {
+        const ids = await meetingPick(decision, input, signal);
+        if (signal.aborted) return "cancelled";
+        if (ids) return ids.length ? round(ids.map(id => membersById.get(id)!)) : fallback;
+      }
+      if (!writer) return fallback;
       const ask = (prompt: string, stop: AbortSignal) => writer.generateText(prompt, {
         signal: stop, finalTextOnly: true, maxOutputTokens: facilitate ? 768 : 96,
       });

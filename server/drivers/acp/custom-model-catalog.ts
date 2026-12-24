@@ -34,6 +34,8 @@ export interface AcpDiscoveryOptions {
   clientCapabilitiesMeta?: Record<string, unknown>;
   /** The keys this engine's own spawn vouches for in the bot box, so a token only it may get reaches discovery too. */
   allowEnv?: readonly string[];
+  /** The driver kind whose sign-in the bot box leaves readable; without it an engine that signs in with a file looks signed out. */
+  engine?: string;
   /** Some CLIs refuse session/new until authenticate ran with a method they advertised. */
   authMethod?(methods: Array<{ id?: string }>, env: Record<string, string | undefined>): string | null;
   authMeta?(env: Record<string, string | undefined>): Record<string, unknown> | undefined;
@@ -136,7 +138,7 @@ export async function discoverAcpModels(
   args: string[],
   discovery: AcpDiscoveryOptions = {},
 ): Promise<ModelCatalog> {
-  return runDiscovery(env, cli, args, discovery, (_request, readModels) => readModels());
+  return runDiscovery(env, cli, args, discovery, (_request, readModels) => readModels(), discovery.engine);
 }
 
 type Request = (method: string, params: unknown) => Promise<unknown>;
