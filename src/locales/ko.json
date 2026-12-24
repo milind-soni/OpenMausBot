@@ -1,4 +1,5 @@
 {
+  "room.topics": "주제",
   "serverError.secret.conversationOwnerOnly": "이 계정으로는 이 비밀 정보를 입력할 수 없습니다. 요청을 받은 계정으로 로그인하세요. 채팅에 비밀 정보를 붙여넣지 마세요.",
   "native.voice.missing": "받아쓰기가 중지되었습니다. 설정에서 고급 모드를 켠 다음 음성 설정에서 다른 인식 엔진을 선택하세요.",
   "settings.voice.external": "{engine} (연결된 폴더)",

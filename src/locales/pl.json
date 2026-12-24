@@ -1,4 +1,5 @@
 {
+  "room.topics": "Tematy",
   "serverError.secret.conversationOwnerOnly": "To konto nie może wprowadzić tego sekretu. Zaloguj się na konto, do którego skierowano prośbę. Nigdy nie wklejaj sekretów na czacie.",
   "native.voice.missing": "Dyktowanie zatrzymane. Włącz tryb zaawansowany w ustawieniach. Następnie w ustawieniach głosu wybierz inny silnik rozpoznawania mowy.",
   "settings.voice.external": "{engine} (połączony folder)",
