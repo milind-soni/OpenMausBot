@@ -5030,6 +5030,7 @@
   "decider.jobs.title": "Waarover het beslist",
   "decider.jobs.roomRouting": "Wie antwoordt in ruimtes",
   "decider.jobs.roomRoutingDetail": "Kiest in ruimtes die op Automatisch staan de bot die past bij elk bericht waarin niemand is ge-@noemd. Als het beslismodel twijfelt of niet bereikbaar is, antwoordt de hoofdbot van de ruimte.",
+  "decider.meetings.title": "Wie antwoordt in vergaderingen",
   "decider.jobs.turnEffort": "Denkinspanning per bericht",
   "decider.jobs.turnEffortDetail": "Kiest voor bots met inspanning op Automatisch hoe hard de AI nadenkt over elk van je berichten, uit de niveaus die het model biedt. Gebruikt je eigen sleutel, kan tot anderhalve seconde toevoegen voordat een antwoord begint, en bij Claude start een nieuw niveau de sessie opnieuw.",
   "decider.jobs.turnEffortWait": "Kiest voor bots met inspanning op Automatisch hoe hard de AI nadenkt over elk bericht. Gebruikt je eigen sleutel en kan het begin van een antwoord vertragen. Bij Claude start een nieuw niveau de sessie opnieuw.",
