@@ -357,6 +357,9 @@
               },
               "effort": {
                 "type": "string"
+              },
+              "variant": {
+                "type": "string"
               }
             },
             "required": [

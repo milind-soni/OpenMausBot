@@ -145,12 +145,19 @@ describe("every agents call is held to its full schema", () => {
     expect(calls).toEqual([]);
   });
 
-  it("reads a blank model effort as left out, not as a value out of bounds", () => {
-    expect(all.filter(blankLeftOut).map(([label]) => label)).toEqual(["start_thread model_selection.effort minLength"]);
-    const args = { title: "t", message: "m", model_selection: { instanceId: "codex", model: "gpt", effort: "" } };
+  it("reads blank model effort and variant as left out, not as values out of bounds", () => {
+    expect(all.filter(blankLeftOut).map(([label]) => label)).toEqual([
+      "start_thread model_selection.effort minLength", "start_thread model_selection.variant minLength",
+    ]);
+    const args = { title: "t", message: "m", model_selection: { instanceId: "codex", model: "gpt", effort: "", variant: "" } };
     expect(dropBlankArguments("start_thread", args)).toEqual({ title: "t", message: "m", model_selection: { instanceId: "codex", model: "gpt" } });
     expect(outOfBounds("start_thread", fullInputSchema("start_thread"), dropBlankArguments("start_thread", args))).toBeUndefined();
     expect(outOfBounds("start_thread", fullInputSchema("start_thread"), args)).toContain("effort");
+  });
+
+  it("accepts a variant in start_thread model_selection", () => {
+    const args = { title: "t", message: "m", model_selection: { instanceId: "antigravity", model: "gemini-4-neon", variant: "high" } };
+    expect(outOfBounds("start_thread", fullInputSchema("start_thread"), args)).toBeUndefined();
   });
 
   it("reads a null as a field left out, and names every problem up to four", () => {

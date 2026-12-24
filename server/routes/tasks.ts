@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { refusalFor } from "../host/bot-access-gate.ts";
 import { approvalModeFor, approvalModeWidens, isApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { threadLinkUrl } from "../../shared/thread-link.ts";
@@ -250,13 +251,38 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         if (store.taskByThread(bot.id, existing.threadId)) key = undefined;
         existing = undefined;
       }
+      let replacement: ModelSelection | undefined;
+      const validateStart = (selection: ModelSelection | undefined) => {
+        const inherited = selection === undefined ? bot.modelSelection : selection;
+        const hasSelection = inherited?.instanceId || inherited?.model || inherited?.variant !== undefined || inherited?.effort !== undefined;
+        const checked = hasSelection ? checkedModelSelection(inherited) : undefined;
+        if (!checked || checked.ok || body.replacementModelSelection === undefined || body.prepare === true) return checked;
+        if (bot.approvalGrant) return { ok: false as const, status: 409, error: "the bot's approval mode is still being confirmed" };
+        const picked = checkedModelSelection(body.replacementModelSelection);
+        if (picked.ok) replacement = picked.selection;
+        return picked;
+      };
       if (existing) {
         const refusal = cloudThreadRefusal(auth, existing.threadId);
         if (refusal) return json(res, 403, { error: refusal });
         if (body.prepare === true) return json(res, 200, { prepared: deps.prepared?.threads.has(existing.threadId) ? existing.threadId : null });
+        if (deps.prepared?.threads.has(existing.threadId)) {
+          const checked = validateStart(existing.modelSelection);
+          if (checked && !checked.ok) return json(res, checked.status, refusalBody(checked));
+          if (replacement) {
+            deps.prepared.threads.discard(bot.id, existing.threadId);
+            if (store.taskByThread(bot.id, existing.threadId)) {
+              deps.prepared.threads.add(bot.id, existing.threadId);
+              return json(res, 409, { error: "The prepared conversation is no longer blank" });
+            }
+            existing = undefined;
+          }
+        }
+      }
+      if (existing) {
         // The blank chat that made it ahead now sends into it: it opens as the new conversation.
         const landed = body.select !== false && deps.prepared?.threads.land(existing.threadId) ? store.switchTask(bot.id, existing.threadId) : null;
-        return json(res, 200, { bot: publicBot(landed ?? bot), task: wireTask(existing, bot.modelSelection) } satisfies TaskResponse);
+        return json(res, 200, { ...(existing.replacementApplied && isDeepStrictEqual(existing.replacementApplied, body.replacementModelSelection) ? { replacementApplied: true as const } : {}), bot: publicBot(landed ?? bot), task: wireTask(existing, bot.modelSelection) } satisfies TaskResponse);
       }
       let cwd: string | undefined;
       if (body.cwd !== undefined) {
@@ -268,16 +294,19 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (body.projectId !== undefined && (typeof body.projectId !== "string" || !store.project(bot.id, body.projectId))) {
         return json(res, 400, { error: "projectId must belong to this bot" });
       }
-      const start = deps.newThreadStart(bot), startsOn = start.modelSelection && checkedModelSelection(start.modelSelection).ok ? start.modelSelection : undefined;
-      const level = startsOn && start.approvalMode === "ask" ? "ask" : body.approvalMode;
+      const start = deps.newThreadStart(bot);
+      const checked = replacement ? undefined : validateStart(start.modelSelection);
+      if (checked && !checked.ok) return json(res, checked.status, refusalBody(checked));
+      const startsOn = replacement ?? (start.modelSelection && checked?.selection);
+      const level = replacement || (startsOn && start.approvalMode === "ask") ? "ask" : body.approvalMode;
       // Who opened it decides who may answer its cards on a shared workspace, and on a team who sees it at all.
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, body.select !== false, body.projectId, undefined, level, startsOn, cwd,
-        (created) => { if (body.prepare === true) deps.prepared?.threads.add(bot.id, created.threadId); if (auth.kind === "session") threadStarters.set(created.threadId, actorKey(auth)); }, key);
+        (created) => { if (body.prepare === true) deps.prepared?.threads.add(bot.id, created.threadId); if (auth.kind === "session") threadStarters.set(created.threadId, actorKey(auth)); }, key, Boolean(replacement));
       if (!task) return json(res, 500, { error: "couldn't create that task" });
       if (body.quiet === true) store.patchTask(bot.id, task.threadId, { quiet: true });
       madeThread(bot.id, task.threadId);
       if (body.prepare === true) return json(res, 201, { prepared: task.threadId });
-      return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection) } satisfies TaskResponse);
+      return json(res, 201, { ...(replacement ? { replacementApplied: true as const } : {}), bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection) } satisfies TaskResponse);
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/tasks\/delete$/);
     if (m && method === "POST") {

@@ -40,6 +40,7 @@ let creates: Array<{ projectId?: string; sendId?: string; prepare?: boolean; sel
 let discards: string[];
 let sends: Array<{ threadId?: string; text: string }>;
 let taskPatches: string[];
+let taskPatchBodies: object[];
 let createAnswer: Promise<Response> | null;
 let rejectMessage: boolean;
 let switchAnswer: Promise<Response> | null;
@@ -54,6 +55,7 @@ beforeEach(async () => {
   discards = [];
   sends = [];
   taskPatches = [];
+  taskPatchBodies = [];
   createAnswer = null;
   rejectMessage = false;
   switchAnswer = null;
@@ -84,6 +86,7 @@ beforeEach(async () => {
     }
     if (/^\/api\/bots\/bot\/tasks\/[^/]+$/.test(path) && init?.method === "PATCH") {
       taskPatches.push(path);
+      taskPatchBodies.push(JSON.parse(String(init.body)));
       if (patchAnswer) return patchAnswer;
     }
     if (path === "/api/bots/bot/tasks/a") return json({ bot: bot("a", ["a"]) });
@@ -228,6 +231,7 @@ describe("a new conversation opens blank and is made by its first send", () => {
 
     send("Go");
     await vi.waitFor(() => expect(sends).toHaveLength(1));
+    expect(creates[0]).toMatchObject({ replacementModelSelection: picked });
     expect(pepper().tasks?.find((task) => task.threadId === "made")?.modelSelection).toEqual(picked);
     await vi.waitFor(() => expect(taskPatches).toEqual(["/api/bots/bot/tasks/made"]));
   });
@@ -259,6 +263,43 @@ describe("a new conversation opens blank and is made by its first send", () => {
     await vi.waitFor(() => expect(sends).toHaveLength(1));
 
     expect(pepper().tasks?.find((task) => task.threadId === "made")?.modelSelection).toEqual(picked);
+  });
+
+  it("applies a confirmed switch before an explicit approval and a later effort pick", async () => {
+    const first = { instanceId: "codex", model: "gpt-5.6", effort: "high" } as const;
+    const final = { ...first, effort: "low" } as const;
+    openBlank();
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: first, resetApprovalToAsk: true }));
+    flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: { approvalMode: "auto" } }));
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: final }));
+    send("Use Codex");
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+    expect(taskPatchBodies).toEqual([{ modelSelection: first, resetApprovalToAsk: true }, { approvalMode: "auto" }, { modelSelection: final }]);
+  });
+
+  it("keeps a confirmed Ask reset when a later effort pick supersedes the held model action", async () => {
+    const codex = { instanceId: "codex", model: "gpt-5.6", effort: "high" } as const;
+    const final = { ...codex, effort: "low" } as const;
+    openBlank();
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: codex, resetApprovalToAsk: true }));
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: final }));
+    send("Use Codex");
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(taskPatchBodies).toContainEqual({ modelSelection: final, resetApprovalToAsk: true });
+    expect(pepper().tasks?.find((task) => task.threadId === "made")?.modelSelection).toEqual(final);
+  });
+
+  it("does not carry a confirmed Ask reset across a later switch to a different model", async () => {
+    const confirmed = { instanceId: "codex", model: "gpt-5.6", effort: "high" } as const;
+    const final = { instanceId: "claude", model: "claude-sonnet-5" };
+    openBlank();
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: confirmed, resetApprovalToAsk: true }));
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: final }));
+    send("Use Claude");
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(taskPatchBodies).toContainEqual({ modelSelection: final });
   });
 
   it("applies a model picked during creation even when the person left before it was made", async () => {
@@ -322,6 +363,7 @@ describe("a new conversation opens blank and is made by its first send", () => {
     createAnswer = Promise.resolve(json({ error: "no room for another" }, 409));
     const failed = vi.fn();
     openBlank();
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: { instanceId: "fake", model: "stale" } }));
     send("Hi", { onError: failed });
     await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
 
@@ -331,12 +373,33 @@ describe("a new conversation opens blank and is made by its first send", () => {
     const shown = newChatBot(pepper(), state.newChat);
     expect(shown.messages.map((message) => [message.text, message.id])).toEqual([["Hi", "optimistic-unsent-send-Hi"]]);
 
-    createAnswer = null;
+    createAnswer = Promise.resolve(json({ bot: bot("made", ["a", "made"]), replacementApplied: true }, 201));
+    const replacement = { instanceId: "fake", model: "available" };
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: replacement }));
     flushSync(() => dispatch({ type: "retryNewChat", botId: "bot" }));
     await vi.waitFor(() => expect(sends).toHaveLength(1));
     expect(sends[0]).toMatchObject({ threadId: "made", text: "Hi", sendId: "send-Hi" });
     expect(creates.map((body) => body.sendId)).toEqual([creates[0]!.sendId, creates[0]!.sendId]);
+    expect(creates[1]).toMatchObject({ replacementModelSelection: replacement });
+    expect(taskPatches).toEqual([]);
     expect(failed).not.toHaveBeenCalled();
+  });
+
+  it("does not replay a replacement already applied when the create response is lost", async () => {
+    createAnswer = Promise.reject(new TypeError("connection lost"));
+    openBlank();
+    const replacement = { instanceId: "fake", model: "accepted" };
+    flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection: replacement }));
+    send("Recover creation");
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+
+    createAnswer = Promise.resolve(json({ bot: bot("made", ["a", "made"]), replacementApplied: true }));
+    flushSync(() => dispatch({ type: "retryNewChat", botId: "bot" }));
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(creates).toHaveLength(2);
+    expect(creates[1]).toMatchObject({ sendId: creates[0]!.sendId, replacementModelSelection: replacement });
+    expect(taskPatches).toEqual([]);
   });
 
   it("gives the first message back when the bot limit refuses its conversation, as before", async () => {
@@ -455,6 +518,17 @@ describe("a blank chat made ahead while the person types", () => {
     await settle();
     flushSync(() => dispatch({ type: "select", id: "other" }));
     await vi.waitFor(() => expect(discards).toEqual(["early"]));
+  });
+
+  it("removes the prepared conversation when the person leaves after landing was refused", async () => {
+    openBlank();
+    flushSync(() => dispatch({ type: "prepareNewChat", botId: "bot" }));
+    createAnswer = Promise.resolve(json({ error: "Saved variant is no longer offered" }, 400));
+    send("Typed it");
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+    flushSync(() => dispatch({ type: "select", id: "other" }));
+    await vi.waitFor(() => expect(discards).toEqual(["early"]));
+    expect(sends).toEqual([]);
   });
 
   it("never sends into the conversation made ahead when the blank chat moves to a folder before the send", async () => {

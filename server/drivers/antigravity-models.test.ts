@@ -46,6 +46,12 @@ describe("Antigravity ids with a thinking level", () => {
     const listed = { instanceId: "antigravity", model: "gemini-4-neon" };
     expect(withAntigravityThinking(antigravity, listed, false)).toBe(listed);
   });
+
+  it("keeps the legacy suffixed model ID selectable when its base advertises that level", () => {
+    const legacy = withAntigravityThinking(antigravity, { instanceId: "antigravity", model: "gemini-4-neon-high" }, false);
+    expect(legacy).toEqual({ instanceId: "antigravity", model: "gemini-4-neon", variant: "high" });
+    expect(catalog.options.find((option) => option.id === legacy.model)?.variants?.map((variant) => variant.id)).toContain(legacy.variant);
+  });
 });
 
 describe("the price an Antigravity id pays", () => {

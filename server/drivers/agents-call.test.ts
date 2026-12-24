@@ -181,6 +181,15 @@ describe("team creation with every optional field filled in", () => {
     expect(result.isError).toBeFalsy();
     expect(calls[0].body.modelSelection).toEqual({ instanceId: "codex", model: "gpt-5" });
   });
+
+  it("start_thread forwards an advertised model variant", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const modelSelection = { instanceId: "antigravity", model: "gemini-4-neon", variant: "high" };
+    const result = await callTool("start_thread", { title: "Second opinion", message: "Review this.", model_selection: modelSelection },
+      recording(calls, { self: true, state: "running", threadId: "t-1", title: "Second opinion" }));
+    expect(result.isError).toBeFalsy();
+    expect(calls[0].body.modelSelection).toEqual(modelSelection);
+  });
 });
 
 describe("mcp_server", () => {

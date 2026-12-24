@@ -17,12 +17,12 @@ export interface MenuEngine {
   instanceId: string;
   driverKind: string;
   displayName: string | undefined;
-  models: { default: string; options: ReadonlyArray<{ id: string; label: string; orgBlocked?: true; needsCliUpdate?: string; effortLevels?: readonly string[] }> };
+  models: { default: string; options: ReadonlyArray<{ id: string; label: string; orgBlocked?: true; needsCliUpdate?: string; effortLevels?: readonly string[]; variants?: readonly { id: string; label: string }[] }> };
   adapter: { capabilities: { effortLevels?: readonly string[] } };
 }
 
 /** An id alone when its label only restates it. */
-export type MenuModel = string | { id: string; label: string };
+export type MenuModel = string | { id: string; label?: string; variants?: string[] };
 
 export interface MenuRow {
   instanceId: string;
@@ -82,6 +82,7 @@ export function modelMenu(input: {
     const { instanceId } = engine;
     const name = engine.displayName || engine.driverKind;
     const labels = new Map(engine.models.options.filter((option) => !option.orgBlocked && !option.needsCliUpdate).map((option) => [option.id, option.label]));
+    const variantsByModel = new Map(engine.models.options.map((option) => [option.id, option.variants]));
     const ids = [...new Set([...[input.current, ...input.pinned].filter((pin) => pin.instanceId === instanceId).map((pin) => pin.model), engine.models.default, ...labels.keys()])]
       .filter(Boolean);
     const matches = (id: string, label = "") => terms.every((term) => `${name} ${id} ${label}`.toLowerCase().includes(term));
@@ -133,7 +134,10 @@ export function modelMenu(input: {
       instanceId, name,
       ...(listed.length ? { models: listed.map((id): MenuModel => {
         const label = labels.get(id);
-        return label && !squash(id).includes(squash(label)) ? { id, label } : id;
+        const variants = variantsByModel.get(id)?.map((variant) => variant.id);
+        return (label && !squash(id).includes(squash(label))) || variants?.length
+          ? { id, ...(label && !squash(id).includes(squash(label)) ? { label } : {}), ...(variants?.length ? { variants } : {}) }
+          : id;
       }) } : {}),
       ...(more > 0 ? { more } : {}),
       ...(efforts.length ? { efforts } : {}),

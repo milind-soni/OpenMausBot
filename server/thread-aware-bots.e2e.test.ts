@@ -207,6 +207,25 @@ beforeAll(async () => {
         environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "question" },
         config: { cli: FAKE_ACP, fullAuto: true },
       },
+      reasoning: {
+        driver: "customAcp",
+        displayName: "Reasoning fixture",
+        environment: { FAKE_ACP_MODELS: "fake-reasoning-model,silent-model", FAKE_ACP_VARIANTS: JSON.stringify({ "fake-reasoning-model": {
+          id: "thinking", currentValue: "low", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }],
+        } }), FAKE_ACP_DUMP: join(home, "reasoning-acp.json") },
+        config: { cli: FAKE_ACP, fullAuto: true },
+      },
+      vibe: {
+        driver: "mistralVibeAgent",
+        environment: {
+          MISTRAL_API_KEY: "fixture-key", FAKE_ACP_MODELS: "mistral-medium-3.5",
+          FAKE_ACP_VARIANTS: JSON.stringify({ "mistral-medium-3.5": {
+            id: "thinking", currentValue: "low", options: [{ value: "low" }, { value: "high" }],
+          } }),
+          FAKE_ACP_DUMP: join(home, "vibe-acp.json"),
+        },
+        config: { cli: FAKE_ACP, fullAuto: true },
+      },
       lapsed: {
         driver: "kimiAgent",
         displayName: "Lapsed fixture",
@@ -405,6 +424,31 @@ describe("start_thread on yourself", () => {
   }, 60_000);
 });
 
+it("lets a Vibe thread select a live reasoning option before catalog refresh", async () => {
+  const bot = await createBot("Vibe reasoning", "vibe", "mistral-medium-3.5");
+  const path = `/api/bots/${bot.id}`;
+  const modelSelection = { instanceId: "vibe", model: "mistral-medium-3.5", variant: "high" };
+  try {
+    expect((await api("POST", `${path}/messages`, { text: "Discover thinking options", threadId: bot.threadId })).status).toBe(202);
+    await expect.poll(async () => (await botState(bot.id)).busy).toBe(false);
+    const picked = await api("PATCH", `${path}/tasks/${bot.threadId}`, { modelSelection });
+    expect(picked.status, JSON.stringify(picked.body)).toBe(200);
+    expect((await api("POST", `${path}/messages`, { text: "Use high thinking", threadId: bot.threadId })).status).toBe(202);
+    await expect.poll(() => JSON.parse(readFileSync(join(home, "vibe-acp.json.selection.json"), "utf8"))).toMatchObject({ variant: "high" });
+    await expect.poll(async () => (await botState(bot.id)).busy).toBe(false);
+
+    const unknown = await api("PATCH", `${path}/tasks/${bot.threadId}`, { modelSelection: { ...modelSelection, variant: "max" } });
+    expect(unknown.status).toBe(200);
+    expect((await api("POST", `${path}/messages`, { text: "Reject unsupported thinking", threadId: bot.threadId })).status).toBe(202);
+    await expect.poll(async () => (await messages(bot.threadId)).some((message) =>
+      JSON.stringify(message).includes("does not advertise variant max"))).toBe(true);
+    await expect.poll(async () => (await botState(bot.id)).busy).toBe(false);
+    expect(JSON.parse(readFileSync(join(home, "vibe-acp.json.selection.json"), "utf8"))).toMatchObject({ variant: "high" });
+  } finally {
+    await cleanup([bot.id]);
+  }
+});
+
 describe("start_thread on another model, reporting back", () => {
   it("runs the thread on the chosen model and resumes the opener with its result", async () => {
     const pm = await createBot("Pam", "gated");
@@ -443,6 +487,65 @@ describe("start_thread on another model, reporting back", () => {
       await expect.poll(async () => (await botState(pm.id))?.busy, { timeout: 15_000 }).toBe(false);
       expect((await botState(pm.id)).modelSelection).toMatchObject({ model: "claude-sonnet-5" });
     } finally {
+      await cleanup([pm.id]);
+    }
+  }, 60_000);
+
+  it("refuses a stale saved variant and lets the blank chat explicitly replace it", async () => {
+    const pm = await createBot("Stale variant", "gated");
+    try {
+      const stale = { instanceId: "reasoning", model: "fake-reasoning-model", variant: "max" };
+      expect((await api("PATCH", `/api/bots/${pm.id}/tasks/${pm.threadId}`, { modelSelection: stale })).status).toBe(200);
+      await api("POST", "/api/instances/reasoning/refresh-models", {});
+      const created = await api("POST", `/api/bots/${pm.id}/tasks`, { title: "Must not fall back" });
+      expect(created.status, JSON.stringify(created.body)).toBe(400);
+      expect(created.body.error).toContain('variant "max" is not offered');
+      expect(await botState(pm.id)).toMatchObject({ newThreadModel: stale, tasks: [{ threadId: pm.threadId }] });
+      const replacementModelSelection = { ...stale, variant: "high" };
+      const recovered = await api("POST", `/api/bots/${pm.id}/tasks`, { replacementModelSelection });
+      expect(recovered.status, JSON.stringify(recovered.body)).toBe(201);
+      expect(recovered.body.task).toMatchObject({ modelSelection: replacementModelSelection, approvalMode: "ask" });
+    } finally {
+      await cleanup([pm.id]);
+    }
+  });
+
+  it("lists model variants, rejects an unsupported one, and runs a valid start_thread variant", async () => {
+    const pm = await createBot("Pam", "gated");
+    try {
+      await api("POST", "/api/instances/reasoning/refresh-models", {});
+      const token = await heldTurn(pm, "Open a second opinion using high reasoning.");
+      const listed = await proxyCall(pm.threadId, "list_models", {});
+      const menu = JSON.parse(listed.content[0].text);
+      const reasoning = menu.engines.find((row: any) => row.instanceId === "reasoning");
+      expect(reasoning.models).toContainEqual({ id: "fake-reasoning-model", variants: ["low", "high"] });
+      expect(reasoning.models).toContain("silent-model");
+
+      const unsupported = await api("POST", "/api/internal/threads", { title: "Unsupported variant", message: "go",
+        modelSelection: { instanceId: "reasoning", model: "fake-reasoning-model", variant: "max" } }, token);
+      expect([unsupported.status, unsupported.body.error]).toEqual([400, 'variant "max" is not offered for model "fake-reasoning-model"; choose low, high']);
+
+      const noVariants = await api("POST", "/api/internal/threads", { title: "No variants", message: "go",
+        modelSelection: { instanceId: "reasoning", model: "silent-model", variant: "max" } }, token);
+      expect([noVariants.status, noVariants.body.error]).toEqual([400, 'variant "max" is not offered for model "silent-model"; this model has no advertised variants']);
+
+      const opened = await proxyCall(pm.threadId, "start_thread", { title: "High reasoning review", message: "Review with high reasoning.",
+        model_selection: { instanceId: "reasoning", model: "fake-reasoning-model", variant: "high" }, report_back: true });
+      expect(opened.isError).toBeFalsy();
+      const task = (await botState(pm.id)).tasks.find((entry: any) => entry.title === "High reasoning review");
+      expect(task).toMatchObject({ modelSelection: { instanceId: "reasoning", model: "fake-reasoning-model", variant: "high" } });
+      expect((await botState(pm.id)).modelSelection).toMatchObject({ instanceId: "gated", model: "claude-sonnet-5" });
+
+      release(pm.threadId);
+      await expect.poll(() => readFileSync(join(home, "reasoning-acp.json.selection.json"), "utf8"), { timeout: 15_000 })
+        .toContain('"variant":"high"');
+      expect(JSON.parse(readFileSync(join(home, "reasoning-acp.json.selection.json"), "utf8"))).toMatchObject({
+        model: "fake-reasoning-model", variant: "high",
+      });
+      release(task.threadId);
+      await expect.poll(async () => (await botState(pm.id)).tasks.every((entry: any) => !entry.busy)).toBe(true);
+    } finally {
+      release(pm.threadId);
       await cleanup([pm.id]);
     }
   }, 60_000);
@@ -713,6 +816,9 @@ describe("coordinate_bots on a teammate", () => {
     const far = await createBot("Far", "gated");
     const other = await createBot("Other", "gated");
     try {
+      const chief = (await bots()).find((bot) => bot.name === "MausBot");
+      for (const task of chief?.tasks ?? []) if (task.busy) release(task.threadId);
+      await expect.poll(async () => !(await bots()).some((bot) => bot.name === "MausBot" && bot.busy), { timeout: 15_000 }).toBe(true);
       expect((await api("PATCH", `/api/bots/${other.id}`, { section: "Elsewhere", visibility: "admins" })).status).toBe(200);
       expect((await api("PATCH", `/api/bots/${far.id}`, { visibility: "admins" })).status).toBe(200);
       const token = await heldTurn(pm, "Coordinate only with the teammate I can reach.");

@@ -256,6 +256,8 @@ export interface RoomUpdateResponse {
 
 /** POST /api/bots/:id/tasks (201) and its fork, and PATCH /api/bots/:id/tasks/:threadId. */
 export interface TaskResponse {
+  /** The supplied replacement was applied to this conversation only. */
+  replacementApplied?: true;
   bot: WireBot;
   task: WireTask;
 }
