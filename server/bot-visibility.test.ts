@@ -246,6 +246,9 @@ describe("live frames for a member", () => {
   });
 
   it("never sends a member a frame about the workspace's MCP servers", () => {
+    const open = new VisibleSet(bots.map(({ visibility: _v, ...bot }) => bot), groups, BOB);
+    expect(open.everything).toBe(true);
+    expect(frameForMember({ kind: "mcp.changed" }, context(open), seen())).toBeUndefined();
     expect(frameForMember({ kind: "mcp.changed" }, context(new VisibleSet(bots, groups, BOB)), seen())).toBeUndefined();
     expect(frameForMember({ kind: "mcp.changed" }, context(new VisibleSet(bots, groups, ADA)), seen())).toBeUndefined();
     const admin = context(new VisibleSet(bots, groups, BEN_ADMIN, undefined, { of: () => undefined, person: "p_benbenbenbenbenbenben1" }));
