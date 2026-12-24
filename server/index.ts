@@ -2745,7 +2745,6 @@ const store = openStoreOrStop(DATA_DIR, () => new Store(
   personLanguages.forPlace,
   () => sharedMembership() ? undefined : cfg.profile?.name,
 )); watchSelectedModelVariants({ store, registry, publish: () => broadcast({ kind: "config", ...configStatus() }) });
-// A value a bot filled or typed in a browser it shares stays masked for the bots that read that browser too:
 setHeldSecretMates((botId) => browserMatesOf(store.bots, baseBotId(botId))); const sharedVm = createSharedVmControl({ control: computerControl, store, mode: () => CLOUD_HOME ? null : localVmMode(cfg), botForThread, turnBots: directTurnBots,
   teamTurns: teamComputerTurns, teamComputer: (bot) => inheritedTeamComputer(bot)?.id, place: (bot, threadId) => turnSurfacePlan(bot, undefined, threadId).computer,
   turnVmTargets: { get: (threadId) => localVmThreadTargets.get(threadId) }, busy: () => localVmModeChangeBusy || localVmImageBusy || localVmLifecycleBusy.has(SHARED_LOCAL_VM_TARGET.key) });
