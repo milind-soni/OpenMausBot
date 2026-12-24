@@ -1600,7 +1600,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     };
 
     const signIn = claudeSignIn({ cli: config.cli, configDir: () => config.configDir ? resolveClaudeConfigDir(config.configDir, catalogEnv) : "", environment, refused: (status, env) => refusedLogin.standsAfterTerminal(status, env, ownLogin), onAuthenticated: async () => { refusedLogin.renewed(); await refreshModels(); } });
-    let lastAuth: ClaudeAccountRead = {};
+    const authentication = { ...signIn.calls, [personalLogin]: byHome }; let lastAuth: ClaudeAccountRead = {};
     let accountRead: Promise<ClaudeAccountRead> | null = null;
 
     const snapshot = async (): Promise<ProviderSnapshot> => {
@@ -1669,7 +1669,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       refreshModels,
       ...(startupModelRefresh ? { startupModelRefresh } : {}),
       snapshot,
-      ...signIn.calls, [personalLogin]: byHome,
+      ...authentication,
       forgetAuthentication: () => { lastAuth = {}; }, readPlanUsage: () => config.requireApiKey || config.managed || config.endpointModels ? Promise.resolve(null) : readClaudePlanUsage({ cli: config.cli, env: environment(), hardened: botBox.hardensServerReads() }),
       adapter: {
         provider: DRIVER_KIND,
