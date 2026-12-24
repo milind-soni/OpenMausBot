@@ -57,33 +57,36 @@ export function usePreviewZoom() {
   }, []);
 
   const zoomed = zoom.scale !== 1;
-  useEffect(() => {
-    const picture = image.current;
+  const attach = useCallback((picture: HTMLImageElement | null) => {
+    image.current = picture;
     if (!picture || !zoomed) return;
-    let last: { x: number; y: number } | null = null;
+    let last: { x: number; y: number; id: number } | null = null;
     const onDown = (event: PointerEvent) => {
-      if (event.button !== 0) return;
+      if (last || event.button !== 0) return;
       event.preventDefault();
-      last = { x: event.clientX, y: event.clientY };
+      last = { x: event.clientX, y: event.clientY, id: event.pointerId };
       picture.setPointerCapture(event.pointerId);
     };
     const onMove = (event: PointerEvent) => {
-      if (!last) return;
+      if (last?.id !== event.pointerId) return;
       const dx = event.clientX - last.x;
       const dy = event.clientY - last.y;
-      last = { x: event.clientX, y: event.clientY };
+      last = { x: event.clientX, y: event.clientY, id: event.pointerId };
       setZoom((current) => panBy(current, dx, dy));
     };
-    const onUp = () => { last = null; };
+    const onUp = (event: PointerEvent) => { if (last?.id === event.pointerId) last = null; };
     picture.addEventListener("pointerdown", onDown);
     picture.addEventListener("pointermove", onMove);
     picture.addEventListener("pointerup", onUp);
     picture.addEventListener("pointercancel", onUp);
+    picture.addEventListener("lostpointercapture", onUp);
     return () => {
+      image.current = null;
       picture.removeEventListener("pointerdown", onDown);
       picture.removeEventListener("pointermove", onMove);
       picture.removeEventListener("pointerup", onUp);
       picture.removeEventListener("pointercancel", onUp);
+      picture.removeEventListener("lostpointercapture", onUp);
     };
   }, [zoomed]);
 
@@ -96,7 +99,7 @@ export function usePreviewZoom() {
   }, []);
 
   const style: CSSProperties | undefined = zoom.scale === 1 ? undefined
-    : { transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`, transformOrigin: "0 0", cursor: "grab" };
+    : { transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`, transformOrigin: "0 0", cursor: "grab", touchAction: "none" };
   const reset = useCallback(() => setZoom(FITTED), []);
-  return { overlay, stage, image, style, reset, step, scale: zoom.scale };
+  return { overlay, stage, image: attach, style, reset, step, scale: zoom.scale };
 }
