@@ -195,8 +195,8 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
           <button type="button" data-chathead-pill data-tour="bot-pill" onClick={onToggle} title={memoryAlert ?? t("chat.openBotPanel")}
             aria-label={[profileLabel, conversation, working, privacyLabel, memoryAlert, elsewhereLabel].filter(Boolean).join(", ")}
             aria-expanded={open} aria-controls={open ? BOT_PANEL_ID : undefined}
-            className={cn("flex h-[39px] touch:h-10 min-w-[calc(55px+3ch)] max-w-full items-center rounded-full ps-[3.5px] pe-3 text-[14px] text-ink/85 hover:text-ink", ELEVATED_FLOAT, ELEVATED_HOVER)}>
-            <span data-chathead-avatar className={FACE}>{face}</span>
+            className={cn("group flex h-[39px] touch:h-10 min-w-[calc(55px+3ch)] max-w-full items-center rounded-full ps-[3.5px] pe-3 text-[14px] text-ink/85 hover:text-ink", ELEVATED_FLOAT, ELEVATED_HOVER)}>
+            <span data-chathead-avatar className={cn(FACE, "transition-opacity duration-[120ms] group-hover:opacity-80 motion-reduce:transition-none")}>{face}</span>
             <span className="flex min-w-0 items-center gap-2 ps-[7.5px]">{details}</span>
           </button>
         )}

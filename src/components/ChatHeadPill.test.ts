@@ -47,7 +47,7 @@ it("is two buttons in one pill: the bare face opens the bot panel, the name and 
   expect(face).toContain('aria-label="Open Rooms&#x27;s profile"');
   expect(face).toContain('aria-expanded="false"');
   expect(classesOf(face)).toEqual(expect.arrayContaining(["rounded-full", "hover:opacity-80", "focus-visible:outline-2", "motion-reduce:transition-none"]));
-  expect(face, "no circle is drawn around the face").not.toMatch(/bg-ink|shadow-/);
+  expect(face, "no circle is drawn around the face").not.toMatch(/\bring(?:-|\b)|\bbg-(?!transparent)|shadow-/);
   const trigger = markup.match(/<button[^>]*aria-haspopup="menu"[^>]*>/)![0];
   expect(trigger).toContain('aria-label="Show Rooms&#x27;s conversations, Quarter numbers"');
   expect(trigger).not.toContain("data-tour");
@@ -75,7 +75,7 @@ it("stays in place while the bot panel is open: the face is marked expanded, wit
   const face = pill(bot("main"), null, undefined, true).match(/<button[^>]*data-chathead-avatar[^>]*>/)![0];
   expect(face).toContain('aria-expanded="true"');
   expect(face).toContain('aria-controls="bot-panel"');
-  expect(face).not.toMatch(/bg-ink|shadow-/);
+  expect(face).not.toMatch(/\bring(?:-|\b)|\bbg-(?!transparent)|shadow-/);
   expect(pill(bot("main"), null, undefined, true)).not.toContain("inert");
 });
 
@@ -87,7 +87,9 @@ it("is the same look as one button with no chevron in a forked conversation's pa
   expect(markup.match(/<button/g)).toHaveLength(1);
   const button = markup.match(/<button[^>]*data-chathead-pill[^>]*>/)![0];
   expect(button).toContain('aria-label="Open Rooms&#x27;s profile, Private · only you"');
-  expect(markup.match(/<span data-chathead-avatar[^>]*>/)![0]).not.toMatch(/bg-ink|shadow-/);
+  expect(button).toContain("group");
+  expect(markup).toContain("group-hover:opacity-80");
+  expect(markup.match(/<span data-chathead-avatar[^>]*>/)![0]).not.toMatch(/\bring(?:-|\b)|\bbg-(?!transparent)|shadow-/);
 });
 
 it("offers a rename pencil beside the pill only when it may rename", () => {
