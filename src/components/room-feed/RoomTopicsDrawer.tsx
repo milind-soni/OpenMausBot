@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { X } from "lucide-react";
 import { groupDisplayName } from "@/lib/group-name";
 import { popoverClosesOnKey } from "@/hooks/use-popover-dismiss";
@@ -6,8 +6,9 @@ import { t } from "@/lib/i18n";
 import { foldClosedRuns, unfoldStep } from "@/lib/room-thread-close";
 import type { WorkStatus } from "@/lib/room-work";
 import type { Group } from "@/state/store";
-import { useStoreSelector } from "@/state/store-select";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { isArchived, useRelativeNow } from "../SidebarThreadRow";
+import { canRenameGroupThread } from "../thread-rename";
 import { JumpToLatestButton } from "../JumpToLatestButton";
 import { feedRow, foldsAway, sameFeedBots } from "./feed-rows";
 import { RoomFeedRow } from "./RoomFeedRow";
@@ -18,8 +19,9 @@ const noop = () => {};
 
 /** A quick switcher over a room's threads, inside the thread open beside its feed, so a person can move between threads
  * without going back to the feed. Newest first; each row is the feed's row (its first line, its last reply, how many
- * replies and when the last came) with the feed's unread marks, folded closed threads and work statuses, and no menu:
- * the thread's own header has that. Picking a row switches the thread; Escape or a click outside closes the drawer. */
+ * replies and when the last came) with the feed's unread marks, folded closed threads, work statuses and a right-click
+ * rename action; the full thread menu stays in the thread's own header. Picking a row switches the thread; Escape or a
+ * click outside closes the drawer. */
 export function RoomTopicsDrawer({ group, work, selected, trigger, onPick, onClose }: {
   group: Group;
   work: ReadonlyMap<string, WorkStatus>;
@@ -33,10 +35,15 @@ export function RoomTopicsDrawer({ group, work, selected, trigger, onPick, onClo
 }) {
   const dialog = useRef<HTMLElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const dispatch = useStoreDispatch();
   const bots = useStoreSelector((state) => state.bots, sameFeedBots);
   const you = useStoreSelector((state) => state.config?.profile?.name?.trim()) || t("room.feed.you");
   const yourPicture = useStoreSelector((state) => state.config?.profile?.avatarUrl) || undefined;
   const now = useRelativeNow();
+  const canRename = canRenameGroupThread(group, bots);
+  const rename = useCallback((task: { threadId: string }, title: string) => {
+    dispatch({ type: "renameGroupTask", groupId: group.id, threadId: task.threadId, title });
+  }, [dispatch, group.id]);
   const hasArchived = (group.tasks ?? []).some(isArchived);
   const [showArchived, setShowArchived] = useState(false);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
@@ -54,7 +61,7 @@ export function RoomTopicsDrawer({ group, work, selected, trigger, onPick, onClo
     const outside = (event: Event) => {
       const target = event.target;
       if (!(target instanceof Node) || dialog.current?.contains(target) || trigger.current?.contains(target)) return;
-      if (target instanceof Element && target.closest("[data-tour-card]")) return;
+      if (target instanceof Element && target.closest("[data-tour-card], [data-thread-context-menu]")) return;
       closeRef.current(false);
     };
     const escape = (event: KeyboardEvent) => {
@@ -105,7 +112,7 @@ export function RoomTopicsDrawer({ group, work, selected, trigger, onPick, onClo
                     {item.threadIds.length === 1 ? t("room.feed.closedOne") : t("room.feed.closedMany", { count: item.threadIds.length })}
                   </button>
                 </li> : <RoomFeedRow key={item.row.threadId} row={item.row} groupId={group.id} bots={bots} you={you} yourPicture={yourPicture} now={now}
-                  open={item.row.threadId === selected} onOpen={onPick} />)}
+                  open={item.row.threadId === selected} onOpen={onPick} onRename={canRename ? rename : undefined} />)}
               </ol>}
       </div>
       {hidden.dir && <JumpToLatestButton up={hidden.dir === "above"} label={t(hidden.dir === "above" ? "room.feed.unreadAbove" : "room.feed.unreadBelow")}

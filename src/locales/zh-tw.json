@@ -1,4 +1,5 @@
 {
+  "native.update.restartDeferred": "已暫緩重新啟動。請等聊天結束後再重新啟動應用程式並重試。",
   "native.voice.missing": "聽寫已停止。請在設定中開啟進階模式，再到語音設定選擇其他辨識引擎。",
   "settings.voice.external": "{engine}（已連結資料夾）",
   "botPanel.jobs.title": "未完成的工作",
@@ -11344,6 +11345,7 @@
   "settings.licence.source.file": "來自儲存在此伺服器的授權檔（license.key）",
   "settings.licence.source.env": "來自伺服器 .env 檔中的 OMB_LICENSE_KEY",
   "settings.licence.source.lastGood": "來自此伺服器保留的上一份授權副本",
+  "settings.licence.source.renewed": "來自自動續期，已儲存在此伺服器（license.last-good）",
   "settings.licence.seats": "授權席次",
   "settings.licence.seatsUsed": "已使用 {used}／{seats} 席",
   "settings.licence.seatsNoLimit": "使用中 {used} 席，無上限",

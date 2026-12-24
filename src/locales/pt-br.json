@@ -1,4 +1,5 @@
 {
+  "native.update.restartDeferred": "Reinício em pausa. Aguarde o fim das conversas antes de reiniciar o aplicativo para tentar de novo.",
   "native.voice.missing": "Ditado interrompido. Ative o modo avançado nas configurações. Depois abra Voz para escolher outro mecanismo de reconhecimento.",
   "settings.voice.external": "{engine} (pasta vinculada)",
   "botPanel.jobs.title": "Tarefas pendentes",
@@ -1531,6 +1532,7 @@
   "settings.licence.source.file": "De um arquivo de licença salvo neste servidor (license.key)",
   "settings.licence.source.env": "De OMB_LICENSE_KEY no arquivo .env do servidor",
   "settings.licence.source.lastGood": "Da cópia que este servidor guardou da última licença",
+  "settings.licence.source.renewed": "De uma renovação automática, salva neste servidor (license.last-good)",
   "settings.licence.seats": "Vagas",
   "settings.licence.seatsUsed": "{used} de {seats} em uso",
   "settings.licence.seatsNoLimit": "{used} em uso, sem limite",
