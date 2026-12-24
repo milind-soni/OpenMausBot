@@ -1,8 +1,11 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSettingsSection } from "@/state/store";
 import { SettingsModal } from "./SettingsModal";
+import { preloadSettingsPage } from "./settings/pages/SettingsPageBody";
+
+beforeAll(() => preloadSettingsPage("plan"));
 
 const fixture = vi.hoisted(() => ({ section: "cloudAccount" as AppSettingsSection, config: undefined as { cloudHome?: boolean } | undefined, advanced: false }));
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, setAdvancedMode: vi.fn() }));
@@ -46,4 +49,14 @@ describe.each(["Simple", "Advanced"] as const)("%s Settings → Plan & billing o
     expect(html).not.toContain("CLOUD_PLAN_MARKER home");
     expect(html).toContain(reachable);
   });
+});
+
+it("drawn as a page it fills its host under a Back bar, with no scrim, sheet or close X", () => {
+  vi.stubGlobal("window", { ogb: {} });
+  const sheet = render(), page = renderToStaticMarkup(createElement(SettingsModal, { paged: true }));
+  expect(sheet).toContain("glass-popup-frame"); expect(sheet).toContain("glass-scrim");
+  expect(page).toContain("data-settings-paged"); expect(page).toContain("absolute inset-0");
+  for (const gone of ["glass-popup-frame", "glass-surface glass-popup", "glass-scrim"]) expect(page).not.toContain(gone);
+  expect(page).not.toContain('aria-label="Close settings" title="Close settings (');
+  expect(page).toContain("lucide-arrow-left"); expect(page).toContain('role="dialog"');
 });

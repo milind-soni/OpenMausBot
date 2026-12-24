@@ -54,6 +54,8 @@ export type OrganizationBlock = "no_team_plan" | "limit" | "rate" | "off";
 export interface CloudOrganizations { planCloudId: string; canAdd: boolean; blocked?: OrganizationBlock; count: number; max: number }
 export declare const ORGANIZATION_BLOCKS: readonly OrganizationBlock[];
 export declare function parseOrganizations(input: unknown): CloudOrganizations | null;
+/** The session's `addTrialDays`: days of free trial adding a Cloud of each team plan starts now (0: none); null when not said. */
+export declare function parseAddTrialDays(input: unknown): Record<string, number> | null;
 export declare const MAX_CLOUDS: number;
 export declare const CLOUD_LIST_STATUSES: readonly CloudListStatus[];
 export declare const CLOUD_SWATCH_COLORS: Readonly<Record<CloudSwatch, import("./cloud-buy.mjs").CloudColor | null>>;

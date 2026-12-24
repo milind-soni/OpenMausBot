@@ -39,6 +39,13 @@ export const placeOfModelsPath = (path: string): PlaceKey | null => {
   const key = /^\/api\/places\/([^/]+)\/models$/.exec(path)?.[1];
   return isPlaceKey(key) ? key : null;
 };
+/** A new bot made on a server of the person's own, with that server's own defaults (POST only). */
+export const placeBotsPath = (key: PlaceKey): string => `/api/places/${key}/bots`;
+/** The place `path` makes a new bot on, or null. */
+export const placeOfBotsPath = (path: string): PlaceKey | null => {
+  const key = /^\/api\/places\/([^/]+)\/bots$/.exec(path)?.[1];
+  return isPlaceKey(key) ? key : null;
+};
 /** That place's own id as this page names it; an id already placed stays as it is. */
 export const placeId = (id: string, key: PlaceKey = CLOUD_PLACE): string => (isPlaceId(id) ? id : `${key}:${id}`);
 /** The id its place itself knows, from the one this page names. */
@@ -49,7 +56,8 @@ const ownIdIn = (key: PlaceKey) => (id: string): string => (placeKeyOf(id) === k
 /** The keys, in the frames and bodies a conversation uses, whose values are a bot's or a conversation's id (or a list
  * of them). Only these are rewritten, and never inside what anyone wrote or a card's own data (WRITTEN): a message that
  * starts with "cloud:" stays as written, and a key a bot or a routine chose is never taken for an id. */
-const ID_KEYS = new Set(["botId", "threadId", "mainThreadId", "fromBotId", "fromThreadId", "withBotId", "busyBotId", "waitingForBotId", "fallbackBotId", "botIds", "threadIds"]);
+const ID_KEYS = new Set(["botId", "threadId", "mainThreadId", "fromBotId", "fromThreadId", "withBotId", "busyBotId", "waitingForBotId", "fallbackBotId", "botIds", "threadIds",
+  "resultsThreadId", "sourceThreadId"]);
 const idKey = (key: string | null): boolean => key !== null && ID_KEYS.has(key);
 /** A picture of My Cloud's this page shows by its address: a bot's own avatar. */
 const FILE_URL_KEYS = new Set(["avatarUrl"]);
@@ -65,7 +73,8 @@ const record = (value: unknown): value is Record<string, unknown> => value !== n
 const basename = (path: string): string => path.split(/[\\/]/).pop() ?? "";
 
 type Ids = (id: string) => string;
-type Way = { ids: Ids; path: (path: string) => string; url: (url: string) => string; into: boolean };
+/** `top`: the answer's own `path` and `url` name a file of the place's (a message's file route), not a bot's own text. */
+type Way = { ids: Ids; path: (path: string) => string; url: (url: string) => string; into: boolean; top: boolean };
 
 function rewrite(value: unknown, way: Way, key: string | null, depth: number): unknown {
   if (depth > 64) return value;
@@ -80,11 +89,11 @@ function rewrite(value: unknown, way: Way, key: string | null, depth: number): u
     if (WRITTEN.has(name)) { out[name] = item; continue; }
     // A bot's own id: the bot under `bot`, and each one under `bots`.
     if (name === "id" && key === "bot" && typeof item === "string") out[name] = way.ids(item);
-    else if (name === "path" && (key === "attachment" || key === null && depth === 0) && typeof item === "string") out[name] = way.path(item);
+    else if (name === "path" && (key === "attachment" || way.top && key === null && depth === 0) && typeof item === "string") out[name] = way.path(item);
     // Where a file came from on My Cloud's own disk is My Cloud's, never shown on this computer.
     else if (name === "source" && key === "attachment" && way.into) continue;
     else if (FILE_URL_KEYS.has(name) && typeof item === "string") out[name] = way.url(item);
-    else if (name === "url" && depth === 0 && typeof item === "string") out[name] = way.url(item);
+    else if (name === "url" && way.top && depth === 0 && typeof item === "string") out[name] = way.url(item);
     else out[name] = rewrite(item, way, name, depth + 1);
   }
   return out;
@@ -94,7 +103,7 @@ function rewrite(value: unknown, way: Way, key: string | null, depth: number): u
  * files under a name this page asks for through its own server, and a media link on the conversation's place route.
  * `remember(name, path)` keeps the path the place gave a file, so a request that names it names the place's own path
  * again. */
-export function intoPlace(value: unknown, remember: (name: string, path: string) => void = () => {}, key: PlaceKey = CLOUD_PLACE): unknown {
+export function intoPlace(value: unknown, remember: (name: string, path: string) => void = () => {}, key: PlaceKey = CLOUD_PLACE, top = true): unknown {
   const prefix = placeFilePrefix(key);
   const ids = (id: string) => placeId(id, key);
   const named = (name: string, path: string) => {
@@ -104,7 +113,7 @@ export function intoPlace(value: unknown, remember: (name: string, path: string)
     return placed;
   };
   return rewrite(value, {
-    ids, into: true,
+    ids, into: true, top,
     path: (path) => named(basename(path), path) ?? path,
     url: (url) => {
       const file = FILE_URL.exec(url);
@@ -116,8 +125,34 @@ export function intoPlace(value: unknown, remember: (name: string, path: string)
 }
 
 /** What this page sends a place, in that place's own ids. `recall(name)` gives back the path a file came with. */
-export function outOfPlace(value: unknown, recall: (name: string) => string | undefined = () => undefined, key: PlaceKey = CLOUD_PLACE): unknown {
+export function outOfPlace(value: unknown, recall: (name: string) => string | undefined = () => undefined, key: PlaceKey = CLOUD_PLACE, top = true): unknown {
   const prefix = placeFilePrefix(key);
   const back = (path: string) => { const name = basename(path); return name.startsWith(prefix) ? recall(name) ?? path : path; };
-  return rewrite(value, { ids: ownIdIn(key), into: false, path: back, url: back }, null, 0);
+  return rewrite(value, { ids: ownIdIn(key), into: false, top, path: back, url: back }, null, 0);
+}
+
+/** The keys whose values name a bot; the rest of ID_KEYS name a conversation. */
+export const BOT_ID_KEYS: ReadonlySet<string> = new Set(["botId", "fromBotId", "withBotId", "busyBotId", "waitingForBotId", "fallbackBotId", "botIds"]);
+
+/** Every bot or conversation id `value` names, with the key it is under (a bot's own `id` as `botId`), read the way the
+ * rewrite reads them: what a body sent to a place is about, and what a place's answer says of a bot's conversations.
+ * Never inside what anyone wrote. */
+export function idsNamed(value: unknown): Array<readonly [key: string, id: string]> {
+  const found: Array<readonly [string, string]> = [];
+  const walk = (item: unknown, key: string | null, depth: number): void => {
+    if (depth > 64) return;
+    if (typeof item === "string") { if (idKey(key) && item) found.push([key!, item]); return; }
+    if (Array.isArray(item)) {
+      for (const entry of item) walk(entry, idKey(key) ? key : key === "bots" ? "bot" : null, depth + 1);
+      return;
+    }
+    if (!record(item)) return;
+    for (const [name, entry] of Object.entries(item)) {
+      if (WRITTEN.has(name)) continue;
+      if (name === "id" && key === "bot") { if (typeof entry === "string" && entry) found.push(["botId", entry]); }
+      else walk(entry, name, depth + 1);
+    }
+  };
+  walk(value, null, 0);
+  return found;
 }

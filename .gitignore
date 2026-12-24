@@ -12,10 +12,13 @@ dist-server
 *.tsbuildinfo
 electron/resources/speech-helper
 electron/resources/OpenMausBot Speech.app
+electron/resources/OpenMausBot Pointer.app
+native/pointer/.build
 # stale helper from the removed Teach a skill recorder
 electron/resources/OpenMausBot Recorder.app
 release
 .omb-scratch
+.tmpexp/
 /shots/
 .wrangler/
 .dev.vars
@@ -27,6 +30,7 @@ cloudflare/control-plane/worker-configuration.d.ts
 .vercel/
 .pi/
 relay/rust/target/
+connector/rust/target/
 
 # Release signing material. The signing keys for the mobile stores belong to the
 # maintainer and never enter this repository; these patterns are the second line

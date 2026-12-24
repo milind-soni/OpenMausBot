@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { pickSessionModel, SessionModelControls } from "./session-model-controls.ts";
+import { AppliedConfig } from "./applied-config.ts";
+import { pickSessionModel, receiveConfigOptionUpdate, SessionModelControls } from "./session-model-controls.ts";
 
 const thought = (value = "low") => ({ id: "thought_level", type: "select", category: "thought_level", currentValue: value,
   options: [{ value: "low", name: "Low" }, { value: "max", name: "Max" }] });
@@ -20,6 +21,24 @@ function fixture(model = "two") {
 }
 
 describe("ACP session model controls", () => {
+  it("ignores idle updates without the live session ID, including their effect on confirmed options", () => {
+    const appliedConfig = new AppliedConfig();
+    appliedConfig.accepted("thought_level", "low");
+    const session = { sessionId: "s", current: null, appliedConfig, sessionConfigResult: modern("one") };
+    for (const id of ["other", undefined]) receiveConfigOptionUpdate(session, id, modern("two"));
+    expect(session.sessionConfigResult).toEqual(modern("one"));
+    expect(appliedConfig.holds("thought_level", "low", "low")).toBe(true);
+  });
+
+  it("replaces the entire idle option list while keeping legacy session state", () => {
+    const appliedConfig = new AppliedConfig();
+    appliedConfig.accepted("thought_level", "low");
+    const session = { sessionId: "s", current: null, appliedConfig, sessionConfigResult: legacy("one") };
+    receiveConfigOptionUpdate(session, "s", { configOptions: [] });
+    expect(session.sessionConfigResult).toEqual({ models: legacy("one").models, configOptions: [] });
+    expect(appliedConfig.holds("thought_level", "low", "low")).toBe(false);
+  });
+
   it.each([
     { acknowledged: "wire-model", shared: undefined, expected: ["local::picker-model"] },
     { acknowledged: "wire-model", shared: ["wire-model", "other"], expected: ["local::picker-model", "other"] },
@@ -36,6 +55,19 @@ describe("ACP session model controls", () => {
       ? { limit: "model", ...(shared ? { limitModels: shared } : {}) } : { limit: "engine" }))
       .toEqual({ limit: "model", limitModels: expected });
     expect(controls.usageLimit(() => ({ limit: "engine" }))).toEqual({ limit: "engine" });
+  });
+
+  it("holds the agent default as well as the model it resolves to, so the next default turn finds the hold", () => {
+    let state = modern("openai-codex/gpt-6.1");
+    const controls = new SessionModelControls({
+      selection: { configId: "model", agentDefault: "agent-default" }, variants: false, displayName: "OMP",
+      model: () => "agent-default", reportedModel: () => "openai-codex/gpt-6.1",
+      state: () => state, store: (value) => { state = value; }, report: () => {},
+    });
+    controls.receive(modern("openai-codex/gpt-6.1"), true);
+    expect(controls.usageLimit((model) => model === "openai-codex/gpt-6.1"
+      ? { limit: "model", limitModels: ["openai-codex/gpt-6.1"] } : { limit: "engine" }))
+      .toEqual({ limit: "model", limitModels: ["openai-codex/gpt-6.1", "agent-default"] });
   });
 
   it("keeps a confirmed notification when the modern setter replies with an empty acknowledgement", async () => {
@@ -116,6 +148,18 @@ describe("ACP session model controls", () => {
     await expect(controlsFor("auto").select(async (_method, _params, _timeout, receive) => { receive?.(modelOption("one")); return modelOption("one"); }, "s", 100)).rejects.toThrow("did not switch to auto (still one)");
     controlsFor("one").receive(modelOption(), true);
     await expect(controlsFor("one").select(async () => ({}), "s", 100)).rejects.toThrow("did not switch to one (still unknown)");
+  });
+
+  it("a driver that sets its own model confirms it from session/set_model, even when the CLI lists no models", () => {
+    let state: any = {};
+    const controls = new SessionModelControls({
+      variants: true, displayName: "Droid", model: () => "claude-opus-5", reportedModel: () => "claude-opus-5",
+      state: () => state, store: (value) => { state = value; }, report: () => {},
+    });
+    expect(controls.confirms("claude-opus-5")).toBe(false);
+    state = { models: { currentModelId: "claude-opus-5" } };
+    expect(controls.confirms("claude-opus-5")).toBe(true);
+    expect(controls.confirms("gpt-5")).toBe(false);
   });
 
   it("clears the previous native session's settings when a new session has none", () => {

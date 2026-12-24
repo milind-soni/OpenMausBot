@@ -41,6 +41,31 @@ describe("importedSkillRequest", () => {
     expect(await importing("acme/notes")).toEqual({ importError: expect.stringMatching(/^Could not import a skill from acme\/notes: /) });
   });
 
+  it("imports an mcp: source through the bot's MCP fetcher, never GitHub, and says what it left behind", async () => {
+    const asked: string[] = [];
+    const source = "mcp:docs:skill://pdf/SKILL.md";
+    const before = github.requests.length;
+    const body = await importedSkillRequest({ action: "import", source }, github.fetch, undefined, undefined, async (wanted) => {
+      asked.push(wanted);
+      return { skills: [{ source: wanted, files: [{ path: "SKILL.md", content: Buffer.from(SKILL("pdf")) }, { path: "references/forms.md", content: Buffer.from("# Forms\n") }], skipped: [{ path: "scripts/fill.py" }] }] };
+    });
+    expect(asked).toEqual([source]);
+    expect(github.requests.length).toBe(before);
+    expect(body).toMatchObject({
+      action: "create",
+      skill_md: SKILL("pdf"),
+      references: [{ path: "references/forms.md", content: "# Forms\n" }],
+      source,
+      gist: expect.stringMatching(/Not brought in \(only SKILL\.md and references\/\*\.md are\): scripts\/fill\.py$/),
+    });
+    const noted = await importedSkillRequest({ action: "import", source }, github.fetch, undefined, undefined, async (wanted) =>
+      ({ skills: [{ source: wanted, files: [{ path: "SKILL.md", content: Buffer.from(SKILL("pdf")) }], skipped: [], note: "Its allowed-tools was left out." }] }));
+    expect(noted).toMatchObject({ gist: `Imported from ${source}. Its allowed-tools was left out.` });
+    expect(await importedSkillRequest({ action: "import", source }, github.fetch, undefined, undefined, async () => ({ error: "its SKILL.md frontmatter differs from the one the server lists for it" })))
+      .toEqual({ importError: `Could not import a skill from ${source}: its SKILL.md frontmatter differs from the one the server lists for it` });
+    expect(await importedSkillRequest({ action: "import", source }, github.fetch)).toEqual({ importError: expect.stringMatching(/^Could not import a skill from mcp:docs:/) });
+  });
+
   it("stops fetching once the turn's signal aborts", async () => {
     const turnEnded = new AbortController();
     turnEnded.abort();

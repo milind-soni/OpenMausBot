@@ -19,10 +19,12 @@ import { openSse, type SseRecorder } from "./testing/sse.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 /** Stands in for the 60 s grace, so an unbeaten phone hold lapses within a test. */
-const GRACE_MS = 4_000;
+const GRACE_MS = 3_000;
 const CALL_WAIT_MS = 3_000;
 /** Stands in for the viewer proxy's 5 s re-check, so it beats inside the grace. */
 const RECHECK_MS = 500;
+/** Stands in for the 6 s screen poll, so a capture that should come, or should not, shows within a second. */
+const SCREEN_POLL_MS = 500;
 const READY = { containers: ["shared"] };
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const lease = () => randomUUID().replaceAll("-", "");
@@ -177,13 +179,15 @@ describe("a person's hold on the shared Local VM", () => {
         join(ROOT, "server/index.ts")], {
         cwd: ROOT, env: {
           PATH: dirname(process.execPath), ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+          // The suite's shared compile cache (server/testing/setup.ts): each boot need not compile the server again.
+          ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
           HOME: home, USERPROFILE: home, OMB_DATA_DIR: data,
           APPDATA: join(home, "appdata"), LOCALAPPDATA: join(home, "localappdata"),
           TEMP: home, TMP: home, TMPDIR: home,
           OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1), OMB_STATIC_DIR: ui, OMB_TEST_VM_STATE: stateFile,
           OMB_BOAT_API: `http://127.0.0.1:${(boatServer.address() as { port: number }).port}`,
           OMB_COMPUTER_CALL_WAIT_MS: String(CALL_WAIT_MS), OMB_TEST_LEASE_GRACE_MS: String(GRACE_MS),
-          OMB_TEST_VIEWER_RECHECK_MS: String(RECHECK_MS),
+          OMB_TEST_VIEWER_RECHECK_MS: String(RECHECK_MS), OMB_TEST_SCREEN_POLL_MS: String(SCREEN_POLL_MS),
         }, stdio: ["ignore", "pipe", "pipe"],
       });
       child.stdout!.on("data", chunk => { output += chunk; });
@@ -263,7 +267,8 @@ describe("a person's hold on the shared Local VM", () => {
     await sleep(GRACE_MS / 2);
     const beatAt = Date.now();
     expect((await control(phone, a.id, { action: "check", controlLeaseId: id })).body.owned).toBe(true);
-    await sleep(takenAt + GRACE_MS + 600 - Date.now());
+    // Past the take's own grace, and as far short of the beat's.
+    await sleep(takenAt + GRACE_MS + (beatAt - takenAt) / 2 - Date.now());
     expect(await held(a.id)).toBe(true);
     expect((await control(phone, a.id, { action: "check", controlLeaseId: lease() })).body).toMatchObject({ owned: false, held: true });
     await sleep(beatAt + GRACE_MS + 1_500 - Date.now());
@@ -884,7 +889,7 @@ describe("a person's hold on the shared Local VM", () => {
     await control(api, witness, { action: "take" });
     await sleep(500);
     rmSync(frame, { force: true });
-    await sleep(7_000);
+    await sleep(SCREEN_POLL_MS * 4);
     expect(existsSync(frame)).toBe(false);
     await control(api, witness, { action: "release" });
     await until(() => existsSync(frame), Boolean, 10_000);

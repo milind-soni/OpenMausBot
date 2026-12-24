@@ -23,7 +23,7 @@ function setup() {
   store.appendMessage(bot.threadId, { role: "bot", kind: "activity", at: NOW - 30_000, tool: { name: "error: Invalid API key · Please run /login", ok: false, setup: true } });
   const route = createTodayRoutes({
     visibleFor: () => new VisibleSet(store.bots, store.groups, SEES_EVERYTHING),
-    sources: () => ({ bots: store.bots, groups: store.groups, routines: null, engines: [], parked: [] }),
+    sources: () => ({ bots: store.bots, groups: store.groups, routines: null, engines: [], parked: [], activePath: (threadId) => store.activePath(threadId) }),
     now: () => NOW,
   });
   const call = async (method: string, target: string, scopes: RequestAuth["scopes"] = ["admin", "client"]) => {

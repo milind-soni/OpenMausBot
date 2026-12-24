@@ -28,6 +28,9 @@ export const sharedComputerRegistration = z.object({
   environments: z.array(z.string().uuid()).max(8).optional(),
   /** It passes an MCP call's caller on to the MCP server; sent only to a server that advertises mcpCaller. */
   mcpCaller: z.literal(true).optional(),
+  /** It runs several actions at once, never two on its screen; sent only to a server that advertises parallelJobs. Older
+   * desktops refuse a second job while one runs, so they keep getting one at a time. */
+  parallelJobs: z.literal(true).optional(),
 }).strict();
 const wireSecrets = z.record(z.string().min(1).max(256), z.string().max(16_384));
 /** An MCP server as this server keeps it for a lent computer: that computer starts, or reaches, exactly this and nothing else. */
@@ -58,6 +61,14 @@ const MCP_DEADLINE_MS = { mcp_tools: 145_000, mcp_call: 315_000 } as const;
 /** How long an MCP call waits behind the computer's current action, since an engine calls its tools side by side. */
 const MCP_QUEUE_MS = 30_000;
 const isMcp = (operation: Pick<Operation, "action">): operation is Operation & { action: "mcp_tools" | "mcp_call" } => operation.action === "mcp_tools" || operation.action === "mcp_call";
+/** How many actions a computer that runs them side by side takes at once. */
+const SIDE_BY_SIDE = 4;
+const onScreen = (operation: Pick<Operation, "action">) => operation.action.startsWith("computer_");
+/** Whether `operation` must wait: an older desktop runs one action at a time; one that runs them side by side never
+ * runs two on its screen at once. */
+const busyFor = (entry: { registration: Registration; jobs: Map<string, { operation: Pick<Operation, "action"> }> }, operation: Operation) =>
+  !entry.registration.parallelJobs ? entry.jobs.size >= 1
+    : entry.jobs.size >= SIDE_BY_SIDE || (onScreen(operation) && [...entry.jobs.values()].some(job => onScreen(job.operation)));
 /** A command's deadline is its own limit on the desktop plus time for the result to come back. */
 const jobDeadlineMs = (registration: Registration, operation: Operation) =>
   isMcp(operation) ? MCP_DEADLINE_MS[operation.action]
@@ -190,7 +201,7 @@ export class SharedComputers {
       // Its link was let in for the internet connection and Chrome as lent then: lent or taken back since, the link starts over.
       if ((old.registration.internet === true) !== (registration.internet === true) || (old.registration.chrome === true) !== (registration.chrome === true)) this.links?.drop(key);
       old.registration = registration; old.seen = Date.now();
-      this.remember(registration, old.owner.person);
+      this.remember(registration, old.owner.person, owner.session);
       this.changed();
       return;
     }
@@ -205,13 +216,13 @@ export class SharedComputers {
     }
     if (this.computers.size >= TOTAL) throw failure("Too many shared computers");
     this.computers.set(key, { registration, owner: { ...owner }, secret, seen: Date.now(), jobs: new Map(), polls: 0 });
-    this.remember(registration, owner.person);
+    this.remember(registration, owner.person, owner.session);
     this.changed();
   }
-  private remember(registration: Registration, person: string) {
+  private remember(registration: Registration, person: string, session: string) {
     this.lent?.connected(person, { id: registration.id, name: registration.name, platform: registration.platform,
       folders: registration.folders.length, terminal: registration.terminal, screen: registration.computer, internet: registration.internet === true, chrome: registration.chrome === true,
-      ...(registration.environments ? { environments: registration.environments } : {}) });
+      ...(registration.environments ? { environments: registration.environments } : {}), session });
   }
   private reap() {
     for (const [key, entry] of this.computers) {
@@ -438,6 +449,51 @@ export class SharedComputers {
     for (const job of entry.jobs.values()) this.finish(entry, job, failure("Computer disconnected. An in-flight action may have completed; inspect before retrying."));
     this.changed();
   }
+  /** That paired session ended: its computers can no longer lend here, even when their desktop never sent its goodbye (it
+   * raced the sign-out, or the session was removed from another device). */
+  sessionEnded(session: string) {
+    let changed = false;
+    for (const [key, entry] of this.computers) {
+      if (entry.owner.session !== session) continue;
+      this.drop(key, entry, "Computer disconnected. An in-flight action may have completed; inspect before retrying.");
+      changed = true;
+    }
+    const survivor = (person: string, id: string) => [...this.computers.values()]
+      .find(entry => entry.owner.person === person && entry.registration.id === id && this.sessionLive(entry.owner.session))?.owner.session;
+    if (this.lent?.stopEnded(ended => ended === session, survivor)) changed = true;
+    if (changed) this.changed();
+  }
+  /** Before the person removes a computer they lent: refused while it is online (it still lends; turning lending off on it
+   * is how that stops), else the paired sessions it lent with, which the caller ends first so a desktop that is merely
+   * asleep doesn't connect again on waking. Changes nothing, so a removal that fails part way can be retried. */
+  lenders(principal: string | null, id: string): { sessions: string[] } | "online" | "unknown" {
+    if (!principal) return "unknown";
+    const live = [...this.computers.values()].filter(entry => entry.owner.person === principal && entry.registration.id === id);
+    if (live.some(entry => this.online(entry))) return "online";
+    const record = this.lent?.list(principal).find(candidate => candidate.id === id);
+    if (!live.length && !record) return "unknown";
+    // A session that has since lent another computer, online or away, serves that one now: ending it would cut it off too.
+    const elsewhere = (session: string) => [...this.computers.values()].some(entry => entry.owner.session === session && entry.registration.id !== id)
+      || (this.lent?.list(principal) ?? []).some(other => other.session === session && other.id !== id && other.stoppedAt === null);
+    const candidates = [...live.map(entry => entry.owner.session), ...(record?.session ? [record.session] : [])];
+    return { sessions: [...new Set(candidates)].filter(session => !elsewhere(session)) };
+  }
+  /** The person removes a computer they lent that is away: it is no longer listed, nor offered to their bots. "failed": the
+   * removal could not be saved, so the record is kept and a retry works. */
+  forget(principal: string | null, id: string): "forgotten" | "unknown" | "failed" {
+    if (!principal) return "unknown";
+    const live = [...this.computers.entries()].filter(([, entry]) => entry.owner.person === principal && entry.registration.id === id);
+    const outcome = this.lent?.forget(principal, id) ?? "unknown";
+    if (outcome === "failed") return outcome;
+    for (const [key, entry] of live) this.drop(key, entry, "This computer was removed. An in-flight action may have completed; inspect before retrying.");
+    if (!live.length && outcome === "unknown") return "unknown";
+    this.changed();
+    return "forgotten";
+  }
+  private drop(key: string, entry: Computer, why: string) {
+    this.computers.delete(key); entry.wake?.(); this.links?.drop(key);
+    for (const job of entry.jobs.values()) this.finish(entry, job, failure(why));
+  }
   /** Another person's computer answers exactly like one that does not exist. */
   async request(operation: Operation, principal: string | null, active: () => boolean, by?: ActingBot | null): Promise<unknown> {
     if (!principal) throw failure("This conversation cannot use a shared computer: only a conversation started by the person who shared it can.", 403);
@@ -464,7 +520,7 @@ export class SharedComputers {
     if (operation.action === "run_command" && entry.registration.commandTimeouts && !entry.registration.longCommands && (operation.timeout_seconds ?? 0) > OLD_MAX_COMMAND_SECONDS) {
       throw failure(`${entry.registration.name} runs an older OpenMausBot that stops a command after at most ${OLD_MAX_COMMAND_SECONDS} seconds. Give timeout_seconds of ${OLD_MAX_COMMAND_SECONDS} or less, or run longer jobs in the background with output to a file.`, 400);
     }
-    for (const until = Date.now() + (isMcp(operation) ? MCP_QUEUE_MS : 0); entry.jobs.size >= 1;) {
+    for (const until = Date.now() + (isMcp(operation) ? MCP_QUEUE_MS : 0); busyFor(entry, operation);) {
       if (Date.now() >= until || !active()) throw failure("This shared computer is busy. Wait for its current action to finish.");
       await new Promise(resolve => setTimeout(resolve, 250));
       const again = lent();

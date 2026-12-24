@@ -240,15 +240,16 @@ export function createPagePublisher(deps: {
     }
     const card: PublishedPageCard = { state: "live", title, pageId: result.pageId, url: result.url, usage: result.usage };
     const messageId = input.post(cardText(card), card, bundle);
+    const moved = remembered && (remembered.visibility === "owner" || remembered.pageId !== result.pageId);
     store.published({ pageId: result.pageId, url: result.url, title, botId: remembered?.botId ?? input.botId, source: bundle.source,
-      ...(remembered?.visibility === "owner" ? { earlierCards: remembered.cards } : {}),
+      ...(moved ? { earlierCards: remembered.cards } : {}),
       card: messageId ? { threadId: input.threadId, messageId } : null, live, signature });
     // The local copy of a page that was owner-only is gone now that the public page is live.
     if (remembered?.visibility === "owner" && target) {
       deps.files.remove(target);
       store.forgetOwner(target);
-      patchOtherCards(card, messageId);
     }
+    if (moved) patchOtherCards(card, messageId);
     const updated = Boolean(target) && result.pageId === target;
     const lines = [
       updated ? `Updated “${title}” at the same link: ${result.url}` : `Published “${title}” at ${result.url}`,

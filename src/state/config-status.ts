@@ -46,6 +46,8 @@ export interface ConfigStatus {
   treg?: SavedKey;
   /** The Postiz organisation API key, and the Postiz server it belongs to when it is not Postiz Cloud. */
   postiz?: SavedKey & { url?: string };
+  /** Hindsight as every bot's outside memory: on or off, whether it replaces each bot's own memory, one shared bank instead of one per bot, its key's saved status, `rejected` once Hindsight refused it, and `connect` where Connect with Hindsight is offered. Absent on a Team Cloud. */
+  hindsight?: SavedKey & { enabled: boolean; replacesMemory?: true; bank?: "shared"; rejected?: true; connect?: true };
   /** `everyClaudeBot`: the key runs every Claude bot, not only "Claude (API key)". */
   anthropic?: SavedKey & { everyClaudeBot?: boolean };
   openai?: SavedKey;
@@ -84,6 +86,8 @@ export interface ConfigStatus {
   mcp?: { callTimeoutMinutes: number };
   /** Workspace defaults for new bots; absent effort = no level is sent. */
   newBots?: { effort?: EffortLevel };
+  /** The engines the server itself runs or gives out: the helper, and the saved model for new bots. Ids only. */
+  reliedOnEngines?: string[];
   /** This Cloud is on the Starter plan, as the Admin last said; absent or false otherwise. */
   cloudStarter?: boolean;
   /** The most bots this Cloud's plan makes, its MausBot aside. Sent only by servers that capped Starter's bots; absent otherwise. */
@@ -127,6 +131,9 @@ export interface ConfigStatus {
     /** Voice note with every reply, for every bot without its own choice. Absent from older servers. */
     everyReply?: boolean;
     playbackRate?: VoicePlaybackRate;
+    /** Quiet after the person stops speaking, in milliseconds, before a Take turns call ends their turn. Absent from older
+     * servers, where the 1.7 s default applies. */
+    callPauseMs?: number;
     /** "elevenlabs": the person chose to be heard through their own ElevenLabs key (Scribe). Absent: the default. */
     hearWith?: "elevenlabs";
     /** The language the person speaks to Scribe (ISO 639 code); absent lets Scribe detect it. */
@@ -159,6 +166,10 @@ export interface ConfigStatus {
     included?: boolean;
     enabled: boolean;
     jobs: { roomRouting: boolean; turnEffort?: boolean };
+    /** Who answers in a room meeting. `by`: the person's own Jev key or their Cloud plan; absent when neither is here.
+     * `refused`: Cloud said this computer's sign-in gets none. Absent on an older server, or with every decision off. */
+    meetings?: { enabled: boolean; by?: "key" | "plan"; refused?: boolean };
+    timeouts?: { roomRoutingMs: number; turnEffortMs: number };
   };
   /** The decision and extraction models' keys: which of the person's own are on file, never a key. */
   helpers?: {
@@ -196,6 +207,9 @@ export interface ConfigStatus {
   videoGen?: { provider: VideoProvider; model: string; ready: boolean; auto?: boolean; maxPerTurn: number; dailyUsd: number; connections?: Record<MediaConnection, boolean> };
   /** who's using the app — collected in onboarding, shown in the sidebar */
   profile?: { name: string; email: string; aboutMe?: string; avatarUrl?: string };
+  /** Set only for a member of a self-hosted server: `profile` above is their own, and Settings → You and your bots saves
+   * it through PUT /api/me, as on a Team Cloud. The server's one profile stays the owner's and is not sent here. */
+  ownProfile?: true;
   /** Rules every bot follows, ahead of its department's context and its own instructions; sent to admins only. */
   everyBotRules?: string;
   /** UI language override; "" (or absent) follows the system language. */
@@ -203,7 +217,7 @@ export interface ConfigStatus {
   /** What a paired phone calls this computer; "" uses the default. */
   computerName?: string;
   /** Opt-in flags. Absent means off. */
-  features?: { skillAuthoring: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean; allPlaces?: boolean; moveBetweenPlaces?: boolean };
+  features?: { skillAuthoring: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean };
   /** First-run progress: whether the welcome tour was finished and which
    * one-time hints were dismissed. Server-owned so it follows the workspace. */
   onboarding?: OnboardingStatus;
@@ -218,6 +232,8 @@ export interface ConfigStatus {
   /** This server is an OMB Cloud home: it offers no "this computer" and no
    * Local VM (server/cloud-home.ts). Absent everywhere else. */
   cloudHome?: boolean;
+  /** A shared hosted workspace. Absent on a single-owner install. */
+  hostedWorkspace?: boolean;
   /** A server of one person's own that can lend a routine their computer, when they tick it on the routine. Absent
    * everywhere else. */
   routineLending?: boolean;
@@ -259,6 +275,8 @@ export interface BrowserEngineSummary {
   myChromeOn?: { name: string; device: "PC" | "Mac" | "computer"; online: boolean };
   /** On My Cloud with no computer lending Chrome: it can be lent from the desktop app. */
   myChromeLendable?: true;
+  /** This place lends the person's Chrome through MausBot (My Chrome (MausBot)); `connected`: some Chrome has MausBot linked now. */
+  mausbot?: { connected: boolean };
   /** browserEngine.engine: "chrome" when the bots' browsers run on OpenMausBot's own Chrome driver. */
   engine?: "agent-browser" | "chrome";
   /** The desktop app shows the Chrome engine's browsers as panes the person uses directly (browserEngine.surface "pane"). */
@@ -284,9 +302,9 @@ export interface BrowserEngineSummary {
 export interface BrowserProfile {
   id: string;
   name: string;
-  /** "chrome": the profile's bots use the person's own Chrome (My Chrome).
-   * Absent is the built-in browser. */
-  browser?: "chrome";
+  /** "chrome": the profile's bots use the person's own Chrome (My Chrome); "mausbot": the same Chrome through MausBot
+   * (My Chrome (MausBot)). Absent is the built-in browser. */
+  browser?: "chrome" | "mausbot";
   /** The server config supplies a CDP address for this profile. */
   attachedChrome?: true;
   /** Read-only durable Electron routing inherited from legacy profiles.

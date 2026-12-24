@@ -18,7 +18,7 @@ import { removeTempDir } from "../testing/cleanup.ts";
 import { createDialer, createDialers, type Dialer, type Dialers } from "./dial.ts";
 import { createBotLink, type BotLink, type BotLinkDeps } from "./link.ts";
 import { PEER_RECORDS_MAX } from "./link-peers.ts";
-import { CLOUD_PEERS_MAX, PAIR_PATH, PEERS_MAX, STATE_PATH, SYNC_PATH, cloudOriginAllowed, frameSchema, linkOriginAllowed, peerKey, type Frame, type PlaceKind } from "./protocol.ts";
+import { CLOUD_PEERS_MAX, PAIR_PATH, PEERS_MAX, PROTOCOL_LEVEL, STATE_PATH, SYNC_PATH, cloudOriginAllowed, frameSchema, linkOriginAllowed, peerKey, type Frame, type PlaceKind } from "./protocol.ts";
 
 /** The record's schema as the version before several links reads it, kept here word for word: what this version writes
  * must still parse with it, and lose only `links`. */
@@ -84,9 +84,11 @@ function place(label: string, bots: Bot[], kind?: PlaceKind, version?: number) {
     if (!bearer) return { kind: "loopback", scopes: ["admin", "client"] };
     return { kind: "session", via: "bearer", scopes: ["client"], session: { id: bearer === "owner" ? "owner-session" : issued.get(bearer) ?? "unknown", email: "sam@example.com" } as SessionRecord };
   };
+  let answersAs: string | undefined;
+  const asked: string[] = [], requests: string[] = [];
   async function listen(): Promise<string> {
     const routes = createBotLinkRoutes({
-      link, dialer, dialers, environmentId: `${label}-environment`, seenMs: 900, power: () => null, single: () => single, ...(version ? { level: version } : {}),
+      link, dialer, dialers, environmentId: `${label}-environment`, ...(kind ? { kind } : {}), seenMs: 900, power: () => null, single: () => single, ...(version ? { level: version } : {}),
       local: (who) => who.kind === "loopback", owner: (who) => who.kind === "session" && who.session.id === "owner-session",
       issue: () => { const token = `link-token-${label}-${++minted}-0123456789`; issued.set(token, `link-session-${minted}`); return { token, sessionId: issued.get(token)! }; },
       revoke: (sessionId) => { for (const [token, id] of issued) if (id === sessionId) issued.delete(token); },
@@ -94,6 +96,8 @@ function place(label: string, bots: Bot[], kind?: PlaceKind, version?: number) {
     const json = (res: ServerResponse, status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
     http = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      requests.push(`${req.method} ${url.pathname}`);
+      if (url.pathname === "/.well-known/openmausbot/environment") { asked.push(req.headers.authorization ?? req.headers.cookie ?? ""); return json(res, 200, { environmentId: answersAs ?? `${label}-environment` }); }
       const read = async (request: IncomingMessage, max: number) => {
         const body = await readBody(request, max);
         if (url.pathname === SYNC_PATH) for (const raw of (body as { frames?: unknown[] } | null)?.frames ?? []) { const frame = frameSchema.safeParse(raw); if (frame.success) taken.push(frame.data); }
@@ -117,12 +121,18 @@ function place(label: string, bots: Bot[], kind?: PlaceKind, version?: number) {
     try { coordinator.close(); } catch { /* already closed */ }
   }
   const api = {
-    dir, label, runs, results, taken, boot, listen, shutdown,
+    dir, label, kind, runs, results, taken, boot, listen, shutdown,
     get link() { return link; }, get dialers() { return dialers; },
     self: { id: `${label}-environment`, name: label },
     sessions: () => [...issued.values()],
     /** Others sign in here from now on (a member, or a guest by a link made for them), or no longer. */
     shared(on: boolean) { single = !on; },
+    /** Another server answers at this address from now on. */
+    answerAs(id: string | undefined) { answersAs = id; },
+    /** Every sign-in a request for this place's identity carried. */
+    identityAsks: asked,
+    /** Every request this place took, as `METHOD /path`. */
+    requests,
     record: () => JSON.parse(readFileSync(join(dir, "bot-link.json"), "utf8")) as Record<string, any>,
     async fetch(method: string, path: string, body?: unknown, bearer?: string, headers: Record<string, string> = {}) {
       const response = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "content-type": "application/json", ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -160,7 +170,7 @@ async function linkCloud(asker: PlaceApi, cloud: PlaceApi, origin: string) {
 }
 /** `asker` links an own server or computer beside its other links. */
 async function linkOwn(asker: PlaceApi, asked: PlaceApi, origin: string, kind: "server" | "computer" = "server") {
-  const paired = await pairAt(asker, asked);
+  const paired = await pairAt(asker, asked, asker.kind === "server" ? "server" : "computer");
   const on = await asker.fetch("PUT", STATE_PATH, { on: true, kind, origin, token: paired.token, name: asker.label, peer: paired.place, environmentId: paired.place.id });
   expect(on.status, JSON.stringify(on.body)).toBe(200);
   await until(() => asker.link.online(keyOf(asked.label)) && asker.link.linked().some((one) => one.peer === keyOf(asked.label)), `${asker.label} hears ${asked.label}`);
@@ -233,7 +243,7 @@ describe("one place holds several links", () => {
 
     // A server restarted over the record holds the same links.
     const reopened = createBotLink({ dataDir: computer.dir, coordinator: () => { throw new Error("not run"); }, bots: () => [], bot: () => undefined, level: () => "full", openThread: () => undefined, hasThread: () => false, personName: () => undefined, sentRow: () => {}, resultRow: () => {}, kick: () => {} });
-    expect(reopened.dials()).toEqual([{ peer: keyOf("server"), cloud: false }]);
+    expect(reopened.dials()).toEqual([{ peer: keyOf("server"), cloud: false, tunnel: false, dialed: false }]);
     expect(reopened.targetOf(keyOf("server"))).toMatchObject({ origin: serverOrigin });
     expect(reopened.linked().map((one) => [one.bot.name, one.kind])).toEqual([["Builder", "server"]]);
     reopened.close();
@@ -274,6 +284,7 @@ describe("one place holds several links", () => {
     expect(record.links[keyOf("cloud")]).toMatchObject({ role: "dialer", kind: "cloud", origin: cloudOrigin });
 
     await computer.handOff("writer", call(["Builder"], "Build the page"));
+    await until(() => server.runs.length === 1, "the server starts the computer's work");
     await server.handOff("builder", call(["Analyst"], "Count the orders"));
     await until(() => computer.results.length === 1 && server.results.length === 1, "both results are back");
     expect(server.runs[0]).toEqual({ botId: "builder", text: "Build the page" });
@@ -281,7 +292,7 @@ describe("one place holds several links", () => {
     expect(computer.runs.map((run) => run.botId)).not.toContain("analyst");
 
     // A place is never both sides of one link.
-    const back = await computer.fetch("POST", PAIR_PATH, { computer: server.self, name: "computer" }, "owner");
+    const back = await computer.fetch("POST", PAIR_PATH, { computer: server.self, name: "computer", kind: "server" }, "owner");
     expect(back.status).toBe(409);
     expect(computer.link.roleOf(keyOf("server"))).toBe("dialer");
 
@@ -316,18 +327,18 @@ describe("one place holds several links", () => {
     await until(() => computer.dialers.of(keyOf("server"))?.state().needsPairing === true && other.dialers.of(keyOf("server"))?.state().needsPairing === true, "both links need pairing");
     expect((await computer.fetch("GET", STATE_PATH)).body.links[0]).toMatchObject({ key: keyOf("server"), needsPairing: true, online: false });
 
-    const again = await server.fetch("POST", PAIR_PATH, { computer: computer.self, name: "server" }, "owner");
+    const again = await server.fetch("POST", PAIR_PATH, { computer: computer.self, name: "server", kind: "computer" }, "owner");
     expect(again.status).toBe(403);
     expect(server.sessions()).toEqual([]);
     server.shared(false);
-    expect((await server.fetch("POST", PAIR_PATH, { computer: computer.self, name: "server" }, "owner")).status).toBe(200);
+    expect((await server.fetch("POST", PAIR_PATH, { computer: computer.self, name: "server", kind: "computer" }, "owner")).status).toBe(200);
   });
 
   it("ends an exchange that was held open when someone else could sign in meanwhile", async () => {
     const computer = make("computer", [{ id: "writer", name: "Writer" }], "computer");
     const server = make("server", [{ id: "builder", name: "Builder" }], "server");
     await server.listen();
-    const paired = await pairAt(computer, server);
+    const paired = await pairAt(computer, server, "computer");
     const first = await server.fetch("POST", SYNC_PATH, { fresh: true, ack: 0, frames: [], wait: 0 }, paired.token);
     expect(first.status).toBe(200);
     const ack = Math.max(0, ...(first.body.frames as Array<{ seq: number }>).map((frame) => frame.seq));
@@ -378,7 +389,13 @@ describe("one place holds several links", () => {
     const { computer, cloud, server, serverOrigin } = await three();
     const one = await computer.fetch("PUT", STATE_PATH, { on: false, peer: `s${keyOf("server")}` });
     expect(one.body.links.map((link: { key: string }) => link.key)).toEqual([keyOf("cloud")]);
-    await until(() => !server.link.on(), "the server was told");
+    // Security: a server is not sent the link's sign-in to be told; the app tells it over the person's own sign-in there.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(server.link.on()).toBe(true);
+    expect(server.taken.some((frame) => frame.t === "bye")).toBe(false);
+    expect(computer.record().links).toBeUndefined();
+    expect((await server.fetch("DELETE", `${PAIR_PATH}?computer=${computer.self.id}`, undefined, "owner")).status).toBe(200);
+    expect(server.link.on()).toBe(false);
     expect(cloud.link.on()).toBe(true);
     expect(computer.link.online(keyOf("cloud"))).toBe(true);
 
@@ -386,7 +403,9 @@ describe("one place holds several links", () => {
     const all = await computer.fetch("PUT", STATE_PATH, { on: false });
     expect(all.body).toEqual({ on: false });
     expect(existsSync(join(computer.dir, "bot-link.json"))).toBe(false);
-    await until(() => !server.link.on() && !cloud.link.on(), "both were told");
+    await until(() => !cloud.link.on(), "the Cloud was told");
+    expect(server.link.on()).toBe(true);
+    expect((await server.fetch("DELETE", `${PAIR_PATH}?computer=${computer.self.id}`, undefined, "owner")).status).toBe(200);
     expect([...cloud.sessions(), ...server.sessions()]).toEqual([]);
   });
 
@@ -405,9 +424,130 @@ describe("one place holds several links", () => {
     // The identity the app proved is the one linked, or nothing is.
     expect((await computer.fetch("PUT", STATE_PATH, { ...body, origin: "https://server.example", environmentId: "another-environment" })).status).toBe(400);
     expect(computer.link.on()).toBe(false);
-    const on = await computer.fetch("PUT", STATE_PATH, { ...body, origin: "http://100.64.0.1:8787", via: "tunnel" });
+    // A tunnel's end is this computer's own, never an address elsewhere.
+    expect((await computer.fetch("PUT", STATE_PATH, { ...body, origin: "http://100.64.0.1:8787", via: "tunnel" })).status).toBe(400);
+    expect((await computer.fetch("PUT", STATE_PATH, { ...body, origin: "https://server.example", via: "tunnel" })).status).toBe(400);
+    const on = await computer.fetch("PUT", STATE_PATH, { ...body, origin: "http://100.64.0.1:8787" });
     expect(on.status).toBe(200);
-    expect(on.body.links).toMatchObject([{ key: keyOf("server"), kind: "server", via: "tunnel", origin: "http://100.64.0.1:8787" }]);
+    expect(on.body.links).toMatchObject([{ key: keyOf("server"), kind: "server", origin: "http://100.64.0.1:8787" }]);
+  });
+});
+
+describe("a pairing says what kind of place asks", () => {
+  it("a server refuses a pairing that does not say; a Cloud takes one from an app before kinds as a computer's", async () => {
+    const computer = make("computer", [{ id: "writer", name: "Writer" }], "computer");
+    const server = make("server", [{ id: "builder", name: "Builder" }], "server");
+    const cloud = make("cloud", [{ id: "analyst", name: "Analyst" }], "cloud");
+    await server.listen(); await cloud.listen();
+    const kindless = { computer: computer.self, name: "There" };
+    // Security: a place that does not say what it is would run here as the person's computer does.
+    const refused = await server.fetch("POST", PAIR_PATH, kindless, "owner");
+    expect([refused.status, refused.body.error]).toEqual([400, expect.stringContaining("kind")]);
+    expect([server.link.on(), server.sessions()]).toEqual([false, []]);
+    expect((await server.fetch("POST", PAIR_PATH, { ...kindless, kind: "computer" }, "owner")).status).toBe(200);
+    expect(server.link.kindOfLinked(keyOf("computer"))).toBe("computer");
+
+    // An app from before kinds pairs its Cloud without one, and says no level: a computer's pairing, as it always was.
+    expect((await cloud.fetch("POST", PAIR_PATH, kindless, "owner")).status).toBe(200);
+    expect(cloud.link.kindOfLinked(keyOf("computer"))).toBe("computer");
+    // One that reads kinds always says its own.
+    const other = { computer: { id: "box-environment", name: "box" }, name: "My Cloud" };
+    expect((await cloud.fetch("POST", PAIR_PATH, other, "owner", { "x-omb-bot-link": "3" })).status).toBe(400);
+    expect(cloud.link.kindOfLinked(keyOf("box"))).toBeUndefined();
+    expect((await cloud.fetch("POST", PAIR_PATH, { ...other, kind: "server" }, "owner", { "x-omb-bot-link": "3" })).status).toBe(200);
+    expect(cloud.link.kindOfLinked(keyOf("box"))).toBe("server");
+  });
+});
+
+describe("a link to an own server checks where it asks", () => {
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const syncs = (place: PlaceApi) => place.requests.filter((one) => one !== "GET /.well-known/openmausbot/environment").length;
+  async function restart(place: PlaceApi) {
+    await place.shutdown();
+    place.boot();
+    await place.listen();
+    place.dialers.start();
+  }
+
+  it("through an SSH tunnel: asks only while the app says the tunnel is up, and a server started again waits for that word", async () => {
+    const computer = make("computer", [{ id: "writer", name: "Writer" }], "computer");
+    const server = make("server", [{ id: "builder", name: "Builder" }], "server");
+    const serverOrigin = await server.listen();
+    await computer.listen();
+    const paired = await pairAt(computer, server, "computer");
+    const on = await computer.fetch("PUT", STATE_PATH, { on: true, kind: "server", origin: serverOrigin, token: paired.token, name: "computer", peer: paired.place, environmentId: paired.place.id, via: "tunnel" });
+    expect(on.status, JSON.stringify(on.body)).toBe(200);
+    expect(on.body.links[0]).toMatchObject({ via: "tunnel", held: false });
+    await until(() => computer.link.online(keyOf("server")), "linked");
+
+    const down = await computer.fetch("PUT", STATE_PATH, { tunnel: "down", peer: `s${keyOf("server")}` });
+    expect(down.body.links[0]).toMatchObject({ held: true, online: false });
+    await pause(100);
+    const before = syncs(server);
+    await computer.handOff("writer", call(["Builder"], "Build the page"));
+    await pause(400);
+    expect(syncs(server)).toBe(before);
+    expect(server.runs).toEqual([]);
+
+    // The word that it is up again: the server is asked who it is, with no sign-in, before anything else goes there.
+    const asked = server.identityAsks.length;
+    expect((await computer.fetch("PUT", STATE_PATH, { tunnel: "up", peer: keyOf("server") })).body.links[0]).toMatchObject({ held: false });
+    await until(() => computer.results.length === 1, "the work came back");
+    expect(server.identityAsks.length).toBeGreaterThan(asked);
+    expect(server.identityAsks.every((signIn) => signIn === "")).toBe(true);
+
+    // Started again, this computer's server asks nothing there until the app says the tunnel is up.
+    await restart(computer);
+    expect((await computer.fetch("GET", STATE_PATH)).body.links[0]).toMatchObject({ held: true });
+    const quiet = syncs(server);
+    await pause(400);
+    expect(syncs(server)).toBe(quiet);
+    await computer.fetch("PUT", STATE_PATH, { tunnel: "up", peer: keyOf("server") });
+    await until(() => computer.link.online(keyOf("server")), "asked again");
+    // Its end says nothing to that port, and nothing more goes there: the app tells the server itself.
+    expect((await computer.fetch("PUT", STATE_PATH, { on: false, peer: keyOf("server") })).status).toBe(200);
+    const ended = server.requests.length;
+    await pause(500);
+    expect(server.requests.slice(ended)).toEqual([]);
+    expect(server.taken.some((frame) => frame.t === "bye")).toBe(false);
+  });
+
+  it("a word on a tunnel changes nothing for a link that does not go through one", async () => {
+    const { computer, serverOrigin } = await three();
+    expect(serverOrigin.startsWith("http://127.0.0.1:")).toBe(true);
+    const held = await computer.fetch("PUT", STATE_PATH, { tunnel: "down", peer: keyOf("server") });
+    expect(held.body.links.find((one: { key: string }) => one.key === keyOf("server"))).not.toHaveProperty("held");
+    expect(computer.link.online(keyOf("server"))).toBe(true);
+    await computer.fetch("PUT", STATE_PATH, { tunnel: "down", peer: keyOf("cloud") });
+    expect(computer.link.online(keyOf("cloud"))).toBe(true);
+  });
+
+  it("sends nothing to a place that answers as another than the one it linked, and says so", async () => {
+    const computer = make("computer", [{ id: "writer", name: "Writer" }], "computer");
+    const server = make("server", [{ id: "builder", name: "Builder" }], "server");
+    const serverOrigin = await server.listen();
+    await computer.listen();
+    await linkOwn(computer, server, serverOrigin);
+    expect(server.identityAsks.length).toBeGreaterThan(0);
+    expect(server.identityAsks.every((signIn) => signIn === "")).toBe(true);
+
+    server.answerAs("another-environment");
+    // What this computer's server sends from its start on, as it sends it.
+    const sent: string[] = [], real = globalThis.fetch;
+    globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => { sent.push(`${init?.method ?? "GET"} ${new URL(String(url)).pathname} ${(init?.headers as Record<string, string> | undefined)?.authorization ?? ""}`.trim()); return real(url, init); }) as typeof fetch;
+    try {
+      await restart(computer);
+      await until(() => computer.dialers.of(keyOf("server"))?.state().changed === true, "the link saw another place");
+      expect((await computer.fetch("GET", STATE_PATH)).body.links[0]).toMatchObject({ key: keyOf("server"), changed: true, needsPairing: true, online: false });
+      // Work for it waits; nothing goes there, the link's sign-in least of all.
+      await computer.handOff("writer", call(["Builder"], "Build the page"));
+      await pause(300);
+      expect(sent.filter((one) => !one.startsWith("PUT /api/bot-link") && !one.startsWith("GET /api/bot-link"))).toEqual(["GET /.well-known/openmausbot/environment"]);
+      // The app ends it, and nothing is said there.
+      expect((await computer.fetch("PUT", STATE_PATH, { on: false, peer: keyOf("server") })).status).toBe(200);
+      await pause(100);
+      expect(sent.filter((one) => !one.startsWith("PUT /api/bot-link") && !one.startsWith("GET /api/bot-link"))).toEqual(["GET /.well-known/openmausbot/environment"]);
+    } finally { globalThis.fetch = real; }
   });
 });
 
@@ -514,5 +654,21 @@ describe("limits on several links", () => {
     expect(environmentDescriptor({ ...base, botLink: false }).capabilities).not.toHaveProperty("botLink");
     expect(environmentDescriptor(base).capabilities).not.toHaveProperty("botLink");
     expect(environmentDescriptor({ ...base, cloudHome: true, cloudTeam: true, botLink: true }).capabilities).not.toHaveProperty("botLink");
+  });
+});
+
+describe("a place's version, across a restart", () => {
+  it("is kept, so what goes to it before it is heard again is made for what it reads", async () => {
+    const computer = make("computer", [{ id: "writer", name: "Writer" }], "computer");
+    const cloud = make("cloud", [{ id: "analyst", name: "Analyst" }], "cloud");
+    const origin = await cloud.listen();
+    await computer.listen();
+    await linkCloud(computer, cloud, origin);
+    expect(computer.record().peers[keyOf("cloud")].level).toBe(PROTOCOL_LEVEL);
+    await computer.shutdown();
+    computer.boot();
+    computer.link.sessionStarted(keyOf("cloud"));
+    const hello = computer.link.outgoing(keyOf("cloud"), 0).map((entry) => entry.frame).find((frame) => frame.t === "hello") as Extract<Frame, { t: "hello" }>;
+    expect(hello.place).toMatchObject({ kind: "computer" });
   });
 });

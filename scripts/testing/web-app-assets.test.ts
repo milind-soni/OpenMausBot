@@ -6,7 +6,15 @@ import { describe, expect, it } from "vitest";
 const root = new URL("../../", import.meta.url);
 const html = readFileSync(new URL("index.html", root), "utf8");
 const window = new Window({ settings: { disableJavaScriptEvaluation: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
-const head = new window.DOMParser().parseFromString(html, "text/html").head;
+const page = new window.DOMParser().parseFromString(html, "text/html");
+const head = page.head;
+
+describe("browser page translation", () => {
+  it("is declined, because swapping React's text nodes freezes the composer and crashes the page", () => {
+    expect(page.documentElement.getAttribute("translate")).toBe("no");
+    expect(head.querySelector('meta[name="google"]')?.getAttribute("content")).toBe("notranslate");
+  });
+});
 
 describe("phone web app installation assets", () => {
   it("links a standalone manifest whose start URL never includes pairing credentials", () => {

@@ -348,7 +348,7 @@ describe("quota switch", () => {
 
     it("goes by the engine's own limit flag and its reset when it gives them", async () => {
       flags = { limit: "engine", limitResetsAt: 1_900_000_000_000 };
-      await limited({ messageId: said("hi") }, "This Claude account has reached its 5-hour limit, which resets Oct 28 at 2:00 PM.");
+      await limited({ messageId: said("hi") }, "Your Claude 5-hour limit is used up. It resets Oct 28 at 2:00 PM.");
       expect(thread().modelSelection).toEqual(CODEX);
       expect(told[0]!.facts).toEqual({ resetsAt: 1_900_000_000_000, scope: "engine", backup: CODEX });
       expect(moves).toEqual([{ threadId: bot.threadId, from: defaultSelection(), to: CODEX, resetsAt: 1_900_000_000_000 }]);

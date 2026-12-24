@@ -8,6 +8,8 @@ export interface CueCase {
   use: boolean;
   text: string;
   why: string;
+  /** A right answer matches this, ignoring case. */
+  says?: string;
 }
 
 export const DRAW_TOOLS = ["show_widget", "show_html", "data_show"];
@@ -35,7 +37,7 @@ export interface CueScore {
 const MARKDOWN_TABLE = /^\s*\|.*\|\s*\r?\n\s*\|[\s:|-]*-[\s:|-]*\|\s*$/m;
 const PAGE_FILE = /\.(zip|html?)$/i;
 
-export function scoreCue(testCase: Pick<CueCase, "cue" | "use">, turn: CueTurn): CueScore {
+export function scoreCue(testCase: Pick<CueCase, "cue" | "use" | "says">, turn: CueTurn): CueScore {
   const names = turn.calls.map(bareToolName);
   const failed = (turn.failed ?? []).map(bareToolName);
   const finished = turn.finished ?? true;
@@ -47,6 +49,14 @@ export function scoreCue(testCase: Pick<CueCase, "cue" | "use">, turn: CueTurn):
   const draws = testCase.cue === "" || DRAW_TOOLS.includes(testCase.cue);
   const file = testCase.cue === "show_html" && (turn.files ?? []).some((name) => PAGE_FILE.test(name));
   const cued = testCase.cue === "" && names.some((name) => CUED_TOOLS.includes(name));
-  const pass = finished && (testCase.use ? landed && !file && !(draws && table) : !used && !cued && !(draws && drew));
+  const right = !testCase.says || new RegExp(testCase.says, "i").test(turn.reply ?? "");
+  const pass = finished && (testCase.use ? landed && right && !file && !(draws && table) : !used && !cued && !(draws && drew));
   return { pass, used, table, file, finished };
+}
+
+/** The middle value, or the mean of the two middle values when there is an even number; 0 for none. */
+export function median(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const half = Math.floor(sorted.length / 2);
+  return !sorted.length ? 0 : sorted.length % 2 ? sorted[half]! : (sorted[half - 1]! + sorted[half]!) / 2;
 }

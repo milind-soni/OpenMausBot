@@ -10,15 +10,43 @@ export type AccountFetch = (url: string, init: { method?: "GET" | "POST"; header
 
 const TIMEOUT_MS = 10_000;
 
+/** The codes Grok Build's servers give an account whose plan cannot run apps like MausBot, as `@cursor/sdk` 1.5.3 names
+ * them: `plan_required` from api.cursor.com (403 "[plan_required] Cloud Agent is not available for free users. Please
+ * upgrade to Pro."), and the run errors `PRO_USER_ONLY` and `FREE_TIER_UPGRADE_REQUIRED`. */
+const PLAN_REFUSALS: ReadonlySet<string> = new Set(["plan_required", "PRO_USER_ONLY", "FREE_TIER_UPGRADE_REQUIRED"]);
+
+/** Whether an error code, or the words of an error that carries none, says the account's plan cannot run this. */
+export function refusesPlan(code: unknown, message?: unknown): boolean {
+  if (typeof code === "string" && PLAN_REFUSALS.has(code)) return true;
+  return typeof message === "string" && /\[plan_required\]|not available for free users/i.test(message);
+}
+
 export class GrokBuildAccountError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  readonly code: string | undefined;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
   /** The key was refused: signed out, revoked or expired. */
   get signedOut(): boolean {
     return this.status === 401;
+  }
+  /** The key works, but its account's plan cannot run apps like MausBot. */
+  get planRequired(): boolean {
+    return refusesPlan(this.code, this.message);
+  }
+}
+
+/** The code of an error answer: `{ error: { code } }` or `{ code }`. */
+function errorCode(text: string): string | undefined {
+  try {
+    const body = JSON.parse(text) as { code?: unknown; error?: { code?: unknown } } | null;
+    const code = body?.error?.code ?? body?.code;
+    return typeof code === "string" && code.length <= 80 ? code : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -32,7 +60,7 @@ async function json(fetchImpl: AccountFetch, url: string, init: { method?: "GET"
     throw new GrokBuildAccountError(0, "Grok Build could not be reached.");
   }
   const text = await response.text().catch(() => "");
-  if (!response.ok) throw new GrokBuildAccountError(response.status, response.status === 401 ? "Grok Build refused the saved sign-in." : `Grok Build answered ${response.status}.`);
+  if (!response.ok) throw new GrokBuildAccountError(response.status, response.status === 401 ? "Grok Build refused the saved sign-in." : `Grok Build answered ${response.status}.`, errorCode(text));
   try {
     return JSON.parse(text) as unknown;
   } catch {
@@ -49,6 +77,38 @@ export interface GrokBuildModel {
   label: string;
 }
 
+export interface ModelParam {
+  id: string;
+  value: string;
+}
+
+function modelParams(variant: unknown): ModelParam[] | null {
+  const list = record(variant)?.params;
+  if (!Array.isArray(list)) return null;
+  const params: ModelParam[] = [];
+  for (const item of list) {
+    const param = record(item);
+    if (typeof param?.id !== "string" || typeof param.value !== "string") return null;
+    params.push({ id: param.id, value: param.value });
+  }
+  return params;
+}
+
+/** A model the account offers both at standard speed and Fast (Composer 2.5): the settings of each. Cursor runs the
+ * model id alone at its default speed, so each speed is listed as its own model, the Fast one under `<id>-fast`. */
+export function speedVariants(variants: unknown): { standard: ModelParam[]; fast: ModelParam[] } | null {
+  if (!Array.isArray(variants)) return null;
+  let standard: ModelParam[] | undefined;
+  let fast: ModelParam[] | undefined;
+  for (const variant of variants) {
+    const params = modelParams(variant);
+    const speed = params?.find((param) => param.id === "fast")?.value;
+    if (speed === "false") standard ??= params!;
+    if (speed === "true") fast ??= params!;
+  }
+  return standard && fast ? { standard, fast } : null;
+}
+
 /** The account's models, in the order the account lists them. */
 export async function readGrokBuildModels(apiKey: string, fetchImpl: AccountFetch = defaultFetch): Promise<GrokBuildModel[]> {
   const body = record(await json(fetchImpl, `${GROK_BUILD_API_URL}/v1/models`, { headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" } }));
@@ -60,6 +120,7 @@ export async function readGrokBuildModels(apiKey: string, fetchImpl: AccountFetc
     if (!id || id.length > 160 || !/^[a-z0-9][a-z0-9._:+-]*$/i.test(id) || models.some((model) => model.id === id)) continue;
     const label = typeof entry?.displayName === "string" && entry.displayName.trim() ? entry.displayName.trim().slice(0, 120) : id;
     models.push({ id, label });
+    if (speedVariants(entry?.variants) && !items.some((other) => record(other)?.id === `${id}-fast`)) models.push({ id: `${id}-fast`, label: `${label} Fast` });
   }
   return models;
 }

@@ -67,8 +67,9 @@ export function parseWindowsVoices(stdout: string): Voice[] {
   return list.flatMap((voice) => {
     const id = typeof voice.name === "string" ? voice.name.trim() : "";
     if (!id) return [];
-    const details = [voice.culture, voice.gender].filter((part): part is string => typeof part === "string" && part.length > 0);
-    return [{ id, label: id, ...(details.length ? { description: details.join(" — ") } : {}) }];
+    const locale = typeof voice.culture === "string" ? voice.culture.trim() : "";
+    const details = [locale, voice.gender].filter((part): part is string => typeof part === "string" && part.length > 0);
+    return [{ id, label: id, ...(locale ? { locale } : {}), ...(details.length ? { description: details.join(" — ") } : {}) }];
   });
 }
 
@@ -76,12 +77,12 @@ export function parseWindowsVoices(stdout: string): Voice[] {
 export function parseVoiceList(stdout: string): Voice[] {
   const voices: Voice[] = [];
   for (const line of stdout.split("\n")) {
-    const match = /^(.+?)\s{2,}(\S+)\s+#\s*(.+)$/.exec(line.trimEnd());
+    const match = /^(.+?)\s+([a-zA-Z]{2,3}(?:[_-][a-zA-Z0-9]+)+)\s+#\s*(.+)$/.exec(line.trimEnd());
     if (!match) continue;
     const [, name, locale, sample] = match;
     const id = name.trim();
-    if (!id) continue;
-    voices.push({ id, label: id, description: `${locale} — ${sample.trim()}` });
+    if (!id || voices.some(v => v.id === id)) continue;
+    voices.push({ id, label: id, locale, description: `${locale} — ${sample.trim()}` });
   }
   return voices;
 }

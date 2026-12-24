@@ -4,12 +4,13 @@
 # and the output lines and stdin commands are the same.
 # Exit code 3, with nothing written, means this script cannot listen here (no newer speech, the language is not
 # installed, or Windows' online speech recognition setting is off): the caller goes on without it.
-param([int]$EndpointMs = 0)
+# -Language: the app's own language setting, listened for instead of the display language.
+param([int]$EndpointMs = 0, [string]$Language = '')
 
 $ErrorActionPreference = 'Stop'
 $cannotListen = 3
 
-# The display language first, then the same language in another region; $null when Windows has neither.
+# The chosen language first, then the same language in another region; $null when Windows has neither.
 function Select-SpeechLanguage($tags, [string]$name) {
   $exact = @($tags | Where-Object { $_ -eq $name })
   if ($exact.Count) { return $exact[0] }
@@ -48,7 +49,7 @@ function Exit-CannotListen {
 }
 try {
   $tags = @([Windows.Media.SpeechRecognition.SpeechRecognizer]::SupportedTopicLanguages | ForEach-Object { $_.LanguageTag })
-  $tag = Select-SpeechLanguage $tags ([System.Globalization.CultureInfo]::CurrentUICulture.Name)
+  $tag = Select-SpeechLanguage $tags $(if ($Language) { $Language } else { [System.Globalization.CultureInfo]::CurrentUICulture.Name })
   if (-not $tag) { Exit-CannotListen }
   $recognizer = [Windows.Media.SpeechRecognition.SpeechRecognizer]::new([Windows.Globalization.Language]::new($tag))
   # No constraint added: the recognizer compiles its own dictation grammar.

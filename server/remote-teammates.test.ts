@@ -154,6 +154,10 @@ describe("calling a teammate's Bot API", () => {
     expect(await sendToRemote(far, { message: "x" })).toEqual({ ok: false, problem: "bad_answer", status: 200 });
     next = { status: 502, body: JSON.stringify({ error: "could not answer" }) };
     expect(await readRemote(far, "t1")).toMatchObject({ ok: false, problem: "failed", status: 502 });
+    next = { status: 502, body: JSON.stringify({ error: "could not answer", thread: "t1" }) };
+    expect(await sendToRemote(far, { message: "work" })).toMatchObject({ ok: false, recoveryThread: "t1" });
+    expect(await sendToRemote(far, { message: "work", thread: "t2" })).not.toHaveProperty("recoveryThread");
+    expect(await readRemote(far, "t1")).not.toHaveProperty("recoveryThread");
     expect(await readRemote(far, "../etc")).toEqual({ ok: false, problem: "no_thread" });
 
     next = { status: 404, body: JSON.stringify({ error: "no such thread" }) };
@@ -306,8 +310,9 @@ async function realBotApi(): Promise<{ base: string; key: string; manager: BotAp
   } as unknown as BotApiHostDeps["store"];
   const manager = new BotApiManager({ file: join(dirname(tempFile()), "bot-api.json") });
   const host = createBotApiHost({
-    store, manager, waitMs: 5_000,
+    store, manager, waitMs: 5_000, rootStatus: () => "completed",
     startTurn: async (_botId, prompt, opts) => {
+      opts.onGoalRoot?.(opts.userMessage.id);
       store.appendMessage(opts.threadId, { role: "bot", kind: "text", text: `got ${prompt.includes("ping") ? "ping" : "?"}` } as never);
       opts.onSettled({ ok: true, text: "" });
     },
@@ -320,13 +325,34 @@ async function realBotApi(): Promise<{ base: string; key: string; manager: BotAp
 }
 
 describe("against a real Bot API door", () => {
+  it.each([undefined, "unknown"])("sends no work without request identity support (%s)", async version => {
+    const methods: string[] = [];
+    const fetch = async (_url: unknown, init?: RequestInit) => {
+      methods.push(init?.method ?? "GET");
+      return Response.json({ error: "no such thread" }, { status: 404, headers: version ? { "x-bot-api-handoff": version } : {} });
+    };
+    const peer = teammate("https://maus.example.com");
+    expect(await sendToRemote(peer, { message: "work" }, { fetch, requireRequestId: true })).toMatchObject({ ok: false, problem: "bad_answer" });
+    expect(methods).toEqual(["GET"]);
+  });
+
+  it("rejects a reply from an older server that ignores request_id", async () => {
+    const peer = teammate("https://maus.example.com");
+    const fetch = async () => Response.json({ thread: "t1", reply: "later reply" });
+    expect(await readRemote(peer, "t1", { requestId: "m1", fetch })).toMatchObject({ ok: false, problem: "bad_answer" });
+  });
+
   it("checks the key without starting anything, then sends and gets the reply", async () => {
     const remote = await realBotApi();
     expect(await checkRemote(teammate(remote.base, remote.key))).toEqual({ ok: true });
     expect(await checkRemote(teammate(remote.base))).toMatchObject({ ok: false, problem: "wrong_key", status: 401 });
     expect(remote.manager.status("b1").callCount).toBe(0);
-    const sent = await sendToRemote(teammate(remote.base, remote.key), { message: "ping", wait: 5 });
-    expect(sent).toEqual({ ok: true, answer: { reply: "got ping", thread: expect.any(String) } });
+    const sent = await sendToRemote(teammate(remote.base, remote.key), { message: "ping", wait: 5 }, { requireRequestId: true });
+    expect(sent).toEqual({ ok: true, requestId: expect.any(String), answer: { reply: "got ping", thread: expect.any(String) } });
+    if (!sent.ok) throw new Error("Missing first reply");
+    const peer = teammate(remote.base, remote.key);
+    await sendToRemote(peer, { message: "different", thread: sent.answer.thread });
+    expect(await readRemote(peer, sent.answer.thread, { requestId: sent.requestId })).toEqual(sent);
     remote.manager.disable("b1");
     expect(await checkRemote(teammate(remote.base, remote.key))).toMatchObject({ ok: false, problem: "refused", status: 403 });
   });

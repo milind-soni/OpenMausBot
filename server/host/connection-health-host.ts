@@ -289,5 +289,3 @@ export function createConnectionHealthHost<B extends Bot>(deps: ConnectionHealth
     checkNow: () => background?.tick() ?? Promise.resolve(null),
   };
 }
-
-export type ConnectionHealthHost = ReturnType<typeof createConnectionHealthHost>;

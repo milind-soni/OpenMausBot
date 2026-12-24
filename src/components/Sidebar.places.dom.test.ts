@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
-// Every place of the person's own in the real Sidebar (behind `features.allPlaces`): two or more places are grouped under
-// a header each, with a pill that narrows the list to one; with main sending no `places`, or one place, the sidebar is
-// exactly as it was.
+// Every place of the person's own in the real Sidebar: two or more places are grouped under
+// a header each, always all of them; with main sending no `places`, or one place, the sidebar is exactly as it was.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeEdges, setEdgePin } from "@/lib/edge-pull";
 import type { Bot } from "@/state/store";
 import type { OwnPlace, OwnPlaceRow, PlaceBotRow, PlacesTogetherState } from "@/lib/places-together";
 
@@ -28,6 +28,7 @@ const { setLocale } = await import("@/lib/i18n");
 const { resetPlacesTogetherForTest } = await import("@/lib/places-together");
 const { resetPlaceRowsForTest } = await import("@/lib/place-rows");
 const { resetPlaceListForTest } = await import("@/lib/place-list");
+const { resetPlaceChatForTest } = await import("@/lib/place-chat");
 
 const MINI = "s9f3a61c2", NOW = Date.now();
 const bot = (id: string, extra: Partial<Bot> = {}): Bot => ({
@@ -74,7 +75,6 @@ const all = (selector: string) => [...host.querySelectorAll<HTMLElement>(selecto
 const rows = (within = "") => all(`${within} [data-sidebar-bot-row]`).map((item) => item.dataset.sidebarBotRow);
 const group = (key: string) => `[data-place-group="${key}"]`;
 const click = async (element: HTMLElement | null) => { expect(element).not.toBeNull(); await act(async () => { element!.click(); }); await act(async () => { await Promise.resolve(); }); };
-const choose = async (key: string) => { await click(q("[data-place-filter]")); await click(q(`[data-place-choice="${key}"]`)); };
 async function search(words: string) {
   if (!q("input[aria-label]")) await click(q('[aria-label="Search bots and messages"]') ?? q('[aria-label="Search"]'));
   const field = q("input[aria-label]") as HTMLInputElement;
@@ -93,7 +93,7 @@ async function htmlOf(state: PlacesTogetherState | null): Promise<string> {
   root = createRoot(host);
   return html;
 }
-const PLACE_MARKS = "[data-place-filter], [data-place-header], [data-place-group], [data-place-add], [data-place-health]";
+const PLACE_MARKS = "[data-place-header], [data-place-group], [data-place-add], [data-place-health]";
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -110,11 +110,15 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
-  resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
+  resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest(); resetPlaceChatForTest();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   delete (window as { ogb?: unknown }).ogb;
 });
+
+// Simple on a desktop pulls the sidebar in from the window's edge; these draw it kept open.
+beforeEach(() => setEdgePin("left", true));
+afterEach(() => closeEdges());
 
 describe("with main listing no places, or one", () => {
   it.each([false, true])("the sidebar is drawn exactly as it was (advanced: %s)", async (advanced) => {
@@ -140,7 +144,7 @@ describe("all places", () => {
   it.each([false, true])("groups every bot under its place, in the places' order (advanced: %s)", async (advanced) => {
     mode.advanced = advanced;
     await shows(said([computer, cloud(), mini()]));
-    expect(q("[data-place-filter]")?.dataset.placeFilter).toBe("all");
+    expect(all("[data-place-dot]")).toHaveLength(0);
     expect(all("[data-place-header]").map((header) => header.dataset.placeHeader)).toEqual(["computer", "cloud", MINI]);
     expect(all("[data-place-header]").map((header) => header.textContent)).toEqual(["This computer", "My Cloud", "Mac mini"]);
     expect(rows(group("cloud"))).toEqual(["cloud:mausbot", "cloud:atlas"]);
@@ -158,14 +162,20 @@ describe("all places", () => {
     expect(rows().indexOf("mausbot")).toBeLessThan(rows().indexOf("git"));
   });
 
-  it("draws this computer's departments one step quieter under its header", async () => {
+  it("draws this computer's own MausBot as a row under its header in Advanced", async () => {
+    mode.advanced = true;
+    await shows(said([computer, cloud()]));
+    expect(q('[data-place-group="computer"] ~ * [data-sidebar-bot-row="mausbot"], [data-place-group="computer"] ~ [data-sidebar-bot-row="mausbot"]')).not.toBeNull();
+  });
+
+  it("draws a department heading as the same small label with or without a place header", async () => {
     await shows(said([computer, cloud()]));
     expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[13px]");
     await act(async () => root.unmount());
     resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
     root = createRoot(host);
     await shows(said([computer]));
-    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[15px]");
+    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[13px]");
   });
 
   it("folds a place, and says how many bots it holds", async () => {
@@ -212,6 +222,46 @@ describe("all places", () => {
     expect(dispatch).toHaveBeenCalledWith({ type: "newBot" });
   });
 
+  it.each([false, true])("makes a new bot on a server through this computer's server with that server's own defaults, and opens it here (advanced: %s)", async (advanced) => {
+    mode.advanced = advanced;
+    await shows(said([computer, cloud(), mini()]));
+    const openInPlace = vi.fn(async (..._args: unknown[]) => ({ ok: true }));
+    (window.ogb as { placesTogether: unknown }).placesTogether = { ...page, openInPlace };
+    vi.stubGlobal("EventSource", class { onopen = null; onerror = null; onmessage = null; close() {} });
+    page.newBot.mockResolvedValueOnce({ place: MINI } as never);
+    const asked: Array<{ url: string; method: string; body: unknown }> = [];
+    const nova = { ...bot(`${MINI}:nova`), threadId: `${MINI}:nova-t` };
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+      asked.push({ url: String(url), method: init.method ?? "GET", body: init.body });
+      const answer = String(url).startsWith(`/api/places/${MINI}/bots`) ? { bot: { ...nova, messages: undefined } } : { bot: nova };
+      return new Response(JSON.stringify(answer), { status: String(url).includes("/api/places/") ? 201 : 200, headers: { "content-type": "application/json" } });
+    });
+    await click(q(`[data-place-header="${MINI}"] [data-place-new-bot]`));
+    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
+    expect(page.newBot).toHaveBeenCalledWith(MINI);
+    expect(asked[0]).toEqual({ url: `/api/places/${MINI}/bots`, method: "POST", body: "{}" });
+    expect(openInPlace).toHaveBeenCalledWith("nova", false, MINI);
+    expect(asked[1]?.url).toBe(`/api/bots/${encodeURIComponent(`${MINI}:nova`)}?messages=80`);
+    expect(dispatch).toHaveBeenCalledWith({ type: "select", id: `${MINI}:nova` });
+    expect(page.open, "the window goes nowhere").not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+  });
+
+  it("says what the server answered when it did not make the bot, and makes no second one", async () => {
+    await shows(said([computer, mini()]));
+    page.newBot.mockResolvedValueOnce({ place: MINI } as never);
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      asked.push(String(url));
+      return new Response(JSON.stringify({ error: "Mac mini has as many bots as it can hold.", code: "place_refused" }), { status: 409, headers: { "content-type": "application/json" } });
+    });
+    await click(q(`[data-place-header="${MINI}"] [data-place-new-bot]`));
+    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
+    expect(asked).toEqual([`/api/places/${MINI}/bots`]);
+    expect(dispatch).toHaveBeenCalledWith({ type: "error", message: "Mac mini has as many bots as it can hold." });
+    expect(page.open).not.toHaveBeenCalled();
+  });
+
   it("offers a place's own menu where its circle has one, and a way to add a place at the end", async () => {
     await shows(said([computer, cloud(), mini()]));
     expect(q(`[data-place-header="${MINI}"] [data-place-menu-button]`)).not.toBeNull();
@@ -228,7 +278,7 @@ describe("all places", () => {
     window.ogb = { placesTogether: page, workspaces: { state: async () => ({ local: true, name: "This computer" }), places: async () => ({ places: [], add: {} }), menu: async () => {}, onChanged: () => () => {} } } as never;
     answer = async () => said([computer, cloud()]);
     await render();
-    expect(q("[data-place-filter]")).not.toBeNull();
+    expect(q("[data-place-header]")).not.toBeNull();
     expect(q("[data-workspace-switcher]"), "a rail that still stands, or that the person hid, leaves the switcher").not.toBeNull();
     await act(async () => root.unmount());
     resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
@@ -239,40 +289,19 @@ describe("all places", () => {
   });
 });
 
-describe("one place chosen in the pill", () => {
-  it("lists only that place's bots, with no place header, and is remembered for the window", async () => {
+describe("a place a window chose in the pill it once had", () => {
+  it.each([MINI, "computer", "cloud"])("is dropped, never read: every place is listed under its header (%s)", async (key) => {
+    sessionStorage.setItem("omb.sidebar.place", key);
     await shows(said([computer, cloud(), mini()]));
-    await choose(MINI);
-    expect(q("[data-place-filter]")?.dataset.placeFilter).toBe(MINI);
-    expect(q("[data-place-header]")).toBeNull();
-    expect(rows().filter((id) => id !== "mausbot")).toEqual([`${MINI}:mausbot`, `${MINI}:forge`, `${MINI}:render`]);
-    expect(q('[data-section="Studio"] span.truncate')?.className, "its departments as its own page draws them").toContain("text-[15px]");
-    expect(sessionStorage.getItem("omb.sidebar.place")).toBe(MINI);
-
-    await act(async () => root.unmount());
-    resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
-    root = createRoot(host);
-    await shows(said([computer, cloud(), mini()]));
-    expect(q("[data-place-filter]")?.dataset.placeFilter, "a reload of the window keeps it").toBe(MINI);
-    expect(rows()).not.toContain("git");
+    expect(sessionStorage.getItem("omb.sidebar.place")).toBeNull();
+    expect(all("[data-place-header]").map((header) => header.dataset.placeHeader)).toEqual(["computer", "cloud", MINI]);
+    expect(rows()).toEqual(expect.arrayContaining(["git", "cloud:atlas", `${MINI}:forge`]));
   });
 
-  it("is this computer's list as it is with one place", async () => {
-    mode.advanced = true;
-    await shows(said([computer, cloud()]));
-    expect(q('[data-place-group="computer"] ~ * [data-sidebar-bot-row="mausbot"], [data-place-group="computer"] ~ [data-sidebar-bot-row="mausbot"]'), "all places: its MausBot is a row under its header").not.toBeNull();
-    await choose("computer");
-    expect(q("[data-place-header]")).toBeNull();
-    expect(q('[data-place-filter-row] ~ * [data-sidebar-bot-row="mausbot"]'), "its MausBot is where it always was, above the list").toBeNull();
-    expect(rows().filter((id) => id !== "mausbot")).toEqual(["git", "ledger"]);
-    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[15px]");
-  });
-
-  it("goes back to all places when the chosen place is no longer listed", async () => {
+  it("is dropped even while main lists one place", async () => {
     sessionStorage.setItem("omb.sidebar.place", MINI);
-    await shows(said([computer, cloud()]));
-    expect(q("[data-place-filter]")?.dataset.placeFilter).toBe("all");
-    expect(all("[data-place-header]")).toHaveLength(2);
+    await shows(said([computer]));
+    expect(sessionStorage.getItem("omb.sidebar.place")).toBeNull();
   });
 });
 
@@ -283,13 +312,13 @@ describe("a place that is not answering", () => {
     await shows(said([computer, mini({ state: "reconnecting" })]));
     expect(line(MINI)?.textContent).toBe("Reconnecting…");
     expect(q(group(MINI))?.dataset.placeDimmed).toBe("true");
-    expect(q(`[data-place-header="${MINI}"] [data-place-dot]`)?.dataset.placeDot).toBe("pulse");
+    expect(q(`[data-place-header="${MINI}"]`)?.dataset.placeState).toBe("pulse");
   });
 
   it("says Offline and when it was last seen, and never shows a kept row as working", async () => {
     await shows(said([computer, cloud(), mini({ state: "offline", lastSeenAt: NOW - 3 * 3_600_000 })]));
     expect(line(MINI)?.textContent).toBe("Offline · last seen 3 hours ago");
-    expect(q(`[data-place-header="${MINI}"] [data-place-dot]`)?.dataset.placeDot).toBe("off");
+    expect(q(`[data-place-header="${MINI}"]`)?.dataset.placeState).toBe("off");
     expect(q(group(MINI))?.dataset.placeDimmed).toBe("true");
     expect(q(group("cloud"))?.dataset.placeDimmed).toBeUndefined();
     expect(q(`[data-sidebar-bot-row="${MINI}:forge"]`)?.getAttribute("aria-label") ?? q(`[data-sidebar-bot-row="${MINI}:forge"] [aria-label]`)?.getAttribute("aria-label") ?? "").not.toContain("Working");
@@ -329,27 +358,24 @@ describe("search", () => {
     await search("forge");
     expect(rows()).toEqual([`${MINI}:forge`]);
     expect(all("[data-place-header]").map((header) => header.dataset.placeHeader)).toEqual([MINI]);
-    expect(q("[data-place-filter]"), "no pill while searching").toBeNull();
     expect(q("[data-place-add]")).toBeNull();
     expect(host.textContent).not.toContain("No bots match");
   });
 
-  it("looks in every place, whatever the pill said", async () => {
-    sessionStorage.setItem("omb.sidebar.place", "cloud");
+  it("looks in every place", async () => {
     await shows(said([computer, cloud(), mini({ state: "offline", bots: kept, sections: [] })]));
-    expect(rows()).not.toContain(`${MINI}:forge`);
     await search("render");
     expect(rows()).toEqual([`${MINI}:render`]);
   });
 });
 
 describe("the avatars-only sidebar", () => {
-  it("has no pill or headers: every place's bots, a line between places", async () => {
+  it("has no headers: every place's bots, a line between places", async () => {
     mode.advanced = true;
     answer = async () => said([computer, cloud(), mini()]);
     window.ogb = { placesTogether: page } as never;
     await render(OWN, true);
-    expect(q("[data-place-filter], [data-place-header]")).toBeNull();
+    expect(q("[data-place-header]")).toBeNull();
     expect(rows()).toEqual(expect.arrayContaining(["git", "cloud:atlas", `${MINI}:forge`]));
     expect(all("[data-place-group] [data-sidebar-rail-separator]")).toHaveLength(2);
   });

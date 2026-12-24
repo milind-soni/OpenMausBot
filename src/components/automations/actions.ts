@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { Automation } from "@/lib/automations";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
+import { openRoomThreadThen } from "@/lib/room-feed";
 import type { RoutineRun } from "@/lib/routines";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { loadWebhookCredentials, removeWebhookCredential, saveWebhookCredential, webhookCredentialStore } from "@/lib/webhook-credentials";
@@ -61,7 +62,7 @@ export function useAutomationActions() {
     return attempt(`delete:${automation.id}`, async () => {
       await api(`/api/webhooks/${automation.id}`, { method: "DELETE" });
       dispatch({ type: "webhookDeleted", webhookId: automation.id });
-      removeWebhookCredential(webhookCredentialStore(), automation.id);
+      await removeWebhookCredential(webhookCredentialStore(), automation.id);
     });
   };
 
@@ -73,15 +74,21 @@ export function useAutomationActions() {
   const copyAddress = (webhookId: string, replace = false) => attempt(`copy:${webhookId}`, async () => {
     let credential: WebhookCredential | undefined;
     if (!replace) {
-      credential = await api(`/api/webhooks/${webhookId}/address`).then((response) => response.credential as WebhookCredential, () => undefined)
-        ?? loadWebhookCredentials(webhookCredentialStore())[webhookId];
-      if (credential) saveWebhookCredential(webhookCredentialStore(), webhookId, credential);
+      try {
+        credential = (await api(`/api/webhooks/${webhookId}/address`)).credential as WebhookCredential;
+        if (!credential) throw new Error(t("automations.address.unavailable"));
+      } catch (error) {
+        const failure = error as { status?: number; body?: { kept?: boolean } };
+        if (failure?.status !== 404 || failure.body?.kept !== false) throw error;
+        credential = (await loadWebhookCredentials(webhookCredentialStore()))[webhookId];
+      }
+      if (credential) await saveWebhookCredential(webhookCredentialStore(), webhookId, credential).catch(() => undefined);
     }
     if (!credential) {
       const response = await api(`/api/webhooks/${webhookId}/rotate`, { method: "POST" });
       credential = response.credential as WebhookCredential;
       dispatch({ type: "webhookPatched", webhook: response.webhook });
-      saveWebhookCredential(webhookCredentialStore(), webhookId, credential);
+      await saveWebhookCredential(webhookCredentialStore(), webhookId, credential).catch(() => undefined);
     }
     if (await copyText(credential.url) !== "copied") throw new Error(t("automations.address.copyAddressFailed"));
     setCopied(webhookId);
@@ -89,6 +96,10 @@ export function useAutomationActions() {
   });
 
   const openRun = (automation: Automation, run: RoutineRun | undefined) => {
+    if (run?.target === "room-message" && run.groupId && run.threadId) {
+      openRoomThreadThen(dispatch, store.state(), run.groupId, run.threadId, (id) => dispatch({ type: "select", id }));
+      return;
+    }
     const bot = store.state().bots.find((candidate) => candidate.id === automation.botId);
     if (bot && run?.threadId) openBotThread(dispatch, bot, run.threadId, showThreads);
   };

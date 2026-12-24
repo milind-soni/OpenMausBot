@@ -106,7 +106,7 @@ it("recovers queued/due work and a waiting routine's imported hand-off after res
     }));
 
     // Reuse the fixture home, never the parent's CLI accounts or app state.
-    const env: NodeJS.ProcessEnv = {};
+    const env: NodeJS.ProcessEnv = process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {};
     for (const key of ["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL", "TZ"]) {
       if (process.env[key]) env[key] = process.env[key];
     }

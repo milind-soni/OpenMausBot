@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 
-import { onParsedBody, parsedBodyOf, readBody } from "./http.ts";
+import { json, onParsedBody, parsedBodyOf, readBody } from "./http.ts";
 
 const request = (chunks: Buffer[]) => Readable.from(chunks) as unknown as IncomingMessage;
 
@@ -45,5 +45,36 @@ describe("readBody", () => {
   it("still refuses a body over the limit", async () => {
     const bytes = Buffer.from(JSON.stringify({ text: "中".repeat(100) }));
     await expect(readBody(request(splitInsideCharacter(bytes, 10)), 64)).rejects.toMatchObject({ status: 413 });
+  });
+});
+
+describe("json", () => {
+  it("keeps API JSON out of caches and stops type sniffing", () => {
+    const captured: { status?: number; headers?: Record<string, unknown> } = {};
+    const sent: string[] = [];
+    const res = {
+      writeHead(status: number, headers: Record<string, unknown>) { captured.status = status; captured.headers = headers; return this; },
+      end(data?: string) { if (data !== undefined) sent.push(data); return this; },
+    } as unknown as Parameters<typeof json>[0];
+    json(res, 200, { ok: true });
+    expect(captured.status).toBe(200);
+    expect(captured.headers).toMatchObject({
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    });
+    expect(sent.join("")).toBe('{"ok":true}');
+  });
+
+  it("keeps a cache-control the handler already set", () => {
+    const captured: { headers?: Record<string, unknown> } = {};
+    const res = {
+      hasHeader: (name: string) => name === "cache-control",
+      writeHead(_status: number, headers: Record<string, unknown>) { captured.headers = headers; return this; },
+      end() { return this; },
+    } as unknown as Parameters<typeof json>[0];
+    json(res, 200, { ok: true });
+    expect(captured.headers).not.toHaveProperty("cache-control");
+    expect(captured.headers).toMatchObject({ "x-content-type-options": "nosniff" });
   });
 });

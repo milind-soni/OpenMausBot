@@ -37,11 +37,11 @@ export interface RoutineFailureFacts {
   /** The next run a recurring routine's schedule starts, for a run that schedule started, and one interval of that schedule. */
   nextScheduled?: { at: number; interval: number };
   text?: ServerText;
-  /** The turn's reply came back; only a step it ran failed or wasn't allowed (the runtime error's `partial`). */
+  /** The turn stopped on a tool error (the runtime error's `partial`); a failed run with output reads partly done. */
   partial?: boolean;
-  /** With `partial`: the only failed calls were blocked by the safety floor after the reply came back (the runtime
-   * error's `blockedAfterReply`). Such a run completes, partly done; any other failed step still fails it. */
-  blockedAfterReply?: boolean;
+  /** Every call that failed was refused by the turn's own gate (a safety-floor block, or the person's no on a card),
+   * and the reply was sent beside it: such a run completes, partly done, with the failed step kept in its error line. */
+  refusedAfterReply?: boolean;
 }
 
 /** On a failed run that only the owner's AI account could have let through: it spent nothing, so it does not count
@@ -76,12 +76,13 @@ const DAY_MS = 24 * 60 * 60_000, WEEK_MS = 7 * DAY_MS;
 /** startTurn's codes for a bot or thread that is busy for now. */
 const BUSY_CODES = new Set(["thread_busy", "thread_limit", "workspace_busy", "settling"]);
 /** Stop reasons of a turn someone ended on purpose (Stop, a typed "stop", a settings change that cut it short), the AI
- * declined, or a tool call the person denied or that failed after its corrective rounds: a second start would undo or
- * repeat it. */
-const NOT_RETRIED_STOPS = new Set(["cancelled", "interrupted", "refusal", "tool_error"]);
+ * declined, a tool call the person denied or that failed after its corrective rounds, or an encrypted-content rejection:
+ * none of these should auto-retry. */
+const NOT_RETRIED_STOPS = new Set(["cancelled", "interrupted", "refusal", "tool_error", "invalid_encrypted_content"]);
 /** What the provider answered for a reason a second start would meet again. */
 const REFUSED_KINDS = new Set(["refused", "tool_schema", "tool_count", "image_content"]);
 const OWNER_CAUSES = new Set<RoutineOwnerCause>(["signed_out", "credits", "usage_limit", "setup"]);
+const STREAM_IDLE_TIMEOUT = "Streaming idle timeout elapsed";
 
 const OWNER_ACTION: Record<Exclude<RoutineOwnerCause, "setup">, string> = {
   signed_out: "This bot's AI is signed out. Sign in again in Settings → AI.",
@@ -140,8 +141,8 @@ export function retriesTeammateThread(failure: string, facts: RoutineFailureFact
   return classifyRoutineFailure(failure, facts).kind === "retry";
 }
 
-export function engineFacts({ setup, stalled, trialCredit, limitResetsAt, limit, partial, blockedAfterReply, text }: RuntimeEvent & { type: "runtime.error" }): RoutineFailureFacts {
-  return { setup, stalled, trialCredit, limitResetsAt, limit, partial, blockedAfterReply, text };
+export function engineFacts({ setup, stalled, trialCredit, limitResetsAt, limit, partial, refusedAfterReply, text }: RuntimeEvent & { type: "runtime.error" }): RoutineFailureFacts {
+  return { setup, stalled, trialCredit, limitResetsAt, limit, partial, refusedAfterReply, text };
 }
 
 /** Host-local, with its zone: on a Cloud home the host's zone need not be the reader's. */
@@ -171,6 +172,7 @@ export function requeueOnce(run: RoutineRun, cause: RoutineRetryCause, failure: 
   run.retryAt = at;
   attend(run, cause === "usage_limit" ? codedLine("attention", "routines.server.limitWait", whenParams(at))
     : cause === "restarted" ? codedLine("attention", "routines.server.retryAfterRestart")
+      : failure === STREAM_IDLE_TIMEOUT ? codedLine("attention", "routines.server.retryAfterStreamIdle")
       : codedLine("attention", "routines.server.retryAfter", { why: RETRY_WHY[cause], failure }));
   delete run.error;
   return true;
@@ -221,7 +223,11 @@ function firstNotice(notices: RoutineOwnerNotice[], botId: string, cause: Routin
 /** What a failed attempt becomes. A queued run is changed in place; a failing one is the caller's to fail with `error`. */
 export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailureFacts, now: number, notices: RoutineOwnerNotice[]): RoutineRecovery {
   const verdict: RoutineFailureClass = run.target === "bot" ? classifyRoutineFailure(failure, facts) : { kind: "final" };
-  const again = run.retried ? codedLine("error", "routines.server.failedAfterRetry", { failure }) : fittedLine("error", failure, facts.text, run.botId);
+  const again = run.retried
+    ? failure === STREAM_IDLE_TIMEOUT
+      ? codedLine("error", "routines.server.failedAfterStreamIdleRetry")
+      : codedLine("error", "routines.server.failedAfterRetry", { failure })
+    : fittedLine("error", failure, facts.text, run.botId);
   const failed = (line: RoutineLine, alert?: RoutineAlert | null): RoutineRecovery => {
     Object.assign(run, line.codes);
     return { queued: false, error: line.text, ...(alert === undefined ? {} : { alert }) };

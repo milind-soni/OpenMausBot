@@ -18,14 +18,22 @@ let scratch: string;
 let instance: ProviderInstance | undefined;
 let recorder: EventRecorder | undefined;
 const modelRequests: string[] = [];
+/** Keys whose account is on the Free plan: api.cursor.com refuses them as Grok Build's servers do. */
+const freeKeys = new Set<string>();
+const PLAN_REFUSAL = "[plan_required] Cloud Agent is not available for free users. Please upgrade to Pro.";
 
 beforeEach(() => {
   ensureDirs();
   scratch = mkdtempSync(join(tmpdir(), "omb-grok-build-"));
   process.env.OMB_GROK_BUILD_TEST_SDK = FAKE_SDK;
   modelRequests.length = 0;
+  freeKeys.clear();
   vi.stubGlobal("fetch", async (url: string, init: { headers: Record<string, string> }) => {
     modelRequests.push(`${url} ${init.headers.Authorization?.slice(-4)}`);
+    if (freeKeys.has(init.headers.Authorization?.replace(/^Bearer /, "") ?? "")) {
+      return new Response(JSON.stringify({ error: { code: "plan_required", message: PLAN_REFUSAL } }), { status: 403 });
+    }
+    if (String(url).endsWith("/v1/me")) return new Response(JSON.stringify({ apiKeyName: "OpenMausBot", createdAt: "2026-12-01", userEmail: "paid@example.com" }), { status: 200 });
     return new Response(JSON.stringify({ items: [{ id: "auto", displayName: "Auto" }, { id: "composer-2.5", displayName: "Composer 2.5" }] }), { status: 200 });
   });
 });
@@ -109,6 +117,17 @@ describe("Grok Build engine", () => {
     expect(log()).toEqual([]);
   });
 
+  it("returns a prompt whose text holds line separators and a carriage return", async () => {
+    // JSON.stringify leaves U+2028 and U+2029 raw. node:readline treats each as the end of a line,
+    // so the frame never parses and the prompt does not finish.
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_REPLY: "[{prompt}]" });
+    const text = "before\u2028after\u2029end\ré";
+    const { turnId, done } = await turn(text);
+    expect(done).toMatchObject({ type: "turn.completed", ok: true });
+    expect(textOf(turnId)).toContain(text);
+    expect(log().find((entry) => entry.call === "send")).toMatchObject({ text: expect.stringContaining(text) });
+  });
+
   it("runs a turn on CURSOR_API_KEY, which never reaches the engine's environment", async () => {
     await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_TOOL: "shell" });
     expect(await instance!.snapshot()).toMatchObject({ authenticated: true, account: { method: "api-key" } });
@@ -137,6 +156,47 @@ describe("Grok Build engine", () => {
     expect(log().filter((entry) => entry.call === "resume").map((entry) => entry.agentId)).toEqual([started!.sessionId]);
   });
 
+  it("removes the built-in tools a bot excludes, on a new session and on a resumed one", async () => {
+    await start({ CURSOR_API_KEY: "key_paid_account_p2p2" });
+    const selection = { allow: ["native:*"], deny: ["native:generateImage", "native:task"] };
+    await turn("First.", { toolScope: selection });
+    expect(log().find((entry) => entry.call === "create")).toMatchObject({ disallowedTools: ["generateImage", "task"], tools: null });
+
+    const started = recorder!.events.find((event) => event.type === "session.started") as { sessionId: string } | undefined;
+    await instance!.adapter.stopAll();
+    await instance!.adapter.sendTurn({ threadId: "thread-1", text: "Second.", cwd: scratch, approvalMode: "full", model: "composer-2.5", resumeCursor: started!.sessionId, toolScope: selection });
+    await recorder!.until((event) => event.type === "turn.completed" && recorder!.events.filter((e) => e.type === "turn.completed").length === 2, 20_000);
+    expect(log().find((entry) => entry.call === "resume")).toMatchObject({ agentId: started!.sessionId, disallowedTools: ["generateImage", "task"] });
+  });
+
+  it("offers only the built-in tools an Allow list names, beside the servers the turn mounts", async () => {
+    await start({ CURSOR_API_KEY: "key_paid_account_p2p2" });
+    await turn("First.", { toolScope: { allow: ["native:read", "native:edit"] } });
+    expect(log().find((entry) => entry.call === "create")).toMatchObject({ tools: ["read", "edit"], disallowedTools: null, mcpServers: [] });
+
+    await turn("Second.", { threadId: "thread-2", toolScope: { allow: ["native:read", "mcp:agents:list_bots"] }, integrations: { agents: { command: "node", args: ["agents"], env: {} } } });
+    expect(log().filter((entry) => entry.call === "create").at(-1)).toMatchObject({ tools: ["read", "mcp"], mcpServers: ["agents"] });
+
+    await turn("Third.", { threadId: "thread-3", toolScope: { deny: ["native:*"] } });
+    expect(log().filter((entry) => entry.call === "create").at(-1)).toMatchObject({ tools: [], disallowedTools: null });
+  });
+
+  it("closes a reset session in the shared bridge process, which holds its memory otherwise", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12" });
+    // Two threads share one bridge process: the same spawn contract, different folders (a host never holds two
+    // threads' sessions in one folder).
+    const second = join(scratch, "second");
+    mkdirSync(second, { recursive: true });
+    await turn("First.", { threadId: "thread-1" });
+    await turn("Second.", { threadId: "thread-2", cwd: second });
+    expect(log().filter((entry) => entry.call === "close")).toEqual([]);
+    // A reset drops thread-1's session while thread-2's stays: the bridge must be told to close it, or the shared
+    // process keeps the closed session's memory until it exits.
+    await turn("Third.", { threadId: "thread-1", sessionReset: true });
+    await recorder!.until(() => log().some((entry) => entry.call === "close"), 20_000);
+    expect(log().filter((entry) => entry.call === "close")).toHaveLength(1);
+  });
+
   it("restricted levels run with the SDK's sandbox and reviewer", async () => {
     await start({ CURSOR_API_KEY: "key_from_settings_ab12" });
     await turn("Check.", { approvalMode: "auto" });
@@ -147,6 +207,19 @@ describe("Grok Build engine", () => {
     await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_TOOL: "todos", OMB_ACP_PLAN_LINES: "1" });
     const { turnId } = await turn("Plan it.");
     expect(textOf(turnId)).toBe("Hello from Grok Build");
+  });
+
+  it("lands MCP tool images in chat unless the tool came from OpenMausBot's own browser mount", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_TOOL: "mcp-image" });
+    const first = await turn("Capture it.", { threadId: "thread-custom" });
+    expect(recorder!.events.filter((event) => event.turnId === first.turnId && event.type === "item.completed" && event.itemType === "assistant_image"))
+      .toEqual([expect.objectContaining({ data: "iVBORw0KGgo=", fromTool: true })]);
+
+    const second = await turn("Browse it.", { threadId: "thread-own-browser", integrations: { browser: { command: "node", args: ["browser"], env: {} } } });
+    expect(second.done).toMatchObject({ type: "turn.completed", ok: true });
+    expect(recorder!.events.some((event) => event.turnId === second.turnId && event.type === "item.completed" && event.itemType === "tool" && event.ok)).toBe(true);
+    expect(recorder!.events.filter((event) => event.turnId === second.turnId && event.type === "item.completed" && event.itemType === "assistant_image"))
+      .toEqual([]);
   });
 
   it("ends a failed run as an error the person can read", async () => {
@@ -249,5 +322,62 @@ describe("Grok Build sign-in", () => {
     writeFileSync(credentialPath(directory), JSON.stringify({ version: 1, apiKey: "key_old", apiKeyExpiresAtMs: Date.now() - 1_000, backendUrl: "x", createdAtMs: 1 }));
     await start({}, instanceId);
     expect(await instance!.snapshot()).toMatchObject({ authenticated: false });
+  });
+});
+
+describe("Grok Build on an account without a paid plan", () => {
+  it("says the account needs a paid plan instead of signed in, keeps the account, and names a key set on the server", async () => {
+    freeKeys.add("key_free_account_f1f1");
+    await start({ CURSOR_API_KEY: "key_free_account_f1f1" });
+    expect(await instance!.snapshot()).toMatchObject({
+      state: "available", authenticated: false, paidPlanRequired: "api-key", account: { method: "api-key" },
+      authenticationUnavailableReason: "Grok Build needs a paid plan. Upgrade the account that owns CURSOR_API_KEY or use a key from a paid account.",
+    });
+    expect(modelRequests.every((request) => request.endsWith(" f1f1"))).toBe(true);
+  });
+
+  it("stays signed in on a paid plan, and asks the account again only after a while", async () => {
+    await start({ CURSOR_API_KEY: "key_paid_account_p2p2" });
+    expect(await instance!.snapshot()).toMatchObject({ authenticated: true, account: { method: "api-key" } });
+    const asked = modelRequests.length;
+    await instance!.snapshot();
+    await instance!.snapshot();
+    expect(modelRequests).toHaveLength(asked);
+  });
+
+  it("ends a sign-in to a Free account saying it needs a paid plan, not connected, and keeps the sign-in to sign out of", async () => {
+    freeKeys.add("key_fake_minted_9z9z");
+    const instanceId = "grok-build-free-sign-in";
+    await start({}, instanceId);
+    const started = await instance!.startAuthentication!();
+    let status = await instance!.getAuthentication!(started.flowId!);
+    for (let tries = 0; status.phase === "waiting" && tries < 400; tries += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      status = await instance!.getAuthentication!(started.flowId!);
+    }
+    expect(status).toMatchObject({ phase: "failed", reason: "plan_required", message: "Grok Build needs a paid plan. Upgrade this account or sign in with a different one." });
+    expect(JSON.stringify(status)).not.toContain("key_fake_minted");
+    expect(await instance!.snapshot()).toMatchObject({ authenticated: false, paidPlanRequired: "login" });
+    await instance!.signOut!();
+    expect(await instance!.snapshot()).toMatchObject({ authenticated: false });
+    expect((await instance!.snapshot()).paidPlanRequired).toBeUndefined();
+  });
+
+  it("ends a turn the account's plan refuses as an account error in plain words, so the bot's backup takes over", async () => {
+    await start({ CURSOR_API_KEY: "key_downgraded_d3d3", FAKE_GROK_BUILD_FAIL: PLAN_REFUSAL, FAKE_GROK_BUILD_FAIL_CODE: "plan_required" });
+    expect(await instance!.snapshot()).toMatchObject({ authenticated: true });
+    freeKeys.add("key_downgraded_d3d3");
+    const { turnId, done } = await turn("Try.");
+    expect(done).toMatchObject({ ok: false, stopReason: "auth_required" });
+    const error = recorder!.events.find((event) => event.turnId === turnId && event.type === "runtime.error");
+    expect(error).toMatchObject({ message: "Grok Build needs a paid plan. Upgrade this account or sign in with a different one.", setup: true, text: { key: "chat.notice.grokBuildPaidPlan" } });
+    expect(await instance!.snapshot()).toMatchObject({ authenticated: false, paidPlanRequired: "api-key" });
+  });
+
+  it.each([["PRO_USER_ONLY"], ["FREE_TIER_UPGRADE_REQUIRED"]])("treats the run error %s as the same refusal", async (code) => {
+    await start({ CURSOR_API_KEY: "key_paid_account_p2p2", FAKE_GROK_BUILD_FAIL: "Not available on your plan.", FAKE_GROK_BUILD_FAIL_CODE: code });
+    const { turnId, done } = await turn("Try.");
+    expect(done).toMatchObject({ ok: false, stopReason: "auth_required" });
+    expect(recorder!.events.find((event) => event.turnId === turnId && event.type === "runtime.error")).toMatchObject({ text: { key: "chat.notice.grokBuildPaidPlan" } });
   });
 });

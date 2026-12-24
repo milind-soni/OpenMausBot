@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import nativeText from "./native-text.cjs";
+import { pageOf } from "./place-page.mjs";
 
 const attribute = (value) => String(value).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
 
@@ -96,9 +97,10 @@ export function createStartupScreen({
       }
       dispose();
     };
-    win.webContents.on("did-finish-load", () => {
+    const page = pageOf(win);
+    page.on("did-finish-load", () => {
       if (revealed || win.isDestroyed() || isQuitting()) return;
-      void win.webContents.executeJavaScript(`new Promise(resolve => {
+      void page.executeJavaScript(`new Promise(resolve => {
         const root = document.getElementById('root');
         if (!root || root.childElementCount) { resolve(); return; }
         const observer = new MutationObserver(() => {
@@ -107,7 +109,7 @@ export function createStartupScreen({
         observer.observe(root, { childList: true });
       })`).then(() => reveal("painted"), () => reveal("shown"));
     });
-    win.webContents.once("render-process-gone", () => reveal("crashed"));
+    page.once("render-process-gone", () => reveal("crashed"));
     win.once("show", () => { if (!revealed) { revealed = true; onReveal?.("shown"); dispose(); } });
     win.once("closed", dispose);
     fallback = setTimeout(() => reveal("timeout"), 10_000);

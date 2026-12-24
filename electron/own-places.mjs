@@ -23,8 +23,8 @@ export const PLACES_SEEN_FILE = "places-seen.json";
 export const PLACES_EVERY_MS = 60_000;
 /** A place whose reads fail is "reconnecting" this long, then "offline". */
 export const RECONNECTING_MS = 2 * 60_000;
-/** The switch that turns this on (`features.allPlaces`) is read from this computer's server this often. */
-const FLAG_EVERY_MS = 60_000;
+/** This computer's own identity is asked of its server this often until it answers. */
+const SELF_EVERY_MS = 60_000;
 /** A place that answers every minute has its last-seen time written this often, not each time. */
 const SEEN_EVERY_MS = 10 * 60_000;
 const TIMEOUT_MS = 10_000;
@@ -105,7 +105,7 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
   focused, changed, now = Date.now, startQuietMs = 0, log = () => {} }) {
   /** What each saved entry's place gave last, by the entry's id. */
   const held = new Map();
-  let flag = false, flagAt = -Infinity, flagAsking = null, self = null;
+  let selfAt = -Infinity, selfAsking = null, self = null;
   let disk = null, loaded = false, scope = null, epoch = 0, reading = null;
   const neverAsked = now() - PLACES_EVERY_MS + startQuietMs;
   /** What the page was last told, as `said()` words it: a place that went offline only by time passing is told too. */
@@ -155,25 +155,21 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
     forget();
   }
 
-  /** Reads the switch, and this computer's own identity with it, from this computer's server. */
-  function checkFlag() {
-    if (flagAsking || now() - flagAt < FLAG_EVERY_MS) return;
-    flagAt = now();
-    const get = async (route) => { const response = await local(route, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { accept: "application/json" } }); return response?.ok ? response.json() : null; };
-    flagAsking = (async () => {
-      const was = flag && Boolean(self);
-      // A server that does not answer just now (it is starting) leaves the switch as it was.
+  /** Reads this computer's own identity from this computer's server, once. */
+  function checkSelf() {
+    if (self || selfAsking || now() - selfAt < SELF_EVERY_MS) return;
+    selfAt = now();
+    selfAsking = (async () => {
+      // A server that does not answer just now (it is starting) is asked again later.
       try {
-        const config = await get("/api/config");
-        if (record(config)) flag = config.features?.allPlaces === true;
-        if (flag && !self) { const id = (await get("/.well-known/openmausbot/environment"))?.environmentId; self = typeof id === "string" && id ? id : null; }
+        const response = await local("/.well-known/openmausbot/environment", { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { accept: "application/json" } });
+        const id = response?.ok ? (await response.json())?.environmentId : null;
+        self = typeof id === "string" && id ? id : null;
       } catch {}
-      flagAsking = null;
-      const is = flag && Boolean(self);
-      if (is === was) return;
-      if (!is) forget();
+      selfAsking = null;
+      if (!self) return;
       tell();
-      if (is) look();
+      look();
     })();
   }
 
@@ -194,11 +190,13 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
       if (tunnel !== "up") return failing();
     }
     const server = serverRequests(entry, fetchImpl), get = (route) => server.request("GET", route, { timeoutMs: TIMEOUT_MS }).then(answered);
+    // Who answers there, asked with no sign-in: this window's goes only to the server pinned for that entry.
     let session, described;
-    try { [session, described] = await Promise.all([get("/api/auth/session"), get("/.well-known/openmausbot/environment")]); } catch { return failing(); }
+    try { described = await fetchImpl(`${entry.origin}/.well-known/openmausbot/environment`, { redirect: "error", credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS), headers: { accept: "application/json" } }).then(answered); } catch { return failing(); }
     const environmentId = described.ok && typeof described.body?.environmentId === "string" && ENVIRONMENT_ID.test(described.body.environmentId) ? described.body.environmentId : null;
     if (!environmentId) return failing();
     if (environmentId === self || (pin && environmentId !== pin)) return { drop: true };
+    try { session = await get("/api/auth/session"); } catch { return failing(); }
     if (refused(session.status)) return pin && last ? stay("signed-out") : { skip: true };
     if (!session.ok) return failing();
     // Through an ssh tunnel a request without this window's sign-in can be answered as the server's own loopback: that
@@ -264,15 +262,15 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
     tell();
   }
 
-  /** On: the flag is on at this computer's server and the person's switch is on. */
-  function on() { return flag && switchedOn(); }
+  /** On: the person's switch is on. */
+  function on() { return switchedOn(); }
 
-  /** Asks each place again when it is due: at most once a minute, and never while the person is not using the window,
-   * the flag is off or the switch is off. */
+  /** Asks each place again when it is due: at most once a minute, and never while the person is not using the window
+   * or the switch is off. */
   function look() {
     if (!switchedOn()) { if (held.size || loaded) forget(); return; }
-    checkFlag();
-    if (!flag || !self) return;
+    checkSelf();
+    if (!self) return;
     sameScope();
     load();
     if (reading || !focused() || now() - askedAt < PLACES_EVERY_MS) return;
@@ -285,6 +283,18 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
   return {
     on,
     look,
+    /** Asks every place now, outside the minute's pacing, after any read under way: a bot was just made at one. */
+    async again() {
+      if (!on() || !self) return;
+      sameScope();
+      load();
+      if (reading) await reading;
+      askedAt = now();
+      const mine = epoch;
+      const work = readAll().catch((error) => log(`own places: ${error?.message ?? error}`)).finally(() => { if (mine === epoch && reading === work) reading = null; });
+      reading = work;
+      await work;
+    },
     /** The places as a page draws them, in the saved order; null while off. Never an address or a saved entry's id. */
     places() {
       if (!on() || !self) return null;
@@ -311,11 +321,10 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
       return [...held.values()].find((place) => place.key === key && !place.off)?.bots.find((bot) => bot.id === botId) ?? null;
     },
     /** Whether `key` is a place this app has pinned: one the person may turn off or on. */
-    knows: (key) => flag && Object.values(file().pins).some((environmentId) => ownPlaceKey(environmentId) === key),
+    knows: (key) => Object.values(file().pins).some((environmentId) => ownPlaceKey(environmentId) === key),
     /** The person turned their switch off: the rows kept for this account go, in memory and in the file. */
     switchedOff() {
       forget();
-      if (!flag) return;
       const data = file();
       if (!data.seen[who()]) return;
       delete data.seen[who()];
@@ -323,7 +332,7 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
     },
     forget,
     /** A read under way, for a test to wait on. */
-    settled: () => reading ?? flagAsking ?? Promise.resolve(),
+    settled: () => reading ?? selfAsking ?? Promise.resolve(),
     close: forget,
   };
 }

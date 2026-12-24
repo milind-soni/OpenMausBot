@@ -63,7 +63,7 @@ const stateSchema = z.object({
   card: z.object({ day: z.string().max(10), botId: id, threadId: id, messageId: id, postedAt: at }).optional(),
   /** Earlier days' cards: their Dismiss presses are still the brief's own. */
   earlier: z.array(z.object({ threadId: id, messageId: id })).max(EARLIER_CARDS).optional(),
-  important: z.array(z.object({ messageId: id, threadId: id, at, judgedAt: at, needsReply: z.boolean(), app: z.enum(["gmail", "outlook"]).optional() })).max(MAX_ROWS),
+  important: z.array(z.object({ messageId: id, threadId: id, at, judgedAt: at, needsReply: z.boolean(), app: z.enum(["gmail", "outlook"]).optional(), account: z.string().max(320).optional() })).max(MAX_ROWS),
   dismissed: z.array(z.object({ messageId: id, from: z.string().max(320), at })).max(MAX_ROWS),
   preps: z.array(z.object({ key: id, at })).max(MAX_ROWS),
   notified: z.array(z.string().max(600)).max(200).optional(),
@@ -96,6 +96,8 @@ export interface BriefDeps {
   session(): ReadSession | null;
   /** The person's own Gmail address, once a check has read it. */
   address(): string | undefined;
+  /** The Gmail address of the routine whose run has this key: its emails open in that account. */
+  addressOf(key: string): string | undefined;
   /** The run's answer was unreadable: it fails like any run, and its items go back. */
   failRun(runId: string, why: string): void;
   /** The run's answer was read: its items are settled. */
@@ -306,7 +308,7 @@ export function createBrief(deps: BriefDeps) {
     const emails = liveImportant(at).flatMap((row): BriefEmail[] => {
       const header = headers.get(row.messageId);
       return header ? [{ messageId: row.messageId, threadId: row.threadId, from: header.from, subject: header.subject, needsReply: row.needsReply, ...(header.why ? { why: header.why, ...(header.whyText ? { whyText: header.whyText } : {}) } : {}),
-        ...(row.app === "outlook" ? { app: "outlook" as const, ...(header.link ? { link: header.link } : {}) } : {}) }] : [];
+        ...(row.app === "outlook" ? { app: "outlook" as const, ...(header.link ? { link: header.link } : {}) } : row.account ? { account: row.account } : {}) }] : [];
     });
     const dreamt = deps.ideas?.(chiefBot.id);
     const ideas = (dreamt?.ideas ?? []).map((idea): BriefRow => ({ text: idea, note: w.noticedAcross(dreamt!.conversations), said: { note: words("brief.row.noticedAcross", { count: String(dreamt!.conversations) }) } }));
@@ -421,14 +423,14 @@ export function createBrief(deps: BriefDeps) {
 
   /** An email picked for the brief, by a watch run or by the helper models: its row, with the why kept for this process.
    * Mail already read, or from a no-reply address, is not one to list. */
-  function keepImportant(email: EmailHeader, why: string, needsReply: boolean, at: number, whyText?: ServerText): void {
+  function keepImportant(email: EmailHeader, why: string, needsReply: boolean, at: number, account: string | undefined, whyText?: ServerText): void {
     const others = state.important.filter((row) => row.messageId !== email.id);
     if (email.unread === false || automatedSender(email.from)) {
       state.important = others;
       return;
     }
     headers.set(email.id, { ...email, why, ...(whyText ? { whyText } : {}) });
-    state.important = [...others, { messageId: email.id, threadId: email.threadId, at: email.at, judgedAt: at, needsReply, ...(email.app === "outlook" ? { app: "outlook" as const } : {}) }].slice(-MAX_ROWS);
+    state.important = [...others, { messageId: email.id, threadId: email.threadId, at: email.at, judgedAt: at, needsReply, ...(email.app === "outlook" ? { app: "outlook" as const } : account ? { account } : {}) }].slice(-MAX_ROWS);
   }
 
   /** What the checks found that needs no AI: today's meetings, clashes, reminders, other routines, trouble, and the
@@ -442,7 +444,7 @@ export function createBrief(deps: BriefDeps) {
     helpersSort = found.helpersSort === true;
     for (const event of found.remind ?? []) postCard(reminderCard({ event, timeZone: timeZone(), now: now() }));
     const picked = found.picked ?? [];
-    for (const pick of picked) keepImportant(pick.email, pick.why, pick.needsReply, found.at, pick.whyText);
+    for (const pick of picked) keepImportant(pick.email, pick.why, pick.needsReply, found.at, found.gmail?.address, pick.whyText);
     if (picked.length) save();
     await followUp(found.session);
     if (picked.length) await render({ create: true, notify: true });
@@ -500,7 +502,8 @@ export function createBrief(deps: BriefDeps) {
     }
     const at = now();
     if (!result.quiet) {
-      for (const pick of result.important) keepImportant(items.mail.find((one) => one.id === pick.id)!, pick.why, pick.needsReply, at);
+      const account = deps.addressOf(key);
+      for (const pick of result.important) keepImportant(items.mail.find((one) => one.id === pick.id)!, pick.why, pick.needsReply, at, account);
       for (const prep of result.prep) {
         const meeting = items.prep.find((one) => one.key === prep.id)!;
         if (state.preps.some((one) => one.key === meeting.key && one.at > at - DAY)) continue;

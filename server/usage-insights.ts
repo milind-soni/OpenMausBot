@@ -60,32 +60,45 @@ const rowDuration = (row: UsageRow): number | null => {
 };
 
 const failed = (row: UsageRow) => row.outcome?.status === "error";
+const firstInTurn = (seen: Set<string>, row: UsageRow): boolean => {
+  if (!row.turnId) return true;
+  const id = `${row.threadId}\0${row.turnId}`;
+  if (seen.has(id)) return false;
+  seen.add(id);
+  return true;
+};
 
 function totalsOf(
   rows: readonly { row: UsageRow; local: LocalTime }[],
   days: number,
   isPlan: (row: UsageRow) => boolean,
 ): InsightTotals {
-  const totals: InsightTotals = { input: 0, cachedInput: 0, output: 0, reasoning: 0, turns: 0, costUsd: null, billedCostUsd: null, planCostUsd: 0, unpriced: 0, errors: 0, tools: 0, durationMs: 0, timedTurns: 0, activeDays: 0, days };
+  const totals: InsightTotals = { input: 0, cachedInput: 0, output: 0, reasoning: 0, turns: 0, costUsd: null, billedCostUsd: null, planCostUsd: 0, localCostUsd: 0, unpriced: 0, errors: 0, tools: 0, durationMs: 0, timedTurns: 0, activeDays: 0, days };
   const active = new Set<string>();
+  const seenTurns = new Set<string>();
   for (const { row, local } of rows) {
     addTokens(totals, row);
-    totals.turns += 1;
     const cost = price(row.costUsd);
     if (cost === null) totals.unpriced += 1;
     else {
       totals.costUsd = (totals.costUsd ?? 0) + cost;
-      if (isPlan(row)) {
+      if (row.billing === "local") {
+        totals.localCostUsd = (totals.localCostUsd ?? 0) + cost;
+        totals.billedCostUsd ??= 0;
+      } else if (isPlan(row)) {
         totals.planCostUsd = (totals.planCostUsd ?? 0) + cost;
         totals.billedCostUsd ??= 0;
       } else {
         totals.billedCostUsd = (totals.billedCostUsd ?? 0) + cost;
       }
     }
-    if (failed(row)) totals.errors += 1;
-    totals.tools += count(row.tools);
-    const duration = rowDuration(row);
-    if (duration !== null) { totals.durationMs += duration; totals.timedTurns += 1; }
+    if (firstInTurn(seenTurns, row)) {
+      totals.turns += 1;
+      if (failed(row)) totals.errors += 1;
+      totals.tools += count(row.tools);
+      const duration = rowDuration(row);
+      if (duration !== null) { totals.durationMs += duration; totals.timedTurns += 1; }
+    }
     active.add(local.day);
   }
   totals.activeDays = active.size;
@@ -98,28 +111,35 @@ function entries(
   isPlan: (row: UsageRow) => boolean,
 ): InsightEntry[] {
   const found = new Map<string, InsightEntry>();
+  const seenByKey = new Map<string, Set<string>>();
   for (const row of rows) {
     const { key, label, driverKind } = keyOf(row);
     let entry = found.get(key);
     if (!entry) {
-      entry = { key, label, input: 0, cachedInput: 0, output: 0, reasoning: 0, turns: 0, costUsd: null, billedCostUsd: null, planCostUsd: 0, errors: 0, durationMs: 0, timedTurns: 0, ...(driverKind ? { driverKind } : {}) };
+      entry = { key, label, input: 0, cachedInput: 0, output: 0, reasoning: 0, turns: 0, costUsd: null, billedCostUsd: null, planCostUsd: 0, localCostUsd: 0, errors: 0, durationMs: 0, timedTurns: 0, ...(driverKind ? { driverKind } : {}) };
       found.set(key, entry);
+      seenByKey.set(key, new Set());
     }
     addTokens(entry, row);
-    entry.turns += 1;
     const cost = price(row.costUsd);
     if (cost !== null) {
       entry.costUsd = (entry.costUsd ?? 0) + cost;
-      if (isPlan(row)) {
+      if (row.billing === "local") {
+        entry.localCostUsd = (entry.localCostUsd ?? 0) + cost;
+        entry.billedCostUsd ??= 0;
+      } else if (isPlan(row)) {
         entry.planCostUsd = (entry.planCostUsd ?? 0) + cost;
         entry.billedCostUsd ??= 0;
       } else {
         entry.billedCostUsd = (entry.billedCostUsd ?? 0) + cost;
       }
     }
-    if (failed(row)) entry.errors += 1;
-    const duration = rowDuration(row);
-    if (duration !== null) { entry.durationMs += duration; entry.timedTurns += 1; }
+    if (firstInTurn(seenByKey.get(key)!, row)) {
+      entry.turns += 1;
+      if (failed(row)) entry.errors += 1;
+      const duration = rowDuration(row);
+      if (duration !== null) { entry.durationMs += duration; entry.timedTurns += 1; }
+    }
   }
   const weight = (entry: InsightEntry) => entry.input + entry.output;
   return [...found.values()].sort((a, b) => (b.costUsd ?? -1) - (a.costUsd ?? -1) || weight(b) - weight(a));
@@ -150,27 +170,34 @@ export function summarizeInsights(
   const unit = dayList.length === 1 ? "hour" : "day";
   const starts = unit === "hour" ? Array.from({ length: 24 }, (_, hour) => `${range.from}T${String(hour).padStart(2, "0")}`) : dayList;
   const buckets = new Map<string, InsightBucket>(starts.map((start) => [start, {
-    start, input: 0, cachedInput: 0, output: 0, reasoning: 0, turns: 0, costUsd: 0, billedCostUsd: 0, planCostUsd: 0, unpriced: 0, errors: 0, durationMs: 0, timedTurns: 0, models: {}, modelCosts: {},
+    start, input: 0, cachedInput: 0, output: 0, reasoning: 0, turns: 0, costUsd: 0, billedCostUsd: 0, planCostUsd: 0, localCostUsd: 0, unpriced: 0, errors: 0, durationMs: 0, timedTurns: 0, models: {}, modelCosts: {},
   }]));
   const hours = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
+  const seenBucketTurns = new Set<string>();
   for (const { row, local } of current) {
     const day = buckets.get(unit === "hour" ? `${local.day}T${String(local.hour).padStart(2, "0")}` : local.day)!;
     addTokens(day, row);
-    day.turns += 1;
     const cost = price(row.costUsd);
     if (cost === null) day.unpriced += 1;
     else {
       day.costUsd += cost;
-      if (isPlan(row)) day.planCostUsd = (day.planCostUsd ?? 0) + cost;
+      if (row.billing === "local") {
+        day.localCostUsd = (day.localCostUsd ?? 0) + cost;
+        day.billedCostUsd ??= 0;
+      }
+      else if (isPlan(row)) day.planCostUsd = (day.planCostUsd ?? 0) + cost;
       else day.billedCostUsd = (day.billedCostUsd ?? 0) + cost;
     }
-    if (failed(row)) day.errors += 1;
-    const duration = rowDuration(row);
-    if (duration !== null) { day.durationMs += duration; day.timedTurns += 1; }
+    if (firstInTurn(seenBucketTurns, row)) {
+      day.turns += 1;
+      if (failed(row)) day.errors += 1;
+      const duration = rowDuration(row);
+      if (duration !== null) { day.durationMs += duration; day.timedTurns += 1; }
+      hours[local.weekday]![local.hour]! += 1;
+    }
     const model = usageGroupOf(row, "model").key;
     day.models[model] = (day.models[model] ?? 0) + freshInput(row) + count(row.output);
     day.modelCosts[model] = (day.modelCosts[model] ?? 0) + (cost ?? 0);
-    hours[local.weekday]![local.hour]! += 1;
   }
 
   const rowsNow = current.map((item) => item.row);

@@ -1,6 +1,10 @@
-import type { InstanceInfo } from "@/state/store";
+import type { Bot, InstanceInfo } from "@/state/store";
+import type { ConfigStatus } from "@/state/config-status";
+import type { Routine } from "@/lib/routines";
+import type { DepartmentMetaSnapshot } from "../../shared/wire";
 import { otherSignInOfSameSubscription } from "../../shared/limit-backup";
 import { isGlmOrigin } from "../../shared/glm-provider";
+import { isPlaceId } from "../../shared/place-ids";
 import { recoveryCapabilityProblem } from "../../shared/recovery-compatibility";
 import { t } from "@/lib/i18n";
 
@@ -15,6 +19,86 @@ export function configuredModelInstances(instances: readonly InstanceInfo[], sel
     instance.instanceId === selectedInstanceId
       || (instance.snapshot.state === "available" && (instance.models.options.length > 0 || instance.snapshot.chatgptPlan === true
         || (isGlmInstance(instance) && instance.snapshot.authenticated === true))));
+}
+
+/** The Simple picker's list on a host-side client: the configured engines minus a signed-out one `used` does not name.
+ * A signed-out engine with local models, a custom endpoint or a managed one stays: those still run or explain
+ * themselves. */
+export function pickerModelInstances(
+  instances: readonly InstanceInfo[],
+  selectedInstanceId: string | undefined,
+  used: ReadonlySet<string>,
+): InstanceInfo[] {
+  return configuredModelInstances(instances, selectedInstanceId).filter((instance) =>
+    keptWithoutCustomModels(instance, selectedInstanceId, used)
+      || instance.models.options.some((option) => option.custom));
+}
+
+function keptWithoutCustomModels(instance: InstanceInfo, selectedInstanceId: string | undefined, used: ReadonlySet<string>): boolean {
+  return instance.instanceId === selectedInstanceId
+    || instance.policy !== undefined
+    || instance.snapshot.authenticated !== false
+    || isCustomOnly(instance)
+    || used.has(instance.instanceId);
+}
+
+/** A signed-out provider kept only for its custom models: the group is useful without a sign-in, so its own-models
+ * sign-in row is left out. */
+export function hidesSignInForOwn(instance: InstanceInfo, selectedInstanceId: string | undefined, used: ReadonlySet<string>): boolean {
+  return instance.models.options.some((option) => option.custom)
+    && !keptWithoutCustomModels(instance, selectedInstanceId, used);
+}
+
+type EngineUse = Pick<Bot, "modelSelection" | "newThreadModel" | "imageModelSelection" | "tasks" | "fallback">;
+type RoutineUse = Pick<Routine, "enabled" | "modelSelection">;
+
+interface EngineUses {
+  bots: readonly EngineUse[];
+  routines?: readonly RoutineUse[];
+  config?: {
+    threadTitles?: Pick<NonNullable<ConfigStatus["threadTitles"]>, "model">;
+    automaticRecovery?: Pick<NonNullable<ConfigStatus["automaticRecovery"]>, "enabled" | "backup">;
+  } | null;
+  departmentMeta?: Pick<DepartmentMetaSnapshot, "defaults">;
+}
+
+/** Every engine the app is set to run: a bot's own model, a chat thread, a backup, the image route, the new-thread
+ * default, an enabled routine, the configured thread-title model, a department's new-bot default, or automatic
+ * recovery's backup. The side-job helper is server config and is not visible here. */
+export function usedInstanceIds({ bots, routines = [], config, departmentMeta }: EngineUses): Set<string> {
+  const used = new Set<string>();
+  const add = (selection: { instanceId?: string } | null | undefined) => {
+    if (selection?.instanceId) used.add(selection.instanceId);
+  };
+  for (const bot of bots) {
+    add(bot.modelSelection);
+    add(bot.newThreadModel);
+    add(bot.imageModelSelection);
+    for (const task of bot.tasks ?? []) add(task.modelSelection);
+    for (const backup of bot.fallback ?? []) add(backup);
+  }
+  for (const routine of routines) if (routine.enabled) add(routine.modelSelection);
+  add(config?.threadTitles?.model);
+  for (const defaults of Object.values(departmentMeta?.defaults ?? {})) add(defaults.modelSelection);
+  if (config?.automaticRecovery?.enabled) add(config.automaticRecovery.backup);
+  return used;
+}
+
+type WarnedUses = Omit<EngineUses, "bots" | "config"> & {
+  bots: readonly (EngineUse & Partial<Pick<Bot, "id">>)[];
+  config?: (NonNullable<EngineUses["config"]> & Pick<ConfigStatus, "reliedOnEngines">) | null;
+};
+
+/** A bot as it is used now: its archived threads run nothing until they are put back. */
+export const withoutArchivedThreads = <T extends EngineUse>(bot: T): T => ({ ...bot, tasks: bot.tasks?.filter((task) => task.archivedAt === undefined) });
+
+/** The engines whose trouble is worth a warning: usedInstanceIds without archived threads, with the ones only the server
+ * runs or gives out (its helper, and the saved model for new bots). A bot of another place opened in place here runs on
+ * that place's engines, whatever their ids. Which engines the picker lists stays usedInstanceIds'. */
+export function warnedInstanceIds({ bots, ...uses }: WarnedUses): Set<string> {
+  const used = usedInstanceIds({ ...uses, bots: bots.filter((bot) => !isPlaceId(bot.id)).map(withoutArchivedThreads) });
+  for (const id of uses.config?.reliedOnEngines ?? []) used.add(id);
+  return used;
 }
 
 export function isCustomOnly(instance: { access?: InstanceInfo["access"] } | undefined): boolean {

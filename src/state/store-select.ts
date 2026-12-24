@@ -28,7 +28,7 @@ function readStoreSourceContext(): StoreSource | null {
 }
 
 /** useStore only reads a context, and a component stays on one side of this branch, so calling it here is safe. */
-function useStoreSource(): StoreSource {
+export function useStoreSource(): StoreSource {
   return readStoreSourceContext() ?? scopedSource(useStore());
 }
 
@@ -60,6 +60,11 @@ export function useStoreSelector<T>(selector: (state: AppState) => T, equal: (a:
   return useSyncExternalStore(source.subscribe, read, read);
 }
 
+/** The store this subtree reads, for a part of the page that reads it through a store of its own over it. */
+export function useStoreSourceOver(): StoreSource {
+  return useStoreSource();
+}
+
 /** The store's actions without its state: never renders again on a state change. */
 export function useStoreActions(): StoreActions {
   return useStoreSource();
@@ -78,4 +83,9 @@ export function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
 export function sameFields<T extends object>(a: T, b: T): boolean {
   const keys = Object.keys(a) as (keyof T)[];
   return keys.length === Object.keys(b).length && keys.every((key) => Object.is(a[key], b[key]));
+}
+
+/** For a selector that builds a set of ids: equal when it holds the same ids. */
+export function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  return a.size === b.size && [...a].every((id) => b.has(id));
 }

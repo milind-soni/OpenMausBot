@@ -19,7 +19,9 @@ it("a server that is one person's alone takes their links, and ends them once so
     const computer = { id: "desk-environment", name: "Desk" };
 
     expect(await takesLinks()).toBe(3);
-    const paired = await post(PAIR_PATH, { computer, name: "Garage server" }, owner);
+    // Security: a pairing that does not say what kind of place asks would run here as a computer's.
+    expect((await post(PAIR_PATH, { computer, name: "Garage server" }, owner)).status).toBe(400);
+    const paired = await post(PAIR_PATH, { computer, name: "Garage server", kind: "computer" }, owner);
     expect(paired.status, JSON.stringify(paired.body)).toBe(200);
     const token = paired.body.token as string;
     expect(await exchange(token)).toMatchObject({ status: 200, level: "3" });
@@ -31,7 +33,7 @@ it("a server that is one person's alone takes their links, and ends them once so
 
     expect(await takesLinks()).toBeUndefined();
     expect(await exchange(token)).toMatchObject({ status: 403, body: { error: expect.stringContaining("no longer one person's own") } });
-    expect((await post(PAIR_PATH, { computer, name: "Garage server" }, owner)).status).toBe(403);
+    expect((await post(PAIR_PATH, { computer, name: "Garage server", kind: "computer" }, owner)).status).toBe(403);
     // The link's own sign-in is gone, not only refused.
     expect((await exchange(token)).status).toBe(401);
   } finally { await fixture.close(); }

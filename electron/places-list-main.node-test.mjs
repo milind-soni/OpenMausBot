@@ -1,4 +1,4 @@
-// Main's side of the sidebar's list of every place (places-together.mjs, behind `features.allPlaces`): a server's bot and
+// Main's side of the sidebar's list of every place (places-together.mjs): a server's bot and
 // a new bot there are asked for by the place's key, never a saved id or an address; the window's rail stands aside only
 // while the list holds every circle it has; and a header's menu reaches a place's circle only for a place the list shows.
 import assert from "node:assert/strict";
@@ -15,21 +15,23 @@ const computer = { id: "local", name: "This computer", kind: "computer", opens: 
 const server = { id: "a", name: "Server a", kind: "server", opens: true, renames: true, removable: true, forget: true };
 
 function setup(over = {}) {
-  const f = { flag: over.flag ?? true, shown: "computer", opened: [], made: [], circles: over.circles ?? [computer, cloud, server], cloudOrigin: "cloud" in over ? over.cloud : CLOUD, switch: { v: 1, on: true } };
+  const f = { shown: "computer", opened: [], made: [], read: 0, bots: [{ id: "ada", threadId: "t-ada", name: "Ada" }], circles: over.circles ?? [computer, cloud, server], cloudOrigin: "cloud" in over ? over.cloud : CLOUD, switch: over.switch ?? { v: 1, on: true } };
   f.together = createPlacesTogether({
     pref: { read: () => f.switch, write: (value) => { f.switch = value; } },
     cloud: () => ({ origin: f.cloudOrigin, account: "acct-a", asleep: false }), computer: () => "computer:/data", powerChecked: async () => true,
-    local: async (route) => (route === "/api/config" ? response(200, { features: { allPlaces: f.flag } }) : route === "/.well-known/openmausbot/environment" ? response(200, { environmentId: SELF }) : response(200, { bots: [] })),
+    local: async (route) => (route === "/.well-known/openmausbot/environment" ? response(200, { environmentId: SELF }) : response(200, { bots: [] })),
     cloudFetch: async () => response(200, { bots: [{ id: "nova", threadId: "t-nova", name: "Nova" }], together: { newBot: true } }),
     shown: () => f.shown, focused: () => true, openPlace: () => new Promise(() => {}), send: () => {}, changed: () => {},
-    now: () => 1_000_000, setTimer: () => ({}), clearTimer: () => {}, later: () => ({}), cancelLater: () => {}, startQuietMs: 0,
+    ...(over.inPlace ? { inPlace: over.inPlace } : {}),
+    now: () => f.clock ?? 1_000_000, setTimer: () => ({}), clearTimer: () => {}, later: () => ({}), cancelLater: () => {}, startQuietMs: 0,
     own: {
       environments: () => [{ id: "a", kind: "remote", name: "Server a", origin: A }], mine: () => CLOUD, seen: { read: () => null, write: () => {} },
       fetch: async (url) => {
         const { pathname } = new URL(url);
         if (pathname === "/.well-known/openmausbot/environment") return response(200, { environmentId: ID_A, capabilities: {} });
         if (pathname === "/api/auth/session") return response(200, { kind: "session", own: true, environmentId: ID_A });
-        return response(200, { bots: [{ id: "ada", threadId: "t-ada", name: "Ada" }], together: { newBot: true } });
+        f.read += 1;
+        return response(200, { bots: f.bots, together: { newBot: true } });
       },
       openServer: (id) => { f.opened.push(id); }, newBotThere: (id) => { f.made.push(id); return true; }, circles: () => f.circles, cloudCircle: () => "home",
     },
@@ -67,11 +69,59 @@ test("a server's bot opens that server's page, by the place's key and a bot main
 test("a new bot on a server goes through the place's key, and only while it answers", async () => {
   const f = setup();
   await f.look();
-  assert.equal(f.together.newBot("computer", KEY_A), true);
+  assert.equal(await f.together.newBot("computer", KEY_A), true);
   assert.deepEqual(f.made, ["a"]);
   assert.equal(f.together.newBot("computer", "s00000000"), false);
   assert.equal(f.together.newBot("cloud", KEY_A), false);
   assert.deepEqual(f.made, ["a"]);
+});
+
+test("with a session for the server, a new bot there is the page's to make in place: nothing opens, and the bot it made is read once and opens here", async () => {
+  const ensured = [];
+  let ok = true;
+  const inPlace = { ensure: async (options) => { ensured.push(options); return { ok }; }, close: async () => {}, reconcile: async () => {} };
+  const f = setup({ inPlace });
+  await f.look();
+  assert.deepEqual(await f.together.newBot("computer", KEY_A), { place: KEY_A });
+  assert.deepEqual(ensured, [{ place: KEY_A }]);
+  assert.deepEqual(f.made, [], "the window goes nowhere");
+  // New bot on… names the saved server; main finds its place itself.
+  assert.deepEqual(await f.together.newBotInPlace("computer", "a"), { place: KEY_A });
+  assert.equal(await f.together.newBotInPlace("computer", "elsewhere"), null);
+  assert.equal(await f.together.newBotInPlace("cloud", "a"), null);
+
+  // The page made "nova" there: main reads that place again once, and the bot it now lists opens in place.
+  f.bots = [...f.bots, { id: "nova", threadId: "t-nova", name: "Nova" }];
+  const before = f.read;
+  assert.deepEqual(await f.together.openInPlace("computer", "nova", { place: KEY_A }), { ok: true });
+  assert.equal(f.read, before + 1);
+  // A bot the place does not list, with no new bot made since: nothing is read again for it.
+  assert.deepEqual(await f.together.openInPlace("computer", "ghost", { place: KEY_A }), { ok: false });
+  assert.equal(f.read, before + 1);
+
+  // A session that can't be opened: the window goes to that server, as without it.
+  ok = false;
+  assert.equal(await f.together.newBot("computer", KEY_A), true);
+  assert.deepEqual(f.made, ["a"]);
+  assert.equal(await f.together.newBotInPlace("computer", "a"), null);
+});
+
+test("a new bot made long ago is not looked for again, and with the one list off nothing is made in place", async () => {
+  const inPlace = { ensure: async () => ({ ok: true }), close: async () => {}, reconcile: async () => {} };
+  const f = setup({ inPlace });
+  f.clock = 1_000_000;
+  await f.look();
+  assert.deepEqual(await f.together.newBot("computer", KEY_A), { place: KEY_A });
+  f.clock += 3 * 60_000;
+  f.bots = [...f.bots, { id: "late", threadId: "t-late", name: "Late" }];
+  const before = f.read;
+  assert.deepEqual(await f.together.openInPlace("computer", "late", { place: KEY_A }), { ok: false });
+  assert.equal(f.read, before);
+
+  const off = setup({ switch: { v: 1, on: false }, inPlace });
+  await off.look();
+  assert.equal(off.together.newBot("computer", KEY_A), false);
+  assert.equal(await off.together.newBotInPlace("computer", "a"), null);
 });
 
 test("the page's channels take a place's key and nothing else for one", async () => {
@@ -80,7 +130,7 @@ test("the page's channels take a place's key and nothing else for one", async ()
   installPlacesTogether({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, asking: () => "local", together: f.together });
   assert.equal(handlers.get("places-together:open")({}, "ada", KEY_A), true);
   assert.equal(handlers.get("places-together:open")({}, "ada", "https://box.example.test"), false, "anything else names My Cloud, which has no such bot");
-  assert.equal(handlers.get("places-together:new-bot")({}, KEY_A), true);
+  assert.equal(await handlers.get("places-together:new-bot")({}, KEY_A), true);
   assert.equal(handlers.get("places-together:place-on-rail")({}, KEY_A).id, "a");
 });
 
@@ -104,8 +154,8 @@ test("the rail stands aside only while this computer's page lists every circle i
   assert.equal(f.together.railCovered(), false, "and a place turned off, which the list no longer shows");
 });
 
-test("with the flag off, or one place, the rail stays", async () => {
-  const off = setup({ flag: false });
+test("with the places apart the rail stays", async () => {
+  const off = setup({ switch: { v: 1, on: false } });
   await off.look();
   assert.equal(off.together.railCovered(), false);
   assert.equal(off.together.placeOnRail("computer", "cloud"), null);

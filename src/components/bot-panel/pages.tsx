@@ -2,19 +2,17 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { FolderOpen, Plus, Server, Users } from "lucide-react";
 
 import { appSwitchPatch } from "@/lib/bot-app-access";
-import { skillsLibraryEnabled } from "@/lib/feature-flags";
 import { useFeature } from "@/lib/use-feature";
 import { t } from "@/lib/i18n";
 import { mcpServersForBot, mcpServersOfBot, mcpSwitch, useMcpServers } from "@/lib/mcp-servers";
 import { fetchMemoryOverview, markMemoryReviewed, MEMORY_INDEX, saveMemoryDoc, saveThreadNotes, type LendingReview } from "@/lib/memory";
-import { openExternalLink } from "@/lib/app-links";
-import type { Routine } from "@/lib/routines";
 import { shortPath } from "@/lib/short-path";
+import { isPlaceId } from "@/lib/place-chat";
 import { ApiError, type Bot } from "@/state/store";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { connectAppFromBot } from "../AppGrantPrompt";
 import { ServiceIcon } from "../ServiceIcon";
-import { RoutineEditor } from "../RoutinesPage";
+import { failureText, refusalText } from "../FilesView";
 import { useWorkingFolder } from "../bot-settings/AccessSection";
 import { useBotEditor } from "../bot-settings/BotEditorContext";
 import { OrgSkillsCard } from "../bot-settings/OrgSkillsCard";
@@ -22,19 +20,17 @@ import { SavedWorkflowsCard } from "../skill-burger/SavedWorkflowsCard";
 import { isBurgerSource } from "../../../shared/skill-burger/saved";
 import { canUseOnAllBots, onAllBots, SkillReviewDialog, skillSwitchOn, useManagedSkills, useSkillImport, type ManagedSkill } from "../bot-settings/SkillsSection";
 import { useBotApps, type BotApp } from "../bot-settings/useBotApps";
-import { useChoosesVisibility, VisibilitySection } from "../bot-settings/VisibilitySection";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
-import { RoutineList } from "../routines/RoutineList";
-import { BrowserLogins } from "./browser-logins";
-import { useOpenComputer, WherePage } from "./ComputerTab";
+import { ThreadsPage } from "./Conversations";
+import { RoutinesPage } from "./Routines";
 import { SettingsPage } from "./SettingsPage";
 import { MemoryText } from "./MemoryText";
 import { LendingReviewNotice } from "../bot-settings/MemorySection";
 import { useTeamMemoryEntries } from "../conversation-share/conversation-share";
-import type { SimplePageId } from "./page-registry";
+import type { SettingPopupId, SimplePageId } from "./page-registry";
 import { BotSwitch, buttonCls, Card, ItemRow, LinkRow, NoteRow, RadioRow, RowIcon, rowCls, RowText, SwitchRow, TextRow, TrashButton } from "./rows";
 import { useMemoryDoc } from "./use-memory-doc";
-import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 type Derived = ReturnType<typeof useBotSettingsDerived>;
 
@@ -45,8 +41,6 @@ export interface PageContext {
 
 export const pageSurfaceCls = "flex flex-col gap-3";
 
-const SKILLS_SITE = "https://skills.sh";
-
 function errorText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
@@ -54,7 +48,8 @@ function errorText(error: unknown, fallback: string): string {
 export function AppsPage({ bot, derived }: PageContext) {
   const dispatch = useStoreDispatch();
   const apps = useBotApps(bot);
-  const { servers: allServers, error: mcpError } = useMcpServers();
+  const placed = isPlaceId(bot.id);
+  const { servers: allServers, error: mcpError } = useMcpServers(!placed);
   const { patch, canUseConnectedApps } = derived;
   const servers = allServers ? mcpServersOfBot(allServers, bot.id) : [];
   const mounted = new Set(mcpServersForBot(servers, bot.mcpServers, bot.id).map((server) => server.name));
@@ -118,7 +113,7 @@ export function AppsPage({ bot, derived }: PageContext) {
           ))}
         </Card>
       )}
-      <Card>
+      {!placed && <Card>
         <LinkRow
           data-panel-link="add-app"
           icon={Plus}
@@ -126,42 +121,7 @@ export function AppsPage({ bot, derived }: PageContext) {
         >
           {t("botPanel.apps.connectAnother")}
         </LinkRow>
-      </Card>
-    </>
-  );
-}
-
-export function RoutinesPage({ bot, derived }: PageContext) {
-  const state = useStoreSelector((s) => ({ config: s.config, routineRuns: s.routineRuns, routinesLoadState: s.routinesLoadState }), sameFields), dispatch = useStoreDispatch();
-  // Arriving with no routines means the person asked to add one, so the editor opens straight away.
-  const [editing, setEditing] = useState<Routine | "new" | null>(() => derived.botRoutines.length === 0 ? "new" : null);
-  return (
-    <>
-      <RoutineList
-        routines={derived.botRoutines}
-        runs={state.routineRuns}
-        pausedBots={state.config?.pausedBots}
-        heldBots={state.config?.heldBots}
-        loading={state.routinesLoadState === "loading" && derived.botRoutines.length === 0}
-        error={state.routinesLoadState === "error"}
-        unreadable={state.config?.routinesUnreadable}
-        onOpen={setEditing}
-        onLogs={(routine) => dispatch({ type: "showRoutines", section: "logs", botId: bot.id, routineId: routine.id })}
-        onToggle={(routine) => dispatch({ type: "updateRoutine", routineId: routine.id, patch: { enabled: !routine.enabled } })}
-      />
-      <Card>
-        <LinkRow data-panel-action="new-routine" icon={Plus} onClick={() => setEditing("new")}>{t("botPanel.routines.add")}</LinkRow>
-      </Card>
-      <p className="mx-1 text-[13px] leading-normal text-ink-secondary">{t("botPanel.routines.ask", { name: bot.name })}</p>
-      {editing && (
-        <RoutineEditor
-          key={bot.id}
-          routine={editing === "new" ? undefined : editing}
-          bots={[bot]}
-          lockedBotId={bot.id}
-          onClose={() => setEditing(null)}
-        />
-      )}
+      </Card>}
     </>
   );
 }
@@ -238,10 +198,13 @@ function MemoryReviewNotice({ bot }: { bot: Pick<Bot, "id" | "busy"> }) {
 
 export function SkillsPage({ bot }: PageContext) {
   const { request: api } = useBotEditor();
-  const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
+  const dispatch = useStoreDispatch();
   const skills = useManagedSkills(bot);
   const { source, setSource, importing, imported, submit, canPick } = useSkillImport(bot.id, skills, t("botPanel.skills.importFailed"));
-  const libraryOn = skillsLibraryEnabled(state.config), skillBurger = useFeature("skillBurger");
+  // A bot of another place: its place's library and saved workflows are on its place's page; this computer's are not its.
+  // Nor are the person's other bots there, so no skill goes on or comes off all of them from here.
+  const placed = isPlaceId(bot.id);
+  const skillBurger = useFeature("skillBurger") && !placed;
   const own = skills.skills.filter((skill) => skill.origin !== "project" && !isBurgerSource(skill.source));
   const project = skills.skills.filter((skill) => skill.origin === "project");
 
@@ -260,12 +223,8 @@ export function SkillsPage({ bot }: PageContext) {
     }
   };
   const browse = () => {
-    if (libraryOn) {
-      dispatch({ type: "toggleSettings", open: false });
-      dispatch({ type: "toggleAppSettings", open: true, section: "skills" });
-      return;
-    }
-    void openExternalLink(SKILLS_SITE);
+    dispatch({ type: "toggleSettings", open: false });
+    dispatch({ type: "showSkills", botId: bot.id });
   };
 
   return (
@@ -288,14 +247,14 @@ export function SkillsPage({ bot }: PageContext) {
             disabled={Boolean(skills.working)}
             onChange={() => void skills.toggle(skill)}
             extra={skill.origin === "imported" || skill.origin === "native" ? undefined : <>
-              {canUseOnAllBots(skill) && (
+              {!placed && canUseOnAllBots(skill) && (
                 <button type="button" data-panel-action={`all-bots-skill:${skill.name}`} aria-label={t("skills.allBots.useName", { name: skill.name })} title={t("skills.allBots.use")}
                   disabled={Boolean(skills.working)} onClick={() => void skills.putOnAllBots(skill)}
                   className="flex size-7 shrink-0 items-center justify-center rounded-lg text-ink-tertiary hover:bg-ink/[0.05] hover:text-ink disabled:cursor-not-allowed disabled:opacity-50">
                   <Users size={15} />
                 </button>
               )}
-              <TrashButton data-panel-action={`remove-skill:${skill.name}`} label={t("botPanel.skills.remove", { name: skill.name })} disabled={Boolean(skills.working)} onClick={() => void remove(skill)} />
+              {!(placed && onAllBots(skill)) && <TrashButton data-panel-action={`remove-skill:${skill.name}`} label={t("botPanel.skills.remove", { name: skill.name })} disabled={Boolean(skills.working)} onClick={() => void remove(skill)} />}
             </>}
           />
         ))}
@@ -309,7 +268,7 @@ export function SkillsPage({ bot }: PageContext) {
           ))}
         </Card>
       )}
-      <OrgSkillsCard bot={bot} onAdded={() => void skills.refresh()} />
+      {!placed && <OrgSkillsCard bot={bot} onAdded={() => void skills.refresh()} />}
       <Card>
         <TextRow
           data-panel-form="skill-import"
@@ -327,7 +286,7 @@ export function SkillsPage({ bot }: PageContext) {
           </LinkRow>
         )}
         {imported?.map((line) => <NoteRow key={line}>{line}</NoteRow>)}
-        <LinkRow data-panel-link="browse-skills" onClick={browse}>{t("botPanel.skills.browse")}</LinkRow>
+        {!placed && <LinkRow data-panel-link="browse-skills" onClick={browse}>{t("skillsFinder.openManager")}</LinkRow>}
       </Card>
       {skills.reviewing && (
         <SkillReviewDialog
@@ -349,6 +308,23 @@ export function FolderPage({ bot }: PageContext) {
   const { draft, setDraft, error, saving, canPick, save, pick } = useWorkingFolder(bot);
   const [choosing, setChoosing] = useState(false);
   const chosen = Boolean(bot.cwd) || choosing;
+  // A Cloud bot works on the Cloud's disk, so there is no folder of this computer to pick: those are shared through Files.
+  const onCloud = useStoreSelector((state) => state.config?.cloudHome === true) && !canPick;
+  // Only My Cloud's own page in the desktop app has this; main refuses a team's Cloud.
+  const shareFolder = useStoreSelector((state) => !state.config?.team) && onCloud ? window.ogb?.home?.shareFolder : undefined;
+  const [shared, setShared] = useState<{ note: string; warn?: boolean } | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const share = async () => {
+    setSharing(true);
+    try {
+      const done = await shareFolder!();
+      if (done) setShared("refusal" in done ? { note: refusalText(done.refusal), warn: true } : { note: t("botPanel.folder.shared", { folder: done.name, name: bot.name }) });
+    } catch (error) {
+      setShared({ note: failureText(error), warn: true });
+    } finally {
+      setSharing(false);
+    }
+  };
 
   const choose = () => {
     if (canPick) {
@@ -364,7 +340,7 @@ export function FolderPage({ bot }: PageContext) {
         <RadioRow
           data-panel-choice="private"
           title={t("botPanel.folder.own")}
-          hint={t("botPanel.folder.ownHint")}
+          hint={t(onCloud ? "botPanel.folder.ownHintCloud" : "botPanel.folder.ownHint")}
           checked={!chosen}
           disabled={saving}
           onClick={() => {
@@ -372,14 +348,22 @@ export function FolderPage({ bot }: PageContext) {
             if (bot.cwd) void save(null);
           }}
         />
-        <RadioRow
-          data-panel-choice="pick"
-          title={t("botPanel.folder.pick")}
-          hint={t("botPanel.folder.pickHint")}
-          checked={chosen}
-          disabled={saving}
-          onClick={() => { if (!bot.cwd) choose(); }}
-        />
+        {(!onCloud || bot.cwd) && (
+          <RadioRow
+            data-panel-choice="pick"
+            title={t("botPanel.folder.pick")}
+            hint={onCloud ? undefined : t("botPanel.folder.pickHint")}
+            checked={chosen}
+            disabled={saving}
+            onClick={() => { if (!bot.cwd) choose(); }}
+          />
+        )}
+        {shareFolder ? (
+          <LinkRow data-panel-link="share-folder" icon={FolderOpen} disabled={sharing} onClick={() => void share()}>
+            {t("botPanel.folder.share")}
+          </LinkRow>
+        ) : onCloud && <NoteRow>{t("botPanel.folder.cloudNote", { name: bot.name })}</NoteRow>}
+        {shared && <NoteRow tone={shared.warn ? "warn" : undefined}>{shared.note}</NoteRow>}
       </Card>
       {chosen && (
         <Card>
@@ -420,39 +404,28 @@ export function FolderPage({ bot }: PageContext) {
   );
 }
 
-export function BrowserPage({ bot, derived }: PageContext) {
-  const openComputer = useOpenComputer(bot);
-  return <BrowserLogins bot={bot} browserEnabled={derived.browserEnabled} onOpenBrowser={() => openComputer("browser")} />;
-}
-
-function VisibilityPage({ bot }: PageContext) {
-  return useChoosesVisibility() ? <VisibilitySection bot={bot} /> : null;
-}
-
-export function PageBody({ page, onOpen, editingInstructions, onEditInstructions, ...context }: PageContext & {
+export function PageBody({ page, popup = null, onPopup, addingRoutine, onAddingRoutine, ...context }: PageContext & {
   page: SimplePageId;
-  onOpen?: (page: SimplePageId) => void;
-  editingInstructions?: boolean;
-  onEditInstructions?: (open: boolean) => void;
+  popup?: SettingPopupId | null;
+  onPopup?: (popup: SettingPopupId | null) => void;
+  addingRoutine?: boolean;
+  onAddingRoutine?: (open: boolean) => void;
 }): ReactNode {
   switch (page) {
     case "settings":
-      return <SettingsPage {...context} onOpen={onOpen} editingInstructions={editingInstructions} onEditInstructions={onEditInstructions} />;
-    case "where":
-      return <WherePage {...context} />;
+      return <SettingsPage {...context} renderPage={(shown) => <PageBody page={shown} {...context} />} popup={popup} onPopup={onPopup} />;
     case "apps":
       return <AppsPage {...context} />;
     case "routines":
-      return <RoutinesPage {...context} />;
-    case "visibility":
-      return <VisibilityPage {...context} />;
+      return <RoutinesPage {...context} adding={addingRoutine} onAdding={onAddingRoutine} />;
+    case "threads":
+      return <ThreadsPage bot={context.bot} />;
     case "memory":
       return <MemoryPage {...context} />;
     case "skills":
       return <SkillsPage {...context} />;
     case "folder":
       return <FolderPage {...context} />;
-    case "browser":
-      return <BrowserPage {...context} />;
+
   }
 }

@@ -82,6 +82,25 @@ describe("usePresence", () => {
     expect(fixture.api).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["visible", "hidden"] as const)("sends nothing more for hours while the page is open and nobody touches it (%s)", async (visibilityState) => {
+    const dom = stubDom({ visibilityState });
+    fixture.api.mockResolvedValue({ ok: true, returned: false });
+    vi.useFakeTimers();
+    try {
+      render(loaded, vi.fn());
+      const opened = fixture.api.mock.calls.length;
+      expect(opened).toBe(visibilityState === "visible" ? 1 : 0);
+      vi.advanceTimersByTime(6 * 3_600_000);
+      // Going out of sight is no one coming back.
+      dom.doc.visibilityState = "hidden";
+      dom.fire("visibilitychange");
+      vi.advanceTimersByTime(3_600_000);
+      expect(fixture.api).toHaveBeenCalledTimes(opened);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("posts presence once the bots are loaded, and opens the Chief's chat when a card landed while away", async () => {
     stubDom();
     fixture.api.mockResolvedValue(toChief);
@@ -197,6 +216,21 @@ describe("usePresence", () => {
     dom.fire("keydown", { type: "keydown", target: inComposer });
     await flush();
     expect(bodies()[2]).toMatchObject({ threadId: "chief-main", typing: true });
+  });
+
+  it("never names the conversation a blank chat covers: typing there makes the blank chat's own conversation ahead", async () => {
+    const dom = stubDom();
+    vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    fixture.api.mockResolvedValue({ ok: true, returned: false });
+    const dispatch = vi.fn();
+    const blank: AppState = { ...loaded, newChat: { session: 1, botId: "chief", held: [] } };
+    render(blank, dispatch);
+    await flush();
+    dom.fire("keydown", { type: "keydown", target: { closest: (selector: string) => (selector === "[data-composer-row]" ? {} : null) } });
+    await flush();
+    const bodies = fixture.api.mock.calls.map(([, init]) => JSON.parse((init as { body: string }).body));
+    expect(bodies.some((body) => body.threadId === "chief-main")).toBe(false);
+    expect(dispatch).toHaveBeenCalledWith({ type: "prepareNewChat", botId: "chief" });
   });
 
   it.each([

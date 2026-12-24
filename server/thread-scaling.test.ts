@@ -7,10 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import "./server-line-packs.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
-import { createOutsideLineage, type OutsideLineageDeps } from "./host/outside-lineage.ts";
-import { closeMessageDb } from "./message-db.ts";
 import { commitRegistryChange } from "./registry-save.ts";
-import type { RoutineRun } from "./routines.ts";
 import { Store, type BotRecord } from "./store.ts";
 import { readRegistry, writeRegistry } from "./testing/registry.ts";
 import { createThreadBotIndex, scanBotByThread } from "./thread-bot-index.ts";
@@ -117,7 +114,7 @@ describe("the thread-to-bot index, against the one it replaces", () => {
 });
 
 describe("Store.botByThread, against the index it replaces", () => {
-  beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); });
+  beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true, maxRetries: 5 }); });
 
   it("answers as before through creates, forks, switches, deletes, renames, failed saves rolled back, and reloads", () => {
     const next = sequence(11);
@@ -179,7 +176,7 @@ describe("Store.botByThread, against the index it replaces", () => {
 });
 
 describe("a new thread whose save fails", () => {
-  beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); });
+  beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true, maxRetries: 5 }); });
 
   type Internals = { saveBots(bots?: BotRecord[]): void; mirrorActiveTask(bot: BotRecord, task: unknown): void };
   /** createTask's change as it was committed before: with no threads named, so every thread is copied to roll back. */
@@ -225,66 +222,5 @@ describe("a new thread whose save fails", () => {
     for (const id of ids) expect(reloaded.tasks(id).map((task) => task.threadId)).toEqual(store.tasks(id).map((task) => task.threadId));
     expect(reloaded.tasks(ids[0]!)[0]).toMatchObject({ threadId: saved.threadId, title: "saved" });
     expect(reloaded.bot(ids[0]!)!.threadId).toBe(saved.threadId);
-  });
-});
-
-describe("settling what came in from outside at start", () => {
-  beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); });
-
-  const webhookRun = (threadId: string, i: number) => ({ id: `run-${i}`, routineId: "hook", routineName: "Inbox", botId: "bot", threadId, status: "done", triggerSource: "webhook" }) as unknown as RoutineRun;
-  function lineageOver(store: Store) {
-    return createOutsideLineage({
-      home: false, team: false, solo: () => false, store: store as unknown as OutsideLineageDeps["store"], confinedNow: () => false,
-      activeRun: () => null, writer: () => undefined, starters: () => [], guestOpened: () => false, ownerPerson: () => false,
-      node: () => undefined, active: () => [], language: () => undefined,
-    });
-  }
-  function storeWithRuns(n: number) {
-    const store = new Store(selection);
-    const bot = store.createBot({ name: "Webhook runner" });
-    const threads = Array.from({ length: n }, (_, i) => store.createTask(bot.id, `Run ${i}`, false)!.threadId);
-    const runs = threads.map((threadId, i) => webhookRun(threadId, i));
-    // A run that is not from outside, and one with no thread, are left alone.
-    runs.push({ ...webhookRun(threads[0]!, n), triggerSource: "schedule" } as RoutineRun, { ...webhookRun("", n + 1), threadId: undefined } as unknown as RoutineRun);
-    return { store, bot, threads, runs };
-  }
-
-  it("marks every run's thread with one write of the bots, leaving the file as one write per thread did", () => {
-    const one = storeWithRuns(40);
-    const markedOneByOne = lineageOver(one.store);
-    for (const run of one.runs) if (run.threadId && run.triggerSource === "webhook") markedOneByOne.mark(run.threadId);
-    const oneByOne = readFileSync(join(DATA_DIR, "bots.json"), "utf8");
-    // Windows will not remove a folder holding an open SQLite database: the first store left messages.db open.
-    closeMessageDb();
-    rmSync(DATA_DIR, { recursive: true, force: true });
-
-    const { store, bot, threads, runs } = storeWithRuns(40);
-    const save = vi.spyOn(store as unknown as { saveBots(bots?: BotRecord[]): void }, "saveBots");
-    lineageOver(store).settle(runs, () => undefined);
-    expect(save).toHaveBeenCalledTimes(1);
-    for (const threadId of threads) expect(store.taskByThread(bot.id, threadId)?.outside).toBe(true);
-    // Thread ids and times differ between the two stores; everything else matches.
-    const shape = (text: string) => text.replace(/"[0-9a-f-]{36}"/g, "\"id\"").replace(/\d{13}/g, "0");
-    expect(shape(readFileSync(join(DATA_DIR, "bots.json"), "utf8"))).toBe(shape(oneByOne));
-    const reloaded = new Store(selection);
-    for (const threadId of threads) expect(reloaded.taskByThread(bot.id, threadId)?.outside).toBe(true);
-    save.mockClear();
-    lineageOver(store).settle(runs, () => undefined); // nothing left to mark: no write
-    expect(save).not.toHaveBeenCalled();
-  });
-
-  it("keeps the marks in memory when that write fails, and the next save of the bots writes them", () => {
-    const { store, bot, threads, runs } = storeWithRuns(10);
-    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    const save = vi.spyOn(store as unknown as { saveBots(bots?: BotRecord[]): void }, "saveBots").mockImplementationOnce(() => { throw new Error("fixture disk full"); });
-    expect(() => lineageOver(store).settle(runs, () => undefined)).not.toThrow();
-    expect(errors).toHaveBeenCalled();
-    for (const threadId of threads) expect(store.taskByThread(bot.id, threadId)?.outside).toBe(true);
-    expect(new Store(selection).taskByThread(bot.id, threads[0]!)?.outside).toBeUndefined();
-    save.mockRestore();
-    errors.mockRestore();
-    store.patchTask(bot.id, threads[1]!, { approvalMode: "ask" }); // saved at once
-    const reloaded = new Store(selection);
-    for (const threadId of threads) expect(reloaded.taskByThread(bot.id, threadId)?.outside).toBe(true);
   });
 });

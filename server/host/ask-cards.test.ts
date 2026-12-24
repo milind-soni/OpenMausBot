@@ -203,6 +203,41 @@ describe("at Full access a teammate's question goes to its requester", () => {
     expect(card(), "a decided question stays decided").toMatchObject({ answered: "answer", answeredText: "CSV" });
   });
 
+  it("turns the card that showed a requester deciding into the person's question when that requester left it unanswered: one card, a chip, a notification, and their answer goes in", () => {
+    const w = world();
+    w.say("work", `Checked.\nNEEDS INPUT: CSV or Excel?\nDefault: CSV`);
+    const deciding = w.node({ decide: { default: "CSV" }, question: "CSV or Excel?\nDefault: CSV" });
+    w.cards.park(deciding, "CSV or Excel?\nDefault: CSV");
+    expect(w.notified).toEqual([]);
+    const { decide: _decide, ...unanswered } = deciding;
+    w.node(unanswered);
+    w.cards.park(unanswered, "CSV or Excel?\nDefault: CSV");
+    const cards = w.rows("work").filter((row) => row.card);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.card).toMatchObject({ subtitle: "CSV or Excel?", options: ["CSV"], requestId: "needs-input-as_1-1" });
+    expect(cards[0]!.card!.answered).toBeUndefined();
+    expect(cards[0]!.card!.answeredBy).toBeUndefined();
+    expect(w.rows("inbox").map((row) => row.tool?.name)).toEqual(["Ledger needs your input: CSV or Excel?"]);
+    expect(w.notified.map((note) => [note.kind, note.body])).toEqual([["question", "CSV or Excel?"]]);
+    w.cards.park(unanswered, "CSV or Excel?\nDefault: CSV", true);
+    expect(w.rows("work").filter((row) => row.card), "a restart shows it once").toHaveLength(1);
+    expect(w.notified).toHaveLength(1);
+    expect(w.cards.answerParked("work", "needs-input-as_1-1", "Excel")).toBe(true);
+    expect(w.answered).toEqual([{ id: "as_1", text: "Excel" }]);
+    expect(w.cards.answerParked("work", "needs-input-as_1-1", "CSV"), "answered once").toBe(false);
+  });
+
+  it("leaves a decided card decided when the same work parks again", () => {
+    const w = world();
+    w.say("work", "NEEDS INPUT: CSV or Excel?");
+    const node = w.node({ decide: {} });
+    w.cards.park(node, "CSV or Excel?");
+    w.cards.decided({ ...node, status: "queued", answer: "CSV", answeredBy: { kind: "bot", botId: "scout" } }, "Scout");
+    const { decide: _decide, ...plain } = node;
+    w.cards.park(plain, "CSV or Excel?", true);
+    expect(w.rows("work").find((row) => row.card)!.card).toMatchObject({ answered: "answer", answeredText: "CSV", answeredBy: { kind: "bot", name: "Scout" } });
+  });
+
   it("closes a question its requester was still deciding when the work ends without it", () => {
     const w = world();
     w.say("work", "NEEDS INPUT: CSV or Excel?");

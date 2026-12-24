@@ -60,14 +60,20 @@ function fill(owner: Installation, triggerId: string, count: number, body = "{}"
   })();
 }
 
-/** Lets real async work (WebCrypto) run until the poll has read the queue `times` times, so fake timers start
- *  counting only once it is holding. */
-async function untilPollReads(times: number) {
-  const reads = () => h.d1.sqlLog.filter((sql) => sql.includes("acked_at IS NULL AND seq > ?")).length;
-  for (let turn = 0; reads() < times; turn += 1) {
-    if (turn > 1000) throw new Error("the poll never read the queue");
+/** Lets real async work (WebCrypto, on libuv's thread pool) run until `done`, by wall clock rather than a count of
+ *  turns: fake timers leave `performance` and `setImmediate` alone, and a loaded machine needs more turns. */
+async function untilReal(done: () => boolean, failure: string) {
+  const deadline = performance.now() + 10_000;
+  while (!done()) {
+    if (performance.now() > deadline) throw new Error(failure);
     await new Promise((resolve) => setImmediate(resolve));
   }
+}
+
+/** Waits until the poll has read the queue `times` times, so fake timers start counting only once it is holding. */
+async function untilPollReads(times: number) {
+  const reads = () => h.d1.sqlLog.filter((sql) => sql.includes("acked_at IS NULL AND seq > ?")).length;
+  await untilReal(() => reads() >= times, "the poll never read the queue");
 }
 
 async function pollBody(owner: Installation, query = "", poller?: string) {
@@ -321,8 +327,7 @@ describe("long-poll", () => {
     void h.poll(owner, "wait=25").then((response) => { answered = response; });
     await untilPollReads(1);
     await h.deliver(message(triggerId, owner.userId, {}, "msg_instant"));
-    // Flush microtasks without advancing fake timers by 2 s
-    for (let i = 0; i < 20 && !answered; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    await untilReal(() => answered !== undefined, "the poll never answered");
     expect(answered?.status).toBe(200);
     expect((await answered!.json() as { events: Array<{ id: string }> }).events.map((event) => event.id)).toEqual(["msg_instant"]);
   });
@@ -545,6 +550,32 @@ describe("hourly job", () => {
     expect(h.d1.rows("SELECT triggers_swept_at FROM installations WHERE id = ?", idle.owner.id)).toEqual([{ triggers_swept_at: null }]);
   });
 
+  it("disables a shared trigger once every listener has been idle for 14 days, and leaves it while one still polls", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.parse("2026-10-01T12:00:00Z");
+    vi.setSystemTime(start);
+    const first = await withTrigger();
+    await pollBody(first.owner);
+    const second = await h.install();
+    h.d1.db.prepare(
+      "INSERT INTO trigger_bindings (installation_id, composio_trigger_id, toolkit, trigger_slug, connected_account_id, created_at, disabled_at, swept_at) VALUES (?, ?, 'gmail', ?, 'ca_shared', ?, NULL, NULL)",
+    ).run(second.id, first.triggerId, GMAIL_TYPE.slug, start);
+    await pollBody(second);
+    vi.setSystemTime(start + 2 * DAY_MS);
+    await pollBody(second);
+    const disables = () => h.composio.callsTo("/trigger_instances/manage/")
+      .filter((call) => call.method === "PATCH" && call.body?.status === "disable").map((call) => call.path.split("/").at(-1));
+
+    await runHourly(h.env as never, start + 14 * DAY_MS + 60_000);
+    expect(disables()).toEqual([]);
+    expect(h.composio.instances.get(first.triggerId)?.disabled_at).toBeNull();
+
+    await runHourly(h.env as never, start + 16 * DAY_MS + 60_000);
+    expect(disables()).toEqual([first.triggerId]);
+    expect(h.composio.instances.get(first.triggerId)?.disabled_at).not.toBeNull();
+    expect(h.d1.rows("SELECT disabled_at FROM trigger_bindings WHERE disabled_at IS NOT NULL")).toEqual([]);
+  });
+
   it("sweeps an installation with more triggers than one run may disable over several runs, then the next one", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const start = Date.parse("2026-10-01T12:00:00Z");
@@ -659,6 +690,35 @@ describe("trigger bindings", () => {
     await h.deliver(message(triggerId, owner.userId));
     expect(h.queued()).toEqual([]);
     await expect((await h.call(owner, `/v1/triggers/${triggerId}`, { method: "DELETE" })).json()).resolves.toEqual({ removed: 0 });
+  });
+
+  it("drops the binding when Composio answers the delete with 'instance not found' under another status", async () => {
+    const { owner, triggerId } = await withTrigger();
+    h.composio.instances.delete(triggerId);
+    h.composio.fail(400, (call) => call.method === "DELETE", "Trigger instance not found");
+    const response = await h.call(owner, `/v1/triggers/${triggerId}`, { method: "DELETE" });
+    await expect(response.json()).resolves.toEqual({ removed: 1 });
+    expect(h.d1.rows("SELECT * FROM trigger_bindings")).toEqual([]);
+    expect(await (await h.call(owner, "/v1/triggers")).json()).toMatchObject({ triggers: [], unbound: [] });
+  });
+
+  it("finds 'instance not found' at the end of a long answer", async () => {
+    const { owner, triggerId } = await withTrigger();
+    h.composio.instances.delete(triggerId);
+    h.composio.fail(400, (call) => call.method === "DELETE", `${"x".repeat(240)} Trigger instance not found`);
+    const response = await h.call(owner, `/v1/triggers/${triggerId}`, { method: "DELETE" });
+    await expect(response.json()).resolves.toEqual({ removed: 1 });
+    expect(h.d1.rows("SELECT * FROM trigger_bindings")).toEqual([]);
+  });
+
+  it("keeps the binding when Composio refuses the delete for another reason", async () => {
+    const { owner, triggerId } = await withTrigger();
+    h.composio.fail(400, (call) => call.method === "DELETE", "Connected account not found");
+    const response = await h.call(owner, `/v1/triggers/${triggerId}`, { method: "DELETE" });
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toEqual({ error: "Connected account not found" });
+    expect(h.d1.rows("SELECT * FROM trigger_bindings")).toHaveLength(1);
+    expect(h.composio.instances.has(triggerId)).toBe(true);
   });
 
   it("changes a shared instance at Composio only for the last binding", async () => {
@@ -937,7 +997,7 @@ describe("waking a sleeping Cloud for its events", () => {
     const response = await h.deliver(message(triggerId, owner.userId));
     expect(response.status).toBe(200);
     expect(h.background).toHaveLength(1);
-    for (let turn = 0; !release && turn < 1000; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    await untilReal(() => release !== undefined, "the wake never reached the Admin");
     release();
     await Promise.all(h.background);
     expect(wakes).toHaveLength(1);

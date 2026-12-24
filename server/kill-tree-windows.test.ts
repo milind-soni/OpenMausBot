@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ execFile: vi.fn() }));
@@ -9,6 +9,7 @@ vi.mock("node:child_process", async (importOriginal) => ({
 }));
 
 import { killCliTree } from "./procs.ts";
+import { captureWindowsChildren, windowsChildren } from "./windows-cli-tree.ts";
 
 function child(): ChildProcess {
   return Object.assign(new EventEmitter(), {
@@ -20,10 +21,34 @@ function child(): ChildProcess {
 }
 
 // Models Windows events on every host; CI's real Windows fixtures exercise actual processes.
-beforeEach(() => vi.stubGlobal("process", { ...process, platform: "win32" }));
+// Captured worker 12346 counts as still running and 4194300 as gone; every other PID is the host's own.
+const realProcess = process;
+const GONE_WORKER = 4194300;
+beforeEach(() => vi.stubGlobal("process", {
+  ...realProcess, platform: "win32",
+  kill: (pid: number, signal?: NodeJS.Signals | number) => {
+    if (pid === 12346) return true;
+    if (pid === GONE_WORKER) throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+    return realProcess.kill(pid, signal);
+  },
+}));
 afterEach(() => { mocks.execFile.mockReset(); vi.unstubAllGlobals(); });
 
 describe("Windows killCliTree", () => {
+  it("releases an exited CLI without a snapshot before a close waiter prestarts its replacement", async () => {
+    const proc = child();
+    let occupied = true;
+    proc.on("close", async () => {
+      if (await killCliTree(proc, 0)) occupied = false;
+    });
+    const closed = once(proc, "close");
+    Object.assign(proc, { exitCode: 0 });
+    proc.emit("close", 0, null);
+    await closed;
+    expect(occupied).toBe(false);
+    expect(mocks.execFile).not.toHaveBeenCalled();
+  });
+
   it("accepts successful taskkill after a confirmed exit without waiting for pipe closure", async () => {
     const proc = child();
     mocks.execFile.mockImplementation((_file, _args, _options, callback) => {
@@ -70,4 +95,92 @@ describe("Windows killCliTree", () => {
 
     await expect(killCliTree(child(), 10)).resolves.toBe(false);
   });
+});
+
+it("does not mistake the root closing for success with a captured survivor", async () => {
+  const proc = child();
+  const stamp = "638000000000000002";
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => {
+    callback(null, "12345 " + process.pid + " " + stamp + "\n12346 12345 " + stamp, "");
+  });
+  await captureWindowsChildren(proc);
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => {
+    queueMicrotask(() => {
+      Object.assign(proc, { exitCode: 0 });
+      proc.emit("close", 0, null);
+      callback(new Error("worker still running"), "", "");
+    });
+  });
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => callback(new Error("denied"), "", ""));
+  await expect(killCliTree(proc)).resolves.toBe(false);
+  expect(proc.kill).not.toHaveBeenCalled();
+});
+
+it("tracks only descendants born after their verified parent, deepest first", () => {
+  const snapshot = [
+    "10 5 638000000000000002",
+    "11 10 638000000000000003",
+    "12 11 638000000000000004",
+    "13 10 638000000000000001",
+    "14 5 638000000000000005",
+  ].join("\n");
+  expect(windowsChildren(snapshot, 10, 5)?.map(row => row.pid)).toEqual([12, 11]);
+  expect(windowsChildren(snapshot, 10, 6)).toBeNull();
+  expect(windowsChildren(snapshot + "\n" + snapshot, 10, 5)).toBeNull();
+});
+
+it("checks surviving captured workers even when the parent exits during interrupt", async () => {
+  const proc = child();
+  const stamp = "638000000000000002";
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => {
+    callback(null, "12345 " + process.pid + " " + stamp + "\n12346 12345 " + stamp, "");
+  });
+  await captureWindowsChildren(proc);
+  Object.assign(proc, { exitCode: 0 });
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => callback(new Error("denied"), "", ""));
+  await expect(killCliTree(proc)).resolves.toBe(false);
+  expect(mocks.execFile.mock.calls[1]![2].env.OMB_CAPTURED_WORKERS).toBe("12346=" + stamp);
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => callback(null, "stopped", ""));
+  await expect(killCliTree(proc)).resolves.toBe(true);
+  expect(proc.kill).not.toHaveBeenCalled();
+});
+
+it("keeps a snapshot taken while the parent was alive when it exits before the snapshot returns", async () => {
+  const proc = child();
+  const stamp = "638000000000000002";
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => {
+    Object.assign(proc, { exitCode: 0 });
+    callback(null, "12345 " + process.pid + " " + stamp + "\n12346 12345 " + stamp, "");
+  });
+  await captureWindowsChildren(proc);
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => callback(null, "stopped", ""));
+  await expect(killCliTree(proc)).resolves.toBe(true);
+  expect(mocks.execFile.mock.calls[1]![2].env.OMB_CAPTURED_WORKERS).toBe("12346=" + stamp);
+});
+
+it("keeps the root's stop result when the snapshot could not be taken", async () => {
+  const proc = child();
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => callback(new Error("timed out"), "", ""));
+  await captureWindowsChildren(proc);
+  Object.assign(proc, { exitCode: 0 });
+  await expect(killCliTree(proc)).resolves.toBe(true);
+  expect(mocks.execFile).toHaveBeenCalledTimes(1);
+});
+
+it("skips the worker check when every captured worker is already gone", async () => {
+  const proc = child();
+  const stamp = "638000000000000002";
+  mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => {
+    callback(null, "12345 " + process.pid + " " + stamp + "\n" + GONE_WORKER + " 12345 " + stamp, "");
+  });
+  await captureWindowsChildren(proc);
+  Object.assign(proc, { exitCode: 0 });
+  await expect(killCliTree(proc)).resolves.toBe(true);
+  expect(mocks.execFile).toHaveBeenCalledTimes(1);
+});
+
+it("refuses a snapshot whose root was created after the capture began", () => {
+  const snapshot = "10 5 638000000000000002\n11 10 638000000000000003";
+  expect(windowsChildren(snapshot, 10, 5, 638000000000000002n)?.map(row => row.pid)).toEqual([11]);
+  expect(windowsChildren(snapshot, 10, 5, 638000000000000001n)).toBeNull();
 });

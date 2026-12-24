@@ -141,6 +141,13 @@ describe("Grok Build sign-in, which shows only a link", () => {
   const grokBuild: DeviceSignInStatus = { phase: "waiting", flowId: "fixture-flow", authorizationUrl: link, expiresAt: "2030-01-01T12:00:00.000Z" };
   const renderGrokBuild = (auth: DeviceSignInStatus) => renderToStaticMarkup(createElement(DeviceSignInProgress, { auth, provider: "grokBuild" }));
 
+  it("ends a sign-in to an account without a paid plan saying so, with the plans to pick from, not connected", () => {
+    const html = renderGrokBuild({ ...grokBuild, phase: "failed", reason: "plan_required", message: "Grok Build needs a paid plan. Upgrade this account or sign in with a different one." } as DeviceSignInStatus);
+    expect(html).toContain("Grok Build needs a paid plan. Upgrade this account or sign in with a different one.");
+    expect(html).toContain('href="https://grok.com/pricing"');
+    expect(html).not.toContain("Grok Build connected");
+  });
+
   it("is Grok Build's own sign-in", () => {
     expect(deviceSignInProvider("grokBuild")).toBe("grokBuild");
     expect(deviceSignInProvider("codex")).toBe("codex");

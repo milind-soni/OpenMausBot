@@ -7,6 +7,7 @@ import localOrigin from "./local-origin.cjs";
 import environments from "./environments.cjs";
 import { randomUUID } from "node:crypto";
 import { createCompanyBackupSchedule } from "./company-backup-schedule.mjs";
+import { withPlacePage } from "./place-page-test-fixture.mjs";
 
 // Production main functions without importing Electron main (which would start the app); all IO is synthetic.
 // Windows checkouts can have CRLF line endings; the source checks below match "\n".
@@ -84,7 +85,7 @@ function fixture() {
       assert.equal(url, `${ORIGIN}/api/workspace-backup/restore`);
       return f.restoreResponse();
     },
-  });
+  }); withPlacePage(context);
   vm.runInContext(`${functions}\n${registrations}`, context, { filename: "main.mjs (company backup boundary fixture)" });
   context.ensureManagedDesktop();
   return Object.assign(f, {

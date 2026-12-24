@@ -56,10 +56,11 @@ export function place(selfKind: PlaceKind, options: { confinable?: (botId: strin
   type Run = (node: HandoffView) => HostTurnResult | void | Promise<HostTurnResult | void>;
   let onRun: Run = () => {};
   const grants = createLinkGrants({ dataDir: dir });
-  /** What this place's own records say, as index.ts reads them: the flag, who can sign in, each conversation's run,
-   * guest and key, and a room thread's lines. */
-  const facts = { together: false, single: true, runs: new Map<string, { triggerSource: "webhook" | "schedule"; eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person" }>(), guests: new Set<string>(), keys: new Set<string>(), lines: new Map<string, StartingLine[]>() };
-  const lineage = createOwnerLineage({ on: () => facts.together, single: () => facts.single, run: (threadId) => facts.runs.get(threadId) as never, guest: (threadId) => facts.guests.has(threadId), api: (threadId) => facts.keys.has(threadId),
+  /** What this place's own records say, as index.ts reads them: who can sign in, each conversation's run, guest and
+   * key, and a room thread's lines. */
+  const facts = { single: true, runs: new Map<string, { triggerSource: "webhook" | "schedule"; eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person" }>(), guests: new Set<string>(), keys: new Set<string>(), lines: new Map<string, StartingLine[]>() };
+  // As index.ts wires it.
+  const lineage = createOwnerLineage({ single: () => facts.single, run: (threadId) => facts.runs.get(threadId) as never, guest: (threadId) => facts.guests.has(threadId), api: (threadId) => facts.keys.has(threadId),
     lastLine: (threadId) => facts.lines.get(threadId)?.findLast((line) => line.kind === "text") });
   const limits = createLinkLimits({
     selfKind, grant: (peer) => grants.granted(peer), sourceKind: (peer) => link.kindOfLinked(peer), source: (id) => link.sourceOf(id), placeName: (peer) => link.placeName(peer),
@@ -88,9 +89,10 @@ export function place(selfKind: PlaceKind, options: { confinable?: (botId: strin
   return {
     dir, link, coordinator, limits, grants, ran, bots, facts, lineage,
     setRun: (next: Run) => { onRun = next; },
-    /** This place asks a place of that kind, as the app links it; the place is connected. */
-    asks(kind: PlaceKind, bot?: { id: string; name: string }): string {
-      const refused = link.turnOn({ self, origin: `http://127.0.0.1:${kind === "cloud" ? 9 : 10}`, token: `link-token-${kind}-0123456789`, peer: OTHER[kind], ...(kind === "cloud" ? {} : { kind }) });
+    /** This place asks a place of that kind, as the app links it; the place is connected. `dialed`: a server's owner's app
+     * had it link My Cloud itself (server/routes/bot-link.ts DIAL_PATH). */
+    asks(kind: PlaceKind, bot?: { id: string; name: string }, { dialed = false }: { dialed?: boolean } = {}): string {
+      const refused = link.turnOn({ self, origin: `http://127.0.0.1:${kind === "cloud" ? 9 : 10}`, token: `link-token-${kind}-0123456789`, peer: OTHER[kind], ...(kind === "cloud" ? {} : { kind }), ...(dialed ? { dialed } : {}) });
       if (refused) throw new Error(refused);
       return this.connected(kind, bot);
     },

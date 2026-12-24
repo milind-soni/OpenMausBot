@@ -28,6 +28,21 @@ interface ModelControlsInput {
 
 type Request = (method: string, params: unknown, timeoutMs: number, receive?: (result: any) => void) => Promise<any>;
 
+export function receiveConfigOptionUpdate(
+  session: Pick<AcpSession, "sessionId" | "current" | "appliedConfig" | "sessionConfigResult">,
+  sessionId: unknown,
+  update: { configOptions?: unknown },
+): void {
+  if (!session.sessionId || sessionId !== session.sessionId) return;
+  const { current } = session;
+  if (current && !current.state.settled) return current.receiveModelVariants(update);
+
+  session.appliedConfig.clear();
+  if (Array.isArray(update.configOptions)) {
+    session.sessionConfigResult = { ...session.sessionConfigResult, configOptions: update.configOptions, notifiedModeId: undefined };
+  }
+}
+
 export class SessionModelControls {
   private revision = 0;
   private readonly input: ModelControlsInput;
@@ -48,9 +63,19 @@ export class SessionModelControls {
 
   receive(result: any, replace = false): void {
     if (!replace && !Array.isArray(result?.configOptions) && !result?.models) return;
-    const state = replace ? result : { ...this.input.state(), ...result };
+    const state = replace
+      ? result
+      : { ...this.input.state(), ...result, ...(Array.isArray(result?.configOptions) ? { notifiedModeId: undefined } : {}) };
     this.input.store(state);
     this.revision++;
+    this.reportVariants(state);
+  }
+
+  reportRetainedVariants(): void {
+    if (this.revision === 0) this.reportVariants(this.input.state());
+  }
+
+  private reportVariants(state: unknown): void {
     if (!this.input.variants) return;
     const model = this.input.model();
     const nativeModel = this.usesAgentDefault() ? model : this.modelOf(state) ?? model;
@@ -64,7 +89,11 @@ export class SessionModelControls {
 
   confirms(model: string | undefined): boolean {
     if (!model || this.usesAgentDefault()) return true;
-    const selected = this.modelOf(this.input.state());
+    // A driver that sets its own model (no selection) may only have ACP's legacy models state to confirm against: the
+    // model its session/set_model was acknowledged with, even when the CLI lists no availableModels.
+    const state = this.input.state();
+    const legacy = typeof state?.models?.currentModelId === "string" && state.models.currentModelId ? state.models.currentModelId : null;
+    const selected = this.input.selection ? this.modelOf(state) : acpModelOption(state)?.currentValue ?? legacy;
     return selected === model || (selected === null && this.input.selection?.unsetIds?.includes(model) === true);
   }
 
@@ -73,12 +102,12 @@ export class SessionModelControls {
     const facts = resolve(model);
     if (facts.limit !== "model") return facts;
     const models = facts.limitModels?.length ? facts.limitModels : model ? [model] : [];
-    return {
-      ...facts,
-      ...(models.length ? { limitModels: [...new Set(models.map((id) =>
-        id === this.input.model() ? this.input.reportedModel() ?? id : id,
-      ))] } : {}),
-    };
+    const selection = this.input.model();
+    // A hold is looked up by the thread's selection. When that is the agent default the engine resolves to the model that
+    // refused ("agent-default" → "openai-codex/gpt-6.1"), both ids are held, so either lookup finds it.
+    const alias = selection && selection === this.input.selection?.agentDefault && models.includes(model ?? "") ? selection : undefined;
+    const held = [...new Set([...models.map((id) => id === selection ? this.input.reportedModel() ?? id : id), ...(alias ? [alias] : [])])];
+    return { ...facts, ...(held.length ? { limitModels: held } : {}) };
   }
 
   variant(value: string | undefined): NonNullable<ReturnType<typeof acpVariantOption>> {

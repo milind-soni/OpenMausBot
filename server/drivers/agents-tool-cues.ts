@@ -1,4 +1,4 @@
-export const TOOL_CUES_MAX_BYTES = 512;
+export const TOOL_CUES_MAX_BYTES = 640;
 
 const HEADING = "\nCall unasked when a request fits (ToolSearch loads by name):";
 const USE_FOR = /^Use for ([^.\n]{1,160})\./;

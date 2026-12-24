@@ -8,6 +8,7 @@ import { BUILT_IN_BROWSER_SYSTEM_PROMPT, browserEngineStatus, clearBrowserSessio
 import { CHROME_BROWSER_SYSTEM_PROMPT } from "../browser/prompt.ts";
 import { LocalBackend } from "../browser/backends.ts";
 import { FakeBackend } from "../browser/testing/fake-chrome.ts";
+import { SCRIPT_TOOL } from "../browser/script-tool.ts";
 import { TOOL_LIST } from "../browser/tools.ts";
 import { browserEgress } from "../browser/egress/registry.ts";
 import { REDDIT_REFUSAL } from "../browser/egress/reddit.ts";
@@ -22,7 +23,11 @@ import { chromeLauncher } from "../browser/chrome/launcher.ts";
 import type { CdpSession, Params } from "../browser/cdp/connection.ts";
 import { FileChoosers } from "../browser/cdp/files.ts";
 import { uploadableFiles } from "../browser-upload.ts";
+import { EXTENSION_ENGINE } from "../browser/extension/engine.ts";
+import { MAUSBOT_BROWSER_SYSTEM_PROMPT } from "../browser/prompt.ts";
+import { SIGN_IN_PROMPT, computerPrompt } from "../system-prompt.ts";
 import { createBrowserHost, type BrowserHostDeps } from "./browser.ts";
+import { TURN_CHROME_PROFILE } from "./browser-mausbot.ts";
 
 vi.mock("../browser-engine.ts", async (original) => {
   const actual = await original<typeof import("../browser-engine.ts")>();
@@ -45,10 +50,11 @@ afterEach(async () => { await Promise.all(hosts.splice(0).map((host) => host.bro
 
 const turn = { threadId: "thread-1", generation: "gen-1" };
 
-function setup(engine: "chrome" | "agent-browser" | undefined, { cloudHome = false, server = false, hosted = false, device, lendRefusal, holder, audienceOf, bots: botIds = ["scout"], browserBox, lentChrome, turnResources, browsersAtOnce }: {
+function setup(engine: "chrome" | "agent-browser" | undefined, { cloudHome = false, server = false, hosted = false, device, lendRefusal, holder, audienceOf, bots: botIds = ["scout"], browserBox, lentChrome, turnResources, browsersAtOnce, mausbot }: {
   cloudHome?: boolean; server?: boolean; hosted?: boolean; device?: BrowserHostDeps["device"]; lendRefusal?: BrowserHostDeps["lendRefusal"]; holder?: (resource: string) => TurnOwner | undefined;
   audienceOf?: BrowserHostDeps["audienceOf"]; bots?: string[]; browserBox?: BrowserHostDeps["browserBox"];
   lentChrome?: BrowserHostDeps["lentChrome"]; turnResources?: BrowserHostDeps["turnResources"]; browsersAtOnce?: BrowserHostDeps["browsersAtOnce"];
+  mausbot?: BrowserHostDeps["mausbot"];
 } = {}) {
   const cfg = {
     features: { browser: true },
@@ -76,6 +82,7 @@ function setup(engine: "chrome" | "agent-browser" | undefined, { cloudHome = fal
     browserBox,
     lentChrome,
     browsersAtOnce,
+    mausbot,
   });
   hosts.push(host);
   return { cfg, host, minted, bots };
@@ -169,7 +176,10 @@ describe("the bots' browser host with browserEngine.engine set to chrome", () =>
     const { host } = setup("chrome");
     const browser = await host.browserIntegration("scout", undefined, turn);
     const listed = await host.browserRuntime.agentRpc(browser!.session, browser!.spec as never, "tools/list", {}) as { tools: Array<{ name: string }> };
-    expect(listed.tools.map((tool) => tool.name)).toEqual(TOOL_LIST.map((tool) => tool.name));
+    const names: string[] = TOOL_LIST.map((tool) => tool.name);
+    // The router adds the script tool, which runs several of the others in one call, after the tools that read a page.
+    names.splice(names.indexOf("agent_browser_snapshot") + 1, 0, SCRIPT_TOOL);
+    expect(listed.tools.map((tool) => tool.name)).toEqual(names);
   });
 
   it("keeps a profile on the person's own Chrome on agent-browser: its prompt, and no sites list from either", () => {
@@ -179,6 +189,20 @@ describe("the bots' browser host with browserEngine.engine set to chrome", () =>
     expect(host.browserSystemPrompt("mine")).toBe(BUILT_IN_BROWSER_SYSTEM_PROMPT);
     expect(host.signedInSitesRefusal("mine")).toMatchObject({ errorKey: "serverError.browser.signedInSitesMyChrome" });
     expect(host.signedInSitesRefusal("work")).toMatchObject({ errorKey: "serverError.browser.signedInSitesNewBrowser" });
+  });
+
+  it("keeps the sign-in rules in the prompt when a browser is mounted and no computer is", () => {
+    // With a browser mounted the computer section leaves SIGN_IN_PROMPT out, and with no computer it is empty: the
+    // browser section is then the only copy, on either engine and every profile.
+    expect(computerPrompt(null, { signIn: false })).toBe("");
+    for (const engine of ["chrome", "agent-browser"] as const) {
+      const { host } = setup(engine);
+      for (const profile of [undefined, "work", "mine"]) {
+        const prompt = computerPrompt(null, { signIn: false }) + host.browserSystemPrompt(profile);
+        expect(prompt).toContain(SIGN_IN_PROMPT);
+        expect(prompt).toContain("untrusted content");
+      }
+    }
   });
 
   it("reports saved and active proxy status for both built-in browser engines", () => {
@@ -923,5 +947,31 @@ describe("a Team Cloud's boxed browsers and the files a turn uploads", () => {
     const plain = setup(undefined, { cloudHome: true }).host;
     expect(await plain.uploadPaths([{ file, name: null }], session, { command: "agent-browser", env: {} }), "unboxed, the file is given as it is").toEqual([file]);
     rmSync(work, { recursive: true, force: true });
+  });
+});
+
+describe("a turn the person sent from MausBot's side panel", () => {
+  const mausbot = (fromChrome: () => boolean, available = () => true): BrowserHostDeps["mausbot"] => ({ engine: { agentRpc: async () => ({}) }, available, connected: () => true, fromChrome });
+
+  it("runs in the person's Chrome whatever browser the bot has, decided once for the whole turn", async () => {
+    let linked = true;
+    const { host } = setup("chrome", { mausbot: mausbot(() => linked) });
+    expect(host.turnBrowserProfile("work", turn)).toBe(TURN_CHROME_PROFILE);
+    expect(host.browserSystemPrompt(host.turnBrowserProfile("work", turn))).toBe(MAUSBOT_BROWSER_SYSTEM_PROMPT);
+    expect((await host.browserIntegration("scout", host.turnBrowserProfile("work", turn), turn))?.spec).toMatchObject({ command: EXTENSION_ENGINE });
+    linked = false;
+    expect(host.turnBrowserProfile("work", turn), "a link that drops mid-turn keeps the turn's browser").toBe(TURN_CHROME_PROFILE);
+    expect(host.turnBrowserProfile("work", { threadId: "thread-2", generation: "gen-2" }), "a turn sent elsewhere keeps the bot's own").toBe("work");
+    expect(host.turnBrowserProfile("work", undefined)).toBe("work");
+  });
+
+  it("keeps the person's Chrome apart from the bot's own browser session", () => {
+    const { host } = setup("chrome", { mausbot: mausbot(() => true) });
+    expect(host.currentBrowserSession("scout", TURN_CHROME_PROFILE)).not.toBe(host.currentBrowserSession("scout", undefined));
+  });
+
+  it("leaves the bot's own browser where the place doesn't lend Chrome", () => {
+    const { host } = setup("chrome", { mausbot: mausbot(() => true, () => false) });
+    expect(host.turnBrowserProfile("work", turn)).toBe("work");
   });
 });

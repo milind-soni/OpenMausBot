@@ -85,7 +85,7 @@ it("signing in again runs each stuck conversation's message once more, and its s
     const rosa = (await control("new-bot", "--name", "Rosa")).bot;
     for (const bot of [kai, rosa]) {
       await control("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", `Draft the plan for ${bot.name}`);
-      expect((await control("wait", "--bot", bot.id, "--task", bot.activeTaskId, "--timeout", "30")).status).toBe("failed");
+      expect((await control("wait", "--bot", bot.id, "--task", bot.activeTaskId, "--timeout", "30")).status).toBe("needs-user");
       const stuck = await activePath(bot.activeTaskId);
       evidence.push({ bot: bot.name, stuck });
       expect(setupRows(stuck).map((row) => row.tool!.name)).toEqual([
@@ -117,7 +117,7 @@ it("a conversation moved to another model meanwhile is not run again, and its no
   await withSignedOutClaude(async ({ api, control, promptsWith, signIn, activePath, evidence }) => {
     const kai = (await control("new-bot", "--name", "Kai")).bot;
     await control("send", "--bot", kai.id, "--task", kai.activeTaskId, "--text", "Draft the launch plan");
-    expect((await control("wait", "--bot", kai.id, "--task", kai.activeTaskId, "--timeout", "30")).status).toBe("failed");
+    expect((await control("wait", "--bot", kai.id, "--task", kai.activeTaskId, "--timeout", "30")).status).toBe("needs-user");
     const { instances } = await api("GET", "/api/instances") as { instances: any[] };
     const claude = instances.find((instance) => instance.instanceId === "claude");
     const other = claude.models.options.find((option: any) => option.id !== kai.modelSelection.model);
@@ -143,7 +143,7 @@ it("a message refused between two sign-ins a few seconds apart runs again after 
     await signIn();
     await signOut();
     await control("send", "--bot", kai.id, "--task", kai.activeTaskId, "--text", "Draft the launch plan");
-    expect((await control("wait", "--bot", kai.id, "--task", kai.activeTaskId, "--timeout", "30")).status).toBe("failed");
+    expect((await control("wait", "--bot", kai.id, "--task", kai.activeTaskId, "--timeout", "30")).status).toBe("needs-user");
     expect(promptsWith("Draft the launch plan")).toBe(1);
     await signIn();
     evidence.push({ secondsBetweenSignIns: (Date.now() - started) / 1000 });

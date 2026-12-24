@@ -5,7 +5,8 @@ import { FISH_TTS_MODELS, type FishTtsModel } from "../../shared/fish-voice";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, Loader2, Volume2 } from "lucide-react";
 
-import { api, useStore, type Bot, type ConfigStatus } from "@/state/store";
+import { api, type Bot, type ConfigStatus } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useDesktopCapabilities } from "@/components/DesktopCapabilities";
 import { speaker } from "@/lib/tts";
 import { useSpeech } from "@/lib/tts/useSpeech";
@@ -18,7 +19,8 @@ import {
   setRemoteVoiceProvider,
   type RemoteVoiceProvider,
 } from "@/lib/local-voice";
-import { t } from "@/lib/i18n";
+import { intlLocale, t } from "@/lib/i18n";
+import { rankedVoices } from "@/lib/meeting-voices";
 import type { LocaleKey } from "@/locales";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { cn } from "@/lib/cn";
@@ -46,8 +48,8 @@ export function VoiceSettings({
   onPatch: (patch: Partial<Pick<Bot, "voice" | "speakReplies" | "voiceNotes" | "voiceNoteEveryReply">> & { voicePlaybackRate?: number | null }) => void;
   workspaceConfigurationLocked?: boolean;
 }) {
-  const { state, dispatch } = useStore();
-  const tts = state.config?.tts;
+  const tts = useStoreSelector((state) => state.config?.tts);
+  const dispatch = useStoreDispatch();
   const advanced = useAdvancedMode();
 
   const [keyDraft, setKeyDraft] = useState<VoiceKeyDraft>({ provider: null, value: "" });
@@ -58,7 +60,7 @@ export function VoiceSettings({
   const [savingFishModel, setSavingFishModel] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [voices, setVoices] = useState<Array<{ id: string; label: string; description?: string; previewUrl?: string }>>([]);
+  const [voices, setVoices] = useState<Array<{ id: string; label: string; locale?: string; description?: string; previewUrl?: string }>>([]);
   const [loadingVoices, setLoadingVoices] = useState(false);
   const [addingVoice, setAddingVoice] = useState<PickerVoice | null>(null);
   const addGeneration = useRef(0);
@@ -172,7 +174,7 @@ export function VoiceSettings({
     api(`/api/tts/voices${query ? `?${query}` : ""}`)
       .then((r: { voices?: typeof voices; error?: string }) => {
         if (!alive) return;
-        setVoices(r.voices ?? []);
+        setVoices(provider === "system" && !windowsVoices ? rankedVoices(r.voices ?? [], intlLocale()) : r.voices ?? []);
         if (r.error) setError(r.error);
       })
       .catch(() => alive && setVoices([]))
@@ -180,7 +182,7 @@ export function VoiceSettings({
     return () => {
       alive = false;
     };
-  }, [hostConfigured, provider, usesLocalSystem, voiceSearch, pickedVoice]);
+  }, [hostConfigured, provider, usesLocalSystem, voiceSearch, pickedVoice, windowsVoices]);
 
   const chooseDeviceProvider = (next: RemoteVoiceProvider) => {
     setRemoteVoiceProvider(next);
@@ -569,6 +571,7 @@ export function VoiceSettings({
                 {voices.map((v) => (
                   <option key={v.id} value={v.id}>
                     {provider !== "deepseek" ? v.label : v.id === "stella" ? t("voice.deepseek.stella") : v.id === "tide" ? t("voice.deepseek.tide") : v.label}
+                    {(usesLocalSystem || provider === "system") && v.locale ? ` (${v.locale})` : ""}
                   </option>
                 ))}
               </Select>

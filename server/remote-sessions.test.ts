@@ -169,6 +169,7 @@ beforeAll(async () => {
   child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
     cwd: ROOT,
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home,
@@ -214,12 +215,14 @@ describe("before pairing", () => {
     expect(child.exitCode).toBeNull();
   });
 
-  it("describes itself to anyone, but serves nothing else off-machine", async () => {
+  it("describes itself to anyone, without its OS, but serves nothing else off-machine", async () => {
     const descriptor = await call("/.well-known/openmausbot/environment", { headers: remote("10.0.0.1") });
     expect(descriptor.status).toBe(200);
+    expect(descriptor.headers["cache-control"]).toBe("private, no-store");
     expect(descriptor.body.environmentId).toMatch(/^[0-9a-f-]{36}$/);
     expect(descriptor.body.label).toBe("cab mini");
     expect(descriptor.body.version).toBe("9.9.9-test");
+    expect(descriptor.body).not.toHaveProperty("platform");
     // Exact, so a new pre-pairing field has to be added here on purpose.
     expect(descriptor.body.capabilities).toEqual({
       remoteSessions: true,
@@ -234,6 +237,10 @@ describe("before pairing", () => {
       botMove: 1,
       // The same server takes the link its owner's other places make to it, several at once.
       botLink: 3,
+      // Its owner's app can have it link My Cloud itself.
+      botLinkDial: 1,
+      // And its owner can let their other places run commands on it.
+      botLinkCommands: 1,
     });
     const refused = await call("/api/bots", { headers: remote("10.0.0.1") });
     expect(refused.status).toBe(403);
@@ -248,6 +255,7 @@ describe("before pairing", () => {
 
   it("keeps the owner's loopback path untouched", async () => {
     expect((await call("/api/bots")).status).toBe(200);
+    expect((await call("/.well-known/openmausbot/environment")).body).toMatchObject({ label: "cab mini", version: "9.9.9-test", platform: process.platform });
     const me = await call("/api/auth/session");
     expect(me.body).toMatchObject({ kind: "loopback", scopes: ["admin", "client"] });
     const ticket = await call("/api/auth/stream-ticket", { method: "POST" });
@@ -326,6 +334,7 @@ describe("pairing", () => {
 
     const bearer = remote("10.0.0.3", { authorization: `Bearer ${paired.body.token}` });
     expect((await call("/api/bots", { headers: bearer })).status).toBe(200);
+    expect((await call("/.well-known/openmausbot/environment", { headers: bearer })).body).toMatchObject({ version: "9.9.9-test", platform: process.platform });
     const me = await call("/api/auth/session", { headers: bearer });
     expect(me.body).toMatchObject({ kind: "session", via: "bearer", label: "Safari on Mac", scopes: ["admin", "client"] });
 

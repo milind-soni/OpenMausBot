@@ -5,6 +5,7 @@ import { build } from "esbuild";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { shipAboutDocs } from "../server/self-help.ts";
 import { serverLocalePlugin } from "./server-locale-plugin.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -51,12 +52,16 @@ const ENTRY_POINTS = [
   "openmausbot.ts",
   "pair-cli.ts",
   "workspace-backup.worker.ts",
+  "workspace-backup-job.worker.ts",
   // the stall watch's thread (perf/stall-watch.ts)
   "stall-watch.worker.ts",
   // the doctor's check of messages.db once a server listens (doctor/quick-check-thread.ts)
   "doctor-quick-check.worker.ts",
+  // one run of a routine's script, in a thread of its own (routine-script.ts)
+  "routine-script.worker.ts",
   // a Cloud server's backup runs it in the home before it packs the volume (cloud-backup-stage.ts)
   "cloud-backup-db-snapshot.ts",
+  "platform-backup.ts",
   // the container image's entry point
   "server-launcher.ts",
   // Imported directly by the packaged smoke probes.
@@ -216,6 +221,15 @@ copyFileSync(join(server, "model-catalog", "models-dev.snapshot.json"), catalogS
 
 // The starter apps' pages (server/local-apps/starters.ts), read from local-apps/starters/ beside the bundle.
 cpSync(join(server, "local-apps", "starters"), join(outdir, "local-apps", "starters"), { recursive: true });
+
+// Qwen loads this with NODE_OPTIONS=--require before its own code (server/drivers/acp/stdio-write-guard.ts).
+// Copied, not bundled: Node's --require loads CommonJS, and the path has to exist inside the bot box.
+const stdioGuard = join(outdir, "drivers", "acp", "stdio-write-guard.cjs");
+mkdirSync(dirname(stdioGuard), { recursive: true });
+copyFileSync(join(server, "drivers", "acp", "stdio-write-guard.cjs"), stdioGuard);
+
+// The docs pages app_settings about answers from (server/self-help.ts), read from docs/ beside the bundle.
+shipAboutDocs(readFileSync(join(root, "skills", "openmausbot-docs", "SKILL.md"), "utf8"), join(root, "docs"), join(outdir, "docs"));
 
 // Pi loads this through its own jiti and supplies TypeBox. Inline our local
 // policy module so the extension also works without the source checkout;

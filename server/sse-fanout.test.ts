@@ -96,16 +96,22 @@ describe("deliverSseFrame", () => {
   });
 });
 
-it("delivers ephemeral Codex progress to local admin windows", () => {
+it("delivers ephemeral Codex progress only to the caller's own admin app window, local or a signed-in remote browser", () => {
   const window = (overrides: Partial<{ admin: boolean; appWindow: boolean; sessionId: string; pushKey: string }> = {}) => ({
     send: vi.fn(() => true), admin: true, appWindow: true, ...overrides,
   });
-  const local = window();
-  const other = [window({ admin: false }), window({ appWindow: false }), window({ sessionId: "remote" }), window({ pushKey: "companion:phone" })];
   const frame = { kind: "live.codex.progress", callId: "call", text: "Checking the result" } as const;
-  deliverLiveCodexProgress([local, ...other], frame);
+  const local = window();
+  const localOthers = [window({ admin: false }), window({ appWindow: false }), window({ sessionId: "remote" }), window({ pushKey: "companion:phone" })];
+  deliverLiveCodexProgress([local, ...localOthers], frame);
   expect(local.send).toHaveBeenCalledWith("live.codex.progress", JSON.stringify(frame));
-  for (const client of other) expect(client.send).not.toHaveBeenCalled();
+  for (const client of localOthers) expect(client.send).not.toHaveBeenCalled();
+
+  const remote = window({ sessionId: "remote" });
+  const remoteOthers = [window(), window({ sessionId: "another-admin" }), window({ sessionId: "remote", admin: false }), window({ sessionId: "remote", pushKey: "session:remote" })];
+  deliverLiveCodexProgress([remote, ...remoteOthers], frame, "remote");
+  expect(remote.send).toHaveBeenCalledWith("live.codex.progress", JSON.stringify(frame));
+  for (const client of remoteOthers) expect(client.send).not.toHaveBeenCalled();
 });
 
 describe("openSseHeartbeat", () => {
@@ -125,7 +131,13 @@ describe("openSseHeartbeat", () => {
     socket.write("GET /api/events HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n");
     const res = await response;
     res.writeHead(200, { "content-type": "text/event-stream" });
-    res.write(`data: ${"x".repeat(16 * 1024 * 1024)}\n\n`);
+    // Windows' loopback takes in far more unread bytes than Linux's (16 MiB fit there), so write until some stay queued.
+    const chunk = `data: ${"x".repeat(16 * 1024 * 1024)}\n\n`;
+    for (let written = 0; written < 16 && (written === 0 || res.writableLength === 0); written++) {
+      res.write(chunk);
+      await sleep(20);
+    }
+    expect(res.writableLength).toBeGreaterThan(0);
     const errors: Error[] = [];
     const writesAfterEnd: string[] = [];
     const write = res.write.bind(res) as (chunk: string) => boolean;

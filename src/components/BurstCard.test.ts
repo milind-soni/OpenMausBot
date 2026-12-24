@@ -18,7 +18,7 @@ const render = (data: BurstCardData) => renderToStaticMarkup(createElement(Burst
 describe("BurstCard preview", () => {
   it("offers Run, Edit and Cancel, with the plan and a sample of the tasks", () => {
     const markup = render(card());
-    expect(markup).toContain("Burst: Research these companies");
+    expect(markup).toContain("Swarm: Research these companies");
     expect(markup).toContain("20 tasks");
     expect(markup).toContain("10 at once");
     expect(markup).toContain("about 6 min");

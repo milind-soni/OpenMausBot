@@ -179,6 +179,7 @@ export interface VisibilityGroup {
   memberIds: readonly string[];
   section?: string;
   /** "department": the department's own group, which that department's people see (department-access.ts). */
+  peopleOnly?: true;
   defaultKind?: string;
   tasks?: ReadonlyArray<{ threadId: string }>;
   /** The narrowest audience the room has had: a bot leaving never widens it, only an admin's explicit reset. */
@@ -286,8 +287,8 @@ export class VisibleSet {
     if (!group) return false;
     const members = group.memberIds.filter((member) => this.bots.has(member));
     const memberMatch = group.crossDepartment ? members.some((member) => this.bot(member)) : members.every((member) => this.bot(member));
-    // "Everyone" with no bot everyone sees is a room for people alone; any other room without a bot it knows stays hidden.
-    if (members.length === 0 ? group.defaultKind !== "team" || group.memberIds.length > 0 : !memberMatch) return false;
+    const peopleRoom = group.memberIds.length === 0 && (group.defaultKind === "team" || group.peopleOnly);
+    if (members.length === 0 ? !peopleRoom : !memberMatch) return false;
     // A department's own group is its people's: they see every bot in it, whatever the room's older floor says.
     return viewerSees(this.viewer, group.audienceFloor) || (group.defaultKind === "department" && this.department?.member(this.viewer.email, group.section) === true);
   }
@@ -627,6 +628,12 @@ export function frameForMember(payload: Record<string, unknown>, ctx: FrameConte
     }
     case "bot.deleted":
       return seen.bots.delete(str(payload.botId)) ? payload : undefined;
+    case "thread.deleted": {
+      const botId = str(payload.botId);
+      if (!visible.bot(botId)) return undefined;
+      const ids = Array.isArray(payload.threadIds) ? payload.threadIds.filter((id): id is string => typeof id === "string" && !visible.hides(id)) : [];
+      return ids.length > 0 ? { ...payload, threadIds: ids } : undefined;
+    }
     case "group": {
       const group = field("group");
       const id = str(group.id);
@@ -681,6 +688,8 @@ export function frameForMember(payload: Record<string, unknown>, ctx: FrameConte
     }
     case "board.item":
       return visible.group(str(payload.groupId)) && visible.thread(str(payload.threadId)) ? payload : undefined;
+    case "home-widget":
+      return homeWidgetVisible(field("widget"), visible) ? payload : undefined;
     case "config":
     case "routine.deleted":
     case "webhook.deleted":
@@ -705,6 +714,11 @@ export function noteSeen(payload: Record<string, unknown>, seen: StreamSeen): vo
   }
 }
 
+/** A pinned widget shows what its chat holds, so it is shown only to someone who reads that chat. */
+export function homeWidgetVisible(widget: { botId?: unknown; threadId?: unknown }, visible: Pick<VisibleSet, "bot" | "thread">): boolean {
+  return typeof widget.botId === "string" && typeof widget.threadId === "string" && visible.bot(widget.botId) && visible.thread(widget.threadId);
+}
+
 /** A room webhook's attempts preview what it posted there, so it is shown only to someone who sees the room as well as the bot. */
 export function webhookVisible(value: { botId?: unknown; groupId?: unknown }, visible: Pick<VisibleSet, "everything" | "bot" | "group">): boolean {
   if (visible.everything) return true;
@@ -719,14 +733,20 @@ export function routineVisible(value: RoutineRef, visible: VisibleSet): boolean 
   return typeof value.botId === "string" && visible.bot(value.botId);
 }
 
-/** A routine as one person is sent it: without the id of a conversation they may not read (the chat a teammate's
- * routine opened for its results). The same object when nothing is left out. */
-export function routineForViewer<T extends { sourceThreadId?: unknown; resultsThreadId?: unknown }>(routine: T, visible: VisibleSet): T {
-  if (!visible.filtersThreads) return routine;
-  const hidden = (["sourceThreadId", "resultsThreadId"] as const).filter((key) => typeof routine[key] === "string" && visible.hides(routine[key] as string));
-  if (!hidden.length) return routine;
+export function hasHiddenRoutineBots(routine: { botIds?: unknown }, visible: VisibleSet): boolean {
+  return Array.isArray(routine.botIds) && routine.botIds.some((id) => !visible.bot(id));
+}
+
+/** A partial view must never replace the stored assignment list on save. */
+export function routineForViewer<T extends { botIds?: unknown; sourceThreadId?: unknown; resultsThreadId?: unknown }>(routine: T, visible: VisibleSet): T {
+  const hidden = (["sourceThreadId", "resultsThreadId"] as const).filter((key) => visible.filtersThreads && typeof routine[key] === "string" && visible.hides(routine[key] as string));
+  const partial = hasHiddenRoutineBots(routine, visible);
+  if (!partial && !hidden.length) return routine;
   const shown = { ...routine };
   for (const key of hidden) delete shown[key];
+  if (partial && Array.isArray(routine.botIds)) {
+    return { ...shown, botIds: routine.botIds.filter((id) => visible.bot(id)), readOnly: true };
+  }
   return shown;
 }
 

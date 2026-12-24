@@ -1,12 +1,16 @@
 // @vitest-environment happy-dom
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, Fragment, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { ADVANCED_MODE_KEY } from "@/lib/interface-mode";
-import { resetPlaceMovesForTest, type PlaceMoveFacts, type PlaceMoveState, type PlaceMoveView } from "@/lib/place-move";
+import { resetPlaceMovesForTest, usePlaceMoves, type PlaceMoveFacts, type PlaceMoveState, type PlaceMoveView } from "@/lib/place-move";
 import { MovedBotRows } from "./MoveToTeam";
-import { MovedToPlaceRows, PlaceMoveLines, confirmLines, useMoveToPlace } from "./MoveToPlace";
+import { MovedToPlaceRows, confirmLines, useMoveToPlace } from "./MoveToPlace";
+import { RowMoveNote } from "./MoveTo";
+/** Each move's quiet line, as a row draws it when it has no second line of its own. */
+const Notes = () => createElement(Fragment, null, ...usePlaceMoves().moves.map((move) => createElement(RowMoveNote, { key: move.bot.id, move, shown: false })));
+
 
 let container: HTMLDivElement, root: Root;
 const MINI = { key: "s0a1b2c3d", name: "Mac mini" };
@@ -93,8 +97,8 @@ it("with the switch off, or in a browser, nothing shows", async () => {
   expect(all("[data-item]")).toEqual([]);
   delete (window as { ogb?: unknown }).ogb;
   resetPlaceMovesForTest();
-  await act(async () => root.render(createElement(PlaceMoveLines)));
-  expect(q("[data-place-move-line]")).toBeNull();
+  await act(async () => root.render(createElement(Notes)));
+  expect(q("[data-row-move-note]")).toBeNull();
 });
 
 it("a refusal from main is said in the confirm, which stays open", async () => {
@@ -105,49 +109,46 @@ it("a refusal from main is said in the confirm, which stays open", async () => {
   expect(q("[data-place-move-confirm] [role=alert]")!.textContent).toBe("Garage has other people on it, so bots don't move there.");
 });
 
-it("the line says how the move goes, with Cancel until its switch and none after", async () => {
+it("the line says how the move goes, with Cancel until its switch and none after, and nothing once it lives there", async () => {
   const lines = async (moves: PlaceMoveView[]) => {
     state.now = { on: true, places: [], moves };
     resetPlaceMovesForTest();
-    await act(async () => root.render(createElement(PlaceMoveLines)));
+    await act(async () => root.render(createElement(Notes)));
     await act(async () => {});
     await act(async () => window.dispatchEvent(new Event("focus")));
     await act(async () => {});
   };
   await lines([view({ progress: { done: 2, total: 5 } })]);
-  expect(q("[data-place-move-text]")!.textContent).toBe("Moving Rover to Mac mini… 40%");
-  expect(q("[data-place-move-cancel]")!.textContent).toBe("Cancel move");
-  await click(q("[data-place-move-cancel]"));
+  expect(q("[data-row-move-line]")!.textContent).toBe("Moving Rover to Mac mini… 40%");
+  expect(q("[data-row-move-cancel]")!.textContent).toBe("Cancel move");
+  await click(q("[data-row-move-cancel]"));
   expect(page.cancel).toHaveBeenCalledWith("rover");
   await lines([view({ step: "freeze" })]);
-  expect(q("[data-place-move-text]")!.textContent).toBe("Waiting for Rover to finish…");
-  expect(q("[data-place-move-cancel]")).toBeTruthy();
+  expect(q("[data-row-move-line]")!.textContent).toBe("Waiting for Rover to finish…");
+  expect(q("[data-row-move-cancel]")).toBeTruthy();
   await lines([view({ state: "finishing", step: "switch", cancel: false })]);
-  expect(q("[data-place-move-text]")!.textContent).toBe("Finishing Rover's move to Mac mini…");
-  expect(q("[data-place-move-cancel]")).toBeNull();
+  expect(q("[data-row-move-line]")!.textContent).toBe("Finishing Rover's move to Mac mini…");
+  expect(q("[data-row-move-cancel]")).toBeNull();
   await lines([view({ state: "done", step: "done", cancel: false })]);
-  expect(q("[data-place-move-text]")!.textContent).toBe("Rover lives on Mac mini now.");
-  expect(q("[data-place-move-cancel]")).toBeNull();
-  await click(q("[data-place-move-close]"));
-  expect(page.seen).toHaveBeenCalledWith("rover");
+  expect(q("[data-row-move-note]"), "the row the bot leaves says where it lives").toBeNull();
 });
 
 it("a move that failed says what happened and what to do, with Try again, Cancel move and the detail to copy", async () => {
   state.now = { on: true, places: [], moves: [view({ state: "failed", error: "Rover couldn't move to Mac mini yet. It's still here and working. It tries again by itself.", code: "failed", detail: "fetch failed" }),
     view({ bot: { id: "big", name: "Big" }, state: "refused", code: "tooBig", error: "Big has 12 GB to carry (files, chat attachments and memory). A move carries up to 5 GB. Remove some files from its folder, then try again." })] };
-  await act(async () => root.render(createElement(PlaceMoveLines)));
+  await act(async () => root.render(createElement(Notes)));
   await act(async () => {});
-  const [failed, refused] = all("[data-place-move-line]");
-  expect(failed!.dataset.placeMoveLine).toBe("failed");
-  expect(failed!.querySelector("[data-place-move-text]")!.textContent).toContain("It's still here and working.");
-  expect(failed!.querySelector("[data-place-move-retry]")!.textContent).toBe("Try again");
-  expect(failed!.querySelector("[data-place-move-copy]")!.textContent).toBe("Copy details");
-  expect(failed!.querySelector("[data-place-move-cancel]")!.textContent).toBe("Cancel move");
-  await click(failed!.querySelector<HTMLElement>("[data-place-move-retry]"));
+  const [failed, refused] = all("[data-row-move-note]");
+  expect(failed!.dataset.rowMoveNote).toBe("failed");
+  expect(failed!.querySelector("[data-row-move-line]")!.textContent).toContain("It's still here and working.");
+  expect(failed!.querySelector("[data-row-move-retry]")!.textContent).toBe("Try again");
+  expect(failed!.querySelector("[data-row-move-copy]")!.textContent).toBe("Copy details");
+  expect(failed!.querySelector("[data-row-move-cancel]")!.textContent).toBe("Cancel move");
+  await click(failed!.querySelector<HTMLElement>("[data-row-move-retry]"));
   expect(page.retry).toHaveBeenCalled();
-  expect(refused!.querySelector("[data-place-move-text]")!.textContent).toContain("A move carries up to 5 GB.");
-  expect(refused!.querySelector("[data-place-move-retry]")).toBeNull();
-  expect(refused!.querySelector("[data-place-move-cancel]")!.textContent).toBe("Close");
+  expect(refused!.querySelector("[data-row-move-line]")!.textContent).toContain("A move carries up to 5 GB.");
+  expect(refused!.querySelector("[data-row-move-retry]")).toBeNull();
+  expect(refused!.querySelector("[data-row-move-cancel]")!.textContent).toBe("Close");
 });
 
 it("a bot that moved to a server leaves a row that says where it lives and opens that place; other bots leave none", async () => {
