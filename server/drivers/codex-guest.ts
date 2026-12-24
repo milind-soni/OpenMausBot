@@ -1,4 +1,4 @@
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -35,10 +35,17 @@ const isFile = (path: string) => {
 const MAX_PERSONAL_SKILL_DEPTH = 6;
 const skillFilesIn = (root: string): string[] => {
   const found: string[] = [];
+  const ancestors = new Set<string>();
   const walk = (dir: string, depth: number) => {
     if (depth > MAX_PERSONAL_SKILL_DEPTH) return;
     let entries: string[];
-    try { entries = readdirSync(dir); } catch { return; }
+    let path: string;
+    try {
+      path = realpathSync(dir);
+      if (ancestors.has(path)) return;
+      entries = readdirSync(dir);
+    } catch { return; }
+    ancestors.add(path);
     const skill = join(dir, "SKILL.md");
     if (isFile(skill)) found.push(skill);
     for (const name of entries) {
@@ -48,6 +55,7 @@ const skillFilesIn = (root: string): string[] => {
         if (statSync(child).isDirectory()) walk(child, depth + 1);
       } catch {}
     }
+    ancestors.delete(path);
   };
   walk(root, 0);
   return found;

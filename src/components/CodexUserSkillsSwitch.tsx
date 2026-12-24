@@ -13,6 +13,8 @@ export function CodexUserSkillsSwitch() {
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
 
+  if (!config) return null;
+
   const toggle = async () => {
     if (saving) return;
     setSaving(true);
