@@ -249,7 +249,6 @@ export class LimitFailovers {
   }
 }
 
-/** Schedules one unref'd timer to restore idle failover threads at the next known reset or hold expiry. */
 export class PendingProviderChanges extends Set<string> {
   readonly #settled: () => void;
   constructor(settled: () => void) { super(); this.#settled = settled; }
@@ -261,6 +260,7 @@ export class PendingProviderChanges extends Set<string> {
   }
 }
 
+/** Schedules one unref'd timer to restore idle failover threads at the next known reset or hold expiry. */
 export function createFailoverRestoreScheduler(deps: { restoreReady: () => number; nextResetAt: () => number | null; now?: () => number }) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const schedule = (delayMs?: number): void => {
