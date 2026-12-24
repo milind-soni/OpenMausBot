@@ -4,6 +4,7 @@ import type { ModelCatalog, TextGenerationOptions, TextGenerationUsage } from ".
 import type { BoxSpawnOptions, killCliTree, spawnCli } from "../../procs.ts";
 import { acpModelOption, acpVariantOption } from "./config-options.ts";
 import type { AcpSupport } from "./core.ts";
+import { promptTokenUsage } from "./prompt-usage.ts";
 
 export const BACKGROUND_TEXT_TIMEOUT_MS = 120_000;
 export const BACKGROUND_TEXT_MAX_CHARS = 200_000;
@@ -290,8 +291,15 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
       const result = await request("session/prompt", { sessionId, prompt: [{ type: "text", text: input.prompt }] });
       const reported = result?.usage ?? result?._meta ?? {};
       const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined);
-      if (count(reported.inputTokens) !== undefined || count(reported.outputTokens) !== undefined) {
-        usage = { model: model ?? input.defaultModel, input: count(reported.inputTokens), output: count(reported.outputTokens) };
+      const hasInput = count(reported.inputTokens) !== undefined, hasOutput = count(reported.outputTokens) !== undefined;
+      const tokens = hasInput || hasOutput ? promptTokenUsage(result) : null;
+      if (tokens) {
+        usage = {
+          model: model ?? input.defaultModel,
+          input: hasInput ? count(tokens.input) ?? count(reported.inputTokens) : undefined,
+          output: hasOutput ? tokens.output : undefined,
+          ...(hasInput && count(tokens.input) !== undefined && count(tokens.cachedInput) !== undefined ? { cachedInput: tokens.cachedInput } : {}),
+        };
       }
       if (result?.stopReason !== "end_turn") throw new Error(`${name} background call stopped: ${String(result?.stopReason ?? "unknown")}`);
       finish();
