@@ -93,7 +93,7 @@ const APPROVED_OIDC_JOBS = new Set(["npm-package.yml:publish-npm", "mausbot-sdk.
  * environment, not the ref, so the environment (limited to release tags, approved by the owner) is what keeps a copy of
  * the workflow on a branch from publishing.
  */
-const OIDC_ENVIRONMENTS: Record<string, string> = { "mausbot-sdk.yml:publish": "npm-sdk" };
+const OIDC_ENVIRONMENTS: Record<string, string> = { "npm-package.yml:publish-npm": "npm-release", "mausbot-sdk.yml:publish": "npm-sdk" };
 
 /** What a scope lets a job do, so a grant can be matched against the step that uses it. Only scopes whose use is
  * visible in the step's own text can be checked; the rest are left to the agreed list above. The publishing patterns
@@ -197,5 +197,15 @@ describe("what a workflow may do with the token", () => {
       const named = document?.jobs?.[job]?.environment;
       expect(typeof named === "object" && named ? (named as { name?: unknown }).name : named, `${key} must run in environment ${environment}`).toBe(environment);
     }
+  });
+
+  it("every job that holds id-token: write also waits on an environment", () => {
+    for (const key of APPROVED_OIDC_JOBS) expect(OIDC_ENVIRONMENTS[key], `${key} holds id-token: write, so it must name a GitHub environment`).toBeDefined();
+  });
+
+  it("the npm tracker package's publish job checks the tagged commit is on main", () => {
+    const document = parse(textOf("npm-package.yml")) as { jobs?: Record<string, { steps?: Array<{ name?: string; run?: string }> }> } | null;
+    const steps = document?.jobs?.["pack-and-prove"]?.steps ?? [];
+    expect(steps.some((step) => /compare\/main\.\.\.\$GITHUB_SHA|is on main/.test(step.run ?? ""))).toBe(true);
   });
 });
