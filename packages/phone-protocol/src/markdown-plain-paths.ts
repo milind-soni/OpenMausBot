@@ -24,8 +24,19 @@ const PROSE_PATH = new RegExp(
   ].join("|"),
   "g",
 );
-// In backticks the whole span is the path, so spaces are allowed and no extension is needed.
-const CODE_PATH = /^(?:\/(?:[^\s/][^/]*\/)+[^/]+|[A-Za-z]:\\(?:[^\\]+\\?)+|\\\\[^\\]+(?:\\[^\\]+)+)$/;
+// In backticks the whole span is the path, so spaces are allowed and no extension is needed. A relative path needs a
+// directory component; the server resolves it against the thread's roots and its containment check authorizes it, so a
+// miss stays a dead link, never a file outside those roots.
+const CODE_PATH = new RegExp(
+  [
+    String.raw`\/(?:[^\s/][^/]*\/)+[^/]+`,
+    String.raw`[A-Za-z]:\\(?:[^\\]+\\?)+`,
+    String.raw`\\\\[^\\]+(?:\\[^\\]+)+`,
+    String.raw`[^\s/]+(?:\/[^\s/]+)*\/`,
+    String.raw`[^\s/]+(?:\/[^\s/]+)*\/[^\s/.]*\.[A-Za-z0-9]{1,10}`,
+  ].join("|"),
+);
+const CODE_PATH_PATTERN = new RegExp(`^(?:${CODE_PATH.source})$`);
 
 /** Removes Markdown's backslash escapes, the one decoding a plain path's text goes through. */
 const unescape = (raw: string): string => raw.replace(/\\([!-/:-@[-`{-~])/g, "$1");
@@ -61,7 +72,7 @@ export function linkPlainPaths(tree: object, source: string): void {
       if (SKIP.has(child.type)) return [child];
       if (child.type === "inlineCode") {
         const path = child.value?.trim() ?? "";
-        return CODE_PATH.test(path) ? [{ type: "link", url: path, children: [child] }] : [child];
+        return CODE_PATH_PATTERN.test(path) ? [{ type: "link", url: path, children: [child] }] : [child];
       }
       if (child.type === "text") return splitText(child, source);
       visit(child);
