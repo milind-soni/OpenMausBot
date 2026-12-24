@@ -225,6 +225,15 @@ describe("LimitFailovers", () => {
     expect(out.failovers.restore("scout", "t")).toBe(false);
   });
 
+  it("restores idle threads when the reset clock releases their engine", () => {
+    const f = fixture();
+    f.failovers.record({ botId: "scout", threadId: "idle", from, to, resetsAt: NOW + HOUR, at: NOW });
+    f.at(NOW + HOUR + 1);
+    expect(f.failovers.restoreAll()).toBe(1);
+    expect(f.switched).toEqual([expect.objectContaining({ threadId: "idle", from, to })]);
+    expect(f.failovers.list()).toEqual([]);
+  });
+
   it("shortens a failover with no known reset when the hour its engine was held for ends early", () => {
     const f = fixture();
     f.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: null, at: NOW });

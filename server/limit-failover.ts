@@ -168,6 +168,16 @@ export class LimitFailovers {
     return true;
   }
 
+  /** Restore every remembered thread whose engine is ready again. Idle and completed threads have no later turn to
+   * trigger restore(), so reset-clock callbacks use this to update their stored model immediately. */
+  restoreAll(): number {
+    let restored = 0;
+    for (const row of [...this.rows]) {
+      if (this.restore(row.botId, row.threadId)) restored++;
+    }
+    return restored;
+  }
+
   /** `engine`'s hold ended before the reset it named (fresh usage showed room, a turn on it worked, Try again now): the
    * conversations waiting on that same reset, or on the hour a refusal naming none holds it, go back at their next turn
    * instead. `model`, when the hold that ended names one, links each row to that hold: a conversation that moved later
