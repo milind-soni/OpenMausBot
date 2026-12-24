@@ -79,6 +79,16 @@ describe("TurnWatchdog", () => {
     expect(stalls).toHaveLength(0);
   });
 
+  it("a subagent update counts as progress, without becoming a parent tool", () => {
+    const { dog, stalls, tick } = rig();
+    dog.watch("t1", "bot1");
+    tick(STALL - 1);
+    dog.observe({ ...base, type: "subagent.updated", agentId: "task-1" });
+    tick(STALL - 1);
+    dog.sweep();
+    expect(stalls).toHaveLength(0);
+  });
+
   it("never stalls a turn waiting on a human while its engine may still run it, however long they take", () => {
     const engines: Array<[string, Pick<ProviderAdapter, "enginePid"> | undefined]> = [
       ["no engine known", undefined],
@@ -612,7 +622,7 @@ describe("the stall handler", () => {
       RoomTurnStallRegistry: class { stall() {} },
       TurnStops, stoppedTurnOutcome, reportsToRequester: () => true, stallLimitMs, ENGINE_EXIT_STALL_MS,
       TurnWatchdog: class { options: unknown; constructor(options: { onStall: (turn: WatchedTurn) => void }) { this.options = options; } },
-      store: { messagesFor: () => messages, activePath: () => messages, appendMessage() {} },
+      store: { messagesFor: () => messages, activePath: () => messages, appendMessage: () => ({ id: "stall-row" }) },
       turnResourceOwners: new Map(), directTurnGenerationByThread: new Map([["t1", "gen-1"]]), directRequestOwners: new Map(),
       localVmThreadTargets: new Map(), liveTurnByThread: new Map([["t1", "turn-1"]]), turnUsage: new Map(), turnContext: new Map(),
       cancelDirectTurnDispatch() {}, revokeInternalCapabilitiesForThread() {}, repeats: { settle() {} },
@@ -625,8 +635,27 @@ describe("the stall handler", () => {
       engineMemory,
     });
     vm.runInContext(code, context, { filename: "index.ts (stall handler fixture)" });
+    context.turnMountedMcp = { release: vi.fn() };
     return { context, settled, delegations };
   }
+
+  it.each([false, true])("releases only the stalled engine after interruption (replacement %s)", (replaced) => {
+    const { context } = load();
+    let release!: () => void;
+    context.setTimeout = (callback: () => void) => { release = callback; return {}; };
+    context.runningTurnEngines = new Map([["t1", "gateway"]]);
+    context.goalTurns = { hasUnboundDiscarded: () => false };
+    context.store.groupByThread = () => undefined;
+    context.store.bot = () => undefined;
+    context.groupSpeakers = new Map();
+    context.forgetTurnCheckpoint = () => {};
+    context.releaseTurnResources = () => {};
+    context.watchdog.options.onStall({ threadId: "t1", botId: "eli" }, 20 * 60_000, "silent");
+    expect(context.runningTurnEngines.get("t1")).toBe("gateway");
+    if (replaced) context.directTurnGenerationByThread.set("t1", "gen-2");
+    release();
+    expect(context.runningTurnEngines.has("t1")).toBe(replaced);
+  });
 
   it("tells a stalled turn's requester why it stopped and what it did", () => {
     const { context, settled, delegations } = load();
@@ -640,6 +669,21 @@ describe("the stall handler", () => {
     const { context, settled } = load();
     context.watchdog.options.onStall({ threadId: "t1", botId: "eli" }, 120 * 60_000, "silent");
     expect(settled[0]!.text).toMatch(/^No activity for 120 minutes — the turn was stopped\. Before it stopped/);
+  });
+
+  it.each([
+    { name: "no pending work", changes: {}, eligible: true },
+    { name: "a running tool", changes: { runningTools: new Map([["tool", { startedAt: 1 }]]) }, eligible: false },
+    { name: "a pending approval", changes: { waitingOnHuman: true }, eligible: false },
+    { name: "a computer wait", changes: { waitingOnComputer: true }, eligible: false },
+    { name: "missing tool state", changes: { runningTools: undefined }, eligible: false },
+  ])("checks for $name before considering engine recovery", ({ changes, eligible }) => {
+    const { context } = load();
+    const settle = vi.fn();
+    context.settleDirectFollowup = settle;
+    const turn = { threadId: "t1", botId: "eli", runningTools: new Map(), waitingOnHuman: false, waitingOnComputer: false, ...changes };
+    context.watchdog.options.onStall(turn, ENGINE_EXIT_STALL_MS, "engine-exited");
+    expect(settle).toHaveBeenCalledWith("gen-1", expect.objectContaining({ cleanEngineExit: eligible, stallNoticeId: "stall-row" }));
   });
 
   it("says the engine's process ended when the turn was stopped for that", () => {
@@ -739,5 +783,25 @@ describe("a turn the crash guard stops", () => {
     expect(dog.fail("never")).toBe(false);
     expect(stalls).toEqual([["t1", "server-error"]]);
     expect(dog.watching("t2")).toBe(true);
+  });
+});
+
+describe("room engine cleanup without a terminal event", () => {
+  it.each(["current", "replacement", "setup"])("releases only the dispatched owner's engine (%s)", (state) => {
+    const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+    const start = source.indexOf("const releaseRoomVmLease =");
+    const end = source.indexOf("let roomOutcome:", start);
+    const instance = { instanceId: "gateway" };
+    const runningTurnEngines = new Map([["room", instance]]);
+    const resourceOwner = { generation: "original" };
+    const turnResourceOwners = new Map([["room", state === "replacement" ? { generation: "next" } : resourceOwner]]);
+    const code = ts.transpileModule(source.slice(start, end) + "\nreleaseRoomVmLease();",
+      { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    vm.runInNewContext(code, {
+      threadId: "room", instance, resourceOwner, turnResourceOwners, runningTurnEngines,
+      roomVmTarget: null, roomScreenBotId: null, roomVpsBotId: null,
+      providerDispatched: state !== "setup", releaseTurnResources: vi.fn(),
+    });
+    expect(runningTurnEngines.has("room")).toBe(state !== "current");
   });
 });

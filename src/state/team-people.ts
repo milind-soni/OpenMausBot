@@ -14,7 +14,7 @@ import { readSessionState } from "@/lib/session";
  * here now (shared/team-presence.ts). */
 export interface TeamPerson extends PersonPresence { email: string; name: string; role: string; you?: true; pictureUrl?: string }
 /** `presence`: the server says who is here; an older one does not, and nothing about it shows. */
-export interface TeamPeople { people: TeamPerson[]; me: TeamPerson | null; admin: boolean; needsYou: NeedsYouItem[]; presence?: boolean }
+export interface TeamPeople { directMessages?: boolean; people: TeamPerson[]; me: TeamPerson | null; admin: boolean; needsYou: NeedsYouItem[]; presence?: boolean }
 
 let snapshot: TeamPeople | null = null;
 const listeners = new Set<() => void>();
@@ -110,9 +110,9 @@ export function askingWhom(bot: { createdBy?: string; reportsTo?: string }, task
 }
 
 async function loadPeople(): Promise<Omit<TeamPeople, "admin" | "needsYou">> {
-  const answer = await api<{ people?: TeamPerson[] }>("/api/team/people", { background: true });
+  const answer = await api<{ people?: TeamPerson[]; directMessages?: boolean }>("/api/team/people", { background: true });
   const people = Array.isArray(answer?.people) ? answer.people : [];
-  return { people, me: people.find((person) => person.you) ?? null, presence: people.some((person) => typeof person.here === "boolean") };
+  return { ...(answer.directMessages ? { directMessages: true } : {}), people, me: people.find((person) => person.you) ?? null, presence: people.some((person) => typeof person.here === "boolean") };
 }
 const adminOf = (session: Awaited<ReturnType<typeof readSessionState>>) => session.kind === "session" ? session.scopes.includes("admin") : session.kind === "loopback";
 async function loadNeedsYou(): Promise<NeedsYouItem[]> {
@@ -133,9 +133,14 @@ export function refreshNeedsYou(): void {
 type VersionedBot = { id: string; reportsTo?: string; activity?: string; tasks?: ReadonlyArray<{ activity?: string; unread?: boolean; openAsks?: number }> };
 /** Changes whenever something may have reached or left this person's Needs you: an owner, a bot's work, a conversation
  * read or not, an ask in their inbox answered or closed, a notification. */
-export function needsYouVersion(bots: readonly VersionedBot[], groups: ReadonlyArray<{ unread?: boolean }>, notifications: ReadonlyArray<{ read: boolean }>): string {
+export function needsYouVersion(
+  bots: readonly VersionedBot[],
+  groups: ReadonlyArray<{ unread?: boolean; tasks?: ReadonlyArray<{ activity?: string }> }>,
+  notifications: ReadonlyArray<{ read: boolean }>,
+): string {
   const bot = (one: VersionedBot) => `${one.id}:${one.reportsTo ?? ""}:${one.activity ?? ""}:${(one.tasks ?? []).filter((task) => task.activity === "waiting-on-you").length}:${(one.tasks ?? []).filter((task) => task.unread).length}:${openAsksOf(one)}`;
-  return `${bots.map(bot).join("|")}|${groups.filter((group) => group.unread).length}|${notifications.length}:${notifications.filter((entry) => !entry.read).length}`;
+  const groupWaiting = groups.reduce((sum, group) => sum + (group.tasks ?? []).filter((task) => task.activity === "waiting-on-you").length, 0);
+  return `${bots.map(bot).join("|")}|${groups.filter((group) => group.unread).length}:${groupWaiting}|${notifications.length}:${notifications.filter((entry) => !entry.read).length}`;
 }
 
 let peopleTimer: ReturnType<typeof setTimeout> | null = null;

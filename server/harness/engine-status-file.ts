@@ -78,7 +78,7 @@ export function snapshotFrom(value: unknown): ProviderSnapshot | null {
     ...(signedInAs ? { account: signedInAs } : {}),
     ...(text(raw.version) || raw.version === null ? { version: raw.version } : {}),
     ...(update ? { update: { ...update, ...(skipServerInstall ? { serverInstall: false as const } : {}) } } : {}),
-    ...(raw.billing === "metered" || raw.billing === "subscription" ? { billing: raw.billing } : {}),
+    ...(raw.billing === "metered" || raw.billing === "subscription" || raw.billing === "local" ? { billing: raw.billing } : {}),
     ...(warning ? { warning } : {}),
   };
 }

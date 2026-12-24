@@ -32,8 +32,6 @@ export interface MeetingRouteDeps {
   /** The run is at Full access (a room's delegated level included). */
   sendsFreely(botId: string, threadId: string): boolean;
   outbound: () => Pick<OutboundHold, "hold" | "beforeDispatch">;
-  /** Text written by people outside reaches this conversation. */
-  markOutside(threadId: string): void;
   folder(botId: string, threadId: string): string | null;
   /** The notes card, then the transcript file as an attachment under it. */
   postNotes(threadId: string, bot: OutboundHoldBot, card: WidgetRoot, transcriptPath: string, name: string): Promise<string | null>;
@@ -89,7 +87,6 @@ export function createMeetingRoutes(deps: MeetingRouteDeps) {
             : record.phase === "lobby" ? "waiting to be let in" : "joining";
         const head = `meeting_id ${record.id} (${MEETING_PLATFORM_NAMES[record.platform]}): ${state}. Attendees seen: ${record.attendees.join(", ") || "none yet"}.`;
         if (!status.total) return { status: 200, text: `${head} No transcript yet.` };
-        deps.markOutside(ctx.threadId);
         const text = transcriptText(status.lines, record.joinedAt ?? record.createdAt);
         return { status: 200, text: `${head} Transcript page ${status.page} of ${status.pages} (${status.total} lines):\n${recordsText("the meeting transcript, written by its participants", text, 60_000)}` };
       }

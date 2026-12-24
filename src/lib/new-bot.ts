@@ -1,4 +1,4 @@
-import type { NewBotDefaults } from "../../shared/new-bot-defaults";
+import { templateModel, type NewBotDefaults } from "../../shared/new-bot-defaults";
 import { api, type Action, type Bot, type ModelSelection } from "@/state/store";
 import { teamChats } from "@/state/team-chats";
 import { setTeamSide } from "@/state/team-side";
@@ -17,7 +17,11 @@ export interface BotDefaultsAnswer { defaults: NewBotDefaults; modelSelection: M
 export function startingTemplate(answer: BotDefaultsAnswer, named: boolean): NewBotDefaults {
   const template = structuredClone(answer.defaults);
   const selection = template.profile.modelSelection;
-  if (!selection || (selection.instanceId === "" && selection.model === "")) template.profile.modelSelection = answer.modelSelection;
+  if (!selection || (selection.instanceId === "" && selection.model === "")) template.profile.modelSelection = named ? answer.modelSelection : templateModel(answer.modelSelection);
+  else if (named && answer.modelSelection.effort === "persistent" && selection.effort === undefined && selection.variant === undefined
+    && selection.instanceId === answer.modelSelection.instanceId && selection.model === answer.modelSelection.model) {
+    template.profile.modelSelection = answer.modelSelection;
+  }
   if (named) template.profile.name = template.profile.name?.trim() || answer.suggestedName;
   return template;
 }

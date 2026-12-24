@@ -2,6 +2,7 @@
 // the harness sends each clip to Fish Audio. It speaks the same five-method contract as window.ogb's speech bridge.
 import { api, ApiError } from "@/state/api";
 import { t } from "./i18n";
+import { chosenMicrophoneMissing, openMicrophone } from "./microphone";
 import { createScreenWake } from "./screen-wake";
 
 /** `maxMs`: the longest one manual recording runs before it is heard; call turns keep their own cap. */
@@ -147,6 +148,7 @@ function teardown() {
 
 function micFailure(error: unknown): End {
   const name = (error as { name?: string } | null)?.name;
+  if (chosenMicrophoneMissing(error)) return { code: 1, reason: "microphone-missing", message: t("voice.microphone.missing") };
   if (name === "NotAllowedError") return { code: 1, reason: "microphone-blocked", message: t("call.live.micBlocked") };
   if (name === "NotFoundError") return { code: 1, reason: "microphone-missing", message: t("call.live.micMissing") };
   return { code: 1, reason: "microphone-failed" };
@@ -197,9 +199,7 @@ export const fishSpeech: SpeechBridge = {
     let stream: MediaStream | undefined;
     let mic: Mic;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      stream = await openMicrophone((audio) => navigator.mediaDevices.getUserMedia({ audio }));
       const context = new AudioContext({ sampleRate: SAMPLE_RATE });
       mic = { stream, context, source: context.createMediaStreamSource(stream), processor: context.createScriptProcessor(FRAME_SAMPLES, 1, 1) };
     } catch (error) {

@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import { augmentedPath, resolveCliSpawn } from "./env-path.ts";
 import { workspacePreparationDockerfile } from "./container-workspace.ts";
@@ -32,7 +32,8 @@ import {
   type DockerHardeningConfig,
   type HostUser,
 } from "./container-isolation.ts";
-import { engineHostPath } from "./container-host-path.ts";
+import { desktopFolders, type DesktopFolder } from "./local-vm-folders.ts";
+import { engineHostPath, sameWorkspaceSource, sameWslWindowsWorkspaceSource } from "./container-host-path.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { runtimeHealthy } from "./container-runtime-probe.ts";
 import { canProbeLocalVmDesktop } from "./local-vm-availability.ts";
@@ -570,7 +571,8 @@ export async function containerComputerStatus(
         normalizeImageId(detail?.Image) === status.image_id;
       status.managed = containerOwnershipLabelsMatch(detail?.Config?.Labels, target);
       if (status.managed) raisePidsLimit(target.containerName, detail?.HostConfig?.PidsLimit, runner.bind(null, status.runtime));
-      const mountSafe = dockerWorkspaceMountIsSafe(detail?.Mounts, platform, engineHostPath(target.workspaceDir));
+      const folders = await desktopFolders(target, status.runtime, runner).catch(() => null);
+      const mountSafe = folders && dockerWorkspaceMountIsSafe(detail?.Mounts, platform, engineHostPath(target.workspaceDir), folders);
       status.persistence = mountSafe ? "durable" : "unsafe";
       status.security = (
         status.runtime === "podman"
@@ -689,45 +691,22 @@ function appleViewerPort(
   return Number.isInteger(raw) && Number(raw) > 0 && Number(raw) <= 65_535 ? Number(raw) : fallback;
 }
 
-function sameWorkspaceSource(
-  source: string | undefined,
-  platform: NodeJS.Platform,
-  expectedWorkspace: string,
-): boolean {
-  if (!source) return false;
-  const actual = resolve(source);
-  const expected = resolve(expectedWorkspace);
-  return platform === "win32" ? actual.toLowerCase() === expected.toLowerCase() : actual === expected;
-}
-
-/**
- * Podman Machine and Rancher Desktop (dockerd) expose a Windows bind source through its WSL mount path;
- * accept only the exact translation, ignoring slash style, doubled slashes and a trailing slash.
- */
-function sameWslWindowsWorkspaceSource(source: string | undefined, expectedWorkspace: string): boolean {
-  if (!source) return false;
-  const match = expectedWorkspace.match(/^([A-Za-z]):[\\/](.+)$/);
-  if (!match) return false;
-  const tidy = (path: string) => path.replaceAll("\\", "/").replace(/\/{2,}/g, "/").replace(/\/+$/, "").toLowerCase();
-  return tidy(source) === tidy(`/mnt/${match[1]}/${match[2]}`);
-}
-
 export function dockerWorkspaceMountIsSafe(
   mounts:
     | Array<{ Type?: string; Source?: string; Destination?: string; RW?: boolean }>
     | undefined,
   platform: NodeJS.Platform,
   expectedWorkspace: string,
+  folders: DesktopFolder[] = [],
 ): boolean {
-  const sourceMatches = sameWorkspaceSource(mounts?.[0]?.Source, platform, expectedWorkspace) ||
-    (platform === "win32" && sameWslWindowsWorkspaceSource(mounts?.[0]?.Source, expectedWorkspace));
-  return Boolean(
-    mounts?.length === 1 &&
-      mounts[0]?.Type === "bind" &&
-      sourceMatches &&
-      mounts[0]?.Destination === VM_WORKSPACE_GUEST &&
-      mounts[0]?.RW !== false,
-  );
+  if (!mounts || mounts.length !== folders.length + 1) return false;
+  const matches = (source: string | undefined, expected: string) =>
+    sameWorkspaceSource(source, platform, expected) ||
+    (platform === "win32" && sameWslWindowsWorkspaceSource(source, expected));
+  const workspace = mounts.find(m => m.Destination === VM_WORKSPACE_GUEST);
+  return workspace?.Type === "bind" && workspace.RW !== false && matches(workspace.Source, expectedWorkspace) &&
+    folders.every(folder => mounts.some(m => m.Destination === folder.destination &&
+      m.Type === "bind" && m.RW === folder.editable && matches(m.Source, folder.path)));
 }
 
 function appleWorkspaceMountIsSafe(
@@ -749,6 +728,7 @@ export function containerRunArgs(
   password = "CHANGE_ME",
   target: LocalVmTarget = SHARED_LOCAL_VM_TARGET,
   desktop: DesktopRunOptions = { platform: process.platform, resources: DEFAULT_DESKTOP_RESOURCES, hostUser: null },
+  folders: DesktopFolder[] = [],
 ): string[] {
   if (runtime === "container" && target.key !== SHARED_LOCAL_VM_TARGET.key) {
     throw new Error("Per-bot Local VMs require Docker or Podman because Apple container requires a fixed host port");
@@ -800,6 +780,10 @@ export function containerRunArgs(
     runtime === "podman"
       ? `type=bind,source=${engineHostPath(target.workspaceDir)},target=${VM_WORKSPACE_GUEST},relabel=private`
       : `type=bind,source=${engineHostPath(target.workspaceDir)},target=${VM_WORKSPACE_GUEST}`,
+    ...folders.flatMap(folder => [
+      "--mount",
+      `type=bind,source=${folder.path},target=${folder.destination},bind-recursive=disabled${folder.editable ? "" : ",readonly"}`,
+    ]),
     "-e",
     `VNC_PW=${password}`,
     "-p",
@@ -885,17 +869,24 @@ export async function containerComputerAction(
     if (action === "start" && runtime !== "container") {
       await applyResourcesBeforeStart(target.containerName, resources, (args, timeoutMs) => runner(runtime, args, timeoutMs));
     }
+    const folders = action === "run" ? await desktopFolders(target, runtime, runner) : [];
     const args =
       action === "run"
         ? containerRunArgs(runtime, randomBytes(6).toString("base64url"), target, {
           platform,
           resources,
           hostUser: currentHostUser(platform),
-        })
+        }, folders)
         : action === "remove"
           ? ["rm", runtime === "container" ? "--force" : "-f", target.containerName]
           : [action, target.containerName];
-    await runner(runtime, args, 2 * 60_000);
+    try {
+      await runner(runtime, args, 2 * 60_000);
+    } catch (error) {
+      // Docker includes the command line, including host paths, in its errors.
+      if (folders.length) throw new Error("Could not start the desktop. Check Docker access to the shared folders.");
+      throw error;
+    }
   }
   return containerComputerStatus(runner, platform, target);
 }

@@ -467,3 +467,14 @@ test("an older journal's failure, written before failures had codes, is still re
   assert.equal(report.reason, "retry_wait");
   assert.equal(CHECK_PASSES, 3);
 });
+
+test("a come-home's failure says the Admin which way home it failed on, in the Admin's words", () => {
+  const at = 1_800_000_000_000;
+  for (const [phase, said] of [["keeping", "keeping"], ["home-again", "home_again"]]) {
+    const journal = journalOf({ phase, keptAt: at, error: "Bringing this computer's bots home stopped: it did not get under way within a day.", tries: 3, failingSince: at,
+      failure: { phase: said, code: "stopped", count: 3, since: at, at } });
+    const { failure } = moveStatus({ journal: parseJournal(journal), state: signedIn(), kept: phase === "keeping", now: at, version: "0.1.202" });
+    assert.deepEqual(failure, { phase: said, code: "stopped", message: journal.error, count: 3, since: at, at });
+    assert.match(failure.phase, /^[a-z][a-z0-9_]{1,39}$/u, "a word the Admin takes");
+  }
+});

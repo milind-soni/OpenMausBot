@@ -6,8 +6,6 @@ import { GrokBuildAccountError, readGrokBuildEmail, type AccountFetch } from "./
 
 export type PlanVerdict = "paid" | "required" | "rejected" | "unknown";
 
-export const PAID_PLAN_PRICING_URL = "https://grok.com/pricing";
-
 /** The reference wording, by how the account was given: a sign-in, or a key set on the server. */
 export function paidPlanMessage(method: "login" | "api-key"): string {
   return method === "api-key"

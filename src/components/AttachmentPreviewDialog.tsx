@@ -37,7 +37,8 @@ export function AttachmentPreviewDialog({
 }) {
   const items = images?.length ? images : [image];
   const [index, setIndex] = useState(() => Math.min(Math.max(initialIndex, 0), items.length - 1));
-  const current = items[index] ?? image;
+  const activeIndex = Math.min(Math.max(index, 0), items.length - 1);
+  const current = items[activeIndex] ?? image;
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   const [loadedSources, setLoadedSources] = useState<Set<string>>(() => new Set());
@@ -51,7 +52,7 @@ export function AttachmentPreviewDialog({
   }, [onClose]);
 
   const navigate = useCallback((step: -1 | 1) => {
-    setIndex((value) => wrappedImageIndex(value, step, items.length));
+    setIndex((value) => wrappedImageIndex(Math.min(Math.max(value, 0), items.length - 1), step, items.length));
     setFailedSource(null);
   }, [items.length]);
 
@@ -129,7 +130,7 @@ export function AttachmentPreviewDialog({
             <div className="truncate text-[13px] font-medium text-white">{current.name}</div>
             <div className="text-[11px] text-white/50">
               {items.length > 1
-                ? t("attach.position", { index: index + 1, count: items.length })
+                ? t("attach.position", { index: activeIndex + 1, count: items.length })
                 : t("attach.imagePreview")}
             </div>
           </div>
@@ -199,7 +200,7 @@ export function AttachmentPreviewDialog({
         </header>
         <div ref={zoom.stage} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4 sm:p-8">
           {!loaded && !failed && (
-            <div className="absolute inset-4 flex animate-pulse items-center justify-center rounded-xl bg-white/[0.055] sm:inset-8" role="status">
+            <div className="absolute inset-4 flex animate-pulse motion-reduce:animate-none items-center justify-center rounded-xl bg-white/[0.055] sm:inset-8" role="status">
               <span className="flex items-center gap-2 text-[13px] text-white/55">
                 <LoaderCircle size={17} className="animate-spin" /> {t("attach.imageLoading")}
               </span>

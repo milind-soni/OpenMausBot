@@ -71,6 +71,19 @@ describe("browser profile manager", () => {
     expect(html).not.toContain("act inside your real Chrome");
   });
 
+  it("offers My Chrome (MausBot) only where this place lends Chrome through MausBot, and says whether it is connected", () => {
+    expect(renderToStaticMarkup(createElement(BrowserProfilesManager))).not.toContain('value="mausbot"');
+    fixture.engine = { kind: "engine", myChrome: true, mausbot: { connected: false } };
+    expect(renderToStaticMarkup(createElement(BrowserProfilesManager))).toContain('<option value="mausbot">My Chrome (MausBot)</option>');
+    fixture.profiles = [{ id: "work", name: "Work", browser: "mausbot" }];
+    const html = renderToStaticMarkup(createElement(BrowserProfilesManager));
+    expect(html).toContain('value="mausbot" selected=""');
+    expect(html).toContain("MausBot isn&#x27;t connected right now.");
+    expect(html).not.toContain("Signed-in sites");
+    fixture.engine = undefined;
+    expect(renderToStaticMarkup(createElement(BrowserProfilesManager))).toContain("My Chrome (MausBot) isn&#x27;t available here.");
+  });
+
   it("says plainly that a My Chrome profile's bots act in the person's real, signed-in Chrome", () => {
     fixture.profiles = [{ id: "work", name: "Work", browser: "chrome" }];
     const html = renderToStaticMarkup(createElement(BrowserProfilesManager));

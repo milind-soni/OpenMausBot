@@ -1,5 +1,6 @@
 // Fails closed once configured: an unanswered check must never read as "the person released control", nor as "a person
 // took control", whose text is reserved for the harness saying a person holds the computer.
+import { readBoundedJson } from "./drivers/openai-chat-fetch.ts";
 
 /** Under the 60 seconds an engine may give one tool call (Codex's default), with room for the action itself. */
 export const CONTROL_WAIT_MS = 45_000;
@@ -7,6 +8,8 @@ export const CONTROL_WAIT_MS = 45_000;
 export const CONTROL_ACT_WITHIN_MS = 5_000;
 /** Past the harness's longest answer, so a check it still legitimately holds is never cut off and misread. */
 const READ_TIMEOUT_MS = CONTROL_WAIT_MS + 10_000;
+/** The harness answers a few small fields; a reply past this is not one, and is never buffered whole. */
+const MAX_CONTROL_RESPONSE_BYTES = 64 * 1024;
 const WAIT_WORDS = `${CONTROL_WAIT_MS / 1000} seconds`;
 
 /** Only while a person holds the computer (the harness marks it `reason: "person"`). */
@@ -49,6 +52,8 @@ export const CONTROL_TURN_ENDED =
   "Retrying will not help: stop calling the computer tools now and end your turn. The computer can be used again in a new turn.";
 
 export interface ControlState {
+  takeSequence?: number;
+  startupMs?: number;
   held: boolean;
   helpOpen: boolean;
   /** "person" only when the harness says a person holds the computer. */
@@ -97,12 +102,25 @@ export function createControlClient(options?: {
         target = withCall.href;
       }
       const res = await fetchImpl(target, { headers, signal: AbortSignal.timeout(timeoutMs) });
-      if (res.status === 401) return TURN_ENDED;
-      if (!res.ok) return UNCONFIRMED;
-      const body: any = await res.json().catch(() => null);
+      if (res.status === 401 || !res.ok) {
+        // Nothing in the body is read, so it is not left holding the connection.
+        void res.body?.cancel().catch(() => {});
+        return res.status === 401 ? TURN_ENDED : UNCONFIRMED;
+      }
+      // Too large, cut off or not JSON reads as no answer: the check fails closed.
+      const body = await readBoundedJson(res, MAX_CONTROL_RESPONSE_BYTES).catch(() => null) as {
+        takeSequence?: unknown;
+        startupMs?: unknown;
+        held?: unknown;
+        helpOpen?: unknown;
+        reason?: unknown;
+        blockedReason?: unknown;
+      } | null;
       if (typeof body?.held !== "boolean" || typeof body?.helpOpen !== "boolean") return UNCONFIRMED;
       return {
         held: body.held,
+        ...(typeof body.takeSequence === "number" && Number.isSafeInteger(body.takeSequence) ? { takeSequence: body.takeSequence } : {}),
+        ...(typeof body.startupMs === "number" && Number.isSafeInteger(body.startupMs) && body.startupMs > 0 && body.startupMs <= CONTROL_WAIT_MS ? { startupMs: body.startupMs } : {}),
         helpOpen: body.helpOpen,
         ...(body.reason === "person" ? { reason: "person" as const } : {}),
         ...(typeof body.blockedReason === "string" && body.blockedReason.trim() ? { blockedReason: body.blockedReason } : {}),

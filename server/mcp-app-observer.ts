@@ -71,11 +71,6 @@ export function modelVisible(tool: unknown): boolean {
   return toolVisibility(tool).includes("model");
 }
 
-export function withoutAppOnlyTools<T>(result: T): T {
-  if (!isRecord(result) || !Array.isArray(result.tools) || result.tools.every(modelVisible)) return result;
-  return { ...result, tools: result.tools.filter(modelVisible) } as T;
-}
-
 export function withUiExtension(params: unknown): Json {
   const base = isRecord(params) ? params : {};
   const capabilities = isRecord(base.capabilities) ? base.capabilities : {};

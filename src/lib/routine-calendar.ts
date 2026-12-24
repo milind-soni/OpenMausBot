@@ -29,6 +29,7 @@ export type CalendarCollisionItem = {
 export type CalendarCollisionLayout = {
   column: number;
   columns: number;
+  share?: number;
 };
 
 export function startOfDay(at: number): number {
@@ -95,40 +96,51 @@ export function snapMinutes(minutes: number, increment = CALENDAR_SLOT_MINUTES):
   return Math.max(0, Math.min(24 * 60 - increment, Math.round(minutes / increment) * increment));
 }
 
+export const HOUR_HEIGHT = 64;
+
+function clockMinute(at: number) {
+  const date = new Date(at);
+  return date.getHours() * 60 + date.getMinutes();
+}
+
+const pixels = (minutes: number) => (minutes / 60) * HOUR_HEIGHT;
+const cardMinutes = (duration: number) => Math.max(15, duration);
+export const calendarTop = (at: number) => pixels(clockMinute(at));
+export const calendarCardHeight = (minutes: number) => pixels(cardMinutes(minutes));
+
 export function packCalendarCollisions(
   items: readonly CalendarCollisionItem[],
+  reserved: ReadonlyArray<{ top: number; bottom: number }> = [],
 ): Map<string, CalendarCollisionLayout> {
-  // Pack against the renderer's 16px minimum card height so short cards never overlap.
-  const visualEnd = (item: CalendarCollisionItem) =>
-    item.at + Math.max(15, item.durationMinutes) * 60_000;
-  const sorted = [...items].sort((left, right) =>
-    left.at - right.at
-    || visualEnd(left) - visualEnd(right)
-    || left.id.localeCompare(right.id),
-  );
+  const sorted = items.map(({ id, at, durationMinutes }) => {
+    const start = clockMinute(at);
+    return { id, top: pixels(start), bottom: pixels(start + cardMinutes(durationMinutes)) };
+  }).sort((left, right) => left.top - right.top || left.bottom - right.bottom || left.id.localeCompare(right.id));
   const result = new Map<string, CalendarCollisionLayout>();
 
   for (let cursor = 0; cursor < sorted.length;) {
-    const cluster: CalendarCollisionItem[] = [];
-    let clusterEnd = sorted[cursor]!.at;
+    const cluster: typeof sorted = [];
+    let clusterEnd = sorted[cursor]!.top;
     while (cursor < sorted.length) {
       const item = sorted[cursor]!;
-      if (cluster.length > 0 && item.at >= clusterEnd) break;
+      if (cluster.length > 0 && item.top >= clusterEnd) break;
       cluster.push(item);
-      clusterEnd = Math.max(clusterEnd, visualEnd(item));
+      clusterEnd = Math.max(clusterEnd, item.bottom);
       cursor += 1;
     }
 
     const columnEnds: number[] = [];
     const assignments = cluster.map((item) => {
-      const available = columnEnds.findIndex((end) => end <= item.at);
+      const available = columnEnds.findIndex((end) => end <= item.top);
       const column = available === -1 ? columnEnds.length : available;
-      columnEnds[column] = visualEnd(item);
+      columnEnds[column] = item.bottom;
       return { id: item.id, column };
     });
     const columns = Math.max(1, columnEnds.length);
+    const clusterStart = cluster[0]!.top;
+    const halved = reserved.some((span) => span.top < clusterEnd && span.bottom > clusterStart);
     for (const assignment of assignments) {
-      result.set(assignment.id, { column: assignment.column, columns });
+      result.set(assignment.id, halved ? { column: assignment.column, columns, share: 0.5 } : { column: assignment.column, columns });
     }
   }
 
@@ -154,6 +166,7 @@ export function slotAt(day: number, clientY: number, top: number, hourHeight: nu
 export function scheduleAt(schedule: Exclude<RoutineSchedule, { type: "interval" | "cron" }>, occurrenceAt: number, nextAt: number): Exclude<RoutineSchedule, { type: "interval" | "cron" }>;
 export function scheduleAt(schedule: RoutineSchedule, occurrenceAt: number, nextAt: number): RoutineSchedule;
 export function scheduleAt(schedule: RoutineSchedule, occurrenceAt: number, nextAt: number): RoutineSchedule {
+  if (schedule.type === "event") return { type: "event" };
   if (schedule.type === "cron") throw new Error(t("routines.cron.editToMove"));
   if (schedule.type === "once" || schedule.type === "limit_reset") return { type: "once", at: nextAt };
   if (schedule.type === "interval") {
@@ -222,6 +235,7 @@ export function projectedRoutineItems(
       }
       continue;
     }
+    if (routine.schedule.type === "event") continue;
     if (routine.schedule.type === "once") {
       const at = routine.schedule.at;
       if (at >= from && at < to && !hasReceipt(routine.id, at)) {

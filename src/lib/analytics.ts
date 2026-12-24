@@ -17,7 +17,7 @@ const MAX_PENDING = 100;
 /** initAnalytics ran: the app wants the client as soon as it may start. */
 let wanted = false;
 
-export { analyticsOnboardingPassed, remoteIconsAllowed, serverPrivacyArrived, settleAnalyticsChoice, usageDataForcedBy } from "./usage-data";
+export { analyticsOnboardingPassed, serverPrivacyArrived, settleAnalyticsChoice, usageDataForcedBy } from "./usage-data";
 export const analyticsEnabled = usageDataOn;
 export const onAnalyticsChange = onUsageDataChange;
 

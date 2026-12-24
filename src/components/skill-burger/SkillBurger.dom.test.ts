@@ -102,6 +102,9 @@ it("stays a closed pill while it cooks, finishes or fails, opens only on a tap, 
   await render(many);
   expect(fold()?.getAttribute("data-folded")).toBe("true");
   expect(host.querySelector("[data-burger-pill]")?.textContent).toContain("8 steps");
+  expect(host.querySelector("[data-burger-quiet]")?.classList.contains("text-ink-secondary"), "the count is quiet grey words").toBe(true);
+  expect(host.querySelector("[data-burger-pill]")?.className, "no pill fill").not.toMatch(/\bbg-/);
+  expect(host.querySelector(".burger-action")?.className, "Save as skill is grey, not blue or filled").not.toMatch(/accent-text|(^| )bg-/);
   await render([...many, shell("m9", "pnpm deploy", { ok: false })]);
   expect(fold()?.getAttribute("data-folded")).toBe("true");
   expect(host.querySelector("[data-burger-pill] .text-danger")).not.toBeNull();
@@ -199,4 +202,27 @@ it.each([1, 2, 10])("groups %i composed fields with their app step and leaves ou
   expect(host.querySelector(".burger-bun-top")?.textContent).toContain("1 exact, 1 by judgement");
   await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Keep “Fetch example.com”"]')!.click());
   expect([...host.querySelectorAll("[data-burger-layer]")].map((row) => row.getAttribute("data-kept"))).toEqual(["false", "false"]);
+});
+
+it("rests for one day after three closes in a row, then offers again", async () => {
+  localStorage.removeItem("omb-skill-burger-closes");
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-11T10:00:00Z") });
+  try {
+    const offer = (turn: number) => render([{ ...ask, id: `u${turn}` }, app(`a${turn}`, "GOOGLESHEETS_BATCH_GET"), app(`b${turn}`, "GMAIL_SEND_EMAIL")]);
+    for (const turn of [1, 2, 3]) {
+      await offer(turn);
+      expect(burger()).not.toBeNull();
+      await act(async () => button("Close")!.click());
+      expect(burger()).toBeNull();
+    }
+    vi.setSystemTime(new Date("2026-12-12T09:59:00Z"));
+    await offer(4);
+    expect(burger()).toBeNull();
+    vi.setSystemTime(new Date("2026-12-12T10:01:00Z"));
+    await offer(5);
+    expect(burger()).not.toBeNull();
+  } finally {
+    vi.useRealTimers();
+    localStorage.removeItem("omb-skill-burger-closes");
+  }
 });

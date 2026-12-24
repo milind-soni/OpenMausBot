@@ -4,6 +4,7 @@ export const ENGINE_CLI_REASON_CODES = [
   "cli-not-installed-recheck",
   "cli-not-found",
   "cli-not-executable-recheck",
+  "cli-outside-box-mounts",
   "cli-version-timeout",
   "cli-version-check-failed",
   "cli-version-empty",
@@ -25,6 +26,7 @@ export interface EngineCliReasonParams {
   kilobytes?: number;
   exitCode?: string;
   detail?: string;
+  roots?: string;
 }
 
 export interface EngineCliReason {

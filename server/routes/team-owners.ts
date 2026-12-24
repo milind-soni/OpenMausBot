@@ -88,7 +88,7 @@ export function createTeamOwnerRoutes(deps: TeamOwnerRouteDeps): RouteHandler {
     };
 
     if (listing) {
-      return json(res, 200, { people: members().map(({ email, role }) => {
+      return json(res, 200, { ...(me ? { directMessages: true } : {}), people: members().map(({ email, role }) => {
         const avatarUrl = me ? profileOf(email).avatarUrl : undefined;
         return { email, name: nameOf(email), role, ...(email === me ? { you: true } : {}),
           ...(avatarUrl && storedPicture(avatarUrl) ? { pictureUrl: teamPictureUrl(email, avatarUrl) } : {}),

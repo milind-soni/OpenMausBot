@@ -61,6 +61,9 @@ export function installOwnHome(deps: {
   offers(place: unknown): boolean;
   refresh(): void;
   start(id: string): Promise<{ started: true }>;
+  /** This computer's own copy opens again, automations off, and the chosen server is let go of; false when home isn't there
+   * or a move is under way. */
+  useHere(): Promise<boolean>;
   close(): void;
   journal(): unknown;
   chosen(): OwnHomeChoice | null;
