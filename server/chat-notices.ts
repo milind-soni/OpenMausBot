@@ -10,6 +10,7 @@ export const CHAT_NOTICE = {
   "chat.notice.savedToThread": "Saved to this thread",
   "chat.notice.resumingAfterRestart": "Resuming after a restart",
   "chat.notice.imageRouteFallback": "The image model is unavailable, so this turn used the main model.",
+  "chat.notice.appAllowlistOversized": "{name}'s app allowlist is too large to filter its tool list. The full connected-app tool list is visible this turn; permissions are still enforced on every call. Remove some allowed tools to restore filtering.",
   "chat.notice.cutOffByRestart": "{name} was cut off by a restart; resuming",
   "chat.notice.stalled": "no activity for {minutes} minutes — the turn was stopped",
   "chat.notice.stalledCommand": "the command `{command}` ran for {minutes} minutes without finishing and looks stuck — the turn was stopped",
