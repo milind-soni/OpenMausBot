@@ -165,3 +165,15 @@ it("migrates explicit bot bindings without collapsing them into a legacy library
   expect(readWorkflowSkill("report", root)?.fileTargets).toEqual({});
   expect(readWorkflowSkill("report-2", root)?.fileTargets).toEqual(fileTargets);
 });
+
+it("does not substitute a bot copy for a damaged shared workflow", () => {
+  const root = fixture();
+  const bot = `targets-${Math.random().toString(36).slice(2, 10)}`;
+  installSkill(bot, burgerSource(bot), [{ path: "SKILL.md", content: renderWorkflowSkillMd("report", workflow) }, { path: WORKFLOW_FILE, content: JSON.stringify(workflow) }]);
+  setSkillEnabled(bot, "report", true);
+  expect(findWorkflowSkill(bot, "report", root)?.workflow).toEqual(workflow);
+  const saved = saveWorkflowSkill({ workflow, fileTargets, name: "report", botIds: [], root });
+  if ("error" in saved) throw new Error(saved.error);
+  writeFileSync(join(librarySkillDirectory(root, saved.name), "SKILL.md"), "corrupt");
+  expect(findWorkflowSkill(bot, "report", root)).toBeNull();
+});

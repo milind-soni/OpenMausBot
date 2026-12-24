@@ -202,7 +202,12 @@ export function removeWorkflowSkill(name: string, sha256: string | undefined, ro
 
 /** The burger a bot runs by this name: the one every chat uses, else (not moved yet) one of the bot's own. */
 export function findWorkflowSkill(botId: string, name: string, root: string = skillsLibraryRoot()): { workflow: Workflow; fileTargets: FileTargetBindings; sha256: string } | null {
-  const found = readAt(GLOBAL, name, root) ?? readAt({ botId }, name, root);
+  if (!isSkillName(name)) return null;
+  // A damaged shared workflow must not silently select a stale pre-migration copy.
+  const index = readSkillLibraryIndexIfReadable(root);
+  if (!index) return null;
+  const shared = index[name]?.tags?.includes(WORKFLOW_TAG);
+  const found = readAt(shared ? GLOBAL : { botId }, name, root);
   return found ? { workflow: found.workflow, fileTargets: found.fileTargets, sha256: found.sha256 } : null;
 }
 

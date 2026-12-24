@@ -436,6 +436,12 @@ export async function startRun(input: { name: string; botId: string; threadId: s
   const defaults = Object.entries(input.workflow.args).filter(([name, arg]) => !Object.hasOwn(given, name) && arg.default !== undefined).map(([name, arg]) => ({ name, value: arg.default }));
   const args = runArgs(input.workflow, input.args);
   const workflow = { ...input.workflow, steps: input.workflow.steps.map((step) => step.kind === "file" ? { ...step, path: textOf(fileTargetParts(step, fileTargets), (ref) => resolve(ref, args, {})) } : step) };
+  // A pause can persist the entire workflow before the first file step runs.
+  for (const step of workflow.steps) {
+    if (step.kind === "file" && (!step.path || step.path.length > 1_000)) {
+      return { protocolVersion: 1, ok: false, run: randomUUID(), steps: [], error: { type: "step_failed", step: step.id, message: "a file target must be between 1 and 1000 characters" } };
+    }
+  }
   const envelope = await runFrom({ id: randomUUID(), name: input.name, botId: input.botId, threadId: input.threadId, sha256: input.sha256, workflow, args, results: {}, from: 0 }, deps);
   return defaults.length ? { ...envelope, defaults } : envelope;
 }
