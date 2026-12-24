@@ -12751,6 +12751,7 @@
   "settings.licence.source.file": "Da un file di licenza salvato su questo server (license.key)",
   "settings.licence.source.env": "Da OMB_LICENSE_KEY nel file .env del server",
   "settings.licence.source.lastGood": "Dalla copia che questo server ha conservato dell'ultima licenza",
+  "settings.licence.source.renewed": "Da un rinnovo automatico, salvato su questo server (license.last-good)",
   "settings.licence.seats": "Posti",
   "settings.licence.seatsUsed": "{used} su {seats} in uso",
   "settings.licence.seatsNoLimit": "{used} in uso, nessun limite",

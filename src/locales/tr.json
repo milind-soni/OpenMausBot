@@ -1333,6 +1333,7 @@
   "settings.licence.source.file": "Bu sunucuya kayıtlı bir lisans dosyasından (license.key)",
   "settings.licence.source.env": "Sunucunun .env dosyasındaki OMB_LICENSE_KEY'den",
   "settings.licence.source.lastGood": "Bu sunucunun sakladığı son lisansın kopyasından",
+  "settings.licence.source.renewed": "Bu sunucuya kaydedilen otomatik yenilemeden (license.last-good)",
   "settings.licence.seats": "Kullanıcı kontenjanı",
   "settings.licence.seatsUsed": "Kullanılan kontenjan: {used} / {seats}",
   "settings.licence.seatsNoLimit": "{used} kullanıcı, kontenjan sınırsız",

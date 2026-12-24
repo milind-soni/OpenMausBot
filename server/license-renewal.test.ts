@@ -26,10 +26,10 @@ const temp = (prefix: string) => { const dir = mkdtempSync(join(tmpdir(), prefix
 function fakeLayer(withRenewal = true): string {
   const dir = temp("omb-renewal-layer-");
   mkdirSync(join(dir, "server"));
-  writeFileSync(join(dir, "server", "index.js"), `export function register({ licenseKey, graceDays }) {
+  writeFileSync(join(dir, "server", "index.js"), `export function register({ licenseKey, graceDays, now = Date.now() }) {
     if (!licenseKey.startsWith("lic:")) throw new Error("OMB_LICENSE_KEY signature does not match any OpenMausBot signing key");
     const claims = JSON.parse(licenseKey.slice(4));
-    if (claims.expiresAt && Date.now() >= Date.parse(claims.expiresAt) + graceDays * 86400000) throw new Error("OMB_LICENSE_KEY expired on " + claims.expiresAt);
+    if (claims.expiresAt && now >= Date.parse(claims.expiresAt) + graceDays * 86400000) throw new Error("OMB_LICENSE_KEY expired on " + claims.expiresAt);
     return claims;
   }
   ${withRenewal ? `export function startLicenseRenewal(options) {
@@ -174,6 +174,54 @@ describe("a renewed licence whose save failed", () => {
     expect(kept()).toBe(licence());
     await restart();
     expect(licenseState()).toMatchObject({ valid: false });
+  });
+});
+
+describe("what a server that renews itself says", () => {
+  const renewed = licence({ issued: "2027-02-01", expiresAt: "2027-03-07", iat: 2 });
+  const start = async (file: string | null, env: { licenseKey?: string } = {}) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    if (file === null) rmSync(join(data, "license.key"), { force: true });
+    else writeFileSync(join(data, "license.key"), file);
+    writeFileSync(join(data, "license.last-good"), renewed);
+    try {
+      await loadEnterpriseLayer({ dir: fakeLayer(), dataDir: data, env: {}, ...env });
+      await refreshLicense((line) => console.warn(line));
+      expect(licenseState()).toMatchObject({ valid: true, source: "last-good", expiresAt: "2027-03-07" });
+      return warn.mock.calls.map(([line]) => String(line));
+    } finally { warn.mockRestore(); }
+  };
+
+  it("nothing about license.key while it holds the licence first installed: valid, in its grace, or long expired", async () => {
+    for (const now of ["2027-02-02T00:00:00Z", "2027-02-10T00:00:00Z", "2027-03-01T00:00:00Z"]) {
+      vi.setSystemTime(at(now));
+      expect(await start(licence()), now).toEqual([]);
+      expect(licenseState().renewed, now).toBe(true);
+    }
+    // Installed in the environment instead: the same.
+    expect(await start(null, { licenseKey: licence() })).toEqual([]);
+    expect(licenseState().renewed).toBe(true);
+  });
+  it("still warns when the kept copy stands in for a broken file, another subscription's, or one that does not renew itself", async () => {
+    vi.setSystemTime(at("2027-03-01T00:00:00Z"));
+    for (const [file, why] of [["half a licence", "signature does not match"], [licence({ sub: "sub_2" }), "expired on"], [licence({ refresh: undefined }), "expired on"]] as const) {
+      const lines = await start(file);
+      expect(lines, file).toHaveLength(1);
+      expect(lines[0]).toContain(why);
+      expect(lines[0]).toMatch(/license\.key was refused: .*; using license\.last-good instead$/);
+      expect(licenseState()).not.toHaveProperty("renewed");
+    }
+    // Missing: no line at start, as before, and still shown as the kept copy.
+    await start(null);
+    expect(licenseState()).not.toHaveProperty("renewed");
+  });
+  it("warns when license.last-good loses the renewed licence while the server runs", async () => {
+    await start(licence());
+    rmSync(join(data, "license.last-good"));
+    const lines: string[] = [];
+    await refreshLicense((line) => lines.push(line));
+    await refreshLicense((line) => lines.push(line));
+    expect(lines).toEqual([`${join(data, "license.last-good")} no longer holds the renewed licence; keeping the licence in force until it expires`]);
   });
 });
 

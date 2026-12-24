@@ -1412,6 +1412,7 @@
   "settings.licence.source.file": "จากไฟล์ใบอนุญาตที่บันทึกไว้บนเซิร์ฟเวอร์นี้ (license.key)",
   "settings.licence.source.env": "จาก OMB_LICENSE_KEY ในไฟล์ .env ของเซิร์ฟเวอร์",
   "settings.licence.source.lastGood": "จากสำเนาใบอนุญาตล่าสุดที่เซิร์ฟเวอร์นี้เก็บไว้",
+  "settings.licence.source.renewed": "จากการต่ออายุอัตโนมัติที่บันทึกไว้บนเซิร์ฟเวอร์นี้ (license.last-good)",
   "settings.licence.seats": "ที่นั่ง",
   "settings.licence.seatsUsed": "ใช้แล้ว {used} จาก {seats} ที่นั่ง",
   "settings.licence.seatsNoLimit": "กำลังใช้งาน {used} ที่นั่ง ไม่มีเพดาน",
