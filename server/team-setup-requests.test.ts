@@ -320,6 +320,7 @@ describe("reviewed Chief team setup", () => {
   it("preserves existing elevated permissions", () => {
     const h = harness(); h.peer.approvalMode = "full";
     expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { modelSelection: { instanceId: "codex", model: "gpt-fixture" } } }])).toThrow(/incompatible/);
+    expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { fallback: [{ instanceId: "codex", model: "gpt-fixture" }] } }])).toThrow(/incompatible/);
   });
   it("routes separately confirmed deletion through lifecycle guards once and never permits self-deletion", async () => {
     const h = harness();

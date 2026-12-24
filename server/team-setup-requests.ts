@@ -183,8 +183,7 @@ export class TeamSetupRequestService {
         const key = `${entry.instanceId}\0${entry.model}`;
         if (seen.has(key)) throw new TeamSetupError("Backup AIs cannot list the same engine and model twice");
         seen.add(key);
-        // A backup is not a change of the bot's own model, so the engine-switch permission check does not apply.
-        const error = this.options.validateModel(entry);
+        const error = this.options.validateModel(entry, current);
         if (error) throw new TeamSetupError(error);
       }
       result.fallback = chain;
