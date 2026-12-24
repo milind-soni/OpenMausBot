@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import { promptMacApproval } from "./speech-enrollment-prompt.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPublicKey, randomUUID } from "node:crypto";
@@ -145,4 +147,38 @@ test("personal approval needs the owner cookie throughout and cannot reuse self-
   auth.owner = "one@example.test";
   options.prompt = async () => "12345678";
   assert.notEqual((await run()).device, local.device);
+});
+
+test("disconnect closes the isolated Mac approval prompt without submitting a code", async () => {
+  const controller = new AbortController();
+  const shown = Promise.withResolvers();
+  let destroyed = false;
+  class BrowserWindow extends EventEmitter {
+    constructor(options) {
+      super();
+      assert.equal(options.modal, true);
+      assert.equal(options.webPreferences.sandbox, true);
+      assert.equal(options.webPreferences.nodeIntegration, false);
+    }
+    webContents = {
+      setWindowOpenHandler() {},
+      on() {},
+      executeJavaScript(script) {
+        assert.ok(script.includes("https://voice.example\\n123456"));
+        return new Promise(() => {});
+      },
+    };
+    async loadURL(url) { assert.ok(url.startsWith("data:text/html")); }
+    show() { shown.resolve(); }
+    isDestroyed() { return destroyed; }
+    destroy() { destroyed = true; this.emit("closed"); }
+  }
+  const options = { BrowserWindow, parent: { isDestroyed: () => false }, t: key => key };
+  const pending = promptMacApproval(options, {
+    server: "https://voice.example", match: "123456", signal: controller.signal,
+  });
+  await Promise.race([shown.promise, pending.then(() => assert.fail("prompt closed before display"))]);
+  controller.abort();
+  assert.equal(await pending, null);
+  assert.equal(destroyed, true);
 });
