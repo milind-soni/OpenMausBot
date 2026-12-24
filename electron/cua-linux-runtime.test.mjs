@@ -621,6 +621,56 @@ describe.skipIf(process.platform === "win32")("Linux CUA opt-in and lifecycle", 
     expect(clearRecurring).toHaveBeenCalledWith(timer);
     expect(context.child.stdin.end).toHaveBeenCalledOnce();
   });
+
+  it("tolerates a single handshake-timeout probe and revokes after two consecutive timeouts", async () => {
+    let healthTick = null;
+    let shouldFail = true;
+    const timeoutError = () => Object.assign(new Error("Cua Driver handshake timed out."), { code: "handshake-timeout" });
+    const healthProbe = vi.fn(async () => {
+      if (shouldFail) throw timeoutError();
+      return { overall: "ok" };
+    });
+    const context = harness({
+      session: "wayland",
+      runtimeOptions: {
+        healthCheckIntervalMs: 30_000,
+        healthProbe,
+        setRecurring: vi.fn((callback) => {
+          healthTick = callback;
+          return { unref: vi.fn() };
+        }),
+        clearRecurring: vi.fn(),
+      },
+    });
+    await context.runtime.enable();
+    expect(context.runtime.getConnection().status).toBe("ready");
+
+    healthTick();
+    await vi.waitFor(() => expect(healthProbe).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(context.runtime.getConnection().status).toBe("ready");
+
+    shouldFail = false;
+    healthTick();
+    await vi.waitFor(() => expect(healthProbe).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    expect(context.runtime.getConnection().status).toBe("ready");
+
+    shouldFail = true;
+    healthTick();
+    await vi.waitFor(() => expect(healthProbe).toHaveBeenCalledTimes(3));
+    await Promise.resolve();
+    expect(context.runtime.getConnection().status).toBe("ready");
+
+    healthTick();
+    await vi.waitFor(() => {
+      expect(context.runtime.getConnection()).toMatchObject({
+        mode: "unavailable",
+        status: "error",
+        reasonCode: "handshake-timeout",
+      });
+    });
+  });
 });
 
 // POSIX modes and symlink guarantees are available on Linux and macOS.

@@ -77,4 +77,5 @@ export function createHelperRestarts({
 export function followLinuxConnection(restarts, connection) {
   if (connection?.status === "ready") restarts.started();
   else if (connection?.reasonCode === "daemon-exited") restarts.exited(`exit ${connection.exitCode ?? connection.exitSignal ?? "unknown"}`);
+  else if (connection?.reasonCode === "handshake-timeout") restarts.exited("handshake-timeout");
 }

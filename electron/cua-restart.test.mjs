@@ -83,10 +83,12 @@ describe("restarting a helper that dies", () => {
 describe("following the Linux runtime", () => {
   const spies = () => ({ started: vi.fn(), exited: vi.fn() });
 
-  it("counts a died daemon as an exit and a ready one as started", () => {
+  it("counts a died daemon or handshake timeout as an exit and a ready one as started", () => {
     const restarts = spies();
     followLinuxConnection(restarts, { status: "error", reasonCode: "daemon-exited", exitCode: 139 });
     expect(restarts.exited).toHaveBeenCalledWith("exit 139");
+    followLinuxConnection(restarts, { status: "error", reasonCode: "handshake-timeout" });
+    expect(restarts.exited).toHaveBeenCalledWith("handshake-timeout");
     followLinuxConnection(restarts, { status: "ready" });
     expect(restarts.started).toHaveBeenCalledOnce();
   });
