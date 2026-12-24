@@ -17,6 +17,9 @@ import type { SimplePageId } from "./page-registry";
 import { labelIconButtonCls, ListHeading, panelCardSurfaceCls, RowIcon, rowCls, ShowMoreRow } from "./rows";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { useSettingsPlace } from "../settings/settings-place";
+import { ThreadRenameField } from "../room-feed/ThreadRenameField";
+import { canRenameBotThread } from "../thread-rename";
+import { useThreadRenameMenu, type ThreadRenameRowProps } from "../ThreadContextMenu";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 export const CONVERSATIONS_SHOWN = 3;
@@ -249,7 +252,7 @@ function useBotThreads(bot: Bot) {
     if (task.threadId !== current.threadId) openBotThread(dispatch, current, task.threadId, false);
     closeOnPhone();
   }, [dispatch, closeOnPhone]);
-  return { conversations, ended, archived, select, instances: state.instances, transcriptGeneration: state.transcriptGeneration };
+  return { conversations, ended, archived, phone, select, instances: state.instances, transcriptGeneration: state.transcriptGeneration };
 }
 type PanelThread = ReturnType<typeof useBotThreads>["conversations"][number];
 
@@ -280,20 +283,33 @@ function ThreadRows({ label, children }: { label: string; children: ReactNode })
   return <div role="list" aria-label={label} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>{children}</div>;
 }
 
-function ThreadLine({ task, current, now, onSelect }: { task: PanelThread; current: boolean; now: number; onSelect: (task: PanelThread) => void }) {
+function ThreadLine({ task, current, now, renaming, rowProps, onSelect, onStartRename, onFinishRename }: {
+  task: PanelThread;
+  current: boolean;
+  now: number;
+  renaming: boolean;
+  rowProps: ThreadRenameRowProps;
+  onSelect: (task: PanelThread, clicks: number) => void;
+  onStartRename?: () => void;
+  onFinishRename: (title: string | null, refocus?: boolean) => void;
+}) {
   const at = threadRecency(task);
   const stamp = stampClock(at, now);
   const when = at > 0 ? (stamp === undefined ? formatUpdatedAt(at) : threadUpdatedLabel(at, stamp)) : "";
   const title = localizedTaskTitle(task.title) || t("task.newShort");
+  if (renaming) {
+    return (
+      <div role="listitem" data-conversation={task.threadId} className={cn(rowCls, "min-h-0 w-full rounded-lg px-2.5 py-1.5", current && "bg-ink/[0.06]")}>
+        <RowIcon icon={MessageSquare} />
+        <ThreadRenameField title={task.title} className="flex-1" onDone={onFinishRename} />
+      </div>
+    );
+  }
   return (
     <div role="listitem">
-    <button
-      type="button"
-      data-conversation={task.threadId}
-      aria-current={current || undefined}
-      onClick={() => onSelect(task)}
-      className={cn(rowCls, "min-h-0 w-full rounded-lg px-2.5 py-2 text-start", current ? "bg-ink/[0.06]" : "hover:bg-ink/[0.03]")}
-    >
+    <button {...rowProps} type="button" data-conversation={task.threadId} aria-current={current || undefined}
+      onClick={(event) => onSelect(task, "pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch" ? 0 : event.detail)} onDoubleClick={onStartRename}
+      className={cn(rowCls, "min-h-0 w-full rounded-lg px-2.5 py-2 text-start", current ? "bg-ink/[0.06]" : "hover:bg-ink/[0.03]")}>
       <RowIcon icon={MessageSquare} />
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
         <span className="truncate text-[14px] font-medium text-ink" title={title}>{title}</span>
@@ -307,16 +323,33 @@ function ThreadLine({ task, current, now, onSelect }: { task: PanelThread; curre
 }
 
 export function BotConversations({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePageId) => void }) {
-  const { conversations, ended, archived, select } = useBotThreads(bot);
+  const dispatch = useStoreDispatch();
+  const { conversations, ended, archived, phone, select } = useBotThreads(bot);
+  const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelSelection = useCallback(() => {
+    clearTimeout(pending.current);
+    pending.current = undefined;
+  }, []);
+  useEffect(() => cancelSelection, [bot.id, phone, cancelSelection]);
+  const choose = (task: PanelThread, clicks: number) => {
+    cancelSelection();
+    if (!phone || !clicks || !canRenameBotThread(bot, task)) return select(task);
+    if (clicks === 1) pending.current = setTimeout(() => select(task), 300);
+  };
   const top = conversations.slice(0, CONVERSATIONS_SHOWN);
   const open = conversations.find((task) => task.threadId === bot.threadId);
   const shown = open && !top.includes(open) ? [...top.slice(0, CONVERSATIONS_SHOWN - 1), open] : top;
   const now = useRelativeNow();
   const advanced = useAdvancedMode();
+  const list = useThreadRenameMenu(shown, {
+    keyOf: (task) => task.threadId,
+    titleOf: (task) => localizedTaskTitle(task.title) || t("task.newShort"),
+    canRename: (task) => canRenameBotThread(bot, task),
+  });
   const title = t("botPanel.threads.title");
 
   return (
-    <section data-panel-card="conversations" aria-label={title}>
+    <section data-panel-card="conversations" aria-label={title} onContextMenuCapture={cancelSelection} onKeyDownCapture={cancelSelection}>
       <ListHeading action={<>
         <button
           type="button"
@@ -333,11 +366,15 @@ export function BotConversations({ bot, onOpen }: { bot: Bot; onOpen: (page: Sim
       <div data-panel-card-surface="" className={cn("py-1", panelCardSurfaceCls(advanced))}>
         <div role="list" aria-label={title} className="px-1">
           {shown.map((task) => (
-            <ThreadLine key={task.threadId} task={task} current={task.threadId === bot.threadId} now={now} onSelect={select} />
+            <ThreadLine key={task.threadId} task={task} current={task.threadId === bot.threadId} now={now}
+              renaming={list.renamingKey === task.threadId} rowProps={list.rowProps(task)} onSelect={choose}
+              onStartRename={canRenameBotThread(bot, task) ? () => { cancelSelection(); list.startRename(task); } : undefined}
+              onFinishRename={(next, refocus) => list.finishRename(task, next, refocus, (value) => dispatch({ type: "renameTask", botId: bot.id, threadId: task.threadId, title: value }))} />
           ))}
         </div>
         {conversations.length + ended.length + archived.length > 0 && <ShowMoreRow data-panel-page="threads" onClick={() => onOpen("threads")} />}
       </div>
+      {list.menu}
     </section>
   );
 }
