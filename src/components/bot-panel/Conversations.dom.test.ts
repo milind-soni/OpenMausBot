@@ -369,16 +369,74 @@ describe("a bot's conversations in its panel", () => {
     expect(fixture.dispatch).not.toHaveBeenCalled();
   });
 
+  it("renames a card row from its context menu or double-click, and skips view-only bots", () => {
+    render(research());
+    const ctx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 50, clientY: 90 });
+    flushSync(() => { row("launch").dispatchEvent(ctx); });
+    expect(ctx.defaultPrevented).toBe(true);
+    const rename = document.querySelector<HTMLButtonElement>('[data-thread-context-menu] [role="menuitem"]')!;
+    expect(rename.textContent).toBe("Rename");
+    click(rename);
+    let input = host.querySelector<HTMLInputElement>('input[aria-label="Rename thread"]')!;
+    type(input, "Launch announcement");
+    flushSync(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "renameTask", botId: "research", threadId: "launch", title: "Launch announcement" });
+
+    fixture.dispatch.mockReset();
+    flushSync(() => { row("launch").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    input = host.querySelector<HTMLInputElement>('input[aria-label="Rename thread"]')!;
+    type(input, "Launch recap");
+    flushSync(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "renameTask", botId: "research", threadId: "launch", title: "Launch recap" });
+
+    fixture.dispatch.mockReset();
+    render(research({ yourAccess: "view" }));
+    const viewCtx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    flushSync(() => { row("launch").dispatchEvent(viewCtx); });
+    expect(viewCtx.defaultPrevented).toBe(false);
+    expect(document.querySelector("[data-thread-context-menu]")).toBeNull();
+  });
+
   it("opens a conversation from the Threads page", () => {
     page(research());
     click(row("pricing").querySelector('[data-sidebar-thread-row="pricing"]'));
     expect(fixture.dispatch.mock.calls).toEqual([[{ type: "switchTask", botId: "research", threadId: "pricing" }]]);
   });
 
+  it("keeps the phone panel open through both clicks of a rename gesture", () => {
+    vi.useFakeTimers();
+    try {
+      fixture.wide = false;
+      render(research());
+      const target = row("launch");
+      for (const [type, detail] of [["click", 1], ["click", 2], ["dblclick", 2]] as const) {
+        flushSync(() => { target.dispatchEvent(new MouseEvent(type, { bubbles: true, detail })); });
+        expect(fixture.dispatch).not.toHaveBeenCalled();
+      }
+      flushSync(() => vi.advanceTimersByTime(400));
+      expect(fixture.dispatch).not.toHaveBeenCalled();
+      expect(host.querySelector('input[aria-label="Rename thread"]')).not.toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("still opens a conversation on a single phone click", () => {
+    vi.useFakeTimers();
+    try {
+      fixture.wide = false;
+      render(research());
+      flushSync(() => { row("launch").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
+      flushSync(() => vi.advanceTimersByTime(400));
+      expect(fixture.dispatch.mock.calls).toEqual([
+        [{ type: "switchTask", botId: "research", threadId: "launch" }],
+        [{ type: "toggleSettings", open: false }],
+      ]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("closes the panel after opening or starting a conversation at phone width", () => {
     fixture.wide = false;
     render(research());
-    click(row("launch"));
+    flushSync(() => { row("launch").dispatchEvent(new PointerEvent("click", { pointerType: "touch", detail: 1, bubbles: true })); });
     expect(fixture.dispatch.mock.calls).toEqual([
       [{ type: "switchTask", botId: "research", threadId: "launch" }],
       [{ type: "toggleSettings", open: false }],

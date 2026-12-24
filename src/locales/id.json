@@ -1692,6 +1692,7 @@
   "settings.licence.source.file": "Dari file lisensi yang disimpan di server ini (license.key)",
   "settings.licence.source.env": "Dari OMB_LICENSE_KEY di file .env server",
   "settings.licence.source.lastGood": "Dari salinan lisensi terakhir yang disimpan server ini",
+  "settings.licence.source.renewed": "Dari perpanjangan otomatis yang disimpan di server ini (license.last-good)",
   "settings.licence.seats": "Kursi",
   "settings.licence.seatsUsed": "{used} dari {seats} terpakai",
   "settings.licence.seatsNoLimit": "{used} terpakai, tanpa batas",

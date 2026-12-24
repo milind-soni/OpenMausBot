@@ -1425,6 +1425,7 @@
   "settings.licence.source.file": "このサーバーに保存されたライセンスファイル（license.key）から",
   "settings.licence.source.env": "サーバーの .env ファイルにある OMB_LICENSE_KEY から",
   "settings.licence.source.lastGood": "このサーバーが保持している、前回のライセンスのコピーから",
+  "settings.licence.source.renewed": "このサーバーに保存された、自動更新のライセンス（license.last-good）から",
   "settings.licence.seats": "席",
   "settings.licence.seatsUsed": "{seats} 席中 {used} 席を使用",
   "settings.licence.seatsNoLimit": "{used} 席を使用中、上限なし",

@@ -4662,7 +4662,7 @@ function memberPayload(client: StreamView, payload: Record<string, unknown>, own
   payload = botOrders?.streamFrame(client, payload) ?? payload;
   const visible = visibleTo(client.viewer);
   if (client.viewer.kind === "all" && !visible.filtersThreads) return payload;
-  if (visible.everything) {
+  if (visible.everything && payload.kind !== "mcp.changed") {
     noteSeen(payload, client.seen);
     return payload;
   }
