@@ -3517,6 +3517,7 @@
   "onboarding.org.manage": "Organizasyon ayarları",
   "onboarding.import.skills": "Beceriler",
   "onboarding.import.skillsFrom": "{sources}'den {count}",
+  "onboarding.import.skillsHint": "Buraya kopyalanır; böylece botlarınız onları her AI ile kullanabilir.",
   "onboarding.import.tools": "Araçlar",
   "onboarding.import.toolsFrom": "{sources}'den {count} MCP sunucuları",
   "onboarding.import.toolsFromOne": "{sources}'den 1 MCP sunucusu",

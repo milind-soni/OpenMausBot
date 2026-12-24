@@ -4403,7 +4403,7 @@
   "onboarding.org.manage": "Organization settings",
   "onboarding.import.skills": "Skills",
   "onboarding.import.skillsFrom": "{count} from {sources}",
-  "onboarding.import.skillsHint": "Copied in for this import only. Unchecking does not stop Codex or Claude from finding skills in their own folders; use the lasting switches for that.",
+  "onboarding.import.skillsHint": "Copied in, so your bots can use them with any AI.",
   "onboarding.import.tools": "Tools",
   "onboarding.import.toolsFrom": "{count} MCP servers from {sources}",
   "onboarding.import.toolsFromOne": "1 MCP server from {sources}",
