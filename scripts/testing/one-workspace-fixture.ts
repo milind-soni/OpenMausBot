@@ -13,7 +13,7 @@
 // with main's rail handlers (cloud-rail.mjs), and this computer is really lent to My Cloud (computer-sharing.mjs over
 // lending-target.mjs) on the window's own session.
 import { spawn, type ChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -561,7 +561,7 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
   let running = fx.desktopDataDir;
   const clean = profiles ? createCleanWorkspace({
     dataDir: () => fx.desktopDataDir, running: () => running,
-    swap: async (dir: string) => {
+    swap: async (dir: string, how?: { background: true }) => {
       // A workspace's first config as the app writes it, with the fixture's AIs only, so nothing on this machine's PATH is used.
       const config = join(dir, "config.json");
       if (dir !== fx.desktopDataDir && existsSync(config)) {
@@ -570,9 +570,13 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
       }
       await fx.relaunch({ kill: false, ...(dir === fx.desktopDataDir ? {} : { dataDir: dir }) });
       running = dir;
+      if (how?.background) return { ok: true };
       persist(environments.withActive(envState, environments.LOCAL_ID));
       homeRef?.cancel();
-      await win.loadURL(`${localOrigin}/`).catch(() => {});
+      await Promise.all([
+        once(win.webContents, "did-finish-load", { signal: AbortSignal.timeout(30_000) }),
+        win.loadURL(`${localOrigin}/`),
+      ]);
       return { ok: true };
     },
     changed: () => lending?.cloudChanged(),
