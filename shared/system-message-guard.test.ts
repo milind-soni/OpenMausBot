@@ -68,6 +68,20 @@ Anything else?`;
     expect(isPureLeakedSystemHarnessMessage(echoed)).toBe(false);
   });
 
+  it("strips paraphrased turn digest lines", () => {
+    const variants = [
+      "[What Arcadia did in this turn: no tool activity observed]",
+      "[What Jenny did in this run: checked the inbox]",
+      "[What Sally did this run: checked the log]",
+      "[What Guardian did in earlier turns: tools: Bash ×2]",
+      "[What this run did: files_list_directory ×3]",
+    ].join("\n");
+
+    expect(stripLeakedSystemHarnessMessages(variants)).toBe("");
+    expect(isPureLeakedSystemHarnessMessage(variants)).toBe(true);
+    expect(stripLeakedSystemHarnessMessages(`~~~text\n${variants}\n~~~`)).toBe(`~~~text\n${variants}\n~~~`);
+  });
+
   it("treats a reply of only echoed digest lines as leaked", () => {
     const echoed = `[What Scout did in an earlier turn: tools: Bash ×3]
 [What Atlas did in an earlier turn: reply: Done.]`;

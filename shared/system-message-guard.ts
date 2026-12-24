@@ -19,7 +19,8 @@ function stripDigests(text: string): string {
     }
     if (mark) fence = mark;
     if (!line.startsWith("[What ") || !line.trimEnd().endsWith("]")) return true;
-    return line.indexOf(" did in an earlier turn: ") <= 6;
+    const digest = line.slice("[What ".length, -1);
+    return !/^(?:.+ did (?:in an earlier turn|in this turn|this run|in this run|in earlier turns): |this run did: )/.test(digest);
   }).join("");
 }
 
