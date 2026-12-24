@@ -457,6 +457,37 @@ describe("a blank chat made ahead while the person types", () => {
     await vi.waitFor(() => expect(discards).toEqual(["early"]));
   });
 
+  it("never sends into the conversation made ahead when the blank chat moves to a folder before the send", async () => {
+    openBlank();
+    flushSync(() => dispatch({ type: "prepareNewChat", botId: "bot" }));
+    await settle();
+    const before = state.newChat!.session;
+    openBlank("folder-1");
+    expect(state.newChat).toMatchObject({ botId: "bot", projectId: "folder-1" });
+    expect(state.newChat!.session).not.toBe(before);
+    await vi.waitFor(() => expect(discards).toEqual(["early"]));
+    send("In the folder");
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(creates).toEqual([
+      { sendId: expect.any(String), select: false, prepare: true },
+      { projectId: "folder-1", sendId: expect.any(String) },
+    ]);
+    expect(creates[1]!.sendId).not.toBe(creates[0]!.sendId);
+  });
+
+  it("keeps the conversation made ahead when the same blank chat is opened again in the same folder", async () => {
+    openBlank("folder-1");
+    flushSync(() => dispatch({ type: "prepareNewChat", botId: "bot" }));
+    await settle();
+    openBlank("folder-1");
+    send("Still here");
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(discards).toEqual([]);
+    expect(creates[1]).toEqual({ projectId: "folder-1", sendId: creates[0]!.sendId });
+  });
+
   it("makes nothing ahead for a bot whose blank chat is not open", async () => {
     flushSync(() => dispatch({ type: "prepareNewChat", botId: "bot" }));
     await settle();

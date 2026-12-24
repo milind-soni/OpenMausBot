@@ -20,8 +20,8 @@ describe("what a summary keeps", () => {
   it("keeps the person's last two messages and everything since word for word, and hands the session the rest", () => {
     const messages = [line("user", "first ask"), line("bot", "first answer"), activity("Bash"), line("user", "second ask"),
       line("bot", "second answer"), line("user", "third ask, port 9001 not 9000"), line("bot", "third answer")];
-    const { state, exchanges } = keptAfterSummary(messages, "fork-1", { session: "old", config: "cfg", ids: ["x"] });
-    expect(state).toEqual({ session: "fork-1", config: "cfg", through: messages[1]!.id, ids: [] });
+    const { state, exchanges } = keptAfterSummary(messages, "fork-1", { session: "old", config: "cfg", model: "gw::model-a", ids: ["x"] });
+    expect(state).toEqual({ session: "fork-1", config: "cfg", model: "gw::model-a", through: messages[1]!.id, ids: [] });
     expect(exchanges).toBe(2);
   });
 

@@ -2,6 +2,7 @@
 import { unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { EVENTS_DIR, NATIVE_DIR } from "./config.ts";
+import { forgetThreadLogSize } from "./thread-log-rotation.ts";
 
 export interface ThreadLogRetentionCandidate {
   threadId: string;
@@ -13,6 +14,8 @@ export interface ThreadLogRetentionCandidate {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** An id names a file: anything but letters, digits, `_` and `-` could step outside the folder it is joined to. */
+const ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 function idleSince(candidate: ThreadLogRetentionCandidate): number | null {
   const stamps = [candidate.closedAt, candidate.archivedAt].filter((value): value is number => value !== null);
@@ -27,6 +30,7 @@ export function sweepThreadEventLogs(
   const cutoff = now - retentionDays * DAY_MS;
   let swept = 0;
   for (const candidate of candidates) {
+    if (!ID.test(candidate.threadId)) continue;
     if (candidate.unread || candidate.busy || candidate.openDirectHandoff) continue;
     const since = idleSince(candidate);
     if (since === null || since >= cutoff) continue;
@@ -35,6 +39,7 @@ export function sweepThreadEventLogs(
       const path = join(dir, `${candidate.threadId}.ndjson`);
       try {
         unlinkSync(path);
+        forgetThreadLogSize(path);
         removedAny = true;
       } catch (error) {
         if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {

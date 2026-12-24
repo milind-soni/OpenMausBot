@@ -5,7 +5,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export const ALWAYS_ON_FILE = "always-on-home.json";
 /** Electron's powerSaveBlocker type that keeps the system from idle sleep and lets the display turn off. */
 export const ALWAYS_ON_BLOCKER = "prevent-app-suspension";
 export const ALWAYS_ON_LOOK_MS = 60_000;

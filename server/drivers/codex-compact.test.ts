@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineCompactResult, ProviderInstance } from "../contracts.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { CodexDriver } from "./codex.ts";
+import { CODEX_CHATGPT_INSTRUCTION_LIMIT } from "./codex-instructions.ts";
 import { flushNativeLog } from "./native.ts";
 import { NATIVE_DIR } from "../config.ts";
 
@@ -62,6 +63,11 @@ describe("Codex's own compaction of a kept app-server's thread (fake app-server)
     flushNativeLog(threadId);
     return readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8").trim().split("\n").map((line) => JSON.parse(line))
       .filter((entry) => entry.source === "codex.session").map((entry) => entry.msg);
+  };
+  const decisions = (threadId: string) => {
+    flushNativeLog(threadId);
+    return readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8").trim().split("\n").map((line) => JSON.parse(line))
+      .filter((entry) => entry.source === "codex.instructions").map((entry) => entry.msg);
   };
   const kept = async (environment: Record<string, string> = {}, options: { cli?: string } = {}) => {
     await create(environment, options);
@@ -134,6 +140,31 @@ describe("Codex's own compaction of a kept app-server's thread (fake app-server)
     expect(calls("thread/start")).toHaveLength(1);
     const lastTurnInput = calls("turn/start").at(-1)?.params?.input as Array<{ text?: string }> | undefined;
     expect(lastTurnInput?.[0]?.text).toContain("Memory: keep quiet.");
+  });
+
+  it("lets a ChatGPT-signed-in thread carry instruction updates past the provider cap, and still resets an API-key thread", async () => {
+    const persona = "x".repeat(60_000);
+    const editTwice = async (threadId: string) => {
+      const first = await runTurn(threadId, "one", undefined, { systemStable: persona, systemVolatile: "" });
+      return runTurn(threadId, "two", first.session, { systemStable: `${persona}!`, systemVolatile: "", recoveryText: "History\nUser: two" });
+    };
+    await create();
+    const signedIn = await editTwice("t-chatgpt-budget");
+    expect(signedIn.done).toMatchObject({ ok: true });
+    expect(signedIn.events.filter((event) => event.type === "turn.retrying")).toEqual([]);
+    expect(calls("thread/inject_items")).toHaveLength(1);
+    expect(calls("thread/start")).toHaveLength(1);
+    expect(decisions("t-chatgpt-budget").at(-1)).toMatchObject({ instructions: "inject", limit: CODEX_CHATGPT_INSTRUCTION_LIMIT });
+    expect(closes("t-chatgpt-budget")).toEqual([]);
+    await instance.dispose();
+
+    writeFileSync(join(home, "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "synthetic-key" }));
+    rmSync(log, { force: true });
+    await create();
+    const apiKey = await editTwice("t-apikey-budget");
+    expect(apiKey.done).toMatchObject({ ok: true });
+    expect(apiKey.events.filter((event) => event.type === "turn.retrying")).toMatchObject([{ reason: "instruction_overflow" }]);
+    expect(calls("thread/inject_items")).toHaveLength(0);
   });
 
   it("confirms the configuration on the connection itself, after the re-read the last turn started, and before it asks to compact", async () => {

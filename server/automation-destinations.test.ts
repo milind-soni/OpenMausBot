@@ -7,7 +7,6 @@ import type { Routine } from "./routines.ts";
 function world(writer: string, cloud = true, earlier: ReturnType<AutomationDestinationDeps["runs"]> = []) {
   const tasks = new Map([["person-chat", { threadId: "person-chat", title: "Person" }], ["hook-chat", { threadId: "hook-chat", title: "Hook · Results" }]]);
   const opened: Array<[string, string]> = [];
-  const outside: string[] = [];
   let made = 0;
   const store = {
     bot: () => ({ id: "bot" }),
@@ -16,8 +15,8 @@ function world(writer: string, cloud = true, earlier: ReturnType<AutomationDesti
     taskByThread: (_botId: string, threadId: string) => tasks.get(threadId),
   } as unknown as AutomationDestinationDeps["store"];
   const destinations = createAutomationDestinations({ store, mainThread: () => "main", runs: () => earlier,
-    cloud: cloud ? { owner: "owner", opener: () => writer, reportFromOthers: () => false, opened: (threadId, person) => { opened.push([threadId, person]); }, outside: (threadId) => { outside.push(threadId); } } : null });
-  return { destinations, opened, outside, tasks };
+    cloud: cloud ? { owner: "owner", opener: () => writer, reportFromOthers: () => false, opened: (threadId, person) => { opened.push([threadId, person]); } } : null });
+  return { destinations, opened, tasks };
 }
 const routine = { id: "r", name: "Daily", botId: "bot", resultsThreadId: "person-chat" } as Routine;
 
@@ -57,27 +56,8 @@ describe("where an automation reports on a Cloud", () => {
     expect(w.opened).toEqual([["made-1", CLOUD_OUTSIDE_KEY]]);
   });
 
-  it("names an event's own chat, never a person's or the chat a wait reports to", () => {
-    const { destinations } = world("owner");
-    expect(destinations.eventChat({ botId: "bot", routineName: "Hook", resultsThreadId: "hook-chat" })).toBe("hook-chat");
-    expect(destinations.eventChat({ botId: "bot", routineName: "Hook", resultsThreadId: "person-chat" })).toBeUndefined();
-    expect(destinations.eventChat({ botId: "bot", routineName: "Hook", resultsThreadId: "hook-chat", eventSource: "wait" })).toBeUndefined();
-  });
-
-  it("records an event's own chat as holding outside work", () => {
-    const w = world("owner");
-    expect(w.destinations.event({ webhookId: "w", webhookName: "Hook", botId: "bot" })).toBe("made-1");
-    expect(w.outside).toEqual(["made-1"]);
-  });
-
-  it("records the chat a wait's follow-up reports into as outside work only when nothing says a person's turn set the wait", () => {
-    const w = world("owner");
-    expect(w.destinations.event({ webhookId: "wait:1", webhookName: "Build", botId: "bot", eventSource: "wait", waitSetBy: "owner" })).toBe("made-1");
-    expect(w.destinations.event({ webhookId: "wait:2", webhookName: "Build", botId: "bot", eventSource: "wait", waitSetBy: "person" })).toBe("made-2");
-    expect(w.outside).toEqual([]);
-    expect(w.destinations.event({ webhookId: "wait:3", webhookName: "Build", botId: "bot", eventSource: "wait" })).toBe("made-3");
-    expect(w.destinations.event({ webhookId: "w", webhookName: "Hook", botId: "bot", eventSource: "app", waitSetBy: "owner" })).toBe("made-4");
-    expect(w.outside).toEqual(["made-3", "made-4"]);
+  it("gives an event a chat of its own", () => {
+    expect(world("owner").destinations.event({ webhookId: "w", webhookName: "Hook", botId: "bot" })).toBe("made-1");
   });
 });
 
@@ -88,7 +68,6 @@ describe("where an outside event reports on a desktop or self-hosted home", () =
     const w = world("owner", false);
     expect(w.destinations.event(event)).toBe("made-1");
     expect(w.tasks.get("made-1")).toMatchObject({ title: "Hook · Results" });
-    expect(w.outside).toEqual([]);
   });
 
   it("keeps using that chat for the webhook's later runs", () => {

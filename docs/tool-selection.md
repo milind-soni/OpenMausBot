@@ -79,17 +79,23 @@ checked against what it does.
 
 | Engines | Available selection |
 | --- | --- |
-| Pi, Grok API, OpenAI compatible, Mistral, MiniMax | Native and app-supplied MCP tools |
-| Claude, Codex, Grok Build, Gemini, Kimi, Droid, OpenCode Go, Qwen, Hermes, Custom ACP, Antigravity | App-supplied MCP tools; keep `native:*` in Allow and do not exclude native tools |
+| Pi, Grok API, Grok Build, OpenAI compatible, Mistral, MiniMax | Native and app-supplied MCP tools |
+| Claude | App-supplied MCP tools and native exclusions by name; keep `native:*` in Allow and do not exclude `native:*` |
+| Codex, Gemini, Kimi, Droid, OpenCode Go, Qwen, Hermes, Custom ACP, Antigravity | App-supplied MCP tools; keep `native:*` in Allow and do not exclude native tools |
 | Boat native | Meaningful tool restrictions are unsupported |
 
-Grok Build takes MCP-level selection only. A scoped Grok Build turn loads none
+Grok Build names its built-in tools as Cursor does (`native:read`, `native:edit`,
+`native:generateImage`, ...), and a name it does not know stops the turn instead
+of passing. Its exclusions apply to the main agent loop: a subagent it launches
+through `native:task` keeps its own tools. A scoped Grok Build turn loads none
 of the person's or the project's own Grok Build settings, so only the selected
 servers are there. Scoped Claude
 requires a modern CLI with strict MCP isolation and cannot inherit its native
-MCP configuration. Scoped Codex checks its effective MCP configuration before
-starting the prompt. Each Codex MCP mount keeps independent private gate
-settings on new and resumed threads; custom servers retain approval prompts.
+MCP configuration; it removes the built-in tools Exclude names, such as
+`native:GenerateImage`, and cannot narrow built-ins with Allow. Scoped Codex
+checks its effective MCP configuration before starting the prompt. Each Codex
+MCP mount keeps independent private gate settings on new and resumed threads;
+custom servers retain approval prompts.
 
 Unsupported restrictions and malformed saved selections stop the turn with a
 setup error. The settings warning is deliberate: it does not claim an engine

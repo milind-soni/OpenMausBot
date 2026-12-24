@@ -57,7 +57,8 @@ it("ends a wait follow-up's paused cache window and keeps the person's next turn
 }, 90_000);
 
 it("ends a check-back's cache window without a routine run and re-arms for the next person turn", async () => {
-  const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_CONTEXT_TOKENS: "100000" },
+  // The check-backs' clock moves on a minute once the turn has settled (server/testing/check-back-clock-hooks.mjs).
+  const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_CONTEXT_TOKENS: "100000", OMB_TEST_CHECK_BACK_CLOCK: "1" },
     undefined, undefined, undefined, undefined, { scripted: true });
   const { url, dataDir } = fixture.info;
   const control = (...args: string[]) => runControlOmb([...args, "--url", url]);
@@ -92,7 +93,9 @@ it("ends a check-back's cache window without a routine run and re-arms for the n
     writeFileSync(planPath, JSON.stringify({ [bot.id]: { reply: "The fixture result is ready." } }));
     const checkBacks = async () => (await api<{ messages: Array<{ checkBack?: { status: string } }> }>("GET", `/api/threads/${threadId}/messages?limit=100`))
       .messages.flatMap((message) => message.checkBack ? [message.checkBack] : []);
-    await expect.poll(checkBacks, { timeout: 90_000, interval: 500 }).toMatchObject([{ status: "started" }]);
+    expect(await checkBacks()).toMatchObject([{ status: "pending" }]);
+    writeFileSync(join(dataDir, "check-back-clock-ms"), String(60_000));
+    await expect.poll(checkBacks, { timeout: 30_000, interval: 250 }).toMatchObject([{ status: "started" }]);
     await settled();
     const { runs } = await api<{ runs: RoutineRun[] }>("GET", "/api/routines");
     expect(runs.filter((run) => run.threadId === threadId)).toEqual([]);

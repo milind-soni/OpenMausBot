@@ -41,6 +41,8 @@ export interface BotLinkMain {
   look(): Promise<void>;
   serverChanged(): Promise<void>;
   tunnels(view: Record<string, { state: string }> | null): void;
+  placeLink(key: string, environmentId: string | null): import("./places-together.mjs").PlaceLink | null;
+  commands(): import("./place-commands.mjs").PlaceCommands | null;
   address(home: string, botId: string): string | null;
   close(): void;
 }

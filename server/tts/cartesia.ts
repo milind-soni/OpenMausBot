@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readAudioBody } from "./audio-body.ts";
 import type { Audio, VerifyResult, Voice } from "./elevenlabs.ts";
 
 const API = "https://api.cartesia.ai";
@@ -119,7 +120,7 @@ export async function synthesize(text: string, voiceId: string, key: string, mod
     await response.body?.cancel().catch(() => {});
     throw new Error("Cartesia returned an unexpected audio format. Try again later.");
   }
-  const bytes = await readResponse(response, 32 * 1024 * 1024);
+  const bytes = Buffer.from(await readAudioBody(response, "Cartesia speech"));
   if (!bytes.length) throw new Error("Cartesia returned empty audio. Try again.");
   return { bytes, mime: "audio/mpeg" };
 }

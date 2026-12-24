@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { withoutMentionedLines } from "./about-me.ts";
 import { passageMatcher } from "./memory-entries.ts";
-import { ownersOwnAsk, withoutMentions } from "./memory-forget.ts";
+import { botMemoryUpdate, ownersOwnAsk, withoutMentions } from "./memory-forget.ts";
+import { clearForgotten } from "./profile-learned.ts";
+
+vi.mock("./profile-learned.ts", () => ({ clearForgotten: vi.fn(), rememberForgotten: vi.fn() }));
 
 const mentions = (passage: string) => passageMatcher(passage)!;
 
@@ -56,5 +59,30 @@ describe("ownersOwnAsk", () => {
     expect(ownersOwnAsk([{ role: "user", kind: "text", sender: { name: "Asha" } }])).toBe(false);
     expect(ownersOwnAsk([{ role: "user", kind: "text", peerAsk: true }])).toBe(false);
     expect(ownersOwnAsk([{ role: "bot", kind: "text" }])).toBe(false);
+  });
+});
+
+describe("a preference saved into one person's own About me", () => {
+  beforeEach(() => { vi.mocked(clearForgotten).mockClear(); });
+
+  it("leaves the server's forgotten records alone: they are the owner's, not theirs to lift", () => {
+    const answer = botMemoryUpdate("scout--member-p_jo00000000000000000000", { action: "prefer", text: "Replies in German" },
+      { source: "test", aboutMe: null, prefer: { person: "Jo", scoped: true, save: () => 1 } });
+    expect(answer).toEqual({ ok: true, preference: "saved", person: "Jo" });
+    expect(clearForgotten).not.toHaveBeenCalled();
+  });
+
+  it("says their About me is full, apart from a preference already in it", () => {
+    expect(botMemoryUpdate("scout--member-p_jo00000000000000000000", { action: "prefer", text: "Replies in German" },
+      { source: "test", aboutMe: null, prefer: { person: "Jo", scoped: true, save: () => "full" } })).toEqual({ ok: true, preference: "full", person: "Jo" });
+    expect(botMemoryUpdate("scout--member-p_jo00000000000000000000", { action: "prefer", text: "Replies in German" },
+      { source: "test", aboutMe: null, prefer: { person: "Jo", scoped: true, save: () => 0 } })).toEqual({ ok: true, preference: "known", person: "Jo" });
+  });
+
+  it("restores suppression for the server's one About me, which is the owner's own", () => {
+    const answer = botMemoryUpdate("scout", { action: "prefer", text: "Replies in German" },
+      { source: "test", aboutMe: null, prefer: { save: () => 1 } });
+    expect(answer).toEqual({ ok: true, preference: "saved" });
+    expect(clearForgotten).toHaveBeenCalledWith("Replies in German");
   });
 });

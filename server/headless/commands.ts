@@ -72,6 +72,7 @@ async function doctorOnce(ctx: VerbContext): Promise<VerbOutcome> {
 }
 
 export async function doctor(ctx: VerbContext): Promise<VerbOutcome> {
+  if (ctx.flags.bot !== undefined || ctx.flags.thread !== undefined) return (await import("./bot-doctor.ts")).botDoctor(ctx);
   if (ctx.flags.host === true) {
     if (flag(ctx.flags, "wait") !== undefined || flag(ctx.flags, "url") !== undefined) throw usageError("doctor --host checks this machine: drop --wait and --url");
     if (ctx.flags.data === true || ctx.flags.fix === true) throw usageError("doctor --host and doctor --data are two runs");

@@ -24,9 +24,6 @@ export function tabCounts(view: InboxView | null): Record<InboxTab, number> {
   return counts;
 }
 
-/** What the Inbox row counts: every line waiting on the person, and news they have not read. */
-export const waitingCount = (view: InboxView | null): number => (view?.rows ?? []).filter((row) => row.tab === "needs-you" || (row.tab === "info" && row.unread)).length;
-
 /** What the inbox's number counts: the For you lines that wait on the person or are new. Activity is never counted. */
 export const forYouCount = (view: InboxView | null): number => (view?.rows ?? []).filter(countsForYou).length;
 
@@ -98,6 +95,10 @@ export function choiceResponse(row: InboxRow, label: string): CardResponse {
 /** What closing a question without an answer sends; an approval closes as a deny. */
 export const closeResponse = (row: InboxRow): CardResponse => dismissResponse(row.card ?? {});
 
+/** A routine's question asked in words, with no card, password, sign-in or app to answer it by: Done lets it go. */
+export const wordsAsk = (row: InboxRow): boolean =>
+  row.kind === "ask" && row.tab === "needs-you" && !row.card && !row.secret && !row.signIn && !row.connector;
+
 export type QuickAction = "allow" | "deny" | "reply" | "close" | "done" | "open";
 
 /** The actions a row offers on hover or focus, the ask's own answer first. */
@@ -106,6 +107,6 @@ export function quickActions(row: InboxRow): QuickAction[] {
   if (ask === "approval") return ["allow", "deny", "reply"];
   if (ask === "question") return ["reply", "close"];
   if (ask === "review") return ["open"];
-  if (row.tab === "info") return ["done", "open"];
+  if (row.tab === "info" || wordsAsk(row)) return ["done", "open"];
   return ["open"];
 }

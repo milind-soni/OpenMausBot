@@ -279,6 +279,16 @@ export class FakeChrome implements CdpTransport {
     if (expression.includes("requestAnimationFrame")) return 1;
     if (expression.startsWith("({ x: innerWidth / 2")) return { x: viewport.width / 2, y: viewport.height / 2 };
     if (expression.startsWith("[Math.round(scrollX)")) return [0, 600, 3000];
+    const pick = /wantElement\) => [\s\S]*\)\((-?[\d.]+), (-?[\d.]+), (true|false)\)$/u.exec(expression);
+    if (pick) {
+      const index = pick[3] === "true" ? this.#elementAt(page, Number(pick[1]), Number(pick[2])) : null;
+      const element = index === null ? null : page.elements[index]!;
+      const box = element?.box ?? [0, 0, 0, 0];
+      return { pageUrl: page.url, title: page.title, viewport, scroll: { x: 0, y: 600 }, element: element ? {
+        tag: element.editable ? "input" : "div", role: element.role, text: element.name, selector: element.selector,
+        html: `<${element.editable ? "input" : "div"} aria-label="${element.name}">`, rect: { x: box[0], y: box[1], width: box[2], height: box[3] },
+      } : null };
+    }
     if (expression.includes(".includes(")) return page.text.includes(JSON.parse(/includes\((".*")\)/u.exec(expression)?.[1] ?? "\"\"") as string);
     return undefined;
   }
@@ -482,6 +492,13 @@ export class FakeBackend implements Backend {
     return chrome;
   }
 
+  readonly #personInput = new Set<() => void>();
+
+  /** A person pressing a key in the browser's panel. */
+  personTyped(): void {
+    for (const listener of this.#personInput) listener();
+  }
+
   async open(request: OpenRequest): Promise<OpenedBrowser> {
     this.opened.push(request);
     const chrome = this.#make(request);
@@ -496,6 +513,10 @@ export class FakeBackend implements Backend {
     let exited!: () => void;
     const done = new Promise<void>((resolve) => { exited = resolve; });
     chrome.onClose(() => exited());
-    return { browser, pageLimit: display ? null : limit, pid: null, version: "153.0.8010.12", exited: done, close: async () => { await browser.close(); }, display };
+    const onPersonInput = (listener: () => void) => {
+      this.#personInput.add(listener);
+      return () => { this.#personInput.delete(listener); };
+    };
+    return { browser, pageLimit: display ? null : limit, pid: null, version: "153.0.8010.12", exited: done, close: async () => { await browser.close(); }, display, onPersonInput };
   }
 }

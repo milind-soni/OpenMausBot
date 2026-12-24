@@ -1,7 +1,5 @@
-// Screen 1: MausBot Cloud in a line, then the plans the Admin sells now as cards that show only what sets each apart,
-// each with its own button; what every plan includes and the money are said once, under them.
 import { useState } from "react";
-import { AudioLines, ChevronDown, CloudUpload, HardDrive, Lock, Monitor, Moon, Power, Smartphone, Timer, type LucideIcon } from "lucide-react";
+import { AudioLines, ChevronDown, CloudUpload, HardDrive, Loader2, Lock, Monitor, Moon, Power, Smartphone, Timer, type LucideIcon } from "lucide-react";
 import type { CloudOffer, CloudOfferPlan } from "../../../electron/cloud-home.mjs";
 import { cn } from "@/lib/cn";
 import { cardRows, moneyBackShort, planCards, sharedTrialDays, trialTimeline, type CloudPlanCard, type CloudPlanCardRow } from "@/lib/cloud-plan";
@@ -25,8 +23,8 @@ const COLUMNS: Record<number, string> = { 1: "md:grid-cols-1", 2: "md:grid-cols-
 const detailsId = (tier: string) => `cloud-plan-details-${tier}`;
 
 /** On a wide sheet the cards share their rows (a subgrid), so every card's price, numbers and button line up. */
-function PlanCard({ card, shown, details, compare, busy, onStart }: {
-  card: CloudPlanCard; shown: CloudPlanCardRow[]; details: CloudPlanCardRow[]; compare: boolean; busy: boolean; onStart: (tier: string) => void;
+function PlanCard({ card, shown, details, compare, busy, pending, onStart }: {
+  card: CloudPlanCard; shown: CloudPlanCardRow[]; details: CloudPlanCardRow[]; compare: boolean; busy: boolean; pending: boolean; onStart: (tier: string) => void;
 }) {
   const nameId = `cloud-plan-${card.tier}`;
   return <li data-plan={card.tier} aria-labelledby={nameId} data-plan-current={card.current ? "" : undefined}
@@ -52,68 +50,71 @@ function PlanCard({ card, shown, details, compare, busy, onStart }: {
         </li>;
       })}
     </ul>
-    <ul id={detailsId(card.tier)} hidden={!compare} className="flex flex-col gap-2 border-t-[0.5px] border-ink/10 pt-4 text-[12px] leading-4 text-ink-secondary">
+    <ul id={detailsId(card.tier)} hidden={!compare} className="cloud-plan-details flex flex-col gap-2 border-t-[0.5px] border-ink/10 pt-4 text-[12px] leading-4 text-ink-secondary">
       {details.map(row => <li key={row.key} data-plan-row={row.key}>
         {row.text}{row.note && <small className="block text-[12px] leading-4 text-ink-tertiary">{row.note}</small>}
       </li>)}
     </ul>
     <div className="flex flex-col gap-2 self-start pt-1">
       {card.action
-        ? <button type="button" data-plan-buy={card.tier} aria-describedby={nameId} className={card.popular ? PRIMARY_WIDE : QUIET_WIDE} disabled={busy}
-          onClick={() => onStart(card.tier)}>{card.action}</button>
+        ? <button type="button" data-plan-buy={card.tier} aria-busy={pending || undefined} aria-describedby={card.terms ? `${nameId} ${nameId}-terms` : nameId} className={card.popular ? PRIMARY_WIDE : QUIET_WIDE} disabled={busy}
+          onClick={() => onStart(card.tier)}>
+          {pending && <Loader2 size={15} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}{card.action}</button>
         : <p data-plan-mine="" className="grid min-h-9 place-items-center rounded-full bg-ink/[0.04] px-4 text-[14px] text-ink-secondary">{t("cloudBuy.card.current")}</p>}
-      {card.terms && <p className="text-center text-[12px] leading-4 text-ink-tertiary">{card.terms}</p>}
+      {card.terms && <p id={`${nameId}-terms`} className="text-center text-[12px] leading-4 text-ink-tertiary">{card.terms}</p>}
     </div>
   </li>;
 }
 
-export function ChooseScreen({ offer, current = null, own = null, now, busy, signedOut, notice, botsHere = false, onStart, onSignIn }: {
-  offer: CloudOffer;
+export function ChooseScreen({ offer, chosen, current = null, own = null, now, busy, signedOut, notice, botsHere = false, onCompare, onStart, onSignIn }: {
+  offer: CloudOffer; chosen?: string | null;
   /** The person's own plan tier, and that plan when it is no longer on sale: its card says Your plan instead of a button. */
   current?: string | null; own?: CloudOfferPlan | null;
   now: number; busy: boolean; signedOut: boolean; notice: string | null;
   /** This computer has bots of its own: the offer says where a bot lives. */
   botsHere?: boolean;
-  onStart: (tier: string) => void; onSignIn: () => void;
+  onCompare?: () => void; onStart: (tier: string) => void; onSignIn: () => void;
 }) {
   const [compare, setCompare] = useState(false);
   const cards = planCards(offer, { current, own });
   const rows = cardRows(cards);
   const timeline = trialTimeline(offer, now);
   const moneyBack = moneyBackShort(offer);
-  const trial = Boolean(sharedTrialDays(offer));
+  const trial = sharedTrialDays(offer);
   return <div data-cloud-add={offer.plans.some(plan => plan.trialDays) ? "offer-trial" : "offer"} className={SCREEN}>
     <div className="-mx-4 -mt-3">
       <NightCard>
-        <h2 id="cloud-add-title" tabIndex={-1} className="text-[17px] font-medium leading-6 tracking-[-0.008em] outline-none!">{t("pro.name")}</h2>
+        <h2 id="cloud-add-title" tabIndex={-1} className="text-[17px] font-medium leading-6 tracking-[-0.008em] outline-none!">{t("pro.name")}
+          {trial && <span className="ms-2 inline-block rounded-full bg-white/10 px-2 align-middle text-[12px] leading-5 tracking-normal">{trial === 1 ? t("cloudIntro.badge.one") : t("cloudIntro.badge.many", { days: trial })}</span>}
+        </h2>
         <p className="mt-0.5 max-w-[440px] text-[14px] leading-5 text-(--cloud-night-ink-quiet) [text-wrap:pretty]">
-          <span className="font-medium text-(--cloud-night-ink)">{t("cloudBuy.title")}</span> {t("cloudBuy.lede")}
+          {botsHere ? <span data-cloud-one-place="">{t("cloudBuy.onePlace")}</span>
+            : <><span className="font-medium text-(--cloud-night-ink)">{t("cloudBuy.title")}</span> {t("cloudBuy.lede")}</>}
         </p>
-        <button type="button" aria-expanded={compare} aria-controls={cards.map(card => detailsId(card.tier)).join(" ")} onClick={() => setCompare(!compare)}
+        {rows.some(row => row.details.length) && <button type="button" aria-expanded={compare} aria-controls={cards.map(card => detailsId(card.tier)).join(" ")} onClick={() => { if (!compare) onCompare?.(); setCompare(!compare); }}
           className="-ms-2 mt-2 inline-flex items-center gap-1 self-start rounded-full py-0.5 pe-1.5 ps-2 text-[13px] leading-[18px] text-(--cloud-night-ink-quiet) transition-colors hover:bg-white/10 hover:text-(--cloud-night-ink) motion-reduce:transition-none">
           {t("pro.seePlans")}<ChevronDown size={14} aria-hidden="true" className={cn("transition-transform motion-reduce:transition-none", compare && "rotate-180")} />
-        </button>
+        </button>}
       </NightCard>
     </div>
-    {botsHere && <p data-cloud-one-place="" className="text-[13px] leading-[18px] text-ink-secondary [text-wrap:pretty]">{t("cloudBuy.onePlace")}</p>}
     {notice && <p role="status" className="rounded-[12px] bg-ink/[0.04] px-4 py-3 text-[13px] leading-[18px] text-ink">{notice}</p>}
-    <section aria-labelledby="cloud-add-plans">
+    <section aria-labelledby="cloud-add-plans" className="flex flex-col gap-4">
       <h3 id="cloud-add-plans" className="sr-only">{t("cloudBuy.choose")}</h3>
+      {(trial || moneyBack) && <div aria-live="polite" className="flex flex-col gap-1.5 text-[13px] leading-[18px] text-ink-secondary">
+        {timeline.length > 1 && <ol aria-label={t("cloudBuy.timeline")} className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          {timeline.map((step, index) => <li key={step.when} className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", index === 0 ? "bg-ink" : "border border-ink/40")} />
+            <b className="font-medium text-ink">{step.when}</b>{step.text}
+          </li>)}
+        </ol>}
+        <p className="flex flex-col gap-x-1.5 sm:flex-row sm:flex-wrap">
+          {trial && <span>{t("cloudBuy.trialTerms")}</span>}{trial && moneyBack && <span className="hidden sm:inline" aria-hidden="true">·</span>}{moneyBack && <span>{moneyBack}</span>}
+        </p>
+      </div>}
       <ul aria-labelledby="cloud-add-plans" className={cn("grid gap-3", COLUMNS[cards.length] ?? "md:grid-cols-3")}>
-        {cards.map((card, index) => <PlanCard key={card.tier} card={card} shown={rows[index]!.shown} details={rows[index]!.details} compare={compare} busy={busy} onStart={onStart} />)}
+        {cards.map((card, index) => <PlanCard key={card.tier} card={card} shown={rows[index]!.shown} details={rows[index]!.details} compare={compare} busy={busy} pending={busy && chosen === card.tier} onStart={onStart} />)}
       </ul>
     </section>
-    <div aria-live="polite" className="flex flex-col gap-1.5 text-[13px] leading-[18px] text-ink-secondary">
-      {timeline.length > 1 && <ol aria-label={t("cloudBuy.timeline")} className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        {timeline.map((step, index) => <li key={step.when} className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", index === 0 ? "bg-ink" : "border border-ink/40")} />
-          <b className="font-medium text-ink">{step.when}</b>{step.text}
-        </li>)}
-      </ol>}
-      {(trial || moneyBack) && <p className="flex flex-wrap gap-x-1.5">
-        {trial && <span>{t("cloudBuy.trialTerms")}</span>}{trial && moneyBack && <span aria-hidden="true">·</span>}{moneyBack && <span>{moneyBack}</span>}
-      </p>}
-    </div>
     <section aria-labelledby="cloud-add-includes" className="flex flex-col gap-2.5">
       <h3 id="cloud-add-includes" className="text-[13px] font-medium leading-[18px] text-ink-secondary">{t("cloudBuy.includes")}</h3>
       <ul className="flex flex-wrap gap-x-5 gap-y-2">

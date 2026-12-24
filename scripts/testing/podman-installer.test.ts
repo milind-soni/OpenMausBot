@@ -14,7 +14,7 @@ const STABLE = `${REPO}@sha256:${"5".repeat(64)}`;
 const posix = process.platform !== "win32";
 // The shell the one-line install runs in on Debian and Ubuntu.
 const SHELL = existsSync("/bin/dash") ? "/bin/dash" : "/bin/sh";
-const REAL_TOOLS = ["sed", "grep", "cat", "head", "tail", "mktemp", "chmod", "mv", "rm", "mkdir", "cut", "sh", "cp", "tr"];
+const REAL_TOOLS = ["sed", "grep", "cat", "head", "tail", "mktemp", "chmod", "mv", "rm", "mkdir", "cut", "sh", "cp", "tr", "sha256sum"];
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -23,7 +23,7 @@ afterEach(() => {
 
 /** Each stand-in logs its call to $FAKE/<name>.log and answers from FAKE_ settings and files in $FAKE. */
 const STUBS: Record<string, string> = {
-  uname: "echo Linux",
+  uname: 'case "$1" in -m) echo "${FAKE_ARCH:-x86_64}" ;; *) echo Linux ;; esac',
   id: 'case "$1" in -u) echo 1000 ;; -un) echo maus-tester ;; *) echo 1000 ;; esac',
   sleep: ":",
   ss: ":",
@@ -36,7 +36,7 @@ const STUBS: Record<string, string> = {
   "image exists") grep -qx "$3" "$FAKE/local" 2>/dev/null ;;
   "image inspect")
     case "$4" in *RepoDigests*) printf '%s' "\${FAKE_DIGESTS-${DIGEST}}" | tr ' ' '\\n'; echo ;; *) echo v0.1.151 ;; esac ;;
-  "run --rm") echo 1000 ;;
+  "run --rm") case "$*" in *"--entrypoint grep"*) [ -z "\${FAKE_OLD_IMAGE:-}" ] ;; *) echo 1000 ;; esac ;;
   *) echo "podman stand-in: $*" >&2; exit 64 ;;
 esac`,
   // Podman's generator: what it was given, and the service it makes of it.
@@ -45,7 +45,9 @@ esac`,
 echo "---openmausbot.service---"`,
   systemctl: `[ "$1" = --user ] || exit 64
 case "$2" in
-  show-environment | daemon-reload) ;;
+  show-environment) ;;
+  daemon-reload) [ -z "\${FAKE_RELOAD_FAILS:-}" ] ;;
+  enable) [ "$3 $4" = "--now podman.socket" ] ;;
   is-active) [ -f "$FAKE/active" ] ;;
   restart | start) : >"$FAKE/active" ;;
   stop) rm -f "$FAKE/active" ;;
@@ -71,7 +73,8 @@ function machine(options: { home?: string } = {}) {
   const home = join(root, options.home ?? "home");
   for (const dir of [bin, fake, home]) mkdirSync(dir, { recursive: true });
   for (const name of REAL_TOOLS) {
-    const found = ["/usr/bin", "/bin"].map((folder) => join(folder, name)).find((path) => existsSync(path));
+    // sbin: sha256sum is /sbin/sha256sum on macOS.
+    const found = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map((folder) => join(folder, name)).find((path) => existsSync(path));
     if (found) symlinkSync(found, join(bin, name));
   }
   for (const [name, body] of Object.entries(STUBS)) {
@@ -129,6 +132,89 @@ describe.skipIf(!posix)("deploy/podman/install.sh", () => {
     expect(done.stdout).toContain("Bots reach every service on this machine's loopback: databases, other programs' admin ports.");
     expect(done.stdout).toContain("Every account and program on this machine counts as the owner on port 8811, and can attach to Chrome's");
     expect(done.stdout).toContain("It starts at boot, without anyone logged in.");
+  });
+
+  it("--local-vm mounts the user's Podman socket and a Podman client, keeps them on later runs, and --no-local-vm takes them out", () => {
+    const box = machine();
+    const client = join(box.root, "podman-remote");
+    writeFileSync(client, "#!/bin/sh\necho podman-remote\n");
+    chmodSync(client, 0o755);
+    const first = box.run([], {});
+    expect(first.status, first.out).toBe(0);
+    const plain = box.unit()!;
+    expect(plain).not.toContain("podman.sock");
+    expect(box.log("systemctl").join("\n")).not.toContain("podman.socket");
+
+    const on = box.run(["--local-vm"], { OMB_INSTALL_PODMAN_REMOTE: client });
+    expect(on.status, on.out).toBe(0);
+    expect(box.log("systemctl")).toContain("--user enable --now podman.socket");
+    const unit = box.unit()!;
+    expect(unit).toContain("Wants=podman.socket\nAfter=podman.socket\n\n[Container]\n");
+    expect(unit).toContain(`Volume=${box.root}/podman:/run/omb-podman\n`);
+    expect(unit).toContain(`Volume=${box.dir}/bin/podman-remote:/usr/local/bin/podman:ro\n`);
+    expect(unit).toContain("Environment=CONTAINER_HOST=unix:///run/omb-podman/podman.sock\n");
+    expect(unit).toContain(`Environment=OMB_LOCAL_VM_PATH_MAP=/data:${box.dir}/data\n`);
+    expect(unit).toContain(`Volume=${box.dir}/data:/data\n`);
+    expect(box.read(join(box.dir, "bin", "podman-remote"))).toContain("podman-remote");
+    expect(box.read(join(box.fake, "dryrun.container"))).toBe(unit);
+
+    box.reset();
+    const again = box.run([]);
+    expect(again.status, again.out).toBe(0);
+    expect(box.unit()).toBe(unit);
+    expect(box.log("systemctl")).not.toContain("--user restart openmausbot");
+
+    box.reset();
+    const same = box.run([], { OMB_INSTALL_PODMAN_REMOTE: client });
+    expect(same.status, same.out).toBe(0);
+    expect(box.log("systemctl")).not.toContain("--user restart openmausbot");
+
+    // The unit mounts the client file itself, so a new client only reaches the server through a restart.
+    writeFileSync(client, "#!/bin/sh\necho podman-remote 2\n");
+    box.reset();
+    const swapped = box.run([], { OMB_INSTALL_PODMAN_REMOTE: client });
+    expect(swapped.status, swapped.out).toBe(0);
+    expect(box.read(join(box.dir, "bin", "podman-remote"))).toContain("podman-remote 2");
+    expect(box.log("systemctl")).toContain("--user restart openmausbot");
+
+    // A run that places a new client and stops before the restart still restarts on the next run, and only that one.
+    writeFileSync(client, "#!/bin/sh\necho podman-remote 3\n");
+    box.reset();
+    const stopped = box.run([], { OMB_INSTALL_PODMAN_REMOTE: client, FAKE_RELOAD_FAILS: "1" });
+    expect(stopped.status).not.toBe(0);
+    expect(box.read(join(box.dir, "bin", "podman-remote"))).toContain("podman-remote 3");
+    expect(box.log("systemctl")).not.toContain("--user restart openmausbot");
+    box.reset();
+    const rerun = box.run([], { OMB_INSTALL_PODMAN_REMOTE: client });
+    expect(rerun.status, rerun.out).toBe(0);
+    expect(box.log("systemctl")).toContain("--user restart openmausbot");
+    box.reset();
+    const settled = box.run([], { OMB_INSTALL_PODMAN_REMOTE: client });
+    expect(settled.status, settled.out).toBe(0);
+    expect(box.log("systemctl")).not.toContain("--user restart openmausbot");
+
+    const off = box.run(["--no-local-vm"]);
+    expect(off.status, off.out).toBe(0);
+    expect(box.unit()).toBe(plain);
+    expect(off.out).toContain("podman rm -f $(podman ps -aq --filter label=com.openmausbot.local-vm=1)");
+  });
+
+  it("refuses --local-vm with a server version from before it, and changes nothing", () => {
+    const box = machine();
+    const done = box.run(["--local-vm"], { FAKE_OLD_IMAGE: "1" });
+    expect(done.status).not.toBe(0);
+    expect(done.out).toContain("is older than --local-vm. Nothing was changed. Update it first");
+    expect(box.unit()).toBeNull();
+    expect(box.log("systemctl").join("\n")).not.toContain("podman.socket");
+  });
+
+  it("refuses --local-vm on a machine that is not x86-64, and changes nothing", () => {
+    const box = machine();
+    const done = box.run(["--local-vm"], { FAKE_ARCH: "aarch64" });
+    expect(done.status).not.toBe(0);
+    expect(done.out).toContain("--local-vm needs an x86-64 machine for now; this one is aarch64. Nothing was changed.");
+    expect(box.unit()).toBeNull();
+    expect(box.log("systemctl").join("\n")).not.toContain("podman.socket");
   });
 
   it("speaks of the server's own port alone under --lan", () => {

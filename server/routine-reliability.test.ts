@@ -622,7 +622,7 @@ describe("the default run limit", () => {
     h.options.interruptGoal = async (_groupId, threadId, outcome) => { goals.push({ threadId, outcome }); };
     h.manager.create({ ...every(60), name: "Team goal", target: "room-goal", botId: "chief-1", groupId: "room-1", schedule: { type: "once", at: START + HOUR } });
     await h.tickAt(START + HOUR);
-    await h.passTo(START + 13 * HOUR - MINUTE);
+    await h.passTo(START + 13 * HOUR - MINUTE, 2 * MINUTE);
     expect(h.runs()).toMatchObject([{ status: "running", target: "room-goal", workedMs: 12 * HOUR - MINUTE }]);
     await h.passTo(START + 13 * HOUR);
     expect(h.runs()).toMatchObject([{ status: "failed", goalStatus: "limit-reached", error: "Stopped: this run ran longer than the 12-hour limit", errorParams: { hours: 12 } }]);

@@ -22,14 +22,16 @@ function paramText(param: WidgetTextParam): string | number {
   return "at" in param ? momentText(param) : wordsOf(param);
 }
 
-/** Only `brief.*` and `chat.notice.*` keys are taken, so a card cannot make the app show any other catalog string. Throws when the build
- * lacks a key or a param, so the caller keeps the English. */
+const CARD_KEYS = ["brief.", "server.roomMeetings."];
+
+/** Only `chat.notice.*` keys and a server card's own are taken, so a card cannot make the app show any other catalog string. Throws when the build
+ * lacks a key or a param, so the caller keeps the words as written. */
 function wordsOf(text: WidgetText): string {
   if (text.key.startsWith("chat.notice.")) {
     if (Object.values(text.params ?? {}).some((value) => typeof value === "object")) throw new Error(`notice ${text.key} takes flat params`);
     return noticeWords(text.key, text.params as ServerTextParams | undefined);
   }
-  if (!text.key.startsWith("brief.") || !Object.hasOwn(en, text.key)) throw new Error(`unknown card text ${text.key}`);
+  if (!CARD_KEYS.some((prefix) => text.key.startsWith(prefix)) || !Object.hasOwn(en, text.key)) throw new Error(`unknown card text ${text.key}`);
   const params = Object.fromEntries(Object.entries(text.params ?? {}).map(([name, value]) => [name, paramText(value)]));
   if (text.key.startsWith("brief.inbox.") && typeof params.amountValue === "string" && Number.isFinite(Number(params.amountValue))) {
     params.amount = new Intl.NumberFormat(intlLocale()).format(Number(params.amountValue));

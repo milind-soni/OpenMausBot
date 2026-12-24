@@ -72,6 +72,7 @@ export function createJobSlots(limit: number): JobSlots {
     async run(job, options = {}) {
       await slot(options);
       try {
+        options.signal?.throwIfAborted();
         return await job();
       } finally {
         release();

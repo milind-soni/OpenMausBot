@@ -26,6 +26,9 @@ const REF = /secret-ref:[0-9a-f]{32}/g;
 const ID = /^[\w-]{1,128}$/;
 const HELD_LIMIT = 200;
 
+/** A held form matched literally: a password may hold any regex character. */
+const escaped = (form: string): string => form.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+
 export interface SecretOwner {
   botId: string;
   threadId: string;
@@ -82,7 +85,7 @@ export class SecretVault {
   private readonly refs = new Map<string, RefEntry>();
   private readonly used = new Map<string, number>();
   private readonly byCard = new Map<string, { ref: string } | { file: string; until: number }>();
-  /** "<thread>/<file name>" → until when, for files made from a Vault item rather than a card. */
+  /** Each destination has its own lifetime, even when the thread and Vault item match. */
   private readonly minted = new Map<string, number>();
   private held: Array<{ forms: string[]; until: number; bots: LoginBots }> = [];
   private readonly now: () => number;
@@ -118,16 +121,16 @@ export class SecretVault {
     return saved.file;
   }
 
-  /** Writes a Vault item's value to `<home>/.openmausbot-secrets/<thread>/vault-<item>`, replacing that conversation's
+  /** Writes a Vault item's value to `<home>/.openmausbot-secrets/<thread>/vault-<item>`, replacing that destination's
    * earlier copy, for another 24 hours. */
   mintFile(owner: SecretOwner, itemId: string, value: string, home: SecretFileHome): string {
     const name = `vault-${itemId}`;
     const saved = this.writeFile(owner, name, value, home);
-    this.minted.set(`${owner.threadId}/${name}`, saved.until);
+    this.minted.set(saved.hostPath, saved.until);
     return saved.file;
   }
 
-  private writeFile(owner: SecretOwner, name: string, value: string, home: SecretFileHome): { file: string; until: number } {
+  private writeFile(owner: SecretOwner, name: string, value: string, home: SecretFileHome): { file: string; hostPath: string; until: number } {
     if (!ID.test(owner.threadId) || !ID.test(name)) throw new Error("invalid conversation or file name");
     privateFolder(home.host, "all");
     const folder = join(home.host, SECRET_FOLDER);
@@ -138,16 +141,24 @@ export class SecretVault {
     rmSync(file, { force: true });
     const noFollow = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
     const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, 0o600);
+    let complete = false;
     try {
-      writeSync(fd, value);
+      const bytes = Buffer.from(value, "utf8");
+      let offset = 0;
+      while (offset < bytes.length) {
+        const written = writeSync(fd, bytes, offset, bytes.length - offset);
+        if (written <= 0) throw new Error("file write made no progress");
+        offset += written;
+      }
       fsyncSync(fd);
+      complete = true;
     } finally {
-      closeSync(fd);
+      try { closeSync(fd); } finally { if (!complete) rmSync(file, { force: true }); }
     }
     const shown = home.shown === home.host ? file : [home.shown, SECRET_FOLDER, owner.threadId, name].join("/");
     const until = this.now() + SECRET_FILE_TTL_MS;
     this.hold(value, until, [owner.botId]);
-    return { file: shown, until };
+    return { file: shown, hostPath: file, until };
   }
 
   /** What this card's save gave the bot, while it still works; null after a restart, its use or its expiry. */
@@ -253,7 +264,7 @@ export class SecretVault {
           for (const card of readdirSync(threadFolder)) {
             const file = join(threadFolder, card);
             const at = ID.test(card) ? savedAt(thread, card) : null;
-            const live = at === null ? (this.minted.get(`${thread}/${card}`) ?? 0) > now : now - at < SECRET_FILE_TTL_MS;
+            const live = at === null ? (this.minted.get(file) ?? 0) > now : now - at < SECRET_FILE_TTL_MS;
             if (!live || !lstatSync(file).isFile()) rmSync(file, { recursive: true, force: true });
           }
           if (readdirSync(threadFolder).length === 0) rmSync(threadFolder, { recursive: true, force: true });
@@ -275,12 +286,16 @@ export class SecretVault {
     if (!text || this.held.length === 0) return text;
     const now = this.now();
     const viewer = botId ? baseBotId(botId) : undefined;
-    let out = text;
+    const forms: string[] = [];
     for (const entry of this.held) {
       if (entry.until <= now || (viewer !== undefined && !loginUsableBy({ bots: entry.bots }, viewer))) continue;
-      for (const form of entry.forms) if (out.includes(form)) out = out.split(form).join(HELD_SECRET_MASK);
+      for (const form of entry.forms) if (text.includes(form)) forms.push(form);
     }
-    return out;
+    if (!forms.length) return text;
+    // One pass over the original text, longest form first. Masking entry by entry searched the text an earlier mask had
+    // already rewritten, so a shorter value ate the front of a longer one and that longer one's tail came back readable.
+    forms.sort((a, b) => b.length - a.length);
+    return text.replace(new RegExp(forms.map(escaped).join("|"), "gu"), HELD_SECRET_MASK);
   }
 
   private hold(value: string, until: number, bots: LoginBots): void {

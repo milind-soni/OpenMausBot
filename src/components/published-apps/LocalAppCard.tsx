@@ -4,6 +4,7 @@ import { AppWindowMac, MessageSquare, MonitorDown, MonitorUp, MoreHorizontal, Pe
 import type { LocalApp } from "../../../shared/local-apps";
 import { t } from "@/lib/i18n";
 import { relativeTime } from "@/lib/memory";
+import { imeComposing } from "@/lib/send-key";
 import type { Bot } from "@/state/store";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
 import { LocalAppThumb } from "./LocalAppThumb";
@@ -27,6 +28,10 @@ export function InlineName({ name, onDone }: { name: string; onDone: (next: stri
     <input ref={field} dir="auto" value={value} maxLength={80} aria-label={t("localApps.card.nameLabel")} data-local-app-name-field=""
       onChange={(event) => setValue(event.target.value)} onBlur={() => finish(value)}
       onKeyDown={(event) => {
+        if (imeComposing(event.nativeEvent)) {
+          if (event.key === "Escape") event.stopPropagation();
+          return;
+        }
         if (event.key === "Enter") { event.preventDefault(); finish(value); }
         if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finish(null); }
       }}

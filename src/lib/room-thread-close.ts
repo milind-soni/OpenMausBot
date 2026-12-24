@@ -4,8 +4,6 @@ import { api, type Action, type GroupTask, type ThreadCloser } from "@/state/sto
 /** How many more of a fold's closed threads one press shows. */
 export const FOLD_STEP = 10;
 
-export const isClosed = (task: Pick<GroupTask, "closedAt">): boolean => task.closedAt !== undefined;
-
 /** A room thread's close as a thread row's menu and byline read a close. */
 export function threadRowCloser(task: Pick<GroupTask, "closedAt" | "closedBy">): ThreadCloser | undefined {
   return task.closedAt === undefined ? undefined : { botId: task.closedBy?.id ?? "", name: task.closedBy?.name ?? "", at: task.closedAt };
