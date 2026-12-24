@@ -23,19 +23,20 @@ export function useFinderImports({
   const [pluginReviews, setPluginReviews] = useState<Array<{ review: PluginReview; input: ImportSkillsInput }>>([]);
   const [collisions, setCollisions] = useState<Array<{ conflicts: SkillImportConflict[]; input: ImportSkillsInput }>>([]);
 
-  const runAskImport = useCallback(async (input: ImportSkillsInput): Promise<{ skills: WorkspaceSkillItem[]; collided: boolean }> => {
+  const runAskImport = useCallback(async (input: ImportSkillsInput): Promise<{ skills: WorkspaceSkillItem[]; errors: string[] }> => {
     try {
-      const { skills, plugin } = await importWorkspaceSkillsApi({ ...input, onCollision: "ask" });
+      const { skills, plugin, errors } = await importWorkspaceSkillsApi({ ...input, onCollision: "ask" });
       if (plugin) setPluginReviews((waiting) => [...waiting, { review: plugin, input }]);
-      return { skills, collided: false };
+      return { skills, errors };
     } catch (cause) {
       if (cause instanceof SkillImportConflictError) {
+        setPromptError("");
         setCollisions((waiting) => [...waiting, { conflicts: cause.conflicts, input }]);
-        return { skills: [], collided: true };
+        return { skills: [], errors: [] };
       }
       throw cause;
     }
-  }, []);
+  }, [setPromptError]);
 
   const importPayloads = useCallback(async (payloads: readonly DroppedSkillPayload[], target: FinderBaseLocation) => {
     if (!payloads.length) return;
@@ -43,6 +44,7 @@ export function useFinderImports({
     setStatusError("");
     const scope = scopeForLocation(target);
     const added: WorkspaceSkillItem[] = [];
+    const errors: string[] = [];
     try {
       for (const payload of payloads) {
         const input: ImportSkillsInput = payload.kind === "archive"
@@ -50,11 +52,13 @@ export function useFinderImports({
           : { files: payload.files, scope };
         const res = await runAskImport(input);
         added.push(...res.skills);
+        errors.push(...res.errors);
       }
       if (added.length) {
         await refresh();
         showAdded(added);
       }
+      if (errors.length) setStatusError(errors.join("; "));
     } catch (cause) {
       setStatusError(cause instanceof Error ? cause.message : t("skills.error.import"));
     } finally {

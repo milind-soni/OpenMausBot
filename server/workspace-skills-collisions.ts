@@ -1,7 +1,7 @@
 // Import collision detection and resolution for workspace skills: lets Skill Finder ask whether to merge scope,
 // replace files in place, or keep a renamed copy instead of silently creating -2/-3 clones.
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -53,25 +53,35 @@ function sha256Hex(content: string | Buffer): string {
 function memorySideFilesDigest(files: readonly PreparedSkillFolder["files"][number][]): string | undefined {
   if (!files.length) return undefined;
   const hash = createHash("sha256");
-  for (const file of [...files].sort((a, b) => a.path.localeCompare(b.path))) {
+  for (const file of [...files].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
     hash.update(`${file.path}\0${file.executable ? "x" : "-"}\0${sha256Hex(file.content)}\n`);
   }
   return hash.digest("hex");
 }
 
 /** Platform-independent byte-for-byte check against the stored workspace folder (avoids Windows 0o100 mode-bit drift). */
-function sideFilesMatchStored(dir: string, existingFiles: readonly string[], incoming: readonly PreparedSkillFolder["files"][number][]): boolean {
-  if (directoryEntryState(dir) !== "directory") return false;
-  const existingSorted = [...existingFiles].sort();
-  const incomingSorted = [...incoming].sort((a, b) => a.path.localeCompare(b.path));
-  if (existingSorted.length !== incomingSorted.length) return false;
-  for (let i = 0; i < incomingSorted.length; i++) {
-    const file = incomingSorted[i]!;
-    if (existingSorted[i] !== file.path) return false;
+function sideFilesMatchStored(dir: string, incoming: readonly PreparedSkillFolder["files"][number][]): boolean {
+  const directories = new Map<string, Set<string>>([["", new Set(["SKILL.md"])]]);
+  for (const file of incoming) {
     const parts = file.path.split("/");
-    for (let depth = 1; depth < parts.length; depth++) {
-      if (directoryEntryState(join(dir, ...parts.slice(0, depth))) !== "directory") return false;
+    for (let depth = 0; depth < parts.length; depth++) {
+      const folder = parts.slice(0, depth).join("/");
+      if (!directories.has(folder)) directories.set(folder, new Set());
+      directories.get(folder)!.add(parts[depth]!);
     }
+  }
+  try {
+    for (const [path, expected] of directories) {
+      const full = join(dir, path);
+      if (directoryEntryState(full) !== "directory") return false;
+      const names = readdirSync(full);
+      if (names.length !== expected.size || names.some(name => !expected.has(name))) return false;
+    }
+  } catch {
+    return false;
+  }
+  for (const file of incoming) {
+    const parts = file.path.split("/");
     const full = join(dir, ...parts);
     const storedBytes = readNoFollow(full);
     if (storedBytes === null || !storedBytes.equals(file.content)) return false;
@@ -123,13 +133,11 @@ export function detectWorkspaceSkillConflicts(
     const incomingFilesSha256 = memorySideFilesDigest(prepared.files);
     const dir = workspaceSkillDir(name, dataDir);
     const storedSkillMd = directoryEntryState(dir) === "directory" ? readNoFollow(join(dir, "SKILL.md")) : null;
-    const identical = incomingSha256 === existing.sha256
-      && storedSkillMd !== null
-      && sha256Hex(storedSkillMd) === incomingSha256
-      && sideFilesMatchStored(dir, existing.files, prepared.files);
+    const storedSha256 = storedSkillMd === null ? undefined : sha256Hex(storedSkillMd);
+    const identical = storedSha256 === incomingSha256 && sideFilesMatchStored(dir, prepared.files);
     conflicts.push({
       name,
-      existingSha256: existing.sha256,
+      existingSha256: storedSha256 ?? existing.sha256,
       ...(existing.filesSha256 ? { existingFilesSha256: existing.filesSha256 } : {}),
       ...(existing.version ? { existingVersion: existing.version } : {}),
       incomingSha256,

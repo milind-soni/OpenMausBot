@@ -513,6 +513,7 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
         await refresh();
         showAdded(res.skills);
       }
+      if (res.errors.length) setStatusError(res.errors.join("; "));
     } catch (cause) {
       setStatusError(cause instanceof Error ? cause.message : t("skills.error.import"));
     } finally {
@@ -601,6 +602,7 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
           await refresh();
           showAdded(res.skills);
         }
+        if (res.errors.length) setStatusError(res.errors.join("; "));
       } else if (prompt.kind === "link-folder") {
         const folder = await addLinkedFolderApi(value, scope);
         setPrompt(null);

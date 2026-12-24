@@ -40,6 +40,29 @@ describe("workspace-skills collision detection and resolution", () => {
     expect(existsSync(workspaceSkillDir("demo", dataDir))).toBe(false);
   });
 
+  it("compares the folder on disk including unindexed files and mixed-case paths", () => {
+    const dataDir = makeTempDir("omb-ws-files-");
+    const files = [
+      { path: "SKILL.md", content: skillMd("constructor"), executable: false },
+      { path: "references/a.md", content: "a", executable: false },
+      { path: "references/Z.md", content: "z", executable: false },
+    ];
+    const bundle = { files, source: "Local folder", sourceKind: "local" as const };
+    expect(installWorkspaceSkillFolder({ ...bundle, dataDir })).not.toHaveProperty("error");
+    const check = () => importWorkspaceSkillBundles({ bundles: [bundle], dataDir, onCollision: "ask", noneMessage: "No skills." });
+    const first = check();
+    if (first.ok || first.status !== 409) throw new Error("Expected a collision");
+    const conflict = first.conflicts[0]!;
+    expect(conflict.identical).toBe(true);
+    if (process.platform !== "win32") expect(conflict.incomingFilesSha256).toBe(conflict.existingFilesSha256);
+    const dir = workspaceSkillDir("constructor", dataDir);
+    files[0]!.content = skillMd("constructor", { body: "Edited locally." });
+    writeFileSync(join(dir, "SKILL.md"), files[0]!.content);
+    expect(check()).toMatchObject({ status: 409, conflicts: [{ identical: true }] });
+    writeFileSync(join(dir, "references", "extra.md"), "unindexed");
+    expect(check()).toMatchObject({ status: 409, conflicts: [{ identical: false }] });
+  });
+
   it("reports an identical conflict without creating -2 clones when onCollision is ask", () => {
     const dataDir = makeTempDir("omb-ws-col-identical-");
     const files = [
@@ -64,7 +87,7 @@ describe("workspace-skills collision detection and resolution", () => {
     });
 
     expect(res.ok).toBe(false);
-    if (res.ok || res.status !== 409) return;
+    if (res.ok || res.status !== 409) throw new Error("Expected a collision");
     expect(res.conflicts).toHaveLength(1);
     expect(res.conflicts[0]).toMatchObject({
       name: "deploy-helper",
@@ -113,7 +136,7 @@ describe("workspace-skills collision detection and resolution", () => {
     });
 
     expect(res.ok).toBe(false);
-    if (res.ok || res.status !== 409) return;
+    if (res.ok || res.status !== 409) throw new Error("Expected a collision");
     expect(res.conflicts).toHaveLength(1);
     expect(res.conflicts[0]).toMatchObject({
       name: "deploy-helper",
@@ -267,8 +290,6 @@ describe("workspace-skills collision detection and resolution", () => {
       dataDir,
     });
     expect(res.ok).toBe(false);
-    if (!res.ok && res.status === 409) {
-      expect(res.conflicts[0]!.identical).toBe(false);
-    }
+    expect(res).toMatchObject({ status: 409, conflicts: [{ identical: false }] });
   });
 });

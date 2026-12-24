@@ -123,13 +123,16 @@ function sha256Hex(text: string): string {
 }
 
 export function readWorkspaceIndex(dataDir: string = DATA_DIR): Record<string, WorkspaceEntry> {
+  const index: Record<string, WorkspaceEntry> = Object.create(null);
   try {
     const parsed = workspaceIndexSchema.safeParse(JSON.parse(readFileSync(indexPath(dataDir), "utf8")));
-    if (!parsed.success) return {};
-    return Object.fromEntries(Object.entries(parsed.data).filter(([name]) => isSkillName(name)));
+    if (parsed.success) {
+      for (const [name, entry] of Object.entries(parsed.data)) if (isSkillName(name)) index[name] = entry;
+    }
   } catch {
-    return {};
+    return index;
   }
+  return index;
 }
 
 export function writeWorkspaceIndex(index: Record<string, WorkspaceEntry>, dataDir: string = DATA_DIR): void {
