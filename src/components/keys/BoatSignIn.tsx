@@ -45,7 +45,7 @@ export function BoatSignIn({ status, fieldShown, onConnected }: { status: BoatSi
   const button = (label: string) => (
     <button type="button" data-boat-sign-in className="ui-button ui-button-primary min-h-9 gap-2 self-start px-3.5" disabled={busy !== null} onClick={start}>
       {/* Boat's blue on the light button (Midnight), white on a dark or coloured one. */}
-      <BoatMark size={16} className="in-data-[skin=midnight]:fill-[#263FA9]" />
+      <BoatMark size={16} className="in-data-[skin=midnight]:fill-[#263FA9] in-data-[skin=classic-midnight]:fill-[#263FA9]" />
       {label}
     </button>
   );

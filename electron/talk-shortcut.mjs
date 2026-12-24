@@ -56,6 +56,7 @@ export function createCallPresence() {
       for (const event of GONE) sender.on(event, gone);
       calling.set(sender, () => { for (const event of GONE) sender.removeListener(event, gone); });
     },
+    has: sender => calling.has(sender),
     active: () => calling.size > 0,
   };
 }

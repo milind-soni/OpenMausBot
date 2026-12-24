@@ -7,7 +7,7 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 
 import {
-  CUSTOMER_HOME_IMAGE, LICENCE_EXIT, VERSION_LABEL, boxReport, homeReadsCommand, licenceCommand, olderVersionRefusal, parseHomeReads, type HomeFacts, type JobSource,
+  CUSTOMER_HOME_IMAGE, LICENCE_EXIT, VERSION_LABEL, boxReport, homeReadsCommand, licenceCommand, licenceEnv, olderVersionRefusal, parseHomeReads, type HomeFacts, type JobSource,
 } from "./customer-run.ts";
 import type { ContainerInfo, Docker, Mount } from "./docker.ts";
 import { JobFailure } from "./failure.ts";
@@ -154,7 +154,7 @@ export class AdoptedHome {
   async licenceFile(mode: "check" | "write", licence: string): Promise<LicenceFileState> {
     const container = await this.container(SERVICE);
     if (!container?.State.Running) return "no_home";
-    const { code, output } = await this.docker.exec(container.Id, licenceCommand(mode, licence), 30_000);
+    const { code, output } = await this.docker.exec(container.Id, licenceCommand(mode, licence), 30_000, licenceEnv(licence));
     if (code === LICENCE_EXIT.same) return "same";
     if (code === LICENCE_EXIT.recent) return "recent";
     if (code === LICENCE_EXIT.differs && mode === "check") return "differs";

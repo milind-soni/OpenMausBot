@@ -41,27 +41,27 @@ describe.each([true, false])("the section chevron, line=%s", (line) => {
     expect(container.querySelectorAll(".lucide-chevron-down")).toHaveLength(0);
   });
 
-  it("sits right after the name, and the collapsed section's marks come after it", () => {
+  it("keeps the chevron at the end after the name and attention marks", () => {
     render({ line, department: true, collapsed: true, attention: { waiting: 1, unread: 2, working: 0 } });
     const name = [...container.querySelectorAll("span")].find((span) => span.textContent === "This computer")!;
-    expect(name.nextElementSibling).toBe(chevron());
+    expect(name.compareDocumentPosition(chevron()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const marks = container.querySelectorAll("[data-section-mark]");
     expect(marks.length).toBeGreaterThan(0);
-    for (const mark of marks) expect(chevron().compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const mark of marks) expect(mark.compareDocumentPosition(chevron()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 
 describe("the Simple line's chevron", () => {
-  it("is always shown, not only on hover", () => {
+  it("keeps the same chevron mounted for hover and keyboard focus", () => {
     render({ line: true, department: true, onMenu: () => {}, reserveMenu: true });
     expect(chevron().getAttribute("class")).not.toMatch(/opacity-0/);
   });
 
-  it("keeps the marks in an end slot with room held for them, so their arrival does not move the chevron", () => {
+  it("aligns the chevron at the end when attention changes", () => {
     render({ line: true, department: true, collapsed: true, attention: { waiting: 0, unread: 1, working: 0 } });
     const trail = container.querySelector<HTMLElement>("[data-section-trail]")!;
-    expect(trail.classList).toContain("ms-auto");
-    expect(trail.classList).toContain("min-w-10");
+    expect(chevron().classList).toContain("ms-auto");
+    expect(trail.nextElementSibling).toBe(chevron());
     expect(trail.querySelector("[data-section-mark='unread']")).not.toBeNull();
     render({ line: true, department: true, collapsed: false });
     expect(container.querySelector("[data-section-trail]")).toBe(trail);

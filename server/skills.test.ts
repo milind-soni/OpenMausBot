@@ -432,8 +432,15 @@ describe("install → review → enable lifecycle", () => {
   it("preserves extra frontmatter fields such as disable-model-invocation through install", () => {
     const source = "---\nname: gated\ndescription: Only the person can run it.\ndisable-model-invocation: true\nallowed-tools: Read, Grep\n---\n\n# Gated\n\nBody.\n";
     const installed = installSkill(bot, "src", [{ path: "SKILL.md", content: source }]);
-    expect(installed).toMatchObject({ name: "gated" });
+    expect(installed).toMatchObject({ name: "gated", disableModelInvocation: true });
     expect(readSkillFile(bot, "gated")).toBe(source);
+    expect(listSkills(bot).find((skill) => skill.name === "gated")).toMatchObject({ disableModelInvocation: true });
+    installSkill(bot, "src", [{ path: "SKILL.md", content: SKILL("open-skill") }]);
+    setSkillEnabled(bot, "gated", true);
+    setSkillEnabled(bot, "open-skill", true);
+    const prompt = skillsSystemPrompt({ id: bot });
+    expect(prompt).toContain("- open-skill:");
+    expect(prompt).not.toContain("- gated:");
   });
 
   it("writes only what may live in the folder and lists the rest in skippedFiles", () => {

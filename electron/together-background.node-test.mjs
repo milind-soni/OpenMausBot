@@ -133,7 +133,7 @@ test("main starts it after the start place opened, tries it as the window settle
   assert.match(main, /open: id => cleanWorkspace\.open\(id, \{ background: true \}\), leave: \(\) => cleanWorkspace\.leave\(\{ background: true \}\)/);
   assert.match(main, /windowFollows = \(\) => !background && \(placeSwitch\.turn\(\) === asked \|\|/, "a background start or stop never moves the window or the remembered place");
   const clean = readFileSync(join(HERE, "clean-workspace.mjs"), "utf8");
-  assert.match(clean, /if \(background && !fs\.existsSync\(dir\)\) return false;/);
+  assert.match(clean, /if \(background && !fs\.existsSync\(dir\)\) \{ log\(`[^`]*`\); return false; \}/);
   assert.match(clean, /const leave = \(\{ background = false \} = \{\}\) => inTurn\(\(\) => \(active\(\) \? swapTo\(dataDir\(\), background \? \{ background: true \} : undefined\) : true\)\);/);
 });
 

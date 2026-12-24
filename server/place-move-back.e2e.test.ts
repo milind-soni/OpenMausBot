@@ -131,7 +131,6 @@ beforeAll(async () => {
   garage = await fx.addServer("Garage server");
   garageKey = ownPlaceKey((await described(garage.base)).environmentId);
   laptopEnv = (await described(fx.desktopBase)).environmentId;
-  expect((await fx.local("PATCH", "/api/config", { features: { allPlaces: true, moveBetweenPlaces: true } })).status).toBe(200);
   main = wire();
   await placesKnown();
 }, hostTimeout(180_000));

@@ -254,6 +254,7 @@ describe("the engines' recorded status", () => {
         update: { title: "t", message: "m", command: "c" } });
     expect(snapshotFrom({ state: "maybe" })).toBeNull();
     expect(snapshotFrom(undefined)).toBeNull();
+    expect(snapshotFrom({ state: "available", billing: "local" })).toEqual({ state: "available", billing: "local" });
   });
 
   it("keeps a valid reason code and drops one the app cannot recognize", () => {

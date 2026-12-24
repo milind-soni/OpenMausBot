@@ -1,3 +1,4 @@
+import type { WorkStatus } from "./room-work";
 import type { RoomThreadOwner } from "../../shared/room-threads";
 import type { AttentionThread } from "@/components/SidebarBotActivity";
 import { groupDisplayName } from "@/lib/group-name";
@@ -48,7 +49,9 @@ export function matchesViewer(candidate: string | null | undefined, viewer: MyWo
 /** Whether a room thread owner object matches the signed-in viewer. */
 export function ownerMatchesViewer(owner: RoomThreadOwner | null | undefined, viewer: MyWorkViewer | null | undefined): boolean {
   if (!owner || !viewer) return false;
-  return matchesViewer(owner.email, viewer) || matchesViewer(owner.id, viewer) || matchesViewer(owner.name, viewer);
+  if (owner.email && viewer.email) return norm(owner.email) === norm(viewer.email);
+  if (owner.id.includes("@") && viewer.email) return norm(owner.id) === norm(viewer.email);
+  return matchesViewer(owner.id, viewer) || (Boolean(norm(viewer.name)) && norm(owner.name) === norm(viewer.name));
 }
 
 /** Whether a message body contains an `@mention` directed at the viewer. */
@@ -142,6 +145,8 @@ export function buildMyWorkQueue(input: {
   groups: readonly Group[];
   pendingQueued: Record<string, unknown[]>;
   viewer: MyWorkViewer | null | undefined;
+  mentions?: ReadonlySet<string>;
+  work?: ReadonlyMap<string, WorkStatus>;
 }): MyWorkItem[] {
   const { bots, groups, pendingQueued, viewer } = input;
   const items: MyWorkItem[] = [];
@@ -160,7 +165,7 @@ export function buildMyWorkQueue(input: {
       const messages = isCurrent ? bot.messages : undefined;
       const preview = lastMessagePreview(messages);
       const waitingOnViewer = task.handoff?.state === "waiting" && matchesViewer(task.handoff.forPerson?.name, viewer);
-      const mentioned = Boolean(viewer && unread && recentMentionInMessages(messages, viewer));
+      const mentioned = Boolean(viewer && (input.mentions ? input.mentions.has(task.threadId) : unread && recentMentionInMessages(messages, viewer)));
 
       let reason: MyWorkReason | null = null;
       if (activity === "waiting-on-you") reason = "approval";
@@ -193,12 +198,13 @@ export function buildMyWorkQueue(input: {
       const unread = isCurrent ? Boolean(task.unread || group.unread) : Boolean(task.unread);
       const messages = isCurrent ? group.messages : undefined;
       const preview = lastMessagePreview(messages);
-      const isOpen = !task.closedAt;
-      const assigned = Boolean(viewer && isOpen && ownerMatchesViewer(task.owner, viewer));
-      const mentioned = Boolean(viewer && unread && recentMentionInMessages(messages, viewer));
+      const work = input.work?.get(task.threadId);
+      const isOpen = !task.closedAt && work?.kind !== "done";
+      const assigned = Boolean(viewer && isOpen && (work?.kind === "needs" ? !work.someoneElse : ownerMatchesViewer(task.owner, viewer)));
+      const mentioned = Boolean(viewer && (input.mentions ? input.mentions.has(task.threadId) : unread && recentMentionInMessages(messages, viewer)));
 
       let reason: MyWorkReason | null = null;
-      if (task.activity === "waiting-on-you") reason = "approval";
+      if (task.activity === "waiting-on-you" && !work?.someoneElse) reason = "approval";
       else if (assigned) reason = "assigned";
       else if (mentioned) reason = "mention";
       if (!reason) continue;
@@ -230,7 +236,7 @@ export function buildMyWorkQueue(input: {
         department,
         entry,
         updatedAt,
-        preview: preview.text,
+        preview: work?.label ?? preview.text,
         ownerName: task.owner?.name,
       });
     }

@@ -1,8 +1,10 @@
+import { imeComposing } from "@/lib/send-key";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Download, FileText, Folder, FolderPlus, Image as ImageIcon, Pencil, Trash2, Upload, X } from "lucide-react";
 
 import type { TeamFileView, TeamFilesListing, TeamFilesRefusal } from "../../../shared/team-files";
 import { cn } from "@/lib/cn";
+import { dataTransferFiles, dataTransferHasFiles } from "@/lib/composer-attachments";
 import { filterableDepartments } from "@/lib/department-filter";
 import { departmentRootPath, ensureFolderAncestors, scopedBreadcrumbs } from "@/lib/department-files";
 import { t } from "@/lib/i18n";
@@ -92,6 +94,7 @@ export function TeamFilesPage() {
   const [problem, setProblem] = useState<string | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
   const [editing, setEditing] = useState<Editing>(null);
   const [name, setName] = useState("");
   const [preview, setPreview] = useState<Preview>(null);
@@ -202,11 +205,34 @@ export function TeamFilesPage() {
       setPreview({ entry, text: "" });
     }
   };
-  const drop = (event: DragEvent) => {
+  const onDragEnter = (event: DragEvent) => {
+    if (!dataTransferHasFiles(event.dataTransfer)) return;
+    dragDepth.current += 1;
+    setDragging(true);
+  };
+  const onDragOver = (event: DragEvent) => {
+    if (!dataTransferHasFiles(event.dataTransfer)) return;
     event.preventDefault();
+    setDragging(true);
+  };
+  const onDragLeave = (event: DragEvent) => {
+    if (!dataTransferHasFiles(event.dataTransfer)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragging(false);
+  };
+  const drop = (event: DragEvent) => {
+    const hasFiles = dataTransferHasFiles(event.dataTransfer);
+    const wasDragging = dragDepth.current > 0 || dragging;
+    dragDepth.current = 0;
     setDragging(false);
-    const files = [...(event.dataTransfer?.files ?? [])];
-    if (files.length) void upload(files);
+    if (!hasFiles && !wasDragging) return;
+    event.preventDefault();
+    const files = dataTransferFiles(event.dataTransfer);
+    if (files.length) {
+      void upload(files);
+      return;
+    }
+    setProblem(t("attach.dropUnavailable"));
   };
   const crumbs = scopedBreadcrumbs(folder, scopeRoot);
   const empty = Boolean(listing && listing.entries.length === 0 && !(failed && !listing));
@@ -231,8 +257,9 @@ export function TeamFilesPage() {
         className={cn("relative min-h-0 flex-1 overflow-y-auto", dragging && "bg-accent/5")}
         data-team-files={listing ? listing.entries.length : "loading"}
         data-team-files-scope={activeScope}
-        onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
-        onDragLeave={() => setDragging(false)}
+        onDragEnter={onDragEnter}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
         onDrop={drop}
       >
         <div className="mx-auto w-full max-w-4xl p-4 sm:p-6">
@@ -243,21 +270,27 @@ export function TeamFilesPage() {
                 {activeScope === "all" ? t("teamFiles.title") : activeScope}
               </button>
               {crumbs.map((part, index) => (
-                <span key={part.path} className="flex items-center gap-1">
+                <span key={part.path} className="flex min-w-0 max-w-full items-center gap-1">
                   <span className="text-ink-secondary">/</span>
-                  <button type="button" aria-current={index === crumbs.length - 1 ? "page" : undefined} className="rounded px-1 text-ink hover:underline"
+                  <button type="button" aria-current={index === crumbs.length - 1 ? "page" : undefined} title={part.label} dir="auto" className="truncate rounded px-1 text-ink hover:underline"
                     onClick={() => { setPreview(null); setFolder(part.path); }}>{part.label}</button>
                 </span>
               ))}
             </nav>
           )}
           {listing && activeScope === "all" && <p data-team-files-used={`${listing.used}/${listing.cap}`} className="mb-3 text-[12px] text-ink-secondary">{t("teamFiles.used", { used: formatSize(listing.used), cap: formatSize(listing.cap) })}</p>}
-          {uploading && <p role="status" className="mb-2 text-[13px] text-ink-secondary">{t("teamFiles.uploading", { name: uploading })}</p>}
+          {uploading && <p role="status" className="mb-2 [overflow-wrap:anywhere] text-[13px] text-ink-secondary">{t("teamFiles.uploading", { name: uploading })}</p>}
           {problem && <p role="alert" className="mb-2 text-[13px] text-danger">{problem}</p>}
           {editing && (
-            <form className="mb-3 flex items-center gap-2" onSubmit={(event) => { event.preventDefault(); submitName(); }}>
-              <input autoFocus aria-label={t(editing.kind === "folder" ? "teamFiles.folderName" : "teamFiles.newName")} className="min-w-0 flex-1 rounded-lg bg-inset px-3 py-2 text-[13px] text-ink outline-none focus:ring-1 focus:ring-accent" value={name} onChange={(event) => setName(event.target.value)} />
-              <button type="submit" className="ui-button ui-button-primary">{t(editing.kind === "folder" ? "teamFiles.create" : "teamFiles.save")}</button>
+            <form className="mb-3 flex flex-wrap items-center justify-end gap-2" onSubmit={(event) => { event.preventDefault(); submitName(); }}>
+              <input autoFocus dir="auto" onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                event.stopPropagation();
+                if (imeComposing(event.nativeEvent)) return;
+                event.preventDefault();
+                setEditing(null);
+              }} aria-label={t(editing.kind === "folder" ? "teamFiles.folderName" : "teamFiles.newName")} className="min-w-0 grow basis-44 rounded-lg bg-inset px-3 py-2 text-[13px] text-ink outline-none focus:ring-1 focus:ring-accent" value={name} onChange={(event) => setName(event.target.value)} />
+              <button type="submit" disabled={!name.trim()} className="ui-button ui-button-primary">{t(editing.kind === "folder" ? "teamFiles.create" : "teamFiles.save")}</button>
               <button type="button" className="ui-button" onClick={() => setEditing(null)}>{t("common.cancel")}</button>
             </form>
           )}
@@ -282,7 +315,7 @@ export function TeamFilesPage() {
                 return (
                   <li key={entry.path} data-team-file={entry.path} className="flex items-center gap-3 px-3 py-2.5">
                     <Icon size={18} className="shrink-0 text-ink-secondary" aria-hidden />
-                    <button type="button" className="min-w-0 flex-1 text-left" aria-label={t("teamFiles.open", { name: entry.name })} onClick={() => void open(entry)}>
+                    <button type="button" className="min-w-0 flex-1 text-start" aria-label={t("teamFiles.open", { name: entry.name })} onClick={() => void open(entry)}>
                       <span className="block truncate text-[14px] text-ink">{entry.name}</span>
                       <span className="block truncate text-[12px] text-ink-secondary">{[entry.kind === "file" ? formatSize(entry.size) : "", line].filter(Boolean).join(" · ")}</span>
                     </button>

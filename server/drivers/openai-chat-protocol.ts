@@ -14,6 +14,8 @@ export interface ChatToolCall {
 /** Calls one model reply may carry (its index bound). */
 const MAX_REPLY_TOOL_CALLS = 32;
 const MAX_ARGUMENT_CHARS = 256_000;
+// Gemini-compatible gateways embed thought signatures in IDs; preserve them within a bounded budget.
+const MAX_TOOL_CALL_ID_CHARS = 8_192;
 /** One completion's reasoning blocks, as JSON. Streamed blocks repeat their type/format/index on every delta, so this
  * counts many times the reasoning text itself; a long tool chain on a reasoning model can pass 256 KB. */
 export const MAX_REASONING_DETAIL_CHARS = 4_000_000;
@@ -26,18 +28,18 @@ const MAX_LENGTH_CONTINUATIONS = 8;
 
 /** Null when the completion is not a cut reply that can be continued; `exhausted` when the turn's budget is spent. A
  * local model writes tool calls as text, so a cut reply there may be half a call and stays a failure. */
-function cutReplyOutcome(state: { count: number }, completion: { finishReason: string | null; text: string }, localTools: boolean): "continue" | "exhausted" | null {
-  if (completion.finishReason !== "length" || !completion.text.trim() || localTools) return null;
+function cutReplyOutcome(state: { count: number }, completion: { finishReason: string | null; text: string; reasoning: string }, localTools: boolean): "continue" | "exhausted" | null {
+  if (completion.finishReason !== "length" || !(completion.text.trim() || completion.reasoning.trim()) || localTools) return null;
   return state.count < MAX_LENGTH_CONTINUATIONS ? "continue" : "exhausted";
 }
 
 /** True when a cut reply has a continuation left in this turn's budget. */
-export function cutReplyWillContinue(state: { count: number }, completion: { finishReason: string | null; text: string }, localTools: boolean): boolean {
+export function cutReplyWillContinue(state: { count: number }, completion: { finishReason: string | null; text: string; reasoning: string }, localTools: boolean): boolean {
   return cutReplyOutcome(state, completion, localTools) === "continue";
 }
 
 /** True when a cut reply should be continued and consumes one continuation; throws once the turn's budget is spent. */
-export function cutReplyContinues(state: { count: number }, completion: { finishReason: string | null; text: string }, localTools: boolean): boolean {
+export function cutReplyContinues(state: { count: number }, completion: { finishReason: string | null; text: string; reasoning: string }, localTools: boolean): boolean {
   const outcome = cutReplyOutcome(state, completion, localTools);
   if (outcome === "exhausted") {
     throw new ChatProtocolError(`The reply was still cut at the output limit after ${MAX_LENGTH_CONTINUATIONS} continuations; the turn was stopped.`);
@@ -161,7 +163,7 @@ export class ChatToolCalls {
       const call = this.calls.get(Number(index)) ?? { id: "", type: "function", function: { name: "", arguments: "" } };
       if (!omitted(delta.type) && delta.type !== "function") throw new ChatProtocolError("unsupported tool-call type");
       if (!omitted(delta.id)) {
-        if (typeof delta.id !== "string" || !delta.id || delta.id.length > 256 || (call.id && call.id !== delta.id)) {
+        if (typeof delta.id !== "string" || !delta.id || delta.id.length > MAX_TOOL_CALL_ID_CHARS || (call.id && call.id !== delta.id)) {
           throw new ChatProtocolError("provider changed or omitted a tool-call ID");
         }
         call.id = delta.id;
