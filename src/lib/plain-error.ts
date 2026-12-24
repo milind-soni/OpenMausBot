@@ -3,7 +3,7 @@ import type { LocaleKey } from "@/locales";
 import { requestTooLargeModel } from "../../shared/request-too-large";
 
 const UNREACHABLE = /^(?:TypeError:\s*)?(?:Failed to fetch|NetworkError when attempting to fetch resource\.?|Load failed)$/i;
-const FETCH_FAILED = /^(?:TypeError:\s*)?fetch failed$/i;
+const FETCH_FAILED = /^(?:TypeError:\s*)?Fetch failed$/i;
 const TIMED_OUT = /^(?:TimeoutError:\s*)?(?:The operation was aborted due to timeout|signal timed out|The operation timed out\.?)$/i;
 
 const TECHNICAL: RegExp[] = [
