@@ -10,6 +10,7 @@ import { existsSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { forgetDesktopFolders, hasDesktopFolderRecord, savedFolders } from "./local-vm-folders.ts";
 import { rm as removeDirectory } from "node:fs/promises";
+import { checkProposalPersistence } from "./host/proposal-persistence.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { ToolResults } from "./tool-results.ts"; import { startToolResultsSweep } from "./host/tool-results-sweep.ts"; import { openAiCompatSummaryFields, summarizeCustomHeaders } from "./openai-compat-endpoints.ts";
 import { basename, join } from "node:path";
@@ -10874,41 +10875,11 @@ function waitTurnChecks(capability: InternalCapability, sender: BotRecord): Pick
 const roomPostEligibility = createRoomPostEligibility({ roomTalks });
 
 function proposalPersistence(botId: string, threadId: string, opensCard = true) {
-  if (!store.bot(botId)) {
-    return { ok: false as const, status: 403, error: "unknown sender" };
-  }
-  if (!connectorThread(botId, threadId)) {
-    return { ok: false as const, status: 403, error: "source conversation does not belong to sender" };
-  }
-  if (!opensCard || fullAccessForSource(botId, threadId)) return { ok: true as const };
-  const openRequests = store.activePath(threadId).filter(
-    (message) =>
-      (message.card?.routineRequest?.botId === botId || message.card?.profileRequest?.botId === botId || message.card?.modelRequest?.botId === botId || message.card?.teamSetupRequest?.botId === botId) &&
-      !message.card.answered &&
-      !message.card.dismissed && !message.card.expired,
-  ).length;
-  return openRequests >= 8
-    ? { ok: false as const, status: 429, error: "confirm or cancel an existing proposal first" }
-    : { ok: true as const };
+  return checkProposalPersistence(store, connectorThread, fullAccessForSource, botId, threadId, opensCard, "proposal");
 }
 
 function skillProposalPersistence(botId: string, threadId: string, opensCard = true) {
-  if (!store.bot(botId)) {
-    return { ok: false as const, status: 403, error: "unknown sender" };
-  }
-  if (!connectorThread(botId, threadId)) {
-    return { ok: false as const, status: 403, error: "source conversation does not belong to sender" };
-  }
-  if (!opensCard || fullAccessForSource(botId, threadId)) return { ok: true as const };
-  const openRequests = store.activePath(threadId).filter(
-    (message) =>
-      (message.card?.skillRequest?.botId === botId || message.card?.skillBatch?.botId === botId) &&
-      !message.card.answered &&
-      !message.card.dismissed,
-  ).length;
-  return openRequests >= 8
-    ? { ok: false as const, status: 429, error: "confirm or cancel an existing learned-skill card first" }
-    : { ok: true as const };
+  return checkProposalPersistence(store, connectorThread, fullAccessForSource, botId, threadId, opensCard, "skill");
 }
 
 /** Lifecycle metadata only: the exact review copy lives only on the durable approval card. */

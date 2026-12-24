@@ -12,7 +12,7 @@ import { startDueTimer, type DueTimer } from "./due-timer.ts";
 import type { GroupGoalRunStatus } from "../shared/group-goal-run.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import { intervalAllowsOccurrence, intervalHasRestrictions, isSameLocalDay, latestIntervalOccurrence } from "./routine-intervals.ts";
-import { initialOccurrence, limitResetOccurrence, mergeScheduleUpdate, nextOccurrence, RoutineScheduleError, type RoutineSchedule, type RoutineScheduleInput } from "./routine-schedules.ts";
+import { initialOccurrence, limitResetOccurrence, nextOccurrence, RoutineScheduleError, type RoutineSchedule, type RoutineScheduleInput } from "./routine-schedules.ts";
 import { runsOnce } from "../shared/limit-reset.ts"; import { limitResetRunOwed } from "./limit-reset-owed.ts";
 import {
   ROUTINE_HANDOFF_WAIT, isRoutineProblemRun, type RoutineAccess, type RoutineCheck, type RoutineCheckAccounts, type RoutineScript, type RoutineScriptRun, type RoutineContextAttachment, type RoutineDelivery, type RoutineIntervalWindow, type RoutineRetryCause,
@@ -37,7 +37,7 @@ import { attachmentPathsOf } from "./routine-attachments.ts"; import { cloneRout
 import { loadInstalledPackage, matchingRequestReceipt, rememberRequest } from "./routine-load.ts";
 import { applyHolds, holdCauses, type AppliedHolds } from "./routine-holds.ts";
 import { cancelUnfinishedRuns, interruptRunTurns } from "./routine-stops.ts"; import { refuseKeptComputer } from "./routine-computer.ts";
-import { sanitizeInput, turnOnOneConversation } from "./routine-input.ts"; import { dropRoutineBot, earliestLanePlan, occurrenceRoutineId, freeLaneBots, lanesPaused, occurrenceRow, onLane, routineBots, updatedRoutineBots } from "./routine-lanes.ts";
+import { sanitizeInput, sanitizeRoutineUpdate, turnOnOneConversation } from "./routine-input.ts"; import { dropRoutineBot, earliestLanePlan, occurrenceRoutineId, freeLaneBots, lanesPaused, occurrenceRow, onLane, routineBots } from "./routine-lanes.ts";
 import { applyCheckResult, codedLine, keptRunOutput, nothingNewLine, routineLine, runLineFields, type RoutineLine, type RoutineLineCodes, type RoutineTroubleCode } from "./routine-lines.ts";
 import { checkHold, CHECK_BOOT_HOLD_MS, codeFirst, recordCheckRun, type CheckHold } from "./routine-check-pacing.ts";
 import type { RoutineScriptInput } from "./routine-script.ts";
@@ -566,28 +566,7 @@ export class RoutineManager {
     const routine = this.routines.find((r) => r.id === id);
     if (!routine) return null;
     const now = this.now();
-    const clean = sanitizeInput({
-      name: patch.name ?? routine.name,
-      prompt: patch.prompt ?? routine.prompt,
-      target: patch.target ?? routine.target,
-      botId: patch.botId ?? routine.botId, botIds: updatedRoutineBots(routine, patch),
-      groupId: Object.hasOwn(patch, "groupId") ? patch.groupId : routine.groupId, mentions: Object.hasOwn(patch, "mentions") ? patch.mentions : patch.prompt != null && patch.prompt !== routine.prompt ? null : routine.mentions,
-      runOn: patch.runOn ?? routine.runOn, useLentComputer: Object.hasOwn(patch, "useLentComputer") && !request ? patch.useLentComputer : routine.useLentComputer, // Security: a chat card never changes it.
-      enabled: patch.enabled ?? routine.enabled,
-      schedule: patch.schedule ? mergeScheduleUpdate(routine.schedule, patch.schedule) : routine.schedule,
-      durationMinutes: patch.durationMinutes ?? routine.durationMinutes,
-      maxAiRunsPerDay: Object.hasOwn(patch, "maxAiRunsPerDay") ? patch.maxAiRunsPerDay : routine.maxAiRunsPerDay,
-      timeoutMinutes: Object.hasOwn(patch, "timeoutMinutes") ? patch.timeoutMinutes : routine.timeoutMinutes,
-      attachments: patch.attachments ?? routine.attachments,
-      continuity: patch.continuity ?? routine.continuity, sameConversation: patch.sameConversation ?? routine.sameConversation,
-      modelSelection: Object.hasOwn(patch, "modelSelection") ? patch.modelSelection : routine.modelSelection,
-      overlap: Object.hasOwn(patch, "overlap") ? patch.overlap : routine.overlap,
-      runOnStartup: patch.runOnStartup ?? routine.runOnStartup, misfire: Object.hasOwn(patch, "misfire") ? patch.misfire : routine.misfire, catchUpMaxMinutes: Object.hasOwn(patch, "catchUpMaxMinutes") ? patch.catchUpMaxMinutes : routine.catchUpMaxMinutes, pushLine: Object.hasOwn(patch, "pushLine") ? patch.pushLine : routine.pushLine,
-      checks: Object.hasOwn(patch, "checks") ? patch.checks : routine.checks, accounts: Object.hasOwn(patch, "accounts") ? patch.accounts : routine.accounts,
-      script: Object.hasOwn(patch, "script") ? patch.script : undefined,
-      access: Object.hasOwn(patch, "access") ? patch.access : routine.access,
-      deliver: Object.hasOwn(patch, "deliver") ? patch.deliver : routine.deliver, computer: Object.hasOwn(patch, "computer") ? patch.computer : routine.computer,
-    }, now, Object.hasOwn(patch, "script") ? undefined : routine.script);
+    const clean = sanitizeRoutineUpdate(routine, patch, now, Boolean(request));
     clean.schedule = this.timedSchedule(clean.schedule, routine.id);
     if (routineBots(clean).some((botId) => this.targetMissing({ ...clean, botId }))) throw new Error(this.missingTargetMessage(clean.target)); if (patch.computer || clean.botId !== routine.botId || patch.botIds) for (const botId of routineBots(clean)) refuseKeptComputer({ ...clean, botId }, this.options.teamComputer);
     if ((clean.schedule.type === "event") !== (routine.schedule.type === "event")) throw new Error("Create a separate automation to switch between event and timed schedules");

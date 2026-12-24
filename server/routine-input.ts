@@ -8,7 +8,7 @@ import { routinePushLine } from "./routine-push-line.ts";
 import { checkAccountsShape, loadCheckAccounts, loadChecks, loadModelSelection } from "./routine-load.ts";
 import { jsonWithin, scanScript, SCRIPT_ARGS_BYTES, scriptSha256, type RoutineScriptInput } from "./routine-script.ts";
 import { scriptsRefused } from "./routine-script-place.ts";
-import { cleanSchedule, RoutineScheduleError } from "./routine-schedules.ts";
+import { cleanSchedule, mergeScheduleUpdate, RoutineScheduleError } from "./routine-schedules.ts";
 import { parseMentionPicks } from "../shared/room-mentions.ts";
 import type { RoutineScript } from "../shared/routines.ts";
 import type { ModelSelection } from "../shared/wire.ts";
@@ -208,4 +208,29 @@ export function cleanScript(input: RoutineScriptInput, eventOnly = false): Routi
   const args = input.args === undefined || input.args === null ? undefined : jsonWithin(input.args, SCRIPT_ARGS_BYTES, "The script's args");
   if (args && !args.ok) throw Object.assign(new Error(args.error), { status: 400 });
   return { code, ...(args ? { args: args.value } : {}), sha256: scriptSha256(code), uses: scan.uses };
+}
+
+export function sanitizeRoutineUpdate(routine: Routine, patch: Partial<RoutineInput>, now: number, fromCard: boolean) {
+  return sanitizeInput({
+    name: patch.name ?? routine.name,
+    prompt: patch.prompt ?? routine.prompt,
+    target: patch.target ?? routine.target,
+    botId: patch.botId ?? routine.botId, botIds: updatedRoutineBots(routine, patch),
+    groupId: Object.hasOwn(patch, "groupId") ? patch.groupId : routine.groupId, mentions: Object.hasOwn(patch, "mentions") ? patch.mentions : patch.prompt != null && patch.prompt !== routine.prompt ? null : routine.mentions,
+    runOn: patch.runOn ?? routine.runOn, useLentComputer: Object.hasOwn(patch, "useLentComputer") && !fromCard ? patch.useLentComputer : routine.useLentComputer, // Security: a chat card never changes it.
+    enabled: patch.enabled ?? routine.enabled,
+    schedule: patch.schedule ? mergeScheduleUpdate(routine.schedule, patch.schedule) : routine.schedule,
+    durationMinutes: patch.durationMinutes ?? routine.durationMinutes,
+    maxAiRunsPerDay: Object.hasOwn(patch, "maxAiRunsPerDay") ? patch.maxAiRunsPerDay : routine.maxAiRunsPerDay,
+    timeoutMinutes: Object.hasOwn(patch, "timeoutMinutes") ? patch.timeoutMinutes : routine.timeoutMinutes,
+    attachments: patch.attachments ?? routine.attachments,
+    continuity: patch.continuity ?? routine.continuity, sameConversation: patch.sameConversation ?? routine.sameConversation,
+    modelSelection: Object.hasOwn(patch, "modelSelection") ? patch.modelSelection : routine.modelSelection,
+    overlap: Object.hasOwn(patch, "overlap") ? patch.overlap : routine.overlap,
+    runOnStartup: patch.runOnStartup ?? routine.runOnStartup, misfire: Object.hasOwn(patch, "misfire") ? patch.misfire : routine.misfire, catchUpMaxMinutes: Object.hasOwn(patch, "catchUpMaxMinutes") ? patch.catchUpMaxMinutes : routine.catchUpMaxMinutes, pushLine: Object.hasOwn(patch, "pushLine") ? patch.pushLine : routine.pushLine,
+    checks: Object.hasOwn(patch, "checks") ? patch.checks : routine.checks, accounts: Object.hasOwn(patch, "accounts") ? patch.accounts : routine.accounts,
+    script: Object.hasOwn(patch, "script") ? patch.script : undefined,
+    access: Object.hasOwn(patch, "access") ? patch.access : routine.access,
+    deliver: Object.hasOwn(patch, "deliver") ? patch.deliver : routine.deliver, computer: Object.hasOwn(patch, "computer") ? patch.computer : routine.computer,
+  }, now, Object.hasOwn(patch, "script") ? undefined : routine.script);
 }
