@@ -18,7 +18,7 @@ import { projectMcpServers } from "./claude-project-mcp.ts";
 import { botSettingsFor, folderSettingsEnv, withBotSettings } from "./claude-bot-settings.ts"; import { withoutSessionNaming } from "./claude-session-naming.ts"; import { claudeHookSettings, resolveClaudeConfigDir, withUserClaudeHooks } from "./claude-hooks.ts";
 import { claudeBilling, claudeCallUsage } from "./claude-billing.ts";
 import { claudeAuthFailure, claudeAuthRecovery, claudeOAuthExpired, readRefusalFrame, refusedSignedOut, type RefusalRead } from "./claude-auth-recovery.ts"; import { sumNativeTurnResults, type NativeTurnResult } from "./claude-turn-result.ts"; import { AWS_CREDENTIAL_ENV_KEYS, bedrockResultError, withBedrockCredentialError } from "./claude-bedrock-aws.ts";
-import { CLAUDE_MODEL_ID, STATIC_CLAUDE_MODELS, claudeModelExtras, defaultCompactWindow, currentEngineCatalog, endpointContextWindowsField, endpointModelCatalog, withCliVersionGate } from "./claude-model-extras.ts";
+import { CLAUDE_MODEL_ID, STATIC_CLAUDE_MODELS, claudeModelExtras, isolatesClaudeAccount, autoCompactWindow, currentEngineCatalog, endpointContextWindowsField, endpointModelCatalog, withCliVersionGate } from "./claude-model-extras.ts";
 import { withLoopbackNoProxy } from "./own-mcp-http.ts"; import { claudeAgentsMount, claudeToolSearchOn, claudeToolSearchSetting } from "./claude-tool-search.ts"; import { claudeDisabledNativeSkillRules, unusableBuiltIns } from "./claude-unusable-tools.ts"; import { claudeNativeDenies, configureClaudeMcp } from "./claude-tool-scope.ts"; import { shellOff } from "./shell-off.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts"; import { ICLOUD_CALENDAR_READ_TOOL_NAMES } from "../../shared/icloud-calendar.ts";
 import { claudeElicitations } from "./claude-elicitation.ts"; import { claudePrestartTools, type ClaudePrestartTools } from "./claude-prestart.ts"; import { claudeStartup, withMcpClock } from "./claude-startup.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { liveContextBreakdown } from "./claude-context-usage.ts";
 import { claudeCostSnapshot, noteCostState, recordCostState, settleTurnCost, type ClaudeCostRun } from "./claude-cost-history.ts";
@@ -111,7 +111,7 @@ export function claudeEnvironment(
   const env: NodeJS.ProcessEnv = { BASH_MAX_TIMEOUT_MS: String(BASH_MAX_TIMEOUT_MS), ...source, PATH: augmentedPath(), NPM_CONFIG_LOGLEVEL: "error" };
   if (configDir?.trim()) env.CLAUDE_CONFIG_DIR = resolveClaudeConfigDir(configDir, env);
   else if (env.CLAUDE_CONFIG_DIR) env.CLAUDE_CONFIG_DIR = resolveClaudeConfigDir(undefined, env);
-  if (configDir?.trim() || endpoint || bedrock) {
+  if (isolatesClaudeAccount(configDir, endpoint, bedrock)) {
     for (const key of bedrock ? [...CLAUDE_ACCOUNT_ENV_KEYS, ...AWS_CREDENTIAL_ENV_KEYS] : CLAUDE_ACCOUNT_ENV_KEYS) {
       // Subscription OAuth always comes from this account's own login, never the parent's.
       if (key.startsWith("CLAUDE_CODE_OAUTH_") || key.endsWith("_FILE_DESCRIPTOR") || !Object.hasOwn(instanceEnvironment, key)) {
@@ -176,16 +176,7 @@ export function readClaudeAuthSettings(
   }
 }
 
-/** OMB_CLAUDE_AUTOCOMPACT: a token count, "auto" (the CLI's own window) or "off"; unset, 1M for native Opus 5.6, the "Claude Opus 5.5 (1M)" pick
- * (also as a gateway names it, after a slash or provider dot) and the bare "Claude Sonnet 5.5 (1M)" pick, else 200K. The CLI rejects a window outside 100k-1M as an argument error, so a configured value is clamped. */
-export function autoCompactWindow(env: NodeJS.ProcessEnv, model?: string | null): string | null {
-  const raw = (env.OMB_CLAUDE_AUTOCOMPACT ?? "").trim().toLowerCase();
-  if (raw === "off") return null;
-  if (raw === "auto") return "auto";
-  const fallback = defaultCompactWindow(env, model), parsed = raw ? Number(raw) : fallback;
-  if (!Number.isFinite(parsed) || parsed <= 0) return String(fallback);
-  return String(Math.min(1_000_000, Math.max(100_000, Math.floor(parsed))));
-}
+export { autoCompactWindow } from "./claude-model-extras.ts";
 
 const withWhy = (refusal: string, why: string | undefined) => why ? `${refusal} ${why}` : refusal;
 
@@ -717,8 +708,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // Without these every turn gets this machine's MCP servers, connectors, skills, hooks and CLAUDE.md (one desktop: 407 tools, ~10k tokens).
       const strictMcpConfig = isolated && !turn.mcpFromUserConfig && claudeCliSupports(turnCliVersion, "--strict-mcp-config");
       const additionalDirectories = isolated && turn.userSkillsDir && !shellOff(turn) ? [turn.userSkillsDir] : [];
-      const compactWindow = autoCompactWindow(turnEnvironment, injected.model);
-      const passedAutocompact = Boolean(compactWindow) && ownCli && cliHasAutocompact === true; if (compactWindow && passedAutocompact) extraArgs.autocompact = compactWindow;
       // A resumed session keeps the recorded system prompt unless the CLI renders it fresh, so every turn refreshes it.
       const refreshesRecordedPrompt = ownCli && cliVersionChecked && claudeCliSupports(cliVersion, "--system-prompt-snapshot");
       const knowsRecordedPrompt = refreshesRecordedPrompt && cliVersion !== null;
@@ -841,6 +830,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // Never for a guest: restricted mode leaves project settings out, and a hook is a command. The MCP output limit comes after, so one the bot set there is kept.
       const botSettings = shellOff(turn) ? {} : botSettingsFor(turn.botSettingsFile, cwd, env); limitUngatedOutput(env, mcpServers, botOwned, turn.integrations?.customResultBudgets, (botSettings.env as Record<string, unknown> | undefined)?.MAX_MCP_OUTPUT_TOKENS ?? (shellOff(turn) ? undefined : folderSettingsEnv(cwd, "MAX_MCP_OUTPUT_TOKENS", projectSettingsOnly)));
       const settings = withBotSettings(botSettings, own);
+      const endpoint = env.ANTHROPIC_BASE_URL || (settings.env as Record<string, string> | undefined)?.ANTHROPIC_BASE_URL ||
+        (injected.model?.toLowerCase() === "claude-opus-5-6" && !shellOff(turn) ? folderSettingsEnv(cwd, "ANTHROPIC_BASE_URL", projectSettingsOnly) : undefined);
+      const compactWindow = autoCompactWindow({ ...env, ANTHROPIC_BASE_URL: endpoint }, injected.model);
+      const passedAutocompact = Boolean(compactWindow) && ownCli && cliHasAutocompact === true; if (compactWindow && passedAutocompact) extraArgs.autocompact = compactWindow;
       const commandCwd = permissionLaunchCwd(cwd);
       const executable = launchCli ?? executableFor(turnEnvironment);
       // The query's options that the process is started with; callbacks, session and private files are added at launch.
