@@ -228,3 +228,31 @@ describe("issue-license.mjs, the reference issuer", () => {
   });
 });
 
+
+describe("the graceDays and refresh claims", () => {
+  const REFRESH = "https://cloud.example.test/api/cloud/licence/refresh";
+  const read = (extra: Record<string, unknown>) => {
+    const { x, privateJwk } = keypair();
+    return verifyLicenseKey(signRaw({ ...claims, ...extra }, privateJwk), { publicKeys: [x], now: new Date("2026-12-01") });
+  };
+  it("reads graceDays 0 to 14 and an https refresh address, signed after tenants as an issuer orders them", () => {
+    expect(read({ graceDays: 0, refresh: REFRESH })).toMatchObject({ graceDays: 0, refresh: REFRESH });
+    expect(read({ graceDays: 14 }).graceDays).toBe(14);
+    const { privateJwk } = keypair();
+    const key = issueLicenseKey({ ...claims, refresh: REFRESH, graceDays: 3, tenants: 25, iat: 5 }, privateJwk);
+    expect(Object.keys(JSON.parse(Buffer.from(key.split(".")[1]!, "base64url").toString("utf8")))).toEqual(["v", "customer", "features", "issued", "expires", "iat", "tenants", "graceDays", "refresh"]);
+  });
+  it("reads a malformed value as absent without refusing the licence: never a shorter grace, never a request", () => {
+    for (const graceDays of [-1, 15, 2.5, "3", null]) expect(read({ graceDays }).graceDays, String(graceDays)).toBeUndefined();
+    for (const refresh of ["http://cloud.example.test/x", "https://u:p@cloud.example.test/x", "https://cloud.example.test/x#f", "https://CLOUD.example.test/x", "x", 5, "https://a.test/" + "a".repeat(600)]) {
+      expect(read({ refresh }).refresh, String(refresh)).toBeUndefined();
+    }
+  });
+  it("is refused before signing when malformed", () => {
+    const { privateJwk } = keypair();
+    for (const bad of [{ graceDays: 15 }, { graceDays: -1 }, { refresh: "http://cloud.example.test/x" }]) {
+      expect(() => validateClaims({ ...claims, ...bad }), JSON.stringify(bad)).toThrow("licence claims are malformed");
+      expect(() => issueLicenseKey({ ...claims, ...bad } as LicenseClaims, privateJwk)).toThrow();
+    }
+  });
+});
