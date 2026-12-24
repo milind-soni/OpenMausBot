@@ -42,7 +42,7 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/vault/masked/:/reveal": NOT_YET,
   "/api/vault/masked/words/:": NOT_YET,
   // Refused by mistake
-  "/api/diagnostics/storage": "Not on the phone yet: the phone's Storage screen calls it, so it shows nothing on a desktop pairing (audit, section C)",
+  "/api/diagnostics/storage": "Cloud home only (perf-host.ts cloudStorage); a desktop answers {storage: null} and the phone's Storage screen asks only a Cloud or server",
   // Not reviewed yet
   "/api/admin-activity": UNREVIEWED,
   "/api/admin-activity.csv": UNREVIEWED,
