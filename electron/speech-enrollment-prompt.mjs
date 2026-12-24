@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { pageOf } from "./place-page.mjs";
 
 const page = `<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
@@ -43,11 +44,11 @@ export async function promptMacApproval({ BrowserWindow, parent, t }, { server, 
   const close = () => { if (!win.isDestroyed()) win.destroy(); };
   signal.addEventListener("abort", close, { once: true });
   try {
-    const view = win.webContents;
+    const view = pageOf(win);
     view.setWindowOpenHandler(() => ({ action: "deny" }));
     view.on("will-navigate", event => event.preventDefault());
     const closed = new Promise(resolve => win.once("closed", () => resolve(null)));
-    await win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(page));
+    await view.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(page));
     if (signal.aborted || win.isDestroyed()) return null;
     const answer = view.executeJavaScript("(" + collect.toString() + ")(" + JSON.stringify(words) + ")");
     win.show();

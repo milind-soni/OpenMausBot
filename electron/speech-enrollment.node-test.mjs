@@ -162,13 +162,13 @@ test("disconnect closes the isolated Mac approval prompt without submitting a co
     }
     webContents = {
       setWindowOpenHandler() {},
+      async loadURL(url) { assert.ok(url.startsWith("data:text/html")); },
       on() {},
       executeJavaScript(script) {
         assert.ok(script.includes("https://voice.example\\n123456"));
         return new Promise(() => {});
       },
     };
-    async loadURL(url) { assert.ok(url.startsWith("data:text/html")); }
     show() { shown.resolve(); }
     isDestroyed() { return destroyed; }
     destroy() { destroyed = true; this.emit("closed"); }
