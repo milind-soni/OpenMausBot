@@ -78,6 +78,14 @@ describe("restarting a helper that dies", () => {
     await vi.advanceTimersByTimeAsync(600_000);
     expect(calls).toHaveLength(0);
   });
+
+  it("becoming ready cancels a pending restart armed by a late failure", async () => {
+    const { keeper, calls } = restarts();
+    keeper.exited("handshake-timeout");
+    keeper.started();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(calls).toHaveLength(0);
+  });
 });
 
 describe("following the Linux runtime", () => {
@@ -91,6 +99,8 @@ describe("following the Linux runtime", () => {
     await vi.advanceTimersByTimeAsync(600_000);
     expect(calls).toHaveLength(1);
     expect(linuxRestartResult({ status: "error", reasonCode: "daemon-start-timeout" })).toBe(false);
+    expect(linuxRestartResult({ status: "error", reasonCode: "ENOENT" })).toBe(false);
+    expect(linuxRestartResult({ status: "error", reasonCode: "ECONNREFUSED" })).toBe(false);
     expect(linuxRestartResult({ status: "ready" })).toBe(true);
   });
 

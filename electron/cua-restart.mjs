@@ -55,6 +55,9 @@ export function createHelperRestarts({
 
   return {
     started() {
+      epoch++;
+      if (timer !== null) clearTimer(timer);
+      timer = null;
       startedAt = now();
     },
     exited(detail) {
@@ -75,7 +78,7 @@ export function createHelperRestarts({
 
 export function linuxRestartResult(connection) {
   if (connection?.status === "ready") return true;
-  if (!connection || ["daemon-exited", "handshake-timeout", "daemon-start-timeout", "daemon-start-failed", "runtime-start-failed", "spawn-error"].includes(connection.reasonCode)) return false;
+  if (!connection || ["daemon-exited", "handshake-timeout", "daemon-start-timeout", "daemon-start-failed", "runtime-start-failed", "spawn-error", "ENOENT", "ECONNREFUSED"].includes(connection.reasonCode)) return false;
   return "needs-person";
 }
 
