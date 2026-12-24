@@ -122,6 +122,14 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
   const openPanel = () => openBotSettings(dispatch, "overview", { botId: bot.id, page: "threads" });
   const focusLabel = (threadId: string) =>
     requestAnimationFrame(() => tree.current?.querySelector<HTMLElement>(`[data-thread-label="${CSS.escape(threadId)}"]`)?.focus());
+  const focusAfterHide = (threadId: string | undefined) => {
+    requestAnimationFrame(() => {
+      const target = (threadId ? tree.current?.querySelector<HTMLElement>(`[data-thread-label="${CSS.escape(threadId)}"]:not([inert])`) : null)
+        ?? tree.current?.querySelector<HTMLElement>("[role=treeitem]:not([inert])")
+        ?? document.querySelector<HTMLElement>(`[data-sidebar-bot-row="${CSS.escape(bot.id)}"]`);
+      target?.focus();
+    });
+  };
   const hide = (row: LabelRow, refocus = false) => {
     if (!hideable(row)) return;
     const index = rows.findIndex((candidate) => candidate.task.threadId === row.task.threadId);
@@ -129,7 +137,7 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
     if (row.current) open(botOpensTo(bot, false));
     dispatch({ type: "updateTask", botId: bot.id, threadId: row.task.threadId, patch: { archivedAt: Date.now() } });
     setToast({ text: t("sidebar.threads.hidden"), undo: () => dispatch({ type: "updateTask", botId: bot.id, threadId: row.task.threadId, patch: { archivedAt: null } }) });
-    if (next) focusLabel(next);
+    if (refocus) focusAfterHide(next);
   };
   const startRename = (row: LabelRow) => {
     if (!canRenameBotThread(bot, row.task)) return;
