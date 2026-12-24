@@ -252,7 +252,7 @@ function useBotThreads(bot: Bot) {
     if (task.threadId !== current.threadId) openBotThread(dispatch, current, task.threadId, false);
     closeOnPhone();
   }, [dispatch, closeOnPhone]);
-  return { conversations, ended, archived, select, instances: state.instances, transcriptGeneration: state.transcriptGeneration };
+  return { conversations, ended, archived, phone, select, instances: state.instances, transcriptGeneration: state.transcriptGeneration };
 }
 type PanelThread = ReturnType<typeof useBotThreads>["conversations"][number];
 
@@ -289,7 +289,7 @@ function ThreadLine({ task, current, now, renaming, rowProps, onSelect, onStartR
   now: number;
   renaming: boolean;
   rowProps: ThreadRenameRowProps;
-  onSelect: (task: PanelThread) => void;
+  onSelect: (task: PanelThread, clicks: number) => void;
   onStartRename?: () => void;
   onFinishRename: (title: string | null, refocus?: boolean) => void;
 }) {
@@ -308,7 +308,7 @@ function ThreadLine({ task, current, now, renaming, rowProps, onSelect, onStartR
   return (
     <div role="listitem">
     <button {...rowProps} type="button" data-conversation={task.threadId} aria-current={current || undefined}
-      onClick={() => onSelect(task)} onDoubleClick={onStartRename}
+      onClick={(event) => onSelect(task, event.detail)} onDoubleClick={onStartRename}
       className={cn(rowCls, "min-h-0 w-full rounded-lg px-2.5 py-2 text-start", current ? "bg-ink/[0.06]" : "hover:bg-ink/[0.03]")}>
       <RowIcon icon={MessageSquare} />
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -324,7 +324,18 @@ function ThreadLine({ task, current, now, renaming, rowProps, onSelect, onStartR
 
 export function BotConversations({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePageId) => void }) {
   const dispatch = useStoreDispatch();
-  const { conversations, ended, archived, select } = useBotThreads(bot);
+  const { conversations, ended, archived, phone, select } = useBotThreads(bot);
+  const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelSelection = useCallback(() => {
+    clearTimeout(pending.current);
+    pending.current = undefined;
+  }, []);
+  useEffect(() => cancelSelection, [bot.id, phone, cancelSelection]);
+  const choose = (task: PanelThread, clicks: number) => {
+    cancelSelection();
+    if (!phone || !clicks || !canRenameBotThread(bot, task)) return select(task);
+    if (clicks === 1) pending.current = setTimeout(() => select(task), 300);
+  };
   const top = conversations.slice(0, CONVERSATIONS_SHOWN);
   const open = conversations.find((task) => task.threadId === bot.threadId);
   const shown = open && !top.includes(open) ? [...top.slice(0, CONVERSATIONS_SHOWN - 1), open] : top;
@@ -338,7 +349,7 @@ export function BotConversations({ bot, onOpen }: { bot: Bot; onOpen: (page: Sim
   const title = t("botPanel.threads.title");
 
   return (
-    <section data-panel-card="conversations" aria-label={title}>
+    <section data-panel-card="conversations" aria-label={title} onContextMenuCapture={cancelSelection} onKeyDownCapture={cancelSelection}>
       <ListHeading action={<>
         <button
           type="button"
@@ -356,8 +367,8 @@ export function BotConversations({ bot, onOpen }: { bot: Bot; onOpen: (page: Sim
         <div role="list" aria-label={title} className="px-1">
           {shown.map((task) => (
             <ThreadLine key={task.threadId} task={task} current={task.threadId === bot.threadId} now={now}
-              renaming={list.renamingKey === task.threadId} rowProps={list.rowProps(task)} onSelect={select}
-              onStartRename={canRenameBotThread(bot, task) ? () => list.startRename(task) : undefined}
+              renaming={list.renamingKey === task.threadId} rowProps={list.rowProps(task)} onSelect={choose}
+              onStartRename={canRenameBotThread(bot, task) ? () => { cancelSelection(); list.startRename(task); } : undefined}
               onFinishRename={(next, refocus) => list.finishRename(task, next, refocus, (value) => dispatch({ type: "renameTask", botId: bot.id, threadId: task.threadId, title: value }))} />
           ))}
         </div>

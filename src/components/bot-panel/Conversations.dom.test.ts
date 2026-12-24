@@ -403,6 +403,36 @@ describe("a bot's conversations in its panel", () => {
     expect(fixture.dispatch.mock.calls).toEqual([[{ type: "switchTask", botId: "research", threadId: "pricing" }]]);
   });
 
+  it("keeps the phone panel open through both clicks of a rename gesture", () => {
+    vi.useFakeTimers();
+    try {
+      fixture.wide = false;
+      render(research());
+      const target = row("launch");
+      for (const [type, detail] of [["click", 1], ["click", 2], ["dblclick", 2]] as const) {
+        flushSync(() => { target.dispatchEvent(new MouseEvent(type, { bubbles: true, detail })); });
+        expect(fixture.dispatch).not.toHaveBeenCalled();
+      }
+      flushSync(() => vi.advanceTimersByTime(400));
+      expect(fixture.dispatch).not.toHaveBeenCalled();
+      expect(host.querySelector('input[aria-label="Rename thread"]')).not.toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("still opens a conversation on a single phone click", () => {
+    vi.useFakeTimers();
+    try {
+      fixture.wide = false;
+      render(research());
+      flushSync(() => { row("launch").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
+      flushSync(() => vi.advanceTimersByTime(400));
+      expect(fixture.dispatch.mock.calls).toEqual([
+        [{ type: "switchTask", botId: "research", threadId: "launch" }],
+        [{ type: "toggleSettings", open: false }],
+      ]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("closes the panel after opening or starting a conversation at phone width", () => {
     fixture.wide = false;
     render(research());
