@@ -84,7 +84,11 @@ it("answers a message the engine read between two calls, when the second runs lo
     const rows = await scout.transcript();
     expect(rows.filter((message) => message.role === "user" && message.text === QUESTION)).toHaveLength(1);
     expect(rows.filter((message) => message.role === "bot" && message.text === ANSWER)).toHaveLength(1);
-    expect(rows.filter((message) => message.kind === "activity" && (message.tool?.name ?? "").startsWith("Stopped a step that had run for"))).toHaveLength(1);
+    const stops = rows.filter((message) => message.kind === "activity" && (message.tool?.name ?? "").startsWith("Stopped a step that had run for"));
+    expect(stops).toHaveLength(1);
+    const second = rows.findIndex((message) => message.kind === "activity" && JSON.stringify(message.tool ?? {}).includes("npm test"));
+    expect(second, "the second call is the one stopped").toBeGreaterThan(-1);
+    expect(second).toBeLessThan(rows.indexOf(stops[0]));
   } finally {
     await scout.close();
     await removeTempDir(folder);

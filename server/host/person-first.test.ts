@@ -158,6 +158,33 @@ describe("the person's message goes first", () => {
     expect(h.requeued[0]).toContain("do not repeat anything you already did for it");
   });
 
+  it("gives every read message its note, since they can run in separate turns", async () => {
+    const h = harness();
+    h.turnStarted();
+    h.toolStarted("first");
+    h.first.wait(T, h.steered());
+    h.first.wait(T, h.steered());
+    h.toolDone("first");
+    h.toolStarted("second", "npm test");
+    await h.advance(PERSON_FIRST_MS);
+    const note = readNote("Bash: npm test", PERSON_FIRST_MS);
+    expect(h.requeued).toEqual([note, note]);
+  });
+
+  it("does not queue an answered message again because a newer one is still unread", async () => {
+    const h = harness();
+    h.turnStarted();
+    h.toolStarted("first");
+    h.first.wait(T, h.steered());
+    h.toolDone("first");
+    h.first.wait(T, h.steered());
+    h.said("The PR is #42.");
+    h.toolStarted("second", "npm test");
+    await h.advance(PERSON_FIRST_MS);
+    expect(h.stops).toHaveLength(1);
+    expect(h.requeued).toEqual([stoppedNote("Bash: npm test", PERSON_FIRST_MS)]);
+  });
+
   it("notes a read message and an unread one separately when both are queued", async () => {
     const h = harness();
     h.turnStarted();

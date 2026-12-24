@@ -18,7 +18,7 @@ export interface PersonWait {
   /** Still the same run and still allowed to interrupt it. */
   current?(): boolean;
   /** Steered into the turn, so stopping the turn would drop it: this queues it again, ahead of the queue, with `note`
-   * (what was stopped, for the model; on the newest read and the newest unread one only) after the person's words.
+   * (what was stopped, for the model; on every read one and the newest unread one) after the person's words.
    * Absent when it already waits in the queue. */
   requeue?(note?: string): void;
   /** A tool call returned since it was steered, so the engine may have read it. */
@@ -44,8 +44,6 @@ interface RunningTool {
 interface Watch {
   tools: Map<string, RunningTool>;
   waits: PersonWait[];
-  /** A tool call returned since the newest waiting message, so the engine's next step has read it. */
-  read: boolean;
   cancel: (() => void) | null;
   acted: boolean;
 }
@@ -89,7 +87,7 @@ export function createPersonFirst(deps: PersonFirstDeps) {
 
   const watchOf = (threadId: string): Watch => {
     let watch = watches.get(threadId);
-    if (!watch) watches.set(threadId, (watch = { tools: new Map(), waits: [], read: false, cancel: null, acted: false }));
+    if (!watch) watches.set(threadId, (watch = { tools: new Map(), waits: [], cancel: null, acted: false }));
     return watch;
   };
 
@@ -119,10 +117,9 @@ export function createPersonFirst(deps: PersonFirstDeps) {
       const waits = watch.waits.splice(0).filter(current);
       if (!waits.length) { watch.acted = false; return; }
       const noted = waits.findLast((wait) => wait.requeue && !wait.read);
-      const notedRead = waits.findLast((wait) => wait.requeue && wait.read);
       for (const wait of waits) {
         if (watches.get(threadId) !== watch || !current(wait)) continue;
-        wait.requeue?.(wait === noted ? stoppedNote(tool.label, ran) : wait === notedRead ? readNote(tool.label, ran) : undefined);
+        wait.requeue?.(wait.read ? readNote(tool.label, ran) : wait === noted ? stoppedNote(tool.label, ran) : undefined);
       }
       if (watches.get(threadId) === watch && waits.some(current)) return deps.stop(threadId, stoppedLine(ran, conversationLanguage(threadId)));
     }).catch(() => {});
@@ -151,9 +148,9 @@ export function createPersonFirst(deps: PersonFirstDeps) {
 
   const answered = (threadId: string) => {
     const watch = watches.get(threadId);
-    if (!watch || !watch.read || watch.waits.length === 0) return;
-    watch.waits = [];
-    disarm(watch);
+    if (!watch?.waits.some((wait) => wait.read)) return;
+    watch.waits = watch.waits.filter((wait) => !wait.read);
+    check(threadId);
   };
 
   return {
@@ -162,7 +159,6 @@ export function createPersonFirst(deps: PersonFirstDeps) {
       if (!current(wait)) return;
       const watch = watchOf(threadId);
       watch.waits.push(wait);
-      watch.read = false;
       check(threadId);
     },
 
@@ -186,7 +182,6 @@ export function createPersonFirst(deps: PersonFirstDeps) {
           const watch = watches.get(threadId);
           if (event.itemType !== "tool" || !watch) return;
           if (event.itemId) watch.tools.delete(event.itemId);
-          watch.read = true;
           // The engine's next step reads a steered message with this result. Stopping a long call after this one still
           // ends the turn that would answer it, so it is queued again, with a note not to repeat what was done for it.
           watch.waits = watch.waits.map((wait) => ({ ...wait, read: true }));
