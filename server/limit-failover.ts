@@ -141,10 +141,10 @@ export class LimitFailovers {
     this.save();
   }
 
-  /** Before a turn: a thread on a backup goes back to its own engine once that engine's limit has reset (its reset time
-   * passed, or its usage read since the move shows room, as after a reset used early), or it is signed in again, with one
-   * line saying so. A thread someone moved to another model since is left alone. */
-  restore(botId: string, threadId: string): boolean {
+  /** Before a turn (or from the reset timer / hold release): a thread on a backup goes back to its own engine once that
+   * engine's limit has reset (its reset time passed, or its usage read since the move shows room, as after a reset used
+   * early), or it is signed in again, with one line saying so. A thread someone moved to another model since is left alone. */
+  restore(botId: string, threadId: string, options: { recheck?: boolean } = {}): boolean {
     const row = this.rows.find((candidate) => candidate.threadId === threadId && candidate.botId === botId);
     if (!row) return false;
     const now = this.deps.now?.() ?? Date.now();
@@ -154,7 +154,7 @@ export class LimitFailovers {
     const blocked = this.deps.blockedUntil(held.instanceId, held.model) !== null;
     const waiting = waitUntil(row) > now && !(row.why !== "signed-out" && this.deps.roomSince?.(held.instanceId, held.model, row.at));
     if (waiting || blocked) {
-      if (row.why !== "signed-out") this.deps.recheck?.();
+      if (options.recheck !== false && row.why !== "signed-out") this.deps.recheck?.();
       return false;
     }
     if (row.why === "signed-out" && this.deps.signedOut?.(held.instanceId)) return false;
@@ -166,6 +166,28 @@ export class LimitFailovers {
     this.deps.note(threadId, backLine(engine, row.why, target), row.why === "signed-out" && held.instanceId === row.from.instanceId
       ? { key: "chat.notice.failoverSignedInAgain", params: { engine } } : undefined);
     return true;
+  }
+
+  /** Restores every idle or closed thread whose primary engine can now take it back, without triggering usage rechecks. */
+  restoreReady(): number {
+    let restored = 0;
+    const rows = this.rows;
+    for (const row of rows) {
+      if (this.restore(row.botId, row.threadId, { recheck: false })) restored++;
+    }
+    return restored;
+  }
+
+  /** Earliest future limit reset timestamp among waiting rows, or null when none wait on a timer. */
+  nextResetAt(): number | null {
+    const now = this.deps.now?.() ?? Date.now();
+    let earliest: number | null = null;
+    for (const row of this.rows) {
+      if (row.why === "signed-out" || row.meter) continue;
+      const at = waitUntil(row);
+      if (at > now && (earliest === null || at < earliest)) earliest = at;
+    }
+    return earliest;
   }
 
   /** `engine`'s hold ended before the reset it named (fresh usage showed room, a turn on it worked, Try again now): the
