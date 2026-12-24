@@ -35,7 +35,7 @@ export function relayChannelReplies(deps: ChannelReplyRelayDeps): () => void {
     const send = async (attempt: number): Promise<void> => {
       const result = await deps.runtime.reply(bot.id, threadId, text, replyToMessageId ? { replyToMessageId } : {});
       if (result.ok) return;
-      if (result.messageIds.length > 0 || !result.error.retryable || attempt >= MAX_REPLY_ATTEMPTS || !active) {
+      if (result.accepted > 0 || !result.error.retryable || attempt >= MAX_REPLY_ATTEMPTS || !active) {
         warn(result.error.message);
         return;
       }

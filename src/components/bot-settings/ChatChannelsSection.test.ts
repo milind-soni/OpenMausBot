@@ -88,4 +88,43 @@ describe("ChatChannelsSection", () => {
     await vi.waitFor(() => expect(fixture.api).toHaveBeenCalledWith("/api/bots/bot-1/channels/discord", { method: "DELETE" }));
     await vi.waitFor(() => expect(host.querySelector('[data-channel="discord"] input[type="password"]')).not.toBeNull());
   });
+
+  it("keeps a saved policy when a status read that started earlier answers last", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      discord = { ...discord, connected: true, connection: "connected", identity: { platform: "discord", id: "900000000000000001", username: "ScoutBot" } };
+      let reads = 0;
+      let answerPoll!: (value: unknown) => void;
+      fixture.api.mockImplementation(async (path: string, init?: { method?: string; body?: string }) => {
+        if (!init) {
+          reads += 1;
+          if (reads === 1) return { channels: [discord] };
+          return new Promise((resolve) => { answerPoll = resolve; });
+        }
+        if (path.endsWith("/discord") && init.method === "PATCH") {
+          discord = { ...discord, ...JSON.parse(init.body ?? "{}") };
+          return { channel: discord };
+        }
+        throw new Error(`unexpected ${init.method} ${path}`);
+      });
+      flushSync(() => root.render(createElement(ChatChannelsSection, { bot: { id: "bot-1" } })));
+      await vi.waitFor(() => expect(host.querySelector('[data-channel="discord"]')).not.toBeNull());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      vi.advanceTimersByTime(5_000);
+      await vi.waitFor(() => expect(reads).toBe(2));
+
+      const chats = host.querySelector<HTMLInputElement>('[data-channel="discord"] input[placeholder="123456789012345678, 987654321098765432"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(chats, "chan-1, chan-2");
+      flushSync(() => chats.dispatchEvent(new Event("input", { bubbles: true })));
+      const save = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-channel="discord"] button')).find((button) => button.textContent === "Save")!;
+      flushSync(() => save.click());
+      await vi.waitFor(() => expect(host.textContent).toContain("Saved."));
+
+      answerPoll({ channels: [{ ...discord, allowlist: { chats: [] } }] });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(host.querySelector<HTMLInputElement>('[data-channel="discord"] input[placeholder="123456789012345678, 987654321098765432"]')!.value).toBe("chan-1, chan-2");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

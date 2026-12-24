@@ -271,4 +271,91 @@ describe("ChannelRuntime", () => {
     expect(store.get("bot-a", "discord")).toBeNull();
     expect(runtime.view("bot-a", "discord")).toMatchObject({ connected: false, connection: "stopped" });
   });
+
+  it("keeps the newest account when two connects overlap", async () => {
+    const store = new ChannelStore(freshDir());
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((ok) => { releaseFirst = ok; });
+    const listening: string[] = [];
+    const adapter: ChannelAdapter = {
+      platform: "discord",
+      maxMessageLength: 20,
+      identify: async (token) => {
+        if (token === "token-a") await firstGate;
+        return { ok: true as const, value: { platform: "discord" as const, id: `id-${token}`, username: "ScoutBot" } };
+      },
+      send: async () => ({ ok: true as const, value: { messageId: "sent_1" } }),
+      listen: (input) => {
+        listening.push(input.token);
+        return { done: new Promise<void>(() => {}), stop: () => {} };
+      },
+    };
+    const runtime = createChannelRuntime({
+      store,
+      adapters: { discord: adapter },
+      hooks: { createThread: () => "thread-1", deliver: async () => {} },
+    });
+    const first = runtime.connect("bot-a", "discord", "token-a");
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(await runtime.connect("bot-a", "discord", "token-b")).toMatchObject({ ok: true });
+    releaseFirst();
+    expect(await first).toMatchObject({ ok: false, error: { retryable: false, message: "Another connection attempt replaced this one." } });
+    expect(store.token("bot-a", "discord")).toBe("token-b");
+    expect(listening).toEqual(["token-b"]);
+  });
+
+  it("keeps a replacement account when a disconnect drains an old listener", async () => {
+    const store = new ChannelStore(freshDir());
+    let release!: () => void;
+    const drained = new Promise<void>((ok) => { release = ok; });
+    const adapter: ChannelAdapter = {
+      platform: "discord",
+      maxMessageLength: 20,
+      identify: async (token) => ({ ok: true as const, value: { platform: "discord" as const, id: `id-${token}`, username: "ScoutBot" } }),
+      send: async () => ({ ok: true as const, value: { messageId: "sent_1" } }),
+      listen: (input) => ({ done: input.token === "token-a" ? drained : new Promise<void>(() => {}), stop: () => {} }),
+    };
+    const runtime = createChannelRuntime({
+      store,
+      adapters: { discord: adapter },
+      hooks: { createThread: () => "thread-1", deliver: async () => {} },
+    });
+    await runtime.connect("bot-a", "discord", "token-a");
+    const disconnecting = runtime.disconnect("bot-a", "discord");
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(await runtime.connect("bot-a", "discord", "token-b")).toMatchObject({ ok: true });
+    release();
+    await disconnecting;
+    expect(store.token("bot-a", "discord")).toBe("token-b");
+  });
+
+  it("stops the rest of a reply when the account is disconnected mid-batch", async () => {
+    const store = new ChannelStore(freshDir());
+    const sends: ChannelSendInput[] = [];
+    let runtime!: ReturnType<typeof createChannelRuntime>;
+    const adapter: ChannelAdapter = {
+      platform: "discord",
+      maxMessageLength: 10,
+      identify: async () => ({ ok: true as const, value: { platform: "discord" as const, id: "900000000000000001", username: "ScoutBot" } }),
+      send: async (input) => {
+        sends.push(input);
+        if (sends.length === 1) await runtime.disconnect("bot-a", "discord");
+        return { ok: true as const, value: { messageId: `sent_${sends.length}` } };
+      },
+      listen: () => {
+        let settle!: () => void;
+        const done = new Promise<void>((ok) => { settle = ok; });
+        return { done, stop: () => settle() };
+      },
+    };
+    runtime = createChannelRuntime({
+      store,
+      adapters: { discord: adapter },
+      hooks: { createThread: () => "thread-1", deliver: async () => {} },
+    });
+    await runtime.connect("bot-a", "discord", DISCORD_TOKEN);
+    const result = await runtime.send("bot-a", "discord", "chan-1", "aaaaa bbbbb ccccc");
+    expect(result).toMatchObject({ ok: false, accepted: 1, messageIds: ["sent_1"], parts: 2 });
+    expect(sends).toHaveLength(1);
+  });
 });

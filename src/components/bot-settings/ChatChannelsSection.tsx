@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MessageCircle } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -46,10 +46,12 @@ function stateLabel(state: ChatChannelState): string {
   }
 }
 
-function ChannelCard({ botId, channel, onChanged }: {
+function ChannelCard({ botId, channel, onChanged, writes }: {
   botId: string;
   channel: ChatChannelView;
   onChanged: (channel: ChatChannelView) => void;
+  /** Bumped by every mutation, so a status read that started earlier cannot overwrite what this card saved. */
+  writes: { current: number };
 }) {
   const [token, setToken] = useState("");
   const [chats, setChats] = useState(channel.allowlist.chats.join(", "));
@@ -71,19 +73,24 @@ function ChannelCard({ botId, channel, onChanged }: {
 
   const path = `/api/bots/${botId}/channels/discord`;
   const run = async (kind: NonNullable<typeof busy>, request: () => Promise<{ channel: ChatChannelView }>, done: string) => {
+    const mine = ++writes.current;
     setBusy(kind);
     setError(null);
     setNote(null);
     try {
       const answer = await request();
+      if (writes.current !== mine) return false;
       onChanged(answer.channel);
       setNote(done);
       return true;
     } catch (cause) {
-      setError(failureText(cause));
+      if (writes.current === mine) setError(failureText(cause));
       return false;
     } finally {
-      setBusy(null);
+      if (writes.current === mine) {
+        writes.current += 1;
+        setBusy(null);
+      }
     }
   };
   const connect = async () => {
@@ -239,26 +246,30 @@ function ChannelCard({ botId, channel, onChanged }: {
 export function ChatChannelsSection({ bot }: { bot: Pick<Bot, "id"> }) {
   const [channels, setChannels] = useState<Record<ChatChannelPlatform, ChatChannelView> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const writes = useRef(0);
+
+  const apply = (answer: { channels: ChatChannelView[] }) => {
+    const next = { ...EMPTY };
+    for (const channel of answer.channels) next[channel.platform] = channel;
+    setChannels(next);
+  };
 
   const load = () => {
     setError(null);
+    const started = writes.current;
     api<{ channels: ChatChannelView[] }>(`/api/bots/${bot.id}/channels`).then((answer) => {
-      const next = { ...EMPTY };
-      for (const channel of answer.channels) next[channel.platform] = channel;
-      setChannels(next);
-    }).catch((cause: unknown) => setError(failureText(cause)));
+      if (writes.current === started) apply(answer);
+    }).catch((cause: unknown) => { if (writes.current === started) setError(failureText(cause)); });
   };
 
   useEffect(() => {
     let active = true;
     setChannels(null);
     setError(null);
+    const started = writes.current;
     api<{ channels: ChatChannelView[] }>(`/api/bots/${bot.id}/channels`).then((answer) => {
-      if (!active) return;
-      const next = { ...EMPTY };
-      for (const channel of answer.channels) next[channel.platform] = channel;
-      setChannels(next);
-    }).catch((cause: unknown) => { if (active) setError(failureText(cause)); });
+      if (active && writes.current === started) apply(answer);
+    }).catch((cause: unknown) => { if (active && writes.current === started) setError(failureText(cause)); });
     return () => { active = false; };
   }, [bot.id]);
 
@@ -268,11 +279,9 @@ export function ChatChannelsSection({ bot }: { bot: Pick<Bot, "id"> }) {
     if (!loaded) return;
     let active = true;
     const timer = setInterval(() => {
+      const started = writes.current;
       api<{ channels: ChatChannelView[] }>(`/api/bots/${bot.id}/channels`).then((answer) => {
-        if (!active) return;
-        const next = { ...EMPTY };
-        for (const channel of answer.channels) next[channel.platform] = channel;
-        setChannels(next);
+        if (active && writes.current === started) apply(answer);
       }).catch(() => {});
     }, 5_000);
     return () => { active = false; clearInterval(timer); };
@@ -294,7 +303,7 @@ export function ChatChannelsSection({ bot }: { bot: Pick<Bot, "id"> }) {
   return (
     <div className="flex flex-col gap-3" data-chat-channels>
       <p className="text-[13px] leading-5 text-ink-secondary">{t("channels.note")}</p>
-      <ChannelCard botId={bot.id} channel={channels.discord} onChanged={changed} />
+      <ChannelCard botId={bot.id} channel={channels.discord} onChanged={changed} writes={writes} />
     </div>
   );
 }

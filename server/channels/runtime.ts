@@ -60,8 +60,8 @@ export type ChannelConnectResult =
   | { ok: false; error: ChannelFailure; view: ChannelRuntimeView };
 
 export type ChannelSendBatchResult =
-  | { ok: true; messageIds: string[]; parts: number }
-  | { ok: false; error: ChannelFailure; messageIds: string[]; parts: number };
+  | { ok: true; messageIds: string[]; parts: number; accepted: number }
+  | { ok: false; error: ChannelFailure; messageIds: string[]; parts: number; accepted: number };
 
 export interface ChannelSendOptions {
   topicId?: string;
@@ -97,7 +97,7 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
   const states = new Map<string, ChannelConnectionState>();
   const stopping = new Set<Promise<void>>();
   const lanes = new Map<string, Promise<unknown>>();
-  const generations = new Map<string, number>();
+  const generations = new Map<string, { attempt: number; cause: "connect" | "disconnect" }>();
   const now = deps.now ?? Date.now;
   let running = true;
   let paused = false;
@@ -108,6 +108,26 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
     const adapter = adapters[platform];
     if (!adapter) throw new Error("unsupported channel platform");
     return adapter;
+  }
+
+  /** Every account mutation takes the next attempt number, so a late continuation can tell what replaced it. */
+  function bump(key: string, cause: "connect" | "disconnect"): number {
+    const attempt = (generations.get(key)?.attempt ?? 0) + 1;
+    generations.set(key, { attempt, cause });
+    return attempt;
+  }
+
+  /** What ended an attempt that no longer owns the account: another connect, or a disconnect. */
+  function replaced(key: string, attempt: number): ChannelFailure | null {
+    const current = generations.get(key);
+    if (current?.attempt === attempt) return null;
+    return channelFailure(current?.cause === "connect"
+      ? "Another connection attempt replaced this one."
+      : "This account was disconnected while it was being connected.", { retryable: false });
+  }
+
+  function owns(key: string, attempt: number): boolean {
+    return generations.get(key)?.attempt === attempt;
   }
 
   function safeFailure(error: ChannelFailure, token = ""): ChannelFailure {
@@ -326,12 +346,20 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
     const adapter = adapterOf(platform);
     const token = deps.store.token(botId, platform);
     const parts = splitMessage(text, adapter.maxMessageLength);
-    if (!token) return { ok: false, error: channelFailure(`This bot has no connected ${platform} account.`, { retryable: false }), messageIds: [], parts: 0 };
-    if (!parts.length) return { ok: true, messageIds: [], parts: 0 };
+    if (!token) return { ok: false, error: channelFailure(`This bot has no connected ${platform} account.`, { retryable: false }), messageIds: [], parts: 0, accepted: 0 };
+    if (!parts.length) return { ok: true, messageIds: [], parts: 0, accepted: 0 };
+    const key = channelKey(platform, botId);
+    const attempt = generations.get(key)?.attempt ?? 0;
+    // A batch belongs to the account it started under: a disconnect or a replaced token stops the parts still waiting.
+    const accountReplaced = () => (generations.get(key)?.attempt ?? 0) !== attempt || deps.store.token(botId, platform) !== token;
     const lane = `${platform}:${botId}:${conversationId}:${options.topicId ?? ""}`;
     return inLane(lane, async () => {
       const messageIds: string[] = [];
+      let accepted = 0;
       for (const [index, part] of parts.entries()) {
+        if (accountReplaced()) {
+          return { ok: false, error: channelFailure("This account was disconnected while the reply was being sent.", { retryable: false }), messageIds, parts: parts.length, accepted };
+        }
         let result;
         try {
           const input: ChannelSendInput = {
@@ -348,26 +376,27 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
         }
         if (!result.ok) {
           const failure = noteFailure(botId, platform, result.error, token);
-          return { ok: false, error: failure, messageIds, parts: parts.length };
+          return { ok: false, error: failure, messageIds, parts: parts.length, accepted };
         }
+        accepted += 1;
         if (result.value.messageId) messageIds.push(result.value.messageId);
       }
       const last = messageIds.at(-1);
-      if (last) {
+      if (last && !accountReplaced()) {
         deps.store.setConversation(botId, platform, conversationKey(conversationId, options.topicId), {
           conversationId,
           ...(options.topicId ? { topicId: options.topicId } : {}),
           lastSentMessageId: last,
         });
       }
-      return { ok: true, messageIds, parts: parts.length };
+      return { ok: true, messageIds, parts: parts.length, accepted };
     });
   }
 
   async function reply(botId: string, threadId: string, text: string, options: Omit<ChannelSendOptions, "topicId"> = {}): Promise<ChannelSendBatchResult> {
     const found = deps.store.conversationForThread(botId, threadId);
     if (!found) {
-      return { ok: false, error: channelFailure("No chat conversation is linked to this thread.", { retryable: false }), messageIds: [], parts: 0 };
+      return { ok: false, error: channelFailure("No chat conversation is linked to this thread.", { retryable: false }), messageIds: [], parts: 0, accepted: 0 };
     }
     return send(botId, found.platform, found.conversation.conversationId, text, {
       ...options,
@@ -382,7 +411,7 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
       const adapter = adapterOf(platform);
       const trimmed = token.trim();
       const key = channelKey(platform, botId);
-      const generation = generations.get(key) ?? 0;
+      const attempt = bump(key, "connect");
       let identified;
       try {
         identified = await adapter.identify(trimmed);
@@ -390,17 +419,15 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
         const failure = safeFailure(unexpectedChannelFailure(error, [trimmed]), trimmed);
         return { ok: false, error: failure, view: view(botId, platform) };
       }
-      if ((generations.get(key) ?? 0) !== generation) {
-        return { ok: false, error: channelFailure("This account was disconnected while it was being connected.", { retryable: false }), view: view(botId, platform) };
-      }
+      const superseded = replaced(key, attempt);
+      if (superseded) return { ok: false, error: superseded, view: view(botId, platform) };
       if (!identified.ok) {
         return { ok: false, error: safeFailure(identified.error, trimmed), view: view(botId, platform) };
       }
-      const existing = active.get(channelKey(platform, botId));
+      const existing = active.get(key);
       if (existing) await stopConnection(existing.key);
-      if ((generations.get(key) ?? 0) !== generation) {
-        return { ok: false, error: channelFailure("This account was disconnected while it was being connected.", { retryable: false }), view: view(botId, platform) };
-      }
+      const stale = replaced(key, attempt);
+      if (stale) return { ok: false, error: stale, view: view(botId, platform) };
       deps.store.setCredentials(botId, platform, { token: trimmed, identity: identified.value });
       if (running && !paused) startStoredListener(botId, platform);
       return { ok: true, view: view(botId, platform) };
@@ -408,18 +435,22 @@ export function createChannelRuntime(deps: ChannelRuntimeDeps) {
 
     async disconnect(botId: string, platform: ChannelPlatform): Promise<ChannelRuntimeView> {
       adapterOf(platform);
-      generations.set(channelKey(platform, botId), (generations.get(channelKey(platform, botId)) ?? 0) + 1);
-      await stopConnection(channelKey(platform, botId));
+      const key = channelKey(platform, botId);
+      const attempt = bump(key, "disconnect");
+      await stopConnection(key);
+      if (!owns(key, attempt)) return view(botId, platform);
       deps.store.remove(botId, platform);
-      states.delete(channelKey(platform, botId));
+      states.delete(key);
       return view(botId, platform);
     },
 
     async forgetBot(botId: string): Promise<void> {
       for (const platform of ["discord"] as const) {
-        generations.set(channelKey(platform, botId), (generations.get(channelKey(platform, botId)) ?? 0) + 1);
-        await stopConnection(channelKey(platform, botId));
-        states.delete(channelKey(platform, botId));
+        const key = channelKey(platform, botId);
+        const attempt = bump(key, "disconnect");
+        await stopConnection(key);
+        if (!owns(key, attempt)) continue;
+        states.delete(key);
         deps.store.remove(botId, platform);
       }
     },

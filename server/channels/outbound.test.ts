@@ -7,7 +7,7 @@ type Listener = Parameters<Store["onChange"]>[0];
 
 function fixture(linked = true) {
   const listeners = new Set<Listener>();
-  const reply = vi.fn(async () => ({ ok: true as const, messageIds: ["sent-1"], parts: 1 }));
+  const reply = vi.fn(async () => ({ ok: true as const, messageIds: ["sent-1"], parts: 1, accepted: 1 }));
   const store = {
     botByThread: (threadId: string) => threadId === "thread-1" ? { id: "bot-1" } : undefined,
     onChange: (listener: Listener) => {
@@ -49,8 +49,8 @@ describe("channel reply relay", () => {
 
   it("retries a reply Discord refused whole, and never resends one it partly accepted", async () => {
     const refused = fixture();
-    refused.reply.mockResolvedValueOnce({ ok: false, error: { message: "rate limited", retryable: true, retryAfterMs: 0 }, messageIds: [], parts: 2 } as never);
-    refused.reply.mockResolvedValueOnce({ ok: true, messageIds: ["sent-2"], parts: 2 } as never);
+    refused.reply.mockResolvedValueOnce({ ok: false, error: { message: "rate limited", retryable: true, retryAfterMs: 0 }, messageIds: [], parts: 2, accepted: 0 } as never);
+    refused.reply.mockResolvedValueOnce({ ok: true, messageIds: ["sent-2"], parts: 2, accepted: 2 } as never);
     const message = { id: "m-1", role: "bot", kind: "text", text: "Done.", turnTerminal: true, at: 1 };
     refused.emit({ type: "message.patch", threadId: "thread-1", message } as never);
     await vi.waitFor(() => expect(refused.reply).toHaveBeenCalledTimes(2));
@@ -59,10 +59,16 @@ describe("channel reply relay", () => {
     expect(refused.reply).toHaveBeenCalledTimes(2);
 
     const partial = fixture();
-    partial.reply.mockResolvedValueOnce({ ok: false, error: { message: "rate limited", retryable: true, retryAfterMs: 0 }, messageIds: ["sent-1"], parts: 2 } as never);
+    partial.reply.mockResolvedValueOnce({ ok: false, error: { message: "rate limited", retryable: true, retryAfterMs: 0 }, messageIds: ["sent-1"], parts: 2, accepted: 1 } as never);
     partial.emit({ type: "message.patch", threadId: "thread-1", message } as never);
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(partial.reply).toHaveBeenCalledTimes(1);
+
+    const acceptedWithoutId = fixture();
+    acceptedWithoutId.reply.mockResolvedValueOnce({ ok: false, error: { message: "rate limited", retryable: true, retryAfterMs: 0 }, messageIds: [], parts: 2, accepted: 1 } as never);
+    acceptedWithoutId.emit({ type: "message.patch", threadId: "thread-1", message } as never);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(acceptedWithoutId.reply).toHaveBeenCalledTimes(1);
   });
 
   it("does not relay when no external conversation is linked", () => {
