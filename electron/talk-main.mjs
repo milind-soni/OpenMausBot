@@ -1,3 +1,6 @@
+import { remoteTalk, talkTarget } from "./remote-talk.mjs";
+import { createPointConsent } from "./room-speech-consent.mjs";
+import { installRoomSpeech } from "./room-speech-main.mjs";
 import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -29,12 +32,14 @@ export const pointAtMenu = () => pointMenu();
  * the same terms as the talk shortcut: `privacySettings(pane)` opens a System Settings pane, `openExternal(url)` a web
  * link in the person's browser, `systemPreferences` is Electron's.
  */
-export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, language = () => "", packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t,
+export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, roomSpeech, language = () => "", packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t,
   privacySettings = () => false, openExternal = () => {}, systemPreferences = null, platform = process.platform, systemVersion = () => process.getSystemVersion?.() ?? "", resourcesPath = process.resourcesPath, pointerHelper = null, userData = null }) {
+  const room = appleSpeech && platform === "darwin" && roomSpeech ? installRoomSpeech({ ...roomSpeech, ipcMain, speech, nativeImage, t }) : null;
   const callPresence = createCallPresence();
   let point = null, voice = null;
   // The page's microphone listens through the Mac's or Windows' own speech helper; the talk shortcut stays Mac only.
   const nativeSpeech = appleSpeech || windowsSpeech;
+  let checkDestination = () => {};
   let shortcut = null, session = null, panel = null, theme = null;
 
   ipcMain.handle("speech:start", localOnly("speech:start", (event, options) => {
@@ -66,14 +71,15 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
   const pointOnly = (channel, handler) => {
     const local = localOnly(channel, handler);
     return (event, ...args) => {
-      if (point?.allows(event)) return handler(event, ...args);
+      if (point?.allows(event) || point?.allowsPicker(event)) return handler(event, ...args);
       if (point && !point.local()) return POINT_AND_ASK_UNAVAILABLE;
       return local(event, ...args);
     };
   };
+  ipcMain.on?.("point-and-ask:picker", event => { event.returnValue = point?.allowsPicker(event) === true; });
   ipcMain.on?.("point-and-ask:cloud", event => { event.returnValue = point?.allows(event) === true; });
   ipcMain.handle("point-and-ask:state", pointOnly("point-and-ask:state", () => point?.state() ?? POINT_AND_ASK_UNAVAILABLE));
-  ipcMain.handle("point-and-ask:set", pointOnly("point-and-ask:set", (_event, change) => point?.set(change?.enabled) ?? POINT_AND_ASK_UNAVAILABLE));
+  ipcMain.handle("point-and-ask:set", pointOnly("point-and-ask:set", (_event, change) => point?.set(change?.enabled, change?.pointScope) ?? POINT_AND_ASK_UNAVAILABLE));
   ipcMain.handle("local-voice", localOnly("local-voice", (_event, ask) => voice?.act(String(ask?.action ?? ""), typeof ask?.id === "string" ? ask.id : null) ?? null));
   ipcMain.handle("call:active", localOrHome("call:active", (event, active) => {
     callPresence.set(event.sender, active === true);
@@ -105,12 +111,18 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
       if (platform === "darwin" && pointerSupported(systemVersion())) {
         try {
           point = createPointPlaces({ here: pointPlace, remote, away, origin, request, cloudFetch, cookies, unavailable, openLink, reveal, changed: logged("menu", menuChanged),
-            make: destination => createPointAndAsk({ BrowserWindow, screen, ...destination, t, log, packaged, helperPath,
-              isTrusted: () => systemPreferences?.isTrustedAccessibilityClient(false) === true,
-              openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal,
-              localVoice: voice, speech: mic, voiceInUse: () => callPresence.active(), changed: logged("menu", menuChanged) }),
+            pickerOptions: () => ({ parent: roomSpeech.parent(), dialog, t, title: t("point.thread.title") }),
+            make: destination => {
+              const target = destination.pairedTarget;
+              const gate = target && createPointConsent({ paired: target.paired, parent: roomSpeech.parent(), dialog, t });
+              const paired = destination.paired ?? (gate && { scope: target.paired.pointScope, stop: gate.stop, send: draft => gate.send(target.page, draft) });
+              return createPointAndAsk({ BrowserWindow, screen, ...destination, paired, t, log, packaged, helperPath,
+                isTrusted: () => systemPreferences?.isTrustedAccessibilityClient(false) === true,
+                openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal,
+                localVoice: voice, speech: mic, voiceInUse: () => callPresence.active(), changed: logged("menu", menuChanged) });
+            },
           });
-          pointMenu = () => (point?.running() ? () => point?.pointAt() : null);
+          pointMenu = () => point?.menuAction() ?? null;
           void point.sync();
         } catch (error) {
           point = null;
@@ -118,26 +130,78 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
         }
       }
       try {
-        panel = createTalkPanel({ t, BrowserWindow, screen, nativeImage, iconPath, theme, onOpen: logged("open", () => session.open()), onDismiss: logged("dismiss", () => session.dismiss()) });
+        let destination;
+        const read = () => talkTarget(pointPlace(), remote());
+        const panelText = key => t(destination?.frame && key === "native.talk.releaseToSend" ? "native.quickAsk.release"
+          : destination?.frame && key === "native.talk.sending" ? "native.quickAsk.review" : key);
+        panel = createTalkPanel({ t: panelText, BrowserWindow, screen, nativeImage, iconPath, theme, onOpen: logged("open", () => session.open()), onDismiss: logged("dismiss", () => session.dismiss()) });
+        const here = () => !remote() && !away() && !pointPlace().active && roomSpeech?.placeTurn?.() !== null;
+        const localKey = () => (packaged ? dataDir() : devUrl) ?? "local";
+        checkDestination = (force = false) => {
+          if (!destination || (!force && (destination.valid ? destination.valid() : here() && destination.key === localKey()))) return;
+          const previous = destination;
+          destination = null;
+          previous.abort.abort();
+          session.dismiss();
+        };
+        function localServer() {
+          const key = localKey(), abort = new AbortController();
+          const check = (signal = abort.signal) => {
+            signal.throwIfAborted();
+            if (!here() || localKey() !== key) throw new Error("Place changed");
+          };
+          const server = createTalkServer({
+            checkDestination: check,
+            prefs, starting, serverKey: () => key,
+            async request(route, init = {}) {
+              const signal = init.signal ? AbortSignal.any([abort.signal, init.signal]) : abort.signal;
+              check(signal);
+              const response = await request(route, { ...init, signal });
+              check(signal);
+              return response;
+            },
+          });
+          return { key, abort, server };
+        }
         session = createTalkSession({
           // The installed local model hears the talk shortcut too, through the same Speech helper's mic.
           speech: voice ?? speech,
-          server: createTalkServer({ request, prefs, starting, serverKey: () => (packaged ? dataDir() : devUrl) ?? "local" }),
+          server: {
+            prepare: () => destination.server.prepare(),
+            ask: options => destination.server.ask(options),
+          },
           panel,
           voiceInUse: () => speech.busy() || callPresence.active(),
           release: () => shortcut.releaseModifiers(),
-          openChat: chat => (chat ? openLink(`openmausbot://thread/${encodeURIComponent(chat.threadId)}?bot=${encodeURIComponent(chat.botId)}`) : reveal()),
+          openChat: chat => {
+            if (!chat || !destination) return reveal();
+            const link = `openmausbot://thread/${encodeURIComponent(chat.threadId)}?bot=${encodeURIComponent(chat.botId)}`;
+            if (!destination.frame) return openLink(link);
+            if (destination.valid()) destination.frame.send("chat:open", link);
+            reveal();
+          },
         });
-        shortcut = createTalkShortcut({ globalShortcut, prefs, available: () => appleSpeech && !remote() && !away(), onPress: logged("press", () => { point?.cancel(); session.press(); }) });
+        shortcut = createTalkShortcut({ globalShortcut, prefs, available: () => appleSpeech && ((!remote() && !away()) || Boolean(read())), onPress: logged("press", () => {
+          checkDestination();
+          if (session.busy()) return;
+          if (here()) destination ??= localServer();
+          else {
+            const target = read();
+            if (!target || !roomSpeech) return unavailable?.();
+            destination ??= remoteTalk({ target, read, prefs, enrolledMac: roomSpeech.enrolledMac, parent: roomSpeech.parent(), dialog, t, changed: () => checkDestination() });
+          }
+          point?.cancel();
+          if (destination) session.press();
+        }) });
       } catch (error) {
         session = null;
         log(`talk shortcut unavailable: ${error?.message ?? error}`);
       }
     },
-    placeChanged: logged("place change", () => { void point?.sync(); }),
-    navigating: logged("navigation", () => point?.navigating()),
+    placeChanged: logged("place change", () => { checkDestination(); shortcut?.refresh(); void point?.sync(); }),
+    navigating: logged("navigation", () => { checkDestination(); point?.navigating(); }),
     /** Home changed (My Cloud, or this computer again): the key is let go or taken again to match. */
-    homeChanged: logged("home change", () => { shortcut?.refresh(); point?.refresh(); }),
+    homeChanged: logged("home change", () => { checkDestination(); shortcut?.refresh(); point?.refresh(); }),
     /** A page painted the app's skin (its id, resolved from the Theme setting): the box takes its light or dark. */
     skin(id) {
       if (!skins.isKnownSkin(id)) return;
@@ -147,7 +211,10 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
     /** Listening, or an ask on its way that has not been answered yet. */
     busy: () => session?.busy() ?? false,
     relabel: () => panel?.relabel(),
+    stopRoomSpeech: () => { room?.stop(); checkDestination(true); },
     close() {
+      logged("close", () => room?.stop())();
+      logged("close", () => checkDestination(true))();
       logged("close", () => session?.close())();
       logged("close", () => shortcut?.close())();
       logged("close", () => point?.close())();

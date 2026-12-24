@@ -811,7 +811,7 @@ const MARKDOWN_COMPONENTS: Components = {
   },
   blockquote({ node, children }: BlockProps) {
     return (
-      <blockquote dir={blockDirection(node)} className="border-s-2 border-hairline ps-3 text-ink-secondary">{children}</blockquote>
+      <blockquote dir={blockDirection(node)} className="border-s-2 border-hairline ps-3 text-ink-secondary [&>:where(:not(:first-child))]:mt-2">{children}</blockquote>
     );
   },
   del({ children }: { children?: ReactNode }) {
