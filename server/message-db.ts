@@ -15,7 +15,7 @@ import { cjkSearchText, cjkTokenParts, ensureSearchIndex, ftsPhrase, hasCjk, wit
 import { attentionSelect } from "./message-db-attention.ts";
 import { ensureNotificationLog } from "./message-db-notification-schema.ts";
 import { ensureThreadPurges } from "./thread-purges.ts";
-import { MessageSearchWorker } from "./message-search-worker.ts"; import { messageWritten } from "./message-writes.ts";
+import { MessageSearchWorker } from "./message-search-worker.ts"; import { messageRow, messageWritten, UPDATE_MESSAGE, UPSERT_MESSAGE } from "./message-writes.ts";
 import { searchMessagesInDatabase, type SearchHit } from "./message-search-query.ts";
 import type { Notification, NotificationLogEntry } from "../shared/notification.ts";
 export type { SearchHit } from "./message-search-query.ts";
@@ -125,14 +125,6 @@ function ensureRecallIndex(db: DatabaseSync): void {
     throw describeMissingFts5(error) ?? error;
   }
 }
-
-// INSERT OR REPLACE skips the delete trigger (SQLite fires it only with recursive triggers on), so upsert to keep FTS in step.
-const UPSERT_MESSAGE =
-  "INSERT INTO messages (thread_id, id, at, role, kind, text, json, search_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
-  "ON CONFLICT(thread_id, id) DO UPDATE SET at = excluded.at, role = excluded.role, kind = excluded.kind, " +
-  "text = excluded.text, json = excluded.json, search_text = excluded.search_text";
-const messageRow = (threadId: string, message: Message) =>
-  [threadId, message.id, message.at, message.role, message.kind, message.text ?? null, JSON.stringify(message), cjkSearchText(message.text)] as const;
 
 const ACTIVE_LEAF = "SELECT active_leaf_id FROM thread_state WHERE thread_id = ?";
 function db(): DatabaseSync {
@@ -471,7 +463,11 @@ export function appendMessage(threadId: string, message: Message): void {
 }
 
 export function updateMessage(threadId: string, message: Message): void {
-  const json = JSON.stringify(message); prepared("UPDATE messages SET at = ?, role = ?, kind = ?, text = ?, json = ?, search_text = ? WHERE thread_id = ? AND id = ?").run(message.at, message.role, message.kind, message.text ?? null, json, cjkSearchText(message.text), threadId, message.id); messageWritten(json); attachmentNameIndex.written(threadId, message.id, json);
+  const row = messageRow(threadId, message);
+  const fields = row.slice(2);
+  if (!prepared(UPDATE_MESSAGE).run(...fields, threadId, message.id, ...fields).changes) return;
+  messageWritten(row[6]);
+  attachmentNameIndex.written(threadId, message.id, row[6]);
 }
 
 /** First-reply rescue rows that never settled or ended: at boot, every one of them belongs to a turn that is gone. */
