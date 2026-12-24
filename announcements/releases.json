@@ -30,7 +30,7 @@
         {
           "title": "Routines",
           "items": [
-            "**Repeating routines keep one conversation:** each run continues the previous run's thread instead of opening a new one.",
+            "**Eligible repeating routines keep one conversation.** A single bot continues its previous thread unless the routine waits for a limit reset, borrows a computer or reports to a daily brief.",
             "**A routine can use its own model,** under More options in the routine editor."
           ]
         },
@@ -65,7 +65,7 @@
         {
           "title": "Before you update",
           "items": [
-            "**Existing repeating routines switch to one conversation once.** Untick Keep one conversation per routine on any that should start fresh."
+            "**Eligible existing routines switch to one conversation once.** Clear Keep one conversation per routine in the editor if you want each run to start fresh."
           ]
         },
         {
