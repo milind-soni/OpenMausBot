@@ -135,11 +135,15 @@ service's official hosted MCP endpoint with browser sign-in, without Composio
 or an API key. After sign-in and tool discovery they enable the connection,
 and **Disconnect**, **Bot access**, search and the **Connected** filter work
 as they do for Whop. Existing custom entries at those exact endpoints are
-recognized rather than replaced. For a recognized entry configured with a saved
-`Authorization` header, **Disconnect** disables the entry and clears any OAuth
-session without deleting that header — remove the header in
+recognized rather than replaced. **Disconnect** acts on entries the card counts
+as connected (enabled and signed in, or enabled with a saved `Authorization`
+header while no sign-in is pending). For a recognized entry configured with a
+saved `Authorization` header, **Disconnect** disables the entry and clears any
+OAuth session without deleting that header — remove the header in
 **Plugins → MCP servers** and revoke it at the provider to end its validity.
-Zernio also appears under **Social**, beside
+Any enabled matching entry awaiting sign-in or authenticating with a different
+header stays enabled; check and disable those entries in
+**Plugins → MCP servers** as well. Zernio also appears under **Social**, beside
 Postiz.
 
 | Card | Official endpoint | What bots can reach |

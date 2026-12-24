@@ -525,4 +525,31 @@ describe("a card whose app has two connected entries", () => {
     expect(card(app).querySelector(".animate-spin")).toBeNull();
     expect(button(app, "Connect")).toBeTruthy();
   });
+
+  it("keeps Disconnect available to retry a failed sign-out after disabling the entry", async () => {
+    servers = [listing(app, { name: "kling-ai", enabled: true, auth: "signed-in" })];
+    await mount();
+    let signOutAttempts = 0;
+    const base = fixture.api.getMockImplementation()!;
+    fixture.api.mockImplementation((path: string, init?: RequestInit) => {
+      if (path === "/api/mcp/servers/kling-ai/sign-out") {
+        signOutAttempts += 1;
+        if (signOutAttempts === 1) return Promise.reject(new Error("Synthetic sign-out failure"));
+      }
+      return base(path, init);
+    });
+    await act(async () => button(app, "Disconnect").click());
+    await settle();
+    expect(calls("PATCH")).toEqual([["/api/mcp/servers/kling-ai", { enabled: false }]]);
+    expect(card(app).querySelector('[role="alert"]')?.textContent).toBe("Synthetic sign-out failure");
+    expect(card(app).querySelector('[aria-label="Connected"]')).toBeNull();
+    expect(button(app, "Disconnect")).toBeTruthy();
+
+    await act(async () => button(app, "Disconnect").click());
+    await settle();
+    expect(calls("PATCH")).toHaveLength(1);
+    expect(signOutAttempts).toBe(2);
+    expect(card(app).querySelector('[role="alert"]')).toBeNull();
+    expect(button(app, "Connect")).toBeTruthy();
+  });
 });
