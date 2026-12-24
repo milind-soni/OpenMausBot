@@ -1,6 +1,6 @@
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 
-import type { InstanceConfig, ModelCatalog } from "../contracts.ts";
+import type { ModelCatalog } from "../contracts.ts";
 import { bundledEngineCatalog } from "../model-manifest/bundled.ts";
 import { CLAUDE_MODEL_ID } from "../model-manifest/schema.ts";
 
@@ -22,15 +22,6 @@ export function autoCompactWindow(env: NodeJS.ProcessEnv, model?: string | null)
 
 export function isolatesClaudeAccount(configDir: unknown, endpoint: boolean, bedrock: boolean): boolean {
   return Boolean(typeof configDir === "string" && configDir.trim()) || endpoint || bedrock;
-}
-
-export function accountCompactWindow(instance: Pick<InstanceConfig, "environment" | "config"> | undefined, model?: string | null, parent: NodeJS.ProcessEnv = process.env) {
-  const env = { ...parent, ...instance?.environment };
-  const config = instance?.config as { configDir?: string; endpointModels?: string[]; bedrock?: boolean } | undefined;
-  if (isolatesClaudeAccount(config?.configDir, Boolean(config?.endpointModels), config?.bedrock === true)) {
-    env.ANTHROPIC_BASE_URL = instance?.environment?.ANTHROPIC_BASE_URL;
-  }
-  return autoCompactWindow(env, model);
 }
 
 const DEFAULT_AUTOCOMPACT_TOKENS = 200_000, ONE_M_PICK = /^claude-sonnet-5-5\[1m\]$|(?:^|[/.])claude-opus-5-5\[1m\]$/;

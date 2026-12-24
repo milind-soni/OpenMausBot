@@ -133,7 +133,7 @@ export function claudeEnvironment(
 
 /** Escape hatch: the bot inherits this machine's Claude Code setup (MCP servers, connectors,
  * skills, agents, hooks, personal CLAUDE.md). */
-function inheritsUserConfig(env: NodeJS.ProcessEnv): boolean {
+export function inheritsUserConfig(env: NodeJS.ProcessEnv): boolean {
   return env.OMB_CLAUDE_INHERIT_USER_CONFIG === "1";
 }
 

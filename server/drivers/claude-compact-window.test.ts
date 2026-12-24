@@ -1,8 +1,12 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import { contextWindowFor } from "../context-budget.ts";
 import { foldBackstop } from "../host/conversation-compaction.ts";
 import { autoCompactWindow } from "./claude.ts";
-import { accountCompactWindow, endpointModelCatalog } from "./claude-model-extras.ts";
+import { accountCompactWindow } from "./claude-account-window.ts";
+import { endpointModelCatalog } from "./claude-model-extras.ts";
 
 it.each(["claude/claude-haiku-5-5[1m]", "claude/claude-sonnet-5-5[1m]", "claude-haiku-5-5[1m]"])(
   "folds a non-Opus [1m] Claude model below the 200K window Claude Code compacts at (%s)", (model) => {
@@ -32,4 +36,17 @@ it("uses the selected Claude account for the host fold window", () => {
   expect(accountCompactWindow({ config }, model, parent)).toBe("1000000");
   expect(accountCompactWindow({ config, environment: parent }, model, parent)).toBe("200000");
   expect(accountCompactWindow({ config, environment: { OMB_CLAUDE_AUTOCOMPACT: "off" } }, model, parent)).toBeNull();
+});
+
+it("folds at 190K when the selected account sets a gateway in settings.json", () => {
+  const configDir = mkdtempSync(join(tmpdir(), "compact-"));
+  try {
+    const model = "claude-opus-5-6", config = { configDir };
+    writeFileSync(join(configDir, "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://gateway.invalid" } }));
+    const at = Number(accountCompactWindow({ config }, model, {}));
+    expect(foldBackstop(1_000_000, at)).toBe(190_000);
+    expect(accountCompactWindow({ config, environment: { OMB_CLAUDE_AUTOCOMPACT: "150000" } }, model, {})).toBe("150000");
+  } finally {
+    rmSync(configDir, { recursive: true, force: true });
+  }
 });
