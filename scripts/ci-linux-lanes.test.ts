@@ -82,14 +82,18 @@ describe("Linux lanes", () => {
   it.skipIf(process.platform === "win32")("runs at most atOnce lanes at a time, starting the next in plan order as one ends", async () => {
     const dir = scratch();
     const trace = join(dir, "trace.txt");
-    const lane = (name: string) => ({ name, env: { TRACE: trace }, commands: [`echo "start ${name}" >> "$TRACE"`, "sleep 0.3", `echo "end ${name}" >> "$TRACE"`] });
+    const lane = (name: string, waitForPeer = false) => ({ name, env: { TRACE: trace }, commands: [
+      `echo "start ${name}" >> "$TRACE"`,
+      ...(waitForPeer ? ['until [ "$(grep -c "^start " "$TRACE")" -ge 2 ]; do sleep 0.02; done'] : []),
+      `echo "end ${name}" >> "$TRACE"`,
+    ] });
     const quiet = { dir, timeoutMs: 10_000, heartbeatMs: 60_000, log: () => {} };
 
     expect(await runLanes([lane("a"), lane("b"), lane("c")], { ...quiet, atOnce: 1 })).toEqual([]);
     expect(readFileSync(trace, "utf8").trim().split("\n")).toEqual(["start a", "end a", "start b", "end b", "start c", "end c"]);
 
     writeFileSync(trace, "");
-    expect(await runLanes([lane("a"), lane("b"), lane("c")], { ...quiet, atOnce: 2 })).toEqual([]);
+    expect(await runLanes([lane("a", true), lane("b", true), lane("c")], { ...quiet, atOnce: 2 })).toEqual([]);
     const two = readFileSync(trace, "utf8").trim().split("\n");
     expect(two.slice(0, 2).sort()).toEqual(["start a", "start b"]);
     expect(two.indexOf("start c")).toBeGreaterThan(Math.min(two.indexOf("end a"), two.indexOf("end b")));

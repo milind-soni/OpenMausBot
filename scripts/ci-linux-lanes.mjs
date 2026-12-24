@@ -104,6 +104,7 @@ export async function runLanes(lanes, { dir, timeoutMs, atOnce = lanes.length, h
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
   const failed = (await Promise.all(finished)).flat().filter(Boolean);
+  if (cancelled && !failed.length) failed.push("cancelled");
   clearInterval(heartbeat);
   process.off("SIGTERM", stop);
   process.off("SIGINT", stop);
