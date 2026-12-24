@@ -508,17 +508,17 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.argv[seen.argv.indexOf("--autocompact") + 1]).toBe("200000");
   });
 
-  it("compacts a Claude Opus 5.5 (1M) CLI session at 1M", async () => {
-    await fx.create();
+  it.each(["claude-opus-5-5[1m]", "claude-opus-5-6"])("compacts a %s CLI session at 1M", async (model) => {
+    await fx.create(undefined, { FAKE_CLAUDE_VERSION: "2.1.354" });
     await fx.instance.snapshot();
     const dump = join(fx.scratch, "compact-1m.json");
     process.env.FAKE_CLAUDE_DUMP = dump;
 
-    await fx.instance.adapter.sendTurn({ threadId: "t-compact-1m", text: "hi", model: "claude-opus-5-5[1m]" });
+    await fx.instance.adapter.sendTurn({ threadId: "t-compact-1m", text: "hi", model });
     await fx.recorder.until((e) => e.type === "turn.completed");
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.argv[seen.argv.indexOf("--model") + 1]).toBe("claude-opus-5-5[1m]");
+    expect(seen.argv[seen.argv.indexOf("--model") + 1]).toBe(model);
     expect(seen.argv[seen.argv.indexOf("--autocompact") + 1]).toBe("1000000");
   });
 
@@ -546,7 +546,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "off" })).toBe(null);
   });
 
-  it("compacts at 1M by default only for the Claude Opus 5.5 (1M) and Claude Sonnet 5.5 (1M) picks", () => {
+  it("compacts at 1M by default for the Claude Opus 5.5 (1M) and Claude Sonnet 5.5 (1M) picks", () => {
     expect(autoCompactWindow({}, "claude-opus-5-5[1m]")).toBe("1000000");
     expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "nonsense" }, "claude-opus-5-5[1m]")).toBe("1000000");
     expect(autoCompactWindow({}, "claude-opus-5-5")).toBe("200000");

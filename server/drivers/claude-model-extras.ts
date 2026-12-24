@@ -9,6 +9,13 @@ export { currentEngineCatalog, withCliVersionGate } from "../model-manifest/mani
 const OFFICIAL_CLAUDE_ID = /^claude-[a-z0-9.-]+$/;
 const official = (id: string) => OFFICIAL_CLAUDE_ID.test(id.replace(/\[1m\]$/i, ""));
 
+const DEFAULT_AUTOCOMPACT_TOKENS = 200_000, ONE_M_PICK = /^claude-sonnet-5-5\[1m\]$|(?:^|[/.])claude-opus-5-5\[1m\]$/;
+export function defaultCompactWindow(env: NodeJS.ProcessEnv, model?: string | null): number {
+  const id = model?.toLowerCase() ?? "";
+  const nativeOpus = id === "claude-opus-5-6" && !env.ANTHROPIC_BASE_URL;
+  return nativeOpus || ONE_M_PICK.test(id) ? 1_000_000 : DEFAULT_AUTOCOMPACT_TOKENS;
+}
+
 function extrasFromUnknown(value: unknown): Array<{ id: string; label: string }> {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {

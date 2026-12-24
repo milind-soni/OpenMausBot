@@ -16,3 +16,11 @@ it("reads a gateway model's window from its catalog instead of the 128K default"
   expect(contextWindowFor(model, endpointModelCatalog([model]) ?? undefined)).toBe(128_000);
   expect(contextWindowFor(model, endpointModelCatalog([model], { [model]: 1_000_000 }) ?? undefined)).toBe(1_000_000);
 });
+
+it("compacts native Opus 5.6 at 1M without changing gateway or explicit limits", () => {
+  const model = "claude-opus-5-6";
+  expect(autoCompactWindow({}, model)).toBe("1000000");
+  expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "150000" }, model)).toBe("150000");
+  expect(autoCompactWindow({ ANTHROPIC_BASE_URL: "https://gateway.invalid" }, model)).toBe("200000");
+  expect(autoCompactWindow({}, "gateway/claude-opus-5-6")).toBe("200000");
+});
