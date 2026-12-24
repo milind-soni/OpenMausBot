@@ -7,6 +7,7 @@ import { currentTaskBot, type Bot, type InstanceInfo, type ModelSelection } from
 import { offeredEffortLevels, type EffortLevel } from "../../shared/wire";
 import { filterCustomModels, partitionCustomModels } from "@/lib/custom-models";
 import { favoritesFirst, splitFavorites, suggestedWithFavorites, useFavoriteModels } from "@/lib/favorite-models";
+import { pickerModelGroups, useHiddenModels } from "@/lib/hidden-models";
 import { configuredModelInstances, engineDisplayName, hidesSignInForOwn, isClaudeAccount, isCustomOnly, isGlmInstance, modelsAwaitEngine, pickerModelInstances, SIGN_IN_FAMILY_LABEL, signInFamily, usedInstanceIds, warnedInstanceIds } from "@/lib/engine-rail";
 import { modelName, simpleModelMenu, variantSuffix, type ModelOption } from "@/lib/simple-model-menu";
 import { modelSelectionForPick, takesTypedModels, withTypedModels } from "@/lib/model-choices";
@@ -25,6 +26,7 @@ import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
 import { returnMenuFocus, useMenuPress } from "./menu-press";
 import { SimpleModelMenu, type SimplePage, type SimpleThinking } from "./SimpleModelMenu";
+import { HiddenModelRows } from "./HiddenModelRows";
 import { apiKeysLabel, ClaudeAccountSelect, engineStatus, FollowBotModelRow, ModelEngineRail, ModelRow, ModelSearch } from "./ModelPickerFull";
 import { MENU_LABEL, MENU_LINE, MENU_ROW, MENU_SEPARATOR, MENU_TRAILING } from "./menu-recipe";
 import { modelMenuKey, modelMenuPointerMove } from "./model-menu-keys";
@@ -227,7 +229,7 @@ export function ModelPicker({
   const [probing, setProbing] = useState<ReadonlySet<string>>(() => new Set());
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const advanced = useAdvancedMode();
-  const starred = useFavoriteModels();
+  const starred = useFavoriteModels(); const hidden = useHiddenModels();
   const ownerOrAdmin = useOwnerOrAdmin();
   // Only an owner or admin may change the bot's own model; anyone else's pick stays the conversation's, as the server allows.
   const setsDefault = setsBotModel && ownerOrAdmin === true;
@@ -501,11 +503,9 @@ export function ModelPicker({
     close(true);
   } : undefined;
 
-  const official = railInstance ? railInstance.models.options.filter((option) => !option.custom) : [];
-  const custom = railInstance?.models.options.filter((option) => option.custom) ?? [];
+  const { modelInstanceId, official, custom, hiddenOfficial, hiddenCustom } = pickerModelGroups(railInstance, hidden, selection);
   const currentModel = selection.instanceId === railInstance?.instanceId
     ? official.find((option) => option.id === selection.model)?.id : undefined;
-  const modelInstanceId = railInstance?.instanceId ?? "";
   const filteredOfficial = filterCustomModels(official, query);
   const compactOfficial = railInstance
     ? suggestedWithFavorites(official, modelInstanceId, railInstance.models.default, currentModel, COMPACT_MODEL_COUNT, starred)
@@ -514,6 +514,7 @@ export function ModelPicker({
     ? favoritesFirst(filteredOfficial, modelInstanceId, starred)
     : showAll ? favoritesFirst(official, modelInstanceId, starred) : compactOfficial;
   const filteredCustom = filterCustomModels(custom, query);
+  const filteredHiddenCustom = filterCustomModels(hiddenCustom, query);
   const { favorites: customFavorites, rest: customUnstarred } = splitFavorites(filteredCustom, modelInstanceId, starred);
   const { pinned, rest } = partitionCustomModels(customUnstarred);
   const blocked = railInstance
@@ -672,7 +673,7 @@ export function ModelPicker({
     query,
     expanded,
     probing, loading: loadingInstances, refreshing: refreshingId,
-    paged: true, hiddenSignedOut, hiddenSignInForOwn,
+    paged: true, hiddenSignedOut, hiddenSignInForOwn, hidden,
   }) : null;
 
   const fullPane = (
@@ -778,8 +779,8 @@ export function ModelPicker({
                 </div>
               ) : (
                 <>
-                  {((pane === "main" && (official.length > COMPACT_MODEL_COUNT || takesTypedModels(railInstance))) ||
-                    (pane === "custom" && custom.length > COMPACT_MODEL_COUNT)) && (
+                  {((pane === "main" && (query || official.length > COMPACT_MODEL_COUNT || takesTypedModels(railInstance))) ||
+                    (pane === "custom" && (query || custom.length > COMPACT_MODEL_COUNT))) && (
                     <ModelSearch
                       value={query}
                       local={pane === "custom"}
@@ -809,7 +810,7 @@ export function ModelPicker({
                               : t("model.suggested")}
                         </div>
                         {shownOfficial.map(renderRow)}
-                        {shownOfficial.length === 0 && (
+                        {shownOfficial.length === 0 && (query || hiddenOfficial.length === 0) && (
                           <div className="px-2 py-5 text-center text-[13px] leading-[18px] text-ink-secondary">
                             {isGlmInstance(railInstance) && !official.length ? t("apiInstances.glmNoModels") : t("model.noMatch", { query: query.trim() })}
                           </div>
@@ -832,19 +833,21 @@ export function ModelPicker({
                         {pinned.map(renderRow)}
                         {pinned.length > 0 && rest.length > 0 && <div role="separator" className={MENU_SEPARATOR} />}
                         {rest.map(renderRow)}
-                        {custom.length === 0 && (lookingForLocal ? lookingForLocalStatus : (
+                        {custom.length === 0 && (lookingForLocal ? lookingForLocalStatus : hiddenCustom.length === 0 && (
                           <div className="px-3 py-6 text-center">
                             <div className="text-[13px] leading-[18px] text-ink">{t("model.noLocal")}</div>
                             <div className="mt-1 text-[12px] leading-4 text-ink-tertiary">{t("model.noLocalHint")}</div>
                           </div>
                         ))}
-                        {custom.length > 0 && filteredCustom.length === 0 && (
+                        {((custom.length > 0 && filteredCustom.length === 0 && (query || hiddenCustom.length === 0))
+                          || (query && custom.length === 0 && filteredHiddenCustom.length === 0)) && (
                           <div className="px-2 py-5 text-center text-[13px] leading-[18px] text-ink-secondary">
                             {t("model.noMatch", { query: query.trim() })}
                           </div>
                         )}
                       </>
                     )}
+                    <HiddenModelRows options={pane === "main" ? filterCustomModels(hiddenOfficial, query) : filteredHiddenCustom} render={renderRow} />
                   </div>
                 </>
               )}
@@ -859,7 +862,7 @@ export function ModelPicker({
                 />
               )}
 
-              {pane === "main" && offersLocalModels(railInstance, custom.length) && (
+              {pane === "main" && offersLocalModels(railInstance, custom.length + hiddenCustom.length) && (
                 <button
                   type="button"
                   data-model-local-entry
