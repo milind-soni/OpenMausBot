@@ -14,7 +14,7 @@ const OWNER = "p_owner";
 
 type Line = { id: string; role: string; kind?: string; card?: any; tool?: { name: string }; text?: string; at?: number; checkBack?: { id: string; dueAt: number; status: string; note: string; startedAt?: number } };
 
-function world({ room = false, busy = false, owners = true, stopped = false, at = 0, offPath = [] as string[] } = {}) {
+function world({ room = false, busy = false, owners = true, stopped = false, at = 0, offPath = [] as string[], lent = true } = {}) {
   const lines: Line[] = [{ id: "u1", role: "user", kind: "text" }];
   const state = { token: "t1", changed: ["MEMORY.md"], accepted: [] as string[] };
   const continued: unknown[] = [];
@@ -47,6 +47,7 @@ function world({ room = false, busy = false, owners = true, stopped = false, at 
     continueRequest: async (...args) => { continued.push(args); },
     language: () => undefined,
     device: () => "Mac",
+    lent: () => lent,
     notify: vi.fn(),
     decide: vi.fn(),
     setTimer: ((run: () => void) => { timers.push(run); return {}; }) as never,
@@ -307,6 +308,12 @@ describe("the card a bot's lock raises in its own chat", () => {
     expect(wholeBotCards(lines)).toHaveLength(2);
     expect(wholeBotCards(lines)[1]!.card.lendingLift.memoryToken).toBe("t2");
   });
+  it("raises nothing and notifies no one while no computer is lent: there is nothing to keep using", () => {
+    const { lines, deps, lifts } = world({ lent: false });
+    lifts.memoryLocked("b1");
+    expect(wholeBotCards(lines)).toEqual([]);
+    expect(deps.notify).not.toHaveBeenCalled();
+  });
   it("a bot that no longer exists raises nothing", () => {
     const { lines, lifts, deps } = world();
     (deps.store as unknown as { bot: () => undefined }).bot = () => undefined;
@@ -336,7 +343,7 @@ describe("Allow on the card, in a conversation whose waiting state follows its o
       threadBusy: (botId, threadId) => store.taskByThread(botId, threadId)?.busy === true,
       queued: () => false,
       continueRequest: async (...args) => { continued.push(args); if (rejects) throw new Error("the engine is gone"); },
-      language: () => undefined, device: () => "PC", notify: () => {}, decide: () => {},
+      language: () => undefined, device: () => "PC", lent: () => true, notify: () => {}, decide: () => {},
       setTimer: ((run: () => void) => { timers.push(run); return {}; }) as never,
       now: () => at,
     });
