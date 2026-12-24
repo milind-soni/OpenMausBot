@@ -334,10 +334,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         const allowedCredentials = new Set(support.credentialEnv ?? []);
         // Foreign provider keys would flip billing off the CLI's login, and workspace credentials are
         // the harness's: only credentialEnv passes.
-        // The engine-owned tokens are left to the next filter, which also keeps one this instance saved itself.
+        // Engine-owned tokens (A0 Lite's Agent Zero key, Qoder's) skip this filter: the next keeps them out of every other engine unless this instance saved one itself.
         stripCredentialEnv(env, [...PROVIDER_CREDENTIAL_ENV, ...WORKSPACE_CREDENTIAL_ENV].filter((name) => !BOX_ENV_ENGINE_TOKENS.includes(name)), allowedCredentials);
-        // One engine's own token (A0 Lite's Agent Zero key, Qoder's) stays out of every other engine unboxed too, unless
-        // this instance's own environment saved it; general provider keys (VENICE_API_KEY, …) stay inherited.
         stripCredentialEnv(env, BOX_ENV_ENGINE_TOKENS, new Set([...allowedCredentials, ...Object.keys(input.environment ?? {})]));
         stripControlPlaneEnv(env);
         support.transformEnv?.(env, activeConfig, instanceId, input.environment);
