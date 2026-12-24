@@ -139,3 +139,11 @@ describe("UpdateBanner", () => {
     expect(render({ status: "error", message: "boom" }, undefined, true)).toContain("Update failed");
   });
 });
+
+it("does not urge an immediate restart when the chat hold expired", () => {
+  const html = render({ status: "error", retryable: false, messageKey: "native.update.restartDeferred",
+    message: "Restart paused. Wait for chats to finish before restarting." });
+  expect(html).toContain("Wait for chats");
+  expect(html).not.toContain("Quit and reopen");
+  expect(html).not.toContain("Try again</button>");
+});

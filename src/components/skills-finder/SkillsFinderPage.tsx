@@ -300,6 +300,23 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
     }
   };
 
+  const handleUpdateScope = async (skill: WorkspaceSkillItem, nextScope: WorkspaceSkillItem["scope"]) => {
+    if (busy || skill.readOnly || skill.origin !== "workspace") return;
+    const prevScope = skill.scope;
+    setBusy(true);
+    setStatusError("");
+    try {
+      await patchSkillItemApi(skill.id, { scope: nextScope });
+      await refresh();
+      const msg = t("skillsFinder.notice.scopeUpdated", { name: skill.name });
+      notice(msg, { label: msg, undo: async () => { await patchSkillItemApi(skill.id, { scope: prevScope }); await refresh(); } });
+    } catch (cause) {
+      setStatusError(cause instanceof Error ? cause.message : t("skills.error.update"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const transferSkills = useCallback(async (
     ids: readonly string[],
     target: FinderBaseLocation,
@@ -846,12 +863,16 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
               locationLabel={formatScope(activeSkill)}
               selectedFile={selectedFile}
               botContextId={botContextId}
+              bots={bots}
+              departments={departments}
+              devices={snapshot.devices ?? []}
               pluginSkills={snapshot.skills.filter((s) => s.plugin && s.plugin.name === activeSkill.plugin?.name)}
               busy={busy}
               startEditing={startEditingNew}
               onClearStartEditing={() => setStartEditingNew(false)}
               onSelectFile={setSelectedFile}
               onToggleEnabled={(skill) => void toggleSkill(skill)}
+              onUpdateScope={(skill, nextScope) => void handleUpdateScope(skill, nextScope)}
               onSaveError={setStatusError}
               onSaveFile={async (skill, path, content) => {
                 await writeSkillFileApi(skill.id, path, content);
