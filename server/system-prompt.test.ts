@@ -501,7 +501,8 @@ describe("cloudHomePrompt", () => {
     const text = cloudComputersNowPart(true, both).text;
     expect(text).toContain("Their computers right now: WIN-1 (PC): online, they are typing on it now; UBUNTU-1 (computer): online.");
     expect(text).toContain("When they say \"my computer\" or \"this computer\", they mean WIN-1.");
-    expect(cloudHomePrompt(true, [], both)).toContain("If they ask for something on their PC (WIN-1)");
+    expect(cloudHomePrompt(true, [], both), "the stable half follows neither typing nor who was seen last").toBe(cloudHomePrompt(true, [], [...both].reverse()));
+    expect(cloudHomePrompt(true, [], both)).toContain("If they ask for something on their own computer");
     expect(cloudComputersNowPart(true, both.map(({ typing: _typing, ...computer }) => computer)).text).not.toContain("typing");
   });
   it("says the bot runs in the cloud, offers what works there, and never asks for a place that cannot exist", () => {
@@ -539,7 +540,7 @@ describe("cloudHomePrompt", () => {
     const pc = cloudHomePrompt(true, [], [{ name: "ASH-PC", platform: "win32" }]);
     expect(pc).toContain("If they ask for something on their PC (ASH-PC), check list_shared_computers");
     expect(pc).toContain("otherwise ask them to open OpenMausBot on that PC, signed in to MausBot Cloud: it shares that PC with you by itself. It is a PC: call it that, never a Mac unless it is one.");
-    const mac = cloudHomePrompt(false, [], [{ name: "Ash’s MacBook", platform: "darwin" }, { name: "ASH-PC", platform: "win32" }]);
+    const mac = cloudHomePrompt(false, [], [{ name: "Ash’s MacBook", platform: "darwin" }]);
     expect(mac).toContain("You cannot see or use their Mac (Ash’s MacBook), its screen or its files from here.");
     for (const text of [pc, mac, cloudHomePrompt(true), cloudHomePrompt(true, [], [{ name: "box", platform: "linux" }])]) {
       expect(text).not.toMatch(/this Mac|OMB Cloud|OpenMausBot Cloud|Mac or PC/u);

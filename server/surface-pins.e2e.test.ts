@@ -45,8 +45,8 @@ describe("surface pin provenance against the real server", () => {
     expect(result.status, `${method} ${path}: ${JSON.stringify(result.body)}`).toBeLessThan(400);
     return result.body;
   };
-  async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolean): Promise<T> {
-    const end = Date.now() + 20_000;
+  async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolean, timeout = 20_000): Promise<T> {
+    const end = Date.now() + timeout;
     for (;;) {
       const value = await read();
       if (accept(value)) return value;
@@ -105,7 +105,7 @@ describe("surface pin provenance against the real server", () => {
     await until(async () => {
       if (proc.exitCode !== null) throw new Error(`server exited during boot:\n${output}`);
       try { return (await fetch(base + "/api/health")).ok; } catch { return false; }
-    }, Boolean);
+    }, Boolean, process.platform === "win32" ? 45_000 : 20_000);
     // Chief first makes the seeded bot its team's Chief, which answers a teammate's failed run with a Problems to look at
     // turn of its own on the same slow Claude: its dump would stand in for the turn under test. Stepped down, each dump
     // is the test's own. Only a home's first boot finds it a Chief.

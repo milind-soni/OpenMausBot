@@ -11,6 +11,7 @@ import { readDepartmentSkills } from "../department-skills.ts";
 import { planSkillFolder, SKILL_FOLDER_LIMITS, skillImportSummary } from "../skill-folder.ts";
 import { skillBurgerEnabled, workflowSkillListings } from "../skill-burger/store.ts";
 import { installLibrarySkill, libraryGrantFor, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillDepartments, setLibrarySkillEveryBot, setLibrarySkillOptOut, setLibrarySkillReviewState, renameLibrarySkill, skillsLibraryEnabled, skillsLibraryRoot, unassignLibrarySkill } from "../skill-library.ts";
+import { archiveOrphanSkillDir, listBotOrphanSkillDirs, reimportOrphanSkillDir, type OrphanSkillSummary } from "../skill-orphans.ts";
 import {
   formatSkillScanWarning, installSkill, listBotSkillsWithOrigin, listSkills, listStagedSkillWrites, parseSkillMd, removeSkill,
   scanSkillText, setSkillEnabled,
@@ -74,6 +75,8 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       // The thread names a folder on disk: only one of this bot's own threads may pick it.
       const asked = url.searchParams.get("threadId");
       const threadId = asked && store.taskByThread(bot.id, asked) ? asked : bot.threadId;
+      const orphans: OrphanSkillSummary[] = listBotOrphanSkillDirs(bot.id)
+        .map(({ name, hasSkillMd, fileCount, unsafe }) => ({ name, hasSkillMd, fileCount, unsafe }));
       if (skillsLibraryEnabled(cfg)) {
         const { skills, library } = listBotSkillsWithOrigin(bot, bot.assignedSkills);
         const names = new Set(skills.map((skill) => skill.name));
@@ -82,6 +85,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
           library,
           assignedSkills: store.bot(m[1])!.assignedSkills,
           staged: listStagedSkillWrites(m[1]).map(stagedSkillListing),
+          ...(orphans.length ? { orphans } : {}),
         });
       }
       const skills = listBotSkills(bot, threadId);
@@ -90,6 +94,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       return json(res, 200, {
         skills: [...withAllBotsOffer(bot, auth, skills), ...burgers],
         staged: listStagedSkillWrites(m[1]).map(stagedSkillListing),
+        ...(orphans.length ? { orphans } : {}),
       });
     }
     if (m && method === "POST") {
@@ -189,6 +194,23 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       }
       if (origin === "native") return json(res, 404, { error: `"${name}" comes from this bot's engine and can't be removed here.` });
       return json(res, 404, { error: removed.error });
+    }
+    m = path.match(/^\/api\/bots\/([\w-]+)\/skills\/orphans\/([a-z0-9-]+)\/recover$/);
+    if (m && method === "POST") {
+      if (!store.bot(m[1]!)) return json(res, 404, { error: "no such bot" });
+      if (auth.kind !== "loopback" || auth.trust === "service" || fromPairedDevice(req, auth)) {
+        return json(res, 403, { error: "Recover orphaned skill folders on your computer." });
+      }
+      const parsed = z.strictObject({ action: z.enum(["archive", "reimport-disabled"]) }).safeParse(await readBody(req));
+      if (!parsed.success) return json(res, 400, { error: 'action must be "archive" or "reimport-disabled"' });
+      if (parsed.data.action === "archive") {
+        const result = archiveOrphanSkillDir(m[1]!, m[2]!);
+        if ("error" in result) return json(res, result.notFound ? 404 : 422, { error: result.error });
+        return json(res, 200, { ok: true, archived: true, ...("unlinkedSymlink" in result ? { unlinkedSymlink: true } : {}) });
+      }
+      const result = reimportOrphanSkillDir(m[1]!, m[2]!);
+      if ("error" in result) return json(res, result.notFound ? 404 : 422, { error: result.error });
+      return json(res, 201, { ok: true, skill: result.skill, skipped: result.skipped, archivedOriginal: result.archivedOriginal });
     }
 
     m = path.match(/^\/api\/skills-library$/);

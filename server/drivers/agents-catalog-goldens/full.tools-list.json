@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "tool_result_read",
-      "description": "Read a missing portion of an oversized agents-tool result using the saved id and next offset from its notice. Returns at most 16,000 characters, only from this bot in this conversation. Use only when the preview is insufficient; do not load every page by default. Results expire after one hour, on app restart, or under cache pressure. This never reruns the original action.",
+      "description": "Read up to 16,000 more characters of this bot’s result in this conversation using the saved id and next offset. Only page when the preview is insufficient. Expires after one hour, restart or cache eviction. Never reruns the action.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -200,7 +200,7 @@
     },
     {
       "name": "assignment_status",
-      "description": "Read-only: one assignment's status, outcome and result (give its id from a coordinate_bots receipt or a list_threads row), or, with no id, everything this conversation still waits on plus a bounded summary of recently settled assignments and result previews. Use it in a later turn to recover a completion even if its wake was missed, or when the person asks how a hand-off is going. A result normally resumes you on its own, so a bot in a turn never needs this to wait. A standing external runtime long-polls it with wait_ms instead of being resumed. It starts nothing and changes nothing.",
+      "description": "Read-only. Check how a hand-off is going. Give an id from coordinate_bots or list_threads for status and results. Omit it for pending and recent work here. Results resume the bot automatically. A bot never needs this to wait. Only external runtimes should long-poll with wait_ms.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -805,7 +805,7 @@
     },
     {
       "name": "pin_widget",
-      "description": "Make a home-screen widget for the person's phone whenever they ask for one, \"pin it to my phone\" included (their next meeting with a Join button, a to-do list). Needs no phone connected; not phone control. `widget` is a show_widget tree of only Card, ListView, ListViewItem, Box, Row, Col, Spacer, Divider, Text, Title, Caption, Label, Badge, Progress, Icon and Button: no inputs, images, charts or tables, and every action open_url or open_thread. small is 2 to 4 short lines, medium a Row of two Cols, large a short list. To keep it fresh, set a trigger that gathers the data and calls pin_widget again with its widget_id.",
+      "description": "Make a home-screen widget for the person's phone whenever they ask for one, \"pin it to my phone\" included (their next meeting with a Join button, a to-do list). Needs no phone connected; not phone control. `widget` is a show_widget tree of only Card, ListView, ListViewItem, Box, Row, Col, Spacer, Divider, Text, Title, Caption, Label, Badge, Progress, Icon and Button: no inputs, images, charts or tables, and every action open_url or open_thread. Badge.color: success (green), danger (red), warning, info, discovery or secondary. Box.background: surface, secondary, tertiary or elevated. No CSS colors. small is 2 to 4 short lines, medium a Row of two Cols, large a short list. To keep it fresh, set a trigger that gathers the data and calls pin_widget again with its widget_id.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1559,7 +1559,7 @@
     },
     {
       "name": "edit_image",
-      "description": "Change an image from an instruction, optionally guided by a markup PNG. The person sees the result in the chat once made. Needs GPT-Image-2.6 on OpenAI.",
+      "description": "Edit an image with a reference-capable model. Markup needs OpenAI GPT-Image-2.6. Native edits keep the original shape. Results appear in chat.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1574,7 +1574,56 @@
           },
           "markup": {
             "type": "string",
-            "description": "Path of a transparent PNG at the image's exact size, with marks (circles, arrows, scribbles) where to change."
+            "description": "Path of a transparent PNG at the image's exact size, with marks where to change (GPT-Image-2.6 on OpenAI only)."
+          },
+          "aspect": {
+            "type": "string",
+            "maxLength": 10,
+            "description": "Shape such as 1:1, 16:9 or 3:4 when supported by the model."
+          },
+          "resolution": {
+            "type": "string",
+            "maxLength": 10,
+            "description": "Size tier such as 1K, 2K or 4K when supported by the model."
+          },
+          "output_format": {
+            "type": "string",
+            "enum": [
+              "png",
+              "jpeg",
+              "webp"
+            ],
+            "description": "File type when supported by the model."
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "xai",
+              "gemini",
+              "openrouter",
+              "modelgo",
+              "higgsfield",
+              "custom"
+            ],
+            "description": "Only when the person named one."
+          },
+          "params": {
+            "type": "object",
+            "properties": {
+              "seed": {
+                "type": "integer"
+              },
+              "quality": {
+                "enum": [
+                  "auto",
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              }
+            },
+            "additionalProperties": false
           },
           "save_as": {
             "type": "string",
@@ -1600,12 +1649,22 @@
           },
           "aspect": {
             "type": "string",
+            "maxLength": 10,
+            "description": "Model-supported shape, e.g. 1:1, 16:9 or 3:4. Default square."
+          },
+          "resolution": {
+            "type": "string",
+            "maxLength": 10,
+            "description": "Size tier, e.g. 1K or 2K, when supported."
+          },
+          "output_format": {
+            "type": "string",
             "enum": [
-              "1:1",
-              "16:9",
-              "9:16"
+              "png",
+              "jpeg",
+              "webp"
             ],
-            "description": "Shape; square when omitted."
+            "description": "File type when supported."
           },
           "format": {
             "type": "string",
@@ -1633,6 +1692,7 @@
               "xai",
               "gemini",
               "openrouter",
+              "modelgo",
               "higgsfield",
               "custom"
             ],
@@ -1643,7 +1703,24 @@
             "items": {
               "type": "string"
             },
-            "description": "Paths of up to 4 PNG, JPEG or WebP images to work from (a logo, a product, a character): in your working folder, or attached in this chat."
+            "description": "Paths of up to 10 PNG, JPEG or WebP images to work from (a logo, a product, a character): in your working folder, or attached in this chat."
+          },
+          "params": {
+            "type": "object",
+            "properties": {
+              "seed": {
+                "type": "integer"
+              },
+              "quality": {
+                "enum": [
+                  "auto",
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              }
+            },
+            "additionalProperties": false
           },
           "save_as": {
             "type": "string",

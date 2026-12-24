@@ -22,12 +22,12 @@ afterEach(async () => {
   closeEdges(); vi.useRealTimers(); vi.unstubAllGlobals();
 });
 
-async function show(props: { botPanel?: boolean; top?: boolean } = {}) {
+async function show(props: { botPanel?: boolean; top?: boolean; canOpenBotPanel?: boolean } = {}) {
   const value = { state: initialState, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   await act(async () => root.render(createElement(StoreContext.Provider, { value },
     createElement("aside", { "data-sidebar-root": "" }, createElement(KeepOpen, { edge: "left" })),
     createElement("main", { id: "chat" }),
-    createElement(EdgePull, { top: props.top ?? true, botPanel: props.botPanel ?? false, canOpenBotPanel: true }))));
+    createElement(EdgePull, { top: props.top ?? true, botPanel: props.botPanel ?? false, canOpenBotPanel: props.canOpenBotPanel ?? true }))));
 }
 const zone = (edge: string) => container.querySelector<HTMLElement>(`[data-edge-zone="${edge}"]`)!;
 const line = (edge: string) => container.querySelector<HTMLElement>(`[data-edge-line="${edge}"]`)!;
@@ -64,6 +64,20 @@ it("a cursor coming onto an edge with a button held, dragging a scrollbar or a s
   await act(async () => { zone("left").dispatchEvent(new PointerEvent("pointermove", { bubbles: true, buttons: 0 })); });
   await wait(ARM_MS);
   expect(readEdgePull().open.left, "let go and resting, it comes in").toBe(true);
+});
+
+it.each(["metaKey", "ctrlKey"])("ignores %s + period while the panel is unavailable without pinning a future chat", async (modifier) => {
+  await show({ canOpenBotPanel: false });
+  await press({ key: ".", [modifier]: true });
+  await show({ canOpenBotPanel: true });
+  await moveOnto(container.querySelector("#chat")!);
+  await wait(ARM_MS);
+  expect(zone("right")).toBeNull();
+  expect(line("right")).toBeNull();
+  expect(readEdgePull().pinned.right).toBe(false);
+  expect(dispatch).not.toHaveBeenCalled();
+  await press({ key: ".", [modifier]: true });
+  expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "toggleSettings", open: true });
 });
 
 it("leaves the right edge clear for chat controls and keeps the bot panel shortcut", async () => {

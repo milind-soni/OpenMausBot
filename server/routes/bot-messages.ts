@@ -91,6 +91,7 @@ export interface BotMessageRouteDeps extends RequestAnswers {
     dataContext?: DataContext; compactOnly?: boolean; cardContinuation?: boolean; editedMessageId?: string;
   }): Promise<Message>;
   /** Retry on a line a caller sent through the Bot API, run as that call ran (bot-api-host.ts); null for any other line. */
+  botApiWorking?(botId: string, threadId: string): boolean;
   botApiRetry?(botId: string, threadId: string, source: Message, sendId?: string): Promise<Message | null>;
   usageTriggerFor(auth: RequestAuth): UsageTrigger;
   messageSender(auth: RequestAuth): ResolvedSender | undefined;
@@ -645,8 +646,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         }
         if (accepted.kind === "match") return json(res, 202, { ok: true, message: accepted.message });
       }
-      // Synchronous from here: startTurn flips busy before the next request, so two racing edits cannot both pass.
-      if (threadBusy(bot.id, bot.threadId)) return json(res, 409, userError("serverError.chat.busyEdit"));
+      const apiWorking = () => source.via === "api" && deps.botApiWorking?.(bot.id, bot.threadId);
+      if (threadBusy(bot.id, bot.threadId) || apiWorking()) return json(res, 409, userError("serverError.chat.busyEdit"));
       if (phoneSecretSubmissions.hasThread(bot.threadId)) {
         return json(res, 409, userError("serverError.chat.savingCredential"));
       }
@@ -663,6 +664,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (rerunRefusal) return json(res, 409, { error: rerunRefusal });
       const redoRefused = typeof body.redoTurnId === "string" ? await redoStep(store, putBackTurnFiles, bot, body.redoTurnId, messageId, anyBotBusy, () => threadBusy(bot.id, bot.threadId), cloudThreadRefusal(auth, bot.threadId)) : null;
       if (redoRefused) return json(res, redoRefused.status, redoRefused.body);
+      if (typeof body.redoTurnId === "string" && apiWorking()) return json(res, 409, userError("serverError.chat.busyEdit"));
       // The same words again on a caller's line: the caller's message again, never the person's own.
       const apiRetry = source.via === "api" && text === source.text?.trim() ? await deps.botApiRetry?.(bot.id, bot.threadId, source, sendId) : null;
       if (apiRetry) return json(res, 202, { ok: true, message: apiRetry });
@@ -681,7 +683,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const bot = requestedTaskBot(m[1], body.threadId);
       const notYours = cloudThreadRefusal(auth, bot.threadId);
       if (notYours) return json(res, 403, { error: notYours });
-      if (threadBusy(bot.id, bot.threadId)) return json(res, 409, userError("serverError.chat.busyVersion"));
+      if (threadBusy(bot.id, bot.threadId) || deps.botApiWorking?.(bot.id, bot.threadId)) return json(res, 409, userError("serverError.chat.busyVersion"));
       if (phoneSecretSubmissions.hasThread(bot.threadId)) {
         return json(res, 409, userError("serverError.chat.savingCredential"));
       }

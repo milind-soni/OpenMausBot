@@ -43,7 +43,16 @@ export function skillFilePathProblem(path: string): SkillFileRefusal | null {
 
 const strictText = new TextDecoder("utf-8", { fatal: true });
 
-/** The file's text, or null for one that is not UTF-8 text (a picture, an archive, a compiled file). */
+/** The file's text if it decodes at all, for reading: a stray byte becomes the replacement character rather
+ * than hiding the rest of the file. Admission and credential checks use `skillFileText`, never this. */
+export function readableText(content: string | Uint8Array): string | null {
+  const text = typeof content === "string" ? content : new TextDecoder("utf-8").decode(content);
+  return text.includes("\u0000") ? null : text;
+}
+
+/** The file's text, or null for one that is not UTF-8 text (a picture, an archive, a compiled file). Text that
+ * decodes only with a replacement character is refused. A caller that inspects the text for a credential must
+ * decide what `null` means itself; it is not a clean file. */
 export function skillFileText(content: string | Uint8Array): string | null {
   let text: string;
   if (typeof content === "string") text = content;
