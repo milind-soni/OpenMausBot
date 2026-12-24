@@ -94,7 +94,7 @@ async function restart(env: NodeJS.ProcessEnv = {}) {
 }
 
 beforeAll(async () => {
-  PORT = await freePortBlock([0, 1], 35_000, 5_000);
+  PORT = await freePortBlock([0, 1]);
   home = mkdtempSync(join(tmpdir(), "omb-hosted-server-"));
   stateFile = join(home, "portal-fixture.json"); state();
   const data = join(home, ".openmausbot");
