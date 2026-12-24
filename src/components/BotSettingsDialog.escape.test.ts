@@ -71,3 +71,29 @@ describe("Escape in the bot settings dialog", () => {
     expect(closes()).toHaveLength(1);
   });
 });
+
+it.each(["memory", "model"])("opens %s ahead of keyword matches, preserves composition and clears back to search", (section) => {
+  const field = dialog().querySelector<HTMLInputElement>("input")!;
+  field.focus();
+  flushSync(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, section);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const key = (key: string, isComposing = false) => flushSync(() => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, isComposing, bubbles: true, cancelable: true }));
+  });
+  key("Escape", true);
+  expect(field.value).toBe(section);
+  key("ArrowDown");
+  const match = dialog().querySelector(`[data-bot-settings-section="${section}"] > button`)!;
+  expect(document.activeElement).toBe(match);
+  expect(document.getElementById(match.getAttribute("aria-controls")!)?.hidden).toBe(true);
+  key("ArrowUp");
+  expect(document.activeElement).toBe(field);
+  key("Enter");
+  expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleSettings", open: true, section });
+  key("Escape");
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe("");
+  expect(closes()).toHaveLength(0);
+});

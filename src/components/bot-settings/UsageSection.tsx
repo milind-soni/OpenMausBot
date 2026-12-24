@@ -3,12 +3,11 @@ import { cn } from "@/lib/cn";
 import { type Bot } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { botUsage, costCaption, formatTokens, formatUsd, hasFiniteCost, headlineTokens, tokensColumnLabel, usageDetail } from "@/lib/usage";
-import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { useStoreDispatch } from "@/state/store-select";
 
 export function UsageSection({ bot, bare = false }: { bot: Bot; bare?: boolean }) {
-  const state = useStoreSelector((s) => ({ instances: s.instances }), sameFields), dispatch = useStoreDispatch();
+  const dispatch = useStoreDispatch();
   const usage = botUsage(bot);
-  const instance = state.instances.find((i) => i.instanceId === bot.modelSelection.instanceId);
 
   if (usage.turns === 0) {
     return (
@@ -31,11 +30,11 @@ export function UsageSection({ bot, bare = false }: { bot: Bot; bare?: boolean }
       </div>}
       <div className={cn("grid grid-cols-3 gap-3 text-[13px]", !bare && "mt-3")}>
         <div>
-          <div className="text-[12px] uppercase tracking-wide text-ink-secondary">{t("usage.colTurns")}</div>
+          <div className="text-[12px] text-ink-secondary">{t("usage.colTurns")}</div>
           <div className="mt-0.5 tabular-nums text-ink">{usage.turns}</div>
         </div>
         <div>
-          <div className="text-[12px] uppercase tracking-wide text-ink-secondary">{tokensColumnLabel(usage)}</div>
+          <div className="text-[12px] text-ink-secondary">{tokensColumnLabel(usage)}</div>
           <div
             className="mt-0.5 tabular-nums text-ink"
             title={usageDetail(usage)}
@@ -44,7 +43,7 @@ export function UsageSection({ bot, bare = false }: { bot: Bot; bare?: boolean }
           </div>
         </div>
         <div>
-          <div className="text-[12px] uppercase tracking-wide text-ink-secondary">{t("usage.colCost")}</div>
+          <div className="text-[12px] text-ink-secondary">{t("usage.colCost")}</div>
           <div className="mt-0.5 tabular-nums text-ink">
             {hasFiniteCost(usage.costUsd) ? formatUsd(usage.costUsd) : "—"}
           </div>
@@ -52,7 +51,7 @@ export function UsageSection({ bot, bare = false }: { bot: Bot; bare?: boolean }
       </div>
       <div className="mt-2 text-[12px] text-ink-secondary">
         {hasFiniteCost(usage.costUsd)
-          ? t("usage.costLine", { caption: costCaption(instance?.snapshot.billing) })
+          ? t("usage.costLine", { caption: costCaption(usage.billing) })
           : t("usage.bot.unpriced")}
       </div>
     </div>

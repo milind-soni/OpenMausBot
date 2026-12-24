@@ -120,8 +120,8 @@ interface Options {
   mcpServerProblem?(name: string, botId: string): string | null;
   maxBots: number;
   ownsThread(botId: string, threadId: string): boolean;
-  /** `request` only for a reviewed deletion; Undo of a creation deletes without one. */
-  deleteBot(botId: string, revalidate: () => void, request?: TeamSetupRequest): Promise<void>;
+  /** Returns any cleanup warning. Undo of a creation deletes without a reviewed request. */
+  deleteBot(botId: string, revalidate: () => void, request?: TeamSetupRequest): Promise<string | void>;
   /** Why deleting this bot would be refused now, as a person's hold reaches it; null when it would not. */
   deletionRefusal(botId: string): string | null;
 }
@@ -396,6 +396,18 @@ export class TeamSetupRequestService {
     return result;
   }
 
+  /** The deletion receipt can outlive a crash before the approval card is updated. */
+  recordDeletionNotice(request: TeamSetupRequest, notice: string): void {
+    const { store } = this.options;
+    const receipt = store.bot(request.botId)?.lastTeamSetupReceipt;
+    if (!request.deletion || receipt?.requestId !== request.requestId) return;
+    try {
+      store.patchBot(request.botId, { lastTeamSetupReceipt: { ...receipt, result: { ...receipt.result, error: notice } } });
+    } catch {
+      console.warn("team setup: could not save the deletion warning");
+    }
+  }
+
   private async apply(request: TeamSetupRequest, immediate = false, canCommit?: () => boolean): Promise<TeamSetupResult> {
     const receipt = this.options.store.bot(request.botId)?.lastTeamSetupReceipt;
     if (receipt?.requestId === request.requestId) return receipt.result;
@@ -407,8 +419,11 @@ export class TeamSetupRequestService {
       };
       revalidate();
       if (!request.deletion) return this.applySetup(request, "bot", "team-setup");
-      await this.options.deleteBot(request.deletion.botId, revalidate, request);
-      return { state: "applied", bots: [{ id: request.deletion.botId, name: request.deletion.name, action: "deleted" }], newTeams: [] };
+      const notice = await this.options.deleteBot(request.deletion.botId, revalidate, request);
+      return {
+        state: "applied", newTeams: [], ...(notice ? { error: notice } : {}),
+        bots: [{ id: request.deletion.botId, name: request.deletion.name, action: "deleted" }],
+      };
     } catch (error) {
       const saved = this.options.store.bot(request.botId)?.lastTeamSetupReceipt;
       const detail = redactSecretsInText(error instanceof Error ? error.message : String(error));

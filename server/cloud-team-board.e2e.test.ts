@@ -199,3 +199,67 @@ it("a personal Cloud has no board", async () => {
   expect((await fx.onCloud("GET", "/api/board")).status).toBe(404);
   expect((await fx.onCloud("POST", "/api/board/items", { groupId: "x", title: "x" })).status).toBe(404);
 }, hostTimeout(60_000));
+
+it("keeps a named people group silent and lets a member delegate, revise and approve with live updates", async () => {
+  const group = await team.as(mira, "POST", "/api/groups", { name: "People desk", memberIds: [], peopleOnly: true });
+  expect(group.status, JSON.stringify(group.body)).toBe(201);
+  const room = group.body.group as Room;
+  const sent = await team.as(ben, "POST", "/api/groups/" + room.id + "/messages", { text: "@Desk hello team", threadId: room.threadId });
+  expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+  expect((await messages(mira, room.threadId)).map(line => line.role)).toEqual(["user"]);
+  const live = await listen(ben);
+  try {
+    const task = await add(mira, { groupId: room.id, title: "Launch copy", forEmail: BEN.email, review: true, dueAt: 1900000000000 });
+    const move = (token: string, action: string, version: BoardItem, result?: string) =>
+      patch(token, task.threadId, { action, expectedAt: version.updatedAt, result });
+    expect((await patch(ben, task.threadId, { move: "done" })).status).toBe(409);
+    expect((await move(cara, "submit", task, "Not mine")).status).toBe(403);
+    const accepted = await move(ben, "accept", task);
+    expect(accepted.body.item.handoff.phase).toBe("accepted");
+    const first = await move(ben, "submit", accepted.body.item, "First draft");
+    expect(first.body.item.handoff.phase).toBe("review");
+    expect((await move(ben, "approve", first.body.item)).status).toBe(403);
+    const returned = await move(mira, "return", first.body.item, "Include the date");
+    const second = await move(ben, "submit", returned.body.item, "Friday · https://example.org/post");
+    const race = await Promise.all([move(mira, "approve", second.body.item), move(olive, "approve", second.body.item)]);
+    expect(race.map(r => r.status).sort()).toEqual([200, 409]);
+    await until(() => live.frames().some(frame => frame.item?.threadId === task.threadId && frame.item.state === "done"));
+    expect((await board(olive)).find(one => one.threadId === task.threadId)).toMatchObject({
+      state: "done", handoff: { phase: "approved", deliveries: [{ feedback: "Include the date" }, { text: "Friday · https://example.org/post" }] },
+    });
+    const decision = await add(ben, { groupId: room.id, decision: true, title: "Ship", text: "Friday at noon" });
+    expect(decision).toMatchObject({ decision: true, state: "done", result: "Friday at noon", attempts: 0 });
+  } finally { await live.close(); }
+}, hostTimeout(60_000));
+
+it("excludes absent and view-only people and allows admin recovery", async () => {
+  expect((await team.as(ben, "GET", "/api/board/people?groupId=" + payDesk.id)).status).toBe(404);
+  const people = await team.as(mira, "GET", "/api/board/people?groupId=" + payDesk.id);
+  expect(people.status).toBe(200);
+  expect(people.body.people.map((one: { email: string }) => one.email).sort()).toEqual([MIRA.email, OLIVE.email]);
+  for (const forEmail of [BEN.email, CARA.email]) {
+    expect((await team.as(olive, "POST", "/api/board/items", { groupId: payDesk.id, title: "Private", forEmail })).status).toBe(400);
+  }
+  const task = await add(mira, { groupId: launch.id, title: "Cover shift", forEmail: BEN.email });
+  const changes = { action: "assign", expectedAt: task.updatedAt, forEmail: CARA.email };
+  expect((await patch(ben, task.threadId, changes)).status).toBe(403);
+  expect((await patch(olive, task.threadId, changes)).body.item.forPerson.key).toBe(personKey({ id: "", email: CARA.email }));
+}, hostTimeout(60_000));
+
+it("pins an existing Team file to a delivery and refuses approval after the file is removed", async () => {
+  const uploaded = await team.as(ben, "PUT", "/api/team-files/file?path=&name=notes.md", new TextEncoder().encode("Final notes"), { "content-type": "application/octet-stream" });
+  expect(uploaded.status).toBe(201);
+  const listing = await team.as(ben, "GET", "/api/team-files");
+  const { path, size, modifiedAt } = listing.body.entries.find((entry: { path: string }) => entry.path === "notes.md");
+  const task = await add(mira, { groupId: launch.id, title: "Prepare notes", forEmail: BEN.email, review: true });
+  const submit = { action: "submit", expectedAt: task.updatedAt, result: "Notes ready" };
+  expect((await patch(ben, task.threadId, { ...submit, file: { path: "../notes.md", size, modifiedAt } })).status).toBe(400);
+  const file = { path, size, modifiedAt };
+  const sent = await patch(ben, task.threadId, { ...submit, file });
+  expect(sent.body.item.handoff.deliveries[0].file).toEqual(file);
+  const download = await fetch(team.base + "/api/team-files/file?path=notes.md&version=" + size + "-" + modifiedAt, { headers: { ...fx.edge, authorization: "Bearer " + mira } });
+  expect(await download.text()).toBe("Final notes");
+  expect((await team.as(ben, "POST", "/api/team-files/delete", { path })).status).toBe(200);
+  expect((await patch(mira, task.threadId, { action: "approve", expectedAt: sent.body.item.updatedAt })).status).toBe(409);
+  expect((await board(mira)).find(one => one.threadId === task.threadId)?.handoff?.phase).toBe("review");
+}, hostTimeout(60_000));

@@ -2,7 +2,8 @@
 // Host and forwarded headers; the loopback bind never changes. The operator owns DNS and reachable ports 80 and 443.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
@@ -17,6 +18,18 @@ export const CADDY_ASSETS: Readonly<Record<string, { name: string; sha512: strin
 });
 
 const DOWNLOAD_TIMEOUT_MS = 180_000;
+
+export async function cleanupCaddyTempDir(
+  dir: string,
+  remove: typeof rm = rm,
+  warn: (message: string, error: unknown) => void = console.warn,
+): Promise<void> {
+  try {
+    await remove(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch (error) {
+    warn(`[caddy] failed to remove temp dir ${dir}:`, error);
+  }
+}
 
 export function caddyTarget(platform: NodeJS.Platform = process.platform, arch: string = process.arch): string {
   return `${platform}-${arch}`;
@@ -90,7 +103,7 @@ export async function ensureCaddy(options: {
     chmodSync(staging, 0o755);
     renameSync(staging, destination);
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    await cleanupCaddyTempDir(scratch);
   }
   return destination;
 }
@@ -112,6 +125,12 @@ export function caddyfileFor(input: { domain: string; appPort: number; webhookPo
     "\t# Webhook ingress has its own per-hook secrets and is meant for third parties.",
     "\thandle /hooks/* {",
     `\t\treverse_proxy 127.0.0.1:${input.webhookPort}`,
+    "\t}",
+    "",
+    "\t# The embedded platform's admin route provisions tenants: never from the internet.",
+    "\t@platform_admin path_regexp ^/api/bots/[^/]+/bot-api/platform/?$",
+    "\thandle @platform_admin {",
+    "\t\trespond 404",
     "\t}",
     "",
     "\thandle {",

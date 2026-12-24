@@ -64,6 +64,12 @@ describe("computer panel entry focus", () => {
     focusComputerPanelEntry(root);
     expect(focusedId()).toBe("close");
   });
+
+  it("skips a hidden tab row for the Back arrow", () => {
+    const root = panel(`<div hidden>${tabRow("computer")}</div><button data-computer-panel-back="panel" id="back">Back</button>`);
+    focusComputerPanelEntry(root);
+    expect(focusedId()).toBe("back");
+  });
 });
 
 describe("computer panel close hand-off", () => {

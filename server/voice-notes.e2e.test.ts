@@ -50,6 +50,10 @@ async function withVoiceFixture(test: (f: any) => Promise<void>, options?: { fai
         ? readFileSync(planPath + ".evidence.jsonl", "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
         : [],
       messages: async (threadId: string) => (await api("/api/threads/" + threadId + "/messages")).messages,
+      roomMessages: async (roomId: string) => {
+        const room = (await api("/api/bots")).groups.find((group: any) => group.id === roomId);
+        return (await Promise.all((room?.tasks ?? []).map(async (task: any) => (await api("/api/threads/" + task.threadId + "/messages")).messages))).flat();
+      },
       serveTts: async (options?: { holdUntil?: string; audio?: { mime: string; bytes: Buffer } }) => {
         const server = createServer((req, res) => {
           let raw = "";
@@ -261,7 +265,7 @@ it("attaches a parked voice note to a room post and delivers it exactly once", a
   expect(post.response.result.isError).toBeFalsy();
   expect(post.response.result.content[0].text).toContain("with the voice note attached");
 
-  const roomMessages = await f.messages(room.activeTaskId);
+  const roomMessages = await f.roomMessages(room.id);
   const posted = roomMessages.find((m: any) => m.text === "Deploy status: green.");
   expect(posted).toBeTruthy();
   const audio = (posted.attachments ?? []).find((a: any) => a.kind === "audio");
@@ -293,7 +297,7 @@ it("refuses a room post that asks to attach a voice note this turn never recorde
   const post = f.evidence().find((entry: any) => entry.botId === bot.id).evidence.find((entry: any) => entry.step?.tool === "post_to_room");
   expect(post.response.result.isError).toBe(true);
   expect(post.response.result.content[0].text).toContain("call send_voice_note");
-  const roomMessages = await f.messages(room.activeTaskId);
+  const roomMessages = await f.roomMessages(room.id);
   expect(roomMessages.some((m: any) => m.text === "Nothing to hear here.")).toBe(false);
   expect(f.mp3Files()).toEqual([]);
 }), 60_000);
@@ -328,7 +332,7 @@ it("keeps the parked note when the room-post append fails, so a retry can attach
   expect(retried.result.content[0].text).toContain("with the voice note attached");
 
   // Different text, so the room's duplicate-post budget does not swallow the retry.
-  const roomMessages = await f.messages(room.activeTaskId);
+  const roomMessages = await f.roomMessages(room.id);
   expect(roomMessages.some((m: any) => m.text === "Deploy status: green.")).toBe(false);
   const posted = roomMessages.find((m: any) => m.text === "Deploy status: green, retried.");
   expect(posted).toBeTruthy();

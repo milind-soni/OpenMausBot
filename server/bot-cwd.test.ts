@@ -118,6 +118,10 @@ describe("inMyFolderCwd", () => {
 
 describe("folderToFollow", () => {
   const own = join(dir, "omb-data", "task-workspaces", "bot", "thread");
+  const chosen = join(dir, "chosen");
+  const otherThread = join(dir, "omb-data", "task-workspaces", "bot", "other-thread");
+  mkdirSync(chosen);
+  mkdirSync(otherThread, { recursive: true });
   const bot = { id: "bot", cwd: join(dir, "omb-data-site") };
   const folders = { worksInFolders: true, keepsPrivateFolder: false };
 
@@ -127,15 +131,26 @@ describe("folderToFollow", () => {
 
   it("leaves a thread where it is when the bot has no working folder or the thread is not in its own folder", () => {
     expect(folderToFollow({ id: "bot" }, "thread", own, folders)).toBeUndefined();
-    expect(folderToFollow(bot, "thread", join(dir, "chosen"), folders)).toBeUndefined();
+    expect(folderToFollow(bot, "thread", chosen, folders)).toBeUndefined();
     expect(folderToFollow(bot, "thread", bot.cwd, folders)).toBeUndefined();
-    expect(folderToFollow(bot, "thread", join(dir, "omb-data", "task-workspaces", "bot", "other-thread"), folders)).toBeUndefined();
+    expect(folderToFollow(bot, "thread", otherThread, folders)).toBeUndefined();
     expect(folderToFollow(bot, "thread", null, folders)).toBeUndefined();
     expect(folderToFollow(bot, "thread", undefined, folders)).toBeUndefined();
+  });
+
+  it("moves a thread whose pinned folder is gone to the bot's working folder", () => {
+    expect(folderToFollow(bot, "thread", join(dir, "renamed-away"), folders)).toBe(bot.cwd);
+  });
+
+  it("keeps a thread on its gone folder when the bot has no working folder, or its folder is gone too", () => {
+    const gone = join(dir, "renamed-away");
+    expect(folderToFollow({ id: "bot" }, "thread", gone, folders)).toBeUndefined();
+    expect(folderToFollow({ id: "bot", cwd: join(dir, "also-gone") }, "thread", gone, folders)).toBeUndefined();
   });
 
   it("never moves a conversation that keeps a private folder, or one on an engine that works in no folder", () => {
     expect(folderToFollow(bot, "thread", own, { ...folders, keepsPrivateFolder: true })).toBeUndefined();
     expect(folderToFollow(bot, "thread", own, { ...folders, worksInFolders: false })).toBeUndefined();
+    expect(folderToFollow(bot, "thread", join(dir, "renamed-away"), { ...folders, worksInFolders: false })).toBeUndefined();
   });
 });

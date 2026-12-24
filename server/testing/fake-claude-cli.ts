@@ -10,6 +10,7 @@
 //   FAKE_CLAUDE_RATE_LIMIT  JSON rate_limit_info reported in a `rate_limit_event` after init
 //   FAKE_CLAUDE_LIMITED_FILE  path: while it exists, every turn plays usage-limit with the file's JSON rate_limit_info
 //   FAKE_CLAUDE_MCP_FAILED  comma list of MCP servers init reports as failed (`mcp_servers`)
+//   FAKE_CLAUDE_MODELS  JSON array of ModelInfo rows init answers in `models` (default: [])
 //   FAKE_CLAUDE_ANSWER_MODEL  the `model` of its assistant frames, as when the CLI answers with another model than asked
 //   FAKE_CLAUDE_RELEASE  with hang: the turn ends normally once this file exists; a scripted call's `hold` ends then too
 //   FAKE_CLAUDE_DUMP  path for the latest turn's {argv, env, cwd, prompt, systemPrompt, mcpConfig, askSocket}
@@ -21,6 +22,9 @@
 //     as control_request "elicit-1"
 //   FAKE_CLAUDE_CONTEXT_USAGE  JSON answered to a get_context_usage control_request; unset, the request is refused as
 //     unsupported, like any other control_request
+//   FAKE_CLAUDE_PLAN_USAGE  JSON answered to a get_usage control_request (the plan's usage windows); "exit": the CLI dies on
+//     it; unset, refused as unsupported
+//   FAKE_CLAUDE_PLAN_USAGE_LOG  each get_usage request is appended to this file, with the environment's ANTHROPIC_API_KEY
 //   FAKE_CLAUDE_CONTEXT_USAGE_LATE  1: the first get_context_usage is answered only when the next control_request arrives
 //   FAKE_CLAUDE_CONTROL_LOG  JSON-lines file every control_response the host writes is appended to
 //   FAKE_CLAUDE_MCP_RECONNECT  JSON-lines file: an mcp_reconnect control_request is appended to it and answered with
@@ -46,6 +50,9 @@
 //   FAKE_CLAUDE_TEXT_DUMP  FAKE_CLAUDE_DUMP for one-shot text runs
 //   FAKE_CLAUDE_TEXT_LOG  JSON-lines file every one-shot prompt is appended to
 //   FAKE_CLAUDE_TEXT_HANG  set: the one-shot text mode never replies
+//   FAKE_CLAUDE_TEXT_SESSION  path of {"system": "marker", "routes": {"marker": "reply"}}: a tool-free launch whose own
+//     system prompt holds `system` is a warm text conversation. It answers every prompt, streamed a line at a time, by
+//     the first route marker the prompt contains, and stays up; each prompt goes to FAKE_CLAUDE_TEXT_LOG with its pid
 //   FAKE_CLAUDE_TEXT_RESULT  raw --output-format json one-shot response
 //   FAKE_CLAUDE_CHECK_LOG  JSON-lines file every connection check is appended to (checks touch no other knob)
 //   FAKE_CLAUDE_CHECK  fail | hang: how the connection check answers (default OK)
@@ -94,6 +101,7 @@
 //   FAKE_CLAUDE_SLOW_TAIL_TOOL  1: `slow` makes one more tool call right before its reply
 //   FAKE_CLAUDE_QUEUED_TURN_COUNT  unset | zero (what 2.1.282 reports for stdin words) | count
 //   FAKE_CLAUDE_COST_STATE  dir of each session's running cost, restored on --resume as 2.1.282 does
+//   FAKE_CLAUDE_SUBAGENT_MODEL  a native subagent's model: every result also counts its own usage and cost for it
 //   FAKE_CLAUDE_ROUTER_PING  1: POST $ANTHROPIC_BASE_URL/v1/messages with the CLI's auth headers before each reply
 //   FAKE_CLAUDE_RESUMED_API_ERROR  1: a --resume launch's first turn plays `api-error`
 //   FAKE_CLAUDE_EXIT_DELAY_MS  ms to keep running after SIGTERM, like a slow taskkill on Windows
@@ -352,11 +360,17 @@ const fullResult = (obj: any) => obj.type !== "result" ? obj : {
 };
 const out = (obj: any) => process.stdout.write(JSON.stringify(answerModel && obj.type === "assistant" && !obj.message?.model ? { ...obj, message: { ...obj.message, model: answerModel } } : fullResult(obj)) + "\n");
 
+const extraFrames = (phase: "before" | "after") => {
+  const path = process.env.FAKE_CLAUDE_EXTRA_FRAMES;
+  if (path) for (const frame of JSON.parse(readFileSync(path, "utf8"))[phase] ?? []) out(frame);
+};
+
 // The Claude Agent SDK's side of the stream-json control protocol, as Claude Code 2.1.321 answers it: `initialize` first
 // (system prompt, the SDK's in-process MCP servers), `mcp_set_servers`, `interrupt`; and the CLI's own requests to the
 // SDK: `can_use_tool` for a permission, `mcp_message` for a tool of an in-process server.
 const sdkState = {
   appendSystemPrompt: null as string | null,
+  systemPrompt: null as string | null,
   snapshot: undefined as boolean | undefined,
   sdkServers: [] as string[],
   servers: null as Record<string, any> | null,
@@ -1308,6 +1322,7 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
     });
   }
 
+  extraFrames("before");
   if (process.env.FAKE_CLAUDE_CONNECT_APPS) connectApps(process.env.FAKE_CLAUDE_CONNECT_APPS.split(",").filter(Boolean));
 
   let replyParts = replyForPrompt(prompt) ?? nextScriptedReply();
@@ -1344,15 +1359,24 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
   if (contextGrowth) writeContext(sessionId, sessionTokens += contextGrowth.perTurn);
   const cacheRead = Number(process.env.FAKE_CLAUDE_CACHE_READ_TOKENS);
   const usage = { input_tokens: 10, cache_read_input_tokens: contextGrowth ? Math.max(2, sessionTokens - 10) : Number.isSafeInteger(cacheRead) && cacheRead > 0 ? cacheRead : 2, output_tokens: 5 };
+  const subagentModel = process.env.FAKE_CLAUDE_SUBAGENT_MODEL;
+  const subagent = subagentModel ? { input: 100, cacheRead: 20, output: 20, cost: 0.02 } : null;
   const finish = () => {
     replaySteered();
     runHooks("Stop", { stop_hook_active: false });
-    runningCost.total = Number((runningCost.total + 0.01).toFixed(2));
+    runningCost.total = Number((runningCost.total + 0.01 + (subagent?.cost ?? 0)).toFixed(2));
     const counted = (runningCost.modelUsage[model] ??= { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0 });
     counted.inputTokens += 10;
     counted.cacheReadInputTokens += 2;
     counted.outputTokens += 5;
     counted.costUSD = Number((counted.costUSD + 0.01).toFixed(2));
+    if (subagent && subagentModel) {
+      const child = (runningCost.modelUsage[subagentModel] ??= { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0 });
+      child.inputTokens += subagent.input;
+      child.cacheReadInputTokens += subagent.cacheRead;
+      child.outputTokens += subagent.output;
+      child.costUSD = Number((child.costUSD + subagent.cost).toFixed(2));
+    }
     if (costStateFile) writeFileSync(costStateFile, JSON.stringify(runningCost));
     const queued = process.env.FAKE_CLAUDE_QUEUED_TURN_COUNT;
     out({
@@ -1360,13 +1384,43 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
       is_error: false,
       stop_reason: "end_turn",
       total_cost_usd: runningCost.total,
-      usage: { input_tokens: 10, cache_read_input_tokens: 2, output_tokens: 5 },
+      usage: { input_tokens: 10 + (subagent?.input ?? 0), cache_read_input_tokens: 2 + (subagent?.cacheRead ?? 0), output_tokens: 5 + (subagent?.output ?? 0) },
       modelUsage: runningCost.modelUsage,
       ...(queued === "zero" ? { queued_turn_count: 0 } : queued === "count" ? { queued_turn_count: lateSteers.length } : {}),
     });
     turnRunning = false;
+    extraFrames("after");
     finishIfDone();
   };
+
+  if (mode === "subagents") {
+    const secret = "sk-ant-abcdefghijklmnop";
+    out({ type: "assistant", message: { content: [
+      { type: "tool_use", id: "task-explore", name: "Agent", input: { description: "Inspect the code", prompt: `Find the credential ${secret}`, subagent_type: "Explore" } },
+      { type: "tool_use", id: "task-plan", name: "Task", input: { description: "Plan the change", prompt: "Plan the work", subagent_type: "Plan" } },
+    ] } });
+    out({ type: "stream_event", parent_tool_use_id: "task-explore", event: { type: "content_block_delta", delta: { type: "text_delta", text: "CHILD_ONE_STREAM" } } });
+    out({ type: "assistant", parent_tool_use_id: "task-plan", message: { model: "plan-model", content: [{ type: "text", text: "CHILD_TWO_TEXT" }], usage: { input_tokens: 20, cache_read_input_tokens: 4, output_tokens: 6 } } });
+    out({ type: "assistant", parent_tool_use_id: "task-explore", message: { model: "haiku", content: [
+      { type: "text", text: "CHILD_ONE_TEXT" },
+      { type: "tool_use", id: "child-bash", name: "Bash", input: { command: `printf ${secret}` } },
+    ], usage: { input_tokens: 10, cache_read_input_tokens: 2, output_tokens: 5 } } });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "child-bash", content: `secret output ${secret}` }] } });
+    out({ type: "tool_progress", tool_use_id: "task-plan-heartbeat", tool_name: "Task", parent_tool_use_id: "task-plan", elapsed_time_seconds: 1, heartbeat: true });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "task-plan", is_error: true, content: "CHILD_TWO_FAILURE" }] } });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "task-explore", content: "CHILD_ONE_REPORT" }] } });
+    out({ type: "assistant", message: { content: [{ type: "text", text: "Parent answer." }], usage } });
+    finish();
+    return;
+  }
+
+  if (mode === "subagent-unfinished") {
+    out({ type: "assistant", message: { content: [{ type: "tool_use", id: "task-unfinished", name: "Agent", input: { description: "Never returned", prompt: "Keep working", subagent_type: "Explore" } }] } });
+    out({ type: "stream_event", parent_tool_use_id: "task-unfinished", event: { type: "content_block_delta", delta: { type: "text_delta", text: "unfinished child" } } });
+    out({ type: "assistant", message: { content: [{ type: "text", text: "Parent ended." }], usage } });
+    finish();
+    return;
+  }
 
   if (mode === "interrupted-tool") {
     const interrupted = "fixture-interrupted-tool";
@@ -1594,6 +1648,26 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
 
 
 let oneShotStarted = false;
+type TextSessionScript = { system: string; routes: Record<string, string> };
+/** The script of a warm text conversation, when this launch is one: its system prompt holds the script's `system`. */
+function textSession(): TextSessionScript | null {
+  const path = process.env.FAKE_CLAUDE_TEXT_SESSION;
+  if (!path || !sdkState.systemPrompt) return null;
+  try {
+    const script = JSON.parse(readFileSync(path, "utf8")) as TextSessionScript;
+    return typeof script.system === "string" && sdkState.systemPrompt.includes(script.system) ? script : null;
+  } catch { return null; }
+}
+let textSessionCost = 0;
+function answerInTextSession(script: TextSessionScript, prompt: string): void {
+  if (process.env.FAKE_CLAUDE_TEXT_LOG) appendFileSync(process.env.FAKE_CLAUDE_TEXT_LOG, `${JSON.stringify({ pid: process.pid, system: sdkState.systemPrompt, prompt, model, effort: argAfter("--effort") })}\n`);
+  const reply = Object.entries(script.routes ?? {}).find(([marker]) => prompt.includes(marker))?.[1] ?? "fake generated text";
+  for (const line of reply.split(/(?<=\n)/)) {
+    out({ type: "stream_event", parent_tool_use_id: null, session_id: "fake-text-session", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: line } } });
+  }
+  textSessionCost += 0.01;
+  out({ type: "result", is_error: false, result: reply, session_id: "fake-text-session", total_cost_usd: textSessionCost, usage: { input_tokens: 10, cache_read_input_tokens: 2, cache_creation_input_tokens: 3, output_tokens: 5 } });
+}
 /** The account `initialize` reports, as Claude Code 2.1.321 does for each FAKE_CLAUDE_AUTH. */
 const initializeAccount = (): Record<string, unknown> | undefined => {
   const signedOut = { tokenSource: "none", apiKeySource: "none", apiProvider: "firstParty" };
@@ -1622,11 +1696,14 @@ function answerSdkControl(control: { request_id: unknown; request: Record<string
       try { readLaunchFiles(); } catch {}
       if (process.env.FAKE_CLAUDE_PROBE_LOG) appendFileSync(process.env.FAKE_CLAUDE_PROBE_LOG, `init ${process.pid}\n`);
       sdkState.appendSystemPrompt = typeof request.appendSystemPrompt === "string" ? request.appendSystemPrompt : null;
+      sdkState.systemPrompt = Array.isArray(request.systemPrompt) ? request.systemPrompt.join("\n") : typeof request.systemPrompt === "string" ? request.systemPrompt : null;
       sdkState.snapshot = typeof request.systemPromptSnapshot === "boolean" ? request.systemPromptSnapshot : undefined;
       sdkState.sdkServers = Array.isArray(request.sdkMcpServers) ? request.sdkMcpServers : [];
       if (process.env.FAKE_CLAUDE_INIT_DUMP) writeDumpAtomic(process.env.FAKE_CLAUDE_INIT_DUMP, JSON.stringify({ pid: process.pid, argv, request }, null, 2));
       const account = initializeAccount();
-      ok({ commands: [], agents: [], models: [], output_style: "default", available_output_styles: ["default"], pid: process.pid, ...(account ? { account } : {}) });
+      let models: unknown[] = [];
+      try { models = JSON.parse(process.env.FAKE_CLAUDE_MODELS ?? "[]"); } catch {}
+      ok({ commands: [], agents: [], models, output_style: "default", available_output_styles: ["default"], pid: process.pid, ...(account ? { account } : {}) });
       return true;
     }
     case "mcp_set_servers": {
@@ -1696,7 +1773,10 @@ process.stdin.on("data", (c) => {
       continue;
     }
     if (control?.type === "control_request") {
-      const usage = control.request?.subtype === "get_context_usage" ? process.env.FAKE_CLAUDE_CONTEXT_USAGE : undefined;
+      if (control.request?.subtype === "get_usage" && process.env.FAKE_CLAUDE_PLAN_USAGE === "exit") process.exit(1);
+      if (control.request?.subtype === "get_usage" && process.env.FAKE_CLAUDE_PLAN_USAGE_LOG) appendFileSync(process.env.FAKE_CLAUDE_PLAN_USAGE_LOG, `${JSON.stringify({ request: control.request, apiKey: process.env.ANTHROPIC_API_KEY ?? null })}\n`);
+      const usage = control.request?.subtype === "get_context_usage" ? process.env.FAKE_CLAUDE_CONTEXT_USAGE
+        : control.request?.subtype === "get_usage" ? process.env.FAKE_CLAUDE_PLAN_USAGE : undefined;
       const answer = { type: "control_response", response: usage
         ? { subtype: "success", request_id: control.request_id, response: JSON.parse(usage) }
         : { subtype: "error", request_id: control.request_id, error: `Unsupported control request subtype: ${String(control.request?.subtype)}`, error_code: "unsupported_request" } };
@@ -1707,7 +1787,9 @@ process.stdin.on("data", (c) => {
     }
     if (control?.type !== "user") continue;
     if (oneShotRun) {
-      if (!oneShotStarted) { oneShotStarted = true; void playOneShot(promptText(prompt)); }
+      const talk = textSession();
+      if (talk) answerInTextSession(talk, promptText(prompt));
+      else if (!oneShotStarted) { oneShotStarted = true; void playOneShot(promptText(prompt)); }
       continue;
     }
     if (turnRunning || lateTurnWaiting) {

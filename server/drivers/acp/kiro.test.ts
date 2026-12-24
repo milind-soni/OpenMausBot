@@ -150,6 +150,23 @@ describe("Kiro ACP driver", () => {
     ]);
   });
 
+  it("lists the models kiro-cli sends after session/new, not only the one it answered with", async () => {
+    const catalog = await resolveKiroModels({
+      ...process.env, FAKE_ACP_MODELS: "auto", FAKE_ACP_LATE_MODELS: "claude-sonnet-5-5,gpt-6.1-sol", FAKE_ACP_LATE_MODELS_MS: "200", FAKE_ACP_VARIANTS: VARIANTS,
+    }, { cli: FAKE_CLI });
+    expect(catalog.options.map((option) => option.id)).toEqual(["agent-default", ...MODELS.split(",")]);
+    expect(catalog.options.find((option) => option.id === "claude-sonnet-5-5")?.variants).toEqual([
+      { id: "low", label: "Low" }, { id: "medium", label: "Medium" }, { id: "high", label: "High" },
+    ]);
+  });
+
+  it("keeps the first larger model list when a smaller one follows in the same output", async () => {
+    const catalog = await resolveKiroModels({
+      ...process.env, FAKE_ACP_MODELS: "auto", FAKE_ACP_LATE_MODELS: "claude-sonnet-5-5,gpt-6.1-sol", FAKE_ACP_LATE_MODELS_MS: "200", FAKE_ACP_LATE_MODELS_THEN: "auto", FAKE_ACP_VARIANTS: VARIANTS,
+    }, { cli: FAKE_CLI });
+    expect(catalog.options.map((option) => option.id)).toEqual(["agent-default", ...MODELS.split(",")]);
+  });
+
   it("starts nothing when the instance is created", async () => {
     await create();
     expect(existsSync(join(scratch, "launch.json"))).toBe(false);

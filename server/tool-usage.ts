@@ -25,7 +25,7 @@ const HALF_LIFE_MS = 7 * DAY_MS;
 /** Past this a server no longer counts as one the bot uses. */
 export const RECENT_MS = 30 * DAY_MS;
 const RANKED_CONVERSATIONS = 500;
-const BUILT_IN_SERVERS = ["agents", "browser", "computer", "composio", OWN_APPS_SERVER, "data", "email", "device"];
+const BUILT_IN_SERVERS = ["agents", "browser", "computer", "composio", OWN_APPS_SERVER, "data", "email", "device", "icloudcalendar"];
 
 let file = join(DATA_DIR, "tool-usage.json");
 let usage: Map<string, BotToolUsage> | undefined;

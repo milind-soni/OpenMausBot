@@ -1,15 +1,8 @@
 import { SAVE_RUN_AS_SKILL_LINE } from "../shared/learn-request.ts";
 
 export const LEARN_SOURCE_PREFIX = "learn:";
-export const LEARN_PROMPT_MARKER = "[/learn]";
+export const LEARN_PROMPT_MARKER = "[save as skill]";
 export const LEARN_DESCRIPTION_SOFT_MAX = 60;
-
-export function parseLearnCommand(text: string): { request: string } | null {
-  const trimmed = text.trim();
-  const match = trimmed.match(/^\/learn(?:\s+|$)([\s\S]*)$/i);
-  if (!match) return null;
-  return { request: match[1]!.trim() };
-}
 
 export function parseSaveRunRequest(text: string): { request: string } | null {
   const trimmed = text.trim();
@@ -63,6 +56,6 @@ export function buildLearnPrompt(userRequest: string): string {
 }
 
 export function expandLearnTurnText(userText: string): string {
-  const learn = parseLearnCommand(userText) ?? parseSaveRunRequest(userText);
+  const learn = parseSaveRunRequest(userText);
   return learn ? buildLearnPrompt(learn.request) : userText;
 }

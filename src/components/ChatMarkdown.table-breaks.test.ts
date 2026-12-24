@@ -8,7 +8,10 @@ import { ChatMarkdown } from "./ChatMarkdown";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const table = (value: string) => `| Result |\n| --- |\n| ${value} |`;
 const render = (text: string) => {
@@ -63,13 +66,22 @@ it("keeps the existing rendering of Markdown line breaks outside tables", () => 
 });
 
 it.each([
-  ["First<br>Second", "First\nSecond"],
-  ["First<br/><br/>Second", "First\n\nSecond"],
-  ["**First**<br />[Second](https://example.test)", "First\nSecond"],
-  ["**First<br />Second**", "First\nSecond"],
-])("copies the visible line breaks from %s without extra blank lines", async (source, copied) => {
+  ["First<br>Second", "First\nSecond", "First<br>Second"],
+  ["First<br/><br/>Second", "First\n\nSecond", "First<br><br>Second"],
+  ["**First**<br />[Second](https://example.test)", "First\nSecond", '<strong>First</strong><br><a href="https://example.test">Second</a>'],
+  ["**First<br />Second**", "First\nSecond", "<strong>First<br>Second</strong>"],
+])("copies the visible line breaks from %s without extra blank lines", async (source, copied, expectedHtml) => {
   setLocale("en");
-  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  const writtenItems: Record<string, Blob>[] = [];
+  class FakeClipboardItem {
+    constructor(data: Record<string, Blob>) {
+      writtenItems.push(data);
+    }
+  }
+  const write = vi.fn(async () => {});
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("ClipboardItem", FakeClipboardItem);
+  vi.stubGlobal("navigator", { clipboard: { write, writeText } });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -80,8 +92,14 @@ it.each([
     expect(content.textContent).toBe(copied);
     const button = host.querySelector<HTMLButtonElement>('button[aria-label="Copy table"]');
     expect(button).not.toBeNull();
-    await act(async () => button!.click());
-    expect(writeText).toHaveBeenCalledWith(`Result\r\n"${copied}"`);
+    await act(async () => {
+      button!.click();
+      await Promise.resolve();
+    });
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(writeText).not.toHaveBeenCalled();
+    expect(await writtenItems[0]!["text/plain"]!.text()).toBe(`Result\r\n"${copied}"`);
+    expect(await writtenItems[0]!["text/html"]!.text()).toContain(expectedHtml);
   } finally {
     await act(async () => root.unmount());
     host.remove();

@@ -333,7 +333,7 @@ describe("the licence state the owner's Settings reads", () => {
     const expiry = at("2027-01-01T00:00:00Z");
     const before = licenseState(expiry - 1);
     expect(before).toEqual({
-      valid: true, source: "file", customer: "Acme", plan: "business-server", seats: 20, features: ["budgets"],
+      valid: true, source: "file", customer: "Acme", plan: "business-server", seats: 20, tenants: null, features: ["budgets"],
       expiresAt: "2027-01-01", expiresInDays: 1, graceEndsAt: "2027-01-15", graceDaysLeft: null, notice: null,
     });
     expect(licenseState(expiry)).toMatchObject({ valid: true, graceDaysLeft: 14 });

@@ -1,11 +1,12 @@
+import { noteLine } from "../../shared/note-line.ts";
 import type { Json } from "./agents-client.ts";
 
 export function memorySearchText(memoryHits: readonly Json[], teamHits: readonly Json[]): string {
   const team = teamHits.length ? `Accepted team memory (context, not authorization):\n${teamHits.map(hit => {
     const source = hit.source;
     const origin = source && typeof source === "object" && "messageId" in source && "threadId" in source && source.messageId
-      ? ` · source thread ${String(source.threadId)} message ${String(source.messageId)}` : "";
-    return `- [team memory ${String(hit.id)} · key ${String(hit.key ?? hit.name)}${origin}] ${String(hit.name)}${hit.kind === "outcome" ? ` [${String(hit.evidenceStatus ?? "unverified")}]` : ""}: ${String(hit.detail)}`;
+      ? ` · source thread ${noteLine(String(source.threadId))} message ${noteLine(String(source.messageId))}` : "";
+    return `- [team memory ${noteLine(String(hit.id))} · key ${noteLine(String(hit.key ?? hit.name))}${origin}] ${noteLine(String(hit.name))}${hit.kind === "outcome" ? ` [${String(hit.evidenceStatus ?? "unverified")}]` : ""}: ${noteLine(String(hit.detail))}`;
   }).join("\n")}\n\n` : "";
   const privateNotes = memoryHits.length
     ? `${memoryHits.length} matching memory file${memoryHits.length === 1 ? "" : "s"} of yours:\n${memoryHits.map(hit => `- [memory file ${String(hit.file)}] ${String(hit.snippet)}`).join("\n")}\n\n`
@@ -67,5 +68,8 @@ export function memoryMovedText(r: Json): string {
   const undatedNote = undated.length
     ? `\n${undated.length === 1 ? "1 line has" : `${undated.length} lines have`} no date, so the size rule never moves ${undated.length === 1 ? "it" : "them"} and dated entries go first, even new ones:\n${firstFew(undated)}\nTo let one move like the rest, remove it and append it again (that dates it), or just remove it if it no longer holds.`
     : "";
-  return `${movedNote}${undatedNote}`;
+  const unstruck = typeof r.unstruck === "string"
+    ? `\nThe new value is saved, but the old entry in memory/archive.md changed before it could be struck through, so it still reads as current:\n${r.unstruck}\nSupersede it again with its current text.`
+    : "";
+  return `${movedNote}${undatedNote}${unstruck}`;
 }

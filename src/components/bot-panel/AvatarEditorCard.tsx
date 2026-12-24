@@ -3,7 +3,8 @@ import { ChevronDown, ImagePlus, Loader2, Trash2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { bodyName, colorName, festivalName } from "@/lib/mascot-names";
+import { isPlaceId } from "@/lib/place-chat";
+import { bodyName, colorName, faceName, festivalName } from "@/lib/mascot-names";
 import type { LocaleKey } from "@/locales";
 import { colorSwatch, MAUS_COLOR_LABEL, MAUS_COLOR_NAMES, PICKABLE_STATES, type MausState } from "@/lib/mascot";
 import { type Bot } from "@/state/store";
@@ -11,6 +12,8 @@ import { mayRename, useTeamPeople } from "@/state/team-people";
 import { EVERYDAY_BODY_IDS, FESTIVAL_IDS, FESTIVALS, isCarvedBody, type BotBodyId } from "../../../shared/bot-body";
 import { useFestivalDress, wornBody } from "@/lib/festival-dress";
 import { MausAvatar } from "../Avatar";
+import { WinkfoldBodyPicker } from "../WinkfoldBodyPicker";
+import { isWinkfoldBody } from "../../../shared/winkfold-bodies";
 import { AvatarImageGenerator } from "../AvatarImageGenerator";
 import { AvatarFraming, OrganizationAvatarIcons, RESET_MASCOT_PATCH, useAvatarImage, type AvatarPatch } from "../avatar-editing";
 import { Segmented } from "./rows";
@@ -33,24 +36,6 @@ const CROP_KEY: Record<(typeof IMAGE_CROPS)[number], LocaleKey> = {
   circle: "botPanel.avatar.circle",
   rounded: "botPanel.avatar.rounded",
   square: "botPanel.avatar.square",
-};
-
-const FACE_KEY: Partial<Record<MausState, LocaleKey>> = {
-  idle: "botPanel.face.idle",
-  happy: "botPanel.face.happy",
-  curious: "botPanel.face.curious",
-  drowsy: "botPanel.face.drowsy",
-  working: "botPanel.face.working",
-  thinking: "botPanel.face.thinking",
-  listening: "botPanel.face.listening",
-  sleeping: "botPanel.face.sleeping",
-  suspicious: "botPanel.face.suspicious",
-  proud: "botPanel.face.proud",
-};
-
-const faceLabel = (state: MausState) => {
-  const key = FACE_KEY[state];
-  return key ? t(key) : state;
 };
 
 export function AvatarEditorCard({ bot, activeState, onPatch, onClose }: {
@@ -76,7 +61,7 @@ export function AvatarEditorCard({ bot, activeState, onPatch, onClose }: {
     && (team ? mayRename(other, team) : !state.config?.team));
   const festival = useFestivalDress();
   const costume = wornBody(bot.mascotBody, bot.color, festival);
-  const [moreLooks, setMoreLooks] = useState(() => Boolean(festival) || isCarvedBody(body) || Boolean(bot.mascotExpression && bot.mascotExpression !== "idle"));
+  const [moreLooks, setMoreLooks] = useState(() => Boolean(festival) || isCarvedBody(body) || isWinkfoldBody(body) || Boolean(bot.mascotExpression && bot.mascotExpression !== "idle"));
   const dressedAs = festival && costume !== body && isCarvedBody(costume) ? bodyName(costume) : null;
   const bodyButton = (id: BotBodyId, name: string) => (
     <button
@@ -145,7 +130,7 @@ export function AvatarEditorCard({ bot, activeState, onPatch, onClose }: {
             <div className="grid grid-cols-5 gap-1.5">
               {EVERYDAY_BODY_IDS.map((id) => bodyButton(id, bodyName(id)))}
             </div>
-            {!showsImage && othersToMatch.length > 0 && (
+            {!showsImage && othersToMatch.length > 0 && !isPlaceId(bot.id) && (
               <button
                 type="button"
                 data-avatar-body-everywhere
@@ -211,25 +196,29 @@ export function AvatarEditorCard({ bot, activeState, onPatch, onClose }: {
                     </div>
                   </div>
                 ))}
-                <div className="flex flex-wrap items-center justify-center gap-1.5 pt-2.5" role="group" aria-label={t("botPanel.avatar.face")}>
-                  <span className="mr-0.5 text-[12px] text-ink-tertiary">{t("botPanel.avatar.face")}</span>
-                  {PICKABLE_STATES.map((expression) => (
-                    <button
-                      key={expression}
-                      type="button"
-                      disabled={busy}
-                      data-avatar-face={expression}
-                      aria-pressed={activeState === expression}
-                      onClick={() => pickMascot({ mascotExpression: expression })}
-                      className={cn(
-                        "rounded-full px-2.5 py-1 text-[12px] disabled:opacity-50",
-                        activeState === expression ? "bg-ink/[0.15] text-ink" : "bg-ink/[0.04] text-ink-secondary hover:text-ink",
-                      )}
-                    >
-                      {faceLabel(expression)}
-                    </button>
-                  ))}
-                </div>
+                <WinkfoldBodyPicker body={body} headingClassName="px-1 pb-1.5 pt-2 text-[12px] text-ink-tertiary" renderBody={(id) => bodyButton(id, bodyName(id))} />
+                {/* A Winkfold drawing has no expressions of its own. */}
+                {!isWinkfoldBody(costume ?? body) && (
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 pt-2.5" role="group" aria-label={t("botPanel.avatar.face")}>
+                    <span className="mr-0.5 text-[12px] text-ink-tertiary">{t("botPanel.avatar.face")}</span>
+                    {PICKABLE_STATES.map((expression) => (
+                      <button
+                        key={expression}
+                        type="button"
+                        disabled={busy}
+                        data-avatar-face={expression}
+                        aria-pressed={activeState === expression}
+                        onClick={() => pickMascot({ mascotExpression: expression })}
+                        className={cn(
+                          "rounded-full px-2.5 py-1 text-[12px] disabled:opacity-50",
+                          activeState === expression ? "bg-ink/[0.15] text-ink" : "bg-ink/[0.04] text-ink-secondary hover:text-ink",
+                        )}
+                      >
+                        {faceName(expression)}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </>

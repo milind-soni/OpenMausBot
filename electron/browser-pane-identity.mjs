@@ -3,9 +3,6 @@
 // refuses sign-in from any identity that claims another browser. Client hints are never touched: Chromium's own
 // (Chromium and a GREASE brand, no Google Chrome brand) already match Electron's UA.
 
-/** "native": Electron's UA without the app token. "cleaned": also without `Electron/`, for a person who needs it. */
-export const PANE_IDENTITY_MODES = Object.freeze(["native", "cleaned"]);
-
 /**
  * Sites with their own rule. `identity`: "electron" is Electron's UA without the app token in either mode,
  * "no-electron-token" drops `Electron/` (in native mode only), "chrome-shaped" is the cleaned UA. `where`: "request"

@@ -51,7 +51,26 @@ export const STORM_WINDOW_MS = 60_000;
 /** Closing after a fatal error may take this long before the process exits anyway. */
 export const FATAL_EXIT_DEADLINE_MS = 20_000;
 
-const PEER_GONE = new Set(["EPIPE", "ECONNRESET", "ECONNABORTED", "ENOTCONN", "ETIMEDOUT", "ERR_STREAM_DESTROYED", "ERR_STREAM_WRITE_AFTER_END", "ERR_STREAM_PREMATURE_CLOSE"]);
+export const TRANSIENT_STORM_LIMIT = 100;
+export const TRANSIENT_LOG_INTERVAL_MS = 5_000;
+
+const TRANSIENT_TIMEOUT_CODES = new Set([
+  "ETIMEDOUT",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+]);
+
+const PEER_GONE = new Set([
+  "EPIPE",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "ENOTCONN",
+  "ETIMEDOUT",
+  "ERR_STREAM_DESTROYED",
+  "ERR_STREAM_WRITE_AFTER_END",
+  "ERR_STREAM_PREMATURE_CLOSE",
+]);
 
 export type CrashVerdict = "fail-turn" | "keep" | "exit";
 
@@ -59,6 +78,18 @@ const codeOf = (error: unknown): string | undefined => {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === "string" ? code : undefined;
 };
+
+export function isTransientTimeoutRejection(kind: "exception" | "rejection", error: unknown): boolean {
+  if (kind !== "rejection" || !error || typeof error !== "object") return false;
+  for (let cur: unknown = error, depth = 0; cur && typeof cur === "object" && depth < 3; cur = (cur as { cause?: unknown }).cause, depth++) {
+    const name = typeof (cur as { name?: unknown }).name === "string" ? (cur as { name: string }).name : "";
+    const code = codeOf(cur);
+    if (name === "TimeoutError" || (code && TRANSIENT_TIMEOUT_CODES.has(code))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function crashVerdict(kind: "exception" | "rejection", error: unknown, turn: TurnScope | undefined, inWindow: number): CrashVerdict {
   if (inWindow > STORM_LIMIT) return "exit";
@@ -95,19 +126,41 @@ export function installCrashGuard(deps: CrashGuardDeps) {
   const log = deps.log ?? ((line: string) => console.error(line)), redact = deps.redact ?? ((text: string) => text);
   const now = deps.now ?? Date.now, exit = deps.exit ?? ((code: number) => process.exit(code));
   const recent: number[] = [];
+  const transientRecent: number[] = [];
+  let lastTransientLogAt = -Infinity;
+  let suppressedTransient = 0;
   let closing = false;
   const handle = (kind: "exception" | "rejection") => (error: unknown) => {
     try {
       const at = now();
+      const turn = currentTurn();
+      const transient = !closing && isTransientTimeoutRejection(kind, error);
+      if (transient && !turn) {
+        while (transientRecent.length && at - transientRecent[0]! > STORM_WINDOW_MS) transientRecent.shift();
+        transientRecent.push(at);
+        if (transientRecent.length <= TRANSIENT_STORM_LIMIT) {
+          if (at - lastTransientLogAt >= TRANSIENT_LOG_INTERVAL_MS) {
+            const suffix = suppressedTransient ? ` (+${suppressedTransient} suppressed in window)` : "";
+            lastTransientLogAt = at;
+            suppressedTransient = 0;
+            log(crashLine(kind, error, turn, "keep", redact) + suffix);
+          } else {
+            suppressedTransient++;
+          }
+          return;
+        }
+      }
       while (recent.length && at - recent[0]! > STORM_WINDOW_MS) recent.shift();
       recent.push(at);
-      const turn = currentTurn();
-      let verdict = closing ? "exit" : crashVerdict(kind, error, turn, recent.length);
+      let verdict = closing || (transient && !turn && transientRecent.length > TRANSIENT_STORM_LIMIT)
+        ? "exit"
+        : crashVerdict(kind, error, turn, recent.length);
       log(crashLine(kind, error, turn, verdict, redact));
       if (verdict === "fail-turn" && turn) {
         let stopped = false;
         try { stopped = deps.failTurn(turn, error instanceof Error ? error.name : "error"); } catch (failure) { log(redact(`crash guard: stopping the turn failed: ${String(failure)}`)); }
         if (stopped) return;
+        if (transient) return;
         log(`crash guard: no running turn of thread ${turn.threadId} to stop — the server closes and starts again`);
         verdict = "exit";
       }

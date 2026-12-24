@@ -3,6 +3,7 @@ import { MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
+import { imeComposing } from "@/lib/send-key";
 import { renameBurger, runBurgerIn, useSavedBurgers, type SavedWorkflow } from "@/lib/skill-burger";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { SidebarPopoverMenu } from "../SidebarPopoverMenu";
@@ -33,6 +34,7 @@ function BurgerCard({ skill, onRemove }: { skill: SavedWorkflow; onRemove: () =>
     }
   };
   const keys = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (imeComposing(event.nativeEvent)) return;
     if (event.key === "Enter") { event.preventDefault(); void rename(); }
     if (event.key === "Escape") { event.preventDefault(); setRenaming(null); }
   };

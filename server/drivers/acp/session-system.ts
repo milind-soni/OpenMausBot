@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SendTurnInput } from "../../contracts.ts";
-import { promptHalves, readPromptSplitReceipt, splitSessionNote, splitSessionPrompt, type PromptSplitReceipt } from "../prompt-split.ts";
+import { keyedStable, promptHalves, readPromptSplitReceipt, splitSessionNote, splitSessionPrompt, type PromptSplitReceipt } from "../prompt-split.ts";
 import type { AcpDriverHooks } from "./driver-hooks.ts";
 
 type SystemHooks = Pick<AcpDriverHooks, "sessionSystemPrompt">;
@@ -8,7 +8,7 @@ type SystemHooks = Pick<AcpDriverHooks, "sessionSystemPrompt">;
 /** The system prompt the session holds, or undefined when the prompt text carries it. */
 export function sessionSystem(support: SystemHooks, init: unknown, instanceId: string, turn: SendTurnInput): string | undefined {
   if (!support.sessionSystemPrompt?.(init, instanceId)) return undefined;
-  return promptHalves(turn).stable ?? turn.system ?? "";
+  return promptHalves(turn).stable !== null ? (keyedStable(turn) ?? "") : (turn.system ?? "");
 }
 
 /** What a live session must match for a turn to reuse it: a session holding another system prompt is loaded again. */
@@ -37,7 +37,8 @@ export function turnPrompt(
   const previous = readPromptSplitReceipt(scope, receiptKey);
   const perTurnVolatile = Boolean(turn.mentionTurn);
   if (system !== undefined) {
-    const { note, receipt } = splitSessionNote(halves.stable, halves.volatile, previous, perTurnVolatile, reAnchorAfterTurns);
+    const stable = keyedStable(turn) ?? halves.stable;
+    const { note, receipt } = splitSessionNote(stable, halves.volatile, previous, perTurnVolatile, reAnchorAfterTurns, turn.systemRoster);
     return { input: { ...promptTurn, system: "" }, note, split: { key: receiptKey, receipt, previous } };
   }
   const composed = splitSessionPrompt(halves.stable, halves.volatile, previous, promptTurn.system, promptTurn.text, perTurnVolatile, reAnchorAfterTurns);

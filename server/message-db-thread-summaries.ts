@@ -1,5 +1,6 @@
 import { ORDERING_ROW, prepared } from "./message-db.ts";
-import { ROOM_THREAD_FIRST_CHARS, ROOM_THREAD_REPLIERS, type RoomThreadSpeaker, type RoomThreadSummary } from "../shared/room-threads.ts";
+import { ROOM_THREAD_FIRST_CHARS, ROOM_THREAD_LATEST, ROOM_THREAD_LATEST_CHARS, ROOM_THREAD_REPLIERS, type RoomThreadLine, type RoomThreadSpeaker,
+  type RoomThreadSummary } from "../shared/room-threads.ts";
 
 /** A thread's conversation lines: a person's text that no bot asked or slipped into a running turn for them, and each
  * bot turn's final answer.
@@ -32,19 +33,33 @@ const firsts = (lines: string) => `SELECT thread_id AS threadId, MIN(rowid) AS r
 const spoken = (lines: string) => `spoken AS MATERIALIZED (SELECT thread_id AS threadId, role, ${BOT} AS botId, ${SENDER_ID} AS senderId, ` +
   `${SENDER_NAME} AS senderName, rowid AS row, at ${lines}) SELECT threadId, role, botId, senderId, senderName, COUNT(*) AS lines, ` +
   "MAX(row) AS lastRow, MAX(at) AS lastAt FROM spoken GROUP BY threadId, role, botId, senderId, senderName";
+/** Each thread's last lines, one more than the feed shows since the first line may be among them. Lines are ranked by
+ * rowid alone, and only the few kept are read whole. */
+const lasts = (lines: string) => `SELECT ranked.threadId, ranked.row, at, role, substr(text, 1, ${ROOM_THREAD_LATEST_CHARS + 1}) AS text, ` +
+  `${BOT} AS botId, ${SENDER_ID} AS senderId, ${SENDER_NAME} AS senderName FROM (SELECT thread_id AS threadId, rowid AS row, ` +
+  `ROW_NUMBER() OVER (PARTITION BY thread_id ORDER BY rowid DESC) AS rank ${lines}) AS ranked ` +
+  `JOIN messages ON messages.rowid = ranked.row WHERE ranked.rank <= ${ROOM_THREAD_LATEST + 1}`;
 const FIRSTS = firsts(LINES);
 const SPEAKERS = `WITH ${spoken(LINES)}`;
+const LASTS = lasts(LINES);
 /** The same two reads kept to the shown branch; the path's thread list is the first parameter, the lines' the second. */
 const PATH_FIRSTS = `${ON_PATH} ${firsts(LINES + PATH_ONLY)}`;
 const PATH_SPEAKERS = `${ON_PATH}, ${spoken(LINES + PATH_ONLY)}`;
+const PATH_LASTS = `${ON_PATH} ${lasts(LINES + PATH_ONLY)}`;
 
 type Who = { role: string; botId: string | null; senderId: string | null; senderName: string | null };
-type FirstRow = Who & { threadId: string; row: number; at: number; text: string | null };
+type LineRow = Who & { threadId: string; row: number; at: number; text: string | null };
 type SpeakerRow = Who & { threadId: string; lines: number; lastRow: number; lastAt: number };
 
 function speakerOf(who: Who): RoomThreadSpeaker {
   if (who.role === "bot" && who.botId) return { botId: who.botId };
   return { person: { ...(who.senderId ? { id: who.senderId } : {}), ...(who.senderName ? { name: who.senderName } : {}) } };
+}
+
+function clamp(row: LineRow, chars: number): RoomThreadLine {
+  // SQLite's substr counts characters, not UTF-16 units: cut the same way so an emoji at the limit stays whole.
+  const text = [...(row.text ?? "")];
+  return { text: text.slice(0, chars).join(""), ...(text.length > chars ? { clipped: true as const } : {}), speaker: speakerOf(row), at: Number(row.at) };
 }
 
 const sameSpeaker = (a: Who, b: Who) => a.role === b.role && a.botId === b.botId && a.senderId === b.senderId && a.senderName === b.senderName;
@@ -58,15 +73,19 @@ export function roomThreadSummaries(threadIds: readonly string[]): RoomThreadSum
   const branched = new Set((prepared(BRANCHED).all(JSON.stringify(ids)) as Array<{ threadId: string }>).map((row) => row.threadId));
   const plain = JSON.stringify(ids.filter((id) => !branched.has(id)));
   const onPath = JSON.stringify([...branched]);
-  const firstRows = prepared(FIRSTS).all(plain) as FirstRow[];
+  const firstRows = prepared(FIRSTS).all(plain) as LineRow[];
   const speakerRows = prepared(SPEAKERS).all(plain) as SpeakerRow[];
+  const lastRows = prepared(LASTS).all(plain) as LineRow[];
   if (branched.size > 0) {
-    firstRows.push(...(prepared(PATH_FIRSTS).all(onPath, onPath) as FirstRow[]));
+    firstRows.push(...(prepared(PATH_FIRSTS).all(onPath, onPath) as LineRow[]));
     speakerRows.push(...(prepared(PATH_SPEAKERS).all(onPath, onPath) as SpeakerRow[]));
+    lastRows.push(...(prepared(PATH_LASTS).all(onPath, onPath) as LineRow[]));
   }
   const firsts = new Map(firstRows.map((row) => [row.threadId, row]));
   const speakers = new Map<string, SpeakerRow[]>();
   for (const row of speakerRows) speakers.set(row.threadId, [...(speakers.get(row.threadId) ?? []), row]);
+  const latestRows = new Map<string, LineRow[]>();
+  for (const row of lastRows) (latestRows.get(row.threadId) ?? latestRows.set(row.threadId, []).get(row.threadId)!).push(row);
   return ids.map((threadId) => {
     const first = firsts.get(threadId);
     if (!first) return { threadId, first: null, replies: 0, lastReplyAt: null, repliers: [] };
@@ -74,13 +93,15 @@ export function roomThreadSummaries(threadIds: readonly string[]): RoomThreadSum
       const lines = sameSpeaker(row, first) ? Number(row.lines) - 1 : Number(row.lines);
       return lines > 0 ? [{ ...row, lines }] : [];
     }).sort((a, b) => Number(b.lastRow) - Number(a.lastRow));
-    const text = first.text ?? "";
+    const latest = (latestRows.get(threadId) ?? []).filter((row) => Number(row.row) !== Number(first.row))
+      .sort((a, b) => Number(a.row) - Number(b.row)).slice(-ROOM_THREAD_LATEST).map((row) => clamp(row, ROOM_THREAD_LATEST_CHARS));
     return {
       threadId,
-      first: { text: text.slice(0, ROOM_THREAD_FIRST_CHARS), ...(text.length > ROOM_THREAD_FIRST_CHARS ? { clipped: true as const } : {}), speaker: speakerOf(first), at: Number(first.at) },
+      first: clamp(first, ROOM_THREAD_FIRST_CHARS),
       replies: after.reduce((sum, row) => sum + row.lines, 0),
       lastReplyAt: after.length > 0 ? Math.max(...after.map((row) => Number(row.lastAt))) : null,
       repliers: after.slice(0, ROOM_THREAD_REPLIERS).map(speakerOf),
+      ...(latest.length > 0 ? { latest } : {}),
     };
   });
 }
