@@ -109,6 +109,29 @@ describe("CustomAcpDriver turns (fake CLI)", () => {
     await removeTempDir(scratch);
   });
 
+  it("replaces the session when the agents server's bearer changes between turns", async () => {
+    const launches = join(scratch, "launches.txt");
+    const dump = join(scratch, "launch.json");
+    await create({ FAKE_ACP_LAUNCH_COUNT_FILE: launches, FAKE_ACP_DUMP: dump });
+    const turn = (text: string, token: string) => ({
+      threadId: "custom-agents", text, model: "agent-default", approvalMode: "ask" as const,
+      integrations: { agents: { command: "node", args: ["agents-proxy"], env: { OMB_COMMS_TOKEN: token } } },
+    });
+    const mounted = () => (JSON.parse(readFileSync(`${dump}.mcp.json`, "utf8")) as Array<{ name: string; env: Array<{ name: string; value: string }> }>)
+      .find((server) => server.name === "agents");
+    const first = await instance.adapter.sendTurn(turn("hello", "generation-1-token"));
+    await recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId);
+    expect(mounted()?.env).toContainEqual({ name: "OMB_COMMS_TOKEN", value: "generation-1-token" });
+    const before = Number(readFileSync(launches, "utf8"));
+    const same = await instance.adapter.sendTurn(turn("same configuration", "generation-1-token"));
+    await recorder.until((event) => event.type === "turn.completed" && event.turnId === same.turnId);
+    expect(Number(readFileSync(launches, "utf8"))).toBe(before);
+    const second = await instance.adapter.sendTurn(turn("follow up", "generation-2-token"));
+    await recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId);
+    expect(Number(readFileSync(launches, "utf8"))).toBe(before + 1);
+    expect(mounted()?.env).toContainEqual({ name: "OMB_COMMS_TOKEN", value: "generation-2-token" });
+  });
+
   it("runs a full turn through an arbitrary ACP CLI with canonical events", async () => {
     await create();
     const { turnId } = await instance.adapter.sendTurn({ threadId: "t-custom", text: "hi" });

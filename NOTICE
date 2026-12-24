@@ -11,6 +11,11 @@ usage-limit, runtime temporary-folder, and profile/plugin MCP readiness polling
 behavior from T3 Code (including pingdotgg/t3code@6764796ffcc), Copyright 2026
 T3 Tools Inc., used under the MIT License (third_party/t3-code/LICENSE).
 
+Antigravity ACP native auto approval mode and MCP permission scoping
+(server/drivers/antigravity-approval.ts) adapt T3 Code's Antigravity session
+mode resolution and ACP MCP permission rules, Copyright 2026 T3 Tools Inc.,
+used under the MIT License (third_party/t3-code/LICENSE).
+
 Selected-text citation matching adapts T3 Code's assistant citation selection,
 Copyright 2026 T3 Tools Inc., used under the MIT License.
 

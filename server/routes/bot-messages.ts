@@ -9,7 +9,6 @@ import { normalizeReaction, reactionAnswer } from "../../shared/reactions.ts";
 import type { WidgetAction } from "../../shared/widget.ts";
 import { parseFollowUp } from "../../shared/follow-up.ts";
 import { APP_MENTIONS_MAX, parseAppMentions } from "../../shared/app-mentions.ts";
-import { personWait } from "../../shared/person-wait.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
 import { admit } from "../admission.ts";
 import { dismissQuestionCard } from "../card-dismissal.ts";
@@ -24,6 +23,7 @@ import type { Handoffs } from "../delta-context.ts";
 import type { OneOnOneGoals } from "../host/one-on-one-goals.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import { spokenLineFields } from "../live-call-record.ts";
+import { pointDestination, directSpeech, waitsOnCard } from "./direct-speech.ts";
 import { messageTextRefusal } from "../message-text.ts";
 import { stopReachesLiveTurn } from "../person-stops.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
@@ -64,6 +64,11 @@ type CardAnswer = { botId: string; botName?: string; threadId: string; requestId
 type Behavior = "allow" | "deny" | "answer";
 
 export interface BotMessageRouteDeps extends RequestAnswers {
+  ownsPointUpload?(auth: RequestAuth, name: string): boolean;
+  pointEnabled?(): boolean;
+  admitSpeech?: import("./speech-approvals.ts").AdmitSpeech;
+  speechAllowed?(auth: RequestAuth, botId: string, threadId: string): boolean;
+  speechReaders?(threadId: string): Array<{ key: string; email: string; name: string }>;
   store: Pick<Store,
     | "activeLeaf" | "activePath" | "appendMessage" | "bot" | "botByThread" | "bots" | "groupByThread" | "messagesFor"
     | "patchMessage" | "patchTask" | "projectBotForTask" | "setActiveLeaf" | "setTaskAskedAt" | "taskByThread" | "tasks">;
@@ -166,15 +171,6 @@ export interface BotMessageRouteDeps extends RequestAnswers {
 
 /** Plain-send option: `answer: "never"` keeps the line from answering a card, and refuses while one waits. */
 const ANSWER_NEVER = "never";
-const WAITING_CARD_KINDS: ReadonlySet<string> = new Set(["question", "approval", "password", "sign-in"]);
-
-/** A question, approval, sign-in or credential request still open in this conversation. */
-const waitsOnCard = (messages: readonly Message[]): boolean =>
-  messages.some((message) => {
-    const wait = personWait(message);
-    return wait !== null && WAITING_CARD_KINDS.has(wait.kind);
-  });
-
 const CARD_WAITING_BODY = {
   error: "a question, approval, sign-in or credential request is waiting in this conversation, so nothing was sent; answer it, then send again",
   code: "card_waiting",
@@ -213,6 +209,10 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
     const { req, res, path, method, auth, json, readBody } = ctx;
     let m: RegExpMatchArray | null = null;
     const requirePinnedClientThread = pinnedClientThread(auth, req);
+    const point = path.match(/^\/api\/bots\/([\w-]+)\/point-destination$/);
+    if (point && method === "POST") return pointDestination(ctx, deps, point[1]);
+    const speech = path.match(/^\/api\/bots\/([\w-]+)\/speech$/);
+    if (speech && method === "POST") return directSpeech(ctx, deps, speech[1]);
     const routines = deps.routines();
     m = path.match(/^\/api\/bots\/([\w-]+)\/messages(?:\/(guarded))?$/);
     if (m && method === "POST") {

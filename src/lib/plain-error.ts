@@ -2,11 +2,13 @@ import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { requestTooLargeModel } from "../../shared/request-too-large";
 
-const UNREACHABLE = /^(?:TypeError:\s*)?(?:Failed to fetch|NetworkError when attempting to fetch resource\.?|Load failed|fetch failed)$/i;
+const UNREACHABLE = /^(?:TypeError:\s*)?(?:Failed to fetch|NetworkError when attempting to fetch resource\.?|Load failed)$/i;
+const FETCH_FAILED = /^(?:TypeError:\s*)?Fetch failed$/i;
 const TIMED_OUT = /^(?:TimeoutError:\s*)?(?:The operation was aborted due to timeout|signal timed out|The operation timed out\.?)$/i;
 
 const TECHNICAL: RegExp[] = [
   UNREACHABLE,
+  FETCH_FAILED,
   TIMED_OUT,
   /^\d{3}(?: [A-Za-z][\w '-]*)?$/,
   /[{[]\s*"[\w$-]+"\s*:/,
@@ -20,6 +22,7 @@ const TECHNICAL: RegExp[] = [
 ];
 
 const KINDS: Array<[RegExp, LocaleKey]> = [
+  [FETCH_FAILED, "error.plain.connection"],
   [UNREACHABLE, "error.plain.unreachable"],
   [/\b429\b|rate.?limit|too many requests/i, "error.plain.rateLimited"],
   [/overloaded|\b529\b|\b503\b|capacity|service unavailable/i, "error.plain.busy"],
