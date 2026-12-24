@@ -79,11 +79,9 @@ address it names `relay-only.invalid:443`, a name that never resolves
 
 ### Native app source and contributions
 
-The native MausBot iOS and Android clients are maintained separately, and their
-source is currently unavailable to the public. There is no published process
-for requesting access to that repository. The shared TypeScript wire types are
-available in [`packages/phone-protocol`](../packages/phone-protocol), and the
-[relay protocol specification](../companion/src/e2e/README.md) is public too.
+The native iOS and Android apps live in a separate repository. This repository
+contains the [shared TypeScript wire types](../packages/phone-protocol) and
+the [relay protocol specification](../companion/src/e2e/README.md).
 Report native app bugs or suggest improvements through
 [OpenMausBot Issues](https://github.com/milind-soni/OpenMausBot/issues/new/choose).
 
