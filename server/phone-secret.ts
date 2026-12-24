@@ -5,7 +5,7 @@ import type { CipherSuite } from "@hpke/core";
 
 import { PHONE_SECRET_INFO, PHONE_SECRET_MAX_BYTES, PHONE_SECRET_PROTOCOL_VERSION } from "../shared/phone-secret-envelope.ts";
 
-export { PHONE_SECRET_INFO, PHONE_SECRET_MAX_BYTES, PHONE_SECRET_PROTOCOL_VERSION };
+export { PHONE_SECRET_INFO };
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const ROUTE_ID = /^[\w-]{1,128}$/;

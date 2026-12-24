@@ -164,6 +164,7 @@ export function markVisibleGroupThreadsRead(state: AppState, group: Partial<Grou
   if (visibleThreads.length === 0) return;
   for (const threadId of visibleThreads) {
     const task = group.tasks?.find((candidate) => candidate.threadId === threadId);
+    if (task?.manualUnread) continue;
     if (!task?.unread && (group.tasks || !group.unread || threadId !== shown)) continue;
     if (task) task.unread = false;
     post(`/api/groups/${group.id}/read`, threadId, task?.updatedAt ?? 0, "seen");

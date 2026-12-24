@@ -12,7 +12,7 @@ export interface SkillScope {
   devices?: string[];
 }
 
-export type SkillOriginKind = "workspace" | "bot" | "computer" | "linked";
+export type SkillOriginKind = "workspace" | "bot" | "computer" | "linked" | "library";
 
 export type SkillSourceKind =
   | "claudeCode"

@@ -112,6 +112,8 @@ describe("the runtime router", () => {
     await expect(runtime.previewFrame("s", async () => "relayed", CHROME)).resolves.toEqual({ png: "frame", format: "jpeg" });
     await expect(runtime.previewFrame("s", async () => "relayed", AGENT_BROWSER)).resolves.toBe("relayed");
     expect(chrome.service.previewFrame).toHaveBeenCalledOnce();
+    await runtime.previewFrame("s", async () => "relayed", CHROME, "room");
+    expect(chrome.service.previewFrame).toHaveBeenLastCalledWith("s", "room");
     expect(old.previewFrame).toHaveBeenCalledOnce();
   });
 

@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { approvalModeFor, isApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { normalizeConnectorScopes, widensConnectorScopes } from "../../shared/connector-scopes.ts";
+import { allowsImageInput } from "../../shared/image-input.ts";
 import { isBotLiveVoice } from "../../shared/live-call.ts";
 import { normalizeOutboundPolicy } from "../../shared/outbound.ts";
 import { sameModelSelection } from "../../shared/thread-model.ts";
@@ -107,6 +108,10 @@ export interface BotPatchRouteDeps {
   vpsServerSwitched?(bot: BotRecord): void;
   /** A bot's own thread limit changed: messages queued for a slot may start now. */
   threadLimitChanged?(): void;
+}
+
+function addsAppGrant(keys: string[], bot: BotRecord | null | undefined): boolean {
+  return keys.some(key => key.startsWith("app-tool:") && !bot?.alwaysAllow?.includes(key));
 }
 
 export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
@@ -257,7 +262,9 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           if (!checked.ok) return json(res, checked.status, refusalBody(checked));
           const imageInstance = registry.get(checked.selection.instanceId);
           if (!imageInstance) return json(res, 400, { error: `image engine "${checked.selection.instanceId}" is not available` });
-          if (imageInstance.adapter.capabilities.images !== true || imageInstance.adapter.capabilities.nativeImageInput !== true) {
+          const imageModel = imageInstance.models?.options.find((model) => model.id === checked.selection.model);
+          if (imageInstance.adapter.capabilities.images !== true || imageInstance.adapter.capabilities.nativeImageInput !== true
+            || !allowsImageInput(imageModel)) {
             return json(res, 400, { error: "This AI cannot receive images." });
           }
           const primarySelection = normalizedSelection ?? existingBot?.modelSelection;
@@ -336,7 +343,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         if (body.phoneApps === null) patch.phoneApps = undefined;
         else {
           const apps = normalizePhoneApps(body.phoneApps);
-          if (!apps) return json(res, 400, { error: "phoneApps must be { <calendar|reminders|contacts|location|home|messages>: read | write } or null" });
+          if (!apps) return json(res, 400, { error: "phoneApps must be { <calendar|reminders|contacts|location|home|messages|alarms|shortcuts>: read | write } or null" });
           patch.phoneApps = apps;
         }
       }
@@ -721,6 +728,9 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         if (alwaysAllow.length > MAX_ALWAYS_ALLOW) {
           return json(res, 400, userError("serverError.bot.alwaysAllowFull", { max: MAX_ALWAYS_ALLOW }));
         }
+        if (addsAppGrant(alwaysAllow, existingBot)) {
+          return json(res, 409, userError("serverError.botDefaults.invalid"));
+        }
         patch.alwaysAllow = alwaysAllow;
       }
       // Known gap: outside the packaged desktop, loopback is the owner, so these loosenings are one curl from
@@ -845,7 +855,10 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       };
       // A mark goes out with its hold in one frame, below.
       delete patch.unread;
-      if (Array.isArray(patch.alwaysAllow)) dropRemovedGrants(store, deps.turnBots?.values() ?? [], m[1], patch.alwaysAllow);
+      if (Array.isArray(patch.alwaysAllow)) {
+        if (addsAppGrant(patch.alwaysAllow, freshBrowserBot)) return json(res, 409, userError("serverError.botDefaults.invalid"));
+        dropRemovedGrants(store, deps.turnBots?.values() ?? [], m[1], patch.alwaysAllow);
+      }
       if (profile.patch.soul !== undefined) {
         if (freshBrowserBot) assertTeamComputerChangeIdle(freshBrowserBot, { ...freshBrowserBot, ...patch } as BotRecord);
       // Runtime fields keep their fail-closed order; only the profile fields commit atomically.

@@ -613,6 +613,11 @@ it("ships an edge and a Fly template that keep the server private", () => {
   expect(caddy.slice(homeStart, homeEnd)).toContain("handle /hooks/* {");
   expect(caddy.match(/header_up X-Forwarded-For \{client_ip\}/g)).toHaveLength(upstreams.length);
   expect(caddy.match(/lb_try_interval 50ms/g)).toHaveLength(upstreams.length);
+  // Only the edge marks a by-address health check for the server (CLOUD_PROBE_HEADER): any client's copy goes first, on every route.
+  expect(caddy).toMatch(/^request_header -X-Omb-Probe\r?\n@byAddress not host \{\$OMB_CLOUD_PUBLIC_HOST\}\r?$/m);
+  expect(caddy.indexOf("request_header -X-Omb-Probe")).toBeLessThan(caddy.indexOf("handle "));
+  expect(caddy).toMatch(/^handle \/api\/health \{\r?\n\trequest_header @byAddress X-Omb-Probe address\r?\n\treverse_proxy 127\.0\.0\.1:8799 \{/m);
+  expect(caddy.match(/X-Omb-Probe/g)).toHaveLength(2);
   // The root supervisor's code is root's, maus owns only the volume; the image's last step refuses to build otherwise.
   const dockerfile = readFileSync(join(import.meta.dirname, "../Dockerfile"), "utf8");
   const image = dockerfile.slice(dockerfile.indexOf("FROM runtime AS cloud-home"), dockerfile.indexOf("FROM runtime AS server"));

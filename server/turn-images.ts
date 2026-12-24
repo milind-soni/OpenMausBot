@@ -282,7 +282,7 @@ export function extractReplayImages<T extends { role: "user" | "assistant"; text
     const encoded = mediaUrlBytes(item.images);
     if (item.images.length > maxCount || bytes > maxBytes || encoded > room) break;
     replayed[index] = { ...entry, text: item.text };
-    images.unshift(...item.images);
+    images.unshift(...item.images.map(image => ({ ...image, source: "replay" as const })));
     maxCount -= item.images.length;
     maxBytes -= bytes;
     room -= encoded;

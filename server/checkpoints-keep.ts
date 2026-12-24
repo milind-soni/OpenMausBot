@@ -4,7 +4,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
-  CHECKPOINTS_DIR, COMMIT_HASH, GitTimeoutError, KEPT_REFS, commitAll, disableFolder, gitAvailable, gitEnv, prepare, resumeYieldedCollections, runGit, serialize,
+  CHECKPOINTS_DIR, COMMIT_HASH, GitTimeoutError, KEPT_REFS, commitAll, disableFolder, excludedAt, gitAvailable, gitEnv, prepare, resumeYieldedCollections, runGit, serialize,
   serializeWorktree, usableFolder, yieldCollection,
 } from "./checkpoints.ts";
 import { MAX_FILES, MAX_PATH_BYTES } from "./digest.ts";
@@ -66,9 +66,9 @@ async function keepInQueue(cwd: string, shadow: string, env: NodeJS.ProcessEnv, 
 
 /** Whether a turn's file list can be put back whole: it lists at most MAX_FILES paths, each one the digest shows in full
  * and git can name, and no other turn worked in the same folder while it ran (`shared`), whose files are not its own. */
-export function keepable(files: Pick<DigestFiles, "changed" | "added" | "deleted">, shared: boolean): boolean {
+export function keepable(files: Pick<DigestFiles, "changed" | "added" | "deleted"> & { truncated?: number }, shared: boolean): boolean {
   const paths = [...files.changed, ...files.added, ...files.deleted];
-  return !shared && paths.length > 0 && paths.length <= MAX_FILES && paths.every((path) => !UNNAMEABLE.test(path) && Buffer.byteLength(path) <= MAX_PATH_BYTES);
+  return !files.truncated && !shared && paths.length > 0 && paths.length <= MAX_FILES && paths.every((path) => !UNNAMEABLE.test(path) && Buffer.byteLength(path) <= MAX_PATH_BYTES);
 }
 
 /** Never throws. Keeps `hash` (a pre-turn snapshot) under `key` (the turn) past the turn's pin, so its files can be put
@@ -200,10 +200,12 @@ export async function putBack(botId: string, key: string, undoKey: string, paths
       const at = now();
       const versions = await keptVersions(worktree, env);
       if (at - target.at > KEEP_MS || !versions.some((version) => version.ref === target.ref)) return { ok: false, reason: "gone" };
-      const current = await commitAll(worktree, env, shadow, await prepare(worktree, env, shadow, signal), `before putting back ${key.slice(0, 8)}`, undefined, signal);
-      if (!current) return { ok: false, reason: "failed" };
       const changed = recordedPaths(shadow, key);
-      const restore = await restorable(worktree, env, target.hash, changed === null ? paths : paths.filter((path) => changed.includes(path)), signal);
+      const excluded = new Set((await excludedAt(worktree, env, target.hash, signal)).map(({ path }) => path.toString("hex")));
+      const requested = (changed === null ? paths : paths.filter((path) => changed.includes(path))).filter((path) => !excluded.has(Buffer.from(path).toString("hex")));
+      const current = await commitAll(worktree, env, shadow, await prepare(worktree, env, shadow, signal, requested), `before putting back ${key.slice(0, 8)}`, undefined, signal);
+      if (!current) return { ok: false, reason: "failed" };
+      const restore = await restorable(worktree, env, target.hash, requested, signal);
       const saved = !options.replaceUndo && versions.some((version) => version.key === keptKey(undoKey) && at - version.at <= KEEP_MS);
       if (!saved) await keepInQueue(worktree, shadow, env, undoKey, current.hash, at, signal, target.ref);
       recordPaths(shadow, undoKey, [...new Set([...(saved ? recordedPaths(shadow, undoKey) ?? [] : []), ...restore])]);

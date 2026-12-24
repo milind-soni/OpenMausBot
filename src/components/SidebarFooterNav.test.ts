@@ -108,7 +108,7 @@ describe("sidebar footer places", () => {
     const html = render("comfortable").html;
     const row = /<button type="button" data-sidebar-nav="web-panel-panel-1"[^>]*class="([^"]*)"[^>]*>([\s\S]*?)<\/button>/.exec(html)!;
     const classes = row[1]!.split(" ");
-    expect(classes).toEqual(expect.arrayContaining(["rounded-xl", "gap-2.5", "hover:bg-ink/[0.06]"]));
+    expect(classes).toEqual(expect.arrayContaining(["rounded-xl", "gap-2", "ps-8", "hover:bg-ink/[0.06]"]));
     expect(classes).not.toContain("gap-3");
     expect(classes).not.toContain("hover:bg-raised/50");
     expect(row[2]).toMatch(/<svg[^>]*width="16" height="16"[^>]*class="lucide lucide-globe/);
@@ -270,7 +270,7 @@ describe("toolbar tools layout", () => {
   it("toolbar renders the places as icon buttons with labels", () => {
     fixture.advanced = true;
     const { html } = render("comfortable", { toolsLayout: "toolbar" });
-    expect(html).toContain('class="flex flex-row gap-1"');
+    expect(html).toContain("grid-cols-[repeat(auto-fit,minmax(46px,1fr))]");
     expect(html).not.toContain("flex-col");
     for (const label of ["Automations", "Team map"]) {
       expect(html).toContain(`aria-label="${label}" title="${label}"`);
@@ -315,15 +315,15 @@ describe("toolbar tools layout", () => {
     fixture.advanced = true;
     const rows = render("icons").html;
     expect(render("icons", { toolsLayout: "toolbar" }).html).toBe(rows);
-    expect(rows).toContain('class="flex flex-col items-center gap-1"');
+    expect(rows).toContain('class="flex max-h-[36dvh] flex-col items-center gap-1 overflow-y-auto overscroll-contain"');
   });
 
-  it("rows layout renders exactly as before", () => {
+  it("uses scrollable rows by default and with the rows preference", () => {
     fixture.advanced = true;
     const unset = render("comfortable").html;
     expect(render("comfortable", { toolsLayout: "rows" }).html).toBe(unset);
     expect(unset).toContain('<div data-tour="tools">');
-    expect(unset).toContain('<nav aria-label="Tools" class="flex flex-col gap-0.5">');
+    expect(unset).toContain('<nav aria-label="Tools" class="max-h-[30dvh] overflow-y-auto overscroll-contain flex flex-col gap-0.5">');
     expect(unset).not.toContain("flex-row");
     for (const label of ["Automations", "Team map"]) {
       expect(unset).toContain(`>${label}</span>`);

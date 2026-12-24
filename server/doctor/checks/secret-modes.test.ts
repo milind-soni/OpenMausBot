@@ -38,7 +38,9 @@ describe.skipIf(process.platform === "win32")("secret-modes check", () => {
 });
 
 describe("secret-modes check on Windows", () => {
-  it("does not look", () => {
-    expect(secretModesCheck("win32").check(context(dataFolder())).summary).toBe("Not checked on Windows.");
+  it("looks at the ACL instead of the mode bits", () => {
+    const check = secretModesCheck("win32");
+    expect(check.id).toBe("secret-modes");
+    expect(check.looksAt).toContain("config.json");
   });
 });

@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -87,6 +87,33 @@ it("keeps a person's background fork unread after they read the room's main conv
   reads.read("room", "ada", "fork-reply", "fork");
   expect(rooms.groupForPerson(group, "ada").unread).toBe(false);
   expect(rooms.groupForPerson(group, "ben").unread).toBe(true);
+});
+
+it("publishes a room mark and its read line only after they save together", () => {
+  const dir = mkdtempSync(join(tmpdir(), "room-reads-"));
+  const file = join(dir, "room-reads.json");
+  const reads = createRoomReads(dir);
+  const frames: unknown[] = [];
+  const rooms = createPersonRooms({
+    reads, store: () => ({ activePath: () => path, messagesFor: () => path, botByThread: () => null }),
+    shared: () => false, wireBot: () => null, newestMessageId: () => "m3",
+    publicGroupState: (room) => room as never, broadcast: (frame) => frames.push(frame),
+  });
+  const auth = { kind: "session", session: { id: "s1", email: "ada@acme.test" } } as never;
+  const room = { id: "g", threadId: "t", tasks: [{ threadId: "t" }], unread: false } as never;
+  const current = () => rooms.groupForAuth(auth, room);
+  mkdirSync(file);
+  expect(() => rooms.personMarkRoom!(auth, room, true)).toThrow();
+  expect(current().unread).toBe(false);
+  expect(frames).toHaveLength(0);
+  rmdirSync(file);
+  expect(rooms.personMarkRoom!(auth, room, true)?.unread).toBe(true);
+  renameSync(file, join(dir, "saved"));
+  mkdirSync(file);
+  expect(() => rooms.personMarkRoom!(auth, room, false)).toThrow();
+  expect(current().unread).toBe(true);
+  expect(current().lastReadMessageId).toBeUndefined();
+  expect(frames).toHaveLength(1);
 });
 
 it("reads a bot's shared chat per person, leaves a private chat's one mark alone, and marks unread before the newest reply", () => {

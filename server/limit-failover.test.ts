@@ -52,7 +52,8 @@ describe("LimitFailovers", () => {
   const from = { instanceId: "claude", model: "claude-sonnet-5" };
   const to = { instanceId: "codex", model: "gpt-fake-default" };
   function fixture(options: { blocked?: number | null; current?: typeof from | null; allowed?: boolean; signedOut?: () => boolean;
-    roomSince?: (engine: string, model: string | undefined, since: number) => boolean; recheck?: () => void } = {}) {
+    roomSince?: (engine: string, model: string | undefined, since: number) => boolean; recheck?: () => void;
+    modelHeld?: (engine: string, model: string) => boolean } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "omb-limit-failovers-"));
     dirs.push(dir);
     let now = NOW;
@@ -62,6 +63,7 @@ describe("LimitFailovers", () => {
     const deps = {
       file: join(dir, "limit-failovers.json"), now: () => now,
       blockedUntil: () => state.blocked, threadModel: () => state.current, signedOut: options.signedOut, roomSince: options.roomSince, recheck: options.recheck,
+      modelHeld: options.modelHeld,
       switchBack: (failover: LimitFailover) => { if (options.allowed === false) return false; switched.push(failover); state.current = failover.from; return true; },
       note: (_threadId: string, line: string) => notes.push(line), engineName: (engine: string) => engine === "claude" ? "Claude" : engine,
     };
@@ -91,6 +93,33 @@ describe("LimitFailovers", () => {
     refused.at(NOW + 2 * HOUR);
     expect(refused.failovers.restore("scout", "t")).toBe(false);
     expect(refused.failovers.list()).toHaveLength(1);
+  });
+
+  it("stays on the backup while its own model is still held, though the reset it was recorded with has passed", () => {
+    let held = true;
+    const f = fixture({ modelHeld: () => held });
+    f.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: NOW + HOUR, at: NOW });
+    f.at(NOW + HOUR + 1);
+    expect(f.failovers.restore("scout", "t"), "a later refusal extended the model's hold past that reset").toBe(false);
+    expect(f.failovers.list(), "the move is still remembered").toHaveLength(1);
+    held = false;
+    expect(f.failovers.restore("scout", "t")).toBe(true);
+    expect(f.switched).toEqual([expect.objectContaining({ from, to })]);
+  });
+
+  it("keeps what the conversation's own engine must clear when a second AI refuses it too", () => {
+    let held = true;
+    const third = { instanceId: "opencode", model: "go-default" };
+    const f = fixture({ modelHeld: (engine, model) => held && engine === from.instanceId && model === from.model });
+    f.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: NOW + HOUR, at: NOW });
+    f.at(NOW + 30 * 60_000);
+    f.failovers.record({ botId: "scout", threadId: "t", from: to, to: third, resetsAt: null, at: NOW + 30 * 60_000, why: "signed-out" });
+    f.state.current = third;
+    f.at(NOW + HOUR + 1);
+    expect(f.failovers.restore("scout", "t"), "the model it started on is still held").toBe(false);
+    held = false;
+    expect(f.failovers.restore("scout", "t")).toBe(true);
+    expect(f.switched).toEqual([expect.objectContaining({ from, to: third })]);
   });
 
   it("with no known reset, waits an hour before trying the engine again", () => {

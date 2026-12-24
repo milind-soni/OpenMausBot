@@ -1,8 +1,8 @@
-import { mkdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
-import { BOTS_FILE, JsonRegistry, persistedBots, type RegistryStore } from "./registry-store.ts";
+import { BOTS_FILE, GROUPS_FILE, JsonRegistry, persistedBots, type RegistryStore } from "./registry-store.ts";
 import { flushLaterSaves } from "./save-batch.ts";
 import type { BotRecord } from "./store.ts";
 
@@ -23,6 +23,54 @@ describe("the JSON registry: today's bots.json and groups.json behind the regist
     const registry = new JsonRegistry();
     expect(() => registry.loadBots()).toThrow();
     expect(() => registry.loadGroups()).toThrow();
+  });
+
+  it("throws on valid JSON that is not a list of records, the same as on corrupt JSON", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const registry = new JsonRegistry();
+      for (const text of ["{}", "null", "\"x\"", "42", "[null]", "[42]", "[{}]", "[{\"id\":\"\"}]", "[{\"id\":42}]", "[{\"id\":\"a\"},{}]"]) {
+        writeFileSync(BOTS_FILE, text);
+        expect(() => registry.loadBots(), text).toThrow(/bots\.json does not hold a list of records/);
+        writeFileSync(GROUPS_FILE, text);
+        expect(() => registry.loadGroups(), text).toThrow(/groups\.json does not hold a list of records/);
+      }
+      writeFileSync(BOTS_FILE, "[]");
+      expect(registry.loadBots()).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("refuses to overwrite a roster file it could not read, until the file reads again", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const registry = new JsonRegistry();
+      writeFileSync(BOTS_FILE, "{not json");
+      expect(() => registry.loadBots()).toThrow();
+      expect(registry.rosterAuthoritative("bots")).toBe(false);
+      expect(() => registry.writeBots([bot("a")], true)).toThrow(/bots\.json could not be read at startup, so it will not be overwritten/);
+      expect(readFileSync(BOTS_FILE, "utf8")).toBe("{not json");
+      writeFileSync(GROUPS_FILE, "[{}]");
+      expect(() => registry.loadGroups()).toThrow(/groups\.json does not hold a list of records/);
+      expect(registry.rosterAuthoritative("groups")).toBe(false);
+      expect(() => registry.writeGroups([])).toThrow(/groups\.json could not be read at startup, so it will not be overwritten/);
+      expect(readFileSync(GROUPS_FILE, "utf8")).toBe("[{}]");
+      // Repaired and read again: the latch clears and saves go through.
+      writeFileSync(BOTS_FILE, "[]");
+      expect(registry.loadBots()).toEqual([]);
+      expect(registry.rosterAuthoritative("bots")).toBe(true);
+      registry.writeBots([bot("a")], true);
+      expect(new JsonRegistry().loadBots()).toEqual(persistedBots([bot("a")]));
+      // A missing file is a new place, not unreadable: it stays writable.
+      rmSync(GROUPS_FILE);
+      expect(() => registry.loadGroups()).toThrow();
+      expect(registry.rosterAuthoritative("groups")).toBe(true);
+      registry.writeGroups([]);
+      expect(readFileSync(GROUPS_FILE, "utf8")).toBe("[]");
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("writes the whole file owner-only, skips an unchanged one, and reads back what it wrote", () => {

@@ -28,7 +28,7 @@ export function ComposerAdvancedTools({ profile, bot, task, locked, remoteClient
   const place = bot && !remoteClient ? { bot, task, disabled: Boolean(bot.busy), onPin } : undefined;
   const ownLevel = approval && profile && bot && approvalModeFor(bot) !== approvalModeFor(profile);
   return (
-    <div data-composer-tools className="flex min-w-0 flex-wrap items-center gap-1">
+    <div data-composer-tools className="flex min-w-0 max-w-full flex-1 flex-wrap items-center gap-1">
       {!locked && (
         <PhonePlus quiet onAttach={onAttach} goal={goal} showAndTellBotId={showAndTellBotId} callBotId={callBotId}
           approval={approval && bot && { name: bot.name, choice: approval }} place={place} />

@@ -205,6 +205,16 @@ describe("AccessSection always-allowed list", () => {
     expect(markup).toContain('aria-label="Remove fs.write from always allowed"');
     expect(markup).not.toContain("Nothing standing yet.");
   });
+
+  it("shows a saved tool grant in words and in full, with the AI's name, and removes it by that name", () => {
+    fixture.instances = [{ instanceId: "openrouter", displayName: "OpenRouter" }];
+    const key = "provider-tool:openrouter:composio:COMPOSIO_MULTI_EXECUTE_TOOL:486d62ab5c1c4cd1";
+    const markup = render(makeBot({ alwaysAllow: [key] }));
+    expect(markup).toContain("Multi execute tool");
+    expect(markup).toContain("composio · OpenRouter");
+    expect(markup).toContain(key);
+    expect(markup).toContain('aria-label="Remove Multi execute tool (composio · OpenRouter, openrouter, COMPOSIO_MULTI_EXECUTE_TOOL, 486d62ab) from always allowed"');
+  });
 });
 
 describe("AccessSection Works on", () => {

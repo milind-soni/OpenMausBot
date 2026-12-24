@@ -34,7 +34,7 @@ export function SimpleModelTrigger({ active, selection, attention, contained, si
 }) {
   const header = !contained && size === "md" && !plain;
   const name = modelName(active, selection.model);
-  const traced = useEngineUsage(plain && usage ? selection.instanceId : undefined);
+  const traced = useEngineUsage(plain && usage ? selection.instanceId : undefined, selection.model);
   // The header names the thinking level after the model, as the menu's Thinking row does: "Sonnet 5.5 · Auto".
   const thinking = plain && selection.variant === undefined && offeredEffortLevels(active, selection.model).length > 0
     ? ` · ${selection.effort ? t(`model.effort.${selection.effort}`) : t("model.simple.auto")}` : undefined;
@@ -69,7 +69,7 @@ export function SimpleModelTrigger({ active, selection, attention, contained, si
           {thinking && <span data-model-thinking className="shrink-0 whitespace-pre text-ink-tertiary">{thinking}</span>}
           <span data-model-pill-tail={header ? "" : undefined} className={header ? "flex shrink-0 items-center" : "contents"}>
             {badge}
-            {usage && (!plain ? <UsageBars engine={selection.instanceId} className="ms-1.5" />
+            {usage && (!plain ? <UsageBars engine={selection.instanceId} model={selection.model} className="ms-1.5" />
               : traced && <><UsageOutline limit={traced} /><span className="sr-only">{limitLine(traced, Date.now(), ", ")}</span></>)}
             <ChevronDown size={12} strokeWidth={2} aria-hidden="true" className="ms-1 shrink-0 text-ink-tertiary group-hover:text-ink-secondary" />
           </span>

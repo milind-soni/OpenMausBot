@@ -30,6 +30,7 @@ export interface ScriptBindings {
   state: RoutineScriptJson | null;
   now: number;
   runs: number;
+  event?: RoutineScriptJson;
 }
 
 const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);

@@ -9,7 +9,6 @@ export { MAUS_COLOR_NAMES, type MausColor } from "../../shared/wire";
 export type MausState = CursorState;
 export const MAUS_STATES = CURSOR_STATES;
 
-/** CursorAvatar ships French group labels; these mirror its STATE_GROUPS memberships exactly. */
 export const STATE_GROUPS = {
   Lifecycle: ["sleeping", "waking", "idle", "listening", "thinking", "searching", "working"],
   Reactions: [

@@ -280,7 +280,6 @@ export declare function cloudTarget(env?: Record<string, string | undefined>): {
 };
 export declare const CHECKOUT_SOURCES: readonly string[];
 export declare const UPGRADE_SOURCES: readonly string[];
-export declare const CLOUD_CANCEL_ANSWERS: readonly CloudCancelAnswer[];
 /** The survey as main sends it (trimmed; words without a reason as `other`), or null when it says nothing or isn't one. */
 export declare const INSTALLATION_REMOVED: "installation_removed";
 export declare function cancelSurvey(input: unknown): { answer: CloudCancelAnswer; expected?: string; improve?: string } | null;
@@ -388,8 +387,8 @@ export interface CloudAccountClient {
    * sign-in or when the Admin doesn't take it yet. */
   reportMoveStatus(report: import("./move-status.mjs").MoveStatusReport): Promise<boolean>;
   growDisk(sizeGb: number): Promise<{ supported: false } | { supported: true; refused: true } | { supported: true; disk: { gb: number; maxGb: number } }>;
-  /** This sign-in's own X research relay access while its plan is paid; null without one. */
-  xResearchAccess(): Promise<{ url: string; token: string } | null>;
+  /** This sign-in's own relay access for X research, or for meeting routing, while its plan includes it; null without one. */
+  xResearchAccess(meeting?: boolean): Promise<{ url: string; token: string } | null>;
   pagesAccess(): Promise<{ url: string; token: string } | null>;
   /** GET /api/cloud/desktop/updates-consent, as the Admin answers it (updates-consent.mjs parseAccountConsent reads it). */
   updatesConsent(): Promise<unknown>;

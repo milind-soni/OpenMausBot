@@ -7,7 +7,7 @@
 // port is the box's bridge to the harness gate (bot-box/harness-gate.ts), which passes /api/internal/ only, and the box
 // keeps loopback out of its egress proxy (NO_PROXY).
 import { botBox } from "../bot-box/box.ts";
-import { withSessionToolBudget } from "./session-tool-budget.ts";
+import { withSessionToolBudget, type SessionBudgetOptions } from "./session-tool-budget.ts";
 import { acpOwnServersOverHttp, ownMcpOverHttp, type AcpMcpServer } from "./turn-mcp.ts";
 
 /** "1" turns the URL form on for every engine that can take it; "0" keeps every engine on stdio proxies, the ACP agents
@@ -81,8 +81,8 @@ export function acpAgentTakesHttpMcp(init: unknown): boolean {
  * with a session-wide budget for tool definitions (`toolBudget`, by its `initialize` answer) has every server OpenMausBot
  * serves or relays share it out, by URL or stdio alike. */
 export function acpSessionMcpServers(servers: AcpMcpServer[], transport: AcpOwnMcpTransport, init: unknown,
-  takesUnadvertised?: (init: unknown) => boolean, toolBudget?: (init: unknown) => number | undefined): AcpMcpServer[] {
+  takesUnadvertised?: (init: unknown) => boolean, toolBudget?: (init: unknown) => number | undefined, context?: SessionBudgetOptions): AcpMcpServer[] {
   const budget = toolBudget?.(init);
-  const shared = budget === undefined ? servers : withSessionToolBudget(servers, budget);
+  const shared = budget === undefined ? servers : withSessionToolBudget(servers, budget, context);
   return transport === "advertised" && (acpAgentTakesHttpMcp(init) || takesUnadvertised?.(init) === true) ? acpOwnServersOverHttp(shared) : shared;
 }

@@ -13,9 +13,37 @@ describe("acpToolEndEvents", () => {
 
   it("adds no image for OpenMausBot's own computer or browser call, named by the update or when it started", () => {
     expect(images(acpToolEndEvents({ ...shot, title: "mcp__computer__screenshot" }, "a", new Set(), { ids: new Set(), servers: mounted }))).toEqual([]);
+    expect(images(acpToolEndEvents({ ...shot, title: "browser.screenshot" }, "a", new Set(), { ids: new Set(), servers: mounted }))).toEqual([]);
     const own = new Set(["b"]);
     expect(acpToolEndEvents(shot, "b", new Set(), { ids: own, servers: mounted })).toEqual([expect.objectContaining({ itemType: "tool", itemId: "b", ok: true })]);
     expect(own.has("b")).toBe(false);
+  });
+
+  it("lands ACP-wrapped content images and falls back to rawOutput when content carries no images", () => {
+    const wrapped = { status: "completed", content: [{ type: "content", content: { type: "image", data: "aW1n", mimeType: "image/png" } }] };
+    expect(images(acpToolEndEvents({ ...wrapped, title: "omarchy-bridge.screenshot" }, "a", new Set(), { ids: new Set(), servers: mounted })))
+      .toEqual([{ type: "item.completed", itemType: "assistant_image", data: "aW1n", fromTool: true }]);
+    expect(images(acpToolEndEvents({ ...wrapped, title: "browser.screenshot" }, "b", new Set(), { ids: new Set(), servers: new Set() })))
+      .toEqual([{ type: "item.completed", itemType: "assistant_image", data: "aW1n", fromTool: true }]);
+    expect(images(acpToolEndEvents({ ...wrapped, title: "browser.screenshot" }, "c", new Set(), { ids: new Set(), servers: mounted }))).toEqual([]);
+
+    const textWithRaw = {
+      status: "completed",
+      title: "mcp__omarchy-bridge__screenshot",
+      content: [{ type: "content", content: { type: "text", text: "saved" } }],
+      rawOutput: { content: [{ type: "image", data: "cmF3", mimeType: "image/png" }] },
+    };
+    expect(images(acpToolEndEvents(textWithRaw, "d", new Set(), { ids: new Set(), servers: mounted })))
+      .toEqual([{ type: "item.completed", itemType: "assistant_image", data: "cmF3", fromTool: true }]);
+    expect(images(acpToolEndEvents({ ...textWithRaw, title: "browser.screenshot" }, "e", new Set(), { ids: new Set(), servers: mounted }))).toEqual([]);
+
+    const emptyWithRaw = { status: "completed", title: "mcp__omarchy-bridge__screenshot", content: [], rawOutput: [{ type: "image", data: "cmF3", mimeType: "image/png" }] };
+    expect(images(acpToolEndEvents(emptyWithRaw, "f", new Set(), { ids: new Set(), servers: mounted })))
+      .toEqual([{ type: "item.completed", itemType: "assistant_image", data: "cmF3", fromTool: true }]);
+
+    const both = { ...wrapped, title: "omarchy-bridge.screenshot", rawOutput: { content: [{ type: "image", data: "cmF3", mimeType: "image/png" }] } };
+    expect(images(acpToolEndEvents(both, "g", new Set(), { ids: new Set(), servers: mounted })))
+      .toEqual([{ type: "item.completed", itemType: "assistant_image", data: "aW1n", fromTool: true }]);
   });
 });
 

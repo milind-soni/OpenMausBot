@@ -240,7 +240,7 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
       : undefined;
 
   const isEnabledHere = useCallback((skill: WorkspaceSkillItem) => {
-    if (botContextId && (skill.origin === "workspace" || skill.origin === "linked")) {
+    if (botContextId && (skill.origin === "workspace" || skill.origin === "linked" || skill.origin === "library")) {
       return skill.enabled && !skill.botOff.includes(botContextId);
     }
     return skill.enabled;
@@ -286,7 +286,7 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
   };
 
   const toggleSkill = async (skill: WorkspaceSkillItem) => {
-    if (skill.origin === "computer") return;
+    if (skill.origin === "computer" || skill.origin === "library") return;
     const nextEnabled = !isEnabledHere(skill);
     try {
       if (botContextId && (skill.origin === "workspace" || skill.origin === "linked")) {
@@ -297,6 +297,23 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
       await refresh();
     } catch (cause) {
       setStatusError(cause instanceof Error ? cause.message : t("skills.error.update"));
+    }
+  };
+
+  const handleUpdateScope = async (skill: WorkspaceSkillItem, nextScope: WorkspaceSkillItem["scope"]) => {
+    if (busy || skill.readOnly || skill.origin !== "workspace") return;
+    const prevScope = skill.scope;
+    setBusy(true);
+    setStatusError("");
+    try {
+      await patchSkillItemApi(skill.id, { scope: nextScope });
+      await refresh();
+      const msg = t("skillsFinder.notice.scopeUpdated", { name: skill.name });
+      notice(msg, { label: msg, undo: async () => { await patchSkillItemApi(skill.id, { scope: prevScope }); await refresh(); } });
+    } catch (cause) {
+      setStatusError(cause instanceof Error ? cause.message : t("skills.error.update"));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -760,7 +777,7 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
 
   return (
     <ToolPage label={t("skillsFinder.title")}>
-      <div className="flex min-h-0 flex-1 flex-col antialiased" style={{ fontFamily: FINDER_FONT }}>
+      <div className="@container/finder flex min-h-0 flex-1 flex-col antialiased" style={{ fontFamily: FINDER_FONT }}>
         <FinderToolbar
           canBack={historyIndex > 0}
           canForward={historyIndex < history.length - 1}
@@ -800,6 +817,7 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
           />
 
           <FinderCanvas
+            emptyState={loading ? "loading" : query.trim() ? "filtered" : "folder"}
             location={location}
             viewMode={viewMode}
             sortKey={sortKey}
@@ -845,12 +863,17 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
               locationLabel={formatScope(activeSkill)}
               selectedFile={selectedFile}
               botContextId={botContextId}
+              bots={bots}
+              departments={departments}
+              devices={snapshot.devices ?? []}
               pluginSkills={snapshot.skills.filter((s) => s.plugin && s.plugin.name === activeSkill.plugin?.name)}
               busy={busy}
               startEditing={startEditingNew}
               onClearStartEditing={() => setStartEditingNew(false)}
               onSelectFile={setSelectedFile}
               onToggleEnabled={(skill) => void toggleSkill(skill)}
+              onUpdateScope={(skill, nextScope) => void handleUpdateScope(skill, nextScope)}
+              onSaveError={setStatusError}
               onSaveFile={async (skill, path, content) => {
                 await writeSkillFileApi(skill.id, path, content);
                 await refresh();

@@ -75,13 +75,24 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `;
 
+const LIMIT_UPSTREAM = `
+const { createInterface } = require("node:readline");
+const { readFileSync } = require("node:fs");
+const catalog = JSON.parse(readFileSync(process.env.SCRIPT, "utf8"));
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const msg = JSON.parse(line);
+  const result = msg.method === "tools/list" ? catalog : { limit: process.env.OMB_TOOL_LIMIT ?? null };
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\\n");
+});
+`;
+
 describe("mcp-gate", () => {
   let scratch: string;
   let gate: ChildProcessWithoutNullStreams | undefined;
   let lines: string[];
   let waiting: Array<(line: string) => void>;
 
-  const start = (reply: unknown, env: Record<string, string> = {}, source = UPSTREAM, args: string[] = []) => {
+  const start = (reply: unknown, env: Record<string, string> = {}, source = UPSTREAM, args: string[] = [], upstreamEnv: Record<string, string> = {}) => {
     const script = join(scratch, "reply.json");
     writeFileSync(script, JSON.stringify(reply));
     const upstreamJs = join(scratch, "upstream.cjs");
@@ -95,7 +106,7 @@ describe("mcp-gate", () => {
         OMB_GATE_UPSTREAM: JSON.stringify({
           command: process.execPath,
           args: [upstreamJs],
-          env: { SCRIPT: script, UPSTREAM_ONLY: "yes" },
+          env: { SCRIPT: script, UPSTREAM_ONLY: "yes", ...upstreamEnv },
         }),
         ...env,
       },
@@ -390,6 +401,49 @@ describe("mcp-gate", () => {
     expect(JSON.parse(JSON.stringify(process.env.OMB_GATE_UPSTREAM ?? null))).toBe(null);
   });
 
+  it("owns the tool count cap instead of the upstream server", async () => {
+    start({ tools: [
+      { name: "read", inputSchema: { type: "object" } },
+      { name: "write", inputSchema: { type: "object" } },
+      { name: "erase", inputSchema: { type: "object" } },
+    ] }, { OMB_TOOL_LIMIT: "1" }, LIMIT_UPSTREAM);
+    send({ jsonrpc: "2.0", id: 7, method: "tools/list", params: {} });
+    const listed = JSON.parse(await nextLine()) as { result: { tools: Array<{ name: string }> } };
+    expect(listed.result.tools.map((tool) => tool.name)).toEqual(["read"]);
+    send({ jsonrpc: "2.0", id: 8, method: "peek" });
+    expect(JSON.parse(await nextLine()).result).toEqual({ limit: null });
+  });
+
+  it("keeps a tool count limit configured on the upstream descriptor", async () => {
+    start({ tools: [] }, {}, LIMIT_UPSTREAM, [], { OMB_TOOL_LIMIT: "2" });
+    send({ jsonrpc: "2.0", id: 9, method: "peek" });
+    expect(JSON.parse(await nextLine()).result).toEqual({ limit: "2" });
+  });
+
+  it("caps with the tighter descriptor limit while forwarding it upstream", async () => {
+    start({ tools: [
+      { name: "read", inputSchema: { type: "object" } },
+      { name: "write", inputSchema: { type: "object" } },
+      { name: "erase", inputSchema: { type: "object" } },
+    ] }, { OMB_TOOL_LIMIT: "3" }, LIMIT_UPSTREAM, [], { OMB_TOOL_LIMIT: "1" });
+    send({ jsonrpc: "2.0", id: 10, method: "tools/list" });
+    const listed = JSON.parse(await nextLine()) as { result: { tools: Array<{ name: string }> } };
+    expect(listed.result.tools.map((tool) => tool.name)).toEqual(["read"]);
+    send({ jsonrpc: "2.0", id: 11, method: "peek" });
+    expect(JSON.parse(await nextLine()).result).toEqual({ limit: "1" });
+  });
+
+  it("keeps query_result when a count cap fills after tool selection", async () => {
+    start({ tools: [
+      { name: "read", inputSchema: { type: "object" } },
+      { name: "write", inputSchema: { type: "object" } },
+      { name: "erase", inputSchema: { type: "object" } },
+    ] }, { OMB_TOOL_LIMIT: "2", OMB_GATE_TOOL_SCOPE: JSON.stringify({ allow: ["mcp:shop:read", "mcp:shop:erase"] }) }, LIMIT_UPSTREAM);
+    send({ jsonrpc: "2.0", id: 12, method: "tools/list" });
+    const listed = JSON.parse(await nextLine()) as { result: { tools: Array<{ name: string }> } };
+    expect(listed.result.tools.map((tool) => tool.name)).toEqual(["read", "query_result"]);
+  });
+
   it("spawns an upstream named as a bare command on PATH", async () => {
     // `npx -y mcp-remote ...` is an npm shim on Windows, which CreateProcess cannot exec directly.
     const script = join(scratch, "reply.json");
@@ -508,6 +562,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     send({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
     return JSON.parse(await nextLine());
   };
+
+  it("keeps call_tool with query_result under a tool count cap in directory mode", async () => {
+    const scope = { OMB_GATE_TOOL_SCOPE: JSON.stringify({ allow: ["mcp:shop:read"] }), OMB_GATE_BUDGET: "600" };
+    start({}, { ...scope, OMB_GATE_DIRECTORY: "1", OMB_TOOL_LIMIT: "3" }, DIRECTORY_UPSTREAM);
+    send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    expect(JSON.parse(await nextLine()).result.tools.map((tool: { name: string }) => tool.name)).toEqual(["search_tools", "call_tool", "query_result"]);
+  });
 
   it("checks call_tool against the tool it runs only when its upstream is the tool directory", async () => {
     const scope = { OMB_GATE_TOOL_SCOPE: JSON.stringify({ allow: ["mcp:shop:read"] }), OMB_GATE_BUDGET: "600" };

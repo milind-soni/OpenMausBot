@@ -131,7 +131,7 @@ describe("webhook_payload_filter in the tool schema", () => {
     const schema = fullInputSchema("trigger") as { properties: Record<string, { type: unknown; description: string }> };
     const field = schema.properties.webhook_payload_filter!;
     expect(field.type).toBe("object");
-    expect(field.description).toContain("{} in an update removes it");
+    expect(field.description).toContain("{} clears");
     expect(field.description).not.toMatch(/\bnull\b/);
   });
 });

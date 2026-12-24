@@ -41,12 +41,12 @@ describe("parseCommand", () => {
 
   it("knows which verbs change something", () => {
     for (const verb of ["send", "run", "interrupt", "team apply", "engine set", "token create", "token revoke", "bots delete", "bots pause", "stop",
-      "threads clear", "threads delete", "threads archive", "threads unarchive", "computers start", "computers sleep"]) expect(MUTATING_VERBS.has(verb), verb).toBe(true);
+      "platform provision", "platform install", "platform rotate", "platform recover", "platform disable", "threads clear", "threads delete", "threads archive", "threads unarchive", "computers start", "computers sleep"]) expect(MUTATING_VERBS.has(verb), verb).toBe(true);
     for (const verb of ["doctor", "bots", "bots list", "bots get", "status", "whoami", "threads list", "computers list", "wait", "messages", "export", "events", "team export", "engine list"]) {
       expect(MUTATING_VERBS.has(verb), verb).toBe(false);
     }
     expect([...HEADLESS_VERBS].sort()).toEqual(["bots", "channels", "computers", "connect", "doctor", "edit", "engine", "events", "export", "interrupt", "login",
-      "logout", "mcp", "messages", "models", "new-bot", "new-channel", "run", "send", "send-channel", "servers", "set-model", "status", "stop", "team",
+      "logout", "mcp", "messages", "models", "new-bot", "new-channel", "platform", "run", "send", "send-channel", "servers", "set-model", "status", "stop", "team",
       "threads", "token", "use", "wait", "whoami"]);
   });
 
@@ -56,6 +56,8 @@ describe("parseCommand", () => {
     expect(parseCommand(["bots", "pause", "--team", "Support"])).toMatchObject({ verb: "bots pause", flags: { team: "Support" } });
     expect(parseCommand(["stop", "--all", "-y"])).toMatchObject({ verb: "stop", flags: { all: true, yes: true } });
     expect(usage(() => parseCommand(["threads"]))).toMatchObject({ exitCode: 2, message: "threads needs one of: list, clear, delete, archive, unarchive" });
+    expect(usage(() => parseCommand(["platform", "enable", "x"]))).toMatchObject({ exitCode: 2, message: "platform needs one of: provision, install, rotate, recover, disable" });
+    expect(parseCommand(["platform", "rotate", "north-sales", "--tenant", "north", "--out", "-"])).toMatchObject({ verb: "platform rotate", positionals: ["north-sales"], flags: { tenant: "north", out: "-" } });
     expect(usage(() => parseCommand(["bots", "pause", "x", "--yes"]))).toMatchObject({ exitCode: 2 });
     // no flag skips a permission or approval of any kind
     for (const verb of ["stop", "bots delete", "threads clear", "login"]) {

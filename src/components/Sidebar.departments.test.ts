@@ -51,6 +51,7 @@ import { BOTS_SECTION_ID, CHANNELS_SECTION_ID, userSectionId } from "@/lib/sideb
 import { SIDEBAR_DENSITY_KEY } from "@/lib/sidebar-preferences";
 import { PHONE_LAYOUT } from "@/lib/use-media-query";
 import { BotContextMenu, BotListItem, Sidebar, TeamMenuItems } from "./Sidebar";
+import { TeamContextMenu, type TeamMenuState } from "./SidebarTeamMenu";
 const drawSidebar = (Sidebar as unknown as { type: (props: import("react").ComponentProps<typeof Sidebar>) => import("react").ReactNode }).type;
 import { NEW_DEPARTMENT } from "./SidebarBotDrag";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
@@ -421,7 +422,9 @@ describe("a department's menu in Simple", () => {
   const openMenu = (name: string) => {
     const button = { getBoundingClientRect: () => ({ right: 280, bottom: 300 }), focus: vi.fn(), isConnected: true } as unknown as HTMLButtonElement;
     header(name).onMenu!(button);
-    return render().find((node) => node.type === TeamMenuItems)!.props as unknown as Parameters<typeof TeamMenuItems>[0];
+    const host = render().find((node) => node.type === TeamContextMenu)!;
+    const items = (host.props.children as unknown as (shown: TeamMenuState) => ReactElement<Parameters<typeof TeamMenuItems>[0]>)(host.props.menu as TeamMenuState);
+    return items.props as unknown as Parameters<typeof TeamMenuItems>[0];
   };
 
   it("renames it in place", async () => {
@@ -454,7 +457,8 @@ describe("a department's menu in Simple", () => {
     const button = { getBoundingClientRect: () => ({ right: 280, bottom: 300 }), focus: vi.fn(), isConnected: true } as unknown as HTMLButtonElement;
     const work = render().find((node) => node.type === SidebarSectionHeader && (node.props as unknown as HeaderProps).name === "Work")!.props as unknown as HeaderProps;
     work.onContextMenu!({ preventDefault: () => {}, clientX: 10, clientY: 10, currentTarget: { querySelector: () => button } } as never);
-    (render().find((node) => node.type === TeamMenuItems)!.props as unknown as Parameters<typeof TeamMenuItems>[0]).onRename!();
+    const host = render().find((node) => node.type === TeamContextMenu)!;
+    ((host.props.children as unknown as (shown: TeamMenuState) => ReactElement<Parameters<typeof TeamMenuItems>[0]>)(host.props.menu as TeamMenuState).props).onRename!();
     expect(render().some((node) => node.type === TeamDialog)).toBe(true);
     expect(header("Work").naming).toBeUndefined();
   });
@@ -518,13 +522,35 @@ describe("deleting a Chief of Staff", () => {
     expect(openDialog()).toBeUndefined();
   });
 
-  it("offers nothing else for any other bot, or for the last bot there is", () => {
-    askToDelete(bot("bea"));
-    expect(openDialog()!.props.alternative).toBeUndefined();
+  it("offers Archive instead for any other bot too, with the plain delete copy, but not for the last bot there is", async () => {
+    const bea = bot("bea");
+    fixture.state = { ...fixture.state, bots: [bot("atlas"), bea] };
+    askToDelete(bea);
+    const dialog = openDialog()!;
+    expect(dialog.props.title).toBe("Delete bea and all its chats?");
+    expect(dialog.props.body).toContain("its conversations, files, memory");
+    expect(dialog.props.body).not.toContain("Chief of Staff");
+    expect(dialog.props.confirmLabel).toBe("Delete bot");
+    expect(dialog.props.tone).toBe("danger");
+    const alternative = dialog.props.alternative as { label: string; onClick: () => void };
+    expect(alternative.label).toBe("Archive instead");
+    alternative.onClick();
+    await vi.waitFor(() => expect(fixture.requests).toContainEqual({ path: "/api/bots/bea", method: "PATCH", body: { hidden: true } }));
+    expect(actions().some((action) => action.type === "deleteBot"), "archiving never deletes").toBe(false);
     const chief = bot("atlas", { chiefOfStaff: true });
     fixture.values = [];
     fixture.state = { ...fixture.state, bots: [chief] };
     askToDelete(chief);
     expect(openDialog()!.props.alternative).toBeUndefined();
+  });
+
+  it("offers a team member deleting their own bot no Archive instead, as their menu has no Archive", () => {
+    fixture.admin = false;
+    const bea = bot("bea");
+    fixture.state = { ...fixture.state, bots: [bot("atlas"), bea] };
+    askToDelete(bea);
+    const dialog = openDialog()!;
+    expect(dialog.props.confirmLabel).toBe("Delete bot");
+    expect(dialog.props.alternative).toBeUndefined();
   });
 });

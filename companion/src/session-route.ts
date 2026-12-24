@@ -67,11 +67,17 @@ const reply = (res: ServerResponse, status: number, error: string) => {
 };
 
 /** Where the harness listens, and how long it may take to answer (the proxy's own deadline for that path). */
-export type WebSessionTarget = { harnessPort: number; headersTimeoutMs: number };
+export type WebSessionTarget = { harnessPort: number; headersTimeoutMs: number; speechProof?: string; speechBody?: string };
 
 export function forwardWebSession(target: WebSessionTarget, deviceId: string, req: IncomingMessage, res: ServerResponse): void {
+  const headers = webSessionHeaders(req, deviceId);
+  if (target.speechProof) {
+    headers["x-openmausbot-companion-device"] = deviceId;
+    headers["x-openmausbot-companion-auth"] = target.speechProof;
+  }
+  if (target.speechBody !== undefined) headers["content-length"] = String(Buffer.byteLength(target.speechBody));
   const upstream = httpRequest(
-    { hostname: "127.0.0.1", port: target.harnessPort, path: req.url, method: req.method, headers: webSessionHeaders(req, deviceId) },
+    { hostname: "127.0.0.1", port: target.harnessPort, path: req.url, method: req.method, headers },
     (harness) => {
       clearTimeout(deadline);
       const hop = hopByHop(harness.headers);
@@ -91,7 +97,8 @@ export function forwardWebSession(target: WebSessionTarget, deviceId: string, re
   });
   // Also before the reply starts: a device that leaves must not keep a stream open on the server.
   res.once("close", () => upstream.destroy());
-  req.pipe(upstream);
+  if (target.speechBody !== undefined) upstream.end(target.speechBody);
+  else req.pipe(upstream);
 }
 
 /** A raw response head; `skip` names headers (lower case) left out. */
