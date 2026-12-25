@@ -45,6 +45,7 @@ import {
   AppsPage, CloudEngineSignIn, CloudIntent, CloudWelcome, ForkPanel, GroupView, MemberApps, NoEngines, preloadTeamViews, RoomFeedView, TeamPage, TeamWelcome, WebPanelPage, WorkPanel,
 } from "@/components/lazy-views";
 import { useAdvancedMode } from "@/lib/interface-mode";
+import { useLayoutKnown } from "@/lib/layout-known";
 import { closeRoomPanel, useRoomPanelShown } from "@/lib/room-panel";
 import { closeAppPreview, useAppPreview } from "@/lib/app-preview";
 import { closeFilePreview, previewHoldsChatSide, useFilePreview } from "@/lib/file-preview";
@@ -152,7 +153,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     notice: s.notice,
   }), sameFields);
   useRecordViewHistory({ activeView, selectedId, bots, groups, webPanelId, newChat, forkPanel, config }, dispatch);
-  const shell = useTeamShell();
+  const shell = useTeamShell(), layoutKnown = useLayoutKnown(config);
   useTeamLook(shell);
   useTeamChats(config, shell);
   const listReady = useTeamListReady(shell, config?.team?.id ?? "");
@@ -389,7 +390,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   useUsageSnapshot();
 
   useEffect(() => preloadScreens(), []);
-  useEffect(() => (shell ? preloadTeamViews() : undefined), [shell]);
+  const forTeam = shell || !layoutKnown;
+  useEffect(() => (forTeam ? preloadTeamViews() : undefined), [forTeam]);
 
   useAppsPage(shell && pluginsOpen, `${activeView}:${selectedId}:${group?.threadId ?? chatBot?.threadId}`, dispatch);
   useAutomationsSeenOnLeave(activeView, dispatch);
@@ -495,6 +497,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     <LazyCliUpdateCorner />
     <ExtensionLoginCard />
   </>;
+  if (!layoutKnown) return <div data-look="app" aria-busy="true" className="h-full bg-app" />;
   return (
     <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
       <PhoneBack enabled={phoneLayout || (shell && touchScreen)} layered={shell} steps={phoneLayout ? phoneBackSteps(backPlace) : 0} onBack={stepBack} />
