@@ -32,6 +32,7 @@ const { setDirectChats } = await import("@/state/direct-chats");
 const { currentInboxPanel, openInbox, setInboxView, closeInbox } = await import("@/state/inbox");
 const { setTeamChats } = await import("@/state/team-chats");
 const { setTeamPeople } = await import("@/state/team-people");
+const { PHONE_LAYOUT } = await import("@/lib/use-media-query");
 
 const say = (text: string, role: "user" | "bot" = "bot"): Message => ({ id: text, at: 1, role, kind: "text", text } as Message);
 const task = (threadId: string, at: number, extra: Partial<Task> = {}): Task => ({ threadId, title: threadId, createdAt: 1, updatedAt: at, private: true, ...extra } as Task);
@@ -320,6 +321,22 @@ describe("its menus", () => {
     expect(q("[data-team-sidebar]")!.inert).toBe(true);
     await draw();
     expect(q("[data-team-sidebar]")!.inert).toBe(false);
+  });
+
+  it("stays when a window turns narrow and wide again, as the full list and as faces", async () => {
+    let narrow = false;
+    const turned = new Set<() => void>();
+    vi.stubGlobal("matchMedia", (query: string) => ({ get matches() { return narrow && query === PHONE_LAYOUT; }, addEventListener: (_: string, listener: () => void) => turned.add(listener), removeEventListener: (_: string, listener: () => void) => turned.delete(listener) }));
+    const turn = (to: boolean) => act(async () => { narrow = to; for (const listener of turned) listener(); });
+    for (const density of ["comfortable", "icons"] as const) {
+      setSidebarDensity(density);
+      await draw();
+      for (const to of [true, false]) {
+        await turn(to);
+        expect(rows(), `${density}, ${to ? "narrow" : "wide"}`).toHaveLength(6);
+        expect(q("[data-sidebar-top-row]")!.textContent).toBe(to || density === "comfortable" ? "Acme" : "");
+      }
+    }
   });
 
   it("speaks a language picked in Settings, with nothing else changed", async () => {

@@ -57,8 +57,8 @@ export const TeamSidebar = memoInLocale(function TeamSidebar({ open, ready = tru
     directPeer: s.directPeer, teamName: s.config?.team?.name ?? "", heldBots: s.config?.heldBots,
   }), sameFields);
   const { capabilities } = useDesktopCapabilities();
-  const phone = useMediaQuery(PHONE_LAYOUT, false);
-  const compact = !phone && (useSidebarDensity() === "icons" || collapseToIcons);
+  const phone = useMediaQuery(PHONE_LAYOUT, false), density = useSidebarDensity();
+  const compact = !phone && (density === "icons" || collapseToIcons);
   const viewer = useViewerEmail() ?? null, speaker = useSpeakerViewer();
   const people = useTeamPeople();
   useTeamWorkKeeper();
