@@ -153,11 +153,11 @@ import { useInboxView } from "@/state/inbox";
 import type { InboxRow } from "../../shared/inbox";
 
 it("shows only the current person's matching live delegated question", () => {
-  const message = receipt();
-  message.threadRef!.questionRequestId = "ask";
+  const original = receipt();
+  const message = { ...original, threadRef: { ...original.threadRef!, questionRequestId: "ask" } };
   const row: InboxRow = {
     id: "original", at: 1, tab: "needs-you", kind: "ask", unread: true, from: { name: "Scout" },
-    origin: message.threadRef!, text: "Which format?",
+    origin: message.threadRef, text: "Which format?",
     card: { requestId: "ask", requestType: "question", title: "Question", subtitle: "Which format?", options: ["CSV", "Excel"] },
   };
   const show = (rows: InboxRow[], threadId: string | null = null) => {

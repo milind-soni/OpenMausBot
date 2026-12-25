@@ -1,3 +1,4 @@
+import type { WireMessage } from "../../shared/wire";
 import { use } from "react";
 import { ChevronRight, MessagesSquare } from "lucide-react";
 import { openThread, type Message } from "@/state/store";
@@ -17,7 +18,7 @@ import { answerKindOf, asMessage } from "./inbox/inbox-answer";
 import { answerThread } from "./inbox/inbox-view";
 import { QuestionCard } from "./QuestionCard";
 
-function DelegatedQuestion({ target, asker, children }: { asker?: Message["from"]; target: NonNullable<Message["threadRef"]>; children: React.ReactNode }) {
+function DelegatedQuestion({ target, asker, children }: { asker?: Message["from"]; target: NonNullable<WireMessage["threadRef"]>; children: React.ReactNode }) {
   const view = useInboxView();
   const matches = view?.rows.filter(row => row.card?.requestId === target.questionRequestId && row.tab === "needs-you");
   const row = matches?.find(item => item.origin?.botId === target.botId && item.origin.threadId === target.threadId && !item.origin.groupId);
@@ -31,7 +32,7 @@ export function ThreadChip({ message, threadId }: { message: Message; threadId?:
   const store = useStoreRef();
   const showThreads = useShowThreads();
   const openExchange = use(OpenExchangeContext);
-  const ref = message.threadRef;
+  const ref: WireMessage["threadRef"] = message.threadRef;
   const tool = message.tool;
   const askedById = message.askedBy?.botId;
   const { bot, pictured } = useStoreSelector((state) => {
