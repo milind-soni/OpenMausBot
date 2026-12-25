@@ -101,6 +101,8 @@ describe("CI concurrency", () => {
     expect(run.env?.OMB_VITEST_SUBSET).toBe("${{ matrix.files }}");
     expect(run.env?.OMB_VITEST_SKIP).toBe("${{ matrix.skip }}");
     expect(run.env?.OMB_VITEST_WORKERS).toBe("${{ matrix.workers }}");
+    // vite.config.ts builds the bundle test servers start from only for exactly "1".
+    expect(run.env?.OMB_TEST_SERVER_BUNDLE).toBe("1");
     const { include } = vitestMatrix(["macos-latest", "ubuntu-latest", "windows-latest"]);
     for (const os of ["macos-latest", "ubuntu-latest", "windows-latest"]) {
       const shards = include.filter((entry) => entry.os === os);

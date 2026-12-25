@@ -584,20 +584,14 @@ export function laneOf(event) {
 // shard runs one file at a time: four took 24 minutes each on average in November 2026, and about one in eight hit
 // the 30-minute cap, so macOS runs five. The account runs five macOS jobs at a time; the full lane's other macOS jobs
 // (the smokes, browser identity and the browser driver) wait for a free one.
-export const VITEST_SHARDS = { "macos-latest": 5, "ubuntu-latest": 8, "windows-latest": 8 };
+export const VITEST_SHARDS = { "macos-latest": 5, "ubuntu-latest": 8, "windows-latest": 4 };
 
-// Test files at once on each platform's runner (OMB_VITEST_WORKERS, vite.config.ts). A Linux shard mostly waits on real
-// servers and fake engines: its 4 vCPU sat 70% idle one file at a time, and four files take a third of the time. A
-// Windows shard one file at a time took 9 to 14 minutes (Nov 10 2026) and set the length of every run that has one;
-// its runner has 4 vCPU too, so it runs two files at once.
-export const VITEST_WORKERS = { "macos-latest": 1, "ubuntu-latest": 4, "windows-latest": 2 };
+// Test files at once on each platform's runner (OMB_VITEST_WORKERS, vite.config.ts): one for each of the 4 vCPU of a
+// Linux or Windows runner, which one file at a time leaves mostly idle. More Windows shards of fewer files would take
+// more of the account's runners for longer, since each job spends a minute and a half setting up, and the queue for a
+// runner is most of what a run waits for.
+export const VITEST_WORKERS = { "macos-latest": 1, "ubuntu-latest": 4, "windows-latest": 4 };
 const VITEST_WORKERS_LINUX = VITEST_WORKERS["ubuntu-latest"];
-
-// A pull request that runs Windows runs it on half the shards, four files at once like a Linux shard on the same
-// 4 vCPU: eight shards of two cost about 122 runner-minutes (a main push on Dec 6 2026), 15 of them setting up. Main,
-// merge groups and the full lane keep eight shards of two.
-export const PR_VITEST_SHARDS = { "windows-latest": 4 };
-export const PR_VITEST_WORKERS = { "windows-latest": 4 };
 
 /** The tests that only read the source, as vitest filters: static runs them on every run, before any runner is asked
  * for, so the vitest shards leave them out (ci.yml's "Source guards" step names exactly these). */
@@ -611,17 +605,13 @@ export const SOURCE_GUARDS = [
 export const SOURCE_GUARD_SKIP = [...SOURCE_GUARDS, "scripts/testing/no-shell-spawn.test.ts"].map((filter) => (filter.endsWith("/") ? `${filter}**` : filter));
 
 /** ci.yml's vitest matrix: every shard of every selected platform, and which e2e files that platform runs. A pull
- * request's (`lane` "pr") has fewer Windows shards, and leaves out the test files in `skip` (prDeferredE2e). */
-export function vitestMatrix(oses, { lane = "main", skip = [] } = {}) {
-  const pr = lane === "pr";
+ * request's leaves out the test files in `skip` (prDeferredE2e). */
+export function vitestMatrix(oses, { skip = [] } = {}) {
   return {
-    include: oses.flatMap((os) => {
-      const shards = (pr && PR_VITEST_SHARDS[os]) || VITEST_SHARDS[os];
-      return Array.from({ length: shards }, (_, i) => ({
-        os, part: `shard ${i + 1}/${shards}`, shard: i + 1, shards, files: "", skip: [...SOURCE_GUARD_SKIP, ...skip].join(" "),
-        e2e: os === "ubuntu-latest" ? "all" : "host", node_tests: i === 0, workers: (pr && PR_VITEST_WORKERS[os]) || VITEST_WORKERS[os],
-      }));
-    }),
+    include: oses.flatMap((os) => Array.from({ length: VITEST_SHARDS[os] }, (_, i) => ({
+      os, part: `shard ${i + 1}/${VITEST_SHARDS[os]}`, shard: i + 1, shards: VITEST_SHARDS[os], files: "", skip: [...SOURCE_GUARD_SKIP, ...skip].join(" "),
+      e2e: os === "ubuntu-latest" ? "all" : "host", node_tests: i === 0, workers: VITEST_WORKERS[os],
+    }))),
   };
 }
 
@@ -740,10 +730,10 @@ function linuxWeights() {
 /** What ci.yml runs for a scope on an event whose suite covers `oses`: the
  * selected job ids and the vitest matrix. With `only` (prAffectedTests), Linux runs those files instead of every one,
  * and each test subset its scope selects beside them. */
-export function ciOutputs({ checks }, oses, { lane = "main", skip = [], only = null } = {}) {
+export function ciOutputs({ checks }, oses, { skip = [], only = null } = {}) {
   const platforms = oses.filter((os) => checks.includes(os === "ubuntu-latest" ? "linux-tests" : "host-tests"));
   const linuxOnly = only && platforms.includes("ubuntu-latest");
-  const { include } = vitestMatrix(linuxOnly ? platforms.filter((os) => os !== "ubuntu-latest") : platforms, { lane, skip });
+  const { include } = vitestMatrix(linuxOnly ? platforms.filter((os) => os !== "ubuntu-latest") : platforms, { skip });
   const linux = (part, files, shards, nodeTests) => {
     // ci.yml expands these contributor-controlled paths unquoted in a shell.
     if (files.some(file => !/^(?!-)[A-Za-z0-9._/-]+$/.test(file))) throw new Error("Cannot run a selected test with an unsupported path in the CI matrix.");
@@ -877,12 +867,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   let scope = lane === "main" ? MAIN_SCOPE : FULL_SCOPE;
   let vitestOs = lane === "main" ? WINDOWS_OS : ALL_OS;
   let draft = false;
-  // A pull request's slow e2e files that its change does not reach (prDeferredE2e), and its fewer Windows shards: not
-  // for the full-ci label.
+  // A pull request's slow e2e files that its change does not reach (prDeferredE2e).
   let deferred = [];
   // A pull request's own Linux test list (prAffectedTests), or null for every file.
   let only = null;
-  let fewerShards = lane === "pr";
   let skipPointerHelper = false;
   if (lane === "pr") {
     try {
@@ -905,7 +893,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       scope = selectCiScope(files, { reach });
       vitestOs = LINUX_OS;
       if (state.labels.includes(FULL_CI_LABEL)) {
-        fewerShards = false;
         scope = FULL_SCOPE;
         vitestOs = WINDOWS_OS;
         console.log(`CI scope: every check, Linux and Windows, for the "${FULL_CI_LABEL}" label`);
@@ -938,7 +925,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         if (!only && deferred.length > 0) console.log(`CI scope: ${deferred.length} slow e2e file(s) this change does not reach run on main, not here (label the PR "${FULL_CI_LABEL}" to run them): ${deferred.join(" ")}`);
       }
     } catch (error) {
-      fewerShards = false;
       skipPointerHelper = false;
       deferred = [];
       only = null;
@@ -978,7 +964,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     }
   }
   const linuxInStatic = process.env.OMB_CI_LINUX_IN_STATIC === "true";
-  const options = fewerShards ? { lane, skip: deferred, only } : {};
+  const options = { skip: deferred, only };
   const outputs = linuxInStatic ? moveLinuxIntoStatic(ciOutputs(scope, vitestOs, options)) : ciOutputs(scope, vitestOs, options);
   console.log(`CI scope: ${scope.areas.join(", ")} -> ${outputs.jobs.join(", ") || "static checks only"}`);
   if (linuxInStatic) {
