@@ -72,6 +72,21 @@ describe("how often the page asks who is signed in", () => {
     expect(currentReactor()).toBe("p_later");
   });
 
+  it("again when a write starts during a read, whose late answer no longer counts", async () => {
+    let finishOld!: (response: Response) => void;
+    const live = fetch;
+    vi.stubGlobal("fetch", () => new Promise((resolve) => { finishOld = resolve; }));
+    await act(async () => forgetSharedSession());
+    vi.stubGlobal("fetch", live);
+    signedInAs("p_ben");
+    answerWrite = () => new Promise(() => {});
+    void api("/api/bots/b1", { method: "PATCH" });
+    await act(async () => finishOld(new Response(JSON.stringify(person("p_old")))));
+    expect(shown()).toBe("p_ada/p_ada");
+    expect(await readsDuring(() => elapse(300)), "without waiting for a slow write").toBe(1);
+    expect(shown()).toBe("p_ben/p_ben");
+  });
+
   it("not for a row that mounts while the answer is recent, but again for one that mounts later", async () => {
     expect(await readsDuring(() => show(5))).toBe(0);
     await elapse(SESSION_REUSE_MS);

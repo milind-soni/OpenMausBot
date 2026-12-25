@@ -92,8 +92,16 @@ function cancelReadAfterWrite(): void {
 
 function sessionForgotten(why: SessionForgotten): void {
   session = null;
-  if (why === "changed") void refreshReactor();
-  else if (why === "write-finished") reactorAfterWrite ??= setTimeout(() => void refreshReactor(), AFTER_WRITE_MS);
+  if (why === "changed") return void refreshReactor();
+  const outdated = dropReadUnderWay();
+  if (outdated || why === "write-finished") reactorAfterWrite ??= setTimeout(() => void refreshReactor(), AFTER_WRITE_MS);
+}
+
+function dropReadUnderWay(): boolean {
+  if (!reactorRead) return false;
+  reactorGeneration += 1;
+  reactorRead = null;
+  return true;
 }
 
 function reactorKnown(): boolean {
