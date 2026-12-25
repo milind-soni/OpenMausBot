@@ -279,6 +279,11 @@ describe("Apps", () => {
     await click(button("Prod triage can use Support inbox"));
     expect(patched()).toEqual([{ mcpServers: expect.not.arrayContaining(["support-inbox"]) }]);
   });
+  it("have the picture they have on the Apps page", async () => {
+    answers = { "/api/connectors/connected": { services: { slack: { connected: true, accounts: [] } } }, "/api/mcp/servers": { servers: [] } };
+    await page("apps", bot({ composio: true } as Partial<Bot>));
+    expect(items()[0]!.querySelector("img")?.getAttribute("src")).toBe("https://logos.composio.dev/api/slack");
+  });
   it("say only Connect an app while there are none", async () => {
     answers = { "/api/connectors/connected": { services: {} }, "/api/mcp/servers": { servers: [] } };
     await page("apps");

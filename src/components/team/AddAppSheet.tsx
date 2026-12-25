@@ -79,7 +79,7 @@ export function AddAppSheet({ admin, taken, held, shared = false, onApp, onServe
         {note && <p role="status" className="text-pretty px-[9px] pt-2 text-[14px] leading-5 text-ink-tertiary">{note}</p>}
         {shown.map((card) => (
           <button key={card.slug} type="button" data-add-card={card.slug} onClick={() => pick(card)} className={cn(LIST_ROW, "hover:bg-ink/[0.045]")}>
-            <AppIcon slug={card.slug} label={card.label} />
+            <AppIcon slug={card.slug} label={card.label} listed={card} />
             <span className="flex min-w-0 flex-1 flex-col">
               <span className={ROW_NAME}>{card.label}</span>
               <span className={ROW_LINE}>{connectorDescription(card)}</span>
@@ -122,7 +122,7 @@ function WhoSignsIn({ picked, taken, shared, onBack, onApp, onServer }: {
     <Sheet title={picked.kind === "app" ? t("teamApps.add.connect", { app: picked.card.label }) : t("teamApps.add.server")} onClose={onBack} data={{ "data-add-app": "who" }}
       action={{ label: t("connectors.action.connect"), disabled: !ready, onPress: connect }}>
       <div ref={first}>
-      {picked.kind === "app" ? <div className="flex justify-center pb-5"><AppIcon slug={picked.card.slug} label={picked.card.label} /></div> : (
+      {picked.kind === "app" ? <div className="flex justify-center pb-5"><AppIcon slug={picked.card.slug} label={picked.card.label} listed={picked.card} /></div> : (
         <div className="pb-5">
           <label className="block">
             <span className={cn(FIELD_LABEL, "block")}>{t("botSettings.simple.name")}</span>
