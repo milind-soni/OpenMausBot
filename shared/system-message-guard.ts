@@ -20,7 +20,9 @@ function stripDigests(text: string): string {
     if (mark) fence = mark;
     if (!line.startsWith("[What ") || !line.trimEnd().endsWith("]")) return true;
     const digest = line.slice("[What ".length, -1);
-    return !/^(?:.+ did (?:in an earlier turn|in this turn|this run|in this run|in earlier turns): |this run did: )/.test(digest);
+    // Harness digests name an actor ("Scout did this run: ...") or use "this run did:".
+    // First-person subjects ("I did this run: I ran five miles") are ordinary prose, not digests.
+    return !/^(?![Ii]\b)(?![Ww]e\b)(?:.+ did (?:in an earlier turn|in this turn|this run|in this run|in earlier turns): |this run did: )/.test(digest);
   }).join("");
 }
 

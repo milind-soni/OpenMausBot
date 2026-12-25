@@ -82,6 +82,14 @@ Anything else?`;
     expect(stripLeakedSystemHarnessMessages(`~~~text\n${variants}\n~~~`)).toBe(`~~~text\n${variants}\n~~~`);
   });
 
+  it("keeps first-person bracketed prose that merely looks like a digest", () => {
+    const prose = "[What I did this run: I ran five miles]";
+    expect(stripLeakedSystemHarnessMessages(prose)).toBe(prose);
+    expect(isPureLeakedSystemHarnessMessage(prose)).toBe(false);
+    const mixed = `Done, the retry now waits.\n\n${prose}\n\n[What Scout did in an earlier turn: tools: Bash ×3]`;
+    expect(stripLeakedSystemHarnessMessages(mixed)).toBe("Done, the retry now waits.\n\n[What I did this run: I ran five miles]");
+  });
+
   it("treats a reply of only echoed digest lines as leaked", () => {
     const echoed = `[What Scout did in an earlier turn: tools: Bash ×3]
 [What Atlas did in an earlier turn: reply: Done.]`;
