@@ -233,11 +233,11 @@ describe("Approvals", () => {
     await draw(bot({ approvalMode: "ask" }));
     expect(row("approvals")!.textContent).toBe("ApprovalsAsks first");
     await click(row("approvals"));
-    expect([...host.querySelectorAll('[role="radio"]')].map((each) => each.textContent)).toEqual(["Asks first", "Never asks"]);
+    expect([...host.querySelectorAll("button[aria-pressed]")].map((each) => each.textContent)).toEqual(["Asks first", "Never asks"]);
     await click(choice("full"));
     expect(patched()).toEqual([{ approvalMode: "full", applyToAllThreads: true }]);
     await draw(bot({ approvalMode: "full" }));
-    expect(choice("full")!.getAttribute("aria-checked")).toBe("true");
+    expect(choice("full")!.getAttribute("aria-pressed")).toBe("true");
     await click(q("[data-panel-back]"));
     expect(row("approvals")!.textContent).toBe("ApprovalsNever asks");
   });
@@ -245,7 +245,7 @@ describe("Approvals", () => {
     await page("approvals", bot({ approvalMode: "ask" }), { hostedWorkspace: true });
     expect(choice("full")).toBeNull();
     await draw(bot({ approvalMode: "custom" } as Partial<Bot>));
-    expect([...host.querySelectorAll('[role="radio"]')].map((each) => each.getAttribute("data-bot-choice"))).toEqual(["custom"]);
+    expect([...host.querySelectorAll("button[aria-pressed]")].map((each) => each.getAttribute("data-bot-choice"))).toEqual(["custom"]);
   });
   it("leave a conversation on Custom as it is, which the server would refuse to change", async () => {
     await page("approvals", bot({ approvalMode: "ask", tasks: [{ threadId: "mine", title: "Rollback", createdAt: 1, updatedAt: 9, approvalMode: "custom" } as unknown as Task] }));
