@@ -131,6 +131,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   host.remove();
   document.body.innerHTML = "";
   delete (window as unknown as { ogb?: unknown }).ogb;
@@ -728,6 +729,9 @@ describe("Add a device, in the page", () => {
   });
 
   it("gives another computer a link over the private network, says when it connected, and confirms it in the page", async () => {
+    // Only what the page asks for every few seconds runs on this clock.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const pass = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); await settle(); };
     await render();
     await openThisComputer();
     await click("[data-network-action]");
@@ -739,18 +743,18 @@ describe("Add a device, in the page", () => {
     expect($("[data-pairing-code]")?.textContent).toBe("7KQ2-M9XD-H4TP");
     expect($("[data-pair-state]")?.getAttribute("data-pair-state")).toBe("waiting");
     sessions = [{ id: "s-other", label: "Chrome on Windows", scopes: ["admin", "client"], lastSeenAt: NOW }];
-    await wait(2_300);
+    await pass(2_300);
     expect($("[data-pair-state]")?.getAttribute("data-pair-state")).toBe("waiting");
     sessions = [...sessions, { id: "s-new", label: "Studio Mac mini", scopes: ["admin", "client"], lastSeenAt: NOW }];
     openCodes = [];
-    await wait(2_300);
-    await wait(5_200);
+    await pass(2_300);
+    await pass(5_200);
     expect($("[data-add-connected]")?.textContent).toContain("is connected");
     expect(requests).not.toContain("DELETE /api/auth/pairing/p1");
     await click("[data-add-done]");
     expect($("[data-add-panel]")).toBeNull();
     expect($("[data-device-details]")).not.toBeNull();
-  }, 20_000);
+  });
 
   it("cancels a code nobody used when the person goes back", async () => {
     await render();
