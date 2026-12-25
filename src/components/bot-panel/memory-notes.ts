@@ -44,6 +44,12 @@ export function panelMemoryNotes(docs: readonly MemoryDoc[]): PanelMemoryNote[] 
   });
 }
 
+/** How many things a bot remembers, as its page shows them: each line written in MEMORY.md, and each topic file. */
+export function rememberedCount(docs: readonly MemoryDoc[]): number {
+  const written = (text: string) => text.split("\n").filter((line) => line.trim() && !line.startsWith("#")).length;
+  return docs.reduce((count, doc) => count + (doc.path === MEMORY_INDEX ? written(splitMemoryHead(doc.text).notes) : Math.min(1, written(doc.text))), 0);
+}
+
 const FILE_HEAD = /^# [^\n]+\n\n(?:[^\n]+\n)*?[^\n]*memory\/<[^>\n]+>\.md[^\n]*\n?(?:[^\n]+\n)*\s*/;
 
 /** The words every memory file starts with, which are for the bot, and what has been written under them. */

@@ -11,7 +11,7 @@ import { AskToChat } from "../bot-access/AskToChat";
 import { AvatarEditorCard } from "../bot-panel/AvatarEditorCard";
 import { usePlaceChoices } from "../bot-panel/ComputerTab";
 import { allLibraryItems, libraryItems } from "../bot-panel/library-items";
-import { panelMemoryNotes } from "../bot-panel/memory-notes";
+import { rememberedCount } from "../bot-panel/memory-notes";
 import { useBotLibrary } from "../bot-panel/use-bot-library";
 import { useMemoryDoc } from "../bot-panel/use-memory-doc";
 import { useModelSubject, type useSettingBodies } from "../bot-panel/use-setting-bodies";
@@ -33,7 +33,7 @@ type RowProps = BotPageContext & { onOpen: () => void };
 
 function MemoryRow({ bot, reach, onOpen }: RowProps) {
   const memory = useMemoryDoc(bot);
-  const notes = memory.docs && panelMemoryNotes(memory.docs).length;
+  const notes = memory.docs && rememberedCount(memory.docs);
   const value = bot.memoryEnabled === false ? t("botPanel.memory.off") : notes === null ? undefined : notes || t("botPanel.memory.nothingYet");
   return <BotRow data-bot-page="memory" label={t(reach.level === "edit" ? "botPanel.page.memory" : "botPanel.memory.aboutYou")} value={value} onClick={onOpen} />;
 }

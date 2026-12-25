@@ -110,7 +110,7 @@ function FilesPage({ bot, derived, reach }: BotPageContext) {
 function MorePage({ bot, bodies, reach, onOpen }: BotPageContext & { onOpen: (page: BotPage) => void }) {
   const team = useTeamPeople();
   const actions = useBotActions(bot);
-  const publish = usePublishItem(bot);
+  const publishItem = usePublishItem(bot), publish = reach.admin ? publishItem : null;
   const [publishing, setPublishing] = useState(false);
   const inConversation = useConversationActions(bot).length > 0;
   const own = !bot.defaultBot;

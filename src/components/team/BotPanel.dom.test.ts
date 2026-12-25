@@ -93,7 +93,7 @@ afterEach(async () => {
 });
 
 /** What a member's session is answered 403 for. */
-const REFUSED = /\/(memory\/capacity|memory|pending|skills|soul|system-prompt|history)$|\/api\/(email|mcp\/servers|connectors)/;
+const REFUSED = /\/(memory\/capacity|memory|pending|skills|soul|system-prompt|history)$|\/api\/(email|mcp\/servers|connectors|share)/;
 
 describe("a bot's settings on a team", () => {
   it("are one column without tabs, for an admin", async () => {
@@ -248,5 +248,14 @@ describe("the pages inside", () => {
     await draw(bot({ createdBy: ADA.email }));
     expect(doing(), "someone else's bot is not a member's to delete").not.toContain("delete");
     expect(doing()).not.toContain("archive");
+  });
+
+  it("let a member delete a bot of their own while nobody else uses it, and never publish", async () => {
+    as(BOB, false);
+    await draw(bot({ createdBy: BOB.email, access: { everyone: "none", people: {} } }));
+    await click(row("more"));
+    expect(doing()).toEqual(["share-team", "share-person", "copy", "download", "delete"]);
+    await draw(bot({ createdBy: BOB.email }));
+    expect(doing()).toEqual(["share-team", "share-person", "copy", "download"]);
   });
 });

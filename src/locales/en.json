@@ -5666,7 +5666,7 @@
   "botPanel.memory.fullWindow": "Full window",
   "botPanel.memory.exitFullWindow": "Exit full window",
   "botPanel.memory.aboutYou": "What it remembers about you",
-  "botPanel.memory.mine": "About you. Only you see this.",
+  "botPanel.memory.mine": "About you",
   "botPanel.memory.shared": "For everyone who uses {name}",
   "botPanel.skills.remove": "Remove {name}",
   "botPanel.skills.removeConfirm": "Remove the skill “{name}”?",

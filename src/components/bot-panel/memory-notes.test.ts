@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { memoryNotes, splitMemoryHead, withMemoryNote, withoutMemoryNote } from "./memory-notes";
+import { memoryNotes, rememberedCount, splitMemoryHead, withMemoryNote, withoutMemoryNote } from "./memory-notes";
 
 const doc = "# Notes\n- Omkar uses Resolve Studio\n* Likes short replies\nplain line\n  - nested one\n";
 
@@ -38,6 +38,12 @@ describe("the words a memory file starts with", () => {
       expect(notes).toBe("- Likes tea\n");
       expect(splitMemoryHead(head + notes)).toEqual({ head, notes });
     }
+  });
+
+  it("are not counted as something remembered, and a line without a bullet is", () => {
+    const doc = (path: string, text: string) => ({ path, text, hash: "h", exists: true });
+    expect(rememberedCount([doc("MEMORY.md", SEEDS[0]!)])).toBe(0);
+    expect(rememberedCount([doc("MEMORY.md", `${SEEDS[0]}Prefers aisle seats\n- Likes tea\n`), doc("memory/food.md", "# Food\n- Durian\n- Mango\n"), doc("memory/empty.md", "# Empty\n")])).toBe(3);
   });
 
   it("are never taken for somebody's own heading", () => {
