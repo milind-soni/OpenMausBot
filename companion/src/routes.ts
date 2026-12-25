@@ -397,6 +397,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/live\/settings$/ },
   // A Gemini call the phone runs itself reports to the harness here; the harness checks the call's own session token.
   { method: "POST", path: /^\/api\/live\/relay$/ },
+  // A rung phone answers its ring (answered, declined, missed); the harness keys it to this phone and 404s anything else.
+  { method: "POST", path: /^\/api\/live\/ring\/[\w-]{1,120}$/ },
 
   // The phone's own apps as bot tools: it registers, long-polls for jobs, leases and answers them.
   { method: "PUT", path: /^\/api\/phones\/self$/ },
