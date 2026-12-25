@@ -203,8 +203,8 @@ export function createPlatformHost(deps: PlatformDeps) {
     });
   }
 
-  /** Keys, sessions and new work stop; the journal and the tenant's place stay, and the same keys work after `resume`. One
-   * on hold can be paused too, so that the new keys it needs do not give access back. */
+  /** Keys, sessions, waiting messages and new work stop; the journal and the tenant's place stay, and the same keys work
+   * after `resume`. One on hold can be paused too, so that the new keys it needs do not give access back. */
   function pause(bot: string, paused: boolean, tenant?: string) {
     const existing = manager.platform(bot) ?? refuse(409, "not_installed");
     if (existing.tenant !== tenant) refuse(409, "tenant_mismatch");
@@ -214,7 +214,10 @@ export function createPlatformHost(deps: PlatformDeps) {
     if (!paused && (existing.held || journal().protection(existing.id)?.held === 1)) refuse(409, "recovery_required");
     if ((existing.paused === true) !== paused) {
       manager.pausePlatform(bot, paused);
-      if (paused) invalidate(existing.id);
+      if (paused) {
+        invalidate(existing.id);
+        waiting.look();
+      }
     }
     return { id: existing.id, tenant, paused };
   }

@@ -193,6 +193,23 @@ it("has an admin's test message wait its turn behind the customer's, and shows i
   expect((await hall.client.list()).runs).toHaveLength(PLACES + 1);
 }, hostTimeout(90_000));
 
+it("ends a customer's waiting messages when an admin stops it, and starts none of them once it is turned on again", async () => {
+  const pier = await bot("pier");
+  const waiting = await pier.fill(), test = await adminTest(pier.id, "I am user pierAdmin");
+  const change = (action: string) => api("POST", "/api/customers/change", { action, customer: "north" });
+  await change("pause");
+  expect(await test()).toEqual([409, { error: "customer_off" }]);
+  await expect(pier.client.get(waiting.id)).rejects.toMatchObject({ status: 403, code: "paused" });
+  await expect.poll(() => { ai.answer(); return ai.waiting(); }, patient).toBe(0);
+  await change("resume");
+  expect(await pier.client.get(waiting.id)).toMatchObject({ status: "cancelled" });
+  const next = await pier.send("Next");
+  await expect.poll(() => ai.waiting(), patient).toBe(1);
+  ai.answer();
+  await pier.status(next).toBe("completed");
+  expect(pier.asked().sort()).toEqual(["Busy1", "Busy2", "Busy3", "Next"]);
+}, hostTimeout(90_000));
+
 it("says after a restart that a waiting message never started, and never sends it to the AI", async () => {
   const gate = await bot("gate");
   const waiting = await gate.fill();

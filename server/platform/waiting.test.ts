@@ -265,6 +265,28 @@ it.each<[string, (f: Fixture, session: string) => unknown]>([
   expect(f.started).toEqual(["bob 1"]);
 });
 
+it("ends a stopped customer's waiting messages at once, so turning it on again starts none of them", async () => {
+  const f = await fixture("north");
+  const stock = f.install("stock");
+  await stock.client.setSenders([f.id]);
+  const source = await f.send("ann", "ann 1");
+  f.finish();
+  await status(f, source).toBe("completed");
+  await f.send("bob", "bob 1");
+  await stock.send("cy", "cy 1");
+  const waiting = [await f.send("ann", "ann 2"), await f.client.delegate({ target: stock.id, sourceRunId: source.id, instruction: "handed over" }, { idempotencyKey: "hand" })];
+  expect(waiting.map(run => run.status)).toEqual(["starting", "starting"]);
+  const test = f.host.test("bot", "test 1");
+  f.host.pause("bot", true, f.tenant);
+  f.host.pause("bot", false, f.tenant);
+  for (const run of waiting) expect(await f.client.get(run.id)).toMatchObject({ status: "cancelled" });
+  expect(test()).toEqual({ status: "cancelled" });
+  f.finish();
+  f.finish("stock");
+  await looks();
+  expect(f.started).toEqual(["ann 1", "bob 1", "cy 1"]);
+});
+
 it("has an admin's test message wait its turn as one more person's, outside the journal", async () => {
   const f = await fixture("north");
   for (const message of ["ann 1", "ann 2", "ann 3"]) await f.send("ann", message);

@@ -99,6 +99,8 @@ export function createWaitingLine({ placeFree, places, now }: {
       lastTurns.set(bot, [...(lastTurns.get(bot) ?? []), ms].slice(-TURNS_COUNTED));
     },
     has: (run: string) => waiting.has(run),
+    /** Looks now instead of at the next turn: what may no longer start ends at once. */
+    look: lookAtAll,
     /** Takes a message out of the line; false when it isn't in it. */
     take,
     endSession(session: string) {
