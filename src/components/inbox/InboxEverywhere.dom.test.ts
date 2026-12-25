@@ -281,3 +281,15 @@ describe("a place's inbox in the panel", () => {
     expect(document.querySelector("[data-inbox-pin]")!.getAttribute("aria-label")).toBe("Unpin");
   });
 });
+  it("moves an idle conversation whose news was unread from Active to Finished once the line is read", async () => {
+    setAdvancedMode(true);
+    const calm = { threadId: "eli-calm", title: "Calm work", createdAt: 1 };
+    const line = { ...news, id: "line-calm", origin: { botId: "eli", threadId: "eli-calm", title: "Calm work", messageId: "line-calm" } };
+    const bots = [bot({ tasks: [calm] as Bot["tasks"] })];
+    await panel([line], bots);
+    expect(document.querySelector<HTMLElement>("[data-inbox-active]")!.textContent).toContain("Calm work");
+    await panel([{ ...line, unread: false }], bots);
+    expect(document.querySelector<HTMLElement>("[data-inbox-active]")!.textContent).not.toContain("Calm work");
+    expect(document.querySelector<HTMLElement>("[data-inbox-finished]")!.textContent).toContain("Calm work");
+  });
+});
