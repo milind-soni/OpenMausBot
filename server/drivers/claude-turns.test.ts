@@ -871,7 +871,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await expect(abandoned).resolves.toBeNull();
     // The CLI answers the abandoned read first, then these two.
     for (let read = 0; read < 2; read++) await expect(fx.instance.adapter.contextBreakdown!(threadId)).resolves.toMatchObject({ tokens: 4100, window: 200000 });
-    flushNativeLog(threadId);
+    await flushNativeLog(threadId);
     const nativeLog = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8");
     expect(nativeLog).toContain('"type":"result"');
     expect(nativeLog).not.toMatch(/control_re(quest|sponse)|context-usage|get_context_usage/);

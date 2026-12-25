@@ -204,7 +204,7 @@ export class EventBus {
     this.enqueue(event);
     this.deliver(event);
     if (!isTerminalEvent(event)) return;
-    flushNativeLog(event.threadId);
+    void flushNativeLog(event.threadId);
     void this.flushDisk();
   }
 
@@ -309,7 +309,7 @@ export class EventBus {
       const payload = lines.join("\n") + "\n";
       await this.appendLog(file, payload, { mode: 0o600 });
       if (warning) this.pendingLogWarnings.delete(threadId);
-      capThreadLog(file, currentThreadLogCap(), Buffer.byteLength(payload));
+      await capThreadLog(file, currentThreadLogCap(), Buffer.byteLength(payload));
     } catch (error) {
       forgetThreadLogSize(file);
       this.noteDiskFailure(events[0], error);

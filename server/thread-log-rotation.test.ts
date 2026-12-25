@@ -41,29 +41,29 @@ describe("thread log rotation", () => {
   });
   afterEach(() => bindThreadLogCapProvider(() => null));
 
-  it("is off until a cap is configured", () => {
+  it("is off until a cap is configured", async () => {
     writeLines(EVENTS_DIR, 50);
     const file = join(EVENTS_DIR, `${THREAD}.ndjson`);
     const before = readFileSync(file, "utf8");
     expect(currentThreadLogCap()).toBeNull();
-    capThreadLog(file, null);
-    capThreadLog(join(EVENTS_DIR, "missing.ndjson"), 100);
+    await capThreadLog(file, null);
+    await capThreadLog(join(EVENTS_DIR, "missing.ndjson"), 100);
     expect(readFileSync(file, "utf8")).toBe(before);
   });
 
-  it("leaves a log at or under the cap untouched", () => {
+  it("leaves a log at or under the cap untouched", async () => {
     writeLines(EVENTS_DIR, 3);
     const file = join(EVENTS_DIR, `${THREAD}.ndjson`);
     const before = readFileSync(file, "utf8");
-    capThreadLog(file, before.length);
+    await capThreadLog(file, before.length);
     expect(readFileSync(file, "utf8")).toBe(before);
   });
 
-  it("trims an over-cap log to the newest half on line boundaries", () => {
+  it("trims an over-cap log to the newest half on line boundaries", async () => {
     writeLines(EVENTS_DIR, 80);
     const file = join(EVENTS_DIR, `${THREAD}.ndjson`);
     const original = linesOf(EVENTS_DIR);
-    capThreadLog(file, 2000);
+    await capThreadLog(file, 2000);
     const kept = linesOf(EVENTS_DIR);
     expect(statSync(file).size).toBeLessThanOrEqual(2000);
     expect(kept.length).toBeGreaterThan(0);
@@ -71,10 +71,10 @@ describe("thread log rotation", () => {
     expect(original.slice(-kept.length)).toEqual(kept);
   });
 
-  it("keeps the inspector tail working across a mid-turn rotation", () => {
+  it("keeps the inspector tail working across a mid-turn rotation", async () => {
     writeLines(EVENTS_DIR, 120);
     const file = join(EVENTS_DIR, `${THREAD}.ndjson`);
-    capThreadLog(file, 2000);
+    await capThreadLog(file, 2000);
     appendFileSync(file, log(1000) + log(1001));
     const linesNow = linesOf(EVENTS_DIR);
     const page = readThreadEvents({ eventsDir: EVENTS_DIR, nativeDir: NATIVE_DIR, threadId: THREAD, limit: 5 });
@@ -84,10 +84,10 @@ describe("thread log rotation", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("leaves one file, so delete and retention cleanup cannot orphan a fragment", () => {
+  it("leaves one file, so delete and retention cleanup cannot orphan a fragment", async () => {
     writeLines(EVENTS_DIR, 40);
     const file = join(EVENTS_DIR, `${THREAD}.ndjson`);
-    capThreadLog(file, 500);
+    await capThreadLog(file, 500);
     expect(readdirSync(EVENTS_DIR)).toEqual([`${THREAD}.ndjson`]);
     unlinkSync(file);
     expect(readdirSync(EVENTS_DIR)).toEqual([]);
@@ -107,11 +107,11 @@ describe("thread log rotation", () => {
     expect(readFileSync(file, "utf8")).not.toContain('"eventId":"ev-0"');
   });
 
-  it("the native tee caps its log after appending", () => {
+  it("the native tee caps its log after appending", async () => {
     bindThreadLogCapProvider(() => 400);
     for (let i = 0; i < 12; i++) {
       appendNative(THREAD, { dir: "in", source: "test", msg: { i } });
-      flushNativeLog(THREAD);
+      await flushNativeLog(THREAD);
     }
     const file = join(NATIVE_DIR, `${THREAD}.ndjson`);
     const lines = linesOf(NATIVE_DIR);
@@ -122,16 +122,16 @@ describe("thread log rotation", () => {
     expect(readFileSync(file, "utf8")).not.toContain('"i":0,');
   });
 
-  it("tracks appended bytes without redundant stat calls until the cap is crossed", () => {
+  it("tracks appended bytes without redundant stat calls until the cap is crossed", async () => {
     const file = join(EVENTS_DIR, `${THREAD}-tracked.ndjson`);
     const chunk = log(0);
     writeFileSync(file, chunk);
     forgetThreadLogSize(file);
-    capThreadLog(file, 400, Buffer.byteLength(chunk));
+    await capThreadLog(file, 400, Buffer.byteLength(chunk));
     for (let i = 1; i < 12; i++) {
       const next = log(i);
       appendFileSync(file, next);
-      capThreadLog(file, 400, Buffer.byteLength(next));
+      await capThreadLog(file, 400, Buffer.byteLength(next));
     }
     expect(statSync(file).size).toBeLessThanOrEqual(400);
     expect(readFileSync(file, "utf8")).toContain('"ev-11"');

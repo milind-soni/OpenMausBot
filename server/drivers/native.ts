@@ -1,6 +1,7 @@
 // Tees every provider-native message beside the canonical stream, so protocol drift shows up in a diff. Lines are held
 // per thread and appended together every FLUSH_MS, when a caller flushes, and at exit.
 import { appendFileSync } from "node:fs";
+import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { NATIVE_DIR } from "../config.ts";
@@ -78,31 +79,46 @@ export function appendNative(threadId: string, entry: { dir: "in" | "out"; sourc
   else held.set(threadId, [line]);
   heldChars += line.length;
   // What OpenMausBot sent is a few lines a turn, and the line a bug report most needs: it lands at once.
-  if (entry.dir === "out") flushNativeLog(threadId);
-  else if (heldChars >= MAX_HELD_CHARS) flushNativeLogs();
+  if (entry.dir === "out") void flushNativeLog(threadId);
+  else if (heldChars >= MAX_HELD_CHARS) void flushNativeLogs();
   else if (!timer) {
-    timer = setTimeout(flushNativeLogs, FLUSH_MS);
+    timer = setTimeout(() => void flushNativeLogs(), FLUSH_MS);
     timer.unref?.();
   }
 }
 
-export function flushNativeLog(threadId: string): void {
-  const lines = take(threadId);
-  if (!lines) return;
+// Writes chain per file, so a thread's lines keep their order and a stalled log target queues on libuv's
+// thread pool instead of freezing the server's event loop.
+const writes = new Map<string, Promise<void>>();
+
+/** Resolves once every line queued for this thread so far is durable; the write itself runs off the event loop. */
+export function flushNativeLog(threadId: string): Promise<void> {
   const file = join(NATIVE_DIR, `${threadId}.ndjson`);
-  try {
+  const lines = take(threadId);
+  if (lines) {
     const payload = lines.join("");
-    appendFileSync(file, payload, { mode: 0o600 });
-    capThreadLog(file, currentThreadLogCap(), Buffer.byteLength(payload));
-  } catch {
-    forgetThreadLogSize(file);
+    const write = (writes.get(file) ?? Promise.resolve())
+      .then(async () => {
+        try {
+          await appendFile(file, payload, { mode: 0o600 });
+          await capThreadLog(file, currentThreadLogCap(), Buffer.byteLength(payload));
+        } catch {
+          forgetThreadLogSize(file);
+        }
+      })
+      .finally(() => {
+        if (writes.get(file) === write) writes.delete(file);
+      });
+    writes.set(file, write);
   }
+  return writes.get(file) ?? Promise.resolve();
 }
 
-export function flushNativeLogs(): void {
+export function flushNativeLogs(): Promise<void> {
   if (timer) clearTimeout(timer);
   timer = null;
-  for (const threadId of Array.from(held.keys())) flushNativeLog(threadId);
+  for (const threadId of Array.from(held.keys())) void flushNativeLog(threadId);
+  return Promise.all(writes.values()).then(() => undefined);
 }
 
 /** A deleted thread's held lines are dropped, so a later flush cannot recreate its log. */
@@ -118,4 +134,17 @@ function take(threadId: string): string[] | undefined {
   return lines;
 }
 
-process.once("exit", flushNativeLogs);
+// 'exit' runs no asynchronous work, so lines still held at shutdown go out with one synchronous append;
+// the size cap resumes on the next run's first flush.
+process.once("exit", () => {
+  for (const threadId of Array.from(held.keys())) {
+    const lines = take(threadId);
+    if (!lines) continue;
+    const file = join(NATIVE_DIR, `${threadId}.ndjson`);
+    try {
+      appendFileSync(file, lines.join(""), { mode: 0o600 });
+    } catch {
+      forgetThreadLogSize(file);
+    }
+  }
+});

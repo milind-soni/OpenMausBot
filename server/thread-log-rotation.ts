@@ -1,5 +1,7 @@
 // Opt-in size cap for per-thread NDJSON logs: keep the newest half, cut on a line boundary, same filename.
-import { closeSync, fstatSync, openSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+// Asynchronous throughout: the log target can be a stalled or unreachable filesystem, and a synchronous
+// stat or open of it would freeze the server's event loop (a symlinked file on a hung external volume did).
+import { open, rename, rm, stat } from "node:fs/promises";
 
 /** Where no limit is set, each conversation's event log is still trimmed (to its newest half) past this: one runaway
  * conversation, or hundreds of long ones across many bots, cannot fill the disk. Transcripts are never trimmed. */
@@ -28,7 +30,7 @@ export function forgetThreadLogSize(file: string): void {
   knownSizes.delete(file);
 }
 
-export function capThreadLog(file: string, maxBytes: number | null, appendedBytes?: number): void {
+export async function capThreadLog(file: string, maxBytes: number | null, appendedBytes?: number): Promise<void> {
   if (typeof maxBytes !== "number" || !Number.isFinite(maxBytes) || maxBytes <= 0) return forgetThreadLogSize(file);
   if (typeof appendedBytes === "number" && appendedBytes >= 0) {
     const cached = knownSizes.get(file);
@@ -42,7 +44,7 @@ export function capThreadLog(file: string, maxBytes: number | null, appendedByte
   }
   let size: number;
   try {
-    size = statSync(file).size;
+    size = (await stat(file)).size;
   } catch {
     knownSizes.delete(file);
     return;
@@ -52,52 +54,52 @@ export function capThreadLog(file: string, maxBytes: number | null, appendedByte
     knownSizes.set(file, size);
     return;
   }
-  trimToTail(file, Math.max(1, Math.floor(maxBytes / 2)));
+  await trimToTail(file, Math.max(1, Math.floor(maxBytes / 2)));
   try {
     if (knownSizes.size >= 4096) knownSizes.clear();
-    knownSizes.set(file, statSync(file).size);
+    knownSizes.set(file, (await stat(file)).size);
   } catch {
     knownSizes.delete(file);
   }
 }
 
-function trimToTail(file: string, keepBytes: number): void {
+async function trimToTail(file: string, keepBytes: number): Promise<void> {
   const staging = `${file}.trim`;
   try {
-    const source = openSync(file, "r");
+    const source = await open(file, "r");
     try {
-      const size = fstatSync(source).size;
+      const size = (await source.stat()).size;
       const start = Math.max(0, size - keepBytes);
       const window = Buffer.allocUnsafe(size - start);
-      // readSync may return fewer bytes than asked; zero means the file shrank, so leave it.
+      // A read may return fewer bytes than asked; zero means the file shrank, so leave it.
       let filled = 0;
       while (filled < window.length) {
-        const count = readSync(source, window, filled, window.length - filled, start + filled);
-        if (count === 0) return;
-        filled += count;
+        const { bytesRead } = await source.read(window, filled, window.length - filled, start + filled);
+        if (bytesRead === 0) return;
+        filled += bytesRead;
       }
       // Start on a record boundary; a window with no newline is one oversized record, so leave the file alone.
       const firstNewline = window.indexOf(0x0a);
       if (firstNewline === -1 || firstNewline + 1 >= window.length) return;
-      const target = openSync(staging, "w", 0o600);
+      const target = await open(staging, "w", 0o600);
       try {
-        // writeSync can stop short too; zero progress is a failure.
+        // A write can stop short too; zero progress is a failure.
         let written = firstNewline + 1;
         while (written < window.length) {
-          const count = writeSync(target, window, written, window.length - written);
-          if (count === 0) throw new Error(`no progress writing ${staging}`);
-          written += count;
+          const { bytesWritten } = await target.write(window, written, window.length - written);
+          if (bytesWritten === 0) throw new Error(`no progress writing ${staging}`);
+          written += bytesWritten;
         }
       } finally {
-        closeSync(target);
+        await target.close();
       }
     } finally {
-      closeSync(source);
+      await source.close();
     }
-    renameSync(staging, file);
+    await rename(staging, file);
   } catch {
     try {
-      rmSync(staging, { force: true });
+      await rm(staging, { force: true });
     } catch {
     }
   }
