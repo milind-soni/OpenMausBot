@@ -90,6 +90,7 @@ function fixture({
   mounts = false,
   publicPorts = false,
   loopbackPort = null,
+  serverVersion = "28.5.2",
   publishAllPorts = false,
   deviceRequests = false,
   networkMode = "default",
@@ -119,6 +120,7 @@ function fixture({
   mounts?: boolean;
   publicPorts?: boolean;
   loopbackPort?: number | null;
+  serverVersion?: string;
   publishAllPorts?: boolean;
   deviceRequests?: boolean;
   networkMode?: string;
@@ -248,6 +250,7 @@ function fixture({
       return { stdout: "{}\n", stderr: "" };
     }
     if (command === "pull") return { stdout: "pulled\n", stderr: "" };
+    if (command === "version") return { stdout: `${serverVersion}\n`, stderr: "" };
     if (command === "build") {
       state.image = true;
       state.imageLabelsMatch = true;
@@ -521,6 +524,12 @@ describe("VPS computer", () => {
     expect(run.slice(run.indexOf("-p"), run.indexOf("-p") + 2)).toEqual(["-p", "127.0.0.1::6901"]);
     const build = provision.calls.find(({ args }) => args[2] === "build");
     expect(build?.args.slice(2)).toEqual(["build", "--force-rm", "-t", VPS_IMAGE, "-"]);
+  });
+
+  it.each(["27.5.1", "20.10.24+dfsg1", "5.4.0", ""])("publishes no port on Docker %s, where a loopback port may reach the VPS's network", async (serverVersion) => {
+    const old = fixture({ image: false, container: false, serverVersion });
+    expect((await vpsComputerAction("provision", CONFIG, BOT_ID, old.runner)).ready).toBe(true);
+    expect(old.calls.find(({ args }) => args[2] === "run")!.args).not.toContain("-p");
   });
 
   it("uses the image id produced by a rebuild", async () => {
@@ -1336,7 +1345,7 @@ describe("remote desktop tunnel ownership", () => {
     });
     try {
       await expect(vpsComputerJoin(CONFIG, BOT_ID, fixture().runner, true))
-        .rejects.toThrow(/administratively prohibited.*recreate/i);
+        .rejects.toThrow(/administratively prohibited.*create it again/i);
     } finally {
       closeAllVpsDesktopTunnels();
       for (const child of children) if (!child.killed) child.kill();

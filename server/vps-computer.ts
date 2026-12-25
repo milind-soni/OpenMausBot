@@ -164,7 +164,7 @@ export function vpsDockerArgs(alias: string, args: string[]): string[] {
   return ["-H", `ssh://${alias}`, ...args];
 }
 
-/** SSH forwards one local loopback port to noVNC on remote loopback (preferred) or a legacy container's private IP. */
+/** SSH forwards one local loopback port to noVNC: on the VPS's loopback when the container publishes it there, else on the container's private address. */
 export function vpsSshTunnelArgs(
   alias: string,
   localPort: number,
@@ -738,11 +738,18 @@ export async function listManagedVpsComputers(
   return { configured: true, available: scans.every((scan) => scan.available), vpsAliases: scanning, problem, instances, ...(unreachable ? { unreachable } : {}) };
 }
 
+/** Before 28.0.0, Docker lets other machines on the VPS's network segment reach a port published on its 127.0.0.1. */
+async function loopbackPortsStayLocal(run: (args: string[], timeoutMs?: number) => Promise<{ stdout: string }>): Promise<boolean> {
+  try { return Number.parseInt((await run(["version", "--format", "{{.Server.Version}}"], 20_000)).stdout, 10) >= 28; }
+  catch { return false; }
+}
+
 export function vpsContainerRunArgs(
   containerName: string,
   imageRef = VPS_IMAGE,
   viewerSecret = randomBytes(18).toString("base64url"),
   resources: DesktopResources = DEFAULT_DESKTOP_RESOURCES,
+  publishViewer = false,
 ): string[] {
   if (!CONTAINER_NAME.test(containerName) || (imageRef !== VPS_IMAGE && !IMAGE_ID.test(imageRef))) {
     throw new Error("invalid managed VPS container or image reference");
@@ -773,8 +780,7 @@ export function vpsContainerRunArgs(
     "--pids-limit", String(PIDS_LIMIT),
     "--network",
     "bridge",
-    "-p",
-    `127.0.0.1::${INTERNAL_VIEWER_PORT}`,
+    ...(publishViewer ? ["-p", `127.0.0.1::${INTERNAL_VIEWER_PORT}`] : []),
     "--ipc",
     "private",
     "--cgroupns",
@@ -1006,7 +1012,7 @@ export async function vpsComputerAction(
             imageRef = (await computeVpsComputerStatus(cfg, botId, runner)).image_id;
           }
           if (!imageRef) throw Object.assign(new Error("The prepared VPS image could not be identified"), { status: 409 });
-          await run(vpsContainerRunArgs(before.container_name, imageRef, undefined, vpsResources(cfg)));
+          await run(vpsContainerRunArgs(before.container_name, imageRef, undefined, vpsResources(cfg), await loopbackPortsStayLocal(run)));
         } else {
           assertUsableContainer(before);
           if (before.container === "stopped") {
@@ -1152,7 +1158,7 @@ async function startDesktopTunnel(cfg: AppConfig, botId: string, alias: string, 
     stderr = `${stderr}${chunk}`.slice(-1000);
     if (!started && !failure && isForwardRefusal(stderr)) {
       failure = connection.targetHost !== "127.0.0.1"
-        ? `${stderr.trim()} — recreate this VPS desktop container so it publishes its viewer on loopback`
+        ? `${stderr.trim()}. This VPS only lets SSH forward to 127.0.0.1. With Docker 28 or newer on it, remove this desktop and create it again (this deletes the files in it) to watch it live.`
         : stderr.trim();
       stopGroup(child);
     }
