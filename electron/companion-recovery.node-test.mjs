@@ -1,6 +1,7 @@
 // The phone link after its companion process dies, through the app's own wiring: companion.mjs as it is, the start, stop
 // and recovery parts of main.mjs, and a stand-in for the process, so nothing listens and nothing waits for real.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { registerHooks } from "node:module";
@@ -21,21 +22,31 @@ const children = [];
 const alive = () => children.filter((child) => !child.gone).length;
 /** False: a new one answers once and dies. */
 let comesUp = true;
-function fork() {
+/** A real process behind the next stand-in, which ignores being asked to end and only goes when that process does. */
+let stuck = null;
+function fork(_entry, _args, { env }) {
   const child = Object.assign(new EventEmitter(), {
-    pid: 1_000 + children.length,
+    pid: stuck?.pid ?? 1_000 + children.length,
     gone: false,
-    postMessage() {},
+    /** What it was forked with; a routes call that arrives changes it. As in the app, an empty variable never
+     * arrives, and a companion without one opens Same Wi-Fi. */
+    routes: env.OMB_COMPANION_ROUTES || "wifi",
+    e2e: null,
+    postMessage(message) {
+      if (message.type === "e2e") child.e2e = message;
+    },
     die(code = 134) {
       if (child.gone) return;
       child.gone = true;
       child.emit("exit", code);
     },
     kill() {
-      setImmediate(() => child.die(0));
+      if (child.pid !== stuck?.pid) setImmediate(() => child.die(0));
     },
   });
+  stuck?.once("exit", () => child.die(null));
   children.push(child);
+  setImmediate(() => child.emit("spawn"));
   if (!comesUp) queueMicrotask(() => child.die(1));
   return child;
 }
@@ -53,11 +64,21 @@ registerHooks({
 });
 /** What the control port waits for before it answers: a new process that is still coming up. */
 let ready = Promise.resolve();
+/** How many routes calls in a row fail. */
+let routesFail = 0;
 /** The control port of whichever stand-in is alive. */
-globalThis.fetch = async () => {
+globalThis.fetch = async (url, { method, body }) => {
   const child = children.findLast((each) => !each.gone);
   await ready;
   if (!child) throw new Error("refused");
+  if (method === "PUT" && url.endsWith("/routes")) {
+    if (routesFail > 0) {
+      routesFail -= 1;
+      throw new Error("timed out");
+    }
+    const { wifi, tailscale } = JSON.parse(body);
+    child.routes = [wifi && "wifi", tailscale && "tailscale"].filter(Boolean).join(",") || "none";
+  }
   return { ok: true, status: 200, json: async () => ({ pid: child.pid, devices: [], connectedDeviceIds: [], pairing: null }) };
 };
 const companion = await import("./companion.mjs");
@@ -82,6 +103,7 @@ async function launch(routes = { wifi: true, relay: true, https: true }) {
   for (const child of children.splice(0)) child.die(0);
   await companion.stopCompanion();
   comesUp = true;
+  routesFail = 0;
   for (const route of ["wifi", "relay", "tailscale", "https"]) await companion.rememberCompanionRoute(route, routes[route] === true);
   companion.rememberCompanionKeepAwake(true);
   const seen = { awake: false, relay: 0, hosted: [], hostedStops: 0, logs: [], delays: [] };
@@ -285,4 +307,97 @@ test("signed out, with no relay or hosted address, the local routes still come b
   assert.deepEqual([alive(), seen.awake], [1, true]);
   const { routes } = await app.desktopCompanionState();
   assert.deepEqual([routes.wifi.on, routes.tailscale.on, routes.relay.on, routes.https.on], [true, true, false, false]);
+});
+
+/** Runs `begin` with the new process still coming up, `change` meanwhile, and then lets it answer. */
+async function whileStarting(begin, change) {
+  let up;
+  ready = new Promise((resolve) => (up = resolve));
+  const started = begin();
+  for (let i = 0; i < 3; i++) await settle();
+  try {
+    await change();
+  } finally {
+    up();
+  }
+  await started;
+}
+/** Two ways a companion starts with ways in already on. */
+const STARTS = {
+  "a restart after a crash": async ({ crash, elapse }) => {
+    await crash();
+    return elapse;
+  },
+  "a start by hand": async ({ app }) => {
+    await app.stopDesktopCompanion({ remember: false });
+    return () => app.startDesktopCompanion({ waitForHosted: false, remember: false });
+  },
+};
+/** Main's own: the relay's configuration follows the Anywhere switch, and reaches a running companion only. */
+const relayMessage = () => ({ type: "e2e", relay: companion.companionRouteOn("relay") });
+
+for (const [name, prepare] of Object.entries(STARTS)) {
+  test(`${name}: ways in switched off while it comes up are off in the new companion`, async (t) => {
+    companion.setCompanionE2EHooks({ initialMessage: relayMessage });
+    t.after(() => companion.setCompanionE2EHooks({ initialMessage: () => null }));
+    const run = await launch({ wifi: true, tailscale: true, relay: true });
+    const begin = await prepare(run);
+    await whileStarting(begin, async () => {
+      assert.deepEqual([children.at(-1).routes, children.at(-1).e2e.relay], ["wifi,tailscale", true]);
+      await companion.rememberCompanionRoute("wifi", false);
+      await companion.rememberCompanionRoute("relay", false);
+    });
+    assert.deepEqual([children.length, alive(), children.at(-1).routes, children.at(-1).e2e.relay], [2, 1, "tailscale", false]);
+  });
+
+  test(`${name}: a companion that cannot be told a way in is off is ended, and the next one has it off`, async () => {
+    const run = await launch({ wifi: true, tailscale: true });
+    const begin = await prepare(run);
+    await whileStarting(begin, async () => {
+      await companion.rememberCompanionRoute("wifi", false);
+      routesFail = Infinity;
+    });
+    for (const until = Date.now() + 20_000; alive() && Date.now() < until; ) await settle();
+    await settle();
+    assert.deepEqual([children.length, alive(), run.waiting()], [2, 0, true], "nothing keeps the route open");
+    await run.elapse();
+    assert.deepEqual([children.length, alive(), children.at(-1).routes], [3, 1, "tailscale"]);
+  });
+}
+
+test("a companion started with only Anywhere on does not open Same Wi-Fi, by hand or after a crash", async () => {
+  const { crash, elapse } = await launch({ relay: true });
+  assert.equal(children[0].routes, "none");
+  await crash();
+  await elapse();
+  assert.deepEqual([children.length, alive(), children[1].routes], [2, 1, "none"]);
+});
+
+test("a way in switched off on a running companion is off, even when telling it fails at first or for good", async () => {
+  await launch({ wifi: true, tailscale: true });
+  routesFail = 2;
+  await companion.rememberCompanionRoute("wifi", false);
+  assert.deepEqual([children.length, alive(), children[0].routes], [1, 1, "tailscale"]);
+  routesFail = Infinity;
+  await companion.rememberCompanionRoute("tailscale", false);
+  assert.equal(alive(), 0);
+});
+
+test("a companion that cannot be told a way in is on is left running", async () => {
+  await launch({ wifi: true });
+  routesFail = Infinity;
+  await companion.rememberCompanionRoute("tailscale", true, { name: "mac.tail.ts.net" });
+  assert.deepEqual([children.length, alive(), children[0].routes], [1, 1, "wifi"]);
+});
+
+test("a stuck companion that ignores the request to end is ended anyway", async (t) => {
+  stuck = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  t.after(() => {
+    stuck.kill("SIGKILL");
+    stuck = null;
+  });
+  await launch({ wifi: true, tailscale: true });
+  routesFail = Infinity;
+  await companion.rememberCompanionRoute("wifi", false);
+  assert.deepEqual([alive(), companion.companionRunning()], [0, false]);
 });
