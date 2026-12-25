@@ -24,6 +24,8 @@ export const PHONE_CONFIG = Object.freeze({
   imageGen: { set: "media", fields: { primary: imageSlot, fallback: imageSlot, provider: onlyNull, maxPerTurn: any, complexity: any } },
   videoGen: { set: "media", fields: { provider: any, model: any, maxPerTurn: any, dailyUsd: any } },
   hindsight: { set: "hindsight", fields: { enabled: bool } },
+  // The browser's proxy: an unauthenticated socks5://host:port or "" to clear it, so no secret travels; the phone asks first.
+  browserEngine: { set: "browser", fields: { egress: (value) => isRecord(value) && Object.keys(value).length === 1 && typeof value.proxy === "string" && (value.proxy === "" || /^socks5h?:\/\/[^\s/@]+:\d{1,5}$/.test(value.proxy)) } },
 });
 
 /** The API keys a paired phone may save, by config path. `credential`: the desktop's credential:set name for it.
@@ -63,6 +65,8 @@ export const PHONE_BOT_FIELDS = Object.freeze({
   computer: oneOf("cloud", "vm", "browser", "off"),
   cloudBackend: oneOf("box", "vps"),
   visibility: any, checkWork: any, memoryModel: any, cacheKeepWarm: any, maxThreads: any, mainThreadChoice: any,
+  // One of the browser profiles already set up on the computer, or null for the default.
+  browserProfile: (value) => value === null || typeof value === "string",
 });
 
 const KEYS_BY_SECTION = {};

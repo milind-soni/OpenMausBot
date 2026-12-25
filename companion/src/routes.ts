@@ -242,6 +242,18 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // The VPS servers' computers and their state, read-only. Adding a server needs an SSH key and removing a computer runs
   // docker over SSH, so both stay on the computer.
   { method: "GET", path: /^\/api\/computers\/vps$/ },
+  // A bot's cloud or VPS computer: start, sleep, reset (remove) and the cloud computer's restart or replace (phone-parity
+  // F9). The phone asks first in the desktop's words; the harness refuses a team computer, a busy lifecycle and a turn
+  // that is running. The Local VM's lifecycle stays on the computer.
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/computer\/(?:provision|sleep|remove|recovery)$/ },
+  // A set-aside cloud computer (Cloud): open its viewer, or take it back as the bot's own (the body names it to confirm).
+  { method: "POST", path: /^\/api\/computers\/boxes\/[\w-]{1,80}\/(?:open|take-back)$/ },
+  // Remote teammates: list, check, remove, and add one with its address and the other server's bot key. Security: the
+  // key goes only to the address typed with it, and the phone asks first in the desktop's words; no answer carries it.
+  { method: "GET", path: /^\/api\/remote-teammates$/ },
+  { method: "POST", path: /^\/api\/remote-teammates$/ },
+  { method: "POST", path: /^\/api\/remote-teammates\/[0-9a-f-]{36}\/check$/ },
+  { method: "DELETE", path: /^\/api\/remote-teammates\/[0-9a-f-]{36}$/ },
   // Image and video settings: the provider and model lists, and a key check that answers with a verdict only. The keys are
   // sent only to the provider's own address (or the custom address already saved); the choice is saved through PUT
   // /api/config, which takes only those fields from a paired device.

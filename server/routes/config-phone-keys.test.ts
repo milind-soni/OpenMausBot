@@ -43,7 +43,8 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
 
   it.each<Record<string, unknown>>([
     { signIn: { admins: ["a@b.c"] } },
-    { browserEngine: { egress: { proxy: "socks5://127.0.0.1:1080" } } },
+    // The browser proxy only without a password (F9), so no secret travels.
+    { browserEngine: { egress: { proxy: "socks5://user:pass@127.0.0.1:1080" } } },
     // A saved key never follows an address a phone chose, and no plain-http address on the computer's network.
     { openaiCompat: { url: "https://evil.test/v1" } },
     { openaiCompat: { key: "", url: "https://evil.test/v1" } },
@@ -69,6 +70,10 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
   ])("refuses anything else: %j", async (body) => {
     expect(await put(phone, body)).toEqual({ status: 403, body: { error: SENTENCE } });
     expect(await put(phone, body, "PATCH")).toEqual({ status: 403, body: { error: SENTENCE } });
+  });
+
+  it("lets an unauthenticated browser proxy past the guard", async () => {
+    expect((await put(phone, { browserEngine: { egress: { proxy: "socks5://127.0.0.1:1080" } } }))?.status).toBe(409);
   });
 });
 
