@@ -13,7 +13,8 @@ export interface ServerTurn {
   session: VerificationServer;
   /** A folder of the test's own, for its gate files. */
   dir: string;
-  /** False for what an earlier test's bots left, or still write, in the server's stores and the fake engine's evidence. */
+  /** False for what an earlier test's bots left, or still write, in the server's stores and the fake engine's evidence.
+   * A turn the server's own Chief takes counts for the test it happens in. */
   own(row: { botId: string }): boolean;
 }
 
@@ -29,7 +30,7 @@ export async function onOwnServer(launch: () => Promise<VerificationServer>, tes
 /** Returns the function that runs one test on the file's shared server, started by the first of them. */
 export function sharedServer(launch: () => Promise<VerificationServer>): (test: (turn: ServerTurn) => Promise<void>) => Promise<void> {
   const team = async (session: VerificationServer) => await request("/api/bots?messages=0", {}, session.info.url) as
-    { bots: Array<{ id: string }>; groups: Array<{ id: string }> };
+    { bots: Array<{ id: string; busy?: boolean }>; groups: Array<{ id: string }> };
   const start = async () => {
     const session = await launch();
     return { session, starter: (await team(session)).bots.map((bot) => bot.id), earlier: new Set<string>() };
@@ -54,10 +55,14 @@ export function sharedServer(launch: () => Promise<VerificationServer>): (test: 
       // The server deletes no room or bot that is still at work.
       const remove = (path: string) => vi.waitFor(() => request(path, { method: "DELETE" }, session.info.url), { timeout: 20_000 });
       for (const room of groups) await remove(`/api/groups/${room.id}`);
-      for (const bot of bots) {
+      for (const bot of bots.filter(({ id }) => !starter.includes(id))) {
         earlier.add(bot.id);
-        if (!starter.includes(bot.id)) await remove(`/api/bots/${bot.id}`);
+        await remove(`/api/bots/${bot.id}`);
       }
+      // What this test set the server's own bots to do ends before the next one.
+      await vi.waitFor(async () => {
+        if ((await team(session)).bots.some(({ busy }) => busy)) throw new Error("the server's own bot is still at work");
+      }, { timeout: 20_000 });
       free = server;
     } catch (error) {
       // What a failed test left behind must not fail the next one, nor its own retry.
