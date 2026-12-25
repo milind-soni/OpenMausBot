@@ -1,4 +1,5 @@
 // Several users of one embedded bot at once, on a real server whose AI is a stand-in the test answers for.
+import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -7,6 +8,7 @@ import { hostTimeout } from "./testing/host-timeout.ts";
 import { launchRestartableServer, type RestartableServer } from "./testing/restartable-server.ts";
 
 const PLACES = 3;
+const owner = randomBytes(32).toString("base64url");
 const patient = { timeout: hostTimeout(30_000), interval: 50 };
 
 /** An AI that holds every answer until `answer`, and remembers what it was asked. */
@@ -42,7 +44,7 @@ async function heldAi() {
 let ai: Awaited<ReturnType<typeof heldAi>>, server: RestartableServer, admin: ReturnType<typeof createAdminClient>;
 
 async function api(method: string, path: string, body?: object) {
-  const response = await fetch(server.url + path, { method, headers: { origin: server.url, "content-type": "application/json" }, body: body && JSON.stringify(body) });
+  const response = await fetch(server.url + path, { method, headers: { origin: server.url, "content-type": "application/json", "x-openmausbot-desktop-owner": owner }, body: body && JSON.stringify(body) });
   const value = await response.json() as any;
   expect(response.ok, `${path}: ${JSON.stringify(value)}`).toBe(true);
   return value;
@@ -68,7 +70,7 @@ async function bot(name: string) {
 
 beforeAll(async () => {
   ai = await heldAi();
-  server = await launchRestartableServer({ configure(config) {
+  server = await launchRestartableServer({ env: { ...process.env, OMB_TEST_DESKTOP_OWNER_TOKEN: owner }, configure(config) {
     config.instances.api = { driver: "openai-compat", displayName: "Stand-in", config: { url: ai.url, key: "sk-fixture", managedModels: ["stand-in"], localConcurrency: 16 } };
     config.threads = { maxConcurrentPerBot: PLACES };
   } });
@@ -93,6 +95,18 @@ it("answers eight users who write at the same moment, never more at once than th
   }
   for (const run of runs) await shop.status(run).toBe("completed");
   expect(shop.asked().sort()).toEqual(users);
+}, hostTimeout(90_000));
+
+it("keeps a message waiting while the server is held for an update, and starts it once the update is called off", async () => {
+  const yard = await bot("yard");
+  await expect.poll(() => api("POST", "/api/updates/hold", { by: "update-all" }), patient).toMatchObject({ held: true });
+  const waiting = await yard.send("Ann");
+  await new Promise(resolve => setTimeout(resolve, 700));
+  expect(await yard.client.get(waiting.id)).toMatchObject({ status: "starting" });
+  await api("DELETE", "/api/updates/hold", { by: "update-all" });
+  await expect.poll(() => ai.waiting(), patient).toBe(1);
+  ai.answer();
+  await yard.status(waiting).toBe("completed");
 }, hostTimeout(90_000));
 
 it("starts a waiting message after a change of AI keys cut off the answers before it", async () => {

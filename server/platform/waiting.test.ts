@@ -190,6 +190,7 @@ it("ends a message that waited too long as busy, for the backend and a session, 
 });
 
 it("never starts a message that was waiting when the server restarted, and says so", async () => {
+  const errors = vi.spyOn(console, "error");
   const f = await fixture();
   await f.send("bob", "bob 1");
   const waiting = await f.send("ann", "ann 1");
@@ -198,6 +199,7 @@ it("never starts a message that was waiting when the server restarted, and says 
   expect(await f.send("ann", "ann 1")).toMatchObject({ id: waiting.id, status: "failed", failure: "busy" });
   expect(f.started).toEqual(["bob 1"]);
   expect((await f.client.events()).events.filter(change => change.runId === waiting.id).map(change => change.status)).toEqual(["starting", "failed"]);
+  expect(errors).not.toHaveBeenCalled();
 });
 
 it.each<[string, (f: Fixture, session: string) => unknown]>([
@@ -223,13 +225,14 @@ it.each<[string, (f: Fixture, session: string) => unknown]>([
   expect(f.started).toEqual(["bob 1"]);
 });
 
-it("still starts a message whose session has only run out", async () => {
+it("still starts a message whose session has only run out, or after another session was revoked", async () => {
   const f = await fixture();
-  const { user } = await f.session("ann");
+  const { user } = await f.session("ann"), other = await f.session("ann");
   await f.send("bob", "bob 1");
   const waiting = await user.send({ message: "ann 1" }, { idempotencyKey: "ann-1" });
   f.tick(31_000);
   await expect(user.get(waiting.id)).rejects.toMatchObject({ status: 401 });
+  await f.client.revokeSession(other.id);
   f.finish();
   await status(f, waiting).toBe("running");
 });
