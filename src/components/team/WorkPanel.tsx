@@ -14,6 +14,7 @@ import { useStoreRef } from "@/state/store-ref";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import type { BoardItem } from "../../../shared/board";
 import { sidePanelCls, useSidePanelLeave } from "../bot-panel/side-panel";
+import { EmptyList } from "./ListPage";
 import { COLUMN_ROW, FIELD, GROUP_LABEL, PRIMARY_BUTTON, ROUND_BUTTON, STOPPED_LINE } from "./look";
 import { TeamHeader } from "./TeamHeader";
 import { TeamLimit } from "./TeamLimit";
@@ -32,13 +33,6 @@ function WorkList({ lists, words, onOpen }: { lists: ReturnType<typeof workLists
   const found = (items: BoardItem[]) => needle ? items.filter((item) => [item.title, workHolder(item, words), item.createdBy.name].join(" ").toLowerCase().includes(needle)) : items;
   const mine = found(lists.mine), open = found(lists.open), done = found(lists.finished);
   const rows = (items: BoardItem[]) => items.map((item) => <WorkRow key={item.threadId} item={item} facts={<WorkFacts item={item} words={words} />} onOpen={() => onOpen(item.threadId)} />);
-  if (!count) return (
-    <div data-work-empty="" className="flex flex-col items-center px-6 pt-24 text-center">
-      <p className="text-[17px] font-medium leading-6 text-ink">{t("home.empty")}</p>
-      <p className="mt-1 text-pretty text-[14px] leading-5 text-ink-tertiary">{t("inbox.work.emptyLine")}</p>
-      <button type="button" className={cn(PRIMARY_BUTTON, "mt-5")} onClick={() => openInboxWork({ text: "" })}>{t("home.new")}</button>
-    </div>
-  );
   return (
     <div className="flex flex-col gap-6">
       {count >= SEARCH_FROM && <input type="search" dir="auto" className={cn(FIELD, "mx-[9px] w-auto touch:text-[16px]")} value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t("home.search")} placeholder={t("home.search")} />}
@@ -72,6 +66,7 @@ export function WorkPanel({ overlay = false }: { overlay?: boolean }) {
   const form = view?.text !== undefined, threadId = form ? undefined : view?.threadId;
   const item = threadId ? work.byThread.get(threadId) : undefined, deep = form || Boolean(threadId);
   const place = `${view?.id ?? 0}:${moving ? "move" : ""}`;
+  const lists = deep || !work.you ? null : workLists(work.byThread.values(), work.you, shared), empty = lists !== null && !Object.values(lists).some((items) => items.length);
 
   useEffect(() => { setMoving(null); making.clear(); }, [view?.id]);
   useLayoutEffect(() => { if (!aside.current?.contains(document.activeElement)) opener.current = document.activeElement; }, []);
@@ -111,19 +106,20 @@ export function WorkPanel({ overlay = false }: { overlay?: boolean }) {
       <TeamHeader
         start={deep && <button type="button" data-work-back="" onClick={back} aria-label={t("home.back")} title={t("home.back")} className={ROUND_BUTTON}><ChevronLeft size={18} aria-hidden="true" className="-ms-0.5 rtl:-scale-x-100" /></button>}
         end={<>
-          {!deep && <button type="button" data-work-new="" onClick={() => openInboxWork({ text: "" })} aria-label={t("home.new")} title={t("home.new")} className={ROUND_BUTTON}><Plus size={18} aria-hidden="true" /></button>}
+          {lists && !empty && <button type="button" data-work-new="" onClick={() => openInboxWork({ text: "" })} aria-label={t("home.new")} title={t("home.new")} className={ROUND_BUTTON}><Plus size={18} aria-hidden="true" /></button>}
           <button type="button" onClick={closeInbox} aria-label={t("common.close")} title={t("common.close")} className={ROUND_BUTTON}><X size={16} aria-hidden="true" /></button>
         </>}>
         <h2 className="truncate text-[15px] leading-5 text-ink">{title}</h2>
       </TeamHeader>
-      <div ref={scroller} key={place} className="@container relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-6">
+      <div ref={scroller} key={place} className={cn("@container relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2", empty ? "flex flex-col pb-16 pt-4" : "pb-6")}>
         {work.failed ? <div role="alert" className="px-[9px] pt-2 text-[14px] leading-5 text-ink-secondary"><p>{t("home.failed")}</p><button type="button" onClick={readTeamWorkAgain} className={cn(PRIMARY_BUTTON, "mt-3")}>{t("home.retry")}</button></div>
           : !work.you ? <p role="status" className="px-[9px] pt-2 text-[14px] leading-5 text-ink-tertiary">{t("home.loading")}</p>
             : form ? <WorkForm text={view?.text} groupId={view?.groupId} change={making} onMade={(made) => open(made.threadId)} />
               : moving ? <WorkReassign item={work.byThread.get(moving.threadId) ?? moving} change={making} onDone={() => setMoving(null)} />
                 : item ? <WorkItem key={item.threadId} item={item} words={words} onOpen={open} onReassign={() => setMoving(item)} onTalk={() => talk(item)} />
                   : threadId ? <p className="px-[9px] pt-2 text-[14px] leading-5 text-ink-tertiary">{t("home.unavailable")}</p>
-                    : <WorkList lists={workLists(work.byThread.values(), work.you, shared)} words={words} onOpen={open} />}
+                    : empty ? <EmptyList line={t("home.empty")}><button type="button" className={PRIMARY_BUTTON} onClick={() => openInboxWork({ text: "" })}>{t("home.new")}</button></EmptyList>
+                      : lists && <WorkList lists={lists} words={words} onOpen={open} />}
         {(form || moving) && making.problem && <p role="alert" className="px-[9px] pt-3 text-[14px] leading-5 text-danger">{making.problem}</p>}
       </div>
     </aside>

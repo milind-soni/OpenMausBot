@@ -19,6 +19,7 @@ const { setTeamPeople } = await import("@/state/team-people");
 const { readTeamWorkAgain } = await import("./work-store");
 const { publishMissedFrames } = await import("@/lib/live-events");
 const { WorkKeeper } = await import("@/testing/work-keeper");
+const { TOUCH_SCREEN } = await import("@/lib/use-media-query");
 const { WorkPanel } = await import("./WorkPanel");
 const { WorkText } = await import("../WorkText");
 
@@ -74,8 +75,14 @@ describe("the Work column", () => {
     await show([{ ...base, state: "done" }]);
     await draw({ config });
     expect(q("[data-team-limit-line]")).toBeNull();
-    await show([base]);
-    expect(q("[data-team-limit-line]")!.textContent).toBe("The team's limit is reached. Bots start again on Jan 1. An admin can raise it.");
+    await show([base, { ...base, threadId: "b", title: "Check the logs", forPerson: undefined, handoff: undefined, forBotId: "scout" }]);
+    const line = "The team's limit is reached. Bots start again on Jan 1. An admin can raise it.";
+    expect(q("[data-team-limit-line]")!.textContent).toBe(line);
+    await open({ threadId: "b" });
+    expect(q("[data-team-limit-line]")!.textContent, "a bot has it next").toBe(line);
+    await open({ threadId: "a" });
+    expect(q("[data-team-limit-line]"), "a person does it").toBeNull();
+    await open();
     const me = { email: "me", name: "Ada", role: "admin", you: true as const };
     await act(async () => setTeamPeople({ people: [me], me, admin: true, needsYou: [] }));
     await press("Raise it");
@@ -92,6 +99,21 @@ describe("the Work column", () => {
     expect(document.activeElement).toBe(q('[data-work-row="a"]'));
     await escape();
     expect(currentInboxPanel().open).toBe(false);
+  });
+
+  it("starts with one line and one way to make work, and has another in its header once there is some", async () => {
+    await show([]);
+    expect(q("[data-work-panel]")!.textContent).toBe("WorkNo work here yetNew work");
+    expect(q("[data-work-new]")).toBeNull();
+    await show([base]);
+    expect(q("[data-work-new]")).not.toBeNull();
+  });
+
+  it("shows whoever opens a piece the rest of what was asked", async () => {
+    await show([{ ...base, details: "Friday 10:00\nhttps://acme.test/brief" }]);
+    expect(q('[data-work-row="a"]')!.textContent).not.toContain("Friday");
+    await open({ threadId: "a" });
+    expect(q("[data-work-item]")!.textContent).toContain("Friday 10:00\nhttps://acme.test/brief");
   });
 
   it("gives the one it is for the hand-in, and nobody else a button they can't use", async () => {
@@ -188,16 +210,38 @@ describe("the Work column", () => {
     expect(document.activeElement).toBe(from);
   });
 
-  it("keeps the focus in the item when its button goes with the answer", async () => {
-    await show([base]);
+  it("puts the cursor in the hand-in as the work is accepted, on a touch screen the focus in the item", async () => {
+    const accepted: BoardItem = { ...base, handoff: { ...base.handoff!, phase: "accepted" } };
+    const accept = async () => {
+      await show([]);
+      await show([base]);
+      await open({ threadId: "a" });
+      sent.item = accepted;
+      const button = [...document.querySelectorAll<HTMLElement>("[data-work-item] button")].find((one) => one.textContent === "Accept")!;
+      button.focus();
+      await press("Accept");
+      await act(async () => { await new Promise((done) => requestAnimationFrame(done)); });
+      expect(button.isConnected).toBe(false);
+    };
+    await accept();
+    expect(document.activeElement).toBe(q("[data-work-item] textarea"));
+    await open();
     await open({ threadId: "a" });
-    sent.item = { ...base, handoff: { ...base.handoff!, phase: "accepted" } };
-    const accept = [...document.querySelectorAll<HTMLElement>("[data-work-item] button")].find((button) => button.textContent === "Accept")!;
-    accept.focus();
-    await press("Accept");
-    await act(async () => { await new Promise((done) => requestAnimationFrame(done)); });
-    expect(accept.isConnected).toBe(false);
+    expect(document.activeElement, "accepted on its card, which opens it here").toBe(q("[data-work-item] textarea"));
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === TOUCH_SCREEN, addEventListener() {}, removeEventListener() {} }));
+    await accept();
     expect(document.activeElement).toBe(q("[data-work-item]"));
+  });
+
+  it("leaves the cursor where someone types when work comes back to them", async () => {
+    const mine = inReview.handoff!, back: BoardItem = { ...base, threadId: "r", updatedAt: 9, handoff: { ...mine, target: base.handoff!.target, phase: "returned" } };
+    await show([{ ...back, updatedAt: 8, forPerson: inReview.forPerson, handoff: { ...back.handoff!, phase: "review" } }]);
+    await open({ threadId: "r" });
+    const composer = document.body.appendChild(document.createElement("textarea"));
+    composer.focus();
+    await show([back]);
+    expect(q("[data-work-item] textarea")).not.toBeNull();
+    expect(document.activeElement).toBe(composer);
   });
 
   it("leaves Escape to a dialog or a menu of its own", async () => {
