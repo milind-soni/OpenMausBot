@@ -1,0 +1,63 @@
+---
+title: Bots that work together
+description: Hand one job to several bots, or put them in a group chat.
+---
+
+One bot looks things up, one writes, one checks. Give the whole job to MausBot, and it hands each part to the right bot and brings you one answer.
+
+<ChatDemo scene="team" />
+
+## Hand over a whole job
+
+MausBot sits at the top of the sidebar with a crown: it is your **Chief of Staff** and leads your other bots. Tell it what you want to end up with. You don’t have to say who does what.
+
+<Prompt to="MausBot" face="mausbot">Get the spring workshop ready: pick a venue, write the announcement, and have it checked.</Prompt>
+
+The chat shows who is doing what. If no bot fits a part, MausBot makes one, tells you, and offers **Undo**.
+
+## Let one bot ask another
+
+Any bot can ask any other. Type @ and pick a name.
+
+<Prompt to="Nib" face="nib">Write the announcement from my notes, then ask @Vera to check every date and price.</Prompt>
+
+Nib’s chat shows “Sent to Vera”. When the answer comes back, Nib carries on with it. [A writer and a checker](/docs/examples/writer-and-checker) sets this up step by step.
+
+## Start a group chat
+
+In a group chat, you and several bots share one conversation.
+
+<Steps>
+<Step>
+Click the + at the top of the sidebar, then **New group chat**.
+</Step>
+<Step>
+Tick the bots you want, then click **Create group chat**.
+</Step>
+<Step>
+Write your first message. Each message starts a thread, so every subject keeps its own replies.
+</Step>
+</Steps>
+
+<Shot name="room" alt="The Spring workshop group chat: Ada asks Scout for a venue and Nib for the announcement, and Vera checks it" />
+
+Tag a bot to ask it, or `@everyone` to ask them all. To quiet one, write “stop @Nib”. Tag it again to bring it back.
+
+Click the group’s name to change how it works:
+
+- **Who responds**: who answers when you tag nobody. Pick one bot, **Everyone**, **Only who I @mention**, or **Let MausBot choose**.
+- **Instructions**: what every bot in the group should know, such as who does what.
+- **Working folder**: one folder they all share.
+- **Members**: which bots are in it.
+
+To have the group carry on until a job is done, click the + in the message box and choose **Finish together**. You can also [talk to a group out loud](/docs/bots/voice).
+
+## Sort bots into departments
+
+A department is a folder of bots in the sidebar, such as Home or Studio. Click the + at the top of the sidebar, then **Add department**.
+
+Its three dots change all its bots at once: **Pause department** stops them, and **Settings for all bots…** gives them the same settings. If you delete a department, its bots and chats stay.
+
+Bots still work with every other department. To limit that, click the + and choose **Department coordination**.
+
+To see all your departments and bots on one map, click your picture at the bottom left, then **Team map**.

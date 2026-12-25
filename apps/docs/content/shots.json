@@ -1,0 +1,525 @@
+{
+  "add-bot": {
+    "w": 1060,
+    "h": 680,
+    "kind": "window",
+    "clip": true
+  },
+  "add-server": {
+    "w": 598,
+    "h": 214,
+    "kind": "piece"
+  },
+  "ai-settings": {
+    "w": 634,
+    "h": 624,
+    "kind": "piece"
+  },
+  "app-access": {
+    "w": 508,
+    "h": 499,
+    "kind": "piece"
+  },
+  "appearance": {
+    "w": 642,
+    "h": 640,
+    "kind": "piece"
+  },
+  "approval-card": {
+    "w": 720,
+    "h": 240,
+    "kind": "piece"
+  },
+  "automation-card": {
+    "w": 714,
+    "h": 244,
+    "kind": "piece"
+  },
+  "automation-event": {
+    "w": 558,
+    "h": 591,
+    "kind": "piece"
+  },
+  "automations": {
+    "w": 840,
+    "h": 660,
+    "kind": "piece"
+  },
+  "backup": {
+    "w": 423,
+    "h": 428,
+    "kind": "piece"
+  },
+  "bot-api": {
+    "w": 508,
+    "h": 700,
+    "kind": "piece"
+  },
+  "bot-app": {
+    "w": 760,
+    "h": 640,
+    "kind": "piece"
+  },
+  "bot-settings": {
+    "w": 368,
+    "h": 652,
+    "kind": "piece"
+  },
+  "browser": {
+    "w": 1060,
+    "h": 700,
+    "kind": "piece"
+  },
+  "cloud-setup": {
+    "w": 708,
+    "h": 728,
+    "kind": "piece"
+  },
+  "computer-panel": {
+    "w": 1060,
+    "h": 727,
+    "kind": "piece"
+  },
+  "connect-ai": {
+    "w": 430,
+    "h": 630,
+    "kind": "piece"
+  },
+  "connect-apps": {
+    "w": 760,
+    "h": 630,
+    "kind": "piece"
+  },
+  "connect-phone": {
+    "w": 602,
+    "h": 232,
+    "kind": "piece"
+  },
+  "devices": {
+    "w": 618,
+    "h": 369,
+    "kind": "piece"
+  },
+  "example-app": {
+    "w": 720,
+    "h": 430,
+    "kind": "piece"
+  },
+  "example-brief": {
+    "w": 720,
+    "h": 596,
+    "kind": "piece"
+  },
+  "example-bug": {
+    "w": 720,
+    "h": 280,
+    "kind": "piece"
+  },
+  "example-meeting": {
+    "w": 720,
+    "h": 630,
+    "kind": "piece"
+  },
+  "example-numbers": {
+    "w": 720,
+    "h": 620,
+    "kind": "piece"
+  },
+  "example-report": {
+    "w": 720,
+    "h": 487,
+    "kind": "piece"
+  },
+  "example-triage": {
+    "w": 720,
+    "h": 712,
+    "kind": "piece"
+  },
+  "example-trip": {
+    "w": 720,
+    "h": 522,
+    "kind": "piece"
+  },
+  "example-watch": {
+    "w": 720,
+    "h": 508,
+    "kind": "piece"
+  },
+  "example-writer": {
+    "w": 720,
+    "h": 496,
+    "kind": "piece"
+  },
+  "first-message": {
+    "w": 720,
+    "h": 580,
+    "kind": "piece",
+    "clip": true
+  },
+  "github": {
+    "w": 365,
+    "h": 204,
+    "kind": "piece"
+  },
+  "google-client": {
+    "w": 367,
+    "h": 392,
+    "kind": "piece"
+  },
+  "inbox": {
+    "w": 320,
+    "h": 500,
+    "kind": "piece"
+  },
+  "library": {
+    "w": 370,
+    "h": 480,
+    "kind": "piece"
+  },
+  "live-call": {
+    "w": 720,
+    "h": 700,
+    "kind": "piece"
+  },
+  "mcp": {
+    "w": 742,
+    "h": 334,
+    "kind": "piece"
+  },
+  "memory": {
+    "w": 518,
+    "h": 289,
+    "kind": "piece"
+  },
+  "model-picker": {
+    "w": 405,
+    "h": 262,
+    "kind": "piece"
+  },
+  "move": {
+    "w": 564,
+    "h": 376,
+    "kind": "piece"
+  },
+  "new-bot": {
+    "w": 720,
+    "h": 530,
+    "kind": "piece"
+  },
+  "palette": {
+    "w": 550,
+    "h": 470,
+    "kind": "piece"
+  },
+  "phone": {
+    "w": 956,
+    "h": 772,
+    "kind": "piece"
+  },
+  "privacy": {
+    "w": 642,
+    "h": 322,
+    "kind": "piece"
+  },
+  "publish": {
+    "w": 760,
+    "h": 640,
+    "kind": "piece"
+  },
+  "question-card": {
+    "w": 720,
+    "h": 452,
+    "kind": "piece"
+  },
+  "real-job": {
+    "w": 720,
+    "h": 704,
+    "kind": "piece",
+    "clip": true
+  },
+  "room": {
+    "w": 772,
+    "h": 478,
+    "kind": "piece"
+  },
+  "schedule-it": {
+    "w": 720,
+    "h": 640,
+    "kind": "piece",
+    "clip": true
+  },
+  "skills": {
+    "w": 518,
+    "h": 359,
+    "kind": "piece"
+  },
+  "spending": {
+    "w": 645,
+    "h": 573,
+    "kind": "piece"
+  },
+  "steer": {
+    "w": 720,
+    "h": 540,
+    "kind": "piece"
+  },
+  "team-people": {
+    "w": 634,
+    "h": 497,
+    "kind": "piece"
+  },
+  "team-usage": {
+    "w": 602,
+    "h": 271,
+    "kind": "piece"
+  },
+  "team-work": {
+    "w": 640,
+    "h": 620,
+    "kind": "piece"
+  },
+  "theme-atelier": {
+    "w": 1120,
+    "h": 816,
+    "kind": "window",
+    "title": "Atelier",
+    "colors": [
+      "#f5f1eb",
+      "#fbf8f2",
+      "#a05f25"
+    ]
+  },
+  "theme-aurora": {
+    "w": 1120,
+    "h": 816,
+    "kind": "window",
+    "title": "Aurora",
+    "colors": [
+      "#0b0c0b",
+      "#131413",
+      "#3ccf73"
+    ]
+  },
+  "theme-christmas": {
+    "w": 1120,
+    "h": 816,
+    "kind": "window",
+    "title": "Christmas",
+    "colors": [
+      "#0c1517",
+      "#111c1f",
+      "#f0484e"
+    ]
+  },
+  "theme-christmas-day": {
+    "w": 1120,
+    "h": 816,
+    "kind": "window",
+    "title": "Christmas Day",
+    "colors": [
+      "#f8fbfc",
+      "#eef4f6",
+      "#c62a31"
+    ]
+  },
+  "theme-daylight": {
+    "w": 1120,
+    "h": 816,
+    "kind": "window",
+    "title": "Daylight",
+    "colors": [
+      "#fff",
+      "#f2f1ee",
+      "#126fd4"
+    ]
+  },
+  "theme-diwali": {
+    "w": 1120,
+    "h": 816,
+    "kind": "window",
+    "title": "Diwali",
+    "colors": [
+      "#100d1f",
+      "#161229",
+      "#ffb22e"
+    ]
+  },
+  "theme-dusk": {
+    "w": 1120,
+    "h": 816,
+    "kind": "window",
+    "title": "Dusk",
+    "colors": [
+      "#121014",
+      "#19161c",
+      "#765683"
+    ]
+  },
+  "theme-foundry": {
+    "w": 1120,
+    "h": 816,
+    "kind": "window",
+    "title": "Foundry",
+    "colors": [
+      "#100e0b",
+      "#171410",
+      "#d99a3e"
+    ]
+  },
+  "theme-graphite": {
+    "w": 1120,
+    "h": 816,
+    "kind": "window",
+    "title": "Graphite",
+    "colors": [
+      "#111214",
+      "#181a1d",
+      "#4f75a2"
+    ]
+  },
+  "theme-halloween": {
+    "w": 1120,
+    "h": 816,
+    "kind": "window",
+    "title": "Halloween",
+    "colors": [
+      "#110d16",
+      "#17121e",
+      "#ff7f1f"
+    ]
+  },
+  "theme-lagoon": {
+    "w": 1120,
+    "h": 816,
+    "kind": "window",
+    "title": "Lagoon",
+    "colors": [
+      "#dfeceb",
+      "#ecf4f3",
+      "#11736d"
+    ]
+  },
+  "theme-linen": {
+    "w": 1120,
+    "h": 816,
+    "kind": "window",
+    "title": "Linen",
+    "colors": [
+      "#eceff3",
+      "#f5f6f8",
+      "#355f8a"
+    ]
+  },
+  "theme-meadow": {
+    "w": 1120,
+    "h": 816,
+    "kind": "window",
+    "title": "Meadow",
+    "colors": [
+      "#fff",
+      "#f6f8f6",
+      "#1a7a48"
+    ]
+  },
+  "theme-midnight": {
+    "w": 1120,
+    "h": 816,
+    "kind": "window",
+    "title": "Midnight",
+    "colors": [
+      "#171717",
+      "#0e0e0e",
+      "#1084fe"
+    ]
+  },
+  "theme-pop": {
+    "w": 1120,
+    "h": 816,
+    "kind": "window",
+    "title": "Pop",
+    "colors": [
+      "#fdf5ea",
+      "#f6ebdb",
+      "#7f52f0"
+    ]
+  },
+  "threads": {
+    "w": 730,
+    "h": 345,
+    "kind": "piece"
+  },
+  "undo-line": {
+    "w": 620,
+    "h": 224,
+    "kind": "piece"
+  },
+  "vault": {
+    "w": 642,
+    "h": 535,
+    "kind": "piece"
+  },
+  "welcome": {
+    "w": 640,
+    "h": 474,
+    "kind": "piece"
+  },
+  "where-it-works": {
+    "w": 517,
+    "h": 354,
+    "kind": "piece"
+  },
+  "who-can-see": {
+    "w": 468,
+    "h": 427,
+    "kind": "piece"
+  },
+  "window": {
+    "w": 1240,
+    "h": 780,
+    "kind": "window",
+    "marks": {
+      "bots": [
+        1.61,
+        27.44,
+        20.4,
+        62.82
+      ],
+      "chat": [
+        31.29,
+        17.05,
+        60,
+        82.44
+      ],
+      "ai": [
+        81.13,
+        1.03,
+        14.03,
+        5.64
+      ],
+      "computer": [
+        95.16,
+        1.03,
+        3.55,
+        5.64
+      ],
+      "apps": [
+        4.68,
+        93.08,
+        13.23,
+        5.13
+      ],
+      "automations": [
+        0.89,
+        92.69,
+        3.71,
+        5.9
+      ],
+      "approvals": [
+        15.08,
+        1.15,
+        3.39,
+        5.38
+      ]
+    }
+  }
+}
