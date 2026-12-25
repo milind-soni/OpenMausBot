@@ -445,7 +445,7 @@ let desktopShutdownStarted = false;
 import { companionAdvertisedHostedUrl, companionEnabledAtRest, companionOriginTarget, companionPairing, companionPairingRenew, companionDeviceRoutes, companionStartsAtLaunch, companionCloudDesktopAccess, companionRouteOn, dismissCompanionNotice, rememberCompanionRoute, setCompanionMigrationFacts,
   companionBrowserControlAccess, companionRevoke, companionRunning, companionSettings, companionState, rememberCompanionKeepAwake, setCompanionHostedUrl, setCompanionLifecycleListener, setCompanionProviderKeySaver, startCompanion, stopCompanion } from "./companion.mjs";
 import { createDesktopCompanionE2E, deviceCounts } from "./companion-e2e-desktop.mjs"; import { startCheckedManagedConnection } from "./managed-companion-start.mjs";
-import { autoStartCompanion } from "./companion-autostart.mjs";
+import { autoStartCompanion } from "./companion-autostart.mjs"; import { createCompanionRecovery } from "./companion-restart.mjs";
 import { createPhoneLinkRoutes } from "./phone-link-routes.mjs"; import { createCompanionKeepAwake, createKeepAwakeBlocker, reachableForKeepAwake } from "./keep-awake.mjs";
 import { createRoutineWakeHold, rememberRoutineWake, routineWakeSettings } from "./routine-wake.mjs";
 import { CREDENTIAL_PATCH, credentialSaveError, serveCredentialSaves } from "./credential-patch.mjs";
@@ -553,7 +553,7 @@ function publicManagedCompanionState() {
 }
 
 function decorateDesktopCompanionState(state) {
-  syncCompanionKeepAwake(!desktopShutdownStarted && reachableForKeepAwake(state, tailnetShare.state()), state.keepAwake === true);
+  syncCompanionKeepAwake(!desktopShutdownStarted && (companionRecovery.active || reachableForKeepAwake(state, tailnetShare.state())), state.keepAwake === true);
   return { ...state, managedConnection: publicManagedCompanionState(), tailnetShare: tailnetShare.state(), relayToken: companionE2E?.relayToken ?? null };
 }
 
@@ -636,14 +636,14 @@ async function startManagedCompanionConnection({ waitForVerification = true } = 
   return publicManagedCompanionState();
 }
 
-async function startDesktopCompanion({ waitForHosted = true, remember = true, routes = ["wifi", "relay"] } = {}) {
-  const refusal = managedRemoteAccessRefusal();
-  if (refusal) throw new Error(refusal);
+async function startDesktopCompanion({ waitForHosted = true, remember = true, recovery = false, routes = ["wifi", "relay"] } = {}) {
+  const refusal = managedRemoteAccessRefusal(); if (refusal) throw new Error(refusal);
+  if (!recovery) companionRecovery.cancel();
   companionDesiredThisLaunch = true;
-  companionLaunchGeneration += 1;
+  const generation = ++companionLaunchGeneration;
   const localState = await startCompanion(companionLaunchOptions());
   if (!localState.enabled || localState.error) {
-    companionDesiredThisLaunch = false;
+    if (generation === companionLaunchGeneration) companionDesiredThisLaunch = false; // else a newer start or stop decides
     return desktopCompanionState();
   }
   if (remember) for (const route of routes.filter((name) => ["wifi", "relay"].includes(name))) await rememberCompanionRoute(route, true);
@@ -653,6 +653,7 @@ async function startDesktopCompanion({ waitForHosted = true, remember = true, ro
 }
 
 async function stopDesktopCompanion({ remember = true } = {}) {
+  companionRecovery.cancel();
   companionDesiredThisLaunch = false;
   companionLaunchGeneration += 1;
   if (remember) { for (const route of ["wifi", "relay", "tailscale", "https"]) await rememberCompanionRoute(route, false); await tailnetShare.apply(companionSettings().routes.tailscale); }
@@ -666,14 +667,13 @@ const tailnetShare = createTailnetShare({ check: checkTailscale, allowed: () => 
   wake: () => (!companionRunning() && companionStartsAtLaunch({ remoteClient: Boolean(desktopRemoteAccess), serverReady }) ? startDesktopCompanion({ waitForHosted: false, remember: false }) : null), sleep: () => stopDesktopCompanion({ remember: false }) });
 setCompanionMigrationFacts(() => ({ managedAddress: Boolean(managedCompanionTunnelAccess(secureCredentials)) }));
 
-setCompanionLifecycleListener(({ expected, pid }) => {
-  if (expected) return;
-  slog(`owned companion exited unexpectedly pid=${pid ?? "unknown"}`);
-  companionDesiredThisLaunch = false;
-  companionLaunchGeneration += 1;
-  syncCompanionKeepAwake(false, false);
-  void managedCompanionConnector?.stop().catch(() => {});
+const companionRecovery = createCompanionRecovery({
+  down: () => { companionDesiredThisLaunch = false; companionLaunchGeneration += 1; void managedCompanionConnector?.stop().catch(() => {}); },
+  start: () => startDesktopCompanion({ waitForHosted: false, remember: false, recovery: true }),
+  wanted: () => !desktopShutdownStarted && companionEnabledAtRest() && !companionRunning() && !managedRemoteAccessRefusal(),
+  restarted: () => void companionE2E?.reconcile(), settled: () => void desktopCompanionState(), log: slog,
 });
+setCompanionLifecycleListener(companionRecovery.exited);
 
 /** Stops advertising the hosted route but keeps the retry credentials until remote cleanup is scheduled. */
 async function stopManagedCompanionEndpointLocally() {
