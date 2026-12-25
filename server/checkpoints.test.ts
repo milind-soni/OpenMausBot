@@ -41,14 +41,18 @@ async function drain(bot: string, cwd: string): Promise<void> {
   await release(bot, cwd, "test-drain");
 }
 
-/** GC_EVERY_COMMITS changed snapshots make a collection due; a later snapshot or the last settled diff releases it. */
+/** Gives the shadow the longer history of an old version: the next snapshot compacts it, which makes a collection due
+ * without GC_EVERY_COMMITS snapshots. */
+function makeCollectionDue(bot: string, cwd: string): void {
+  userGit(shadowOf(bot, cwd), "commit", "--allow-empty", "-m", "a commit on top of the last snapshot");
+}
+
+/** The settled diff releases the collection the snapshot before it made due. */
 async function churnUntilCollected(bot: string, cwd: string): Promise<void> {
-  let hash: string | null = null;
-  for (let turn = 0; turn < GC_EVERY_COMMITS; turn += 1) {
-    writeFileSync(join(cwd, "churn.txt"), `churn ${turn}`);
-    hash = await snapshot(bot, cwd, `churn ${turn}`);
-    expect(hash).toMatch(/^[0-9a-f]{40}$/);
-  }
+  makeCollectionDue(bot, cwd);
+  writeFileSync(join(cwd, "churn.txt"), "churn");
+  const hash = await snapshot(bot, cwd, "churn");
+  expect(hash).toMatch(/^[0-9a-f]{40}$/);
   await diffWorkingTree(bot, cwd, hash!);
   await drain(bot, cwd);
 }
@@ -217,7 +221,6 @@ describe("snapshot", () => {
     expect(tree(await snapshot(bot, cwd, "plain again"))).toEqual(["100644 a.txt", "100644 lib/b.txt"]);
   });
 
-  // A full 25-commit GC cycle with real git subprocesses: Windows process startup can exhaust the default limit.
   it("keeps a pinned pre-turn commit through a sibling turn's snapshot until it is released", async () => {
     const { bot, cwd } = workspace();
     const shadow = shadowOf(bot, cwd);
@@ -641,32 +644,33 @@ describe("a restart in the middle of a snapshot", () => {
   }, 60_000);
 
   it("clears the locks a git ended by force left on the shadow's refs and config, once they are too old to be held", async () => {
-    for (const lock of ["HEAD.lock", join("refs", "heads", "main.lock"), "packed-refs.lock", "config.lock"]) {
-      const { bot, cwd } = workspace();
-      const shadow = shadowOf(bot, cwd);
-      writeFileSync(join(cwd, "a.txt"), "one");
-      const leaked = await snapshot(bot, cwd, "turn X", undefined, { pin: "dispatch-X" });
-      await drain(bot, cwd);
-      userGit(shadow, "pack-refs", "--all", "--prune");
-      const path = join(shadow, ".git", lock);
-      writeFileSync(path, "");
-      const longAgo = new Date(Date.now() - 60_000);
-      utimesSync(path, longAgo, longAgo);
-      vi.resetModules();
-      const fresh = await import("./checkpoints.ts");
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      writeFileSync(join(cwd, "a.txt"), "next start");
-      const next = await fresh.snapshot(bot, cwd, "turn Y", undefined, { pin: "dispatch-Y" });
-      expect(next, lock).toMatch(/^[0-9a-f]{40}$/);
-      // The pin the last process left was swept, and this turn's pin is released.
-      expect(userGit(shadow, "for-each-ref", "--format=%(objectname)", "refs/omb-live/").trim(), lock).toBe(next);
-      expect(next).not.toBe(leaked);
-      await fresh.release(bot, cwd, "dispatch-Y");
-      expect(userGit(shadow, "for-each-ref", "refs/omb-live/").trim(), lock).toBe("");
-      expect(existsSync(path), lock).toBe(false);
-      expect(warn, lock).not.toHaveBeenCalled();
-      warn.mockRestore();
+    const { bot, cwd } = workspace();
+    const shadow = shadowOf(bot, cwd);
+    writeFileSync(join(cwd, "a.txt"), "one");
+    const leaked = await snapshot(bot, cwd, "turn X", undefined, { pin: "dispatch-X" });
+    await drain(bot, cwd);
+    userGit(shadow, "pack-refs", "--all", "--prune");
+    const locks = ["HEAD.lock", join("refs", "heads", "main.lock"), "packed-refs.lock", "config.lock"];
+    const longAgo = new Date(Date.now() - 60_000);
+    for (const lock of locks) {
+      writeFileSync(join(shadow, ".git", lock), "");
+      utimesSync(join(shadow, ".git", lock), longAgo, longAgo);
     }
+    vi.resetModules();
+    const fresh = await import("./checkpoints.ts");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    writeFileSync(join(cwd, "a.txt"), "next start");
+    const next = await fresh.snapshot(bot, cwd, "turn Y", undefined, { pin: "dispatch-Y" });
+    expect(locks.filter((lock) => existsSync(join(shadow, ".git", lock)))).toEqual([]);
+    expect(next).toMatch(/^[0-9a-f]{40}$/);
+    // The pin the last process left was swept, and this turn's pin is released.
+    expect(userGit(shadow, "for-each-ref", "--format=%(objectname)", "refs/omb-live/").trim()).toBe(next);
+    expect(next).not.toBe(leaked);
+    await fresh.release(bot, cwd, "dispatch-Y");
+    expect(userGit(shadow, "for-each-ref", "refs/omb-live/").trim()).toBe("");
+    expect(locks.filter((lock) => existsSync(join(shadow, ".git", lock)))).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   }, 60_000);
 
   it("writes nothing while a collection its last server left running could still prune it", async () => {
@@ -742,7 +746,8 @@ describe("a collection cut short", () => {
     }
     const running = await snapshot(bot, cwd, "a turn still running", undefined, { pin: "dispatch-S" });
     let last: string | null = null;
-    for (let turn = 0; turn < GC_EVERY_COMMITS; turn += 1) {
+    for (let turn = 0; turn < 2; turn += 1) {
+      if (turn === 1) makeCollectionDue(bot, cwd);
       for (let f = 0; f < 50; f += 1) writeFileSync(join(cwd, "dir0", `file${f}.txt`), `turn ${turn} file ${f}\n`.repeat(20));
       last = await snapshot(bot, cwd, `churn ${turn}`);
     }
@@ -910,14 +915,12 @@ describe("shared workspace serialization", () => {
     const shadowC = shadowOf(bot, cwd);
     expect(deferYielded(shadowC, cwd)).toBe(false);
 
-    // Build enough churn on bot C with a pinned turn so a collection becomes pending on release().
+    // A pinned turn of bot C holds a collection, which becomes pending on release().
     writeFileSync(join(cwd, "f.txt"), "initial");
     const oldCommit = await snapshot(bot, cwd, "old commit");
-    for (let i = 0; i < GC_EVERY_COMMITS; i += 1) {
-      writeFileSync(join(cwd, "f.txt"), `turn ${i}`);
-      const opts = i === GC_EVERY_COMMITS - 1 ? { pin: "pin-c" } : undefined;
-      await snapshot(bot, cwd, `turn ${i}`, undefined, opts);
-    }
+    makeCollectionDue(bot, cwd);
+    writeFileSync(join(cwd, "f.txt"), "turn");
+    await snapshot(bot, cwd, "turn", undefined, { pin: "pin-c" });
     await drain(bot, cwd);
 
     // Hold the worktree queue briefly so bot B's snapshot holds foreground while C calls release().
