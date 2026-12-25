@@ -230,7 +230,10 @@ async function execute(argv: readonly string[], options: HeadlessOptions, io: He
     client: () => (opening ??= openClient(parsed.flags, { env, ...(options.callTool ? { callTool: options.callTool } : {}),
       ...(options.request ? { request: options.request } : {}), requireExplicitForMutations: options.requireExplicitForMutations === true,
       ...(saved ? { saved } : {}) },
-    MUTATING_VERBS.has(parsed.verb)).then((opened) => (client = opened))),
+    MUTATING_VERBS.has(parsed.verb)).then((opened) => (client = opened), (error) => {
+      opening = undefined;
+      throw error;
+    })),
     signal: options.signal ?? new AbortController().signal,
     defaultWaitMs: options.defaultWaitMs ?? 30 * 60_000,
     botShell, saved,
