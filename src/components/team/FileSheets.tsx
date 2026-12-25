@@ -75,7 +75,7 @@ export function MoveSheet({ entry, from, change, onClose }: { entry: TeamFileVie
   const go = (path: string) => { setProblem(""); setAt(path); };
   return (
     <Sheet title={t("teamFiles.moveTitle", { name: entry.name })} onClose={onClose} data={{ "data-file-move": "" }} action={{ label: t("teamFiles.move"), onPress: save, disabled: busy || at === from }}>
-      <div className="-mx-[9px] min-h-[194px]">
+      <div className="-mx-[9px] min-h-[198px] touch:min-h-[222px]">
         <div ref={path} className="pb-2"><FolderPath path={at} onGo={go} /></div>
         {failed ? <FailedLine failure={{ text: t("teamFiles.loadFailed"), again: () => setTries((count) => count + 1) }} /> : folders === null ? <LoadingRows label={t("teamFiles.title")} count={3} /> : (
           <ul className="flex flex-col gap-1">
