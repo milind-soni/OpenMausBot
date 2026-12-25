@@ -90,6 +90,13 @@ Anything else?`;
     expect(stripLeakedSystemHarnessMessages(mixed)).toBe("Done, the retry now waits.\n\n[What I did this run: I ran five miles]");
   });
 
+  it("still strips digests whose bot name starts with I (e.g. I.T.)", () => {
+    const echoed = "[What I.T. did in an earlier turn: no tool calls]";
+    expect(stripLeakedSystemHarnessMessages(echoed)).toBe("");
+    const mixed = `Working on it.\n\n${echoed}\n\n[What we did this run: nothing useful]`;
+    expect(stripLeakedSystemHarnessMessages(mixed)).toBe("Working on it.\n\n\n[What we did this run: nothing useful]");
+  });
+
   it("treats a reply of only echoed digest lines as leaked", () => {
     const echoed = `[What Scout did in an earlier turn: tools: Bash ×3]
 [What Atlas did in an earlier turn: reply: Done.]`;
