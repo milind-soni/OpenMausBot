@@ -126,6 +126,28 @@ describe("publishing a page", () => {
     expect(f.cards.map((card) => card.card.url)).toEqual(Array(3).fill(`https://${page}.mausbot.page/`));
   });
 
+  it("refuses another bot's page id for update, owner-only switch and unpublish", async () => {
+    const f = setup();
+    signIn();
+    const site = writeSite(join(f.work, "site"));
+    await f.publish({ path: "site", botId: "bot-1" });
+    const [page] = [...f.service.pages.keys()] as [string];
+    writeSite(join(f.work, "other"), { "index.html": "<p>Other</p>" });
+    const taken = await f.publish({ path: "other", pageId: page, botId: "bot-2" });
+    expect(taken.status).toBe(404);
+    expect(f.service.pages.get(page)!.files.get("index.html")).toBe(SITE["index.html"]);
+    expect((await f.publish({ path: "other", pageId: page, botId: "bot-2", visibility: "owner" })).status).toBe(404);
+    expect(f.service.pages.has(page)).toBe(true);
+    expect(f.pages.files.has(page)).toBe(false);
+    expect(await f.pages.publisher.unpublish({ pageId: page, botId: "bot-2" })).toMatchObject({ status: 404 });
+    expect(f.service.pages.has(page)).toBe(true);
+    // The bot that published it still updates and takes it down.
+    expect((await f.publish({ path: "other", pageId: page, botId: "bot-1" })).status).toBe(200);
+    expect(await f.pages.publisher.unpublish({ pageId: page, botId: "bot-1" })).toMatchObject({ status: 200 });
+    expect(f.service.pages.has(page)).toBe(false);
+    expect(site).toBeTruthy();
+  });
+
   it.each([
     { received: "arrives", loseResponse: false },
     { received: "is lost", loseResponse: true },
