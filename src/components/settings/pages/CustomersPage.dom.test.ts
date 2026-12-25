@@ -364,6 +364,22 @@ describe("a list that stays true while the page is open", () => {
     expect($<HTMLInputElement>(`${form} input`)!.value).toBe("Where is my");
   });
 
+  it("shows that another admin stopped the customer once a test message is refused for it, at once or while it waited", async () => {
+    const plain = vi.mocked(fetch).getMockImplementation()!;
+    const stopped = (status: number, body: unknown) => () => { view = shown({ customers: [{ id: "north", bots: [bot("piper", { state: "off", paused: true })] }] }); return Response.json(body, { status }); };
+    const refused = stopped(409, { error: "customer_off" });
+    for (const [send, poll] of [[refused, null], [() => Response.json({ id: "test-1" }, { status: 202 }), refused]] as const) {
+      vi.mocked(fetch).mockImplementation(async (input, init) => poll && String(input).includes("/api/customers/test/") ? poll() : plain(input, init));
+      answers["/api/customers/test"] = send;
+      await open();
+      await click('[data-customer="north"]');
+      await type("[data-settings-block=customer-test] input", "Where is my order?");
+      await submit("[data-settings-block=customer-test] form");
+      expect($("[data-settings-block=customer-access]")!.textContent).toContain("Stopped");
+      expect($("[data-customer-start]")).not.toBeNull();
+    }
+  });
+
   it("is never older than the last change", async () => {
     await open();
     await click('[data-customer="north"]');

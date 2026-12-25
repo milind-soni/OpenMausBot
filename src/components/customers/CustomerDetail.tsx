@@ -52,7 +52,7 @@ const POLL_MS = 1_000;
 const LOST_POLL_MS = 16_000;
 
 /** `message` is its customer's: what was typed is still there when a stopped bot is on again. */
-function TestMessage({ customer, bots, settled, message, setMessage }: { customer: string; bots: readonly CustomerBot[]; settled: () => boolean; message: string; setMessage: (message: string) => void }) {
+function TestMessage({ customer, bots, settled, load, message, setMessage }: { customer: string; bots: readonly CustomerBot[]; settled: () => boolean; load: () => void; message: string; setMessage: (message: string) => void }) {
   const able = bots.filter((bot) => bot.state === "on");
   const [botId, setBotId] = useState("");
   const [sent, setSent] = useState<string | null>(null);
@@ -82,10 +82,11 @@ function TestMessage({ customer, bots, settled, message, setMessage }: { custome
       }
       setResult(null);
       setError(refusalWords(failure));
+      load();
     });
     ask();
     return () => { live = false; window.clearTimeout(timer); };
-  }, [sent]);
+  }, [sent, load]);
 
   const send = async (event: FormEvent) => {
     event.preventDefault();
@@ -99,6 +100,7 @@ function TestMessage({ customer, bots, settled, message, setMessage }: { custome
     } catch (failure) {
       setResult(null);
       setError(refusalWords(failure, t("customers.error.testLost")));
+      load();
     }
   };
 
@@ -180,7 +182,7 @@ export function CustomerDetail({ customer, twin, locked, settled, load, onChange
         })}
       </SettingsRows>
     </SettingsGroup>
-    {!locked && bots.some((bot) => bot.state === "on") && <TestMessage customer={id} bots={bots} settled={settled} message={message} setMessage={setMessage} />}
+    {!locked && bots.some((bot) => bot.state === "on") && <TestMessage customer={id} bots={bots} settled={settled} load={load} message={message} setMessage={setMessage} />}
     <SettingsGroup label={t("customers.access.title")} block="customer-access">
       <SettingsRows>
         <SettingRow title={t(ACCESS_WORD[access])} subtitle={t(access === "on" ? "customers.access.on" : access === "partly" ? "customers.access.partly" : access === "off" ? "customers.access.off" : serverOnly ? "customers.bot.detached" : "customers.access.hold")}
