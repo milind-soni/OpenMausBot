@@ -90,7 +90,7 @@ describe("what the ledger books for a settled turn", () => {
     expect(ledgerCost({ driverKind: "openaiCompat", model: "x-ai/grok-4.7", input: 1_000_000, output: 1_000_000, costUsd: null }, null).costUsd).toBeCloseTo(1.6 + 4.8, 9);
   });
 
-  it("books the list price whatever the operator charges, and their price only for a model without one", () => {
+  it("books the list price where the operator charges more, and their price for a model without one", () => {
     const operator = dollars({
       "codex/gpt-5.5": { inputPerMillion: 15, outputPerMillion: 90 },
       "codex/house-model": { inputPerMillion: 1, outputPerMillion: 2 },
@@ -103,6 +103,22 @@ describe("what the ledger books for a settled turn", () => {
     expect(ledgerCost({ ...codex, model: "house-model", costUsd: null }, operator).costUsd).toBeCloseTo(1 * 1 + 0.1 * 2, 9);
     expect(estimatePriceFor({ driverKind: "grok", model: "house-model" }, operator)).toEqual({ inputPerMillion: 3, outputPerMillion: 3 });
     expect(ledgerCost({ driverKind: "acp", model: "fake-model", input: 1_000_000, output: 0, costUsd: null }, operator)).toEqual({ costUsd: 10, costSource: "estimated" });
+  });
+
+  it("books the operator's price when it is half the list price, as a negotiated rate is", () => {
+    const half = dollars({ "gpt-5.5": { inputPerMillion: 2.5, cachedInputPerMillion: 0.25, outputPerMillion: 15 } });
+    expect(ledgerCost({ ...codex, costUsd: null }, half)).toEqual({ costUsd: expect.closeTo(codexListCost / 2, 9), costSource: "estimated" });
+  });
+
+  it("books a listed model as free when the operator prices it at 0, as on their own server", () => {
+    const free = dollars({ "codex/gpt-5.5": { inputPerMillion: 0, outputPerMillion: 0 } });
+    expect(ledgerCost({ ...codex, costUsd: null }, free)).toEqual({ costUsd: 0, costSource: "estimated" });
+  });
+
+  it("books the list price when only one of the operator's two rates is below it", () => {
+    for (const mixed of [{ inputPerMillion: 2.5, outputPerMillion: 45 }, { inputPerMillion: 7.5, outputPerMillion: 15 }]) {
+      expect(ledgerCost({ ...codex, costUsd: null }, dollars({ "gpt-5.5": mixed })), JSON.stringify(mixed)).toEqual(ledgerCost({ ...codex, costUsd: null }, null));
+    }
   });
 
   it("never takes a price in another currency for a cost in dollars", () => {

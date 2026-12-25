@@ -2870,7 +2870,7 @@
   "usage.prices.modelPlaceholder": "ID mô hình, driver/mô hình, hoặc mặc định",
   "usage.prices.add": "Thêm mô hình",
   "usage.prices.remove": "Gỡ mức giá này",
-  "usage.prices.hint": "Hàng có tên default sẽ định giá cho bất kỳ mô hình nào không có trong danh sách. Giá đầu vào cache sẽ mặc định theo giá đầu vào khi để trống. Đối với các nhà cung cấp không báo cáo chi phí, chi phí được ước tính theo giá niêm yết; chỉ mô hình không có giá niêm yết mới dùng mức giá đặt tại đây, kể cả cho hạn mức chi tiêu.",
+  "usage.prices.hint": "Hàng có tên default sẽ định giá cho bất kỳ mô hình nào không có trong danh sách. Giá đầu vào cache sẽ mặc định theo giá đầu vào khi để trống. Đối với các nhà cung cấp không báo cáo chi phí, chi phí được ước tính theo giá niêm yết. Mức giá bằng đô la Mỹ đặt tại đây cho một mô hình sẽ được dùng thay thế nếu không cao hơn giá niêm yết của mô hình đó, hoặc nếu mô hình đó không có giá niêm yết. Hạn mức chi tiêu cũng dùng chi phí này.",
   "usage.prices.otherCurrency": "Giá bằng {currency} thì không: chi phí và hạn mức chi tiêu tính bằng đô la Mỹ. Khi đó, mô hình không có giá niêm yết sẽ không có chi phí được biết và hạn mức chi tiêu không tính mô hình đó.",
   "usage.prices.invalid": "Kiểm tra các con số cho {model}: giá phải từ 0 trở lên.",
   "usage.prices.currencyInvalid": "Tiền tệ phải là mã có ba chữ cái, chẳng hạn như USD.",

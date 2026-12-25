@@ -18,11 +18,12 @@
   do not spend tokens and still run at the cap.
 - Price turns from the operator's list (`driver/model`, then model, then
   `default`) into a billable column in `/api/usage` and its CSV.
-- Estimate a cost the engine did not report from the vendor's list price,
-  whatever the operator charges. The operator's price stands in only for a
-  model without a list price, and only in US dollars. In another currency such
-  a model has no known cost, and neither the cap nor a usage cap counts the
-  number as dollars.
+- Estimate a cost the engine did not report from the vendor's list price. The
+  operator's price for the model counts instead when neither of its rates is
+  above the list, because then it is what they pay, and for a model without a
+  list price. Only a price in US dollars counts. In another currency a model
+  without a list price has no known cost, and neither the cap nor a usage cap
+  counts the number as dollars.
 - Do nothing at all without the `budgets` / `billing` entitlements.
 
 ## User path
@@ -49,9 +50,9 @@ and checks the admin gets exactly one warning and one cap notice and the
 chat-only device gets neither.
 Another case writes sell prices to `config.json` for an engine that reports
 tokens and no price: as `USD`, as `INR`, and as `rupees`, which is no currency
-code. Each time a listed model costs its list price and the billable column
-uses the sell price. A model without a list price costs the sell price in
-dollars, and has no known cost with the other two.
+code. The sell price is above the list, so each time a listed model costs its
+list price and the billable column uses the sell price. A model without a list
+price costs the sell price in dollars, and has no known cost with the other two.
 It prints the fixture's server log path and removes its temporary homes.
 The memory regression also proves that one helper reaching the cap blocks
 the next step in that same upkeep pass, and that raising the cap resumes it.
@@ -72,8 +73,8 @@ entitlement or a cap, the warning threshold, the 409 shape, the saver
 persisting `anthropic`, `budgets` and `billing`, the cards rendering only
 with their entitlements, the billable column in summaries and CSV, estimated
 costs counting against the cap, the list-price table (every entry sourced and
-dated, unknown models unpriced, the operator's price only where the list has
-none), and the once-a-month notices surviving a restart.
+dated, unknown models unpriced, the operator's price only where it isn't above
+the list or the list has none), and the once-a-month notices surviving a restart.
 
 ## Gotchas
 

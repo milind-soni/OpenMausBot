@@ -4805,7 +4805,7 @@
   "usage.prices.modelPlaceholder": "ID do modelo, driver/modelo ou default",
   "usage.prices.add": "Adicionar modelo",
   "usage.prices.remove": "Remover este preço",
-  "usage.prices.hint": "Uma linha chamada default define o preço de qualquer modelo não listado. Se você deixar o preço da entrada em cache em branco, vale a tarifa de entrada. Para provedores que não informam custo, o custo é estimado pelos preços de tabela; só um modelo sem preço de tabela usa o preço que você definir aqui, também no limite de gastos.",
+  "usage.prices.hint": "Uma linha chamada default define o preço de qualquer modelo não listado. Se você deixar o preço da entrada em cache em branco, vale a tarifa de entrada. Para provedores que não informam custo, o custo é estimado pelos preços de tabela. No lugar deles, vale o preço em dólares americanos que você definir aqui para um modelo, se ele não for maior que o preço de tabela do modelo ou se o modelo não tiver um. O limite de gastos usa o mesmo custo.",
   "usage.prices.otherCurrency": "Preços em {currency} não fazem isso: os custos e o limite de gastos são em dólares americanos. Um modelo sem preço de tabela fica então sem custo conhecido, e o limite de gastos não o conta.",
   "usage.prices.invalid": "Confira os números de {model}: os preços precisam ser 0 ou mais.",
   "usage.prices.currencyInvalid": "Use um código de três letras para a moeda, como USD.",
