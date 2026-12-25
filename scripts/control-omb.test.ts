@@ -49,6 +49,15 @@ describe("the fixture's connected-apps service", () => {
     expect(childEnv({ OMB_COMPOSIO_BROKER_URL: "http://127.0.0.1:4010", OMB_COMPOSIO_BROKER_TOKEN: "t" }).OMB_COMPOSIO_BROKER_TOKEN).toBe("t");
     expect(childEnv({ OMB_COMPOSIO_BROKER_URL: "https://broker.example", OMB_COMPOSIO_BROKER_TOKEN: "t" })).not.toHaveProperty("OMB_COMPOSIO_BROKER_URL");
   });
+
+  it("is a loopback one only for a server with a Composio key of its own", () => {
+    for (const key of ["OMB_COMPOSIO_API", "OMB_COMPOSIO_TOOLKITS_API"]) {
+      expect(childEnv({ [key]: " http://127.0.0.1:4010/api/v3.1 " })[key]).toBe("http://127.0.0.1:4010/api/v3.1");
+      for (const url of ["https://backend.composio.dev/api/v3.1", "http://localhost:4010/api/v3.1", "http://192.0.2.1:4010/api", "http://127.0.0.1:4010/../x?y", ""]) {
+        expect(childEnv({ [key]: url }), url).not.toHaveProperty(key);
+      }
+    }
+  });
 });
 
 describe("the fixture's Netlify stand-in", () => {
