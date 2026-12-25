@@ -18,6 +18,7 @@ export class Screen {
   cursorShown = true;
   /** Private modes switched on, such as 1049 for the alternate screen. */
   readonly modes = new Set<number>();
+  private readonly kept = new Map<number, boolean>();
   title = "";
   /** How often a glyph did not fit its row and went on in the next. */
   wrapped = 0;
@@ -133,7 +134,7 @@ export class Screen {
       const said = text.slice(2, end.index);
       if (said.startsWith("8;")) this.link = said.slice(said.indexOf(";", 2) + 1);
       else if (/^[02];/.test(said)) this.title = said.slice(2);
-      else if (!/^(?:9|11|52|777);/.test(said)) throw new Error(`OSC ${JSON.stringify(said)}`);
+      else if (!/^(?:9|10|11|52|777);/.test(said)) throw new Error(`OSC ${JSON.stringify(said)}`);
       return end.index + end[0].length;
     }
     const match = SEQUENCE.exec(text);
@@ -149,8 +150,11 @@ export class Screen {
   private sequence(mark: string, raw: string, final: string): void {
     const values = raw.split(/[;:]/).map((value) => (value ? Number(value) : undefined));
     const by = Math.max(1, values[0] ?? 1);
-    if (mark === "?" && (final === "h" || final === "l")) {
-      for (const mode of values) this.mode(mode!, final === "h");
+    if (mark === "?" && "hlsr".includes(final)) {
+      for (const mode of values) {
+        if (final === "s") this.kept.set(mode!, this.modes.has(mode!));
+        else this.mode(mode!, final === "h" || (final === "r" && this.kept.get(mode!) === true));
+      }
       return;
     }
     if (mark) return;
@@ -171,6 +175,7 @@ export class Screen {
           for (let row = this.cursor.row + 1; row < this.rows; row++) this.erase(row, 0, this.columns);
         }
         return;
+      case "c": case "t": return;
       default: throw new Error(`CSI ${raw}${final}`);
     }
   }
@@ -181,6 +186,7 @@ export class Screen {
 
   private mode(mode: number, on: boolean): void {
     if (mode === 25) this.cursorShown = on;
+    else if (mode === 7) return;
     else if (on) this.modes.add(mode);
     else this.modes.delete(mode);
     if (mode !== 1049) return;
