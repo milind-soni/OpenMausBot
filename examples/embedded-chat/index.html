@@ -34,7 +34,7 @@
   #turns .fresh { max-width: none; width: 100%; padding: 0; text-align: center; color: #5b6470; font-size: 13px; }
   form { display: flex; gap: 10px; align-items: flex-end; padding: 14px; border-top: 1px solid #e1e4e9; }
   textarea { flex: 1; resize: none; padding: 9px 12px; border: 1px solid #c9ced6; border-radius: 8px; background: #fff; }
-  @media (max-width: 720px) { main { grid-template-columns: 1fr; padding: 12px; } #chat { height: calc(100dvh - 390px); min-height: 320px; } }
+  @media (max-width: 720px) { main { grid-template-columns: 1fr; align-content: start; padding: 12px; } #chat { height: calc(100dvh - 390px); min-height: 320px; } }
 </style>
 
 <p id="stand-in" hidden>Stand-in sign-in: there are no passwords. Replace <code>your-product.mjs</code> with your own sign-in and records.</p>
@@ -69,7 +69,7 @@ const $ = (id) => document.getElementById(id);
 const PROBLEMS = {
   failed: "The assistant could not answer.",
   busy: "The assistant is busy. Wait a minute, then try again.",
-  not_sent: "Your message was not sent. The assistant cannot be reached right now.",
+  not_sent: "The assistant could not be reached.",
 };
 const OPEN = ["sending", "working", "waiting_for_staff"];
 
