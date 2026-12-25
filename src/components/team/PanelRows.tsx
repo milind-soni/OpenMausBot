@@ -9,8 +9,8 @@ import { COLUMN_ROW, FIELD, GROUP_LABEL } from "./look";
 
 export const ROW_VALUE = "min-w-0 truncate text-ink-tertiary";
 /** A field as wide as the rows, so that its words stand under theirs. */
-export const WIDE_FIELD = cn(FIELD, "px-2");
-export const WRITING_FIELD = "block w-full resize-none overflow-hidden rounded-lg border border-ink/10 bg-app px-2 py-2 text-[15px] leading-5 text-ink [overflow-wrap:anywhere] placeholder:text-ink-tertiary focus:border-ink/30 focus:outline-none";
+export const WIDE_FIELD = cn(FIELD, "px-2 touch:text-[16px]");
+export const WRITING_FIELD = "block w-full resize-none overflow-hidden rounded-lg border border-ink/10 bg-app px-2 py-2 text-[15px] leading-5 text-ink [overflow-wrap:anywhere] placeholder:text-ink-tertiary focus:border-ink/30 focus:outline-none touch:text-[16px]";
 /** What a row holds at its end besides its own press. */
 export const ROW_BUTTON = "flex h-9 shrink-0 items-center justify-center rounded-lg px-2 text-[15px] leading-5 text-ink-secondary outline-none hover:bg-ink/[0.06] hover:text-ink aria-expanded:bg-ink/[0.06] focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50 touch:min-h-11 touch:min-w-11";
 const STILL_ROW = cn(COLUMN_ROW, "hover:bg-transparent");
@@ -20,7 +20,7 @@ interface Words {
   line?: ReactNode;
   /** The line says what went wrong, so it is read in full. */
   wrong?: boolean;
-  /** The label is a sentence, not a name: it wraps. */
+  /** Sentences, not names: read in full. */
   whole?: boolean;
   icon?: ReactNode;
 }
@@ -31,13 +31,13 @@ function RowWords({ label, line, wrong, whole, icon }: Words) {
       {icon && <span className="flex w-7 shrink-0 justify-center">{icon}</span>}
       <span className="min-w-24 flex-1">
         <span dir="auto" className={cn("block", whole ? "text-pretty [overflow-wrap:anywhere]" : "truncate")}>{label}</span>
-        {line && <span dir="auto" className={cn("block text-[14px]", wrong ? "text-pretty text-danger" : "truncate text-ink-tertiary")}>{line}</span>}
+        {line && <span dir="auto" className={cn("block text-[14px]", wrong || whole ? "text-pretty" : "truncate", wrong ? "text-danger" : "text-ink-tertiary")}>{line}</span>}
       </span>
     </>
   );
 }
 
-export function BotRow({ label, line, wrong, icon, value, opens = true, danger = false, onClick, ...rest }: Words & {
+export function PanelRow({ label, line, wrong, icon, value, opens = true, danger = false, onClick, ...rest }: Words & {
   value?: ReactNode;
   opens?: boolean;
   danger?: boolean;
@@ -91,7 +91,7 @@ export function ChoiceRows<T extends string>({ name, value, choices, onChoose, .
       {choices.map((choice) => (
         <button key={choice.value} type="button" role="radio" aria-checked={choice.value === value} disabled={choice.disabled && choice.value !== value} data-bot-choice={choice.value}
           onClick={() => { if (choice.value !== value && !choice.disabled) onChoose(choice.value); }} className={COLUMN_ROW}>
-          <RowWords label={choice.label} line={choice.line} />
+          <RowWords label={choice.label} line={choice.line} whole />
           {choice.value === value && <Check size={16} aria-hidden="true" className="shrink-0" />}
         </button>
       ))}

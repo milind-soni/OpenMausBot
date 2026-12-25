@@ -17,7 +17,7 @@ import { ModelTriggerLook } from "../ModelPickerTrigger";
 import { InstanceProviderMark } from "../ProviderIcons";
 import type { BotPageContext } from "./BotPanelHome";
 import type { BotReach } from "./BotPages";
-import { BotRow, MenuRow, ROW_BUTTON, ROW_VALUE, RowGroup, RowNote, StillRow, type Choice } from "./BotRow";
+import { PanelRow, MenuRow, ROW_BUTTON, ROW_VALUE, RowGroup, RowNote, StillRow, type Choice } from "./PanelRows";
 import { ownConversationOpen } from "./conversations";
 import { COLUMN_ROW } from "./look";
 
@@ -127,7 +127,7 @@ export function ModelPage({ bot, derived, reach }: BotPageContext) {
         <ReasoningRow bot={shown} threadId={threadId} />
         {shown.busy && <RowNote>{t("botPanel.model.wait", { name: bot.name })}</RowNote>}
         {edits && threadId && !shown.busy && !sameModel(shown.modelSelection, bot.modelSelection) && (
-          <BotRow data-bot-action="model-everywhere" label={t("botPanel.model.everywhere")} opens={false} onClick={() => dispatch({ type: "setModel", botId: bot.id, selection: shown.modelSelection })} />
+          <PanelRow data-bot-action="model-everywhere" label={t("botPanel.model.everywhere")} opens={false} onClick={() => dispatch({ type: "setModel", botId: bot.id, selection: shown.modelSelection })} />
         )}
       </div>
       {edits && (otherAi || Boolean(bot.fallback?.length)) && <Backups bot={bot} onChange={(fallback) => derived.patch({ fallback })} />}

@@ -5,14 +5,13 @@ import { openBotSettings } from "@/components/bot-panel/panel-link";
 import { isRemoteMcpListing } from "@/components/mcp-draft";
 import type { ToolkitCard } from "@/components/ServiceIcon";
 import { forgetConnectedApps } from "@/lib/connected-apps";
-import { reserveConnectionPage } from "@/lib/connector-oauth";
 import { t } from "@/lib/i18n";
 import {
-  addServer, disconnectOwnApp, disconnectOwnServer, ownAppSignIn, ownServerSignIn, saveOwnKey, saveServerKey, serverLabel, settleServer, teamAppSignIn, teamServerSignIn, testServer,
-  type ConnectionScope, type NewServer, type ServerAddress, type ServerStep,
+  addServer, disconnectOwnApp, disconnectOwnServer, ownAppSignIn, ownServerSignIn, saveOwnKey, saveServerKey, serverLabel, settleServer, signInAfter, teamAppSignIn, teamServerSignIn, testServer,
+  NeedsKey, type ConnectionScope, type NewServer, type ServerAddress, type ServerStep,
 } from "@/lib/team-apps";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
-import { useSignIns, type ReservedPage } from "./use-sign-ins";
+import { useSignIns } from "./use-sign-ins";
 import { useTeamConnections } from "./use-team-connections";
 
 export interface Connection { mine: boolean; kind: "app" | "mcp"; id: string; label: string }
@@ -53,11 +52,10 @@ export function useAppConnections(admin: boolean | null) {
   const signIns = useSignIns((key, how) => {
     const of = known.current.get(key);
     if (!of) return;
-    if (how === "key") setAsking({ of, refused: false });
-    else connected(of);
+    if (how === "connected") connected(of);
+    else setAsking({ of, refused: how === "other-key" });
     void reload(true);
   });
-  const { start, fail, busy, clear } = signIns;
 
   const listing = (id: string) => team?.servers.find((server) => server.name === id);
   const address = (id: string): ServerAddress | null => {
@@ -68,26 +66,16 @@ export function useAppConnections(admin: boolean | null) {
     if (kind === "mcp") return own ? ownServerSignIn(id) : teamServerSignIn(id);
     return own ? ownAppSignIn(id, mine?.apps.some((app) => app.slug === id) ? undefined : admin ? "admin" : "member") : teamAppSignIn(id);
   };
-  const signIn = (of: Connection, page?: ReservedPage) => start(connectionKey(of), target(of), page);
+  const signIn = (of: Connection) => void signIns.start(connectionKey(of), target(of));
 
   /** Asks a server how it stands and goes on from there: on, a sign-in, a key, or what went wrong. */
-  const settle = async (of: Connection, page: ReservedPage | undefined, step: () => Promise<ServerStep>, keyed = false) => {
-    const key = connectionKey(of);
-    busy(key);
-    try {
-      const next = await step();
-      if (next === "sign-in" && !keyed) { void reload(true); return void signIn(of, page); }
-      page?.cancel();
-      if (typeof next === "string") clear(key);
-      else fail(key, next.failed);
-      if (next === "key" || next === "sign-in") setAsking({ of, refused: keyed });
-      if (next === "on") connected(of);
-    } catch (error) {
-      page?.cancel();
-      fail(key, said(error));
-    }
-    void reload(true);
-  };
+  const settle = (of: Connection, step: (stopped: AbortSignal) => Promise<ServerStep>, keyed = false) => void signIns.start(connectionKey(of), signInAfter(async (stopped) => {
+    const next = await step(stopped).finally(() => void reload(true));
+    if (next === "on") return null;
+    if (next === "key" || (next === "sign-in" && keyed)) throw new NeedsKey(keyed);
+    if (next !== "sign-in") throw new Error(next.failed);
+    return target(of);
+  }), !keyed);
 
   const connect = (of: Connection) => {
     known.current.set(connectionKey(of), of);
@@ -95,9 +83,9 @@ export function useAppConnections(admin: boolean | null) {
     if (of.kind === "mcp") {
       const server = listing(of.id);
       if (of.mine && mine?.mcp.find((each) => each.name === of.id)?.offers === "key") return setAsking({ of, refused: false });
-      if (server && !server.enabled) return void settle(of, reserveConnectionPage(), () => settleServer(of.id, scopeOf(of)));
+      if (server && !server.enabled) return settle(of, (stopped) => settleServer(of.id, scopeOf(of), stopped));
     }
-    void signIn(of);
+    signIn(of);
   };
 
   const remember = (of: Connection) => {
@@ -107,13 +95,13 @@ export function useAppConnections(admin: boolean | null) {
   const addApp = (card: ToolkitCard, scope: ConnectionScope) => {
     const of: Connection = { mine: scope === "person", kind: "app", id: card.slug, label: card.label };
     remember(of);
-    void signIn(of);
+    signIn(of);
   };
   const addMcp = (server: NewServer) => {
     const of: Connection = { mine: server.scope === "person", kind: "mcp", id: server.name, label: serverLabel(server.name) };
     const keyed = Object.keys(server.headers).length > 0;
     remember(of);
-    void settle(of, keyed ? undefined : reserveConnectionPage(), () => addServer(server), keyed);
+    settle(of, (stopped) => addServer(server, stopped, () => void reload(true)), keyed);
   };
 
   /** Null once the key works; else what to say under it. */
@@ -133,10 +121,9 @@ export function useAppConnections(admin: boolean | null) {
 
   const disconnectOwn = (of: Connection) => {
     const key = connectionKey(of);
-    busy(key);
     note(key, null);
     void (of.kind === "app" ? disconnectOwnApp(of.id) : disconnectOwnServer(of.id))
-      .then(() => reload(true), (error: unknown) => note(key, { line: said(error), wrong: true })).finally(() => clear(key));
+      .then(() => reload(true), (error: unknown) => note(key, { line: said(error), wrong: true }));
   };
   const test = (of: Connection) => {
     const key = connectionKey(of);

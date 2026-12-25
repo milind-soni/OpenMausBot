@@ -56,6 +56,7 @@ export function TeamBotPanel({ bot, derived, linkedSection: section, onClose }: 
   const backTo = t("botPanel.backTo", { page: parent ? t(PAGE_TITLE[parent]) : bot.name });
   return (
     <div ref={root} className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
+      <span id="bot-settings-title" hidden>{bot.name}</span>
       <TeamHeader
         start={page && <button type="button" data-panel-back="" aria-label={backTo} title={backTo} onClick={back} className={ROUND_BUTTON}><ChevronLeft size={18} aria-hidden="true" className="-ms-0.5 rtl:-scale-x-100" /></button>}
         end={<button type="button" data-panel-close="" aria-label={t("botSettings.simple.close")} title={t("botSettings.simple.close")} onClick={onClose} className={ROUND_BUTTON}><X size={16} aria-hidden="true" /></button>}>
@@ -63,7 +64,7 @@ export function TeamBotPanel({ bot, derived, linkedSection: section, onClose }: 
       </TeamHeader>
       <div ref={body} className="@container relative min-h-0 flex-1 overflow-y-auto px-2 pb-6">
         {page
-          ? <><span id="bot-settings-title" className="sr-only">{bot.name}</span><BotPanelPage page={page} bot={bot} derived={derived} reach={reach} connected={connected} onOpen={(next) => setTrail([...trail, next])} /></>
+          ? <BotPanelPage page={page} bot={bot} derived={derived} reach={reach} connected={connected} onOpen={(next) => setTrail([...trail, next])} />
           : <BotPanelHome bot={bot} derived={derived} reach={reach} connected={connected} onOpen={(next) => setTrail([next])} />}
       </div>
     </div>

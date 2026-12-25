@@ -9,7 +9,7 @@ import { connectAppFromBot } from "../AppGrantPrompt";
 import { useBotApps } from "../bot-settings/useBotApps";
 import { ServiceIcon, type IconCard } from "../ServiceIcon";
 import type { BotPageContext } from "./BotPanelHome";
-import { BotRow, ROW_VALUE, RowNote, StillRow, SwitchRow } from "./BotRow";
+import { PanelRow, ROW_VALUE, RowNote, StillRow, SwitchRow } from "./PanelRows";
 
 interface Item { key: string; label: string; icon: IconCard; on: boolean; line?: string; off?: true; toggle: () => void }
 
@@ -40,7 +40,7 @@ export function AppsPage({ bot, derived }: BotPageContext) {
           ? <StillRow key={key} {...row}><span className={ROW_VALUE}>{t("teamApps.off")}</span></StillRow>
           : <SwitchRow key={key} {...row} name={t("botSettings.simple.appToggle", { name: bot.name, app: label })} checked={on} onChange={toggle} />;
       })}
-      <BotRow data-bot-action="connect-app" icon={items.length > 0 ? <Plus size={16} aria-hidden="true" className="text-ink-secondary" /> : undefined}
+      <PanelRow data-bot-action="connect-app" icon={items.length > 0 ? <Plus size={16} aria-hidden="true" className="text-ink-secondary" /> : undefined}
         label={t(items.length > 0 ? "botPanel.apps.connectAnother" : "botPanel.apps.connect")} onClick={() => connectAppFromBot(dispatch, bot.id)} />
     </div>
   );

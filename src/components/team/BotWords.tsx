@@ -13,7 +13,7 @@ import { useMemoryDoc } from "../bot-panel/use-memory-doc";
 import { useTeamMemoryEntries } from "../conversation-share/conversation-share";
 import { SoulField } from "../SoulField";
 import type { BotPageContext } from "./BotPanelHome";
-import { BotRow, ROW_BUTTON, RowGroup, RowNote, StillRow, WIDE_FIELD, WRITING_FIELD } from "./BotRow";
+import { PanelRow, ROW_BUTTON, RowGroup, RowNote, StillRow, WIDE_FIELD, WRITING_FIELD } from "./PanelRows";
 
 function GrowingField({ value, className, ...props }: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value"> & { value: string }) {
   const field = useRef<HTMLTextAreaElement>(null);
@@ -88,7 +88,7 @@ export function MemoryPage({ bot }: BotPageContext) {
   const on = bot.memoryEnabled !== false;
   const team = useTeamMemoryEntries(bot.id, memory.mine && on && !bot.defaultBot?.person, memory.docs);
   if (!on) return <RowNote>{t("botPanel.library.memoryOff", { name: bot.name })}</RowNote>;
-  if (memory.error) return <div><RowNote wrong>{t("botPanel.library.memoryError")}</RowNote><BotRow label={t("common.tryAgain")} opens={false} onClick={() => void memory.reload()} /></div>;
+  if (memory.error) return <div><RowNote wrong>{t("botPanel.library.memoryError")}</RowNote><PanelRow label={t("common.tryAgain")} opens={false} onClick={() => void memory.reload()} /></div>;
   const index = memory.docs?.find((doc) => doc.path === MEMORY_INDEX);
   if (!index) return null;
   const { head, notes } = splitMemoryHead(index.text), thread = memory.thread;

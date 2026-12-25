@@ -15410,6 +15410,7 @@
   "teamList.waits.returned": "Changes asked for: {title}",
   "teamList.waits.review": "Ready for your approval: {title}",
   "teamList.waits.question": "Question about {title}",
+  "teamList.deleteBot": "Its conversations, files, memory and automations will be gone for good.",
   "teamSearch.label": "Search people, bots, conversations and messages",
   "teamSearch.people": "People",
   "teamSearch.with": "With {name}",

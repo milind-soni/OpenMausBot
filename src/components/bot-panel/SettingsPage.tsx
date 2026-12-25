@@ -342,7 +342,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
   );
 }
 
-export function ManageConfirm({ bot, kind, actions }: { bot: Bot; kind: NonNullable<BotActions["confirm"]>; actions: BotActions }) {
+function ManageConfirm({ bot, kind, actions }: { bot: Bot; kind: NonNullable<BotActions["confirm"]>; actions: BotActions }) {
   const bots = useStoreSelector((s) => s.bots);
   return (
     <ConfirmDialog

@@ -55,7 +55,7 @@ export const disconnectOwnServer = (name: string) => api(own("mcp", name), { met
 export const saveOwnKey = (name: string, value: string) => api(own("mcp", name, "/key"), sent("PUT", { value }));
 export const disconnectTeamApp = (slug: string) => api(`/api/connectors/${encodeURIComponent(slug)}`, { method: "DELETE" });
 export const removeServer = (name: string) => api(shared(name), { method: "DELETE" });
-export const turnServer = (name: string, enabled: boolean) => api(shared(name), sent("PATCH", { enabled }));
+const turnServer = (name: string, enabled: boolean) => api(shared(name), sent("PATCH", { enabled }));
 
 export interface ServerCheck { ok: boolean; tools?: unknown[]; error?: string; auth?: "required"; reason?: string }
 export const testServer = (name: string) => api<ServerCheck>(shared(name, "/test"), { method: "POST" });
@@ -96,16 +96,33 @@ export function byNeed<Item extends OwnApp | OwnServer>(items: readonly Item[]):
   return [...items].sort((a, b) => rank(a) - rank(b));
 }
 
-/** The server offers no sign-in that can finish here, so only a key connects it. */
-export class NeedsKey extends Error {}
+/** The server offers no sign-in that can finish here, so only a key connects it. `refused`: the one it was given did not. */
+export class NeedsKey extends Error {
+  constructor(readonly refused = false) { super(); }
+}
 
 export type SignInOutcome = "waiting" | "connected" | { failed: string | null };
 
-/** One sign-in: `begin` answers the page to open, `check` how it stands, `cancel` gives it up. */
+/** One sign-in: `begin` answers the page to open, or null when it turned out to be connected; `check` how it stands;
+ * `cancel` gives it up. What `begin` still has to do once `stopped` is aborted, it leaves. */
 export interface SignInTarget {
-  begin(): Promise<string>;
+  begin(stopped: AbortSignal): Promise<string | null>;
   check(): Promise<SignInOutcome>;
   cancel?(): Promise<unknown>;
+}
+
+/** A sign-in that first finds out what to sign in to: null when nothing is left to do. */
+export function signInAfter(choose: (stopped: AbortSignal) => Promise<SignInTarget | null>): SignInTarget {
+  let chosen: SignInTarget | null = null;
+  return {
+    async begin(stopped) {
+      chosen = await choose(stopped);
+      stopped.throwIfAborted();
+      return chosen && chosen.begin(stopped);
+    },
+    check: async () => (chosen ? chosen.check() : "connected"),
+    cancel: async () => chosen?.cancel?.(),
+  };
 }
 
 const appOutcome = (before: ConnectorStatus | undefined, now: ConnectorStatus | undefined): SignInOutcome => {
@@ -121,8 +138,9 @@ export function ownAppSignIn(slug: string, adding?: "admin" | "member"): SignInT
   let before: ConnectorStatus | undefined;
   const now = () => readMyConnections(true).then(({ apps }) => statusOf(apps.find((app) => app.slug === slug)));
   return {
-    async begin() {
+    async begin(stopped) {
       before = await now();
+      stopped.throwIfAborted();
       if (adding === "admin") await setScope("app", slug, "person");
       return (await api<{ url: string }>(own("apps", slug, "/connect"), sent("POST", adding === "member" ? { add: true } : {}))).url;
     },
@@ -134,9 +152,10 @@ export function teamAppSignIn(slug: string): SignInTarget {
   let before: ConnectorStatus | undefined;
   const now = () => api<{ services: Record<string, ConnectorStatus> }>(`/api/connectors?services=${encodeURIComponent(slug)}`, { background: true }).then(({ services }) => services[slug]);
   return {
-    async begin() {
+    async begin(stopped) {
       await setScope("app", slug, "team");
       before = await now();
+      stopped.throwIfAborted();
       return (await api<{ url: string }>(`/api/connectors/${encodeURIComponent(slug)}/authorize`, sent("POST"))).url;
     },
     check: () => now().then((state) => appOutcome(before, state)),
@@ -164,7 +183,7 @@ export function ownServerSignIn(name: string): SignInTarget {
   };
 }
 
-/** The one sign-in to an MCP server that all of the team's bots use; signed in, the server is turned on. */
+/** The one sign-in to an MCP server that all of the team's bots use. */
 export function teamServerSignIn(name: string): SignInTarget {
   let flow = "";
   return {
@@ -176,11 +195,9 @@ export function teamServerSignIn(name: string): SignInTarget {
     async check() {
       const { auth } = await api<{ auth: McpSignInStatus }>(shared(name, `/sign-in/${flow}`), { background: true });
       if (auth.phase === "waiting") return "waiting";
-      if (auth.phase !== "succeeded") return { failed: auth.message ?? null };
-      await turnServer(name, true);
-      return "connected";
+      return auth.phase === "succeeded" ? "connected" : { failed: auth.message ?? null };
     },
-    cancel: () => api(shared(name, `/sign-in/${flow}`), { method: "DELETE" }),
+    cancel: async () => { if (flow) await api(shared(name, `/sign-in/${flow}`), { method: "DELETE" }); },
   };
 }
 
@@ -191,21 +208,25 @@ export interface NewServer extends ServerAddress { headers: Record<string, strin
 /** How a server stands once it was asked: `on` for everyone it is for, or what it still needs from a person. */
 export type ServerStep = "on" | "sign-in" | "key" | { failed: string };
 
-/** Tests a server as the person and turns it on when it works, or when each person is to sign in to it themselves. */
-export async function settleServer(name: string, scope: ConnectionScope): Promise<ServerStep> {
+/** Tests a server as the person and turns it on when it works or only a person's own step is missing: their sign-in may
+ * end in a tab this page never hears from. `keyed`: it was given a key, so asking for a sign-in is refusing that key. */
+export async function settleServer(name: string, scope: ConnectionScope, stopped: AbortSignal, keyed = false): Promise<ServerStep> {
   const check = await testServer(name);
+  stopped.throwIfAborted();
   const step: ServerStep = check.ok ? "on" : check.auth === "required" ? "sign-in" : check.reason === "keys" ? "key" : { failed: check.error ?? "" };
-  if (step === "on" || (scope === "person" && typeof step === "string")) await turnServer(name, true);
+  if (step === "on" || (step === "sign-in" && !keyed) || (typeof step === "string" && scope === "person")) await turnServer(name, true);
   return step;
 }
 
-/** Adds an MCP server by its address. One that works without a key or a sign-in is the team's, whoever was to sign in. */
-export async function addServer({ name, url, type, headers, scope }: NewServer): Promise<ServerStep> {
+/** Adds an MCP server by its address. One that works without a key or a sign-in is the team's, whoever was to sign in.
+ * `added` hears when it is in the team's list, where it stays if this is stopped. */
+export async function addServer({ name, url, type, headers, scope }: NewServer, stopped: AbortSignal, added?: () => void): Promise<ServerStep> {
   const keys = Object.entries(headers), blank = Object.fromEntries(keys.map(([header]) => [header, ""]));
   await api("/api/mcp/servers", sent("POST", { name, type, url, headers: scope === "person" ? blank : headers }));
   await setScope("mcp", name, scope);
+  added?.();
   if (scope === "person" && keys.length) await saveOwnKey(name, keys[0]![1]);
-  const step = await settleServer(name, scope);
+  const step = await settleServer(name, scope, stopped, keys.length > 0);
   if (step === "on" && scope === "person" && !keys.length) await setScope("mcp", name, "team");
   return step;
 }

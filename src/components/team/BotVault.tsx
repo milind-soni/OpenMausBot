@@ -5,7 +5,7 @@ import { listVault } from "@/lib/vault";
 import { useStoreDispatch } from "@/state/store-select";
 import { loginUsableBy } from "../../../shared/logins";
 import type { BotPageContext } from "./BotPanelHome";
-import { BotRow, RowNote, StillRow } from "./BotRow";
+import { PanelRow, RowNote, StillRow } from "./PanelRows";
 
 interface Saved { key: string; label: string; line?: string }
 
@@ -29,7 +29,7 @@ export function VaultPage({ bot }: BotPageContext) {
       {saved === "failed" ? <RowNote wrong>{t("settings.vault.loadError")}</RowNote>
         : saved.length ? saved.map(({ key, label, line }) => <StillRow key={key} label={label} line={line} data-bot-item={key} />)
           : <RowNote>{t("botSettings.vault.empty")}</RowNote>}
-      <BotRow data-bot-action="vault" label={t("botPanel.vault.open")} onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "vault" })} />
+      <PanelRow data-bot-action="vault" label={t("botPanel.vault.open")} onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "vault" })} />
     </div>
   );
 }

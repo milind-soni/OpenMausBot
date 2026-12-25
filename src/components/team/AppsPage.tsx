@@ -40,6 +40,13 @@ export function AppsPage() {
     wanted.querySelector("button")?.focus({ preventScroll: true });
   }, [loaded]);
 
+  const removed = useRef(false);
+  useEffect(() => {
+    if (!removed.current) return;
+    removed.current = false;
+    if (document.activeElement === document.body) list.current?.focus({ preventScroll: true });
+  }, [removing]);
+
   const row = (of: Connection, how: { line: string; action?: RowAction; menu?: SidebarMenuItem[]; host?: string | null }) => {
     const key = connectionKey(of), note = page.notes[key];
     const now = signingInRow(page.states[key], { again: () => page.connect(of), cancel: () => page.cancel(key) });
@@ -109,7 +116,7 @@ export function AppsPage() {
       <TeamHeader end={loaded && (admin || mine.canAddApps) && <button type="button" data-apps-add="" onClick={() => setAdding(true)} className={HEADER_BUTTON}><Plus size={16} aria-hidden="true" />{t("teamApps.add")}</button>}>
         <h1 className="truncate text-[15px] leading-5">{t("sidebar.nav.apps")}</h1>
       </TeamHeader>
-      <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div ref={list} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none">
         <div className={`${PAGE_COLUMN} flex flex-col gap-8 pb-16 pt-4`}>
           {page.failed && <Failed onAgain={() => void page.reload(true)} />}
           {loaded && <Group label={t("teamApps.yours")} line={t("teamApps.yoursLine")}>
@@ -124,7 +131,7 @@ export function AppsPage() {
       {(bots ?? asked) && <BotsOf target={(bots ?? asked)!} connected={page.connected} onClose={() => { setBots(null); page.stopBots(); }} />}
       {removing && <RemoveAppSheet app={removing.label} title={t(removing.kind === "app" ? "teamApps.disconnectTitle" : "teamApps.removeTitle", { app: removing.label })}
         action={t(removing.kind === "app" ? "connectors.disconnect" : "teamApps.remove")} line={t(removing.mine ? "teamApps.removeOwnLine" : "teamApps.removeLine")}
-        onConfirm={() => (removing.kind === "app" ? disconnectTeamApp(removing.id) : removeServer(removing.id)).then(() => page.reload(true))} onClose={() => setRemoving(null)} />}
+        onConfirm={() => (removing.kind === "app" ? disconnectTeamApp(removing.id) : removeServer(removing.id)).then(() => { removed.current = true; return page.reload(true); })} onClose={() => setRemoving(null)} />}
     </main>
   );
 }

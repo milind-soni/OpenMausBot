@@ -12,6 +12,8 @@ vi.mock("@/lib/connector-oauth", async (original) => ({ ...await original<typeof
 
 const { AppsPage } = await import("./AppsPage");
 const { ConnectHere } = await import("./ConnectHere");
+const { connectAppFromBot } = await import("../AppGrantPrompt");
+const { githubSignIn } = await import("@/lib/github-sign-in");
 const { ChatRowsContext } = await import("../ChatRows");
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { forgetConnectedApps } = await import("@/lib/connected-apps");
@@ -33,6 +35,13 @@ const TEAM = {
   "GET /api/connectors/catalog": { cards: [{ slug: "asana", label: "Asana", blurb: "Tasks", logo: null, domain: null }, { slug: "slack", label: "Slack", blurb: "Chat", logo: null, domain: null }], configured: true, mode: "self-hosted", setup: "ready" },
 };
 let answers: Answers = {};
+/** An answer that comes when it is let go. */
+const held = (path: string, value: unknown) => {
+  const real = f.api.getMockImplementation()!;
+  let go = () => {};
+  f.api.mockImplementation((at: string, init?: RequestInit) => (at === path ? new Promise((resolve) => { go = () => resolve(value); }) : real(at, init)));
+  return () => act(async () => { go(); });
+};
 let host: HTMLDivElement, root: Root;
 const dispatch = vi.fn();
 const calls = () => f.api.mock.calls.map(([path, init]) => `${(init as RequestInit | undefined)?.method ?? "GET"} ${path}`);
@@ -167,6 +176,7 @@ describe("an admin", () => {
     await page();
     await choose("team:mcp:handbook", "Test");
     expect(line("team:mcp:handbook")).toBe("Works, with 2 tools");
+    expect(row("team:mcp:handbook")!.querySelector('[role="status"]')!.textContent, "and hears it").toBe("Works, with 2 tools");
   });
   it("says who signs in to an app, and opens the sign-in at once", async () => {
     answers["POST /api/connectors/asana/authorize"] = { url: "https://sign.test/asana" };
@@ -195,6 +205,41 @@ describe("an admin", () => {
     expect(calls()).not.toContain("POST /api/mcp/servers/linear/sign-in");
     expect(line("own:mcp:linear")).toBe("Finish signing in on the page that opened.");
   });
+  it("leaves a server off, and in the list, when Cancel is pressed while it is tested", async () => {
+    await page();
+    await press(host.querySelector("[data-apps-add]"));
+    await type(sheet()!.querySelector("input"), "https://mcp.linear.app/mcp");
+    await submit();
+    await press(sheet()!.querySelectorAll('input[type="radio"]')[1]);
+    answers["GET /api/mcp/servers"] = { servers: [...TEAM["GET /api/mcp/servers"].servers, { name: "linear", type: "http", url: "https://mcp.linear.app/mcp", headerKeys: [], enabled: false, scope: "team" }] };
+    const go = held("/api/mcp/servers/linear/test", { ok: false, auth: "required" });
+    await submit();
+    expect(line("team:mcp:linear")).toBe("Connecting…");
+    await pressIn("team:mcp:linear", "Cancel");
+    expect(line("team:mcp:linear")).toBe("Off");
+    await go();
+    await settle();
+    expect(calls().filter((call) => /PATCH|sign-in/.test(call) && call.includes("linear"))).toEqual([]);
+    expect(f.open).not.toHaveBeenCalled();
+    expect(line("team:mcp:linear")).toBe("Off");
+  });
+  it("signs in to a server that is on already, so it works even when this page is left meanwhile", async () => {
+    answers["POST /api/mcp/servers/drafts/test"] = { ok: false, auth: "required" };
+    answers["POST /api/mcp/servers/drafts/sign-in"] = { auth: { authorizationUrl: "https://sign.test/drafts", flowId: "f" } };
+    await page();
+    await pressIn("team:mcp:drafts", "Turn on");
+    expect(calls().filter((call) => call.includes("drafts"))).toEqual(["POST /api/mcp/servers/drafts/test", "PATCH /api/mcp/servers/drafts", "POST /api/mcp/servers/drafts/sign-in"]);
+    expect(f.open).toHaveBeenCalledWith("https://sign.test/drafts");
+  });
+  it("puts the focus on the list when the row it was on is gone", async () => {
+    await page();
+    await choose("team:mcp:handbook", "Remove");
+    answers["GET /api/mcp/servers"] = { servers: [] };
+    await submit();
+    expect(row("team:mcp:handbook")).toBeNull();
+    expect(document.activeElement?.querySelector("[data-app-row]")).toBeTruthy();
+    expect(document.activeElement).not.toBe(document.body);
+  });
   it("keeps what loaded and offers to try again when a part didn't", async () => {
     answers["GET /api/mcp/servers"] = new Error("down");
     await page();
@@ -204,6 +249,66 @@ describe("an admin", () => {
     await press([...host.querySelectorAll("button")].find((each) => each.textContent === "Try again"));
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(row("team:mcp:handbook")).not.toBeNull();
+  });
+});
+
+describe("from a bot's settings", () => {
+  const BOT = { id: "b1", name: "Scout", threadId: "t1", messages: [], tasks: [], modelSelection: { instanceId: "claude", model: "opus" }, composio: false, mcpServers: ["handbook"] };
+  const instances = [{ instanceId: "claude", driverKind: "claude", capabilities: { composioMcp: true } }];
+  const fromBot = async (bot = BOT) => {
+    connectAppFromBot(dispatch, "b1");
+    dispatch.mockClear();
+    await page({ bots: [bot], instances });
+  };
+  const did = () => dispatch.mock.calls.map(([action]) => action);
+  const BACK = [{ type: "togglePlugins", open: false }, expect.objectContaining({ type: "toggleSettings", open: true, botId: "b1", section: "access" })];
+  it("opens with what can be added, and goes back to the bot when nothing is chosen", async () => {
+    await fromBot();
+    expect(sheet()!.querySelector("[data-add-card]")).toBeTruthy();
+    await press([...sheet()!.querySelectorAll("button")].find((each) => each.textContent === "Cancel"));
+    expect(did()).toEqual(BACK);
+  });
+  it("goes back once the app is connected, with it on for that bot", async () => {
+    answers["POST /api/connectors/asana/authorize"] = { url: "https://sign.test/asana" };
+    answers["GET /api/connectors?services=asana"] = { services: {} };
+    await fromBot();
+    await press(sheet()!.querySelector('[data-add-card="asana"]'));
+    expect(sheet()!.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1]!.checked, "one account").toBe(true);
+    await submit();
+    expect(did(), "not before the sign-in is done").toEqual([]);
+    answers["GET /api/connectors?services=asana"] = { services: { asana: { connected: true, accounts: [{ id: "9", alias: null, status: "ACTIVE" }] } } };
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_600); });
+    await settle();
+    expect(did()[0]).toMatchObject({ type: "updateBot", botId: "b1", patch: { composio: true } });
+    expect(did().slice(1)).toEqual(BACK);
+  });
+  it("adds a server to the ones the bot was given", async () => {
+    answers["POST /api/mcp/servers/linear/test"] = { ok: true, tools: [] };
+    await fromBot();
+    await type(sheet()!.querySelector("input"), "https://mcp.linear.app/mcp");
+    await submit();
+    await submit();
+    expect(did()).toEqual([{ type: "updateBot", botId: "b1", patch: { mcpServers: ["handbook", "linear"] } }, ...BACK]);
+  });
+  it("asks nothing and goes nowhere when it is opened from the list", async () => {
+    await page({ bots: [BOT], instances });
+    expect(sheet()).toBeNull();
+  });
+});
+
+describe("GitHub", () => {
+  const github = (state: string) => { const real = f.api.getMockImplementation()!; f.api.mockImplementation(async (path: string, init?: RequestInit) => (path.startsWith("/api/github") ? { state, login: "bob", source: "web" } : real(path, init))); return githubSignIn.refresh(); };
+  it("is not offered to a member once only admins add apps, but stays for one who is signed in", async () => {
+    f.admin = false;
+    const rules = { config: { team: { id: "acme", name: "Acme" }, composio: { mode: "self-hosted" }, teamRules: { ...OPEN_TEAM_RULES, connectApps: "admins" } } };
+    await act(async () => { await github("signed-out"); });
+    await page(rules);
+    expect(row("github-sign-in")).toBeNull();
+    await page();
+    expect(row("github-sign-in")).not.toBeNull();
+    await act(async () => { await github("signed-in"); });
+    await page(rules);
+    expect(line("github-sign-in")).toBe("@bob");
   });
 });
 
@@ -247,6 +352,17 @@ describe("Connect in a message", () => {
     expect(f.open).not.toHaveBeenCalled();
     await page();
     expect(row("own:mcp:inbox")!.contains(document.activeElement), "at the one the sentence named").toBe(true);
+  });
+  it("does nothing more when Cancel is pressed while it looks", async () => {
+    await say("Connect it here: ");
+    const go = held("/api/team/my-connections", mine());
+    await press(button());
+    await press(button());
+    expect(button()!.textContent).toBe("Connect");
+    await go();
+    await settle();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(f.open).not.toHaveBeenCalled();
   });
   it("offers the page as a link when the browser kept it closed", async () => {
     f.open.mockResolvedValue(false);

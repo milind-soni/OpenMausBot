@@ -14,7 +14,7 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
 import { SavedWorkflowsCard } from "../skill-burger/SavedWorkflowsCard";
 import type { BotPageContext } from "./BotPanelHome";
-import { BotRow, ROW_BUTTON, RowGroup, RowNote, StillRow, SwitchRow, WIDE_FIELD } from "./BotRow";
+import { PanelRow, ROW_BUTTON, RowGroup, RowNote, StillRow, SwitchRow, WIDE_FIELD } from "./PanelRows";
 
 export function SkillsPage({ bot }: BotPageContext) {
   const { request } = useBotEditor(), dispatch = useStoreDispatch(), workflows = useFeature("skillBurger");
@@ -79,8 +79,8 @@ export function SkillsPage({ bot }: BotPageContext) {
           {add.source.trim() && <button type="submit" disabled={Boolean(add.importing)} className={cn(ROW_BUTTON, "absolute end-0 top-0 touch:min-h-11")}>{t(add.importing === "url" ? "skills.import.importing" : "common.add")}</button>}
         </form>
         {add.imported?.map((line) => <RowNote key={line}>{line}</RowNote>)}
-        {add.canPick && <BotRow data-bot-action="skill-folder" label={t("templateImport.chooseFolder")} opens={false} disabled={Boolean(add.importing)} onClick={() => void add.submit("folder")} />}
-        <BotRow data-bot-action="all-skills" label={t("skillsFinder.openManager")} onClick={() => { dispatch({ type: "toggleSettings", open: false }); dispatch({ type: "showSkills", botId: bot.id }); }} />
+        {add.canPick && <PanelRow data-bot-action="skill-folder" label={t("templateImport.chooseFolder")} opens={false} disabled={Boolean(add.importing)} onClick={() => void add.submit("folder")} />}
+        <PanelRow data-bot-action="all-skills" label={t("skillsFinder.openManager")} onClick={() => { dispatch({ type: "toggleSettings", open: false }); dispatch({ type: "showSkills", botId: bot.id }); }} />
       </div>
       {removing && (
         <ConfirmDialog open title={t("teamApps.removeTitle", { app: removing.name })}

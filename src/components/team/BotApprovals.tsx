@@ -8,7 +8,7 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import type { ApprovalMode } from "../../../shared/approval-mode";
 import { grantLabel } from "../GrantDetails";
 import type { BotPageContext } from "./BotPanelHome";
-import { ChoiceRows, ROW_BUTTON, RowGroup, StillRow } from "./BotRow";
+import { ChoiceRows, ROW_BUTTON, RowGroup, StillRow } from "./PanelRows";
 
 /** Whether the bot asks before it acts, in the panel's words; a level only Advanced sets keeps its own. */
 export const approvalWords = (mode: ApprovalMode): string =>

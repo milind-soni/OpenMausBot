@@ -13,7 +13,7 @@ import { LibraryThumbnail } from "../bot-panel/LibraryThumbnail";
 import { useBotLibrary } from "../bot-panel/use-bot-library";
 import { useWorkingFolder } from "../bot-settings/AccessSection";
 import type { BotPageContext } from "./BotPanelHome";
-import { BotRow, ROW_BUTTON, ROW_VALUE, RowGroup, RowNote, StillRow } from "./BotRow";
+import { PanelRow, ROW_BUTTON, ROW_VALUE, RowGroup, RowNote, StillRow } from "./PanelRows";
 
 const SHOWN = 20;
 const fileName = (path: string) => path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
@@ -28,7 +28,7 @@ export function useMadeByBot(bot: Bot) {
 function FirstRows({ label, rows }: { label: string; rows: ReactNode[] }) {
   const [all, setAll] = useState(false);
   if (!rows.length) return null;
-  return <RowGroup label={label}>{all ? rows : rows.slice(0, SHOWN)}{!all && rows.length > SHOWN && <BotRow label={t("botPanel.library.showAll")} opens={false} onClick={() => setAll(true)} />}</RowGroup>;
+  return <RowGroup label={label}>{all ? rows : rows.slice(0, SHOWN)}{!all && rows.length > SHOWN && <PanelRow label={t("botPanel.library.showAll")} opens={false} onClick={() => setAll(true)} />}</RowGroup>;
 }
 
 function Folder({ bot }: { bot: Bot }) {
@@ -55,8 +55,8 @@ export function FilesPage({ bot, reach }: BotPageContext) {
   };
   return (
     <>
-      <FirstRows label={t("botPanel.library.pages")} rows={pages.map((page) => <BotRow key={page.url} label={page.title} onClick={() => openPage(page.url)} />)} />
-      <FirstRows label={t("botPanel.library.apps")} rows={apps.map((app) => <BotRow key={`${app.threadId}:${app.messageId}`} label={app.title} onClick={() => showInChat(app.threadId, app.messageId)} />)} />
+      <FirstRows label={t("botPanel.library.pages")} rows={pages.map((page) => <PanelRow key={page.url} label={page.title} onClick={() => openPage(page.url)} />)} />
+      <FirstRows label={t("botPanel.library.apps")} rows={apps.map((app) => <PanelRow key={`${app.threadId}:${app.messageId}`} label={app.title} onClick={() => showInChat(app.threadId, app.messageId)} />)} />
       <FirstRows label={t("botPanel.library.files")} rows={[
         ...shared.map((item) => {
           const message = { threadId: item.threadId, messageId: item.messageId };
@@ -65,7 +65,7 @@ export function FilesPage({ bot, reach }: BotPageContext) {
         ...unshared.map((path) => <StillRow key={path} label={fileName(path)}><span className={ROW_VALUE}>{t("computer.files.notShared")}</span></StillRow>),
       ]} />
       {reach.admin && bot.cwd && <Folder bot={bot} />}
-      {listed.length > 1 && <BotRow data-bot-action="all-bots" label={t("botPanel.library.allBots")} onClick={() => setEveryBot(true)} />}
+      {listed.length > 1 && <PanelRow data-bot-action="all-bots" label={t("botPanel.library.allBots")} onClick={() => setEveryBot(true)} />}
       {everyBot && <AllBotsLibrary bots={listed} onClose={() => setEveryBot(false)} />}
     </>
   );

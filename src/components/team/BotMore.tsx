@@ -7,14 +7,14 @@ import { userBotMenu } from "@/lib/own-team-bot";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { useBotActions } from "../bot-panel/bot-actions";
-import { ManageConfirm } from "../bot-panel/SettingsPage";
 import { PackageProvenance } from "../bot-settings/PackageProvenance";
 import { useSlackManagementUrl } from "../bot-settings/useSlackManagement";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { showDefaultBot } from "../DefaultBotControls";
 import { usePublishItem } from "../publish-template";
 import type { BotPageContext } from "./BotPanelHome";
 import { moreRows, PAGE_TITLE, type BotPage } from "./BotPages";
-import { BotRow, MenuRow, SwitchRow } from "./BotRow";
+import { PanelRow, MenuRow, SwitchRow } from "./PanelRows";
 import { COLUMN_ROW } from "./look";
 
 export function MorePage({ bot, reach, connected, onOpen }: BotPageContext & { onOpen: (page: BotPage) => void }) {
@@ -30,19 +30,19 @@ export function MorePage({ bot, reach, connected, onOpen }: BotPageContext & { o
   return (
     <>
       <div className="flex flex-col">
-        {moreRows(reach, { checks: Boolean(bot.checkWork), connect: connected }).map((page) => <BotRow key={page} data-bot-page={page} label={t(PAGE_TITLE[page])} value={page === "checks" ? t("botPanel.on") : undefined} onClick={() => onOpen(page)} />)}
+        {moreRows(reach, { checks: Boolean(bot.checkWork), connect: connected }).map((page) => <PanelRow key={page} data-bot-page={page} label={t(PAGE_TITLE[page])} value={page === "checks" ? t("botPanel.on") : undefined} onClick={() => onOpen(page)} />)}
         {slack && <a data-bot-action="slack" href={slack} target="_blank" rel="noopener noreferrer" className={COLUMN_ROW}><span className="flex-1">{t("botPanel.page.slack")}</span><ExternalLink size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary" /></a>}
       </div>
       <div className="flex flex-col empty:hidden">
-        {publish && <BotRow data-bot-action="publish" label={publish.label} aria-expanded={publishing} opens={!publishing} onClick={() => setPublishing(!publishing)} />}
-        {publishing && publish?.submenu?.map((item) => <div key={item.key} className="ps-4"><BotRow data-bot-action={item.key} label={item.label} opens={false} onClick={item.onSelect} /></div>)}
-        {bot.defaultBot && !bot.sidebarHidden && <BotRow data-bot-action="hide" label={t("defaultBot.hide")} opens={false} onClick={() => showDefaultBot(dispatch, bot, false)} />}
-        {own && team?.admin === true && (!hold || hold.by === "bot") && <BotRow data-bot-action="pause" label={t(hold ? "pause.resumeBot" : "pause.pauseBot")} opens={false} onClick={pause} />}
-        {archives && <BotRow data-bot-action="archive" label={t("sidebar.bot.archive")} opens={false} onClick={actions.requestArchive} />}
-        {deletes && <BotRow data-bot-action="delete" label={t("common.delete")} danger opens={false} disabled={actions.deleting} onClick={actions.requestDelete} />}
+        {publish && <PanelRow data-bot-action="publish" label={publish.label} aria-expanded={publishing} opens={!publishing} onClick={() => setPublishing(!publishing)} />}
+        {publishing && publish?.submenu?.map((item) => <div key={item.key} className="ps-4"><PanelRow data-bot-action={item.key} label={item.label} opens={false} onClick={item.onSelect} /></div>)}
+        {bot.defaultBot && !bot.sidebarHidden && <PanelRow data-bot-action="hide" label={t("defaultBot.hide")} opens={false} onClick={() => showDefaultBot(dispatch, bot, false)} />}
+        {own && team?.admin === true && (!hold || hold.by === "bot") && <PanelRow data-bot-action="pause" label={t(hold ? "pause.resumeBot" : "pause.pauseBot")} opens={false} onClick={pause} />}
+        {archives && <PanelRow data-bot-action="archive" label={t("sidebar.bot.archive")} opens={false} onClick={actions.requestArchive} />}
+        {deletes && <PanelRow data-bot-action="delete" label={t("common.delete")} danger opens={false} disabled={actions.deleting} onClick={actions.requestDelete} />}
       </div>
       <PackageProvenance bot={bot} className="px-[9px] text-[13px] leading-5 text-ink-secondary" />
-      {actions.confirm && <ManageConfirm bot={bot} kind={actions.confirm} actions={actions} />}
+      {actions.confirm && <ConfirmDialog open title={t("room.delete.title", { name: bot.name })} body={t("teamList.deleteBot")} confirmLabel={t("common.delete")} onCancel={actions.cancelConfirm} onConfirm={actions.confirmed} />}
     </>
   );
 }

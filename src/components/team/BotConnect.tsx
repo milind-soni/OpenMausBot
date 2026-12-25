@@ -7,7 +7,7 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { BOT_API_KEY_PLACEHOLDER, botApiCurl } from "../../../shared/bot-api";
 import { callsLine, useBotApi, type BotApiView } from "../bot-settings/BotApiCard";
 import type { BotPageContext } from "./BotPanelHome";
-import { BotRow, RowNote, SwitchRow } from "./BotRow";
+import { PanelRow, RowNote, SwitchRow } from "./PanelRows";
 
 const useWebhookCount = (bot: Bot) => useStoreSelector((state) => state.webhooks.filter((webhook) => webhook.botId === bot.id).length);
 
@@ -37,13 +37,13 @@ export function ConnectPage({ bot }: BotPageContext) {
         {view?.enabled && !view.tenantBound && <>
           <code data-bot-api-command="" className="mx-[9px] my-1.5 whitespace-pre-wrap break-all font-mono text-[13px] leading-5 text-ink-secondary">{command}</code>
           {freshKey && <RowNote>{t("botPanel.connect.keyOnce")}</RowNote>}
-          <BotRow data-bot-action="copy-api" label={t(copied === "copied" ? "botApi.copied" : copied === "failed" ? "botApi.copyFailed" : "botPanel.connect.copy")} opens={false} onClick={copy} />
-          {manages && !confirmingNewKey && <BotRow data-bot-action="new-key" label={t("botApi.newKey")} opens={false} disabled={busy} onClick={() => setConfirmingNewKey(true)} />}
-          {confirmingNewKey && <><RowNote>{t("botPanel.connect.newKey")}</RowNote><BotRow data-bot-action="replace-key" label={t("botApi.replace")} danger opens={false} disabled={busy} onClick={() => void newKey()} /><BotRow label={t("common.cancel")} opens={false} onClick={() => setConfirmingNewKey(false)} /></>}
+          <PanelRow data-bot-action="copy-api" label={t(copied === "copied" ? "botApi.copied" : copied === "failed" ? "botApi.copyFailed" : "botPanel.connect.copy")} opens={false} onClick={copy} />
+          {manages && !confirmingNewKey && <PanelRow data-bot-action="new-key" label={t("botApi.newKey")} opens={false} disabled={busy} onClick={() => setConfirmingNewKey(true)} />}
+          {confirmingNewKey && <><RowNote>{t("botPanel.connect.newKey")}</RowNote><PanelRow data-bot-action="replace-key" label={t("botApi.replace")} danger opens={false} disabled={busy} onClick={() => void newKey()} /><PanelRow label={t("common.cancel")} opens={false} onClick={() => setConfirmingNewKey(false)} /></>}
         </>}
         {error && <RowNote wrong>{error}</RowNote>}
       </div>
-      {webhooks > 0 && <BotRow data-bot-action="webhooks" label={t("botPanel.page.webhooks")} value={webhooks} onClick={() => dispatch({ type: "showRoutines", view: "list" })} />}
+      {webhooks > 0 && <PanelRow data-bot-action="webhooks" label={t("botPanel.page.webhooks")} value={webhooks} onClick={() => dispatch({ type: "showRoutines", view: "list" })} />}
     </>
   );
 }

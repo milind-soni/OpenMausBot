@@ -11,7 +11,7 @@ import { PENDING_KINDS, usePending } from "../bot-panel/Pending";
 import { BotRoutineEditor, useToggleRoutine } from "../bot-panel/Routines";
 import { checkBackWhen } from "../CheckBackLine";
 import type { BotPageContext } from "./BotPanelHome";
-import { BotRow, ROW_VALUE, RowGroup, RowNote, StillRow, SwitchRow } from "./BotRow";
+import { PanelRow, ROW_VALUE, RowGroup, RowNote, StillRow, SwitchRow } from "./PanelRows";
 
 function trouble(routine: Routine): string | null {
   if (routine.failureStreak) return routine.failureStreak === 1 ? t("botPanel.automations.failedOnce") : t("botPanel.automations.failed", { count: routine.failureStreak });
@@ -32,8 +32,8 @@ function Pending({ bot }: { bot: Bot }) {
   return (
     <RowGroup label={t("botPanel.pending.title")} data-bot-group="pending">
       {items === "error"
-        ? <><RowNote wrong>{t("botPanel.pending.loadError")}</RowNote><BotRow label={t("common.tryAgain")} opens={false} onClick={reload} /></>
-        : items.map((item) => <BotRow key={`${item.kind}-${item.id}`} label={item.text} line={t(PENDING_KINDS[item.kind].line, { when: checkBackWhen(item.at) })} onClick={() => open(item.threadId)} />)}
+        ? <><RowNote wrong>{t("botPanel.pending.loadError")}</RowNote><PanelRow label={t("common.tryAgain")} opens={false} onClick={reload} /></>
+        : items.map((item) => <PanelRow key={`${item.kind}-${item.id}`} label={item.text} line={t(PENDING_KINDS[item.kind].line, { when: checkBackWhen(item.at) })} onClick={() => open(item.threadId)} />)}
     </RowGroup>
   );
 }
@@ -59,7 +59,7 @@ export function AutomationsPage({ bot, derived, reach }: BotPageContext) {
             ? <StillRow key={routine.id} {...row}><span className={ROW_VALUE}>{routineScheduleState(routine)}</span></StillRow>
             : <SwitchRow key={routine.id} {...row} name={t("routines.toggle", { name: routine.name })} checked={routine.enabled} onChange={() => toggle(routine)} />;
         })}
-        <BotRow data-bot-action="new-automation" label={t("botPanel.automations.new")} onClick={() => setEditing("new")} />
+        <PanelRow data-bot-action="new-automation" label={t("botPanel.automations.new")} onClick={() => setEditing("new")} />
         {!routines.length && !failed && !unreadable && <RowNote>{t("botPanel.routines.ask", { name: bot.name })}</RowNote>}
       </div>
       {reach.admin && <Pending key={bot.id} bot={bot} />}

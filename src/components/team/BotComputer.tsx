@@ -7,7 +7,7 @@ import { sameItems, useStoreSelector } from "@/state/store-select";
 import { useOpenComputer, usePlaceChooser } from "../bot-panel/ComputerTab";
 import { CookieImportDialog, cookieImportAvailable } from "../browser/cookie-import";
 import type { BotPageContext } from "./BotPanelHome";
-import { BotRow, ChoiceRows, ROW_BUTTON, RowGroup, RowNote, StillRow } from "./BotRow";
+import { PanelRow, ChoiceRows, ROW_BUTTON, RowGroup, RowNote, StillRow } from "./PanelRows";
 
 interface Site { site: string; direct?: boolean }
 
@@ -42,8 +42,8 @@ function SignedInSites({ bot, onOpen }: { bot: Bot; onOpen: () => void }) {
       {temporary || ownChrome ? <RowNote>{t(temporary ? "settings.profiles.temporaryHint" : "settings.profiles.myChromeHint")}</RowNote> : (
         <>
           {(!bot.browserProfile || profile) && <Sites bot={bot} />}
-          <BotRow data-bot-action="sign-in" label={t("botPanel.computer.signIn")} onClick={onOpen} />
-          {cookieImportAvailable(config) && <BotRow data-bot-action="import-sign-in" label={t("botSettings.simple.importLogin")} onClick={() => setImporting(true)} />}
+          <PanelRow data-bot-action="sign-in" label={t("botPanel.computer.signIn")} onClick={onOpen} />
+          {cookieImportAvailable(config) && <PanelRow data-bot-action="import-sign-in" label={t("botSettings.simple.importLogin")} onClick={() => setImporting(true)} />}
           <CookieImportDialog open={importing} botId={bot.id} botName={bot.name} threadId={browserScope(config?.team, bot.threadId).threadId ?? null} site="" onClose={() => setImporting(false)} />
         </>
       )}
@@ -56,11 +56,11 @@ export function ComputerPage({ bot, derived }: BotPageContext) {
   const where = t("computer.simple.whereWorks", { name: bot.name });
   return (
     <>
-      <BotRow data-bot-action="open-computer" label={t("remoteDesktop.title", { name: bot.name })} value={t(bot.busy ? "mapComputer.state.working" : "mapComputer.state.asleep")} onClick={() => openComputer()} />
+      <PanelRow data-bot-action="open-computer" label={t("remoteDesktop.title", { name: bot.name })} value={t(bot.busy ? "mapComputer.state.working" : "mapComputer.state.asleep")} onClick={() => openComputer()} />
       <RowGroup label={where} data-bot-group="where">
         {/* The server keeps a bot's browser as it is while the bot works. */}
         <ChoiceRows name={where} value={current} onChoose={choosePlace}
-          choices={options.map(({ value, label, hint, disabled }) => ({ value, label, line: hint, disabled: disabled || (value === "browser" && Boolean(bot.busy) && !derived.browserAllowed) }))} />
+          choices={options.filter((option) => !option.disabled || option.value === current).map(({ value, label, hint, disabled }) => ({ value, label, line: hint, disabled: disabled || (value === "browser" && Boolean(bot.busy) && !derived.browserAllowed) }))} />
         {usingNow && <RowNote>{t("computer.simple.usingNow", { place: usingNow })}</RowNote>}
       </RowGroup>
       {derived.browserEnabled && derived.desktopBrowser && <SignedInSites bot={bot} onOpen={() => openComputer("browser")} />}
