@@ -35,7 +35,6 @@ export function unboxedGitCredential(env: Record<string, string | undefined>): {
   if (!served || !served.enabled() || !githubSignedIn("owner")) return null;
   const at = served.now();
   for (const [secret, expires] of secrets) if (expires <= at) secrets.delete(secret);
-  if (secrets.size >= MAX_SECRETS) secrets.delete(secrets.keys().next().value!);
   const secret = randomBytes(24).toString("base64url");
   let directory: string | null = null;
   try {
@@ -52,6 +51,7 @@ export function unboxedGitCredential(env: Record<string, string | undefined>): {
       port: served.port, secret, existing: env.GIT_CONFIG_PARAMETERS,
       script: process.platform === "win32" ? script.replace(/\\/g, "/") : script,
     });
+    if (secrets.size >= MAX_SECRETS) secrets.delete(secrets.keys().next().value!);
     secrets.set(secret, at + GIT_CREDENTIAL_TTL_MS);
     let released = false;
     return {
