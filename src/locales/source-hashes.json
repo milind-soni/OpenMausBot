@@ -51837,7 +51837,18 @@
       "sidebar.unreadFilter.empty": "1fc38c92a3d94b18ae35c3512fe178ca4693258d70fc0eac92fefa7584d6979f",
       "sidebar.unreadFilter.label": "1b9f384c1436f607447ff66db22dcfe569141506b7499589a9b4857580075b26",
       "sidebar.unreadFilter.rooms": "bd32f6cedb5fb7ae9ca306b5655720b565a5c63c43353e1e18e4df8ca6c972ea",
-      "chat.notice.modelRetired": "91b426a0c38c9deea545dc66d2d5bd18fc587ec4f02919c37eabd47a4e50a085"
+      "chat.notice.modelRetired": "91b426a0c38c9deea545dc66d2d5bd18fc587ec4f02919c37eabd47a4e50a085",
+      "decider.meetings.byCloud": "670d31a85fe6aeaa956f76f557f58bae396066c6f30221a7b20adf9964d1df48",
+      "call.turns.didNotStart": "45499fcb52d914b443059a248a2d7336c11d0ae3838c93fa6d57a9c1527832b2",
+      "call.turns.endedByItself": "a97f9ed5082366de38eeb55f93bcbac210f9b9be40d40caf2679e8d7216440bb",
+      "call.turns.conversationChanged": "333d2040ba300aeaeadd48c502c7d58e0e4547fa930895001f96bc50e9b21ed3",
+      "call.turns.noConnection": "95d87a49cd8ce55a3b3589ae93062ee9a2880eb83f020db4683e5096d2253643",
+      "call.turns.notApproved": "928429981c6cb40a105af57c8482e123f4fb6c230ff3b9cf6f756df978d8afd7",
+      "call.capability.updateMacApp": "426fb737dfcd1b63319a5548164b0566556e2c531fb2c11858e91a6247f89f6f",
+      "call.capability.updateMacAppReason": "c579c002972351326a24f9945e7ffd7a9fdba204c659954f0cf4f30cffa6b2d7",
+      "native.roomSpeech.oldCloud": "1030ecab804731f84ab5ef554e422755f10a6ebf9d305cad09b1b6f1069aed2d",
+      "native.roomSpeech.oldCloudDetail": "2b0f23959a735da791af8eea0c81b999021709da3bd28a2d46b8e5105e4ccfe2",
+      "call.group.meetingUnavailable": "29159ee0390e119af78ca20f00ad818b1a58bc73df277bddadf78c6879d92137"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
