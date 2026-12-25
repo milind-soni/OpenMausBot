@@ -1,3 +1,4 @@
+import { readOwnCloudApproval } from "./own-cloud-speech.mjs";
 import { approveSpeech } from "./speech-approval.mjs";
 import { signInChanged, snapshotSignIns } from "./place-sign-in.mjs";
 import { confirmRoomSpeech } from "./room-speech-consent.mjs";
@@ -8,7 +9,7 @@ async function watchSignIn(record, origin) {
   let sessions;
   function changed(_event, cookie, cause, removed) {
     if (!signInChanged(origin, sessions, cookie, cause, removed)) return;
-    record.session.stop();
+    record.session.stop("signed-out");
     record.revoked = true;
   }
   cookies.on("changed", changed);
@@ -55,8 +56,17 @@ export function installRoomSpeech({ ipcMain, speech, enrolledMac, pairing = () =
       !win.isDestroyed() && placeTurn() === turn && pairing(source) === paired && (Boolean(paired) || selectedOrigin(source) === origin);
     const session = createRoomSpeechSession({
       page, selected, speech, paired,
-      approve: paired ? call => paired.approveSpeech?.(call) : enrolledMac ? async (call, fetch) =>
-        approveSpeech(await enrolledMac(origin, call, fetch), call, fetch) : undefined,
+      approve: paired ? call => paired.approveSpeech?.(call) : enrolledMac ? async (call, fetch) => {
+        const ownCloud = await readOwnCloudApproval(origin, call, fetch);
+        if (ownCloud === "none") return true;
+        if (ownCloud === "old") {
+          // A page from that Cloud has no words for this, so the app says it.
+          session.stop("told");
+          void dialog.showMessageBox(win, { type: "info", message: t("native.roomSpeech.oldCloud"), detail: t("native.roomSpeech.oldCloudDetail"), buttons: [t("native.common.ok")] }).catch(() => {});
+          return null;
+        }
+        return approveSpeech(await enrolledMac(origin, call, fetch), call, fetch);
+      } : undefined,
       fetch: (url, init) => {
         if (!selected() || new URL(url).origin !== origin) throw new Error("Place changed");
         if (paired) return paired.fetch(url, init);
@@ -74,10 +84,10 @@ export function installRoomSpeech({ ipcMain, speech, enrolledMac, pairing = () =
           throw error;
         }
       },
-      notify: status => {
+      notify: (status, reason) => {
         if (status === "ended") record.unwatch?.();
         // The page still owns this key after a place change: "ended" alone frees its call controls.
-        if (selected() || (status === "ended" && !page.isDestroyed())) page.send("room-speech:status", key, status);
+        if (selected() || (status === "ended" && !page.isDestroyed())) page.send("room-speech:status", key, status, ...(reason ? [reason] : []));
         if (status === "ended" && current === record) current = undefined;
       },
     });

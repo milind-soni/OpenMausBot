@@ -76,6 +76,9 @@ export interface RoomMeetingsDeps {
   thread(groupId: string, title: string, key: string): { threadId: string } | null;
   /** Stops what still runs or waits in the meeting thread when it ends, its queued spoken lines included. */
   stopThread(groupId: string, threadId: string, meetingId: string): void;
+  /** Stops and removes the thread of a meeting that never got going; false when something is in it, or it is the room's
+   * only one. */
+  removeThread?(meeting: MeetingRecord): boolean;
   /** After the end is saved: start the work and write the record. Called again after a restart until both are done. */
   ended(meeting: MeetingRecord, auth?: RequestAuth): void;
   changed?(meeting: MeetingRecord): void;
@@ -218,6 +221,16 @@ export function createRoomMeetings(deps: RoomMeetingsDeps) {
     return meeting;
   }
 
+  /** Forgets an open meeting nobody spoke in, its thread with it. False: it ends the usual way. */
+  function discard(id: string): boolean {
+    const meeting = byId(id);
+    if (meeting?.state !== "open" || meeting.spokenLines || meeting.items.length || !deps.removeThread?.(meeting)) return false;
+    meetings = meetings.filter((one) => one !== meeting);
+    meeting.state = "ended";
+    touch(meeting);
+    return true;
+  }
+
   function settle(meeting: MeetingRecord, auth?: RequestAuth): void {
     try {
       deps.ended(meeting, auth);
@@ -301,7 +314,7 @@ export function createRoomMeetings(deps: RoomMeetingsDeps) {
   }
 
   return {
-    start, beat, admitLine, countLine, end, sweep, restore, take, drop, updateItem, markWrote,
+    start, beat, admitLine, countLine, end, discard, sweep, restore, take, drop, updateItem, markWrote,
     saveBlockers(meeting: MeetingRecord, round: BlockerRound) {
       if (meeting.state !== "open") return;
       meeting.blockers = round;

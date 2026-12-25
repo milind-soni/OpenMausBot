@@ -5,7 +5,7 @@ import { installRoomSpeech } from "./room-speech-main.mjs";
 
 function fixture(paired = false, enrolledMac) {
   const origin = paired ? "http://127.0.0.1:8798" : "https://team.example.invalid";
-  const actions = [], traffic = [], events = [];
+  const actions = [], traffic = [], events = [], dialogs = [];
   const controls = { turn: 1 };
   const page = Object.assign(new EventEmitter(), {
     mainFrame: {}, isFocused: () => true, isDestroyed: () => false, getURL: () => origin,
@@ -35,7 +35,7 @@ function fixture(paired = false, enrolledMac) {
     enrolledMac, pairing: () => controls.paired,
     ipcMain: { on(name, action) { if (name === "room-speech:available") controls.available = action; }, handle: (name, action) => actions.push(action) },
     speech: { busy: () => false, start: sink => { controls.owner = sink; }, stop: sink => { controls.stopped = sink; } },
-    dialog: { showMessageBox: async () => ({ response: 1 }) },
+    dialog: { showMessageBox: async (_parent, options) => { dialogs.push(options.message); return { response: 1 }; } },
     selectedOrigin: e => e.sender === page && e.senderFrame === page.mainFrame ? origin : null,
     placeTurn: () => controls.turn, parent: () => win, t: k => k,
     nativeImage: { createEmpty: () => null }, Menu: { buildFromTemplate: items => items },
@@ -46,7 +46,7 @@ function fixture(paired = false, enrolledMac) {
     },
   });
   const invoke = (action, key = "1234567890abcdef", source = event) => actions[0](source, action, key, "room", "task", undefined, "meeting-one");
-  return { invoke, controls, desktop, event, events, traffic };
+  return { invoke, controls, desktop, dialogs, event, events, traffic };
 }
 
 test("binds the Mac stop control to the active room and never forwards text", async () => {
@@ -63,7 +63,7 @@ test("binds the Mac stop control to the active room and never forwards text", as
   await controls.owner.transcript({ text: "private", partial: false });
   assert.equal(traffic.some(r => Boolean(JSON.parse(r.init.body).text)), false);
   assert.ok(traffic.every(r => r.init.credentials === "include"));
-  assert.deepEqual(events, [["room-speech:status", "1234567890abcdef", "ended"]]);
+  assert.deepEqual(events, [["room-speech:status", "1234567890abcdef", "ended", "person"]]);
 });
 
 test("a place switch blocks a final even when the origin matches again", async () => {
@@ -144,7 +144,7 @@ test("a change of HTTPS sign-in ends listening, renewal and other servers do not
   assert.equal(controls.destroyed, true);
   assert.equal(controls.stopped, controls.owner);
   assert.equal(cookies.listenerCount("changed"), 0);
-  assert.equal(events.at(-1)?.[2], "ended");
+  assert.deepEqual(events.at(-1)?.slice(2), ["ended", "signed-out"]);
   await controls.owner.transcript({ text: "private", partial: false });
   assert.equal(traffic.some(r => Boolean(JSON.parse(r.init.body).text)), false);
 });
@@ -223,4 +223,47 @@ test("pairing proof alone cannot start a call without native approval", async ()
   assert.equal(await invoke("listen"), false);
   assert.deepEqual(controls.calls, []);
   assert.equal(controls.owner, undefined);
+});
+
+const ownCloud = { kind: "session", via: "cookie", cloudHome: true, id: "session", scopes: ["admin", "client"] };
+
+function onCloud(auth) {
+  const asked = [];
+  const f = fixture(false, async (...args) => { asked.push(args); throw new Error("no approval here"); });
+  const { session } = f.event.sender, read = session.fetch;
+  session.fetch = async (url, init) => url.endsWith("/api/auth/session") ? Response.json(auth) : read(url, init);
+  return { ...f, asked };
+}
+
+test("the owner's own My Cloud needs no approved Mac, only the Mac's own confirmation", async () => {
+  const { invoke, asked, dialogs, controls } = onCloud({ ...ownCloud, speechApproval: "none" });
+  assert.equal(await invoke("begin"), true);
+  assert.equal(await invoke("listen"), true);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(dialogs, ["native.roomSpeech.ask"]);
+  assert.ok(controls.owner);
+});
+
+test("a My Cloud from before that says it needs an update, and never opens the microphone", async () => {
+  const { invoke, asked, dialogs, controls, events } = onCloud(ownCloud);
+  assert.equal(await invoke("begin"), false);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(dialogs, ["native.roomSpeech.ask", "native.roomSpeech.oldCloud"]);
+  assert.deepEqual(events, [["room-speech:status", "1234567890abcdef", "ended", "told"]]);
+  assert.equal(controls.owner, undefined);
+});
+
+test("everywhere else the Mac still has to be approved", async () => {
+  const none = { ...ownCloud, speechApproval: "none" };
+  for (const other of [
+    { ...none, team: { id: "team", role: "owner" } }, { ...none, email: "pat@example.invalid" }, { ...none, cloudGuest: true },
+    { ...none, hosted: true }, { ...none, cloudHome: undefined }, { ...none, scopes: ["client"] }, { ...none, via: "bearer" },
+    { ...ownCloud, speechOwner: true, owner: "pat@example.invalid" }, {},
+  ]) {
+    const { invoke, asked, dialogs, events } = onCloud(other);
+    assert.equal(await invoke("begin"), false);
+    assert.equal(asked.length, 1);
+    assert.deepEqual(dialogs, ["native.roomSpeech.ask"]);
+    assert.deepEqual(events.at(-1).slice(2), ["ended", "approval"]);
+  }
 });

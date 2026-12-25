@@ -68,6 +68,30 @@ describe("room meetings", () => {
     expect(meetings.leftOpen("room-1").map(one => one.source.messageId)).toEqual(["cut off"]);
   });
 
+  it("forgets an open meeting nobody spoke in once its thread is gone, and ends any other the usual way", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "room-meetings-"));
+    const removeThread = vi.fn(() => true), changed = vi.fn(), ended = vi.fn();
+    const meetings = createRoomMeetings({ dataDir, thread: (_group, _title, key) => ({ threadId: key }), stopThread: vi.fn(), ended, changed, removeThread });
+    const silent = started(meetings).meeting;
+    expect(meetings.discard(silent.id)).toBe(true);
+    expect(removeThread).toHaveBeenCalledWith(expect.objectContaining({ threadId: "start-key-1" }));
+    expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ state: "ended" }));
+    expect([meetings.get(silent.id), meetings.openInRoom("room-1")]).toEqual([undefined, undefined]);
+    expect(JSON.parse(readFileSync(join(dataDir, "room-meetings.json"), "utf8")).meetings).toEqual([]);
+
+    const spoken = started(meetings, "spoken").meeting;
+    meetings.countLine(spoken.id);
+    const worked = started(meetings, "worked").meeting;
+    expect(meetings.discard(spoken.id), "already ended").toBe(false);
+    meetings.take(worked.threadId, "theo", { title: "Fix it", details: "" });
+    expect(meetings.discard(worked.id)).toBe(false);
+    removeThread.mockReturnValueOnce(false);
+    const kept = started(meetings, "kept").meeting;
+    expect(meetings.discard(kept.id)).toBe(false);
+    expect(meetings.get(kept.id)?.state).toBe("open");
+    expect(ended).toHaveBeenCalledTimes(2);
+  });
+
   it("starts once per send and makes its own thread", () => {
     const { meetings } = setup();
     const first = started(meetings);

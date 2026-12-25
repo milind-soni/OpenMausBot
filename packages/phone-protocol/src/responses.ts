@@ -208,6 +208,8 @@ export interface SignedInSessionResponse {
   hosted?: true;
   speechPortal?: true;
   speechOwner?: true;
+  /** The owner on their own My Cloud: their Mac may speak with no emailed approval. */
+  speechApproval?: "none";
   cloudHome?: true;
   /** How a team member signs in again, on a team Cloud. */
   teamSignIn?: string;

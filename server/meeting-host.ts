@@ -44,7 +44,7 @@ export type MeetingPlanner = (members: BotRecord[], routable: BotRecord[]) => Sp
 export interface MeetingHostDeps {
   decision?: () => Decider | null;
   dataDir: string;
-  store: Pick<Store, "group" | "groupByThread" | "groupTaskByThread" | "groupTasks" | "createGroupTask" | "createTask" | "messagesFor" | "activePath" | "botByThread" | "appendMessage" | "patchMessage" | "bot">;
+  store: Pick<Store, "group" | "groupByThread" | "groupTaskByThread" | "groupTasks" | "createGroupTask" | "deleteGroupTasks" | "createTask" | "messagesFor" | "activePath" | "botByThread" | "appendMessage" | "patchMessage" | "bot">;
   /** Why no meeting starts in this room now: a shared workspace, the spend limit, a restart. */
   startRefusal(group: GroupRecord): MeetingRefusal | null;
   actor(auth: RequestAuth): string;
@@ -299,6 +299,12 @@ export function createMeetingHost(deps: MeetingHostDeps) {
     return brain;
   }
 
+  function forget(meeting: MeetingRecord): void {
+    brains.get(meeting.id)?.close();
+    brains.delete(meeting.id);
+    questions.delete(meeting.threadId);
+  }
+
   const meetings = createRoomMeetings({
     dataDir: deps.dataDir,
     thread: (groupId, title, startKey) => {
@@ -307,10 +313,14 @@ export function createMeetingHost(deps: MeetingHostDeps) {
       return found ? { threadId: found.threadId } : null;
     },
     stopThread: deps.stopThread,
+    removeThread: (meeting) => {
+      if (store.messagesFor(meeting.threadId).length || store.groupTasks(meeting.groupId).length < 2) return false;
+      forget(meeting);
+      deps.stopThread(meeting.groupId, meeting.threadId, meeting.id);
+      return Boolean(store.deleteGroupTasks(meeting.groupId, [meeting.threadId])?.deleted.length);
+    },
     ended: (meeting, auth) => {
-      brains.get(meeting.id)?.close();
-      brains.delete(meeting.id);
-      questions.delete(meeting.threadId);
+      forget(meeting);
       dispatchMeetingWork(workDeps, meeting, auth);
       writeMeetingRecord(recordDeps, meeting);
       refreshMeetingCard(recordDeps, meeting);
