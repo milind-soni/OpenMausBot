@@ -1,12 +1,11 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const stored: File[] = [];
 vi.mock("./composer-attachments", () => ({
   IMAGE_MAX_BYTES: 10 * 1024 * 1024,
   imageAttachmentFromFile: vi.fn(async (file: File) => { stored.push(file); return { path: "/data/attachments/abc-1.webp" }; }),
 }));
-const { AVATAR_STORED_SIDE, avatarPicture, isAnimated, uploadAvatarPicture } = await import("./avatar-picture");
-const { browserTools } = await import("./place-banner");
+const { AVATAR_STORED_SIDE, avatarPicture, avatarTools, isAnimated, uploadAvatarPicture } = await import("./avatar-picture");
 
 const MB = 1024 * 1024;
 const text = (value: string) => new TextEncoder().encode(value);
@@ -34,6 +33,7 @@ function tools({ width = 4032, height = 3024, bytes = 110_000, writesWebp = true
 }
 
 beforeEach(() => { stored.length = 0; vi.restoreAllMocks(); });
+afterEach(() => vi.unstubAllGlobals());
 
 it("a phone photo is stored at the avatar's size, keeping its shape so the focus can still move", async () => {
   const fake = tools();
@@ -77,8 +77,16 @@ it("still pictures are not taken for animations, even cut short", () => {
 
 it("what is uploaded for a bot is the small picture", async () => {
   const fake = tools();
-  vi.spyOn(browserTools, "read").mockImplementation(fake.read);
-  vi.spyOn(browserTools, "canvas").mockImplementation(fake.canvas);
+  vi.spyOn(avatarTools, "read").mockImplementation(fake.read);
+  vi.spyOn(avatarTools, "canvas").mockImplementation(fake.canvas);
   expect(await uploadAvatarPicture(file(JPEG))).toBe("/api/attachments/abc-1.webp");
   expect(stored.map((one) => [one.size, one.type])).toEqual([[110_000, "image/webp"]]);
+});
+
+it("a photo's own orientation is asked for, and a browser that refuses to apply it uploads the original", async () => {
+  const refuses = vi.fn(async (_file: Blob, _options?: ImageBitmapOptions) => { throw new TypeError("from-image is not a valid value"); });
+  vi.stubGlobal("createImageBitmap", refuses);
+  const original = file(JPEG);
+  expect(await avatarPicture(original)).toBe(original);
+  expect(refuses).toHaveBeenCalledWith(original, { imageOrientation: "from-image" });
 });

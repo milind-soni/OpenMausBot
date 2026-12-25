@@ -7,6 +7,12 @@ export const AVATAR_STORED_SIDE = 1024;
 const SMALL_ENOUGH_BYTES = 200 * 1024;
 const QUALITY = 0.9;
 
+/** A browser that doesn't know "from-image" refuses the call, so a phone photo is never stored turned on its side. */
+export const avatarTools: BannerTools = {
+  ...browserTools,
+  read: (file) => createImageBitmap(file, { imageOrientation: "from-image" }),
+};
+
 export function isAnimated(bytes: Uint8Array): boolean {
   const kind = pictureKind(bytes);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -23,7 +29,7 @@ export function isAnimated(bytes: Uint8Array): boolean {
 
 /** The picture as a bot's avatar is stored: small enough to send to every window on every load. Anything that can't be
  * made smaller without losing something (a GIF, an animation, a picture this browser can't read) comes back unchanged. */
-export async function avatarPicture(file: File, tools: BannerTools = browserTools): Promise<File> {
+export async function avatarPicture(file: File, tools: BannerTools = avatarTools): Promise<File> {
   if (file.size <= SMALL_ENOUGH_BYTES || file.size > IMAGE_MAX_BYTES) return file;
   const bytes = new Uint8Array(await file.arrayBuffer());
   const kind = pictureKind(bytes);
