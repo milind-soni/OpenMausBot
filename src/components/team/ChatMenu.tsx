@@ -179,7 +179,8 @@ export function ChatMenu({ bot, messages, avatar, shared }: {
     );
   };
 
-  const label = [onlyAction ? onlyAction.label : t("teamChat.menu", { name: bot.name }), shared ? t("task.sharedChat") : null].filter(Boolean).join(", ");
+  const news = [...own, sharedChat].some((task) => task !== null && task.threadId !== active && isNew(task));
+  const label = [onlyAction ? onlyAction.label : t("teamChat.menu", { name: bot.name }), shared ? t("task.sharedChat") : null, news ? t("task.unread") : null].filter(Boolean).join(", ");
   return (
     <>
       <button ref={pill} type="button" data-chathead-pill="" data-tour="bot-pill" aria-label={label} aria-haspopup={onlyAction ? undefined : "menu"} aria-expanded={onlyAction ? undefined : open} aria-controls={open ? menuId : undefined}
@@ -188,6 +189,7 @@ export function ChatMenu({ bot, messages, avatar, shared }: {
         <span className="-m-0.5 flex shrink-0"><BotAvatar bot={bot} size={28} {...avatar} /></span>
         <span dir="auto" className="truncate">{bot.name}</span>
         {shared && <span className="shrink-0 text-ink-tertiary">{t("task.sharedChat")}</span>}
+        {news && <span aria-hidden="true" data-pill-news="" className="size-2 shrink-0 rounded-full bg-accent" />}
       </button>
       {motion.shown && createPortal(
         <div ref={sheet} id={menuId} role="menu" tabIndex={-1} data-look="menu" data-quiet-focus="" data-chat-menu="" aria-label={label} onKeyDown={onKeyDown}
@@ -195,7 +197,7 @@ export function ChatMenu({ bot, messages, avatar, shared }: {
           {(own.length > 0 || sharedChat) && <>
             <div role="group" className="flex flex-col gap-1" {...longPress}>
               {own.map((task) => (names.renamingKey === task.threadId
-                ? <ThreadRenameField key={task.threadId} title={conversationName(task)} className="h-8 rounded-md ps-8 text-[14px] leading-[18px] touch:h-10"
+                ? <ThreadRenameField key={task.threadId} title={conversationName(task)} label={t("rename.aria")} className="h-8 rounded-md ps-8 text-[14px] leading-[18px] touch:h-10"
                     onDone={(title, refocus) => names.finishRename(task, title, refocus, (next) => dispatch({ type: "renameTask", botId: bot.id, threadId: task.threadId, title: next }))} />
                 : conversation(task, conversationName(task), task.shared === true)))}
               {sharedChat && conversation(sharedChat, t("task.sharedChat"), true)}

@@ -115,6 +115,14 @@ describe("the menu", () => {
     expect(pill().getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("marks the name while another conversation has something new, the shared one included", async () => {
+    await draw(bot([task("Rollback", 90, { unread: true }), main()]));
+    expect(q("[data-pill-news]")).toBeNull();
+    await draw(bot([task("Rollback", 90), main({ unread: true })]));
+    expect(q("[data-pill-news]")).not.toBeNull();
+    expect(pill().getAttribute("aria-label")).toContain("Unread");
+  });
+
   it("opens a conversation, and does nothing for the one already open", async () => {
     await draw(TWO);
     await click(pill());
