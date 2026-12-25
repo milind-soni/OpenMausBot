@@ -177,7 +177,7 @@ afterAll(async () => {
 });
 
 type Instance = { instanceId: string; readOnly?: boolean; trialCredit?: string; snapshot: { state: string; authenticated?: boolean; reason?: string }; models: { default: string; options: Array<{ id: string }> } };
-type Message = { role: string; kind: string; tool?: { name: string; setup?: boolean; ok?: boolean; nameCode?: string; nameParams?: Record<string, string> } };
+type Message = { id: string; ranOn?: typeof SONNET; modelSwitch?: { from: typeof SONNET; to: typeof SONNET }; role: string; kind: string; tool?: { name: string; setup?: boolean; ok?: boolean; nameCode?: string; nameParams?: Record<string, string> } };
 type Bot = { id: string; name: string; busy?: boolean; modelSelection: { instanceId: string; model: string }; messages: Message[] };
 const SONNET = { instanceId: CLOUD_CREDIT_INSTANCE, model: "claude-sonnet-5" };
 const instances = async () => (await api("GET", "/api/instances?fresh=1")).body.instances as Instance[];
@@ -189,12 +189,12 @@ const moved = () => JSON.parse(readFileSync(join(data, "providers", "trial-credi
 /** One message to `bot`, answered (or failed) and settled. */
 async function turn(text: string, bot?: Bot): Promise<Bot> {
   const target = bot ?? (await bots())[0]!;
-  const before = (await bots()).find((entry) => entry.id === target.id)!.messages.length;
+  const before = (await bots()).find((entry) => entry.id === target.id)!.messages.at(-1)?.id;
   expect((await api("POST", `/api/bots/${target.id}/messages`, { body: { text } })).status).toBe(202);
   let settled: Bot | undefined;
   await expect.poll(async () => {
     settled = (await bots()).find((entry) => entry.id === target.id);
-    return Boolean(settled && !settled.busy && settled.messages.length > before + 1);
+    return Boolean(settled && !settled.busy && settled.messages.length - settled.messages.findIndex(message => message.id === before) > 2);
   }, { timeout: 20_000, interval: 150 }).toBe(true);
   return settled!;
 }
@@ -215,6 +215,9 @@ describe("the free trial's Claude credit on a Cloud home", { timeout: 90_000 }, 
 
   it("answers on Sonnet through the relay's chat completions, on OpenMausBot's own chat engine: never Claude Code, never an Anthropic route", async () => {
     const settled = await turn("hello");
+    const reply = settled.messages.findLast(message => message.role === "bot" && message.kind === "text");
+    expect(reply?.ranOn).toEqual(SONNET);
+    expect(reply?.modelSwitch).toBeUndefined();
     expect(answered(settled)).toBe(true);
     expect(completions().at(-1)).toMatchObject({ method: "POST", path: `${RELAY_PATH}/v1/chat/completions`, bearer: `Bearer ${TOKEN}`, model: "claude-sonnet-5" });
     expect(relayed.filter((request) => ![`${RELAY_PATH}/v1/models`, `${RELAY_PATH}/v1/chat/completions`, `${RELAY_PATH}/api/version`].includes(request.path))).toEqual([]);
@@ -328,7 +331,9 @@ describe("the free trial's Claude credit on a Cloud home", { timeout: 90_000 }, 
       const picked = await api("PATCH", `/api/bots/${bot.id}`, { body: { modelSelection: SONNET } });
       expect(picked.status, picked.text).toBe(200);
     }
-    expect(answered(await turn("on the credit now?", copied))).toBe(true);
+    const switched = await turn("on the credit now?", copied);
+    expect(answered(switched)).toBe(true);
+    expect(switched.messages.findLast(message => message.ranOn)?.modelSwitch).toMatchObject({ from: { instanceId: "claude" }, to: SONNET });
     expect((await named("From the desktop")).modelSelection).toEqual(SONNET);
     expect(completions().at(-1)!.model).toBe("claude-sonnet-5");
     // Claude Code never ran this turn (bots still on the signed-out Claude may start their own work meanwhile).
