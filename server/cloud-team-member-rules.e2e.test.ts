@@ -203,6 +203,22 @@ describe("with every rule held to the admins", () => {
   }, hostTimeout(180_000));
 });
 
+it("a Chief changes and deletes other bots only for someone who may do it themselves", async () => {
+  const ledger = await made("ada", { name: "Ledger", title: "Keeps the books" });
+  expect((await share("ada", ledger, "chat")).status).toBe(200);
+  const title = async () => ((await as("olive", "GET", "/api/bots?messages=0")).body.bots as Array<Bot & { title?: string }>).find((bot) => bot.id === ledger.id)?.title;
+  const retitle = (to: string) => [{ name: "propose_team_setup", server: "agents", input: { reason: "Asked to", operations: [{ action: "update", botId: ledger.id, fields: { title: to } }] } }];
+  const remove = [{ name: "propose_bot_deletion", server: "agents", input: { bot_id: ledger.id, reason: "Asked to" } }];
+  expect(await ask("rui", chief, ruiChat, "Give Ledger my title", retitle("Rui's bot"))).toContain("Only people who can edit Ledger can change this.");
+  expect(await ask("rui", chief, ruiChat, "Delete Ledger", remove)).toContain("Only an admin can delete Ledger");
+  expect(await title()).toBe("Keeps the books");
+  expect((await share("ada", ledger, "chat", { [PEOPLE.rui.email]: "edit" })).status).toBe(200);
+  await ask("rui", chief, ruiChat, "Now give Ledger my title", retitle("Books and invoices"));
+  expect(await title()).toBe("Books and invoices");
+  await ask("ada", chief, adaChat, "Delete Ledger", remove);
+  expect(await title()).toBeUndefined();
+}, hostTimeout(180_000));
+
 describe("with one rule held", () => {
   const only = async (rule: keyof typeof OPEN) => expect((await as("ada", "PUT", "/api/team/rules", { ...OPEN, [rule]: "admins" })).status).toBe(200);
 

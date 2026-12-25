@@ -145,5 +145,8 @@ describe("a setup the team's rules may refuse", () => {
     const refusal = () => "Only admins of Acme can make bots.";
     await callRoute(createInternalTeamSetupRoutes({ ...deps, refusal }), { method: "POST", path: "/api/internal/team-setup-requests", auth: AUTH });
     expect(submit).toHaveBeenCalledWith(expect.objectContaining({ refusal }));
+    const deletion = buildDeps({ body: { targetBotId: "bot-2", reason: "unused" } });
+    await callRoute(createInternalTeamSetupRoutes({ ...deletion.deps, refusal }), { method: "POST", path: "/api/internal/bot-deletion-requests", auth: AUTH });
+    expect(deletion.submitDeletion).toHaveBeenCalledWith(expect.objectContaining({ refusal }));
   });
 });

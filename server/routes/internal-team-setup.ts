@@ -85,6 +85,7 @@ export function createInternalTeamSetupRoutes(deps: InternalTeamSetupDeps): Rout
           targetBotId: parsed.data.targetBotId,
           reason: parsed.data.reason,
           canCommit,
+          ...(refusal ? { refusal } : {}),
           ...from,
         }),
       );
