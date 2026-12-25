@@ -35,6 +35,16 @@ describe("summarizeInsights", () => {
     expect(insights.totals).toMatchObject({ costUsd: null, unpriced: 1 });
   });
 
+  it("keeps to the viewer's clock where it is off by three quarters of an hour or changes by half an hour", () => {
+    const hoursOf = (timeZone: string, day: string, times: string[]) =>
+      summarizeInsights(times.map((at) => row(at)), { from: day, to: day }, timeZone).buckets.filter((bucket) => bucket.turns).map((bucket) => [bucket.start, bucket.turns]);
+    expect(hoursOf("Asia/Kathmandu", "2026-12-25", ["2026-12-24T18:14:59Z", "2026-12-24T18:15:00Z", "2026-12-24T19:14:59Z", "2026-12-24T19:15:00Z"]))
+      .toEqual([["2026-12-25T00", 2], ["2026-12-25T01", 1]]);
+    // Lord Howe Island's clocks went from 2:00 to 2:30 that night.
+    expect(hoursOf("Australia/Lord_Howe", "2026-10-04", ["2026-10-03T15:16:00Z", "2026-10-03T15:29:59Z", "2026-10-03T15:30:00Z", "2026-10-03T15:59:59Z", "2026-10-03T16:00:00Z"]))
+      .toEqual([["2026-10-04T01", 2], ["2026-10-04T02", 2], ["2026-10-04T03", 1]]);
+  });
+
   it("separates billed spend from subscription-covered plan value without floating-point residue", () => {
     const purePlan = summarizeInsights([
       row("2026-11-03T10:00:00Z", { costUsd: 0.1, billing: "subscription" }),

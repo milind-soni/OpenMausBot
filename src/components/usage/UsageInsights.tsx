@@ -44,12 +44,13 @@ function useUsageInsights(range: { from: string; to: string }, version: number):
   const key = `${range.from}|${range.to}`;
   const [state, setState] = useState<{ data: UsageInsights | null; error: string | null; key: string | null }>({ data: null, error: null, key: null });
   useEffect(() => {
-    let current = true;
+    const asked = new AbortController();
+    const { signal } = asked;
     const query = `from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}&tz=${encodeURIComponent(viewerTimeZone())}`;
-    void api(`/api/usage/insights?${query}`)
-      .then((data: UsageInsights) => { if (current) setState({ data, error: null, key }); })
-      .catch((cause) => { if (current) setState((prev) => ({ data: prev.key === key ? prev.data : null, error: cause instanceof Error ? cause.message : String(cause), key })); });
-    return () => { current = false; };
+    void api(`/api/usage/insights?${query}`, { signal })
+      .then((data: UsageInsights) => { if (!signal.aborted) setState({ data, error: null, key }); })
+      .catch((cause) => { if (!signal.aborted) setState((prev) => ({ data: prev.key === key ? prev.data : null, error: cause instanceof Error ? cause.message : String(cause), key })); });
+    return () => asked.abort();
   }, [range.from, range.to, version, key]);
   return { data: state.data, error: state.error, loading: state.key !== key };
 }

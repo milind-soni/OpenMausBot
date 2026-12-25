@@ -177,10 +177,26 @@ pnpm exec vitest run server/usage-ledger.test.ts src/lib/usage-trace.test.ts ser
 These cover month files and 0600 modes, torn lines, clamped tokens, a blocked
 directory never failing the turn, range parsing, every grouping, spreadsheet
 formula neutralisation in the CSV, the localized person labels, and the admin
-scope on both routes.
+scope on both routes. They also check the reader: it reads only what was added
+to a month file, reads the file whole after any other change, and lets other
+work run after every 1,000 rows.
+
+`server/routes/usage-csv.test.ts` downloads a CSV in parts and closes one
+halfway. `server/routes/usage-at-once.test.ts` opens several pages at once, in
+one test twelve with 160 MB of memory, and closes some early.
+`server/usage-insights.test.ts` includes a zone that is off by three quarters of
+an hour and one whose clocks change by half an hour.
 
 ## Gotchas
 
+- Everything on the Spending page goes through the whole period's rows, a batch
+  at a time, so the server keeps answering while a long record takes seconds to
+  add up. The rows of about 200,000 turns stay in memory; a longer period is
+  read from disk each time. The page loads again after a turn starts or ends,
+  but rests ten times as long as the last load took.
+- The server adds up for one request at a time, because each holds the whole
+  period in memory, and drops a sum whose page has gone. A CSV download doesn't
+  wait in that line.
 - `tenant` is on rows booked since the ledger kept it. Older rows have none and
   show under "Not linked to a customer", like the owner's own bots. A turn has
   the tenant its bot is installed for when it starts, else its parent turn's,
