@@ -58,6 +58,7 @@ let reactorGeneration = 0;
 let reactorAfterWrite: ReturnType<typeof setTimeout> | null = null;
 const AFTER_WRITE_MS = 300;
 let stopWatchingReactor: (() => void) | null = null;
+let missedChanges = false;
 const reactorListeners = new Set<() => void>();
 
 /** A read that never reached the server says nothing about who this person is: keep what was known. */
@@ -73,10 +74,14 @@ function applyReactor(state: SessionState | null): void {
 
 /** Re-reads the server's current reactor key and speaker id and syncs subscribers in both directions. */
 export function refreshReactor(fetchImpl?: typeof fetch): Promise<void> {
+  return applyWhenRead(fetchImpl ? readSessionState(fetchImpl) : read());
+}
+
+function applyWhenRead(answer: Promise<SessionState | null>): Promise<void> {
   cancelReadAfterWrite();
   // Only the newest read may apply: an older one still under way must not overwrite it.
   const generation = ++reactorGeneration;
-  const request = (fetchImpl ? readSessionState(fetchImpl) : read())
+  const request = answer
     .catch(() => null)
     .then((state) => { if (generation === reactorGeneration) applyReactor(state); })
     .finally(() => { if (reactorRead === request) reactorRead = null; });
@@ -104,13 +109,14 @@ function subscribeReactor(listener: () => void): () => void {
   reactorListeners.add(listener);
   if (!stopWatchingReactor) {
     stopWatchingReactor = onSharedSessionForgotten(sessionForgotten);
-    void refreshReactor();
+    void applyWhenRead(read(missedChanges));
   } else if (!reactorKnown() && !reactorRead && !reactorAfterWrite) void refreshReactor();
   return () => {
     reactorListeners.delete(listener);
     if (reactorListeners.size === 0 && stopWatchingReactor) {
       stopWatchingReactor();
       stopWatchingReactor = null;
+      missedChanges = true;
       cancelReadAfterWrite();
     }
   };

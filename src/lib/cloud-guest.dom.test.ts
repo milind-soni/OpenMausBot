@@ -88,6 +88,14 @@ describe("how often the page asks who is signed in", () => {
     expect(shown()).toBe("p_ben/p_ben");
   });
 
+  it("when a listener comes back at once after a change nothing here announced", async () => {
+    await readSharedSessionState();
+    await show(0);
+    signedInAs("p_ben");
+    expect(await readsDuring(() => show(1))).toBe(1);
+    expect(shown()).toBe("p_ben/p_ben");
+  });
+
   it("when a listener comes back while a read from before the change is still under way", async () => {
     let finishOld!: (response: Response) => void;
     const live = fetch;
