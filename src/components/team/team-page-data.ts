@@ -80,6 +80,12 @@ export const spentBy = (usage: UsageByPerson | null, email: string): number | nu
   return hasFiniteCost(usd) && usd > 0 ? usd : null;
 };
 
+/** Who spent most comes first, then everyone who spent nothing, as `inOrder` has them. */
+export function bySpending(people: readonly TeamPerson[], usage: UsageByPerson | null): TeamPerson[] {
+  const spent = new Map(people.map(({ email }) => [email, spentBy(usage, email) ?? 0]));
+  return inOrder(people).sort((a, b) => spent.get(b.email)! - spent.get(a.email)!);
+}
+
 /** This month in UTC, which is how the limit counts it. */
 export function thisMonth(now = new Date()): { from: string; to: string } {
   const today = now.toISOString().slice(0, 10);

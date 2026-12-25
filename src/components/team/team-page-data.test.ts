@@ -3,10 +3,10 @@ import { beforeEach, expect, it } from "vitest";
 import { setLocale } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
 import type { UsageCapView } from "../UsageCaps";
-import { inOrder, limitText, money, ownedBy, reachOf, sharedWith, spentAlone, teamBots, thisMonth, typedLimit } from "./team-page-data";
+import { bySpending, inOrder, limitText, money, ownedBy, reachOf, sharedWith, spentAlone, teamBots, thisMonth, typedLimit } from "./team-page-data";
 
 const person = (name: string, role = "member") => ({ email: `${name.toLowerCase()}@acme.test`, name, role });
-const ADA = person("Ada", "admin"), OLIVE = person("Olive", "owner"), BOB = person("Bob");
+const ADA = person("Ada", "admin"), OLIVE = person("Olive", "owner"), BOB = person("Bob"), CARA = person("Cara");
 const bot = (fields: object) => ({ id: "one", name: "One", createdBy: ADA.email, access: { everyone: "none", people: {} }, ...fields }) as unknown as Bot;
 beforeEach(() => setLocale("en"));
 
@@ -48,6 +48,13 @@ it("adds up what no person started, and nothing a person did", () => {
   expect(spentAlone({ groups, total: { costUsd: 9, turns: 3 }, caps: null })).toBe(7);
   expect(spentAlone({ groups: groups.slice(0, 1), total: { costUsd: 2, turns: 1 }, caps: null })).toBe(0);
   expect(spentAlone(null)).toBe(0);
+});
+
+it("puts who spent most first, and who spent nothing after them in the usual order", () => {
+  const cost = (who: typeof BOB, costUsd: number | null) => ({ key: `user:${who.email}`, label: who.email, costUsd });
+  const usage = { groups: [cost(ADA, 1), cost(BOB, 52.18), cost(CARA, null)], total: { costUsd: 53.18, turns: 2 }, caps: null };
+  expect(bySpending([CARA, ADA, OLIVE, BOB], usage).map((one) => one.name)).toEqual(["Bob", "Ada", "Olive", "Cara"]);
+  expect(bySpending([CARA, ADA, OLIVE, BOB], null).map((one) => one.name)).toEqual(["Olive", "Ada", "Bob", "Cara"]);
 });
 
 it("counts the month as the limit does", () => {

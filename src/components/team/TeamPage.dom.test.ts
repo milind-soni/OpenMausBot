@@ -100,6 +100,7 @@ afterEach(async () => {
   host.remove();
   setTeamPeople(null);
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 it("draws nothing for a member and asks the server for nothing", async () => {
@@ -111,22 +112,46 @@ it("draws nothing for a member and asks the server for nothing", async () => {
 
 it("lists the people with what they use and spent, and every bot of the team with who made it and who has it", async () => {
   await draw();
-  expect(text("[data-team-person]")).toEqual(["OOliveOwner", "AAda (you)Admin$86.40", "BBob4 bots$52.18", "CCara3 bots", "DDan2 bots"]);
+  expect(text("[data-team-person]")).toEqual(["AAda (you)Admin$86.40", "BBob4 bots$52.18", "OOliveOwner", "CCara3 bots", "DDan2 bots"]);
   expect([...document.querySelectorAll<HTMLElement>("[data-team-bot]")].map((row) => [row.dataset.teamBot, row.lastElementChild!.textContent])).toEqual([
     ["helpdesk", "Everyone"], ["inbox", "Not shared"], ["payroll", "2 people"], ["recruiting", "2 people"],
   ]);
   expect(one('[data-team-bot="inbox"]').textContent).toContain("Bob");
 });
 
-it("shows the people at once, and the rest whole when the amounts are here", async () => {
+const names = () => [...document.querySelectorAll<HTMLElement>("[data-team-person]")].map((row) => row.dataset.teamPerson!.split("@")[0]);
+
+it("draws the page whole once the amounts are here, and nobody changes places after that", async () => {
   let answer: (value: unknown) => void = () => {};
   server.answers["GET /api/usage"] = () => new Promise((resolve) => { answer = resolve; });
   await draw();
-  expect(text("[data-team-person]")).toHaveLength(5);
-  expect(document.querySelector('[data-team-part="spending"], [data-team-bot]')).toBeNull();
+  expect(document.querySelector("[data-team-person], [data-team-part]")).toBeNull();
   await act(async () => answer(usage()));
+  expect(names()).toEqual(["ada", "bob", "olive", "cara", "dan"]);
   expect(text("[data-team-alone]")).toEqual(["Bots on their own$15"]);
-  expect(document.querySelectorAll("[data-team-bot]")).toHaveLength(4);
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  await act(async () => answer({ ...usage(), groups: [{ key: `user:${DAN.email}`, label: DAN.email, costUsd: 400 }] }));
+  expect(names()).toEqual(["ada", "bob", "olive", "cara", "dan"]);
+  expect(one(`[data-team-person="${DAN.email}"]`).textContent).toContain("$400");
+});
+
+it("goes on without the amounts when they take too long or can't be read, and keeps the order it then has", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let answer: (value: unknown) => void = () => {};
+  server.answers["GET /api/usage"] = () => new Promise((resolve) => { answer = resolve; });
+  await draw();
+  await act(async () => vi.advanceTimersByTime(2_000));
+  expect(names()).toEqual(["olive", "ada", "bob", "cara", "dan"]);
+  expect(one("[data-team-pause]")).not.toBeNull();
+  await act(async () => answer(usage()));
+  expect(names()).toEqual(["olive", "ada", "bob", "cara", "dan"]);
+  expect(one(`[data-team-person="${BOB.email}"]`).textContent).toContain("$52.18");
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  server.answers["GET /api/usage"] = () => { throw new Error("offline"); };
+  await draw();
+  expect(names()).toEqual(["olive", "ada", "bob", "cara", "dan"]);
+  expect(one('[data-team-part="spending"] [role=alert]').textContent).toContain("Could not load what your team spent.");
 });
 
 it("changes one person's level on a bot and names nobody else", async () => {
