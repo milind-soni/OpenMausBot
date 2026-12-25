@@ -69,7 +69,8 @@ export function createAutomationDestinations(deps: AutomationDestinationDeps) {
       if (personal && !forceNew && !routine.resultsThreadId && bot && !bot.hidden) {
         const id = routine.lastReportedThreadId ?? lastPostedThread(deps.runs(), routine.id, bot.id);
         const task = id ? store.taskByThread(bot.id, id) : undefined;
-        if (available(task)) return { threadId: task.threadId, previous: true };
+        // Someone who pinned a new main thread wants reports there, not in the chat the routine last used.
+        if (available(task) && !(bot.mainThreadChoice && bot.mainThreadChoice !== task.threadId)) return { threadId: task.threadId, previous: true };
       }
       if (mainAllowed) return { threadId: main, main: true };
       const threadId = cloud ? chatOfItsOwn(routine.botId, routine.name, opener!) : undefined;

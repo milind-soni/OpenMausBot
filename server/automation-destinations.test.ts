@@ -4,12 +4,12 @@ import { createAutomationDestinations, type AutomationDestinationDeps } from "./
 import { CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
 import type { Routine } from "./routines.ts";
 
-function world(writer: string, cloud = true, earlier: ReturnType<AutomationDestinationDeps["runs"]> = []) {
+function world(writer: string, cloud = true, earlier: ReturnType<AutomationDestinationDeps["runs"]> = [], choice?: string) {
   const tasks = new Map([["person-chat", { threadId: "person-chat", title: "Person" }], ["hook-chat", { threadId: "hook-chat", title: "Hook · Results" }]]);
   const opened: Array<[string, string]> = [];
   let made = 0;
   const store = {
-    bot: () => ({ id: "bot" }),
+    bot: () => ({ id: "bot", mainThreadChoice: choice }),
     createTask: (_botId: string, title: string, ...rest: unknown[]) => { const task = { threadId: `made-${++made}`, title }; tasks.set(task.threadId, task); (rest[6] as ((made: { threadId: string }) => void) | undefined)?.(task); return task; },
     messagesFor: () => [],
     taskByThread: (_botId: string, threadId: string) => tasks.get(threadId),
@@ -40,6 +40,13 @@ describe("personal routine report destinations", () => {
     Object.assign(tasks.get("person-chat")!, { closedBy: {} });
     expect(destinations.routine(remembered, false)).toEqual({ threadId: "main", main: true });
     tasks.delete("person-chat");
+    expect(destinations.routine(remembered, false)).toEqual({ threadId: "main", main: true });
+    expect(destinations.routine(automatic, false)).toEqual({ threadId: "main", main: true });
+  });
+
+  it("follows a pinned main thread instead of the chat the routine last used", () => {
+    const remembered = { ...automatic, lastReportedThreadId: "person-chat" };
+    const { destinations } = world("owner", false, [{ routineId: "r", botId: "bot", report: { state: "posted", threadId: "person-chat", messageId: "message" } }], "main");
     expect(destinations.routine(remembered, false)).toEqual({ threadId: "main", main: true });
     expect(destinations.routine(automatic, false)).toEqual({ threadId: "main", main: true });
   });
