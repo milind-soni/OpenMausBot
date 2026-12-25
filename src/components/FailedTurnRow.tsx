@@ -171,7 +171,7 @@ function useForAdmin(botId: string | undefined, engine: InstanceInfo | undefined
 export function FailedTurnRow({ tool, engine, onRetry, botId, threadId, messageAt, quiet }: { tool: NonNullable<Message["tool"]>; engine: InstanceInfo | undefined; onRetry?: () => void; quiet?: boolean; botId?: string; threadId?: string; messageAt?: number }) {
   const resume = useLimitResetContinue(botId, threadId, tool.limitResetsAt), fix = useFailedTurnFix(tool, botId, threadId);
   const past = usePastLimitNotice(tool, messageAt), forAdmin = useForAdmin(botId, engine);
-  const needsAdmin = forAdmin && !quiet ? <ErrorRow message={forAdmin} action={null} calm /> : null;
+  const needsAdmin = forAdmin && <ErrorRow message={forAdmin} action={null} quiet={quiet} calm />;
   if (tool.place && botId) return <PlaceFailedRow place={tool.place} botId={botId} threadId={threadId} onRetry={onRetry} quiet={quiet} />;
   const credit = trialCreditKind(failedTurnCause(tool.name) ?? "");
   if (credit) return ((credit === "used_up" || credit === "ended") && needsAdmin) || <TrialCreditFailedRow kind={credit} onRetry={onRetry} />;
