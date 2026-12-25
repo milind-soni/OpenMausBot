@@ -701,7 +701,7 @@ export type Action =
   | { type: "loadDataSheet"; botId: string; onError?: (message: string) => void }
   | { type: "modelVariantRuntime"; event: RuntimeEvent }
   | { type: "setModel"; botId: string; selection: ModelSelection; threadId?: string; updateBotDefault?: boolean; resetApprovalToAsk?: boolean; orChatAlone?: ChatAlone }
-  | { type: "interrupt"; botId: string; threadId?: string; onError?: () => void }
+  | { type: "interrupt"; botId: string; threadId?: string; sendQueued?: true; onError?: () => void }
   | { type: "connected"; value: boolean }
   | { type: "error"; message: string | null }
   | { type: "notice"; notice: AppState["notice"] }
