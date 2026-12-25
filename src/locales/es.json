@@ -3369,7 +3369,7 @@
   "usage.prices.modelPlaceholder": "id del modelo, driver/modelo o default",
   "usage.prices.add": "Añadir modelo",
   "usage.prices.remove": "Quitar este precio",
-  "usage.prices.hint": "Una fila llamada default pone precio a cualquier modelo que no esté en la lista. Si se deja en blanco, la entrada en caché usa la tarifa de entrada. Para los proveedores que no informan coste, un precio definido aquí para un modelo también sustituye al precio de lista en su estimación de coste y en el límite de gasto.",
+  "usage.prices.hint": "Una fila llamada default pone precio a cualquier modelo que no esté en la lista. Si se deja en blanco, la entrada en caché usa la tarifa de entrada. Para los proveedores que no informan coste, el coste se estima con los precios de lista. En su lugar cuenta el precio en dólares estadounidenses definido aquí para un modelo si no supera el precio de lista del modelo, o si el modelo no tiene uno. El límite de gasto usa el mismo coste.",
   "usage.prices.otherCurrency": "Los precios en {currency} no lo hacen: los costes y el límite de gasto están en dólares estadounidenses. Un modelo sin precio de lista no tiene entonces un coste conocido, y el límite de gasto no lo cuenta.",
   "usage.prices.invalid": "Revisa los números de {model}: los precios deben ser 0 o más.",
   "usage.prices.currencyInvalid": "La moneda debe ser un código de tres letras, como USD.",
