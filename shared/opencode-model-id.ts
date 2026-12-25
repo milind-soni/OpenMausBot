@@ -33,3 +33,6 @@ export function openCodeRunsTypedModel(model: string, listed: ReadonlyArray<{ id
 /** OpenCode Go's subscription models: its usage meter and its weekly or monthly allowance hold those it charges for, never
  * its free models, nor Zen's on the same login, which have an allowance of their own. */
 export const OPENCODE_GO_MODEL_PREFIX = "opencode-go/";
+
+/** Go lists Beam Contributor at no charge without "free" in its id (opencode.ai/zen/go/v1/models, 2026-12-25). */
+export const UNMARKED_FREE_GO_MODEL = "opencode-go/beam-contributor";

@@ -20,7 +20,7 @@ import { SESSION_STEERING, type AcpRequestSteer } from "./steer.ts";
 import { disableOpenCodeAutomations, parseJsonc } from "./opencode-config.ts";
 import { declareTypedOpenCodeModel } from "./opencode-typed-model.ts";
 import { parseVersionTriple, versionFromProbe } from "./version-probe.ts";
-import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../../../shared/opencode-model-id.ts";
+import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel, UNMARKED_FREE_GO_MODEL } from "../../../shared/opencode-model-id.ts";
 import {
   declareLiveOpenCodeModels,
   keepOpenCodeModelsFresh,
@@ -198,9 +198,6 @@ export function isFreeOpenCodeModel(id: string, catalog?: ModelCatalog): boolean
   if (prices?.paid.includes(id)) return false;
   return /(?:^|[-_/])free$/iu.test(id);
 }
-
-/** Go lists Beam Contributor at no charge without "free" in its id (opencode.ai/zen/go/v1/models, 2026-12-25). */
-const UNMARKED_FREE_GO_MODEL = "opencode-go/beam-contributor";
 
 /** Whether Go's allowance leaves this model out: "If you reach the usage limit, you can continue using the free models" (opencode.ai/docs/go). */
 export const isFreeOfGoLimit = (id: string, catalog?: ModelCatalog): boolean => isFreeOpenCodeModel(id, catalog)
@@ -929,7 +926,10 @@ export function openCodeLimitFacts(
     const listed = known?.options.map((option) => option.id) ?? [];
     const paid = provider === "opencode-go" ? ((known && catalogPrices.get(known)?.paid) ?? []) : [];
     const shared = provider === "opencode-go" ? listed.filter((id) => !isFreeOfGoLimit(id, known)) : listed;
-    const models = [...new Set([failing ?? "", ...paid, ...shared].filter((id) => id.startsWith(prefix)))];
+    const own = (ids: string[]) => [...new Set(ids.filter((id) => id.startsWith(prefix)))];
+    const charged = own([failing ?? "", ...paid, ...shared]);
+    // With only free Go models listed, one of them met the limit: they are held, never the other providers' models.
+    const models = charged.length ? charged : own(listed);
     // No model of the named provider is known to hold: the account is held rather than a wrong model guessed.
     return models.length ? { limit: "model", limitModels: models } : { limit: "engine" };
   }

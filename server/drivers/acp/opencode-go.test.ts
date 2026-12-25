@@ -625,6 +625,17 @@ describe("OpenCode catalog", () => {
       .toContain("opencode-go/beam-contributor");
   });
 
+  it("never widens a Go limit to the account when every listed Go model is free", () => {
+    const catalog = parseOpenCodeModelsOutput([
+      "opencode/big-pickle", JSON.stringify({ cost: { input: 0, output: 0 } }),
+      "opencode-go/beam-contributor", JSON.stringify({ cost: { input: 0, output: 0 } }),
+    ].join("\n"))!;
+    for (const model of ["opencode/big-pickle", undefined]) {
+      expect(openCodeLimitFacts("OpenCode Go weekly usage limit reached", model, catalog))
+        .toEqual({ limit: "model", limitModels: ["opencode-go/beam-contributor"] });
+    }
+  });
+
   it("holds a Go model that was free once its listing prices it", () => {
     const priced = parseOpenCodeModelsOutput([
       "opencode-go/beam-contributor", JSON.stringify({ cost: { input: 1, output: 2 } }),
