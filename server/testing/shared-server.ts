@@ -34,16 +34,21 @@ export function sharedServer(launch: () => Promise<VerificationServer>): (test: 
     const session = await launch();
     return { session, starter: (await team(session)).bots.map((bot) => bot.id), earlier: new Set<string>() };
   };
-  let server: ReturnType<typeof start> | undefined;
-  const close = async () => {
-    const last = server;
-    server = undefined;
-    await last?.then(({ session }) => session.close(), () => {});
+  type Server = ReturnType<typeof start>;
+  /** Out of here while a test has it: one that timed out still runs, and the next must not share with it. */
+  let free: Server | undefined;
+  const open = new Set<Server>();
+  const close = async (server: Server) => {
+    open.delete(server);
+    await server.then(({ session }) => session.close(), () => {});
   };
-  afterAll(close);
+  afterAll(() => Promise.all([...open].map(close)));
   return async (test) => {
+    const server = free ?? start();
+    free = undefined;
+    open.add(server);
     try {
-      const { session, starter, earlier } = await (server ??= start());
+      const { session, starter, earlier } = await server;
       await test(turnOn(session, earlier));
       const { bots, groups } = await team(session);
       const remove = (path: string) => request(path, { method: "DELETE" }, session.info.url);
@@ -52,9 +57,10 @@ export function sharedServer(launch: () => Promise<VerificationServer>): (test: 
         earlier.add(bot.id);
         if (!starter.includes(bot.id)) await remove(`/api/bots/${bot.id}`);
       }
+      free = server;
     } catch (error) {
       // What a failed test left behind must not fail the next one, nor its own retry.
-      await close();
+      await close(server);
       throw error;
     }
   };
