@@ -134,9 +134,15 @@ importers:
       mdast-util-from-markdown:
         specifier: ^2.0.3
         version: 2.0.3
+      mdast-util-gfm:
+        specifier: ^3.1.0
+        version: 3.1.0
       mermaid:
         specifier: ^12.1.0
         version: 12.1.0
+      micromark-extension-gfm:
+        specifier: ^3.0.0
+        version: 3.0.0
       nodemailer:
         specifier: 10.3.1
         version: 10.3.1
@@ -182,6 +188,9 @@ importers:
       shiki:
         specifier: ^4.4.3
         version: 4.4.3
+      string-width:
+        specifier: ^8.3.0
+        version: 8.3.0
       sucrase:
         specifier: 3.35.1
         version: 3.35.1
@@ -234,6 +243,9 @@ importers:
       '@types/jmespath':
         specifier: 0.15.2
         version: 0.15.2
+      '@types/mdast':
+        specifier: ^4.0.4
+        version: 4.0.4
       '@types/node':
         specifier: ^26.2.0
         version: 26.2.0

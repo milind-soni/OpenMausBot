@@ -1,0 +1,73 @@
+import type { WriteStream } from "node:tty";
+
+import { clip, encode, lineWidth, type Depth, type Line } from "./style.ts";
+
+/** A person's terminal, for output drawn for them. A pipe, CI and TERM=dumb have none and get the plain text. */
+export interface Terminal {
+  depth: Depth;
+  columns(): number;
+  rows(): number;
+  write(text: string): void;
+}
+
+type Stream = Pick<WriteStream, "columns" | "rows" | "write"> & Partial<Pick<WriteStream, "isTTY" | "getColorDepth">>;
+
+export function terminalOn(stream: Stream, env: NodeJS.ProcessEnv = process.env): Terminal | undefined {
+  if (!stream.isTTY || !stream.getColorDepth || env.TERM === "dumb" || env.CI) return undefined;
+  return {
+    depth: stream.getColorDepth(env as Record<string, string>) as Depth,
+    columns: () => Math.max(20, stream.columns || 80),
+    rows: () => Math.max(6, stream.rows || 24),
+    write: (text) => { stream.write(text); },
+  };
+}
+
+export const drawLines = (terminal: Terminal, lines: readonly Line[]): string => lines.map((line) => encode(line, terminal.depth)).join("\n");
+
+const HIDE = "\u001b[?25l";
+const SHOW = "\u001b[?25h";
+// Terminals that know mode 2026 paint what lies between the two in one go; the others ignore it.
+const BEGIN = "\u001b[?2026h";
+const END = "\u001b[?2026l";
+
+/** Lines at the end of the output that change in place while work runs, and are gone once it ends. */
+export class LiveLines {
+  private readonly terminal: Terminal;
+  private widths: number[] = [];
+  private readonly restore = () => { this.terminal.write(SHOW); };
+
+  constructor(terminal: Terminal) {
+    this.terminal = terminal;
+  }
+
+  /** Back to the first line; a narrower window has wrapped the ones already drawn. */
+  private home(): string {
+    const columns = this.terminal.columns();
+    const rows = this.widths.reduce((sum, width) => sum + Math.max(1, Math.ceil(width / columns)), 0);
+    return rows > 1 ? `\r\u001b[${rows - 1}A` : "\r";
+  }
+
+  draw(lines: readonly Line[]): void {
+    const columns = this.terminal.columns();
+    const shown = lines.slice(0, this.terminal.rows() - 1).map((line) => clip(line, columns));
+    const first = this.widths.length === 0;
+    if (first) process.once("exit", this.restore);
+    // After a glyph in the last column the cursor still stands on it, and clearing to the end would take it away.
+    const body = shown.map((line) => encode(line, this.terminal.depth) + (lineWidth(line) < columns ? "\u001b[K" : "")).join("\n");
+    this.terminal.write(`${BEGIN}${first ? HIDE : this.home()}${body}${lineWidth(shown.at(-1) ?? []) < columns ? "\u001b[J" : ""}${END}`);
+    this.widths = shown.map(lineWidth);
+  }
+
+  /** Lines that stay, printed where the changing ones were; the next draw goes below them. */
+  above(lines: readonly Line[]): void {
+    this.clear();
+    if (lines.length) this.terminal.write(`${drawLines(this.terminal, lines)}\n`);
+  }
+
+  clear(): void {
+    if (!this.widths.length) return;
+    this.terminal.write(`${BEGIN}${this.home()}\u001b[J${SHOW}${END}`);
+    this.widths = [];
+    process.removeListener("exit", this.restore);
+  }
+}
