@@ -351,8 +351,7 @@ function limitStatement(env: Env, store: PushStore, ownerId: string, action: str
      VALUES (?, ?, ?, 1, ?)
      ON CONFLICT(${store.owner}, action) DO UPDATE SET
        window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END,
-       attempts = CASE WHEN window_started_at <= ? THEN 1 ELSE attempts + 1 END,
-       updated_at = excluded.updated_at
+       attempts = CASE WHEN window_started_at <= ? THEN 1 ELSE attempts + 1 END
      WHERE window_started_at <= ? OR attempts < ?`,
   ).bind(ownerId, action, now, now, cutoff, cutoff, cutoff, limit);
 }
@@ -381,8 +380,7 @@ async function takeLimits(env: Env, store: PushStore, limits: PushLimit[], now: 
       )
      ON CONFLICT(${store.owner}, action) DO UPDATE SET
        window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END,
-       attempts = CASE WHEN window_started_at <= ? THEN 1 ELSE attempts + 1 END,
-       updated_at = excluded.updated_at`,
+       attempts = CASE WHEN window_started_at <= ? THEN 1 ELSE attempts + 1 END`,
   ).bind(
     now,
     now,
