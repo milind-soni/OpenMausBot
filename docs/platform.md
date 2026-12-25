@@ -16,6 +16,16 @@ A salesperson opens enquiry 41 in a dealership CRM and clicks **Remind me when t
 
 The same pattern works for a support ticket awaiting checks or a purchase order awaiting review. Chat is optional. A record ID scopes access. To answer questions about a record, your backend must also supply the authorized facts or connect a permitted tool.
 
+## Try a chat box
+
+One command, with Node 24. It needs no AI key and no account:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/examples/embedded-chat/try.mjs | node
+```
+
+It installs the SDK and a MausBot server into a new folder, `mausbot-chat-demo`, and opens a page where two people each have their own conversation about a record. The answers are scripted until you connect an AI. The [example's page](../examples/embedded-chat/README.md) explains the code and how to run it against your own server.
+
 ## Run the dealership example
 
 Use Node 24, Git and pnpm. This checkout includes the [CRM simulation](../examples/dealership.mjs) and builds the SDK locally. It uses disposable data and simulated approval. You need no customer account, payment provider or model key.
@@ -64,20 +74,40 @@ For a local build, run `npm pack ./packages/mausbot-sdk` from the checkout and i
 
 ## Add chat to a record
 
-```ts
-import { createTenantRouter, createSessionClient } from "@mausbot/sdk"
+The [chat example](../examples/embedded-chat/README.md) is a small server and one page. It handles sign-in, reloads, expired sessions and failures. The calls it makes are these. Save them as `chat.mjs` beside the keys file and run `node chat.mjs`:
 
-const route = createTenantRouter(async tenant => directory.get(tenant))
-const backend = await route(identity.tenant)
-const { endpoint } = await directory.get(identity.tenant)
+```ts
+import { randomUUID } from "node:crypto"
+import { readFileSync } from "node:fs"
+import { setTimeout as sleep } from "node:timers/promises"
+import { createSessionClient, createTenantRouter } from "@mausbot/sdk"
+
+// The keys file of one customer, as `openmausbot platform provision` writes it.
+const { id: installation, tenant, endpoint, key } = JSON.parse(readFileSync("north-sales.json", "utf8"))
+// Your directory: one entry per customer, by tenant.
+const directory = new Map([[tenant, { installation, endpoint, token: key }]])
+const backendFor = createTenantRouter(async id => directory.get(id))
+
+// From your own sign-in and your own permission check, never from the request body.
+const user = { id: "user-1", tenant }
+const record = { id: "enquiry-41", facts: "Budget: 18,000" }
+
+const backend = await backendFor(user.tenant)
 const grant = await backend.createSession({
-  subject: identity.id, resource: authorizedRecord.id, permissions: ["read", "chat"]
+  subject: user.id, resource: record.id, permissions: ["read", "chat"]
 })
-const chat = createSessionClient({ endpoint, tenant: identity.tenant, token: grant.token })
-const run = await chat.send({ message }, { idempotencyKey: requestId })
+const chat = createSessionClient({ endpoint, tenant: user.tenant, token: grant.token })
+
+const message = `${record.facts}\n\nWhat is the budget?`
+let run = await chat.send({ message }, { idempotencyKey: randomUUID() })
+while (run.status === "starting" || run.status === "running") {
+  await sleep(1000)
+  run = await chat.get(run.id)
+}
+console.log(run.status, run.kind === "message" ? run.reply : "")
 ```
 
-The private directory returns `{ installation, endpoint, token }`. Resolve tenant and subject from authenticated identity. Authorize the resource before issuing a grant. The router checks the installed tenant and installation ID. Never accept the endpoint, credentials or roles from the request body. Use a backend proxy or same-origin session gateway. Revoke sessions on logout or access changes. Use `get(run.id)` for a reply and `parentId` to continue the latest completed turn. When the bot has no free place, the run stays `starting` until it has ([details](platform-operations.md#when-a-bot-is-busy)).
+Resolve tenant and subject from authenticated identity. Authorize the resource before issuing a grant. The router checks the installed tenant and installation ID. Never accept the endpoint, credentials or roles from the request body. Keep the session token on your backend and pass messages through it: the bot's server does not take calls from web pages. A session lasts five minutes unless you set `ttlSeconds`; on 401 create another one and repeat the call with the same `idempotencyKey`. Revoke sessions on logout or access changes. Use `parentId` to continue the latest completed turn. A failed turn cannot be continued: send the next message without `parentId`, which starts a new conversation. When the bot has no free place, the run stays `starting` until it has ([details](platform-operations.md#when-a-bot-is-busy)).
 
 ## Execute a workflow
 
