@@ -3,7 +3,7 @@
 // team as a new server has it.
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll } from "vitest";
+import { afterAll, onTestFinished } from "vitest";
 
 import type { VerificationServer } from "../../scripts/control-omb.ts";
 import { request } from "../../scripts/mcp-server.ts";
@@ -63,5 +63,27 @@ export function sharedServer(launch: () => Promise<VerificationServer>): (test: 
       await close(server);
       throw error;
     }
+  };
+}
+
+/** The same turns for a file whose tests each launch a server and close it: what `launch` returns is the shared server,
+ * whose close() does nothing. The turn ends after the test's own clean-up. */
+export function sharedLaunch(launch: () => Promise<VerificationServer>): () => Promise<VerificationServer> {
+  const onShared = sharedServer(launch);
+  return () => {
+    let end!: (failure?: Error) => void;
+    const ended = new Promise<void>((resolve, reject) => { end = (failure) => failure ? reject(failure) : resolve(); });
+    ended.catch(() => {});
+    let turn: Promise<void> | undefined;
+    onTestFinished(async ({ task }) => {
+      end(task.result?.state === "fail" ? new Error("the test failed") : undefined);
+      await turn;
+    });
+    return new Promise((lend, refuse) => {
+      turn = onShared(({ session }) => {
+        lend({ ...session, close: async () => {} });
+        return ended;
+      }).catch(refuse);
+    });
   };
 }
