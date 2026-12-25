@@ -8,7 +8,10 @@ import type { AppState, Bot, Message, Task } from "@/state/store";
 const now = vi.hoisted(() => ({ live: new Set<string>(), call: false, sheet: vi.fn() }));
 vi.mock("@/hooks/use-live-tool-ids", () => ({ useLiveToolIds: () => now.live }));
 vi.mock("@/lib/team-sheets", async (original) => ({ ...await original<typeof import("@/lib/team-sheets")>(), openTeamSheet: now.sheet }));
-vi.mock("../LiveCallPill", async (original) => ({ ...await original<typeof import("../LiveCallPill")>(), LiveCallChip: () => (now.call ? createElement("button", { "data-testid": "call" }) : null) }));
+vi.mock("@/lib/live-call-media", async (original) => {
+  const real = await original<typeof import("@/lib/live-call-media")>();
+  return { ...real, useLiveMedia: () => (now.call ? { ...real.liveMedia(), phase: "live", botId: "helpdesk", threadId: "help" } : real.liveMedia()) };
+});
 
 const { TeamChatHeader } = await import("./TeamChatHeader");
 const { BotEditorStore, initialState } = await import("@/state/store");
@@ -87,10 +90,14 @@ describe("the bot's screen", () => {
   });
 });
 
-it("puts a call first, then a live screen, then who can use the bot", async () => {
+it("puts a call with another bot first, which leads back to it, then a live screen, then who can use the bot", async () => {
+  const helpdesk = { ...bot(), id: "helpdesk", name: "Helpdesk", threadId: "help", tasks: [{ threadId: "help", title: "Help", createdAt: 1, updatedAt: 2 } as Task] };
   now.live = new Set(["open-page"]);
   now.call = true;
-  await draw(bot());
-  const end = q("[data-bot-reach]")!.parentElement!;
-  expect([...end.children].map((part) => part.getAttribute("data-testid") ?? part.getAttribute("data-bot-reach"))).toEqual(["call", "watch-screen", "share"]);
+  await draw(bot(), { state: { bots: [bot(), helpdesk] } });
+  const [call, ...rest] = [...q("[data-bot-reach]")!.parentElement!.children] as HTMLElement[];
+  expect(call!.title).toContain("Helpdesk");
+  expect(rest.map((part) => part.dataset.testid ?? part.dataset.botReach)).toEqual(["watch-screen", "share"]);
+  await act(async () => call!.click());
+  expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ botId: "helpdesk", threadId: "help" }));
 });

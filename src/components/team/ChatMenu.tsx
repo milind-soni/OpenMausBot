@@ -126,10 +126,9 @@ export function ChatMenu({ bot, messages, avatar, shared }: {
     ...(bot.yourAccess !== "view" ? [{ key: "new", label: t("botPanel.conversations.new"), icon: <SquarePen size={16} />, onSelect: () => dispatch({ type: "newTask", botId: bot.id }) }] : []),
     { key: "about", label: about, icon: canShare(bot) ? <Settings size={16} /> : <Info size={16} />, onSelect: () => dispatch({ type: "toggleSettings", open: true }) },
   ];
-  // Someone who may only look at the bot, with nowhere else to go, has one thing to press: the pill does it.
-  const lone = own.length === 0 && !sharedChat && actions.length === 1 ? actions[0] : undefined;
+  const onlyAction = own.length === 0 && !sharedChat && actions.length === 1 ? actions[0] : undefined;
 
-  const press = useMenuPress(() => (lone ? lone.onSelect() : open ? close() : setOpen(true)), { focusesMenu: !lone, open });
+  const press = useMenuPress(() => (onlyAction ? onlyAction.onSelect() : open ? close() : setOpen(true)), { focusesMenu: !onlyAction, open });
   const close = () => {
     // A title being renamed is saved by its blur, which never comes once the field is gone.
     if (document.activeElement instanceof HTMLInputElement && sheet.current?.contains(document.activeElement)) document.activeElement.blur();
@@ -180,11 +179,11 @@ export function ChatMenu({ bot, messages, avatar, shared }: {
     );
   };
 
-  const label = [lone ? lone.label : t("teamChat.menu", { name: bot.name }), shared ? t("task.sharedChat") : null].filter(Boolean).join(", ");
+  const label = [onlyAction ? onlyAction.label : t("teamChat.menu", { name: bot.name }), shared ? t("task.sharedChat") : null].filter(Boolean).join(", ");
   return (
     <>
-      <button ref={pill} type="button" data-chathead-pill="" data-tour="bot-pill" aria-label={label} aria-haspopup={lone ? undefined : "menu"} aria-expanded={lone ? undefined : open} aria-controls={open ? menuId : undefined}
-        {...press.triggerProps} onKeyDown={(event) => { if (!lone && !open && (event.key === "ArrowDown" || event.key === "ArrowUp")) { event.preventDefault(); press.last.current = "keyboard"; setOpen(true); } }}
+      <button ref={pill} type="button" data-chathead-pill="" data-tour="bot-pill" aria-label={label} aria-haspopup={onlyAction ? undefined : "menu"} aria-expanded={onlyAction ? undefined : open} aria-controls={open ? menuId : undefined}
+        {...press.triggerProps} onKeyDown={(event) => { if (!onlyAction && !open && (event.key === "ArrowDown" || event.key === "ArrowUp")) { event.preventDefault(); press.last.current = "keyboard"; setOpen(true); } }}
         className={HEADER_PILL}>
         <span className="-m-0.5 flex shrink-0"><BotAvatar bot={bot} size={28} {...avatar} /></span>
         <span dir="auto" className="truncate">{bot.name}</span>

@@ -15,6 +15,8 @@ import { ChatMenu } from "./ChatMenu";
 import { HEADER_BUTTON, ROUND_BUTTON } from "./look";
 import { TeamHeader } from "./TeamHeader";
 
+const FIRST_ONE_ON_PHONES = "max-md:[&>*:not(:first-child)]:hidden";
+
 /** Who can use this bot, said by the one thing to do about it: nothing for someone who may not share it. An unshared bot
  * is Private only over a conversation that is the person's `own`: an admin may read its main chat. */
 function BotReach({ bot, own }: { bot: Bot; own: boolean }) {
@@ -51,9 +53,8 @@ export function TeamChatHeader({ bot, messages, own, avatar }: {
   avatar: HeadAvatar;
 }) {
   const store = useStoreRef();
-  // A phone has room for one control beside the name: a call first, then a live screen, then who can use the bot.
   const end = (
-    <div className="flex items-center gap-2 max-md:[&>*:not(:first-child)]:hidden">
+    <div className={`flex items-center gap-2 ${FIRST_ONE_ON_PHONES}`}>
       <LiveCallChip currentBotId={bot.id} onOpen={(botId, threadId) => openThread(store.dispatch, { botId, threadId }, store.state(), false)} />
       <WatchScreen bot={bot} messages={messages} />
       <BotReach bot={bot} own={own} />
