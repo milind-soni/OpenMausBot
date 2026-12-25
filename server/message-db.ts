@@ -25,9 +25,9 @@ export { workingGoalRunMessages } from "./message-db-goals.ts";
 const DB_FILE = () => join(DATA_DIR, "messages.db");
 /** The rows the Today page reads, and among them the failed tool calls. JSON.stringify escapes every quote inside a
  * string value, so a stored row holds the bare text "ok":false only as a real key. */
-const WORK_KINDS = "kind IN ('activity', 'digest', 'options')";
+export const WORK_KINDS = "kind IN ('activity', 'digest', 'options')";
 const OPEN_SUBAGENT = "kind = 'subagent' AND json_extract(json, '$.subagent.status') = 'running'";
-const CARD_KINDS = "kind IN ('secret', 'signin', 'connector')";
+export const CARD_KINDS = "kind IN ('secret', 'signin', 'connector')";
 /** A routine's report that ended on a NEEDS INPUT question (automation-reports.ts): no card, yet it waits on the person. */
 const ROUTINE_ASK = "kind = 'text' AND json_extract(json, '$.automation.needsYou') IS NOT NULL AND json_extract(json, '$.automation.copyOf') IS NULL";
 const FAILED_CALL = "kind = 'activity' AND instr(json, '\"ok\":false') > 0";
