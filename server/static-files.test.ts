@@ -4,7 +4,7 @@ import { createServer, type IncomingHttpHeaders, type IncomingMessage, request, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { serveStatic } from "./static-files.ts";
 
@@ -251,7 +251,9 @@ describe("serveStatic over a network", () => {
   const holdGzips = () => {
     const held: (() => void)[] = [];
     gzipCalls.held = held;
-    return { held, release: () => { gzipCalls.held = null; for (const run of held.splice(0)) run(); } };
+    const release = () => { gzipCalls.held = null; for (const run of held.splice(0)) run(); };
+    onTestFinished(release);
+    return { held, release };
   };
 
   it("sends a file raw while sixteen megabytes are being compressed, and gzipped again afterwards", async () => {
@@ -288,11 +290,25 @@ describe("serveStatic over a network", () => {
     await vi.waitFor(() => expect(held).toHaveLength(1));
     gzipCalls.held = null;
     put("raced.js", text("after!"), new Date(1_700_000_001_000));
-    await fetchRaw("/raced.js");
+    const newer = await fetchRaw("/raced.js");
     release();
-    expect(gunzipSync((await older).body).toString()).toBe(text("before"));
+    const late = await older;
+    expect(late.headers["content-encoding"]).toBeUndefined();
+    expect(late.headers).toMatchObject({ etag: newer.headers.etag, vary: "Accept-Encoding" });
+    expect(late.body.toString()).toBe(text("after!"));
     expect(gunzipSync((await fetchRaw("/raced.js")).body).toString()).toBe(text("after!"));
     expect(gzipCalls.count).toBe(2);
+  });
+
+  it("closes the connection when the file is gone before it is compressed", async () => {
+    put("gone.js", text("gone"));
+    const { held, release } = holdGzips();
+    const reply = fetchRaw("/gone.js");
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    rmSync(join(site, "gone.js"));
+    release();
+    await expect(reply).rejects.toThrow();
+    expect(answered[0].destroyed).toBe(true);
   });
 
   it("compresses a file once however its name is capitalised", async ({ skip }) => {
@@ -313,11 +329,13 @@ describe("serveStatic over a network", () => {
     expect(gzipCalls.count).toBe(1);
   });
 
-  it("closes the connection when compressing fails, and tries again next time", async () => {
+  it("sends the file raw when compressing fails, and tries again next time", async () => {
     put("fails.js", text("fails"));
     gzipCalls.fail = true;
-    await expect(fetchRaw("/fails.js")).rejects.toThrow();
-    expect(answered[0].destroyed).toBe(true);
+    for (const reply of await Promise.all([fetchRaw("/fails.js"), fetchRaw("/fails.js")])) {
+      expect(reply.headers["content-encoding"]).toBeUndefined();
+      expect(reply.body.toString()).toBe(text("fails"));
+    }
     gzipCalls.fail = false;
     expect((await fetchRaw("/fails.js")).headers["content-encoding"]).toBe("gzip");
   });

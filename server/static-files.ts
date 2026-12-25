@@ -87,7 +87,7 @@ class FileBytesCache {
 
 const rawFiles = new FileBytesCache(MAX_CACHE_TOTAL_BYTES, MAX_CACHE_ENTRIES);
 const gzippedFiles = new FileBytesCache(MAX_GZIP_TOTAL_BYTES, MAX_GZIP_ENTRIES);
-const gzipsInFlight = new Map<string, Promise<Buffer>>();
+const gzipsInFlight = new Map<string, Promise<Buffer | null>>();
 let gzipJobBytes = 0;
 
 function fileVersion(file: string): FileVersion | null {
@@ -109,14 +109,16 @@ function readRaw(file: string, etag: string): Buffer {
   return data;
 }
 
-async function gzipFile(file: string, etag: string): Promise<Buffer> {
+/** Null when the file changed meanwhile: the bytes may be another version's than `etag`. */
+async function gzipFile(file: string, etag: string): Promise<Buffer | null> {
   const zipped = await gzipAsync(rawFiles.get(file, etag) ?? (await readFile(file)));
-  if (fileVersion(file)?.etag === etag) gzippedFiles.set(file, etag, zipped);
+  if (fileVersion(file)?.etag !== etag) return null;
+  gzippedFiles.set(file, etag, zipped);
   return zipped;
 }
 
 /** Visitors who arrive together share one pass over each file. Null when too much is being compressed already. */
-function readGzipped(requested: string, { etag, size }: FileVersion): Buffer | Promise<Buffer> | null {
+function readGzipped(requested: string, { etag, size }: FileVersion): Buffer | Promise<Buffer | null> | null {
   // macOS and Windows open one file under any mix of upper and lower case; its real path is the same for all of them.
   const file = realpathSync.native(requested);
   const hit = gzippedFiles.get(file, etag);
@@ -189,7 +191,12 @@ function sendStatic(res: ServerResponse, file: string, cache: string | null, req
   const encoding = { "content-encoding": "gzip" };
   if (!gzipped) send(readRaw(file, version.etag));
   else if (Buffer.isBuffer(gzipped)) send(gzipped, encoding);
-  else gzipped.then((data) => send(data, encoding)).catch(() => res.destroy());
+  else {
+    gzipped
+      .catch(() => null)
+      .then((data) => (data ? send(data, encoding) : sendStatic(res, file, cache) || res.destroy()))
+      .catch(() => res.destroy());
+  }
   return true;
 }
 
