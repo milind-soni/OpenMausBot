@@ -318,16 +318,20 @@ it.skipIf(process.platform === "win32")("never asks for an agent's config, or on
   expect(c.names()).toEqual(["a.md", "b.md"]);
 });
 
-it("is the owner's only, and a folder the session may not see is not there", async () => {
+it("answers a session as the file's own download does: the owner's only, and a folder it may not see is not there", async () => {
   const c = await cloud();
   make("a.md", "a");
   const post = () => fetch(`${c.origin}/api/sync/folders/${BOT}/fetch-together`, { method: "POST", body: JSON.stringify({ files: [{ path: "a.md", sha256: sha("a") }] }) });
-  c.as({ ...owner, scopes: ["client"] } as unknown as RequestAuth);
-  expect((await post()).status).toBe(403);
+  const statuses = async () => [(await post()).status, (await fetch(`${c.origin}/api/sync/folders/${BOT}/file?path=a.md`)).status];
+  for (const auth of [{ ...owner, scopes: ["client"] }, { ...owner, kind: "loopback" }, { ...owner, scopes: [] }]) {
+    c.as(auth as unknown as RequestAuth);
+    expect(await statuses()).toEqual([403, 403]);
+  }
   c.as(owner);
   c.routes.showFolders(() => () => false);
-  expect((await post()).status).toBe(404);
+  expect(await statuses()).toEqual([404, 404]);
   c.routes.showFolders(() => () => true);
+  expect(await statuses()).toEqual([200, 200]);
   const answer = await post();
   expect(await answer.text()).toBe("[true]\na");
   expect(Object.fromEntries(answer.headers)).toMatchObject({ "content-type": "application/octet-stream", "x-content-type-options": "nosniff", "content-disposition": "attachment", "content-security-policy": "sandbox", "cache-control": "no-store" });
