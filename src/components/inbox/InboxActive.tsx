@@ -11,7 +11,7 @@ import { type AppState } from "@/state/store";
 import { sameJson } from "@/state/same-json";
 import { useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
-import { AttentionThreadRows, crossBotAttentionThreads, type AttentionThread, type BotFace, type OpenThread } from "../SidebarBotActivity";
+import { AttentionThreadRows, crossBotAttentionThreads, roomThreadActivity, threadRowCloser, type AttentionThread, type BotFace, type OpenThread } from "../SidebarBotActivity";
 import { groupDisplayName } from "@/lib/group-name";
 import { NeedsYouLine } from "../TeamOwner";
 import { setAttentionPinned, useAttentionPinned } from "./attention-pinned";
@@ -53,9 +53,9 @@ export function inboxAttentionEntries(state: Pick<AppState, "bots" | "pendingQue
     for (const group of state.groups) {
       if (group.dm) continue;
       for (const task of group.tasks ?? []) {
-        if (task.routineRunId || task.archivedAt !== undefined || seen.has(task.threadId) || asked.has(task.threadId) || !unreadNews.has(task.threadId)) continue;
+        if (task.archivedAt !== undefined || seen.has(task.threadId) || asked.has(task.threadId) || !unreadNews.has(task.threadId)) continue;
         seen.add(task.threadId);
-        entries.push({ kind: "group", groupId: group.id, groupName: groupDisplayName(group), groupThreadId: group.threadId, task: { ...task, queued: queued(task) } });
+        entries.push({ kind: "group", groupId: group.id, groupName: groupDisplayName(group), groupThreadId: group.threadId, task: { ...task, ...roomThreadActivity(group, task, state.bots), closedBy: threadRowCloser(task), queued: queued(task) } });
       }
     }
   }
