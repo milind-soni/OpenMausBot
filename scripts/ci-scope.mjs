@@ -223,7 +223,7 @@ export const VITEST_SUBSETS = {
       "server/routine-requests.test.ts",
       "server/routine-request-script.test.ts",
       "server/cloud-send-arrived.test.ts",
-      "server/cloud-team-bot-access.e2e.test.ts",
+      "server/cloud-team-bot-access.e2e.test.ts", "server/own-cloud-speech.e2e.test.ts",
       "server/room-thread-summaries.e2e.test.ts",
       "server/room-thread-close.e2e.test.ts",
       "server/cloud-team-one-answer.e2e.test.ts",

@@ -55,7 +55,7 @@ async function listen(who: string) {
 }
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ env: { OMB_BUG_REPORT_URL: "http://127.0.0.1:9/devs-sink" }, onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme" } });
+  fx = await launchCloudSendFixture({ env: { OMB_BUG_REPORT_URL: "http://127.0.0.1:9/devs-sink" }, onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme", env: { OMB_BOT_BOX: "0" } } });
   team = fx.team!;
   for (const [who, member] of Object.entries({ olive: OLIVE, ada: ADA, bob: BOB, cara: CARA, dan: DAN, eve: EVE })) {
     const paired = await team.pair(member);
@@ -109,6 +109,14 @@ describe("a team bot shared with a level per person", () => {
     expect((await speech("bob", line)).status).toBe(403);
     expect((await speech("cara", line)).status).toBe(403);
     await until(idle);
+  });
+
+  it("keeps room meetings unavailable on Team Cloud", async () => {
+    const result = await as("ada", "POST", `/api/groups/${room}/meetings`, {
+      client: "team-meeting-window", title: "Meeting", sendId: "team-meeting-start",
+    });
+    expect(result.status).toBe(409);
+    expect(result.body.code).toBe("meetings_local_only");
   });
 
   it("checks chat access and refuses remote speech into the hosted room feed", async () => {
