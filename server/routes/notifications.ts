@@ -56,7 +56,19 @@ export function createNotificationRoutes(deps: {
   const clear = (ids: string[], reader: string | undefined) => (reader === undefined ? deps.clear(ids) : deps.clear(ids, reader));
   return async ({ res, url, path, method, auth, json }) => {
     if (method === "GET" && path === "/api/notifications") {
-      return json(res, 200, { notifications: visible(listed(auth)) });
+      const notifications = visible(listed(auth));
+      const id = url.searchParams.get("preview");
+      if (id !== null) {
+        res.setHeader("cache-control", "private, no-store");
+        const entry = notifications.find(item => item.id === id);
+        const now = Date.now();
+        if (!entry || entry.kind !== "done" || entry.read || !entry.body.trim() || entry.at > now || now - entry.at > 5 * 60_000) {
+          return json(res, 404, userError("serverError.notification.missing"));
+        }
+        const { threadId, botId } = entry;
+        return json(res, 200, { id, threadId, botId, preview: [...entry.body.trim()].slice(0, 180).join("") });
+      }
+      return json(res, 200, { notifications });
     }
     if (method !== "POST") return PASS;
     const listing = listed(auth);

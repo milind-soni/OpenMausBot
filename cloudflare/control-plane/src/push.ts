@@ -262,14 +262,19 @@ export function pushChannel(kind: string, botId?: string): string {
 export function apnsPayload(request: PushSendRequest) {
   const notification = request.notification;
   const omb = ombPayload(request);
+  const preview = notification.kind === "done" && request.pairing
+    ? /^reply\.([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/.exec(request.collapseId ?? "")?.[1]
+    : undefined;
   return {
     aps: {
       alert: { title: notification.title },
+      ...(preview ? { "mutable-content": 1 } : {}),
       sound: "default",
       "thread-id": notification.threadId,
       category: pushCategory(notification.kind),
       "interruption-level": NEEDS_YOU.has(notification.kind) ? "time-sensitive" : "active",
     },
+    ...(preview ? { preview } : {}),
     omb,
     body: omb,
   };

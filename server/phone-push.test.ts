@@ -630,3 +630,14 @@ describe("where the relay credential comes from", () => {
     expect(at({ OMB_INSTALLATION_CREDENTIAL: CREDENTIAL, OMB_CONTROL_PLANE_URL: "http://127.0.0.1:8787" })).toEqual({ controlPlane: "http://127.0.0.1:8787", credential: CREDENTIAL });
   });
 });
+
+it("identifies an ordinary completed iPhone reply without relaying text", async () => {
+  const { push, relay } = harness();
+  const id = "499ef901-cdb0-432a-b032-8db07899d321";
+  await push.register(PHONE, { platform: "apns", token: APNS, pairing: "pair-tag-0001" });
+  await push.register(OTHER, { platform: "fcm", token: FCM, pairing: "pair-tag-0002" });
+  push.offer({ notification: notification({ kind: "done", id }), seq: 10 }, everyone);
+  await push.flush();
+  expect(relay.sends().map(call => call.body.collapseId)).toEqual([`reply.${id}`, "openmaus.th_1.10"]);
+  expect(JSON.stringify(relay.sends())).not.toContain("PRIVATE");
+});

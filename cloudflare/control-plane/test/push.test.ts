@@ -9,6 +9,7 @@ import {
   APNS_TOKEN_WINDOW_MS,
   PUSH_DEVICE_SEND_LIMIT,
   apnsProviderToken,
+  apnsPayload,
   forgetApnsToken,
   readApnsConfig,
 } from "../src/push";
@@ -403,4 +404,18 @@ describe("phone push relay", () => {
     expect(readApnsConfig(await pushEnv(key.privateKeyPem, { APNS_ENVIRONMENTS: "production,staging" }))).toBeNull();
     expect(readApnsConfig(await pushEnv(key.privateKeyPem, { APNS_ENVIRONMENTS: "" }))?.environments).toEqual(new Set(["production"]));
   });
+});
+
+it("only invites a paired phone to fetch an identified completed reply", () => {
+  const preview = "499ef901-cdb0-432a-b032-8db07899d321";
+  const request = { v: 1 as const, token: TOKEN_A, pairing: "phone-001", collapseId: `reply.${preview}`,
+    notification: { kind: "done", botId: "bot", botName: "Scout", title: "Scout finished", threadId: "thread" } };
+  const payload = apnsPayload(request);
+  expect(payload).toMatchObject({ preview, aps: { "mutable-content": 1, alert: { title: "Scout finished" } } });
+  expect(payload.aps.alert).not.toHaveProperty("body");
+  for (const change of [{ pairing: "" }, { collapseId: "openmaus.thread.4" }, { notification: { ...request.notification, kind: "approval" } }]) {
+    const generic = apnsPayload({ ...request, ...change });
+    expect(generic).not.toHaveProperty("preview");
+    expect(generic.aps).not.toHaveProperty("mutable-content");
+  }
 });

@@ -386,11 +386,17 @@ export class PhonePush {
       if (!notification || !isPushKind(notification.kind)) return;
       const push = phonePushNotification(notification, this.options.room(notification));
       if (!push) return;
-      const collapseId = phonePushCollapseId(push.threadId, frame.seq);
+      const streamId = phonePushCollapseId(push.threadId, frame.seq);
+      // A sequence restarts with the process. A reply uses its unique notification log id
+      // so a delayed alert can never fetch a later message from the same thread.
+      const id = (frame.notification as { id?: unknown }).id;
+      const reply = push.kind === "done" && !notification.routine && !notification.pushLine
+        && typeof id === "string" && z.uuidv4().safeParse(id).success ? id : undefined;
       const routine = push.kind === "done" && notification.routine ? { routine: true as const } : {};
       const now = this.now();
       for (const device of this.devices) {
         if (!device.kinds.includes(notification.kind) || silenced(device, { push, ...routine }) || (this.phonePausedUntil.get(device.key) ?? 0) > now || this.options.live(device.key) || !reaches(device.key)) continue;
+        const collapseId = device.platform === "apns" && device.pairing && reply ? `reply.${reply}` : streamId;
         const slot = `${device.key}|${push.kind}|${push.threadId}`;
         const waiting = this.outbox.get(slot);
         if (!waiting && now - (this.lastBySlot.get(slot) ?? -Infinity) < PUSH_COALESCE_MS) continue;
