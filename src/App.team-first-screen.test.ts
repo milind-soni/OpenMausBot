@@ -14,6 +14,8 @@ vi.mock("./lib/analytics", () => ({ initAnalytics: () => {}, track: () => {}, em
 const { default: App } = await import("./App");
 const { resetTeamWelcome } = await import("./lib/team-welcome");
 const { setAdvancedMode } = await import("./lib/interface-mode");
+const { openBackLayer } = await import("./lib/phone-back");
+const { TOUCH_SCREEN } = await import("./lib/use-media-query");
 const views = await import("./components/lazy-views");
 for (const view of [views.TeamWelcome, views.CloudEngineSignIn, views.CloudWelcome, views.GroupView]) await view.preload();
 
@@ -73,6 +75,17 @@ it("opens a member of a team with no AI on the chat all the same", async () => {
   await open("member", { ai: false });
   expect(has("[data-cloud-sign-in]")).toBe(false);
   expect(chat()).toBe(true);
+});
+
+it.each([[true, 1], [false, 0]])("gives Back to what is open on top of a wide touch screen, with the layout %s", async (layout, taken) => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === TOUCH_SCREEN, addEventListener: () => {}, removeEventListener: () => {} }));
+  const back = vi.fn();
+  await open("member", { layout });
+  let close = () => {};
+  await act(async () => { close = openBackLayer({ steps: 1, back: () => { back(); close(); } }); });
+  await act(async () => { window.dispatchEvent(new PopStateEvent("popstate", { state: null })); });
+  expect(back).toHaveBeenCalledTimes(taken);
+  if (!taken) await act(async () => close());
 });
 
 it("keeps a group chat open for an admin of a team with no AI: people talk there", async () => {

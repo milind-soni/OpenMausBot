@@ -34,7 +34,7 @@ import { ChatView } from "@/components/ChatView";
 import { HandoffExchangeHost } from "@/components/HandoffExchange";
 import { useRoomFeed } from "@/components/room-feed/use-room-feed";
 import { useFeedThreadFull } from "@/components/room-feed/feed-fit";
-import { PHONE_LAYOUT, SIDEBAR_AND_BOT_PANEL_FIT, SIDEBAR_AND_NARROW_PANEL_FIT, SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
+import { PHONE_LAYOUT, SIDEBAR_AND_BOT_PANEL_FIT, SIDEBAR_AND_NARROW_PANEL_FIT, SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, TOUCH_SCREEN, TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
 import { anySidePanel, botPanelFloats, panelsMovingSidebar, sidebarFoldsForPanel, type OpenSidePanels } from "@/lib/sidebar-fold";
 import { preloadConnectedApps } from "@/lib/connected-apps";
 import {
@@ -260,7 +260,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     wide: (Boolean(bot) && (computerOpen || inspectorOpen || activityOpen)) || Boolean(forkPanel) || previewBeside,
   };
   const panelOpen = anySidePanel(sidePanels);
-  const phoneLayout = useMediaQuery(PHONE_LAYOUT, false);
+  const phoneLayout = useMediaQuery(PHONE_LAYOUT, false), touchScreen = useMediaQuery(TOUCH_SCREEN, false);
   const listCovers = shell && phoneLayout && drawerOpen;
   useFocusPastList(listCovers, menuButtonRef);
   const calendarFocus = activeView === "routines" && routinesFocus.view === "calendar";
@@ -496,7 +496,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   </>;
   return (
     <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
-      <PhoneBack enabled={phoneLayout} layered={shell} steps={phoneBackSteps(backPlace)} onBack={stepBack} />
+      <PhoneBack enabled={phoneLayout || (shell && touchScreen)} layered={shell} steps={phoneLayout ? phoneBackSteps(backPlace) : 0} onBack={stepBack} />
       <WindowFrameBar notifications={notificationTray} sidebarUpdate={!advanced && sidebarShown} />
       <BotLimitPopup />
       <LazyConversationShareDialogs />
