@@ -216,6 +216,7 @@ async function cloud({ older = false, freeBytes = 9 * GB, eachFile = () => {} }:
       writeFileSync(file, text);
       utimesSync(file, 1_792_000_000, 1_792_000_000);
     },
+    remove(path: string) { rmSync(join(local, ...path.split("/"))); },
     intercept(next: Send) { send = next; },
     async pass() {
       calls.length = 0;
@@ -322,6 +323,24 @@ it("an answer lost after the files landed sends nothing twice", async () => {
   c.intercept(fetch);
   expect(await c.pass()).toMatchObject({ status: "synced", done: 10 });
   expect(counted(c.calls)).toEqual({ "GET files": 1, "GET sync": 1 });
+});
+
+it("an answer that breaks off while it is read stops neither the folder's other files nor its deletes", async () => {
+  const c = await cloud();
+  c.write("old.md", "old");
+  await c.pass();
+  c.remove("old.md");
+  for (let n = 0; n < 70; n++) c.write(`${n}.md`, `file ${n}`);
+  c.write("video.bin", "v".repeat(300 * 1024));
+  c.intercept(async (url, init) => {
+    const response = await fetch(url, init);
+    if (!isTogether(url)) return response;
+    await response.arrayBuffer();
+    return new Response(new ReadableStream({ start(answer) { answer.enqueue(Buffer.from('{"results":[')); answer.error(new TypeError("terminated")); } }));
+  });
+  expect(await c.pass()).toMatchObject({ phase: "idle", status: "synced", files: 71, done: 71, problem: null });
+  expect(readdirSync(c.folder.cloudPath)).toHaveLength(71);
+  expect(existsSync(join(c.folder.cloudPath, "old.md"))).toBe(false);
 });
 
 it("a bot's edit since the listing is replaced and kept in the trash; a file that keeps failing is the only problem", async () => {

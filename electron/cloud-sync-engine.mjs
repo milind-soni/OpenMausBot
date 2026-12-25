@@ -73,7 +73,10 @@ export async function shareFolder({ client, state, folder, local, now = Date.now
   state.recordBase(folder.id, plan.records, plan.forgets);
   // Smallest first, so one file that does not fit cannot hold the small ones back.
   await inPool(groupUploads(plan.uploads.sort((a, b) => a.size - b.size), client.roomTogether()), CONCURRENCY, async ({ together, uploads }) => {
-    const answers = together ? await client.uploadTogether(folder.id, uploads) : [];
+    const answers = together ? await client.uploadTogether(folder.id, uploads).catch((error) => {
+      if (passStopper(error)) throw error;
+      return [];
+    }) : [];
     state.recordBase(folder.id, uploads.filter((_, index) => answers[index]?.ok));
     for (const [index, upload] of uploads.entries()) {
       await carryOne(ctx, upload, async (action) => {
