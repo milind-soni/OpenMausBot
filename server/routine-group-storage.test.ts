@@ -115,3 +115,29 @@ it("keeps the previous schedule and receipts when a group save cannot write even
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(original);
   expect(restoreGroupReceipts(file, [])).toEqual([]);
 });
+
+it.each(["reject", "rename"] as const)("reverts staged event rows after %s failure and permits retry", failure => {
+  const disk = new AutomationFile(file, "routines");
+  const events = join(dir, "routines-events.json");
+  const original = { routines: [{ id: "removed", schedule: { type: "daily" } }], runs: [] };
+  const changed = { routines: [{ id: "event", schedule: { type: "event" } }], runs: [] };
+  disk.write(original);
+  expect(() => disk.write(changed, tmp => {
+    if (failure === "reject") throw new Error("Rejected");
+    rmSync(tmp);
+  })).toThrow();
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(original);
+  expect(existsSync(events)).toBe(false);
+  disk.write(changed);
+  expect(JSON.parse(readFileSync(events, "utf8")).routines).toEqual(changed.routines);
+});
+
+it("restores existing event rows after a failed scheduler rename", () => {
+  const disk = new AutomationFile(file, "routines");
+  const events = join(dir, "routines-events.json");
+  disk.write({ routines: [{ id: "old", schedule: { type: "event" } }], runs: [] });
+  const prior = readFileSync(events, "utf8");
+  expect(() => disk.write({ routines: [{ id: "new", schedule: { type: "daily" } }], runs: [] },
+    tmp => rmSync(tmp))).toThrow();
+  expect(readFileSync(events, "utf8")).toBe(prior);
+});

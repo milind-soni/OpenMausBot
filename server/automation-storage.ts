@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { OwnedFile } from "./atomic.ts";
 
 type Row = Record<string, any>;
@@ -28,7 +28,7 @@ export function withAutomationState(file: string, main: Record<string, unknown>,
 
 export class AutomationFile {
   private readonly main: OwnedFile;
-  private readonly events: OwnedFile;
+  private events: OwnedFile;
   private readonly kind: "routines" | "waits";
   private hadEvents = false;
   constructor(file: string, kind: "routines" | "waits") {
@@ -69,12 +69,38 @@ export class AutomationFile {
         this.events.write(JSON.stringify(event)); this.hadEvents = true;
       }
     };
-    const staged = beforeMainRename && ((tmp: string) => {
+    if (!beforeMainRename) {
+      this.main.write(JSON.stringify(value));
       saveEvents();
-      beforeMainRename(tmp);
-    });
-    const changed = this.main.write(JSON.stringify(value), staged);
-    if (!staged || !changed) saveEvents();
+      return;
+    }
+    const path = this.events.path;
+    let rollback: (() => void) | undefined;
+    try {
+      const changed = this.main.write(JSON.stringify(value), tmp => {
+        beforeMainRename(tmp);
+        let prior: string | undefined;
+        try { prior = readFileSync(path, "utf8"); }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+        const staged = JSON.stringify(event);
+        if (!this.events.write(staged)) return;
+        this.hadEvents = true;
+        rollback = () => {
+          this.events = new OwnedFile(path, { mode: 0o600 });
+          if (readFileSync(path, "utf8") !== staged) return;
+          if (prior === undefined) {
+            unlinkSync(path);
+            this.hadEvents = false;
+          } else this.events.write(prior);
+        };
+      });
+      if (!changed) saveEvents();
+    } catch (error) {
+      rollback?.();
+      throw error;
+    }
   }
 }
 
