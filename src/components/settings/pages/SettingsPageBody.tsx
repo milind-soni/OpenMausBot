@@ -20,13 +20,14 @@ function lazyPage(load: () => Promise<PageComponent>): LazyPage {
   // A failed load stays failed, as React.lazy's does, so the error reaches a boundary instead of loading forever.
   const start = () => (pending ??= load().then((component) => (resolved = component)));
   function Page({ onShown }: { onShown?: () => void }) {
-    if (!resolved) waited = true;
-    const Resolved = resolved ?? use(start());
+    // Before `use`: React (19.2) draws a page that waited again without calling `use`, and throws on any hook below it.
     useEffect(() => {
       if (!waited) return;
       waited = false;
       onShown?.();
     }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once, on arrival
+    if (!resolved) waited = true;
+    const Resolved = resolved ?? use(start());
     return <Resolved />;
   }
   return { Page, preload: () => start().then(() => {}) };

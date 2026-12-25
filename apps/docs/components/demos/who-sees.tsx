@@ -9,19 +9,19 @@ type Person = 'you' | 'teammate' | 'admin';
 const PEOPLE: [Person, string][] = [['you', 'You'], ['teammate', 'Priya, a teammate'], ['admin', 'An admin']];
 
 const THINGS: { icon?: LucideIcon; bot?: FaceName; what: string; sees: Person[] }[] = [
-  { bot: 'scout', what: 'Scout’s shared chat', sees: ['you', 'teammate', 'admin'] },
-  { icon: Users, what: 'Spring workshop, a group chat', sees: ['you', 'teammate', 'admin'] },
-  { icon: FolderOpen, what: 'Team files', sees: ['you', 'teammate', 'admin'] },
-  { bot: 'fern', what: 'A bot shared with only you', sees: ['you', 'admin'] },
-  { bot: 'scout', what: 'A conversation you started with Scout', sees: ['you'] },
-  { icon: Send, what: 'Your direct message to Leo', sees: ['you'] },
+  { bot: 'scout', what: 'Your own conversation with Scout', sees: ['you'] },
   { bot: 'scout', what: 'What Scout remembers about you', sees: ['you'] },
+  { icon: Send, what: 'What you write to Leo', sees: ['you'] },
+  { bot: 'fern', what: 'Fern, a bot you haven’t shared', sees: ['you', 'admin'] },
+  { bot: 'scout', what: 'Scout’s shared chat', sees: ['you', 'teammate', 'admin'] },
+  { icon: Users, what: 'Everyone, the team’s group chat', sees: ['you', 'teammate', 'admin'] },
+  { icon: FolderOpen, what: 'Team files', sees: ['you', 'teammate', 'admin'] },
 ];
 
 const LINE: Record<Person, string> = {
   you: 'You see everything you started and everything that’s shared with you.',
-  teammate: 'The last four don’t show up for Priya at all, not even in search.',
-  admin: 'An admin sees what your private chats cost, never what they say.',
+  teammate: 'The first four don’t show up for Priya at all, not even in search.',
+  admin: 'An admin sees what your own conversations cost, never what they say.',
 };
 
 /** Pick a person and see which of your things they can open. */

@@ -29,6 +29,15 @@ describe("optionsCardRow", () => {
     expect(drawn).toContain("eu-west-1");
   });
 
+  it("names the bot that asked on an approval that reached the person's inbox", () => {
+    const approval: Message = { id: "a", role: "bot", kind: "options", at: 3, card: { title: "", subtitle: "git push", options: [], requestId: "r1", tool: "Bash", answered: "allow" } };
+    const inbox = { kind: "ask" as const, from: { name: "Ledger", botId: "ledger" } };
+    expect(markup(approval, [approval])).toContain("Atlas");
+    const copied = markup({ ...approval, inbox }, [approval]);
+    expect(copied).toContain("Ledger");
+    expect(copied).not.toContain("Atlas");
+  });
+
   it("draws MausBot's follow-up under its intro, never as a row or bubble of its own", () => {
     const followup: Message = { id: "f", role: "bot", kind: "text", at: 2, text: "I looked around.", helperFollowup: { ai: "own", apps: [], bots: 0, routines: 0 } };
     expect(richRowKind(followup)).toBe("options");

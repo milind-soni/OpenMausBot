@@ -122,6 +122,11 @@ it("hands a person's item to a free bot as unattended work, and a done item read
   expect(brief.text).toContain("Write the launch post for Friday.");
   expect(brief.sender?.id, "the board is no person").toBeUndefined();
   await until(async () => (await messages(mira, alpha.threadId)).some((line) => line.role === "bot" && line.kind === "text" && line.from?.botId === writer.id), "Writer's reply");
+  const found = async (token: string, words: string) => ((await team.as(token, "GET", `/api/search?q=${encodeURIComponent(words)}`)).body.hits as Array<{ threadId: string }>).filter((hit) => hit.threadId === alpha.threadId).length;
+  for (const token of [olive, mira]) {
+    expect(await found(token, "piece of work is yours"), "the brief is nobody's words").toBe(0);
+    expect(await found(token, "launch post for Friday"), "the person's own line is found once").toBe(1);
+  }
   await settled(beta.threadId, "done");
   const review = (await messages(mira, beta.threadId)).find((line) => line.sender?.name === "Handoff")!;
   expect(review.text).toMatch(/^@Reviewer /);

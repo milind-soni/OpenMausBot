@@ -80,7 +80,8 @@ const store = vi.hoisted(() => ({
 vi.mock("@/state/store-select", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreSelect(await importOriginal()));
 vi.mock("@/state/store", () => ({ useStore: () => store }));
 // Scrolling a hit into view needs the real DOM; this suite checks the window around it.
-vi.mock("@/lib/focus-message", () => ({ useFocusMessage: () => {} }));
+const jump = vi.hoisted(() => ({ stayed: () => {} }));
+vi.mock("@/lib/focus-message", () => ({ useFocusMessage: (_thread: string, _ready: boolean, _root: unknown, onStayed: () => void) => { jump.stayed = onStayed; } }));
 
 import { useTranscriptViewport } from "./use-transcript-viewport";
 import { TRANSCRIPT_WINDOW_MAX, TRANSCRIPT_WINDOW_STEP } from "@/lib/transcript-window";
@@ -566,6 +567,22 @@ describe("transcript viewport", () => {
     view.rerender({ messages: rows(301) });
     expect(view.current.laterCount).toBe(181 - TRANSCRIPT_WINDOW_STEP);
     expect(view.current.showJumpToLatest || view.current.following).toBe(false);
+  });
+
+  it("goes on following after a jump that had nowhere to scroll, but not after one to an older row", () => {
+    store.state.focusMessage = { threadId: "thread", messageId: "m2", nonce: 1, consumed: false };
+    const short = mount({ messages: rows(3) });
+    expect(short.current.atLatest).toBe(false);
+    short.act(() => jump.stayed());
+    expect(short.current.atLatest).toBe(true);
+    expect(short.current.following).toBe(true);
+    unmount();
+
+    store.state.focusMessage = { threadId: "thread", messageId: "m10", nonce: 2, consumed: false };
+    const long = mount({ messages: rows(300) });
+    long.act(() => jump.stayed());
+    expect(long.current.atLatest).toBe(false);
+    expect(long.current.following).toBe(false);
   });
 
   it("jumps back to the latest rows and resumes following", () => {

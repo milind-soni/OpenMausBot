@@ -121,7 +121,7 @@ const ROWS = `[...document.querySelectorAll('[data-section], [data-sidebar-group
     leo = (await team.pair(LEO)).token!;
     for (const other of OTHERS) await team.pair(other);
     const onboarding = { completedAt: new Date().toISOString(), version: WELCOME_VERSION, hintsSeen: [...TOUR_STEPS.map((step) => step.id), ...SPOTLIGHTS, "cloud-welcome-done", "cloud-setup-hidden"] };
-    expect((await team.as(olive, "PATCH", "/api/config", { onboarding, language: "en" })).status).toBe(200);
+    expect((await team.as(olive, "PATCH", "/api/config", { onboarding, language: "en", features: { teamLayout: false } })).status).toBe(200);
     for (const token of [olive, mira, leo]) await team.as(token, "PUT", "/api/me/welcome", { welcomed: true });
     const bot = async (name: string, open = false) => {
       const made = await team.as(olive, "POST", "/api/bots", { name, ...(open ? { visibility: "everyone" } : {}) });

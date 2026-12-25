@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDraft, recoverFailedComposerSend } from "@/lib/drafts";
 import { StoreProvider, useStore, type Action, type AppState, type Bot, type Message } from "./store";
 import { newChatBot, newChatThreadId } from "./new-chat";
+import { ownChatStarted, setTeamChats } from "./team-chats";
 import { BOT_LIMIT_CODE } from "../../shared/bot-limit";
 
 class FixtureEventSource {
@@ -121,6 +122,15 @@ describe("a new conversation opens blank and is made by its first send", () => {
     const shown = newChatBot(pepper(), state.newChat);
     expect(shown.threadId).toBe(DRAFT);
     expect(shown.messages).toEqual([]);
+  });
+
+  it("is the person's own on a team from the moment it is made", async () => {
+    setTeamChats({ teamId: "acme", member: false, opened: ["a"] });
+    openBlank();
+    send("Plan my week");
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+    expect([ownChatStarted("made"), ownChatStarted("x")]).toEqual([true, false]);
+    setTeamChats(null);
   });
 
   it("makes exactly one conversation on the first send and sends the message into it", async () => {

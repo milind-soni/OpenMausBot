@@ -39,7 +39,8 @@ export async function api<T = any>(path: string, init?: ApiInit): Promise<T> {
   // A write, or whatever made the server refuse, may have changed who is signed in or what they may do: no session
   // answer from before it is served again.
   const writes = (rest.method ?? "GET").toUpperCase() !== "GET";
-  if (writes) forgetSharedSession();
+  const signsInOrOut = path.startsWith("/api/auth/");
+  if (writes) forgetSharedSession(signsInOrOut ? "changed" : "write-started");
   const res = await serverFetch(path, {
     ...rest,
     headers: sent,
@@ -48,7 +49,7 @@ export async function api<T = any>(path: string, init?: ApiInit): Promise<T> {
       : signal
         ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
         : AbortSignal.timeout(timeoutMs),
-  }).finally(() => { if (writes) forgetSharedSession(); });
+  }).finally(() => { if (writes) forgetSharedSession(signsInOrOut ? "changed" : "write-finished"); });
   if (res.status === 401 || res.status === 403) forgetSharedSession();
   if (asleepAnswer(res)) markCloudAsleep();
   const body = await res.json().catch(() => ({}));

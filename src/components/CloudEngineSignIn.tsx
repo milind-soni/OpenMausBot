@@ -6,12 +6,14 @@ import { engineReady } from "@/components/EngineLibrary";
 import { EngineCheckLine, useEngineLiveCheck } from "@/components/EngineLiveCheck";
 import { EngineSetup } from "@/components/EngineSetup";
 import { ProviderMark } from "@/components/ProviderIcons";
+import { TeamHeader } from "@/components/team/TeamHeader";
 import { staggerIndex } from "@/components/onboarding/beats/shared";
 import { productName } from "@/lib/brand";
 import { reopenCloudIntent, setPendingIntent, useCloudIntent } from "@/lib/cloud-intent";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { MausMotion, MausState } from "@/lib/mascot";
+import { useTeamShell } from "@/lib/team-shell";
 import { withViewTransition } from "@/components/onboarding/view-transition";
 import type { InstanceInfo } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
@@ -168,12 +170,72 @@ export function cloudEngineChoices(engines: CloudEngineChoices, { handing = fals
   </>;
 }
 
+const TEXT_BUTTON = "flex h-9 items-center rounded-full px-3 text-[15px] leading-5 text-ink-secondary outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50 touch:h-10";
+
+/** The same choices for a whole team: whose bots will use the AI, the ways to connect one, and nothing else. */
+function ConnectForTeam({ team, engines, job, credit, handing }: {
+  team: string; engines: CloudEngineChoices; job: string | null; credit: string | undefined; handing: boolean;
+}) {
+  const { instances, dispatch, open, setOpen, checking, recheck, choices } = engines;
+  const title = t("teamHome.connectAi.title", { team });
+  const offered = choices.flatMap((choice) => {
+    const instance = cloudEngine(instances, choice.driverKind);
+    return instance ? [{ ...choice, instance }] : [];
+  });
+  const chosen = offered.find((choice) => choice.id === open);
+  return (
+    <main data-cloud-sign-in aria-label={title} className="flex min-w-0 flex-1 flex-col bg-app text-ink">
+      <TeamHeader />
+      <div className="settings-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="mx-auto w-full max-w-[412px] px-4 pb-16 pt-[14vh]">
+          {job && (
+            <figure data-cloud-intent-pending="" className="mb-8 rounded-[18px] bg-card px-3 py-2 text-[15px] leading-[22px] [overflow-wrap:anywhere]" style={{ viewTransitionName: "cloud-intent" }}>
+              <p dir="auto">{job}</p>
+              {handing
+                ? <p role="status" className="text-[13px] leading-5 text-ink-secondary">{t("cloudSignIn.connected")}</p>
+                : <button type="button" onClick={() => withViewTransition(() => reopenCloudIntent(true))} className="block rounded text-[13px] leading-5 text-ink-secondary outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:min-h-10">{t("cloudIntent.edit")}</button>}
+            </figure>
+          )}
+          <h1 className="text-balance text-center text-[17px] font-medium leading-6 [overflow-wrap:anywhere]">{title}</h1>
+          {credit && <p role="status" className="mt-1 text-pretty text-center text-[14px] leading-5">{credit}</p>}
+          <p className="mt-1 text-pretty text-center text-[14px] leading-5 text-ink-tertiary">{t("teamHome.connectAi.line")}</p>
+          <div role="group" aria-label={title} inert={handing} className={cn("@container mt-6", handing && "opacity-40")}>
+            <div className="grid gap-3 @min-[340px]:grid-cols-2">
+              {offered.map(({ id, driverKind, label, hint }) => {
+                const picked = chosen?.id === id, quiet = chosen && !picked;
+                return (
+                  <button key={id} type="button" data-cloud-choice={id} aria-expanded={picked} aria-controls="cloud-sign-in-panel" onClick={() => setOpen(picked ? null : id)}
+                    className={cn("flex flex-col rounded-xl border-[1.25px] px-3 pb-2.5 pt-3 text-start outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus @min-[340px]:last:odd:col-span-2",
+                      picked ? "border-ink bg-panel" : "border-ink/10 hover:border-ink/25")}>
+                    <ProviderMark driverKind={driverKind} size={20} />
+                    <span className={cn("mt-2 text-[15px] leading-5", quiet ? "text-ink-secondary" : "text-ink")}>{label}</span>
+                    <span className={cn("text-pretty break-words text-[13px] leading-4", quiet ? "text-ink-tertiary" : "text-ink-secondary")}>{id === "grok" ? t("teamHome.connectAi.grokBuild") : hint}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          {chosen && !handing && (
+            <div id="cloud-sign-in-panel" role="group" aria-label={chosen.label} data-team-steps="" className="mt-6">
+              <EngineSetup key={chosen.id} instance={chosen.instance} unframed stepsOnly />
+              <button type="button" onClick={() => void recheck()} disabled={checking} className={cn(TEXT_BUTTON, "mx-auto mt-2")}>{t(checking ? "common.checking" : "common.checkAgain")}</button>
+            </div>
+          )}
+          <button type="button" onClick={() => dispatch(openKeySettings())} className={cn(TEXT_BUTTON, "mx-auto mt-6")}>{t("cloudSignIn.apiKey")}</button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
 export function CloudEngineSignIn() {
   const engines = useCloudEngineChoices();
-  const { ready, credit } = useStoreSelector((s) => ({
+  const { ready, credit, team } = useStoreSelector((s) => ({
+    team: s.config?.team?.name,
     ready: s.instances.some(engineReady),
     credit: s.instances.find((instance) => instance.trialCredit && instance.trialCredit !== "active")?.trialCredit,
   }), sameFields);
+  const shell = useTeamShell();
   const store = useStoreRef();
   const dispatch = useStoreDispatch();
   const [motion, setMotion] = useState<{ kind: MausMotion; key: number }>({ kind: "none", key: 0 });
@@ -194,6 +256,8 @@ export function CloudEngineSignIn() {
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, ready]);
+  const creditLine = credit && t(credit === "used_up" ? "cloudSignIn.creditUsedUp" : "cloudSignIn.creditEnded");
+  if (shell) return <ConnectForTeam team={team ?? ""} engines={engines} job={pending} credit={creditLine} handing={handing} />;
   let face: MausState = "curious";
   if (handing) face = "proud";
   else if (engines.checking) face = "searching";
@@ -231,7 +295,7 @@ export function CloudEngineSignIn() {
           {t(pending ? "cloudSignIn.titleForJob" : "cloudSignIn.title")}
         </h1>
         {credit && <p role="status" data-trial-credit={credit} className="animate-rise mx-auto mt-2 max-w-[440px] text-center text-[14px] font-medium leading-relaxed text-ink" style={staggerIndex(2)}>
-          {t(credit === "used_up" ? "cloudSignIn.creditUsedUp" : "cloudSignIn.creditEnded")}
+          {creditLine}
         </p>}
         <p className="animate-rise mx-auto mt-2 max-w-[440px] text-center text-[14px] leading-relaxed text-ink-secondary" style={staggerIndex(2)}>
           {t(pending ? "cloudSignIn.introForJob" : "cloudSignIn.intro")}

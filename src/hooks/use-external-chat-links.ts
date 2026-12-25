@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { openChatLink } from "@/components/ThreadRefs";
+import { personOfNotice } from "@/lib/notify";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { takeThreadLinkFromLocation } from "@/lib/thread-refs";
 import { openThread, type Action, type AppState, type ThreadTarget } from "@/state/store";
@@ -37,8 +38,9 @@ export function useDesktopNotificationOpens(source: ExternalLinkSource, dispatch
   }), [dispatch]);
   useEffect(() => {
     if (!target || !hydrated) return;
-    const state = readState(source);
+    const state = readState(source), person = personOfNotice(target);
     setTarget(null);
-    openThread(dispatch, target, state, showThreads);
+    if (person) dispatch({ type: "showDirect", peer: person });
+    else openThread(dispatch, target, state, showThreads);
   }, [target, hydrated, source, showThreads, dispatch]);
 }

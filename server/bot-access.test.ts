@@ -3,9 +3,10 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 
 import { accessFromVisibility, atLeast, sharedLevel, visibilityFromAccess } from "../shared/bot-access.ts";
-import { accessOf, memberBot, memberLevel, parseBotAccess, VisibleSet } from "./bot-visibility.ts";
+import { accessOf, memberBot, memberLevel, parseBotAccess, routineForViewer, VisibleSet } from "./bot-visibility.ts";
 import { readBody } from "./harness/http.ts";
 import { createBotAccessGate, levelNeeded, relayedSendRefusal, setupCardRefusal } from "./host/bot-access-gate.ts";
+import { personKey } from "./person-key.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { memberBotPatchViolation } from "./request-auth.ts";
 import { settledAccess } from "./routes/bot-access.ts";
@@ -76,6 +77,7 @@ describe("what a request needs", () => {
     expect(levelNeeded("GET", "/api/threads/t1/messages")).toBe("view");
     expect(levelNeeded("POST", "/api/bots/b1/read")).toBe("view");
     expect(levelNeeded("POST", "/api/bots/b1/bot-api")).toBe("edit");
+    expect(levelNeeded("POST", "/api/bots/b1/skill-review")).toBe("edit");
     expect(levelNeeded("POST", "/api/bots/b1/bot-api/new-key")).toBe("edit");
     expect(levelNeeded("GET", "/api/bots/b1/bot-api")).toBe("view");
     expect(levelNeeded("POST", "/api/groups/g1/read")).toBe("view");
@@ -118,6 +120,26 @@ describe("what a request needs", () => {
     expect(setupCardRefusal({ modelRequest: {} }, bot, level("chat"))).toMatch(/edit/);
     expect(setupCardRefusal({ profileRequest: {} }, bot, level("edit"))).toBeNull();
     expect(setupCardRefusal({}, bot, level("chat"))).toBeNull();
+  });
+
+  it("tells a member which routines the gate would let them change", () => {
+    const access = { everyone: "none" as const, people: { [BOB]: "view" as const, [CARA]: "chat" as const, [DAN]: "edit" as const } };
+    const bot = { id: "pay", threadId: "t-pay", visibility: { people: [BOB, CARA, DAN] }, access };
+    const room = { id: "g1", threadId: "t-g1", memberIds: ["pay"] };
+    for (const routine of [{ id: "r1", botId: "pay" }, { id: "r1", botId: "pay", groupId: "g1" }]) {
+      for (const email of [BOB, CARA, DAN]) for (const wrote of [true, false]) {
+        const auth: RequestAuth = { kind: "session", via: "bearer", scopes: ["client"],
+          session: { id: email, email, tokenHash: "0".repeat(64), label: email, scopes: ["client"], createdAt: 0, lastSeenAt: 0, expiresAt: 1 } };
+        const person = personKey(auth.session), routineWriter = () => (wrote ? person : "p_someone");
+        const visible = new VisibleSet([bot], [room], { kind: "member", email }, undefined, { of: () => undefined, person, routineWriter });
+        const gate = createBotAccessGate({ botName: () => "Payroll", roomBots: () => ["pay"], threadOwner: () => undefined, routine: () => routine, run: () => undefined, routineWriter });
+        const refused = gate(new PassThrough() as unknown as IncomingMessage, auth, "DELETE", "/api/routines/r1", visible) !== null;
+        expect("mayChange" in routineForViewer(routine, visible), `${email} wrote ${wrote}`).toBe(refused);
+        expect(refused).toBe(email === BOB || (email === CARA && !wrote));
+      }
+    }
+    const admin = new VisibleSet([bot], [], { kind: "all", email: BOB }, undefined, { of: () => undefined, person: null });
+    expect(routineForViewer({ id: "r1", botId: "pay" }, admin)).toEqual({ id: "r1", botId: "pay" });
   });
 
   it("keeps a view-only refusal's key and bot name on both path and parsed-body checks", async () => {
