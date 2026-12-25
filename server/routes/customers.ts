@@ -66,6 +66,8 @@ export interface CustomersRouteDeps {
   routes(): readonly RouteHandler[];
   /** The command that makes a sign-in link on this server's own machine; undefined where it takes none from there. */
   signInCommand(): string | undefined;
+  /** Whether a bot's command runs in the bots' sandbox here, or not at all. */
+  sandboxed(): boolean;
   ownAddress(url: string): boolean;
   /** False once this person signed out, or was. */
   signedIn(auth: RequestAuth): boolean;
@@ -107,7 +109,7 @@ export function createCustomersRoutes(deps: CustomersRouteDeps): RouteHandler {
     return {
       shown: true, locked: refusal === "forbidden" ? "confirm_on_server" : refusal, ...(refusal === "admin_origin_required" ? { adminOrigin: process.env.OMB_PLATFORM_ADMIN_ORIGIN?.trim() } : {}), ...(command ? { command } : {}), limit, licensed, used: tenantsInUse() ?? customers.size,
       customers: [...customers.values()].sort((a, b) => a.id === null ? 1 : b.id === null ? -1 : a.id.localeCompare(b.id)),
-      engines: deps.engines(), ...(backupAt === undefined ? {} : { backupAt }),
+      engines: deps.engines(), ...(backupAt === undefined ? {} : { backupAt }), ...(deps.sandboxed() ? {} : { sandboxOff: true }),
     };
   }
 

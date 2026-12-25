@@ -1,7 +1,7 @@
 // Dev-only: the real Settings window of a self-hosted server, as its admin sees it, served at /licence-preview.html; not in
 // the packaged app. Every request is answered here, so it needs no server.
 // ?state=connected|pasted|env|kept|renewed|grace|graceover|lapsed|over|domains|waiting|never|unlicensed
-//   |sdk|sdkfull|sdkfailing|sdkrefused|sdklapsed|sdkfree&page=overview|people|customers&customers=some|empty|locked|http|origin|full|free|twins|names|stopfails&skin=midnight|daylight&lang=pt-br
+//   |sdk|sdkfull|sdkfailing|sdkrefused|sdklapsed|sdkfree&page=overview|people|customers&customers=some|empty|locked|http|origin|full|free|twins|names|stopfails&sandbox=off&skin=midnight|daylight&lang=pt-br
 // `never`: a free server install that never had a licence (no card, as before the card existed). `waiting`: connected to
 // MausBot, no licence yet. `unlicensed`: a server from before the card, or a desktop.
 import { StrictMode, useEffect } from "react";
@@ -62,7 +62,7 @@ const TWINS = [{ id: "acme", bots: [customerBot(1, { answers: 12, lastActivityAt
 const NAMES = [{ id: "north", bots: [customerBot(0, { name: "<b>Piper</b>", answers: 9 }), customerBot(1, { name: "\u202eAlma\u202c", answers: 4 }), customerBot(2, { name: "\u05d0\u05dc\u05de\u05d4", answers: 2 })] }];
 const LOCKS: Record<string, string> = { locked: "confirm_on_server", http: "https_required", origin: "admin_origin_required" };
 const VIEW = {
-  shown: true, locked: LOCKS[shownCustomers] ?? null, ...(shownCustomers === "origin" ? { adminOrigin: "https://admin.acme.example" } : {}), ...(shownCustomers === "http" ? {} : { command: "openmausbot pair" }), licensed: shownCustomers !== "free", engines: ["claude", "openai"], backupAt: Date.now() - 5 * HOUR,
+  shown: true, locked: LOCKS[shownCustomers] ?? null, ...(shownCustomers === "origin" ? { adminOrigin: "https://admin.acme.example" } : {}), ...(shownCustomers === "http" ? {} : { command: "openmausbot pair" }), licensed: shownCustomers !== "free", engines: ["claude", "openai"], backupAt: Date.now() - 5 * HOUR, ...(params.get("sandbox") === "off" ? { sandboxOff: true } : {}),
   used: ({ empty: 0, full: 25, free: 1, names: 1, twins: 5 } as Record<string, number>)[shownCustomers] ?? 3, limit: shownCustomers === "free" ? 1 : 25,
   customers: shownCustomers === "empty" ? [] : shownCustomers === "free" ? [CUSTOMERS[1]] : shownCustomers === "names" ? NAMES : shownCustomers === "twins" ? [...TWINS, ...CUSTOMERS] : CUSTOMERS,
 };

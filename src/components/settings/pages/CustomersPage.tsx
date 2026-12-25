@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { Customer, CustomerChanged, CustomersView } from "../../../../shared/customers";
 import type { PlatformKeys } from "../../../../shared/platform-keys";
+import { useSettledView } from "@/hooks/use-settled-view";
 import { DOCS_URL, SDK_PLAN_URL } from "@/lib/app-links";
-import { activityLine, customerAccess, customerName, twinOf, withPlainNames, type ShownCustomers } from "@/lib/customers";
+import { activityLine, customerAccess, customerName, dotted, twinOf, withPlainNames, type ShownCustomers } from "@/lib/customers";
+import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { localizedRelativeTime } from "@/lib/relative-time";
 import { api } from "@/state/api";
@@ -14,12 +16,14 @@ import { SettingsSkeletonCard, SettingsUnreachable } from "../SettingsStates";
 import { useSettingsShell } from "../settings-shell";
 
 const GUIDE_URL = `${DOCS_URL}/platform-operators.md#from-the-app`;
+const SANDBOX_URL = `${DOCS_URL}/platform-operators.md#keep-bots-away-from-your-customers-keys`;
+const NOTE = "rounded-xl border border-hairline/40 bg-card px-4 py-3 text-[13px] leading-[18px] text-ink";
 
 /** An admin who may only look: how to get a sign-in that may change things. */
 function LookOnly({ view }: { view: ShownCustomers }) {
   const { locked, command, adminOrigin } = view;
   return (
-    <div data-customers-locked={locked} role="note" className="flex flex-col gap-2 rounded-xl border border-hairline/40 bg-card px-4 py-3 text-[13px] leading-[18px] text-ink">
+    <div data-customers-locked={locked} role="note" className={cn(NOTE, "flex flex-col gap-2")}>
       {locked === "admin_origin_required" && adminOrigin ? <p>{t("customers.locked.origin")} <LearnMore href={adminOrigin} label={adminOrigin} /></p>
         : locked === "confirm_on_server" && command ? <p>{t("customers.locked.run")}</p>
           : <p>{t(locked === "own_page_required" ? "customers.locked.ownPage" : locked === "https_required" ? "customers.locked.https" : "customers.locked.confirm")} <LearnMore href={GUIDE_URL} /></p>}
@@ -37,7 +41,7 @@ function CustomerRow({ customer, twin, onOpen }: { customer: Customer; twin: str
   const { id, bots } = customer;
   const title = customerName(customer);
   const leading = <CustomerBotIcon botId={bots[0]!.botId} name={bots[0]!.name} />;
-  const subtitle = [twin && t("customers.twin", { other: twin }), botNames(customer), activityLine(bots)].filter(Boolean).join(" · ");
+  const subtitle = dotted([twin && t("customers.twin", { other: twin }), botNames(customer), activityLine(bots)]);
   const access = <AccessWord access={customerAccess(bots)} />;
   if (id === null) return <SettingRow title={title} subtitle={subtitle} leading={leading} message={t(customer.nameLost ? "customers.nameLostLine" : "customers.unlinkedLine")}>{access}</SettingRow>;
   return <SettingsLinkRow title={title} subtitle={subtitle} leading={leading} value={access} onClick={() => onOpen(id)} data={{ "data-customer": id }} />;
@@ -58,6 +62,7 @@ export function CustomersPage() {
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [issued, setIssued] = useState<{ customer: string; keys: PlatformKeys[] } | null>(null);
+  const [restored, setRestored] = useState(0);
 
   const load = useCallback(() => api<CustomersView>("/api/customers").then((next) => setView(withPlainNames(next))).catch(() => setView((now) => now && now !== "failed" ? now : "failed")), []);
   useEffect(() => { void load(); }, [load]);
@@ -73,8 +78,11 @@ export function CustomersPage() {
     return () => setSub?.(null);
   }, [setSub, currentId, back]);
 
+  // Coming back with the Back button closes the open step; new keys stay, as nobody can show them again.
+  const settled = useSettledView(shown !== null, () => { setAdding(false); setRestored((times) => times + 1); });
+
   const canAdd = shown !== null && !shown.locked && shown.used < shown.limit;
-  const add = useMemo(() => <button type="button" data-add-customer-open="" className="ui-button ui-button-primary ui-button-sm shrink-0" onClick={() => setAdding(true)}>{t("customers.add")}</button>, []);
+  const add = useMemo(() => <button type="button" data-add-customer-open="" className="ui-button ui-button-primary ui-button-sm shrink-0" onClick={() => { if (settled()) setAdding(true); }}>{t("customers.add")}</button>, [settled]);
   const listed = (shown?.customers.length ?? 0) > 0;
   useLayoutEffect(() => {
     if (!setHeaderAction || !canAdd || !listed) return;
@@ -91,15 +99,16 @@ export function CustomersPage() {
   if (view === null) return <SettingsSkeletonCard place={place.name} />;
   if (view === "failed") return <SettingsUnreachable place={place.name} onRetry={() => void load()} />;
   return <>
+    {shown?.sandboxOff && <p data-customers-sandbox-off="" className={NOTE}>{t("customers.sandboxOff")} <LearnMore href={SANDBOX_URL} /></p>}
     {shown?.locked && <LookOnly view={shown} />}
-    {current ? <CustomerDetail key={current.id} customer={current} twin={twinOf(current.id, shown!.customers)} locked={shown?.locked !== null} onChanged={(next) => changed(current.id, next)} />
+    {current ? <CustomerDetail key={`${current.id} ${restored}`} customer={current} twin={twinOf(current.id, shown!.customers)} locked={shown?.locked !== null} settled={settled} onChanged={(next) => changed(current.id, next)} />
       : <SettingsGroup label={shown?.licensed ? t("customers.count", { used: shown.used, limit: shown.limit }) : undefined} block="customers" footnote={shown ? <Places view={shown} /> : undefined}>
         <SettingsRows icons={listed}>
           {listed ? shown!.customers.map((customer) => <CustomerRow key={customer.id ?? (customer.nameLost ? "lost" : "unlinked")} customer={customer} twin={customer.id === null ? null : twinOf(customer.id, shown!.customers)} onOpen={setOpen} />)
             : <SettingsEmptyRow><span className="flex flex-1 flex-wrap items-center justify-between gap-3"><span className="min-w-[min(100%,14rem)] flex-1">{t("customers.empty")}</span>{canAdd && add}</span></SettingsEmptyRow>}
         </SettingsRows>
       </SettingsGroup>}
-    {adding && shown && <AddCustomerDialog view={shown} onClose={() => setAdding(false)} onSetUpAi={() => { setAdding(false); go("ai"); }}
+    {adding && shown && <AddCustomerDialog view={shown} settled={settled} onClose={() => setAdding(false)} onSetUpAi={() => { setAdding(false); go("ai"); }}
       onAdded={(added, customer) => { setAdding(false); setOpen(customer); changed(customer, added); }} />}
     {issued && <KeysDialog customer={issued.customer} keys={issued.keys} nameOf={nameOf} onClose={() => setIssued(null)} />}
   </>;

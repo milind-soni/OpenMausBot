@@ -58,7 +58,7 @@ A test message runs the way the customer's messages do and shows in the bot's ch
 
 What stops a bot from making or replacing a customer's keys is the [bots' sandbox](bot-box.md): a command inside it can't read the server's settings, keys or database, and reaches none of its routes but the bots' own. The installer turns it on and refuses to finish without it. **Bots' sandbox** under **Updates**, on the server's own page in Settings, says so. Never use `--no-sandbox` on a server with customers.
 
-Without the sandbox (`openmausbot serve`, the Podman service, or `deploy/docker-compose.yml` without `deploy/box/compose.box.yaml`), a bot that can run commands acts as the server's owner, and can make and replace your customers' keys. `OMB_LOOPBACK_TRUST=service` alone does not stop it: the server then refuses its calls, but its commands still run as the server's own user and can add a sign-in to the server's files. Use both: `OMB_BOT_BOX=required` and `OMB_LOOPBACK_TRUST=service`.
+Without the sandbox (`openmausbot serve`, the Podman service, or `deploy/docker-compose.yml` without `deploy/box/compose.box.yaml`), a bot that can run commands acts as the server's owner, and can make and replace your customers' keys. The Customers page and the server's log say when the sandbox is off. `OMB_LOOPBACK_TRUST=service` alone does not stop it: the server then refuses its calls, but its commands still run as the server's own user and can add a sign-in to the server's files. Use both: `OMB_BOT_BOX=required` and `OMB_LOOPBACK_TRUST=service`.
 
 With `service`, commands on the server need an admin's token. On your own computer, make one:
 

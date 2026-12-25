@@ -102,7 +102,7 @@ it("takes changes only from a browser signed in with a link made on the server",
     await refused(await s.browser({ ...token, ...outside }), "confirm_on_server");
     await refused(await s.browser({ ...admin, ...outside }), "confirm_on_server");
     expect(await s.list(token)).toMatchObject({ shown: true, locked: "confirm_on_server", command: expect.stringMatching(/pair$/), customers: [{ id: "first", bots: [{ state: "on" }] }] });
-    expect(await s.list(admin)).toMatchObject({ shown: true, locked: null });
+    expect(await s.list(admin)).toMatchObject({ shown: true, locked: null, sandboxOff: true });
     // The installation route still answers only on the server itself, whoever asks.
     expect(await s.ask("POST", `/api/bots/${bot.id}/bot-api/platform`, { ...admin, ...outside }, { action: "rotate", tenant: "first" })).toMatchObject({ status: 403, body: { error: "admin_origin_required" } });
   } finally { await s.close(); }

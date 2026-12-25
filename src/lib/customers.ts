@@ -50,17 +50,20 @@ export function customerAccess(bots: readonly CustomerBot[]): Access {
 
 export const ACCESS_WORD: Record<Access, LocaleKey> = { on: "customers.state.on", partly: "customers.state.partly", off: "customers.state.off", hold: "customers.state.hold" };
 
+/** Parts of one line: a wrapped line keeps each dot behind the part before it. */
+export const dotted = (parts: readonly (string | null | undefined | false)[]): string => parts.filter(Boolean).join("\u00a0· ");
+
 /** "42 answered · 1 failed · 2 hours ago", or that nothing came in the last seven days; lines break only between the parts. */
 export function activityLine(bots: readonly CustomerBot[], now = Date.now()): string {
   const sum = (key: "answers" | "failures" | "waiting") => bots.reduce((total, bot) => total + bot[key], 0);
   const last = Math.max(0, ...bots.map((bot) => bot.lastActivityAt ?? 0));
   const answers = sum("answers"), failures = sum("failures"), waiting = sum("waiting");
-  return [
+  return dotted([
     answers || failures ? t("customers.answered", { count: answers }) : t("customers.quiet"),
     failures > 0 && t("customers.failed", { count: failures }),
     waiting > 0 && t("customers.waiting", { count: waiting }),
     last > 0 && localizedRelativeTime(last, activeLocale(), now),
-  ].flatMap((part) => part ? [part.replaceAll(" ", "\u00a0")] : []).join(" · ");
+  ].map((part) => part && part.replaceAll(" ", "\u00a0")));
 }
 
 const FAILURES: Record<string, LocaleKey> = {

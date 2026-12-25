@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import type { ChangeCustomerRequest, Customer, CustomerBot, CustomerChanged, CustomerTest } from "../../../shared/customers";
+import { cn } from "@/lib/cn";
 import { ACCESS_WORD, activityLine, botProblem, customerAccess, failureWords, refusalCodeWords, refusalWords, type Access } from "@/lib/customers";
 import { t } from "@/lib/i18n";
 import { api } from "@/state/api";
@@ -48,7 +49,7 @@ function Ask({ customer, title, action, danger = false, busy, error, onClose, on
 
 const POLL_MS = 1_000;
 
-function TestMessage({ customer, bots }: { customer: string; bots: readonly CustomerBot[] }) {
+function TestMessage({ customer, bots, settled }: { customer: string; bots: readonly CustomerBot[]; settled: () => boolean }) {
   const able = bots.filter((bot) => bot.state === "on");
   const [botId, setBotId] = useState("");
   const [message, setMessage] = useState("");
@@ -73,7 +74,7 @@ function TestMessage({ customer, bots }: { customer: string; bots: readonly Cust
 
   const send = async (event: FormEvent) => {
     event.preventDefault();
-    if (!bot || !message.trim() || running) return;
+    if (!bot || !message.trim() || running || !settled()) return;
     setError(null);
     setResult({ status: "running" });
     try {
@@ -93,7 +94,7 @@ function TestMessage({ customer, bots }: { customer: string; bots: readonly Cust
             {able.length > 1 && <Select aria-label={t("customers.test.bot")} value={bot?.botId} disabled={running} onChange={(event) => setBotId(event.target.value)}>
               {able.map((one) => <option key={one.botId} value={one.botId}>{one.name}</option>)}
             </Select>}
-            <input className={`${SETTINGS_INPUT} min-w-[12rem] flex-1`} aria-label={t("customers.test.title")} placeholder={t("customers.test.hello")} value={message} maxLength={2_000} disabled={running} onChange={(event) => setMessage(event.target.value)} />
+            <input className={cn(SETTINGS_INPUT, "h-7 min-w-[12rem] flex-1 touch:min-h-10")} aria-label={t("customers.test.title")} placeholder={t("customers.test.hello")} value={message} maxLength={2_000} disabled={running} onChange={(event) => setMessage(event.target.value)} />
             <button type="submit" className="ui-button" disabled={running || !message.trim()}>{t("customers.test.send")}</button>
           </div>
           {running && <p role="status" className="flex items-center gap-1.5 text-[13px] leading-[18px] text-ink-secondary"><Loader2 size={14} aria-hidden="true" className="motion-safe:animate-spin" />{t("customers.test.waiting")}</p>}
@@ -109,8 +110,8 @@ function TestMessage({ customer, bots }: { customer: string; bots: readonly Cust
 
 type Asking = { kind: "stop" | "start" | "remove" } | { kind: "keys"; bot: CustomerBot };
 
-/** `twin`: another customer whose ID differs only in capital letters. */
-export function CustomerDetail({ customer, twin, locked, onChanged }: { customer: Customer & { id: string }; twin: string | null; locked: boolean; onChanged: (changed: CustomerChanged) => void }) {
+/** `twin`: another customer whose ID differs only in capital letters. `settled`: use-settled-view.ts. */
+export function CustomerDetail({ customer, twin, locked, settled, onChanged }: { customer: Customer & { id: string }; twin: string | null; locked: boolean; settled: () => boolean; onChanged: (changed: CustomerChanged) => void }) {
   const [asking, setAsking] = useState<Asking | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -120,6 +121,7 @@ export function CustomerDetail({ customer, twin, locked, onChanged }: { customer
   const serverOnly = bots.every((bot) => bot.detached);
   const canStop = access !== "off" && !serverOnly, canStart = access !== "on" && !serverOnly;
   const run = async (request: ChangeCustomerRequest) => {
+    if (!settled()) return;
     setBusy(true);
     setError(null);
     try {
@@ -136,7 +138,11 @@ export function CustomerDetail({ customer, twin, locked, onChanged }: { customer
       setBusy(false);
     }
   };
-  const ask = (next: Asking) => { setError(null); setAsking(next); };
+  const ask = (next: Asking) => {
+    if (!settled()) return;
+    setError(null);
+    setAsking(next);
+  };
   const dialog = { customer: id, busy, error, onClose: () => { setAsking(null); setError(null); } };
 
   return <>
@@ -154,7 +160,7 @@ export function CustomerDetail({ customer, twin, locked, onChanged }: { customer
         })}
       </SettingsRows>
     </SettingsGroup>
-    {!locked && bots.some((bot) => bot.state === "on") && <TestMessage customer={id} bots={bots} />}
+    {!locked && bots.some((bot) => bot.state === "on") && <TestMessage customer={id} bots={bots} settled={settled} />}
     <SettingsGroup label={t("customers.access.title")} block="customer-access">
       <SettingsRows>
         <SettingRow title={t(ACCESS_WORD[access])} subtitle={t(access === "on" ? "customers.access.on" : access === "partly" ? "customers.access.partly" : access === "off" ? "customers.access.off" : serverOnly ? "customers.bot.detached" : "customers.access.hold")}

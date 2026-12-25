@@ -12,7 +12,8 @@ import { SETTINGS_INPUT, SettingsField } from "../SettingsPrimitives";
 /** `instance model`: an instance's ID has no space in it. */
 const pick = (instanceId: string, model: string) => `${instanceId} ${model}`;
 
-export function AddCustomerDialog({ view, onClose, onAdded, onSetUpAi }: { view: ShownCustomers; onClose: () => void; onAdded: (added: CustomerChanged, customer: string) => void; onSetUpAi: () => void }) {
+/** `settled`: use-settled-view.ts. */
+export function AddCustomerDialog({ view, settled, onClose, onAdded, onSetUpAi }: { view: ShownCustomers; settled: () => boolean; onClose: () => void; onAdded: (added: CustomerChanged, customer: string) => void; onSetUpAi: () => void }) {
   const instances = useStoreSelector((state) => state.instances);
   const preferred = useStoreSelector((state) => state.bots[0]?.modelSelection);
   const { groups, cannot } = useMemo(() => customerModels(instances, view.engines), [instances, view.engines]);
@@ -32,7 +33,7 @@ export function AddCustomerDialog({ view, onClose, onAdded, onSetUpAi }: { view:
 
   const add = async (event: FormEvent) => {
     event.preventDefault();
-    if (!ready || busy) return;
+    if (!ready || busy || !settled()) return;
     setBusy(true);
     setError(null);
     const [instanceId = "", ...rest] = model.split(" ");

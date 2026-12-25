@@ -50,6 +50,8 @@ export type CustomersView = { shown: false } | {
   customers: Customer[];
   /** The latest verified backup of the customers' history; absent before the first. */
   backupAt?: number;
+  /** The bots' sandbox is off: a bot that can run commands acts as the server's owner, whatever this page allows. */
+  sandboxOff?: true;
   /** The AIs whose bots can answer a tenant: those that run a turn with no shell and no tools. */
   engines: string[];
 };
