@@ -11,7 +11,7 @@ export const SNAPSHOT_TAIL = 20;
  * of automations (left-out-runs.ts). */
 export function chatSnapshotPath(open: ReadonlyArray<string | null | undefined>): string {
   const ids = [...new Set(open.filter(Boolean))].map((id) => encodeURIComponent(id!)).join(",");
-  return `/api/bots?messages=${MESSAGE_PAGE_SIZE}&tail=${SNAPSHOT_TAIL}&runs=active${ids ? `&open=${ids}` : ""}`;
+  return `/api/bots?messages=${MESSAGE_PAGE_SIZE}&tail=${SNAPSHOT_TAIL}&runs=active&rooms=tail${ids ? `&open=${ids}` : ""}`;
 }
 
 /** The snapshot a fresh store asks for first: nothing selected yet, the last conversation to resume. */
