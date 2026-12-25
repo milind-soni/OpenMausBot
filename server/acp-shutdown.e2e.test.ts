@@ -16,6 +16,8 @@ it("keeps an ACP partial reply in the transcript across graceful shutdown and re
   let server = fixture.child;
   const start = async () => {
     const env = verificationServerEnvironment({}, dataDir, port);
+    // This server exits by itself, and Node then first writes its compile cache, a file for each of thousands of modules.
+    delete env.NODE_COMPILE_CACHE;
     const log = openSync(logPath, "a", 0o600);
     // Windows child.kill("SIGTERM") terminates immediately without running Node's signal handlers.
     const bootstrap = `process.on('message', message => { if (message === 'stop') process.emit('SIGTERM'); });
