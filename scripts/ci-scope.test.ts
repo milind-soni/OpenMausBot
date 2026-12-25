@@ -952,7 +952,7 @@ describe("jobs that load only part of the server", () => {
 
   it("runs the behavior evals for what the server they start loads, their scenarios and the bundled skills", () => {
     const graph = importGraph(ROOT);
-    const evals = (file: string) => prAffectedTests([file], graph, tracked)?.filter((test) => EVAL_TESTS.includes(test));
+    const evals = (file: string) => prAffectedTests([file], graph, EVAL_TESTS);
     for (const test of EVAL_TESTS) expect(tracked).toContain(test);
     // Only the server they start loads this one.
     expect(graph.closure(EVAL_TESTS, { stop: new Set(["server/index.ts"]) })).not.toContain("server/routine-waits.ts");
