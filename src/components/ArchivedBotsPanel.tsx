@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Archive, Loader2, Trash2, X } from "lucide-react";
 
+import { useBackLayer } from "@/hooks/use-back-layer";
 import { t } from "@/lib/i18n";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { api, openBot, type Bot } from "@/state/store";
@@ -117,6 +118,7 @@ export function ArchivedBotsPanel({
   onClose: () => void;
   onRestored: (message: string) => void;
 }) {
+  useBackLayer(1, onClose);
   const deletingBots = useStoreSelector((s) => s.deletingBots);
   const dispatch = useStoreDispatch();
   const showThreads = useShowThreads();

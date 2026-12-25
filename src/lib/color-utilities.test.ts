@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
+import { contrastRatio } from "./color-contrast";
 
 const src = join(dirname(fileURLToPath(import.meta.url)), "..");
 const css = readFileSync(join(src, "styles.css"), "utf8");
@@ -48,6 +49,12 @@ describe("colour utilities", () => {
       });
     }
     expect(unknown).toEqual([]);
+  });
+
+  it("keeps white words readable on the filled red, the same red in every skin", () => {
+    const fills = [...css.matchAll(/--color-danger-fill:\s*(#[0-9a-f]{6})/g)].map(([, value]) => value!);
+    expect(fills).toHaveLength(1);
+    expect(contrastRatio("#ffffff", fills[0]!)).toBeGreaterThanOrEqual(4.5);
   });
 
   it("keeps the rules that paint the ink tokens no utility generates", () => {

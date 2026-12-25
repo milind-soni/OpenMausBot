@@ -4401,7 +4401,7 @@ describe("turning a schedule back on, and a deleted bot's schedules", () => {
     const paused = "Ada is paused, so it takes no new work.";
     h.options.pausedText = (botId) => (botId === "maus-1" ? paused : null);
     h.options.held = (botId) => botId === "maus-1";
-    const routine = h.manager.create(once(start + 60_000));
+    const routine = h.manager.create({ ...once(start), schedule: { type: "interval", everyMinutes: 60, anchorAt: start + 60_000 } });
     h.setNow(start + 60_000);
     await h.manager.tick();
     h.manager.enqueueWebhook({ webhookId: "hook", webhookName: "New lead", prompt: "Handle it", botId: "maus-1", runOn: "maus", deliveryId: "d1", receivedAt: start });

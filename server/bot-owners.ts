@@ -6,8 +6,8 @@ import type { BotRecord, Store } from "./store.ts";
 
 type Owners = Pick<Store, "bots" | "bot" | "patchBot">;
 
-/** `null` hands each bot back to whoever created it. Refused when a Chief would become the second one its new owner has. */
-export function setReportsTo(store: Owners, botIds: readonly string[], email: string | null):
+/** `null` hands each bot back to whoever created it. `keeps`: what whoever owned it before still has by name. Refused when a Chief would become the second one its new owner has. */
+export function setReportsTo(store: Owners, botIds: readonly string[], email: string | null, keeps: "edit" | "nothing" = "edit"):
   { ok: true; bots: BotRecord[] } | { ok: false; reason: "unavailable" | "chief-conflict" } {
   const ids = [...new Set(botIds)];
   if (!ids.every((id) => store.bot(id))) return { ok: false, reason: "unavailable" };
@@ -15,17 +15,18 @@ export function setReportsTo(store: Owners, botIds: readonly string[], email: st
   if (chiefConflict(store.bots.map((bot) => (ids.includes(bot.id) ? { ...bot, reportsTo } : bot)))) return { ok: false, reason: "chief-conflict" };
   for (const id of ids) {
     const bot = store.bot(id)!;
-    if (bot.reportsTo !== reportsTo) store.patchBot(id, { reportsTo, ...handedOver(bot, botOwner({ ...bot, reportsTo })) });
+    if (bot.reportsTo !== reportsTo) store.patchBot(id, { reportsTo, ...handedOver(bot, botOwner({ ...bot, reportsTo }), keeps) });
   }
   return { ok: true, bots: ids.map((id) => store.bot(id)!) };
 }
 
-/** A bot whose sharing was set keeps its visibility with its owner: the new one sees it, and whoever owned it before
- * can still edit it, as with a document handed on. */
-function handedOver(bot: BotRecord, next: string | null): Pick<BotRecord, "access" | "visibility"> | Record<string, never> {
+/** A bot whose sharing was set keeps its visibility with its owner: the new one sees it. */
+function handedOver(bot: BotRecord, next: string | null, keeps: "edit" | "nothing"): Pick<BotRecord, "access" | "visibility"> | Record<string, never> {
   if (bot.access === undefined) return {};
   const before = botOwner(bot), shared = accessOf(bot);
-  const people: BotAccess["people"] = { ...shared.people, ...(before && before !== next ? { [before]: "edit" as const } : {}) };
+  const people: BotAccess["people"] = { ...shared.people };
+  if (before) delete people[before];
+  if (before && keeps === "edit") people[before] = "edit";
   if (next) delete people[next];
   const access = { everyone: shared.everyone, people };
   return { access, visibility: visibilityFromAccess(access, next) };

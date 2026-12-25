@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { panelShortcut } from "@/lib/keyboard-shortcuts";
-import { closeInbox, currentInboxPanel, openInbox, useInboxSupport } from "@/state/inbox";
+import { toggleInbox, useInboxSupport } from "@/state/inbox";
 import { useStoreDispatch } from "@/state/store-select";
 
 // On a narrow window the Inbox is a modal sheet itself, and its own key still closes it.
@@ -20,8 +20,7 @@ export function usePanelKeys({ notifications, uncover }: { notifications: boolea
       if (event.repeat) return;
       uncover();
       if (panel === "notifications") dispatch({ type: "toggleNotifications" });
-      else if (currentInboxPanel().open) closeInbox();
-      else openInbox();
+      else toggleInbox();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
