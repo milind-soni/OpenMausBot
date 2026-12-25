@@ -28,7 +28,7 @@ export function AppsPage() {
   const [adding, setAdding] = useState(false);
   const [bots, setBots] = useState<BotsTarget | null>(null);
   const [removing, setRemoving] = useState<Connection | null>(null);
-  const loaded = mine !== null && (!admin || team !== null);
+  const loaded = mine !== null && (!admin || team !== null || page.failed);
 
   const row = (of: Connection, how: { line: string; action?: RowAction; menu?: SidebarMenuItem[]; host?: string | null }) => {
     const key = connectionKey(of), note = page.notes[key];
@@ -41,7 +41,7 @@ export function AppsPage() {
 
   const ownRow = (each: OwnApp | OwnServer) => {
     const of: Connection = "slug" in each ? { mine: true, kind: "app", id: each.slug, label: appName(each) } : { mine: true, kind: "mcp", id: each.name, label: serverLabel(each.name) };
-    const again = needsSignInAgain(each);
+    const again = needsSignInAgain(each), stuck = "slug" in each && !each.connected && mine?.ownApps === "needs-key";
     const account = "accounts" in each ? each.accounts?.find((one) => /^active$/i.test(one.status))?.alias : null;
     const menu: SidebarMenuItem[] = [
       ...(each.connected ? [{ key: "disconnect", label: t("connectors.disconnect"), icon: <Unplug />, onSelect: () => page.disconnectOwn(of) }] : []),
@@ -49,8 +49,8 @@ export function AppsPage() {
     ];
     return row(of, {
       host: "host" in each ? each.host : null, menu,
-      line: each.connected ? account || t("teamApps.connected") : t(again ? "teamApps.signedOut" : "teamApps.notConnected"),
-      action: each.connected ? undefined : connectIt(of, t(again ? "teamApps.signInAgain" : "offers" in each && each.offers === "key" ? "teamApps.key.add" : "connectors.action.connect")),
+      line: each.connected ? account || t("teamApps.connected") : t(stuck ? "teamApps.needsKey" : again ? "teamApps.signedOut" : "teamApps.notConnected"),
+      action: each.connected || stuck ? undefined : connectIt(of, t(again ? "teamApps.signInAgain" : "offers" in each && each.offers === "key" ? "teamApps.key.add" : "connectors.action.connect")),
     });
   };
 
@@ -105,7 +105,7 @@ export function AppsPage() {
           {loaded && <Group label={t("teamApps.yours")} line={t("teamApps.yoursLine")}>
             {coming(true)}{byNeed([...mine.apps, ...mine.mcp]).map(ownRow)}<GithubRow beside={mine.apps.some((app) => app.slug === "github")} /><TelegramRow />
           </Group>}
-          {loaded && (ours.length > 0 || admin) && <Group label={t("teamApps.teams", { team: teamName })} line={ours.length ? t("teamApps.teamsLine") : t("teamApps.teamsEmpty")}>{ours}</Group>}
+          {loaded && (ours.length > 0 || team) && <Group label={t("teamApps.teams", { team: teamName })} line={ours.length ? t("teamApps.teamsLine") : t("teamApps.teamsEmpty")}>{ours}</Group>}
         </div>
       </div>
       {adding && loaded && <AddAppSheet admin={admin === true} taken={(team?.servers ?? []).map((server) => server.name)} held={held} onClose={() => setAdding(false)}

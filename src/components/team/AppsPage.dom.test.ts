@@ -110,6 +110,13 @@ describe("a member", () => {
     await page();
     expect(host.querySelector("[data-apps-add]")).toBeNull();
   });
+  it("offers no sign-in that can't work until an admin added the team's key", async () => {
+    answers["GET /api/team/my-connections?shared=1"] = mine({ canAddApps: false, ownApps: "needs-key" });
+    await page();
+    expect(line("own:app:linear")).toBe("Ask an admin to finish setting up apps.");
+    expect(buttons(row("own:app:linear"))).toEqual([]);
+    expect(buttons(row("own:mcp:notes"))).toEqual(["Connect: Notes"]);
+  });
   it("disconnects their own", async () => {
     await page();
     await choose("own:app:gmail", "Disconnect");
@@ -182,6 +189,7 @@ describe("an admin", () => {
     answers["GET /api/mcp/servers"] = new Error("down");
     await page();
     expect(host.querySelector('[role="alert"]')!.textContent).toContain("This didn't load.");
+    expect(row("own:app:gmail"), "her own did").not.toBeNull();
     answers["GET /api/mcp/servers"] = TEAM["GET /api/mcp/servers"];
     await press([...host.querySelectorAll("button")].find((each) => each.textContent === "Try again"));
     expect(host.querySelector('[role="alert"]')).toBeNull();

@@ -15224,5 +15224,6 @@
   "teamApps.bots.title": "Bots that can use {app}",
   "teamApps.bots.none": "No bot can use apps yet.",
   "teamApps.github.open": "Copy and open GitHub",
-  "teamApps.github.code": "GitHub for code"
+  "teamApps.github.code": "GitHub for code",
+  "teamApps.needsKey": "Ask an admin to finish setting up apps."
 }

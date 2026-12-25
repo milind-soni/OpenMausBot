@@ -34,6 +34,8 @@ export interface MyConnections {
   team: { id: string; name: string };
   apps: OwnApp[];
   mcp: OwnServer[];
+  /** Nobody can connect an app of their own until an admin adds the team's Composio key. */
+  ownApps?: "needs-key";
   /** Whether an app can be connected as one's own here. */
   canAddApps?: boolean;
   shared?: { apps: Array<{ slug: string; name: string }>; mcp: string[] };
