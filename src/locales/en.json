@@ -11209,6 +11209,7 @@
   "phone.setup.startFailed": "{remote} could not start. Open {advanced}, then try turning {remote} on again.",
   "newBot.warning.chiefOfStaff": "Review this bot's Chief of Staff setting: {error}",
   "newBot.warning.routine": "Could not activate a routine: {error}",
+  "newBot.kind.title": "Create a bot",
   "pair.browser.signInFailed": "This sign-in link has expired or was already used. On My Cloud, choose “Use in your browser” again.",
   "pair.serviceTrust": "This server does not treat this computer as its owner. Sign in or pair this browser to continue.",
   "serverError.auth.browserNotSignedIn": "unauthorized: this browser is not signed in. Open the sign-in link that openmausbot serve or openmausbot pair prints on this computer, or pair it with a code from Settings → Devices",
@@ -15151,5 +15152,10 @@
   "sidebar.unreadFilter.count": "Unread, {count}",
   "sidebar.unreadFilter.empty": "All read",
   "sidebar.unreadFilter.label": "Unread",
-  "sidebar.unreadFilter.rooms": "Rooms"
+  "sidebar.unreadFilter.rooms": "Rooms",
+  "teamHome.title": "Team",
+  "teamList.needYou": "{count} things need you",
+  "teamList.needYouOne": "1 thing needs you",
+  "teamList.sharedNews": "New in the shared chat",
+  "teamList.more": "{count} more"
 }

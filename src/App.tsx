@@ -25,6 +25,8 @@ import { cloudAccountBridge, openCloudOnWeb } from "@/lib/cloud-add-web";
 import { parseComputerHelp } from "@/lib/computer-control";
 import { viewerClosedRelease } from "@/components/computer-takeover";
 import { Sidebar } from "@/components/Sidebar";
+import { TeamSheets } from "@/components/team/TeamSheets";
+import { TeamSidebar } from "@/components/team/TeamSidebar";
 import { TeamBotDirectory } from "@/components/TeamBotDirectory";
 import { DirectMessages } from "@/components/DirectMessages";
 import { ChatView } from "@/components/ChatView";
@@ -39,7 +41,7 @@ import {
   PluginsPanel, preloadScreens, PublishedAppsPage, RemoteAgentSettingsPanel, SkillBurgersPage, SkillsFinderPage, RemoteDesktopPanel, RoomPanel, SettingsModal, TeamFilesPage, TeamMapPage, TriggersPage,
 } from "@/components/lazy-screens";
 import {
-  CloudEngineSignIn, CloudIntent, CloudWelcome, ForkPanel, GroupView, MemberApps, NoEngines, RoomFeedView, TeamWelcome, WebPanelPage,
+  AppsPage, CloudEngineSignIn, CloudIntent, CloudWelcome, ForkPanel, GroupView, MemberApps, NoEngines, RoomFeedView, TeamPage, TeamWelcome, WebPanelPage,
 } from "@/components/lazy-views";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { closeRoomPanel, useRoomPanelShown } from "@/lib/room-panel";
@@ -58,6 +60,8 @@ import { LiveConnectionStrip } from "@/components/LiveConnectionStrip";
 import { CloudSendStrip } from "@/components/CloudSendStrip";
 import { HomeLine } from "@/components/HomeLine";
 import { useTeamChats } from "@/state/team-chats";
+import { useDirectChats, useDirectChatsLoader } from "@/state/direct-chats";
+import { useTeamShell } from "@/lib/team-shell";
 import { needsYouVersion, useTeamPeopleLoader } from "@/state/team-people";
 import { newChatBot } from "@/state/new-chat";
 import { useTeamPresence } from "@/state/team-presence";
@@ -83,6 +87,7 @@ import { botCycleStep, isFocusComposerShortcut, shouldOpenKeyboardShortcuts, vie
 import { isStartFreshShortcut, startFreshRefusal } from "@/lib/start-fresh";
 import { useThreadCycleKeys } from "@/components/thread-cycle";
 import { usePanelKeys } from "@/hooks/use-panel-keys";
+import { useAppsPage } from "@/hooks/use-apps-page";
 import { effectiveLanguage, useLanguageChoice, usePageLanguage } from "@/lib/language-preference";
 import { botUnreadCount, showBrowserUnread } from "@/lib/bot-unread";
 import { phonePairingSettingsAction, takePhonePairingRequest } from "@/lib/phone-pairing"; import { useConnectLink } from "@/lib/use-connect-link";
@@ -145,7 +150,10 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     notice: s.notice,
   }), sameFields);
   useRecordViewHistory({ activeView, selectedId, bots, groups, webPanelId, newChat, forkPanel, config }, dispatch);
-  useTeamChats(config);
+  const shell = useTeamShell();
+  useTeamChats(config, shell);
+  useDirectChatsLoader(shell);
+  const directs = useDirectChats();
   const needsYou = needsYouVersion(bots, groups, notifications);
   useTeamPeopleLoader(config, needsYou);
   useInboxLoader(`${inboxVersion(bots) ?? ""}|${needsYou}`);
@@ -160,7 +168,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const captionChrome = useCaptionChrome();
   const unreadCount =
     bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id)).reduce((sum, bot) => sum + botUnreadCount(bot), 0) +
-    groups.filter((group) => group.unread).length;
+    groups.filter((group) => group.unread).length + directs.filter((direct) => direct.unread).length;
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const twoSidePanelsFit = useMediaQuery(TWO_SIDE_PANELS_FIT, true);
   const sidebarAndPanelFit = useMediaQuery(SIDEBAR_AND_PANEL_FIT, true);
@@ -377,6 +385,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
 
   useEffect(() => preloadScreens(), []);
 
+  useAppsPage(shell && pluginsOpen, `${activeView}:${selectedId}:${group?.threadId ?? chatBot?.threadId}`, dispatch);
   useAutomationsSeenOnLeave(activeView, dispatch);
   useEffect(() => {
     if (activeView === "routines" && previousViewRef.current !== "routines") {
@@ -509,18 +518,18 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       {/* A framed window: the sidebar sits on the frame with the top bar and the rail, one field in one colour, and the
           chat or page sits in a rounded card beside it. The sidebar and the frame share a colour, so a card around the
           sidebar too would round corners nobody can see. The card runs to the window's right and bottom edges. */}
-      {!calendarFocus && <Sidebar
+      {!calendarFocus && (shell ? <TeamSidebar open={drawerOpen} onClose={closeDrawer} collapseToIcons={collapseSidebar} /> : <Sidebar
         collapseToIcons={collapseSidebar}
         besidePanel={sidebarBesidePanel}
         open={drawerOpen}
         onClose={closeDrawer}
-      />}
+      />)}
       <div data-window-card={framed ? "" : undefined} data-chat-card={framed && !advanced ? "" : undefined}
         data-look={framed ? "window" : undefined} className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
       {framed && strips}
       <div className={framed ? "relative flex min-h-0 flex-1 overflow-x-clip" : "contents"}>
-      {team && <DirectMessages teamId={team.id} active={activeView === "direct"} />}
-      {activeView === "team-bots" && team ? <TeamBotDirectory /> : activeView === "direct" && team ? null : activeView === "team-map" ? (
+      {team && <DirectMessages teamId={team.id} active={activeView === "direct" && !(shell && pluginsOpen)} />}
+      {shell && pluginsOpen ? <AppsPage /> : shell && activeView === "team" ? <TeamPage /> : activeView === "team-bots" && team ? <TeamBotDirectory /> : activeView === "direct" && team ? null : activeView === "team-map" ? (
         <TeamMapPage />
       ) : activeView === "files" ? (
         <FilesView />
@@ -610,7 +619,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       <CloudHowTo />
       <CloudSetup viewer={viewer} welcomeShown={welcomeOnScreen} />
       <WelcomeKeeper viewer={viewer} />
-      {pluginsOpen && (memberApps ? <MemberApps /> : <PluginsPanel />)}
+      {pluginsOpen && !shell && (memberApps ? <MemberApps /> : <PluginsPanel />)}
+      {shell && <TeamSheets />}
       <AppGrantNotice />
       {shortcutsOpen && (
         <KeyboardShortcutsModal
@@ -628,7 +638,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       />}
       </div>
       {/* After the headers, which drag the window: an edge over one has to take the cursor (no-drag, resolved in DOM order). */}
-      {!advanced && !phoneLayout && <EdgePull top={false} botPanel={settingsOpen && Boolean(bot) && !remoteClient}
+      {!advanced && !shell && !phoneLayout && <EdgePull top={false} botPanel={settingsOpen && Boolean(bot) && !remoteClient}
         canOpenBotPanel={activeView === "chat" && Boolean(bot) && !remoteClient && !isPlaceId(bot?.id ?? "")} captionRoom={captionChrome.windowsCaption ? 140 : 0} />}
       {/* Last child on purpose: Blink resolves -webkit-app-region in DOM order, so no-drag buttons must follow every drag region. */}
       <WindowCaptionButtons

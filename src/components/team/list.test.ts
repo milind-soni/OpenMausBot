@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vitest";
+
+import type { Bot, Group, Task } from "@/state/store";
+import { rowChat, teamList, type TeamListInput } from "./list";
+
+const ADA = "ada@acme.test", BOB = "bob@acme.test";
+const TEAM = { teamId: "acme", member: true, opened: [], person: ADA };
+const task = (threadId: string, at: number, extra: Partial<Task> = {}): Task => ({ threadId, title: threadId, createdAt: 1, updatedAt: at, ...extra });
+const own = (id: string, at: number, extra: Partial<Task> = {}) => task(id, at, { private: true, ...extra });
+const main = (id: string, at: number, extra: Partial<Task> = {}) => task(`${id}-main`, at, { sharedChat: true, ...extra });
+const bot = (id: string, tasks: Task[] = [main(id, 1)], extra: Partial<Bot> = {}): Bot => ({
+  id, name: id, threadId: tasks[0]!.threadId, title: "", description: "", tasks, messages: [], access: { everyone: "chat", people: {} }, ...extra,
+} as unknown as Bot);
+const maus = (person: string) => bot(`maus-${person}`, [task(`maus-${person}-chat`, 1)], { defaultBot: { person }, access: undefined } as Partial<Bot>);
+const group = (id: string, at: number, extra: Partial<Group> = {}): Group => ({ id, name: id, threadId: `${id}-t`, memberIds: [], createdAt: at, messages: [], unread: false, ...extra } as unknown as Group);
+const input = (over: Partial<TeamListInput> = {}): TeamListInput => ({
+  bots: [], groups: [], directs: [], team: TEAM, viewer: ADA, admin: false, members: {}, selectedId: null, everyone: false, ...over,
+});
+const keys = (over: Partial<TeamListInput>, everything = false) => teamList(input(over), everything).rows.map((row) => row.key);
+
+describe("the order of a team's list", () => {
+  it("is the person's MausBot, then everything they talk to with the newest first, then bots not opened yet by name", () => {
+    expect(keys({
+      bots: [bot("payroll"), bot("travel", [main("travel", 1), own("t1", 50)]), maus(ADA), bot("helpdesk"), bot("triage", [main("triage", 1), own("p1", 90)])],
+      groups: [group("launch", 70)], directs: [{ email: BOB, at: 80, unread: false }],
+    })).toEqual([`maus-${ADA}`, "triage", `person:${BOB}`, "launch", "travel", "helpdesk", "payroll"]);
+  });
+
+  it("ends a long tail of unopened bots with how many more there are, until asked for all", () => {
+    const bots = ["g", "f", "e", "d", "c", "b", "a"].map((id) => bot(id));
+    expect(teamList(input({ bots }))).toMatchObject({ more: 3, rows: [{ key: "a" }, { key: "b" }, { key: "c" }, { key: "d" }] });
+    expect(teamList(input({ bots }), true)).toMatchObject({ more: 0, rows: { length: 7 } });
+    expect(teamList(input({ bots: bots.slice(1) }))).toMatchObject({ more: 0, rows: { length: 6 } });
+  });
+
+  it("offers Everyone once there is a team bot, until the room is there", () => {
+    expect(keys({ bots: [maus(ADA)], everyone: true })).toEqual([`maus-${ADA}`]);
+    expect(keys({ bots: [bot("helpdesk")], everyone: true })).toEqual(["everyone", "helpdesk"]);
+    expect(keys({ bots: [bot("helpdesk")], everyone: true, groups: [group("hub", 5, { defaultKind: "team" })] })).toEqual(["hub", "helpdesk"]);
+  });
+
+  it("keeps bots' own chats with each other out, unless one has news or is open", () => {
+    const dm = group("bots", 5, { dm: true });
+    expect(keys({ groups: [dm] })).toEqual([]);
+    expect(keys({ groups: [{ ...dm, unread: true }] })).toEqual(["bots"]);
+    expect(keys({ groups: [dm], selectedId: "bots" })).toEqual(["bots"]);
+  });
+});
+
+describe("whose bots a list holds", () => {
+  const theirs = bot("inbox", [main("inbox", 1)], { access: { everyone: "none", people: {} }, createdBy: BOB });
+
+  it("leaves an admin's list without other people's own bots, unless the admin talks to one or it is shared with them", () => {
+    const admin = (over: Partial<Bot> = {}, more: Partial<TeamListInput> = {}) => keys({ bots: [{ ...theirs, ...over }], admin: true, team: { ...TEAM, member: false, opened: ["a1"] }, ...more });
+    expect(admin()).toEqual([]);
+    expect(admin({ createdBy: ADA })).toEqual(["inbox"]);
+    expect(admin({ access: { everyone: "none", people: { [ADA]: "chat" } } })).toEqual(["inbox"]);
+    expect(admin({ tasks: [main("inbox", 1), own("a1", 5)] })).toEqual(["inbox"]);
+    expect(admin({ section: "Support" }, { members: { Support: [{ email: ADA }] as never } })).toEqual(["inbox"]);
+    expect(admin({}, { selectedId: "inbox" })).toEqual(["inbox"]);
+  });
+
+  it("never lists a teammate's MausBot or an archived bot", () => {
+    expect(keys({ bots: [maus(BOB), bot("old", undefined, { hidden: true })], admin: true })).toEqual([]);
+  });
+
+  it("leaves out the Chief a new place starts with until someone uses it", () => {
+    const chief = (tasks: Task[], extra: Partial<Bot> = {}) => keys({ bots: [bot("seedling", tasks, { chiefOfStaff: true, ...extra })] });
+    expect(chief([main("seedling", 1)])).toEqual([]);
+    expect(chief([main("seedling", 9)])).toEqual(["seedling"]);
+    expect(chief([main("seedling", 1)], { createdBy: ADA })).toEqual(["seedling"]);
+  });
+});
+
+describe("the conversation a row stands for", () => {
+  it("is the person's own newest, and none until they have one", () => {
+    expect(rowChat(bot("b"), TEAM)).toMatchObject({ threadId: null, shared: false, unread: false });
+    expect(rowChat(bot("b", [main("b", 99), own("old", 5), own("new", 8)]), TEAM)).toMatchObject({ threadId: "new", shared: false, at: 8 });
+  });
+
+  it("is what is new: their own first, else the shared chat", () => {
+    const read = own("mine", 8), news = main("b", 20, { unread: true });
+    expect(rowChat(bot("b", [news, read]), TEAM)).toMatchObject({ threadId: "b-main", shared: true, unread: true, at: 20 });
+    expect(rowChat(bot("b", [news, read, own("asks", 3, { activity: "waiting-on-you" })]), TEAM)).toMatchObject({ threadId: "asks", shared: false, waiting: true });
+  });
+
+  it("never stands for a routine's report or an archived conversation, and works only for the person's own", () => {
+    expect(rowChat(bot("b", [main("b", 1, { busy: true }), own("r", 9, { unread: true, routineRunId: "run" }), own("a", 9, { unread: true, archivedAt: 3 })]), TEAM))
+      .toMatchObject({ threadId: null, unread: false, working: false });
+    expect(rowChat(bot("b", [main("b", 1), own("mine", 2, { busy: true })]), TEAM).working).toBe(true);
+  });
+});

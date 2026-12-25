@@ -123,6 +123,8 @@ export interface BotsResponse<Message = WireMessage> {
   /** The live events cursor as this snapshot was read: `GET /api/events?since=` with it carries every change after the
    * snapshot, or says `resumed: false` when it can't. */
   cursor?: string;
+  /** A Team Cloud: the person's own MausBot, where a page with no conversation to resume starts (`?own=1`). */
+  home?: string;
 }
 
 /** One match in GET /api/search, in a bot's conversation (`botId`) or a room's (`groupId`). */

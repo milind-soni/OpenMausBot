@@ -133,7 +133,7 @@ export function FollowConversationSide({ bot, group }: { bot?: Bot; group?: Grou
   const person = team?.person;
   useEffect(() => {
     const chat = group?.id ?? bot?.id;
-    if (!team || !person || !side || !shown || !chat) return;
+    if (!team || team.oneList || !person || !side || !shown || !chat) return;
     const state = latest.current.state();
     const justMade = known.size > 0 && !known.has(shown);
     known = new Set([...state.bots.flatMap((each) => (each.tasks ?? []).map((task) => task.threadId)), ...state.groups.map((each) => each.threadId)]);

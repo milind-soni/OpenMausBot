@@ -59,6 +59,14 @@ if (!teamFixture) console.info("skipping the team own-chat e2e: the cloud fixtur
     expect((await scoutAs("ada")).tasks.find((task) => task.threadId === main)?.private, "the main chat is the team's").toBeUndefined();
   }, hostTimeout(60_000));
 
+  it("starts each person's page on their own MausBot, and only a page that asks for the person's own chats", async () => {
+    for (const who of ["ada", "olive"]) {
+      const asked = (await team.as(tokens[who]!, "GET", "/api/bots?messages=1&own=1")).body as { home?: string; bots: Array<{ id: string; defaultBot?: { person?: string } }> };
+      expect(asked.bots.find((bot) => bot.id === asked.home)?.defaultBot?.person).toBe(`${who}@acme.test`);
+      expect((await team.as(tokens[who]!, "GET", "/api/bots?messages=1")).body.home).toBeUndefined();
+    }
+  }, hostTimeout(60_000));
+
   it("an Admin never sees a member's private chat: a new conversation of their own instead, seen by no one else", async () => {
     const chats = await chatsOf("ben");
     expect(chats.member).toBe(false);

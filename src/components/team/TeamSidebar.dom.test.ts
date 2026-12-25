@@ -1,0 +1,172 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { AppState, Bot, Group, Message, Task } from "@/state/store";
+
+const ADA = "ada@acme.test", BOB = "bob@acme.test";
+const seen = vi.hoisted(() => ({ palette: vi.fn(), opened: vi.fn() }));
+vi.mock("@/lib/default-bot", async (original) => ({ ...await original<typeof import("@/lib/default-bot")>(), useViewerEmail: () => ADA }));
+vi.mock("@/lib/app-links", async (original) => ({ ...await original<typeof import("@/lib/app-links")>(), openExternalLink: seen.opened }));
+vi.mock("../CommandPalette", () => ({ openCommandPalette: seen.palette }));
+vi.mock("../DesktopCapabilities", async (original) => ({
+  ...await original<typeof import("../DesktopCapabilities")>(),
+  useDesktopCapabilities: () => ({ capabilities: { dictation: { available: false }, host: { packaged: false, platform: "other" }, localComputer: { available: false } }, ready: true }),
+}));
+
+const { TeamSidebar } = await import("./TeamSidebar");
+const { BotEditorStore, initialState } = await import("@/state/store");
+const { setLocale } = await import("@/lib/i18n");
+const { setSidebarDensity } = await import("@/lib/sidebar-preferences");
+const { setDirectChats } = await import("@/state/direct-chats");
+const { currentInboxPanel, setInboxView, closeInbox } = await import("@/state/inbox");
+const { setTeamChats } = await import("@/state/team-chats");
+const { setTeamPeople } = await import("@/state/team-people");
+
+const say = (text: string, role: "user" | "bot" = "bot"): Message => ({ id: text, at: 1, role, kind: "text", text } as Message);
+const task = (threadId: string, at: number, extra: Partial<Task> = {}): Task => ({ threadId, title: threadId, createdAt: 1, updatedAt: at, private: true, ...extra } as Task);
+const bot = (id: string, name: string, tasks: Task[], extra: Partial<Bot> = {}): Bot => ({
+  id, name, threadId: tasks[0]!.threadId, title: "", description: "", color: "green", unread: false, notifications: true, messages: [], modelSelection: { instanceId: "test", model: "test" },
+  access: { everyone: "chat", people: {} }, yourAccess: "edit", tasks, ...extra,
+} as Bot);
+const MAUS = bot("maus", "MausBot", [task("maus-t", 1)], { defaultBot: { person: ADA }, messages: [say("Hi Ada!")], access: undefined });
+const TRIAGE = bot("triage", "Prod triage", [task("mine", 90)], { messages: [say("Posted in #incidents.")] });
+const HELPDESK = bot("helpdesk", "Helpdesk", [task("help", 1, { private: undefined, sharedChat: true })], { title: "IT questions" });
+const LAUNCH = { id: "launch", name: "Launch week", threadId: "launch-t", memberIds: [], createdAt: 40, messages: [], unread: true, description: "Dates and owners", tasks: [], defaultResponder: { kind: "everyone" }, bulletin: "" } as unknown as Group;
+
+const dispatch = vi.fn();
+let host: HTMLDivElement, root: Root;
+const q = (selector: string) => document.querySelector<HTMLElement>(selector);
+/** Each row's words, its face left out. */
+const rows = () => [...host.querySelectorAll<HTMLElement>("[data-team-row]")].map((row) => [...row.children].slice(1).map((part) => part.textContent).join(""));
+const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.textContent);
+const press = (target: Element | null, type: "click" | "contextmenu" = "click") => act(async () => { target!.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })); await Promise.resolve(); });
+const draw = async (over: Partial<AppState> = {}, icons = false) => {
+  const state = { ...initialState, connected: true, hydrated: true, config: { team: { id: "acme", name: "Acme", role: "admin" }, features: { teamLayout: true } },
+    bots: [HELPDESK, TRIAGE, MAUS], groups: [LAUNCH], selectedId: "maus", ...over } as unknown as AppState;
+  await act(async () => root.render(createElement(BotEditorStore, {
+    value: { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} },
+    children: createElement(TeamSidebar, { open: true, onClose: () => {}, collapseToIcons: icons }),
+  })));
+};
+const people = (admin: boolean, needsYou: unknown[] = []) => {
+  const me = { email: ADA, name: "Ada Reyes", role: admin ? "admin" : "member", you: true };
+  setTeamPeople({ people: [me, { email: BOB, name: "Bob Chen", role: "member", here: true }], me, admin, needsYou } as never);
+};
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", () => new Promise(() => {}));
+  localStorage.clear();
+  setLocale("en");
+  setSidebarDensity("comfortable");
+  for (const fn of [dispatch, seen.palette, seen.opened]) fn.mockReset();
+  setTeamChats({ teamId: "acme", member: false, opened: ["mine"], person: ADA, oneList: true });
+  people(true);
+  setDirectChats([{ email: BOB, at: 60, unread: true, last: { text: "Pricing is out", mine: false } }]);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  setTeamChats(null);
+  setTeamPeople(null);
+  setDirectChats([]);
+  setInboxView(null);
+  closeInbox();
+  vi.unstubAllGlobals();
+});
+
+describe("a team's list", () => {
+  it("is one list with a line under each name", async () => {
+    await draw();
+    expect(rows()).toEqual(["MausBotHi Ada!", "Prod triagePosted in #incidents.", "Bob ChenPricing is outUnread", "Launch weekDates and ownersUnread", "Everyone", "HelpdeskIT questions"]);
+    expect(q('[data-team-row][aria-current="page"]')?.dataset.sidebarBotRow).toBe("maus");
+    expect(host.querySelectorAll("h2, h3, [data-section]")).toHaveLength(0);
+  });
+
+  it("opens a bot, a group chat and a person", async () => {
+    await draw();
+    await press(q('[data-sidebar-bot-row="triage"]'));
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "switchTask", botId: "triage", threadId: "mine" }));
+    await press(q('[data-sidebar-group-row="launch"]'));
+    expect(dispatch).toHaveBeenCalledWith({ type: "select", id: "launch" });
+    await press(q(`[data-direct-email="${BOB}"]`));
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "showDirect", peer: BOB });
+  });
+
+  it("opens the shared chat when that is what is new, and says so instead of quoting it", async () => {
+    const shared = task("triage-main", 95, { private: undefined, sharedChat: true, unread: true });
+    await draw({ bots: [MAUS, { ...TRIAGE, tasks: [TRIAGE.tasks![0]!, shared] }], groups: [] });
+    expect(q('[data-sidebar-bot-row="triage"]')?.textContent).toBe("Prod triageNew in the shared chatUnread");
+    await press(q('[data-sidebar-bot-row="triage"]'));
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "switchTask", botId: "triage", threadId: "triage-main" }));
+  });
+
+  it("does not mark the conversation that is on screen", async () => {
+    const triage = { ...TRIAGE, tasks: [{ ...TRIAGE.tasks![0]!, unread: true }] };
+    await draw({ bots: [MAUS, triage], groups: [] });
+    expect(q('[data-sidebar-bot-row="triage"]')?.textContent).toContain("Unread");
+    await draw({ bots: [MAUS, triage], groups: [], selectedId: "triage" });
+    expect(q('[data-sidebar-bot-row="triage"]')?.textContent).not.toContain("Unread");
+  });
+
+  it("says on MausBot's row what needs the person, and opens it", async () => {
+    people(true, [{ kind: "routine", id: "r1", title: "Backup failed" }, { kind: "routine", id: "r2", title: "Report failed" }]);
+    setInboxView({ threadId: "maus-t", rows: [] } as never);
+    await draw();
+    expect(q('[data-sidebar-bot-row="maus"]')?.textContent).toContain("2 things need you");
+    await press(q('[data-sidebar-bot-row="maus"]'));
+    expect(currentInboxPanel().open).toBe(true);
+  });
+
+  it("keeps the faces alone, named for assistive tech, when it is narrow", async () => {
+    await draw({}, true);
+    expect(rows()).toEqual(["", "", "Unread", "Unread", "", ""]);
+    expect(q('[data-sidebar-bot-row="triage"]')?.getAttribute("aria-label")).toBe("Prod triage");
+  });
+
+  it("leaves Apps when a row is pressed", async () => {
+    await draw({ pluginsOpen: true });
+    expect(q("[aria-current]")).toBeNull();
+    expect(q('[data-sidebar-nav="apps"]')?.getAttribute("aria-pressed")).toBe("true");
+    await press(q('[data-sidebar-bot-row="triage"]'));
+    expect(dispatch).toHaveBeenCalledWith({ type: "togglePlugins", open: false });
+  });
+});
+
+describe("its menus", () => {
+  it("offers a new bot and a group chat to everyone, and inviting to an admin", async () => {
+    await draw();
+    await press(q("[data-sidebar-top-buttons] button[aria-haspopup=menu]"));
+    expect(items().slice(0, 2)).toEqual(["New bot", "New group chat"]);
+    await press(document.querySelector('[role="menuitem"]'));
+    expect(dispatch).toHaveBeenCalledWith({ type: "newBot" });
+    await press(q("[data-sidebar-search]"));
+    expect(seen.palette).toHaveBeenCalled();
+  });
+
+  it("puts a row's actions on its right click: all of them for an admin, only what they may do for a member", async () => {
+    await draw();
+    await press(q('[data-sidebar-bot-row="triage"]'), "contextmenu");
+    expect(items()).toEqual(["Share", "Archive", "Delete bot"]);
+    await press(document.body);
+    people(false);
+    setTeamChats({ teamId: "acme", member: true, opened: ["mine"], person: ADA, oneList: true });
+    await draw({ bots: [MAUS, { ...TRIAGE, yourAccess: "chat", access: undefined }] });
+    await press(q('[data-sidebar-bot-row="triage"]'), "contextmenu");
+    expect(items()).toEqual([]);
+  });
+
+  it("holds everything else under the person's name", async () => {
+    await draw();
+    await press(q("[data-sidebar-account]")!.closest("button"));
+    const labels = items().join("|");
+    for (const label of ["Team", "Automations", "Files", "Settings", "Help"]) expect(labels).toContain(label);
+    people(false);
+    await draw();
+    expect(items().some((label) => label === "Team")).toBe(false);
+  });
+});

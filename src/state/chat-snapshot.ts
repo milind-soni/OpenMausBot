@@ -10,7 +10,7 @@ export { SNAPSHOT_TAIL } from "./first-snapshot";
 
 type ThreadPage = { messages: Message[]; hasMore?: boolean; activeLeafId?: string | null };
 type Hydrate = Extract<Action, { type: "hydrate" }>;
-export type ChatSnapshot = { bots: Bot[]; groups?: Group[]; sections?: string[]; departmentMeta?: DepartmentMetaSnapshot; computerControl?: Hydrate["computerControl"]; botQueuedMessages?: Hydrate["botQueuedMessages"] };
+export type ChatSnapshot = { home?: string; bots: Bot[]; groups?: Group[]; sections?: string[]; departmentMeta?: DepartmentMetaSnapshot; computerControl?: Hydrate["computerControl"]; botQueuedMessages?: Hydrate["botQueuedMessages"] };
 type Read = <T>(path: string) => Promise<T>;
 
 /**
@@ -24,7 +24,7 @@ export async function readChatSnapshot(current: () => Pick<AppState, "selectedId
   const snapshot = snapshotArrays(started ? started as ChatSnapshot : await read<ChatSnapshot>(path), "bots");
   const filled = new Set<string>();
   for (;;) {
-    const id = hydratedSelectedId(current().selectedId, snapshot.bots, snapshot.groups ?? [], resumeId);
+    const id = hydratedSelectedId(current().selectedId, snapshot.bots, snapshot.groups ?? [], resumeId, snapshot.home);
     const owner = snapshot.bots.find((bot) => bot.id === id);
     if (!shortHeld(owner) || filled.has(owner.threadId)) break;
     filled.add(owner.threadId);

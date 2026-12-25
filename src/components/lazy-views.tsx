@@ -18,4 +18,10 @@ export const GroupCall = lazyScreen("GroupCall", async () => (await import("./Gr
 export const SearchResults = lazyScreen("SearchResults", async () => (await import("./SearchResults")).SearchResults);
 export const NewRoomPanel = lazyScreen("NewRoomPanel", async () => (await import("./SidebarNewRoomPanel")).NewRoomPanel);
 export const AboutDialog = lazyScreen("AboutDialog", async () => (await import("./AboutDialog")).AboutDialog);
+// A team's own layout (lib/team-shell.ts): its pages, and the sheets TeamSheets opens.
+export const AppsPage = lazyScreen("AppsPage", async () => (await import("./team/AppsPage")).AppsPage);
+export const TeamPage = lazyScreen("TeamPage", async () => (await import("./team/TeamPage")).TeamPage);
+export const ShareSheet = lazyScreen("ShareSheet", async () => (await import("./team/ShareSheet")).ShareSheet);
+export const CreateBotDialog = lazyScreen("CreateBotDialog", async () => (await import("./team/CreateBotDialog")).CreateBotDialog);
+export const CreateGroupDialog = lazyScreen("CreateGroupDialog", async () => (await import("./team/CreateGroupDialog")).CreateGroupDialog);
 export const SignOutConfirm = lazyScreen("SignOutConfirm", async () => (await import("./settings/SignOutConfirm")).SignOutConfirm);

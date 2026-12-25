@@ -6,37 +6,19 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { WindowDragStrip } from "./DesktopCapabilities";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { listenLiveFrames } from "@/lib/live-events";
 import { randomUuid } from "@/lib/random-uuid";
 import { imeComposing, sendsMessage, useSendKey } from "@/lib/send-key";
 import { api } from "@/state/api";
+import { DIRECT_PATH, useDirectUpdates } from "@/state/direct-chats";
 import { useTeamPeople, type TeamPerson } from "@/state/team-people";
 import { PersonFace } from "./TeamOwner";
 import { HereDot } from "./TeamPresence";
 
-const path = "/api/team/direct";
+const path = DIRECT_PATH;
 const post = (body: object) => api(path, { method: "POST", body: JSON.stringify(body) });
 const time = (at: number) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const icon = "ui-icon-button size-9 shrink-0 hover:bg-raised max-md:size-11";
 type Draft = { text: string; nonce: string; sending?: boolean; failed?: boolean };
-
-function useUpdates(refresh: () => void) {
-  useEffect(() => {
-    const load = () => { if (!document.hidden) refresh(); };
-    const stop = listenLiveFrames({
-      onFrame: (frame) => { if (frame.kind === "team.direct" || frame.kind === "hello" || frame.kind === "team.people") load(); },
-      onMissedFrames: load,
-    });
-    load();
-    document.addEventListener("visibilitychange", load);
-    window.addEventListener("focus", load);
-    return () => {
-      stop();
-      document.removeEventListener("visibilitychange", load);
-      window.removeEventListener("focus", load);
-    };
-  }, [refresh]);
-}
 
 function DirectThread({ person, draft, update, share }: {
   share: (text: string) => void;
@@ -72,7 +54,7 @@ function DirectThread({ person, draft, update, share }: {
       if (request === version.current) setFailed(true);
     }
   }, [url]);
-  useUpdates(load);
+  useDirectUpdates(load);
   useEffect(() => { field.current?.focus(); return () => { version.current++; }; }, []);
   useLayoutEffect(() => {
     const input = field.current;
@@ -177,7 +159,7 @@ function useConversations(people: TeamPerson[], query = "") {
       if (id === version.current) { setChats(result.chats); setFailed(false); }
     } catch { if (id === version.current) setFailed(true); }
   }, []);
-  useUpdates(load);
+  useDirectUpdates(load);
   const index = new Map(chats.map(chat => [chat.email, chat]));
   const unread = chats.some(chat => chat.unread);
   const filter = query.trim().toLowerCase();

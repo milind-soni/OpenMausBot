@@ -5,6 +5,7 @@ import { pipeline } from "node:stream/promises";
 import type { BotsResponse, SearchResponse, ThreadListGuards, WireBot, WireGroup } from "../../shared/wire.ts";
 import { NO_SUCH_BOT } from "../../shared/bot-read.ts";
 import { closeUnfinishedCodeFence } from "../../shared/markdown-code-fence.ts";
+import { defaultBotPerson } from "../../shared/default-bot.ts";
 import { ownChatIn } from "../../shared/own-chat.ts";
 import { KEPT_ORIGINALS_DIR, keptOriginal } from "../attachment-originals.ts";
 import {
@@ -138,10 +139,11 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const pageThreads = asksForThreadPages(url);
       const onOwnChat = url.searchParams.get("own") === "1" && visible.filtersThreads && deps.opensOwnChats?.() === true;
       const shownBots = (deps.botOrderFor?.(auth, store.bots) ?? store.bots).filter((bot) => visible.bot(bot.id));
+      const home = onOwnChat && member ? shownBots.find((bot) => defaultBotPerson(bot) === member.trim().toLowerCase())?.id : undefined;
       const queued = publicBotQueuedMessages();
       const cursor = deps.streamCursor?.();
       return json(res, 200, {
-        ...(cursor === undefined ? {} : { cursor }),
+        ...(cursor === undefined ? {} : { cursor }), ...(home ? { home } : {}),
         bots: shownBots.map((bot) => {
           const shown = shownBot(bot, visible, limit, open.has(bot.id) ? undefined : tail, onOwnChat);
           if (!pageThreads || !shown.tasks) return shown;
