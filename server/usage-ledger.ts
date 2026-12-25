@@ -272,6 +272,8 @@ async function readMonth(file: string): Promise<Month> {
   }
   try {
     const stat = await handle.stat();
+    // Windows opens a folder too, and says it is empty.
+    if (!stat.isFile()) throw new Error(`${file} is not a file`);
     const grew = known && known.ino === stat.ino && stat.size > known.size && known.tail.equals(await bytesBefore(handle, known.offset));
     const month = known?.stamp === stampOf(stat) ? known : await readOn(handle, grew ? known : unread(), stat);
     months.set(file, month);
