@@ -65,6 +65,16 @@ describe("several usage pages at once", () => {
     expect(order).toEqual([1, 2]);
   });
 
+  it("doesn't add up for the monthly limit either once the page has gone", async () => {
+    writeNovember(10);
+    const open = usagePages(dataDir, undefined, () => {
+      left.close();
+      return { month: "2026-11", monthlyUsd: 100, spentUsd: 5, percent: 5, warnAtPercent: 80, warn: false, exceeded: false };
+    });
+    const left = open(`/api/usage?${PERIOD}`), stays = open(`/api/usage/insights?${PERIOD}`);
+    expect(await Promise.all([left, stays].map((page) => page.answered))).toEqual([undefined, 200]);
+  });
+
   it("goes on after a sum that failed", async () => {
     writeNovember(10);
     const { open } = watched((sum) => { if (sum === 1) throw new Error("unreadable row"); });

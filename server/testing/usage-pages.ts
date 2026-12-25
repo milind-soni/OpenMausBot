@@ -4,9 +4,9 @@ import { createUsageRoutes, type UsageRouteDeps } from "../routes/usage.ts";
 
 /** Opens pages on the usage routes over `dataDir`. `answered` is the status, undefined when none was sent; `close` is the
  * browser leaving before that. */
-export function usagePages(dataDir: string, rowFor: UsageRouteDeps["rowFor"] = () => (row) => row) {
+export function usagePages(dataDir: string, rowFor: UsageRouteDeps["rowFor"] = () => (row) => row, budget: UsageRouteDeps["budget"] = () => null) {
   const route = createUsageRoutes({
-    dataDir, rowFor, prices: () => null, budget: () => null, caps: () => null, onPlan: () => false, currency: () => "USD", hasTenants: () => false,
+    dataDir, rowFor, budget, prices: () => null, caps: () => null, onPlan: () => false, currency: () => "USD", hasTenants: () => false,
     recorder: { liveTurns: () => [] }, messages: () => [], liveBot: () => null, heldValues: () => [], canSee: () => () => true,
   });
   return (path: string, res: EventEmitter = Object.assign(new EventEmitter(), { writableEnded: false })) => {
