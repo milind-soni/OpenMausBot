@@ -12,7 +12,7 @@ const setup = (team = true) => createAskedBy({ people: () => (team ? [{ email: A
 describe("who a bot's background work is done for", () => {
   it("is the person who asked, whose conversation it is, or whose own notes are kept", () => {
     const by = setup();
-    expect([by.request(session), by.conversation("adas"), by.memory(layerId("payroll", memberAudience(ada)))]).toEqual([ADA, ADA, ADA]);
+    expect([by.request(session), by.conversation("adas"), by.memory(layerId("payroll", memberAudience(ada))), by.memory("payroll", ada)]).toEqual([ADA, ADA, ADA, ADA]);
   });
 
   it("is nobody for what several people share, for someone who left, and off a team", () => {
@@ -20,6 +20,6 @@ describe("who a bot's background work is done for", () => {
     expect([by.request({ kind: "loopback", scopes: ["admin"] }), by.conversation("a-group"), by.memory("payroll"), by.memory(layerId("payroll", roomAudience("r"))), by.memory(layerId("payroll", memberAudience("p_gone")))])
       .toEqual([undefined, undefined, undefined, undefined, undefined]);
     const solo = setup(false);
-    expect([solo.request(session), solo.conversation("adas"), solo.memory(layerId("payroll", memberAudience(ada)))]).toEqual([undefined, undefined, undefined]);
+    expect([solo.request(session), solo.conversation("adas"), solo.memory(layerId("payroll", memberAudience(ada)), ada)]).toEqual([undefined, undefined, undefined]);
   });
 });

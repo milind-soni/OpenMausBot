@@ -5022,7 +5022,7 @@ const setupSuggestions = setupSuggestionsFor({ store, config: () => cfg, shared:
 const memoryUpkeep = createMemoryUpkeep({
   bots: () => { const paused = new Set(starterAwake.paused()); return store.bots.filter((bot) => !paused.has(bot.id) && !botHolds.held(bot.id) && builtInMemoryOn(bot)); },
   bot: (id) => { const bot = store.bot(teamHost.baseBotId(id)); return bot && builtInMemoryOn(bot) ? bot : undefined; },
-  engine: (botId) => sideJobs.text("memory", teamHost.baseBotId(botId), { askedBy: askedBy.memory(botId) }),
+  engine: (botId, asker) => sideJobs.text("memory", teamHost.baseBotId(botId), { askedBy: askedBy.memory(botId, asker) }),
   busy: (botId) => botHasActiveTurn(teamHost.baseBotId(botId)),
   addToAboutMe: (from, texts) => { const learned = aboutMeFacts.learn(from, texts); return learned === "full" ? 0 : learned; },
   sourceLabel: (botId, threadId) => memorySourceLabel({ room: store.groupByThread(threadId), task: store.taskByThread(teamHost.baseBotId(botId), threadId), threadId }),
@@ -5072,7 +5072,7 @@ function captureTurnFor(threadId: string, turnId: string): CaptureTurn | null {
   return {
     person: extractTurnImages(asked.text ?? "").text,
     bot: path[replyAt]!.text ?? "",
-    owner: !asked.sender,
+    owner: !asked.sender, asker: asked.sender?.id,
     turnId,
   };
 }
@@ -5181,12 +5181,12 @@ function captureRoomTurnFor(threadId: string, botId: string, turnId: string): Ca
   const replyAt = path.findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId && message.from?.botId === botId);
   if (replyAt < 0) return null;
   const lastSpoke = path.slice(0, replyAt).findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.from?.botId === botId);
-  const lines: RoomLine[] = [];
+  const lines: RoomLine[] = [], people = new Set<string | undefined>();
   for (const message of path.slice(lastSpoke + 1, replyAt)) {
     if (message.kind !== "text" || !message.text?.trim()) continue;
     if (message.role === "user") {
       if (message.peerAsk || message.aside) continue;
-      const text = extractTurnImages(message.text).text;
+      const text = extractTurnImages(message.text).text; people.add(message.sender?.id);
       lines.push(message.sender ? { by: "other", name: message.sender.name, text } : { by: "person", name: "Person", text });
     } else if (message.role === "bot" && message.from && message.from.botId !== botId && !message.webhookPost) {
       lines.push({ by: "peer", name: message.from.name, text: message.text });
@@ -5197,7 +5197,7 @@ function captureRoomTurnFor(threadId: string, botId: string, turnId: string): Ca
   return {
     person: read.filter((line) => line.by === "person").map((line) => line.text).join("\n"),
     bot: path[replyAt]!.text ?? "",
-    owner: !read.some((line) => line.by === "other"),
+    owner: !read.some((line) => line.by === "other"), asker: people.size === 1 ? [...people][0] : undefined,
     turnId,
     room: read,
   };

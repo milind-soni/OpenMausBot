@@ -16,7 +16,7 @@ export function createAskedBy(deps: {
     request: (auth: RequestAuth): string | undefined => (deps.people() && auth.kind === "session" ? auth.session?.email : undefined),
     /** Whose conversation this is, when only they have it. */
     conversation: (threadId: string): string | undefined => emailOf(deps.privateTo(threadId)),
-    /** Whose own notes a memory folder holds. */
-    memory: (layer: string): string | undefined => (deps.people() ? emailOf(audienceMember(layerAudience(layer))) : undefined),
+    /** Whose own notes a memory folder holds, or whose words alone are read into notes several people share. */
+    memory: (layer: string, asker?: string): string | undefined => (deps.people() ? emailOf(audienceMember(layerAudience(layer)) ?? asker) : undefined),
   };
 }
