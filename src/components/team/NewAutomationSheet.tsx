@@ -15,6 +15,7 @@ import { RoutineAudience } from "../routines/ResultsDestination";
 import { Select } from "../Select";
 import { suggestedName } from "../WebhookTrigger";
 import { AUDIENCE, Field, Problem } from "./AutomationSheet";
+import { untouchedChief } from "./list";
 import { Sheet } from "./Sheet";
 import { PICK, TEXTAREA, WhenFields } from "./WhenFields";
 
@@ -36,7 +37,7 @@ export function NewAutomationSheet({ onClose }: { onClose: () => void }) {
   const showThreads = useShowThreads();
   const people = useTeamPeople();
   const team = useStoreSelector((state) => state.config?.team);
-  const bots = schedulableBots(useStoreSelector((state) => state.bots), people);
+  const bots = schedulableBots(useStoreSelector((state) => state.bots), people).filter((one) => !untouchedChief(one));
   const [botId, setBotId] = useState(() => defaultBot(bots, store.state().selectedId)?.id ?? "");
   const [text, setText] = useState("");
   const [byHand, setByHand] = useState(false);

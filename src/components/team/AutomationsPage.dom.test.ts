@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,8 +13,10 @@ vi.mock("@/state/store", async (original) => ({ ...await original<typeof import(
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => f.admin }));
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { setLocale } = await import("@/lib/i18n");
+const { selectBehind } = await import("@/testing/select");
 const { setTeamChats } = await import("@/state/team-chats");
 const { AutomationsPage } = await import("./AutomationsPage");
+const { AutomationsPage: BotAutomations } = await import("./BotAutomations");
 
 const daily = (weekdays: number[], time = "09:00"): RoutineSchedule => ({ type: "daily", time, weekdays });
 const auto = (id: string, extra: Partial<Automation> = {}): Automation => ({ kind: "schedule", id, name: id, botId: "triage", instructions: `do ${id}`, enabled: true, schedule: daily([1]), nextRunAt: 5, runs: [], ...extra });
@@ -25,9 +27,12 @@ const actions = { error: "", errorFor: null as string | null, copied: null, busy
 let host: HTMLDivElement, root: Root;
 
 const settle = async () => { for (let at = 0; at < 8; at += 1) await act(async () => { await Promise.resolve(); }); };
-const draw = async (all: Automation[], state: object = {}, acts: object = {}) => {
+const inStore = (children: ReactNode, state: object = {}) => {
   const value = { state: { ...initialState, hydrated: true, routinesLoadState: "ready", bots: BOTS, config: { team: { id: "acme", name: "Acme" } }, ...state }, dispatch: f.dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
-  await act(async () => root.render(createElement(BotEditorStore, { value: value as never, children: createElement(AutomationsPage, { all, actions: { ...actions, ...acts } as never }) })));
+  return createElement(BotEditorStore, { value: value as never, children });
+};
+const draw = async (all: Automation[], state: object = {}, acts: object = {}) => {
+  await act(async () => root.render(inStore(createElement(AutomationsPage, { all, actions: { ...actions, ...acts } as never }), state)));
   await settle();
 };
 const press = async (target: Element | null | undefined) => { await act(async () => { target!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); }); await settle(); };
@@ -121,6 +126,13 @@ describe("the list", () => {
     await press(button("Try again", host));
     expect(f.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "routinesHydrated" }));
   });
+  it("writes a schedule in the words its bot's own page has", async () => {
+    const schedule = daily([1], "10:00"), botRoutines = [{ id: "weekly", botId: "triage", name: "weekly", prompt: "do weekly", enabled: true, schedule, nextRunAt: 5 }];
+    await draw([auto("weekly", { schedule })]);
+    expect(row("weekly").textContent).toContain("Every Monday at 10 AM");
+    await act(async () => root.render(inStore(createElement(BotAutomations, { bot: BOTS[0], derived: { botRoutines }, reach: {} } as never))));
+    expect(host.querySelector('[data-bot-item="routine:weekly"]')!.textContent).toContain("Every Monday at 10 AM");
+  });
   it("opens the one a link asked for, and never the calendar", async () => {
     await draw([auto("mine"), auto("other")], { routinesFocus: { view: "calendar", routineId: "other" } });
     expect(sheet()!.dataset.automationSheet).toBe("other");
@@ -200,6 +212,11 @@ describe("a new one", () => {
     expect(wrote()).toEqual([["POST", "/api/routines", expect.objectContaining({ prompt: "Water the plants", botId: "triage", schedule: daily([1, 2, 3, 4, 5]) })]]);
     expect(wrote()[0]![2].resultsThreadId, "never the team's chat").toBe(RESULTS_JUST_ME);
     expect(sheet()).toBeNull();
+  });
+  it("offers no bot that is nowhere else on the team", async () => {
+    await draw([auto("mine")], { bots: [...BOTS, bot("starter", { chiefOfStaff: true })] });
+    await press(button("New", host));
+    expect([...selectBehind(sheet()!.querySelector("[data-select-trigger]"))!.options].map((one) => one.value)).toEqual(["triage", "payroll"]);
   });
   it("waits for words", async () => {
     await draw([auto("mine")]);
