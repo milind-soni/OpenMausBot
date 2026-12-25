@@ -110,7 +110,7 @@ export default function BulkModels({ botId, onClose }: { botId?: string; onClose
     pending.current = false;
     setSaving(false);
   }
-  return createPortal(<div data-thread-overlay className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-3"
+  return createPortal(<div data-thread-overlay className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-3"
     onMouseDown={event => { if (event.target === event.currentTarget) close(); }}>
     <div role="dialog" aria-modal="true" aria-label={t("bulkModel.title")} tabIndex={-1} ref={dialog}
       className="flex max-h-[90dvh] w-full max-w-xl flex-col rounded-2xl bg-panel p-5 text-[13px] text-ink shadow-2xl">
