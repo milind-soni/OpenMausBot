@@ -686,6 +686,12 @@ describe("the model picker in Simple mode", () => {
     }));
   });
 
+  it.each([[true, true], [false, false]] as const)("sets the bot's own model from its settings only for an owner or admin (owner status: %s)", (ownerOrAdmin, updateBotDefault) => {
+    fixture.ownerOrAdmin = ownerOrAdmin;
+    pane(open(bot(), { contained: true }))!.props.onPick(instance("claude"), "claude-haiku-4-5-20251001");
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", threadId: "thread-scout", updateBotDefault }));
+  });
+
   it("lets a contained Antigravity picker return a named variant to the session setting", () => {
     const variants = [{ id: "low", label: "Low" }, { id: "high", label: "High" }];
     fixture.instances = [{ ...engine("antigravity", "antigravityAgent", "Google Gemini", "subscription", [
