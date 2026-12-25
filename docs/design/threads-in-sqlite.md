@@ -1620,10 +1620,10 @@ memory.
 - **The step before full paging: no finished automation runs** (`?runs=active` on `GET /api/bots` and `/api/events`).
   Almost every list in the app skips an automation's run conversations, and one bot can have thousands of them.
   - **What is sent.** Every conversation that is not a run's, and the runs that are running, waiting on a person or on
-    teammates, armed, pinned or marked unread by the person, with the bot's selected conversation and its main chat. A
-    run a person has simply never opened is left out: on a Team Cloud that is nearly every run, and no list or count
-    shows a run as unread. The event stream cuts a
-    whole bot frame the same way, for that viewer; a frame of one changed thread is never cut.
+    teammates, armed, pinned or unread, with the bot's selected conversation and its main chat. A run nobody opened is
+    not unread: the store keeps a run's own mark clear, and on a Team Cloud a person has one only when a reply came
+    after they read it. The event stream cuts a whole bot frame the same way, for that viewer; a frame of one changed
+    thread is never cut.
   - **`threadCounts` marks a list that lacks something.** It comes only with such a list. Without it the list is whole,
     so a client drops what it lacks: that is every older server, which ignores the question, and every answer that
     still carries the bot whole (a switch, a new conversation).

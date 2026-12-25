@@ -24,13 +24,13 @@ const idsOf = (tasks: any[]) => tasks.map((task) => task.threadId as string);
 const listen = (who: keyof typeof tokens, query = "") => openSse(`${team.base}/api/events${query}`, { ...fx.edge, authorization: `Bearer ${tokens[who]}` });
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-pages", name: "Acme" } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-pages", name: "Acme", env: { OMB_BOT_BOX: "0" } } });
   team = fx.team!;
   tokens.owner = (await team.pair(OWNER)).token!;
   tokens.ada = (await team.pair(ADA)).token!;
   tokens.cleo = (await team.pair(CLEO)).token!;
   tokens.ben = (await team.pair(BEN)).token!;
-  const created = await team.as(tokens.owner, "POST", "/api/bots", { name: "Scout", visibility: "everyone" });
+  const created = await team.as(tokens.owner, "POST", "/api/bots", { name: "Scout", visibility: "everyone", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   scout = created.body.bot;
   const opened = await team.as(tokens.ada, "POST", `/api/bots/${scout.id}/tasks`, { title: "Ada secret payroll" });
@@ -113,10 +113,13 @@ it("finished automation runs: each person's list leaves out only theirs, and onl
   const LATER = { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 };
   const streams: Record<string, SseRecorder> = {};
   for (const who of PEOPLE) streams[who] = await listen(who, "?frames=thread&runs=active");
-  const run = async (name: string, resultsThreadId: string | null): Promise<string> => {
-    const made = await team.as(tokens.ada, "POST", "/api/routines", { name, prompt: "Look at the list", botId: scout.id, schedule: LATER, resultsThreadId, sameConversation: false });
+  const automation = async (name: string, more: Record<string, unknown>): Promise<string> => {
+    const made = await team.as(tokens.ada, "POST", "/api/routines", { name, prompt: "Look at the list", botId: scout.id, schedule: LATER, ...more });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
-    const ran = await team.as(tokens.ada, "POST", `/api/routines/${made.body.routine.id}/run`);
+    return made.body.routine.id;
+  };
+  const run = async (routineId: string): Promise<string> => {
+    const ran = await team.as(tokens.ada, "POST", `/api/routines/${routineId}/run`);
     expect(ran.status, JSON.stringify(ran.body)).toBe(201);
     let threadId = "";
     await vi.waitFor(async () => {
@@ -129,7 +132,7 @@ it("finished automation runs: each person's list leaves out only theirs, and onl
   };
   try {
     await Promise.all(Object.values(streams).map((stream) => stream.until((frame) => frame.kind === "hello")));
-    const [shared, mine] = [await run("Standup look", null), await run("Quiet look", "just-me")];
+    const [shared, mine] = [await run(await automation("Standup look", { resultsThreadId: null, sameConversation: false })), await run(await automation("Quiet look", { resultsThreadId: "just-me", sameConversation: false }))];
     // Everyone's own selected conversation, so nobody's list keeps a run for being that.
     expect((await team.as(tokens.owner, "POST", `/api/bots/${scout.id}/tasks/${(await scoutOf("owner")).mainThreadId}`)).status).toBe(200);
     const reads: Record<string, string[]> = { owner: [shared], ada: [shared, mine], cleo: [shared], ben: [shared] };
@@ -147,18 +150,30 @@ it("finished automation runs: each person's list leaves out only theirs, and onl
         else expect(one, who).toMatchObject({ status: 404, body: { error: "no such thread" } });
       }
     }
-    // The last whole frame each stream got, and the last word on the run each saw work: finished.
+    // The last whole frame each stream got, and the last word on the runs each saw work: finished.
     expect((await team.as(tokens.owner, "PATCH", `/api/bots/${scout.id}`, { description: "Looks at the list" })).status).toBe(200);
     for (const who of PEOPLE) {
       const frame = await streams[who]!.until((candidate) => candidate.kind === "bot" && candidate.bot?.id === scout.id && !candidate.tasksPartial && candidate.bot.description === "Looks at the list");
       expect(frame.bot.threadCounts?.runs, who).toBe(reads[who]!.length);
       expect(idsOf(frame.bot.tasks).filter((id) => (id === shared || id === mine) && id !== frame.bot.threadId), who).toEqual([]);
       for (const id of reads[who]!) {
-        const seen = streams[who]!.frames.filter((candidate) => candidate.kind === "bot" && candidate.bot?.id === scout.id).flatMap((candidate) => (candidate.bot.tasks as any[]).filter((task) => task.threadId === id));
-        expect(seen.some((task) => task.busy === true), `${who} saw it work`).toBe(true);
-        expect(seen.at(-1)?.busy, `${who} heard it finish`).toBe(false);
+        // Its last word is a frame that has it, or a whole list that leaves it out: the app takes both as finished.
+        const told = streams[who]!.frames.filter((candidate) => candidate.kind === "bot" && candidate.bot?.id === scout.id)
+          .flatMap((candidate) => { const task = (candidate.bot.tasks as any[]).find((one) => one.threadId === id); return task || !candidate.tasksPartial ? [task?.busy === true] : []; });
+        expect(told.includes(true), `${who} saw it work`).toBe(true);
+        expect(told.at(-1), `${who} heard it finish`).toBe(false);
       }
       expect(JSON.stringify(streams[who]!.frames).includes(mine), who).toBe(who === "ada");
+    }
+    // Unread is each person's own: Ben read the automation's one conversation before its next run answered in it.
+    const daily = await automation("Daily look", { resultsThreadId: null, sameConversation: true });
+    const ongoing = await run(daily);
+    expect((await team.as(tokens.ben, "POST", `/api/bots/${scout.id}/read`, { threadId: ongoing })).status).toBe(200);
+    expect(idsOf((await scoutOf("ben", "&runs=active")).tasks)).not.toContain(ongoing);
+    expect(await run(daily)).toBe(ongoing);
+    for (const who of PEOPLE) {
+      expect((await scoutOf(who)).tasks.find((task: any) => task.threadId === ongoing), who).toMatchObject({ routineRunId: expect.any(String), unread: who === "ben" });
+      expect(idsOf((await scoutOf(who, "&runs=active")).tasks).includes(ongoing), who).toBe(who === "ben");
     }
     // A delete is told to whoever could read the run, on this stream too.
     expect((await team.as(tokens.ada, "DELETE", `/api/bots/${scout.id}/tasks/${mine}`)).status).toBe(200);

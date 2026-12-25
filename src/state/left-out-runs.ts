@@ -15,7 +15,7 @@ export interface NamedThread { botId?: string; threadId: string }
 
 export const leavesRunsOut = (bot: Pick<Bot, "threadCounts"> | undefined): boolean => (bot?.threadCounts?.runs ?? 0) > 0;
 
-/** A run the list no longer carries has finished: the server sends every run that is working, waiting, pinned or marked unread. */
+/** A run the list no longer carries has finished: the server sends every run that is working, waiting, pinned or unread. */
 function finished(run: Task): Task {
   const { activity, turnStartedAt: _turnStartedAt, pinned: _pinned, askedBy: _askedBy, waitingForTeammates: _waiting, ...rest } = run;
   const over = activity === undefined || activity === "idle" || activity === "dead";
