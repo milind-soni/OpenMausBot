@@ -33,7 +33,8 @@ import type { WebhookManager } from "./webhooks.ts";
 const dirs: string[] = [];
 const servers: Server[] = [];
 afterEach(async () => {
-  for (const server of servers.splice(0)) await new Promise((resolve) => server.close(resolve));
+  // A connection whose request was refused before all of it was read, or whose answer nobody read, would hold the close for seconds.
+  for (const server of servers.splice(0)) await new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); });
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -497,7 +498,11 @@ describe("the Bot API door on the webhook receiver", () => {
   });
 
   it("takes ten calls a minute per key, JSON only, and no body over the webhook limit", async () => {
-    const h = await harness(replies("ok"));
+    // Answered before the host first looks, so none of the calls waits for its next look.
+    const h = await harness((fake, _botId, _prompt, opts) => {
+      fake.store.appendMessage(opts.threadId, { role: "bot", kind: "text", text: "ok" });
+      opts.onSettled({ ok: true, text: "ok" });
+    });
     const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
     for (let i = 0; i < 10; i += 1) expect((await h.call("b1", key, { message: `call ${i}` })).status).toBe(200);
     const limited = await h.call("b1", key, { message: "one more" });
