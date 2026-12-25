@@ -8,7 +8,7 @@ import { t } from "@/lib/i18n";
 import { answerSignIn, signInHostIsHere } from "@/lib/sign-in";
 import type { Bot, Message } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
-import { ASK_CHIP, ASK_CHIP_IDLE, askPrimary, ASK_QUIET_BUTTON, AskCard, AskSettledLine, returnFocusToComposer } from "./AskCard";
+import { ASK_CHIP, ASK_CHIP_IDLE, useAskPrimary, ASK_QUIET_BUTTON, AskCard, AskSettledLine, returnFocusToComposer } from "./AskCard";
 import { CardLoginSave, canSaveCardLogin } from "./CardLoginSave";
 import { HandoffCard } from "./HandoffCard";
 import { VaultChoices } from "./VaultChoices";
@@ -42,6 +42,7 @@ export function SiteSignInCard({ botId, botName, color, threadId, message, stays
   const card = message.signIn!;
   const [pending, setPending] = useState<"done" | "cancel" | null>(null);
   const [explained, setExplained] = useState(false);
+  const primary = useAskPrimary(color);
   const [saving, setSaving] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const error = localError ?? card.error;
@@ -134,7 +135,7 @@ export function SiteSignInCard({ botId, botName, color, threadId, message, stays
             {t("signIn.saveLogin")}
           </button>
         )}
-        <button type="button" onClick={() => void answer("done")} disabled={pending !== null} {...askPrimary(color)}>
+        <button type="button" onClick={() => void answer("done")} disabled={pending !== null} {...primary}>
           {pending === "done" ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
           {t("signIn.done")}
         </button>

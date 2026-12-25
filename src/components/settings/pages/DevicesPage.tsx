@@ -236,10 +236,10 @@ export function DevicesPage() {
   const updateAll = useUpdateAllOnPage({ enabled: ctx.here, devices, olderPhones });
   const updateButton = updateAll.button;
   const isAdding = adding !== null || sharing;
-  const addButton = useMemo(() => <span data-settings-block="add" className="flex scroll-mt-4 items-center gap-2">
+  const addButton = useMemo(() => ctx.teamLayout ? null : <span data-settings-block="add" className="flex scroll-mt-4 items-center gap-2">
     {updateButton}
     <button type="button" data-add-device="" onClick={() => startAdding(null, "[data-add-device]")} className="ui-button ui-button-primary ui-button-sm shrink-0">{t("devicesPage.add")}</button>
-  </span>, [startAdding, updateButton]);
+  </span>, [ctx.teamLayout, startAdding, updateButton]);
   useLayoutEffect(() => {
     if (!setHeaderAction) return;
     setHeaderAction(isAdding ? null : addButton);
@@ -411,7 +411,7 @@ export function DevicesPage() {
   const startPhone = (ask: PairAsk) => startAdding("phone", PHONES_ADD, ask);
   const error = failure ?? (ctx.here ? c.error ?? state?.error ?? null : null);
   const noticeLine = notice && <DevicesNotice text={notice.text} onDismiss={() => setNotice(null)} />;
-  const mapShown = deviceMapShown();
+  const mapShown = !ctx.teamLayout && deviceMapShown();
   const activeTab: DevicesTab = ctx.here ? tab : "devices";
   const showMap = mapShown && activeTab === "devices" && view === "map";
 
@@ -462,13 +462,15 @@ export function DevicesPage() {
           <DeviceMap devices={devices} mark={mark} network={network} loaded={loaded} onOpen={openRow} now={now} />
         ) : (
           <>
-            {!ctx.here && (
+            {!ctx.here && !ctx.teamLayout && (
               <HereSection device={here} mark={mark} opened={opened} onAction={onAction} now={now} titled
                 network={null} pending={false}
                 more={ctx.advanced && !ctx.cloud && access.pairingCodes === true && canPairDevices(access.session) ? <ComputerNameMore /> : null} />
             )}
             {groups.map((entry) => {
               const phones = entry.group === "phones";
+              if (ctx.teamLayout && entry.devices.length === 0 && !(ctx.admin && entry.group === "computers"))
+                return phones ? <div key={entry.group} data-settings-block="phones" className="flex scroll-mt-4 flex-col gap-6">{phoneNotes}</div> : null;
               return (
                 <GroupSection key={entry.group} group={entry.group} devices={entry.devices} opened={opened} onAction={onAction} now={now}
                   block={phones ? "phones" : undefined} notes={phones ? phoneNotes : undefined} notice={notice?.group === entry.group ? noticeLine : undefined}

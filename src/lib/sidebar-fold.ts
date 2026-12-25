@@ -2,6 +2,8 @@
 export interface OpenSidePanels {
   /** Simple mode: the inbox is 320 wide and the bot panel 370; Advanced draws them wider. */
   simple: boolean;
+  /** A team's layout: a room's panel and the inbox are as wide as Simple's bot panel. */
+  team?: boolean;
   /** A remote client's bot panel is 400 wide. */
   remoteClient: boolean;
   /** The bot panel (Simple 370, Advanced up to 420). */
@@ -30,21 +32,24 @@ export function onlyNarrowSidePanels(panels: OpenSidePanels): boolean {
   return true;
 }
 
-/** Simple's own bot panel (not a remote client's): the one panel that never moves the sidebar. */
-function simpleBotPanel(panels: OpenSidePanels): boolean {
-  return panels.bot && panels.simple && !panels.remoteClient;
+/** The open panels that take their room from the chat: Simple's own bot panel (not a remote client's), and in a team's
+ * layout the two others like it. Opening or closing one leaves the sidebar's width, and its pinned bots, as they were. */
+function roomFromChat(panels: OpenSidePanels): Pick<OpenSidePanels, "bot" | "room" | "inbox"> {
+  const own = panels.simple && !panels.remoteClient, team = own && panels.team === true;
+  return { bot: own && panels.bot, room: team && panels.room, inbox: team && panels.inbox };
 }
 
-/** The open panels that make room for themselves out of the sidebar. Simple's bot panel is not one: opening or closing
- * it leaves the sidebar's width, and its pinned bots, exactly as they were. */
+/** The open panels that make room for themselves out of the sidebar. */
 export function panelsMovingSidebar(panels: OpenSidePanels): OpenSidePanels {
-  return simpleBotPanel(panels) ? { ...panels, bot: false } : panels;
+  const still = roomFromChat(panels);
+  return { ...panels, bot: panels.bot && !still.bot, room: panels.room && !still.room, inbox: panels.inbox && !still.inbox };
 }
 
-/** Whether Simple's bot panel floats over the chat's edge instead of standing beside it: in a window too narrow for
- * the open sidebar, a chat of 320 and the panel (`fits`, SIDEBAR_AND_BOT_PANEL_FIT). */
-export function botPanelFloats(panels: OpenSidePanels, fits: boolean): boolean {
-  return simpleBotPanel(panels) && !fits;
+/** Whether such a panel floats over the chat's edge instead of standing beside it: in a window too narrow for the open
+ * sidebar, a chat of 320 and the panel (`fits`, SIDEBAR_AND_BOT_PANEL_FIT). */
+export function sidePanelFloats(panels: OpenSidePanels, fits: boolean): boolean {
+  const { bot, room, inbox } = roomFromChat(panels);
+  return !fits && (bot || room || inbox);
 }
 
 /** Whether the sidebar folds to its column of avatars: only while a side panel that moves it is open and the window is

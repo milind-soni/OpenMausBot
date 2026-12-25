@@ -3,7 +3,7 @@ import { setLocale, t } from "@/lib/i18n";
 import { en } from "@/locales";
 import type { AppSettingsSection } from "@/state/store";
 import {
-  ADVANCED_PAGES, LEGACY_SETTINGS, SETTINGS_INDEX, SETTINGS_PAGES, fullContext, needsAdvanced, resolveSettingsTarget, searchSettings, visiblePages,
+  ADVANCED_PAGES, LEGACY_SETTINGS, SETTINGS_INDEX, SETTINGS_PAGES, fullContext, needsAdvanced, resolveSettingsTarget, searchSettings, teamLayoutPages, visiblePages,
   type SettingsContext,
 } from "./settings-index";
 import { SETTINGS_PAGE_IDS } from "./settings-pages";
@@ -290,5 +290,43 @@ describe("Off the grid", () => {
   it.each(["off the grid", "stealth", "privacy", "telemetry", "tracking", "analytics"])("is found on Privacy by \"%s\"", (query) => {
     expect(find(query).slice(0, 4).map((hit) => hit.entry.id)).toContain(query === "privacy" ? "page:privacy" : "off-the-grid");
     expect(find(query).some((hit) => hit.entry.page === "privacy")).toBe(true);
+  });
+});
+
+describe("the simple team layout", () => {
+  const simple = { advanced: false, teamLayout: true };
+  const member: SettingsContext = { ...PEOPLE["a team member"], ...simple };
+  const admin: SettingsContext = { ...PEOPLE["a team admin"], ...simple, storage: true };
+
+  it("lists a member's own pages", () => {
+    expect(ids(member)).toEqual(["app", "account", "appearance", "devices", "vault", "privacy"]);
+    expect(ids({ ...member, ownSignIn: true })).toEqual(["app", "account", "appearance", "devices", "ai", "vault", "privacy"]);
+    expect(teamLayoutPages(member).team).toEqual([]);
+  });
+
+  it("lists what an admin looks after for everyone apart from their own pages", () => {
+    const { own, team } = teamLayoutPages(admin);
+    expect(own.map((page) => page.id)).toEqual(["app", "account", "appearance", "devices", "privacy"]);
+    expect(team.map((page) => page.id)).toEqual(["ai", "vault", "transfer", "storage", "features"]);
+    expect(ids(admin)).toEqual([...own, ...team].map((page) => page.id));
+  });
+
+  it("opens on the first page, also for a page the person has not, and still opens a page it leaves out by its link", () => {
+    expect(resolveSettingsTarget("overview", member)).toEqual({ page: "app" });
+    expect(resolveSettingsTarget("updates", member)).toEqual({ page: "app" });
+    expect(resolveSettingsTarget("botAccess", member)).toEqual({ page: "app", missing: "people" });
+    expect(resolveSettingsTarget("botAccess", admin)).toEqual({ page: "people", anchor: "bot-access" });
+  });
+
+  it("finds a person's name and photo on their account page", () => {
+    for (const query of ["name", "photo"]) expect(first(query, member), query).toMatchObject({ page: "account", anchor: "about-you" });
+    expect(first("away", member)).toMatchObject({ page: "account", anchor: "away-emails" });
+    expect(first("name", { ...member, teamLayout: false })).toMatchObject({ page: "bots", anchor: "about-you" });
+  });
+
+  it("finds nothing on the pages and rows it leaves out", () => {
+    const left = ["overview", "people", "usage"];
+    for (const query of ["people", "spending", "domain", "sidebar picture", "roles"]) for (const hit of find(query, admin)) if (!hit.entry.jump) expect(left, query).not.toContain(hit.entry.page);
+    for (const query of ["skill burger", "thread tabs", "mausbot mcp", "add a device"]) expect(find(query, admin).map((hit) => hit.entry.id).filter((id) => !id.startsWith("page:")), query).toEqual([]);
   });
 });

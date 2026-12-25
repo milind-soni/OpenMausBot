@@ -63,6 +63,11 @@ describe("configuration boundaries", () => {
     expect(parseConfigPatch({ features: { promotions: true } }).features).toEqual({ promotions: true });
     expect(() => parseConfigPatch({ features: { promotions: "off" } })).toThrow();
   });
+  it("keeps a team's choice of layout", () => {
+    expect(parseStoredConfig({ features: { teamLayout: false } }).features).toEqual({ teamLayout: false });
+    expect(parseConfigPatch({ features: { teamLayout: true } }).features).toEqual({ teamLayout: true });
+    expect(() => parseConfigPatch({ features: { teamLayout: "simple" } })).toThrow();
+  });
   it("loads and takes a retired features.teamBoard without keeping it: the Team Board has no switch", () => {
     expect(parseStoredConfig({ features: { teamBoard: true, threadTabs: true } }).features).toEqual({ threadTabs: true });
     expect(parseConfigPatch({ features: { teamBoard: false } }).features).toEqual({});

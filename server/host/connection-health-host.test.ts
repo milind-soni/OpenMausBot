@@ -167,7 +167,7 @@ describe("health from real calls", () => {
 describe("the admin read", () => {
   it("says who added a connection and when, which team bots use it, and when a sign-in nothing can refresh ends", async () => {
     host.added("mcp", "tracker", "Olive@acme.test");
-    host.added("app", "slack", "ben@acme.test");
+    expect([host.brought("app", "slack"), host.added("app", "slack", "ben@acme.test"), host.added("app", "slack", "ada@acme.test"), host.brought("app", "slack")]).toEqual([false, true, false, true]);
     signIn(teamOAuth, "tracker", TRACKER, { access: "a-never-shown", expiresAt: now + 86_400_000 });
     const { mcp, apps } = await read();
     expect(mcp.tracker).toMatchObject({ addedBy: { email: "olive@acme.test", name: "Olive" }, addedAt: "2026-11-10T10:00:00.000Z", bots: ["Scout", "Clerk"], expiresAt: "2026-11-11T10:00:00.000Z" });

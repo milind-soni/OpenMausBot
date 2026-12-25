@@ -11,6 +11,7 @@ import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "../cloud-sharing.ts";
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { routineHome, type RoutineHomeDeps, type RoutinePlace } from "../routine-home.ts";
+import { routineBots } from "../routine-lanes.ts";
 import { heldRoutineOf } from "../routine-list.ts";
 import type { Routine, RoutineManager } from "../routines.ts";
 import type { TaskRecord } from "../store.ts";
@@ -27,6 +28,8 @@ export interface TeamRoutinesDeps extends RoutineHomeDeps {
   tasks(botId: string): ReadonlyArray<Pick<TaskRecord, "threadId" | "title" | "askedAt" | "routineRunId">>;
   /** A new conversation with the bot, opened by (private to) this person. */
   openChat(botId: string, title: string, person: string): string | undefined;
+  /** The bots of a group chat. */
+  roomBots?(groupId: string): readonly string[] | undefined;
   /** Off a team: why this session may not point a routine's results at this conversation (a Cloud home's rule). */
   threadRefusal(auth: RequestAuth, threadId: string): string | null;
 }
@@ -39,19 +42,35 @@ export function createTeamRoutines(deps: TeamRoutinesDeps) {
     const person = home(routine);
     return person === null || person === deps.privateTo(threadId);
   };
-  /** A routine whose writer left runs as `to`'s (a person key; null: nobody's, whose asks go to the Admins), and stops
-   * reporting into a chat of the person who left. */
-  const hand = (id: string, left: string, to: string | null): void => {
-    const writer = to ?? CLOUD_NOBODY_KEY;
-    deps.authors?.forget(id);
-    deps.authors?.wrote(id, writer);
+  /** The person whose work a routine is: whoever last wrote it, else the one whose private chat it lives in. Null for one
+   * outside work wrote, and for a shared one nobody is recorded for. */
+  const author = (id: string): string | null => {
+    const writer = deps.authors?.writer(id);
+    if (!deps.team || writer === CLOUD_OUTSIDE_KEY) return null;
+    if (writer && writer !== CLOUD_NOBODY_KEY) return writer;
     const routine = heldRoutineOf(deps.routines(), id);
-    if (routine?.resultsThreadId && deps.privateTo(routine.resultsThreadId) === left) deps.withWriter(writer, () => deps.routines()!.update(id, { resultsThreadId: null }));
+    return routine ? home(routine) : null;
+  };
+  const botsOf = (routine: Routine): readonly string[] => (routine.groupId ? deps.roomBots?.(routine.groupId) : undefined) ?? routineBots(routine);
+  const handToNobody = (id: string, left: string): void => {
+    deps.authors?.forget(id);
+    deps.authors?.wrote(id, CLOUD_NOBODY_KEY);
+    const routine = heldRoutineOf(deps.routines(), id);
+    if (routine?.resultsThreadId && deps.privateTo(routine.resultsThreadId) === left) deps.withWriter(CLOUD_NOBODY_KEY, () => deps.routines()!.update(id, { resultsThreadId: null }));
   };
   const field = (body: unknown, key: "botId" | "resultsThreadId" | "name" | "target"): unknown => (body && typeof body === "object" ? (body as Record<string, unknown>)[key] : undefined);
   return {
     home,
     inTurn,
+    author,
+    /** The routines a template may carry. Security invariant: never one that is someone's alone, not even for that person:
+     * a template is made for others, and its folder is one everybody with the bot can have it read. */
+    forTemplates: (): Routine[] => (deps.routines()?.listRoutines() ?? []).filter((routine) => home(routine) === null),
+    /** Whose work a routine is, and every bot its runs reach. */
+    work(id: string): { author: string | null; botIds: readonly string[] } | undefined {
+      const routine = heldRoutineOf(deps.routines(), id);
+      return routine && { author: author(id), botIds: botsOf(routine) };
+    },
     /** On a team, who a routine's chats are opened as: its person for a private one; the team (nobody, or outside work)
      * for one of a shared place, whoever made it, so everyone who reads that place reads its runs. Null off a team. */
     opener(routine: RoutinePlace & { id: string }): string | null {
@@ -103,7 +122,7 @@ export function createTeamRoutines(deps: TeamRoutinesDeps) {
       routines: () => (deps.routines()?.listRoutines() ?? []).map((routine) => ({ id: routine.id, name: routine.name, botId: routine.botId, home: home(routine),
         writer: deps.authors?.writer(routine.id), files: (routine.attachments ?? []).map((file) => basename(file.path)) })),
       deleteRoutine: (id: string) => { const routine = heldRoutineOf(deps.routines(), id); if (routine) { deps.routines()!.removeForBot(routine.botId, id); deps.authors?.remove(id); } },
-      handRoutine: hand,
+      handRoutine: handToNobody,
     } satisfies Pick<TeamMemberLeftDeps, "routines" | "deleteRoutine" | "handRoutine">,
   };
 }

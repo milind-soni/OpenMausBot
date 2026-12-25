@@ -4,7 +4,7 @@ import { Loader2 } from "lucide-react";
 import { githubSignIn, useGithubSignIn, type GithubSignInStore } from "@/lib/github-sign-in";
 import { t } from "@/lib/i18n";
 import { api, type Bot, type Message } from "@/state/store";
-import { ASK_SECONDARY_BUTTON, askPrimary, AskCard, AskSettledLine } from "../AskCard";
+import { ASK_SECONDARY_BUTTON, useAskPrimary, AskCard, AskSettledLine } from "../AskCard";
 import { githubHeadline, GithubMark, GithubSignInDetails } from "./GithubSignInDetails";
 
 type GithubChatCardProps = { botId: string; color?: Bot["color"]; threadId: string; message: Message; store?: GithubSignInStore; onSettled?: () => void };
@@ -36,6 +36,7 @@ function OpenGithubCard({ botId, color, threadId, message, store = githubSignIn,
   const [mine, setMine] = useState<boolean | null>(null);
   // What another card or Apps read earlier may be out of date: this card has its own answer before it says connected.
   const [checked, setChecked] = useState(false);
+  const primary = useAskPrimary(color);
   const [localError, setLocalError] = useState<string | null>(null);
   const dismissingRef = useRef(false);
   const askedToSettle = useRef(true);
@@ -121,7 +122,7 @@ function OpenGithubCard({ botId, color, threadId, message, store = githubSignIn,
             {view.busy === "cancel" ? spinner : t("common.cancel")}
           </button>
         ) : (state === "signed-out" || state === "invalid") && !view.refused ? (
-          <button type="button" data-github-connect disabled={view.busy !== null} onClick={() => void store.start()} {...askPrimary(color)}>
+          <button type="button" data-github-connect disabled={view.busy !== null} onClick={() => void store.start()} {...primary}>
             {view.busy === "start" ? spinner : t(state === "invalid" ? "githubSignIn.connectAgain" : "githubSignIn.connectGithub")}
           </button>
         ) : !checked || view.phase === "loading" ? spinner : null

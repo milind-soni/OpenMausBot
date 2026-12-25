@@ -1,20 +1,37 @@
 // What a person can do to an automation, the same from the page, its panel and the chat card.
-import { useState } from "react";
+import { useState, type Dispatch } from "react";
 
+import { appTriggerApi } from "@/lib/app-triggers";
 import type { Automation } from "@/lib/automations";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { openRoomThreadThen } from "@/lib/room-feed";
 import type { RoutineRun } from "@/lib/routines";
+import { useTeamShell } from "@/lib/team-shell";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { loadWebhookCredentials, removeWebhookCredential, saveWebhookCredential, webhookCredentialStore } from "@/lib/webhook-credentials";
 import type { WebhookCredential } from "@/lib/webhooks";
-import { api, openBotThread } from "@/state/store";
+import { api, openBotThread, type Action } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
+import { failureOf } from "../team/TeamPageRow";
+
+export function useFailedWords() {
+  const shell = useTeamShell();
+  return (failure: unknown, otherwise = t("teamFiles.error.failed")): string =>
+    shell ? failureOf(failure, otherwise, () => {}).text : failure instanceof Error ? failure.message : String(failure);
+}
+
+export async function deleteAutomation({ id, kind }: Automation, dispatch: Dispatch<Action>): Promise<void> {
+  if (kind === "app") return appTriggerApi.remove(id);
+  await api(`/api/${kind === "schedule" ? "routines" : "webhooks"}/${id}`, { method: "DELETE" });
+  if (kind === "schedule") return dispatch({ type: "routineDeleted", routineId: id });
+  dispatch({ type: "webhookDeleted", webhookId: id });
+  await removeWebhookCredential(webhookCredentialStore(), id);
+}
 
 export function useAutomationActions() {
   const store = useStoreRef(), dispatch = store.dispatch;
-  const showThreads = useShowThreads();
+  const showThreads = useShowThreads(), failedWords = useFailedWords();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   /** What the error is about, e.g. "toggle:<id>", so it shows beside the thing that was clicked. */
@@ -22,13 +39,13 @@ export function useAutomationActions() {
   const [copied, setCopied] = useState<string | null>(null);
 
   /** Runs one action unless another is running; true when it ran and was not refused. */
-  const attempt = async (key: string, work: () => Promise<unknown>) => {
+  const attempt = async (key: string, work: () => Promise<unknown>, otherwise?: string) => {
     if (busy) return false;
     setBusy(key);
     setError("");
     setErrorFor(null);
     try { await work(); return true; }
-    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); setErrorFor(key); return false; }
+    catch (failure) { setError(failedWords(failure, otherwise)); setErrorFor(key); return false; }
     finally { setBusy(null); }
   };
 
@@ -59,11 +76,7 @@ export function useAutomationActions() {
       dispatch({ type: "deleteRoutine", routineId: automation.id });
       return true;
     }
-    return attempt(`delete:${automation.id}`, async () => {
-      await api(`/api/webhooks/${automation.id}`, { method: "DELETE" });
-      dispatch({ type: "webhookDeleted", webhookId: automation.id });
-      await removeWebhookCredential(webhookCredentialStore(), automation.id);
-    });
+    return attempt(`delete:${automation.id}`, () => deleteAutomation(automation, dispatch));
   };
 
   /** Asks once (a person deleting their own automation), then deletes it. */
@@ -93,7 +106,7 @@ export function useAutomationActions() {
     if (await copyText(credential.url) !== "copied") throw new Error(t("automations.address.copyAddressFailed"));
     setCopied(webhookId);
     setTimeout(() => setCopied((current) => (current === webhookId ? null : current)), 1_800);
-  });
+  }, t("automations.address.copyAddressFailed"));
 
   const openRun = (automation: Automation, run: RoutineRun | undefined) => {
     if (run?.target === "room-message" && run.groupId && run.threadId) {

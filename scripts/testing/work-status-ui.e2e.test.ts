@@ -114,7 +114,7 @@ async function openApp(size: readonly [string, string]) {
     mira = (await team.pair(MIRA)).token!;
     writeFileSync(join(team.home, "tool-calls.json"), "{}");
     const onboarding = { completedAt: new Date().toISOString(), version: WELCOME_VERSION, hintsSeen: [...TOUR_STEPS.map((step) => step.id), ...SPOTLIGHTS, "cloud-welcome-done", "cloud-setup-hidden"] };
-    expect((await team.as(olive, "PATCH", "/api/config", { onboarding, language: "en" })).status).toBe(200);
+    expect((await team.as(olive, "PATCH", "/api/config", { onboarding, language: "en", features: { teamLayout: false } })).status).toBe(200);
     for (const token of [olive, mira]) await team.as(token, "PUT", "/api/me/welcome", { welcomed: true });
     const bot = async (name: string) => {
       const made = await team.as(olive, "POST", "/api/bots", { name, visibility: "everyone" });

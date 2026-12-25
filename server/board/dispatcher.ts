@@ -57,7 +57,7 @@ export function createBoardDispatcher(deps: BoardDispatchDeps) {
   const skipBot = new Map<string, number>();
   /** Items whose start was refused, until then. */
   const holdItem = new Map<string, number>();
-  /** Every dispatch waits until then: a spend or usage cap refused unattended work. */
+  /** A spend or usage cap refused unattended work, and lifts by itself then. Every look asks again: it may be raised first. */
   let cappedUntil = 0;
   let timer: DueTimer | null = null;
   let running = false;
@@ -86,11 +86,10 @@ export function createBoardDispatcher(deps: BoardDispatchDeps) {
 
   /** Whether all dispatch must wait on a cap for this bot; the pause is the whole board's, and no attempt is counted. */
   function stoppedByCap(botId: string, t: number): boolean {
-    const cap = deps.capped(botId);
-    if (!cap) return false;
-    cappedUntil = Math.max(cap.resetsAt, t + BOARD_RETRY_MS);
-    log(`board: a spend or usage cap holds every item until ${new Date(cappedUntil).toISOString()}`);
-    return true;
+    const cap = deps.capped(botId), known = cappedUntil > t;
+    cappedUntil = cap ? Math.max(cap.resetsAt, t + BOARD_RETRY_MS) : 0;
+    if (cap && !known) log(`board: a spend or usage cap holds every item until ${new Date(cappedUntil).toISOString()}`);
+    return cap !== null;
   }
 
   function startTurn(item: BoardItem, botId: string, text: string, t: number): void {
@@ -168,7 +167,6 @@ export function createBoardDispatcher(deps: BoardDispatchDeps) {
       const t = now();
       if (t < quietUntil) return;
       reconcile(t);
-      if (t < cappedUntil) return;
       if (!wake(t)) return;
       dispatch(t);
     } finally {
