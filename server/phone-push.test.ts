@@ -31,14 +31,14 @@ const FCM = `fcmInstance_1:APA91b${"x".repeat(140)}`;
 const PHONE = "session:phone-1";
 const OTHER = "companion:device-2";
 
-interface RelayCall { path: string; body: Record<string, unknown>; authorization: string | null }
+interface RelayCall { preview?: string; path: string; body: Record<string, unknown>; authorization: string | null }
 
 function fakeRelay() {
   const calls: RelayCall[] = [];
   const answers: Array<{ status: number; error?: string; retryAfter?: number } | "unreachable"> = [];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
-    calls.push({ path: url.pathname, body: JSON.parse(String(init?.body)), authorization: new Headers(init?.headers).get("authorization") });
+    calls.push({ preview: new Headers(init?.headers).get("x-omb-reply-preview") ?? undefined, path: url.pathname, body: JSON.parse(String(init?.body)), authorization: new Headers(init?.headers).get("authorization") });
     const answer = answers.shift();
     if (answer === "unreachable") throw new TypeError("fetch failed");
     const status = answer?.status ?? (url.pathname.endsWith("/send") ? 202 : url.pathname.endsWith("/unregister") ? 204 : 200);
@@ -638,6 +638,7 @@ it("identifies an ordinary completed iPhone reply without relaying text", async 
   await push.register(OTHER, { platform: "fcm", token: FCM, pairing: "pair-tag-0002" });
   push.offer({ notification: notification({ kind: "done", id }), seq: 10 }, everyone);
   await push.flush();
-  expect(relay.sends().map(call => call.body.collapseId)).toEqual([`reply.${id}`, "openmaus.th_1.10"]);
+  expect(relay.sends().map(call => call.body.collapseId)).toEqual(["openmaus.th_1.10", "openmaus.th_1.10"]);
+  expect(relay.sends().map(call => call.preview)).toEqual([id, undefined]);
   expect(JSON.stringify(relay.sends())).not.toContain("PRIVATE");
 });
