@@ -42,7 +42,7 @@ Neither the keys nor the session token reach the browser. A MausBot server takes
 | The session ends, or the bot's server restarts | Gets a new session and tries once more |
 | The page is reloaded while the bot answers | Shows the conversation and keeps waiting |
 | The connection drops while sending | **Try again** sends the same request id, so the question cannot run twice |
-| The bot has no free place | Shows the question as being worked on while it waits. If it waited too long, or too many wait already, says the bot is busy: **Try again** sends it once more, under a new request id if the first one is used up |
+| The bot has no free place | Shows the question as being worked on for as long as the server lets it wait. After that, or when too many wait already, says the bot is busy: **Try again** sends it once more, under a new request id if the first one is used up. Server 0.1.217 does not let it wait, and the question fails |
 | The bot fails | Tells the user it could not answer, and prints the cause in this server's output |
 | The next question after a failure | Starts a new conversation, and says so, because a failed one cannot be continued |
 
@@ -53,6 +53,6 @@ Neither the keys nor the session token reach the browser. A MausBot server takes
 - **Ids.** The ids of users and records go to the bot's server. They are text of up to 128 letters, digits and `_ . : @ / -`, and start with a letter, a digit or `_`. Use the ids from your database: an address such as `asha+work@example.com` is refused, and can change.
 - **Store conversations in your database.** The example keeps them in memory, so they are gone when it stops. The bot's server returns replies, not the questions.
 - **Move the keys to your secret manager** and never commit the file.
-- **Limit each user.** One bot starts 10 answers a minute for all its users together, and after that the page says it is busy. Without a limit of your own, one user can use them all up.
+- **Limit each user.** Every answer costs you AI usage. Up to version 0.1.217 a bot also starts only 10 answers a minute for all its users together: one user can use them all up, and the page tells the others that it is busy.
 
 To listen on another address once your own sign-in is in place, set `HOST`, and put HTTPS in front of it.
