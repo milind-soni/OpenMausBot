@@ -23,6 +23,20 @@ describe("models", () => {
     expect(await models("opnai")).toEqual({ code: 7, out: "error: this server has no engine named opnai\nhint: openmausbot models lists them" });
   });
 
+  it("prints claudeApi's names for `models claude` when only that engine can run", async () => {
+    const claude = { instanceId: "claude", access: "subscription", snapshot: { state: "available", authenticated: false }, models: { default: "c-1", options: [{ id: "c-1" }] } };
+    const api = { ...claude, instanceId: "claudeApi", access: "api", snapshot: { state: "available", authenticated: true } };
+    instances.push(claude, api);
+    try {
+      expect((await models("claude")).out).toBe("claudeApi/c-1 · default");
+      claude.snapshot.authenticated = true;
+      expect((await models("claude")).out).toBe("claude/c-1 · default");
+      claude.snapshot.authenticated = false;
+      api.snapshot.authenticated = false;
+      expect((await models("claude")).out).toBe("claude/c-1 · default");
+    } finally { instances.splice(-2); }
+  });
+
   it("shows a refused key in the list of engines, which used to say available", async () => {
     expect((await models()).out).toBe("openai · key refused · default gpt-5 · 2 models\nopenaiCompat · available · 0 models");
   });

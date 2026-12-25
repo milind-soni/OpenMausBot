@@ -1174,6 +1174,7 @@ out=""
 force=""
 keys=""
 bot=""
+json=""
 tenant=TENANT
 if [ "${1:-}" = platform ]; then
   position=0
@@ -1192,6 +1193,7 @@ if [ "${1:-}" = platform ]; then
       --tenant) next=tenant ;;
       --tenant=*) tenant=${arg#--tenant=} ;;
       --force) force=yes ;;
+      --json) json=yes ;;
       --help | -h) keys="" ;;
       --name | --model | --title | --instructions | --url | --token | --timeout | --config) next=value ;;
       -*) ;;
@@ -1212,32 +1214,56 @@ if [ -n "$keys" ]; then
   if { [ -e "$out" ] || [ -L "$out" ]; } && [ -z "$force" ]; then refuse "$out already exists" "pass --force to replace it"; fi
   umask 077
   partial=$(mktemp "$out.XXXXXX")
-  # An error can come out here too, as JSON, so only a line that names a key counts.
-  has_keys() {
-    while IFS= read -r line; do case "$line" in *'"key"'*) return 0 ;; esac; done <"$partial"
+  # Room for the keys now, not once they are issued: they are shown nowhere else.
+  if ! printf '%4096s' '' >"$partial" 2>/dev/null; then
+    rm -f "$partial"
+    refuse "$out cannot be written" "free some disk space, then run this again"
+  fi
+  says() {
+    while IFS= read -r line || [ -n "$line" ]; do case "$line" in *"$1"*) return 0 ;; esac; done <"$partial"
     return 1
   }
-  # Keys that came out are kept however this ends: the command goes on after issuing them, to send a test message, and
-  # stopping it there must not lose them.
+  # All of them: the last key, then the end of the JSON. An error can come out here too, as JSON.
+  has_keys() {
+    last=""
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in *'"monitorKey": "'*'"') last=yes ;; "}") [ -z "$last" ] || return 0 ;; esac
+    done <"$partial"
+    return 1
+  }
+  # Keys that came out are kept however this ends (OMB_KEYS_KEPT below says so): the command goes on after issuing them,
+  # to send a test message. With --json its result is on standard error, so nothing is added to it.
+  ended=""
   keep() {
-    if ! has_keys; then rm -f "$partial"; return 0; fi
-    mv -f "$partial" "$out"
-    echo "The new keys are in $out, which only its owner can read." >&2
+    code=$?
+    if has_keys; then
+      mv -f "$partial" "$out" || { echo "error: the new keys are in $partial: they could not be moved to $out" >&2; exit 1; }
+      if [ -z "$json" ] || [ "$code" != 0 ]; then echo "The new keys are in $out, which only its owner can read." >&2; fi
+      return 0
+    fi
+    why=""
+    if says '"botId"'; then why="only a part came out of the server's container"
+    elif [ -n "$ended" ]; then why="none came out of the server's container"
+    elif ! printf '%4096s' '' >>"$partial" 2>/dev/null; then why="there is no room left on the disk"
+    elif [ -n "$json" ]; then
+      while IFS= read -r line; do case "$line" in *[!\ ]*) printf '%s\n' "$line" >&2 ;; esac; done <"$partial"
+    fi
+    rm -f "$partial"
+    [ -n "$why" ] || return 0
+    echo "error: the new keys could not be saved to $out: $why" >&2
+    echo "hint: issue new ones with: sudo $here/openmausbot platform rotate $bot --tenant $tenant --out FILE" >&2
   }
   trap keep EXIT
   trap 'exit 130' HUP INT TERM
   cd "$here"
-  docker compose exec -T omb openmausbot "$@" >"$partial"
-  if ! has_keys; then
-    echo "error: the new keys could not be saved to $out: none came out of the server's container" >&2
-    echo "hint: issue new ones with: sudo $here/openmausbot platform rotate $bot --tenant $tenant --out FILE" >&2
-    exit 1
-  fi
+  docker compose exec -T -e OMB_KEYS_KEPT=1 -e "OMB_HOST_COMMAND=sudo $here/openmausbot" omb openmausbot "$@" >"$partial"
+  ended=yes
+  has_keys || exit 1
   exit 0
 fi
 cd "$here"
-if [ -t 0 ] && [ -t 1 ]; then exec docker compose exec omb openmausbot "$@"; fi
-exec docker compose exec -T omb openmausbot "$@"
+if [ -t 0 ] && [ -t 1 ]; then exec docker compose exec -e "OMB_HOST_COMMAND=sudo $here/openmausbot" omb openmausbot "$@"; fi
+exec docker compose exec -T -e "OMB_HOST_COMMAND=sudo $here/openmausbot" omb openmausbot "$@"
 COMMAND
 }
 

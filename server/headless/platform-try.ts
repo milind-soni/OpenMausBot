@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 type Rec = Record<string, any>;
 
 export interface TryResult {
-  status: "completed" | "failed" | "operator_required" | "no_reply" | "refused" | "unreachable";
+  status: "completed" | "failed" | "operator_required" | "no_reply" | "refused" | "unreachable" | "skipped";
   reply?: string;
   /** The run's failure code (server/platform/failure.ts), or the route's own refusal. */
   failure?: string;
@@ -79,11 +79,14 @@ export async function tryBot(issued: { endpoint: string; tenant: string; key: st
   }
 }
 
+/** `instead`: another engine's INSTANCE/MODEL that works here when the bot's own does not. */
+type At = { botId: string; instanceId?: string; instead?: string; endpoint: string };
+
 /** Every code server/platform/failure.ts sends, in words, with what to do. */
-function whyFailed(failure: string | undefined, botId: string, instanceId: string | undefined): string {
+function whyFailed(failure: string | undefined, { botId, instanceId, instead }: At): string {
   const engine = instanceId ?? "its AI";
   switch (failure) {
-    case "engine_auth": return `the AI provider refused the key or the sign-in, or there is none. Give ${engine} a working key: openmausbot help engine set (add --rotate to replace a key)`;
+    case "engine_auth": return instead ? `${engine} has no sign-in that works, but this server's Claude key works for another engine. Use that: openmausbot set-model ${botId} --model ${instead}` : `the AI provider refused the key or the sign-in, or there is none. Give ${engine} a working key: openmausbot help engine set (add --rotate to replace a key)`;
     case "engine_missing": return `${engine}'s program is not installed on this server. Install it with engine set … --install: openmausbot help engine set`;
     case "model_unknown": return `there is no such model, or your AI account can't use it. Pick another: openmausbot models${instanceId ? ` ${instanceId}` : ""}, then openmausbot set-model ${botId} --model INSTANCE/MODEL`;
     case "provider_limit": return "a limit at the AI provider was reached, or its credit ran out. Check your account there";
@@ -93,16 +96,17 @@ function whyFailed(failure: string | undefined, botId: string, instanceId: strin
 }
 
 /** What the command prints about the test, in plain lines. */
-export function tryLines(result: TryResult, at: { botId: string; instanceId?: string; endpoint: string }): string[] {
+export function tryLines(result: TryResult, at: At): string[] {
   const origin = new URL(at.endpoint).origin;
   const kept = "The bot and its keys are saved.";
   const lines = {
     completed: () => [`Test message: the bot replied "${(result.reply ?? "").replace(/\s+/g, " ").trim().slice(0, 300)}"`],
-    failed: () => [`warning: the test message failed (${result.failure}): ${whyFailed(result.failure, at.botId, at.instanceId)}. ${kept}`],
+    failed: () => [`warning: the test message failed (${result.failure}): ${whyFailed(result.failure, at)}. ${kept}`],
     operator_required: () => [`warning: the bot asked a question instead of replying to the test message: answer it in the MausBot app. ${kept}`],
     no_reply: () => [`warning: no reply to the test message yet. It may still come: look at the bot in the MausBot app. ${kept}`],
     refused: () => [`warning: the server did not take the test message${result.failure ? ` (${result.failure})` : ""}. ${kept}`],
     unreachable: () => [`warning: no test message was sent, because ${origin} did not answer from this server. Check that address from another computer. ${kept}`],
+    skipped: () => ["No test message was sent, because the keys went to standard output. On a server made by the installer, run its install command again: that updates the openmausbot command, which then sends one."],
   }[result.status]();
   if (result.via === "loopback") lines.push(`warning: this server could not reach its own address, ${origin}, so the test went through this machine instead. Check that address from another computer.`);
   return lines;

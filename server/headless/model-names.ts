@@ -8,6 +8,15 @@ export function engineState(instance: Rec): string {
   return instance.access === "api" ? "key refused" : "not signed in";
 }
 
+const ready = (instance: Rec | undefined) => instance?.enabled !== false && instance?.snapshot?.state === "available" && instance.snapshot.authenticated !== false;
+
+/** `claudeApi` for `claude`, when only the first can run: a server whose Claude key was saved with --only-claude-api. */
+export function readyInstead(instances: readonly Rec[], instanceId: string): "claudeApi" | undefined {
+  if (instanceId !== "claude") return undefined;
+  const named = (id: string) => instances.find((item) => item.instanceId === id);
+  return !ready(named("claude")) && ready(named("claudeApi")) ? "claudeApi" : undefined;
+}
+
 export function modelIds(instance: Rec | undefined): string[] {
   const options: unknown = instance?.models?.options;
   return Array.isArray(options) ? options.map((option: Rec) => option?.id).filter((id): id is string => typeof id === "string" && id !== "") : [];

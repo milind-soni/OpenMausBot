@@ -1,10 +1,12 @@
 import "../testing/scrub-ambient-omb-env.ts";
 
+import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -12,6 +14,7 @@ import type { HeadlessIo } from "./output.ts";
 import { runHeadless } from "./main.ts";
 import type { TryResult } from "./platform-try.ts";
 
+const CLI = fileURLToPath(new URL("../openmausbot.ts", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "omb-platform-cli-"));
 let server: Server;
 let origin: string;
@@ -91,11 +94,11 @@ afterAll(async () => {
   await removeTempDir(dir);
 });
 
-const run = async (argv: string[]) => {
+const run = async (argv: string[], env: NodeJS.ProcessEnv = {}) => {
   const out: string[] = [];
   const err: string[] = [];
   const io: HeadlessIo = { out: (text) => out.push(text), err: (text) => err.push(text), readStdin: async () => "" };
-  const code = await runHeadless([...argv, "--url", origin], { io, env: {}, tryBot: async (issued, serverUrl) => {
+  const code = await runHeadless([...argv, "--url", origin], { io, env, tryBot: async (issued, serverUrl) => {
     tries.push({ endpoint: issued.endpoint, key: issued.key, serverUrl });
     if (tried instanceof Error) throw tried;
     return tried;
@@ -233,7 +236,7 @@ describe("platform provision's test message", () => {
     expect(made.code).toBe(0);
     expect(tries).toEqual([{ endpoint: "https://maus.example.test/hooks/platform/v1/north-sales", key: KEYS.key, serverUrl: origin }]);
     expect(made.out).toContain('Test message: the bot replied "Hello."');
-    expect(made.err).toEqual(["Sending the bot one test message. This can take a minute."]);
+    expect(made.err).toEqual([expect.stringMatching(/^Sending the bot one test message\. /)]);
     bots.clear();
     const json = await provision("--out", keysFile("k.json"), "--json");
     expect(JSON.parse(json.out.join("\n")).test).toEqual({ status: "completed", via: "public", reply: "Hello." });
@@ -261,6 +264,52 @@ describe("platform provision's test message", () => {
       expect(calls.some((call) => call.startsWith("DELETE") || call.includes('"enabled":false'))).toBe(false);
     }
   });
+
+  it("with the keys on standard output, sends it only for a caller that keeps them as they arrive", async () => {
+    // The installer's command of 0.1.217 and older loses the keys when it is stopped during the test.
+    const old = await provision("--out", "-");
+    expect(old.code).toBe(0);
+    expect(tries).toEqual([]);
+    expect(old.all).toContain("No test message was sent, because the keys went to standard output. On a server made by the installer, run its install command again");
+    bots.clear();
+    expect(JSON.parse((await provision("--out", "-", "--json")).err.join("\n")).test).toEqual({ status: "skipped" });
+    bots.clear();
+    const kept = await run(["platform", "provision", "north-sales", "--tenant", "north", "--name", "Piper", "--out", "-"], { OMB_KEYS_KEPT: "1" });
+    expect(tries.length).toBe(1);
+    expect(kept.err[0]).toBe("Sending the bot one test message. This can take a minute; if you stop it, the keys are still saved.");
+    bots.clear();
+    const file = keysFile("k.json");
+    expect((await provision("--out", file)).err[0]).toBe(`Sending the bot one test message. This can take a minute; the keys are already saved in ${file}.`);
+  });
+
+  it("names the command as it is typed on this machine, when the installer's command says how", async () => {
+    tried = { status: "failed", failure: "engine_auth", via: "public" };
+    const env = { OMB_HOST_COMMAND: "sudo /opt/openmausbot/openmausbot" };
+    const args = ["platform", "provision", "north-sales", "--tenant", "north", "--name", "Piper", "--out"];
+    const failed = await run([...args, keysFile("k.json")], env);
+    expect(failed.all).toContain("a working key: sudo /opt/openmausbot/openmausbot help engine set (add");
+    expect((await run([...args, keysFile("k.json")], env)).all).toContain("with: sudo /opt/openmausbot/openmausbot platform install north-sales");
+  });
+
+  it("says to use the Claude engine that works, when the server's Claude key is only for that one", async () => {
+    engineReady = false;
+    tried = { status: "failed", failure: "engine_auth", via: "public" };
+    others = [{ instanceId: "claudeApi", access: "api", capabilities: { guestTurns: true }, models: { default: "c-2", options: [{ id: "c-2" }] }, snapshot: { state: "available" } }];
+    const made = await provision("--out", keysFile("k.json"));
+    expect(made.all).toContain("the test message failed (engine_auth): claude has no sign-in that works, but this server's Claude key works for another engine. Use that: openmausbot set-model north-sales --model claudeApi/c-2");
+  });
+
+  it.skipIf(process.platform === "win32")("names the command that issues new keys when standard output is gone", async () => {
+    const child = spawn(process.execPath, ["--experimental-strip-types", CLI, "platform", "provision", "north-sales", "--tenant", "north", "--name", "Piper", "--out", "-", "--url", origin],
+      { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, OMB_KEYS_KEPT: "1" } });
+    child.stdout.destroy();
+    let said = "";
+    child.stderr.on("data", (chunk) => { said += chunk; });
+    const ended = await new Promise((done) => child.on("close", done));
+    expect(said).toContain("error: the new keys for north-sales could not be written to standard output (EPIPE), so they are lost");
+    expect(said).toContain("hint: issue new ones with: openmausbot platform rotate north-sales --tenant north --out FILE");
+    expect(ended).toBe(1);
+  }, 60_000);
 
   it("says a reply came instead of repeating that the engine is not ready", async () => {
     engineReady = false;

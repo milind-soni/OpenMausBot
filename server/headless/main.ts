@@ -142,6 +142,8 @@ openmausbot computers sleep BOT            put it to sleep; it wakes when the bo
   The key is never printed. One already set is kept unless --rotate. A new key is tried at its provider first and is not
   saved when the provider refuses it; --no-check saves it anyway. --install installs the engine's
   command if it is not running already, so a script can run this on every start.
+  With the command of a server made by the installer, send the key in: --key-file /dev/stdin < key.txt. It runs in a
+  container, which sees neither your files nor your variables.
   claude: the key runs every Claude bot; --only-claude-api keeps it to "Claude (API key)" bots.`,
   "engine list": "openmausbot engine list\n  The engines, whether each is ready, and which keys are set (never their values).",
   connect: `openmausbot connect [URL] [--code CODE] --out FILE [--label NAME] [--client] [--force]
@@ -168,7 +170,8 @@ openmausbot platform disable BOT --tenant TENANT
   provision makes bot BOT (an id of 8 to 128 letters, digits, - or _) for admins only, with no computer, apps or MCP
   servers, and installs it for TENANT; if the installation is refused, the bot is removed again. Then it sends the bot one
   short test message with the new key and prints the reply, or what to fix; --no-test leaves that out. A failed test
-  changes nothing: the bot and its keys stay, and the exit code is 0. install does the same, without the test, for a bot
+  changes nothing: the bot and its keys stay, and the exit code is 0. With --out - it is sent only when OMB_KEYS_KEPT=1
+  says the keys are kept as they arrive. install does the same, without the test, for a bot
   you already have. rotate issues new keys and ends the old ones; recover issues them after a restore.
   The keys (key, workerKey, monitorKey, endpoint) go to FILE, which only you can read; FILE is opened before the server is
   asked, so one that cannot be written changes nothing. --out - sends them to standard output instead, which must not be
@@ -273,7 +276,7 @@ export async function runHeadless(argv: readonly string[], options: HeadlessOpti
     return outcome.exitCode;
   } catch (error) {
     const reported = error instanceof HeadlessError ? error : await explain(error);
-    new Output(io, { json }).error(reported);
+    new Output(io, { json }).error(reported, options.env ?? process.env);
     return reported.exitCode;
   } finally {
     process.removeListener("SIGINT", onSignal);

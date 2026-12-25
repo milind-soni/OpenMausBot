@@ -2,7 +2,7 @@
 import { EXIT, flag, HeadlessError, parseCount, parseDuration, requiredFlag, usageError } from "./args.ts";
 import { conversationFor, conversationTitle, newSendId, readMessage, resolveTarget, type Target, type VerbContext, type VerbOutcome } from "./context.ts";
 import { ENGINE_KINDS } from "./engine.ts";
-import { engineState, modelIds } from "./model-names.ts";
+import { engineState, modelIds, readyInstead } from "./model-names.ts";
 import { oneLine, shortId } from "./output.ts";
 import { stopConversation } from "./run.ts";
 
@@ -103,7 +103,8 @@ export async function doctor(ctx: VerbContext): Promise<VerbOutcome> {
 
 /** `models ENGINE`: its model names, one a line, ready for --model. */
 function modelsOf(instances: Rec[], wanted: string): VerbOutcome {
-  const name = ENGINE_KINDS[wanted]?.instance ?? wanted;
+  const kind = ENGINE_KINDS[wanted];
+  const name = readyInstead(instances, kind?.instance ?? wanted) ?? kind?.instance ?? wanted;
   const instance = instances.find((item) => item.instanceId === name);
   if (!instance) throw new HeadlessError(`this server has no engine named ${wanted}`, EXIT.notFound, "openmausbot models lists them");
   const ids = modelIds(instance);

@@ -97,5 +97,7 @@ describe("what it says", () => {
     const said = Object.keys(words).map((failure) => tryLines({ status: "failed", failure, via: "public" }, at)[0]!);
     expect(new Set(said.map((text) => text.replace(/\([a-z_]+\)/, ""))).size).toBe(6);
     for (const text of said) expect(text).toMatch(/^warning: the test message failed .* The bot and its keys are saved\.$/);
+    expect(tryLines({ status: "failed", failure: "engine_auth", via: "public" }, { ...at, instanceId: "claude", instead: "claudeApi/c-1" })[0])
+      .toContain("Use that: openmausbot set-model north-sales --model claudeApi/c-1. The bot and its keys are saved.");
   });
 });
