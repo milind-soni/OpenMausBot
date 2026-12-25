@@ -47,12 +47,14 @@ Each user (`subject`) can send a bot ten new messages a minute, and a bot takes 
 
 ## How many chat pages can be open
 
-An open chat page keeps one request waiting for news (`watch`, or `events` with `wait`). Up to 1,024 of them can wait at one bot, and 4,096 on one server. Your backend's and workers' requests have as many places of their own, so open pages never hold up approved work.
+An open chat page keeps one request waiting for news (`watch`, or `events` with `wait`). Up to 1,024 of them can wait at one bot, and 4,096 on one server. The server's last 512 places are only for bots with fewer than 64 pages, so a few busy bots never shut out the others. Your backend's and workers' requests have as many places of their own, so open pages never hold up approved work.
 
 - One more is refused with 429 `watch_limit`, and `Retry-After` says 5 seconds. The page misses nothing: without a place, `events` still answers at once when there is something new. A page that asks again every few seconds shows the answer a little later.
+- A backend that passes the news on to its pages itself needs one `watch` for each bot, not one for each page. Every change wakes all of a key's requests, and a key may make 6,000 a minute.
 - On a server with 2 CPUs and 4 GB of memory that answered 60 messages a minute, 1,000 open pages took 80 MB of memory and no measurable CPU time. 4,000 took 170 MB and 9% of one CPU. Answers came as fast as without them.
-- A proxy in front needs memory and two connections for each page. With the repository's Caddyfile settings, Caddy took 130 MB for 1,000 pages and 460 MB for 4,000. nginx allows each worker process 512 connections, or 768 on Debian and Ubuntu, and turns further pages away: raise `worker_connections`.
-- A page needs a session, and a session stays until it ends or you revoke it, also when the page is gone. A bot holds 4,096 of them and a server 16,384. One more is refused with 429 `session_limit`. Open one for each page, not one for each call.
+- A proxy in front needs memory and two connections for each page. With the repository's Caddyfile settings, Caddy took 130 MB for 1,000 pages and 460 MB for 4,000. nginx allows each worker process 512 connections, or 768 on Debian and Ubuntu, and turns further pages away: raise `worker_connections`. A machine made from `deploy/fly/fly.toml` takes 250 connections in all, your team's own among them.
+- Every open page counts as an open file of the server, so the hard limit for those (`ulimit -Hn`) must be above the number of pages.
+- A page needs a session, and a session stays until it ends or you revoke it, also when the page is gone. A bot holds 4,096 of them and a server 16,384, the last 2,048 only for bots with fewer than 256. One more is refused with 429 `session_limit`. So open one for each page, not one for each call, and only when the visitor opens the chat, not when the web page loads. With sessions of 5 minutes a bot takes about 800 new visitors a minute, with 15 minutes about 270.
 
 Older servers let 64 requests wait at one bot and 512 in all, your backend's and workers' among them. With 64 pages open there, a worker's `run` ends with 429 `watch_limit` and approved work stays undone. They hold 1,024 sessions of a bot.
 
