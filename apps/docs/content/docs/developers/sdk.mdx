@@ -122,10 +122,10 @@ const next = await chat.send(
 );
 ```
 
-Read the answer the same way as before, with `chat.watch()` and `chat.get(next.id)`.
+Read the answer the same way as before, with `chat.watch()` and `chat.get(next.id)`. When your server restarts, for example to update, `chat.watch()` ends with `401`: open a new session, and call `watch` with the last `cursor` you saw.
 
-- **A session sees nothing else**, and ends after 5 minutes. `ttlSeconds` can make that 15.
-- **`parentId`** continues a conversation from its last finished message.
+- **A session sees nothing else**, and ends after 5 minutes. `ttlSeconds` can make that 15. Open it when the visitor opens the chat, not with every web page.
+- **`parentId`** continues a conversation from its last message, also when that one `failed` or was `cancelled`. After `busy`, use the message before it, because the bot never got this one.
 - **`idempotencyKey`** is your own ID for the request. Send the same one again with the same request after a lost connection, and the bot isn’t asked twice.
 - **Browsers can’t call MausBot directly.** Pass the requests through your backend.
 
@@ -183,6 +183,7 @@ await worker.run(AbortSignal.timeout(60_000), ({ state }) => console.log(state))
 ```
 
 - **`version`** is the version of your record. If the booking changed since, `authorize` says no and nothing happens.
+- **Keep the worker running.** `run` can end with an error when your MausBot server restarts, for example to update. Let systemd, Docker or your host start the worker again: it goes on with what is open.
 - **Nothing runs twice.** If the worker stops halfway, the action stays `uncertain` until your `lookup` handler finds the receipt, or you call `finish`.
 - **Keep the request with its key.** The same `idempotencyKey` with a changed request, even a new `expiresAt`, is refused with `409`. To run this file again, change the key.
 - **Wait for something first** with `wait: { event: "class.cancelled" }`, then `publish({ runId, event }, { idempotencyKey })`. Waiting uses no AI.
