@@ -1917,7 +1917,16 @@ CSV export gain a **billable** column next to the provider's cost. For an
 engine that reports no cost, a price you set for that exact model also
 replaces the list price in its estimate; `default` is used only for models
 the list does not know. Both are plain settings in `config.json` (`budgets`,
-`billing`) and through `PUT /api/config`.
+`billing`) and through `PUT /api/config`. `billing.currency` is a three-letter
+code such as `INR`; without it, your prices are in US dollars.
+
+Costs, the spend limit and the usage caps are in US dollars. So sell prices
+in another currency only fill the billable column: estimates keep to the list
+prices, and a model that is not in the list is unpriced and not counted. If
+you use such a model, set a [token cap](usage-caps.md) as well. The same goes
+for a `billing.currency` in `config.json` that is no such code, also a blank
+one or `null`: Settings asks for the currency, and until you save one the
+usage API reports it as `XXX`, the code for no currency.
 
 ## A bot that also runs outside the server
 
