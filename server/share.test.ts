@@ -467,3 +467,16 @@ describe("the share tool", () => {
     expect(importSource({ files: { "bot.md": "x" } })).toEqual({ files: { "bot.md": "x" } });
   });
 });
+
+describe("saving a template into a folder", () => {
+  it("never writes through a link already inside the chosen folder", () => {
+    const { share } = host();
+    const made = share.export({ scope: "bot", bot: clean() }, [routine]);
+    const { slug } = share.files(made.card.id);
+    const target = scratch(), outside = scratch();
+    mkdirSync(join(target, slug), { recursive: true });
+    symlinkSync(outside, join(target, slug, "skills"), "junction");
+    expect(() => share.saveTo(made.card.id, target)).toThrow(/link/i);
+    expect(existsSync(join(outside, "triage", "SKILL.md"))).toBe(false);
+  });
+});
