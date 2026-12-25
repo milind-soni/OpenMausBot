@@ -12,6 +12,10 @@ const onlyNull = (value) => value === null;
 const any = () => true;
 const oneOf = (...choices) => (value) => choices.includes(value);
 /** A provider and model for an image slot, or null for none: never an address or a key. */
+/** Exactly one `name: value` pair of strings: one OpenCode provider key per body, "" removing it. */
+const onePair = (value) => isRecord(value) && Object.keys(value).length === 1 && Object.values(value).every(text);
+const deciderJobs = (value) => isRecord(value) && Object.keys(value).length > 0
+  && Object.entries(value).every(([job, on]) => ["roomRouting", "inboxTriage", "turnEffort", "meetingRouting"].includes(job) && bool(on));
 const imageSlot = (value) => value === null || (isRecord(value) && Object.keys(value).every((field) => field === "provider" || field === "model"));
 
 /** The settings a paired phone may write with `PUT /api/config`, as `section: { field: check }`. One body stays inside
@@ -19,11 +23,23 @@ const imageSlot = (value) => value === null || (isRecord(value) && Object.keys(v
 export const PHONE_CONFIG = Object.freeze({
   profile: { set: "profile", fields: { avatarUrl: text, aboutMe: text } },
   privacy: { set: "switches", fields: { offTheGrid: bool, usageData: bool, dailyCheckin: bool } },
-  features: { set: "switches", fields: { skillBurger: bool, threadTabs: bool, suggestedReplies: bool, skillsLibrary: bool, promotions: bool } },
+  features: { set: "switches", fields: { skillBurger: bool, threadTabs: bool, suggestedReplies: bool, skillsLibrary: bool, promotions: bool, continueAfterLimit: bool } },
   // `provider` only as null, which puts Automatic back: a choice reaches only an address the computer already holds.
   imageGen: { set: "media", fields: { primary: imageSlot, fallback: imageSlot, provider: onlyNull, maxPerTurn: any, complexity: any } },
   videoGen: { set: "media", fields: { provider: any, model: any, maxPerTurn: any, dailyUsd: any } },
   hindsight: { set: "hindsight", fields: { enabled: bool } },
+  // The backup model passes the desktop's own model check (checkedModelSelection) on the harness.
+  automaticRecovery: { set: "recovery", fields: { enabled: bool, backup: isRecord } },
+  // Security: the addresses (customBaseUrl, baseUrl, openrouterBaseUrl, workersAiBaseUrl) and the custom gateway's model
+  // and protocol stay on the computer; a choice reaches only an address it already holds. "off" has no control on the
+  // desktop either. deciderSavePatch has the last word.
+  decider: { set: "decider", fields: {
+    enabled: bool, provider: oneOf("jev", "openrouter", "custom"), openrouterModel: text, openrouterApi: oneOf("chat", "decisions"),
+    workersAiAccountId: text, jobs: deciderJobs,
+  } },
+  // A key OpenCode reads by its env name: the desktop saves these through this same config write, and
+  // mergeOpenCodeProviderKeys refuses a name it keeps for itself.
+  opencodeGo: { set: "opencodeKeys", fields: { providerKeys: onePair } },
 });
 
 /** The API keys a paired phone may save, by config path. `credential`: the desktop's credential:set name for it.
@@ -45,6 +61,11 @@ export const PHONE_KEYS = Object.freeze({
   "xai.key": { credential: "xaiApiKey" },
   "deepseek.key": { credential: "deepseekApiKey" },
   "opencodeGo.apiKey": { credential: "opencodeGoApiKey" },
+  "decider.key": { credential: "jevApiKey" },
+  "decider.openrouterKey": { credential: "openrouterDeciderKey" },
+  "decider.workersAiToken": { credential: "workersAiToken" },
+  // The custom gateway's address is the one the computer saved; a phone never names one.
+  "decider.customKey": { credential: "customDeciderKey" },
   // Security: the address comes only with the key that goes there, so a saved key never follows an address a phone chose.
   "openaiCompat.key": { credential: "openaiCompatApiKey", with: { url: "string", model: "string" } },
 });

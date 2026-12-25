@@ -31,6 +31,7 @@ const FIELDS = [
   "skillBurger", "threadTabs", "suggestedReplies", "skillsLibrary", "promotions", "pointAndAsk", "phonePush", "continueAfterLimit",
   "roomMemoryCapture", "skillAuthoring",
   "primary", "fallback", "provider", "maxPerTurn", "complexity", "dailyUsd", "voice", "playbackRate", "admins",
+  "backup", "openrouterModel", "openrouterApi", "workersAiAccountId", "jobs", "customBaseUrl", "customModel", "customApi", "openrouterBaseUrl", "workersAiBaseUrl",
   "toString", "__proto__", "constructor", "Key", "key ",
 ];
 const VALUES: unknown[] = [
@@ -55,6 +56,10 @@ const ENTRIES: unknown[] = [
   { primary: null, provider: null, fallback: { provider: "custom", model: "m" }, maxPerTurn: 3, complexity: "low" },
   { provider: "xai", model: "m", maxPerTurn: 4, dailyUsd: 10 }, { provider: null, model: null }, { primary: { provider: "a" }, key: "k" },
   { primary: { provider: "a", model: "m", url: HTTPS } }, { primary: [] }, { fallback: "openai" }, { maxPerTurn: 2, customUrl: HTTPS },
+  { enabled: true, backup: { instanceId: "codex", model: "m" } }, { enabled: false }, { backup: "codex" },
+  { provider: "openrouter", openrouterModel: "a/b", openrouterApi: "decisions" }, { jobs: { roomRouting: true, meetingRouting: false } }, { jobs: { roomRouting: "on" } },
+  { jobs: { evil: true } }, { workersAiAccountId: "0123456789abcdef0123456789abcdef" }, { provider: "custom", customBaseUrl: HTTPS }, { customKey: "k" },
+  { workersAiToken: "k" }, { openrouterKey: "k" }, { providerKeys: { VENICE_API_KEY: "k" } }, { providerKeys: { A_KEY: "a", B_KEY: "b" } }, { providerKeys: { OMB_X_KEY: 5 } },
 ];
 /** One of each kind of write, allowed and not, to combine across sections. */
 const SEEDS: Array<[string, unknown]> = [
@@ -64,7 +69,8 @@ const SEEDS: Array<[string, unknown]> = [
   ["profile", { aboutMe: "x" }], ["profile", { name: "n" }], ["profile", {}], ["privacy", { usageData: false }], ["privacy", { usageData: "no" }],
   ["features", { threadTabs: true }], ["features", { pointAndAsk: true }], ["imageGen", { maxPerTurn: 2 }], ["imageGen", { key: "k" }],
   ["imageGen", { provider: "custom" }], ["videoGen", { dailyUsd: 5 }], ["videoGen", { key: "k" }], ["tts", { key: "k" }], ["tts", { voice: "v" }],
-  ["decider", { key: "k" }], ["live", { key: "k" }], ["treg", { key: "k" }], ["signIn", { admins: ["a@b.c"] }], ["everyBotRules", "be kind"],
+  ["decider", { key: "k" }], ["decider", { enabled: true }], ["automaticRecovery", { enabled: false }], ["opencodeGo", { providerKeys: { A_KEY: "k" } }],
+  ["live", { key: "k" }], ["treg", { key: "k" }], ["signIn", { admins: ["a@b.c"] }], ["everyBotRules", "be kind"],
 ];
 
 const leaves = (fields: string[]) => SECTIONS.flatMap((section) => fields.flatMap((field) => VALUES.map((value) => own([[section, own([[field, value]])]]))));
