@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { decode } from "jpeg-js";
 import { afterEach, expect, it, vi } from "vitest";
@@ -59,6 +60,24 @@ it("a picture that takes too long to draw is given up, and its process is gone",
   const small = pictures(60_000, 1);
   expect(await copy(small, photo(10))).toBeNull();
   await vi.waitFor(() => expect(drawers[0]!.signalCode ?? drawers[0]!.exitCode).not.toBeNull());
+});
+
+it.skipIf(process.platform === "win32")("a drawing process too busy to notice does not outlive the server", async () => {
+  const server = `
+    const { smallPictures } = await import(${JSON.stringify(new URL("./small-pictures.ts", import.meta.url).href)});
+    const { noise, testPng } = await import(${JSON.stringify(new URL("../testing/test-pictures.ts", import.meta.url).href)});
+    const bytes = testPng(700, 500, (x, y) => [noise(x, y), noise(y, x), 90]);
+    void smallPictures.of(bytes.length, async () => bytes, 288);
+    while (!smallPictures.drawer) await new Promise((next) => setImmediate(next));
+    process.kill(smallPictures.drawer.pid, "SIGSTOP");
+    process.stdout.write(String(smallPictures.drawer.pid), () => process.exit());`;
+  const pid = Number(execFileSync(process.execPath, ["--input-type=module", "-e", server], { encoding: "utf8" }));
+  expect(pid).toBeGreaterThan(1);
+  try {
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 5_000, interval: 50 });
+  } finally {
+    try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+  }
 });
 
 it("the drawing process gets none of the server's environment", async () => {

@@ -81,6 +81,10 @@ export class SmallPictures {
     if (drawer?.kill("SIGKILL")) await once(drawer, "exit");
   }
 
+  stopDrawing(): void {
+    this.drawer?.kill("SIGKILL");
+  }
+
   private next(): void {
     if (this.current) return;
     clearTimeout(this.idle);
@@ -150,3 +154,4 @@ export class SmallPictures {
 }
 
 export const smallPictures = new SmallPictures();
+process.once("exit", () => smallPictures.stopDrawing());
