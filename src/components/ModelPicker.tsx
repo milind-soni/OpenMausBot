@@ -213,7 +213,7 @@ export function ModelPicker({
   contained?: boolean;
   label?: ReactNode;
   size?: "sm" | "md"; quiet?: boolean; /** The header's pill folds to its mark while a side panel narrows the chat. */ folded?: boolean; /** Simple mode's desktop header shows the model as words, with no pill. */ plain?: boolean;
-  /** Bot settings: a pick is the bot's own model (rooms and new threads run on it), even when `threadId` names the conversation it also moves. */ setsBotModel?: boolean;
+  /** A pick is the bot's own model (rooms and new threads run on it), even when `threadId` names the conversation it also moves. */ setsBotModel?: boolean;
 }) {
   const { dispatch: storeDispatch, refreshInstances, refreshModels: refreshInstanceModels } = useStoreActions(), state = useStoreSelector((s) => ({ instances: s.instances, modelVariantSessions: s.modelVariantSessions, profile: s.bots.find((candidate) => candidate.id === shown.id) }), sameFields);
   const usedInstances = useStoreSelector(usedInstanceIds, sameIds), warnedInstances = useStoreSelector(warnedInstanceIds, sameIds);
