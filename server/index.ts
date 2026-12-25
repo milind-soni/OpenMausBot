@@ -1348,9 +1348,9 @@ function operatorPrices(): SellPrices | null {
   return entitled("billing") && cfg.billing?.prices && Object.keys(cfg.billing.prices).length ? { prices: cfg.billing.prices, currency: cfg.billing.currency ?? "USD" } : null;
 }
 
-const postTurnHook = createPostTurnHook({ config: () => cfg.postTurnHook, offTheGrid: () => currentPrivacy().offTheGrid === true, log: (line) => console.warn(line) }); const attributeUsage = createUsageAttribution({ section: (botId) => store.bot(botId)?.section, threadTrigger: (threadId) => turnTriggers.get(threadId), routineWriter: (id) => { const key = cloudRoutineAuthors?.writer(id); return key ? teamOwners.people?.list().find((one) => personKey({ id: "", email: one.email }) === key)?.email : undefined; } }); const usageCapGate = createUsageCapGate({ dataDir: DATA_DIR, caps: () => cfg.usageCaps, botName: (botId) => store.bot(botId)?.name, language: () => appLanguage(), log: (line) => console.log(line), notice: (aboutBotId, title, body) => { const bot = store.bot(aboutBotId ?? "") ?? store.bots[0]; if (bot) broadcast({ kind: "notify", notification: logNotification(buildSpendNotification({ id: bot.id, name: bot.name }, bot.threadId, { title, body })) }, { adminOnly: true }); } }); const threadStanding = (botId: string, threadId: string): ThreadStanding => { const owner = directRequestOwners.get(threadId); return { unattended: isUnattended(botId, threadId), automation: owner?.automation, origin: owner?.origin?.kind }; }; const routineTriggerOf = (threadId: string) => { const run = activeRoutineRunForThread(threadId); return run ? run.triggerSource ?? (run.manual ? "manual" : "schedule") : undefined; }; function bookTurnUsage(row: Omit<UsageRow, "at" | "costSource">, tokensReported = true, notificationThreadId = row.threadId, trace = usageTrace.settle(row.threadId)): void {
+const postTurnHook = createPostTurnHook({ config: () => cfg.postTurnHook, offTheGrid: () => currentPrivacy().offTheGrid === true, log: (line) => console.warn(line) }); const usageAttribution = createUsageAttribution({ section: (botId) => store.bot(botId)?.section, tenant: (botId) => botApiManager.platform(botId)?.tenant, threadTrigger: (threadId) => turnTriggers.get(threadId), routineWriter: (id) => { const key = cloudRoutineAuthors?.writer(id); return key ? teamOwners.people?.list().find((one) => personKey({ id: "", email: one.email }) === key)?.email : undefined; } }); const usageCapGate = createUsageCapGate({ dataDir: DATA_DIR, caps: () => cfg.usageCaps, botName: (botId) => store.bot(botId)?.name, language: () => appLanguage(), log: (line) => console.log(line), notice: (aboutBotId, title, body) => { const bot = store.bot(aboutBotId ?? "") ?? store.bots[0]; if (bot) broadcast({ kind: "notify", notification: logNotification(buildSpendNotification({ id: bot.id, name: bot.name }, bot.threadId, { title, body })) }, { adminOnly: true }); } }); const threadStanding = (botId: string, threadId: string): ThreadStanding => { const owner = directRequestOwners.get(threadId); return { unattended: isUnattended(botId, threadId), automation: owner?.automation, origin: owner?.origin?.kind }; }; const routineTriggerOf = (threadId: string) => { const run = activeRoutineRunForThread(threadId); return run ? run.triggerSource ?? (run.manual ? "manual" : "schedule") : undefined; }; function bookTurnUsage(row: Omit<UsageRow, "at" | "costSource">, tokensReported = true, notificationThreadId = row.threadId, trace = usageTrace.settle(row.threadId)): void {
   const cost = tokensReported || row.costUsd !== null ? ledgerCost(row, operatorPrices()) : { costUsd: null };
-  const booked = attributeUsage({ ...row, ...cost, billing: row.billing ?? openCodeBilling(row) ?? registry.lastSnapshot(row.instanceId)?.billing, ...trace, at: new Date().toISOString() });
+  const booked = usageAttribution.booked({ ...row, ...cost, billing: row.billing ?? openCodeBilling(row) ?? registry.lastSnapshot(row.instanceId)?.billing, ...trace, at: new Date().toISOString() });
   // The append is async; noteSpend counts the row from memory until it lands, so the cap check sees it.
   const written = appendUsage(DATA_DIR, booked); noteSpend(DATA_DIR, booked, written); postTurnHook.settleWhen(written, usageRecordOf(booked));
   const state = spendState(cfg, DATA_DIR);
@@ -3970,7 +3970,6 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
         });
       }
       markInternalTurn(node.threadId);
-      usageTrace.expect(node.threadId, { node: node.id, ...(resumed ? { resumed } : {}) });
       if (resumed && !group) {
         const asking = coordinator.children(node.id).filter(child => child.question !== undefined);
         const settledFrom = [...new Set((asking.length ? asking : coordinator.children(node.id)).map(child => ownThreads.name(node, child) ?? store.bot(child.botId)?.name ?? "Teammate"))];
@@ -6157,7 +6156,7 @@ async function localVmInventoryPayload() {
   return { instances, maxInstances: localVmMaxInstances(cfg), available: true, problem: null };
 }
 
-const usageTrace = createTraceRecorder({ dataDir: DATA_DIR }); bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) usageTrace.observe(event); });
+const usageTrace = createTraceRecorder({ dataDir: DATA_DIR, began: ({ threadId, turnId, parent }) => usageAttribution.began({ botId: store.botByThread(threadId)?.id ?? groupSpeakers.get(threadId)?.botId, turnId, parent }) }); bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) usageTrace.observe(event); });
 bus.subscribe(createSubagentMessages(store, { repairInterrupted: true, ignore: shouldIgnoreProviderEvent, requestMessageId: (event) => outputRequestMessageId(event.threadId, event.turnId) }).onEvent);
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
@@ -8193,6 +8192,7 @@ async function beginTurn(
       if (strictResume && !(opts?.cardContinuation && continuingRoutine) && dispatchedConfig !== plannedConfig) dispatchContext = decideContext(dispatchedConfig);
       // Before sendTurn: an adapter may emit the whole turn before it resolves.
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
+      usageTrace.dispatching(threadId, opts?.coordination && { node: opts.coordination.id, resumed: opts.coordination.resumed });
       const clock = takesTurnClock(userTurnText) ? turnClockLine(Date.now(), hostTimeZone()) + nearLimitNote(runsOnOwnSubscription(instanceId) ? undefined : limitClock.limit(instanceId), engineName(instanceId), hostTimeZone()) : "";
       const shareNote = skillsHost.shareNote(bot, threadId, Boolean(privateWorkspace)), opensNoFiles = !worksInWorkspace || guestConfined || linkLimited;
       const startupRecovery = (opts?.automaticRecoveryIndex ?? 0) < startupBackups(liveBot ?? bot, cfg.automaticRecovery).length; const posted = unreadThreadPosts(store.activePath(threadId)); // post_to_thread messages left here since its last run
@@ -10070,6 +10070,7 @@ async function runClaimedGroupMemberTurn(
         window: roomWindow, tail: roomTail, wrap: (body) => withTurnClock(clock, withRecalled(roomRecalled, roomPick + attachmentsForBox(withAttachmentContents(body, !worksInWorkspace || roomGuestConfined || roomLinkLimited), cwd, { botId: readyBot.id, threadId }) + roomShareNote.text + devsReports.note(threadId, Boolean(integrations.agents)))),
       });
       if (allowlistOversized && appServersInScope(roomToolScope, integrations)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: noticeTool("chat.notice.appAllowlistOversized", { name: readyBot.name }, { ok: true }) });
+      usageTrace.dispatching(threadId, orchestration?.roomHandoffId ? { node: orchestration.roomHandoffId, resumed: orchestration.resumed } : triggerReply?.turnId ? { parent: { threadId, turnId: triggerReply.turnId } } : undefined);
       guardTurnDispatch(roomShareNote.after(instance.adapter.sendTurn(linkLimits.input(roomLinkSays, instance, {
         ...roomSession.send,
         threadId,
@@ -10192,7 +10193,7 @@ async function runClaimedGroupMemberTurn(
     return false;
   }
   const resent = orchestration || cardContinuation || oneTimeInputTaken || outcome !== "settled" || isCancelled?.() ? undefined : await roomLimits.resendOnce(threadId, bot, preparedApprovalMode, turnCompleted, roomSpeaker?.since ?? 0,
-    () => runGroupMemberTurn(groupId, threadId, bot.id, hop, spoken, undefined, onDispatchError, isCancelled, onProviderHandshakeStarted, onProviderHandshakeSettled, skillAuthoringClaim, undefined, operation)); if (resent !== undefined) return resent;
+    () => runGroupMemberTurn(groupId, threadId, bot.id, hop, spoken, undefined, onDispatchError, isCancelled, onProviderHandshakeStarted, onProviderHandshakeSettled, skillAuthoringClaim, undefined, operation, 0, triggerReply)); if (resent !== undefined) return resent;
 
   if (
     !orchestration &&
@@ -10226,7 +10227,7 @@ async function runClaimedGroupMemberTurn(
         onProviderHandshakeSettled,
         skillAuthoringClaim,
         undefined,
-        operation,
+        operation, 0, triggerReply,
       );
     } finally {
       summaryReasks.delete(reaskKey);
@@ -10274,7 +10275,6 @@ async function runClaimedGroupMemberTurn(
         if (verdict === "skip") { noteGroupTurn(spoken, next.id); continue; }
       }
       if (!reserveRoomReply(operation ?? spoken)) { roomMemberLock.release(next.id, threadId); break; }
-      if (providerTurnId) usageTrace.expect(threadId, { parent: { threadId, turnId: providerTurnId } });
       if (!(await runGroupMemberTurn(
         groupId, threadId, next.id, hop + 1,
         spoken,
@@ -12028,7 +12028,7 @@ ROUTES.push(createBrowserEvidenceRoutes({ evidence: browserEvidence.attach({ onC
 const loginRoutes = botLogins.routes((id) => Boolean(store.bot(id))); ROUTES.push(createLoginRoutes(loginRoutes), createVaultMaskedRoutes({ logins: loginRoutes, secrets: logins, reader: vaultReaders.viewer, scrubbers: heldSecretSources }), createVaultRoutes({ logins: loginRoutes, secrets: logins, linked: () => botLogins.linkedSecrets(), keys: mcpKeys, reader: vaultReaders.viewer }));
 const privateRecords = createPrivateRecords({ visibleFor: (auth) => visibleTo(viewerFor(auth)), botExists: (id) => Boolean(store.bot(id)), routine: (id) => routines?.routineHeld(id) }); const includedHosting = createIncludedHosting({ credential: () => hostingCredential(), dataDir: DATA_DIR, warn: (line) => console.warn(line) }), appPublisher = createAppPublisher({ hosting: includedHosting, botName: (id) => store.bot(id)?.name ?? "", botFolder: workspaceDir, home: homedir(), env: process.env }); ROUTES.push(createPublishedAppsRoutes({ visibleFor: (auth) => visibleTo(viewerFor(auth)), apps: createPublishedApps({ included: { hosting: includedHosting, publisher: appPublisher }, bots: () => store.bots, rooms: () => store.groups, messages: (threadId) => store.messagesFor(threadId), folders: (bot) => [...new Set([bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId)].flatMap((threadId) => liveRoots(threadId, bot.id) ?? []))], ownFolder: (botId, threadId) => join(TASK_WORKSPACES_DIR, botId, threadId), pages: () => publishedPages.store.list(), unpublishPage: (pageId) => publishedPages.publisher.unpublish({ pageId }), netlifyToken: (botId, auth, threadId) => savedNetlifyToken(logins, botId, CLOUD_TEAM && !threadId ? null : vaultReaders.turn(threadId ?? ""), auth.kind === "session" ? actorKey(auth) : null), ownChat: (auth, threadId) => auth.kind === "session" && teamHost.privateTo(threadId) === personKey(auth.session), home: homedir(), env: process.env }) })); ROUTES.push(createUsageRoutes({
   dataDir: DATA_DIR, prices: () => operatorPrices()?.prices ?? null,
-  budget: () => spendState(cfg, DATA_DIR), caps: (auth) => (auth.scopes.includes("admin") ? usageCapGate.view() : null), onPlan: (instanceId) => registry.lastSnapshot(instanceId)?.billing === "subscription",
+  budget: () => spendState(cfg, DATA_DIR), caps: (auth) => (auth.scopes.includes("admin") ? usageCapGate.view() : null), onPlan: (instanceId) => registry.lastSnapshot(instanceId)?.billing === "subscription", hasTenants: () => botApiManager.platformTenants().some(Boolean),
   currency: () => cfg.billing?.currency ?? "USD",
   recorder: usageTrace, messages: (threadId) => store.messagesFor(threadId), heldValues: () => heldSecrets.values(), liveBot: (threadId) => {
     const bot = store.botByThread(threadId) ?? store.bot(groupSpeakers.get(threadId)?.botId ?? "");

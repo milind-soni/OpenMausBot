@@ -20,7 +20,7 @@ import { TraceView } from "./usage/TraceView";
 import { LiveBadge, modelName } from "./usage/TraceWaterfall";
 import { UsageInsightsPanel, type InsightMetric } from "./usage/UsageInsights";
 
-export type UsageGroupBy = "bot" | "model" | "user" | "day" | "engine" | "routine" | "department";
+export type UsageGroupBy = "bot" | "model" | "user" | "day" | "engine" | "routine" | "department" | "customer";
 const OTHER_GROUPINGS: readonly UsageGroupBy[] = ["model", "user", "department", "day", "engine", "routine"];
 
 export interface UsageGroup {
@@ -71,6 +71,7 @@ const GROUP_LABEL_KEYS: Record<UsageGroupBy, LocaleKey> = {
   engine: "usage.history.byEngine",
   routine: "usage.history.byRoutine",
   department: "usage.history.byDepartment",
+  customer: "usage.history.byCustomer",
 };
 
 const PERIOD_LABEL_KEYS: Record<UsagePeriod, LocaleKey> = {
@@ -89,6 +90,7 @@ export function usageGroupLabel(groupBy: UsageGroupBy, group: Pick<UsageGroup, "
   if (group.key === "bot:private") return t("usage.history.privateBot");
   if (groupBy === "routine") return group.key === "manual" ? t("usage.history.notRoutine") : group.label;
   if (groupBy === "department") return group.label || t("usage.history.noDepartment");
+  if (groupBy === "customer") return group.label || t("usage.history.noCustomer");
   if (groupBy !== "user") return group.label;
   if (group.key === "owner") return t("usage.history.owner");
   if (group.key === "bot") return t("usage.history.botToBot");

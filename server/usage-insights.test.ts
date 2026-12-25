@@ -120,6 +120,46 @@ describe("summarizeInsights", () => {
   });
 });
 
+describe("insights by customer", () => {
+  const day = { from: "2026-11-03", to: "2026-11-03" };
+  const at = "2026-11-03T10:00:00Z";
+
+  it("is left out on a server without tenants, and empty on one whose tenants did nothing", () => {
+    expect(summarizeInsights([row(at)], day, "UTC")).not.toHaveProperty("customers");
+    expect(summarizeInsights([], day, "UTC", undefined, { customers: true }).customers).toEqual([]);
+  });
+
+  it("still names a customer removed since, and keeps work for none of them apart", () => {
+    const { customers } = summarizeInsights([row(at, { tenant: "north" }), row(at, { tenant: "north" }), row(at)], day, "UTC");
+    expect(customers!.map((entry) => [entry.key, entry.label, entry.turns, entry.costUsd])).toEqual([["customer:north", "north", 2, 1], ["customer:", "", 1, 0.5]]);
+  });
+
+  it("marks the billed dollars that are estimates and counts the turns no amount covers", () => {
+    const prices = { "gpt-5": { inputPerMillion: 1_000, outputPerMillion: 0 } };
+    const rows = [
+      row(at, { tenant: "north", model: "gpt-5", billing: "metered", costUsd: 2, costSource: "estimated" }),
+      row(at, { tenant: "north", model: "gpt-5", billing: "metered", costUsd: null }),
+      row(at, { tenant: "north", billing: "subscription", costUsd: 4, costSource: "estimated" }),
+    ];
+    const priced = summarizeInsights(rows, day, "UTC", undefined, { billing: { prices, currency: "EUR" } });
+    expect(priced.currency).toBe("EUR");
+    expect(priced.customers![0]).toMatchObject({ billedCostUsd: 2, estimatedCostUsd: 2, planCostUsd: 4, unpriced: 1, billable: 2, unbillable: 1 });
+    const unpriced = summarizeInsights(rows, day, "UTC");
+    expect(unpriced).not.toHaveProperty("currency");
+    expect(unpriced.customers![0]).not.toHaveProperty("billable");
+    expect(unpriced.customers![0]).not.toHaveProperty("unbillable");
+  });
+
+  it("counts a stopped turn that reported nothing as one turn with no known cost, which the sell prices don't cover", () => {
+    const silent = { tenant: "north", input: 0, output: 0, cachedInput: 0, costUsd: null };
+    const rows = [row(at, { ...silent, turnId: "stopped" }), row(at, { ...silent, turnId: "stopped", model: "another-model" }), row(at, { tenant: "north", turnId: "ordinary" })];
+    const insights = summarizeInsights(rows, day, "UTC", undefined, { billing: { prices: { default: { inputPerMillion: 1_000, outputPerMillion: 0 } }, currency: "EUR" } });
+    expect(insights.customers![0]).toMatchObject({ turns: 2, unpriced: 1, unbillable: 1 });
+    expect(insights.totals).toMatchObject({ turns: 2, unpriced: 1 });
+    expect(insights.buckets.reduce((sum, bucket) => sum + bucket.unpriced, 0)).toBe(1);
+  });
+});
+
 describe("insight helpers", () => {
   it("accepts only zones the runtime knows", () => {
     expect(validTimeZone("Europe/Berlin")).toBe("Europe/Berlin");

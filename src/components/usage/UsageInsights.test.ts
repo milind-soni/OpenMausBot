@@ -111,7 +111,7 @@ const baseInsights = (
   departments: [],
 });
 
-const labelOf = (_kind: "bot" | "user" | "routine" | "department", entry: Pick<InsightEntry, "key" | "label">) => entry.label;
+const labelOf = (_kind: "bot" | "customer" | "user" | "routine" | "department", entry: Pick<InsightEntry, "key" | "label">) => entry.label || "(none)";
 
 const renderOverview = (data: UsageInsights, metric: "cost" | "tokens" = "cost") => flushSync(() => {
   root.render(createElement(Overview, { data, metric }));
@@ -314,5 +314,63 @@ describe("Spending Overview plan vs billed separation", () => {
     });
     expect(host.textContent).toContain("$2.78");
     expect(host.textContent).not.toContain("on plan");
+  });
+});
+
+describe("Breakdown by customer", () => {
+  const customer = (label: string, over: Partial<InsightEntry> = {}) => modelEntry({ key: `customer:${label}`, label, costUsd: 0.5, billedCostUsd: 0.5, ...over });
+  const withCustomers = (customers: InsightEntry[], currency?: string): UsageInsights => ({ ...baseInsights([modelEntry()], {}), customers, ...(currency ? { currency } : {}) });
+  const boards = () => [...host.querySelectorAll("select option")].map((option) => (option as HTMLOptionElement).value);
+  const choose = (value: string) => flushSync(() => {
+    const select = host.querySelector("select")!;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, value);
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const rows = () => [...host.querySelectorAll('[data-testid="insight-breakdown"] [role="row"]')].slice(1).map((row) => row.textContent ?? "");
+
+  it("comes first on a server with customers, and isn't offered on one without", () => {
+    renderBreakdown(baseInsights([modelEntry()], {}));
+    expect(boards()).not.toContain("customers");
+    expect(rows()[0]).toContain("claude-sonnet-5-5");
+    renderBreakdown(withCustomers([customer("north")]));
+    expect(rows()[0]).toContain("north");
+    choose("models");
+    expect(rows()[0]).toContain("claude-sonnet-5-5");
+    choose("customers");
+    renderBreakdown(baseInsights([modelEntry()], {}));
+    expect(rows()[0]).toContain("claude-sonnet-5-5");
+  });
+
+  it("lists every customer, past the ten rows other breakdowns stop at, and the work for none of them last", () => {
+    renderBreakdown(withCustomers([customer("", { costUsd: 9, billedCostUsd: 9 }), ...Array.from({ length: 25 }, (_, at) => customer(`client-${at}`, { costUsd: 1 + at, billedCostUsd: 1 + at }))]));
+    expect(rows()).toHaveLength(26);
+    expect(rows()[0]).toContain("client-24");
+    expect(rows().at(-1)).toContain("(none)");
+  });
+
+  it("shows the sell price apart from the cost, marks estimates and says which turns an amount leaves out", () => {
+    renderBreakdown(withCustomers([
+      customer("north", { costUsd: 2, billedCostUsd: 2, estimatedCostUsd: 2, billable: 6.3, unpriced: 3, unbillable: 1 }),
+      customer("south", { costUsd: 1, billedCostUsd: 1, estimatedCostUsd: 0.25 }),
+      customer("west", { costUsd: 0.75, billedCostUsd: 0.75 }),
+      customer("", { costUsd: 4, billedCostUsd: 4, billable: 12, unpriced: 2, unbillable: 5 }),
+    ], "EUR"));
+    const [north, south, west, none] = rows();
+    expect(north).toContain("At your sell prices: €6.30");
+    expect(north).toContain("Turns with no known cost: 3");
+    expect(north).toContain("Turns your sell prices don't cover: 1");
+    expect(north).toContain("$2.00estimated");
+    expect(south).toContain("$1.00partly estimated");
+    expect(south).not.toMatch(/sell price/i);
+    expect(west).toContain("$0.75");
+    expect(west).not.toMatch(/estimated|known cost|sell price/i);
+    expect(none).toContain("Your own bots, and all work from before customers were recorded · Turns with no known cost: 2");
+    expect(none).not.toMatch(/sell price/i);
+    expect(host.textContent).toContain("Images, video, voice and calls aren't included, and neither are costs outside the AI");
+  });
+
+  it("names other people's private bots among the work for no customer, where the period has any", () => {
+    renderBreakdown({ ...withCustomers([customer("north"), customer("")]), bots: [customer("", { key: "bot:private", label: "Private bot" })] });
+    expect(rows().at(-1)).toContain("Your own bots, other people's private bots, and all work from before customers were recorded");
   });
 });

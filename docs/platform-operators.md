@@ -102,6 +102,30 @@ const browser = await chromium.launch({ headless: true })
 try { await runTeam(browser) } finally { await browser.close() }
 ```
 
+## Read what each customer used
+
+From the next release of the server and the SDK, one call returns every tenant's use between two UTC days, both included and at most a year apart. It needs an admin token. A tenant's own keys and sessions are refused.
+
+```ts
+const { tenants } = await admin.usage.tenants({ from: "2027-01-01", to: "2027-01-31" })
+for (const { tenant, turns, costUsd, unpricedTurns } of tenants) {
+  if (tenant === null) continue
+  console.log(tenant, "used", turns, "turns and cost", costUsd ?? 0, "USD")
+  if (unpricedTurns) console.warn(tenant, "also has", unpricedTurns, "turns with no known cost")
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `tenant` | The tenant, or `null` for work linked to none: your own bots, and all work from before that release. |
+| `costUsd` | What the AI cost. `null` when no turn has a known cost. |
+| `estimatedUsd` | The part of `costUsd` the server [estimated](self-hosting.md#spend-limits-and-sell-prices-enterprise), because the AI reported no price. |
+| `notBilledUsd` | The part of `costUsd` that ran on a subscription or a local model, so nobody bills you for it. |
+| `unpricedTurns` | Turns with no known cost, which `costUsd` leaves out. |
+| `billable`, `unbillableTurns` | The same work at the server's sell prices, in the report's `currency`, and the turns it leaves out: no price fits the model, or the AI didn't say how much the turn used. `billable` and `currency` are `null` without sell prices. |
+
+A tenant with no turn in the period is left out. One you removed is still listed for the days it was used. [What each customer costs you](platform-admin.md#what-each-customer-costs-you) says what the figures include. An older server refuses the call with status 400.
+
 ## Manage a fleet
 
 An enterprise Linux fleet agent and its management origin are prerequisites. Use `workspaces.create({ slug, admins, members, cap, memory })` to provision, `list()` for status and usage, and `membership(slug, email, "add")` for chat-only access by default. Configure each workspace's own origin and operator credential before provisioning its bots. `suspend` and `resume` affect the whole workspace. `retire` requests removal with data retained. Establish an independent [backup and restore procedure](platform-operations.md) first.
