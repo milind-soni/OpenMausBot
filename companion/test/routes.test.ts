@@ -232,6 +232,11 @@ describe("what the app may do", () => {
     ["GET", "/api/bot-defaults"],
     ["GET", "/api/me/away-emails"],
     ["PUT", "/api/me/away-emails"],
+    ["GET", "/api/bots/bot_123/tool-budget"],
+    ["GET", "/api/connectors/tools"],
+    ["POST", "/api/bots/access/bulk-apply"],
+    ["POST", "/api/bots/access/bulk-undo"],
+    ["PUT", "/api/bots/bot_123/reports-to"],
     ["POST", "/api/bots/bot_123/context"],
     ["POST", "/api/bots/bot_123/tasks/th_1/forks"],
     ["POST", "/api/bots/bot_123/tasks/th_1/title"],
@@ -1026,6 +1031,16 @@ it("opens Settings › Bots' presets, New bot defaults and away emails, and noth
     ["POST", "/api/bot-presets/preset_1"], ["DELETE", "/api/bot-presets"], ["DELETE", "/api/bot-presets/a/b"], ["DELETE", "/api/bot-presets/../config"],
     ["PUT", "/api/bot-defaults"], ["PATCH", "/api/bot-defaults"], ["POST", "/api/bot-defaults/skills/preview"], ["POST", "/api/bot-defaults/skills"],
     ["DELETE", "/api/me/away-emails"], ["POST", "/api/me/away-emails"], ["GET", "/api/me/away-emails/x"],
+  ] as Array<[string, string]>) {
+    expect(allowed(method, path), `${method} ${path}`).toBe(false);
+  }
+});
+
+it("opens a bot's tool budget, app tools, bulk access copy and owner, and nothing beside them", () => {
+  for (const [method, path] of [
+    ["PUT", "/api/bots/bot_123/tool-budget"], ["GET", "/api/bots/bot_123/tool-budget/x"], ["POST", "/api/connectors/tools"], ["GET", "/api/connectors/tools/github"],
+    ["POST", "/api/bots/access/bulk-redo"], ["GET", "/api/bots/access/bulk-apply"], ["POST", "/api/bots/access/bulk-apply/x"],
+    ["GET", "/api/bots/bot_123/reports-to"], ["PUT", "/api/team/reports-to"], ["PUT", "/api/bots/bot_123/reports-to/x"],
   ] as Array<[string, string]>) {
     expect(allowed(method, path), `${method} ${path}`).toBe(false);
   }

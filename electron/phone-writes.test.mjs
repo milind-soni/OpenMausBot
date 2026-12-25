@@ -54,9 +54,21 @@ describe("the lists a paired phone is sent", () => {
 
   it("name every bot field the paired-device guard takes", () => {
     const { botFields } = phoneWriteLists(true);
-    for (const field of botFields) expect(phoneBotPatchViolation({ [field]: field === "computer" ? "vm" : field === "cloudBackend" ? "vps" : "x" }), field).toBeNull();
+    const sample = { computer: "vm", cloudBackend: "vps", chiefOfStaff: true };
+    for (const field of botFields) expect(phoneBotPatchViolation({ [field]: sample[field] ?? "x" }), field).toBeNull();
     expect(botFields).toEqual(expect.arrayContaining(["unread", "approvalMode", "mainThreadChoice"]));
-    expect(phoneBotPatchViolation({ toolsOff: [] })).toBe("toolsOff");
-    expect(botFields).not.toContain("toolsOff");
+    expect(phoneBotPatchViolation({ soul: "x" })).toBe("soul");
+    expect(botFields).not.toContain("soul");
+  });
+
+  it("name every access and permission a bot's panel sets, and take Chief of Staff only as true or false", () => {
+    expect(phoneWriteLists(true).botFields).toEqual(expect.arrayContaining([
+      "connectorTools", "toolsOff", "phoneApps", "browserProfile", "teamFilesEdit", "vpsAlias", "autoStartVps", "outbound",
+      "chiefOfStaff", "managedSections", "acknowledgePeerScope", "imageModelSelection",
+    ]));
+    expect(phoneBotPatchViolation({ chiefOfStaff: false })).toBeNull();
+    expect(phoneBotPatchViolation({ chiefOfStaff: "yes" })).toBe("chiefOfStaff");
+    expect(phoneBotPatchViolation({ toolsOff: ["pages"], outbound: { policy: "allow" } })).toBeNull();
+    expect(phoneBotPatchViolation({ computer: "local" })).toBe("computer");
   });
 });

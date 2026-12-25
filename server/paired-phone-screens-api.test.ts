@@ -103,6 +103,22 @@ describe("phone screens on a desktop pairing", () => {
     expect((await phone("PUT", "/api/config", { features: { suggestedReplies: true }, rooms: { turnTimeoutMinutes: 9 } })).status).toBe(403);
   });
 
+  it("changes a bot's access and permissions, copies its app access to another bot, and never This computer", async () => {
+    const lead = (await owner("POST", "/api/bots", { name: "Lead" })).body.bot;
+    const helper = (await owner("POST", "/api/bots", { name: "Helper" })).body.bot;
+    const changed = await phone("PATCH", `/api/bots/${lead.id}`, { toolsOff: ["pages"], outbound: { policy: "allow" }, chiefOfStaff: true, teamFilesEdit: false, autoStartVps: true, connectorTools: { github: { tools: "*" } } });
+    expect(changed.status, changed.text).toBe(200);
+    expect(changed.body.bot).toMatchObject({ toolsOff: ["pages"], outbound: { policy: "allow" }, chiefOfStaff: true, connectorTools: { github: { tools: "*" } } });
+    expect((await phone("GET", `/api/bots/${lead.id}/tool-budget`)).body).toEqual({ budget: null });
+    const copied = await phone("POST", "/api/bots/access/bulk-apply", { sourceBotId: lead.id, targetBotIds: [helper.id], confirmWiden: true });
+    expect(copied.status, copied.text).toBe(200);
+    expect(copied.body.bots[0].connectorTools).toEqual({ github: { tools: "*" } });
+    expect((await phone("POST", "/api/bots/access/bulk-undo", { token: copied.body.undoToken })).status).toBe(200);
+    expect((await phone("PATCH", `/api/bots/${lead.id}`, { toolsOff: ["nope"] })).status).toBe(400);
+    expect((await phone("PATCH", `/api/bots/${lead.id}`, { computer: "local" })).status).toBe(403);
+    expect((await phone("PATCH", `/api/bots/${lead.id}`, { chiefOfStaff: false })).body.bot.chiefOfStaff).toBeFalsy();
+  });
+
   it("changes Settings › Bots: your name, rules for every bot, New bot defaults and the limits, never This computer", async () => {
     const named = await phone("PUT", "/api/config", { profile: { name: "Omar", email: "omar@example.com" } });
     expect(named.status, named.text).toBe(200);
