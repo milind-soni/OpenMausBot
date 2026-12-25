@@ -49,6 +49,7 @@ function admit(window: Window, max: number, at: number) {
   }
   if (++window.count > max) refuse(429, "request_limit");
 }
+/** `reply` is what the bot has written so far, also when its answer broke off. */
 type AgentState = { status: Status; reply?: string; failure?: FailureCode };
 
 export interface PlatformDeps {
@@ -444,7 +445,7 @@ export function createPlatformHost(deps: PlatformDeps) {
         if ("message" in input) {
           const parent = input.parentId && db.find(installation, input.parentId, input);
           if (input.parentId && !parent) refuse(404, "not_found");
-          if (parent && (parent.run.kind !== "message" || parent.run.delegation || refresh(parent).status !== "completed" ||
+          if (parent && (parent.run.kind !== "message" || parent.run.delegation || !["completed", "failed", "cancelled"].includes(refresh(parent).status) ||
             !parent.thread || !parent.messageId || db.continued(parent.run.id) || !deps.current(bot, parent.thread, parent.messageId))) refuse(409, "not_latest");
           let message = input.message;
           if (source && relay) {

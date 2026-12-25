@@ -20,7 +20,7 @@ async function fixture(tenant?: string) {
   const manager = new BotApiManager({ file });
   const started: string[] = [];
   const answering = new Map<string, string>();
-  let clock = Date.now(), usable = true, frozen = false, claims = 0, threads = 0;
+  let clock = Date.now(), usable = true, frozen = false, breaksOff = false, claims = 0, threads = 0;
   let refusal: Error | undefined;
   const create = () => createPlatformHost({
     home, manager, now: () => clock, available: () => usable, sameAudience: () => true,
@@ -37,7 +37,7 @@ async function fixture(tenant?: string) {
       answering.set(thread, bot);
     },
     current: () => true,
-    inspect: (_bot, thread) => answering.has(thread) ? { status: "running" } : { status: "completed", reply: "answer" },
+    inspect: (_bot, thread) => answering.has(thread) ? { status: "running" } : breaksOff ? { status: "failed" } : { status: "completed", reply: "answer" },
     cancel: async (_bot, thread) => { answering.delete(thread); },
   });
   let host = create();
@@ -71,7 +71,7 @@ async function fixture(tenant?: string) {
     ...install("bot"), install, manager, started, tenant, claims: () => claims, get host() { return host; },
     finish(bot = "bot") { for (const [thread, by] of answering) if (by === bot) answering.delete(thread); },
     work(bot: string, thread: string) { answering.set(thread, bot); },
-    tick(ms: number) { clock += ms; }, usable(on: boolean) { usable = on; }, freeze(on: boolean) { frozen = on; },
+    tick(ms: number) { clock += ms; }, usable(on: boolean) { usable = on; }, freeze(on: boolean) { frozen = on; }, breakOff(on: boolean) { breaksOff = on; },
     refuse(error: Error) { refusal = error; },
     restart() {
       host.close();
@@ -116,6 +116,28 @@ it("lets nobody who comes later go before a message that already waits", async (
     await started(f, count);
   }
   expect(f.started).toEqual(["ann 1", "ann 2", "bob 1", "ann 3", "cy 1", "dan 1", "eve 1"]);
+});
+
+it("goes on in a conversation from its last message however that ended, and from the one before when the bot never got it", async () => {
+  const f = await fixture();
+  const first = await f.send("ann", "ann 1");
+  await expect(f.send("ann", "too soon", first.id)).rejects.toMatchObject({ code: "not_latest" });
+  f.breakOff(true);
+  f.finish();
+  await status(f, first).toBe("failed");
+  f.breakOff(false);
+  const second = await f.send("ann", "ann 2", first.id);
+  expect(second.status).toBe("running");
+  expect(await f.client.cancel(second.id)).toMatchObject({ status: "cancelled" });
+  await expect(f.send("ann", "a fork", first.id)).rejects.toMatchObject({ code: "not_latest" });
+  await f.send("bob", "bob 1");
+  const third = await f.send("ann", "ann 3", second.id);
+  expect(third.status).toBe("starting");
+  await f.client.cancel(third.id);
+  f.finish();
+  await expect(f.send("ann", "ann 4", third.id)).rejects.toMatchObject({ status: 409, code: "not_latest" });
+  expect(await f.send("ann", "ann 5", second.id)).toMatchObject({ status: "running", parentId: second.id });
+  expect(f.started).toEqual(["ann 1", "ann 2", "bob 1", "ann 5"]);
 });
 
 it("keeps one bot's full places from holding up another bot, and a busy conversation from holding up the others", async () => {
