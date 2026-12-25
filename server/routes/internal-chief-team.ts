@@ -49,7 +49,7 @@ export function createInternalChiefTeamRoutes(deps: {
       teams: deps.teams().filter((name) => hasTeamAuthority(current, name)),
       bots: deps.bots().filter((bot) => !bot.hidden && hasTeamAuthority(current, bot.section) && (bot.id === current.id || peerAllowed(current, bot) || canManageSetup(current, bot)))
         .map((bot) => setupChangeCovered(current, bot)
-          ? { id: bot.id, name: bot.name, title: bot.title, section: bot.section ?? "", modelSelection: bot.modelSelection, chiefOfStaff: Boolean(bot.chiefOfStaff) }
+          ? { id: bot.id, name: bot.name, title: bot.title, section: bot.section ?? "", modelSelection: bot.modelSelection, fallback: bot.fallback ?? [], chiefOfStaff: Boolean(bot.chiefOfStaff) }
           : { id: bot.id, section: bot.section ?? "", chiefOfStaff: Boolean(bot.chiefOfStaff), restricted: true }),
       instances: instances.map((instance) => ({ instanceId: instance.instanceId, driverKind: instance.driverKind, displayName: instance.displayName,
         state: instance.snapshot.state, models: instance.models, effortLevels: instance.capabilities?.effortLevels ?? [] })),

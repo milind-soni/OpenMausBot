@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -61,5 +61,41 @@ describe("Linux lanes", () => {
     expect(lines.some((line) => /still running .*hang/.test(line))).toBe(true);
     expect(summary).toContain("| quick fail | FAILED (exit 3) |");
     expect(summary).toContain("| slow pass | passed |");
+  });
+
+  it.skipIf(process.platform === "win32")("starts no waiting lane after cancellation", async () => {
+    const dir = scratch();
+    const trace = join(dir, "trace");
+    writeFileSync(trace, "");
+    const listeners = new Set(process.listeners("SIGINT"));
+    const result = runLanes([
+      { name: "running", commands: ["sleep 10"] },
+      { name: "waiting", env: { TRACE: trace }, commands: ['echo started >> "$TRACE"'] },
+    ], { dir, timeoutMs: 15_000, atOnce: 1, log: () => {} });
+    const stop = process.listeners("SIGINT").find(listener => !listeners.has(listener));
+    expect(stop).toBeDefined();
+    stop!("SIGINT");
+    expect(await result).toEqual(["running"]);
+    expect(readFileSync(trace, "utf8")).toBe("");
+  });
+
+  it.skipIf(process.platform === "win32")("runs at most atOnce lanes at a time, starting the next in plan order as one ends", async () => {
+    const dir = scratch();
+    const trace = join(dir, "trace.txt");
+    const lane = (name: string, waitForPeer = false) => ({ name, env: { TRACE: trace }, commands: [
+      `echo "start ${name}" >> "$TRACE"`,
+      ...(waitForPeer ? ['until [ "$(grep -c "^start " "$TRACE")" -ge 2 ]; do sleep 0.02; done'] : []),
+      `echo "end ${name}" >> "$TRACE"`,
+    ] });
+    const quiet = { dir, timeoutMs: 10_000, heartbeatMs: 60_000, log: () => {} };
+
+    expect(await runLanes([lane("a"), lane("b"), lane("c")], { ...quiet, atOnce: 1 })).toEqual([]);
+    expect(readFileSync(trace, "utf8").trim().split("\n")).toEqual(["start a", "end a", "start b", "end b", "start c", "end c"]);
+
+    writeFileSync(trace, "");
+    expect(await runLanes([lane("a", true), lane("b", true), lane("c")], { ...quiet, atOnce: 2 })).toEqual([]);
+    const two = readFileSync(trace, "utf8").trim().split("\n");
+    expect(two.slice(0, 2).sort()).toEqual(["start a", "start b"]);
+    expect(two.indexOf("start c")).toBeGreaterThan(Math.min(two.indexOf("end a"), two.indexOf("end b")));
   });
 });

@@ -1,6 +1,7 @@
 // Dev-only: the real Settings window of a self-hosted server, as its admin sees it, served at /licence-preview.html; not in
 // the packaged app. Every request is answered here, so it needs no server.
-// ?state=connected|pasted|env|kept|grace|graceover|lapsed|over|domains|waiting|never|unlicensed&page=overview|people&skin=midnight|daylight&lang=pt-br
+// ?state=connected|pasted|env|kept|renewed|grace|graceover|lapsed|over|domains|waiting|never|unlicensed
+//   |sdk|sdkfull|sdkfailing|sdkrefused|sdklapsed|sdkfree&page=overview|people&skin=midnight|daylight&lang=pt-br
 // `never`: a free server install that never had a licence (no card, as before the card existed). `waiting`: connected to
 // MausBot, no licence yet. `unlicensed`: a server from before the card, or a desktop.
 import { StrictMode, useEffect } from "react";
@@ -18,11 +19,16 @@ const BASE = {
 };
 const GRACE = { connected: false, expiresAt: "2026-11-23", expiresInDays: -4, graceEndsAt: "2026-12-07", graceDaysLeft: 10 };
 const NONE = { valid: false, source: null, customer: null, plan: null, seats: null, features: [], expiresAt: null, expiresInDays: null, graceEndsAt: null, seatsUsed: 3, connected: false };
+const SDK = {
+  ...BASE, source: "last-good", renewed: true, plan: "sdk-company", seats: null, features: ["whitelabel"], seatsUsed: 2, connected: false,
+  tenants: 25, tenantsUsed: 3, refreshedAt: "2026-12-30T08:00:00.000Z", refreshResult: "current", refreshDetail: null,
+};
 const LICENCE: Record<string, unknown> = {
   connected: BASE,
   pasted: { ...BASE, connected: false },
   env: { ...BASE, source: "env", connected: false },
   kept: { ...BASE, source: "last-good", connected: false },
+  renewed: { ...BASE, source: "last-good", renewed: true, connected: false },
   grace: { ...BASE, ...GRACE },
   graceover: { ...BASE, ...GRACE, seatsUsed: 23 },
   lapsed: { ...BASE, valid: false, connected: false, features: [], expiresAt: "2026-10-31", expiresInDays: -27, graceEndsAt: "2026-11-14", graceDaysLeft: 0 },
@@ -30,6 +36,12 @@ const LICENCE: Record<string, unknown> = {
   domains: { ...BASE, seatsUsed: 23, seatDomains: ["@acme.example"] },
   waiting: { ...BASE, ...NONE },
   never: { ...BASE, ...NONE, shown: false },
+  sdk: SDK,
+  sdkfull: { ...SDK, tenantsUsed: 25 },
+  sdkfailing: { ...SDK, refreshResult: "unreachable", refreshDetail: "fetch failed" },
+  sdkrefused: { ...SDK, refreshResult: "refused", refreshDetail: "blocked" },
+  sdklapsed: { ...SDK, valid: false, features: [], expiresAt: "2026-10-31", expiresInDays: -27, graceEndsAt: "2026-11-03", graceDaysLeft: 0 },
+  sdkfree: { ...BASE, ...NONE, tenants: null, tenantsUsed: 1 },
   unlicensed: { error: "not found" },
 };
 const PEOPLE = ["maya@acme.example", "sam@acme.example", "lee@acme.example", "noor@acme.example", "ravi@acme.example"];

@@ -27,6 +27,8 @@ const PROSE_PATH = new RegExp(
 // In backticks the whole span is the path, so spaces are allowed and no extension is needed.
 const CODE_PATH = /^(?:\/(?:[^\s/][^/]*\/)+[^/]+|[A-Za-z]:\\(?:[^\\]+\\?)+|\\\\[^\\]+(?:\\[^\\]+)+)$/;
 
+const RELATIVE_PATH = /^(?:[^\s/:\\]+\/)+(?:[^\s/:\\]*\.[A-Za-z0-9]{1,10})?$/;
+
 /** Removes Markdown's backslash escapes, the one decoding a plain path's text goes through. */
 const unescape = (raw: string): string => raw.replace(/\\([!-/:-@[-`{-~])/g, "$1");
 const isPosix = (raw: string): boolean => raw.startsWith("/");
@@ -61,7 +63,8 @@ export function linkPlainPaths(tree: object, source: string): void {
       if (SKIP.has(child.type)) return [child];
       if (child.type === "inlineCode") {
         const path = child.value?.trim() ?? "";
-        return CODE_PATH.test(path) ? [{ type: "link", url: path, children: [child] }] : [child];
+        const url = CODE_PATH.test(path) ? path : RELATIVE_PATH.test(path) ? path.replace(/[%?#]/g, encodeURIComponent) : undefined;
+        return url ? [{ type: "link", url, children: [child] }] : [child];
       }
       if (child.type === "text") return splitText(child, source);
       visit(child);

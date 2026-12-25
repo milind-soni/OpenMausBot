@@ -68,8 +68,7 @@ export async function shareFolder({ client, state, folder, local, now = Date.now
   const ctx = { client, state, folder, result };
   result.files = [...pc.values()].filter((file) => !file.kept).length;
   result.done = result.files - plan.uploads.length;
-  for (const record of plan.records) state.setBase(folder.id, record.path, record);
-  for (const { path: wire } of plan.forgets) state.dropBase(folder.id, wire);
+  state.recordBase(folder.id, plan.records, plan.forgets);
   // Smallest first, so one file that does not fit cannot hold the small ones back.
   await carryOut(ctx, plan.uploads.sort((a, b) => a.size - b.size), async (action) => {
     const sent = await send(ctx, action);
@@ -79,7 +78,7 @@ export async function shareFolder({ client, state, folder, local, now = Date.now
   });
   if (plan.deletes.length) {
     if (plan.ask && approveDeletes == null) result.pendingDeletes = plan.deletes.length;
-    else if (plan.ask && approveDeletes === false) for (const { path: wire } of plan.deletes) state.dropBase(folder.id, wire);
+    else if (plan.ask && approveDeletes === false) state.recordBase(folder.id, [], plan.deletes);
     else await carryOut(ctx, plan.deletes, async ({ path: wire, baseSha256 }) => {
       const [answer] = await client.ops(folder.id, [{ op: "delete", path: wire, baseSha256 }]);
       if (answer?.ok || answer?.conflict) state.dropBase(folder.id, wire);
@@ -120,7 +119,7 @@ export async function fetchOutputs({ client, state, folder, local, platform = pr
   const ctx = { client, state, folder, local, pc, cloud, now, trashItem, markDownloaded, freeBytes, result };
   result.files = cloud.size;
   result.done = cloud.size - downloads.length;
-  for (const record of records) state.setBase(folder.id, record.path, record);
+  state.recordBase(folder.id, records);
   await carryOut(ctx, downloads, async (action) => {
     if (await receive(ctx, action) === "full") { result.waitingBytes += action.size; return; }
     result.done++;

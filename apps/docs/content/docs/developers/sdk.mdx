@@ -1,0 +1,223 @@
+---
+title: SDK
+description: Build your own interface on MausBot with TypeScript.
+---
+
+Put a bot inside your own product. Customers chat with it in your app, and each sees only their own conversation. To ask a bot one question from a script, the [Bot API](/docs/developers/bot-api) is enough.
+
+**One customer works free, without a licence or a card.** You need [an SDK plan](https://mausbot.com/enterprise/self-hosted) for the second customer, and to show your own brand.
+
+<Callout title="Starting with an empty server?">
+[Set up the MausBot SDK](/docs/self-hosting/sdk-setup) goes from there to a first reply, then your licence and your brand.
+</Callout>
+
+## Try the demo [#try-a-dealership-crm]
+
+An app for car dealers waits until a car is in stock, asks a salesperson to approve a call, and adds that task to the dealer’s CRM. It runs on your computer, with made-up data and a simulated approval. It needs no AI key, no licence and no payment, only Git, Node.js 24, [pnpm](https://pnpm.io/installation) and about 3 GB of disk:
+
+```sh
+git init omb-demo
+cd omb-demo
+git fetch --depth=1 https://github.com/milind-soni/OpenMausBot.git mausbot-sdk-v0.2.0-rc.3
+git checkout --detach FETCH_HEAD
+pnpm install --frozen-lockfile
+pnpm demo:platform --crm
+```
+
+The last line it prints:
+
+```text
+Dealer resumed • One CRM task after two deliveries • Receipt task-1
+```
+
+The stock message came twice, and the dealer got one task. [The code](https://github.com/milind-soni/OpenMausBot/blob/mausbot-sdk-v0.2.0-rc.3/examples/dealership.mjs) is one short file. When you are done, delete the `omb-demo` folder.
+
+## Ask your own bot
+
+On the machine MausBot runs on, make a bot and its keys. Then install the SDK:
+
+```sh
+openmausbot platform provision studio-help --tenant studio --name "Studio help" \
+  --instructions "You answer customers of Ada's pottery studio. The spring workshop is on 14 March, costs £45 and has 12 seats a class." \
+  --out studio-help.json
+npm install @mausbot/sdk
+```
+
+The bot needs Claude, Codex or an AI you have an API key for. If the first command says **can’t take platform calls**, MausBot picked another one. Run `openmausbot models` to see yours and name it in the command, such as `--model openai/gpt-6.2-sol`. If you have none yet, [add an AI key](/docs/self-hosting/sdk-setup#4-add-an-ai-key) first.
+
+```js title="ask.mjs"
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { createPlatformClient } from "@mausbot/sdk";
+
+const { endpoint, tenant, key } = JSON.parse(await readFile("studio-help.json", "utf8"));
+const maus = createPlatformClient({ endpoint, tenant, token: key });
+
+const run = await maus.send(
+  {
+    subject: "customer-118",
+    resource: "spring-workshop",
+    message: "How much is the spring workshop, and how many seats are there?",
+  },
+  { idempotencyKey: randomUUID() },
+);
+
+for await (const { runId, status } of maus.watch()) {
+  if (runId !== run.id) continue;
+  console.log(status);
+  if (!["starting", "running"].includes(status)) break;
+}
+console.log((await maus.get(run.id)).reply);
+```
+
+```text
+starting
+running
+completed
+It is £45, and each class has 12 seats.
+```
+
+`subject` is the person and `resource` is what they are looking at: your own IDs for both. `watch()` streams every change of status. The reply comes whole, at the end.
+
+<Tag>Release candidate</Tag> This is version 0.2.0-rc.3, and names may still change before 0.2.0. Pin it: `npm install --save-exact @mausbot/sdk@0.2.0-rc.3`. You need Node.js 22 or newer. Types are included.
+
+## Get the keys
+
+| MausBot runs | Make the keys with |
+|---|---|
+| In the desktop app on this computer | `openmausbot login` once, then `openmausbot platform …` |
+| With `openmausbot serve` | `openmausbot platform …`, as the same user |
+| On a server from [the installer](/docs/self-hosting/deploy-vps) | `sudo /opt/openmausbot/openmausbot platform …` |
+
+Only you can read the file it writes, and the keys are not shown again.
+
+| In the file | Who needs it |
+|---|---|
+| `endpoint`, `tenant` | Everyone below |
+| `key` | Your backend. Never send it to a browser. |
+| `workerKey`, `id` | The program that [carries out actions](#act-only-after-someone-approves) |
+| `monitorKey` | Your monitoring |
+
+The tenant is the company the bot works for, and one is free. If you already have one, such as `north` from the setup guide, use it here too: it can have more than one bot. The bot’s AI must be Claude, Codex, or one you use with an API key: choose it with `--model INSTANCE/MODEL`.
+
+`openmausbot platform rotate studio-help --tenant studio --out new-keys.json` replaces the keys. `platform disable` ends them and deletes the bot’s history in the SDK.
+
+## Let a customer chat
+
+Check in your backend who is asking. Then open a session for that person and that record:
+
+```js
+import { createSessionClient } from "@mausbot/sdk";
+
+const session = await maus.createSession({
+  subject: "customer-118",
+  resource: "spring-workshop",
+  permissions: ["read", "chat"],
+});
+const chat = createSessionClient({ endpoint, tenant, token: session.token });
+
+const next = await chat.send(
+  { message: "And how many seats are there?", parentId: run.id },
+  { idempotencyKey: randomUUID() },
+);
+```
+
+Read the answer the same way as before, with `chat.watch()` and `chat.get(next.id)`.
+
+- **A session sees nothing else**, and ends after 5 minutes. `ttlSeconds` can make that 15.
+- **`parentId`** continues a conversation from its last finished message.
+- **`idempotencyKey`** is your own ID for the request. Send the same one again with the same request after a lost connection, and the bot isn’t asked twice.
+- **Browsers can’t call MausBot directly.** Pass the requests through your backend.
+
+<Callout type="warn" title="Every customer can learn what the bot knows">
+The bot answers from its instructions, its memory and the message. It has no tools and can’t look up your records. Put facts about one customer only in that customer’s messages.
+</Callout>
+
+## Act only after someone approves
+
+Your backend proposes, a person approves exactly that, and your own code does it:
+
+```js title="studio.mjs"
+// Stand-ins for your own booking system and payment provider.
+export const bookings = new Map([["booking-118", { version: "v1" }]]);
+export const payments = { refund: async () => ({ id: "receipt-1" }) };
+```
+
+```js title="refund.mjs"
+import { readFile } from "node:fs/promises";
+import { createPlatformClient, createSessionClient, createWorkflowWorker } from "@mausbot/sdk";
+import { bookings, payments } from "./studio.mjs"; // your own code
+
+const { id, endpoint, tenant, key, workerKey } = JSON.parse(await readFile("studio-help.json", "utf8"));
+const maus = createPlatformClient({ endpoint, tenant, token: key });
+const booking = { subject: "ada", resource: "booking-118" };
+
+const refund = await maus.propose(
+  {
+    ...booking,
+    action: { name: "booking.refund", version: "v1", input: { amount: 45 } },
+    expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+  },
+  { idempotencyKey: "refund-booking-118" },
+);
+
+// Show Ada the booking and the amount. When she presses your Approve button:
+const session = await maus.createSession({ ...booking, permissions: ["read", "decide"] });
+const ada = createSessionClient({ endpoint, tenant, token: session.token });
+await ada.decide(refund.id, "approve", refund.action.version);
+
+// The worker runs as a program of its own.
+const worker = createWorkflowWorker({
+  tenant,
+  installation: id,
+  client: createPlatformClient({ endpoint, tenant, token: workerKey }),
+  handlers: new Map([["booking.refund", {
+    authorize: async ({ resource, action }) => bookings.get(resource)?.version === action.version,
+    execute: async ({ resource, action, idempotencyKey }) => {
+      const { id: receipt } = await payments.refund(resource, action.input.amount, { idempotencyKey });
+      return { outcome: "completed", receipt };
+    },
+  }]]),
+});
+await worker.run(AbortSignal.timeout(60_000), ({ state }) => console.log(state)); // completed
+```
+
+- **`version`** is the version of your record. If the booking changed since, `authorize` says no and nothing happens.
+- **Nothing runs twice.** If the worker stops halfway, the action stays `uncertain` until your `lookup` handler finds the receipt, or you call `finish`.
+- **Keep the request with its key.** The same `idempotencyKey` with a changed request, even a new `expiresAt`, is refused with `409`. To run this file again, change the key.
+- **Wait for something first** with `wait: { event: "class.cancelled" }`, then `publish({ runId, event }, { idempotencyKey })`. Waiting uses no AI.
+- **Up to seven more steps** in `nextSteps` share one approval.
+
+## Every status
+
+| `status` | What is going on |
+|---|---|
+| `starting`, `running` | The bot works on a message |
+| `operator_required` | The bot waits for an answer in the MausBot app |
+| `waiting`, `review` | An action waits for its event or time, or for a person |
+| `approved`, `executing` | The worker’s turn |
+| `completed` | Finished, with a `reply` or `receipts` |
+| `failed` | It didn’t work. For a message, `failure` [says why](/docs/self-hosting/sdk-setup#if-it-prints-failed). |
+| `rejected`, `expired`, `cancelled` | It won’t happen |
+
+## The rest
+
+| Method | What it does |
+|---|---|
+| `events(after, { wait })`, `list()` | Changes in one request; the latest 25 messages and actions |
+| `cancel(id)`, `revokeSession(id)` | Stops an answer or an action; ends a session early |
+| `delegate(…)`, `setSenders(ids)` | Hands a finished reply to another bot of the same tenant |
+| `mcpAction(…)`, `browserAction(…)` | Ready-made handlers: a tool of an MCP server, or a Playwright browser |
+| `createMonitorClient(…).health()` | `ok` or `degraded`, with the reasons. Uses `monitorKey`. |
+| `createTenantRouter(…)` | Finds the right keys when you have many tenants |
+| `createAdminClient(…)` | Manages MausBot itself: bots, tasks, group chats, automations, apps. So your own app can [make a bot for each new customer](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md). Needs a token from `openmausbot token create "SDK operator" --scope admin --out operator-token`. |
+
+[The reference](https://github.com/milind-soni/OpenMausBot/blob/main/packages/mausbot-sdk/README.md) has every field, and the HTTP addresses for other languages.
+
+## Errors and limits
+
+A refused request throws a `MausBotError` with a `status` and a `code`. `401`: open a new session. `409`: something changed, so read it again. `429`: wait a minute.
+
+- Ten new messages a minute for each bot, from all customers together.
+- 120 requests a minute for each session.
+- 250 open messages and actions for each bot. Finished ones are deleted after 30 days.

@@ -3,7 +3,7 @@
 // Eve is not added. Every route a member reaches is tried as each of them, the live stream follows a change, sharing
 // moves with the bot's owner, and bots set up before levels keep exactly the access they had. The engine is the
 // synthetic Claude CLI.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { sessionCookieName } from "./request-auth.ts";
@@ -440,6 +440,94 @@ describe("the owner of a bot", () => {
     const own = (await bots("eve")).find((bot) => (bot as { defaultBot?: { person?: string } }).defaultBot?.person === EVE.email);
     expect(own).toMatchObject({ yourAccess: "edit" });
     expect(await botOf("cara", own!.id)).toBeUndefined();
+  });
+});
+
+describe("copying connected-app access to several bots", () => {
+  const APPLY = "/api/bots/access/bulk-apply", UNDO = "/api/bots/access/bulk-undo";
+  const READS = { gmail: "read" };
+  type AppsBot = Bot & { connectorScopes?: { apps: Record<string, string> }; defaultBot?: { person?: string } };
+  let source: AppsBot, target: AppsBot, chatOnly: AppsBot, adminsOnly: AppsBot, caras: AppsBot;
+  const appsOf = async (who: string, id: string) => (await botOf(who, id) as AppsBot | undefined)?.connectorScopes?.apps;
+  const apply = (who: string, sourceBotId: string, targetBotIds: string[]) => as(who, "POST", APPLY, { sourceBotId, targetBotIds, confirmWiden: true });
+
+  beforeAll(async () => {
+    const create = async (name: string, access: { everyone: string; people: Record<string, string> }, apps: Record<string, string>) => {
+      const made = await as("ada", "POST", "/api/bots", { name });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      expect((await share("ada", made.body.bot.id, access)).status).toBe(200);
+      expect((await as("ada", "PATCH", `/api/bots/${made.body.bot.id}`, { connectorScopes: { apps } })).status).toBe(200);
+      return made.body.bot as AppsBot;
+    };
+    const dans = { everyone: "none", people: { [DAN.email]: "edit", [BOB.email]: "chat" } };
+    source = await create("Mail reader", dans, READS);
+    target = await create("Mail helper", dans, {});
+    chatOnly = await create("Front desk", { everyone: "chat", people: {} }, {});
+    adminsOnly = await create("Board papers", { everyone: "none", people: {} }, {});
+    caras = (await bots("cara") as AppsBot[]).find((bot) => bot.defaultBot?.person === CARA.email)!;
+    expect(caras, "Cara has a MausBot of her own").toBeTruthy();
+  });
+
+  it.each(["olive", "ada", "dan"])("copies and undoes for %s, who can edit every bot in it", async (who) => {
+    const copied = await apply(who, source.id, [target.id]);
+    expect(copied.status, JSON.stringify(copied.body)).toBe(200);
+    expect(copied.body).toMatchObject({ changed: 1, bots: [{ id: target.id }] });
+    expect(await appsOf(who, target.id)).toEqual(READS);
+    const undone = await as(who, "POST", UNDO, { token: copied.body.undoToken });
+    expect(undone.status, JSON.stringify(undone.body)).toBe(200);
+    expect(await appsOf(who, target.id)).toEqual({});
+  });
+
+  it("refuses a bot the person sees but cannot edit, as the source, a target or in an Undo, and changes nothing", async () => {
+    for (const [who, from, to] of [["bob", source.id, [target.id]], ["dan", source.id, [target.id, chatOnly.id]], ["dan", chatOnly.id, [target.id]]] as const) {
+      expect((await apply(who, from, [...to])).status, `${who}: ${from} to ${to.join()}`).toBe(403);
+    }
+    expect(await appsOf("ada", target.id)).toEqual({});
+    const adas = await apply("ada", source.id, [target.id, chatOnly.id, adminsOnly.id]);
+    expect(adas.body).toMatchObject({ changed: 3 });
+    for (const who of ["bob", "dan"]) expect((await as(who, "POST", UNDO, { token: adas.body.undoToken })).status, who).toBe(403);
+    expect(await appsOf("ada", target.id)).toEqual(READS);
+    expect((await as("ada", "POST", UNDO, { token: adas.body.undoToken })).status).toBe(200);
+    for (const bot of [target, chatOnly, adminsOnly]) expect(await appsOf("ada", bot.id)).toEqual({});
+  });
+
+  it("answers for a bot hidden from the person exactly as for an id no bot has, as the source or among the targets", async () => {
+    const carasBefore = await botOf("cara", caras.id);
+    for (const [who, hidden] of [["olive", caras], ["ada", caras], ["dan", caras], ["bob", caras], ["dan", adminsOnly], ["bob", adminsOnly]] as const) {
+      const missing = randomUUID();
+      expect(await botOf(who, hidden.id), `${who} is not shown ${hidden.name}`).toBeUndefined();
+      for (const ask of [(id: string) => apply(who, id, [target.id]), (id: string) => apply(who, source.id, [id]),
+        (id: string) => apply(who, source.id, [target.id, id]), (id: string) => apply(who, source.id, [chatOnly.id, id])]) {
+        const told = await ask(hidden.id);
+        expect(told, `${who}, ${hidden.name}`).toEqual(await ask(missing));
+        expect([403, 404]).toContain(told.status);
+      }
+    }
+    expect(await appsOf("ada", target.id)).toEqual({});
+    expect(await botOf("cara", caras.id)).toEqual(carasBefore);
+  });
+
+  it("lets Cara copy to and from her own MausBot, and nobody undo it for her", async () => {
+    const own = await share("ada", source.id, { everyone: "none", people: { [CARA.email]: "edit", [DAN.email]: "edit", [BOB.email]: "chat" } });
+    expect(own.status).toBe(200);
+    const before = await appsOf("cara", caras.id);
+    const copied = await apply("cara", source.id, [caras.id]);
+    expect(copied.status, JSON.stringify(copied.body)).toBe(200);
+    expect(await appsOf("cara", caras.id)).toEqual(READS);
+    for (const who of ["olive", "ada", "dan"]) {
+      const refused = await as(who, "POST", UNDO, { token: copied.body.undoToken });
+      expect(refused.status, who).toBe(403);
+      expect(JSON.stringify(refused.body)).not.toContain(caras.name);
+    }
+    expect((await as("cara", "POST", UNDO, { token: copied.body.undoToken })).status).toBe(200);
+    expect(await appsOf("cara", caras.id)).toEqual(before);
+    // The admins' Activity lists the copies to team bots, and none to her own.
+    for (const who of ["olive", "ada"]) {
+      const activity = JSON.stringify((await as(who, "GET", "/api/admin-activity?limit=200")).body);
+      expect(activity, who).toContain("bot.access.bulk-apply");
+      expect(activity, who).toContain(target.id);
+      expect(activity, who).not.toContain(caras.id);
+    }
   });
 });
 

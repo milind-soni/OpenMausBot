@@ -6,7 +6,7 @@ import { ensureDirs, EVENTS_DIR, NATIVE_DIR } from "./config.ts";
 import type { RuntimeEvent } from "./contracts.ts";
 import { appendNative, flushNativeLog } from "./drivers/native.ts";
 import { EventBus } from "./harness/bus.ts";
-import { bindThreadLogCapProvider, capThreadLog, currentThreadLogCap } from "./thread-log-rotation.ts";
+import { bindThreadLogCapProvider, capThreadLog, currentThreadLogCap, forgetThreadLogSize } from "./thread-log-rotation.ts";
 import { readThreadEvents } from "./thread-events.ts";
 
 const THREAD = "t-rotate";
@@ -35,6 +35,8 @@ describe("thread log rotation", () => {
   beforeEach(() => {
     rmSync(EVENTS_DIR, { recursive: true, force: true });
     rmSync(NATIVE_DIR, { recursive: true, force: true });
+    forgetThreadLogSize(join(EVENTS_DIR, `${THREAD}.ndjson`));
+    forgetThreadLogSize(join(NATIVE_DIR, `${THREAD}.ndjson`));
     ensureDirs();
   });
   afterEach(() => bindThreadLogCapProvider(() => null));
@@ -118,5 +120,51 @@ describe("thread log rotation", () => {
     expect(lines.length).toBeLessThan(12);
     expect(lines.at(-1)).toContain('"i":11');
     expect(readFileSync(file, "utf8")).not.toContain('"i":0,');
+  });
+
+  it("tracks appended bytes without redundant stat calls until the cap is crossed", () => {
+    const file = join(EVENTS_DIR, `${THREAD}-tracked.ndjson`);
+    const chunk = log(0);
+    writeFileSync(file, chunk);
+    forgetThreadLogSize(file);
+    capThreadLog(file, 400, Buffer.byteLength(chunk));
+    for (let i = 1; i < 12; i++) {
+      const next = log(i);
+      appendFileSync(file, next);
+      capThreadLog(file, 400, Buffer.byteLength(next));
+    }
+    expect(statSync(file).size).toBeLessThanOrEqual(400);
+    expect(readFileSync(file, "utf8")).toContain('"ev-11"');
+    forgetThreadLogSize(file);
+  });
+
+  it("invalidates cached size when EventBus append throws after a partial write", async () => {
+    const file = join(EVENTS_DIR, `${THREAD}.ndjson`);
+    const cap = 550;
+    bindThreadLogCapProvider(() => cap);
+    let failOnce = false;
+    const bus = new EventBus(async (target, data, options) => {
+      if (failOnce) {
+        failOnce = false;
+        appendFileSync(target, data.repeat(3), options);
+        throw new Error("simulated partial write failure");
+      }
+      appendFileSync(target, data, options);
+    });
+    forgetThreadLogSize(file);
+    // First event seeds the cache well below the cap (122 bytes).
+    bus.publish(busEvent(0));
+    await bus.flush();
+    expect(statSync(file).size).toBeLessThan(cap);
+    // Second batch writes 366 bytes then throws (actual=488, stale cache=122).
+    failOnce = true;
+    bus.publish(busEvent(1));
+    await bus.flush();
+    // Third event (+ warning, ~322 bytes) pushes actual past cap (~810) while stale cache stays <= 550.
+    bus.publish(busEvent(2));
+    await bus.flush();
+    expect(statSync(file).size).toBeLessThanOrEqual(cap);
+    expect(readFileSync(file, "utf8")).toContain('"ev-2"');
+    forgetThreadLogSize(file);
   });
 });

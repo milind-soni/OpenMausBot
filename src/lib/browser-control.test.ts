@@ -223,6 +223,21 @@ describe("handing browser control back", () => {
     expect(h.transport.take).toHaveBeenCalledTimes(2);
   });
 
+  it("counts opening or pinning an extension as activity, so the hand-back waits again", async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.interact(press, lift); await settle();
+    vi.advanceTimersByTime(BROWSER_HAND_BACK_MS - 1); await settle();
+    h.interact({ type: "openExtension", id: "abc", popup: true });
+    vi.advanceTimersByTime(BROWSER_HAND_BACK_MS - 1); await settle();
+    h.interact({ type: "pinExtension", id: "abc", pinned: true });
+    vi.advanceTimersByTime(BROWSER_HAND_BACK_MS - 1); await settle();
+    expect(h.transport.release).not.toHaveBeenCalled();
+    expect(h.sent).toEqual(expect.arrayContaining([{ type: "openExtension", id: "abc", popup: true }, { type: "pinExtension", id: "abc", pinned: true }]));
+    vi.advanceTimersByTime(1); await settle();
+    expect(h.transport.release).toHaveBeenCalledOnce();
+  });
+
   it("never hands back while a mouse button or key is held down", async () => {
     vi.useFakeTimers();
     const h = harness();
