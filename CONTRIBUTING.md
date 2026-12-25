@@ -300,7 +300,8 @@ Adding a language is a catalog file, one registration and its word lists:
 3. Add the language's word lists: `FINAL_ACTIONS` and `SECRET_FIELDS` in
    `server/saved-steps/screen-words.ts` for the words saved steps look for on
    another app's screen, and a `WORDS` entry in `electron/lending-words.mjs`
-   copied from the pack's `lending.activity.*` and `lending.action.*` values.
+   with every `lending.activity.*` and `lending.action.*` key: copy the pack's
+   value, or the English one from `en.json` where the partial pack leaves it out.
 4. Run `pnpm i18n:check`, `pnpm vitest run src/locales/` and
    `node --test electron/lend-automatically.node-test.mjs`, then select the
    language in **Settings → General**.
