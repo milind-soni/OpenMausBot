@@ -7,6 +7,7 @@ import {
   RetiredTurnRegistry,
   guardTurnDispatch,
   isTurnEventQuarantined,
+  stoppedTurnsReported,
 } from "./turn-dispatch-guard.ts";
 
 describe("provider turn capability correlation", () => {
@@ -209,5 +210,28 @@ describe("turn dispatch cancellation boundary", () => {
     pending.clear("thread-1", "direct-b");
     await waiting;
     expect(admitted).toBe(true);
+  });
+});
+
+describe("the last reports of stopped turns", () => {
+  const waited = async (reportsAfterMs: number) => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      const reported = stoppedTurnsReported(() => Date.now() - startedAt < reportsAfterMs, 5_000).then(() => Date.now() - startedAt);
+      await vi.runAllTimersAsync();
+      return await reported;
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it("are not waited for once every turn has reported", async () => {
+    expect(await waited(0)).toBe(0);
+    expect(await waited(1_000)).toBe(1_000);
+  });
+
+  it("are given up on when an engine never sends one", async () => {
+    expect(await waited(Infinity)).toBe(5_000);
   });
 });

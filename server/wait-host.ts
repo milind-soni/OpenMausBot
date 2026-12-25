@@ -166,6 +166,7 @@ export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "so
         eventSource: "wait",
         ...(wait.setBy ? { waitSetBy: wait.setBy } : {}),
         ...(wait.lends ? { waitLends: true } : {}),
+        ...(wait.tenant ? { waitTenant: wait.tenant } : {}),
         ...(deps.cloudHome ? {} : { resultsThreadId: wait.threadId }),
       });
     },
