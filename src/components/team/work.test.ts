@@ -14,6 +14,7 @@ const review = item({ forPerson: { key: "olive", name: "Olive" }, handoff: { tar
 describe("the line under a piece of work", () => {
   it("says who has it, for the person it is for and for everyone else", () => {
     expect(line(item())).toBe("From Olive");
+    expect(line(item({ createdBy: { kind: "person", id: "me", name: "Ada" } }))).toBe("You gave yourself this");
     expect(line(item(), words("bob"))).toMatch(/^Ada/);
     expect(line(review, words("olive"))).toBe("Ada asked for your approval");
     expect(line(review, words("bob"))).toContain("Olive");

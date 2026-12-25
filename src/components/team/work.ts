@@ -35,7 +35,7 @@ export function workFacts(item: BoardItem, words: WorkWords): Array<{ text: stri
   }
   if (ask === "review") say(t("home.asksApproval", { name: last ? bot(last.by) ?? last.by : holder ?? "" }));
   else if (ask === "returned") say(t("home.changesBy", { name: last?.reviewer ?? item.createdBy.name }));
-  else if (ask === "assigned") say(t("home.by", { name: item.createdBy.id === you ? t("inbox.work.you") : bot(item.createdBy.id) ?? item.createdBy.name }));
+  else if (ask === "assigned") say(item.createdBy.id === you ? t("inbox.work.own") : t("home.by", { name: bot(item.createdBy.id) ?? item.createdBy.name }));
   else if (ask === "question") say(t("ask.header.asks", { name: bot(item.holder?.botId ?? "") ?? holder ?? "" }));
   else if (needsOwner(item)) say(t("home.unassigned"));
   else if (item.state === "ready" && item.handoff?.phase !== "review" && item.forPerson) say(holder);
