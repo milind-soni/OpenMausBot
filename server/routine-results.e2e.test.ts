@@ -82,8 +82,8 @@ it("reports every run into the bot's main thread while fresh executions, approva
     await api("PATCH", `/api/bots/${bot.id}`, { mainThreadChoice: live });
     expect((await currentBot()).mainThreadId).toBe(live);
     const { run: sticky } = await api("POST", `/api/routines/${routine.id}/run`, undefined, 201);
-    expect(sticky.resultsThreadId).toBe(originalThread);
-    await expect.poll(async () => (await messages(originalThread)).some((message) => message.automation?.runId === sticky.id), { timeout: 15_000 }).toBe(true);
+    expect(sticky.resultsThreadId).toBe(live);
+    await expect.poll(async () => (await messages(live)).some((message) => message.automation?.runId === sticky.id), { timeout: 15_000 }).toBe(true);
     const { task: chosenTask } = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Chosen reports" }, 201);
     const dedicated = chosenTask.threadId as string;
     await api("PATCH", `/api/routines/${routine.id}`, { resultsThreadId: dedicated });
