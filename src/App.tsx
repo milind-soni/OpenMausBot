@@ -25,7 +25,7 @@ import { cloudAccountBridge, openCloudOnWeb } from "@/lib/cloud-add-web";
 import { parseComputerHelp } from "@/lib/computer-control";
 import { viewerClosedRelease } from "@/components/computer-takeover";
 import { Sidebar } from "@/components/Sidebar";
-import { TeamStrip } from "@/components/team/TeamStrip";
+import { TeamStrip } from "@/components/team/TeamStrip"; import { ROUND_BUTTON } from "@/components/team/look";
 import { TeamSheets } from "@/components/team/TeamSheets";
 import { TeamSidebar } from "@/components/team/TeamSidebar";
 import { TeamBotDirectory } from "@/components/TeamBotDirectory";
@@ -121,7 +121,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const dispatch = store.dispatch;
   const {
     config, bots, groups, notifications, forkPanel, hydrated, connected, cloudAdd,
-    activeView, selectedId, newChat, pluginsOpen, settingsOpen, notificationsOpen,
+    activeView, directPeer, selectedId, newChat, pluginsOpen, settingsOpen, notificationsOpen,
     computerOpen, inspectorOpen, activityOpen, routinesFocus, instances,
     shortcutsOpen, webPanelId, appSettingsOpen, notice, skillsFocusBotId,
   } = useStoreSelector((s) => ({
@@ -133,7 +133,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     hydrated: s.hydrated,
     connected: s.connected,
     cloudAdd: s.cloudAdd,
-    activeView: s.activeView,
+    activeView: s.activeView, directPeer: s.directPeer,
     skillsFocusBotId: s.skillsFocusBotId,
     selectedId: s.selectedId,
     newChat: s.newChat,
@@ -241,7 +241,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   useReadAhead(store.state);
   const shownChat = useSwitchHold(activeView === "chat" ? drawnChat : undefined, (id) => bots.find((held) => held.id === id)) ?? drawnChat;
   const { open: drawerOpen, show: openDrawer, hide: hideDrawer, noteAction: noteDrawerAction, back: drawerBack, backSteps: drawerBackSteps } = useBotListDrawer({ selectedId, botThread: chatBot?.threadId, groupThread: group?.threadId,
-    view: activeView, pluginsOpen, settingsOpen });
+    view: `${activeView} ${directPeer ?? ""}`, pluginsOpen, settingsOpen });
   const closeDrawer = useCallback(() => { hideDrawer(); menuButtonRef.current?.focus(); }, [hideDrawer]);
   const notificationFeed = useNotificationFeed() && !remoteClient;
   const advanced = useAdvancedMode(), skillBurger = useFeature("skillBurger");
@@ -505,7 +505,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         aria-label={t("app.openBotList")}
         aria-expanded={drawerOpen}
         onClick={openDrawer}
-        className="absolute left-3 top-3 z-30 rounded-md p-1.5 text-ink-secondary hover:bg-raised hover:text-ink max-md:flex max-md:size-9 max-md:touch:size-10 max-md:items-center max-md:justify-center max-md:rounded-full max-md:border max-md:border-hairline max-md:bg-card max-md:p-0 max-md:text-ink md:hidden"
+        className={shell ? `absolute start-3 top-3 z-30 md:hidden ${ROUND_BUTTON}` : "absolute left-3 top-3 z-30 rounded-md p-1.5 text-ink-secondary hover:bg-raised hover:text-ink max-md:flex max-md:size-9 max-md:touch:size-10 max-md:items-center max-md:justify-center max-md:rounded-full max-md:border max-md:border-hairline max-md:bg-card max-md:p-0 max-md:text-ink md:hidden"}
       >
         <Menu size={18} className="max-md:hidden" />
         <ChevronLeft size={20} aria-hidden="true" className="hidden max-md:block" />
