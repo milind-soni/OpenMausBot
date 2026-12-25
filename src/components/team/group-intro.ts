@@ -24,3 +24,11 @@ export function groupIntro(group: Pick<Group, "defaultResponder">, members: read
   if (members.length === 1) return t(responder.kind === "mentions" ? "room.intro.mentionOne" : "room.intro.leadAlone", { name: names });
   return t(responder.kind === "mentions" ? "room.intro.mentions" : responder.kind === "everyone" ? "room.intro.everyone" : "room.intro.auto", { names });
 }
+
+/** Who can read a group with these bots in it. The server lets in whoever can see its bots, and refuses to mix bots seen by
+ * different people unless the group is open to everyone who sees any one of them: so one bot open to all opens the group. */
+export function groupReaders(bots: readonly Pick<Bot, "name" | "onlyPeopleAdded">[], team: string): string {
+  return bots.length && bots.every((bot) => bot.onlyPeopleAdded)
+    ? t("room.readers.shared", { bots: namesOf(bots.map((bot) => bot.name), "disjunction") })
+    : t("room.readers.everyone", { team });
+}
