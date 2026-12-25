@@ -1,4 +1,4 @@
-import { api, snapshotArrays } from "./api";
+import { readSnapshot, snapshotArrays } from "./api";
 import { chatSnapshotPath, MESSAGE_PAGE_SIZE, takeFirstSnapshot } from "./first-snapshot";
 import { noteSnapshotTails } from "./held-tails";
 import { shortHeld } from "./message-history";
@@ -18,7 +18,7 @@ type Read = <T>(path: string) => Promise<T>;
  * snapshot will open on (or the one open by the time it lands) gets its whole page before it is applied; when that page
  * cannot be read, the tail is applied and paged back once the snapshot lands.
  */
-export async function readChatSnapshot(current: () => Pick<AppState, "selectedId">, resumeId: string | undefined, read: Read = api): Promise<ChatSnapshot> {
+export async function readChatSnapshot(current: () => Pick<AppState, "selectedId">, resumeId: string | undefined, read: Read = readSnapshot): Promise<ChatSnapshot> {
   const path = chatSnapshotPath([current().selectedId, resumeId]);
   const started = await takeFirstSnapshot(path);
   const snapshot = snapshotArrays(started ? started as ChatSnapshot : await read<ChatSnapshot>(path), "bots");

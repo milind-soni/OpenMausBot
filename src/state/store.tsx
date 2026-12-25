@@ -1,5 +1,6 @@
+import { sendEdit } from "./send-edit";
 import { cloudAsleep, onCloudPower } from "../lib/cloud-power";
-import { api, ApiError, retryRequest, snapshotArrays } from "./api"; import { serverFetch } from "@/lib/relay-server";
+import { api, saveSettings, ApiError, retryRequest, snapshotArrays } from "./api"; import { serverFetch } from "@/lib/relay-server";
 import { cancelGroupQueued, steerGroupQueued } from "./group-queue-actions"; import { claudeSignInWay, type ClaudeSignInWay } from "@/lib/claude-sign-in";
 import { capHeldInBackground, loadOlderPage, MESSAGE_PAGE_SIZE, olderThanHeld, reduceOlderMessages, reduceTrimHeldMessages } from "./message-history"; import { EMPTY_DEPARTMENT_META, type DepartmentMetaSnapshot } from "../../shared/departments";
 import { loadSnapshotBoundary, normalizeSnapshotFailure, readChatSnapshot } from "./chat-snapshot";
@@ -635,6 +636,7 @@ export type Action =
   | { type: "select"; id: string; keepPanel?: boolean }
   | {
       type: "send";
+      startedAt?: number;
       botId: string;
       text: string;
       sendId?: string;
@@ -1620,6 +1622,7 @@ function reduceApp(state: AppState, action: Action): AppState {
       if (!bot || threadId !== bot.threadId) return animated;
       if (bot.messages.some((message) => message.sendId === action.sendId)) return animated;
       const message = optimisticUserMessage(action.text, action.sendId, action.replyToId, bot.activeLeafId);
+      if (action.startedAt !== undefined) message.at = action.startedAt;
       message.optimisticThreadOrderAt = bot.tasks?.find((task) => task.threadId === threadId)?.lastThreadOrderAt;
       return bumpThreadUpdatedAt(updateBot(animated, bot.id, (current) => ({
         ...current,
@@ -2015,7 +2018,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     () =>
       createBotPatchQueue({
         send: (botId, patch, signal, currentBot, leaving) =>
-          persistBotUpdate(botId, patch, signal, api, desktopApprovalBridge(botId), currentBot, leaving),
+          persistBotUpdate(botId, patch, signal, saveSettings, desktopApprovalBridge(botId), currentBot, leaving),
         reconcile: (botId, signal) => readOneBot(botId, MESSAGE_PAGE_SIZE, signal),
         onAuthoritative: (bot, optimisticOverlay) => {
           rawDispatch({ type: "botPatched", bot: withTaskWrites({ ...bot, ...optimisticOverlay }) });
@@ -2041,7 +2044,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
     const olderPagesInFlight = new Set<string>();
     const newTaskOnce = createNewTaskOnce(), runNewChat = createNewChat({ state: () => store.getState(), rawDispatch, dispatch: (action) => wrapped(action), showError: (error) => showError(error),
-      settled: (botId, threadId) => waitForExecutionSettings(stateRef.current.bots.filter((bot) => bot.id === botId), threadId), navigated: (botId) => navigation.set(botId, (navigation.get(botId) ?? 0) + 1), create: (botId, projectId, sendId) => botPatchQueue.flush(botId).then(() => api<{ bot: Bot }>(`/api/bots/${botId}/tasks`, { method: "POST", body: JSON.stringify({ projectId, sendId }) })), prepare: (botId, projectId, sendId) => botPatchQueue.flush(botId).then(() => api<{ prepared?: string | null }>(`/api/bots/${botId}/tasks`, { method: "POST", body: JSON.stringify({ projectId, sendId, select: false, prepare: true }) })), discard: (botId, threadId) => api(`/api/bots/${botId}/prepared-tasks/${threadId}`, { method: "DELETE" }) });
+      settled: (botId, threadId) => waitForExecutionSettings(stateRef.current.bots.filter((bot) => bot.id === botId), threadId), navigated: (botId) => navigation.set(botId, (navigation.get(botId) ?? 0) + 1), create: (botId, projectId, sendId) => botPatchQueue.flush(botId).then(() => api<{ bot: Bot }>(`/api/bots/${botId}/tasks`, { method: "POST", timeoutMs: 30_000, body: JSON.stringify({ projectId, sendId }) })), prepare: (botId, projectId, sendId) => botPatchQueue.flush(botId).then(() => api<{ prepared?: string | null }>(`/api/bots/${botId}/tasks`, { method: "POST", timeoutMs: 30_000, body: JSON.stringify({ projectId, sendId, select: false, prepare: true }) })), discard: (botId, threadId) => api(`/api/bots/${botId}/prepared-tasks/${threadId}`, { method: "DELETE" }) });
     let creatingBot = false;
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
     const showError = (e: unknown) => { if (isBotLimitRefusal(e)) return; if (isNoAiRefusal(e)) wrapped({ type: "notice", notice: { kind: "note", botName: null, text: e.message } }); else rawDispatch({ type: "error", message: e instanceof Error ? e.message : String(e) }); };
@@ -2097,7 +2100,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         .then(() => saveOrChatAlone(patch, (sent) => {
           const askBridge = sent.resetApprovalToAsk && !isPlaceId(botId) ? askResetBridge() : undefined;
           return askBridge ? askBridge.setMode(botId, "ask", { threadId, modelSelection: sent.modelSelection, updateBotDefault: Boolean(sent.updateBotDefault) })
-            : persistTaskApproval(botId, threadId, sent, desktopApprovalBridge(botId));
+            : persistTaskApproval(botId, threadId, sent, desktopApprovalBridge(botId), saveSettings);
         }, wrapped));
       const execution = Promise.all([previous?.execution, promise]);
       void execution.catch(() => {});
@@ -2154,11 +2157,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         action.type === "updateBot" || action.type === "setModel"
           ? stateRef.current.bots.find((candidate) => candidate.id === action.botId)
           : undefined;
-      const botBeforeSend = action.type === "send" ? stateRef.current.bots.find((candidate) => candidate.id === action.botId) : undefined;
-      const leafBeforeEdit = action.type === "editMessage" ? stateRef.current.bots.find((candidate) => candidate.id === action.botId)?.activeLeafId ?? null : null;
+      const botBeforeSend = action.type === "send" ? store.getState().bots.find((candidate) => candidate.id === action.botId) : undefined;
+      const leafBeforeEdit = action.type === "editMessage" ? store.getState().bots.find((candidate) => candidate.id === action.botId)?.activeLeafId ?? null : null;
       const executionBotsBeforeAction = (() => {
         if (action.type === "editMessage" || action.type === "answerCard") {
-          const bot = stateRef.current.bots.find((candidate) => candidate.id === action.botId);
+          const bot = store.getState().bots.find((candidate) => candidate.id === action.botId);
           return bot ? [bot] : [];
         }
         if (action.type === "decideRequest") {
@@ -2166,12 +2169,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (!action.alwaysAllow || bots.some((bot) => bot.id === action.alwaysAllow?.botId)) {
             return bots;
           }
-          const grantBot = stateRef.current.bots.find((bot) => bot.id === action.alwaysAllow?.botId);
+          const grantBot = store.getState().bots.find((bot) => bot.id === action.alwaysAllow?.botId);
           return grantBot ? [...bots, grantBot] : bots;
         }
         if (action.type === "sendGroup") {
-          const memberIds = stateRef.current.groups.find((group) => group.id === action.groupId)?.memberIds ?? [];
-          return stateRef.current.bots.filter((candidate) => memberIds.includes(candidate.id));
+          const memberIds = store.getState().groups.find((group) => group.id === action.groupId)?.memberIds ?? [];
+          return store.getState().bots.filter((candidate) => memberIds.includes(candidate.id));
         }
         if (action.type === "runRoutine") {
           const routine = stateRef.current.routines.find((candidate) => candidate.id === action.routineId);
@@ -2287,7 +2290,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           };
           void waitForExecutionSettings(botBeforeSend ? [botBeforeSend] : [], threadId)
             .then(() => sendReconciled(() => api(`/api/bots/${action.botId}/messages`, {
-                method: "POST",
+                method: "POST", timeoutMs: 30_000,
                 body: JSON.stringify({ text: action.text, replyToId: action.replyToId, threadId, sendId, ...(action.dataContext ? { dataContext: action.dataContext } : {}), ...(action.pointed?.length ? { pointed: action.pointed } : {}), ...(action.openPage ? { openPage: action.openPage } : {}), ...(action.mode === "goal" ? { mode: "goal" } : {}), ...(action.followUp ? { followUp: action.followUp } : {}), ...(action.mentions?.length ? { mentions: action.mentions } : {}), ...(action.apps?.length ? { apps: action.apps } : {}) }),
               }), arrived))
             .then((sent) => {
@@ -2323,10 +2326,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             action.threadId ?? stateRef.current.bots.find((bot) => bot.id === action.botId)?.threadId;
           const sendId = action.sendId ?? randomUuid();
           void waitForExecutionSettings(executionBotsBeforeAction, threadId)
-            .then(() => api(`/api/bots/${action.botId}/messages/${action.messageId}/edit`, {
-              method: "POST",
-              body: JSON.stringify({ text: action.text.trim(), threadId, sendId, ...(action.redoTurnId ? { redoTurnId: action.redoTurnId } : {}) }),
-            }))
+            .then(() => sendEdit(action, threadId, sendId, () => store.getState()))
             .then((body) => {
               if (body?.message && threadId) {
                 rawDispatch({ type: "messageAdded", threadId, message: body.message });
@@ -2521,7 +2521,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           };
           void waitForExecutionSettings(executionBotsBeforeAction)
             .then(() => sendReconciled(() => api(`/api/groups/${action.groupId}/messages`, {
-              method: "POST",
+              method: "POST", timeoutMs: 30_000,
               body: JSON.stringify({
                 text: action.text,
                 replyToId: action.replyToId,
