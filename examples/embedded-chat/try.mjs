@@ -23,7 +23,8 @@ const own = join(folder, ".mausbot");
 const keys = join(own, "north-sales.json");
 const omb = join(folder, "node_modules", "openmausbot", "cli.js");
 // A home of its own and no programs but the system's: the server here never sees your sign-ins, a MausBot you already use
-// or the AI programs you have installed, which it would otherwise start to ask their versions.
+// or the AI programs you have installed, which it would otherwise start to ask their versions. OMB_TEST_SEALED_PATH is the
+// server's own switch for looking nowhere else.
 const home = join(own, "home");
 const PATH = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32") : "/usr/bin:/bin:/usr/sbin:/sbin";
 const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"),
@@ -93,7 +94,7 @@ for (const file of FILES) {
 
 if (!existsSync(omb)) {
   console.log("Installing the SDK and the server from npm (about 200 MB)");
-  // --omit=optional leaves out AI programs this demo does not use. --no-save keeps the example's own package.json.
+  // --omit=optional leaves out what this demo does not use: AI programs, the Data engine and picture drawing. --no-save keeps the example's own package.json.
   const install = ["install", "--no-save", "--omit=optional", "--no-audit", "--no-fund", "--no-update-notifier", "openmausbot@^0.1.217"];
   // A shell, because npm is a script on Windows. Every word above is fixed.
   const child = spawn(`npm ${install.join(" ")}`, { cwd: folder, shell: true, stdio: ["ignore", "ignore", "inherit"] });
