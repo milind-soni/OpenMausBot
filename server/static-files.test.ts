@@ -275,8 +275,12 @@ describe("serveStatic over a network", () => {
   it("sends a file raw while 256 others are being compressed", async () => {
     for (let i = 0; i < 257; i++) put(`many${i}.js`, text("many", 40));
     const { held, release } = holdGzips();
-    const pending = Array.from({ length: 256 }, (_, i) => fetchRaw(`/many${i}.js`));
-    await vi.waitFor(() => expect(held).toHaveLength(256), { timeout: 5_000 });
+    const pending: ReturnType<typeof fetchRaw>[] = [];
+    // Windows refuses connections past a listener's backlog, about 200 at once.
+    while (pending.length < 256) {
+      for (let i = 0; i < 32; i++) pending.push(fetchRaw(`/many${pending.length}.js`));
+      await vi.waitFor(() => expect(held).toHaveLength(pending.length), { timeout: 5_000 });
+    }
     expect((await fetchRaw("/many256.js")).headers["content-encoding"]).toBeUndefined();
     release();
     await Promise.all(pending);
