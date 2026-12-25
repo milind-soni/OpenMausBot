@@ -14,7 +14,7 @@ const OLD = "trs_old_secret";
 const WANTED = { gmail: "ac_wanted_gmail", slack: "ac_wanted_slack" };
 const MULTI = { enable: true };
 
-async function brokerWithOldSession(options: { config?: (owner: Installation) => Json; authConfigs?: Record<string, string>; recorded?: boolean; held?: boolean; migrations?: number } = {}) {
+async function brokerWithOldSession(options: { config?: (owner: Installation) => Json; authConfigs?: Record<string, string>; recorded?: boolean; held?: boolean; migrations?: number; echoesUpgrades?: boolean } = {}) {
   vi.resetModules();
   const { brokerHarness } = await import("./test-harness");
   const h = brokerHarness({ migrations: options.migrations });
@@ -31,6 +31,11 @@ async function brokerWithOldSession(options: { config?: (owner: Installation) =>
     const { pathname } = new URL(String(input));
     if (pathname.endsWith("/auth_configs")) {
       return Response.json({ items: Object.entries(authConfigs).map(([slug, id]) => ({ id, toolkit: { slug }, status: "ENABLED" })) });
+    }
+    if (options.echoesUpgrades === false && /\/tool_router\/session(\/[^/]+)?$/.test(pathname)) {
+      const session = await response.json() as Json;
+      const { multi_account: _multi, auth_configs: _auth, ...rest } = session.config ?? {};
+      return Response.json({ ...session, config: rest }, { status: response.status });
     }
     if (config && pathname.endsWith(`/tool_router/session/${OLD}`)) return Response.json({ ...await response.json() as Json, config });
     return response;
@@ -84,6 +89,19 @@ describe("the log line that says why a Session was replaced", () => {
     await list(h, owner);
     expect(made()).toBe(2);
     expect(JSON.parse(lines()[1]!)).toEqual({ message: "Session replaced", why: ["gone"], recorded: true, madeByThisIsolate: true });
+  });
+
+  it("says nothing about a Session this isolate made when Composio leaves out the upgrades it asked for", async () => {
+    const { h, owner, lines, made } = await brokerWithOldSession({ held: false, authConfigs: WANTED, echoesUpgrades: false });
+    await list(h, owner);
+    const lookups = () => h.composio.calls.filter((call) => call.method === "GET" && call.path.startsWith("/tool_router/session/")).length;
+    const before = lookups();
+    const later = Date.now() + 6 * 60_000;
+    vi.spyOn(Date, "now").mockImplementation(() => later);
+    expect((await list(h, owner)).status).toBe(200);
+    expect(lookups()).toBe(before + 1);
+    expect(made()).toBe(1);
+    expect(lines().map((line) => JSON.parse(line).why)).toEqual([["none_yet"]]);
   });
 
   it("does not call a Session recorded on a database without the column", async () => {
