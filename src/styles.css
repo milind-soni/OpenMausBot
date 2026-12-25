@@ -2869,6 +2869,18 @@ body {
     position: absolute;
     inset: -6px;
   }
+  [data-team-chat] [data-inbox-line] button {
+    margin-block: -16px -4px;
+    padding-block: 16px 4px;
+  }
+  [data-team-chat] [data-approval-row] button {
+    position: relative;
+  }
+  [data-team-chat] [data-approval-row] button::after {
+    content: "";
+    position: absolute;
+    inset: -14px 0 -2px;
+  }
   [data-team-chat] .chat-code-block pre {
     padding-top: 44px;
   }
