@@ -36,7 +36,7 @@ afterEach(async () => {
 
 /** `team`: a Team Cloud, where each call says who makes it (`as`: "admin" or "member", and their person key). `as`
  * "desktop": the desktop app's own window; no `as`: a bare loopback caller, as a bot's shell is on a headless server. */
-async function serve(onePasswordToken: string | null = null, team = false) {
+async function serve(onePasswordToken: string | null = null, team = false, saysWhichCloud = true) {
   const dir = mkdtempSync(join(tmpdir(), "omb-vault-routes-"));
   dirs.push(dir);
   const store = new VaultStore({ dataDir: dir });
@@ -48,7 +48,7 @@ async function serve(onePasswordToken: string | null = null, team = false) {
   const botLogins = new BotLogins(store, onePassword);
   const logins = botLogins.routes((id) => ["pepper", "quill"].includes(id));
   const readers = createVaultReaders({ team, audienceOf: () => "team", personOf: (auth) => auth.session.id });
-  const routes = [createLoginRoutes(logins), createVaultMaskedRoutes({ logins, secrets: store, reader: readers.viewer, scrubbers: () => [] }), createVaultRoutes({ logins, secrets: store, linked: () => botLogins.linkedSecrets(), keys: { usedBy: (item) => store.serversUsingKey(item) }, reader: readers.viewer, teamCloud: team })];
+  const routes = [createLoginRoutes(logins), createVaultMaskedRoutes({ logins, secrets: store, reader: readers.viewer, scrubbers: () => [] }), createVaultRoutes({ logins, secrets: store, linked: () => botLogins.linkedSecrets(), keys: { usedBy: (item) => store.serversUsingKey(item) }, reader: readers.viewer, ...(saysWhichCloud ? { teamCloud: team } : {}) })];
   const answers: string[] = [];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -116,7 +116,13 @@ describe("the Vault routes", () => {
     expect(teamSecret.status).toBe(201);
     const claim = await team.call("POST", "/api/vault/secrets", { id: teamSecret.body.secret.id, name: "Taken", value: NEW_VALUE, bots: "all" }, "application/json", "admin:p_ari0000000000000000000");
     expect(claim.status).toBe(404);
+    expect((await team.call("POST", "/api/vault/secrets", { id: teamSecret.body.secret.id, name: "Taken", value: NEW_VALUE, bots: "all" })).status).toBe(404);
     expect(team.store.secret(teamSecret.body.secret.id)?.value).toBe(VALUE);
+
+    // Nor is any on a server that doesn't say which kind of Cloud it is.
+    const unsaid = await serve(null, false, false);
+    const kept = await unsaid.call("POST", "/api/vault/secrets", { name: "Key", value: VALUE });
+    expect((await unsaid.call("POST", "/api/vault/secrets", { id: kept.body.secret.id, name: "Taken", value: NEW_VALUE })).status).toBe(404);
   });
 
   it("add, list, change and delete a secret beside the logins, and never return its value", async () => {
