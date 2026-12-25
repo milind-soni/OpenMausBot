@@ -213,7 +213,7 @@ test("folder boundary rejects traversal, links, oversized files and unknown fold
   await writeFile(path.join(dir, "large.txt"), Buffer.alloc(2 * 1024 * 1024 + 1));
   await assert.rejects(run({ action: "read_file", path: "large.txt", encoding: "base64" }), /2 MiB/);
   await assert.rejects(run({ action: "list_files", folder_id: randomUUID() }), /not been shared/);
-  await assert.rejects(validateSharedFolders([{ id: randomUUID(), path: path.parse(dir).root, write: false }]), /specific folders/);
+  await assert.rejects(validateSharedFolders([{ id: randomUUID(), path: path.parse(homedir()).root, write: false }]), /specific folders/);
 });
 
 test("a file up to 2 MiB is read whole, as base64 under the server's 4 MB body, while a write stays at 256 KiB", async t => {
@@ -587,8 +587,7 @@ test("a protected directory spelled in another Unicode normalization is still re
   await assert.rejects(run({ action: "write_file", path: `${decomposed}/planted.json`, content: "{}" }), /sharing settings/);
 });
 
-test("the picker refuses the home directory, anything above it, and volume roots", async t => {
-  const { dir } = await fixture(t);
+test("the picker refuses the home directory, anything above it, and volume roots", async () => {
   const refuse = candidate => assert.rejects(validateSharedFolders([{ id: randomUUID(), path: candidate, write: true }]), /specific folders/, candidate);
   const home = await realpath(homedir());
   const homes = [home];
@@ -608,7 +607,6 @@ test("the picker refuses the home directory, anything above it, and volume roots
       candidate = parent;
     }
   }
-  await refuse(path.parse(dir).root);
   // /home may be macOS autofs, a Linux home ancestor, or an ordinary folder; only an actual mount root is always refused.
   if (process.platform !== "win32") {
     for (const candidate of ["/home", "/System/Volumes/Data"]) {
