@@ -78,6 +78,15 @@ describe("what waits, at the foot of MausBot's chat", () => {
     expect(dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "engines" });
   });
 
+  it("lets go of an ask once its line in the chat is answered, before the list is read again", async () => {
+    setInboxView(inboxView([questionRow]));
+    const said = { id: "said", role: "user", kind: "text", text: "ok", at: 1 } as Message, asked = line(questionRow);
+    await draw(maus([asked, said]));
+    expect(things()).toEqual(["ask"]);
+    await draw(maus([{ ...asked, card: { ...asked.card!, answered: "answer" } }, said]));
+    expect(things()).toEqual([]);
+  });
+
   it("asks for a sign-in once in a chat", async () => {
     const chat = (instanceId: string, teamLayout = true) => draw({ ...maus(), modelSelection: { instanceId } } as Bot, createElement(SignInUnlessAsked, { bot: { ...maus(), modelSelection: { instanceId } } as Bot, children: "Sign in to Claude" }), teamLayout);
     needs([{ kind: "signed-out", id: "s", at: 1, instanceId: "claude", botIds: ["maus"] }]);
