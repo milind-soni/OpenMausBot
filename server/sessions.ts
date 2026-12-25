@@ -108,8 +108,9 @@ const sessionSchema = z.object({
    * someone else. Security: a `guest` session never holds admin, and while one lives this server is no single-owner
    * home (own-home.ts `guests`). */
   audience: z.enum(["own", "guest"]).optional().catch(undefined),
-  /** Security: opened by a browser, straight into its HttpOnly cookie, with an admin code asked for by someone who could
-   * already be issued a platform tenant's keys (platform/app-admin.ts). Only such a sign-in changes tenants from the app. */
+  /** Security: opened by a browser, straight into an HttpOnly cookie no other port of its host is sent, with an admin code
+   * asked for by someone who could already be issued a platform tenant's keys (platform/app-admin.ts). Only such a sign-in
+   * changes tenants from the app. */
   madeOnServer: z.literal(true).optional().catch(undefined),
   /** The same device paired again (it presented its previous session's cookie): that session ended for this one. */
   pairedAgainAt: z.number().optional(),
@@ -260,7 +261,7 @@ export class SessionRegistry {
   private readonly tickets: SessionTickets;
   private failures: Failures = new Map();
   private codeFailures: Failures = new Map();
-  private replays: Array<{ codeHash: string; attemptId: string; browser: boolean; cookie: boolean; result: ExchangeResult; expiresAt: number }> = [];
+  private replays: Array<{ codeHash: string; attemptId: string; browser: boolean; cookie: boolean | "guarded"; result: ExchangeResult; expiresAt: number }> = [];
   private readonly onRevoked = new Set<(sessionId: string, reason: SessionEndReason) => void>();
   private readonly onIssued = new Set<(session: IssuedSession) => void>();
   private lastSeenWrites = new Map<string, number>();
@@ -548,7 +549,7 @@ export class SessionRegistry {
     source: string;
     fallbackLabel?: string;
     attemptId?: string;
-    browser?: boolean; /** The caller sets the token as this browser's cookie; without it the session is marked `bearer`. */ cookie?: boolean;
+    browser?: boolean; /** The caller sets the token as this browser's cookie (`guarded`: one no other port of this host is sent); without it the session is marked `bearer`. */ cookie?: boolean | "guarded";
     userAgent?: string;
     platform?: SessionClientPlatform;
     /** The copy of MausBot presenting the code. A code bound to another installation is a wrong code. */
@@ -565,7 +566,7 @@ export class SessionRegistry {
     if (read.kind === "wrong" && read.problem !== "notACode") return { ok: false, status: 400, code: PAIRING_INPUT_PROBLEM_CODE[read.problem], ...userError(PAIRING_INPUT_PROBLEM_KEY[read.problem]) };
     // A credential is hashed as presented: normalizePairingCode folds 0 to O and 1 to I, which would merge distinct secrets.
     const presented = sha256(read.kind === "credential" ? read.credential : read.kind === "code" ? read.code : normalizePairingCode(input.code));
-    const browser = input.browser === true, cookie = input.cookie === true;
+    const browser = input.browser === true, cookie = input.cookie ?? false;
     const attemptId = typeof input.attemptId === "string" && /^[\w-]{8,64}$/.test(input.attemptId) ? input.attemptId : null;
     const replay = attemptId ? this.replays.find((r) => r.attemptId === attemptId && r.browser === browser && r.cookie === cookie && sameDigest(r.codeHash, presented)) : undefined;
     if (replay) return replay.result;
@@ -618,7 +619,7 @@ export class SessionRegistry {
       ...(pairing.member && pairing.memberCheckedAt !== undefined ? { memberCheckedAt: pairing.memberCheckedAt } : {}),
       ...(pairing.homeAddress ? { homeAddress: pairing.homeAddress } : {}), ...(pairing.audience ? { audience: pairing.audience } : {}),
       ...(installation ? { installation } : {}),
-      ...(pairing.madeOnServer && cookie && pairing.scopes.includes("admin") && !installation && !pairing.member && !pairing.account
+      ...(pairing.madeOnServer && cookie === "guarded" && pairing.scopes.includes("admin") && !installation && !pairing.member && !pairing.account
         && pairing.tokenTtlMs === undefined && pairing.audience !== "guest" ? { madeOnServer: true as const } : {}),
       ...(pairing.account ? { email: pairing.account.email, ...(pairing.account.userId ? { userId: pairing.account.userId } : {}) } : {}),
     };
