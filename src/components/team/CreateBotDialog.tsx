@@ -78,7 +78,6 @@ function Card({ Icon, title, line, chosen, onChoose }: { Icon: LucideIcon; title
  * made, and a failure is said here. */
 export function CreateBotDialog({ department, look, onAnswer, onClose }: {
   department: string | undefined;
-  /** How the New bot defaults dress a bot; absent when they leave it to the app. */
   look?: NewBotLook;
   onAnswer: (answer: NewBotAnswer | null) => void;
   onClose: () => void;
@@ -86,7 +85,7 @@ export function CreateBotDialog({ department, look, onAnswer, onClose }: {
   const bots = useStoreSelector((state) => state.bots);
   const team = useStoreSelector((state) => state.config?.team?.name);
   const [name, setName] = useState("");
-  const [color, setColor] = useState<MausColor | undefined>(() => (look ? undefined : suggestedColor(bots)));
+  const [color, setColor] = useState<MausColor | undefined>(() => (look?.color || look?.avatarUrl || look?.mascotBodyColor ? undefined : suggestedColor(bots)));
   const [audience, setAudience] = useState<NewBotAudience>(department ? "department" : "me");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);

@@ -81,14 +81,14 @@ export function suggestedColor(bots: ReadonlyArray<Pick<Bot, "color">>, random: 
 
 /** How the defaults dress a new bot, when they say so. */
 function defaultLook(profile: BotDefaultsProfile): NewBotLook | undefined {
-  if (!profile.color && !profile.avatarUrl && !profile.mascotBodyColor) return undefined;
-  return Object.fromEntries(LOOK.flatMap((key) => (profile[key] === undefined ? [] : [[key, profile[key]]])));
+  const set = LOOK.filter((key) => profile[key] !== undefined).map((key) => [key, profile[key]]);
+  return set.length ? Object.fromEntries(set) : undefined;
 }
 
 type NameAsker = (department: string | undefined, look?: NewBotLook) => Promise<NewBotAnswer | null>;
 let nameAsker: NameAsker | null = null;
 /** Where New bot asks for the bot's name and who can use it on a team (the dialog mounted with the app); null takes it
- * away. `department`: the one the bot is filed in, which its people then see. */
+ * away. `department`: the one the bot is filed in, which its people then see. `look`: how the New bot defaults dress it. */
 export function setNewBotNameAsker(ask: NameAsker | null): void { nameAsker = ask; }
 
 type Placement = { section?: string; visibility?: "everyone" };
@@ -109,7 +109,7 @@ const remoteClient = () => typeof window !== "undefined" && window.ogb?.remoteCl
  * `name` and `color`: the person's own choice, in place of a suggested one. */
 async function createNewBot(section: string | undefined, bots: readonly Bot[], team: TeamPeople | null, request: typeof api,
   { name, color, chosen, template: read }: { name?: string; color?: MausColor; chosen?: Placement; template?: NewBotDefaults } = {}) {
-  const own = { ...(name ? { name } : {}), ...(color ? { color } : {}) };
+  const own = { ...(name ? { name } : {}), ...(color ? { settings: { color } } : {}) };
   if (team?.admin === false) {
     const made = await request<{ bot: Bot; paused?: true }>("/api/bots", { method: "POST", body: JSON.stringify(own) });
     let bot = made.bot;
