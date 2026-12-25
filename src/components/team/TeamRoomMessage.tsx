@@ -16,6 +16,7 @@ import { formatTime, type Bot, type Message } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeammates } from "@/state/team-people";
+import { serverPrompt } from "../../../shared/room-threads";
 import { stripLeakedSystemHarnessMessages } from "../../../shared/system-message-guard.ts";
 import { AttachmentGallery, MessageAttachmentGallery, replyAttachmentGroup } from "../AttachmentGallery";
 import { BugReportNote } from "../BugReportNote";
@@ -62,9 +63,9 @@ interface Props {
 const sameMembers = (a: readonly Bot[], b: readonly Bot[]) => a === b || (sameDrawnBots(a, b) && a.every((bot, index) => bot.voice === b[index]!.voice && bot.voicePlaybackRate === b[index]!.voicePlaybackRate));
 const sameRow = (previous: Props, next: Props) => (Object.keys(next) as (keyof Props)[]).every((key) => key === "members" ? sameMembers(previous.members, next.members) : Object.is(previous[key], next[key]));
 
-/** A message somebody wrote in a group chat. Drawn again only when what it shows changes. */
 export const TeamRoomMessage = memo(function TeamRoomMessage(props: Props) {
   const message = useLiveRow(props.threadId, props.message);
+  if (serverPrompt(message)) return null;
   return message.role === "user" ? <PersonMessage {...props} message={message} /> : <BotMessage {...props} message={message} />;
 }, sameRow);
 

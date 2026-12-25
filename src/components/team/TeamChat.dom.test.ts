@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { AppState, Bot, InstanceInfo, Message } from "@/state/store";
 
-const viewer = vi.hoisted(() => ({ canWrite: true }));
+const viewer = vi.hoisted(() => ({ canWrite: true, admin: true }));
 const api = vi.hoisted(() => vi.fn());
 vi.mock("@/state/api", async (original) => ({ ...await original<typeof import("@/state/api")>(), api }));
 vi.mock("../DesktopCapabilities", async (original) => ({
@@ -16,6 +16,7 @@ vi.mock("@/lib/cloud-guest", async (original) => ({
   ...await original<typeof import("@/lib/cloud-guest")>(),
   useCanWriteIn: () => viewer.canWrite, useReactor: () => "p_ada", useSpeakerViewer: () => "p_ada",
 }));
+vi.mock("@/lib/use-owner-or-admin", async (original) => ({ ...await original<typeof import("@/lib/use-owner-or-admin")>(), useOwnerOrAdmin: () => viewer.admin }));
 vi.mock("../ModelPicker", () => ({ ModelPicker: () => null }));
 
 const { ChatView } = await import("../ChatView");
@@ -52,7 +53,7 @@ beforeEach(() => {
   localStorage.clear();
   setLocale("en");
   setAdvancedMode(false);
-  viewer.canWrite = true;
+  viewer.canWrite = viewer.admin = true;
   api.mockReset().mockReturnValue(new Promise(() => {}));
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -106,13 +107,11 @@ describe("a chat in the team layout", () => {
     await draw(triage([], { awaitingThreadSnapshot: true }));
     expect(greeting()).toBeUndefined();
   });
-  it("names everybody but the viewer once per run in the shared chat, in the bot's quiet bubble", async () => {
+  it("names everybody but the viewer once per run in the shared chat", async () => {
     await draw(triage([says("m1", "user", "checkout is down", from("Dan")), says("m2", "user", "still down", from("Dan")), says("m3", "bot", "On it."), says("m4", "user", "looking", from("Ada"))]));
     expect([...host.querySelectorAll("[data-said-name]")].map((one) => one.textContent)).toEqual(["Prod triage", "Dan", "Prod triage"]);
     expect(bubble("checkout is down").closest("[data-said]")!.getAttribute("data-said")).toBe("person:p_dan");
     expect(bubble("looking").closest("[data-said]")).toBeNull();
-    expect(bubble("checkout is down").querySelector("[data-chat-bubble]")!.className).not.toContain("bg-bubble-user");
-    expect(bubble("looking").querySelector("[data-chat-bubble]")!.className).toContain("bg-bubble-user");
   });
   it("names nobody in a person's own conversation", async () => {
     const own = { ...triage([says("m1", "user", "hello", from("Ada")), says("m2", "bot", "Hi.")]) };
@@ -157,16 +156,18 @@ describe("a chat in the team layout", () => {
     await draw(triage([says("m1", "user", "hello", from("Ada"))], {}, true));
     expect([...host.querySelectorAll("[data-composer-actions] button")].map((one) => one.getAttribute("aria-label"))).toEqual(["Stop this turn"]);
   });
-  it("keeps the working line's room while nothing works", async () => {
-    await draw(triage([says("m1", "bot", "Done.")]));
-    expect(q("[data-turn-tail]")!.className).toContain("h-7");
+  it("offers a member no call, which the server keeps for admins, and never what the bot may do without asking", async () => {
+    viewer.admin = false;
+    await draw(triage([], { approvalMode: "full" }));
+    expect(host.querySelectorAll("[data-composer-actions] button")).toHaveLength(0);
+    expect(q('[data-look="composer"]')!.textContent).not.toContain("Full access");
   });
   it("puts who to ask where the composer stands for someone who can only read", async () => {
     viewer.canWrite = false;
     await draw(triage([], { yourAccess: "view" }));
     expect(greeting()).toBe("Hi, I'm Prod triage. I look after production.");
     expect(q('[data-look="composer"]')).toBeNull();
-    expect(q('[data-testid="view-only-composer"]')!.className).toContain("rounded-[22px]");
+    expect(q('[data-testid="view-only-composer"]')).not.toBeNull();
   });
   it("puts a paused bot's state where the composer stands, with Resume for an admin alone", async () => {
     const paused = (more: object) => draw(triage([says("m1", "bot", "Done.")]), true, { heldBots: ["triage"], pausedByPerson: { bots: ["triage"], departments: [], ...more } });

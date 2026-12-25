@@ -8,13 +8,12 @@ import type { Bot, Task } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
 import { formatUpdatedAt, stampClock, threadRecency, threadUpdatedLabel, useRelativeNow } from "../SidebarThreadRow";
 import { openTabId } from "../thread-tabs";
-import { ROW_VALUE } from "./BotRow";
+import { ROW_VALUE } from "./PanelRows";
 import { botConversations, conversationKind, conversationName } from "./conversations";
 import { COLUMN_ROW, FIELD } from "./look";
 
 const SEARCH_FROM = 11;
 
-/** Every conversation with the bot this person can open: the ones its chat's menu lists, then the rest. */
 export function BotConversations({ bot }: { bot: Bot }) {
   const dispatch = useStoreDispatch();
   const now = useRelativeNow();

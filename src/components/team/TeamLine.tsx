@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
+import { t } from "@/lib/i18n";
 import { formatTime } from "@/state/store";
 import { joinedCorners, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE, TEAM_STACKED, type BubbleJoin } from "../chat-bubble";
 import { MESSAGE_ROW, MessageActions, type MessageMenuItem } from "../MessageActions";
@@ -10,10 +11,10 @@ export const TEAM_REST_PX = 32;
 
 const ALONE: BubbleJoin = { above: false, below: false };
 
-/** One line somebody wrote, in its bubble: the reader's own at the end, anybody else's at the start, with its actions
- * and its time beside it. */
-export function TeamLine({ mine, at, menu, actions, join = ALONE, bare = false, below, children, className }: {
+export function TeamLine({ mine, by, at, menu, actions, join = ALONE, bare = false, below, children, className }: {
   mine: boolean;
+  /** Who wrote it, where no name is drawn over it. */
+  by?: string;
   at: number;
   /** What its menu offers; `actions` instead where it has more than a menu. */
   menu?: MessageMenuItem[];
@@ -29,6 +30,7 @@ export function TeamLine({ mine, at, menu, actions, join = ALONE, bare = false, 
   return (
     <div {...{ [MESSAGE_ROW]: "" }} data-look={mine ? "message-user" : "message-bot"}
       className={cn("group flex w-full min-w-0 flex-col has-[[data-shown=true]]:relative has-[[data-shown=true]]:z-20", mine ? "items-end" : "items-start", join.above && TEAM_STACKED)}>
+      {!join.above && (mine || by) && <span data-line-by="" className="sr-only">{mine ? t("chat.you") : by}</span>}
       <div className={cn("relative flex w-full items-center gap-1.5 has-[[data-force-open]]:max-md:pb-9 has-[[data-force-open]]:touch:pb-9", mine ? "justify-end" : "justify-start")}>
         {mine && <><Time at={at} className="me-2" />{beside}</>}
         <div dir="auto" data-chat-bubble="simple" data-look={mine ? "user-bubble" : "bot-bubble"}

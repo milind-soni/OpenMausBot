@@ -31,7 +31,7 @@ review results and open team management. Group visibility still applies.
 Choose **New work** or **Share with team…** on a text message. Select the destination and edit the excerpt before
 sending. The new thread starts with that text or the title. The app does not copy the source transcript, sender,
 file attachments or private thread identifier. A decision is settled immediately and starts no bot. A named
-people-only group is open to the whole team and stays bot-free.
+people-only group is open to the whole team. Bots that everyone can see can be added to it later.
 
 Assign work to a person or a group bot. Open **More options** to set a title or due date, wait for another item in that group or require approval. A person can accept the work and deliver text, an HTTPS link or an existing Team file. The file stays in
 Team files with its existing audience. The link checks size and modification time on download and approval. It is

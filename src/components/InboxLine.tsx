@@ -6,6 +6,7 @@ import { useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
 import { isQuestionCard } from "@/lib/question-card";
 import { t } from "@/lib/i18n";
+import { useTeamShell } from "@/lib/team-shell";
 import { useShowThreads } from "@/lib/thread-preferences";
 import type { TeamPerson } from "@/state/team-people";
 import { BotAvatar } from "./Avatar";
@@ -43,14 +44,15 @@ function headedByItsCard({ inbox, card }: Message): boolean {
   return isQuestionCard(card) || Boolean(card?.requestId && card.tool && !card.answered && !card.dismissed && !card.expired);
 }
 
-/** Above an inbox line: from whom, through which bot, and the conversation it came from, which a press opens. A name
- * that is the conversation's own is that link, so nothing is said twice. */
+/** Above an inbox line: from whom, through which bot, and the conversation it came from, which a press opens. In a team's
+ * own layout a name that is the conversation's own is that link, so nothing is said twice. */
 export function InboxCaption({ message }: { message: Message }) {
   const origin = useInboxOrigin(message);
+  const once = useTeamShell();
   const item = message.inbox;
-  if (!item || headedByItsCard(message)) return null;
+  if (!item || headedByItsCard(message) || (once && item.reason === "shared")) return null;
   const who = item.assistant ? t("inbox.assistantOf", { name: item.from.name }) : t("inbox.from", { name: item.from.name });
-  const title = item.origin?.title;
+  const title = once ? item.origin?.title : undefined;
   const link = (words: string, className: string) => origin && (
     <button type="button" onClick={origin.open} aria-label={origin.hint} title={origin.hint}
       className={cn("min-w-0 truncate rounded px-1 hover:bg-inset hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent", className)}>
@@ -64,6 +66,19 @@ export function InboxCaption({ message }: { message: Message }) {
       {item.via && (title === item.via.name ? link(`· ${t("inbox.via", { name: item.via.name })}`, "") : <span className="shrink-0">· {t("inbox.via", { name: item.via.name })}</span>)}
       {origin && title !== item.from.name && title !== item.via?.name && link(`· ${origin.label}`, "")}
     </div>
+  );
+}
+
+/** Someone shared a bot or a conversation with the person: one line in a team's own layout, which opens it. */
+export function SharedLine({ message }: { message: Message }) {
+  const origin = useInboxOrigin(message);
+  if (!message.inbox) return null;
+  return (
+    <button type="button" data-shared-line="" disabled={!origin} title={origin?.hint} onClick={origin?.open}
+      className="flex w-fit max-w-full items-center gap-2 rounded-lg px-3 text-start text-[13px] leading-5 text-ink-secondary enabled:hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:min-h-10">
+      <InboxSender from={message.inbox.from} size={20} />
+      <span dir="auto" className="min-w-0 [overflow-wrap:anywhere]">{message.text}</span>
+    </button>
   );
 }
 

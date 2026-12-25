@@ -2,6 +2,7 @@ import { useId, useRef, type FormEvent, type ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { useKeepFocus } from "@/hooks/use-keep-focus";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { Layer } from "../Layer";
 
@@ -24,6 +25,7 @@ export function Sheet({ title, onClose, action, children, className, data }: {
   const dialog = useRef<HTMLFormElement>(null);
   const titleId = useId();
   useModalDialog(dialog, onClose);
+  useKeepFocus(dialog);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!action) onClose();
@@ -35,7 +37,7 @@ export function Sheet({ title, onClose, action, children, className, data }: {
         onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
         <form ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} data-look="dialog" data-sheet="" {...data}
           onSubmit={submit} className={cn("ui-modal flex max-h-full w-full max-w-[440px] flex-col text-ink outline-none", className)}>
-          <h2 id={titleId} className="shrink-0 truncate px-[30px] pt-[18px] text-center text-[17px] font-medium leading-5">{title}</h2>
+          <h2 id={titleId} title={title} className="shrink-0 truncate px-[30px] pt-[18px] text-center text-[17px] font-medium leading-5">{title}</h2>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-[30px] pb-[25px] pt-6 max-md:px-5">{children}</div>
           <div className="ui-modal-divider shrink-0" />
           <div className="flex h-14 shrink-0 items-center justify-between pe-3 ps-[30px] max-md:ps-5">

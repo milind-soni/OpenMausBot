@@ -36,7 +36,7 @@ export function TeamHeader({ children, start, end }: { children?: ReactNode; sta
   const refs = useEvenSides(windowsCaption && !windowFramed(capabilities));
   return (
     <header ref={refs.header} {...dragProps} data-look="chat-header" data-team-header=""
-      className="grid h-[60px] shrink-0 touch:max-md:h-16 grid-cols-[minmax(var(--header-side,2.5rem),1fr)_minmax(0,auto)_minmax(var(--header-side,2.5rem),1fr)] items-center gap-3 px-4 max-md:px-3">
+      className="@container/header grid h-[60px] shrink-0 touch:max-md:h-16 grid-cols-[minmax(var(--header-side,2.5rem),1fr)_minmax(0,auto)_minmax(var(--header-side,2.5rem),1fr)] items-center gap-3 px-4 max-md:px-3">
       <div className="flex justify-start"><div ref={refs.start} className="pointer-events-auto flex shrink-0 items-center gap-2" style={noDragStyle}>{start}</div></div>
       <div className="flex min-w-0 justify-center">{children && <div className="pointer-events-auto flex min-w-0 max-w-[360px]" style={noDragStyle}>{children}</div>}</div>
       <div className="flex justify-end pe-(--header-clear)"><div ref={refs.end} className="pointer-events-auto flex shrink-0 items-center gap-2" style={noDragStyle}>{end}</div></div>

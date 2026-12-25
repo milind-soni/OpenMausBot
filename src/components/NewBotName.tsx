@@ -11,7 +11,6 @@ import { Select } from "./Select";
 
 type Question = { department: string | undefined; look?: NewBotLook; answer: (value: NewBotAnswer | null) => void };
 
-/** New bot on a team: asks for the bot's name and who can use it, before it is made. */
 export function NewBotNameHost() {
   const [question, setQuestion] = useState<Question | null>(null);
   const teamShell = useTeamShell();

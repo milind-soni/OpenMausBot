@@ -22,7 +22,7 @@ export interface MakerGreetingDeps {
 }
 
 /** Nothing says what the bot is for yet. */
-export const jobless = (bot: Pick<BotRecord, "title" | "description" | "soul">): boolean =>
+const jobless = (bot: Pick<BotRecord, "title" | "description" | "soul">): boolean =>
   ![bot.title, bot.description, bot.soul].some((text) => text?.trim());
 
 export function createMakerGreeting(deps: MakerGreetingDeps) {

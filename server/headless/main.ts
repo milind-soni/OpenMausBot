@@ -15,6 +15,7 @@ import { loginVerb, logoutVerb, serversVerb, useVerb, whoamiVerb } from "./login
 import { askOnTerminal, openInBrowser, terminalPresent } from "./prompt.ts";
 import { SavedServers, type SecurityRunner } from "./saved-servers.ts";
 import { teamApplyVerb, teamExportVerb } from "./team-apply.ts";
+import type { tryBot } from "./platform-try.ts";
 import { platformVerb } from "./platform.ts";
 import { tokenVerb } from "./token.ts";
 
@@ -88,7 +89,7 @@ openmausbot computers sleep BOT            put it to sleep; it wakes when the bo
   "computers start": "openmausbot computers start BOT [--dry-run]\n  Create or wake a bot's cloud computer, and wait until it is ready.",
   "computers sleep": "openmausbot computers sleep BOT [--dry-run]\n  Put a bot's cloud computer to sleep.",
   channels: "openmausbot channels\n  Your rooms (group chats) and who is in them.",
-  models: "openmausbot models\n  The engines and the models each offers (use them as INSTANCE/MODEL).",
+  models: "openmausbot models [ENGINE]\n  The engines and whether each is ready. With ENGINE, the names of its models, as INSTANCE/MODEL.",
   messages: `openmausbot messages TARGET [--limit 30]\n  The latest messages of a conversation (at most 200).
   ${T}`,
   send: `openmausbot send TARGET (TEXT | --text TEXT | --message-file FILE | -) [--task new|current|ID] [--title T] [--send-id ID] [--dry-run]
@@ -136,10 +137,13 @@ openmausbot computers sleep BOT            put it to sleep; it wakes when the bo
   and a key already set is kept unless --rotate-secrets. docs/headless-cli.md has the format.`,
   "team export": "openmausbot team export [--team NAME]… --out FILE\n  Write the workspace (or some teams) as a team file; skills go beside it, keys as placeholders,\n  and a key written into a soul, brief or skill is taken out.",
   engine: "openmausbot engine set KIND … | engine list   (see help engine set)",
-  "engine set": `openmausbot engine set KIND (--key-env VAR | --key-file FILE) [--base-url URL] [--only-claude-api] [--install] [--rotate] [--dry-run]
+  "engine set": `openmausbot engine set KIND (--key-env VAR | --key-file FILE) [--base-url URL] [--only-claude-api] [--install] [--rotate] [--no-check] [--dry-run]
   Give the workspace an engine key: claude, openai, openrouter, openai-compatible, xai, groq, greenference, modelgo, mistral or cerebras.
-  The key is never printed. One already set is kept unless --rotate. --install installs the engine's
+  The key is never printed. One already set is kept unless --rotate. A new key is tried at its provider first and is not
+  saved when the provider refuses it; --no-check saves it anyway. --install installs the engine's
   command if it is not running already, so a script can run this on every start.
+  With the command of a server made by the installer, send the key in: --key-file /dev/stdin < key.txt. It runs in a
+  container, which sees neither your files nor your variables.
   claude: the key runs every Claude bot; --only-claude-api keeps it to "Claude (API key)" bots.`,
   "engine list": "openmausbot engine list\n  The engines, whether each is ready, and which keys are set (never their values).",
   connect: `openmausbot connect [URL] [--code CODE] --out FILE [--label NAME] [--client] [--force]
@@ -158,14 +162,17 @@ openmausbot computers sleep BOT            put it to sleep; it wakes when the bo
   "token revoke": "openmausbot token revoke ID\n  End an access token at once (openmausbot token list shows the ids).",
   platform: "openmausbot platform provision|install|rotate|recover|disable BOT --tenant TENANT …   (see help platform provision)",
   "platform provision": `openmausbot platform provision BOT --tenant TENANT --name NAME --out FILE [--force] [--model INSTANCE/MODEL]
-                [--title T] [--instructions TEXT]
+                [--title T] [--instructions TEXT] [--no-test]
 openmausbot platform install|rotate|recover BOT --tenant TENANT --out FILE [--force]
 openmausbot platform disable BOT --tenant TENANT
   The embedded platform's tenant installations (docs/platform-operators.md). Run them on the server itself: the
   installation route answers only there, or on a private admin origin (OMB_PLATFORM_ADMIN_ORIGIN).
   provision makes bot BOT (an id of 8 to 128 letters, digits, - or _) for admins only, with no computer, apps or MCP
-  servers, and installs it for TENANT; if the installation is refused, the bot is removed again. install does the same
-  for a bot you already have. rotate issues new keys and ends the old ones; recover issues them after a restore.
+  servers, and installs it for TENANT; if the installation is refused, the bot is removed again. Then it sends the bot one
+  short test message with the new key and prints the reply, or what to fix; --no-test leaves that out. A failed test
+  changes nothing: the bot and its keys stay, and the exit code is 0. With --out - it is sent only when OMB_KEYS_KEPT=1
+  says the keys are kept as they arrive. install does the same, without the test, for a bot
+  you already have. rotate issues new keys and ends the old ones; recover issues them after a restore.
   The keys (key, workerKey, monitorKey, endpoint) go to FILE, which only you can read; FILE is opened before the server is
   asked, so one that cannot be written changes nothing. --out - sends them to standard output instead, which must not be
   a terminal; they are never in --json. disable ends the installation, deletes its platform history and switches the
@@ -192,6 +199,8 @@ export interface HeadlessOptions {
   interactive?: boolean;
   confirm?: (question: string) => Promise<boolean>;
   openBrowser?: (url: string) => Promise<boolean>;
+  /** Tests: a stand-in for the test message `platform provision` sends. */
+  tryBot?: typeof tryBot;
 }
 
 const VERBS: Record<string, (ctx: VerbContext) => Promise<VerbOutcome>> = {
@@ -240,6 +249,7 @@ async function execute(argv: readonly string[], options: HeadlessOptions, io: He
     interactive: options.interactive ?? terminalPresent(),
     confirm: options.confirm ?? ((question) => askOnTerminal(question, io)),
     openBrowser: options.openBrowser ?? openInBrowser,
+    ...(options.tryBot ? { tryBot: options.tryBot } : {}),
   };
   try {
     return { outcome: await VERBS[parsed.verb]!(ctx), output, ...(client ? { client } : {}) };
@@ -269,7 +279,7 @@ export async function runHeadless(argv: readonly string[], options: HeadlessOpti
     return outcome.exitCode;
   } catch (error) {
     const reported = error instanceof HeadlessError ? error : await explain(error);
-    new Output(io, { json }).error(reported);
+    new Output(io, { json }).error(reported, options.env ?? process.env);
     return reported.exitCode;
   } finally {
     process.removeListener("SIGINT", onSignal);

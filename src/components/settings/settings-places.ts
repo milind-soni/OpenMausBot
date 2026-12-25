@@ -21,7 +21,6 @@ const TEAM_JUMPS: typeof JUMPS = {
   shortcuts: "the keyboard shortcut list (the menu under the person's name → Help → Keyboard shortcuts)",
 };
 const TEAM_PAGE = "the Team page (the menu under the person's name → Team, for admins)";
-/** What the team layout has instead of a page of Settings. */
 const TEAM_HOME: Partial<Record<SettingsPage["id"], string>> = { people: TEAM_PAGE, usage: `${TEAM_PAGE}, under Spending` };
 const TEAM_ROW: Partial<Record<string, string>> = { "bot-access": "Share, at the top of the bot's chat" };
 /** Pages shown under the place's own name, the account's or the app's, rather than a label of their own. */

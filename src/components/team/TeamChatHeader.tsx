@@ -45,7 +45,6 @@ function WatchScreen({ bot, messages }: { bot: Bot; messages: Message[] }) {
   );
 }
 
-/** Over a team's bot chat: who it is with, and who else can use them. */
 export function TeamChatHeader({ bot, messages, own, avatar }: {
   bot: Bot;
   messages: Message[];

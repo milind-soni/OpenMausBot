@@ -5,13 +5,12 @@ import { otherSpeaker } from "@/lib/own-profile";
 import { normalizeState } from "@/lib/mascot";
 import type { Bot, Message } from "@/state/store";
 import { useTeamPeople } from "@/state/team-people";
-import { BotAvatar } from "../Avatar";
 import { cn } from "@/lib/cn";
 import { PersonFace } from "../TeamOwner";
+import { BotFace } from "./BotFace";
 
 type Face = Partial<Pick<Bot, "mascotBody" | "mascotFaceColor" | "mascotBodyColor" | "mascotMaterial" | "mascotExpression" | "avatarUrl" | "avatarCrop">> & Pick<Bot, "color">;
 
-/** Whoever says a line in a chat with more than one other: a bot, or a person (`email` where it is known). */
 export type Speaker = { key: string; name: string } & ({ bot: Face } | { person: { email?: string; pictureUrl?: string } });
 
 /** The reader's own line, somebody else's, or one that is nobody's words. */
@@ -57,13 +56,11 @@ export function saidLines(named: boolean): (voice: Voice, apart: boolean, line: 
   };
 }
 
-/** A mascot is drawn inside its box, so its box is larger for it to weigh the same as a round face. */
 export function SpeakerFace({ who, size = 28 }: { who: Speaker; size?: number }) {
   const team = useTeamPeople();
   if ("bot" in who) {
-    const room = Math.round(size / 14);
-    return <span aria-hidden="true" className="flex shrink-0" style={{ margin: -room }}>
-      <BotAvatar bot={{ name: who.name, ...who.bot }} size={size + 2 * room} label="" animated={false} motion="none" motionKey={0} state={normalizeState(who.bot.mascotExpression) ?? "happy"} />
+    return <span aria-hidden="true" className="flex">
+      <BotFace bot={{ name: who.name, ...who.bot }} size={size} label="" animated={false} motion="none" motionKey={0} state={normalizeState(who.bot.mascotExpression) ?? "happy"} />
     </span>;
   }
   // A line names its writer but not their address, which is what a picture is found by.

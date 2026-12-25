@@ -17,16 +17,16 @@ import type { useWorkChange } from "./work-actions";
 import { EVERYONE, workPlace, workPlaces } from "./work";
 
 export const WORK_BUTTON = "ui-button ui-button-primary h-9 min-w-[68px] rounded-full px-4 text-[15px] font-normal touch:h-11";
-export const WORK_TEXT = `${FIELD} h-auto min-h-[84px] resize-none py-2 [field-sizing:content] max-h-64`;
+const WORK_FIELD = `${FIELD} touch:text-[16px]`;
+export const WORK_TEXT = `${WORK_FIELD} h-auto min-h-[84px] resize-none py-2 [field-sizing:content] max-h-64`;
 
-const PICK = "w-full [&_[data-look=select]]:h-9 [&_[data-look=select]]:border-ink/10 [&_[data-look=select]]:bg-app [&_[data-look=select]]:py-0 [&_[data-look=select]]:ps-2.5 touch:[&_[data-look=select]]:h-11 [&_[data-select-native]]:h-9 [&_[data-select-native]]:py-0";
-const DATE = `${FIELD} [color-scheme:var(--code-color-scheme)]`;
+const PICK = "w-full [&_[data-look=select]]:h-9 [&_[data-look=select]]:border-ink/10 [&_[data-look=select]]:bg-app [&_[data-look=select]]:py-0 [&_[data-look=select]]:ps-2.5 touch:[&_[data-look=select]]:h-11 touch:[&_[data-look=select]]:text-[16px] touch:[&_[data-select-native]]:text-[16px] [&_[data-select-native]]:h-9 [&_[data-select-native]]:py-0";
+const DATE = `${WORK_FIELD} [color-scheme:var(--code-color-scheme)]`;
 
 const Labelled = ({ id, label, children }: { id?: string; label: string; children: ReactNode }) => (
   <div className="flex min-w-0 flex-col gap-1.5"><label htmlFor={id} className={FIELD_LABEL}>{label}</label>{children}</div>
 );
 
-/** Who can be given work in a group: its people and its bots. */
 function useTakers(groupId: string) {
   const group = useStoreSelector((state) => state.groups.find((one) => one.id === groupId)), bots = useStoreSelector((state) => state.bots);
   const team = useTeamPeople(), answer = useCandidates(group ? groupId : "");
@@ -113,7 +113,7 @@ export function WorkForm({ text: start, groupId: asked, change: { busy, change, 
         </Select>
       </Labelled>}
       <label className="flex min-h-9 cursor-pointer items-center justify-between gap-4 ps-2 text-[15px] leading-5 text-ink touch:min-h-11">{t("inbox.work.check")}
-        <Switch checked={check} onClick={() => setCheck(!check)} aria-label={t("inbox.work.check")} />
+        <Switch small checked={check} onClick={() => setCheck(!check)} aria-label={t("inbox.work.check")} />
       </label>
       <div className="mt-2 flex items-center justify-between gap-4">
         <p className="min-w-0 text-pretty ps-2 text-[13px] leading-5 text-ink-tertiary">{everyone ? t("inbox.work.seenByAll", { team }) : group ? t("inbox.work.seenBy", { group: name(group.id) }) : ""}</p>

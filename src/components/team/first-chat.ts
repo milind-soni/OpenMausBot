@@ -19,7 +19,6 @@ export interface FirstChatFacts {
   aiWaitsFor?: string;
 }
 
-/** The names of the listed bots a person can write to, their MausBot aside. */
 export function readyBots(rows: readonly TeamRow[]): string[] {
   return rows.flatMap((row) => (row.kind === "bot" && !row.bot.defaultBot && row.bot.yourAccess !== "view" ? [row.bot.name] : []))
     .sort((a, b) => a.localeCompare(b));
@@ -34,7 +33,6 @@ function whatIsReady({ ready, team, aiWaitsFor }: FirstChatFacts): string {
   return ready.length > NAMED ? t("teamHome.readyMany", { first: ready[0]!, second: ready[1]! }) : t("teamHome.ready", { bots: listed(ready) });
 }
 
-/** What a person's own MausBot says first on their team, a bubble each. */
 export function firstChatLines(facts: FirstChatFacts): string[] {
   const { bot, team, person, invited, inviter } = facts;
   const hi = person ? t("teamHome.hi", { person, bot }) : t("teamHome.hiAnyone", { bot });

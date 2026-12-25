@@ -8,11 +8,12 @@ import type { LocaleKey } from "@/locales";
 import { SkillRequestPreview } from "@/components/SkillRequestPreview";
 import { SkillBatchPreview } from "@/components/SkillBatchPreview";
 import { titledCard, titledCardAction, toolLabel } from "./ApprovalCard";
-import { ASK_DARK_PRIMARY, ASK_QUIET_ANSWER, ASK_QUIET_BUTTON, ASK_SECONDARY_BUTTON, AskDetail, AskHeader, AskKickerRow, askPrimary, type Asker } from "./AskCard";
+import { ASK_DARK_PRIMARY, ASK_QUIET_ANSWER, ASK_QUIET_BUTTON, ASK_SECONDARY_BUTTON, AskDetail, AskHeader, AskKickerRow, returnFocusToComposer, useAskerPaused, useAskPrimary, useTeamAnswers, type Asker } from "./AskCard";
 import { approvalDetailText, outboundSummary } from "@/lib/approval-summary";
 import { reviewedSkillSha256 } from "../../shared/skill-request";
 import { awaitsScriptApproval } from "../../shared/routine-request";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { TOUCH_SCREEN } from "@/lib/use-media-query";
 import { useInboxOrigin } from "./InboxLine";
 import { yourComputerAsk } from "@/lib/your-computer";
 import { computerAskWords } from "@/lib/computer-ask";
@@ -287,6 +288,7 @@ export function PendingApprovalActions({
 }) {
   const dispatch = useStoreDispatch();
   const ownerOrAdmin = useOwnerOrAdmin();
+  const allow = useAskPrimary(bot?.color), shell = useTeamAnswers(), paused = useAskerPaused(threadId, bot);
   const isRoutineRequest = isRoutineApproval(pending);
   const isSkillRequest = isSkillApproval(pending);
   const isProfileRequest = isProfileApproval(pending);
@@ -307,6 +309,7 @@ export function PendingApprovalActions({
   const decide = (behavior: "allow" | "deny", always = false, rememberCommand = false, allowTurn = false) => {
     if (sending) return;
     setSent(pending.requestId);
+    if (shell && !window.matchMedia?.(TOUCH_SCREEN).matches) returnFocusToComposer();
     dispatch({
       type: "decideRequest",
       threadId,
@@ -326,7 +329,7 @@ export function PendingApprovalActions({
     });
   };
 
-  const allow = askPrimary(bot?.color);
+  if (paused) return null;
   const marked = (action: string) => (tag ? { [`data-${tag}-action`]: action } : {});
   const showPrimary = part !== "more";
   const showMore = part !== "primary";
@@ -375,7 +378,7 @@ export function PendingApprovalActions({
         onClick={allowTurn.run}
         disabled={sending}
         aria-label={allowTurn.name}
-        title={allowTurn.hint}
+        title={shell ? undefined : allowTurn.hint}
         className={ASK_QUIET_ANSWER}
       >
         {allowTurn.label}
@@ -388,41 +391,41 @@ export function PendingApprovalActions({
         onClick={always.run}
         disabled={sending}
         aria-label={always.name}
-        title={always.hint}
+        title={shell ? undefined : always.hint}
         className={ASK_QUIET_ANSWER}
       >
         {always.label}
       </button>
     ),
-    <button
-      key="deny"
-      {...marked("deny")}
-      type="button"
-      onClick={() => decide("deny")}
-      disabled={sending}
-      autoFocus={titled}
-      className={ASK_SECONDARY_BUTTON}
-    >
-      {pending.message.card?.lendingLift ? pending.message.card.options[1] : isRoutineRequest || isProfileRequest || titled ? t("approval.action.cancel") : t("approval.action.deny")}
-    </button>,
-    <button
-      key="allow"
-      {...marked("allow")}
-      type="button"
-      onClick={() => decide("allow")}
-      disabled={sending || (batch ? batch.items.some((item) => item.status === "pending" && !reviewedSkillSha256(item)) : isSkillRequest && !reviewedSha256)}
-      aria-busy={sending || undefined}
-      className={allow.className}
-      style={allow.style}
-    >
-      {titled && pending.message.card ? titledCardAction(pending.message.card) : batch ? t("approval.action.confirm") : isSkillRequest
-        ? pending.message.card?.skillRequest?.action === "update"
-          ? t("approval.action.update")
-          : t("approval.action.enable")
-        : isRoutineRequest || isProfileRequest
-          ? t("approval.action.confirm")
-          : t("approval.action.allowOnce")}
-    </button>,
+    <div key="answer" className={shell ? "flex shrink-0 items-center gap-2" : "contents"}>
+      <button
+        {...marked("deny")}
+        type="button"
+        onClick={() => decide("deny")}
+        disabled={sending}
+        autoFocus={titled}
+        className={ASK_SECONDARY_BUTTON}
+      >
+        {pending.message.card?.lendingLift ? pending.message.card.options[1] : isRoutineRequest || isProfileRequest || titled ? t("approval.action.cancel") : t("approval.action.deny")}
+      </button>
+      <button
+        {...marked("allow")}
+        type="button"
+        onClick={() => decide("allow")}
+        disabled={sending || (batch ? batch.items.some((item) => item.status === "pending" && !reviewedSkillSha256(item)) : isSkillRequest && !reviewedSha256)}
+        aria-busy={sending || undefined}
+        className={allow.className}
+        style={allow.style}
+      >
+        {titled && pending.message.card ? titledCardAction(pending.message.card) : batch ? t("approval.action.confirm") : isSkillRequest
+          ? pending.message.card?.skillRequest?.action === "update"
+            ? t("approval.action.update")
+            : t("approval.action.enable")
+          : isRoutineRequest || isProfileRequest
+            ? t("approval.action.confirm")
+            : t("approval.action.allowOnce")}
+      </button>
+    </div>,
   ].filter(Boolean) : [];
   if (part === "primary") return <>{primary}</>;
   if (part === "more") return more.length ? <div className="flex flex-wrap items-center gap-2">{more}</div> : null;

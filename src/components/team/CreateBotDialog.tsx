@@ -18,7 +18,6 @@ import { FIELD, FIELD_LABEL } from "./look";
 const SWATCHES_A_ROW = 6;
 const STEP: Partial<Record<string, number>> = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: SWATCHES_A_ROW, ArrowUp: -SWATCHES_A_ROW };
 
-/** The bot's face, which opens the colours it can wear. */
 function Face({ look, onColor }: { look: NewBotLook; onColor: (color: MausColor) => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null), swatches = useRef<HTMLDivElement>(null);
@@ -63,8 +62,6 @@ function Face({ look, onColor }: { look: NewBotLook; onColor: (color: MausColor)
   );
 }
 
-/** Create a bot: its face, its name, and whether it is one person's or the team's. It stays open, busy, until the bot is
- * made, and a failure is said here. */
 export function CreateBotDialog({ department, look, onAnswer, onClose }: {
   department: string | undefined;
   look?: NewBotLook;

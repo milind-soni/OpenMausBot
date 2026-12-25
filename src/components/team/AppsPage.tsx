@@ -4,7 +4,7 @@ import { Bot as BotIcon, Plus, Trash2, Unplug, Zap } from "lucide-react";
 import { connectionKey, useAppConnections, type Connection } from "@/hooks/use-app-connections";
 import { accountToReconnect, hasActiveConnection } from "@/lib/connector-status";
 import { t } from "@/lib/i18n";
-import { useMcpServers } from "@/lib/mcp-servers";
+import { serverHost, useMcpServers } from "@/lib/mcp-servers";
 import { appName, byNeed, disconnectTeamApp, needsSignInAgain, removeServer, serverLabel, takeWantedRow, type OwnApp, type OwnServer } from "@/lib/team-apps";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useStoreSelector } from "@/state/store-select";
@@ -13,22 +13,21 @@ import type { SidebarMenuItem } from "../SidebarPopoverMenu";
 import { AddAppSheet } from "./AddAppSheet";
 import { AppIcon, AppRow, ServerIcon, signingInRow, type RowAction } from "./AppRow";
 import { AppBotsSheet, AppKeySheet, RemoveAppSheet, type BotsTarget } from "./AppSheets";
-import { GROUP_LABEL, HEADER_BUTTON, PAGE_COLUMN } from "./look";
-import { GithubRow, TelegramRow } from "./OwnExtras";
-import { TeamHeader } from "./TeamHeader";
+import { ListPage, LoadingRows } from "./ListPage";
+import { GROUP_LABEL, HEADER_BUTTON } from "./look";
+import { GithubRow, TelegramRow, useOwnExtras } from "./OwnExtras";
 
-const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).host : url);
-
-/** The apps and MCP servers bots can use: the person's own, and the team's. */
 export function AppsPage() {
   const admin = useOwnerOrAdmin();
   const teamName = useStoreSelector((state) => state.config?.team?.name ?? "");
   const page = useAppConnections(admin);
-  const { mine, team } = page;
+  const { mine, team } = page, extras = useOwnExtras();
   const [adding, setAdding] = useState(false);
   const [bots, setBots] = useState<BotsTarget | null>(null);
   const [removing, setRemoving] = useState<Connection | null>(null);
-  const loaded = mine !== null && (!admin || team !== null || page.failed);
+  const forBot = page.startingBot?.id;
+  useEffect(() => { if (forBot) setAdding(true); }, [forBot]);
+  const loaded = mine !== null && (!admin || team !== null || page.failed) && extras.ready;
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const key = loaded && takeWantedRow(), around = list.current;
@@ -38,6 +37,13 @@ export function AppsPage() {
     around.scrollTop += row.top - view.top - (view.height - row.height) / 2;
     wanted.querySelector("button")?.focus({ preventScroll: true });
   }, [loaded]);
+
+  const removed = useRef(false);
+  useEffect(() => {
+    if (!removed.current) return;
+    removed.current = false;
+    if (document.activeElement === document.body) list.current?.focus({ preventScroll: true });
+  }, [removing]);
 
   const row = (of: Connection, how: { line: string; action?: RowAction; menu?: SidebarMenuItem[]; host?: string | null }) => {
     const key = connectionKey(of), note = page.notes[key];
@@ -74,7 +80,7 @@ export function AppsPage() {
   };
   const teamServer = (server: McpServerListing) => {
     const of: Connection = { mine: false, kind: "mcp", id: server.name, label: serverLabel(server.name) };
-    const remote = isRemoteMcpListing(server) ? server : null, out = remote?.auth === "needs-sign-in", host = remote && hostOf(remote.url);
+    const remote = isRemoteMcpListing(server) ? server : null, out = remote?.auth === "needs-sign-in", host = remote && serverHost(remote.url);
     return row(of, {
       host, line: out ? t("teamApps.signedOut") : server.enabled ? host ?? t("teamApps.connected") : t("teamApps.off"),
       action: out ? connectIt(of, t("teamApps.signIn")) : server.enabled ? undefined : connectIt(of, t("teamApps.turnOn")),
@@ -104,27 +110,22 @@ export function AppsPage() {
   const asked = page.botsAsked ? { kind: "app" as const, id: page.botsAsked, label: appName({ slug: page.botsAsked }) } : null;
 
   return (
-    <main data-apps-page="" aria-label={t("sidebar.nav.apps")} className="flex min-w-0 flex-1 flex-col bg-app text-ink">
-      <TeamHeader end={loaded && (admin || mine.canAddApps) && <button type="button" data-apps-add="" onClick={() => setAdding(true)} className={HEADER_BUTTON}><Plus size={16} aria-hidden="true" />{t("teamApps.add")}</button>}>
-        <h1 className="truncate text-[15px] leading-5">{t("sidebar.nav.apps")}</h1>
-      </TeamHeader>
-      <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className={`${PAGE_COLUMN} flex flex-col gap-8 pb-16 pt-4`}>
-          {page.failed && <Failed onAgain={() => void page.reload(true)} />}
-          {loaded && <Group label={t("teamApps.yours")} line={t("teamApps.yoursLine")}>
-            {coming(true)}{byNeed([...mine.apps, ...mine.mcp]).map(ownRow)}<GithubRow beside={mine.apps.some((app) => app.slug === "github")} /><TelegramRow />
-          </Group>}
-          {loaded && (ours.length > 0 || team) && <Group label={t("teamApps.teams", { team: teamName })} line={ours.length ? t("teamApps.teamsLine") : t("teamApps.teamsEmpty")}>{ours}</Group>}
-        </div>
-      </div>
-      {adding && loaded && <AddAppSheet admin={admin === true} taken={(team?.servers ?? []).map((server) => server.name)} held={held} onClose={() => setAdding(false)}
+    <ListPage data-apps-page="" title={t("sidebar.nav.apps")} scroll={list} body={{ tabIndex: -1, className: "outline-none" }}
+      end={loaded && (admin || mine.canAddApps) && <button type="button" data-apps-add="" onClick={() => setAdding(true)} className={HEADER_BUTTON}><Plus size={16} aria-hidden="true" />{t("teamApps.add")}</button>}>
+      {page.failed && <Failed onAgain={() => void page.reload(true)} />}
+      {!loaded && !page.failed && <LoadingRows label={t("sidebar.nav.apps")} />}
+      {loaded && <Group label={t("teamApps.yours")} line={t("teamApps.yoursLine")}>
+        {coming(true)}{byNeed([...mine.apps, ...mine.mcp]).map(ownRow)}<GithubRow beside={mine.apps.some((app) => app.slug === "github")} /><TelegramRow telegram={extras.telegram} />
+      </Group>}
+      {loaded && (ours.length > 0 || team) && <Group label={t("teamApps.teams", { team: teamName })} line={ours.length ? t("teamApps.teamsLine") : t("teamApps.teamsEmpty")}>{ours}</Group>}
+      {adding && loaded && <AddAppSheet admin={admin === true} taken={(team?.servers ?? []).map((server) => server.name)} held={held} shared={Boolean(forBot)} onClose={() => { setAdding(false); page.backToBot(); }}
         onApp={(card, scope) => { setAdding(false); page.addApp(card, scope); }} onServer={(server) => { setAdding(false); page.addMcp(server); }} />}
       {page.asking && <AppKeySheet app={page.asking.of.label} shared={!page.asking.of.mine} refused={page.asking.refused} onSave={page.saveKey} onClose={page.stopAsking} />}
       {(bots ?? asked) && <BotsOf target={(bots ?? asked)!} connected={page.connected} onClose={() => { setBots(null); page.stopBots(); }} />}
       {removing && <RemoveAppSheet app={removing.label} title={t(removing.kind === "app" ? "teamApps.disconnectTitle" : "teamApps.removeTitle", { app: removing.label })}
         action={t(removing.kind === "app" ? "connectors.disconnect" : "teamApps.remove")} line={t(removing.mine ? "teamApps.removeOwnLine" : "teamApps.removeLine")}
-        onConfirm={() => (removing.kind === "app" ? disconnectTeamApp(removing.id) : removeServer(removing.id)).then(() => page.reload(true))} onClose={() => setRemoving(null)} />}
-    </main>
+        onConfirm={() => (removing.kind === "app" ? disconnectTeamApp(removing.id) : removeServer(removing.id)).then(() => { removed.current = true; return page.reload(true); })} onClose={() => setRemoving(null)} />}
+    </ListPage>
   );
 }
 

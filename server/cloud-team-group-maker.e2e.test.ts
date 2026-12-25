@@ -101,6 +101,36 @@ it("he adds only bots he can chat with, and changes nothing about the machine", 
   expect((await groupOf("bob", launch.id))?.memberIds).toEqual([scout.id, notes.id]);
 }, hostTimeout(60_000));
 
+it("a group made for people takes a bot later, as long as everyone may see it", async () => {
+  const people = await opened("bob", "Lunch", []);
+  expect((await change("cara", people.id, { memberIds: [scout.id] })).status, "not theirs to change").toBe(403);
+  expect((await change("bob", people.id, { memberIds: [bobsOwn.id] })).status, "his own bot would shut the others out").toBe(400);
+  expect((await change("bob", people.id, { memberIds: [scout.id] })).status).toBe(200);
+  expect(await groupOf("cara", people.id)).toMatchObject({ memberIds: [scout.id] });
+  expect(await groupOf("cara", people.id)).not.toHaveProperty("peopleOnly");
+}, hostTimeout(60_000));
+
+it("a colleague's words are news at once to everyone but their writer, and what was seen is read in one request", async () => {
+  type Mine = Group & { unread: boolean; said?: { text: string; name?: string }; tasks?: Array<{ threadId: string; unread?: boolean }> };
+  const mine = async (who: Who, id: string) => await groupOf(who, id) as Mine;
+  const chat = await opened("bob", "Dates", []);
+  const stream = await fetch(`${team.base}/api/events`, { headers: { authorization: `Bearer ${token.cara}` } });
+  const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+  expect((await as("bob", "POST", `/api/groups/${chat.id}/messages`, { text: "Dates are fixed", threadId: chat.threadId })).status).toBe(202);
+  let seen = "";
+  while (!/"kind":"group"[^\n]*Dates are fixed/.test(seen)) { const next = await reader.read(); if (next.done) break; seen += next.value; }
+  await reader.cancel();
+  expect(seen).toMatch(/"kind":"group"[^\n]*Dates are fixed/);
+  expect((await mine("bob", chat.id)).unread, "his own words").toBe(false);
+  expect(await mine("cara", chat.id)).toMatchObject({ unread: true, said: { text: "Dates are fixed" } });
+  const read = await as("cara", "POST", `/api/groups/${chat.id}/read`, { threadIds: [chat.threadId] });
+  expect(read.body.group.unread).toBe(false);
+  expect((await mine("ada", chat.id)).unread, "Cara reading is Cara's alone").toBe(true);
+  expect((await as("cara", "POST", `/api/groups/${chat.id}/messages`, { text: "Thanks", threadId: chat.threadId })).status).toBe(202);
+  expect((await mine("bob", chat.id)).unread).toBe(true);
+  expect((await mine("cara", chat.id)).unread).toBe(false);
+}, hostTimeout(60_000));
+
 it("a bot fewer people see never brings the group more readers, before or after it leaves", async () => {
   expect((await change("bob", launch.id, { memberIds: [scout.id, bobsOwn.id] })).status, "beside a bot everyone sees").toBe(400);
   const own = await opened("bob", "Drafts", [bobsOwn]);

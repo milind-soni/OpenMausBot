@@ -19,13 +19,13 @@ import {
   accountDot, accountLabel, helpMenuItems, profileInitials, profileLabel, simpleUpdateTop, switchPlaceOffered, updateHasButton, updateNoteworthy,
   useHelpActions, useSessionState, useUpdateEntry,
 } from "../SidebarProfileMenu";
+import { PersonFace } from "../TeamOwner";
 import { FACE } from "./TeamRow";
 
 const ROLES = { owner: "sidebar.menu.role.owner", admin: "sidebar.menu.role.admin", member: "sidebar.menu.role.member" } as const;
 const roleWord = (role: string | undefined) => (role && role in ROLES ? t(ROLES[role as keyof typeof ROLES]) : "");
 const DOT = { danger: "bg-danger", accent: "bg-accent" } as const;
 
-/** The person at the foot of the list: a press opens everything that is not a conversation. */
 export function TeamAccount({ compact, onNavigate }: { compact: boolean; onNavigate: () => void }) {
   const { cloudHome, configProfile, teamName, activeView } = useStoreSelector((state) => ({
     cloudHome: state.config?.cloudHome === true, configProfile: state.config?.profile, teamName: state.config?.team?.name ?? "", activeView: state.activeView,
@@ -45,7 +45,8 @@ export function TeamAccount({ compact, onNavigate }: { compact: boolean; onNavig
 
   const profile = profileForSession(configProfile, session);
   const name = profileLabel(profile), initials = profileInitials(profile);
-  const face = (size: number) => <InitialsAvatar initials={initials} avatarUrl={profile?.avatarUrl} size={size} fontSize={Math.round(size * 0.39)} fallback={initials === "?" ? <UserRound size={16} aria-hidden="true" /> : undefined} />;
+  const me = people?.me && { ...people.me, pictureUrl: profile?.avatarUrl ?? people.me.pictureUrl };
+  const face = (size: number) => me ? <PersonFace person={me} size={size} /> : <InitialsAvatar initials={initials} avatarUrl={profile?.avatarUrl} size={size} fontSize={Math.round(size * 0.39)} fallback={initials === "?" ? <UserRound size={16} aria-hidden="true" /> : undefined} />;
   const raised = update ? simpleUpdateTop(update) : null;
   const go = (run: () => void) => () => { onNavigate(); run(); };
   const signOut = !accounts.view?.active && !window.ogb && session?.kind === "session";
@@ -75,7 +76,7 @@ export function TeamAccount({ compact, onNavigate }: { compact: boolean; onNavig
         triggerClassName={cn("rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus", compact ? "shrink-0" : "w-full min-w-0")}
         triggerTour={place.switchable ? "server-switcher" : undefined}
         renderTrigger={() => (
-          <span ref={trigger} data-sidebar-account="" className="flex min-w-0 items-center gap-[11px]">
+          <span ref={trigger} data-sidebar-account="" className="flex min-w-0 items-center gap-[11px] touch:min-h-11">
             <span className="relative flex shrink-0">
               {face(FACE)}
               {dot && <span aria-hidden="true" data-account-dot={dot} className={cn("absolute -end-0.5 -top-0.5 size-2.5 rounded-full border-2 border-panel", DOT[dot])} />}

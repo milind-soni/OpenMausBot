@@ -98,6 +98,23 @@ describe("searching a team", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("closes with Escape, whatever is typed", async () => {
+    await draw();
+    await type("bob");
+    await key("Escape");
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("does not know the Chief a new place starts with until someone has written to it", async () => {
+    const chief = (at: number) => bot("chief", "Seedling", [task("chief-t", at, { private: undefined })], { chiefOfStaff: true });
+    await draw({ bots: [TRIAGE, MAUS, chief(1)] });
+    await type("seed");
+    expect(words()).toEqual([]);
+    await draw({ bots: [TRIAGE, MAUS, chief(9)] });
+    expect(words()).toHaveLength(1);
+  });
+
   it("leaves the apps page for a chat, not for the apps page itself", async () => {
     await draw({ pluginsOpen: true });
     await type("bob");
@@ -132,8 +149,11 @@ describe("searching a team", () => {
 
   it("offers the Team page to an admin only, and the archived bots only when there are some", async () => {
     await draw();
+    for (const said of ["team", "budget", "roles"]) {
+      await type(said);
+      expect(words(), said).toContain("Team");
+    }
     await type("team");
-    expect(words()).toContain("Team");
     people(false);
     await draw();
     expect(words()).not.toContain("Team");
@@ -173,4 +193,19 @@ describe("searching a team", () => {
     await act(async () => { again.click(); });
     expect(found.retry).toHaveBeenCalledOnce();
   });
+});
+
+it("draws Cancel only on a phone, so Tab stays in the field elsewhere", async () => {
+  await draw();
+  const buttons = () => [...document.querySelectorAll<HTMLElement>("[data-team-search] button")].filter((one) => one.tabIndex >= 0).map((one) => one.textContent);
+  expect(buttons()).toEqual([]);
+  const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+  await act(async () => { field().dispatchEvent(tab); });
+  expect(tab.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(field());
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width: 767"), addEventListener() {}, removeEventListener() {} }));
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await draw();
+  expect(buttons()).toEqual(["Cancel"]);
 });

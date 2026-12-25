@@ -1,4 +1,4 @@
-import { accessFromVisibility, atLeast, type BotAccess, type BotAccessLevel, type GrantedLevel } from "../../../shared/bot-access";
+import { accessFromVisibility, atLeast, changedAccess, type BotAccess, type BotAccessChange, type BotAccessLevel, type GrantedLevel } from "../../../shared/bot-access";
 import type { DepartmentPerson } from "../../../shared/departments";
 import { api, type Bot } from "@/state/store";
 import type { TeamPeople, TeamPerson } from "@/state/team-people";
@@ -24,10 +24,7 @@ export function addablePeople(team: Pick<TeamPeople, "people">, access: BotAcces
 }
 
 export function withPerson(access: BotAccess, email: string, level: GrantedLevel | null): BotAccess {
-  const people = { ...access.people };
-  if (level) people[email] = level;
-  else delete people[email];
-  return { everyone: access.everyone, people };
+  return changedAccess(access, { people: { [email]: level } });
 }
 
 export const personOf = (entry: string, team: Pick<TeamPeople, "people"> | null): TeamPerson | null => team?.people.find((person) => person.email === entry) ?? null;
@@ -40,6 +37,12 @@ export async function saveOwner(botId: string, email: string): Promise<Bot> {
 
 export async function saveAccess(botId: string, access: BotAccess): Promise<Bot> {
   const answer = await api<{ bot: Bot }>(`/api/bots/${botId}/access`, { method: "PUT", body: JSON.stringify(access) });
+  return answer.bot;
+}
+
+/** Only what this change names, so a teammate's change at the same moment stays. */
+export async function changeAccess(botId: string, change: BotAccessChange): Promise<Bot> {
+  const answer = await api<{ bot: Bot }>(`/api/bots/${botId}/access`, { method: "PATCH", body: JSON.stringify(change) });
   return answer.bot;
 }
 
@@ -56,18 +59,15 @@ type Team = Pick<TeamPeople, "people" | "me" | "admin">;
 const peopleOf = (members: DepartmentMembers, section: string) =>
   new Map((members[section] ?? []).flatMap((person) => (person.email ? [[person.email.trim().toLowerCase(), person] as const] : [])));
 
-/** How many of the team's people a department gives its bots to. */
 export function departmentSize(members: DepartmentMembers, section: string, team: Pick<TeamPeople, "people">): number {
   const listed = peopleOf(members, section);
   return team.people.filter((person) => listed.has(person.email)).length;
 }
 
-/** Whether this person may move a bot they can edit into and out of the department: an admin, or its Lead. */
 export function mayMoveDepartment(members: DepartmentMembers, section: string, team: Team): boolean {
   return team.admin || Boolean(team.me && peopleOf(members, section).get(team.me.email)?.lead);
 }
 
-/** The departments with people in them that this person may give the bot to. */
 export function addableDepartments(members: DepartmentMembers, team: Team): Array<{ name: string; count: number }> {
   return Object.keys(members)
     .filter((name) => name && mayMoveDepartment(members, name, team))
@@ -95,7 +95,6 @@ export function matchRank(name: string, email: string | null, query: string): nu
   return wanted.length > 1 && whole.includes(wanted) ? 3 : null;
 }
 
-/** Whoever answers what was typed, the best answer first. */
 export function bestMatches<T>(all: readonly T[], query: string, of: (one: T) => { name: string; email: string | null }): T[] {
   return all.flatMap((one) => { const { name, email } = of(one), rank = matchRank(name, email, query); return rank === null ? [] : [{ one, rank }]; })
     .sort((a, b) => a.rank - b.rank).map(({ one }) => one);

@@ -13,6 +13,8 @@ export interface DefaultGroupsDeps {
   roomAudienceConflict: (memberIds: string[]) => string | null;
   /** Called when opening "Everyone" again clears the team's earlier delete of it (e.g. to rebroadcast department meta). */
   everyoneRestored?: () => void;
+  /** A team where people talk among themselves: in its own group a bot answers only when called with @. */
+  answersWhenCalled?: () => boolean;
 }
 
 const eligibleTeamBots = (store: Store): BotRecord[] =>
@@ -46,6 +48,9 @@ function defaultResponderFor(bots: readonly BotRecord[]): GroupRecord["defaultRe
   if (chief) return { kind: "member", botId: chief.id };
   return { kind: "auto" };
 }
+
+const teamResponder = (deps: DefaultGroupsDeps, bots: readonly BotRecord[]): GroupRecord["defaultResponder"] =>
+  bots.length && !deps.answersWhenCalled?.() ? defaultResponderFor(bots) : { kind: "mentions" };
 
 function uniqueRoomName(store: Store, preferred: string): string {
   const existing = new Set(store.groups.filter((g) => !g.dm).map((g) => g.name.trim().toLowerCase()));
@@ -155,7 +160,7 @@ export function ensureTeamDefaultGroup(
       && !current.crossDepartment;
     if (!unchanged) {
       const responder = current.defaultResponder.kind === "member" && !desired.includes(current.defaultResponder.botId)
-        ? defaultResponderFor(desired.map((id) => deps.store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot))) : current.defaultResponder;
+        ? teamResponder(deps, desired.map((id) => deps.store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot))) : current.defaultResponder;
       const updated = deps.store.patchGroup(current.id, { memberIds: desired, crossDepartment: false, defaultResponder: responder });
       if (updated) {
         deps.afterChange?.(updated, false);
@@ -175,7 +180,7 @@ export function ensureTeamDefaultGroup(
     {
       completed: true,
       defaultKind: "team",
-      defaultResponder: memberIds.length ? defaultResponderFor(seated) : { kind: "mentions" },
+      defaultResponder: teamResponder(deps, seated),
       bulletin: "Default all-team coordination group. Use threads here to coordinate across departments and keep everyone aligned.",
     },
   );

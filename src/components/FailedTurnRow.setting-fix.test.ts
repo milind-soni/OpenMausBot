@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, InstanceInfo, Message } from "@/state/store";
 import { failedTurnTool } from "../../shared/failed-turn";
-import { SPEND_LIMIT_REFUSAL } from "../../shared/setting-fixes";
+import { SPEND_LIMIT_REFUSAL, TEAM_LIMIT_ROW } from "../../shared/setting-fixes";
 import { setLocale } from "@/lib/i18n";
 
 const fixture = vi.hoisted(() => {
@@ -53,6 +53,16 @@ describe("a failed turn one setting fixes", () => {
     }
   });
 
+  it("offers it for a model that is gone, under the sentence the server wrote or the provider's own words", () => {
+    const words = "OpenAI has shut down the model gpt-5, so this bot can't answer with it.";
+    const retired = show(failedTurnTool(words, { text: { key: "chat.notice.modelRetired", params: { provider: "OpenAI", model: "gpt-5", replacement: "gpt-6.2-sol", detail: "" } } }));
+    expect(retired).toContain(words.replace("'", "&#x27;"));
+    expect(retired).toContain("Switch model");
+    const unknown = show(failedTurnTool("upstream HTTP 404: The model `gpt-55` does not exist or you do not have access to it. (model_not_found)"));
+    expect(unknown).toContain("<span class=\"min-w-0 break-words\">The model `gpt-55` does not exist");
+    expect(unknown).toContain("Switch model");
+  });
+
   it("leaves the picker out in a room's row and on the phone layout, as the header does", () => {
     expect(show(failedTurnTool(CREDITS), true)).not.toContain("data-failed-turn-fix");
     fixture.phone = true;
@@ -73,6 +83,19 @@ describe("a failed turn one setting fixes", () => {
     expect(member).toContain("Ask the owner to raise the spend limit.");
   });
 
+  it("offers an admin the same way on from a team's own limit, and tells a member nothing twice", () => {
+    const words = "The team's limit is reached. Bots start again on Jan 1. An admin can raise it.";
+    const row = failedTurnTool(words, { text: { key: TEAM_LIMIT_ROW } });
+    Object.assign(fixture, { advanced: false, config: { team: { id: "team-1", name: "Acme" }, features: { teamLayout: true } } });
+    const admin = show(row, true);
+    expect(admin).toContain(words.replace("'", "&#x27;"));
+    expect(buttons(admin)).toEqual(["Open Spending"]);
+    fixture.admin = false;
+    const member = show(row, true);
+    expect(buttons(member)).toEqual([]);
+    expect(member).not.toContain("data-failed-turn-fix");
+  });
+
   it.each([
     "Stream ended without turnEnded — connection likely dropped mid-stream",
     "Error: RetriableError: Stream ended without turnEnded — connection likely dropped mid-stream",
@@ -85,7 +108,11 @@ describe("a failed turn one setting fixes", () => {
   });
 
   it("adds nothing to a failure no setting fixes, or for a bot it does not know", () => {
-    expect(show(failedTurnTool("the process running this turn's AI ended — the turn was stopped"))).not.toContain("data-failed-turn-fix");
+    for (const cause of [
+      "the process running this turn's AI ended — the turn was stopped",
+      "upstream HTTP 503: No available channel for model gpt-5.6-sol under group default (model_not_found)",
+      "upstream HTTP 429: The upstream load for gpt-5.6-sol is saturated (model_not_found)",
+    ]) expect(show(failedTurnTool(cause)), cause).not.toContain("data-failed-turn-fix");
     fixture.bots = [];
     expect(show(failedTurnTool(CREDITS))).not.toContain("data-failed-turn-fix");
   });

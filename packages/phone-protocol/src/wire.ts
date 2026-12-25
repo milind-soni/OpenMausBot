@@ -855,7 +855,7 @@ export interface WireGroup {
   lastReadMessageId?: string;
   createdAt: number;
   /** true for auto-created bot-bot channels. */
-  dm?: boolean;
+  dm?: boolean; /** Transient, on each person's copy on a Team Cloud: the newest thing said in any of its threads. */ said?: import("./room-threads.ts").RoomSaid;
   /** transient: the member currently running a turn. */
   busyBotId?: string | null;
   /** transient: when the busy member's turn started; never persisted. */

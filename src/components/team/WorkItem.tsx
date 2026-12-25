@@ -33,21 +33,24 @@ export const WorkFacts = ({ item, words }: { item: BoardItem; words: WorkWords }
   {workFacts(item, words).map((fact, at) => <span key={at} className={fact.late && "text-danger"}>{at > 0 && <span className="text-ink-tertiary"> · </span>}{fact.text}</span>)}
 </>;
 
-/** One piece of work: what it is, what was handed in, and the buttons this person can use now. */
 export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: BoardItem; words: WorkWords; onOpen: (threadId: string) => void; onReassign: () => void; onTalk: () => void }) {
   const { busy, problem, change } = useWorkChange();
   const group = useStoreSelector((state) => state.groups.find((one) => one.id === item.groupId));
   const canWrite = !useStoreSelector((state) => state.bots.some((bot) => bot.yourAccess === "view" && group?.memberIds.includes(bot.id)));
   const admin = useTeamPeople()?.admin === true;
   const [text, setText] = useState(""), [file, setFile] = useState<BoardFileRef>(), [asking, setAsking] = useState(false), [more, setMore] = useState(false), [stopping, setStopping] = useState(false);
-  const again = useRef<HTMLButtonElement>(null);
+  const again = useRef<HTMLButtonElement>(null), whole = useRef<HTMLDivElement>(null);
   const { you, bot } = words, flow = item.handoff, last = flow?.deliveries.at(-1);
   const manage = canWrite && (admin || (item.createdBy.kind === "person" && item.createdBy.id === you));
   const reviewing = item.state === "ready" && flow?.phase === "review", ask = canWrite ? workAsk(item, you) : null;
   const mine = canWrite && item.state === "ready" && !reviewing && item.forPerson?.key === you;
   const movable = manage && !item.decision && !reviewing && ["waiting", "ready", "failed", "cancelled"].includes(item.state);
   const settled = !isPending(item) && !item.decision;
-  const send = async (body: BoardItemPatchBody) => { if (await change(item.threadId, body)) { setText(""); setFile(undefined); setAsking(false); } };
+  const keepFocus = () => requestAnimationFrame(() => { if (document.activeElement === document.body) whole.current?.focus({ preventScroll: true }); });
+  const send = async (body: BoardItemPatchBody) => {
+    if (await change(item.threadId, body)) { setText(""); setFile(undefined); setAsking(false); }
+    keepFocus();
+  };
   const act = (action: BoardItemPatchBody["action"], result?: string) => void send({ action, expectedAt: item.updatedAt, result, file });
   const name = (by: string) => bot(by) ?? by;
 
@@ -68,13 +71,11 @@ export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: Bo
       <button ref={again} type="button" className={QUIET} onClick={() => setAsking(true)}>{t("inbox.work.askChanges")}</button>
       <button type="button" className={WORK_BUTTON} onClick={() => act("approve")}>{t("home.approve")}</button>
     </div>
-  ) : mine && flow ? <>
+  ) : mine && flow?.phase === "assigned" ? <button type="button" className={cn(WORK_BUTTON, "self-end")} onClick={() => act("accept")}>{t("home.accept")}</button>
+    : mine && flow ? <>
     <textarea rows={3} dir="auto" className={WORK_TEXT} maxLength={2000} value={text} onChange={(event) => setText(event.target.value)} aria-label={t("inbox.work.handIn")} placeholder={t("inbox.work.handIn")} />
     <TeamDeliverable file={file} change={setFile} />
-    <div className="flex justify-end gap-2">
-      {flow.phase === "assigned" && !text.trim() && !file ? <button type="button" className={WORK_BUTTON} onClick={() => act("accept")}>{t("home.accept")}</button>
-        : <button type="button" className={WORK_BUTTON} disabled={!text.trim() && !file} onClick={() => act("submit", text.trim() || file?.path)}>{t(flow.review ? "inbox.work.sendForApproval" : "home.finish")}</button>}
-    </div>
+    <button type="button" className={cn(WORK_BUTTON, "self-end")} disabled={!text.trim() && !file} onClick={() => act("submit", text.trim() || file?.path)}>{t(flow.review ? "inbox.work.sendForApproval" : "home.finish")}</button>
   </> : mine ? <button type="button" className={cn(WORK_BUTTON, "self-end")} onClick={() => void send({ move: "done" })}>{t("inbox.work.done")}</button>
     : ask === "question" ? <button type="button" className={cn(WORK_BUTTON, "self-end")} onClick={onTalk}>{t("inbox.waits.answer")}</button>
       : movable && needsOwner(item) ? <button type="button" className={cn(WORK_BUTTON, "self-end")} onClick={onReassign}>{t("inbox.work.giveOut")}</button>
@@ -87,13 +88,13 @@ export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: Bo
       <p className="text-[13px] leading-5 text-ink-tertiary">{name(one.by)} · {workDay(one.at)}</p>
       <WorkText text={one.text} />
       {one.file && <TeamDownload file={one.file} className={FILE} />}
-      {one.feedback && one !== last && <><p className="mt-1 text-[13px] leading-5 text-ink-tertiary">{t("home.changesBy", { name: one.reviewer ?? "" })}</p><WorkText text={one.feedback} /></>}
+      {one.feedback && one !== last && <><p className="mt-1 text-[13px] leading-5 text-ink-tertiary">{t("inbox.work.changesBy", { name: one.reviewer ?? "" })}</p><WorkText text={one.feedback} /></>}
     </div>),
     manage && isPending(item) && !item.decision && <Act key="stop" label={t("home.stop")} danger onPress={() => setStopping(true)} />,
   ].filter(Boolean);
 
   return (
-    <div data-work-item={item.threadId} className="flex flex-col gap-6 pt-2">
+    <div ref={whole} tabIndex={-1} data-work-item={item.threadId} className="flex flex-col gap-6 pt-2 outline-none">
       <div className="px-[9px]">
         <h3 dir="auto" className="text-[17px] font-medium leading-6 text-ink [overflow-wrap:anywhere]">{item.title}</h3>
         <p className="mt-0.5 text-[14px] leading-5 text-ink-tertiary [overflow-wrap:anywhere]"><WorkFacts item={item} words={words} /></p>
@@ -109,7 +110,7 @@ export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: Bo
       {problem && <p role="alert" className="px-[9px] text-[14px] leading-5 text-danger">{problem}</p>}
       <div>
         <Act label={t("inbox.work.talk")} value={group && groupDisplayName(group)} opens onPress={onTalk} />
-        {needs.map((need) => <Act key={need.threadId} label={t("home.need", { title: need.title })} opens onPress={() => onOpen(need.threadId)} />)}
+        {needs.map((need) => <Act key={need.threadId} label={t("inbox.work.after", { title: need.title })} opens onPress={() => onOpen(need.threadId)} />)}
         {rare.length > 0 && <button type="button" data-work-more="" aria-expanded={more} onClick={() => setMore(!more)} className={COLUMN_ROW}>
           <span className="min-w-0 flex-1 truncate">{t("chat.more")}</span>
           <ChevronDown size={16} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary", more && "rotate-180")} />

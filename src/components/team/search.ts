@@ -6,6 +6,7 @@ import { isPlaceId } from "@/lib/place-chat";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { threadRecency } from "../SidebarThreadRow";
 import { conversationKind } from "./conversations";
+import { untouchedChief } from "./list";
 
 /** `action`: what going there is; the archived bots are a sheet, which has none. */
 export interface SearchPage { id: string; name: string; words?: readonly string[]; action?: Action }
@@ -38,7 +39,7 @@ export function searchable({ bots, groups, people, pages, viewer }: {
 }): Named[] {
   const found: Named[] = [];
   for (const bot of bots) {
-    if (bot.hidden || isPlaceId(bot.id) || hiddenFromSidebar(bot, viewer)) continue;
+    if (bot.hidden || isPlaceId(bot.id) || hiddenFromSidebar(bot, viewer) || untouchedChief(bot)) continue;
     const talks = (bot.tasks ?? []).flatMap((task) => { const kind = task.routineRunId ? null : conversationKind(bot, task); return kind === "own" || kind === "shared" ? [{ task, kind }] : []; });
     found.push({ kind: "bot", key: bot.id, name: bot.name, at: Math.max(0, ...talks.map(({ task, kind }) => (kind === "own" ? threadRecency(task) : 0))), bot });
     for (const { task } of talks) if (task.title && task.title !== UNTITLED && task.threadId !== bot.mainThreadId)

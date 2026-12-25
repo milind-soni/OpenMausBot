@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
-import type { WireGroup } from "../../shared/wire.ts";
+import { ROOM_THREAD_LATEST_CHARS, serverPrompt, type RoomSaid } from "../../shared/room-threads.ts";
+import type { WireGroup, WireMessage } from "../../shared/wire.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { isReply } from "../held-unread.ts";
 import { personKey } from "../person-key.ts";
@@ -12,12 +13,30 @@ import type { GroupRecord } from "../store.ts";
 const ROOM_READS_FILE = "room-reads.json";
 const fileSchema = z.object({ version: z.literal(1), reads: z.record(z.string(), z.record(z.string(), z.string())) });
 
-type PathMessage = { id: string; role: string; kind?: string; at?: number };
+type PathMessage = { id: string; role: string; kind?: string; at?: number } & Partial<Pick<WireMessage, "text" | "from" | "sender" | "origin" | "via" | "relayed" | "peerAsk" | "aside" | "reaction" | "attachments" | "turnId" | "turnTerminal">>;
 
+/** A person's own words in a room, not what the server or a bot put in their place. */
+const personSaid = (message: PathMessage): boolean =>
+  message.role === "user" && (message.kind ?? "text") === "text" && !message.peerAsk && !message.aside && !message.reaction && !serverPrompt(message);
 
-/** Unread for a person: a bot replied after where they read up to; with no line yet, the room's own mark. A line no
- * longer on the path (an edit or a retry moved it) reads up to the last message at or before it; `atOf` gives its time. */
-export function roomUnreadFor(path: readonly PathMessage[], readUpTo: string | undefined, roomUnread: boolean, atOf?: (id: string) => number | undefined): boolean {
+const botSaid = (message: PathMessage): boolean => message.role === "bot" && message.kind === "text" && (message.turnTerminal === true || !message.turnId);
+
+/** The newest thing a person or a bot said on any of these paths. */
+export function newestSaid(paths: ReadonlyArray<readonly PathMessage[]>): RoomSaid | null {
+  let newest: PathMessage | undefined;
+  for (const path of paths) {
+    const last = path.findLast((message) => (personSaid(message) || botSaid(message)) && Boolean(message.text?.trim() || message.attachments?.length));
+    if (last && (last.at ?? 0) >= (newest?.at ?? 0)) newest = last;
+  }
+  if (!newest) return null;
+  const speaker = newest.role === "bot" ? { botId: newest.from?.botId, name: newest.from?.name } : { id: newest.sender?.id, name: newest.sender?.name };
+  return { text: [...(newest.text ?? "")].slice(0, ROOM_THREAD_LATEST_CHARS).join(""), at: newest.at ?? 0, ...speaker };
+}
+
+/** Unread for a person: a bot replied after where they read up to, or in a room (`person` given) somebody else wrote;
+ * with no line yet, the room's own mark. A line no longer on the path (an edit or a retry moved it) reads up to the last
+ * message at or before it; `atOf` gives its time. */
+export function roomUnreadFor(path: readonly PathMessage[], readUpTo: string | undefined, roomUnread: boolean, atOf?: (id: string) => number | undefined, person?: string): boolean {
   if (readUpTo === undefined) return roomUnread;
   let from = path.findIndex((message) => message.id === readUpTo) + 1;
   if (from === 0) {
@@ -25,7 +44,7 @@ export function roomUnreadFor(path: readonly PathMessage[], readUpTo: string | u
     if (readAt === undefined) return false;
     from = path.findLastIndex((message) => (message.at ?? 0) <= readAt) + 1;
   }
-  return path.slice(from).some(isReply);
+  return path.slice(from).some((message) => isReply(message) || (person !== undefined && personSaid(message) && Boolean(message.sender?.id) && message.sender!.id !== person));
 }
 
 /** The message a mark holds from: of those on the path, the one written last, whatever its clock says; "" for an empty
@@ -119,7 +138,8 @@ export type OwnGroupFrames = Map<string, Record<string, unknown> | null>;
 export interface PersonRoomsDeps {
   /** Each person's own read line in each room, on a Team Cloud; null anywhere else, where a room reads the same for all. */
   reads: RoomReads | null;
-  store(): { activePath(threadId: string): readonly PathMessage[]; messagesFor(threadId: string): readonly PathMessage[]; botByThread(threadId: string): { id: string } | null | undefined };
+  store(): { activePath(threadId: string): readonly PathMessage[]; messagesFor(threadId: string): readonly PathMessage[]; botByThread(threadId: string): { id: string } | null | undefined;
+    groupByThread(threadId: string): Pick<GroupRecord, "id" | "dm"> | null | undefined; markGroupThreadUnread(groupId: string, threadId: string, unread: boolean): unknown };
   /** A bot's conversation more than one person reads (the team's, not someone's private chat). */
   shared(threadId: string): boolean;
   /** A bot as its `bot` frame carries it. */
@@ -127,7 +147,7 @@ export interface PersonRoomsDeps {
   /** The newest message on a conversation's path, the line a room is read up to. */
   newestMessageId(threadId: string): string | undefined;
   publicGroupState(room: GroupRecord): WireGroup;
-  /** Whether this person made the group and may manage it (group-makers.ts). */
+  /** Whether this person made the group and may manage it. */
   managedBy?(person: string, group: WireGroup): boolean;
   broadcast(payload: Record<string, unknown>, options: { person: string }): void;
 }
@@ -140,8 +160,9 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
    * room as it is anywhere else. */
   function groupForPerson(group: WireGroup, person: string | null): WireGroup {
     if (!reads || !person) return group;
-    const read = groupAsRead(reads, group, person);
-    return deps.managedBy?.(person, group) ? { ...read, youManage: true } : read;
+    const read = groupAsRead(reads, group, person), said = group.dm ? null : newestSaid((group.tasks ?? [group]).flatMap((task) => "archivedAt" in task && task.archivedAt !== undefined ? [] : [deps.store().activePath(task.threadId)]));
+    const manages = deps.managedBy?.(person, group) === true;
+    return manages || said ? { ...read, ...(manages ? { youManage: true } : {}), ...(said ? { said } : {}) } : read;
   }
   function groupAsRead(reads: RoomReads, group: WireGroup, person: string): WireGroup {
     const currentPath = deps.store().activePath(group.threadId);
@@ -152,11 +173,11 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
       const path = deps.store().activePath(task.threadId);
       const readUpTo = task.threadId === group.threadId ? currentRead : reads.readUpTo(group.id, person, task.threadId);
       const marked = reads.readUpTo(group.id, person, threadHoldKey(task.threadId)) !== undefined;
-      const unread = marked || roomUnreadFor(path, readUpTo, task.unread ?? false, atOf(task.threadId));
+      const unread = marked || roomUnreadFor(path, readUpTo, task.unread ?? false, atOf(task.threadId), person);
       const { manualUnread: _shared, ...rest } = task;
       return { ...rest, unread, ...(marked ? { manualUnread: true } : {}) };
     });
-    const unread = tasks ? tasks.some((task) => task.unread) : roomUnreadFor(currentPath, currentRead, group.unread, atOf(group.threadId));
+    const unread = tasks ? tasks.some((task) => task.unread) : roomUnreadFor(currentPath, currentRead, group.unread, atOf(group.threadId), person);
     if (unread === group.unread && currentRead === group.lastReadMessageId &&
       (!tasks || tasks.every((task, index) => task.unread === group.tasks?.[index]?.unread && task.manualUnread === group.tasks?.[index]?.manualUnread))) return group;
     const { lastReadMessageId: _shared, ...rest } = group;
@@ -177,6 +198,16 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
     reads,
     groupForPerson,
     taskForPerson,
+    /** What a person writes in a room is news to everyone but them, at once: the shared mark goes up, and they have read
+     * up to their own words. */
+    personWrote(change: { type: string; threadId?: string; message?: PathMessage }): void {
+      const { threadId, message } = change;
+      if (!reads || change.type !== "message" || !threadId || !message?.sender?.id || !personSaid(message)) return;
+      const room = deps.store().groupByThread(threadId);
+      if (!room || room.dm) return;
+      reads.read(room.id, message.sender.id, message.id, threadId);
+      deps.store().markGroupThreadUnread(room.id, threadId, true);
+    },
     /** A deleted room's or conversation's read lines go with it. */
     forgetDeleted(change: { type: string; groupId?: string; threadId?: string }): void {
       if (change.type === "group.deleted" && change.groupId) reads?.forgetRoom(change.groupId);

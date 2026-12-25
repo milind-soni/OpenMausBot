@@ -17,6 +17,7 @@ import { pendingApprovals, PendingApprovalActions } from "../PendingApproval";
 import { ASK_QUIET_ANSWER, ASK_QUIET_BUTTON, AskChoices, AskError } from "../AskCard";
 import { ELEVATED_CARD } from "../elevated";
 import { InboxRowItem } from "./InboxRow";
+import { useHomeReady } from "./home-ready";
 import { asMessage } from "./inbox-answer";
 import { askOf, CARD_ROWS, choiceResponse, choicesOf, rowsIn, tabCounts } from "./inbox-view";
 import { accessRequestWords } from "../bot-access/access-card";
@@ -45,7 +46,6 @@ const footListeners = new Set<() => void>();
 const stand = (by: 1 | -1) => { feet += by; for (const listener of footListeners) listener(); };
 const useFooted = () => useSyncExternalStore((listener) => { footListeners.add(listener); return () => { footListeners.delete(listener); }; }, () => feet > 0, () => false);
 
-/** The end of a chat: in the team layout, what waits on the person stands under the last line of their own MausBot's. */
 export function InboxFoot({ bot }: { bot: InboxBot }) {
   return useInboxHere(bot) ? <Foot threadId={bot.threadId} /> : null;
 }
@@ -57,10 +57,9 @@ function useInboxHere(bot: InboxBot): boolean {
   return shell && viewer != null && bot.defaultBot?.person?.toLowerCase() === viewer && (!view?.threadId || view.threadId === bot.threadId);
 }
 
-/** A chat's own line about its signed-out AI, left out where the card at its foot already asks for that sign-in. */
 export function SignInUnlessAsked({ bot, children }: { bot: InboxBot & Pick<Bot, "modelSelection">; children: ReactNode }) {
-  const here = useInboxHere(bot), waiting = useWaiting();
-  return here && waiting.some((one) => one.kind === "fix" && one.item.kind === "signed-out" && one.item.instanceId === bot.modelSelection?.instanceId) ? null : children;
+  const here = useInboxHere(bot), waiting = useWaiting(), ready = useHomeReady();
+  return here && (!ready || waiting.some((one) => one.kind === "fix" && one.item.kind === "signed-out" && one.item.instanceId === bot.modelSelection?.instanceId)) ? null : children;
 }
 
 function Foot({ threadId }: { threadId: string }) {
@@ -71,10 +70,10 @@ function Foot({ threadId }: { threadId: string }) {
 const NO_INBOX: InboxView = { botId: null, threadId: null, rows: [], anchor: null };
 
 function TeamInbox({ threadId }: { threadId: string }) {
-  const view = useInboxView(), waiting = useWaiting(), { you } = useTeamWork();
+  const view = useInboxView(), waiting = useWaiting(), { you } = useTeamWork(), ready = useHomeReady();
   const messages = useStoreSelector((state) => state.bots.find((bot) => bot.threadId === threadId)?.messages);
   const below = useMemo(() => belowTheChat(waiting, threadId, messages ?? []), [waiting, threadId, messages]);
-  return <WaitingCards waiting={below} view={view ?? NO_INBOX} you={you} />;
+  return ready && <WaitingCards waiting={below} view={view ?? NO_INBOX} you={you} />;
 }
 
 function Answers({ row, view }: { row: InboxRow; view: InboxView }) {

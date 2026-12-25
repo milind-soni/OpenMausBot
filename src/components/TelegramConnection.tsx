@@ -24,16 +24,17 @@ const ghost = "ui-button ui-button-sm ui-button-ghost";
 
 export function useTelegram(enabled: boolean, refresh: number) {
   const [status, setStatus] = useState<TelegramStatus>();
+  const [read, setRead] = useState(false);
   const version = useRef(0);
   const expiry = status?.expiresAt ?? status?.groupExpiresAt;
   useEffect(() => {
     if (!enabled) return;
-    const read = ++version.current;
+    const asked = ++version.current;
     void api<TelegramStatus>(path, { background: true }).then(next => {
-      if (read === version.current && next?.state) setStatus(next);
+      if (asked === version.current && next?.state) setStatus(next);
     }).catch(error => {
-      if (read === version.current && error instanceof ApiError && error.status === 403) setStatus(undefined);
-    });
+      if (asked === version.current && error instanceof ApiError && error.status === 403) setStatus(undefined);
+    }).finally(() => { if (asked === version.current) setRead(true); });
     return () => { version.current++; };
   }, [enabled, refresh]);
   useEffect(() => {
@@ -47,6 +48,8 @@ export function useTelegram(enabled: boolean, refresh: number) {
     return () => clearTimeout(timer);
   }, [expiry]);
   return {
+    /** Whether the server has said how it stands, or could not. */
+    known: read || status !== undefined,
     status: enabled && status?.state !== "unavailable" ? status : undefined,
     update(next: TelegramStatus) { version.current++; setStatus(next); },
   };

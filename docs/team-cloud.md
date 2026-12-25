@@ -993,7 +993,9 @@ allow, folders), where it runs, its department, whom it answers to or directs, c
 - **Sharing.** `bot.access` is `{ everyone: "none" | "view" | "chat" | "edit", people: { <address>: "view" | "chat" |
   "edit" } }` (`shared/bot-access.ts`); "none" for everyone is "Only people added". It is sent only on the copy of
   someone who can edit the bot; everyone's copy carries `yourAccess`, their own level. `PUT /api/bots/<id>/access` with
-  the whole value sets it (Undo puts the previous one back): someone who can edit it only, a new person must be a
+  the whole value sets it (Undo puts the previous one back); `PATCH` takes only what changed (`{ everyone?, people?: {
+  <address>: <level> | null } }`), which the app sends so that two people sharing at once both keep what they did.
+  Either is for someone who can edit it only, a new person must be a
   current member of the team (an older list's address or `@domain` may stay), and the owner is never stored. The bot's
   `visibility` follows in the same write (everyone when everyone may at least view it, else the owner and the people
   added), so every rule of the audience rule above that reads who sees a bot holds unchanged. A member's own
@@ -1051,6 +1053,13 @@ allow, folders), where it runs, its department, whom it answers to or directs, c
   (the guarded route's `onBehalfOf`) needs that person to be able to chat; one that names nobody needs everyone to be
   able to. The live stream sends each person their own `yourAccess` with every bot frame, withdraws a bot that stops
   being shown (`bot.deleted`, and their stream ends to start fresh) and sends one that becomes shown whole.
+- **Asking a bot changes no more than doing it yourself** (`server/profile-edit-right.ts`). A bot's own tools that
+  change a bot's setup (instructions, model, skills, webhooks and app events, its main thread, folders, a Chief's team
+  setup and rooms, taking a page down) need the same level of everyone whose words the turn works on
+  (`server/host/turn-people.ts`); a routine's run is its writer's, and a turn nobody is behind changes no bot.
+- **Access taken away stops what they automated** (`server/routine-barred.ts`). A routine whose writer can no longer
+  chat with a bot it runs is switched off, never deleted, as the sharing changes and before every run; someone who can
+  edit the bot may take it over by saving its instructions. A follow-up waiting in that person's private chat goes too.
 - **The app.** In the team layout, *Share* beside the bot's name opens the Share sheet ([The team
   layout](#the-team-layout)), with *Can use* and *Can edit* for each person. The header and dialog described next, and
   Bot access below, are what Advanced mode and a team with the layout off show. The bot's Share button (the top right

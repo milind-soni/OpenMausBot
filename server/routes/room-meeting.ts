@@ -23,7 +23,7 @@ export interface MeetingLineHandlers {
 export interface RoomMeetingRouteDeps {
   meetings: RoomMeetings;
   group(id: string): GroupRecord | null | undefined;
-  /** Why no meeting starts here now (a Cloud, the spend limit, a restart), or null. */
+  /** Why no meeting starts here now (a shared workspace, the spend limit, a restart), or null. */
   refusal(group: GroupRecord): MeetingRefusal | null;
   /** Who is asking, the same for each of their requests. */
   actor(auth: RequestAuth): string;
@@ -43,6 +43,8 @@ const ONE = /^\/api\/groups\/([\w-]+)\/meetings\/([\w-]+)\/(beat|end|open-items|
 const CLIENT = z.string().regex(/^[\w-]{8,80}$/);
 const START_BODY = z.object({ sendId: z.string(), title: z.string().max(200), client: CLIENT }).strict();
 const CLIENT_BODY = z.object({ client: CLIENT }).strict();
+/** `unopened`: the app's microphone never opened, so a meeting with nothing in it leaves no thread. */
+const END_BODY = CLIENT_BODY.extend({ unopened: z.literal(true).optional() }).strict();
 const BLOCKER_BODY = z.object({
   client: CLIENT, token: z.string().uuid(),
   action: z.union([
@@ -101,7 +103,7 @@ export function createRoomMeetingRoutes(deps: RoomMeetingRouteDeps): RouteHandle
       const result = deps.blocker(meeting, token, choice);
       return "messages" in result ? json(res, 200, { ok: true, messages: result.messages }) : refuse(json, res, result);
     }
-    const parsed = CLIENT_BODY.safeParse(await readBody(req));
+    const parsed = END_BODY.safeParse(await readBody(req));
     if (!parsed.success) return json(res, 400, { error: 'body must be {"client"}' });
     const starter = { actor: deps.actor(auth), client: parsed.data.client };
     if (action === "beat" || action === "hearing") {
@@ -114,6 +116,7 @@ export function createRoomMeetingRoutes(deps: RoomMeetingRouteDeps): RouteHandle
     if (!meeting || meeting.groupId !== groupId) return json(res, 404, { error: "no such meeting" });
     if (!startedBy(meeting, starter)) return json(res, 403, { error: "only whoever started this meeting can end it", code: "not_your_meeting" });
     if (meeting.state === "ended") return json(res, 200, { meeting: meetingWire(meeting) });
+    if (parsed.data.unopened && deps.meetings.discard(meeting.id)) return json(res, 200, { discarded: true });
     const ended = deps.meetings.end(meeting.id, "hung_up", auth) ?? meeting;
     const summary = { minutes: meetingMinutes(ended), bots: deps.group(ended.groupId)?.memberIds.length ?? 0, items: ended.items.filter((item) => item.state !== "dropped").length };
     return json(res, 200, { meeting: meetingWire(ended), summary });

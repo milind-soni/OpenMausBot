@@ -63,7 +63,7 @@ export type MessagePage = { messages: Array<Message | Record<string, unknown>>; 
 
 export interface ChannelRouteDeps extends MeetingLineHandlers {
   pairedDesktop?: boolean;
-  admitSpeech?: import("./speech-approvals.ts").AdmitSpeech;
+  admitSpeech?: import("./speech-approvals.ts").AdmitSpeech; ownCloudSpeech?: import("../own-cloud-speech.ts").OwnCloudSpeech;
   sessionLive?(sessionId: string): boolean;
   /** Whoever asked owns the run, where several people write. */
   runOwners?: RouteRunOwners;
@@ -223,7 +223,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const archived = url.searchParams.get("archived") === "1";
       const threadIds = (group.tasks ?? [{ threadId: group.threadId, archivedAt: undefined }]).filter((task) => (archived || task.archivedAt === undefined) && (deps.threadShown?.(auth, task.threadId) ?? true))
         .map((task) => task.threadId);
-      return json(res, 200, { threads: roomThreadSummaries(threadIds) } satisfies RoomThreadSummariesResponse);
+      return json(res, 200, { threads: roomThreadSummaries(threadIds, url.searchParams.get("spoken") === "1") } satisfies RoomThreadSummariesResponse);
     }
 
     m = path.match(/^\/api\/groups\/([\w-]+)\/tasks\/delete$/);
@@ -594,7 +594,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           }
           const current = store.group(group.id);
           if (!current) throw Object.assign(new Error("no such group"), { status: 404 });
-          const refusal = target && checkRoomSpeech(deps, auth, current, target, body, req.aborted || res.destroyed);
+          const refusal = target && checkRoomSpeech(deps, { auth, req, res }, current, target, body);
           if (refusal) return refusal;
           const ownsTarget = current.threadId === threadId || store.groupTasks(current.id).some((task) => task.threadId === threadId);
           if (!ownsTarget) {

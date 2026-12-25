@@ -5,7 +5,6 @@ import { t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { keepWork } from "./work-store";
 
-/** Why a change to work did not go through, in the person's words. */
 export const workProblem = (reason: unknown): string =>
   reason instanceof ApiError && reason.status === 409 && reason.body?.code !== "board_file_changed" ? t("home.stale")
     : reason instanceof Error ? reason.message : t("home.failed");

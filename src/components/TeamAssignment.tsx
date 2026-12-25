@@ -19,7 +19,6 @@ export const endOfDay = (day: string, previous?: number) =>
   previous && localDate(previous) === day ? previous : day ? new Date(day + "T23:59:59.999").getTime() : undefined;
 export type FormMode = "assign" | "decision" | "catch" | "reassign";
 
-/** Who a group's work can be given to: its people. `people` is absent when that could not be read. */
 export function useCandidates(groupId: string) {
   const [data, setData] = useState<{ id: string; people?: Person[] }>();
   useEffect(() => {

@@ -251,6 +251,23 @@ describe("default groups & cross-department sync groups", () => {
     expect(sam.group(hub.group.id)).toBe(true);
   });
 
+  it("lets the bots of a team's own group speak only when called, and leaves a group that exists as it is", () => {
+    const chief = fakeBot({ id: "chief", name: "Chief", chiefOfStaff: true }), atlas = fakeBot({ id: "atlas", name: "Atlas" }), sage = fakeBot({ id: "sage", name: "Sage" });
+    const { store, bots } = makeFakeStore([chief, atlas, sage], []);
+    const solo: DefaultGroupsDeps = { store, roomAudienceConflict: () => null }, team = { ...solo, answersWhenCalled: () => true };
+    const hub = ensureTeamDefaultGroup(solo);
+    if (!("group" in hub)) throw new Error(hub.error);
+    syncExistingDefaultGroups(team);
+    expect(store.group(hub.group.id)?.defaultResponder).toEqual({ kind: "member", botId: "chief" });
+    bots.splice(0, 1);
+    syncExistingDefaultGroups(team);
+    expect(store.group(hub.group.id), "its leader left").toMatchObject({ memberIds: ["atlas", "sage"], defaultResponder: { kind: "mentions" } });
+
+    const fresh = ensureTeamDefaultGroup({ ...team, store: makeFakeStore([chief, atlas], []).store });
+    if (!("group" in fresh)) throw new Error(fresh.error);
+    expect(fresh.group).toMatchObject({ memberIds: ["chief", "atlas"], defaultResponder: { kind: "mentions" } });
+  });
+
   it("remembers a deleted Everyone until someone opens it again on purpose", () => {
     const atlas = fakeBot({ id: "atlas", name: "Atlas", section: "Engineering", chiefOfStaff: true, visibility: "everyone" });
     const helper = fakeBot({ id: "helper", name: "Helper", section: "Support" });

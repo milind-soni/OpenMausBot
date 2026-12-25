@@ -32,6 +32,21 @@ describe("the order of a team's list", () => {
     expect(teamList(input({ bots }))).toMatchObject({ more: 3, rows: [{ key: "a" }, { key: "b" }, { key: "c" }, { key: "d" }] });
     expect(teamList(input({ bots }), true)).toMatchObject({ more: 0, rows: { length: 7 } });
     expect(teamList(input({ bots: bots.slice(1) }))).toMatchObject({ more: 0, rows: { length: 6 } });
+    expect(teamList(input({ bots, selectedId: "g" }))).toMatchObject({ more: 2, rows: [{ key: "a" }, { key: "b" }, { key: "c" }, { key: "d" }, { key: "g" }] });
+  });
+
+  it("leaves a bot where it was when someone only opens it, with or without earlier talk", () => {
+    const blank = (id: string, at: number) => own(id, at, { createdAt: at });
+    const bots = [bot("a", [main("a", 1), own("a1", 50)]), bot("b", [main("b", 1), own("b1", 40), blank("b2", 99)]), bot("c", [main("c", 1), blank("c1", 98)]), bot("d")];
+    expect(keys({ bots, selectedId: "b" })).toEqual(["a", "b", "c", "d"]);
+    expect(keys({ bots, selectedId: "d" })).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("leaves Everyone where it was as its first look makes the room, until something is said there", () => {
+    const said = bot("a", [main("a", 1), own("a1", 50)]), hub = (made: number, last = made) => group("hub", made, { defaultKind: "team", tasks: [{ threadId: "hub-t", title: "Everyone", createdAt: made, updatedAt: last }] });
+    expect(keys({ bots: [said, bot("b")], everyone: true })).toEqual(["a", "everyone", "b"]);
+    expect(keys({ bots: [said, bot("b")], everyone: true, groups: [hub(99)] })).toEqual(["a", "hub", "b"]);
+    expect(keys({ bots: [said, bot("b")], everyone: true, groups: [hub(60, 99)] })).toEqual(["hub", "a", "b"]);
   });
 
   it("offers Everyone once there is a team bot, until the room is there", () => {

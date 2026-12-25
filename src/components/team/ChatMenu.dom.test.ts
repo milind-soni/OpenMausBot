@@ -117,6 +117,13 @@ describe("the menu", () => {
     expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "newTask", botId: "triage" }, { type: "toggleSettings", open: true }]);
   });
 
+  it("offers no new conversation while the one on screen is one", async () => {
+    await draw(bot([task("New thread", 95, { createdAt: 95 }), task("Rollback", 90), main()]));
+    await click(pill());
+    expect(names()).toEqual(["New conversation", "Rollback", "Shared chat"]);
+    expect(actions()).toEqual(["Bot settings"]);
+  });
+
   it("shares the conversation on screen once something was said, for the person it is of", async () => {
     const said = { id: "m1", at: 1, role: "bot", kind: "text", text: "Dan is on call" } as Message;
     await draw(TWO, [said]);

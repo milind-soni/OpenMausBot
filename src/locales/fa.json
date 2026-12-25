@@ -2014,7 +2014,7 @@
   "settings.search.otherPlaces": "در مکان‌های دیگر شما",
   "settings.search.showHelper": "نمایش کمک‌کننده در نوار کناری",
   "settings.search.talk": "میان‌بر صحبت",
-  "settings.search.wakeAutomations": "بیدار نگه داشتن این کامپیوتر برای خودکارسازی‌های زمان‌بندی‌شده",
+  "settings.search.wakeAutomations": "بیدار نگه داشتن این کامپیوتر هنگام کار ربات‌ها و برای خودکارسازی‌های زمان‌بندی‌شده",
   "sidebar.menu.helpShort": "راهنما",
   "sidebar.menu.phoneDevices.notSetUp": "روی {place} راه‌اندازی نشده",
   "sidebar.menu.phoneDevices.paired": "{count} جفت‌شده با {place}",

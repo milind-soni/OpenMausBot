@@ -6,7 +6,7 @@ import { bundledLogo } from "@/lib/app-marks";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { serverLabel } from "@/lib/team-apps";
-import { ServiceIcon } from "../ServiceIcon";
+import { ServiceIcon, type IconCard } from "../ServiceIcon";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
 import { ROW_LINE, ROW_NAME } from "./look";
 
@@ -16,14 +16,12 @@ const ACTION = `flex h-9 shrink-0 items-center rounded-full px-3 text-[15px] lea
 export const AppIcon = ({ slug, label }: { slug: string; label: string }) => <ServiceIcon card={{ slug, label, domain: null, logo: null }} className="size-9 shrink-0 rounded-[10px]" />;
 
 /** An MCP server's icon: a known site's mark, else its initial. Its address is never sent anywhere to look one up. */
-export function ServerIcon({ name, host }: { name: string; host: string | null }) {
-  const domain = host && bundledLogo({ domain: host, label: name }) ? host : null;
-  return <ServiceIcon card={{ label: serverLabel(name), domain, logo: null }} className="size-9 shrink-0 rounded-[10px]" />;
-}
+export const serverCard = (name: string, host: string | null): IconCard => ({ label: serverLabel(name), domain: host && bundledLogo({ domain: host, label: name }) ? host : null, logo: null });
+
+export const ServerIcon = ({ name, host }: { name: string; host: string | null }) => <ServiceIcon card={serverCard(name, host)} className="size-9 shrink-0 rounded-[10px]" />;
 
 export interface RowAction { label: string; onPress: () => void; disabled?: boolean }
 
-/** One app or MCP server: what it is, how it stands, and the one thing to do about it. */
 export function AppRow({ id, icon, name, line, wrong = false, action, link, menu }: {
   id: string;
   icon: ReactNode;
@@ -41,7 +39,7 @@ export function AppRow({ id, icon, name, line, wrong = false, action, link, menu
       {icon}
       <span className="flex min-w-0 flex-1 flex-col">
         <span dir="auto" className={ROW_NAME} title={name}>{name}</span>
-        {line && <span dir="auto" role={wrong ? "alert" : undefined} className={cn(ROW_LINE, wrong && "whitespace-normal text-pretty break-words text-ink-secondary")}>{line}</span>}
+        {line && <span dir="auto" role={wrong ? "alert" : "status"} className={cn(ROW_LINE, wrong && "whitespace-normal text-pretty break-words text-ink-secondary")}>{line}</span>}
       </span>
       {(link || action || menu?.length) && <span className="-me-1 flex shrink-0 items-center">
         {link && <a href={link.url} target="_blank" rel="noopener noreferrer" className={cn(ACTION, "text-ink")}>{link.label}</a>}

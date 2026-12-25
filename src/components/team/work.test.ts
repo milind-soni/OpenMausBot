@@ -17,7 +17,15 @@ describe("the line under a piece of work", () => {
     expect(line(item({ createdBy: { kind: "person", id: "me", name: "Ada" } }))).toBe("You gave yourself this");
     expect(line(item(), words("bob"))).toMatch(/^Ada/);
     expect(line(review, words("olive"))).toBe("Ada asked for your approval");
-    expect(line(review, words("bob"))).toContain("Olive");
+    expect(line(review, words("bob"))).toBe("Waiting for Olive to approve");
+    expect(line(item({ handoff: { ...item().handoff!, phase: "accepted" } })), "still theirs once they said yes").toBe("From Olive");
+    expect(line(item({ handoff: { ...item().handoff!, phase: "returned", deliveries: [{ by: "Ada", at: 1, text: "Here", reviewer: "Olive", feedback: "Shorter" }] } }))).toBe("Olive asked for changes");
+  });
+
+  it("puts a title inside a sentence in quotation marks", () => {
+    const first = item({ threadId: "demo", title: "Record the demo video" }), waits = item({ state: "waiting", needs: ["demo"], forPerson: undefined, handoff: undefined });
+    expect(line(waits, words("bob", [first]))).toBe('Waiting for "Record the demo video"');
+    expect(line(waits, words("bob", [{ ...first, state: "failed" }]))).toBe('Blocked by "Record the demo video"');
   });
 
   it("marks only work that is past its day and still open", () => {
@@ -36,10 +44,10 @@ describe("the line under a piece of work", () => {
 
 describe("the list", () => {
   it("puts what waits on the person first, folds what is finished, and leaves out chats they are not in", () => {
-    const all = [item({ threadId: "mine" }), item({ threadId: "old", updatedAt: 2, forPerson: { key: "bob", name: "Bob" } }), item({ threadId: "new", updatedAt: 3, state: "working" }),
+    const all = [item({ threadId: "mine" }), item({ threadId: "accepted", updatedAt: 0, handoff: { ...item().handoff!, phase: "accepted" } }), item({ threadId: "old", updatedAt: 2, forPerson: { key: "bob", name: "Bob" } }), item({ threadId: "new", updatedAt: 3, state: "working" }),
       item({ threadId: "failed", updatedAt: 1, state: "failed" }), item({ threadId: "done", state: "done" }), item({ threadId: "off", state: "cancelled" }), item({ threadId: "hidden", groupId: "other" })];
     const lists = workLists(all, "me", new Set(["g"]));
-    expect(lists.mine.map((one) => one.threadId)).toEqual(["mine"]);
+    expect(lists.mine.map((one) => one.threadId)).toEqual(["mine", "accepted"]);
     expect(lists.open.map((one) => one.threadId)).toEqual(["new", "old", "failed"]);
     expect(lists.finished.map((one) => one.threadId)).toEqual(["done", "off"]);
   });

@@ -11,7 +11,7 @@ export function JumpToLatestButton({ onClick, className, style, up = false, labe
       type="button"
       aria-label={label ?? t("chat.jumpToLatestAria")}
       title={label ?? t("chat.jumpToLatest")}
-      className={cn("animate-pop-in absolute left-1/2 z-10 flex size-9 -translate-x-1/2 items-center justify-center rounded-full border border-hairline/40 bg-raised text-ink shadow-lg hover:bg-raised-hover", className)}
+      className={cn("animate-pop-in absolute left-1/2 z-10 flex size-9 -translate-x-1/2 items-center justify-center rounded-full border border-hairline/40 bg-raised text-ink shadow-lg before:absolute before:-inset-1 hover:bg-raised-hover", className)}
       style={style}
     >
       {up ? <ArrowUp size={18} aria-hidden="true" /> : <ArrowDown size={18} aria-hidden="true" />}

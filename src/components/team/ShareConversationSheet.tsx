@@ -10,10 +10,8 @@ import { RoundCheck } from "./BotChoices";
 import { FIELD, ROW_LINE, ROW_NAME } from "./look";
 import { Sheet } from "./Sheet";
 
-/** With more people than this they can be searched. */
 const FIT = 8;
 
-/** Who may read a conversation that is one person's: one colleague, or everyone who can use its bot. */
 export function ShareConversationSheet({ bot, threadId, onClose }: { bot: Bot; threadId: string; onClose: () => void }) {
   const team = useTeamPeople();
   const offers = shareChoices(bot, bot.tasks?.find((task) => task.threadId === threadId), true);

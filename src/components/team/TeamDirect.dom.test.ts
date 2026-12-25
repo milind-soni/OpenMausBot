@@ -69,6 +69,7 @@ describe("a conversation with a teammate", () => {
     expect(q("[data-person-pill]")!.textContent).toBe("BBob Chen");
     expect(q("[data-person-pill]")!.closest("button")).toBeNull();
     expect([...host.querySelectorAll("[data-chat-bubble]")].map((one) => [one.textContent, one.getAttribute("data-look")])).toEqual([["Can you send the deck?", "bot-bubble"], ["Sent", "user-bubble"]]);
+    expect([...host.querySelectorAll("[data-line-by]")].map((one) => one.textContent), "for a screen reader").toEqual(["Bob Chen", "You"]);
     expect(q("[data-direct-empty]")).toBeNull();
     expect(q("[data-direct-peer]")).toBeNull();
   });

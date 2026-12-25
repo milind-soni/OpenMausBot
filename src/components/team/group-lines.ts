@@ -1,6 +1,7 @@
 import type { ActivityTranscriptItem } from "@/lib/activity-runs";
 import { isLiveReply } from "@/state/live-reply";
 import type { Bot, Message } from "@/state/store";
+import { serverPrompt } from "../../../shared/room-threads";
 import { needsStamp, type BubbleJoin } from "../chat-bubble";
 import { botSpeaker, runOpener, voiceOf, type Voice } from "./Said";
 
@@ -29,6 +30,7 @@ export function groupLines(items: readonly ActivityTranscriptItem[], { viewer, b
   items.forEach((item, at) => {
     const first = rowsOf(item)[0]!, previous = items[at - 1];
     const stamped = needsStamp(previous && rowsOf(previous).at(-1), first, true);
+    if (item.kind === "message" && serverPrompt(first)) { lines.push({ voice: "own", opens: false, stamped: false, join: { above: false, below: false } }); return; }
     const voice = item.kind === "run" ? first.from ? botSpeaker(bots.find((bot) => bot.id === first.from!.botId), first.from) : null : voiceOf(first, { viewer, bots });
     const line: GroupLine = { voice, opens: false, stamped, join: { above: false, below: false } };
     lines.push(line);

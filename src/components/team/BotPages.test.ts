@@ -6,6 +6,7 @@ import { botReach, homeRows, mayOpen, moreRows, pageForLink, trailTo, type BotPa
 
 const ADMIN: BotReach = { level: "edit", admin: true }, EDITOR: BotReach = { level: "edit", admin: false };
 const CHAT: BotReach = { level: "chat", admin: false }, VIEW: BotReach = { level: "view", admin: false };
+const NOTHING = { checks: false, connect: false }, EVERYTHING = { checks: true, connect: true };
 
 describe("what a person may do with a bot", () => {
   it("asks for nothing an admin alone may read until it is known that they are one", () => {
@@ -18,18 +19,24 @@ describe("what a person may do with a bot", () => {
 describe("the rows of the column", () => {
   it("are everything for an admin, in groups, with More last", () => {
     expect(homeRows(ADMIN)).toEqual([["instructions", "memory", "model"], ["apps", "automations", "computer", "files"], ["approvals", "conversations"], ["more"]]);
-    expect(moreRows(ADMIN)).toEqual(["skills", "voice", "vault", "checks", "connect"]);
+    expect(moreRows(ADMIN, NOTHING)).toEqual(["skills", "voice", "vault"]);
   });
 
   it("leave out what only an admin may change for a member who may edit", () => {
     expect(homeRows(EDITOR)).toEqual([["instructions", "memory", "model"], ["automations", "files"], ["conversations"], ["more"]]);
-    expect(moreRows(EDITOR)).toEqual(["voice", "vault", "connect"]);
+    expect(moreRows(EDITOR, NOTHING)).toEqual(["voice", "vault"]);
   });
 
   it("are a few for someone who may only chat, and only what the bot made and said for someone who may only look", () => {
     expect(homeRows(CHAT)).toEqual([["memory", "model", "files", "conversations"]]);
     expect(homeRows(VIEW)).toEqual([["files", "conversations"]]);
-    expect(moreRows(CHAT)).toEqual([]);
+    expect(moreRows(CHAT, EVERYTHING)).toEqual([]);
+  });
+
+  it("show checking its work and being reached from outside once the bot does either", () => {
+    expect(moreRows(ADMIN, EVERYTHING)).toEqual(["skills", "voice", "vault", "checks", "connect"]);
+    expect(moreRows(ADMIN, { checks: true, connect: false })).toEqual(["skills", "voice", "vault", "checks"]);
+    expect(moreRows(EDITOR, EVERYTHING)).toEqual(["voice", "vault", "connect"]);
   });
 
   it("keep an admin who may only chat with a bot to what a chat allows", () => {
@@ -41,7 +48,7 @@ describe("a link into the settings", () => {
   it.each<[string, BotPage | null]>([
     ["overview", null], ["identity", null], ["history", null], ["usage", null], ["visibility", null],
     ["soul", "instructions"], ["model", "model"], ["memory", "memory"], ["skills", "skills"], ["routines", "automations"],
-    ["access", "computer"], ["permissions", "approvals"], ["voice", "voice"], ["slack", "connect"], ["vault", "vault"], ["library", "files"],
+    ["access", "computer"], ["permissions", "approvals"], ["voice", "voice"], ["slack", "more"], ["vault", "vault"], ["library", "files"],
   ])("to %s lands on %s", (section, page) => {
     expect(BOT_SECTIONS.map((each) => each.id)).toContain(section);
     expect(pageForLink(section as never, null, ADMIN)).toBe(page);

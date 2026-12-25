@@ -18,7 +18,8 @@ function setup(access: BotAccess, refused: RuleRefusal | null = REFUSED) {
     store: { bot: (id: string) => (id === bot.id ? bot : null), patchBot: (_id: string, patch: Partial<BotRecord>) => Object.assign(bot, patch), groups: [], sections: [] } as never,
     levelOf: () => "edit", wireBot: (one) => one as unknown as WireBot, publicGroupState: () => null, broadcast: () => {}, audienceChanged: () => {}, openRefusal: () => refused,
   });
-  return { bot, put: (next: BotAccess) => callRoute(routes, { method: "PUT", path: "/api/bots/notes/access", auth: RUI, body: next }) };
+  const send = (method: string) => (body: unknown) => callRoute(routes, { method, path: "/api/bots/notes/access", auth: RUI, body });
+  return { bot, put: send("PUT") as (next: BotAccess) => ReturnType<typeof callRoute>, patch: send("PATCH") };
 }
 const MARTA = { "marta@acme.test": "chat" as const };
 
@@ -38,5 +39,26 @@ describe("sharing a bot when only admins may share with everyone", () => {
     expect((await narrowed.put({ everyone: "chat", people: {} })).status).toBe(200);
     expect((await narrowed.put({ everyone: "none", people: {} })).status).toBe(200);
     expect((await narrowed.put({ everyone: "chat", people: {} })).status, "once narrowed, opening it again is new").toBe(403);
+  });
+});
+
+describe("one change to a bot's sharing", () => {
+  it("leaves what it doesn't name, so two people sharing at once both succeed", async () => {
+    const { bot, patch } = setup({ everyone: "none", people: MARTA });
+    const [bob, eve] = await Promise.all([patch({ people: { "Bob@acme.test": "chat" } }), patch({ people: { "eve@acme.test": "edit" } })]);
+    expect([bob.status, eve.status]).toEqual([200, 200]);
+    expect(bot.access).toEqual({ everyone: "none", people: { ...MARTA, "bob@acme.test": "chat", "eve@acme.test": "edit" } });
+    expect(bot.visibility).toEqual({ people: ["rui@acme.test", "marta@acme.test", "bob@acme.test", "eve@acme.test"] });
+    await patch({ people: { "marta@acme.test": null, "nobody@acme.test": null } });
+    expect(bot.access).toEqual({ everyone: "none", people: { "bob@acme.test": "chat", "eve@acme.test": "edit" } });
+  });
+
+  it("is held to what replacing the whole is", async () => {
+    const { bot, patch } = setup({ everyone: "none", people: MARTA });
+    expect(await patch({ everyone: "chat" })).toEqual({ status: 403, body: REFUSED });
+    for (const wrong of [{ everyone: "all" }, { everyone: null }, { people: { "marta@acme.test": "none" } }, { people: { marta: "chat" } }, { owner: "x" }, null]) expect((await patch(wrong)).status, JSON.stringify(wrong)).toBe(400);
+    const many = Object.fromEntries(Array.from({ length: 500 }, (_, index) => [`p${index}@acme.test`, "chat"]));
+    expect((await patch({ people: many })).status, "together too many").toBe(400);
+    expect(bot.access).toEqual({ everyone: "none", people: MARTA });
   });
 });

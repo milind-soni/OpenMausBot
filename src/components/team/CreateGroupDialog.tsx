@@ -12,7 +12,6 @@ import { groupReaders } from "./group-intro";
 import { FIELD, FIELD_LABEL } from "./look";
 import { Sheet } from "./Sheet";
 
-/** A new group chat: its name and the bots in it. */
 export function CreateGroupDialog({ onClose }: { onClose: () => void }) {
   const all = useStoreSelector((state) => state.bots);
   const team = useStoreSelector((state) => state.config?.team?.name) ?? "";
@@ -55,7 +54,7 @@ export function CreateGroupDialog({ onClose }: { onClose: () => void }) {
         <BotChoices bots={bots} picked={picked} onToggle={(id) => { setProblem(null); setPicked(toggled(picked, id)); }} />
       </div>}
       <p role={problem ? "alert" : undefined} data-group-readers="" className={cn("-mb-2.5 mt-3.5 text-pretty text-center text-[13px] leading-5", problem ? "text-danger" : "text-ink-tertiary")}>
-        {problem ?? (chosen.length ? groupReaders(chosen, team) : t("room.readers.peopleOnly", { team }))}
+        {problem ?? groupReaders(chosen, team)}
       </p>
     </Sheet>
   );

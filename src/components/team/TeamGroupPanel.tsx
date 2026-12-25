@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { MoreHorizontal, Plus, Trash2, Users, X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
+import { groupDisplayName } from "@/lib/group-name";
 import { jevRoomRoutingOn, effectiveDefaultResponder } from "@/lib/group-routing";
 import { t } from "@/lib/i18n";
 import { closeRoomPanel } from "@/lib/room-panel";
@@ -11,23 +12,21 @@ import { api, type Bot, type Group } from "@/state/store";
 import { sameItems, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { ROOM_NAME_MAX } from "../../../shared/new-room";
-import { BotAvatar } from "../Avatar";
 import { choiceItem, QuietMenu } from "../bot-access/ShareControls";
 import { sidePanelCls, useSidePanelLeave } from "../bot-panel/side-panel";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { SidebarPopoverMenu } from "../SidebarPopoverMenu";
 import { BotChoices, groupableBots, toggled } from "./BotChoices";
+import { BotFace } from "./BotFace";
 import { groupReaders } from "./group-intro";
 import { InlineText } from "./InlineText";
 import { GROUP_LABEL, ROUND_BUTTON } from "./look";
-import { useGroupTitle } from "./PeopleHeader";
 import { Sheet } from "./Sheet";
 import { TeamHeader } from "./TeamHeader";
 
 /** The longest description the server takes. */
 const ABOUT_MAX = 120;
 const ROW = "flex min-h-11 w-full min-w-0 items-center gap-3 rounded-xl px-[9px] py-1 text-start text-[15px] leading-5 text-ink touch:min-h-12";
-const FACE = "flex size-9 shrink-0 items-center justify-center";
 
 function useSaveBots(group: Group) {
   const dispatch = useStoreDispatch();
@@ -66,15 +65,15 @@ function AddBots({ group, members, bots, onClose }: { group: Group; members: Bot
   );
 }
 
-function Bots({ group, members, edits }: { group: Group; members: Bot[]; edits: boolean }) {
+function Bots({ group, members, edits, onRemoved }: { group: Group; members: Bot[]; edits: boolean; onRemoved: () => void }) {
   const all = useStoreSelector((state) => state.bots);
   const save = useSaveBots(group);
   const [adding, setAdding] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const others = groupableBots(all).filter((bot) => !group.memberIds.includes(bot.id));
+  const others = groupableBots(all).filter((bot) => !group.memberIds.includes(bot.id) && (group.memberIds.length > 0 || !bot.onlyPeopleAdded));
   const remove = async (bot: Bot) => {
     setProblem(null);
-    try { await save(group.memberIds.filter((id) => id !== bot.id)); }
+    try { await save(group.memberIds.filter((id) => id !== bot.id)); onRemoved(); }
     catch (cause) { setProblem(cause instanceof ApiError && cause.status === 409 ? t("room.bots.busy", { bot: bot.name }) : t("room.bots.failed")); }
   };
   return (
@@ -83,7 +82,7 @@ function Bots({ group, members, edits }: { group: Group; members: Bot[]; edits: 
       <ul>
         {members.map((bot) => (
           <li key={bot.id} data-group-bot={bot.id} className={ROW}>
-            <span className={FACE}><BotAvatar bot={bot} size={38} label="" animated={false} /></span>
+            <BotFace bot={bot} label="" animated={false} />
             <span dir="auto" className="min-w-0 flex-1 truncate">{bot.name}</span>
             {edits && group.memberIds.length > 1 && (
               <button type="button" aria-label={t("room.bots.remove", { bot: bot.name })} title={t("room.bots.remove", { bot: bot.name })} onClick={() => void remove(bot)}
@@ -94,7 +93,7 @@ function Bots({ group, members, edits }: { group: Group; members: Bot[]; edits: 
       </ul>
       {edits && others.length > 0 && (
         <button type="button" data-group-add="" onClick={() => setAdding(true)} className={cn(ROW, "text-ink-secondary outline-none hover:bg-ink/[0.045] hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus")}>
-          <span aria-hidden="true" className={cn(FACE, "rounded-full bg-ink/[0.08]")}><Plus size={16} /></span>{t("room.bots.add")}
+          <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-ink/[0.08]"><Plus size={16} /></span>{t("room.bots.add")}
         </button>
       )}
       {problem && <p role="alert" className="px-[9px] pt-1 text-[13px] leading-5 text-danger">{problem}</p>}
@@ -113,10 +112,11 @@ function WhoAnswers({ group, members }: { group: Group; members: Bot[] }) {
     ...(members.length > 1 ? [["everyone", t("room.answers.everyone")] as [ResponderChoice, string]] : []),
     ...(current === "auto" || (picks && members.length > 1) ? [["auto", t("room.answers.auto")] as [ResponderChoice, string]] : []),
   ];
+  const shown = choices.find(([choice]) => choice === current)?.[1] ?? "";
   return (
     <div data-group-answers="" className={cn(ROW, "justify-between")}>
       <span className="shrink-0">{t("room.answers")}</span>
-      <span className="-me-2 flex min-w-0"><QuietMenu label={t("room.answers")} shown={choices.find(([choice]) => choice === current)?.[1] ?? ""} className="text-[15px] leading-5 text-ink-tertiary hover:text-ink touch:min-h-10"
+      <span className="-me-2 flex min-w-0"><QuietMenu label={`${t("room.answers")}, ${shown}`} shown={shown} className="text-[15px] leading-5 text-ink-tertiary hover:text-ink touch:min-h-10"
         items={choices.map(([choice, name]) => choiceItem(choice, name, choice === current, () => {
           if (choice !== current) dispatch({ type: "patchGroup", groupId: group.id, patch: { defaultResponder: chosenResponder(choice, responder) } });
         }))} /></span>
@@ -130,7 +130,7 @@ export function TeamGroupPanel({ group, overlay = false }: { group: Group; overl
   const dispatch = useStoreDispatch();
   const team = useStoreSelector((state) => state.config?.team?.name) ?? "";
   const members = useStoreSelector((state) => group.memberIds.flatMap((id) => state.bots.find((bot) => bot.id === id) ?? []), sameItems);
-  const title = useGroupTitle(group), manages = useTeamPeople()?.admin === true || group.youManage === true, edits = manages && !group.defaultKind;
+  const title = groupDisplayName(group), manages = useTeamPeople()?.admin === true || group.youManage === true, edits = manages && !group.defaultKind;
   const [deleting, setDeleting] = useState(false);
   const panel = useRef<HTMLElement>(null);
   useSidePanelLeave(panel);
@@ -150,7 +150,7 @@ export function TeamGroupPanel({ group, overlay = false }: { group: Group; overl
   const readers = groupReaders(group.defaultKind === "team" || members.length < group.memberIds.length ? [] : members, team);
   const about = group.description?.trim() ?? "";
   return (
-    <aside ref={panel} role="dialog" aria-labelledby="room-panel-title" tabIndex={-1} data-room-panel="" className={sidePanelCls(overlay, "team")}>
+    <aside ref={panel} role="dialog" aria-label={title} tabIndex={-1} data-room-panel="" className={sidePanelCls(overlay, "team")}>
       <TeamHeader end={<>
         {edits && <SidebarPopoverMenu ariaLabel={t("chat.more")} triggerTitle={t("chat.more")} triggerClassName="rounded-full" align="end"
           renderTrigger={() => <span data-group-more="" className={ROUND_BUTTON}><MoreHorizontal size={16} aria-hidden="true" /></span>}
@@ -170,7 +170,7 @@ export function TeamGroupPanel({ group, overlay = false }: { group: Group; overl
             : about && <p dir="auto" className="px-2 py-0.5 text-pretty text-[14px] leading-5 text-ink-tertiary [overflow-wrap:anywhere]">{about}</p>}
         </div>
         <div className="mt-6 flex flex-col gap-6">
-          {members.length > 0 && <Bots group={group} members={members} edits={edits} />}
+          {(members.length > 0 || (edits && group.memberIds.length === 0)) && <Bots group={group} members={members} edits={edits} onRemoved={() => panel.current?.focus()} />}
           {manages && members.length > 0 && <WhoAnswers group={group} members={members} />}
           <p data-group-readers="" className="px-[9px] text-pretty text-[13px] leading-5 text-ink-tertiary">{readers}</p>
         </div>

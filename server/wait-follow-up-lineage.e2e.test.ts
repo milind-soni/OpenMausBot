@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
-import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
+import { CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
+import { personKey } from "./person-key.ts";
 import { WAIT_MESSAGES } from "./routes/waits.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
@@ -18,6 +19,7 @@ const dump = join(tmpdir(), `wait-lineage-${tag}.json`), release = join(tmpdir()
 // A turn started while `holding` is there ends on `held`, every other on `release`: one bot stays busy while another's turn ends.
 const engine = `const { existsSync: __has } = await import("node:fs"); process.env.FAKE_CLAUDE_MODE = "hang"; process.env.FAKE_CLAUDE_DUMP = ${JSON.stringify(dump)}; process.env.FAKE_CLAUDE_RELEASE = __has(${JSON.stringify(holding)}) ? ${JSON.stringify(held)} : ${JSON.stringify(release)};`;
 const KEY = randomBytes(16).toString("hex");
+const BEN = "ben@acme.test";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const read = () => { try { return JSON.parse(readFileSync(dump, "utf8")); } catch { return null; } };
 async function until<V>(what: string, fn: () => Promise<V> | V, ms = hostTimeout(40_000)): Promise<V> {
@@ -81,7 +83,7 @@ function home(base: string, as: Api, capability: (botId: string, threadId: strin
     writeFileSync(held, "");
     const turn = await turnWith(`${marker}-follow-up`);
     rmSync(held, { force: true });
-    const run = await until("the follow-up's run", async () => (await runs()).find((one) => one.eventSource === "wait" && one.routineName === marker && one.threadId));
+    const run = await until("the follow-up's run", async () => ((await send("GET", "/api/routines")).body.runs as any[]).find((one) => one.eventSource === "wait" && one.routineName === marker && one.threadId));
     return { turn, run, thread: run.threadId as string, asked };
   };
   return { internal, runs, idle, finish, routineMadeIn, followUpOfAWait };
@@ -93,7 +95,7 @@ beforeAll(async () => {
     team: { id: "team-acme-1", name: "Acme", engine } });
   team = fx.team!;
   ada = (await team.pair({ email: "ada@acme.test", role: "admin" })).token!;
-  ben = (await team.pair({ email: "ben@acme.test", role: "member" })).token!;
+  ben = (await team.pair({ email: BEN, role: "member" })).token!;
 }, hostTimeout(180_000));
 afterAll(async () => {
   writeFileSync(release, ""); writeFileSync(held, "");
@@ -170,12 +172,14 @@ describe("a Team Cloud", () => {
     const own = async (of: { id: string; name: string }, title: string) => ({ ...of, threadId: (await asBen("POST", `/api/bots/${of.id}/tasks`, { title })).body.task.threadId as string });
     const writers = () => JSON.parse(readFileSync(join(team.home, ".openmausbot", "lending-routines.json"), "utf8")).writers as Record<string, string>;
 
-    const follow = await at.followUpOfAWait(await own(scout, "Ben asks"), await own(mate, "Ben's busy work"), "members-wait", asBen);
+    const bens = await own(scout, "Ben asks");
+    const follow = await at.followUpOfAWait(bens, await own(mate, "Ben's busy work"), "members-wait", asBen);
     expect(follow.run).toMatchObject({ eventSource: "wait", waitSetBy: "person" });
+    expect(follow.thread, "it goes on where he asked, which is his alone").toBe(bens.threadId);
+    for (const list of ["/api/bots", "/api/routines"]) expect(JSON.stringify((await team.as(ada, "GET", list)).body), `an admin sees nothing of it in ${list}`).not.toContain("members-wait");
     expect(confined(follow.turn)).toBe(false);
-    const made = await at.routineMadeIn(scout.id, follow.thread, "routine-after-members-wait");
-    expect(writers()[made.id]).toBe(CLOUD_NOBODY_KEY);
-    await at.finish(scout.id, mate.id);
+    const made = await at.routineMadeIn(scout.id, follow.thread, "routine-after-members-wait", tokenOf(follow.turn));
+    expect(writers()[made.id]).toBe(personKey({ id: "", email: BEN }));
     expect((await made.started()).status).toBe(201);
     expect(confined(await turnWith("routine-after-members-wait"))).toBe(false);
     await at.finish(scout.id, mate.id);

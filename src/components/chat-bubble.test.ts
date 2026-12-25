@@ -23,9 +23,18 @@ describe("simple row layout around routine messages", () => {
 });
 
 describe("lines that reached the person's inbox", () => {
-  it("never join, so each keeps the room its caption stands in", () => {
+  it("never join in a team's own layout, so each keeps the room its caption stands in", () => {
     const line = (id: string): TranscriptItem => ({ kind: "message", message: { id, role: "bot", kind: "text", text: id, at: 1, inbox: { kind: "message", from: { name: "Scout" } } } });
-    expect(simpleRowLayout([line("a"), line("b")], { botId: "pepper", showToolCalls: false, unreadIds: null }).joins).toEqual([{ above: false, below: false }, { above: false, below: false }]);
+    const joins = simpleRowLayout([line("a"), line("b")], { botId: "pepper", showToolCalls: false, unreadIds: null, speaker: () => null }).joins;
+    expect(joins).toEqual([{ above: false, below: false }, { above: false, below: false }]);
+  });
+
+  it("leave the bubbles around one that says something was shared as they are, in a team's own layout", () => {
+    const said = (id: string, inbox?: Message["inbox"]): TranscriptItem => ({ kind: "message", message: { id, role: "bot", kind: "text", text: id, at: 1, inbox } });
+    const items = [said("a"), said("b", { kind: "notice", reason: "shared", from: { name: "Cleo" } }), said("c")];
+    const inLayout = simpleRowLayout(items, { botId: "pepper", showToolCalls: false, unreadIds: null, speaker: () => null });
+    expect(inLayout.joins).toEqual([{ above: false, below: false }, { above: false, below: false }, { above: false, below: false }]);
+    expect(inLayout.tucks[1]).toBe(false);
   });
 });
 

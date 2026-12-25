@@ -29,13 +29,14 @@ function pastedServer(text: string, taken: readonly string[]): PastedRemoteServe
 
 type Picked = { kind: "app"; card: ToolkitCard } | { kind: "server"; server: PastedRemoteServer };
 
-/** Add an app: find it or paste a server's address, then say who signs in. A member's own is the only answer a member has. */
-export function AddAppSheet({ admin, taken, held, onApp, onServer, onClose }: {
+export function AddAppSheet({ admin, taken, held, shared = false, onApp, onServer, onClose }: {
   admin: boolean;
   /** Names of the MCP servers already here. */
   taken: readonly string[];
   /** Apps that are connected already, by slug. */
   held: ReadonlySet<string>;
+  /** Added for a bot, so one account that everyone's chats with it use is the first choice. */
+  shared?: boolean;
   onApp: (card: ToolkitCard, scope: ConnectionScope) => void;
   onServer: (server: NewServer) => void;
   onClose: () => void;
@@ -54,7 +55,7 @@ export function AddAppSheet({ admin, taken, held, onApp, onServer, onClose }: {
   }, [cards, held, query, address]);
   useEffect(() => { if (!picked) field.current?.focus(); }, [picked]);
 
-  if (picked) return <WhoSignsIn picked={picked} taken={taken} onBack={() => setPicked(null)} onApp={onApp} onServer={onServer} />;
+  if (picked) return <WhoSignsIn picked={picked} taken={taken} shared={shared} onBack={() => setPicked(null)} onApp={onApp} onServer={onServer} />;
 
   const pick = (card: ToolkitCard) => (admin ? setPicked({ kind: "app", card }) : onApp(card, "person"));
   const next = () => { if (server) setPicked({ kind: "server", server }); else if (query.trim() && shown[0]) pick(shown[0]); };
@@ -90,16 +91,17 @@ export function AddAppSheet({ admin, taken, held, onApp, onServer, onClose }: {
   );
 }
 
-function WhoSignsIn({ picked, taken, onBack, onApp, onServer }: {
+function WhoSignsIn({ picked, taken, shared, onBack, onApp, onServer }: {
   picked: Picked;
   taken: readonly string[];
+  shared: boolean;
   onBack: () => void;
   onApp: (card: ToolkitCard, scope: ConnectionScope) => void;
   onServer: (server: NewServer) => void;
 }) {
   const server = picked.kind === "server" ? picked.server : null;
   const pastedKey = server?.headers[0];
-  const [scope, setScope] = useState<ConnectionScope>("person");
+  const [scope, setScope] = useState<ConnectionScope>(shared ? "team" : "person");
   const [name, setName] = useState(server?.name ?? "");
   const [keyed, setKeyed] = useState(Boolean(pastedKey));
   const [header, setHeader] = useState(pastedKey?.name ?? "Authorization");
