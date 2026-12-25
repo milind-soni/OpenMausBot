@@ -3108,32 +3108,24 @@ describe("ACP turns (fake CLI)", () => {
     });
 
     it("closes the idle process and resumes on the next turn", async () => {
-      // Ten seconds is the floor; give the poll room past it.
+      // Ten seconds is the floor.
       process.env.OMB_ACP_SESSION_IDLE_MIN_MS = "10000";
       process.env.OMB_ACP_SESSION_IDLE_MS = "10000";
       countFile = join(scratch, "launches");
       rpcFile = join(scratch, "rpc.json");
       process.env.FAKE_ACP_LAUNCH_COUNT_FILE = countFile;
       process.env.FAKE_ACP_RPC_DUMP = rpcFile;
-      await create();
-      const first = await instance.adapter.sendTurn({ threadId: "t-pool-idle", text: "one" });
-      await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
-      // The close reason is only logged, so poll the native log instead of sleeping past the deadline.
-      await new Promise<void>((resolve, reject) => {
-        const deadline = Date.now() + 20_000;
-        const log = join(NATIVE_DIR, "t-pool-idle.ndjson");
-        const check = () => {
-          if (Date.now() > deadline) return reject(new Error("idle close was never logged"));
-          try {
-            if (readFileSync(log, "utf8").includes('"close":"idle"')) return resolve();
-          } catch (error) {
-            // appendNative() suppresses append errors, so the file may not exist yet
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT") return reject(error);
-          }
-          setTimeout(check, 25);
-        };
-        check();
-      });
+      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        await create();
+        const first = await instance.adapter.sendTurn({ threadId: "t-pool-idle", text: "one" });
+        await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
+        await vi.advanceTimersByTimeAsync(10_000);
+      } finally {
+        vi.useRealTimers();
+      }
+      // The close reason is only logged.
+      expect(readFileSync(join(NATIVE_DIR, "t-pool-idle.ndjson"), "utf8")).toContain('"close":"idle"');
       expect(launches()).toBe(1);
 
       const second = await instance.adapter.sendTurn({

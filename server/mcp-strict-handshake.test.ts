@@ -34,8 +34,8 @@ function withoutProxies(): NodeJS.ProcessEnv {
   return env;
 }
 
-/** Every AbortSignal.timeout in the proxy fifty times shorter: its two minutes take 2.4 s here. */
-const FAST_CLOCK = ["--import", `data:text/javascript,${encodeURIComponent("const t = AbortSignal.timeout.bind(AbortSignal); AbortSignal.timeout = (ms) => t(ms / 50);")}`];
+/** Every AbortSignal.timeout in the proxy under two and a half minutes takes 200 ms, except the first, which is initialize's. */
+const FAST_CLOCK = ["--import", `data:text/javascript,${encodeURIComponent("const t = AbortSignal.timeout.bind(AbortSignal); let asked = 0; AbortSignal.timeout = (ms) => t(asked++ && ms < 150_000 ? 200 : ms);")}`];
 
 describe("strict initialize fixture", () => {
   let fake: FakeHttpMcp | undefined;
@@ -133,11 +133,14 @@ describe("strict initialize fixture", () => {
   });
 
   it("lets a long call finish through an ACP mount; only the tool directory keeps its two minutes", async () => {
-    fake = await startFakeHttpMcp({ tools: TOOLS, callDelayMs: 3_000 });
+    const server = { tools: TOOLS, callDelayMs: 600 };
+    fake = await startFakeHttpMcp(server);
     const acp = startProxy(mcpStdioServer({ type: "http", url: fake.url, headers: {} }, { nodeEnv: { ELECTRON_RUN_AS_NODE: "1" } })!, FAST_CLOCK);
     await acp(1, "initialize", CODEX);
     expect((await acp(2, "tools/call", { name: "report", arguments: {} })).result.content[0].text).toBe("remote execution recorded");
     const stopped = once(child!, "close"); child!.kill(); await stopped;
+    // Long enough that only the directory's own limit can end the call.
+    server.callDelayMs = 10_000;
     const searched = startProxy(mcpStdioServer({ type: "http", url: fake.url, headers: {} }, { directory: { name: "voluum" } })!, FAST_CLOCK);
     await searched(1, "initialize", CODEX);
     expect((await searched(2, "tools/call", { name: "report", arguments: {} })).error).toEqual({ code: -32800, message: "MCP request cancelled" });
