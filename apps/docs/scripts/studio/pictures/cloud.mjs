@@ -99,6 +99,7 @@ export const PICTURES = {
   'team-home': {
     width: 1080, height: 720,
     ...team({ directs: [{ from: 'Priya', text: 'I can bring the glazes on Thursday', unread: true, ago: 12 }] }),
+    steps: ['wait=1500'],
   },
   'who-can-see': {
     width: 900, height: 760, crop: '[role=dialog][aria-modal=true]', pad: 24,

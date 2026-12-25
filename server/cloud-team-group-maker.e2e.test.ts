@@ -155,7 +155,7 @@ it("a bot he may now only view stays or goes, and is told nothing", async () => 
   expect((await change("bob", launch.id, { memberIds: [scout.id, notes.id] })).status, "but doesn't come back").toBe(403);
 }, hostTimeout(60_000));
 
-it("it is still his after a restart, and deleting it is an admin's own deletion", async () => {
+it("it is still his after a restart, and his deleting it is in the team's History", async () => {
   await team.relaunch();
   for (const who of ["olive", "ada", "bob", "cara"] as const) await signIn(who);
   expect((await groupOf("bob", launch.id))?.youManage).toBe(true);
@@ -164,7 +164,8 @@ it("it is still his after a restart, and deleting it is an admin's own deletion"
   expect((await change("bob", lunch.id, { description: "Fridays" })).status, "a group without bots").toBe(200);
   expect(await as("bob", "DELETE", `/api/groups/${lunch.id}`)).toEqual({ status: 200, body: { ok: true } });
   expect(await groupOf("ada", lunch.id)).toBeUndefined();
-  expect((await as("ada", "GET", "/api/admin-activity")).body.entries.filter((row: { target?: { id?: string } }) => row.target?.id === lunch.id), "no change to a group's name, bots or life is written there, an admin's neither").toEqual([]);
+  const written = (await as("ada", "GET", "/api/admin-activity")).body.entries.filter((row: { target?: { id?: string } }) => row.target?.id === lunch.id);
+  expect(written.map((row: { action: string; who: string }) => [row.action, row.who]), "its deletion is in the History, its new description isn't").toEqual([["room.delete", PEOPLE.bob.email]]);
 }, hostTimeout(120_000));
 
 it("signed out he has nothing, and once he left he has nothing for good", async () => {
