@@ -1,0 +1,97 @@
+---
+title: Create a bot
+description: Say what you need help with, or start from a ready-made bot.
+---
+
+Give each kind of work its own bot: one for email, one for research, one for writing. Each has its own instructions, memory and apps.
+
+## Make a new bot
+
+<Steps>
+<Step>
+Click the + at the top of the sidebar, then **New bot**. Or press <Keys>⌘ N</Keys>.
+</Step>
+<Step>
+Under **Pick a starting point**, choose the kind of help you want. The bot asks up to four questions, then sets itself up.
+</Step>
+<Step>
+Give it a first job.
+</Step>
+</Steps>
+
+<Shot name="new-bot" alt="A new bot says hello and offers six starting points, from research to spreadsheets" />
+
+You can also skip the choices and type the job straight away. Or ask MausBot to make the bot:
+
+<Prompt to="MausBot" face="mausbot">Make me a bot that keeps track of my clay and glazes, and tells me when to reorder.</Prompt>
+
+## Start from a template
+
+MausBot comes with ready-made bots for email, research, coding, spreadsheets, meeting notes, writing, social media, travel and more.
+
+<Steps>
+<Step>
+Click the + at the top of the sidebar, then **Templates**.
+</Step>
+<Step>
+Find a bot and click **Add**.
+</Step>
+<Step>
+Look through its settings, then click **Create bot**.
+</Step>
+</Steps>
+
+If a bot comes with an automation, it stays paused until you turn it on. Further down, **Community templates** has bots and whole teams made by other people.
+
+## Change how it works
+
+Say it in the chat. The bot changes its own settings and offers **Undo**.
+
+<Prompt to="Nib" face="nib">From now on, keep every announcement under 120 words, and end with the date and the price.</Prompt>
+
+Or click the bot’s picture at the top of its chat, then the gear.
+
+<Shot name="bot-settings" alt="Vera’s settings: how it works, what it works with, and what it may do" />
+
+| Setting | What it is |
+|---|---|
+| **Instructions** | The job, and your rules for it |
+| **Model** | The [AI](/docs/providers) it thinks with |
+| **Voice** | How it [takes calls](/docs/bots/voice), and how long its answers are |
+| **What it remembers** | Its [notes](/docs/bots/memory) |
+| **Skills** | [Ways of working](/docs/bots/skills) it can repeat |
+| **Working folder** | Where its [files](/docs/bots/files-and-media) are |
+| **Where Vera works** | [This computer, or one of its own](/docs/computers) |
+| **Apps it can use** | [Gmail, Notion and others](/docs/connected-apps) |
+| **Vault** | [Logins](/docs/security/passwords) it can use |
+| **Access** | What it may do [without asking](/docs/bots/approvals) |
+
+Good instructions say what the job is, how you like it done, and what the bot must leave to you:
+
+```text
+You look after supplies for a small pottery studio.
+- When I say what came in or was used, update stock.csv.
+- When we have less than 50 kg of clay, tell me and suggest an order.
+- Never place an order yourself.
+```
+
+## Choose its look
+
+Click the bot’s picture at the top of its chat, then the bigger one in the panel. The color dots and **Finish** change the maus, and your messages to the bot take its color. **Upload** uses a picture of yours instead.
+
+<ColourDemo />
+
+## Copy, pause or delete a bot
+
+Click the bot’s three dots in the sidebar.
+
+- **Duplicate**, under **More**, copies its instructions, AI and picture. Chats, memory, skills and automations stay with the first bot.
+- **Pause bot**, under **More**, stops the bot and its automations until you choose **Resume bot**.
+- **Archive** takes it off the sidebar and keeps its chats. To get it back, click your picture at the bottom left, then **Archived bots**.
+- **Delete bot** removes it for good, with its chats, files, memory and automations.
+
+## Share a bot, or add someone else’s
+
+To share a bot, choose **Publish** in the same menu. Its chats, memory and keys are never included.
+
+To add one, click the + at the top of the sidebar, then **Import…**. Paste a GitHub link or choose a folder.

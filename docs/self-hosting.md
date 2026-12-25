@@ -207,7 +207,11 @@ When several licences are on offer (`license.key`, `OMB_LICENSE_KEY`, and the
 copy the server keeps of the last one it accepted, `license.last-good`), the
 one issued last wins. A file that is broken, missing or older never takes away
 the licence in force, not even across a restart: it is logged once, and the
-licence stays until its 14-day grace ends. To remove a licence, delete
+licence stays until its 14-day grace ends. When a licence renews itself, the
+new one is saved in `license.last-good`, not in `license.key`: after the first
+renewal that is your current licence, so back up or move both files. If
+`license.last-good` is lost, download the licence again from your MausBot
+account and put it in as above. To remove a licence, delete
 `license.key` and `license.last-good`, unset `OMB_LICENSE_KEY`, and restart.
 
 By hand, on any system with Docker:
@@ -1092,7 +1096,7 @@ a Mac, macOS asks for Accessibility and Screen Recording the first time; on
 Windows there is nothing more. Folders and the terminal are added with
 **Choose what it can use**; the switch turns it off at once, and the menu bar's
 or tray's MausBot item pauses it with your Clouds. See
-`apps/docs/content/docs/computers/lend-to-your-server.mdx`. The server needs nothing turned on:
+`apps/docs/content/docs/self-hosting/this-computer.mdx`. The server needs nothing turned on:
 it takes a computer from its owner's pairings only, and a phone code or another
 person's pairing is never asked. Set `features.sharedComputers` to `false` in the
 server's config to turn this off, or to `true` to let every paired session lend

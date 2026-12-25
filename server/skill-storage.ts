@@ -1,10 +1,11 @@
 // Learned-skill files on disk: SKILL.md plus at most MAX_SKILL_REFERENCES references/<topic>.md files,
 // published as one immutable reviewed revision and never read through a symlink.
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
+import { SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
 
 /** A learned skill's SKILL.md. */
 export const STAGED_SKILL_FILE_MAX_BYTES = 64 * 1024;
@@ -96,6 +97,34 @@ export function readReferenceFiles(directory: string): Array<{ path: string; con
     files.push({ path, content: readFileSync(join(references, name), "utf8") });
   }
   return files;
+}
+
+/** The text of a skill's SKILL.md, or null unless it is a regular file holding exactly the reviewed bytes. */
+export function readReviewedSkillMd(directory: string, sha256: string): string | null {
+  let descriptor: number | null = null;
+  try {
+    const path = join(directory, "SKILL.md");
+    const before = lstatSync(path);
+    if (!before.isFile() || before.size > SKILL_FILE_MAX_BYTES) return null;
+    descriptor = openSync(path, constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW ?? 0));
+    const opened = fstatSync(descriptor);
+    if (
+      !opened.isFile() ||
+      opened.size > SKILL_FILE_MAX_BYTES ||
+      opened.dev !== before.dev ||
+      opened.ino !== before.ino
+    ) return null;
+    const text = readFileSync(descriptor, "utf8");
+    return createHash("sha256").update(text).digest("hex") === sha256 ? text : null;
+  } catch {
+    return null;
+  } finally {
+    if (descriptor !== null) {
+      try {
+        closeSync(descriptor);
+      } catch {}
+    }
+  }
 }
 
 export function learnedSkillDirectoryMatches(directory: string, sha256: string, referencesSha256?: string): boolean {

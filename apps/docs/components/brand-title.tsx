@@ -1,11 +1,9 @@
 export function BrandTitle() {
   return (
-    <span className="flex items-center gap-2.5">
-      <img src="/app-icon.svg" alt="" className="size-7 rounded-[7px]" />
-      <span className="font-semibold tracking-tight">MausBot</span>
-      <span className="rounded-full border border-fd-border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-fd-muted-foreground">
-        Docs
-      </span>
+    <span className="flex items-center gap-2">
+      <img src="/screenshots/site/faces/mausbot.webp" alt="" width={30} height={30} className="size-7.5" />
+      <span className="text-[0.98rem] font-semibold tracking-[-0.01em]">MausBot</span>
+      <span className="text-[0.98rem] font-normal text-ink-3">Docs</span>
     </span>
   );
 }

@@ -7,6 +7,7 @@ import { hashBotApiKey as hash, BOT_API_MAX_MESSAGE_CHARS, type BotApiManager } 
 import { parseJson, type JsonValue } from "../schema.ts";
 import { bearerSecret, header, json, readRawBody, type IngressDoor } from "../webhook-ingress.ts";
 import { advance, dueStatus, identifier, initialStatus, PlatformError, proposalSchema, refuse, scopeFields, signal } from "./actions.ts";
+import type { FailureCode } from "./failure.ts";
 import { openJournal, type Entry, type Journal } from "./journal.ts";
 import { journalPresent, refuseNewTenant, tenantsHeld } from "./tenants.ts";
 
@@ -40,7 +41,7 @@ function admit(window: Window, max: number, at: number) {
   }
   if (++window.count > max) refuse(429, "request_limit");
 }
-type AgentState = { status: Status; reply?: string };
+type AgentState = { status: Status; reply?: string; failure?: FailureCode };
 
 export interface PlatformDeps {
   home: string;
@@ -223,25 +224,34 @@ export function createPlatformHost(deps: PlatformDeps) {
       function receiver(id: string) {
         return db.senders(id).includes(installation) ? peer(id) : undefined;
       }
+      /** The run as this caller may read it: why it failed is the operator's business, so only the backend key is told. */
+      const shown = (entry: Entry): Run => entry.failure && !session && !worker && entry.run.kind === "message" && entry.run.status === "failed"
+        ? { ...entry.run, failure: entry.failure } : entry.run;
+      function fail(entry: Entry, failure: FailureCode = "internal") {
+        entry.failure = failure;
+        db.update(installation, entry, "failed", now());
+      }
       function refresh(entry: Entry): Run {
         const run = entry.run;
         let status = dueStatus(entry, at);
         let reply: string | undefined;
+        let failure: FailureCode | undefined;
         if (run.kind === "message" && !dispatching.has(run.id)) {
           if (status === "starting") status = "failed";
           if (entry.thread && entry.messageId && ["running", "operator_required", "completed"].includes(status)) {
             const agent = run.delegation ? receiver(run.delegation.target) : bot;
             if (!agent) {
-              if (status !== "completed") db.update(installation, entry, "failed", now());
-              return entry.run;
+              if (status !== "completed") fail(entry);
+              return shown(entry);
             }
             const state = deps.inspect(agent, entry.thread, entry.messageId);
-            if (status !== "completed") status = state.status;
+            if (status !== "completed") ({ status, failure } = state);
             if (status === "completed") reply = state.reply;
           }
         }
-        db.update(installation, entry, status, now());
-        return reply === undefined || entry.run.kind !== "message" ? entry.run : { ...entry.run, reply };
+        if (run.kind === "message" && status === "failed" && run.status !== "failed") fail(entry, failure);
+        else db.update(installation, entry, status, now());
+        return reply === undefined || entry.run.kind !== "message" ? shown(entry) : { ...entry.run, reply };
       }
       const runMatch = runPath.exec(path);
       const revoke = sessionPath.exec(path);
@@ -333,7 +343,7 @@ export function createPlatformHost(deps: PlatformDeps) {
             events = db.events(installation, after, scope);
           }
           send({ events });
-        } else send({ runs: db.recent(installation, scope).map(entry => entry.run) });
+        } else send({ runs: db.recent(installation, scope).map(shown) });
       } else if (!post && runMatch && !runMatch[2]) {
         permit("read");
         send(refresh(get(runMatch[1]!)));
@@ -382,7 +392,7 @@ export function createPlatformHost(deps: PlatformDeps) {
               db.update(installation, entry, "running", now());
             });
           } catch {
-            db.update(installation, entry, "failed", now());
+            fail(entry, entry.thread && entry.messageId ? deps.inspect(agent, entry.thread, entry.messageId).failure : undefined);
           } finally { dispatching.delete(common.id); }
           check();
           send(refresh(entry), 202);

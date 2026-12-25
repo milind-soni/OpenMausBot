@@ -104,15 +104,16 @@ function writeKeys(keys: Keys, botId: string, issued: Issued): void {
 }
 
 /** The bot's engine and what the server says about it: a bot whose engine is missing or signed out fails every call. */
-async function engineOf(client: HeadlessClient, botId: string): Promise<{ instanceId?: string; ready: boolean; why?: string }> {
+async function engineOf(client: HeadlessClient, botId: string): Promise<{ instanceId?: string; ready: boolean; why?: string; absent?: true }> {
   try {
     const bots: Rec[] = (await client.json<Rec>("/api/bots?messages=0")).bots ?? [];
     const instanceId: string | undefined = bots.find((bot) => bot.id === botId)?.modelSelection?.instanceId;
     const listed = await client.json<Rec>("/api/instances");
     const instances: Rec[] = Array.isArray(listed) ? listed : listed.instances ?? [];
-    const snapshot = instances.find((instance) => instance.instanceId === instanceId)?.snapshot;
+    const instance = instances.find((item) => item.instanceId === instanceId);
+    const snapshot = instance?.snapshot;
     if (!instanceId) return { ready: true };
-    if (!snapshot) return { instanceId, ready: false, why: "it is not set up on this server" };
+    if (!snapshot) return { instanceId, ready: false, why: "it is not set up on this server", ...(instance ? {} : { absent: true as const }) };
     if (snapshot.state === "available" && snapshot.authenticated !== false) return { instanceId, ready: true };
     return { instanceId, ready: false, why: typeof snapshot.reason === "string" ? snapshot.reason : snapshot.state === "available" ? "not signed in" : String(snapshot.state) };
   } catch {
@@ -132,7 +133,8 @@ async function install(client: HeadlessClient, botId: string, tenant: string, ma
   if (!status.canTakeCalls) {
     const engine = await engineOf(client, botId);
     const which = engine.instanceId ? `its engine, ${engine.instanceId},` : "its engine";
-    const why = !engine.ready && engine.why ? `${which} is not ready here (${engine.why})` : `${which} can't take platform calls`;
+    // The server says this by the kind of engine, so for one it has, a missing install or sign-in is never the reason.
+    const why = engine.absent ? `${which} is not ready here (${engine.why})` : `${which} can't take platform calls`;
     throw new HeadlessError(`${botId} cannot be installed: ${why}`, EXIT.notAllowed, made
       ? "pass --model INSTANCE/MODEL with an engine that can: Claude, Codex or an API-key AI (openmausbot models lists them)"
       : `give it an engine that can (Claude, Codex or an API-key AI): openmausbot set-model ${botId} --model INSTANCE/MODEL`);
@@ -147,6 +149,9 @@ async function install(client: HeadlessClient, botId: string, tenant: string, ma
     throw error;
   }
 }
+
+const SDK_PLAN_URL = "https://mausbot.com/enterprise";
+const SDK_LICENCE_HELP = "https://docs.openmausbot.com/docs/self-hosting/sdk-setup";
 
 /** Plain words for the installation route's refusals; the rest keep the usual ones (client.ts `explain`). */
 const REFUSALS: Record<string, string> = {
@@ -173,12 +178,12 @@ async function platformPost(client: HeadlessClient, botId: string, body: Rec): P
   }
   const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
   if (code === "tenant_licence_required") {
-    throw new HeadlessError("this server allows one tenant without a licence, and it has one", EXIT.notAllowed,
-      "to add another tenant, add a licence key that allows more (docs/platform-operations.md)");
+    throw new HeadlessError(`this server allows one tenant without an SDK licence, and it has ${count(said.used) && said.used > 1 ? said.used : "one"}`,
+      EXIT.notAllowed, `for more, get the MausBot SDK plan (${SDK_PLAN_URL}). If you have it, its licence is missing or out of date here: ${SDK_LICENCE_HELP}`);
   }
   if (code === "tenant_limit" && count(said.limit) && count(said.used)) {
     throw new HeadlessError(`this server's licence allows ${said.limit} ${said.limit === 1 ? "tenant" : "tenants"}, and ${said.used} already have installations`,
-      EXIT.notAllowed, "remove a tenant's installations, or use a licence that allows more tenants");
+      EXIT.notAllowed, `remove a tenant's installations, or ask us for a licence that allows more: ${SDK_PLAN_URL}`);
   }
   if ((response.status === 403 || response.status === 409) && /^[a-z_]{1,64}$/.test(code) && code !== "forbidden") {
     const words = REFUSALS[code] ?? (typeof said.message === "string" ? said.message : `the server refused (${code})`);
@@ -284,8 +289,9 @@ export async function platformVerb(ctx: VerbContext): Promise<VerbOutcome> {
     : action === "install" ? `Installed ${botId} for tenant ${tenant}.`
       : action === "rotate" ? `New keys for ${botId}, tenant ${tenant}: the old ones no longer work.`
         : `Recovered ${botId} for tenant ${tenant} with new keys.`;
+  // With --out - it does not say where the keys went: only the caller, such as the installer's command, knows.
   const human = [done, `Installation ${issued.id} at ${issued.endpoint}`,
-    keys.path === "-" ? "The keys were written to standard output." : `The keys are in ${keys.path}, which only you can read. They are not shown again.`,
+    ...(keys.stdout ? [] : [`The keys are in ${keys.path}, which only you can read. They are not shown again.`]),
     ...(engine.ready ? [] : [`warning: ${botId} runs on ${engine.instanceId}, which is not ready here (${engine.why}). Its platform calls fail until it is: openmausbot engine list`])];
   const result = { ok: true, botId, tenant, action, installation: issued.id, endpoint: issued.endpoint, keys: keys.path === "-" ? "stdout" : keys.path };
   if (keys.path !== "-") return { result, exitCode: EXIT.done, human };

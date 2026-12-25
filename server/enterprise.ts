@@ -13,7 +13,7 @@ import type { SessionRegistry } from "./sessions.ts";
 
 import { licenseStateProof } from "./license-proof.ts";
 import { LAST_GOOD_FILE, LICENSE_FILE, licenseFilePath, readLicenseFile, writeLastGood, type LicenseFileRead, type LicenseSource } from "./license-source.ts";
-import { graceDaysAllowed, licenseRenewalState, startRenewal, stopRenewal, type StartRenewal } from "./license-renewal.ts";
+import { graceDaysAllowed, keptRenewal, licenseRenewalState, renewalOnTime, startRenewal, stopRenewal, type RenewalStatus, type StartRenewal } from "./license-renewal.ts";
 import { SERVER_ROOT } from "./proxy-paths.ts";
 
 export interface EditionStatus {
@@ -76,13 +76,14 @@ let current: EditionStatus = { edition: "oss", features: [] };
 let workspaceAccessFactory: ((options: WorkspaceAccessOptions) => WorkspaceAccess) | undefined;
 /** The layer's `allowedTenants`: whether a licence allows more than core's one tenant (license-tenants.ts). */
 let tenantAllowance: ((layer: Layer) => unknown) | undefined;
-type Register = (options: { licenseKey: string; graceDays: number }) => unknown;
+type Register = (options: { licenseKey: string; graceDays: number; now?: number }) => unknown;
 /** What the last load saw, so a re-read uses the same layer, data folder and environment key. */
 let loaded: { entry: string | undefined; dataDir: string | undefined; envKey: string | undefined; keyAtStart: boolean; register?: Register; env: NodeJS.ProcessEnv;
   renewal?: StartRenewal } | null = null;
 /** The licence in force beyond what EditionStatus carries; kept out of /api/edition, which bot shells may read. `key`: the
- * licence itself, only for automatic renewal to present (license-renewal.ts); never reported. */
-let held: { source: LicenseSource; layer: Layer; proof: string; key: string } | null = null;
+ * licence itself, only for automatic renewal to present (license-renewal.ts); never reported. `renewed`: it is an automatic
+ * renewal of the licence installed by hand, so license.last-good is where it belongs and nothing is wrong. */
+let held: { source: LicenseSource; layer: Layer; proof: string; key: string; renewed: boolean } | null = null;
 /** licenseStateProof of each licence the last read accepted, and of the one in force: what the connector may present. */
 let acceptedProofs: ReadonlySet<string> = new Set();
 let everOffered = false;
@@ -93,6 +94,9 @@ let lastChangeLog = Number.NEGATIVE_INFINITY;
 /** The last licence problem logged, so an hourly re-read of the same bad file logs it once. */
 let lastProblem: string | undefined;
 let rereading: Promise<unknown> = Promise.resolve();
+/** The licence in force whose copy (license.last-good) is not saved yet: each re-read tries again. A renewed licence is in
+ * no other file, so without the retry one full disk would lose it at a later restart. */
+let unsaved: string | null = null;
 
 export interface WorkspaceAccessOptions {
   sessions: SessionRegistry;
@@ -159,6 +163,7 @@ export function createWorkspaceAccess(options: Omit<WorkspaceAccessOptions, "ent
 function oss(notice?: string): EditionStatus {
   current = notice ? { edition: "oss", features: [], notice } : { edition: "oss", features: [] };
   held = null;
+  unsaved = null;
   acceptedProofs = new Set();
   return current;
 }
@@ -180,6 +185,7 @@ export async function loadEnterpriseLayer(
   tenantAllowance = undefined;
   stopRenewal();
   lastProblem = undefined;
+  unsaved = null;
   lastChangeLog = Number.NEGATIVE_INFINITY;
   const dirs = options.dir ? [options.dir] : enterpriseLayerDirs(options.env, options.serverRoot);
   const envKey = options.licenseKey ?? process.env.OMB_LICENSE_KEY;
@@ -200,16 +206,16 @@ export async function loadEnterpriseLayer(
   }
   if (!keyGiven) return oss(LAYER_WITHOUT_KEY);
   const status = await grant(reads, false, (line) => console.warn(line));
-  startRenewalHere();
+  startRenewalHere(options.dataDir ? await keptRenewal(options.dataDir) : null);
   return status;
 }
 
 /** Automatic renewal (license-renewal.ts) where licence files are read and the layer has it; it sends nothing until a
  * licence in force carries a `refresh` address. */
-function startRenewalHere() {
+function startRenewalHere(kept: RenewalStatus | null) {
   if (!loaded?.dataDir || !loaded.renewal) return;
   startRenewal({ start: loaded.renewal, dataDir: loaded.dataDir, env: loaded.env, licence: () => held && current.edition === "enterprise" ? held.key : null, refresh: (renewal) => refreshLicense(undefined, renewal),
-    held: () => held?.key ?? null });
+    held: () => held?.key ?? null, kept });
 }
 
 /** Whether server/index.ts starts the re-read: a layer, a data folder, and either a licence at start (file, environment
@@ -270,6 +276,31 @@ export function licenseServerRefusal(licensed: string | undefined, own: string |
   return `the licence was issued for server ${licensed}, not this one`;
 }
 
+/** Saves the copy of the licence in force; false, and tried again at the next re-read, when that fails. */
+async function keepCopy(dataDir: string, key: string, log: (line: string) => void): Promise<boolean> {
+  unsaved = key;
+  try {
+    await writeLastGood(dataDir, key);
+    if (unsaved === key) unsaved = null;
+    return true;
+  } catch (error) {
+    note(`could not keep a copy of the licence: ${message(error)}`, log);
+    return false;
+  }
+}
+
+/** Whether `layer`, from license.last-good, is an automatic renewal of the licence installed by hand (license.key, or
+ * OMB_LICENSE_KEY without a file), which stays as it was installed and is long expired from the second month on. A broken,
+ * missing or unrelated one is not: then license.last-good stands in for it. Asked as of 1970, so expiry does not count. */
+async function renewalOfInstalled(file: LicenseFileRead, layer: Layer): Promise<boolean> {
+  const installed = file.state === "present" ? file.key : file.state === "absent" ? loaded!.envKey : undefined;
+  if (!installed || !layer.refresh) return false;
+  try {
+    const first = layerSchema.parse(await loaded!.register!({ licenseKey: installed, graceDays: 0, now: 0 }));
+    return first.refresh !== undefined && first.sub === layer.sub && (layer.sub !== undefined || first.customer === layer.customer) && issuedOrder(first, layer) < 0;
+  } catch { return false; }
+}
+
 /** Every licence on offer (license.key, OMB_LICENSE_KEY, the kept copy), each verified by the layer; the one issued last
  * wins, and on a tie the file, then the environment. On a re-read (`keep`) a licence in force is never replaced by one
  * issued before it, nor dropped for a broken or missing file: it stays until its grace ends. */
@@ -302,11 +333,12 @@ async function grant(reads: { file: LicenseFileRead; lastGood: LicenseFileRead }
   const file = accepted.find((candidate) => candidate.source === "file");
   if (best && (!active || issuedOrder(best.layer, held!.layer) >= 0)) {
     const { layer } = best;
+    const renewed = best.source === "last-good" && await renewalOfInstalled(reads.file, layer);
     const fileGone = active && held!.source === "file" && reads.file.state === "absent";
     current = { edition: "enterprise", customer: layer.customer, features: [...new Set(layer.features)].sort(), expiresAt: layer.expiresAt };
-    held = { source: best.source, layer, proof: licenseStateProof(best.key), key: best.key };
+    held = { source: best.source, layer, proof: licenseStateProof(best.key), key: best.key, renewed };
     acceptedProofs = proofsOf();
-    if (reads.file.state !== "absent" && best.source !== "file") {
+    if (reads.file.state !== "absent" && best.source !== "file" && !renewed) {
       note(`${file ? `the licence in ${licenseFilePath(dataDir!)} was issued before the one in ${sourceName(best.source)}` : problems[0]}; using ${sourceName(best.source)} instead`, log);
     } else if (fileGone) note(`no licence in ${licenseFilePath(dataDir!)} any more; using ${sourceName(best.source)} instead`, log);
     else lastProblem = undefined;
@@ -315,14 +347,17 @@ async function grant(reads: { file: LicenseFileRead; lastGood: LicenseFileRead }
       layerWarned = held.proof;
       log(layer.warning);
     }
-    if (dataDir) await writeLastGood(dataDir, best.key).catch((error: unknown) => note(`could not keep a copy of the licence: ${message(error)}`, log));
+    if (dataDir) await keepCopy(dataDir, best.key, log);
     return current;
   }
   if (active) {
-    const why = file && issuedOrder(file.layer, held!.layer) < 0 ? `the licence in ${licenseFilePath(dataDir!)} was issued before the one in force`
+    acceptedProofs = proofsOf();
+    held!.renewed = held!.source === "last-good" && await renewalOfInstalled(reads.file, held!.layer);
+    // Only a save that failed is tried again: a copy deleted by hand, to remove the licence, is not put back.
+    if (dataDir && unsaved === held!.key && (!await keepCopy(dataDir, unsaved, log) || held!.renewed)) return current;
+    const why = held!.renewed ? `${licenseFilePath(dataDir!, LAST_GOOD_FILE)} no longer holds the renewed licence` : file && issuedOrder(file.layer, held!.layer) < 0 ? `the licence in ${licenseFilePath(dataDir!)} was issued before the one in force`
       : problems[0] ?? `no licence in ${licenseFilePath(dataDir!)} any more`;
     note(`${why}; keeping the licence in force until it expires`, log);
-    acceptedProofs = proofsOf();
     return current;
   }
   if (!problems.length) return current;
@@ -357,7 +392,7 @@ export function refreshLicense(log: (line: string) => void = (line) => console.w
         note(`enterprise layer disabled: ${message(error)}`, log);
         return current;
       }
-      startRenewalHere();
+      startRenewalHere(loaded.dataDir ? await keptRenewal(loaded.dataDir) : null);
     }
     // Which licence is in force, not where it was read from: the same licence kept or read again is no change.
     const before = JSON.stringify([current, held?.layer]);
@@ -427,6 +462,8 @@ export function editionStatus(now: number = Date.now()): EditionStatus {
 export interface LicenseState {
   valid: boolean;
   source: LicenseSource | null;
+  /** Only with source `last-good`, when that copy is an automatic renewal rather than a stand-in for a broken or missing file. */
+  renewed?: true;
   customer: string | null;
   plan: string | null;
   seats: number | null;
@@ -453,6 +490,7 @@ export function licenseState(now: number = Date.now()): LicenseState {
   return {
     valid: status.edition === "enterprise",
     source: licensed ? held?.source ?? null : null,
+    ...(licensed && held?.renewed ? { renewed: true as const } : {}),
     customer: licensed ? current.customer ?? null : null,
     plan: licensed ? held?.layer.plan ?? null : null,
     seats: licensed ? held?.layer.seats ?? null : null,
@@ -507,7 +545,15 @@ export function entitled(feature: string, now: number = Date.now()): boolean {
   return !expired(now) && current.features.includes(feature);
 }
 
-export function licenseWarning(status: EditionStatus): string | null {
+/** Whether the licence in force renews itself, is on time and is saved: then neither the start log nor Settings mentions its
+ * expiry. Otherwise both do, as for a licence installed by hand. */
+function renewingQuietly(now: number): boolean {
+  const at = expiryAt();
+  return at !== null && Boolean(held?.layer.refresh) && unsaved === null && renewalOnTime(at, held!.layer.graceDays, now);
+}
+
+export function licenseWarning(status: EditionStatus, now: number = Date.now()): string | null {
+  if (renewingQuietly(now)) return null;
   if (status.edition !== "enterprise" || !status.expiresAt || status.expiresInDays === undefined) return null;
   if (status.graceEndsAt) {
     return `${keyName()} expired on ${status.expiresAt}; enterprise features keep working until ${status.graceEndsAt} — renew the key before then`;
@@ -525,10 +571,11 @@ export function describeEdition(status: EditionStatus): string {
   return `openmausbot open-source edition${status.notice ? ` (${status.notice})` : ""}`;
 }
 
-/** The edition as Settings shows it: a licence block only while an Enterprise licence is near or past expiry. */
-export function editionForSettings(status: EditionStatus) {
+/** The edition as Settings shows it: a licence block only while an Enterprise licence is near or past expiry, and not while it
+ * renews itself on time. */
+export function editionForSettings(status: EditionStatus, now: number = Date.now()) {
   const expiring = status.edition === "enterprise" && status.expiresAt && status.expiresInDays !== undefined &&
-    (status.graceEndsAt !== undefined || status.expiresInDays <= LICENSE_WARN_DAYS);
+    (status.graceEndsAt !== undefined || status.expiresInDays <= LICENSE_WARN_DAYS) && !renewingQuietly(now);
   return {
     edition: status.edition,
     features: status.features,

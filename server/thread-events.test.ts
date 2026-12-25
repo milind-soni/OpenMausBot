@@ -15,7 +15,7 @@ vi.mock("node:fs", async (importOriginal) => {
   };
 });
 
-import { readRecentLines, readThreadEvents } from "./thread-events.ts";
+import { MAX_TAIL_BYTES, readRecentLines, readThreadEvents } from "./thread-events.ts";
 
 const dirs: string[] = [];
 function tmp() {
@@ -310,4 +310,40 @@ describe("readRecentLines", () => {
     // The count scan reads the whole file, position 0 included.
     expect(readSync.at).toContain(0);
   });
+
+  const isRow = (value: unknown): value is { id: number; text: string } => typeof value === "object" && value !== null;
+
+  it.each([
+    { cut: "at the start of a row", lastRowBytes: 65_536, firstId: 2 },
+    { cut: "on the newline before a row", lastRowBytes: 65_535, firstId: 1 },
+  ])("keeps every whole row of the last 8 MB, cut $cut, when the limit is never met", ({ lastRowBytes, firstId }) => {
+    const file = join(tmp(), "t1.ndjson");
+    const row = (id: number, bytes: number) => ({ id, text: "x".repeat(bytes - line({ id, text: "" }).length) });
+    const rows = Array.from({ length: 129 }, (_, id) => row(id, id === 128 ? lastRowBytes : 65_536));
+    const log = rows.map(line).join("");
+    expect(log.length).toBeGreaterThan(MAX_TAIL_BYTES);
+    writeFileSync(file, log);
+
+    const { lines } = readRecentLines(file, 2_000, isRow, { total: false });
+
+    expect(lines.map((entry) => entry.id)).toEqual(rows.slice(firstId).map((entry) => entry.id));
+    expect(lines.every((entry) => entry.text === rows[entry.id]!.text)).toBe(true);
+  });
+
+  it.each([{ limit: 20, reachesStart: false }, { limit: 100, reachesStart: true }])(
+    "keeps characters whose bytes fall in two chunks, for the last $limit rows",
+    ({ limit, reachesStart }) => {
+      const file = join(tmp(), "t1.ndjson");
+      const rows = Array.from({ length: 40 }, (_, id) => ({ id, text: "报告🐭é".repeat(1_000 + id) }));
+      const log = Buffer.from(rows.map(line).join(""));
+      writeFileSync(file, log);
+      readSync.at.length = 0;
+
+      const { lines } = readRecentLines(file, limit, isRow, { total: false });
+
+      expect(lines).toEqual(rows.slice(-limit));
+      expect(readSync.at.includes(0)).toBe(reachesStart);
+      expect(readSync.at.some((position) => (log[position]! & 0xc0) === 0x80)).toBe(true);
+    },
+  );
 });

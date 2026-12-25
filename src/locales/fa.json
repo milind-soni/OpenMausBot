@@ -1,4 +1,5 @@
 {
+  "native.update.restartDeferred": "راه‌اندازی مجدد متوقف شد. پیش از راه‌اندازی مجدد برنامه برای تلاش دوباره، صبر کنید تا گفت‌وگوها تمام شوند.",
   "serverError.secret.conversationOwnerOnly": "این حساب اجازه وارد کردن اطلاعات محرمانه را ندارد. با حسابی وارد شوید که درخواست برای آن است. هرگز اطلاعات محرمانه را در چت قرار ندهید.",
   "native.voice.missing": "دیکته متوقف شد. حالت پیشرفته را در تنظیمات فعال کنید. سپس در بخش صدا موتور تشخیص دیگری انتخاب کنید.",
   "settings.voice.external": "{engine} (پوشهٔ پیوندشده)",
@@ -2601,6 +2602,9 @@
   "places.health.offlineSeen": "آفلاین · آخرین بار {when} دیده شد",
   "places.health.signedOut": "از حساب خارج شده‌اید. برای ورود دوباره {name} را باز کنید.",
   "places.health.outdated": "برای نمایش ربات‌هایش در اینجا به به‌روزرسانی نیاز دارد. برای به‌روزرسانی {name} بخش دستگاه‌ها را باز کنید.",
+  "browser.extensions.pin": "سنجاق کردن {name} به نوار ابزار",
+  "browser.extensions.unpin": "برداشتن سنجاق {name} از نوار ابزار",
+  "browser.extensions.pinned": "افزونه‌های سنجاق‌شده",
   "routines.accounts.mail": "حساب ایمیل",
   "routines.accounts.outlook": "حساب Outlook",
   "routines.accounts.calendar": "حساب تقویم",

@@ -1,0 +1,275 @@
+---
+title: Set up the MausBot SDK
+description: From an empty server to a bot that answers your backend, then your licence and your brand.
+---
+
+Put MausBot bots inside your own product. This page takes you from an empty server to a bot that answers your backend.
+
+**One customer works free, without a licence or a card.** You need a licence for the second customer, and to show your own brand. Until then you pay only for your server and your AI provider.
+
+You run one MausBot server. Each of your customers is a **tenant** on it, with a bot of its own. Your backend talks to the bot, and your customers only ever see your product.
+
+You need:
+
+- a server you can sign in to with SSH, and a domain name you can point at it
+- a key from an AI provider, such as OpenAI or Anthropic
+- Node 22 or newer where your backend runs
+
+Bought the SDK, or started its trial? Do the same steps. Your licence goes in at [step 5](#3-add-the-licence).
+
+<Callout title="You need MausBot 0.1.217 or newer">
+Step 3 and the automatic renewal of a licence need it. An older server answers `unknown command "platform"`: update it with `sudo /opt/openmausbot/update.sh`.
+</Callout>
+
+## 1. Get a server and install MausBot [#2-get-a-server-and-install-mausbot]
+
+Rent a server with **Ubuntu 24.04** on Intel or AMD (x86-64), at least 2 CPUs, 4 GB of memory and 20 GB of free disk. We suggest 8 GB of memory and a 40 GB disk. Leave ports 22, 80 and 443 open in your provider’s firewall.
+
+At your DNS provider, add an **A record** for a name such as `maus.example.com` with the server’s public IP address. Use your own name wherever this page says `maus.example.com`.
+
+This page signs in as `root`. If your provider gives you another user, such as `ubuntu`, use that name instead.
+
+Sign in to the server and install:
+
+```sh
+ssh root@maus.example.com
+```
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy/install.sh | sudo sh -s -- --domain maus.example.com --install-docker
+```
+
+It checks the server first. A line marked `FIX` says what to change; then run the command again. It ends with **MausBot is running at https://maus.example.com** and a one-time link. Open the link to sign in to your server as its admin. You can do the rest of this page without it.
+
+[Install on a server](/docs/self-hosting/deploy-vps) explains what the installer checks and changes.
+
+## 2. Add an AI key [#4-add-an-ai-key]
+
+On the server, paste your key at the prompt. It isn’t shown and doesn’t end up in your shell’s history:
+
+```sh
+read -rsp 'AI key: ' KEY; echo; printf '%s' "$KEY" | sudo /opt/openmausbot/openmausbot engine set openai --key-file /dev/stdin; unset KEY
+```
+
+For Anthropic, replace `engine set openai` with `engine set claude --only-claude-api --install`, which also installs Claude Code. `sudo /opt/openmausbot/openmausbot help engine set` lists the other providers.
+
+Then look at your provider’s line:
+
+```sh
+sudo /opt/openmausbot/openmausbot models
+```
+
+It shows a name and a default model, such as `openai · available · default gpt-6.2-sol`. Step 3 needs them written as `openai/gpt-6.2-sol`; for Anthropic the name is `claudeApi`. It says "available" even for a key the provider refuses; step 4 is the real test.
+
+## 3. Create your first customer and its bot [#6-create-your-first-customer-and-its-bot]
+
+Pick an id for the customer (`north`) and one for its bot (`north-sales`, at least 8 characters). Use ids from your own system, not names people can guess a customer from.
+
+<Callout type="warn" title="Never share one bot between two customers">
+Anyone who can write to a bot may learn its instructions and memory. All bots on this server also share its administrators and storage: a customer who needs those kept separate needs a server of their own.
+</Callout>
+
+```sh
+cd ~ && sudo /opt/openmausbot/openmausbot platform provision north-sales --tenant north --name Piper --instructions "Answer questions about enquiries, briefly." --model openai/gpt-6.2-sol --out north-sales.json
+```
+
+A `warning` that the engine isn’t ready means the bot exists but can’t answer yet: go back to step 2. The model’s name isn’t checked here either.
+
+`north-sales.json` holds the bot’s address and its keys. They are shown nowhere else. On your computer, copy the file over, then delete it on the server. If you don’t sign in as `root`, first run `sudo chown "$USER" ~/north-sales.json` on the server.
+
+```sh
+scp root@maus.example.com:north-sales.json . && chmod 600 north-sales.json && ssh root@maus.example.com rm north-sales.json
+```
+
+| Field | Who gets it |
+|---|---|
+| `endpoint`, `tenant`, `key` | your backend |
+| `workerKey` | only a [worker](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform.md#execute-a-workflow) that carries out approved actions |
+| `monitorKey` | only your [monitoring](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operations.md#monitor-each-tenant) |
+
+None of them belongs in a browser or an app. If one leaks or gets lost, issue new ones on the server:
+
+```sh
+cd ~ && sudo /opt/openmausbot/openmausbot platform rotate north-sales --tenant north --out north-sales.json
+```
+
+The old ones stop working at once. Copy the file as above and give your backend the new key: the bot doesn’t answer your backend until you do.
+
+## 4. Send the first message [#7-send-the-first-message]
+
+On your computer, make a new, empty folder outside your repository, move `north-sales.json` into it and run there:
+
+```sh
+npm install @mausbot/sdk
+```
+
+Save this as `hello.mjs` in the same folder:
+
+```js title="hello.mjs"
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+import { createPlatformClient } from "@mausbot/sdk";
+
+const { endpoint, tenant, key } = JSON.parse(readFileSync("north-sales.json", "utf8"));
+const bot = createPlatformClient({ endpoint, tenant, token: key });
+
+let run = await bot.send(
+  { subject: "user-1", resource: "enquiry-41", message: "Say hello in one sentence." },
+  { idempotencyKey: randomUUID() },
+);
+while (run.status === "starting" || run.status === "running") {
+  await sleep(1000);
+  run = await bot.get(run.id);
+}
+console.log(run.status, run.reply ?? run.failure ?? "");
+```
+
+```sh
+node hello.mjs
+```
+
+It prints `completed` and the bot’s answer. `subject` is your signed-in user and `resource` is the record they are looking at; both are ids from your system. The bot never sees them: put the facts it needs in `message`, and only those this user may see. Send a retry with the same `idempotencyKey` and you get the same run back, not a second one.
+
+`north-sales.json` is for this test only. In your product, keep `endpoint`, `tenant` and `key` in a secret manager, and never commit the file. In TypeScript, check `run.kind === "message"` before you read `run.reply`.
+
+If it prints `operator_required`, the bot waits for one of your admins to answer it in the MausBot app on your server. A wrong key or tenant prints neither: the SDK throws a `MausBotError` with status 401 or 403.
+
+### If it prints `failed`
+
+The word after it says why:
+
+| It prints | What to do |
+|---|---|
+| `engine_auth` | The AI provider refused the key, or there is none. Run the command from step 2 again, with `--rotate` after the provider’s name. |
+| `engine_missing` | The AI’s program isn’t on the server. For Anthropic, run the command from step 2 again with `--install`. |
+| `model_unknown` | The model’s name is wrong, or your AI account can’t use it. Give the bot another: `sudo /opt/openmausbot/openmausbot set-model north-sales --model openai/gpt-6.2-sol` |
+| `provider_limit` | You reached a limit at the AI provider, or your credit there ran out. Check your account with them. |
+| `timeout` | The AI took too long. Send the message again. |
+| `internal`, or nothing | Something else. The server’s log has the cause. |
+
+Then run `node hello.mjs` again. To read the log:
+
+```sh
+cd /opt/openmausbot && sudo docker compose logs omb --tail 200 | grep 'turn=.*failed: '
+```
+
+MausBot 0.1.216 and older never send the word, so read the log there. Only your backend gets it; a customer’s session sees `failed` alone. Treat a word you don’t know as `internal`. In TypeScript, `failure` isn’t in the types of 0.2.0-rc.3 yet.
+
+Next, [the SDK page](/docs/developers/sdk) shows sessions for your users, approvals and workflows.
+
+## 5. Add your licence [#3-add-the-licence]
+
+Your first customer works without one. You need the licence before you add a second customer, and for [your own brand](#5-add-your-brand). [Buy the MausBot SDK](https://mausbot.com/enterprise/self-hosted) if you haven’t yet. That includes the partner agreement: you may put MausBot in your product under your own brand, and you may not resell the licence.
+
+### Get it [#1-get-your-licence]
+
+<Steps>
+<Step>
+Sign in at [Your server](https://cloud.openmausbot.com/cloud/account/server) with the email address you paid with.
+</Step>
+<Step>
+Enter your company’s legal name.
+</Step>
+<Step>
+Download `license.key`.
+</Step>
+</Steps>
+
+Treat the file like a password: keep it out of repositories, browsers and support tickets.
+
+### Put it on the server
+
+On your computer, in the folder with the file, copy it to the server:
+
+```sh
+scp license.key root@maus.example.com:
+```
+
+On the server, give it to MausBot:
+
+```sh
+cd /opt/openmausbot && sudo docker compose exec -T omb sh -c 'umask 077; cat > "$OMB_DATA_DIR/license.key"' < ~/license.key
+```
+
+Wait a minute, then check it:
+
+```sh
+cd /opt/openmausbot && sudo docker compose exec -T omb curl -s http://127.0.0.1:8799/api/license
+```
+
+The licence was accepted when the answer starts with `"valid":true` and shows your company’s name and `"tenants":25`. Otherwise `notice` says what is wrong. Then delete the copy: `rm ~/license.key`.
+
+The bots you already have keep working, with the same keys.
+
+<Accordions>
+<Accordion title="You have the licence before you install">
+
+Copy `license.key` to the new server first, then give it to the installer in step 1. It ends up in `/opt/openmausbot/.env`.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy/install.sh | sudo OMB_LICENSE_KEY="$(cat ~/license.key)" sh -s -- --domain maus.example.com --install-docker
+```
+
+The installer says **The licence was accepted.**, or why it wasn’t.
+
+</Accordion>
+</Accordions>
+
+## 6. Add your brand [#5-add-your-brand]
+
+This needs the licence from step 5. It changes the name, colour and logo of the MausBot app on your server, which your own team signs in to. Your customers see your product, not this app.
+
+On the server, with your own values:
+
+```sh
+cat > ~/brand.json <<'JSON'
+{
+  "name": "Example Assist",
+  "accent": "#1D4ED8",
+  "supportUrl": "https://help.example.com"
+}
+JSON
+cd /opt/openmausbot && sudo docker compose exec -T omb sh -c 'cat > "$OMB_DATA_DIR/brand.json"' < ~/brand.json
+```
+
+Check it:
+
+```sh
+cd /opt/openmausbot && sudo docker compose exec -T omb curl -s http://127.0.0.1:8799/api/brand
+```
+
+`"source":"file"` means your brand is on. Otherwise `notice` says why. Running this step again replaces the whole file, so keep every value you want in it. [White-label](https://github.com/milind-soni/OpenMausBot/blob/main/enterprise/README.md#white-label-whitelabel) covers the logo, tagline and icon.
+
+## 7. After the first customer [#8-after-the-first-customer]
+
+- **More customers.** Repeat step 3 with a new tenant and a new bot id. One tenant may have several bots. Without a licence, a second tenant is refused with `this server allows one tenant without a licence, and it has one`. Your licence includes 25 tenants. At the limit a new tenant is refused, and those you have keep working.
+- **Renewals.** A day after each payment, run the check from step 5: `expiresAt` should have moved. Your server fetches a renewed licence by itself when it can reach `cloud.openmausbot.com` directly over HTTPS, so not through a web proxy. If the date hasn’t moved, download the new `license.key` from [Your server](https://cloud.openmausbot.com/cloud/account/server) and put it on the server as in step 5.
+- **Cancelling.** Choose **Manage billing** on [Your server](https://cloud.openmausbot.com/cloud/account/server). Your brand and room for new tenants stop about 3 days after the paid period or the trial ends, or later if your server can’t reach ours. A paid licence’s `expiresAt` already includes those days. Your server, your data and the tenants already on it stay. Under the partner agreement you may then serve only one of them. If you subscribe again, download the new licence and put it on the server as in step 5: it doesn’t arrive by itself.
+- **Updates.** `sudo /opt/openmausbot/update.sh` copies the data first and goes back if the new version isn’t healthy.
+- **Going further.** The [operator guide](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md) covers creating bots from your own code, connected apps and bots that work together.
+- **Help.** Write to us from [mausbot.com/enterprise](https://mausbot.com/enterprise). Never send `license.key` or a keys file.
+
+### Back up
+
+On the server. It stops MausBot while it runs:
+
+```sh
+cd /opt/openmausbot && sudo docker compose stop && sudo sh -c 'set -e; install -d -m 700 backups; f="backups/backup-$(date -u +%Y%m%dT%H%M%SZ).tgz"; (umask 077; tar --warning=no-file-ignored -czf "$f" data .env); chmod 600 "$f"'; sudo docker compose start
+```
+
+Copy the archive from `/opt/openmausbot/backups` to another machine and keep it private. Its name is like `backup-20261224T205418Z.tgz`; `sudo ls /opt/openmausbot/backups` shows it. If you don’t sign in as `root`, first run `sudo install -m 600 -o "$USER" /opt/openmausbot/backups/NAME.tgz ~/`, copy that file, then delete it from your home folder. The archive holds every bot, chat and key and your licence, which is in `license.key` and, once renewed, in `license.last-good`. [Restore a backup](/docs/self-hosting/data-and-backups#restore-a-backup) has the way back. If you use the `monitorKey`, it reports `backup_due` until you also schedule the [journal backup](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operations.md#back-up).
+
+### Remove a customer
+
+For each of the customer’s bots, on the server:
+
+```sh
+sudo /opt/openmausbot/openmausbot platform disable north-sales --tenant north && sudo /opt/openmausbot/openmausbot bots delete north-sales --yes
+```
+
+The first command ends the keys and deletes the platform history. The second deletes the bot with its conversations and its own files. This can’t be undone. If the first command says the bot has no tenant installation to turn off, that part is already done: run only the second command. Don’t use the same bot id for another customer afterwards: the server refuses it with `this bot is installed for another tenant`.
+
+It isn’t a full erase. Older backups, including the copy `update.sh` keeps, still hold the data. Files the bot made in a conversation’s own folder can stay in `/opt/openmausbot/data/task-workspaces`, and pieces of deleted messages can stay in the database files. The usage and admin logs keep the bot’s name and id.
+
+To pause a customer who hasn’t paid, do neither: stop calling the bot from your backend.

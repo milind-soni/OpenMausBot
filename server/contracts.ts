@@ -225,6 +225,8 @@ export interface SendTurnInput {
   mcpFromUserConfig?: boolean;
   /** Claude Code loads the person's own `~/.claude/skills` from this folder's `.claude/skills` (`--add-dir`). */
   userSkillsDir?: string;
+  /** When false, Codex must not load personal `$CODEX_HOME/skills` or `~/.agents/skills` for this turn. Absent means on. */
+  codexUserSkills?: boolean;
   /** Harness-selected SKILL.md files available to this turn; a driver may stage their folders for native file access. */
   skillFiles?: readonly string[];
   /** The shared library skill folders this bot may read, for an engine in the bot box, which hides the rest of the data folder. */
@@ -700,6 +702,10 @@ export interface ProviderInstance {
   readonly quickModelsUsable?: () => boolean;
   /** Refresh a live catalog without recreating the provider instance. */
   readonly refreshModels?: () => Promise<void>;
+  /** Awaited before this instance's model list is sent, so a catalog it refreshes is the one the caller reads. */
+  prepareModelList?(): Promise<void>;
+  /** Reads one model's variant choices and merges them into the live catalog; false means none were confirmed. */
+  readonly discoverModelVariants?: (model: string) => Promise<boolean>;
   /** Set while the last run's catalog is still refreshing; a turn awaits it, listen does not. */
   readonly startupModelRefresh?: Promise<void>;
   /** Optional first-party runtime installation and account setup. */

@@ -38,6 +38,10 @@ export interface RenewalStatus {
   /** The last time the issuer gave an answer the grace rule may rely on: renewed, nothing newer, or `blocked`. Any other refusal,
    * a `pending`, or anything unrecognised is no answer. */
   lastAnsweredAt: number | null;
+  /** What that answer was, kept while later requests fail: a blocked licence stays blocked through an outage. */
+  lastAnswer: "renewed" | "current" | "refused" | null;
+  /** When the last request that finished, answered or not, was made. */
+  lastFinishedAt: number | null;
   /** How far this server's clock was ahead of the issuer's (its Date header) at that answer, in ms; null when unknown. */
   clockAheadMs: number | null;
   answeredFor: string | null;
@@ -67,7 +71,7 @@ export interface RenewalOptions {
   post?: (url: string, licence: string) => Promise<RenewalReply>;
 }
 
-const EMPTY: RenewalStatus = { lastAttemptAt: null, lastResult: null, lastAnsweredAt: null, clockAheadMs: null, answeredFor: null, failingSince: null, detail: null, recent: [], nextAt: null };
+const EMPTY: RenewalStatus = { lastAttemptAt: null, lastResult: null, lastAnsweredAt: null, lastAnswer: null, lastFinishedAt: null, clockAheadMs: null, answeredFor: null, failingSince: null, detail: null, recent: [], nextAt: null };
 const num = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
 
 /** The status kept on disk, read tolerantly: anything unreadable starts afresh. */
@@ -75,11 +79,12 @@ export function readRenewalState(text: string | null): RenewalStatus {
   if (!text) return { ...EMPTY };
   try {
     const raw = JSON.parse(text) as Record<string, unknown>;
-    const result = raw.lastResult;
+    const result = raw.lastResult, answer = raw.lastAnswer;
     return {
       answeredFor: typeof raw.answeredFor === "string" && /^[a-f0-9]{64}$/.test(raw.answeredFor) ? raw.answeredFor : null,
-      lastAttemptAt: num(raw.lastAttemptAt), lastAnsweredAt: num(raw.lastAnsweredAt), clockAheadMs: num(raw.clockAheadMs), failingSince: num(raw.failingSince), nextAt: num(raw.nextAt),
+      lastAttemptAt: num(raw.lastAttemptAt), lastAnsweredAt: num(raw.lastAnsweredAt), lastFinishedAt: num(raw.lastFinishedAt), clockAheadMs: num(raw.clockAheadMs), failingSince: num(raw.failingSince), nextAt: num(raw.nextAt),
       lastResult: result === "renewed" || result === "current" || result === "refused" || result === "unreachable" ? result : null,
+      lastAnswer: answer === "renewed" || answer === "current" || answer === "refused" ? answer : null,
       detail: typeof raw.detail === "string" ? raw.detail.slice(0, 300) : null,
       recent: Array.isArray(raw.recent) ? raw.recent.filter((at): at is number => typeof at === "number" && Number.isFinite(at)).slice(-RENEWAL_MAX_PER_DAY) : [],
     };
@@ -194,6 +199,7 @@ export function startLicenseRenewal(options: RenewalOptions): LicenseRenewal {
     else if (reply.kind === "answered") { result = "unreachable"; detail = `the issuer answered "${reply.answer.status === "refused" ? reply.answer.reason : reply.answer.status}"`; }
     else { result = "unreachable"; detail = reply.why; }
     state.lastResult = result;
+    state.lastFinishedAt = at;
     state.detail = detail === null ? null : detail.slice(0, 300);
     if (result === "unreachable") {
       failures++;
@@ -203,6 +209,7 @@ export function startLicenseRenewal(options: RenewalOptions): LicenseRenewal {
       state.failingSince = null;
       state.answeredFor = createHash("sha256").update("renewal:").update(current.key).digest("hex");
       state.lastAnsweredAt = at;
+      state.lastAnswer = result;
       state.clockAheadMs = reply.kind === "answered" && reply.serverDate !== undefined ? at - reply.serverDate : null;
     }
     const host = new URL(current.url).host;

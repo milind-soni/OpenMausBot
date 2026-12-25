@@ -190,7 +190,7 @@ describe("phone push relay", () => {
     expect(apns.calls).toHaveLength(1);
   });
 
-  it("enforces both send rate limits in one D1 round trip (4 total for a push send)", async () => {
+  it("enforces both send rate limits in one D1 round trip (3 total for a push send)", async () => {
     const key = await apnsKey();
     const testEnv = await pushEnv(key.privateKeyPem);
     const apns = fakeApns();
@@ -199,7 +199,7 @@ describe("phone push relay", () => {
     expect((await register(worker, testEnv, credential)).status).toBe(200);
     const counted = countD1Trips(testEnv);
     expect((await send(worker, counted.env, credential)).status).toBe(202);
-    expect(counted.getTrips()).toBe(4);
+    expect(counted.getTrips()).toBe(3);
   });
 
   it("signs an ES256 provider token and sends a content-free alert", async () => {

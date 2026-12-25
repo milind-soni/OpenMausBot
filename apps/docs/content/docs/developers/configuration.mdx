@@ -1,0 +1,517 @@
+---
+title: Configuration
+description: Every setting in config.json, and the environment variables.
+---
+
+Most people never need this page: the app’s **Settings** write the same file for you. Use `config.json` on a server without a screen, and for the few options the app doesn’t show.
+
+```json title="config.json"
+{
+  "rooms": { "turnTimeoutMinutes": 10 },
+  "memory": { "tidyHour": 4 },
+  "features": { "showToolCalls": true }
+}
+```
+
+This gives a bot ten minutes per turn in a group chat, tidies memories at 4 in the morning, and shows every tool a bot runs. Whatever you leave out keeps its default.
+
+## Edit the file
+
+| Where MausBot runs | The file |
+|---|---|
+| Mac | `/Users/you/.openmausbot/config.json` |
+| Windows | `C:\Users\you\.openmausbot\config.json` |
+| Linux | `/home/you/.openmausbot/config.json` |
+| Server made with the installer | `/opt/openmausbot/data/.openmausbot/config.json` |
+| Inside the Docker image | `/data/.openmausbot/config.json` |
+
+**In the desktop app**, choose **Open Settings File** in the menu: the app’s own menu on a Mac, the File menu on Windows and Linux. Save the file, then choose **Reload Settings**. MausBot says what is now in use and what needs a restart, or names the line and column of a mistake.
+
+**On a server**, do this. With a service, work in progress carries on, and the log says what changed.
+
+| How it runs | What to do |
+|---|---|
+| As a service on Linux | `sudo systemctl reload openmausbot` |
+| As a service on a Mac | `launchctl kill SIGHUP gui/$(id -u)/com.openmausbot.serve` |
+| Started by hand | Press Ctrl+C and start it again |
+| From the installer | `cd /opt/openmausbot && sudo docker compose restart omb`. This restarts MausBot and interrupts bots at work. |
+
+If the file can’t be read when MausBot starts, it uses the defaults and leaves your file as it is.
+
+<Callout type="warn" title="The file can hold keys">
+On a server, saved keys are plain text in this file, which only your account can read. Don’t commit it or paste it into a chat. The desktop app encrypts its keys with your system’s own key store instead.
+</Callout>
+
+### Go back to an earlier version
+
+Each change made in the app keeps the file as it was, next to it, for the last ten changes. Stop the server first, then:
+
+```sh
+openmausbot config backups
+openmausbot config restore latest
+```
+
+On a server from the installer, leave it running, use `sudo /opt/openmausbot/openmausbot` in place of `openmausbot`, and restart it right after with the command above.
+
+## What people change most
+
+↻ marks a setting that needs a restart. The rest apply when you reload.
+
+| Setting | What it does | Default |
+|---|---|---|
+| `defaultModelSelection` | The model new bots start with: `instanceId`, `model`, and `effort` or `variant` | none |
+| `automaticRecovery` | `enabled`, and a `backup` model to try once when an AI fails before any work starts | off |
+| `everyBotRules` | Instructions every bot follows before its own, up to 24,000 characters | empty |
+| `threads.maxConcurrentPerBot` ↻ | Conversations one bot works on at once, from 1 to 16. Required whenever you use `threads` | one per 2 GB of memory, at least 3 |
+| `rooms.turnTimeoutMinutes` | Minutes one bot’s turn in a group chat may take, from 1 to 1440 | `5` |
+| `mcp.callTimeoutMinutes` | Minutes one MCP tool call may take, from 1 to 60 | `10` |
+| `memory.tidyHour` | The hour of the nightly tidy-up, from 0 to 23 | `3` |
+| `usageCaps.server` | The most all bots may use together: `dailyUsd`, `monthlyUsd`, `dailyTokens`, `monthlyTokens`, by UTC days and months | none |
+| `usageCaps.bots` | The same four for single bots, by bot ID | none |
+| `usageCaps.stops` | What a reached cap stops: `unattended` (automations, webhooks, Bot API) or `everything` | `unattended` |
+| `signIn.admins`, `signIn.members` | Who may sign in to your server with a code by email: addresses, or `@example.com` for a whole domain | nobody |
+| `privacy.offTheGrid`, `privacy.usageData`, `privacy.dailyCheckin` | What MausBot may send, explained in [Analytics](/docs/security/analytics) | see there |
+
+## Keys
+
+Set a key in the app, in the file or in the environment. The environment wins. Keys for AIs need a restart.
+
+| Service | In `config.json` | Environment variable |
+|---|---|---|
+| Anthropic | `anthropic.key`, `anthropic.url` | `OMB_ANTHROPIC_API_KEY`, `OMB_ANTHROPIC_API_URL` |
+| OpenAI | `openai.key` | `OMB_OPENAI_API_KEY` |
+| OpenRouter | `openrouter.key` | `OMB_OPENROUTER_API_KEY` |
+| Any OpenAI-compatible service | `openaiCompat.key`, `.url`, `.model`, `.provider`, `.customHeaders` | `OPENAI_COMPAT_API_KEY`, `OPENAI_COMPAT_URL`, `OPENAI_COMPAT_MODEL`, `OPENAI_COMPAT_PROVIDER` |
+| xAI | `xai.key`, `xai.url` | `XAI_API_KEY` |
+| Groq | `groq.key`, `groq.url` | `OMB_GROQ_API_KEY` |
+| Mistral | `mistral.key` | `MISTRAL_API_KEY` |
+| DeepSeek | `deepseek.key` | `OMB_DEEPSEEK_API_KEY` |
+| Cerebras | `cerebras.key` | `CEREBRAS_API_KEY` |
+| MiniMax | `minimax.key` | `OMB_MINIMAX_API_KEY` |
+| Meta | `meta.key`, `meta.url` | `OMB_META_API_KEY` |
+| Greenference | `greenference.key` | `OMB_GREENFERENCE_API_KEY` |
+| ModelGo | `modelgo.key` | `OMB_MODELGO_API_KEY` |
+| OpenCode | `opencodeGo.apiKey`, `opencodeGo.providerKeys` | `OPENCODE_API_KEY` |
+
+An Anthropic key runs every Claude bot and is billed per token. Set `anthropic.everyClaudeBot` to `false` to keep your other Claude bots on your subscription. MausBot never uses a plain `ANTHROPIC_API_KEY`, so one left in your shell can’t start a bill.
+
+<Accordions>
+<Accordion title="Keys for voices, pictures, apps and other services">
+
+| Service | In `config.json` | Environment variable |
+|---|---|---|
+| Composio, for connected apps | `composio.apiKey` | `COMPOSIO_API_KEY` |
+| Boat, for cloud computers ↻ | `box.token` | `BOX_TOKEN` |
+| Postiz ↻ | `postiz.key`, `postiz.url` | `OMB_POSTIZ_API_KEY` |
+| Hindsight | `hindsight.key` | `OMB_HINDSIGHT_API_KEY` |
+| treg, for X research | `treg.key` | `OMB_TREG_KEY` |
+| ElevenLabs | `tts.key` | `OMB_TTS_KEY` |
+| Fish Audio | `tts.fishKey` | `OMB_FISH_AUDIO_API_KEY` |
+| Gemini, for voices, calls, pictures and video | `tts.geminiKey` | `OMB_GEMINI_API_KEY` |
+| Cartesia | `tts.cartesiaKey` | `OMB_CARTESIA_API_KEY` |
+| Live calls | `live.key` | `OMB_OPENAI_LIVE_KEY` |
+| Pictures from OpenAI | `imageGen.key` | `OMB_OPENAI_IMAGE_KEY` |
+| Pictures from Gemini | `imageGen.geminiKey` | `OMB_GEMINI_IMAGE_KEY` |
+| Pictures from your own service | `imageGen.customApiKey`, `.customUrl`, `.customModel` | `OMB_CUSTOM_IMAGE_KEY` |
+| Decision model: Jev | `decider.key` | `OMB_JEV_API_KEY` |
+| Decision model: OpenRouter | `decider.openrouterKey` | `OMB_OPENROUTER_DECIDER_KEY` |
+| Decision model: Workers AI | `decider.workersAiToken` | `OMB_WORKERS_AI_TOKEN` |
+| Decision model: your own | `decider.customKey` | `OMB_CUSTOM_DECIDER_KEY` |
+
+</Accordion>
+<Accordion title="Sign in other agents with a key">
+
+On a server without a screen, set the agent’s own variable instead of signing in:
+
+| Agent | Environment variable |
+|---|---|
+| Grok Build | `CURSOR_API_KEY` |
+| GitHub Copilot | `COPILOT_GITHUB_TOKEN` |
+| Command Code | `COMMAND_CODE_API_KEY` |
+| Kiro | `KIRO_API_KEY` |
+| Qoder | `QODER_PERSONAL_ACCESS_TOKEN` |
+| Devin | `WINDSURF_API_KEY` |
+
+</Accordion>
+</Accordions>
+
+## Every other setting
+
+### Models and conversations
+
+| Setting | What it does | Default |
+|---|---|---|
+| `newBots.effort` | The effort for a new bot whose model names none: `none`, `low`, `medium`, `high`, `xhigh`, `max` or `ultra` | the AI’s own |
+| `helper` | `instanceId` and `model` for background jobs, such as summaries, that a bot’s own AI can’t do | none |
+| `threadTitles.model` | `instanceId` and `model` that name conversations; `null` lets MausBot choose | `null` |
+| `threadTitles.followUp` | Rename a conversation as its subject changes | `false` |
+| `maxTurnToolCalls` | Tool calls in one turn, from 10 to 1000. Only for models used through an API without an agent of their own, such as xAI, Groq or an OpenAI-compatible service | `200` |
+| `instances` ↻ | The list of AIs, and [agents you add yourself](/docs/developers/custom-ai) | built in |
+| `threads.eventLogMaxBytes` ↻ | The size one conversation’s event log may reach | 256 MiB |
+| `threads.eventLogRetentionDays` ↻ | Days a closed conversation’s event log is kept, from 1 to 3650 | forever |
+| `burst.maxParallel` | Conversations a swarm runs at once, from 1 to 100 | `10` |
+| `teammateSkills` | Whether a Chief of Staff may change its teammates’ skills: `apply`, `ask` or `off` | `apply` |
+
+### Memory and long conversations
+
+| Setting | What it does | Default |
+|---|---|---|
+| `memory.captureQuietMs` | Quiet time after a turn before a bot saves what it learned, in milliseconds, up to a day | `120000` |
+| `context.autoCompact` | Summarize a conversation that gets too long for its model | `true` |
+| `context.compactAt` | When to do that: a share of the model’s window (below 1), or a number of tokens | `0.8` |
+| `context.roomCompactAt` | The same limit for a bot in a group chat | `0.9` |
+| `context.roomSessions` | Send a Claude bot in a group chat only the lines it hasn’t seen | `false` |
+| `context.rebuildBytes` | How much history a bot gets back when its session is lost, from 1024 to 1000000 bytes | `24000` |
+| `context.replayToolHistory` | Also tell it which tools already ran | `false` |
+| `cacheKeepWarm.enabled` ↻ | Keep prompt caches warm between messages: faster next replies, for a few tokens | `false` |
+| `cacheKeepWarm.windowMinutes` ↻ | For how long, from 15 to 1440 | `180` |
+
+### Limits and safety
+
+| Setting | What it does | Default |
+|---|---|---|
+| `loopGuard.enabled` | Tell a bot when the same command keeps failing the same way | `false` |
+| `loopGuard.steerAt` | Failures in a row before it is told, from 2 to 1000 | `5` |
+| `loopGuard.stopAt` | Failures in a row that stop the turn, from 2 to 1000 | never |
+| `loopGuard.unattended` | Guard work nobody is watching, whatever `enabled` says | `true` |
+| `loopGuard.unattendedStopAt` | Failures in a row that stop such work, from 2 to 1000 | `20` |
+| `loopGuard.correctiveRounds` | Times a bot on an API model is sent back to a failed tool call, from 0 to 5 | `0` |
+| `safetyFloor.enabled` | Ask you about the most destructive commands, even where MausBot would allow them by itself. Not on Windows, and only for AIs that ask before they act | `false` |
+| `decisions.retentionDays` | Days the record of approvals is kept, from 1 to 3650 | `180` |
+| `attachmentsMaxBytes` | Room for files sent in chats, from 256 MiB to 1 TiB | 4 GB |
+| `postTurnHook` | A `url` that receives each finished turn’s usage as JSON, and `timeoutMs` (100 to 60000) | none; `5000` |
+| `budgets`, `billing` | A monthly spend limit and your own prices. Only with a license that includes them | none |
+
+### Browser
+
+All of these need a restart.
+
+| Setting | What it does | Default |
+|---|---|---|
+| `browserEngine.idleTimeoutMinutes` | Minutes before an unused browser closes, from 0 (never) to 60 | `10`; `3` on MausBot Cloud |
+| `browserEngine.egress.proxy` | A SOCKS5 proxy for the bots’ browsers: `socks5://host:port` | none |
+| `browserEngine.egress.localNetwork` | Whether bots’ browsers may open sites on your local network | desktop `true`, server `false` |
+| `browserEngine.egress.allow` | On a server, up to 64 local addresses they may open | none |
+| `browserEngine.attachCdpUrl` | The DevTools port or address of a running Chrome, for profiles that use your own Chrome | none |
+| `browserEngine.engine` <Tag>Early</Tag> | `agent-browser`, or `chrome` for MausBot’s own driver | `agent-browser` |
+| `browserEngine.surface` <Tag>Early</Tag> | With `chrome`: `pane` puts the real page in the desktop app, `stream` shows a picture of it | `stream` |
+| `browserEngine.paneIdentity` | The user agent of that pane: `native` or `cleaned` | `native` |
+| `browserEngine.cloudDisplay` | With `chrome` on a Linux server with Xvnc: run the browser on a display of its own | `false` |
+| `browserProfiles` | Up to 20 profiles that keep their own sign-ins: `id`, `name`, and `browser` (`chrome` or `mausbot`) with an optional `cdpUrl` | none |
+
+### Computers
+
+All of these need a restart.
+
+| Setting | What it does | Default |
+|---|---|---|
+| `localVm.mode` | How bots share private desktops: `shared`, `per-bot` or `pool` | `shared` |
+| `localVm.maxInstances` | How many there may be with `per-bot` or `pool`, from 1 to 8 | `2` |
+| `localVm.idleTimeoutMinutes` | Minutes before an unused one stops, from 5 to 1440 | `480` |
+| `localVm.memoryGb` | Memory for each, from 2 to 128 | `4` |
+| `localVm.cpus` | Processors for each, from 1 to 64 | `2` |
+| `localVm.preserveInstalledApps` | Keep the programs a bot installed when its desktop is updated | `false` |
+| `vps` | [A server of yours](/docs/computers/byo-vps) for desktops: `sshAlias`, `memoryGb`, `cpus` | none |
+| `vpsServers` | Up to 20 of them, each with a `name` too | none |
+| `vpsIdle.timeoutMinutes` | Minutes before an unused desktop there stops, from 5 to 1440 | `480` |
+
+### You and your people
+
+| Setting | What it does | Default |
+|---|---|---|
+| `profile.name`, `profile.email`, `profile.avatarUrl` | Who you are | empty |
+| `profile.aboutMe` | What every bot knows about you, up to 24,000 characters | empty |
+| `language` | The app’s language, such as `en` or `pt-br` | your system’s |
+| `computerName` | What a connected phone calls this computer, up to 63 characters | the computer’s own name |
+
+### Feature switches
+
+These go under `features`, as `true` or `false`.
+
+| Switch | What it does | Default |
+|---|---|---|
+| `browser` ↻ | The built-in browser | `true` |
+| `sharedComputers` ↻ | Who may lend a computer to your own server: `true` every connected device, `false` none, left out only the owner’s | left out |
+| `usbPhoneTakeover` ↻ | See and use the Android phone plugged into the server | `false` |
+| `skillAuthoring` | Bots may write skills | `true` |
+| `skillReview` | A bot reviews long conversations and improves its skills. `skillReviewSteps` (3 to 100) sets how often | `false`; `10` |
+| `skillsLibrary` | One shared store of skills for all bots | `false` |
+| `shareLearnedSkills` | Whether a skill one bot learns goes there: `"off"`, `"ask"` or `"auto"` | `"ask"` |
+| `skillBurger` | Save a bot’s run as steps you can run again | `true` |
+| `savedSteps` | Repeat a computer task from its saved steps. Mac only | `true` |
+| `autoRecall` | Bring matching memories into each turn | `true` |
+| `roomMemoryCapture` | Learn from group chats too | `false` |
+| `parallelRoomJobs` | Several bots in a group chat work side by side | `true` |
+| `continueAfterLimit` | Go on by itself when a usage limit resets | `false` |
+| `smartSetupChoices` | Suggest answers in a new bot’s setup card | `true` |
+| `suggestedReplies` | Suggest your next line in an empty message box | `true` |
+| `showToolCalls` | Show every tool a bot runs | `false` |
+| `acpPlanLines` | Show an ACP agent’s plan in the chat | `false` |
+| `threadTabs` | A bot’s conversations as tabs above its chat | `false` |
+| `pointAndAsk` | Hold ⌃⌥ over anything on your Mac to ask about it | `false` |
+| `phonePush` | Notify a phone whose app is closed | `true` |
+| `promotions` | Upgrade offers and sponsored messages | `true` |
+| `cloudComputerAutoReplace` | Replace a cloud computer that stops answering | `true` |
+| `agentsToolBridge` | Give a model a short tool list and a way to look up the rest | `false`, except small local models |
+| `claudeUserMcp`, `claudeUserSkills` | Claude bots also load this computer’s own Claude Code MCP servers, or its skills | `false` |
+| `codexUserSkills` | Codex bots also load the skills in this computer’s `~/.codex/skills` and `~/.agents/skills` | `true` |
+
+### Rare ones
+
+<Accordions>
+<Accordion title="Voice, pictures and video">
+
+| Setting | What it does | Default |
+|---|---|---|
+| `tts.provider` | Who speaks: `elevenlabs`, `fish`, `system`, `chatterbox`, `xai`, `gemini`, `openai`, `deepseek` or `cartesia` | `elevenlabs` |
+| `tts.voice`, `tts.model` | The voice and model to use there | the service’s own |
+| `tts.baseUrl` | The address of your Chatterbox server | none |
+| `tts.cartesiaModel`, `tts.cartesiaLanguage`, `tts.fishModel`, `tts.fishSynthesis` | Options for those two services | their own |
+| `tts.everyReply` | Read every reply aloud | `false` |
+| `tts.playbackRate` | `0.75`, `1`, `1.25`, `1.5`, `1.75` or `2` | `1` |
+| `tts.hearWith` | What turns your speech into text: `device` or `elevenlabs` | `device` |
+| `tts.hearLanguage` | The language you speak, such as `en`, for ElevenLabs | detected |
+| `tts.callPauseMs` | Silence that ends your turn in a call, from 500 to 5000 | `1700` |
+| `live.provider` | Who runs live calls: `openai`, `azure`, `fish`, `gemini`, `elevenlabs` or `custom` | `openai` |
+| `live.useCodex` | Run live calls through the Codex command line | `false` |
+| `live.voice`, `live.geminiVoice`, `live.geminiModel` | The voice and model of a call | the service’s own |
+| `live.azureEndpoint`, `live.azureDeployment` | Your Azure resource | none |
+| `live.customEndpoint`, `live.customModel` | Your own OpenAI-compatible live service | none |
+| `live.readTypedReplies` | In a call, read replies to typed messages aloud | `true` |
+| `live.freeTalk` | Let a Gemini call answer in its own words | `false` |
+| `live.idleMinutes` | Minutes of quiet that end a call, from 1 to 60 | `5` |
+| `live.standby`, `live.standbyIdleSeconds` | Pause an OpenAI call after 5 to 60 quiet seconds | `false`, `15` |
+| `live.historyMessages`, `live.historyMessageChars`, `live.historyTotalChars` | How much of the chat a call starts with | `8`, `600`, `6000` |
+| `imageGen.primary`, `imageGen.fallback` | A `provider` and `model` for pictures: `openai`, `xai`, `gemini`, `openrouter`, `modelgo`, `higgsfield` or `custom` | chosen for you |
+| `imageGen.maxPerTurn` | Pictures one turn may make, from 1 to 10 | `4` |
+| `imageGen.complexity` | Detail of GPT-Image-2.6 pictures: `low`, `medium` or `high` | the model’s own |
+| `videoGen.provider`, `videoGen.model` | Who makes clips: `openrouter`, `gemini`, `xai` or `modelgo` | chosen for you |
+| `videoGen.maxPerTurn` | Clips one turn may make, from 1 to 30 | `12` |
+| `videoGen.dailyUsd` | The most clips may cost in a day, up to 1000 | `20` |
+
+</Accordion>
+<Accordion title="The decision model">
+
+A small, fast model that decides who answers in a group chat and sorts the Inbox. All of these sit under `decider`.
+
+| Setting | What it does | Default |
+|---|---|---|
+| `enabled` | Use it at all | `false` with a key of your own |
+| `provider` | `jev`, `openrouter`, `custom` or `off` | `jev` |
+| `jobs` | Switches for `roomRouting`, `inboxTriage`, `turnEffort` and `meetingRouting` | by provider |
+| `openrouterModel`, `openrouterApi` | The OpenRouter model, and its API: `chat` or `decisions` | `chat` |
+| `customBaseUrl`, `customModel`, `customApi` | Your own service, and its API: `systemone`, `decisions` or `chat` | `systemone` |
+| `workersAiAccountId` | The Cloudflare account of a Workers AI key | none |
+| `timeouts.roomRoutingMs`, `timeouts.turnEffortMs` | How long it may take, from 50 to 30000 | by provider |
+| `baseUrl`, `openrouterBaseUrl`, `workersAiBaseUrl` | Other addresses for Jev, OpenRouter and Workers AI | their own |
+
+</Accordion>
+<Accordion title="Apps and memory services">
+
+| Setting | What it does | Default |
+|---|---|---|
+| `mcpServers` | [MCP servers](/docs/connected-apps/mcp) your bots can use | none |
+| `composio.userId`, `composio.sessionId` | Reuse a Composio user or session you already have | made for you |
+| `hindsight.enabled` | Use [Hindsight](/docs/connected-apps/hindsight) as an outside memory | `false` |
+| `hindsight.replaceMemory` | Use it in place of a bot’s own memory | `false` |
+| `hindsight.bank` | One memory for each bot (`perBot`) or for all (`shared`) | `perBot` |
+
+</Accordion>
+<Accordion title="Give one AI fewer tools">
+
+Each entry under `instances` is one AI a bot can run on. This adds a second Claude that reads the web and changes nothing:
+
+```json
+{
+  "instances": {
+    "claude": { "driver": "claudeAgent" },
+    "claude-reader": {
+      "driver": "claudeAgent",
+      "displayName": "Claude, read only",
+      "config": {
+        "tools": ["Read", "WebFetch", "WebSearch"],
+        "disallowedTools": ["Bash(git *)"]
+      }
+    }
+  }
+}
+```
+
+`tools` is the list of Claude’s built-in tools it gets; an empty list gives it none. `disallowedTools` takes some away again. Your own `instances` replace part of the built-in list: see [Keep the other AIs](/docs/developers/custom-ai#keep-the-other-ais).
+
+</Accordion>
+<Accordion title="Settings to leave alone">
+
+MausBot writes them itself: `newBotDefaults`, `customDomain`, `onboarding`, `cliStartup`, `live.keyFor`, the `live.fishAgent…` and `live.elevenlabsAgent…` fields, and `partitionId` in a browser profile.
+
+</Accordion>
+</Accordions>
+
+## Environment variables
+
+MausBot reads these when it starts, and they win over the file. On a server made with the installer, `.env` passes on only the names it lists; use `config.json` for the rest.
+
+### The server
+
+| Variable | What it does | Default |
+|---|---|---|
+| `OMB_DATA_DIR` | The folder with everything MausBot keeps, `config.json` included | `~/.openmausbot` |
+| `OMB_PORT` | The port it listens on | `8799` |
+| `OMB_LAN` | `1` lets devices on your network reach it | this computer only |
+| `OMB_PUBLIC_URL` | The https address people open | none |
+| `OMB_WEBHOOK_PORT` | The port for webhooks and the Bot API | `OMB_PORT` + 1 |
+| `OMB_WEBHOOK_PUBLIC_URL` | The address shown for them | this computer’s |
+| `OMB_WEBHOOK_SOCKET` | Also take them on this Unix socket, for a proxy in another container | none |
+| `OMB_ENVIRONMENT_LABEL` | The server’s name in the apps. `OMB_SERVER_NAME` works too | the computer’s name |
+| `OMB_PHONE_RELAY` | `1` lets phones connect through MausBot’s relay | off |
+| `OMB_TAILNET_CUSTOM_DOMAIN` | `1` accepts a Headscale or other custom tailnet name | off |
+| `OMB_TAILNET_ADDRESSES` | The tailnet addresses to listen on, with commas | found by itself |
+| `OMB_PUBLIC_IPV4` | The server’s public address, for the custom domain check | found by itself |
+| `OMB_LOOPBACK_TRUST` | `service` makes programs on the server itself sign in too; `owner` lets them act as you. The desktop app ignores it | `owner` |
+| `OMB_BOT_BOX` | `1` runs bots in a sandbox, `required` refuses to run without it, `0` turns it off | tried in the Docker image, off elsewhere |
+| `OMB_MAX_WORKSPACE_BOTS` | The most bots, from 100 to 10000 | `100` |
+| `OMB_UPDATE_CHANNEL` | `newest` offers every release, `stable` only settled ones | `stable` |
+| `OMB_LICENSE_KEY` | Your license, if it isn’t in `license.key` in the data folder | none |
+| `OMB_LICENSE_REFRESH` | `off` stops it renewing by itself | on |
+| `OMB_BRAND_FILE` | Your own name and colors | `brand.json` in the data folder |
+| `OMB_PLATFORM_ADMIN_ORIGIN` | The address that may manage [SDK](/docs/developers/sdk) bots | the server itself |
+| `OMB_CONTROL_PLANE_URL` | The https address of the account service | MausBot’s own |
+| `OMB_ENTERPRISE_DIR`, `OMB_SKILLS_DIR`, `OMB_STATIC_DIR` | Other folders for the licensed parts, bundled skills and web app | in the package |
+| `OMB_CADDY_PATH`, `OMB_CLOUDFLARED_PATH` | Your own copies of these programs | found or downloaded |
+| `OMB_SERVE_READY_TIMEOUT_MS` | How long `serve` waits for the server to answer | `60000` |
+
+### Signing in
+
+| Variable | What it does | Default |
+|---|---|---|
+| `OMB_SIGNIN_EMAILS` | Owners who may sign in with a code by email: addresses or `@example.com`, with commas | from `signIn` |
+| `OMB_SIGNIN_MEMBER_EMAILS` | The same for people who may only chat | from `signIn` |
+| `OMB_SIGNIN_SMTP_URL` | Your mail server for the codes: `smtps://user:password@host:465` | MausBot sends them |
+| `OMB_SIGNIN_SMTP_FROM` | The sender of those emails | the mail server’s user name |
+| `OMB_SESSION_TTL_DAYS` | Days a device stays signed in without use | `30` |
+| `OMB_SESSION_MAX_DAYS` | Days before it must sign in again | `180` |
+
+### Privacy
+
+| Variable | What it does |
+|---|---|
+| `OMB_OFF_THE_GRID` | `1` turns on Off the grid |
+| `OMB_TELEMETRY` | `0` sends no usage data. `DO_NOT_TRACK=1` does the same |
+| `OMB_DAILY_CHECKIN` | `0` stops the daily check-in |
+| `OMB_DISABLE_ANNOUNCEMENTS` | `1` stops announcements |
+| `OMB_UPGRADE_PROMPTS` | `off` stops offers about plans |
+| `OMB_PHONE_PUSH` | `0` or `1`, the same as `features.phonePush` |
+
+### More variables
+
+<Accordions>
+<Accordion title="Work and its limits">
+
+Times are in milliseconds unless the name says otherwise.
+
+| Variable | What it does | Default |
+|---|---|---|
+| `OMB_TURNS_MAX_RUNNING` | Turns that run at once on the server: a number, `auto` or `off` | `auto` in a container with limits |
+| `OMB_TURN_STALL_MS` | Silence before a turn counts as stuck | 20 minutes |
+| `OMB_TOOL_STALL_MS` | The same while a tool runs | 2 hours |
+| `OMB_COMPUTER_WAIT_MAX_MS` | How long a bot waits for a busy computer | 30 minutes |
+| `OMB_UNATTENDED_TURN_MAX_MS` | Working time of a turn nobody is watching, or `off` | 4 hours |
+| `OMB_UNATTENDED_TURN_MAX_REQUESTS` | Requests to its AI in such a turn, or `off` | `400` |
+| `OMB_UNATTENDED_TURN_MAX_DENIALS` | Refused or unanswered permissions in such a turn, or `off` | `5` |
+| `OMB_ROUTINE_RUN_LIMIT_HOURS` | How long one automation may run | `3` |
+| `OMB_ROUTINE_GOAL_RUN_LIMIT_HOURS` | The same when it works toward a goal | `12` |
+| `OMB_ROUTINE_FAILURES_BEFORE_SPACING` | Failed runs in a row before the next ones are spaced out | `3` |
+| `OMB_ROUTINE_FAILURE_SPACING_MS`, `OMB_ROUTINE_FAILURE_SPACING_MAX_MS` | The first gap, and the longest | 1 hour, 4 hours |
+| `OMB_STARTUP_ROUTINE_GAP_MS` | On a server, the least time between two “when MausBot starts” runs | 30 minutes |
+| `OMB_ROUTINE_RESTART_STAGGER_MS` | The gap between automations that go on after a restart | 30 seconds |
+| `OMB_HANDOFF_MAX_TURNS` | Turns one unwatched request may hand to other bots | `300` |
+| `OMB_HANDOFF_MAX_FAILURES` | Handed-out work that may fail in a row | `5` |
+| `OMB_HANDOFF_DECIDE_WAIT_MS` | How long a bot may take to answer a teammate’s question before you are asked | 30 minutes |
+| `OMB_GOAL_WAIT_MAX_MS` | How long work toward a goal waits for a bot that is busy | 30 minutes |
+| `OMB_CHIEF_INCIDENT_TURNS_PER_HOUR` | Turns an hour a Chief of Staff may spend on teammates’ failures | `6` |
+| `OMB_BURST_PART_MAX_RESTARTS` | Times one part of a swarm is started again | `2` |
+| `OMB_BACKGROUND_TEXT_MAX` | Background writing jobs at once, from 1 to 64 | `3` |
+| `OMB_CHECKPOINT_GIT_MAX` | Checkpoints saved at once, from 1 to 64 | `4` |
+| `OMB_FIRST_REPLY_NOTICE_MS` | How long before MausBot helps with a first reply that doesn’t come. `0` is never | 20 seconds |
+| `OMB_USAGE_CAP_DAILY_USD`, `OMB_USAGE_CAP_MONTHLY_USD`, `OMB_USAGE_CAP_DAILY_TOKENS`, `OMB_USAGE_CAP_MONTHLY_TOKENS`, `OMB_USAGE_CAP_STOPS` | The same as `usageCaps` | from the file |
+| `OMB_LOOP_GUARD`, `OMB_LOOP_GUARD_STOP_AT`, `OMB_LOOP_GUARD_UNATTENDED_STOP_AT` | The same as `loopGuard` | from the file |
+| `OMB_SAFETY_FLOOR` | `1` is the same as `safetyFloor.enabled` | from the file |
+| `OMB_DECISION_RETENTION_DAYS` | The same as `decisions.retentionDays` | from the file |
+| `OMB_QUOTA_SWITCH` | `0` stops work moving to your backup AI at a usage limit | on |
+
+</Accordion>
+<Accordion title="AIs">
+
+| Variable | What it does | Default |
+|---|---|---|
+| `OMB_EXTRA_PATH` | More folders to look for AI programs in, separated as in `PATH` | none |
+| `OMB_HELPER_INSTANCE`, `OMB_HELPER_MODEL` | The same as `helper` | from the file |
+| `OMB_SESSION_IDLE_MS` | How long an AI’s process stays ready after a reply | 10 minutes; 2.5 on a small server |
+| `OMB_CLAUDE_SESSION_IDLE_MS`, `OMB_ACP_SESSION_IDLE_MS` | The same for Claude, or for ACP agents, only | as above |
+| `OMB_SESSION_IDLE_MIN_MS`, `OMB_CLAUDE_SESSION_IDLE_MIN_MS`, `OMB_ACP_SESSION_IDLE_MIN_MS` | The least those three accept | `10000` |
+| `OMB_IDLE_ENGINES_MAX` | Processes kept ready at once | one per 2 GB, 4 to 8; 1 on a small server |
+| `OMB_ENGINE_PRESTART` | `0` stops AIs starting before you send | on |
+| `OMB_CODEX_SESSION_KEEP`, `OMB_PI_SESSION_KEEP` | `0` ends that process after every turn | on |
+| `OMB_CODEX_LAUNCH_SLOTS` | Codex processes that start at once | one per processor, at least 2 |
+| `OMB_CLAUDE_AUTOCOMPACT` | Tokens at which Claude sums up: 100000 to 1000000, `auto` or `off` | 200,000; 1,000,000 for its 1M models |
+| `OMB_CLAUDE_INHERIT_USER_CONFIG` | `1` lets every Claude bot load your own Claude Code setup. Uses many more tokens | off |
+| `OMB_CLAUDE_USER_HOOKS` | `1` runs your own Claude Code hooks too | off |
+| `OMB_HOOKS` | `0` turns off MausBot’s own hooks in AIs | on |
+| `OMB_ANTIGRAVITY_NATIVE_CLI` | `1` runs Antigravity through its own command line | off |
+| `OMB_ACP_QUIET_NOTICE_MS` | Quiet before the chat says an ACP agent is slow | `60000` |
+| `OMB_ACP_NO_SIGNS_STOP_MS` | No sign of life before it is stopped | `300000` |
+| `OPENMAUS_ACP_PROMPT_IDLE_TIMEOUT_MS` | Silence with no tool running before a turn is stopped. `0` is never | `900000` |
+| `OPENMAUS_OPENAI_COMPAT_IDLE_TIMEOUT_MS` | The same for OpenAI-compatible services | `180000` |
+| `OPENMAUS_LOG_CHAT_REQUESTS` | `1` writes whole requests to the log, messages included | off |
+| `OMB_ACP_PLAN_LINES`, `OMB_AGENTS_TOOL_BRIDGE` | `1` or `0`, the same as those feature switches | from the file |
+| `OMB_ROOM_SESSIONS`, `OMB_REPLAY_TOOL_HISTORY` | `1` or `0`, the same as in `context` | from the file |
+| `OMB_WARM_SUMMARY` | `0` stops summaries being written ahead of time | on |
+| `OMB_CONTEXT_COMMANDS` | A program that adds context to each message, for each bot, as JSON | none |
+| `OMB_MCP_RESULT_BUDGET` | Characters of one MCP result a bot sees before it is shortened | `8000` |
+| `OMB_AI_CHECKS` | `0` stops the test message that finds an AI that answers for new bots | on |
+| `OMB_DISABLE_MODEL_CATALOG_FETCH`, `OMB_DISABLE_MODEL_MANIFEST_FETCH` | `1` stops it fetching model lists | off |
+
+</Accordion>
+<Accordion title="Browser and computers">
+
+| Variable | What it does | Default |
+|---|---|---|
+| `OMB_CHROME_PATH`, `OMB_AGENT_BROWSER_PATH` | Your own Chrome, or browser engine | found or downloaded |
+| `OMB_BROWSER_MAX_RUNNING` | Browsers that run at once | by memory |
+| `OMB_BROWSER_LANG`, `OMB_BROWSER_TIMEZONE`, `OMB_BROWSER_SCREEN` | What sites see: a language, a time zone, a size such as `1920x1080` | the server’s |
+| `OMB_BROWSER_HOLD_IDLE_MS` | How long a browser you took over stays yours without use, from 1 to 60 minutes | 5 minutes |
+| `OMB_BROWSER_SANDBOX` | `0` starts Chrome without its sandbox. Avoid it | on |
+| `OMB_BROWSER_LEGACY_SHELL` | `1` uses the older headless browser | off |
+| `OMB_ADB_PATH` | Your own `adb`, for Android phones | bundled |
+| `OMB_LOCAL_VM_PATH_MAP` | `path here:path on the host`, when MausBot itself runs in a container | none |
+| `OMB_CLOUD_COMPUTER_IDLE_MS` | How long a cloud computer stays awake without use | 10 minutes |
+| `OMB_CLOUD_COMPUTER_AUTO_REPLACE` | The same as that feature switch | from the file |
+| `OMB_CLOUD_COMPUTER_DEAD_CONFIRM_MS` | How long one may be silent before it is replaced | 30 minutes |
+| `OMB_CLOUD_COMPUTER_START_BUDGET_MS` | How long one may take to start | 150 seconds |
+| `OMB_LINUX_GPU` | `on` or `off`: graphics acceleration in the Linux app | chosen for you |
+| `OMB_UPDATE_INSTALL` | `terminal`: show the update command on Linux instead of asking for your password | off |
+
+</Accordion>
+<Accordion title="Storage">
+
+| Variable | What it does | Default |
+|---|---|---|
+| `OMB_ATTACHMENTS_MAX_BYTES` | The same as `attachmentsMaxBytes` | from the file |
+| `OMB_THREAD_CACHE_MB` | Memory for recent conversations | `256` |
+| `OMB_TASK_WORKSPACE_RETENTION` | `1` deletes `node_modules` and Python environments from the folders of old conversations | off |
+| `OMB_BOT_MEMORY_MAX_MB` | Log a bot that uses more memory than this. Nothing is stopped | off |
+| `OMB_DUCKDB_DIR`, `OMB_DUCKDB_MEMORY_LIMIT`, `OMB_DUCKDB_MAX_TEMP_SIZE` | Where the data tables’ engine is, its memory and its disk space | bundled, by memory, `20GB` |
+
+</Accordion>
+<Accordion title="Services at another address">
+
+`OMB_HINDSIGHT_API_URL`, `OMB_HINDSIGHT_LOCAL_URL`, `OMB_POSTIZ_CLOUD_URL` and `OMB_COMPOSIO_API` point MausBot at another copy of that service.
+
+These settings also have a variable: `tts.voice` (`OMB_TTS_DEFAULT_VOICE`), `live.provider` (`OMB_LIVE_PROVIDER`), `live.azureEndpoint` and `live.azureDeployment` (`OMB_AZURE_OPENAI_LIVE_ENDPOINT`, `OMB_AZURE_OPENAI_LIVE_DEPLOYMENT`), `live.customEndpoint` and `live.customModel` (`OMB_CUSTOM_LIVE_ENDPOINT`, `OMB_CUSTOM_LIVE_MODEL`), `live.geminiModel` (`OMB_GEMINI_LIVE_MODEL`) and `live.fishAgentId` (`OMB_FISH_LIVE_AGENT_ID`).
+
+</Accordion>
+</Accordions>
+
+`OPENMAUSBOT_URL`, `OPENMAUSBOT_TOKEN` and `OPENMAUSBOT_MCP_TIMEOUT_MS` are read by the [command line](/docs/developers/cli) and the [MCP server](/docs/developers/mcp-server).
+
+The code has more `OMB_…` names. MausBot sets them for its own processes, or they belong to MausBot Cloud, the installer, tests and fine-tuning, and they change without notice.

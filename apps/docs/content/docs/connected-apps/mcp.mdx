@@ -1,0 +1,87 @@
+---
+title: MCP servers
+description: Add any tool that speaks the Model Context Protocol.
+---
+
+If a service isn’t in **Apps**, look for “MCP” in its help pages. MCP is a common plug for AI tools: add a service’s MCP server once, and your bots get its tools.
+
+## Add a server
+
+<Steps>
+<Step>
+Open **Apps** → **MCP servers**, and press **Add MCP server**.
+</Step>
+<Step>
+Paste the link or the setup command the service gives you.
+</Step>
+<Step>
+Press **Add**. MausBot tests the server and turns it on.
+</Step>
+</Steps>
+
+<Shot name="mcp" alt="Add MCP server, with a link pasted in and the line that says it is ready to add" />
+
+It worked if you see how many tools it found, such as **Connected: 12 tools**. Bots can use them from their next message.
+
+To try it now, paste this free web search. It needs no account:
+
+```text
+https://api.you.com/mcp?profile=free
+```
+
+<Prompt to="Scout" face="scout">Search the web for pottery fairs in Portugal this June. Give me three, with dates and links.</Prompt>
+
+<Callout type="warn" title="Add only what you trust">
+A server that runs as a command can do anything on your computer that you can.
+</Callout>
+
+## What you can paste
+
+| You were given | It looks like |
+|---|---|
+| A link | `https://mcp.example.com/mcp` |
+| A command for Claude Code | `claude mcp add notes https://…` |
+| A command to run | `npx`, `uvx` or `docker run`, and what follows |
+| Settings from another app | `{ "mcpServers": { … } }` |
+
+Several at once are fine. If a key is missing, MausBot asks for it.
+
+## Sign in or add a key
+
+If the server shows **Needs sign-in**, press **Sign in** and approve in your browser. When MausBot runs on another machine, the browser may end on a page that can’t load. Copy that page’s address into **Redirect URL** and press **Complete sign-in**.
+
+If the service gave you a key, open **Edit details** and add it under **Headers**: the name is usually `Authorization`, the value `Bearer` and your key. Never put a key in a chat. Saved keys are never shown again.
+
+## Choose who uses it
+
+Each server has a switch in a bot’s settings, under **Apps it can use**. What the bot does with it follows that bot’s [approvals](/docs/bots/approvals).
+
+To offer a bot only some of a server’s tools, open its **Access** page in Advanced mode. Under **Tool selection**, choose **Custom selection** and untick **Only allow listed tools**. List what it must not use under **Exclude (one per line)**, such as `mcp:notes:delete` for the tool `delete` on the server `notes`, and press **Save tool selection**.
+
+On a Team Cloud, a server an Admin adds is for everyone, unless they choose **Only for me**.
+
+## Bring servers from another app
+
+In the desktop app, open **Settings** → **Import & export** → **From your AI apps**. It finds the servers you set up in Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI, Hermes and OpenClaw. They arrive switched off.
+
+Bots that run on Claude can also share your Claude Code servers. Switch on **Also use my Claude Code MCP servers** under **MCP servers**. Every message then uses more of your plan.
+
+## If a server stays off
+
+- “The test failed”: read the reason, then press **Try again**. For a command, check that it runs in a terminal on the computer where MausBot runs.
+- “The server didn’t accept the keys”: press **Fix the keys** and paste them again.
+- You changed the program behind a command: turn the server off and on.
+
+<Accordions>
+<Accordion title="Every field under Edit details">
+
+| Field | What goes there |
+|---|---|
+| **Connect to a URL** | A server on the internet. Fill in **Server URL** and any **Headers**. |
+| **Connection** | **Streamable HTTP (most servers)**. Choose **SSE (older servers)** only if the service says so. |
+| **Run a command** | A program on the computer where MausBot runs: **Executable command**, its arguments one per line, and **Environment variables**. |
+| **Sign-in app · optional** | For a company sign-in that must be registered first: **Client ID**, **Client secret** and scopes. |
+| **Result size limit · characters** | How much of each answer the bot reads: 8,000 unless you change it. More costs more. |
+
+</Accordion>
+</Accordions>

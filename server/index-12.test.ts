@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { openSse } from "./testing/sse.ts";
 import { BASE, api, drainSharedServer, fakeClaudeDump, fakeDockerFixture, fakeDockerLog, fakeSshLog, fakeSshUnavailable, fakeVpsFixture, home, managedVpsNameForFixture, mintTestCapability, readJsonFileWhenReady, storedMessageCount, useIndexServer } from "./testing/index-fixture.ts";
 useIndexServer();
@@ -436,13 +437,13 @@ describe("harness HTTP API", () => {
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "prepare a routine" })).status).toBe(202);
       const dump = await readJsonFileWhenReady<{
         mcpConfig: { mcpServers: { agents: { env: { OMB_COMMS_TOKEN: string } } } };
-      }>(fakeClaudeDump);
+      }>(fakeClaudeDump, hostTimeout(5_000));
       expect(dump.mcpConfig.mcpServers.agents.env.OMB_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
       expect((await api("POST", `/api/bots/${bot.id}/interrupt`)).status).toBe(200);
       await expect.poll(async () => {
         const state = (await api("GET", "/api/bots")).body;
         return state.bots.find((candidate: { id: string }) => candidate.id === bot.id)?.busy;
-      }, { timeout: 5_000 }).toBe(false);
+      }, { timeout: hostTimeout(5_000) }).toBe(false);
       const token = await mintTestCapability(BASE, bot.id, bot.threadId);
       const internalHeaders = {
         authorization: `Bearer ${token}`,
@@ -594,7 +595,7 @@ describe("harness HTTP API", () => {
         crossRun = await api("POST", `/api/routines/${crossRoutine.id}/run`);
         const failedNotice = await crossEvents.until(
           (frame) => frame.kind === "notify" && frame.notification?.kind === "routine-failed",
-          5_000,
+          hostTimeout(5_000),
         );
         expect(failedNotice.notification).toMatchObject({ botId: teammate.id, threadId: teammate.threadId });
       } finally {
@@ -607,7 +608,7 @@ describe("harness HTTP API", () => {
           (message: { automation?: { runId?: string; failed?: true } }) =>
             message.automation?.runId === crossRun.body.run.id && message.automation?.failed === true,
         );
-      }, { timeout: 5_000 }).toHaveLength(1);
+      }, { timeout: hostTimeout(5_000) }).toHaveLength(1);
       expect((await api("GET", `/api/threads/${bot.threadId}/messages`)).body.messages.some(
         (message: { automation?: { runId?: string }; routineRun?: { runId?: string } }) =>
           message.automation?.runId === crossRun.body.run.id || message.routineRun?.runId === crossRun.body.run.id,
@@ -622,7 +623,7 @@ describe("harness HTTP API", () => {
       await expect.poll(async () => {
         const runs = (await api("GET", "/api/routines")).body.runs;
         return runs.find((run: { id: string }) => run.id === movedRun.body.run.id)?.status;
-      }, { timeout: 5_000 }).toBe("failed");
+      }, { timeout: hostTimeout(5_000) }).toBe("failed");
       expect((await api("GET", `/api/threads/${bot.threadId}/messages`)).body.messages.some(
         (message: { automation?: { runId?: string }; routineRun?: { runId?: string } }) =>
           message.automation?.runId === movedRun.body.run.id || message.routineRun?.runId === movedRun.body.run.id,
@@ -635,7 +636,7 @@ describe("harness HTTP API", () => {
         const current = (await api("GET", "/api/bots?messages=0")).body.bots
           .find((candidate: { id: string }) => candidate.id === bot.id);
         return Boolean(current?.busy);
-      }, { timeout: 5_000 }).toBe(false);
+      }, { timeout: hostTimeout(5_000) }).toBe(false);
       expect((await api("PATCH", `/api/bots/${bot.id}`, {
         modelSelection: { instanceId: "ghost", model: "unavailable-fixture" },
       })).status).toBe(200);
@@ -652,12 +653,12 @@ describe("harness HTTP API", () => {
             frame.kind === "notify" &&
             frame.notification?.kind === "routine-failed" &&
             frame.notification?.botId === bot.id,
-          5_000,
+          hostTimeout(5_000),
         );
         expect(failedNotice.notification.threadId).toBe(bot.threadId);
 
         await expect.poll(async () => (await api("GET", "/api/routines")).body.runs
-          .find((run: { id: string }) => run.id === queued.body.run.id)?.status, { timeout: 5_000 }).toBe("failed");
+          .find((run: { id: string }) => run.id === queued.body.run.id)?.status, { timeout: hostTimeout(5_000) }).toBe("failed");
         const current = (await api("GET", "/api/bots")).body.bots
           .find((candidate: { id: string }) => candidate.id === bot.id);
         expect(current.tasks.find((task: { threadId: string }) => task.threadId === bot.threadId)?.unread).toBe(true);
@@ -749,7 +750,7 @@ describe("harness HTTP API", () => {
       await expect.poll(async () => {
         const runs = (await api("GET", "/api/routines")).body.runs;
         return runs.find((run: { id: string }) => run.id === orphanRun.body.run.id)?.status;
-      }, { timeout: 5_000 }).toBe("failed");
+      }, { timeout: hostTimeout(5_000) }).toBe("failed");
       expect(storedMessageCount(orphanThreadId)).toBe(0);
 
       // Calendar-created routines may predate chat-card redaction.
