@@ -148,7 +148,7 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
           return [{ name, host: host(stored.url), connected: signedIn || key, how: signedIn ? "sign-in" : key ? "key" : null,
             offers: stored.oauth || !Object.keys(stored.headers).length ? "sign-in" : "key",
             ...(oauth.waiting(name, auth.session.id) ? { signingIn: true as const } : {}),
-            ...(state === "needs-sign-in" && !key ? { reconnect: true as const } : {}) }];
+            ...(state === "needs-sign-in" && !key && oauth.signInRecord(name, stored.url)?.issuer ? { reconnect: true as const } : {}) }];
         }),
       });
     }

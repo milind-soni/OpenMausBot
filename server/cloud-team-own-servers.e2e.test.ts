@@ -81,6 +81,7 @@ it("an admin adds a server for each person, and a member's own sign-in reaches o
   expect(await finishSignIn(started.body.auth.authorizationUrl)).toContain("Signed in.");
   expect(await mineOf("bob")).toMatchObject({ connected: true, how: "sign-in" });
   expect(await mineOf("ada"), "bob's sign-in is his alone").toMatchObject({ connected: false });
+  expect(await mineOf("ada"), "nor did hers ever stop: she has made none").not.toHaveProperty("reconnect");
 
   const bob = await readNotes("bob");
   expect(bob.step, "his conversation calls it").toMatchObject({ ok: true });
@@ -102,6 +103,7 @@ it("an admin who signs in where the team's servers are listed gets her own accou
   expect(await listed("olive"), "the owner's own is still to be made").not.toBe("signed-in");
   expect(await mineOf("eve")).toMatchObject({ connected: false });
 
+  expect((await as("ada", "POST", "/api/mcp/servers/notes/test")).body, "Test asks as her").toMatchObject({ ok: true });
   const ada = await readNotes("ada");
   expect(ada.step).toMatchObject({ ok: true });
   expect(ada.bearer).not.toBe(bobs);
