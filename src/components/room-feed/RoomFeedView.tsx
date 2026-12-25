@@ -24,6 +24,7 @@ import { FeedComposer } from "./FeedComposer";
 import { useHiddenMark } from "./unread-offscreen";
 import { RoomFeedRow, type FeedRowActions, type FeedRowData } from "./RoomFeedRow";
 import { feedRow, foldsAway, sameFeedBots } from "./feed-rows";
+import { useFeedWindow } from "./use-feed-window";
 import { useRoomThreads } from "./use-room-threads";
 import { useRoomWorkStatuses } from "./use-room-work";
 import { useSpeakerViewer } from "@/lib/cloud-guest";
@@ -114,7 +115,7 @@ export function RoomFeedView({ group }: { group: Group }) {
   }, [threads, showPinned, pending, group, bots, work]);
   const lines = useMemo(() => (shell && rows ? feedLines(rows, viewer, bots) : []), [shell, rows, viewer, bots]);
   const calmActions = useMemo(() => ({ onMarkUnread: actions.onMarkUnread, onDelete: (task: { threadId: string }) => setDeleting(task.threadId) }), [actions]);
-  const items = useMemo(() => rows && foldClosedRuns(rows, (row) => foldsAway(row, openThread), unfolded), [rows, openThread, unfolded]);
+  const feed = useMemo(() => rows && foldClosedRuns(rows, (row) => !shell && foldsAway(row, openThread), unfolded), [shell, rows, openThread, unfolded]);
   const unfold = useCallback((threadIds: readonly string[]) => {
     // The fold stays where the person pressed it, and what it shows opens under it.
     atFoot.current = false;
@@ -137,17 +138,24 @@ export function RoomFeedView({ group }: { group: Group }) {
   const atFoot = useRef(true);
   const scrolledAt = useRef(0);
   const moved = useCallback(() => { scrolledAt.current = Date.now(); }, []);
-  const hidden = useHiddenMark(scrollRef, { changed: rows, bottomInset: composerDock.height, beforeJump: moved });
+  const leaveFoot = useCallback(() => { atFoot.current = false; }, []);
+  const { items, extend, markedEarlier, drawMarked } = useFeedWindow(feed, showPinned ? "pinned" : "all", scrollRef);
+  const hidden = useHiddenMark(scrollRef, { changed: rows, bottomInset: composerDock.height, beforeJump: leaveFoot, drawEarlier: markedEarlier ? drawMarked : undefined });
   useLayoutEffect(() => {
     const scroller = scrollRef.current, content = contentRef.current;
     if (!scroller || !content) return;
-    const keep = () => { if (atFoot.current) scroller.scrollTop = scroller.scrollHeight; };
+    const keep = () => {
+      if (atFoot.current) scroller.scrollTop = scroller.scrollHeight;
+      extend();
+    };
     keep();
     const sizes = new ResizeObserver(keep);
     sizes.observe(content);
     sizes.observe(scroller);
     return () => sizes.disconnect();
-  }, [group.id]);
+  }, [group.id, extend]);
+
+  const undrawn = rows && items ? rows.length - items.length : 0;
 
   return (
     <main data-look="chat" data-team-chat={shell ? "" : undefined} data-with-people={shell ? "" : undefined} data-room-feed={group.id} data-feed-area="" className="relative flex h-full min-w-0 flex-1 flex-col bg-app">
@@ -178,6 +186,7 @@ export function RoomFeedView({ group }: { group: Group }) {
           onScroll={(event) => {
             const el = event.currentTarget, foot = el.scrollHeight - el.scrollTop - el.clientHeight < FOOT_PX;
             if (foot || Date.now() - scrolledAt.current < INTENT_MS) atFoot.current = foot;
+            extend();
             hidden.measure();
           }}>
           <div ref={contentRef} className="glass-scroller-content chat-column flex min-h-full w-full flex-col" style={{ paddingBottom: shell ? `calc(${composerDock.pad} + ${TEAM_REST_PX}px)` : composerDock.pad }}>
@@ -190,8 +199,8 @@ export function RoomFeedView({ group }: { group: Group }) {
             ) : shell && rows ? (rows.length === 0
               ? <p data-group-intro="" className="px-3 text-[14px] leading-5 text-ink-tertiary">{groupIntro(group, members, teamName ?? "")}</p>
               : <ol aria-label={t("room.aria", { name: groupDisplayName(group) })} className="flex flex-col gap-5">
-                {rows.map((row, at) => {
-                  const { voice, opens, stamped, join } = lines[at]!;
+                {rows.slice(undrawn).map((row, at) => {
+                  const { voice, opens, stamped, join } = lines[undrawn + at]!;
                   return <Fragment key={row.threadId || "pending"}>
                     {stamped && <li><DaySeparator at={row.at} today={localDay(now)} simple /></li>}
                     <TeamFeedRow row={row} voice={voice} opens={opens} joinAbove={join.above} joinBelow={join.below} bots={bots} viewer={viewer} now={now} open={row.threadId !== "" && row.threadId === openThread} onOpen={open} actions={calmActions} mayDelete={admin} />

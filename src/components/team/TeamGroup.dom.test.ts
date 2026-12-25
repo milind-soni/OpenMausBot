@@ -62,7 +62,7 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
 });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); closeRoomPanel(); setTeamPeople(null); vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); closeRoomPanel(); setTeamPeople(null); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("a group's one conversation", () => {
   it("puts everybody but the reader at the start, named once per run", async () => {
@@ -146,6 +146,14 @@ describe("a group's feed", () => {
     const tasks = [{ threadId: "a", title: "a", createdAt: 1, unread: true }, { threadId: "spare", title: "", createdAt: 1 }] as GroupTask[];
     await feed([summary("a", { replies: 1, lastReplyAt: NOW })], { tasks });
     expect(q("[data-feed-mark=unread]")!.getAttribute("aria-label")).toBe("Unread");
+  });
+  it("opens a long feed on its newest messages, each named as it stands in the whole", async () => {
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(9_000);
+    const rows = Array.from({ length: 60 }, (_, at) => summary(`t${at}`, { first: { text: `${at}`, at: NOW + at, speaker: { person: { id: at % 3 ? "p_dan" : "p_eve", name: at % 3 ? "Dan" : "Eve" } } } }));
+    await feed(rows);
+    const drawn = all("[data-feed-thread]");
+    expect(drawn.map((row) => row.dataset.feedThread)).toEqual(rows.slice(-40).map((row) => row.threadId));
+    expect(drawn.map((row) => row.querySelector("[data-said-name]")?.textContent ?? null)).toEqual(rows.slice(-40).map((_, at) => [null, "Eve", "Dan"][at % 3]));
   });
   it("offers another try when it could not be read", async () => {
     await feed(null);
