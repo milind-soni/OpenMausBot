@@ -107,7 +107,7 @@ export function useRowFocus(ids: readonly string[]) {
     gone.current = null;
     const on = document.activeElement;
     if (on && on !== document.body && !on.closest('[aria-modal="true"]')) return;
-    const rows = list.current?.querySelectorAll<HTMLElement>("[data-list-row]");
+    const rows = list.current?.querySelectorAll<HTMLElement>("[data-list-row], [data-app-row]");
     const at = left.next !== undefined && ids.includes(left.next) ? ids.indexOf(left.next) : left.at;
     (rows?.[Math.min(at, rows.length - 1)] ?? list.current)?.querySelector("button")?.focus();
   }, [ids]);

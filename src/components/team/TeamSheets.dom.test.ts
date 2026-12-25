@@ -11,17 +11,26 @@ vi.mock("../lazy-views", () => ({
   ShareConversationSheet: ({ bot, threadId }: { bot: Bot; threadId: string }) => createElement("i", { "data-conversation": `${bot.id}/${threadId}` }),
   CreateGroupDialog: () => createElement("i", { "data-group": "" }),
 }));
-vi.mock("../ArchivedBotsPanel", () => ({ ArchivedBotsPanel: ({ bots }: { bots: Bot[] }) => createElement("i", { "data-archived": bots.map((bot) => bot.id).join() }) }));
 vi.mock("@/state/store", async (original) => ({ ...await original<typeof import("@/state/store")>(), api: store.api }));
 
 const { TeamSheets } = await import("./TeamSheets");
-const { BotEditorStore, initialState } = await import("@/state/store");
+await import("./ArchivedBotsSheet");
+const { ApiError, BotEditorStore, initialState } = await import("@/state/store");
+const { setTeamPeople } = await import("@/state/team-people");
 const { announceArchiveNotice } = await import("../bot-archive");
 const { openTeamSheet } = await import("@/lib/team-sheets");
 const { setLocale } = await import("@/lib/i18n");
 
 const bot = (id: string, extra: Partial<Bot> = {}) => ({ id, name: id, threadId: `${id}-t`, messages: [], tasks: [], ...extra } as unknown as Bot);
 let host: HTMLDivElement, root: Root;
+const press = (button: Element | null | undefined) => act(async () => (button as HTMLElement).click());
+const named = (within: ParentNode | null) => [...within?.querySelectorAll("button") ?? []].map((button) => button.getAttribute("aria-label") ?? button.textContent);
+const sheet = () => document.querySelector("[data-archived-bots]");
+const question = () => document.querySelector('[role="alertdialog"]');
+const openArchived = async (admin: boolean) => {
+  await act(async () => setTeamPeople({ admin, people: [], me: { email: "bob@acme.test", name: "Bob", role: admin ? "admin" : "member" }, needsYou: [] }));
+  await act(async () => { openTeamSheet({ kind: "archived" }); await vi.dynamicImportSettled(); });
+};
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   setLocale("en");
@@ -29,7 +38,10 @@ beforeEach(async () => {
   store.dispatch.mockReset();
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  const state = { ...initialState, bots: [bot("triage"), bot("old", { hidden: true }), bot("moved", { hidden: true, movedTo: "cloud" as never })] } as AppState;
+  const state = { ...initialState, bots: [
+    bot("triage"), bot("old", { hidden: true, title: "Screens applicants", yourAccess: "edit", createdBy: "ada@acme.test" }),
+    bot("desk", { hidden: true, yourAccess: "chat", createdBy: "ada@acme.test" }), bot("moved", { hidden: true, movedTo: "cloud" as never }),
+  ] } as AppState;
   await act(async () => root.render(createElement(BotEditorStore, {
     value: { state, dispatch: store.dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} }, children: createElement(TeamSheets),
   })));
@@ -37,6 +49,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  setTeamPeople(null);
   vi.unstubAllGlobals();
 });
 
@@ -51,8 +64,39 @@ it("shows the one dialog asked for, and none for a bot that is gone", async () =
   expect(host.innerHTML).toBe('<i data-conversation="triage/rollback"></i>');
   await act(async () => openTeamSheet({ kind: "group" }));
   expect(host.querySelector("[data-group]")).not.toBeNull();
-  await act(async () => openTeamSheet({ kind: "archived" }));
-  expect(host.querySelector("[data-archived]")?.getAttribute("data-archived")).toBe("old");
+});
+
+it("lists the archived bots with Restore on the row and Delete in its menu, for whoever may", async () => {
+  await openArchived(false);
+  expect([...sheet()!.querySelectorAll("li")].map((row) => row.querySelector('[dir="auto"]')!.textContent)).toEqual(["old", "desk"]);
+  expect(sheet()!.querySelector("li")!.textContent).toContain("Screens applicants");
+  expect(named(sheet())).toEqual(["Restore: old", "Done"]);
+  await openArchived(true);
+  expect(named(sheet())).toEqual(["Restore: old", "More for old", "More for desk", "Done"]);
+  store.api.mockResolvedValue({ bot: bot("old") });
+  await press(sheet()!.querySelector('[aria-label="Restore: old"]'));
+  expect(store.api.mock.calls).toEqual([["/api/bots/old", { method: "PATCH", body: JSON.stringify({ hidden: false }) }]]);
+  expect(sheet()).not.toBeNull();
+});
+
+it("asks before an archived bot goes for good, and keeps the question with what went wrong", async () => {
+  await openArchived(true);
+  await press(sheet()!.querySelector('[aria-label="More for old"]'));
+  await press([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent === "Delete"));
+  expect(question()!.textContent).toContain("Delete old?");
+  expect(store.api).not.toHaveBeenCalled();
+  const confirm = () => press([...question()!.querySelectorAll("button")].find((button) => button.textContent === "Delete"));
+  store.api.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await confirm();
+  expect(question()!.querySelector('[role="alert"]')!.textContent).toBe("That didn't work. Try again.");
+  store.api.mockRejectedValueOnce(new ApiError("Only an admin can delete it", 403));
+  await confirm();
+  expect(question()!.querySelector('[role="alert"]')!.textContent).toBe("Only an admin can delete it");
+  store.api.mockResolvedValue({ ok: true });
+  await confirm();
+  expect(store.api).toHaveBeenLastCalledWith("/api/bots/old", { method: "DELETE" });
+  expect(question()).toBeNull();
+  expect(sheet()).not.toBeNull();
 });
 
 it("offers to undo an archive, and puts the bot back", async () => {

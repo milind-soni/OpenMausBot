@@ -6,11 +6,13 @@ import { t } from "@/lib/i18n";
 import { openTeamSheet, useTeamSheet } from "@/lib/team-sheets";
 import { api, openBot } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
-import { ArchivedBotsPanel } from "../ArchivedBotsPanel";
 import { onArchiveNotice, type ArchiveNotice } from "../bot-archive";
-import { ImportDialog } from "../lazy-screens";
+import { ImportDialog, lazyScreen } from "../lazy-screens";
 import { CreateGroupDialog, ShareConversationSheet, ShareSheet } from "../lazy-views";
+import { DIALOG_SECONDARY } from "./look";
+import { failureOf } from "./TeamPageRow";
 
+const ArchivedBotsSheet = lazyScreen("ArchivedBotsSheet", async () => (await import("./ArchivedBotsSheet")).ArchivedBotsSheet);
 const close = () => openTeamSheet(null);
 
 export function TeamSheets() {
@@ -34,7 +36,7 @@ export function TeamSheets() {
       openBot(dispatch, response.bot, false);
       setNotice({ error: false, text: t("sidebar.archived.restored", { name: bot.name }) });
     } catch (cause) {
-      setNotice({ error: true, text: cause instanceof Error ? cause.message : String(cause) });
+      setNotice({ error: true, text: failureOf(cause, t("teamFiles.error.failed"), () => {}).text });
     }
   };
   const restoreBot = notice?.restoreBot, undo = notice?.undo ?? (restoreBot ? () => void restore(restoreBot) : undefined);
@@ -44,12 +46,12 @@ export function TeamSheets() {
       {about && sheet?.kind === "share" && <ShareSheet key={about.id} bot={about} onClose={close} />}
       {about && sheet?.kind === "conversation" && <ShareConversationSheet key={sheet.threadId} bot={about} threadId={sheet.threadId} onClose={close} />}
       {sheet?.kind === "group" && <CreateGroupDialog onClose={close} />}
-      {sheet?.kind === "archived" && <ArchivedBotsPanel bots={bots.filter((bot) => bot.hidden && !bot.movedTo)} onClose={close} onRestored={(text) => setNotice({ error: false, text })} />}
+      {sheet?.kind === "archived" && <ArchivedBotsSheet bots={bots.filter((bot) => bot.hidden && !bot.movedTo)} onRestore={restore} onClose={close} />}
       {importUrl !== null && <ImportDialog initialUrl={importUrl || undefined} onClose={() => setImportUrl(null)} onAdded={(text) => { setImportUrl(null); setNotice({ error: false, text }); }} />}
       {notice && createPortal(
-        <div role="status" className={cn("popover-surface fixed bottom-4 left-1/2 z-[60] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-full border border-hairline/50 bg-menu py-2 ps-4 pe-2 text-[14px] leading-5 shadow-lg", notice.error ? "text-danger" : "text-ink", !undo && "pe-4")}>
+        <div role="status" className={cn("popover-surface fixed bottom-[calc(4.25rem_+_env(safe-area-inset-bottom,0px))] left-1/2 z-[60] flex min-h-11 max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-full border border-hairline/50 bg-menu py-1.5 ps-4 text-[15px] leading-5 shadow-lg", notice.error ? "text-danger" : "text-ink", undo ? "pe-1.5" : "pe-4")}>
           <span className="min-w-0 truncate">{notice.text}</span>
-          {undo && <button type="button" onClick={() => { setNotice(null); undo(); }} className="ui-button ui-button-sm shrink-0 rounded-full">{t("common.undo")}</button>}
+          {undo && <button type="button" onClick={() => { setNotice(null); undo(); }} className={DIALOG_SECONDARY}>{t("common.undo")}</button>}
         </div>, document.body,
       )}
     </>
