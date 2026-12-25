@@ -109,7 +109,7 @@ import { unreadMessageIds } from "@/lib/unread-divider"; import { UnreadContextO
 import { addCitationToDraft, useReplyDraft } from "@/lib/drafts";
 import { botLineText, localDay, transcriptLookups, type TranscriptLookups } from "@/lib/transcript-derivations"; import { DaySeparator } from "./DaySeparator"; import { MediaRow } from "./MediaCard"; import { workingFileStrips } from "@/lib/media-card"; import { TranscriptImageQueueProvider } from "./TranscriptImageQueue";
 import { splitTranscriptCitations, type CitationAttachment } from "@/lib/citations";
-import { useTeamShell } from "@/lib/team-shell"; import { TeamChatHeader } from "./team/TeamChatHeader"; import { TeamGreeting } from "./team/TeamGreeting"; import { EmptyChat } from "./ChatEmptyState"; import { ChatWelcomeHead, ChatWelcomeStarters, NO_ROWS, useChatWelcome, WELCOME_DOCK } from "./ChatWelcome";
+import { useTeamShell } from "@/lib/team-shell"; import { TeamChatHeader } from "./team/TeamChatHeader"; import { TeamGreeting } from "./team/TeamGreeting"; import { botSpeaker, Said, saidLines, voiceOf } from "./team/Said"; import { EmptyChat } from "./ChatEmptyState"; import { ChatWelcomeHead, ChatWelcomeStarters, NO_ROWS, useChatWelcome, WELCOME_DOCK } from "./ChatWelcome";
 import { PinnedMessagesMenu, pinnedPreview } from "./PinnedMessagesMenu";
 import { highlightCitationSource } from "@/lib/citations-dom";
 import { useCanWriteIn, useSpeakerViewer } from "@/lib/cloud-guest";
@@ -174,7 +174,7 @@ const Bubble = memo(function Bubble({
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const peer = peerLine(message) ?? peerRequest(message, botId);
   const user = message.role === "user" && !peer;
-  const speaker = user ? otherSpeaker(message, speakerViewer ?? null) : null;
+  const speaker = user ? otherSpeaker(message, speakerViewer ?? null) : null, mine = user && !(shell && speaker);
   const ownBubbleStyle = speaker ? undefined : bubbleStyle;
   // Only a message that arrives while the chat is open plays the entrance; decided once, so the server's copy of a send cannot replay it.
   const [expanded, setExpanded] = useState(false), [folded, setFolded] = useState(false), [entering] = useState(() => message.at >= openedAt);
@@ -266,14 +266,14 @@ const Bubble = memo(function Bubble({
   );
 
   return (
-    <div {...{ [MESSAGE_ROW]: "" }} data-look={user ? "message-user" : "message-bot"} className={cn("group flex w-full flex-col has-[[data-shown=true]]:relative has-[[data-shown=true]]:z-20", user ? cn(entering && "animate-msg-in", "items-end") : "items-start", simple && join?.above && (shell ? TEAM_STACKED : SIMPLE_STACKED))}>
+    <div {...{ [MESSAGE_ROW]: "" }} data-look={user ? "message-user" : "message-bot"} className={cn("group flex w-full flex-col has-[[data-shown=true]]:relative has-[[data-shown=true]]:z-20", user && entering && "animate-msg-in", mine ? "items-end" : "items-start", simple && join?.above && (shell ? TEAM_STACKED : SIMPLE_STACKED))}>
       {message.relay ? <RelayLabel message={message} /> : peer && <PeerLabel peer={peer} bots={bots} />}
-      {speaker && !(shell && joinAbove) && <div className={cn("text-end text-[13px] [overflow-wrap:anywhere]", shell ? "mb-1 px-3 leading-5 text-ink-tertiary" : "mb-0.5 px-1 font-semibold text-ink-secondary")}>{speaker}</div>}
+      {speaker && !shell && <div className="mb-0.5 px-1 text-end text-[13px] [overflow-wrap:anywhere] font-semibold text-ink-secondary">{speaker}</div>}
       {routineView && <div data-routine-label className="mb-0.5 px-1 text-right text-[11px] [overflow-wrap:anywhere] text-ink-tertiary"><bdi dir="auto">{t("routines.kind.routine")} · {routineView.name}</bdi></div>}
-      <div className={cn("relative flex w-full items-center gap-1.5 has-[[data-force-open]]:max-md:pb-9 has-[[data-force-open]]:touch:pb-9", user ? "justify-end" : "justify-start")}>
+      <div className={cn("relative flex w-full items-center gap-1.5 has-[[data-force-open]]:max-md:pb-9 has-[[data-force-open]]:touch:pb-9", mine ? "justify-end" : "justify-start")}>
         {user && (
           <MessageActions
-            side="user" time={shell ? formatTime(message.at) : undefined} contextItems={simple ? undefined : replyAndCopy(() => onReply(message), visibleText)}
+            side={mine ? "user" : "bot"} className={mine ? undefined : "order-1"} time={shell ? formatTime(message.at) : undefined} contextItems={simple ? undefined : replyAndCopy(() => onReply(message), visibleText)}
             menu={[
               ...(simple ? replyAndCopy(() => onReply(message), visibleText) : []),
               ...userMessageMenu({
@@ -304,7 +304,7 @@ const Bubble = memo(function Bubble({
                   : formatted
                     ? cn(formattedReplyWidth(text), "px-1 text-ink")
                     : simple ? SIMPLE_BOT_BUBBLE : cn("bg-card px-4 py-2.5 text-ink", BOT_BUBBLE_FINISH),
-            simple && join && !split && !attachmentsOnly && !tabled && joinedCorners(user ? "end" : "start", join),
+            simple && join && !split && !attachmentsOnly && !tabled && joinedCorners(mine ? "end" : "start", join),
           )}
           style={user && !webhookView && !attachmentsOnly ? ownBubbleStyle : undefined}
           title={stampTitle}
@@ -404,13 +404,13 @@ const Bubble = memo(function Bubble({
         {!timeBelow && <span
           className={cn(
             "select-none self-end pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden",
-            shell && "text-[13px] font-normal leading-5 group-has-[:focus-visible]:opacity-100", user ? "order-first me-2" : "ms-2",
+            shell && "text-[13px] font-normal leading-5 group-has-[:focus-visible]:opacity-100", mine ? "order-first me-2" : "order-2 ms-2",
           )}
         >
           {formatTime(message.at)}
         </span>}
       </div>
-      {Boolean(message.reactions?.length) && <ReactionChips threadId={threadId} message={message} bots={bots} align={user ? "end" : "start"} canReact={canReact} />}
+      {Boolean(message.reactions?.length) && <ReactionChips threadId={threadId} message={message} bots={bots} align={mine ? "end" : "start"} canReact={canReact} />}
       {timeBelow && <span data-message-time title={stampTitle} className="mt-0.5 px-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary">{formatTime(message.at)}</span>}
       {peer && expanded && peerLong && <PeerOpenedActions peer={peer} bots={bots} botId={botId} botName={botName} onFold={() => { setExpanded(false); setFolded(true); }} />}{earlierRound !== undefined && expanded && <button type="button" onClick={() => setExpanded(false)} className="mt-1 pl-0.5 text-[13px] text-ink-secondary hover:text-ink">{t("chat.showLess")}</button>}
       {forked && <ForkLinks kind="bot" ownerId={botId} threadId={threadId} messageId={message.id} phone={phone} />}
@@ -420,7 +420,7 @@ const Bubble = memo(function Bubble({
 });
 
 const MessagesList = memo(function MessagesList({
-  messages: saved, drawFrom,
+  messages: saved, drawFrom, named,
   transcript,
   pinnedSignInIds = NO_PINNED_SIGN_INS,
   lookups,
@@ -442,7 +442,7 @@ const MessagesList = memo(function MessagesList({
 }: {
   messages: Message[];
   /** The oldest row this commit draws; the rows above it keep their places for the next. */
-  drawFrom?: string;
+  drawFrom?: string; /** Several people talk here, so every line but the reader's own says whose it is. */ named: boolean;
   transcript: Message[];
   pinnedSignInIds?: ReadonlySet<string>;
   lookups: TranscriptLookups;
@@ -475,7 +475,7 @@ const MessagesList = memo(function MessagesList({
   const latestFrom = newestUserMessageId ? itemIndexOf(items, newestUserMessageId) : -1;
   const focusedId = focus && !focus.consumed ? focus.messageId : null;
   const unreadIds = useMemo(() => unreadMessageIds(messages, unreadDividerId), [messages, unreadDividerId]);
-  let dividerPlaced = false;
+  let dividerPlaced = false; const said = saidLines(named), self = botSpeaker(bots.find((one) => one.id === botId), { botId, name: botName, color: botColor });
   const rowLayout = useMemo(() => simpleRowLayout(items, { botId, showToolCalls, unreadIds, speaker: shell ? (line) => otherSpeaker(line, speakerViewer) : undefined }), [items, unreadIds, showToolCalls, botId, shell, speakerViewer]), layout = simple ? rowLayout : null;
   const durations = useMemo(() => simple ? turnDurations(messages) : null, [messages, simple]), planRetry = usePlanRetry(transcript, canRetryLast ? lookups.retryableId : undefined, onRegenerate);
   const stepChip = useCallback((step: Message) => <div key={step.id} className="contents" data-mid={step.id}><ActivityChip message={step} place={place} subagents={subagentsFor(step)} /></div>, [place, subagentsFor]);
@@ -500,9 +500,9 @@ const MessagesList = memo(function MessagesList({
             <div key={item.id} className="contents" data-earlier={i < latestFrom ? "" : undefined}>
               {newDay && <DaySeparator at={first.at} today={today} simple={simple} />}
               {divider}
-              {item.kind === "turn"
+              {said(self, newDay || Boolean(divider), item.kind === "turn"
                 ? <TurnNarrationRun label={item.label} title={t("chat.run.showSteps")} forceOpen={forceOpen} steps={item.messages} step={stepChip} />
-                : <ActivityRun messages={item.messages} forceOpen={forceOpen}>{item.messages.map(stepChip)}</ActivityRun>}
+                : <ActivityRun messages={item.messages} forceOpen={forceOpen}>{item.messages.map(stepChip)}</ActivityRun>)}
             </div>
           );
         }
@@ -561,7 +561,7 @@ const MessagesList = memo(function MessagesList({
               const peer = peerLine(m) ?? peerRequest(m, botId);
               const user = m.role === "user" && !peer;
               if (!user && isPureLeakedSystemHarnessMessage(m.text) && !m.attachments?.length) return null;
-              return teammateNamed(m, botId, bots, (
+              return teammateNamed(m, named ? m.from?.botId ?? botId : botId, bots, (
                 <Bubble
                   message={m}
                   emerging={m.id === emergingId}
@@ -587,10 +587,10 @@ const MessagesList = memo(function MessagesList({
         if (!row) return divider && <div key={rowKeys.get(m.id) ?? m.id} className="contents">{divider}</div>;
         return (
           <div key={rowKeys.get(m.id) ?? m.id} className="contents" data-mid={m.id} data-tuck={layout?.tucks[i] ? "" : undefined} data-earlier={i < latestFrom ? "" : undefined}>
-            {newDay && <DaySeparator at={m.at} today={today} simple={simple} />}{shell && !hasMore && m.id === transcript[0]?.id && bubbleGroup(m, botId) === "user" && <TeamGreeting botId={botId} canAsk={canReact} />}
+            {newDay && <DaySeparator at={m.at} today={today} simple={simple} />}{shell && !hasMore && m.id === transcript[0]?.id && bubbleGroup(m, botId) === "user" && said(self, true, <TeamGreeting botId={botId} canAsk={canReact} />)}
             {divider}
-            {m.automation && prev?.automation?.runId !== m.automation.runId && <AutomationCaption message={m} line={m.automation} botId={botId} />}{m.inbox && <InboxCaption message={m} />}
-            <StreamingReplyContext value={isLiveReply(m)}>{row}</StreamingReplyContext>{m.role === "bot" && m.kind === "text" && <PublishedSiteCards message={m} />}{m.inbox?.answers && <InboxAnswers message={m} />}{m.inbox && <InboxCardSlot threadId={threadId} messageId={m.id} />}{m.setupOffer && !shell && <SetupOffer botId={botId} threadId={threadId} message={m} transcript={transcript} />}{m.savedSteps && <SavedStepsChip botId={botId} message={m} />}
+            {said(voiceOf(m, { viewer: speakerViewer, bots, bot: { id: botId, name: botName } }), newDay || Boolean(divider), <>{m.automation && prev?.automation?.runId !== m.automation.runId && <AutomationCaption message={m} line={m.automation} botId={botId} />}{m.inbox && <InboxCaption message={m} />}
+            <StreamingReplyContext value={isLiveReply(m)}>{row}</StreamingReplyContext>{m.role === "bot" && m.kind === "text" && <PublishedSiteCards message={m} />}{m.inbox?.answers && <InboxAnswers message={m} />}{m.inbox && <InboxCardSlot threadId={threadId} messageId={m.id} />}{m.setupOffer && !shell && <SetupOffer botId={botId} threadId={threadId} message={m} transcript={transcript} />}{m.savedSteps && <SavedStepsChip botId={botId} message={m} />}</>)}
           </div>
         );
       })}
@@ -679,11 +679,11 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   const bubbleStyle = useMemo(() => (colorMine ? userBubbleStyle(bot.color) : undefined), [colorMine, bot.color]);
   const hasMore = Boolean(bot.hasMore);
   const speakerViewer = useSpeakerViewer(), inTeam = Boolean(state.config?.team);
+  const currentTask = bot.tasks?.find((task) => task.threadId === bot.threadId), place = effectivePlace(bot, currentTask), team = state.config?.team, privateChat = Boolean(team) && (currentTask?.private === true || isNewChatThread(bot.threadId) || (ownChatStarted(bot.threadId) && !currentTask?.shared)), ownHelper = Boolean(team) && !privateChat && Boolean(bot.defaultBot?.person), sharedChat = Boolean(team) && !privateChat && !ownHelper;
   const rows = useMemo<ChatRows>(
     () => ({ botId: bot.id, threadId: bot.threadId, botName: bot.name, botColor: bot.color, voiceId: bot.voice, tts, localVoice, playbackRate: bot.voicePlaybackRate ?? tts?.playbackRate ?? 1, hasMore, bots, mentionPeers, mentionPerson: { profileName: state.config?.profile?.name }, focus, showToolCalls, locale, dispatch, onBranch, bubbleStyle, conversational: isConversational(bot.replyStyle), simple: !advanced, canReact: mayWrite, openedAt, speakerViewer, phone, team: inTeam, shell }),
     [bot.id, bot.threadId, bot.name, bot.color, bot.voice, bot.voicePlaybackRate, tts, localVoice, hasMore, bots, mentionPeers, state.config?.profile?.name, focus, showToolCalls, locale, dispatch, onBranch, bubbleStyle, bot.replyStyle, advanced, mayWrite, openedAt, speakerViewer, phone, inTeam, shell],
   );
-  const currentTask = bot.tasks?.find((task) => task.threadId === bot.threadId), place = effectivePlace(bot, currentTask), team = state.config?.team, privateChat = Boolean(team) && (currentTask?.private === true || isNewChatThread(bot.threadId) || (ownChatStarted(bot.threadId) && !currentTask?.shared)), ownHelper = Boolean(team) && !privateChat && Boolean(bot.defaultBot?.person), sharedChat = Boolean(team) && !privateChat && !ownHelper;
 
   const [editingId, setEditingId] = useState<string | null>(null);
   useEffect(() => setEditingId(null), [bot.id, bot.threadId]);
@@ -893,10 +893,10 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
           ) : hiddenCount > 0 || bot.hasMore ? (
             <div ref={topSentinelRef} className="h-2 w-full pointer-events-none" aria-hidden="true" />
           ) : null}
-          {!welcome && windowedMessages.length === 0 && !bot.busy && (!shell ? <EmptyChat bot={bot} /> : !bot.awaitingThreadSnapshot && <TeamGreeting botId={bot.id} canAsk={mayWrite} />)}
+          {!welcome && windowedMessages.length === 0 && !bot.busy && (!shell ? <EmptyChat bot={bot} /> : !bot.awaitingThreadSnapshot && (sharedChat ? <Said who={botSpeaker(bot, { botId: bot.id, name: bot.name })} opens><TeamGreeting botId={bot.id} canAsk={mayWrite} /></Said> : <TeamGreeting botId={bot.id} canAsk={mayWrite} />))}
           <ChatRowsContext.Provider value={rows}><TeamMemorySavesContext value={savesToTeamMemory(bot, Boolean(team))}><LiveToolsContext value={liveTools}><ChatBusyContext value={busy}><PagePaneContext value={pagePane}><TranscriptImageQueueProvider threadId={bot.threadId} messages={chatMessages}>
             <MessagesList
-              messages={welcome ? NO_ROWS : windowedMessages} drawFrom={drawFrom}
+              messages={welcome ? NO_ROWS : windowedMessages} drawFrom={drawFrom} named={shell && sharedChat}
               transcript={messages}
               pinnedSignInIds={pinnedSignInIds}
               lookups={lookups}

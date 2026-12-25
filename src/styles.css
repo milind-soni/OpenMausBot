@@ -2676,6 +2676,17 @@ body {
 [data-team-chat] [data-change-action]:not(:focus-visible) {
   box-shadow: none;
 }
+[data-with-people] [data-chat-bubble] .mention-highlight {
+  color: inherit;
+  background: none;
+  font-weight: 500;
+  text-decoration: none;
+}
+/* A chat with people has no bot's colour to send in, and blue is only for what is unread. */
+[data-with-people] :is([data-composer-send], [data-composer-end], [data-call-button]) {
+  --color-accent: var(--color-ink);
+  --color-accent-ink: var(--color-app);
+}
 /* What waits to be sent, as small as it can be told: a picture is its picture, a file its name. */
 [data-team-chat] [data-attachment-kind],
 [data-team-chat] [data-attachment="IMAGE"] > button + div {
