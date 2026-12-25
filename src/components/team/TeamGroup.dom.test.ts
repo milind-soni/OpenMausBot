@@ -18,6 +18,7 @@ vi.mock("@/lib/cloud-guest", async (original) => ({
 const { GroupView } = await import("../GroupView");
 const { RoomFeedView } = await import("../room-feed/RoomFeedView");
 const { feedLines, feedVoice, TeamFeedRow } = await import("./TeamFeedRow");
+const { PRESENCE_OUT_MS } = await import("../TurnPresence");
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { setAdvancedMode } = await import("@/lib/interface-mode");
 const { closeRoomPanel } = await import("@/lib/room-panel");
@@ -204,6 +205,15 @@ describe("a group's feed", () => {
     await feed([summary("a")]);
     expect(q("[data-feed-replies]")).toBeNull();
     expect(host.textContent).not.toMatch(/thread/i);
+  });
+  it("shows no work while the browser is offline, in its place nothing else", async () => {
+    await feed([summary("a", { replies: 2, lastReplyAt: NOW })], { tasks: [{ threadId: "a", title: "a", createdAt: 1, working: true } as GroupTask] });
+    expect(q("[data-turn-status]")?.textContent).toBe("Typing…");
+    await act(async () => { window.dispatchEvent(new Event("offline")); });
+    await act(async () => { await new Promise((done) => setTimeout(done, PRESENCE_OUT_MS + 20)); });
+    expect(q("[data-turn-status]")).toBeNull();
+    expect(q("[data-turn-tail]")).not.toBeNull();
+    expect(q("[data-feed-replies]")).toBeNull();
   });
   it("marks what is new and what waits for the person", async () => {
     const task = { threadId: "a", title: "a", createdAt: 1, unread: true } as GroupTask;

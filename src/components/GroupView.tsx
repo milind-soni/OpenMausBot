@@ -32,7 +32,7 @@ import { FailedTurnRow, MessageBoundary } from "./ChatView";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useCanReact } from "./Reactions";
 import { ClusterLabel } from "./RoomClusterLabel";
-import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
+import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query"; import { useOnline } from "@/lib/use-online";
 import { CancelledTurnRow } from "./CancelledTurnRow";
 import { isCancelledTranscriptRow } from "../../shared/client-cancel";
 import { roomRetryRequest } from "@/lib/room-retry";
@@ -430,7 +430,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
     lastGroupMessage?.kind,
     lastGroupMessage?.from?.botId,
   ]);
-  const presenceVisible = waiting || popping !== null;
+  const online = useOnline(), presenceVisible = (online || !shell) && (waiting || popping !== null);
   const announcement = useMemo((): TranscriptSnapshot => {
     const approval = pendingApprovals(group.messages)[0];
     return {

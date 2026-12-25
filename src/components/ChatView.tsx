@@ -109,7 +109,7 @@ import { unreadMessageIds } from "@/lib/unread-divider"; import { UnreadContextO
 import { addCitationToDraft, useReplyDraft } from "@/lib/drafts";
 import { botLineText, localDay, transcriptLookups, type TranscriptLookups } from "@/lib/transcript-derivations"; import { DaySeparator } from "./DaySeparator"; import { MediaRow } from "./MediaCard"; import { workingFileStrips } from "@/lib/media-card"; import { TranscriptImageQueueProvider } from "./TranscriptImageQueue";
 import { splitTranscriptCitations, type CitationAttachment } from "@/lib/citations";
-import { useTeamShell } from "@/lib/team-shell"; import { TeamChatHeader } from "./team/TeamChatHeader"; import { TeamGreeting } from "./team/TeamGreeting"; import { BotPaused } from "./team/BotPaused"; import { TeamLimit } from "./team/TeamLimit"; import { useTeamLimit } from "@/lib/team-limit"; import { isBotHeld } from "@/lib/bot-pause"; import { botSpeaker, Said, saidLines, voiceOf } from "./team/Said"; import { EmptyChat } from "./ChatEmptyState"; import { ChatWelcomeHead, ChatWelcomeStarters, NO_ROWS, useChatWelcome, WELCOME_DOCK } from "./ChatWelcome";
+import { useTeamShell } from "@/lib/team-shell"; import { useOnline } from "@/lib/use-online"; import { TeamChatHeader } from "./team/TeamChatHeader"; import { TeamGreeting } from "./team/TeamGreeting"; import { BotPaused } from "./team/BotPaused"; import { TeamLimit } from "./team/TeamLimit"; import { useTeamLimit } from "@/lib/team-limit"; import { isBotHeld } from "@/lib/bot-pause"; import { botSpeaker, Said, saidLines, voiceOf } from "./team/Said"; import { EmptyChat } from "./ChatEmptyState"; import { ChatWelcomeHead, ChatWelcomeStarters, NO_ROWS, useChatWelcome, WELCOME_DOCK } from "./ChatWelcome";
 import { PinnedMessagesMenu, pinnedPreview } from "./PinnedMessagesMenu";
 import { highlightCitationSource } from "@/lib/citations-dom";
 import { useCanWriteIn, useSpeakerViewer } from "@/lib/cloud-guest";
@@ -735,7 +735,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
     }, 520);
   }, [lastMessage?.id, lastMessage?.role, lastMessage?.kind]);
   const teammatesWorking = !advanced && !bot.busy && Boolean(bot.waitingForTeammates);
-  const presenceVisible = waiting || popping !== null || teammatesWorking, sharedRun = useSharedRun(bot, advanced);
+  const online = useOnline(), presenceVisible = (online || !shell) && (waiting || popping !== null || teammatesWorking), sharedRun = useSharedRun(bot, advanced);
   const lastShownRow = windowedMessages.findLast((message) => !quietRow(message, showToolCalls));
   const presenceUnderBubble = useHasLiveReply(bot.threadId) || shell || Boolean(lastShownRow && isBotTextRow(lastShownRow, bot.id));
   const announcement = useMemo((): TranscriptSnapshot => {

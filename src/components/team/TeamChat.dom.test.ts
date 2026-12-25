@@ -20,6 +20,7 @@ vi.mock("@/lib/use-owner-or-admin", async (original) => ({ ...await original<typ
 vi.mock("../ModelPicker", () => ({ ModelPicker: () => null }));
 
 const { ChatView } = await import("../ChatView");
+const { PRESENCE_OUT_MS } = await import("../TurnPresence");
 const { teamGreeting } = await import("./TeamGreeting");
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { setAdvancedMode } = await import("@/lib/interface-mode");
@@ -230,6 +231,23 @@ describe("a chat in the team layout", () => {
     expect(retry()).toEqual(["Retry"]);
     await draw(triage([messages[0]!, failed]), true, stopped);
     expect(retry()).toEqual([]);
+  });
+  it("says nothing of work while the browser is offline, and keeps its room", async () => {
+    const network = async (event: "online" | "offline") => {
+      await act(async () => { window.dispatchEvent(new Event(event)); });
+      await act(async () => { await new Promise((done) => setTimeout(done, PRESENCE_OUT_MS + 20)); });
+    };
+    const working = () => [q("[data-turn-status]") !== null, q("[data-turn-tail]") !== null];
+    const chat = triage([says("m1", "user", "any alerts?", from("Ada"))], {}, true);
+    await draw(chat);
+    expect(working()).toEqual([true, false]);
+    await network("offline");
+    expect(working()).toEqual([false, true]);
+    await network("online");
+    expect(working()).toEqual([true, false]);
+    await draw(chat, false);
+    await network("offline");
+    expect(working(), "as it was with the layout off").toEqual([true, false]);
   });
   it("says a refused message's limit once", async () => {
     const words = "The team's limit is reached. Bots start again on Jan 1.", config = { teamLimit: { resetsAt: Date.UTC(2099, 0, 1) } };
