@@ -14354,7 +14354,7 @@
   "room.create.search": "Search bots",
   "room.create.none": "No bot has that name.",
   "room.create.failed": "Could not create the group chat. Try again.",
-  "room.create.apart": "These bots are shared with different people, so they can not be in one group chat.",
+  "room.create.apart": "These bots are shared with different people, so they cannot be in one group chat.",
   "room.readers.everyone": "Everyone in {team} can read this group chat.",
   "room.readers.peopleOnly": "Everyone in {team} can read this. Without a bot now, none can join later.",
   "room.readers.shared": "Anyone {bots} is shared with can read this, and so can admins.",

@@ -87,7 +87,7 @@ it("stays open and says why when it can't be made", async () => {
   await pick("Scout");
   await pick("Payroll");
   await submit();
-  expect(q('[data-create-group] [role="alert"]').textContent).toBe("These bots are shared with different people, so they can not be in one group chat.");
+  expect(q('[data-create-group] [role="alert"]').textContent).toBe("These bots are shared with different people, so they cannot be in one group chat.");
   expect(store.close).not.toHaveBeenCalled();
   store.api.mockRejectedValue(new Error("offline"));
   await submit();
