@@ -27,6 +27,13 @@ export interface OpSend<N extends OpName = OpName> {
   otp?(): Promise<{ otp: string | null; miss?: string }>;
 }
 
+/** An op on its way to the extension. */
+export interface SentOp extends Pick<OpSend, "op" | "tab" | "botId" | "threadId"> {
+  /** The extension may still run it until then, also when the link closed and no cancel reaches it. */
+  deadlineAt: number;
+  outcome: Promise<OpOutcome>;
+}
+
 interface Pending {
   resolve(outcome: OpOutcome): void;
   timer: ReturnType<typeof setTimeout>;
@@ -44,12 +51,15 @@ export function opBudget(remainingMs: number): number {
 export class OpClient {
   readonly #send: (frame: OpRequest | OpCancel | OtpSupplied) => void;
   readonly #now: () => number;
+  readonly #onSent: ((op: SentOp) => void) | undefined;
   readonly #pending = new Map<string, Pending>();
   #closed = false;
 
-  constructor(send: (frame: OpRequest | OpCancel | OtpSupplied) => void, now: () => number = Date.now) {
+  /** `onSent` hears of each op that went out, before its caller hears the outcome. */
+  constructor(send: (frame: OpRequest | OpCancel | OtpSupplied) => void, now: () => number = Date.now, onSent?: (op: SentOp) => void) {
     this.#send = send;
     this.#now = now;
+    this.#onSent = onSent;
   }
 
   get size(): number {
@@ -68,7 +78,7 @@ export class OpClient {
     if (budgetMs <= 0) return Promise.resolve({ ok: false, refusal: "expired-deadline", message: "" });
     const opId = `op_${randomBytes(12).toString("base64url")}`;
     const deadlineAt = this.#now() + budgetMs;
-    return new Promise<OpOutcome>((resolve) => {
+    const outcome = new Promise<OpOutcome>((resolve) => {
       const finish = (outcome: OpOutcome) => {
         const pending = this.#pending.get(opId);
         if (!pending) return;
@@ -94,6 +104,8 @@ export class OpClient {
       }));
       if (!sent) finish({ ok: false, lost: "closed" });
     });
+    if (this.#pending.has(opId)) this.#onSent?.({ op: input.op, tab: input.tab, botId: input.botId, threadId: input.threadId, deadlineAt, outcome });
+    return outcome;
   }
 
   /** One result frame; a result for no waiting op is ignored. */

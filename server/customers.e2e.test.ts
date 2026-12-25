@@ -4,9 +4,12 @@ import { request } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
+import WebSocket from "ws";
 import { launchVerificationServer } from "../scripts/control-omb.ts";
 import { createPlatformClient } from "../packages/mausbot-sdk/src/index.ts";
+import { EXTENSION_LINK_PATH, EXTENSION_LINK_TICKET_PATH, LINK_PROTOCOL } from "../shared/browser-link.ts";
 import type { CustomerTest } from "../shared/customers.ts";
+import { MIN_EXTENSION_VERSION } from "../shared/mausbot-protocol.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { tenantLicence } from "./testing/tenant-licence.ts";
@@ -15,8 +18,8 @@ const layer = existsSync(join(import.meta.dirname, "..", "enterprise", "server",
 const context = { subject: "staff-27", resource: "case-18" };
 type Answer = { status: number; body: any; text: string };
 
-async function setup(licence?: ReturnType<typeof tenantLicence>, mode = "happy") {
-  const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_MODE: mode }, undefined, undefined, undefined, licence);
+async function setup(licence?: ReturnType<typeof tenantLicence>, mode = "happy", env: Record<string, string> = {}) {
+  const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_MODE: mode, ...env }, undefined, undefined, undefined, licence);
   const { url, dataDir } = fixture.info;
   const ask = async (method: string, path: string, headers: Record<string, string>, body?: object): Promise<Answer> => {
     const response = await fetch(url + path, { method, headers: { "content-type": "application/json", ...headers }, body: body && JSON.stringify(body) });
@@ -283,4 +286,43 @@ it("says plainly why a test message failed", async () => {
     await expect.poll(async () => (await result()).status, { timeout: hostTimeout(30_000), interval: 100 }).toBe("failed");
     expect(await result()).toEqual({ status: "failed", reason: "engine_auth" });
   } finally { await s.close(); }
+}, hostTimeout(120_000));
+
+it("takes no change while a bot's tab in someone's Chrome stands on this server's own page", async () => {
+  const id = "abcdefghijklmnopabcdefghijklmnop", extension = { origin: "chrome-extension://" + id }, installation = "mbx_AAAAAAAAAAAAAAAAAAAAAA";
+  const s = await setup(undefined, "happy", { OMB_EXTENSION_IDS: id });
+  let link: WebSocket | undefined;
+  try {
+    const { bot } = (await s.ask("POST", "/api/bots", s.shell, { name: "First" })).body;
+    await s.ask("POST", `/api/bots/${bot.id}/bot-api`, s.shell, { enabled: true });
+    await s.ask("POST", `/api/bots/${bot.id}/bot-api/platform`, s.shell, { action: "enable", tenant: "first" });
+    const admin = await s.browser();
+    const { code } = (await s.ask("POST", "/api/auth/pairing", s.shell, { label: "MausBot", scopes: ["admin", "client"] })).body;
+    const { token } = (await s.ask("POST", "/api/auth/pair", extension, { code, label: "MausBot", installation })).body;
+    const asked = await s.ask("POST", EXTENSION_LINK_TICKET_PATH, { authorization: "Bearer " + token }, { installation });
+    expect(asked.status, asked.text).toBe(201);
+    link = new WebSocket(s.url.replace("http", "ws") + EXTENSION_LINK_PATH + "?ticket=" + asked.body.ticket, { headers: extension });
+    const frames: string[] = [];
+    link.on("message", (data) => frames.push(JSON.parse(String(data)).t));
+    await new Promise((resolve, reject) => { link!.once("open", resolve); link!.once("error", reject); });
+    const say = async (frame: object, answer: string) => {
+      const heard = frames.length;
+      link!.send(JSON.stringify({ v: 1, ...frame }));
+      await expect.poll(() => frames.slice(heard)).toContain(answer);
+    };
+    await say({ t: "hello", protocol: LINK_PROTOCOL, extensionVersion: MIN_EXTENSION_VERSION, chromeVersion: "141.0.0.0", installation, capabilities: [] }, "welcome");
+    /** A bot's tab is at `url`, as this server has heard once it answers the ping after it. */
+    const tabAt = async (event: string, url: string) => {
+      link!.send(JSON.stringify({ v: 1, t: "event", event, grant: "tg_AAAAAAAAAAAAAAAA", botId: bot.id, via: "open", url, title: "" }));
+      await say({ t: "ping", at: 1 }, "pong");
+    };
+    await tabAt("tab.granted", "https://example.com/");
+    expect((await s.change(admin, { action: "pause", customer: "first" })).status).toBe(200);
+    await tabAt("tab.navigated", s.url + "/?settings=customers");
+    const refused = await s.change(admin, { action: "keys", customer: "first", botId: bot.id });
+    expect(refused).toMatchObject({ status: 409, body: { error: "bot_on_page" } });
+    await tabAt("tab.navigated", "https://example.com/");
+    expect(await s.change(admin, { action: "resume", customer: "first" }), "a moment later").toMatchObject({ status: 409, body: { error: "bot_on_page" } });
+    expect(await s.list(admin)).toMatchObject({ locked: null, customers: [{ id: "first", bots: [{ state: "off" }] }] });
+  } finally { link?.terminate(); await s.close(); }
 }, hostTimeout(120_000));
