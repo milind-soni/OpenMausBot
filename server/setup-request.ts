@@ -122,7 +122,7 @@ export function takeSetupRequest(store: SetupRequestStore, turn: SetupTurn): Mes
   }
   if (!turn.person || line.relayed) return null;
   const waiting = store.taskByThread(botId, threadId)?.setupRequest;
-  if (!waiting) return null;
+  if (!waiting || waiting.greeted) return null;
   // Someone else in a shared place: their line runs as typed and the presser's request keeps waiting.
   if (waiting.by && linePersonKey(line) !== waiting.by) return null;
   store.patchTask(botId, threadId, { setupRequest: undefined });
