@@ -39,7 +39,7 @@ it("sends only the conversations a change touched, and every app ends with the b
   const known = await held();
   const [partial, whole] = [await openSse(`${url}/api/events?frames=thread`, { origin: url }), await openSse(`${url}/api/events`, { origin: url })];
   // Pages its conversations, so it is sent every kind of frame these changes make.
-  const every = await openSse(`${url}/api/events?frames=thread&window=1`, { origin: url });
+  const every = await openSse(`${url}/api/events?frames=thread&threads=page`, { origin: url });
   const framesOf = (stream: { frames: any[] }) => stream.frames.filter((frame) => frame.kind === "bot" && frame.bot.id === bot.id);
   const shownBy = (frames: any[], from = known) => frames.reduce((state, frame) =>
     reducer(state, { type: "botPatched", bot: frame.bot, ...(frame.tasksPartial ? { tasksPartial: true } : {}) }),
