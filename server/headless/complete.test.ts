@@ -59,7 +59,7 @@ describe("a name on a shell's line", () => {
     for (const name of names) {
       for (const [open, close] of [["", ""], ['"', '"'], ["'", "'"]] as const) {
         const line = `${open}${quotedForBash(name, open)}${close}`;
-        const { stdout, stderr } = spawnSync("bash", ["-c", `printf %s ${line}`], { encoding: "utf8" });
+        const { stdout, stderr } = spawnSync("bash", { input: `printf %s ${line}`, encoding: "utf8" });
         expect([stdout, stderr], line).toEqual([name, ""]);
         expect(unquoted(line)).toBe(name);
       }
