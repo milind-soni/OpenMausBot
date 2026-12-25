@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ModelCatalog } from "../../contracts.ts";
-import { readStartupModelCacheEntry } from "../../startup-model-catalog.ts";
+import { readStartupModelCacheEntry, writeStartupModelCache } from "../../startup-model-catalog.ts";
 import { acpDiscoveryProblem, AcpDiscoveryTimeoutError, discoverAcpModels } from "./custom-model-catalog.ts";
 import { acpModelCatalog } from "./model-catalog.ts";
 
@@ -130,5 +130,18 @@ describe("ACP model catalog reads", () => {
     await catalog.refresh(true);
     expect(catalog.models.options).toHaveLength(MODELS.length + 1);
     expect(catalog.unreadable).toBeUndefined();
+  });
+
+  it("replaces a saved catalog an older build read with the stock list when the driver follows the build, and keeps it otherwise", async () => {
+    const retired: ModelCatalog = { default: "fixture-retired", options: [{ id: "fixture-retired", label: "Retired" }] };
+    const stale = `catalog-build-${Math.random().toString(36).slice(2)}`;
+    writeStartupModelCache(stale, retired, { build: "an-older-build" });
+    expect(readStartupModelCacheEntry(stale)?.build).toBe("an-older-build");
+    const follows = acpModelCatalog({ instanceId: stale, fixed: FIXED, startFromSaved: true, savedCatalogFollowsBuild: true, resolve: () => read("high") });
+    expect(follows.models).toEqual(FIXED);
+    const kept = `catalog-keep-${Math.random().toString(36).slice(2)}`;
+    writeStartupModelCache(kept, retired, { build: "an-older-build" });
+    const own = acpModelCatalog({ instanceId: kept, fixed: FIXED, startFromSaved: true, resolve: () => read("high") });
+    expect(own.models).toEqual(retired);
   });
 });

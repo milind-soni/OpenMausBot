@@ -1,5 +1,6 @@
 import type { ModelCatalog, ModelListProblem, ModelVariantOption } from "../../contracts.ts";
 import { carryModelReadMarks, modelReadFailed, readStartupModelCacheEntry, unconfirmedModelCatalog, writeStartupModelCache } from "../../startup-model-catalog.ts";
+import { buildStamp } from "../../environment.ts";
 import { discoveryCutShort } from "./custom-model-catalog.ts";
 
 export type CatalogContext = { readonly superseded: boolean; readonly cache: object };
@@ -35,6 +36,9 @@ export function acpModelCatalog(input: {
   prepare?: () => PreparedRead;
   fixed: ModelCatalog;
   startFromSaved: boolean;
+  /** A saved list an older build read is replaced by `fixed` (still without spawning the engine), so a stock default the
+   * provider retired does not survive an upgrade; drivers whose saved list is the person's own leave this unset. */
+  savedCatalogFollowsBuild?: boolean;
   resolve?: (fresh: boolean, env?: PreparedRead["env"]) => ModelCatalog | Promise<ModelCatalog>;
   /** Names why a read failed; without it a failure is "failed". */
   explain?: (error: unknown) => ModelListProblem;
@@ -43,11 +47,14 @@ export function acpModelCatalog(input: {
   let context = input.prepare?.().context;
   const startupCache = context?.cache;
   const saved = resolve ? readStartupModelCacheEntry(instanceId) : null;
-  let models = input.startFromSaved ? saved?.catalog ?? input.fixed : input.fixed;
+  // A saved list read by this same build stands in; one an older build read only does when the driver keeps it
+  // (its own configuration), else this build's stock list takes over.
+  const savedStandsIn = saved && (!input.savedCatalogFollowsBuild || saved.build === buildStamp()) ? saved : null;
+  let models = input.startFromSaved ? savedStandsIn?.catalog ?? input.fixed : input.fixed;
   // A previous run's checkedAt only lets the file stand in. This process confirms the ids when its own read returns them.
   let readFromEngine = false;
   let confirmedAt: number | null = null;
-  let accountModels: ReadonlySet<string> | null = saved?.checkedAt ? idsOf(saved.catalog) : null;
+  let accountModels: ReadonlySet<string> | null = savedStandsIn?.checkedAt ? idsOf(savedStandsIn.catalog) : null;
   let current: { fresh: boolean; beganAt: number; cache?: object; done: Promise<void> } | null = null;
   let lastBeganAt: number | undefined;
   let problem: ModelListProblem | undefined;
