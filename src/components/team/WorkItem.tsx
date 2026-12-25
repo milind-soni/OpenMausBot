@@ -19,9 +19,12 @@ import { useWorkChange } from "./work-actions";
 
 const QUIET = "ui-button h-9 rounded-full bg-ink/[0.07] px-4 text-[15px] font-normal text-ink hover:bg-ink/[0.11] disabled:opacity-40 touch:h-11";
 
-const Act = ({ label, danger = false, opens = false, onPress }: { label: string; danger?: boolean; opens?: boolean; onPress: () => void }) => (
+const FILE = "self-start bg-ink/[0.06] rounded-xl hover:bg-ink/[0.1] hover:no-underline";
+
+const Act = ({ label, value, danger = false, opens = false, onPress }: { label: string; value?: string; danger?: boolean; opens?: boolean; onPress: () => void }) => (
   <button type="button" onClick={onPress} className={cn(COLUMN_ROW, danger && "text-danger")}>
-    <span className="min-w-0 flex-1 truncate">{label}</span>
+    <span className={cn("truncate", value ? "shrink-0" : "min-w-0 flex-1")}>{label}</span>
+    {value && <span dir="auto" className="min-w-0 flex-1 truncate text-end text-ink-tertiary">{value}</span>}
     {opens && <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary rtl:-scale-x-100" />}
   </button>
 );
@@ -69,8 +72,8 @@ export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: Bo
     <textarea rows={3} dir="auto" className={WORK_TEXT} maxLength={2000} value={text} onChange={(event) => setText(event.target.value)} aria-label={t("inbox.work.handIn")} placeholder={t("inbox.work.handIn")} />
     <TeamDeliverable file={file} change={setFile} />
     <div className="flex justify-end gap-2">
-      {flow.phase !== "accepted" && <button type="button" className={QUIET} onClick={() => act("accept")}>{t("home.accept")}</button>}
-      <button type="button" className={WORK_BUTTON} disabled={!text.trim() && !file} onClick={() => act("submit", text.trim() || file?.path)}>{t(flow.review ? "inbox.work.sendForApproval" : "home.finish")}</button>
+      {flow.phase === "assigned" && !text.trim() && !file ? <button type="button" className={WORK_BUTTON} onClick={() => act("accept")}>{t("home.accept")}</button>
+        : <button type="button" className={WORK_BUTTON} disabled={!text.trim() && !file} onClick={() => act("submit", text.trim() || file?.path)}>{t(flow.review ? "inbox.work.sendForApproval" : "home.finish")}</button>}
     </div>
   </> : mine ? <button type="button" className={cn(WORK_BUTTON, "self-end")} onClick={() => void send({ move: "done" })}>{t("inbox.work.done")}</button>
     : ask === "question" ? <button type="button" className={cn(WORK_BUTTON, "self-end")} onClick={onTalk}>{t("inbox.waits.answer")}</button>
@@ -83,7 +86,7 @@ export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: Bo
     ...older.map((one) => <div key={one.at} className="flex flex-col gap-1 px-[9px] py-2 text-ink">
       <p className="text-[13px] leading-5 text-ink-tertiary">{name(one.by)} · {workDay(one.at)}</p>
       <WorkText text={one.text} />
-      {one.file && <TeamDownload file={one.file} />}
+      {one.file && <TeamDownload file={one.file} className={FILE} />}
       {one.feedback && one !== last && <><p className="mt-1 text-[13px] leading-5 text-ink-tertiary">{t("home.changesBy", { name: one.reviewer ?? "" })}</p><WorkText text={one.feedback} /></>}
     </div>),
     manage && isPending(item) && !item.decision && <Act key="stop" label={t("home.stop")} danger onPress={() => setStopping(true)} />,
@@ -93,19 +96,19 @@ export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: Bo
     <div data-work-item={item.threadId} className="flex flex-col gap-6 pt-2">
       <div className="px-[9px]">
         <h3 dir="auto" className="text-[17px] font-medium leading-6 text-ink [overflow-wrap:anywhere]">{item.title}</h3>
-        <p className="mt-0.5 text-[14px] leading-5 text-ink-tertiary [overflow-wrap:anywhere]"><WorkFacts item={item} words={words} />{group && ` · ${groupDisplayName(group)}`}</p>
+        <p className="mt-0.5 text-[14px] leading-5 text-ink-tertiary [overflow-wrap:anywhere]"><WorkFacts item={item} words={words} /></p>
       </div>
       {item.question && <div className="px-[9px]"><WorkText text={item.question.text} /></div>}
       {(said || attached) && <div className="flex flex-col items-start gap-2 px-[9px]">
         {!changes && last && ask !== "review" && <p className="text-[13px] leading-5 text-ink-secondary">{t("inbox.work.handedIn", { name: name(last.by), date: workDay(last.at) })}</p>}
         {said && said !== attached?.path && <WorkText text={said} />}
-        {attached && <TeamDownload file={attached} />}
+        {attached && <TeamDownload file={attached} className={FILE} />}
         {last?.reviewer && !changes && <p className="text-[13px] leading-5 text-ink-tertiary">{t("inbox.work.approvedBy", { name: last.reviewer })}</p>}
       </div>}
       {buttons && <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3 px-[9px]">{buttons}</fieldset>}
       {problem && <p role="alert" className="px-[9px] text-[14px] leading-5 text-danger">{problem}</p>}
       <div>
-        <Act label={t("inbox.work.talk")} opens onPress={onTalk} />
+        <Act label={t("inbox.work.talk")} value={group && groupDisplayName(group)} opens onPress={onTalk} />
         {needs.map((need) => <Act key={need.threadId} label={t("home.need", { title: need.title })} opens onPress={() => onOpen(need.threadId)} />)}
         {rare.length > 0 && <button type="button" data-work-more="" aria-expanded={more} onClick={() => setMore(!more)} className={COLUMN_ROW}>
           <span className="min-w-0 flex-1 truncate">{t("chat.more")}</span>

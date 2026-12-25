@@ -119,7 +119,7 @@ function WorkThing({ item, you, only }: { item: BoardItem; you: string | null; o
     <Thing line={line} place={title === undefined ? undefined : { label: t("inbox.in", { title }), hint: t("inbox.openOrigin", { title }), open: show }} title={item.title}
       subtitle={said && said !== last?.file?.path ? <span className="line-clamp-4 whitespace-pre-wrap">{said}</span> : undefined}
       action={ask === "question" ? <Act {...act} onClick={show}>{t("inbox.waits.answer")}</Act> : undefined}>
-      {ask === "review" && last?.file && <div className="mt-2"><TeamDownload file={last.file} /></div>}
+      {ask === "review" && last?.file && <div className="mt-2"><TeamDownload file={last.file} className="bg-ink/[0.06] rounded-xl hover:bg-ink/[0.1] hover:no-underline" /></div>}
       {problem && <AskError>{problem}</AskError>}
       {ask !== "question" && <div data-ask-actions="" className="mt-3 flex flex-wrap items-center justify-end gap-2">
         {item.handoff && <button type="button" onClick={() => openInboxWork({ threadId: item.threadId })} className={ask === "returned" ? ASK_SECONDARY_BUTTON : ASK_QUIET_ANSWER}>{t("inbox.waits.show")}</button>}

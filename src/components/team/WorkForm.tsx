@@ -19,6 +19,9 @@ import { workGroup } from "./work";
 export const WORK_BUTTON = "ui-button ui-button-primary h-9 min-w-[68px] rounded-full px-4 text-[15px] font-normal touch:h-11";
 export const WORK_TEXT = `${FIELD} h-auto min-h-[84px] resize-none py-2 [field-sizing:content] max-h-64`;
 
+const PICK = "w-full [&_[data-look=select]]:h-9 [&_[data-look=select]]:border-ink/10 [&_[data-look=select]]:bg-app [&_[data-look=select]]:py-0 [&_[data-look=select]]:ps-2.5 touch:[&_[data-look=select]]:h-11 [&_[data-select-native]]:h-9 [&_[data-select-native]]:py-0";
+const DATE = `${FIELD} [color-scheme:var(--code-color-scheme)]`;
+
 const Labelled = ({ id, label, children }: { id?: string; label: string; children: ReactNode }) => (
   <div className="flex min-w-0 flex-col gap-1.5"><label htmlFor={id} className={FIELD_LABEL}>{label}</label>{children}</div>
 );
@@ -35,7 +38,7 @@ function Who({ id, groupId, value, onChange }: { id: string; groupId: string; va
   const { members, people, failed, readOnly } = useTakers(groupId);
   const twice = (name: string) => people.filter((one) => one.name === name).length > 1;
   return <>
-    <Select id={id} size="lg" className="w-full" required disabled={readOnly} value={value} onChange={(event) => onChange(event.target.value)}>
+    <Select id={id} size="lg" className={PICK} required disabled={readOnly} value={value} onChange={(event) => onChange(event.target.value)}>
       <option value="">{t("home.pick")}</option>
       {people.length > 0 && <optgroup label={t("home.people")}>{people.map((one) => <option key={one.email} value={`p:${one.email}`}>{twice(one.name) ? `${one.name} · ${one.email}` : one.name || one.email}</option>)}</optgroup>}
       {members.length > 0 && <optgroup label={t("home.bots")}>{members.map((bot) => <option key={bot.id} value={`b:${bot.id}`}>{bot.name}</option>)}</optgroup>}
@@ -60,7 +63,7 @@ export function WorkReassign({ item, change: { busy, change }, onDone }: { item:
     <form data-work-form="reassign" onSubmit={(event) => void submit(event)} className="flex flex-col gap-4 px-[9px] pt-2">
       <p dir="auto" className="text-[17px] font-medium leading-6 text-ink [overflow-wrap:anywhere]">{item.title}</p>
       <Labelled id={`${ids}who`} label={t("inbox.work.who")}><Who id={`${ids}who`} groupId={item.groupId} value={who} onChange={setWho} /></Labelled>
-      <Labelled id={`${ids}due`} label={t("inbox.work.when")}><input id={`${ids}due`} type="date" className={FIELD} value={due} onChange={(event) => setDue(event.target.value)} /></Labelled>
+      <Labelled id={`${ids}due`} label={t("inbox.work.when")}><input id={`${ids}due`} type="date" className={DATE} value={due} onChange={(event) => setDue(event.target.value)} /></Labelled>
       <button type="submit" disabled={busy || !who} className={cn(WORK_BUTTON, "mt-2 self-end")}>{t("home.reassign")}</button>
     </form>
   );
@@ -100,9 +103,9 @@ export function WorkForm({ text: start, groupId: asked, change: { busy, change, 
         {text.length > BOARD_LIMITS.textMax && <p role="alert" className="ps-2 text-[13px] leading-5 text-danger">{t("home.limit")}</p>}
       </Labelled>
       <Labelled id={`${ids}who`} label={t("inbox.work.who")}><Who id={`${ids}who`} groupId={groupId} value={who} onChange={setWho} /></Labelled>
-      <Labelled id={`${ids}due`} label={t("inbox.work.when")}><input id={`${ids}due`} type="date" className={FIELD} value={due} onChange={(event) => setDue(event.target.value)} /></Labelled>
+      <Labelled id={`${ids}due`} label={t("inbox.work.when")}><input id={`${ids}due`} type="date" className={DATE} value={due} onChange={(event) => setDue(event.target.value)} /></Labelled>
       {groups.length > 1 && <Labelled id={`${ids}group`} label={t("inbox.work.group")}>
-        <Select id={`${ids}group`} size="lg" className="w-full" required value={groupId} onChange={(event) => { setGroupId(event.target.value); setWho(""); }}>
+        <Select id={`${ids}group`} size="lg" className={PICK} required value={groupId} onChange={(event) => { setGroupId(event.target.value); setWho(""); }}>
           {!group && <option value="">{t("home.choose")}</option>}
           {groups.map((one) => <option key={one.id} value={one.id}>{name(one)}</option>)}
         </Select>
