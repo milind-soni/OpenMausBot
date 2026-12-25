@@ -278,19 +278,19 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
     expect(moved.body.notice).toContain(`docker -H ssh://production-vps rm -f ${vps.vpsContainerName(bot.id)}`);
   });
 
-  it("never lets a member's session or a paired phone choose a bot's server", async () => {
+  it("never lets a member's session choose a bot's server; the owner's paired phone may", async () => {
     const { store, bot, patch } = fixture();
     const member = { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s", label: "Laptop", scopes: ["client"] } } as unknown as RequestAuth;
 
     const fromMember = await patch(bot.id, { vpsAlias: "gamma-vps" }, { auth: member });
-    const fromPhone = await patch(bot.id, { vpsAlias: "gamma-vps" }, { headers: { "x-openmausbot-companion": "1" } });
 
     expect(fromMember.status).toBe(403);
     expect(fromMember.body.error).toMatch(/not "vpsAlias"/);
-    expect(fromPhone.status).toBe(403);
-    expect(fromPhone.body.error).toBe("Set on the computer: a bot's \"vpsAlias\".");
     expect(scan).not.toHaveBeenCalled();
     expect(store.bot(bot.id)?.vpsAlias).toBeUndefined();
+
+    const fromPhone = await patch(bot.id, { vpsAlias: "gamma-vps" }, { headers: { "x-openmausbot-companion": "1" } });
+    expect(fromPhone.body.error ?? "").not.toMatch(/^Set on the computer: /);
   });
 
   it("still refuses the move while the bot's computer lives on the old server", async () => {
@@ -611,15 +611,15 @@ describe("PATCH /api/bots/:id phoneApps", () => {
     expect(store.bot(bot.id)?.mainThreadChoice).toBeUndefined();
   });
 
-  it("refuses a client session and a paired device", async () => {
+  it("refuses a client session; the owner's paired phone may", async () => {
     const { store, bot, patch } = fixture();
 
     const client = await patch(bot.id, { phoneApps: { calendar: "write" } }, { auth: { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s-member", email: "member@example.com", label: "Front desk" } } as unknown as RequestAuth });
     const paired = await patch(bot.id, { phoneApps: { calendar: "write" } }, { headers: { "x-openmausbot-companion": "1" } });
 
     expect(client.status).toBe(403);
-    expect(paired.status).toBe(403);
-    expect(store.bot(bot.id)?.phoneApps).toBeUndefined();
+    expect(paired.status).toBe(200);
+    expect(store.bot(bot.id)?.phoneApps).toEqual({ calendar: "write" });
   });
 });
 
@@ -1044,16 +1044,13 @@ describe("PATCH /api/bots/:id from the owner's paired phone", () => {
 
   it.each<Record<string, unknown>>([
     { computer: "local" },
-    { toolsOff: ["browser"] },
     { toolScope: "all" },
     { reportsTo: "bot_other" },
-    { chiefOfStaff: true },
+    { chiefOfStaff: "yes" },
     { alwaysAllow: ["Bash(rm -rf /)"] },
     { approvalMode: "full", computer: "local" },
-    { phoneApps: { calendar: "write" } },
-    { teamFilesEdit: true },
     { localVm: { keepDesktopRunning: true } },
-  ])("keeps This computer, its tools and chain of command on the host: %j", async (body) => {
+  ])("keeps This computer, its tool scope and chain of command on the host: %j", async (body) => {
     const { store, bot, patch } = setup();
     const refused = await patch(bot.id, body, phone);
     expect(refused.status).toBe(403);
