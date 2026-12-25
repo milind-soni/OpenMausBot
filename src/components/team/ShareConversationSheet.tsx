@@ -45,7 +45,7 @@ export function ShareConversationSheet({ bot, threadId, onClose }: { bot: Bot; t
       action={{ label: t("botAccess.share"), disabled: busy || !chosen, onPress: share }}>
       {people.length > FIT && <input type="search" value={query} placeholder={t("teamChat.share.search")} aria-label={t("teamChat.share.search")} autoComplete="off"
         onChange={(event) => setQuery(event.target.value)} className={cn(FIELD, "mb-2")} />}
-      <div role="radiogroup" aria-label={t("teamChat.share")} className="settings-scroll flex max-h-60 flex-col overflow-y-auto overscroll-contain">
+      <div role="radiogroup" aria-label={t("teamChat.share")} className="settings-scroll flex max-h-66 flex-col overflow-y-auto overscroll-contain">
         {offers.team && !wanted && <Choice value="team" face={<PeopleFace />} name={t("teamChat.share.everyone", { bot: bot.name })} chosen={chosen === "team"} onChoose={() => choose("team")} />}
         {found.map((person) => (
           <Choice key={person.email} value={person.email} name={person.name} line={twin(person) ? person.email : undefined}

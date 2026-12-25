@@ -744,7 +744,7 @@ export function Composer({
             <PendingApprovalPanel
               key={approval.requestId}
               pending={approval}
-              botName={approvalBot?.name} asker={approvalBot}
+              botName={approvalBot?.name} asker={shell && !group && !asker ? undefined : approvalBot}
               count={approvals.length}
               index={0}
               locale={activeLocale()} threadId={threadId}

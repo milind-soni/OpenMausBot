@@ -189,6 +189,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
   const skill = pending.message.card?.skillRequest;
   const batch = pending.message.card?.skillBatch;
   const placeCard = Boolean(pending.message.card?.computerAsk);
+  const plain = useTeamAnswers() && !placeCard && !pending.message.inbox?.origin;
   return (
     <div
       role="region"
@@ -206,8 +207,13 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
     >
       <div className="flex min-w-0 items-center gap-2" aria-live="polite">
         <div className="min-w-0 flex-1">
-          {!placeCard && <h3 data-approval-title className="mb-1 text-[14px] font-medium leading-5 text-ink">{t("approval.required")}</h3>}
-          {placeCard ? <AskKickerRow kicker={{ icon: <Monitor />, label: line }} /> : asker ? pending.message.inbox?.origin ? <CopyHeader message={pending.message} asker={asker} line={line} /> : <AskHeader asker={asker} line={line} /> : (
+          {plain ? (
+            <>
+              {asker && !line.includes(asker.name) && <div className="mb-1.5"><AskHeader asker={asker} line={asker.name} /></div>}
+              <h3 data-approval-title dir="auto" className="break-words text-[15px] font-medium leading-[22px] text-ink">{line}</h3>
+            </>
+          ) : !placeCard && <h3 data-approval-title className="mb-1 text-[14px] font-medium leading-5 text-ink">{t("approval.required")}</h3>}
+          {placeCard ? <AskKickerRow kicker={{ icon: <Monitor />, label: line }} /> : plain ? null : asker ? pending.message.inbox?.origin ? <CopyHeader message={pending.message} asker={asker} line={line} /> : <AskHeader asker={asker} line={line} /> : (
             <div className="flex items-center gap-1.5 text-[13px] leading-[18px] text-ink-secondary">
               <ShieldCheck size={15} className="shrink-0" aria-hidden="true" /><span className="min-w-0 truncate">{line}</span>
             </div>
@@ -232,7 +238,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
           </button>
         )}
       </div>
-      {summary && <p dir="auto" className={cn("break-words text-[15px] leading-[22px] text-ink", placeCard ? "mt-2 font-semibold" : "mt-1.5 font-medium")}>{summary}</p>}
+      {summary && <p dir="auto" className={cn("break-words", plain ? "mt-0.5 text-[14px] leading-5 text-ink-secondary" : cn("text-[15px] leading-[22px] text-ink", placeCard ? "mt-2 font-semibold" : "mt-1.5 font-medium"))}>{summary}</p>}
       {pending.message.card?.lendingLift?.memoryToken && (
         <p className="mt-2 break-words text-[13px] leading-[18px] text-ink-secondary">
           {t("approval.lendingLift.why")}{" "}

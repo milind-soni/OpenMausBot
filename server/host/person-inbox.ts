@@ -166,13 +166,18 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     return store.bots.find((bot) => bot.chiefOfStaff && own(bot)) ?? store.bots.find((bot) => Boolean(bot.defaultBot?.person) && own(bot)) ?? null;
   }
 
+  /** A current teammate's own bot, made now for one who never had it. */
+  function ownBotOf(person: string): BotRecord | null {
+    const teammate = team ? deps.person(person) : undefined;
+    if (!teammate) return null;
+    if (!representativeOf(person)) deps.ensureOwnBot?.(teammate.email);
+    return representativeOf(person);
+  }
+
   /** The person's inbox: the one it was, while its bot still represents them, else their own chat with that bot (the one
    * their brief was in first), else a new one. */
   function home(person: string): { bot: BotRecord; threadId: string } | null {
-    if (!team || !deps.person(person)) return null;
-    const email = representativeOf(person) ? undefined : deps.person(person)?.email;
-    if (email) deps.ensureOwnBot?.(email);
-    const bot = representativeOf(person);
+    const bot = ownBotOf(person);
     if (!bot) return null;
     const standing = standingHome(person, bot);
     if (standing?.kept) return { bot, threadId: standing.threadId };
@@ -561,7 +566,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
       dropUnshared(person);
       const at = homes[person];
       if (!at || personOf(at.threadId) !== person) {
-        const bot = team && deps.person(person) ? representativeOf(person) : null;
+        const bot = ownBotOf(person);
         return bot ? { botId: bot.id, threadId: null, rows: [], anchor: null } : null;
       }
       const lines = new Map(store.messagesFor(at.threadId).map((message) => [message.id, message]));

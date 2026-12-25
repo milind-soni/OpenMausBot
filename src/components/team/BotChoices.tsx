@@ -34,7 +34,7 @@ export function BotChoices({ bots, picked, onToggle, search }: { bots: readonly 
           onToggle(found[0].id);
           setQuery("");
         }} />
-      <div data-bot-choices="" className="mt-2 flex h-60 flex-col overflow-y-auto overscroll-contain">
+      <div data-bot-choices="" className="mt-2 flex h-66 flex-col overflow-y-auto overscroll-contain">
         {found.map((bot) => {
           const chosen = picked.has(bot.id);
           return (

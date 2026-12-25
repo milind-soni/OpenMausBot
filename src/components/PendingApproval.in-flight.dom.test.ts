@@ -4,9 +4,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Message } from "@/state/store";
 
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn() }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), team: false }));
 vi.mock("@/state/store-select", async (original) => ({ ...await original<typeof import("@/state/store-select")>(), useStoreDispatch: () => fixture.dispatch }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
+vi.mock("@/lib/team-shell", async (original) => ({ ...await original<typeof import("@/lib/team-shell")>(), useTeamShell: () => fixture.team }));
 
 import { ApprovalCard } from "./ApprovalCard";
 import { pendingApprovals, PendingApprovalActions, PendingApprovalPanel } from "./PendingApproval";
@@ -21,6 +22,7 @@ let container: HTMLDivElement, root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fixture.dispatch.mockReset();
+  fixture.team = false;
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
@@ -99,6 +101,28 @@ describe("a waiting approval", () => {
     expect(approve.disabled).toBe(false);
     await click(approve);
     expect(fixture.dispatch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a waiting approval in a team's own layout", () => {
+  const show = async (card: Partial<NonNullable<Message["card"]>>, asker?: Bot, extra: Partial<Message> = {}) => {
+    fixture.team = true;
+    const pending = pendingApprovals([{ ...message(card), ...extra }])[0]!;
+    await act(async () => root.render(createElement(PendingApprovalPanel, { pending, botName: bot.name, asker, count: 1, index: 0, actions: null })));
+    return { title: container.querySelector("[data-approval-title]")?.textContent, asker: container.querySelector("[data-ask-header]")?.textContent };
+  };
+  const send = { tool: "GMAIL_SEND_EMAIL", outboundRequest: { tool: "GMAIL_SEND_EMAIL", app: "Gmail", calls: [{ app: "Gmail", label: "Send email" }] } };
+
+  it("says what is asked once, as its title", async () => {
+    expect(await show({})).toEqual({ title: "Scout wants to run a command", asker: undefined });
+    expect(container.textContent).not.toContain("Approval required");
+    expect(container.textContent).toContain("git push");
+  });
+
+  it("names who asks in a chat with more than one bot, unless the title does", async () => {
+    expect(await show({}, bot)).toEqual({ title: "Scout wants to run a command", asker: undefined });
+    expect(await show(send, bot)).toEqual({ title: "Send to Gmail?", asker: "Scout" });
+    expect(await show(send)).toEqual({ title: "Send to Gmail?", asker: undefined });
   });
 });
 

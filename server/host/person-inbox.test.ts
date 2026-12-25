@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { Notification } from "../../shared/notification.ts";
-import { ADA, key, BEN, CLEO, session, teamInbox } from "../testing/team-inbox-fixture.ts";
+import { ADA, key, BEN, CARL, CLEO, session, teamInbox } from "../testing/team-inbox-fixture.ts";
 import { PERSON_INBOX_FILE } from "./person-inbox.ts";
 
 const fixtures: Array<ReturnType<typeof teamInbox>> = [];
@@ -319,6 +319,16 @@ describe("the inbox as its panel lists it", () => {
     return asked;
   };
   const tabs = (f: ReturnType<typeof fixture>) => Object.fromEntries((f.team.inbox.view(key(BEN.email))?.rows ?? []).map((row) => [row.text, row.tab]));
+
+  it("is there at a teammate's first look, with a MausBot made once for whoever has none, and never for someone who left", () => {
+    const f = fixture({ noChiefFor: [BEN.email], makesOwnBots: true });
+    const made = f.bots.length;
+    const first = f.team.inbox.view(key(BEN.email));
+    expect(first).toEqual({ botId: `own-${BEN.email}`, threadId: null, rows: [], anchor: null });
+    expect(f.team.inbox.view(key(BEN.email))).toEqual(first);
+    expect(f.team.inbox.view(key(CARL.email))).toBeNull();
+    expect(f.bots).toHaveLength(made + 1);
+  });
 
   it("puts an open ask under Needs you, news under For your info, and what is settled or done under Done", () => {
     const f = fixture();
