@@ -8,7 +8,6 @@ import { ENTRY_PAGES } from "./shared/entry-pages.ts";
 import { DurationSequencer } from "./scripts/testing/duration-sequencer.ts";
 import { hostE2eOnly, portableE2eFiles } from "./scripts/testing/host-e2e.ts";
 import { hostTimeout } from "./server/testing/host-timeout.ts";
-import { testServersFromBundle } from "./server/testing/server-bundle.ts";
 
 // The About dialog's version, inlined at build time: the preload bridge is
 // absent in dev.
@@ -86,7 +85,7 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, ...(hostE2eOnly() ? portableE2eFiles(root, include) : []),
       ...(process.env.OMB_VITEST_SKIP ?? "").split(/\s+/).filter(Boolean)],
     setupFiles: ["server/testing/setup.ts", "src/testing/all-locales.ts"],
-    globalSetup: testServersFromBundle() ? ["server/testing/build-server-bundle.ts"] : [],
+    globalSetup: process.env.OMB_TEST_SERVER_BUNDLE === "1" ? ["server/testing/build-server-bundle.ts"] : [],
     // One file at a time by default: the suite spawns fake provider CLIs and real
     // harness servers, which a laptop feels. CI sets its runner's count (scripts/ci-scope.mjs).
     fileParallelism: workers > 1,

@@ -3,16 +3,17 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach } from "vitest";
+import { afterAll, afterEach, inject } from "vitest";
 
 import { removeTempDir } from "./cleanup.ts";
 import { noHostContainerEnv } from "./container-env.ts";
-import { startTestServersFromBundle, testServersFromBundle } from "./server-bundle.ts";
+import { startTestServersFromBundle } from "./server-bundle.ts";
 
 // Every server and fake CLI a test starts compiles the same TypeScript again; a cache shared by all of a run's workers
 // keeps the compiled code (keyed by its source, so a changed file or a clock hook's rewrite compiles afresh).
 process.env.NODE_COMPILE_CACHE ??= join(tmpdir(), "omb-node-compile-cache");
-if (testServersFromBundle()) startTestServersFromBundle();
+const serverBundle = inject("serverBundle");
+if (serverBundle) startTestServersFromBundle(serverBundle);
 const home = mkdtempSync(join(tmpdir(), "omb-test-home-"));
 process.env.HOME = home;
 process.env.USERPROFILE = home;

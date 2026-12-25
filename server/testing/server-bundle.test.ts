@@ -7,10 +7,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { removeTempDir } from "./cleanup.ts";
-import { bundledServerArgs, TEST_BUNDLE } from "./server-bundle.ts";
+import { bundledServerArgs } from "./server-bundle.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SOURCE = join(ROOT, "server", "index.ts");
+const BUNDLE = join(ROOT, "dist-server-tests-1", "index.js");
 
 describe("the server a test starts from the bundle", () => {
   const dir = mkdtempSync(join(tmpdir(), "omb-server-bundle-"));
@@ -22,8 +23,8 @@ describe("the server a test starts from the bundle", () => {
 
   it("replaces the entry point and leaves every other argument", () => {
     const quiet = prelude("quiet.mjs", "globalThis.ready = true;");
-    expect(bundledServerArgs(["--experimental-strip-types", "--import", quiet, SOURCE, "--port", "0"]))
-      .toEqual(["--experimental-strip-types", "--import", quiet, TEST_BUNDLE, "--port", "0"]);
+    expect(bundledServerArgs(BUNDLE, ["--experimental-strip-types", "--import", quiet, SOURCE, "--port", "0"]))
+      .toEqual(["--experimental-strip-types", "--import", quiet, BUNDLE, "--port", "0"]);
   });
 
   const clock = prelude("clock.mjs", 'import { registerHooks } from "node:module";');
@@ -32,18 +33,18 @@ describe("the server a test starts from the bundle", () => {
 
   it("keeps the sources for a prelude that rewrites one of the server's modules, imports one, or cannot be read", () => {
     for (const hook of [clock, fileURLToPath(clock), inline, patch, join(dir, "missing.mjs")]) {
-      for (const args of [["--import", hook, SOURCE], [`--import=${hook}`, SOURCE], ["-r", hook, SOURCE]]) expect(bundledServerArgs(args)).toEqual(args);
+      for (const args of [["--import", hook, SOURCE], [`--import=${hook}`, SOURCE], ["-r", hook, SOURCE]]) expect(bundledServerArgs(BUNDLE, args)).toEqual(args);
     }
   });
 
   it("reads the preludes in NODE_OPTIONS too", () => {
-    expect(bundledServerArgs([SOURCE], `--max-old-space-size=900 --import=${inline}`)).toEqual([SOURCE]);
-    expect(bundledServerArgs([SOURCE], `--import ${clock}`)).toEqual([SOURCE]);
-    expect(bundledServerArgs([SOURCE], "--max-old-space-size=900")).toEqual([TEST_BUNDLE]);
+    expect(bundledServerArgs(BUNDLE, [SOURCE], `--max-old-space-size=900 --import=${inline}`)).toEqual([SOURCE]);
+    expect(bundledServerArgs(BUNDLE, [SOURCE], `--import ${clock}`)).toEqual([SOURCE]);
+    expect(bundledServerArgs(BUNDLE, [SOURCE], "--max-old-space-size=900")).toEqual([BUNDLE]);
   });
 
   it("leaves a process that is not the server alone", () => {
     const args = [join(ROOT, "server", "testing", "fake-claude-cli.ts"), SOURCE.replace("index.ts", "cli.ts")];
-    expect(bundledServerArgs(args)).toEqual(args);
+    expect(bundledServerArgs(BUNDLE, args)).toEqual(args);
   });
 });

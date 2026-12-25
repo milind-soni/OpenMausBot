@@ -9,10 +9,13 @@ import { fileURLToPath } from "node:url";
 
 const REPOSITORY = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SOURCE = join(REPOSITORY, "server", "index.ts");
-/** Built by build-server-bundle.ts, in a folder nothing packages. */
-export const TEST_BUNDLE = join(REPOSITORY, "dist-server-tests", "index.js");
 
-export const testServersFromBundle = () => process.env.OMB_TEST_SERVER_BUNDLE === "1";
+declare module "vitest" {
+  interface ProvidedContext {
+    /** This run's own bundle (build-server-bundle.ts); absent where tests start the sources. */
+    serverBundle?: string;
+  }
+}
 
 const PRELUDE = /^(?:--import|--require|-r)(?:=(.*))?$/;
 
@@ -36,18 +39,18 @@ function needsSources(prelude: string): boolean {
 }
 
 /** The arguments of a process a test starts, the server's entry point replaced by the bundle's where that is the same server. */
-export function bundledServerArgs(args: readonly string[], nodeOptions = ""): readonly string[] {
+export function bundledServerArgs(bundle: string, args: readonly string[], nodeOptions = ""): readonly string[] {
   const entry = args.indexOf(SOURCE);
   if (entry === -1) return args;
   const preludes = [...preludesOf(args.slice(0, entry)), ...preludesOf(nodeOptions.split(/\s+/))];
-  return preludes.some(needsSources) ? args : args.with(entry, TEST_BUNDLE);
+  return preludes.some(needsSources) ? args : args.with(entry, bundle);
 }
 
-export function startTestServersFromBundle(): void {
+export function startTestServersFromBundle(bundle: string): void {
   const { spawn } = childProcess;
   childProcess.spawn = ((command: string, args: unknown, options?: SpawnOptions) =>
     Reflect.apply(spawn, childProcess, [
-      command, Array.isArray(args) ? bundledServerArgs(args, (options?.env ?? process.env).NODE_OPTIONS) : args, options,
+      command, Array.isArray(args) ? bundledServerArgs(bundle, args, (options?.env ?? process.env).NODE_OPTIONS) : args, options,
     ])) as typeof spawn;
   syncBuiltinESMExports();
 }
