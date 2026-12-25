@@ -6159,12 +6159,12 @@ const usageTrace = createTraceRecorder({ dataDir: DATA_DIR }); bus.subscribe((ev
 bus.subscribe(createSubagentMessages(store, { repairInterrupted: true, ignore: shouldIgnoreProviderEvent, requestMessageId: (event) => outputRequestMessageId(event.threadId, event.turnId) }).onEvent);
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
-  const eventBotId = store.botByThread(event.threadId)?.id ?? groupSpeakers.get(event.threadId)?.botId, localVmTarget = localVmThreadTargets.get(event.threadId);
+  const roomSpeaker = groupSpeakers.get(event.threadId), threadBotId = roomSpeaker ? undefined : store.botByThread(event.threadId)?.id, eventBotId = threadBotId ?? roomSpeaker?.botId, localVmTarget = localVmThreadTargets.get(event.threadId);
   if (localVmTarget) {
     localVmLeaseFor(localVmTarget).touch(event.threadId);
     localVmIdleFor(localVmTarget).touch();
   }
-  if (event.type === "turn.completed" && !store.botByThread(event.threadId)) {
+  if (event.type === "turn.completed" && !threadBotId) {
     releaseLocalVmThread(event.threadId);
   }
   const ambiguousCoordinatorText = !event.turnId && goalTurns.count(event.threadId) > 1;
@@ -6222,8 +6222,8 @@ bus.subscribe((event: RuntimeEvent) => {
   }
   if (event.type === "turn.completed") { const note = runComputers.turnEnded(event.threadId, event.ok); if (note) store.appendMessage(event.threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${note}`, ok: true } }); } const routineRun = privateImageEvent ? null : (routines?.handleRuntimeEvent(withHeldReason(event)) ?? null);
   const replayed = savedSteps.dispatch.answering(event); const turnEngine = runningTurnEngines.get(event.threadId)?.instanceId; limitClock.noteRuntimeEvent(replayed || runsOnOwnSubscription(turnEngine) ? undefined : turnEngine, event);
-  const ownerBot = store.botByThread(event.threadId); // A quick route's model is the one this turn ran on, so its holds and its working turns are that model's.
-  const bot = ownerBot ? botForThread(ownerBot.id, event.threadId) ?? undefined : undefined; if (bot && !replayed) { const { modelSelection } = quotaTurn(event.threadId, bot); limitTakeover.noteRuntimeEvent(bot.id, runsOnOwnSubscription(turnEngine ?? modelSelection.instanceId) ? undefined : { ...modelSelection, model: quickFallback.routedModel(event.threadId) ?? modelSelection.model }, event); }
+  // A quick route's model is the one this turn ran on, so its holds and its working turns are that model's.
+  const bot = threadBotId ? botForThread(threadBotId, event.threadId) ?? undefined : undefined; if (bot && !replayed) { const { modelSelection } = quotaTurn(event.threadId, bot); limitTakeover.noteRuntimeEvent(bot.id, runsOnOwnSubscription(turnEngine ?? modelSelection.instanceId) ? undefined : { ...modelSelection, model: quickFallback.routedModel(event.threadId) ?? modelSelection.model }, event); }
   const group = bot ? undefined : store.groupByThread(event.threadId);
   if (!bot && !group) return;
   const speaker = group ? groupSpeakers.get(event.threadId) : undefined;
