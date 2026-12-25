@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
 // The repository's own import graph, read from the source text with no dependencies (ci-scope runs it before
@@ -15,7 +15,11 @@ export const CODE = /\.[cm]?[jt]sx?$/;
 export function importGraph(root, { types = false, specifiers } = {}) {
   const IMPORT = importPattern(types);
   const toRelative = (file) => relative(root, file).split("\\").join("/");
-  const isFile = (path) => existsSync(path) && statSync(path).isFile();
+  const known = new Map();
+  const isFile = (path) => {
+    if (!known.has(path)) known.set(path, statSync(path, { throwIfNoEntry: false })?.isFile() === true);
+    return known.get(path);
+  };
 
   function resolveImport(from, specifier) {
     const base = (specifier.startsWith("@/") ? join(root, "src", specifier.slice(2)) : specifier.startsWith(".") ? resolve(dirname(from), specifier) : null)
