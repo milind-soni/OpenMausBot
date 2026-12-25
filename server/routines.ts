@@ -37,7 +37,7 @@ import { attachmentPathsOf } from "./routine-attachments.ts"; import { cloneRout
 import { loadInstalledPackage, matchingRequestReceipt, rememberRequest } from "./routine-load.ts";
 import { applyHolds, holdCauses, type AppliedHolds } from "./routine-holds.ts";
 import { cancelUnfinishedRuns, interruptRunTurns } from "./routine-stops.ts"; import { refuseKeptComputer } from "./routine-computer.ts";
-import { sanitizeInput, turnOnOneConversation } from "./routine-input.ts"; import { dropRoutineBot, earliestLanePlan, occurrenceRoutineId, freeLaneBots, lanesPaused, occurrenceRow, onLane, routineBots, updatedRoutineBots } from "./routine-lanes.ts";
+import { sanitizeInput, turnOnOneConversation } from "./routine-input.ts"; import { dropRoutineBot, earliestLanePlan, occurrenceRoutineId, freeLaneBots, lanesPaused, laneBusy, occurrenceRow, onLane, routineBots, updatedRoutineBots } from "./routine-lanes.ts"; import { BehindBusy } from "./routine-behind-busy.ts";
 import { applyCheckResult, codedLine, keptRunOutput, nothingNewLine, routineLine, runLineFields, type RoutineLine, type RoutineLineCodes, type RoutineTroubleCode } from "./routine-lines.ts";
 import { checkHold, CHECK_BOOT_HOLD_MS, codeFirst, recordCheckRun, type CheckHold } from "./routine-check-pacing.ts";
 import type { RoutineScriptInput } from "./routine-script.ts";
@@ -285,7 +285,7 @@ export class RoutineManager {
   /** Saves are refused while unreadable, so an empty state never overwrites the file; malformedAttachments: a saved list failed to load, so no clear may trust attachmentPaths(). */
   private unreadable = false; private malformedAttachments = false; private noStartOffsChecked = false; private oneConversationDefaulted = false; private turnedBackOn: Routine[] = [];
   private readonly clock = new RunClock(); private readonly slowStops = new SlowStops(() => this.now(), (threadId, state) => this.stopChanged(threadId, state));
-  private frozenPending = false;
+  private frozenPending = false; private readonly behindBusy = new BehindBusy((waiting) => this.runs.some((run) => waiting.has(run.id) && run.status === "queued" && this.targetState(run) !== "busy" && !this.laneBusy(run)), () => this.timer?.poke());
   private readonly bootedAt: number;
   private readonly checking = new Set<string>(); private readonly progress = new RunProgressSave(() => this.file, () => this.save()); private readonly gate = createRunGate<RoutineRun>((run, signal) => this.options.prepareRun?.(cloneRun(run), signal) ?? null, () => this.tickInBackground());
   private readonly ledger: Occurrences; private readonly watch: RunWatch; private passedAt = -Infinity;
@@ -920,8 +920,9 @@ export class RoutineManager {
       next: () => this.unreadable ? this.now() + UNREADABLE_RETRY_MS : earliest(schedulerDueOf(this.routines, this.runs, this.now(), this.bootedAt + CHECK_BOOT_HOLD_MS, (routine) => this.targetMissing(routine)), this.ledger.beatDueAt(), this.watch.dueAt(this.runs, this.now())) });
   }
 
+  botChanged(): void { this.behindBusy.look(); }
   stop() {
-    this.timer?.stop(); this.timer = null;
+    this.timer?.stop(); this.timer = null; this.behindBusy.stop();
     try { this.progress.flush(); } catch (error) { console.error("routines: could not save run progress", error); }
   }
 
@@ -1050,7 +1051,7 @@ export class RoutineManager {
       for (const { id, hold } of checks) this.runChecks(id, hold).catch((error) => console.error(`routines: the checks of ${id} failed`, error));
 
       // Oldest first, by id: a rollback across awaits can replace the run objects, and the array with them.
-      let indexed: RoutineRun[] | null = null, byId = new Map<string, RoutineRun>();
+      this.behindBusy.clear(); let indexed: RoutineRun[] | null = null, byId = new Map<string, RoutineRun>();
       for (const id of this.runs.map((run) => run.id)) {
         if (this.closing) return; openSaves();
         if (indexed !== this.runs) [indexed, byId] = [this.runs, new Map(this.runs.map((run) => [run.id, run]))];
@@ -1088,11 +1089,9 @@ export class RoutineManager {
           this.runChecks(checked.id, run.event ? undefined : checkHold(this.runs, checked, now, run.id), run.id).catch((error) => console.error(`routines: the checks of ${checked.id} failed`, error));
           continue;
         } else if (spentArgs) { this.failRun(run, spentArgs); continue; }
-        const mine = (other: RoutineRun) => owner ? onLane(other, owner, run.botId) : other.routineId === run.routineId, held = (triggerSource === "schedule" || run.sameConversation) && this.runs.some(other =>
-          other.id !== run.id && mine(other) && (["running", "waiting"].includes(other.status) || this.options.turnLive?.(other) === true)) ||
-          this.runs.some((other) => mine(other) && this.slowStops.holds(other.threadId));
-        const state = held ? "busy" : this.targetState(run);
+        const held = this.laneBusy(run, owner), state = held ? "busy" : this.targetState(run);
         if (state === "busy") {
+          this.behindBusy.add(run.id);
           if (run.deferredAt == null) {
             run.deferredAt = now;
             this.save(); this.emitRun(run);
@@ -1414,6 +1413,7 @@ export class RoutineManager {
   private targetMissing(target: Pick<RoutineRun, "target" | "groupId" | "botId">): boolean {
     return target.target === "bot" && this.options.botPresent ? !this.options.botPresent(target.botId) : this.targetState(target) === "missing";
   }
+  private laneBusy(run: RoutineRun, owner = this.routines.find((routine) => routine.id === run.routineId)): boolean { return laneBusy(run, owner, this.runs, this.options.turnLive, (threadId) => this.slowStops.holds(threadId)); }
   private targetState(target: Pick<RoutineRun, "target" | "groupId" | "botId">): "ready" | "busy" | "missing" {
     if (target.target !== "bot") return this.options.goalState?.(target.groupId, target.botId, target.target) ?? "missing"; return this.options.botState(target.botId);
   }
