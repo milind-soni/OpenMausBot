@@ -58,7 +58,7 @@ globalThis.fetch = async () => {
 };
 const companion = await import("./companion.mjs");
 
-const source = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+const source = readFileSync(new URL("./main.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const part = (from, to) => {
   const start = source.indexOf(from);
   const end = source.indexOf(to, start);
