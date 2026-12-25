@@ -59,9 +59,10 @@ export function installRoomSpeech({ ipcMain, speech, enrolledMac, pairing = () =
       approve: paired ? call => paired.approveSpeech?.(call) : enrolledMac ? async (call, fetch) => {
         // Security: only a Cloud of the account signed in to this app may say its owner needs no approved Mac. Any other
         // server could say it too, so it is never asked.
+        const ownPage = ownCloudPage(source);
         let ownCloud = null;
         try {
-          if (ownCloudPage(source)) ownCloud = await readOwnCloudApproval(origin, call, fetch);
+          if (ownPage) ownCloud = await readOwnCloudApproval(origin, call, fetch);
         } catch {
           session.stop("connection");
           return null;
