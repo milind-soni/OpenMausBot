@@ -49,4 +49,12 @@ describe("phone web app installation assets", () => {
     expect(viewport).toContain("viewport-fit=cover");
     expect(viewport).not.toMatch(/user-scalable=no|maximum-scale=1/);
   });
+
+  it("keeps the tab icon a small PNG, since every browser downloads it on a cold load", () => {
+    const icon = head.querySelector('link[rel="icon"]');
+    expect(icon?.getAttribute("type")).toBe("image/png");
+    const png = readFileSync(new URL(`public${icon?.getAttribute("href")}`, root));
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([128, 128]);
+    expect(png.length).toBeLessThan(20_000);
+  });
 });
