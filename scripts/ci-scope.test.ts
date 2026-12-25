@@ -74,7 +74,7 @@ const everything = (oses: string[]) => ({ jobs: SELECTABLE_JOBS, vitest_os: oses
 const staticOnly = (oses: string[], build: boolean) => ({ jobs: build ? ["build"] : [], vitest_os: oses, packaged_server_os: packaged(oses), vitest_matrix: vitestMatrix(oses) });
 /** What a push to main and a merge group run: Linux's and Windows' shards, the macOS smokes and the short Linux checks. */
 const MAIN_JOBS = ["build", "vitest", "behavior-evals", "packaged-server", "electron-smokes", "foss", "control-plane", "ui-smoke", "browser-identity"];
-const mainLane = () => ({ jobs: MAIN_JOBS, vitest_os: MAIN, packaged_server_os: MAIN, vitest_matrix: vitestMatrix(MAIN) });
+const mainLane = (oses = MAIN) => ({ jobs: MAIN_JOBS, vitest_os: oses, packaged_server_os: oses, vitest_matrix: vitestMatrix(oses) });
 /** What a pull request runs in a fixture repository, which has no test files: a change that runs Linux runs only the
  * tests it reaches (none there) and the subsets its language packs add. */
 function prRun(files: string[], oses: string[]) {
@@ -84,7 +84,7 @@ function prRun(files: string[], oses: string[]) {
   return { ...ciOutputs({ ...scope, checks: [...new Set([...scope.checks, ...prAffectedChecks(files)])].sort() }, oses, { lane: "pr", only: [] }), ...pointer };
 }
 /** Main's lane for a push that changes nothing the control-plane checks or the broker deploy read. */
-const mainLaneNoDeploy = () => ({ ...mainLane(), jobs: MAIN_JOBS.filter((job) => job !== "control-plane") });
+const mainLaneNoDeploy = (oses = MAIN) => ({ ...mainLane(oses), jobs: MAIN_JOBS.filter((job) => job !== "control-plane") });
 
 describe("vitest matrix", () => {
   it("gives Linux and Windows eight shards each and macOS four, and only Linux every e2e file", () => {
@@ -724,7 +724,7 @@ describe("Windows on a pull request", () => {
     // The desktop app's other code, a workflow the Windows jobs do not run, the macOS smokes and a package.json alone.
     "electron/main.mjs", "electron/chrome-rail.d.mts", ".github/workflows/package-win.yml", "scripts/smoke-approval-modes.cjs",
     "scripts/prepare-android-tools.mjs", "scripts/ci-import-graph.mjs", "package.json", "scripts/ci-scope.mjs",
-  ])("waits for main for %s alone", (file) => {
+  ])("waits for the night for %s alone", (file) => {
     expect(reason([file])).toBeNull();
   });
 
@@ -733,7 +733,7 @@ describe("Windows on a pull request", () => {
   it.each([
     ['+      "server/new-team.e2e.test.ts",'], ['-      "server/gone.e2e.test.ts",'], ['+    "scripts/testing/a-ui.e2e.test.ts", "scripts/testing/b-ui.e2e.test.ts",'],
     ["+  // The renderer's journeys"], ["+"],
-  ])("waits for main for a line of scripts/ci-scope.mjs that only lists files: %j", (line) => {
+  ])("waits for the night for a line of scripts/ci-scope.mjs that only lists files: %j", (line) => {
     expect(selection(line)).toBeNull();
   });
 
@@ -1063,7 +1063,7 @@ describe("CI scope CLI", () => {
     const { output, stderr } = run(directory, "pull_request", {
       pull_request: { base: { sha: base }, head: { sha: git("rev-parse", "HEAD") } },
     });
-    // A server change that cannot break Windows first: its Windows jobs wait for main, and Linux runs what it reaches
+    // A server change that cannot break Windows first: its Windows jobs wait for the night, and Linux runs what it reaches
     // (here, in a repository without tests, nothing but the docs tests a rename to docs/ adds).
     expect(output).toEqual(prRun(change === "delete" ? [source] : [source, "docs/renamed.md"], LINUX));
     expect(output.jobs).toEqual(change === "delete" ? SERVER_JOBS.filter((job) => job !== "vitest") : SERVER_JOBS);
@@ -1292,7 +1292,7 @@ describe("CI scope CLI on a push to main", () => {
     const { directory, before, after } = pushFixture(change);
     const api = await fakeRunsApi({ [before]: runs });
     try {
-      expect((await runPush(directory, { before, after }, github(api))).output).toEqual(mainLaneNoDeploy());
+      expect((await runPush(directory, { before, after }, github(api))).output).toEqual(mainLaneNoDeploy(LINUX));
     } finally {
       await api.close();
     }
@@ -1321,7 +1321,7 @@ describe("CI scope CLI on a push to main", () => {
     const api = await fakeRunsApi({ [after]: [{ id: 78, event: "merge_group", status: "completed", conclusion: "failure" }] }, { 78: gateJobs });
     try {
       const { output, stderr } = await runPush(directory, { before, after }, github(api));
-      expect(output).toEqual(mainLaneNoDeploy());
+      expect(output).toEqual(mainLaneNoDeploy(LINUX));
       expect(stderr).toBe("");
       expect(api.requests).toEqual([runsOf(after), "GET /repos/o/r/actions/runs/78/jobs?per_page=100 Bearer t"]);
     } finally {
@@ -1338,7 +1338,7 @@ describe("CI scope CLI on a push to main", () => {
     const api = await fakeRunsApi({ [before]: runs });
     try {
       const { output, stderr } = await runPush(directory, { before, after }, github(api));
-      expect(output).toEqual(mainLane());
+      expect(output).toEqual(mainLane(LINUX));
       expect(stderr).toContain("has no CI run of its own");
     } finally {
       await api.close();
@@ -1361,9 +1361,24 @@ describe("CI scope CLI on a push to main", () => {
     const api = await fakeRunsApi({ [before]: green });
     try {
       const { output, stderr } = await runPush(directory, { before, after }, github(api));
-      expect(output).toEqual(lane());
+      expect(output).toEqual(lane(LINUX));
       expect(stderr).toBe("");
       expect(api.requests).toEqual([runsOf(after)]);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it.each([
+    ["a changed line of Windows code", (directory: string) => writeFileSync(join(directory, "server/index.ts"), 'if (process.platform === "win32") stop();\n'), "the changed line"],
+    ["a file named for Windows", (directory: string) => writeFileSync(join(directory, "server/win32-paths.ts"), "export {};\n"), "server/win32-paths.ts"],
+  ])("runs the Windows jobs for %s, and says why", async (_, change, why) => {
+    const { directory, before, after } = pushFixture(change);
+    const api = await fakeRunsApi({ [before]: green });
+    try {
+      const { output, stdout } = await runPush(directory, { before, after }, github(api));
+      expect(output).toEqual(mainLaneNoDeploy());
+      expect(stdout).toContain(`CI scope: Windows runs for ${why}`);
     } finally {
       await api.close();
     }
@@ -1401,12 +1416,12 @@ describe("CI scope CLI on a push to main", () => {
 
     it.each([["cloudflare/composio-broker/src/index.ts"], ["cloudflare/control-plane/src/index.ts"], ["shared/link.ts"], ["pnpm-lock.yaml"]])(
       "run on main for a change to %s, which they build from", async (file) => {
-        expect((await pushChanging(file)).output).toEqual(mainLane());
+        expect((await pushChanging(file)).output).toEqual(mainLane(file === "pnpm-lock.yaml" ? MAIN : LINUX));
       });
 
     it("wait for the nightly run when a push changes nothing they read", async () => {
       const { output, stdout } = await pushChanging(null);
-      expect(output).toEqual(mainLaneNoDeploy());
+      expect(output).toEqual(mainLaneNoDeploy(LINUX));
       expect(stdout).toContain("wait for the nightly run");
     });
   });

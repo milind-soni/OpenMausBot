@@ -101,13 +101,13 @@ sets (`laneOf` in `scripts/ci-scope.mjs`):
 | Event | Lane | What runs |
 | --- | --- | --- |
 | `pull_request` | its areas | the table above, with the Linux tests its change reaches (Affected tests below), and Windows jobs, in four shards, only for a change that can break Windows (Windows below) |
-| `push` to main, `merge_group` | main | static (lint and the CI checks), the build, the eight Linux and eight Windows shards with the Electron node tests, every test file, the macOS smokes job, behavior evals, the Linux and Windows packaged server smokes, the open-source edition, the renderer smoke and Linux and Windows browser identity; the control plane and the broker deploy when the push changes what they read (below) |
+| `push` to main, `merge_group` | main | static (lint and the CI checks), the build, the eight Linux shards with the Electron node tests, every test file, and the eight Windows shards (on a push, with the other Windows jobs, only for a change that can break Windows first), the macOS smokes job, behavior evals, the Linux and Windows packaged server smokes, the open-source edition, the renderer smoke and Linux and Windows browser identity; the control plane and the broker deploy when the push changes what they read (below) |
 | `schedule` (nightly, 21:17 UTC), `workflow_dispatch` (manual runs, the release branch's CI that `prepare-release.yml` starts, and the release lane) | full | every job on every platform: also the Windows and macOS shards, the Windows packaged server and Windows CUA smokes, Windows and macOS browser identity, the browser driver on all three, the Linux package and the Linux ARM64 installer |
 
 The main lane runs Linux, Windows and one macOS job. The macOS shards, the
 Windows CUA smoke and every smoke that needs a second macOS runner wait for
 the night or a release. A change that breaks only Windows shows up in its own
-PR when it can (Windows below), and otherwise in main's run after it merges; a
+PR when it can (Windows below), and otherwise in the nightly run; a
 change that breaks only macOS shows up in the nightly run or in the release
 lane, which only an emergency `ship_without_ci` release skips.
 
@@ -311,8 +311,10 @@ its change can break Windows first
   nearly all of them a list, and each ran Windows for it.
 
 The static job's log says which one (`CI scope: Windows runs for …`). Every
-other PR leaves Windows to main's push run after it merges, the nightly run and
-the release lane. Over October 2026's last 300 merges this ran Windows on 37%
+other PR, and its push to main after it merges, leaves Windows to the nightly run
+and the release lane. Of main's 150 newest red runs on December 25 2026, 36 were
+red on Windows alone for a change this rule leaves to the night, so a red nightly
+run can name any of that day's merges. Over October 2026's last 300 merges this ran Windows on 37%
 of PRs instead of 81%. Of 61 PR runs on December 5-6 2026 it ran Windows on 14;
 the narrower paths and lines of December 2026 leave four of those to main (a
 desktop module and a `.d.mts` with no Windows code, a macOS-only smoke, and

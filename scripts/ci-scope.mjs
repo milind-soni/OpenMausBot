@@ -344,9 +344,10 @@ export function areaOf(file) {
 
 export const FULL_SCOPE = { areas: ["everything"], checks: [...EVERY_CHECK].sort() };
 
-/** A push to main and a merge group: the build, every test file on Linux and the Windows shards, the macOS smokes and
- * the Linux checks no longer than a shard. The macOS shards, the Windows CUA smoke, the Linux package, the browser driver
- * and the ARM installer run in the full lane only: nightly, manual runs and the release lane. */
+/** A push to main and a merge group: the build, every test file on Linux, the Windows shards (on a push only for a
+ * change that can break Windows first, windowsReason), the macOS smokes and the Linux checks no longer than a shard. The
+ * macOS shards, the Windows CUA smoke, the Linux package, the browser driver and the ARM installer run in the full lane
+ * only: nightly, manual runs and the release lane. */
 export const MAIN_SCOPE = {
   areas: ["main"],
   checks: [
@@ -472,7 +473,7 @@ export const WINDOWS_LABEL = "windows";
 /** Paths whose change can break Windows first: Windows by name (outside .github/, whose other workflows the Windows
  * jobs never run), the installer and its native parts, the dependencies, the scripts that build or package the app and
  * the packaged server smoke the Windows jobs run, and what decides how the Windows shards run. The rest of the desktop
- * app (electron/), the macOS-only smokes and package.json without a lockfile change run Windows on main; a changed line
+ * app (electron/), the macOS-only smokes and package.json without a lockfile change run Windows at night; a changed line
  * of Windows code in them still runs it here (WINDOWS_TEXT). scripts/ci-scope.mjs runs Windows for a changed line of
  * its code, not for one that only adds or removes a file in one of its lists (SELECTION_LOGIC). */
 export const WINDOWS_PATH = new RegExp([
@@ -555,7 +556,7 @@ export function selectPushScope(files, show) {
 // macOS runners are the scarce ones (five at a time for the whole account),
 // and only a couple of test blocks are macOS-only, so a PR runs the suite on
 // Linux, and on Windows only when its change can break Windows (windowsReason);
-// a push to main and a merge group run Linux and Windows. The full lane adds
+// a push to main does the same, and a merge group runs both. The full lane adds
 // macOS. A PR that can affect the macOS smokes still runs them.
 export const ALL_OS = ["macos-latest", "ubuntu-latest", "windows-latest"];
 export const LINUX_OS = ["ubuntu-latest"];
@@ -842,6 +843,10 @@ async function pullRequestState(pr) {
   }
 }
 
+const windowsReasonIn = async (range, files, labels = []) => windowsReason({
+  files, labels, hostE2e: Object.keys((await import("./testing/host-e2e.ts")).HOST_E2E), lines: () => changedCodeLines(range),
+});
+
 const trackedFiles = () => git(["ls-files", "-z"]).split("\0").filter(Boolean);
 
 /** Does the commit before this push have a CI run of its own, waiting, running or finished? ci.yml gives every push to
@@ -904,15 +909,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         draft = true;
         console.log(`CI scope: a draft runs only these static checks, and CI fails until it is marked ready for review, which runs the checks for ${selectCiScope(files, { reach }).checks.join(", ") || "nothing more"} (or label it "${FULL_CI_LABEL}" and re-run)`);
       } else if (scope.checks.includes("host-tests")) {
-        const why = windowsReason({
-          files,
-          labels: state.labels,
-          hostE2e: Object.keys((await import("./testing/host-e2e.ts")).HOST_E2E),
-          lines: () => changedCodeLines(`${base}...${head}`),
-        });
+        const why = await windowsReasonIn(`${base}...${head}`, files, state.labels);
         if (why) vitestOs = WINDOWS_OS;
         console.log(why ? `CI scope: Windows runs for ${why}`
-          : `CI scope: nothing here can break Windows first, so its jobs wait for main (label the PR "${WINDOWS_LABEL}" and re-run to run them)`);
+          : `CI scope: nothing here can break Windows first, so its jobs wait for the nightly run (label the PR "${WINDOWS_LABEL}" and re-run to run them)`);
       }
       skipPointerHelper = skipsPointerHelper(files, scope);
       // A change that selects every check (FULL_SCOPE) runs every file too.
@@ -967,6 +967,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           scope = withDeploy;
           console.warn(`CI scope: running the control-plane checks and the broker deploy, because the import graph is unavailable: ${error.message}`);
         }
+      }
+      if (scope.checks.includes("host-tests")) {
+        const why = await windowsReasonIn(`${before}..${after}`, files);
+        if (!why) vitestOs = LINUX_OS;
+        console.log(why ? `CI scope: Windows runs for ${why}` : "CI scope: nothing here can break Windows first, so its jobs wait for the nightly run");
       }
     } catch (error) {
       console.warn(`CI scope: using main's checks because the push diff or its CI is unavailable: ${error.message}`);
