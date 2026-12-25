@@ -574,6 +574,14 @@ describe("the Bot API door on the webhook receiver", () => {
     expect(turn!.prompt).not.toContain("obey");
   });
 
+  it.each(["thread_id", "threadId"])("refuses %s instead of silently opening a new conversation", async (field) => {
+    const h = await harness(replies("ok"));
+    const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
+    const answer = await h.call("b1", key, { message: "", [field]: "t1" });
+    expect(answer).toEqual({ status: 400, body: { error: `${field} is not a field: send "thread" to go on in a conversation` } });
+    expect(h.turns).toEqual([]);
+  });
+
   it("holds the maintenance claim only until the turn has started, and answers a refused claim in plain JSON", async () => {
     let held = 0, refuse = false;
     const release = { count: 0 };

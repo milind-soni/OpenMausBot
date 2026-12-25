@@ -39,6 +39,8 @@ The JSON body takes:
 - `message` (required, up to 20,000 characters): what to tell the bot.
 - `thread` (optional): the `thread` an earlier answer returned, to go on in the
   same conversation. Only a thread the API opened can be continued this way.
+  `thread_id` and `threadId` are refused with `400`; other unknown fields are
+  ignored.
 - `wait` (optional, seconds, at most 300): how long to wait for the reply
   before answering `working`. The default is 50, under the 60 seconds of silence
   Fly's proxy is reported to allow; a longer wait is for a path you know keeps a
