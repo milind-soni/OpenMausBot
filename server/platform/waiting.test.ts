@@ -443,3 +443,58 @@ it("counts each user's messages a minute for themselves, also one another bot ha
   f.tick(60_000);
   await send("ann", "ann again");
 });
+
+it("wakes only the pages that follow an ended answer, also where another bot gave it", async () => {
+  const f = await fixture("north");
+  const stock = f.install("stock");
+  await stock.client.setSenders([f.id]);
+  /** What a page is told next, once it has caught up. */
+  const page = async (at: Pick<Fixture, "session">, subject: string) => {
+    const { id, user } = await at.session(subject);
+    const cursor = (await user.events()).events.at(-1)?.cursor ?? 0;
+    const next = user.events(cursor, { wait: 20 }).then(({ events }) => events.map(change => change.status), error => error.code);
+    return { id, next, quiet: () => Promise.race([next, new Promise(resolve => setTimeout(resolve, 300, "quiet"))]) };
+  };
+  const source = await f.send("ann", "ann 1");
+  f.finish();
+  await status(f, source).toBe("completed");
+  await f.send("bob", "bob 1");
+  await f.client.delegate({ target: stock.id, sourceRunId: source.id, instruction: "check" }, { idempotencyKey: "check" });
+  const pages = [await page(f, "ann"), await page(f, "ann")], bob = await page(f, "bob"), cy = await page(f, "cy");
+  const others = [await page(f, "dan"), await page(stock, "ann")];
+  for (const waiting of [...pages, bob, cy, ...others]) expect(await waiting.quiet()).toBe("quiet");
+
+  // The turn is over, and its thread is busy for a moment longer.
+  void f.host.messageEnded("stock", "message-3");
+  for (const waiting of pages) expect(await waiting.quiet()).toBe("quiet");
+  f.finish("stock");
+  for (const waiting of pages) expect(await waiting.next).toEqual(["completed"]);
+  for (const waiting of [bob, cy, ...others]) expect(await waiting.quiet()).toBe("quiet");
+
+  f.finish();
+  void f.host.messageEnded("bot", "message-2");
+  expect(await bob.next).toEqual(["completed"]);
+  await f.client.revokeSession(cy.id);
+  expect(await cy.next).toBe("unauthorized");
+  for (const waiting of others) expect(await waiting.quiet()).toBe("quiet");
+});
+
+it.each(["deleted", "disabled"])("tells the pages that follow a handed-over message at once when the bot that has it is %s", async how => {
+  const f = await fixture("north");
+  const stock = f.install("stock");
+  await stock.client.setSenders([f.id]);
+  const source = await f.send("ann", "ann 1");
+  f.finish();
+  await status(f, source).toBe("completed");
+  await f.client.delegate({ target: stock.id, sourceRunId: source.id, instruction: "check" }, { idempotencyKey: "check" });
+  const { user } = await f.session("ann");
+  const page = user.events((await user.events()).events.at(-1)!.cursor, { wait: 20 });
+  const soon = (ms: number) => Promise.race([page, new Promise(resolve => setTimeout(resolve, ms, "nothing yet"))]);
+  expect(await soon(300)).toBe("nothing yet");
+  if (how === "deleted") {
+    // The app stops the turn first, and the thread is still busy when the bot goes.
+    void f.host.messageEnded("stock", "message-2");
+    f.manager.removeForBot("stock");
+  } else f.host.configure("stock", "disable", "admin", "north");
+  expect(await soon(5_000)).toMatchObject({ events: [{ status: "failed" }] });
+});

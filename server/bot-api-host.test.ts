@@ -1068,6 +1068,21 @@ describe("a platform message while the bot's AI is being changed", () => {
   });
 });
 
+it("tells a page that waits for an answer at once that the bot could not start on it", async () => {
+  const h = await harness(() => {});
+  await h.app("POST", "/api/bots/b1/bot-api", { enabled: true });
+  const { key } = (await h.app("POST", "/api/bots/b1/bot-api/platform", { action: "enable" })).body;
+  const client = createPlatformClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token: key });
+  const { id } = await client.send({ subject: "ann", resource: "order", message: "Hello" }, { idempotencyKey: "first" });
+  const page = client.events((await client.events()).events.at(-1)!.cursor, { wait: 20 });
+  const soon = (ms: number) => Promise.race([page, new Promise((resolve) => setTimeout(resolve, ms, "nothing yet"))]);
+  expect(await soon(200)).toBe("nothing yet");
+  h.fake.bots.get("b1")!.tasks[0]!.busy = false;
+  h.turns[0]!.opts.onDispatchError("the engine is gone");
+  expect(await soon(5_000)).toMatchObject({ events: [{ runId: id, status: "failed" }] });
+  h.host.close();
+});
+
 it("settles the delegated caller exactly once without ending its parent turn", () => {
   const settle = vi.fn();
   const endTurn = vi.fn();

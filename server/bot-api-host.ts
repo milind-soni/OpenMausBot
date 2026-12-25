@@ -351,9 +351,9 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           finishCall(botId, threadId!, userMessage.id, owned, outcome);
           if (!bind) return;
           platform.turnEnded(botId, Date.now() - receivedAt);
-          platform.changed(botId);
+          void platform.messageEnded(botId, userMessage.id);
         },
-        onDispatchError: (message) => { dispatchError = message; markRunning(botId, threadId!, false); if (bind) platform.changed(botId); },
+        onDispatchError: (message) => { dispatchError = message; markRunning(botId, threadId!, false); if (bind) void platform.messageEnded(botId, userMessage.id); },
       });
     } catch (error) {
       markRunning(botId, threadId, false);

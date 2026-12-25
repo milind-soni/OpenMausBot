@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import type { Permission, Run, Scope, Session, Status } from "../../packages/mausbot-sdk/src/index.ts";
 import { hashBotApiKey as hash, BOT_API_MAX_MESSAGE_CHARS, type BotApiManager } from "../bot-api.ts";
@@ -31,6 +32,7 @@ const empty = z.strictObject({});
 const pathPattern = /^\/hooks\/platform\/v1\/([\w-]{1,128})(\/.*)$/;
 const runPath = /^\/runs\/([\w-]+)(?:\/(decision|cancel|claim|finish))?$/;
 const sessionPath = /^\/sessions\/([\w-]+)\/revoke$/;
+const LONGEST_POLL_S = 20;
 type Window = { start: number; count: number };
 type Grant = Session & { installation: string; generation: string; limit: Window };
 type Credential = NonNullable<ReturnType<BotApiManager["platform"]>>;
@@ -115,9 +117,9 @@ export function createPlatformHost(deps: PlatformDeps) {
   let storage: Journal | undefined;
   let closed = false;
   const watcherCounts = new Map<string, number>();
-  const watchers = new Set<(installation?: string, run?: Run) => void>();
-  function notify(installation: string, run?: Run) {
-    for (const wake of watchers) wake(installation, run);
+  const watchers = new Set<(installation?: string, changed?: Scope) => void>();
+  function notify(installation: string, changed?: Scope) {
+    for (const wake of watchers) wake(installation, changed);
   }
   // A request still in flight when the host closes must not reopen the journal and hold the workspace's files.
   const journal = () => {
@@ -169,7 +171,10 @@ export function createPlatformHost(deps: PlatformDeps) {
 
   manager.onPlatformRemoved = (bot, installation) => {
     invalidate(installation);
+    const senders = journal().senders(installation);
     journal().remove(bot);
+    // What they handed to this bot ends with it.
+    for (const sender of senders) notify(sender);
   };
   // The credentials are already revoked in bot-api.json, so a journal that can't record the hold still refuses them.
   manager.onPlatformHeld = (_bot, installation) => {
@@ -192,15 +197,38 @@ export function createPlatformHost(deps: PlatformDeps) {
         res.off("close", done);
         resolve();
       }
-      function wake(id?: string, run?: Run) {
+      function wake(id?: string, changed?: Scope) {
         if (id && installation !== id) return;
-        if (scope && run && (scope.subject !== run.subject || scope.resource !== run.resource)) return;
+        if (scope && changed && (scope.subject !== changed.subject || scope.resource !== changed.resource)) return;
         done();
       }
       const timer = setTimeout(done, ms);
       watchers.add(wake);
       res.once("close", done);
     });
+  }
+
+  /** The open run of a message this bot was given, at its own installation or the one that handed it over. A message has one run. */
+  function openRun(bot: string, messageId: string) {
+    const platform = closed ? undefined : manager.platform(bot);
+    for (const installation of platform ? [platform.id, ...journal().senders(platform.id)] : []) {
+      const entry = journal().active(installation).find(entry => entry.messageId === messageId);
+      if (entry) return { installation, entry };
+    }
+  }
+
+  /** Wakes only who follows this message's run. A thread stays busy a moment after its turn, and the run reads as running
+   * until then: looks again until it doesn't, for as long as any page waits before it asks again by itself. */
+  async function messageEnded(bot: string, messageId: string) {
+    try {
+      for (let waited = 0, pause = 20; waited < LONGEST_POLL_S * 1000; waited += pause, pause = Math.min(2 * pause, 1_000)) {
+        const found = openRun(bot, messageId);
+        if (!found) return;
+        const { installation, entry } = found;
+        if (!dispatching.has(entry.run.id) && deps.inspect(bot, entry.thread!, messageId).status !== "running") return notify(installation, entry.run);
+        await delay(pause, undefined, { ref: false });
+      }
+    } catch { console.error("Could not tell who follows a platform message that it ended"); }
   }
 
   /** Keys, sessions, waiting messages and new work stop; the journal and the tenant's place stay, and the same keys work
@@ -480,13 +508,13 @@ export function createPlatformHost(deps: PlatformDeps) {
         for (const [id, grant] of sessions) if (grant.installation === installation && grant.id === revoke[1]) {
           sessions.delete(id);
           waiting.endSession(grant.id);
+          notify(installation, grant);
         }
-        notify(installation);
         send({ revoked: true });
       } else if (!post && path === "/work") {
         permit();
         const after = z.coerce.number().int().nonnegative().optional().parse(url.searchParams.get("after") ?? undefined);
-        const wait = z.coerce.number().int().min(0).max(20).parse(url.searchParams.get("wait") ?? 0);
+        const wait = z.coerce.number().int().min(0).max(LONGEST_POLL_S).parse(url.searchParams.get("wait") ?? 0);
         stats.poll = at;
         const pending = () => db.work(installation).map(refresh).filter(run => run.status !== "expired");
         let runs = pending();
@@ -507,7 +535,7 @@ export function createPlatformHost(deps: PlatformDeps) {
         for (const entry of active) refresh(entry);
         if (path === "/events") {
           const after = z.coerce.number().int().nonnegative().parse(url.searchParams.get("after") ?? 0);
-          const wait = z.coerce.number().int().min(0).max(20).parse(url.searchParams.get("wait") ?? 0);
+          const wait = z.coerce.number().int().min(0).max(LONGEST_POLL_S).parse(url.searchParams.get("wait") ?? 0);
           let events = db.events(installation, after, scope);
           if (!events.length && wait > 0) {
             let deadline = Math.min(at + wait * 1000, session?.expiresAt ?? Infinity);
@@ -636,13 +664,7 @@ export function createPlatformHost(deps: PlatformDeps) {
       if (!closed && (storage || existsSync(join(deps.home, "platform-v1", "runs.db")))) journal().remove(bot);
     },
     turnEnded: waiting.turnEnded,
-    changed(bot: string) {
-      const platform = manager.platform(bot);
-      if (platform) {
-        notify(platform.id);
-        if (watchers.size && storage) for (const id of storage.senders(platform.id)) notify(id);
-      }
-    },
+    messageEnded,
     close() {
       closed = true;
       waiting.close();

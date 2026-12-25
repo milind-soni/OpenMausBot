@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { createAdminClient, createPlatformClient, type Run } from "../packages/mausbot-sdk/src/index.ts";
+import { createAdminClient, createPlatformClient, createSessionClient, type Run } from "../packages/mausbot-sdk/src/index.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { launchRestartableServer, type RestartableServer } from "./testing/restartable-server.ts";
 
@@ -75,7 +75,14 @@ async function bot(name: string) {
     expect(waiting.status).toBe("starting");
     return waiting;
   };
-  return { id, client, chats, send, status, fill, asked: () => ai.asked.filter(user => user.startsWith(name)).map(user => user.slice(name.length)) };
+  /** An open chat page of this user that has caught up: what it is told next, or nothing after 20 seconds. */
+  const page = async (user: string) => {
+    const { token } = await client.createSession({ subject: user, resource: "order-18", permissions: ["read"] });
+    const reader = createSessionClient({ endpoint: installation.endpoint, tenant: "north", token });
+    const cursor = (await reader.events()).events.at(-1)?.cursor;
+    return { told: reader.events(cursor, { wait: 20 }).then(({ events }) => events.map(change => change.status)) };
+  };
+  return { id, installation: installation.id, client, chats, send, status, fill, page, asked: () => ai.asked.filter(user => user.startsWith(name)).map(user => user.slice(name.length)) };
 }
 
 beforeAll(async () => {
@@ -119,6 +126,27 @@ it("lets twelve messages wait for three places, and more once the bot has shown 
   await allAnswered(runs);
   await allAnswered([...await crowd(20, PLACES + 12), await dock.send("Zoe")]);
 }, hostTimeout(120_000));
+
+it("tells every page of a user at once when their answer ends, also where another bot gave it, and leaves other pages waiting", async () => {
+  const hall = await bot("hall"), store = await bot("store");
+  await store.client.setSenders([hall.installation]);
+  const soon = (pages: Promise<unknown>, ms: number) => Promise.race([pages, new Promise(resolve => setTimeout(resolve, ms, "nothing yet"))]);
+  /** Answers the only question the AI has, with two pages of Ann open at the bot she asked, and two pages it has nothing for. */
+  const told = async (run: Run) => {
+    expect(run.status).toBe("running");
+    await expect.poll(() => ai.waiting(), patient).toBe(1);
+    const pages = [await hall.page("Ann"), await hall.page("Ann")], others = [await hall.page("Bob"), await store.page("Ann")];
+    ai.answer();
+    const answer = await soon(Promise.all(pages.map(page => page.told)), 10_000);
+    expect(await soon(Promise.race(others.map(page => page.told)), 500)).toBe("nothing yet");
+    return answer;
+  };
+  const first = await hall.send("Ann");
+  expect(await told(first)).toEqual([["completed"], ["completed"]]);
+  const relayed = await hall.client.delegate({ target: store.installation, sourceRunId: first.id, instruction: "I am user storeRelay" }, { idempotencyKey: "relay" });
+  expect(await told(relayed)).toEqual([["completed"], ["completed"]]);
+  expect(await hall.client.get(relayed.id)).toMatchObject({ status: "completed", reply: "Hello" });
+}, hostTimeout(90_000));
 
 it("keeps a message waiting while the server is held for an update, and starts it once the update is called off", async () => {
   const yard = await bot("yard");
