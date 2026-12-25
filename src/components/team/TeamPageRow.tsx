@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from "react";
 
+import { ChevronDown } from "lucide-react";
+
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { GROUP_LABEL, LIST_ROW, ROW_LINE, ROW_NAME } from "./look";
@@ -43,6 +45,12 @@ export function PageRow({ face, name, title, line, end, warn = false, onPress, e
   return onPress
     ? <button type="button" {...data} onClick={onPress} aria-expanded={expanded} className={cn(look, "hover:bg-ink/[0.045]")}>{inside}</button>
     : <div {...data} className={look}>{inside}</div>;
+}
+
+/** A row that opens what is seldom needed under itself. */
+export function OpensRow({ name, open, onPress, ...data }: { name: string; open: boolean; onPress: () => void } & Data) {
+  return <PageRow {...data} name={name} expanded={open} onPress={onPress}
+    end={<ChevronDown size={16} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary transition-transform motion-reduce:transition-none", open && "rotate-180")} />} />;
 }
 
 /** Past `most` rows a list shows the first `shown` of them, and "N more". */

@@ -10,7 +10,7 @@ import { useEveryBotRules } from "../EveryBotRules";
 import { Switch } from "../SettingsPrimitives";
 import { FIELD } from "./look";
 import { Sheet } from "./Sheet";
-import { FailedLine, failureOf, PageGroup, PageRow, type Failure } from "./TeamPageRow";
+import { FailedLine, failureOf, OpensRow, PageRow, type Failure } from "./TeamPageRow";
 
 const RULES: ReadonlyArray<readonly [TeamRule, LocaleKey]> = [["makeBots", "teamHome.rules.makeBots"], ["shareWithEveryone", "teamHome.rules.shareWithEveryone"], ["connectApps", "teamHome.rules.connectApps"]];
 
@@ -19,6 +19,7 @@ const SWITCH = "h-5 w-8 [&>span]:start-0.5 [&>span]:top-0.5 [&>span]:size-4 aria
 export function MemberRules() {
   const rules = useStoreSelector((state) => state.config?.teamRules, sameJson);
   const [mine, setMine] = useState<Partial<TeamRules>>({});
+  const [opened, setOpened] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   useEffect(() => setMine({}), [rules]);
   if (!rules) return null;
@@ -31,14 +32,15 @@ export function MemberRules() {
     });
   };
   return (
-    <PageGroup label={t("teamHome.rules")} data-team-part="rules">
-      {RULES.map(([rule, name]) => {
+    <div data-team-part="rules">
+      <OpensRow name={t("teamHome.rules")} data-team-rules="" open={opened} onPress={() => setOpened(!opened)} />
+      {opened && RULES.map(([rule, name]) => {
         const open = (mine[rule] ?? rules[rule]) === "everyone";
         return <PageRow key={rule} name={t(name)} data-team-rule={rule}
           end={<Switch checked={open} aria-label={t(name)} onClick={() => change(rule, open ? "admins" : "everyone")} className={SWITCH} />} />;
       })}
       <FailedLine failure={failure} className="my-2" />
-    </PageGroup>
+    </div>
   );
 }
 

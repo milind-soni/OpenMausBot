@@ -3,7 +3,7 @@ import { beforeEach, expect, it } from "vitest";
 import { setLocale } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
 import type { UsageCapView } from "../UsageCaps";
-import { inOrder, limitText, money, ownedBy, reachOf, sharedWith, spenders, teamBots, thisMonth, typedLimit } from "./team-page-data";
+import { inOrder, limitText, money, ownedBy, reachOf, sharedWith, spentAlone, teamBots, thisMonth, typedLimit } from "./team-page-data";
 
 const person = (name: string, role = "member") => ({ email: `${name.toLowerCase()}@acme.test`, name, role });
 const ADA = person("Ada", "admin"), OLIVE = person("Olive", "owner"), BOB = person("Bob");
@@ -43,9 +43,11 @@ it("writes dollars with cents until a hundred", () => {
   expect([0.001, 4.6, 15, 86.4, 1234.5].map(money)).toEqual(["$0.01", "$4.60", "$15", "$86.40", "$1,235"]);
 });
 
-it("puts what no person started on one line, and leaves out who spent nothing", () => {
-  const groups = [{ key: `user:${BOB.email}`, label: BOB.email, costUsd: 2 }, { key: "bot", label: "Bot to bot", costUsd: 3 }, { key: "routine", label: "", costUsd: 4 }, { key: "user:gone@acme.test", label: "gone@acme.test", costUsd: null }];
-  expect(spenders({ groups, total: { costUsd: 9, turns: 3 }, caps: null }, [BOB]).map((one) => [one.name, one.usd])).toEqual([["Bots on their own", 7], ["Bob", 2]]);
+it("adds up what no person started, and nothing a person did", () => {
+  const groups = [{ key: `user:${BOB.email}`, label: BOB.email, costUsd: 2 }, { key: "bot", label: "Bot to bot", costUsd: 3 }, { key: "routine", label: "", costUsd: 4 }, { key: "token", label: "", costUsd: null }];
+  expect(spentAlone({ groups, total: { costUsd: 9, turns: 3 }, caps: null })).toBe(7);
+  expect(spentAlone({ groups: groups.slice(0, 1), total: { costUsd: 2, turns: 1 }, caps: null })).toBe(0);
+  expect(spentAlone(null)).toBe(0);
 });
 
 it("counts the month as the limit does", () => {

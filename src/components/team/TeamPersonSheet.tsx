@@ -6,6 +6,7 @@ import { openExternalLink, teamAdminPage } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { api, type Bot } from "@/state/store";
+import { openTeamSheet } from "@/lib/team-sheets";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { ownerChanged, type TeamPeople, type TeamPerson } from "@/state/team-people";
 import { accessOfBot, saveAccess, withPerson } from "../bot-access/access";
@@ -54,7 +55,7 @@ export function TeamPersonSheet({ person, team, onClose }: { person: TeamPerson;
         {admin && <p className="px-[9px] text-[15px] leading-[22px] text-ink-secondary">{t("teamHome.person.admin")}</p>}
         {!admin && (
           <ul aria-label={t("teamHome.bots")} className="flex flex-col">
-            {shown.map(({ bot }) => <PersonBot key={bot.id} bot={bot} person={person} members={members} teamName={place?.name ?? ""} />)}
+            {shown.map(({ bot }) => <PersonBot key={bot.id} bot={bot} person={person} members={members} teamName={place?.name ?? ""} onEveryone={() => { onClose(); openTeamSheet({ kind: "share", botId: bot.id }); }} />)}
           </ul>
         )}
         {!admin && !shown.length && <p className="px-[9px] pb-2 text-[14px] leading-5 text-ink-tertiary">{t("teamHome.person.noBots")}</p>}
@@ -79,18 +80,19 @@ function Action({ name, end, onPress, ...data }: { name: string; end?: ReactNode
   return <button type="button" {...data} onClick={onPress} className={cn(ACTION, "h-11")}><span className="min-w-0 flex-1 truncate">{name}</span>{end}</button>;
 }
 
-function PersonBot({ bot, person, members, teamName }: { bot: Bot; person: TeamPerson; members: DepartmentMembers; teamName: string }) {
+function PersonBot({ bot, person, members, teamName, onEveryone }: { bot: Bot; person: TeamPerson; members: DepartmentMembers; teamName: string; onEveryone: () => void }) {
   const { access, failure, setPerson } = useBotSharing(bot, true);
   const reach = reachOf({ ...bot, access }, person.email, members);
   if (reach.level === "none" && !failure) return null;
-  const from = reach.owner || reach.inherited === "none" ? null : reach.department ?? t("teamSettings.everyone", { team: teamName });
+  const inherits = !reach.owner && reach.level !== "none" && reach.level === reach.inherited;
   return (
     <li data-team-person-bot={bot.id} className="flex flex-col">
       <div className={SHEET_ROW}>
         <BotFace bot={bot} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span dir="auto" title={bot.name} className={ROW_NAME}>{bot.name}</span>
-          {from && <span dir="auto" className={ROW_LINE}>{from}</span>}
+          {inherits && (reach.department ? <span dir="auto" className={ROW_LINE}>{reach.department}</span>
+            : <button type="button" data-team-from-everyone="" onClick={onEveryone} className="relative flex max-w-full self-start rounded outline-none before:absolute before:-inset-x-2 before:-bottom-2 before:top-0 focus-visible:outline-2 focus-visible:outline-focus"><span className={cn(ROW_LINE, "hover:text-ink")}>{t("teamSettings.everyone", { team: teamName })}</span></button>)}
         </span>
         <Level bot={bot} reach={reach} choose={(level) => setPerson(person.email, level)} />
       </div>

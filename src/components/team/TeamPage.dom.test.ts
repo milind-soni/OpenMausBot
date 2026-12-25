@@ -29,6 +29,7 @@ const { ApiError } = await import("@/state/api");
 const { BotEditorStore, initialState, reducer } = await import("@/state/store");
 const { setTeamPeople } = await import("@/state/team-people");
 const { openTeamPage } = await import("@/lib/team-page");
+const { openTeamSheet, useTeamSheet } = await import("@/lib/team-sheets");
 const { setLocale } = await import("@/lib/i18n");
 
 const person = (name: string, role = "member") => ({ email: `${name.toLowerCase()}@acme.test`, name, role });
@@ -134,8 +135,33 @@ it("says what a person has through everyone or a department, and offers no remov
   expect(one('[data-team-person-bot="helpdesk"]').textContent).toContain("Everyone in Acme");
   expect(one('[data-team-person-bot="recruiting"]').textContent).toContain("Support");
   expect(one('[data-team-person-bot="inbox"]').querySelector("button")).toBeNull();
-  await press('[data-team-person-bot="helpdesk"] button');
+  await press(button("Helpdesk, Can use"));
   expect(choices()).toEqual(["chat", "edit"]);
+});
+
+it("names everyone only where the level comes from everyone, and opens that bot's sharing there", async () => {
+  await draw({}, [bot("helpdesk", ADA.email, { everyone: "view", people: { [BOB.email]: "chat" } }), bot("payroll", ADA.email, { everyone: "chat", people: {} })]);
+  await press(`[data-team-person="${BOB.email}"]`);
+  expect(one('[data-team-person-bot="helpdesk"]').querySelector("[data-team-from-everyone]")).toBeNull();
+  let opened: unknown = null;
+  const Watch = () => { opened = useTeamSheet(); return null; };
+  const beside = document.createElement("div"), watch = createRoot(beside);
+  await act(async () => watch.render(createElement(Watch)));
+  await press('[data-team-person-bot="payroll"] [data-team-from-everyone]');
+  expect(document.querySelector("[data-team-person-sheet]")).toBeNull();
+  expect(opened).toEqual({ kind: "share", botId: "payroll" });
+  await act(async () => { openTeamSheet(null); watch.unmount(); });
+});
+
+it("opens your own row only when you have bots to hand over", async () => {
+  await draw();
+  await press(`[data-team-person="${ADA.email}"]`);
+  await press("[data-team-person-hand]");
+  expect(text("[data-team-heir]")).toEqual(["OOlive", "BBob", "CCara", "DDan"]);
+  viewAs(OLIVE);
+  await draw();
+  expect(one(`[data-team-person="${OLIVE.email}"]`).tagName).toBe("DIV");
+  expect(one(`[data-team-person="${ADA.email}"]`).tagName).toBe("BUTTON");
 });
 
 it("adds a bot for a person by name", async () => {
@@ -202,8 +228,10 @@ it("pauses every bot only once it is confirmed, and resumes at once", async () =
 
 it("hides the switches from a server without them, and writes the one that was changed", async () => {
   await draw();
-  expect(document.querySelector("[data-team-rule]")).toBeNull();
+  expect(document.querySelector("[data-team-rules]")).toBeNull();
   await draw({ teamRules: { makeBots: "everyone", shareWithEveryone: "admins", connectApps: "everyone" } });
+  expect(one("[data-team-rules]").getAttribute("aria-expanded")).toBe("false");
+  await press("[data-team-rules]");
   const on = () => [...document.querySelectorAll("[data-team-rule] [role=switch]")].map((each) => each.getAttribute("aria-checked"));
   expect(on()).toEqual(["true", "false", "true"]);
   await press('[data-team-rule="makeBots"] [role=switch]');
@@ -231,7 +259,7 @@ it("sets one monthly limit that stops everything, and keeps every other limit", 
   server.answers["GET /api/usage"] = usage(caps({ dailyTokens: 900 }));
   await draw();
   expect(one("[data-team-spent]").textContent).toBe("This monthAbout $154");
-  expect(text("[data-team-spender]")).toEqual(["Ada$86.40", "Bob$52.18", "Bots on their own$15"]);
+  expect(text("[data-team-alone]")).toEqual(["Bots on their own$15"]);
   await press("[data-team-limit]");
   await type("[data-team-limit-sheet] input", "lots");
   expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
@@ -282,4 +310,5 @@ it("shows an owner alone one person and no bots", async () => {
   expect(text("[data-team-person]")).toEqual(["OOlive (you)Owner"]);
   expect(document.querySelector('[data-team-part="bots"]')).toBeNull();
   expect(one("[data-team-spent]").textContent).toBe("This monthNothing yet");
+  expect(document.querySelector("[data-team-alone]")).toBeNull();
 });

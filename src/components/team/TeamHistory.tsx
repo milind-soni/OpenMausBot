@@ -1,14 +1,12 @@
 import { useEffect, useState } from "react";
-import { ChevronDown } from "lucide-react";
 
 import type { ActivityEntry } from "@/lib/activity";
-import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { api } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
 import type { TeamPerson } from "@/state/team-people";
 import { historyLines } from "./history-lines";
-import { FailedLine, Folded, PageRow } from "./TeamPageRow";
+import { FailedLine, Folded, OpensRow } from "./TeamPageRow";
 
 export function TeamHistory({ people }: { people: readonly TeamPerson[] }) {
   const bots = useStoreSelector((state) => state.bots);
@@ -27,8 +25,7 @@ export function TeamHistory({ people }: { people: readonly TeamPerson[] }) {
   const lines = entries ? historyLines(entries, people, bots) : null;
   return (
     <>
-      <PageRow name={t("teamHome.history")} data-team-history="" expanded={open} onPress={() => setOpen(!open)}
-        end={<ChevronDown size={16} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary transition-transform motion-reduce:transition-none", open && "rotate-180")} />} />
+      <OpensRow name={t("teamHome.history")} data-team-history="" open={open} onPress={() => setOpen(!open)} />
       {open && <div className="min-h-9">
         {lines && <Folded all={lines} most={30} shown={24}>
           {(line) => (

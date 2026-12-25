@@ -1,5 +1,5 @@
 import { higherLevel, sharedLevel, type BotAccessLevel } from "../../../shared/bot-access";
-import { botOwner, nameFromEmail } from "../../../shared/bot-owner";
+import { botOwner } from "../../../shared/bot-owner";
 import type { DepartmentPerson } from "../../../shared/departments";
 import { activeLocale, intlLocale, t } from "@/lib/i18n";
 import { isPlaceId } from "@/lib/place-chat";
@@ -71,21 +71,9 @@ export interface UsageByPerson {
   caps: UsageCapView | null;
 }
 
-export interface Spender { key: string; name: string; usd: number }
-
-/** Who spent, the most first. What no person started is one line of its own. */
-export function spenders(usage: UsageByPerson, people: readonly TeamPerson[]): Spender[] {
-  const names = new Map(people.map((person) => [`user:${person.email}`, person.name]));
-  const found: Spender[] = [];
-  let alone = 0;
-  for (const { key, label, costUsd } of usage.groups) {
-    if (!hasFiniteCost(costUsd) || costUsd <= 0) continue;
-    if (key.startsWith("user:")) found.push({ key, name: names.get(key) ?? nameFromEmail(label), usd: costUsd });
-    else alone += costUsd;
-  }
-  if (alone) found.push({ key: "alone", name: t("teamHome.spending.alone"), usd: alone });
-  return found.sort((a, b) => b.usd - a.usd);
-}
+/** What ran this month with no person behind it: routines, and bots asking each other. */
+export const spentAlone = (usage: UsageByPerson | null): number =>
+  (usage?.groups ?? []).reduce((sum, { key, costUsd }) => key.startsWith("user:") || !hasFiniteCost(costUsd) ? sum : sum + Math.max(costUsd, 0), 0);
 
 export const spentBy = (usage: UsageByPerson | null, email: string): number | null => {
   const usd = usage?.groups.find((group) => group.key === `user:${email}`)?.costUsd;
