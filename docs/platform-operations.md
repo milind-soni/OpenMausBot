@@ -31,7 +31,9 @@ A bot works on a number of conversations at once: **Parallel threads** under **S
 
 A customer's message that finds every place taken waits, as `starting`, and starts by itself when one is free.
 
-- It waits two minutes at most, then ends as `failed` with `busy`. Each customer's user (`subject`) can have 5 messages waiting and each bot 50; one more is refused with 429 `busy`. Nothing of a message that ended this way reached the AI.
+- It waits two minutes at most, then ends as `failed` with `busy`. Nothing of it reached the AI.
+- A bot lets as many messages wait as it can start within those two minutes, judged by its last 20 answers: at least four for each place, 50 at most. One more is refused at once with 429 `busy`.
+- Each customer's user (`subject`) can have 5 messages waiting. Give every person their own `subject`: people who share one also share these 5, and the ten new messages a minute.
 - Messages go in the order they came. When one of a user's messages starts, their others go behind everyone waiting at that moment.
 - A backup, or a change of the bot's AI account, approvals or computer, holds the line up. It moves on by itself.
 - Pausing the tenant, replacing its keys, revoking the session a message came from, or `cancel` ends the wait as `cancelled`. So does anything your team writes in the same conversation meanwhile. A session that only runs out doesn't.
@@ -40,6 +42,8 @@ A customer's message that finds every place taken waits, as `starting`, and star
 - Where the whole server has a limit on turns ([`OMB_TURNS_MAX_RUNNING`](self-hosting.md)), a message with a place at its bot may still wait for the server. It is `running` then, and the two minutes don't count.
 
 `recent_failures` counts messages that waited too long as well. If that happens often, raise the number.
+
+Each user (`subject`) can send a bot ten new messages a minute, and a bot takes 120 from all its users. More are refused with 429 `rate_limited`. A busy bot can therefore run up costs quickly: give it a [usage cap](usage-caps.md). Once one is reached, its messages end as `failed` with `spend_cap`.
 
 ## Back up
 

@@ -7,7 +7,8 @@ import { createMonitorClient, createPlatformClient, createSessionClient, type Ru
 import { BotApiManager } from "../bot-api.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { createPlatformHost } from "./host.ts";
-import { LONGEST_WAIT_MS, WAITING_PER_BOT, WAITING_PER_USER } from "./waiting.ts";
+import { MESSAGES_PER_USER } from "./pace.ts";
+import { createWaitingLine, LONGEST_WAIT_MS, WAITING_PER_BOT, WAITING_PER_USER } from "./waiting.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
@@ -22,13 +23,14 @@ async function fixture(tenant?: string) {
   let clock = Date.now(), usable = true, frozen = false, claims = 0, threads = 0;
   let refusal: Error | undefined;
   const create = () => createPlatformHost({
-    home, manager, now: () => clock, ready() {}, available: () => usable, sameAudience: () => true,
+    home, manager, now: () => clock, available: () => usable, sameAudience: () => true,
     claim() {
       if (frozen) throw Object.assign(new Error("moving"), { status: 409 });
       claims++;
       return () => { claims--; };
     },
     placeFree: (bot, thread) => ![...answering].some(([busy, by]) => by === bot || busy === thread),
+    places: () => WAITING_PER_BOT,
     async dispatch(bot, message, thread = `thread-${++threads}`, bind) {
       if (refusal) throw refusal;
       bind(thread, `message-${started.push(message)}`);
@@ -146,6 +148,26 @@ it("refuses a message at once when too many wait, creates no run for it and take
   f.finish();
   await started(f, 2);
   expect(await f.send("zoe", "zoe 1")).toMatchObject({ status: "starting" });
+});
+
+it.each<[string, number[], number]>([
+  ["nothing is known of its answers", [], 12],
+  ["its answers take ten seconds", [10], 36],
+  ["its answers take ten seconds on average", [2, 18], 36],
+  ["its answers take a second", [1], WAITING_PER_BOT],
+  ["its answers take minutes", [300], 12],
+  ["it got quicker twenty answers ago", [...Array(5).fill(300), ...Array(20).fill(10)], 36],
+])("lets as many messages wait for three places as can start in time, when %s", (_, seconds, most) => {
+  const line = createWaitingLine({ placeFree: () => false, places: () => 3, now: Date.now });
+  for (const took of seconds) line.turnEnded("bot", took * 1000);
+  line.turnEnded("other", 1);
+  const add = (at: number) => {
+    line.assertRoom("bot", `user-${at}`);
+    line.add({ run: `run-${at}`, bot: "bot", subject: `user-${at}`, since: Date.now(), allowed: () => true, start: () => false, end() {} });
+  };
+  for (let at = 0; at < most; at++) add(at);
+  expect(() => add(most)).toThrow(expect.objectContaining({ status: 429, message: "busy" }));
+  line.close();
 });
 
 it("cancels a waiting message at once, gives its place in the line back and lets the conversation go on", async () => {
@@ -289,4 +311,28 @@ it("reports a full line as healthy, and messages that waited too long as failure
   f.tick(LONGEST_WAIT_MS);
   await expect.poll(async () => (await f.health()).counts, { interval: 100, timeout: 5_000 }).toEqual({ running: 1, failed: WAITING_PER_BOT });
   expect((await f.health()).alerts).toEqual(["backup_due", "recent_failures"]);
+});
+
+it("counts each user's messages a minute for themselves, also one another bot hands over, and a repeated one once", async () => {
+  const f = await fixture("north");
+  const stock = f.install("stock");
+  await stock.client.setSenders([f.id]);
+  const send = async (subject: string, message: string, to: Pick<Fixture, "send"> = f) => {
+    const run = await to.send(subject, message);
+    f.finish();
+    f.finish("stock");
+    return run;
+  };
+  const source = await send("ann", "ann 0");
+  for (let at = 1; at < MESSAGES_PER_USER; at++) await send("ann", `ann ${at}`);
+  await expect(f.send("ann", "one too many")).rejects.toMatchObject({ status: 429, code: "rate_limited" });
+  expect(await send("ann", "ann 0")).toMatchObject({ id: source.id });
+  await send("bob", "bob 1");
+  for (let at = 1; at < MESSAGES_PER_USER; at++) await send("ann", `stock ${at}`, stock);
+  const hand = (instruction: string) => f.client.delegate({ target: stock.id, sourceRunId: source.id, instruction }, { idempotencyKey: instruction });
+  await hand("last");
+  await expect(hand("one-too-many")).rejects.toMatchObject({ status: 429, code: "rate_limited" });
+  await send("bob", "stock bob", stock);
+  f.tick(60_000);
+  await send("ann", "ann again");
 });

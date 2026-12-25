@@ -13,8 +13,8 @@ export class PlatformError extends Error {
   }
 }
 
-export function refuse(status: number, code: string): never {
-  throw new PlatformError(status, code);
+export function refuse(status: number, code: string, detail?: Record<string, number>): never {
+  throw new PlatformError(status, code, detail);
 }
 
 export const identifier = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.:@/-]{0,127}$/);

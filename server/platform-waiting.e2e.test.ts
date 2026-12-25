@@ -85,18 +85,31 @@ afterAll(async () => {
   await ai?.close();
 });
 
-it("answers eight users who write at the same moment, never more at once than the bot has places", async () => {
+it("answers twelve users who write at the same moment, never more at once than the bot has places", async () => {
   const shop = await bot("shop");
-  const users = Array.from({ length: 8 }, (_, at) => `Ann${at}`);
+  const users = Array.from({ length: 12 }, (_, at) => `Ann${at + 10}`);
   const runs = await Promise.all(users.map(user => shop.send(user)));
-  expect(runs.map(run => run.status).sort()).toEqual([...Array(PLACES).fill("running"), ...Array(8 - PLACES).fill("starting")]);
-  for (let left = 8; left; left--) {
+  expect(runs.map(run => run.status).sort()).toEqual([...Array(PLACES).fill("running"), ...Array(users.length - PLACES).fill("starting")]);
+  for (let left = users.length; left; left--) {
     await expect.poll(() => ai.waiting(), patient).toBe(Math.min(PLACES, left));
     ai.answer();
   }
   for (const run of runs) await shop.status(run).toBe("completed");
   expect(shop.asked().sort()).toEqual(users);
 }, hostTimeout(90_000));
+
+it("lets twelve messages wait for three places, and more once the bot has shown that it answers quickly", async () => {
+  const dock = await bot("dock");
+  const crowd = (first: number, count: number) => Promise.all(Array.from({ length: count }, (_, at) => dock.send(`Ann${first + at}`)));
+  const allAnswered = (runs: Run[]) => expect.poll(async () => {
+    ai.answer();
+    return (await Promise.all(runs.map(run => dock.client.get(run.id)))).every(run => run.status === "completed");
+  }, patient).toBe(true);
+  const runs = await crowd(0, PLACES + 12);
+  await expect(dock.send("Zoe")).rejects.toMatchObject({ status: 429, code: "busy" });
+  await allAnswered(runs);
+  await allAnswered([...await crowd(20, PLACES + 12), await dock.send("Zoe")]);
+}, hostTimeout(120_000));
 
 it("keeps a message waiting while the server is held for an update, and starts it once the update is called off", async () => {
   const yard = await bot("yard");

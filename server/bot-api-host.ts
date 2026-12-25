@@ -78,6 +78,8 @@ export interface BotApiHostDeps {
   rootStatus?(id: string): string | undefined;
   /** Whether a new turn would start now, before anything is written. */
   canStart(botId: string, threadId: string): boolean;
+  /** How many conversations this bot works on at once. */
+  places(botId: string): number;
   /** Something that passes by itself refuses this bot's turns now: a restart, or a change of its AI, approvals or
    * computer. While its AI changes, `canConfine` is false too. */
   settling?(botId: string, threadId?: string): boolean;
@@ -350,7 +352,13 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       await deps.startTurn(botId, (owned ? botApiOwnerPrompt(message) : botApiPrompt(message, receivedAt)) + imageLine, {
         threadId, automationSource: "api", unattended: true, userMessage,
         onGoalRoot: recordRoot(botId, threadId, userMessage.id),
-        onSettled: (outcome) => { settled = outcome; finishCall(botId, threadId!, userMessage.id, owned, outcome); if (bind) platform.changed(botId); },
+        onSettled: (outcome) => {
+          settled = outcome;
+          finishCall(botId, threadId!, userMessage.id, owned, outcome);
+          if (!bind) return;
+          platform.turnEnded(botId, Date.now() - receivedAt);
+          platform.changed(botId);
+        },
         onDispatchError: (message) => { dispatchError = message; markRunning(botId, threadId!, false); if (bind) platform.changed(botId); },
       });
     } catch (error) {
@@ -421,11 +429,8 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       return !!left && !!right && sameAudience(audienceOf(left), audienceOf(right));
     },
     available: botId => included() && !!deps.store.bot(botId) && (deps.canConfine(botId) || !!deps.settling?.(botId)),
-    ready(botId) {
-      if (pendingFor(botId) >= BOT_API_MAX_PENDING) refuse(429, "busy");
-      if (!manager.admit(botId)) refuse(429, "rate_limited");
-    },
     placeFree: (botId, thread) => !deps.settling?.(botId, thread) && deps.canStart(botId, thread ?? ""),
+    places: deps.places,
     async dispatch(botId, message, thread, bind) {
       try {
         const answer = await runCall(botId, { message, thread, wait: 0 }, () => {}, false, bind);

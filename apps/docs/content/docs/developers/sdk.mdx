@@ -223,7 +223,9 @@ When all of them are taken, a new message waits as `starting` and goes ahead by 
 
 A message waits two minutes at most. Then it ends as `failed`, with `failure: "busy"`. A restart of your server ends the wait the same way. The bot never got the message, so send it again, with a new `idempotencyKey`. A customer’s session can read this reason too, so your page can say that the bot is busy.
 
-Five messages of one person can wait at a time, and 50 for one bot. One more is refused with `429` and the code `busy`. Send it again a few seconds later, with the same `idempotencyKey`.
+A bot lets as many messages wait as it can start within the two minutes, judged by its last answers: at least four for each conversation it can work on, 50 at most. Five of them can be from one person. One more is refused at once with `429` and the code `busy`. Send it again a few seconds later, with the same `idempotencyKey`.
+
+Give every person their own `subject`. People who share one also share the five waiting messages and the ten new messages a minute.
 
 Older servers don’t let messages wait: there, one too many ends as `failed` at once.
 
@@ -231,6 +233,6 @@ Older servers don’t let messages wait: there, one too many ends as `failed` at
 
 A refused request throws a `MausBotError` with a `status` and a `code`. `401`: open a new session. `409`: something changed, so read it again. `429`: wait ten seconds if the code is `busy`, otherwise a minute.
 
-- Ten new messages a minute for each bot, from all customers together.
+- Ten new messages a minute for each person (`subject`), and 120 for each bot. To keep what they can cost you in bounds, set a [usage cap](/docs/providers/usage) for the bot.
 - 120 requests a minute for each session.
 - 250 open messages and actions for each bot. Finished ones are deleted after 30 days.
