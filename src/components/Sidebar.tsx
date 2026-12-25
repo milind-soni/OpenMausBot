@@ -89,7 +89,8 @@ import { PHONE_TOP_BUTTON, SIMPLE_DESK_BUTTON, SIMPLE_ROW_FOCUS, SIMPLE_TOP_BUTT
 import { isSidebarToggle } from "@/lib/keyboard-shortcuts";
 import { SidebarRailSeparator, SimpleRailFooter } from "./SidebarSimpleRail";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { useBotUnread } from "./unread-notice";
+import { SidebarUnreadFilterList, SidebarUnreadFilterRow } from "./SidebarUnreadFilter";
+import { unreadFilterBots, useBotUnread, useUnreadFilter } from "./unread-notice";
 import { attentionHasRunningWork, attentionJump, crossBotAttentionThreads, hasCrossBotRunningWork, runningRoutineRun, SidebarBotActivity, sidebarBotActivityTasks, sidebarBotStatus } from "./SidebarBotActivity";
 import { DROP_ZONE, SidebarTileGrid, useTileUnpinDrop } from "./SidebarTiles"; import { TeamMenuActions } from "./InvitePeople";
 import { BotContextMenu } from "./SidebarBotMenu";
@@ -128,11 +129,7 @@ function sectionLabel(id: string): string {
   return key ? t(key) : sidebarSectionLabel(id);
 }
 
-export interface MenuState {
-  botId: string;
-  x: number;
-  y: number;
-}
+export interface MenuState { botId: string; x: number; y: number }
 
 export function openBotContextMenu(onMenu: (menu: MenuState) => void, botId: string, event: React.MouseEvent) {
   event.preventDefault();
@@ -1058,9 +1055,9 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const botDrag = useSidebarBotDrag({ dispatch, announce: sections.announce, onNamed: sections.focusHeader, onRenamed: sections.renamed,
     onError: (text) => setTeamFeedback({ error: true, text }), onCancelled: () => sidebarRef.current?.focus() }), roomDrag = useSidebarRoomDrag({ dispatch, announce: sections.announce, enabled: (sections.interactive || density === "icons") && !phone && !q, groups: state.groups });
 
-  const sideLists = useTeamSideLists(state), matchingBots = sideLists.bots
-    .filter((b) => !b.hidden && !isPlaceId(b.id)) // a My Cloud bot open in place is drawn as its own row of the one list
-    .filter(
+  const sideLists = useTeamSideLists(state), allSidebarBots = sideLists.bots
+    .filter((b) => !b.hidden && !isPlaceId(b.id));
+  const matchingBots = allSidebarBots.filter(
       (b) =>
         !q ||
         b.name.toLowerCase().includes(q) ||
@@ -1074,8 +1071,6 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const welcoming = useWelcomingBot();
   const parts = partitionSidebarBots(botDrag.preview(oneList?.bots ?? matchingBots), { universalPins, viewerEmail, welcoming, searching: Boolean(q) });
   const saved = simpleDesk ? withPrimaryTile(parts, myDefaultBot(state.bots, viewerEmail)?.id) : { ...parts, primary: null };
-  // Rows keep their place while the app is in use: unread, work and a wait on the person show as marks on the row, never
-  // as a move to the top or into an Unread list. Only a pin, a drag, Alt+Up/Down or a move to a department moves a row.
   const floats = () => false;
   const { primary, unsectionedChief } = saved;
   const { pinnedBots, filed, unreadBots, unreadCount, sectionChiefs, sectionedBots, unsectionedBots, inPlace } = sidebarBotRows(saved, floats, false);
@@ -1100,7 +1095,11 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const sectionIds = withUnreadSection(layout.sectionIds, unreadBots.length > 0);
   const showPinnedCircleThreads = !simpleDesk && pinnedCircleThreadListVisible(pinnedCircles, density, pinnedBots.length);
   const tiles = simpleDesk && (primary !== null || pinnedBots.length > 0);
-  const unpinDrop = useTileUnpinDrop(tiles && !phone && !remoteClient, dispatch);
+  const placedAll = useOtherPlaceBots(""), filterInList = naturalSectionIds.includes(PINNED_SECTION_ID);
+  const filter = useUnreadFilter(unreadFilterBots(allSidebarBots, { universalPins, viewerEmail, welcoming, tile: simpleDesk, defaultBotId: myDefaultBot(state.bots, viewerEmail)?.id, placed: placedAll }), (bot) => sidebarBotStatus(bot, state.pendingQueued).waiting, state.activeView === "chat" ? state.selectedId : null, sideLists.groups, state.bots, state.newChat?.botId);
+  const filterShown = !q && density !== "icons", filterOpen = filterShown && filter.open;
+  const filterRow = filterShown && <SidebarUnreadFilterRow count={filter.count} open={filter.open} large={!advanced} inList={filterInList} onToggle={filter.toggle} />;
+  const unpinDrop = useTileUnpinDrop(tiles && !filterOpen && !phone && !remoteClient, dispatch);
   const { interactive: layoutInteractive, collapsed: sectionCollapsed, toggle: toggleSection } = sections;
   const archivedBots = state.bots.filter((bot) => bot.hidden && !bot.movedTo);
   const archivedEntry = remoteClient ? undefined : { count: archivedBots.length, open: () => setArchivedBotsOpen(true) };
@@ -1108,7 +1107,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const attention = showAttention ? crossBotAttentionThreads(state.bots, state.pendingQueued, undefined, state.groups) : [];
   const inboxRunning = showAttention ? attentionHasRunningWork(attention) : hasCrossBotRunningWork(state.bots, state.pendingQueued, state.groups);
   const restoreBot = teamFeedback?.restoreBot, pendingUndo = teamFeedback?.undo ?? (restoreBot ? () => void undoBotArchive(restoreBot) : undefined);
-  const botRow = (bot: Bot) => isPlacedBot(bot) ? botRowProps(state, otherPlaceDispatch(bot, dispatch), bot, { density, query: q, onMenu: openPlacedMenu, placeHere, ...drops.row(bot.id) }) : botRowProps(state, dispatch, bot, { density, query: q, onMenu: setMenu, placeHere, renameRequest: renameRequest?.botId === bot.id ? renameRequest.nonce : 0, ...drops.row(bot.id) });
+  const botRow = (bot: Bot) => isPlacedBot(bot) ? botRowProps(state, otherPlaceDispatch(bot, dispatch), bot, { density, query: q, onMenu: openPlacedMenu, placeHere, ...(!filterOpen && drops.row(bot.id)) }) : botRowProps(state, dispatch, bot, { density, query: q, onMenu: setMenu, placeHere, renameRequest: renameRequest?.botId === bot.id ? renameRequest.nonce : 0, ...(!filterOpen && drops.row(bot.id)) });
   const inlineSearch = advanced && !phone && density !== "icons" && !lights && (placeList?.coversRail || (!window.ogb?.workspaces && !state.config?.cloudHome));
   const plusItem = cn(MENU_ITEM, "text-ink hover:bg-menu-hover touch:min-h-10"), plusBot = state.activeView === "chat" ? state.bots.find((candidate) => candidate.id === state.selectedId) : undefined, plusRoom = state.activeView === "chat" ? state.groups.find((candidate) => candidate.id === state.selectedId && !candidate.dm) : undefined, plusRoomBusy = Boolean(plusRoom && !roomFeedShows(state.config, plusRoom) && (plusRoom.busyBotId || plusRoom.working));
   const plusControl = (
@@ -1291,7 +1290,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
         />
       )}
 
-      {tiles && <SidebarTileGrid primary={primary} pinned={pinnedBots} row={botRow} dispatch={dispatch} pinnable={!remoteClient} />}
+      {tiles && <SidebarTileGrid primary={primary} pinned={pinnedBots} row={botRow} dispatch={dispatch} pinnable={!remoteClient && !filterOpen} />}{!filterInList && filterRow}
       </GlassBar>
 
       {!collapseToIcons && !phone && <SidebarResizeHandle sizing={sizing} sidebarRef={sidebarRef} avatars={density === "icons"} avatarsWidth={rail ? 68 : 80}
@@ -1303,7 +1302,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
           {matchingBots.length === 0 && visibleGroups.length === 0 && !placed.length && q && q.length < MIN_QUERY && (
             <div className="px-3 py-6 text-center text-[13px] text-ink-secondary">{t("sidebar.noMatch", { query })}</div>
           )}
-          {!q && <NeedsYouButton compact={rail} />}{!q && <SidebarPeople teamSide={onTeamSide} compact={rail} onOpened={phone ? onClose : undefined} />}{everyoneGroup ? groupRow(everyoneGroup) : standIns && !state.groups.some(teamHub) && !state.departmentMeta.everyoneRemoved && <TeamHubDefaultRow bots={state.bots} sections={state.sections} draw={groupRow} onOpened={phone ? onClose : undefined} />}
+          {!filterOpen && <>{!q && <NeedsYouButton compact={rail} />}{!q && <SidebarPeople teamSide={onTeamSide} compact={rail} onOpened={phone ? onClose : undefined} />}{everyoneGroup ? groupRow(everyoneGroup) : standIns && !state.groups.some(teamHub) && !state.departmentMeta.everyoneRemoved && <TeamHubDefaultRow bots={state.bots} sections={state.sections} draw={groupRow} onOpened={phone ? onClose : undefined} />}
           {unsectionedChief && (!placeList || placeList.chiefAsBefore) && (phone && !advanced ? (
             <PhoneHero bot={unsectionedChief} selected={botRow(unsectionedChief).selected} onOpen={() => openBotRow(dispatch, unsectionedChief, showThreads, botRow(unsectionedChief).selected)} onMenu={setMenu} />
           ) : (
@@ -1311,10 +1310,10 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
               <BotListItem {...botRow(unsectionedChief)} />
             </div>
           ))}
-          {advanced && !q && density !== "icons" && <SidebarRecentConversations bots={sideLists.bots} groups={sideLists.groups} routineRuns={state.routineRuns} viewerEmail={viewerEmail} welcoming={welcoming} selectedId={state.activeView === "chat" && state.newChat?.botId !== state.selectedId ? state.selectedId : null} onOpen={(target) => { if (openThread(dispatch, target, state, showThreads, phone ? "reveal" : "preserve") && phone) onClose(); }} />}{placeList && <PlaceListTop list={placeList} simple={simple} dispatch={dispatch} />}
-          <SidebarFold open={placeList?.ownShown ?? true} className="flex flex-col gap-0.5">
-          {placeList?.grouped && unsectionedChief && <BotListItem {...botRow(unsectionedChief)} />}
-          {sectionIds.map((id, index) => {
+          {advanced && !q && density !== "icons" && <SidebarRecentConversations bots={sideLists.bots} groups={sideLists.groups} routineRuns={state.routineRuns} viewerEmail={viewerEmail} welcoming={welcoming} selectedId={state.activeView === "chat" && state.newChat?.botId !== state.selectedId ? state.selectedId : null} onOpen={(target) => { if (openThread(dispatch, target, state, showThreads, phone ? "reveal" : "preserve") && phone) onClose(); }} />}{placeList && <PlaceListTop list={placeList} simple={simple} dispatch={dispatch} />}</>}
+          <SidebarFold open={filterOpen || (placeList?.ownShown ?? true)} className="flex flex-col gap-0.5">
+          {!filterOpen && placeList?.grouped && unsectionedChief && <BotListItem {...botRow(unsectionedChief)} />}
+          {(filterOpen ? sectionIds.filter((id) => id === PINNED_SECTION_ID) : sectionIds).map((id, index) => {
             const sectionName = userSectionName(id), editable = oneList?.mirror ? null : sectionName;
             const sectionChiefItems = sectionName
               ? sectionChiefs.filter((bot) => bot.section === sectionName)
@@ -1396,12 +1395,12 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
                       />
                     ) : sectionBotItems.map((bot) => <BotListItem key={bot.id} {...botRow(bot)} />)}
                 </SidebarFold>
-                {layout.dropLine(id, "after")}
+                {id === PINNED_SECTION_ID && filterInList && filterRow}{!filterOpen && layout.dropLine(id, "after")}
               </div>
             );
           })}
           </SidebarFold>
-          {placeList && <PlaceGroups list={placeList} simple={simple} dispatch={dispatch} row={botRow} Item={BotListItem} />}<OtherPlaceLine query={query} icons={density === "icons"} /><PlacedBotMenuHost /><MovedBotRows bots={state.bots} /><MovedToMyCloudRow bots={state.bots} /><MovedToPlaceRows bots={state.bots} />{query.trim().length >= MIN_QUERY && <SearchResults query={query} onLanded={() => { setQuery(""); setSearchOpen(false); }} />}
+          <PlacedBotMenuHost />{filterOpen ? <SidebarUnreadFilterList rows={filter.rows} line={simple} item={(row) => row.group ? groupRow(row.group) : <BotListItem key={row.bot.id} {...botRow(row.bot)} />} /> : <>{placeList && <PlaceGroups list={placeList} simple={simple} dispatch={dispatch} row={botRow} Item={BotListItem} />}<OtherPlaceLine query={query} icons={density === "icons"} /><MovedBotRows bots={state.bots} /><MovedToMyCloudRow bots={state.bots} /><MovedToPlaceRows bots={state.bots} />{query.trim().length >= MIN_QUERY && <SearchResults query={query} onLanded={() => { setQuery(""); setSearchOpen(false); }} />}
           {showPinnedCircleThreads && (
             <PinnedCircleThreadSection
               bots={pinnedBots}
@@ -1409,7 +1408,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
               onToggle={() => setPinnedCircleThreadsCollapsed((collapsed) => !collapsed)}
               row={botRow}
             />
-          )}
+          )}</>}
         </div>
       </GlassScroller>
       <p className="sr-only" aria-live="polite" aria-atomic="true">

@@ -1,6 +1,22 @@
 # OpenMausBot documentation
 
-The public documentation site is a Next.js 16 + Fumadocs app. User-facing content lives in `content/docs`; the repository's top-level `docs` folder remains available for implementation notes and detailed platform records.
+The public documentation site is a Next.js 16 + Fumadocs app. Its pages are in `content/docs`; the repository's top-level `docs` folder is for implementation notes.
+
+| Where | What |
+|---|---|
+| `content/docs` | The pages. The Guide's sections sit at the top; Examples, Teams, Self-host and Developers are folders of their own. |
+| `components` | What a page can use: `<Prompt>`, `<Shot>`, `<Clip>`, `<Card>`, `<Steps>`, and the demos in `components/demos`. |
+| `app/global.css` | The colours. Each section has its own, set in `lib/sections.ts`. |
+| `scripts/studio` | Takes every picture and clip from the real app. [How it works](scripts/studio/README.md). |
+| `next.config.mjs` | Where moved pages went. Add a line whenever you rename one: the app and the website link here. |
+
+## Write a page
+
+- Write for someone who has never used MausBot. One page, one job; the first sentence says what you can do.
+- Use the app's own labels, in **bold**. `src/locales/en.json` has them.
+- Show a message to send (`<Prompt to="Scout" face="scout">`) wherever there is one worth copying.
+- Bots are always the maus, in any of its ten colours, matte.
+- Say nothing twice. Link instead.
 
 ## Develop
 
@@ -19,6 +35,7 @@ The site opens at `http://localhost:3000`.
 pnpm docs:build
 pnpm --filter @openmausbot/docs types:check
 pnpm --filter @openmausbot/docs lint
+node apps/docs/scripts/check.mjs   # links, pictures and words per page
 ```
 
 The changelog reads published releases from `milind-soni/OpenMausBot` plus the

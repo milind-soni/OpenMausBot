@@ -322,11 +322,17 @@ export function openLiveEvents(
     const exponent = Math.min(retryAttempt, 20);
     const delay = Math.min(retryMaxMs, retryMinMs * 2 ** exponent);
     retryAttempt += 1;
-    retryTimer = setTimeout(() => {
-      retryTimer = null;
+    const retry = () => {
+      if (stopped || retryTimer !== timer) return;
+      clearRetry();
       if (isHiddenBrowser(platform)) return;
       unlessAsleep(() => { if (!isHiddenBrowser(platform)) connect(); });
-    }, delay);
+    };
+    const timer = setTimeout(retry, delay);
+    retryTimer = timer;
+    if (!platform.isVisible() && delay >= 500 && delay <= 10_000) {
+      void globalThis.window?.ogb?.retryDelay?.(delay).then(retry, () => {});
+    }
   };
   /** A reconnect nobody asked for just now (back online, shown again, the stale check, the retry after a loss) asks the desktop
    * first where it can say: a Cloud it knows is asleep is left asleep, as after the Cloud's own "sleeping" frame (a page can

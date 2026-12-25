@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { createPlatformClient, createSessionClient, MausBotError, type Permission } from "../../packages/mausbot-sdk/src/index.ts";
+import { createPlatformClient, createSessionClient, MausBotError, type Permission, type Run } from "../../packages/mausbot-sdk/src/index.ts";
 import { createWorkflowWorker, mcpAction, type Handler, type StepContext } from "../../packages/mausbot-sdk/src/index.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -29,9 +29,10 @@ async function fixture(tenant?: string, keyMinter?: string) {
   const dispatch = vi.fn(async (_bot: string, _message: string, _thread: string | undefined, _bind: (thread: string, message: string) => void): Promise<void> => {
     throw new Error("secret upstream failure");
   });
+  const inspect = vi.fn((): ReturnType<Parameters<typeof createPlatformHost>[0]["inspect"]> => ({ status: "completed" }));
   let manager = new BotApiManager({ file });
   const create = () => createPlatformHost({ home, manager, available: () => available, now: () => clock, ready() {},
-    dispatch, current: () => true, inspect: () => ({ status: "completed" }), cancel: async () => {} });
+    dispatch, current: () => true, inspect, cancel: async () => {} });
   let host = create();
   manager.enable("bot", keyMinter);
   const installed = host.configure("bot", "enable", "admin", tenant);
@@ -57,7 +58,7 @@ async function fixture(tenant?: string, keyMinter?: string) {
     const grant = await client.createSession({ ...scope, permissions, ttlSeconds: 30 });
     return { grant, user: createSessionClient({ endpoint, token: grant.token, tenant }) };
   }
-  return { endpoint, token, client, session, watching, get host() { return host; }, get manager() { return manager; }, dispatch,
+  return { endpoint, token, client, session, watching, get host() { return host; }, get manager() { return manager; }, dispatch, inspect,
     installed, worker, home, file,
     proposal: { ...scope, action, expiresAt: clock + 86_400_000 },
     async restore(key: string, archive: string) {
@@ -390,11 +391,61 @@ it("keeps an interrupted dispatch terminal on replay and does not disclose its u
   const f = await fixture();
   const send = () => f.client.send({ ...scope, message: "hello" }, key("recover"));
   const run = await send();
-  expect(run.status).toBe("failed");
+  expect(run).toMatchObject({ status: "failed", failure: "internal" });
   expect(JSON.stringify(run)).not.toContain("secret");
   f.restart();
   expect(await send()).toEqual(run);
   expect(f.dispatch).toHaveBeenCalledTimes(1);
+});
+
+it("tells the backend key why a chat run failed, keeps it for a replay, and tells a session nothing", async () => {
+  const f = await fixture("north");
+  f.dispatch.mockImplementation(async (_bot, _message, _thread, bind) => bind("t", "m"));
+  f.inspect.mockReturnValue({ status: "running" });
+  const run = await f.client.send({ ...scope, message: "hello" }, key("why"));
+  expect(run).not.toHaveProperty("failure");
+  const { user } = await f.session(["read", "chat"]);
+  f.inspect.mockReturnValue({ status: "failed", failure: "engine_auth" });
+  // The session reads it first, so the failure is recorded on its request; it still hears only the status.
+  const plain = await user.get(run.id);
+  expect(plain.status).toBe("failed");
+  expect(plain).not.toHaveProperty("failure");
+  // The cause is read once: what the thread says later never changes a run that has ended.
+  f.inspect.mockReturnValue({ status: "failed", failure: "timeout" });
+  f.restart();
+  // An older client reads the same run as before, with one field more.
+  const told = { ...plain, failure: "engine_auth" };
+  expect(await f.client.get(run.id)).toEqual(told);
+  expect((await f.client.list()).runs).toEqual([told]);
+  expect(await f.client.send({ ...scope, message: "hello" }, key("why"))).toEqual(told);
+  expect((await f.client.events()).events.at(-1)).toEqual({ cursor: expect.any(Number), runId: run.id, status: "failed", at: plain.updatedAt });
+  const { user: later } = await f.session(["read", "chat"]);
+  expect((await later.list()).runs).toEqual([plain]);
+  const own = await later.send({ message: "again" }, key("own"));
+  expect(own.status).toBe("failed");
+  expect(own).not.toHaveProperty("failure");
+  expect(await f.client.get(own.id)).toMatchObject({ failure: "timeout" });
+});
+
+it("reads a failed run an older server recorded, which has no reason, as before", async () => {
+  const f = await fixture();
+  const { failure, ...before } = await f.client.send({ ...scope, message: "hello" }, key("old")) as Extract<Run, { kind: "message" }>;
+  expect(failure).toBe("internal");
+  const journal = new DatabaseSync(join(f.home, "platform-v1", "runs.db"));
+  journal.exec("UPDATE runs SET data=json_remove(data,'$.failure')");
+  journal.close();
+  expect(await f.client.get(before.id)).toEqual(before);
+});
+
+it("reads a failed run from a server that sends no reason, and one with a code this SDK does not name", async () => {
+  const old = { ...scope, id: "run-1", kind: "message", status: "failed", createdAt: 1, updatedAt: 2 };
+  const read = async (answer: object) => {
+    const client = createPlatformClient({ endpoint: "https://maus.example.test/hooks/platform/v1/bot", token: "omp_x", fetch: async () => Response.json(answer) });
+    const run = await client.get("run-1");
+    return run.kind === "message" ? run.failure : "not a chat run";
+  };
+  expect(await read(old)).toBeUndefined();
+  expect(await read({ ...old, failure: "a_later_code" })).toBe("a_later_code");
 });
 
 it("fails closed after a restore without the platform journal instead of replaying a write", async () => {

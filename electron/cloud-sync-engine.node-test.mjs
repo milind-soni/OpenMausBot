@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,7 @@ import test from "node:test";
 import { fetchOutputs, newReport, shareFolder } from "./cloud-sync-engine.mjs";
 import { openSyncState } from "./cloud-sync-state.mjs";
 import { fakeCloud } from "./fixtures/cloud-sync-fake-cloud.mjs";
+import { commitCount } from "./fixtures/cloud-sync-state-file.mjs";
 
 const AT = new Date(2026, 9, 15, 12).getTime();
 const GB = 1024 ** 3;
@@ -192,3 +194,85 @@ test("bots' work: a repeatedly failing file is a problem rather than endless cop
   assert.equal(recovered.problem, null);
   assert.deepEqual(s.state.failures(), []);
 });
+
+/** What a pass did to the state file and to My Cloud. */
+async function effects(s, pass) {
+  const commits = commitCount(join(s.dir, "state.db")), calls = s.cloud.calls.length;
+  const result = await pass();
+  return { status: result.status, commits: commitCount(join(s.dir, "state.db")) - commits, calls: s.cloud.calls.slice(calls) };
+}
+
+for (const direction of ["share", "outputs"]) {
+  test(`${direction}: files both sides already hold are recorded in one commit, also when only their times change`, async (t) => {
+    const s = setup(t);
+    const names = Array.from({ length: 40 }, (_, n) => `src/f${n}.ts`);
+    for (const name of names) { s.write(name, name); s.cloud.put("f1", name, name); }
+    const pass = () => effects(s, s[direction]);
+    assert.deepEqual(await pass(), { status: "synced", commits: 1, calls: [] });
+    assert.equal(s.state.base("f1").size, 40);
+    assert.deepEqual(await pass(), { status: "synced", commits: 0, calls: [] });
+    for (const name of names) s.write(name, name, AT - 5_000);
+    assert.deepEqual(await pass(), { status: "synced", commits: 1, calls: [] });
+    assert.ok([...s.state.base("f1").values()].every((known) => known.mtimeMs === AT - 5_000));
+    assert.deepEqual(await pass(), { status: "synced", commits: 0, calls: [] });
+  });
+}
+
+test("shared: files gone on both sides, and files the person keeps on My Cloud, are forgotten in one commit", async (t) => {
+  const s = setup(t);
+  for (let n = 0; n < 40; n++) { s.write(`f${n}.txt`, `file ${n}`); s.cloud.put("f1", `f${n}.txt`, `file ${n}`); }
+  await s.share();
+  for (let n = 0; n < 20; n++) { rmSync(join(s.local, `f${n}.txt`)); s.cloud.folders.get("f1").files.delete(`f${n}.txt`); }
+  assert.deepEqual(await effects(s, s.share), { status: "synced", commits: 1, calls: [] });
+  assert.equal(s.state.base("f1").size, 20);
+  for (let n = 20; n < 39; n++) rmSync(join(s.local, `f${n}.txt`));
+  assert.deepEqual(await effects(s, s.share), { status: "confirm-deletes", commits: 0, calls: [] });
+  assert.deepEqual(await effects(s, () => s.share({ approveDeletes: false })), { status: "synced", commits: 1, calls: [] });
+  assert.deepEqual([...s.state.base("f1").keys()], ["f39.txt"]);
+  assert.equal(s.cloud.get("f1", "f20.txt"), "file 20");
+});
+
+test("shared: each uploaded file is still recorded on its own, as soon as it is sent", async (t) => {
+  const s = setup(t);
+  for (let n = 0; n < 6; n++) s.write(`f${n}.txt`, `file ${n}`);
+  const setBase = s.state.setBase;
+  const recorded = [];
+  s.state.setBase = (folder, path, row) => { setBase(folder, path, row); recorded.push([path, s.state.base("f1").size]); };
+  await s.share();
+  assert.deepEqual(recorded.map(([, size]) => size), [1, 2, 3, 4, 5, 6]);
+});
+
+const KILLED_WHILE_RECORDING = `
+  const { existsSync } = await import("node:fs");
+  const { openSyncState } = await import(process.argv[1]);
+  const [file, records] = [process.argv[2], JSON.parse(process.argv[3])];
+  const spill = Array.from({ length: 12_000 }, (_, n) => ({ path: "spill/" + n + "-" + "x".repeat(100), sha256: "y".repeat(64), size: n, mtimeMs: n }));
+  const dies = { path: "dies.ts", get sha256() { if (existsSync(file + "-journal")) process.kill(process.pid, "SIGKILL"); throw new Error("not killed mid-write"); } };
+  openSyncState(file).recordBase("f1", [...records, ...spill, dies]);
+`;
+for (const direction of ["share", "outputs"]) {
+  for (const earlier of ["nothing recorded yet", "only the times changed"]) {
+    test(`${direction}: the app killed while recording (${earlier}) only records again: nothing is sent, fetched or removed`, async (t) => {
+      const s = setup(t);
+      const names = Array.from({ length: 12 }, (_, n) => `src/f${n}.ts`);
+      for (const name of names) { s.write(name, name); s.cloud.put("f1", name, name); }
+      if (earlier === "only the times changed") {
+        await s[direction]();
+        for (const name of names) s.write(name, name, AT - 5_000);
+      }
+      const before = s.state.base("f1");
+      const file = join(s.dir, "state.db");
+      const bytes = readFileSync(file);
+      const child = spawnSync(process.execPath, ["--input-type=module", "-e", KILLED_WHILE_RECORDING, new URL("./cloud-sync-state.mjs", import.meta.url).href, file,
+        JSON.stringify(names.map((path) => ({ path, sha256: "half-recorded", size: 1, mtimeMs: 1 })))], { encoding: "utf8" });
+      assert.notEqual(child.status, 0);
+      assert.doesNotMatch(child.stderr, /Error/);
+      assert.ok(existsSync(`${file}-journal`));
+      assert.notDeepEqual(readFileSync(file), bytes, "rows of the killed batch had reached the file");
+      assert.deepEqual(s.state.base("f1"), before);
+      assert.deepEqual(await effects(s, s[direction]), { status: "synced", commits: 1, calls: [] });
+      assert.equal(s.state.base("f1").size, 12);
+      assert.deepEqual(names.map((name) => s.read(name)), names);
+    });
+  }
+}

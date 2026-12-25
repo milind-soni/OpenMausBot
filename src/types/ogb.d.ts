@@ -151,6 +151,8 @@ const __APP_VERSION__: string;
       /** Point and ask's captures in the foreground on the local page or the owner's My Cloud. */
       pointCaptures?: import("../../shared/point-and-ask").PointCapturesBridge;
       softwareRendering?: boolean;
+      /** Main-process alarm for reconnects while Chromium throttles hidden windows. */
+      retryDelay?(ms: number): Promise<void>;
       /** This app's own version, and whether this page is this app's own: false on a server added in the Server menu,
        * whose page carries that server's version. Absent in desktop builds before it. */
       app?: { version: string; ownPage: boolean; ownHomePage?: boolean };

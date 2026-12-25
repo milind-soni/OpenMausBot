@@ -745,6 +745,8 @@ export function ciOutputs({ checks }, oses, { lane = "main", skip = [], only = n
   const linuxOnly = only && platforms.includes("ubuntu-latest");
   const { include } = vitestMatrix(linuxOnly ? platforms.filter((os) => os !== "ubuntu-latest") : platforms, { lane, skip });
   const linux = (part, files, shards, nodeTests) => {
+    // ci.yml expands these contributor-controlled paths unquoted in a shell.
+    if (files.some(file => !/^(?!-)[A-Za-z0-9._/-]+$/.test(file))) throw new Error("Cannot run a selected test with an unsupported path in the CI matrix.");
     for (let shard = 1; shard <= shards; shard++) {
       include.push({
         os: "ubuntu-latest", part: shards > 1 ? `${part} ${shard}/${shards}` : part, shard, shards,

@@ -740,7 +740,9 @@ describe("a Stop that wins against a provider dispatch", () => {
       section("\nfunction cancelDirectTurnDispatch", "\nconst {") + "\nglobalThis.cancelDirectTurnDispatch = cancelDirectTurnDispatch;",
     { compilerOptions: { target: ts.ScriptTarget.ESNext } }).outputText;
     const quarantined: string[] = [];
+    const restores: number[] = [];
     const context = vm.createContext({
+      scheduleFailoverRestore: (delay: number) => restores.push(delay),
       watchdog,
       pendingCancelledProviderHandshakes: { mark: (threadId: string) => quarantined.push(threadId) },
       store: { bot: () => undefined },
@@ -748,17 +750,18 @@ describe("a Stop that wins against a provider dispatch", () => {
       compactionControllers: new Map(), directTurnGenerationByThread: new Map([["t1", "gen-1"]]), clearTurnDigestState() {},
     });
     vm.runInContext(code, context, { filename: "index.ts (dispatch cancel fixture)" });
-    return { cancel: (threadId: string) => context.cancelDirectTurnDispatch("bot1", threadId), quarantined };
+    return { cancel: (threadId: string) => context.cancelDirectTurnDispatch("bot1", threadId), quarantined, restores };
   }
 
   it("gives the stopped turn the silence limit, since its quarantined tool can never report its end", () => {
     const r = rig();
-    const { cancel, quarantined } = load(r.dog);
+    const { cancel, quarantined, restores } = load(r.dog);
     r.dog.watch("t1", "bot1");
     r.dog.observe(toolStarted("tool-1"));
     r.tick(STALL * 2);
     cancel("t1");
     expect(quarantined).toEqual(["t1"]);
+    expect(restores).toEqual([0]);
     r.tick(STALL - 1);
     r.dog.sweep();
     expect(r.stalls).toHaveLength(0);

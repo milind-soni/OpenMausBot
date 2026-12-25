@@ -1,58 +1,133 @@
 ---
-title: Troubleshooting
-description: Find the failing layer first, then apply the smallest safe fix.
-icon: Wrench
+title: Fix a problem
+description: The usual causes, and what to do about each.
 ---
 
-Most MausBot failures come from one of four layers: the desktop app, a local agent CLI, a connected service, or a computer backend.
+First, quit MausBot and open it again. On Windows, closing the window only hides it: right-click its icon near the clock and choose **Quit OpenMausBot**.
 
-<Cards>
-  <Card title="Where are my logs?" href="/docs/troubleshooting/logs" description="Where the logs are on Windows, macOS and Linux, and how to share them with secrets removed." />
-  <Card title="App startup and ports" href="/docs/troubleshooting/startup-and-ports" description="App will not open, local server is unavailable, or a port is occupied." />
-  <Card title="Agent engines" href="/docs/providers/troubleshooting" description="CLI missing, model unavailable, authentication failure, or reconnect loop." />
-  <Card title="Connected apps" href="/docs/troubleshooting/connected-apps" description="OAuth completes but tools do not appear or an account disconnects." />
-  <Card title="Desktop updates" href="/docs/troubleshooting/updates" description="Download spins, restart does nothing, or the new version does not launch." />
-  <Card title="Google sign-in in a cloud browser" href="/docs/troubleshooting/google-sign-in-cloud-browser" description="A passkey sign-in stops at “Verifying it’s you” in a bot’s browser." />
-  <Card title="A bot's notes changed in work you didn't write" href="/docs/troubleshooting/notes-changed-card" description="A bot on My Cloud stops using your computer and asks you to allow it." />
-</Cards>
+If that didn’t help, look for the words you see.
 
-## Report a bug from any chat: @devs
+## A bot doesn’t answer
 
-In any chat with a bot, on the desktop app or on the Cloud, type `@devs` (it is
-the last entry in the @ list) and a few words about what went wrong, then send.
-Typing it is the decision to send: there is nothing else to press.
+| What you see | What to do |
+|---|---|
+| “Nib hasn’t heard back from Claude yet.” | The AI is slow to start. Wait, or press **Switch AI** to have another one answer. |
+| “Claude is signed out.” | Press **Sign in**, then send your message again. |
+| “`claude` CLI not found” | Open **Settings** → **AI** and press **Set up** next to that AI. If you installed it yourself, restart MausBot. |
+| “can’t use the model”, or “This model isn’t available on your ChatGPT plan” | Click the model’s name at the top of the chat and pick another. |
+| “no activity for … minutes — the turn was stopped”, or “looks stuck” | Tell the bot to go on. If it stops again, ask for a smaller piece of the job. |
+| “turn interrupted — OpenMausBot restarted” | MausBot closed while the bot was working. Tell it to go on. |
+| “This message is too large” | Start a new conversation, or pick a model that takes more. |
+| “Waiting on your approval in @Dev” | Answer Dev first. Its request is in your [Inbox](/docs/automations/inbox). |
+| “Requires Node.js and npm” | Install Node.js from [nodejs.org](https://nodejs.org), then click **Check again**. |
+| “needs Node.js … or newer” | Update Node.js from [nodejs.org](https://nodejs.org), then send your message again. |
 
-The bot answering the message adds a short summary: what you said went wrong,
-what it saw itself in the conversation, and steps to reproduce. MausBot adds
-its own facts: the app version, the computer's system, whether it runs on the
-desktop or the Cloud, the bot's engine and model, recent errors in that
-conversation, the server's latest warnings and errors, and the conversation's
-ids. Keys, passwords, tokens, cookies and the parameters of web addresses are
-masked first. The rest of the conversation is never sent, and neither is any file.
+## A limit is used up
 
-A line in the chat says where it went, for example *Sent to the MausBot team
-(report …). Milind and Omkar get it by email and will reply to you@example.com.*
-The reply address is the email you signed in with, or the one in your profile.
-If the report cannot go yet (no connection, or too many reports in the last
-hour), the line says so: the report is saved and sent on its own later, so there
-is no need to send it again.
+| What you see | What to do |
+|---|---|
+| “Your Claude 5-hour limit is used up.”, or “usage limit is used up” | This is your plan with the AI’s company, not MausBot. Wait until it resets, or switch the bot to another AI. A [backup AI](/docs/providers#keep-working-when-you-reach-a-limit) does that by itself. |
+| “Not started: … is reached.” | You, or someone on your team, [set a cap](/docs/providers/usage#set-a-cap). Raise it, or wait for the time shown. |
+| “Grok Build needs a paid plan.” | Upgrade that account, or choose another AI for the bot. |
 
-Under your message you can follow what becomes of it: *Got it, we're looking*,
-then *Fixed in 0.1.135, coming in your next update* once the team has fixed it.
-When the app (or the Cloud) runs that version, you get one message in the same
-chat, *Fixed in 0.1.135. Want to try again?*, and one notification. The app asks
-the MausBot team about your reports about once an hour and each time it starts;
-it sends only the reports' ids.
+## MausBot won’t open
 
-## Collect useful evidence
+| What you see | What to do |
+|---|---|
+| “Couldn’t start the bot server” | Your computer was slow, or another program uses MausBot’s ports (8799, 18799 and 28799). Close any second copy of MausBot, then open it again. |
+| “OpenMausBot could not start safely” | Another copy is running. Quit that one. If there is none, delete the file named in the message. |
+| “The bot server stopped” | Quit MausBot and open it again. Send the messages that were in progress once more. |
+| No window at all | On Windows and Linux, click MausBot’s icon near the clock and choose **Open OpenMausBot**. |
+| A theme hides the buttons | Press <Keys>⌘ ⌥ ⇧ R</Keys> to [get the normal look back](/docs/customize/themes#get-the-normal-look-back). |
 
-Before opening an issue, record:
+## An update doesn’t install
 
-- MausBot version and operating system;
-- selected engine and model;
-- the exact visible error, not only “it failed”;
-- whether the same agent CLI works directly in a terminal;
-- whether restarting only the affected task changes the result;
-- the file from **Settings → This app → Help → Logs and diagnostics → Export diagnostics…**, which removes keys and passwords (see [Where are my logs?](/docs/troubleshooting/logs)).
+| What you see | What to do |
+|---|---|
+| The download never ends | Quit MausBot, open it again, and let it try once more. |
+| “macOS is preparing the update.” | Wait. The restart button appears when macOS is done. |
+| “Restart is taking longer than expected.” | Quit MausBot and open it again. |
+| “The update connection could not be verified.” | Check your computer’s clock, and any VPN or proxy. |
+| “Finish in a terminal” | On Linux, paste the command MausBot copied into the terminal. |
+| Anything else | Install the [newest version](https://github.com/milind-soni/OpenMausBot/releases/latest) over the one you have. Your chats and settings stay. |
 
-Never post API keys, OAuth callback URLs, bearer tokens, or the contents of secure credential files.
+## A connected app doesn’t work
+
+| What you see | What to do |
+|---|---|
+| You signed in, but the app isn’t under **Connected** | In **Apps**, press the round arrow (**Refresh connection status**). |
+| “Your browser blocked the connection page.” | Allow pop-ups, then try again. |
+| “Authorization expired.” | The sign-in took too long. Press **Connect** again. |
+| “Signed out. Reconnect to keep using it.” | Press **Reconnect**. |
+| “Couldn’t load connected apps” | Check your internet connection and try again later. Don’t disconnect anything: your accounts are still there. |
+| It’s connected, but the bot can’t use it | In the bot’s settings, open **Apps it can use** and switch it on. Then start a new conversation. |
+| “Add a project key in Settings” | You run MausBot from its source or on your own server. It needs [a Composio project](/docs/self-hosting#connected-apps). |
+
+## Your phone won’t connect
+
+| What you see | What to do |
+|---|---|
+| The code does nothing | Scan it inside the MausBot app, not with the camera. |
+| “That code expired” | Press **Create a new code**. |
+| “Your session ended.” | Pair the phone again. |
+| It worked, then stopped | Your computer has to be on, with MausBot open. **Settings** → **Devices** has **Keep this computer awake**. |
+
+For Wi-Fi and firewalls, see [If it won’t connect](/docs/mobile#if-it-wont-connect).
+
+## Another computer won’t connect
+
+| What you see | What to do |
+|---|---|
+| “… is a MausBot desktop app.” | On that computer, open **Settings** → **Devices** → **Add a device** and choose **Computer**. Paste the link it makes into this one. |
+| “Tailscale isn’t connected on this computer” | Open Tailscale on both computers, and sign in to the same account. |
+| “is on your tailnet but didn’t answer” | Wake that computer. In its **Devices**, turn on **Let my other computers connect**. |
+| “macOS blocked the connection” | In System Settings → Privacy & Security → Local Network, turn on OpenMausBot. |
+
+For a server, see [networking](/docs/self-hosting/networking#if-it-doesnt-connect).
+
+## A bot can’t use a screen or a website
+
+| What you see | What to do |
+|---|---|
+| “can’t use this computer yet” | Allow what MausBot [needs on your system](/docs/computers#let-bots-use-this-computer), then restart it. |
+| Windows Security blocked a file | In Windows Security, open Protection history and allow it. Then restart MausBot. |
+| A site blocks the bot | See [When a site doesn’t work](/docs/computers/browser#when-a-site-doesnt-work). |
+| “This browser can’t use your passkey” | See [Google sign-in](/docs/troubleshooting/google-sign-in-cloud-browser). |
+| “notes changed in work you didn’t write” | See [The “notes changed” card](/docs/troubleshooting/notes-changed-card). |
+
+## An automation didn’t run
+
+| What you see | What to do |
+|---|---|
+| “scheduled runs were missed” | Your computer was asleep, or MausBot was closed. On the **Automations** page, turn on **Keep this computer awake for scheduled automations**. |
+| “It’s signed out.” | Press **Sign in** next to it. |
+| “It’s out of credit or hit a usage limit.” | Wait for the limit to reset, or give the bot another AI. |
+| “It’s waiting for your answer.” | Press **Answer**. |
+| “… needs to be reconnected.” | Press **Reconnect** next to it. |
+
+## Still stuck
+
+Type `@devs` and what went wrong, in any chat:
+
+<Prompt>@devs My morning brief ran twice today.</Prompt>
+
+This goes to the people who make MausBot. They get your words, your email address if MausBot knows it, a short summary from the bot, the names of the bot, its AI and its connected apps, your version and system, and recent errors. Keys and passwords are masked. The rest of the chat and your files stay with you. The chat shows when it is fixed.
+
+It works while **Share usage data** is on, in **Settings** → **Privacy**. You can also ask on [Discord](https://discord.gg/9Wb8MEpXRs) or open an [issue on GitHub](https://github.com/milind-soni/OpenMausBot/issues). Add [a diagnostics file](/docs/troubleshooting/your-data#read-the-logs), and never a key or a password.
+
+<Accordions>
+<Accordion title="Install an update by hand on Ubuntu or Debian">
+
+If the command isn’t on your clipboard any more, run this. Use `apt-get`, not `dpkg`.
+
+```bash
+sudo apt-get install -y ~/.cache/openmausbot-updater/pending/OpenMausBot-*-amd64.deb
+```
+
+</Accordion>
+<Accordion title="MausBot doesn’t find an AI you use in the terminal">
+
+Apps don’t always see the same programs as your terminal. Run the program once in the terminal to check that it works and is signed in. Then turn on [Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced), open **Settings** → **AI**, and use **Set CLI…** to give MausBot its full path. On Windows, a program installed inside WSL doesn’t count: install the Windows version.
+
+</Accordion>
+</Accordions>

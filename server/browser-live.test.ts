@@ -677,13 +677,15 @@ describe("authenticated browser viewer relay", () => {
     expect(runtime.abandonHumanInput).not.toHaveBeenCalled();
   });
   it("closes the browser a view only watches once it sat unused, first telling the view it closed for good so it does not reconnect", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000);
     const heard: unknown[] = [];
     const closeBrowser = vi.fn(async () => { heard.push(...a.res.events("error")); a.socket.close(); return true; });
     runtime = new BrowserRuntime({ closeBrowser }); live = new BrowserLive({ runtime });
     const a = await open();
     const b = await open({ session: "profile-b" });
     expect(await runtime.closeIfIdle("profile-a", 10)).toBe(false);
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    vi.setSystemTime(1_010);
     expect(await runtime.closeIfIdle("profile-a", 10)).toBe(true);
     expect(closeBrowser).toHaveBeenCalledWith("profile-a", expect.objectContaining({ command: "/trusted/agent-browser" }));
     expect(heard).toEqual([{ retryable: false, asleep: true, message: expect.stringContaining("sat unused") }]);
