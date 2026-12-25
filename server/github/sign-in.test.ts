@@ -173,6 +173,26 @@ describe("GitHub sign-in with GitHub CLI's device code", () => {
     expect(await fake.signIn.status("owner")).toMatchObject({ state: "invalid", login: "octo-fixture", source: "mausbot" });
   });
 
+  it("starts a fresh sign-in when its own sign-in stopped being accepted, clearing the stale folder first", async () => {
+    const fake = setup();
+    const child = await showCode(fake);
+    child.approve();
+    await settle();
+    fake.set.ownStatus = ok(fixture("2.103.3/status-json-invalid.stdout.txt"));
+    fake.signIn.reportAuthFailure("owner");
+    expect(await fake.signIn.status("owner")).toMatchObject({ state: "invalid", source: "mausbot" });
+    const started = await fake.signIn.start("owner");
+    expect(started.state).toBe("installing");
+    await settle();
+    // A new gh login was started in the cleared folder.
+    const next = await showCode(fake);
+    expect(next).not.toBe(child);
+    next.approve();
+    await settle();
+    fake.set.ownStatus = ok(fixture("constructed/status-json-success.stdout.txt"));
+    expect(await fake.signIn.status("owner", { check: true })).toMatchObject({ state: "signed-in", source: "mausbot" });
+  });
+
   it("reports an expired code when gh gives up, and when the code's time passed while gh still waits", async () => {
     const fake = setup();
     const child = await showCode(fake);
