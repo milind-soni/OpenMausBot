@@ -469,7 +469,44 @@ describe("usage summaries", () => {
       ["owner", 1],
     ]);
     expect(summarizeUsage(booked, "routine").groups[0]).toMatchObject({ key: "routine:r1", turns: 1 });
-    expect(usageCsv([booked[1]!]).split("\n")[1]).toMatch(/,Finance,ada@example\.test$/);
+    expect(usageCsv([booked[1]!]).split("\n")[1]).toMatch(/,Finance,ada@example\.test,$/);
+  });
+
+  it("groups by customer as booked, says what each amount leaves out, and keeps older and other work apart from every customer", () => {
+    const booked: UsageRow[] = [
+      { ...rows[0]!, tenant: "north", billing: "metered", costUsd: 0.5, costSource: "estimated" },
+      { ...rows[1]!, tenant: "north", billing: "metered", costUsd: null },
+      { ...rows[2]!, tenant: "north", billing: "subscription", costUsd: 0.25 },
+      { ...rows[0]!, tenant: "-south", billing: "local", costUsd: 0.125, costSource: "estimated" },
+      rows[3]!,
+    ];
+    const prices = { "gpt-5": { inputPerMillion: 1000, outputPerMillion: 0 } };
+    const summary = summarizeUsage(booked, "customer", prices, null, () => false);
+    expect(summary.groups.map((g) => [g.key, g.label, g.turns, g.costUsd, g.estimatedUsd, g.notBilledUsd, g.unpriced, g.unbillable])).toEqual([
+      ["customer:north", "north", 3, 0.75, 0.5, 0.25, 1, 2],
+      ["customer:-south", "-south", 1, 0.125, 0.125, 0.125, 0, 1],
+      ["customer:", "", 1, rows[3]!.costUsd, null, undefined, 0, 1],
+    ]);
+    expect(summary.groups[0]!.billableUsd).toBeCloseTo(1200 * 1000 / 1e6, 9);
+    expect(summary.groups[1]!.billableUsd).toBeNull();
+    expect(usageCsv(booked).trim().split("\n").map((line) => line.split(",").at(-1))).toEqual(["customer", "north", "north", "north", "'-south", ""]);
+  });
+
+  it("never charges a turn whose AI didn't say what it used as free, and counts a turn split by model once", () => {
+    const silent: UsageRow = { ...rows[0]!, tenant: "north", input: 0, output: 0, cachedInput: 0, costUsd: null };
+    const booked: UsageRow[] = [
+      { ...silent, turnId: "stopped" },
+      { ...silent, turnId: "stopped", model: "another-model" },
+      { ...silent, turnId: "cost-only", costUsd: 0.05 },
+      { ...silent, turnId: "used-nothing", costUsd: 0 },
+      { ...rows[0]!, tenant: "north", turnId: "ordinary" },
+    ];
+    const prices = { default: { inputPerMillion: 1000, outputPerMillion: 0 } };
+    const { groups: [north], total } = summarizeUsage(booked, "customer", prices);
+    expect(north).toMatchObject({ turns: 4, unpriced: 1, unbillable: 2, billableUsd: expect.closeTo(1200 * 1000 / 1e6, 9) });
+    expect(total).toMatchObject({ turns: 4, unpriced: 1, unbillable: 2 });
+    const [header, ...lines] = usageCsv(booked, prices).trim().split("\n").map((line) => line.split(","));
+    expect(lines.map((cells) => cells[header!.indexOf("billable_usd")])).toEqual(["", "", "", "0", "1.2"]);
   });
 
   it("names a person by email before device label and never throws on an empty trigger", () => {
@@ -493,7 +530,7 @@ describe("usage summaries", () => {
     expect(summarizeUsage([helper], "bot").groups.map((group) => group.label)).toEqual(["Clerk"]);
     expect(summarizeUsage([helper], "engine").groups.map((group) => group.label)).toEqual(["claudeAgent"]);
     expect(summarizeUsage([helper], "routine").groups.map((group) => group.key)).toEqual(["manual"]);
-    expect(usageCsv([helper]).split("\n")[1]).toBe("2026-09-02T11:00:00.000Z,Clerk,claude-haiku-4-5,claudeAgent,Helper model,1200,300,900,0.002,reported,memory-1,,");
+    expect(usageCsv([helper]).split("\n")[1]).toBe("2026-09-02T11:00:00.000Z,Clerk,claude-haiku-4-5,claudeAgent,Helper model,1200,300,900,0.002,reported,memory-1,,,");
   });
 
   it("exports spreadsheet-safe CSV with one line per turn", () => {
@@ -502,11 +539,11 @@ describe("usage summaries", () => {
       { ...rows[1]!, botName: '=HYPERLINK("x")', trigger: { kind: "user", email: "a,b@example.test" } },
     ]);
     const lines = csv.trim().split("\n");
-    expect(lines[0]).toBe("time,bot,model,engine,triggered_by,input_tokens,output_tokens,cached_input_tokens,cost_usd,cost_source,thread,department,person");
-    expect(lines[1]).toBe("2026-09-01T10:00:00.000Z,Scout,claude-sonnet-5,claudeAgent,ada@example.test,1200,300,900,0.012,reported,t1,,ada@example.test");
+    expect(lines[0]).toBe("time,bot,model,engine,triggered_by,input_tokens,output_tokens,cached_input_tokens,cost_usd,cost_source,thread,department,person,customer");
+    expect(lines[1]).toBe("2026-09-01T10:00:00.000Z,Scout,claude-sonnet-5,claudeAgent,ada@example.test,1200,300,900,0.012,reported,t1,,ada@example.test,");
     expect(lines[2]).toContain("\"'=HYPERLINK(\"\"x\"\")\"");
     expect(lines[2]).toContain('"a,b@example.test"');
-    expect(lines[2]).toMatch(/,,,t1,,"a,b@example.test"$/);
+    expect(lines[2]).toMatch(/,,,t1,,"a,b@example.test",$/);
     expect(usageCsv([{ ...rows[0]!, costSource: "estimated" }]).split("\n")[1]).toContain(",0.012,estimated,t1");
   });
 

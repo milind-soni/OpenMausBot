@@ -11,6 +11,7 @@ For your own installation, see [self-hosted onboarding](platform-onboarding.md).
 | OMB bot settings → Advanced → Access | Enable Bot API. A trusted administrator then binds the tenant using the admin [setup endpoint](platform.md#onboard-a-tenant). |
 | Enterprise Settings → Installations | When fleet management is configured, view workspace state and monthly usage and suspend or resume whole workspaces. This affects every bot in the workspace. |
 | Enterprise Usage → History | With billing enabled, see model costs and billable amounts and export CSV. Budgets apply to the workspace. |
+| Settings → Spending | From the next release, see [what each customer costs you](#what-each-customer-costs-you). |
 | Your admin panel | Map customers to installations, check subscriptions and permissions, show health and link to your billing provider. Build this integration in your backend. |
 
 The SDK has no hosted checkout, invoice service or prebuilt customer panel. Fleet management and model pricing alone do not enforce a dealer subscription.
@@ -24,6 +25,26 @@ The SDK has no hosted checkout, invoice service or prebuilt customer panel. Flee
 5. On suspension, block submissions and verified event delivery for that tenant, revoke outstanding sessions and pause new worker claims. Reconcile in-flight writes. Review outstanding approvals before resuming. **Never use `disable` to pause billing.** It deletes platform history.
 
 The [CRM example](../examples/dealership.mjs) simulates the plan check in the router and worker. A real integration needs persistent subscription state, verified billing events and a record of issued session IDs for revocation. A cached client can outlive a change to your directory.
+
+## What each customer costs you
+
+From the next release, the server keeps the tenant with every turn of its bots. An admin can read it back in three places:
+
+- **Settings → Spending.** On a server with tenants, **Breakdown** opens on **Customer** and lists every customer with its turns and what the AI cost you. With billing enabled and **Sell prices** set, it also shows the same work at those prices.
+- **Export CSV** on the same page. Its last column, `customer`, names the tenant of each turn.
+- **The operator SDK.** `admin.usage.tenants({ from, to })` returns the figures to your billing job ([example](platform-operators.md#read-what-each-customer-used)).
+
+Before you invoice from these figures:
+
+- **Included** is every turn of a customer's bots, also when you or your team message them in the app, and the work those bots hand to other bots. A turn counts for the customer the bot belonged to when it started. A customer you removed stays listed for the days it was used. To remove one, call `disable` and let its running turns finish before you delete the bot: a turn whose bot is deleted while it runs is in no total.
+- **Not included** are images and videos a bot makes, voice (reading aloud, and turning speech into text), live calls, and costs outside the AI, such as your server. The summary written when a conversation gets very long isn't always recorded either.
+- **Not linked to a customer** (`null` in the SDK, empty in the CSV) are your own bots, other people's private bots on a Team Cloud, and all work from before that release. So are short background jobs in another bot's chat, such as writing its title or shortening a long conversation, also when that chat is work for a customer. So is work a customer's bot had handed to another bot when your server restarted. Invoice only for days after you updated.
+- **Estimates are marked.** When an AI reports tokens but no price, as OpenAI does on your own key, the server [estimates the cost](self-hosting.md#spend-limits-and-sell-prices-enterprise). If you set a sell price for that model, the estimate uses your price. It does the same with your `default` price when the model isn't in the server's price list. The cost shown is then what you charge, not what you pay.
+- **What an amount leaves out is counted beside it.** Turns with no known cost may have cost you more than the amount says. Your sell prices leave out a turn when none of them fits its model, or when the AI didn't say how much the turn used, for example because it was stopped.
+- **Work on a subscription or a local model** is shown apart, because nobody bills you for it per message.
+- **Days** are UTC in the CSV and the SDK. The app uses the viewer's time zone, so the two can differ at the ends of a period.
+
+To limit what a customer uses, and not only see it, set a [usage cap](usage-caps.md). Caps cover the whole server or one bot, so a customer with one bot is covered by that bot's cap. There is no single cap for a customer with several bots. Once a cap is reached, the chats it covers fail until the day or month is over.
 
 ## What to charge for
 

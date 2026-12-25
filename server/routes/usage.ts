@@ -32,6 +32,8 @@ export interface UsageRouteDeps {
   /** Whether this engine is signed in with a subscription now: its dollars are an estimate nobody is billed. */
   onPlan(instanceId: string): boolean;
   currency(): string;
+  /** Whether the server has an SDK tenant now. */
+  hasTenants(): boolean;
   recorder: TraceServiceDeps["recorder"];
   messages: TraceServiceDeps["messages"];
   liveBot: TraceServiceDeps["liveBot"];
@@ -102,7 +104,9 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       await flushUsageLedger(deps.dataDir);
       const rows = readUsage(deps.dataDir, insightReadRange(from, to)).map(deps.rowFor(auth));
       res.setHeader("cache-control", "no-store");
-      return json(res, 200, summarizeInsights(rows, { from, to }, timeZone, deps.onPlan));
+      const prices = deps.prices();
+      return json(res, 200, summarizeInsights(rows, { from, to }, timeZone, deps.onPlan,
+        { customers: deps.hasTenants(), billing: prices && { prices, currency: deps.currency() } }));
     }
     if (!(method === "GET" && (path === "/api/usage" || path === "/api/usage.csv"))) return PASS;
     const range = parseUsageRange(url.searchParams.get("from"), url.searchParams.get("to"));
@@ -136,7 +140,7 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       to: range.to.toISOString(),
       groupBy,
       splitBy,
-      ...summarizeUsage(rows, groupBy, prices, splitBy),
+      ...summarizeUsage(rows, groupBy, prices, splitBy, deps.onPlan),
       budget: deps.budget(),
       caps: deps.caps(auth),
       notBilled: notBilledShare(rows, deps.onPlan),

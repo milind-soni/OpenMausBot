@@ -1634,6 +1634,8 @@ engine reports none), and who asked: the email a person signed in with, the
 device label otherwise, a routine, another bot, or this computer. No message
 text is stored. **Settings → Usage → History** shows a period grouped by bot,
 model, person, day or engine, and **Export CSV** downloads one line per turn.
+From the next release, a server that runs bots for customers through the SDK
+also shows [what each customer costs](platform-admin.md#what-each-customer-costs-you).
 Owners can read the same over the API:
 
 ```sh
