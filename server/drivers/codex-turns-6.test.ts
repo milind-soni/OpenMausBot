@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import { CodexDriver } from "./codex.ts";
 import { CODEX_SIGN_IN_EXPIRED, codexLimitFacts, codexNotSignedIn, codexSignInRefused, codexThreadBusyHelp, codexUserError } from "./codex-errors.ts";
 import { CODEX_USAGE_LIMIT_REACHED } from "../../shared/codex-usage-limit.ts";
@@ -289,6 +290,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       threadId: "t-instruction-retry", text: "continue", system: "Updated rules.", resumeCursor: "old-session",
     });
     await fx.recorder.until((e) => e.type === "turn.completed" && e.ok === true);
+    await flushNativeLog("t-instruction-retry");
     const outgoing = readFileSync(join(NATIVE_DIR, "t-instruction-retry.ndjson"), "utf8")
       .trim().split("\n").map((line) => JSON.parse(line)).filter((entry) => entry.dir === "out");
     expect(outgoing.filter((entry) => entry.msg.method === "thread/inject_items")).toHaveLength(1);

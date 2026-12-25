@@ -918,6 +918,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       },
     });
 
+    await flushNativeLog("t-native-images");
     const nativeLog = readFileSync(join(NATIVE_DIR, "t-native-images.ndjson"), "utf8");
     expect(nativeLog).not.toContain(png.toString("base64"));
     expect(nativeLog).not.toContain(jpeg.toString("base64"));

@@ -180,6 +180,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       approvalsReviewer: "auto_review",
       sandboxPolicy: { type: "readOnly" },
     });
+    await flushNativeLog("t-custom");
     const nativeLog = readFileSync(join(NATIVE_DIR, "t-custom.ndjson"), "utf8");
     expect(nativeLog).toContain("[effective config omitted]");
     expect(nativeLog).not.toContain("innocuous-config-secret-7a9c");
