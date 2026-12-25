@@ -1,7 +1,7 @@
 // The live event stream's cursor and heartbeat, as server/index.ts reads them.
 
 /** What a stream was sent: every frame up to `seq`, and of a merged replay that covers the frames after it up to
- * `run.end`, each text whose last word came at or before `run.upTo`. */
+ * `run.end`, each text that began at or before `run.upTo`. */
 export interface StreamCursor {
   seq: number;
   run?: { end: number; upTo: number };
@@ -20,7 +20,7 @@ export function parseStreamCursor(streamId: string, raw: string | string[] | und
   const [stream, ...parts] = value.split(":");
   if (stream !== streamId || (parts.length !== 1 && parts.length !== 3)) return null;
   const numbers = parts.map(Number);
-  if (parts.includes("") || !numbers.every((number) => Number.isSafeInteger(number) && number >= 0)) return null;
+  if (!parts.every((part) => /^\d+$/.test(part)) || !numbers.every(Number.isSafeInteger)) return null;
   const [seq, end, upTo] = numbers as [number, number?, number?];
   if (end === undefined || upTo === undefined) return { seq };
   return seq < upTo && upTo < end ? { seq, run: { end, upTo } } : null;

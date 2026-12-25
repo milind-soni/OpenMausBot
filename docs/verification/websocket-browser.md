@@ -13,7 +13,8 @@ switches to the event stream for the rest of the page's life. A browser whose
 socket has worked before switches after three failed handshakes in a row.
 Desktop and encrypted phone relay clients keep their existing transports.
 
-A gap of up to 500 frames is replayed frame by frame. A client that opens the
+A gap of up to 500 frames is always replayed, frame by frame to a client that
+does not ask for merged replay. A client that opens the
 stream with `?frames=thread&replay=merged`, as the web client does, and may see
 every conversation can catch up over a longer gap: the server keeps the last
 10,000 frames, up to 8 million characters, sends the missed text of each reply as

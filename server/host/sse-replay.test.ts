@@ -125,6 +125,16 @@ describe("resuming a stream", () => {
     expect(missed.at(-1)!.at).toEqual({ seq: frames.length });
   });
 
+  it("sends the texts written at once in the order they began, wherever the replay is cut", () => {
+    const frames = [delta(1, "a", "1 "), delta(2, "b", "2 "), delta(3, "c", "3 "), delta(4, "b", "4 "), delta(5, "a", "5 ")], buffer = filled(frames);
+    const began = (sends: { json: string }[]) => sends.map(({ json }) => JSON.parse(json).event.itemId).join("");
+    const missed = buffer.resume({ seq: 0 }, 5, true, sent)!;
+    expect(began(missed)).toBe("abc");
+    expect(missed.map(({ at }) => at)).toEqual([{ seq: 0, run: { end: 5, upTo: 1 } }, { seq: 0, run: { end: 5, upTo: 2 } }, { seq: 5 }]);
+    expect(began(buffer.resume(missed[0]!.at, 5, true, sent)!)).toBe("bc");
+    expect(began(buffer.resume(missed[1]!.at, 5, true, sent)!)).toBe("c");
+  });
+
   it("carries the last merged frame's event id, time and number", () => {
     const frames = replies(3, ["a"]);
     const [only, ...rest] = filled(frames).resume({ seq: 0 }, 3, true, sent)!;

@@ -16,7 +16,7 @@ describe("the event stream's cursor", () => {
   });
 
   it("is null for another run's cursor, a missing one and a malformed one", () => {
-    for (const raw of [undefined, "", "other000:42", "abc12345", "abc12345:", "abc12345:-1", "abc12345:1.5", "abc12345:x", "abc12345:9007199254740993",
+    for (const raw of [undefined, "", "other000:42", "abc12345", "abc12345:", "abc12345:-1", "abc12345:1.5", "abc12345:x", "abc12345:1e3", "abc12345:0x10", "abc12345:+5", "abc12345: 5", "abc12345:1:9e1:5", "abc12345:9007199254740993",
       "abc12345:1:9", "abc12345:1:9:", "abc12345:1:9:x", "abc12345:1:9:5:6", "abc12345:9:20:9", "abc12345:9:20:20", "abc12345:9:8:10"]) {
       expect(parseStreamCursor("abc12345", raw), String(raw)).toBeNull();
     }

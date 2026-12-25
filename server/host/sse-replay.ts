@@ -64,6 +64,7 @@ function continues(before: TextDelta, next: TextDelta): boolean {
 }
 
 interface MergedText {
+  firstSeq: number;
   last: ReplayFrame;
   event: TextDelta;
   delta: string;
@@ -80,9 +81,10 @@ function* eachAfter(frames: Iterable<ReplayFrame>, from: StreamCursor): Generato
   for (const frame of frames) if (frame.seq > from.seq) yield { frame, at: { seq: frame.seq } };
 }
 
-/** The frames after `from`, with each run of text deltas merged into one frame per text. The frames of a run that holds
- * several texts, written at once, carry a cursor that names the run, so a stream cut between any two of them resumes
- * with exactly the rest. */
+/** The frames after `from`, with each run of text deltas merged into one frame per text, in the order the texts began: a
+ * client that speaks replies lets the one that begins last be heard. The frames of a run that holds several texts,
+ * written at once, carry a cursor that names the run, so a stream cut between any two of them resumes with exactly the
+ * rest. */
 function* mergedAfter(frames: Iterable<ReplayFrame>, from: StreamCursor): Generator<{ frame: ReplayFrame; at: StreamCursor }> {
   let texts: MergedText[] = [];
   let openText = new Map<string, MergedText>();
@@ -92,10 +94,10 @@ function* mergedAfter(frames: Iterable<ReplayFrame>, from: StreamCursor): Genera
 
   const endRun = () => {
     const sent = from.run && runStart === from.seq ? from.run.upTo : from.seq;
-    const run = texts.sort((a, b) => a.last.seq - b.last.seq).filter((text) => text.last.seq > sent).map((text) => {
-      const seq = text.last.seq;
-      return { frame: mergedFrame(text), at: seq === runEnd ? { seq } : { seq: runStart, run: { end: runEnd, upTo: seq } } };
-    });
+    const newest = texts.at(-1);
+    const run = texts.filter((text) => text.firstSeq > sent).map((text) => (
+      { frame: mergedFrame(text), at: text === newest ? { seq: runEnd } : { seq: runStart, run: { end: runEnd, upTo: text.firstSeq } } }
+    ));
     texts = [];
     openText = new Map();
     return run;
@@ -115,7 +117,7 @@ function* mergedAfter(frames: Iterable<ReplayFrame>, from: StreamCursor): Genera
         continued.event = event;
         continued.delta += event.delta;
       } else {
-        const text = { last: frame, event, delta: event.delta };
+        const text = { firstSeq: frame.seq, last: frame, event, delta: event.delta };
         texts.push(text);
         openText.set(event.threadId, text);
       }
