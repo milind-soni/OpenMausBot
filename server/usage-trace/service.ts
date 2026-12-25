@@ -62,23 +62,27 @@ export function createTraceService(deps: TraceServiceDeps) {
   }
 
   /** Visible roots, newest first, each limited to the turns in threads the viewer may see. */
-  async function roots(from: number, to: number, visible: (threadId: string) => boolean): Promise<TurnNode[]> {
+  async function roots(from: number, to: number, visible: (threadId: string) => boolean, gone?: AbortSignal): Promise<TurnNode[]> {
     const tree = createTurnTree();
-    for await (const rows of usageRows(deps.dataDir, { from: new Date(from - LINK_SLACK_MS), to: new Date(to + LINK_SLACK_MS) })) rows.forEach(tree.add);
+    const liveBeforeRead = deps.recorder.liveTurns();
+    for await (const rows of usageRows(deps.dataDir, { from: new Date(from - LINK_SLACK_MS), to: new Date(to + LINK_SLACK_MS) }, { gone })) rows.forEach(tree.add);
     const prune = (node: TurnNode) => { node.children = node.children.filter((child) => visible(child.threadId)); node.children.forEach(prune); };
-    return tree.roots(deps.recorder.liveTurns(), deps.liveBot)
+    return tree.roots([...deps.recorder.liveTurns(), ...liveBeforeRead], deps.liveBot)
       .filter((root) => root.startedAt >= from && root.startedAt <= to && visible(root.threadId))
       .map((root) => { prune(root); return root; })
       .sort((a, b) => b.startedAt - a.startedAt);
   }
 
-  async function list(range: { from: Date; to: Date }, page: { offset: number; limit: number }, visible: (threadId: string) => boolean): Promise<TraceList> {
-    const found = await roots(range.from.getTime(), range.to.getTime(), visible);
+  async function list(range: { from: Date; to: Date }, page: { offset: number; limit: number }, visible: (threadId: string) => boolean, gone?: AbortSignal): Promise<TraceList> {
+    const found = await roots(range.from.getTime(), range.to.getTime(), visible, gone);
     const totals = emptyTotals();
     const at = now();
     const summaries: TraceRootSummary[] = [];
     for (const [index, root] of found.entries()) {
-      if (index % BATCH_RUNS === BATCH_RUNS - 1) await afterOtherWork();
+      if (index % BATCH_RUNS === BATCH_RUNS - 1) {
+        await afterOtherWork();
+        gone?.throwIfAborted();
+      }
       const inPage = index >= page.offset && index < page.offset + page.limit;
       const summary = summarizeRoot(root, inPage ? titleOf(root) : "", at);
       addTotals(totals, summary);
@@ -89,10 +93,10 @@ export function createTraceService(deps: TraceServiceDeps) {
   }
 
   /** The tree of the root holding `id`, which names a root or any turn under one; `around` is when it ran. */
-  async function detail(id: string, around: number | null, visible: (threadId: string) => boolean): Promise<TraceDetail | null> {
+  async function detail(id: string, around: number | null, visible: (threadId: string) => boolean, gone?: AbortSignal): Promise<TraceDetail | null> {
     const at = now();
     const center = around ?? at;
-    const found = await roots(center - LINK_SLACK_MS, Math.min(at, center + DAY_MS), visible);
+    const found = await roots(center - LINK_SLACK_MS, Math.min(at, center + DAY_MS), visible, gone);
     // The id is minted with encodeURIComponent (build.ts), so it is decoded here into the raw `thread:turn` key the tree
     // was built with. A malformed escape names no root, which is the same answer as an id that matches nothing.
     let key: string;

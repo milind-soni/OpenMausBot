@@ -1,7 +1,9 @@
+import type { ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { redactSecretsInText } from "../../shared/redact.ts";
 import type { PriceList } from "../prices.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { responseGone } from "../shared-computers.ts";
 import type { SpendState } from "../spend.ts";
 import type { UsageCapView } from "../host/usage-cap-gate.ts";
 import {
@@ -60,9 +62,26 @@ const addUp = async <Result>(batches: AsyncIterable<readonly UsageRow[]>, into: 
 /** The usage endpoints: trace browsing plus the grouped token and cost summary with its CSV export. */
 export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
   const traces = createTraceService({ dataDir: deps.dataDir, recorder: deps.recorder, messages: deps.messages, liveBot: deps.liveBot, heldValues: () => deps.heldValues() });
-  async function* rowsFor(auth: RequestAuth, range: { from: Date; to: Date }): AsyncGenerator<UsageRow[]> {
+  async function* rowsFor(auth: RequestAuth, range: { from: Date; to: Date }, gone?: AbortSignal): AsyncGenerator<UsageRow[]> {
     const own = deps.rowFor(auth);
-    for await (const rows of usageRows(deps.dataDir, range)) yield rows.map(own);
+    for await (const rows of usageRows(deps.dataDir, range, { gone })) yield rows.map(own);
+  }
+  let lastInLine: Promise<void> = Promise.resolve();
+  /** One sum at a time: each holds a whole period in memory, and a few at once are more than a small server has. A sum
+   * whose page has gone stops, and answers undefined. A CSV download never waits here: a slow one would hold up everyone. */
+  async function inLine<Result>(res: ServerResponse, sum: (gone: AbortSignal) => Promise<Result>): Promise<Result | undefined> {
+    const gone = responseGone(res);
+    const summed = lastInLine.then(async () => {
+      gone.throwIfAborted();
+      await flushUsageLedger(deps.dataDir);
+      return sum(gone);
+    });
+    lastInLine = summed.then(() => {}, () => {});
+    try {
+      return await summed;
+    } catch (error) {
+      if (!gone.aborted) throw error;
+    }
   }
   return async ({ res, url, path, method, auth, json }) => {
     if (method === "GET" && path === "/api/usage/traces") {
@@ -71,9 +90,9 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       const offset = whole(url.searchParams.get("offset"), 0, 10_000_000);
       const limit = whole(url.searchParams.get("limit"), 50, PAGE_MAX);
       if (offset === null || !limit) return json(res, 400, { error: `offset must be a whole number and limit 1 to ${PAGE_MAX}` });
-      await flushUsageLedger(deps.dataDir);
       res.setHeader("cache-control", "no-store");
-      return json(res, 200, await traces.list(range, { offset, limit }, deps.canSee(auth)));
+      const found = await inLine(res, (gone) => traces.list(range, { offset, limit }, deps.canSee(auth), gone));
+      return found && json(res, 200, found);
     }
     const trace = method === "GET" ? TRACE.exec(path) : null;
     if (trace) {
@@ -81,8 +100,8 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       try { id = decodeURIComponent(trace[1]!); } catch { return json(res, 400, { error: "not a trace id" }); }
       const around = url.searchParams.get("at");
       if (around !== null && !/^\d{10,14}$/.test(around)) return json(res, 400, { error: "at must be a time in milliseconds" });
-      await flushUsageLedger(deps.dataDir);
-      const found = await traces.detail(id, around === null ? null : Number(around), deps.canSee(auth));
+      const found = await inLine(res, (gone) => traces.detail(id, around === null ? null : Number(around), deps.canSee(auth), gone));
+      if (found === undefined) return;
       res.setHeader("cache-control", "no-store");
       return found ? json(res, 200, found) : json(res, 404, { error: "no such trace" });
     }
@@ -93,11 +112,11 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       if (!range || !from || !to) return json(res, 400, { error: "from and to must be YYYY-MM-DD, from no later than to, at most a year apart" });
       const timeZone = validTimeZone(url.searchParams.get("tz") ?? "UTC");
       if (!timeZone) return json(res, 400, { error: "tz must be an IANA time zone" });
-      await flushUsageLedger(deps.dataDir);
       res.setHeader("cache-control", "no-store");
       const prices = deps.prices();
-      return json(res, 200, await addUp(rowsFor(auth, insightReadRange(from, to)), createInsights({ from, to }, timeZone, deps.onPlan,
+      const insights = await inLine(res, (gone) => addUp(rowsFor(auth, insightReadRange(from, to), gone), createInsights({ from, to }, timeZone, deps.onPlan,
         { customers: deps.hasTenants(), billing: prices && { prices, currency: deps.currency() } })));
+      return insights && json(res, 200, insights);
     }
     if (!(method === "GET" && (path === "/api/usage" || path === "/api/usage.csv"))) return PASS;
     const range = parseUsageRange(url.searchParams.get("from"), url.searchParams.get("to"));
@@ -126,10 +145,9 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       return json(res, 400, { error: `splitBy must be one of ${USAGE_SPLITS.join(", ")}` });
     }
     const splitBy = requestedSplit === null || requestedSplit === groupBy ? null : requestedSplit as UsageSplitBy;
-    await flushUsageLedger(deps.dataDir);
-    const summary = await addUp(rowsFor(auth, range), createUsageSummary(groupBy, prices, splitBy, deps.onPlan));
+    const summary = await inLine(res, (gone) => addUp(rowsFor(auth, range, gone), createUsageSummary(groupBy, prices, splitBy, deps.onPlan)));
     res.setHeader("cache-control", "no-store");
-    return json(res, 200, {
+    return summary && json(res, 200, {
       from: range.from.toISOString(),
       to: range.to.toISOString(),
       groupBy,

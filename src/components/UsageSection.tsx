@@ -114,11 +114,12 @@ function useUsageGroups(
 ): UsageSummary | null {
   const [summary, setSummary] = useState<UsageSummary | null>(null);
   useEffect(() => {
-    let current = true;
-    void api(`/api/usage?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}&groupBy=${groupBy}${splitBy ? `&splitBy=${splitBy}` : ""}`)
-      .then((next: UsageSummary) => { if (current) setSummary(next); })
-      .catch(() => { if (current) setSummary(null); });
-    return () => { current = false; };
+    const asked = new AbortController();
+    const { signal } = asked;
+    void api(`/api/usage?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}&groupBy=${groupBy}${splitBy ? `&splitBy=${splitBy}` : ""}`, { signal })
+      .then((next: UsageSummary) => { if (!signal.aborted) setSummary(next); })
+      .catch(() => { if (!signal.aborted) setSummary(null); });
+    return () => asked.abort();
   }, [range.from, range.to, groupBy, splitBy, version]);
   return summary;
 }
@@ -303,13 +304,14 @@ export function UsageSection() {
   const load = useRef({ done: Promise.resolve(), ms: 0 });
 
   useEffect(() => {
-    let current = true;
-    const asked = Date.now();
-    load.current.done = fetchTraces(range)
-      .then((next) => { if (current) { setList(next); setError(null); } })
-      .catch((cause) => { if (current) setError(cause instanceof Error ? cause.message : String(cause)); })
-      .finally(() => { load.current.ms = Date.now() - asked; });
-    return () => { current = false; };
+    const asked = new AbortController();
+    const { signal } = asked;
+    const askedAt = Date.now();
+    load.current.done = fetchTraces(range, 0, signal)
+      .then((next) => { if (!signal.aborted) { setList(next); setError(null); } })
+      .catch((cause) => { if (!signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); })
+      .finally(() => { if (!signal.aborted) load.current.ms = Date.now() - askedAt; });
+    return () => asked.abort();
   }, [range, version]);
 
   useEffect(() => listenLiveFrames({

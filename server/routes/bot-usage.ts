@@ -11,6 +11,8 @@ interface BotUsageDeps {
   readableFrom(threadId: string): (otherThreadId: string) => boolean;
   crossThreadReads(): boolean;
   knownThread(botId: string, threadId: string): boolean;
+  /** When the conversation was opened; undefined when that isn't known. */
+  openedAt(botId: string, threadId: string): number | undefined;
   canReadCapTotals(threadId: string): boolean;
   caps(): UsageCapsConfig | undefined;
   onPlan(instanceId: string): boolean;
@@ -62,7 +64,8 @@ export function createBotUsageRoute(deps: BotUsageDeps) {
     } catch {
       ledger = null;
     }
-    const latest = await readLatestUsage(deps.dataDir, now, (row) => row.botId === ctx.botId && row.threadId === ctx.threadId
+    const since = new Date(deps.openedAt(ctx.botId, ctx.threadId) ?? 0);
+    const latest = await readLatestUsage(deps.dataDir, { since, now }, (row) => row.botId === ctx.botId && row.threadId === ctx.threadId
       && Number.isFinite(row.contextTokens) && Number.isFinite(row.contextWindow));
     ctx.requireActive();
     if (deps.guestDriven(ctx.threadId)) return void ctx.json(ctx.res, 403, { error: GUEST_REFUSAL });

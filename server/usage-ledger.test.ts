@@ -270,12 +270,38 @@ describe("usage ledger reads", () => {
     expect(one.map((r) => r.botId)).toEqual(["b1", "b2", "b4"]);
     expect(other).toEqual(one);
     expect(one[0]).toBe(first);
+    expect(other[0]).toBe(first);
     appendFileSync(file(), `", "x": 1}\n${line("b5")}`);
     expect(await botsIn(september)).toEqual(["b1", "b2", "b4", "b5"]);
     appendFileSync(file(), line("b6").trimEnd());
     expect(await botsIn(september)).toEqual(["b1", "b2", "b4", "b5", "b6"]);
     appendFileSync(file(), `\n${line("b7")}`);
     expect(await botsIn(september)).toEqual(["b1", "b2", "b4", "b5", "b6", "b7"]);
+  });
+
+  it("finds a row booked before it asks, however far someone else's read has come", async () => {
+    await seed();
+    for (let turns = 0; turns < 12; turns += 1) {
+      const earlier = readUsage(dataDir, september);
+      for (let turn = 0; turn < turns; turn += 1) await new Promise<void>((next) => setImmediate(next));
+      appendFileSync(file(), line(`after-${turns}`));
+      expect((await botsIn(september)).at(-1)).toBe(`after-${turns}`);
+      await earlier;
+    }
+  });
+
+  it("stops between two batches once its page has gone", async () => {
+    await seed();
+    appendFileSync(file(), line("busy").repeat(4_500));
+    const page = new AbortController();
+    let read = 0;
+    await expect((async () => {
+      for await (const batch of usageRows(dataDir, september, { gone: page.signal })) {
+        read += batch.length;
+        page.abort();
+      }
+    })()).rejects.toThrow();
+    expect(read).toBe(1_000);
   });
 
   it("reads the whole file again when it changed in any other way", async () => {

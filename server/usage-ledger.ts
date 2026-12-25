@@ -288,21 +288,22 @@ async function readMonth(file: string): Promise<Month> {
   }
 }
 
-/** One read per file at a time: a second one beside it would read the month whole again. */
-function monthOf(file: string): Promise<Month> {
-  const pending = reading.get(file);
-  if (pending) return pending;
-  const read = readMonth(file).finally(() => reading.delete(file));
+/** One read per file at a time: a second one beside it would read the month whole again. A read that is already under
+ * way may miss rows booked since, so whoever finds one waits for it and shares the next. */
+async function monthOf(file: string): Promise<Month> {
+  await reading.get(file)?.catch(() => {});
+  const read = reading.get(file) ?? readMonth(file).finally(() => reading.delete(file));
   reading.set(file, read);
   return read;
 }
 
 /** The rows booked in `range`, in the order they were written, a batch at a time: the server gets on with other work in
- * between. Callers share the row objects and must not change them. */
-export async function* usageRows(dataDir: string, range: { from: Date; to: Date }, { requireReadable = false } = {}): AsyncGenerator<UsageRow[]> {
+ * between. Callers share the row objects and must not change them. Throws once `gone` has fired. */
+export async function* usageRows(dataDir: string, range: { from: Date; to: Date }, { requireReadable = false, gone }: { requireReadable?: boolean; gone?: AbortSignal } = {}): AsyncGenerator<UsageRow[]> {
   const from = range.from.getTime();
   const to = range.to.getTime();
   for (const key of monthsBetween(range.from, range.to)) {
+    gone?.throwIfAborted();
     const { rows, at } = await monthOf(join(dataDir, DIR, `${key}.jsonl`)).catch((error: unknown) => {
       if (requireReadable) throw error;
       return unread();
@@ -314,6 +315,7 @@ export async function* usageRows(dataDir: string, range: { from: Date; to: Date 
       }
       if (batch.length) yield batch;
       await afterOtherWork();
+      gone?.throwIfAborted();
     }
   }
 }
@@ -324,11 +326,13 @@ export async function readUsage(dataDir: string, range: { from: Date; to: Date }
   return rows;
 }
 
-export async function readLatestUsage(dataDir: string, now: Date, matches: (row: UsageRow) => boolean): Promise<UsageRow | undefined> {
+/** The newest row that `matches`; months before `since` are not read. */
+export async function readLatestUsage(dataDir: string, { since, now }: { since: Date; now: Date }, matches: (row: UsageRow) => boolean): Promise<UsageRow | undefined> {
+  const oldest = `${monthKey(since)}.jsonl`;
   const current = `${monthKey(now)}.jsonl`;
   const before = now.getTime();
   const files = await readdir(join(dataDir, DIR)).catch(() => []);
-  for (const file of files.filter((name) => /^\d{4}-\d{2}\.jsonl$/.test(name) && name <= current).sort().reverse()) {
+  for (const file of files.filter((name) => /^\d{4}-\d{2}\.jsonl$/.test(name) && name >= oldest && name <= current).sort().reverse()) {
     const { rows, at } = await monthOf(join(dataDir, DIR, file)).catch(unread);
     let latestAt = -Infinity;
     let latest: UsageRow | undefined;
