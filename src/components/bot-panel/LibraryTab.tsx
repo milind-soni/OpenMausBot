@@ -89,18 +89,18 @@ export function LibraryTab({ bot, onOpened }: { bot: Bot; onOpened?: () => void 
       {shared.length + unshared.length > 0 && (
         <section data-panel-card="files">
           <CardLabel>{t("botPanel.library.files")}</CardLabel>
-          <ul className="flex flex-col gap-1.5">
+          <ul className="flex flex-col gap-1.5 in-data-bot-column:gap-0">
             {shown("files", shared).map((item) => (
               <li key={`${item.threadId}:${item.messageId}:${item.file.path}`} className="min-w-0">
-                <AttachedFileChip file={item.file} message={{ threadId: item.threadId, messageId: item.messageId }} linked={item.file.linked} note={threadLabel(bot, item.threadId, showThreads)} className="w-full max-w-none"
+                <AttachedFileChip file={item.file} message={{ threadId: item.threadId, messageId: item.messageId }} linked={item.file.linked} note={threadLabel(bot, item.threadId, showThreads)} className="w-full max-w-none in-data-bot-column:min-h-11 in-data-bot-column:rounded-xl in-data-bot-column:border-transparent in-data-bot-column:bg-transparent"
                   icon={<LibraryThumbnail file={item.file} message={{ threadId: item.threadId, messageId: item.messageId }} />} />
               </li>
             ))}
             {(open.has("files") ? unshared : unshared.slice(0, Math.max(0, LIBRARY_SHOWN - shared.length))).map((path) => (
-              <li key={path} title={t("computer.files.notSharedHint")} className="flex min-w-0 items-center gap-2 rounded-lg border border-hairline/40 px-2.5 py-2">
+              <li key={path} title={t("computer.files.notSharedHint")} className="flex min-w-0 items-center gap-2 rounded-lg border border-hairline/40 px-2.5 py-2 in-data-bot-column:min-h-11 in-data-bot-column:border-0 in-data-bot-column:px-[9px]">
                 <FileText size={14} className="shrink-0 text-ink-secondary" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{fileName(path)}</span>
-                <span className="shrink-0 text-[11px] text-ink-tertiary">{t("computer.files.notShared")}</span>
+                <span className="min-w-0 flex-1 truncate text-[13px] text-ink in-data-bot-column:text-[15px] in-data-bot-column:leading-5">{fileName(path)}</span>
+                <span className="shrink-0 text-[11px] text-ink-tertiary in-data-bot-column:text-[13px]">{t("computer.files.notShared")}</span>
               </li>
             ))}
           </ul>

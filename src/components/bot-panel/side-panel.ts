@@ -20,7 +20,7 @@ export type SidePanelKind = keyof typeof PANEL_WIDTH;
 export const sidePanelCls = (overlay: boolean, kind: SidePanelKind) => cn(
   "animate-sheet-in md:animate-panel-beside-in absolute inset-0 z-40 flex h-full min-w-0 flex-col outline-none focus-visible:outline-none! motion-reduce:animate-none",
   PANEL_WIDTH[kind],
-  kind !== "advanced" && !overlay ? "border-l-[0.5px] border-ink/[0.06] bg-app" : "border-l border-hairline/40 bg-panel",
+  kind === "team" || (kind !== "advanced" && !overlay) ? "border-l-[0.5px] border-ink/[0.06] bg-app" : "border-l border-hairline/40 bg-panel",
   overlay
     ? "md:inset-auto md:right-0 md:top-0 md:bottom-0 md:w-(--side-panel-w) md:shadow-2xl"
     : "md:static md:z-auto md:w-(--side-panel-w) md:shrink-0 rtl:[--side-panel-toward:-1]",

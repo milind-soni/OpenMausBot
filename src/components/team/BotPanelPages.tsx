@@ -49,11 +49,11 @@ function InstructionsPage({ bot, bodies, reach }: BotPageContext) {
   useEffect(() => () => latest.current(), []);
   // The title has its own field only while the description is what stands under the name.
   const body = bodies.instructions({ job: Boolean(bot.description.trim()), history: reach.admin });
-  return <div className="flex flex-col gap-4 px-[9px]">{reach.admin ? body : <BotEditorContext.Provider value={NOT_ASKED}>{body}</BotEditorContext.Provider>}</div>;
+  return <div className="flex flex-col gap-4 px-[9px] [&_:is(input,textarea)]:border-ink/10 [&_:is(input,textarea)]:bg-app [&_:is(input,textarea)]:text-[15px]">{reach.admin ? body : <BotEditorContext.Provider value={NOT_ASKED}>{body}</BotEditorContext.Provider>}</div>;
 }
 
 /** Takes the box from around a page of cards, which here sit on the column itself. */
-const NO_BOX = "[&_.bg-card]:bg-transparent [&_.bg-card]:px-[9px] [&_.bg-card]:py-0 [&_.font-medium]:font-normal [&_.font-semibold]:font-normal";
+const NO_BOX = "[&_[data-settings-rows]]:bg-transparent [&_.bg-card]:bg-transparent [&_.bg-card]:px-[9px] [&_.bg-card]:py-0 [&_.font-medium]:font-normal [&_.font-semibold]:font-normal";
 
 const sameModel = (a: object, b: object) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
@@ -158,7 +158,7 @@ const BODIES: Record<BotPage, (context: BotPageContext & { onOpen: (page: BotPag
   more: MorePage,
   skills: SkillsPage,
   voice: ({ bodies }) => bodies.voice(),
-  vault: ({ bot }) => <div className={NO_BOX}><VaultSettings key={bot.id} botId={bot.id} /></div>,
+  vault: ({ bot }) => <div className={`-mx-[7px] ${NO_BOX}`}><VaultSettings key={bot.id} botId={bot.id} /></div>,
   checks: ({ bot }) => <div className="px-[9px]"><CheckWorkSetting bot={bot} bare /></div>,
   connect: ({ bodies }) => <div className={`flex flex-col gap-4 ${NO_BOX}`}>{bodies.connect()}</div>,
 };
