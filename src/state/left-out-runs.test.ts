@@ -8,6 +8,7 @@ vi.mock("./api", async (original) => ({ ...await original<typeof import("./api")
 
 import { RoutineRunRow } from "@/components/RoutineRunCard";
 import { useDeleteAllThreads } from "@/components/BotMenuDelete";
+import { ChatMarkdown } from "@/components/ChatMarkdown";
 import { ThreadRefsProvider, ThreadRefText } from "@/components/ThreadRefs";
 import { ApiError } from "./api";
 import { botsToAsk, loadEveryThread, noteDeleted, onceLoaded, withKnownRuns } from "./left-out-runs";
@@ -190,10 +191,10 @@ describe("what draws a run", () => {
     expect(actions).toContainEqual(expect.objectContaining({ type: "switchTask", botId: "bot", threadId: id }));
   });
 
-  it("a link to one in a message turns into a link to that chat", async () => {
+  it.each([["a person's message", ThreadRefText], ["a bot's reply", ChatMarkdown]] as const)("a link to one in %s turns into a link to that chat", async (_where, Text) => {
     const id = fresh();
     server.api.mockResolvedValue({ thread: run(id) });
-    await draw(app([task("main")], { threadCounts: COUNTS }), createElement(ThreadRefsProvider, null, createElement(ThreadRefText, { text: `See [this run](openmausbot://thread/${id}?bot=bot).` })));
+    await draw(app([task("main")], { threadCounts: COUNTS }), createElement(ThreadRefsProvider, null, createElement(Text as typeof ThreadRefText, { text: `See [this run](openmausbot://thread/${id}?bot=bot).` })));
     expect(container.querySelector(`[data-thread-link="${id}"]`)?.textContent).toBe("this run");
   });
 

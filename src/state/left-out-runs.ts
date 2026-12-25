@@ -17,9 +17,10 @@ export const leavesRunsOut = (bot: Pick<Bot, "threadCounts"> | undefined): boole
 
 /** A run the list no longer carries has finished: the server sends every run that is working, waiting, pinned or marked unread. */
 function finished(run: Task): Task {
-  if (!run.busy && !run.activity && !run.unread && !run.pinned && !run.waitingForTeammates) return run;
-  const { activity: _activity, turnStartedAt: _turnStartedAt, pinned: _pinned, askedBy: _askedBy, waitingForTeammates: _waiting, ...rest } = run;
-  return { ...rest, busy: false, unread: false };
+  const { activity, turnStartedAt: _turnStartedAt, pinned: _pinned, askedBy: _askedBy, waitingForTeammates: _waiting, ...rest } = run;
+  const over = activity === undefined || activity === "idle" || activity === "dead";
+  if (over && !run.busy && !run.unread && !run.pinned && !run.waitingForTeammates) return run;
+  return { ...rest, ...(over && activity ? { activity } : {}), busy: false, unread: false };
 }
 
 /** A bot as sent, with the runs known here that its list left out; the same object when there are none to add. */

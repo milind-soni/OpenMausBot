@@ -116,8 +116,8 @@ export function withoutFinishedRuns<T extends PageableTask>(tasks: readonly T[],
   const guards = guardsWith(tasks, options.guards);
   const keep = new Set(options.keep);
   const sent = tasks.filter((task) => !task.routineRunId || task.heldUnread !== undefined || task.pinned === true || keep.has(task.threadId)
-    // Any activity but idle: a run parked until a computer frees up is neither busy nor waiting on the person.
-    || (task.activity !== undefined && task.activity !== "idle") || isGuarded(task.threadId, guards));
+    // A run parked until a computer frees up is neither busy nor waiting on the person. One that ended on an error is over.
+    || (task.activity !== undefined && task.activity !== "idle" && task.activity !== "dead") || isGuarded(task.threadId, guards));
   if (sent.length === tasks.length) return null;
   const now = options.now ?? Date.now();
   const threadCounts: BotThreadCounts = { open: 0, settled: 0, archived: 0, runs: 0, settledMore: 0 };

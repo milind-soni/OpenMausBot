@@ -1,6 +1,7 @@
 // The hooks of left-out-runs.ts, apart from it: the store itself imports that file, and these read the store.
 import { useEffect } from "react";
-import { botsToAsk, loadThread, type NamedThread } from "./left-out-runs";
+import { botsToAsk, loadThread, onceLoaded, type NamedThread } from "./left-out-runs";
+import { useOptionalStoreRef } from "./store-ref";
 import { useStoreDispatch, useStoreSelector } from "./store-select";
 
 /** Loads the named conversations a view shows that nothing here holds, so it draws them as it does any other. */
@@ -20,3 +21,11 @@ export function useLeftOutThreads(threads: ReadonlyArray<NamedThread | undefined
 
 export const useLeftOutThread = (botId: string | undefined, threadId: string | undefined): void =>
   useLeftOutThreads(threadId ? [{ botId, threadId }] : []);
+
+/** The same for a link in markdown, which is also drawn where there is no store: nothing is asked there. */
+export function useLinkedThread(address: NamedThread | null): void {
+  const store = useOptionalStoreRef(), botId = address?.botId, threadId = address?.threadId;
+  useEffect(() => {
+    if (store && threadId) onceLoaded(store.dispatch, store.state(), { botId, threadId }, () => {});
+  }, [store, botId, threadId]);
+}
