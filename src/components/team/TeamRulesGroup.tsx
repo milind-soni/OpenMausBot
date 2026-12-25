@@ -34,11 +34,13 @@ export function MemberRules() {
   return (
     <div data-team-part="rules">
       <OpensRow name={t("teamHome.rules")} data-team-rules="" open={opened} onPress={() => setOpened(!opened)} />
-      {opened && RULES.map(([rule, name]) => {
-        const open = (mine[rule] ?? rules[rule]) === "everyone";
-        return <PageRow key={rule} name={t(name)} data-team-rule={rule}
-          end={<Switch checked={open} aria-label={t(name)} onClick={() => change(rule, open ? "admins" : "everyone")} className={SWITCH} />} />;
-      })}
+      {opened && <div className="mb-4">
+        {RULES.map(([rule, name]) => {
+          const open = (mine[rule] ?? rules[rule]) === "everyone";
+          return <PageRow key={rule} name={t(name)} data-team-rule={rule}
+            end={<Switch checked={open} aria-label={t(name)} onClick={() => change(rule, open ? "admins" : "everyone")} className={SWITCH} />} />;
+        })}
+      </div>}
       <FailedLine failure={failure} className="my-2" />
     </div>
   );

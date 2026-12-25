@@ -27,7 +27,7 @@ export function TeamHistory({ people }: { people: readonly TeamPerson[] }) {
     <>
       <OpensRow name={t("teamHome.history")} data-team-history="" open={open} onPress={() => setOpen(!open)} />
       {open && <div className="min-h-9">
-        {lines && <Folded all={lines} most={30} shown={24}>
+        {lines && <Folded all={lines} most={30} shown={24} flush>
           {(line) => (
             <div key={line.key} data-team-history-line="" className="flex items-baseline gap-3 px-[9px] py-1.5">
               <span dir="auto" className="min-w-0 flex-1 break-words text-[14px] leading-5 text-ink-secondary">{line.text}</span>

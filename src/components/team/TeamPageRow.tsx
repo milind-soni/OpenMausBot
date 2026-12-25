@@ -25,7 +25,7 @@ export function PageRow({ face, name, title, line, end, warn = false, onPress, e
   name: string;
   title?: string;
   line?: string;
-  /** The line is something to act on, so it reads in full ink. */
+  /** The line is something to act on: in full ink, and never cut short. */
   warn?: boolean;
   end?: ReactNode;
   onPress?: () => void;
@@ -36,12 +36,12 @@ export function PageRow({ face, name, title, line, end, warn = false, onPress, e
       {face}
       <span className="flex min-w-0 flex-1 flex-col">
         <span dir="auto" title={title} className={ROW_NAME}>{name}</span>
-        {line && <span dir="auto" className={cn(ROW_LINE, warn && "text-ink")}>{line}</span>}
+        {line && <span dir="auto" className={warn ? "text-[14px] leading-5 text-ink" : ROW_LINE}>{line}</span>}
       </span>
       {typeof end === "string" ? <span className="max-w-[45%] shrink-0 truncate text-[14px] leading-5 tabular-nums text-ink-tertiary">{end}</span> : end}
     </>
   );
-  const look = cn(LIST_ROW, !face && !line && "h-11");
+  const look = cn(LIST_ROW, !face && !line && "h-11", warn && line && "h-auto min-h-[54px] py-[7px]");
   return onPress
     ? <button type="button" {...data} onClick={onPress} aria-expanded={expanded} className={cn(look, "hover:bg-ink/[0.045]")}>{inside}</button>
     : <div {...data} className={look}>{inside}</div>;
@@ -53,8 +53,8 @@ export function OpensRow({ name, open, onPress, ...data }: { name: string; open:
     end={<ChevronDown size={16} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary transition-transform motion-reduce:transition-none", open && "rotate-180")} />} />;
 }
 
-/** Past `most` rows a list shows the first `shown` of them, and "N more". */
-export function Folded<T>({ all, most = 12, shown = 8, children }: { all: readonly T[]; most?: number; shown?: number; children: (one: T) => ReactNode }) {
+/** Past `most` rows a list shows the first `shown` of them, and "N more", under the names or `flush` with the rows. */
+export function Folded<T>({ all, most = 12, shown = 8, flush = false, children }: { all: readonly T[]; most?: number; shown?: number; flush?: boolean; children: (one: T) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const rows = open || all.length <= most ? all : all.slice(0, shown);
   const more = all.length - rows.length;
@@ -62,7 +62,7 @@ export function Folded<T>({ all, most = 12, shown = 8, children }: { all: readon
     <div className="flex flex-col gap-1">
       {rows.map(children)}
       {more > 0 && <button type="button" data-team-more={more} onClick={() => setOpen(true)}
-        className="flex h-9 items-center rounded-xl ps-[57px] text-start text-[14px] leading-5 text-ink-tertiary outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:h-11">{t("teamList.more", { count: more })}</button>}
+        className={cn("flex h-9 items-center rounded-xl text-start text-[14px] leading-5 text-ink-tertiary outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:h-11", flush ? "ps-[9px]" : "ps-[57px]")}>{t("teamList.more", { count: more })}</button>}
     </div>
   );
 }
