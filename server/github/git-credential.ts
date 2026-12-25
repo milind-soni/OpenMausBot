@@ -6,7 +6,7 @@
 // off a team (a Cloud's loopback is every bot's shell, and a boxed bot gets the broker's github grant instead). An
 // unboxed bot runs as the person and can read what their own gh holds anyway; here it could ask the helper's address
 // for the token too.
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join, resolve } from "node:path";
 
@@ -18,12 +18,14 @@ import { PASS, type RouteHandler } from "../routes/table.ts";
 export const GIT_CREDENTIAL_TTL_MS = 24 * 60 * 60_000;
 const MAX_SECRETS = 2_000;
 
-let served: { port: number; enabled(): boolean; now(): number; dir: string; prepared: boolean } | null = null;
+let served: { port: number; enabled(): boolean; now(): number; dir: string } | null = null;
 const secrets = new Map<string, number>();
+const activeHelpers = new Set<string>();
 
 /** Test seam: forget every secret and the route's settings. */
 export function resetGitCredentials(): void {
   secrets.clear();
+  activeHelpers.clear();
   served = null;
 }
 
@@ -37,16 +39,11 @@ export function unboxedGitCredential(env: Record<string, string | undefined>): {
   const secret = randomBytes(24).toString("base64url");
   let directory: string | null = null;
   try {
-    if (!served.prepared) {
-      try {
-        rmSync(served.dir, { recursive: true, force: true });
-      } catch {}
-      mkdirSync(served.dir, { recursive: true, mode: 0o700 });
-      chmodSync(served.dir, 0o700);
-      served.prepared = true;
-    }
+    mkdirSync(served.dir, { recursive: true, mode: 0o700 });
+    chmodSync(served.dir, 0o700);
     directory = mkdtempSync(join(served.dir, "spawn-"));
     const helperDir = directory;
+    activeHelpers.add(helperDir);
     const script = join(helperDir, "helper.sh");
     chmodSync(helperDir, 0o700);
     writeFileSync(script, `test "$1" = get || exit 0\ncurl -fsS --noproxy 127.0.0.1 --max-time 30 -H "${GIT_CREDENTIAL_HEADER}: ${secret}" "http://127.0.0.1:${served.port}${GIT_CREDENTIAL_PATH}"\n`, { mode: 0o600 });
@@ -66,10 +63,12 @@ export function unboxedGitCredential(env: Record<string, string | undefined>): {
         try {
           rmSync(helperDir, { recursive: true, force: true });
         } catch {}
+        activeHelpers.delete(helperDir);
       },
     };
   } catch {
     if (directory) {
+      activeHelpers.delete(directory);
       try {
         rmSync(directory, { recursive: true, force: true });
       } catch {}
@@ -90,8 +89,18 @@ const known = (presented: string, now: number): boolean => {
 /** The route git's helper asks: the owner-trust loopback only (never a shared server's bot shells), with a live spawn's secret; the answer is git's credential lines. */
 export function createGitCredentialRoutes(deps: { port: number; enabled(): boolean; now?(): number; dir: string }): RouteHandler {
   const now = deps.now ?? Date.now;
-  // The helper folder and its stale-script sweep are lazy: route setup never touches disk.
-  served = { port: deps.port, enabled: deps.enabled, now, dir: resolve(deps.dir), prepared: false };
+  const dir = resolve(deps.dir);
+  try {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith("spawn-")) continue;
+      const folder = join(dir, entry.name);
+      if (activeHelpers.has(folder)) continue;
+      try {
+        rmSync(folder, { recursive: true, force: true });
+      } catch {}
+    }
+  } catch {}
+  served = { port: deps.port, enabled: deps.enabled, now, dir };
   return async ({ req, res, path, method, auth }) => {
     if (path !== GIT_CREDENTIAL_PATH) return PASS;
     res.setHeader("cache-control", "no-store");

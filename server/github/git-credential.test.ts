@@ -86,6 +86,24 @@ describe("the unboxed credential helper", () => {
     expect(unboxedGitCredential({})).toBeNull();
   });
 
+  it("clears stale helper folders when the route starts, creates none for a missing folder, and keeps live ones", () => {
+    const root = credentialDir();
+    mkdirSync(join(root, "spawn-stale"), { recursive: true });
+    writeFileSync(join(root, "spawn-stale", "helper.sh"), "stale");
+    provideGithubSignIn({ token: async () => TOKEN, reportAuthFailure: () => {}, signedIn: () => true });
+    createGitCredentialRoutes({ port: 1, enabled: () => true, dir: root });
+    expect(existsSync(join(root, "spawn-stale"))).toBe(false);
+    const missing = join(root, "missing-parent", "helpers");
+    expect(() => createGitCredentialRoutes({ port: 1, enabled: () => true, dir: missing })).not.toThrow();
+    expect(existsSync(missing)).toBe(false);
+    createGitCredentialRoutes({ port: 1, enabled: () => true, dir: root });
+    const added = unboxedGitCredential({})!;
+    const { dir: liveDir } = helperInfo();
+    createGitCredentialRoutes({ port: 1, enabled: () => true, dir: root });
+    expect(existsSync(liveDir)).toBe(true);
+    added.release();
+  });
+
   it("answers git's credential lines to the loopback with a live secret only, and nothing once the process exited", async () => {
     createGitCredentialRoutes({ port: 1, enabled: () => true, now: () => clock, dir: credentialDir() });
     provideGithubSignIn({ token: async () => TOKEN, reportAuthFailure: () => {}, signedIn: () => true });
@@ -113,7 +131,7 @@ describe("the unboxed credential helper", () => {
     expect((await ask({ [GIT_CREDENTIAL_HEADER]: secret })).status).toBe(403);
   });
 
-  it.skipIf(process.platform === "win32")("revokes the secret and does not throw when the helper folder cannot be removed", async () => {
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("revokes the secret and does not throw when the helper folder cannot be removed", async () => {
     provideGithubSignIn({ token: async () => TOKEN, reportAuthFailure: () => {}, signedIn: () => true });
     const route = createGitCredentialRoutes({ port: 1, enabled: () => true, dir: credentialDir() });
     ({ server } = await serve(route));
@@ -124,7 +142,7 @@ describe("the unboxed credential helper", () => {
       expect(() => added.release()).not.toThrow();
       expect(() => added.release()).not.toThrow();
     } finally {
-      chmodSync(helperDir, 0o700);
+      if (existsSync(helperDir)) chmodSync(helperDir, 0o700);
     }
     const port = (server.address() as AddressInfo).port;
     expect((await fetch(`http://127.0.0.1:${port}${GIT_CREDENTIAL_PATH}`, { headers: { [GIT_CREDENTIAL_HEADER]: secret } })).status).toBe(403);
