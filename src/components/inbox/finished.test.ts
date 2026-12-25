@@ -26,6 +26,11 @@ describe("finishedThreads", () => {
     expect(finishedThreads(bots).map((row) => row.task.threadId)).toEqual(["t12", "t11", "t10", "t9", "t8", "t7", "t6", "t5", "t4", "t3"]);
   });
 
+  it("leaves out a conversation whose news line is still unread, even when the chat's own flag is not", () => {
+    const bots = [bot("eli", [task("notice-unread", { updatedAt: 9 }), task("plain", { updatedAt: 8 })])];
+    expect(finishedThreads(bots, [], {}, 5, new Set(), undefined, new Set(["notice-unread"])).map((row) => row.task.threadId)).toEqual(["plain"]);
+  });
+
   it("leaves out a thread that never got going", () => {
     const bots = [bot("eli", [task("empty", { createdAt: 5, updatedAt: 5 }), task("used", { updatedAt: 9 })])];
     expect(finishedThreads(bots).map((row) => row.task.threadId)).toEqual(["used"]);

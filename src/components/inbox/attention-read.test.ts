@@ -3,7 +3,7 @@
 // reading the news line that stands for it.
 import { describe, expect, it } from "vitest";
 import type { AppState } from "@/state/store";
-import { inboxAttentionEntries, inboxOpenThread, readNewsThreads, unreadConversations } from "./InboxActive";
+import { inboxAttentionEntries, inboxOpenThread, readNewsThreads, unreadConversations, unreadNewsThreads } from "./InboxActive";
 
 const bot = (id: string, tasks: Array<Record<string, unknown>>) =>
   ({ id, name: id, hidden: false, threadId: `${id}-main`, tasks } as unknown as AppState["bots"][number]);
@@ -45,6 +45,12 @@ describe("inboxAttentionEntries", () => {
     expect(unreadConversations(inboxAttentionEntries(state(bots), view(moved)), view(moved))).toBe(0);
     // A line the person only marked done is no reading of the conversation.
     expect([...readNewsThreads(view([{ id: "l2", kind: "message", tab: "done", origin: { threadId: "eli-a" }, unread: false }]))]).toEqual([]);
+  });
+
+  it("keeps a conversation in the active list while its news line is unread, even when the chat's own flag is not", () => {
+    const calm = [bot("eli", [{ threadId: "eli-a", title: "Notice unread", createdAt: 1, updatedAt: 2 }])];
+    expect(inboxAttentionEntries(state(calm), view(line(true))).map((entry) => entry.task.threadId)).toEqual(["eli-a"]);
+    expect(unreadNewsThreads(view(line(true)))).toEqual(new Set(["eli-a"]));
   });
 });
 

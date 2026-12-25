@@ -27,10 +27,12 @@ export function inboxAttentionEntries(state: Pick<AppState, "bots" | "pendingQue
   const rows = view?.rows ?? [];
   const asked = new Set(rows.filter((row) => row.tab === "needs-you").map((row) => row.origin?.threadId));
   const read = readNewsThreads(view);
+  const unreadNews = unreadNewsThreads(view);
   const atWork = (task: { busy?: boolean; activity?: string; queued?: boolean }) => task.busy === true || task.activity === "working" || task.queued === true;
-  // A conversation counts as read once the person opened it, or read the news line that stands for it.
+  // A conversation counts as read once the person opened it, or read the news line that stands for it; a line still
+  // unread keeps the conversation here even when the chat's own flag says otherwise.
   const inProgress = (task: AttentionThread["task"]) => atWork(task) || task.activity === "waiting-on-you" || task.waitingForTeammates === true
-    || (task.unread === true && !read.has(task.threadId));
+    || (task.unread === true && !read.has(task.threadId)) || unreadNews.has(task.threadId);
   return crossBotAttentionThreads(state.bots, state.pendingQueued, undefined, state.groups)
     .filter((entry) => !asked.has(entry.task.threadId) && inProgress(entry.task));
 }
@@ -59,6 +61,17 @@ export function readNewsThreads(view: InboxView | null): Set<string> {
   }
   for (const threadId of unread) read.delete(threadId);
   return read;
+}
+
+/** The conversations with a news line still unread: neither list treats them as read, whatever the chat's own flag says. */
+export function unreadNewsThreads(view: InboxView | null): Set<string> {
+  const unread = new Set<string>();
+  for (const row of view?.rows ?? []) {
+    const threadId = row.origin?.threadId;
+    if (!threadId || !(row.tab === "info" || (row.tab === "done" && row.kind === "result"))) continue;
+    if (row.unread) unread.add(threadId);
+  }
+  return unread;
 }
 
 /** How many of those conversations still wait to be read: only news with no unread line of its own in the list, so a
