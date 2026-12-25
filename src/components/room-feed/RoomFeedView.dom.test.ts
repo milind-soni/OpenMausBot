@@ -10,7 +10,7 @@ const fixture = vi.hoisted(() => ({ threads: null as FeedThread[] | null }));
 const state = { bots: [], config: {}, groups: [], error: null, notice: null, forkPanel: null };
 vi.mock("@/state/api", async (original) => ({ ...(await original<typeof import("@/state/api")>()), api: vi.fn(() => new Promise(() => {})) }));
 vi.mock("@/state/store-select", () => ({ useStoreDispatch: () => vi.fn(), useStoreSelector: (select: (value: typeof state) => unknown) => select(state) }));
-vi.mock("@/state/store-ref", () => ({ useStoreRef: () => ({ state: () => state }) }));
+vi.mock("@/state/store-ref", () => ({ useStoreRef: () => ({ state: () => state }), useOptionalStoreRef: () => null }));
 vi.mock("./use-room-threads", () => ({ useRoomThreads: () => ({ threads: fixture.threads, failed: false, retry: () => {} }) }));
 vi.mock("./use-room-work", () => ({ useRoomWorkStatuses: () => new Map() }));
 vi.mock("./FeedComposer", () => ({ FeedComposer: ({ onPending, onStarted }: { onPending: (text: string) => void; onStarted: (id: string) => void }) =>

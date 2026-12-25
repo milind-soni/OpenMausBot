@@ -22,7 +22,7 @@ async function fixture(count: number) {
     requests.push({ req, res });
     req.resume();
     if (requests.length === count) resolveArrived();
-  }, () => {}, { headersMs: 100, requestMs: 1_000 });
+  }, () => {}, { headersMs: 100, requestMs: 1_000, requestBytes: 1_024 });
   origins.push(origin);
   const stream = await origin.connect({ peer: { kind: "device", id: "fixture" }, route: "relay" });
   stream.on("error", () => {});
@@ -88,7 +88,7 @@ describe("encrypted origin request deadlines", () => {
     const upgraded = new Promise<Duplex>((resolve) => { resolveUpgrade = resolve; });
     const origin = createE2EOrigin((_req, res) => res.end("first"), (_req, socket) => {
       resolveUpgrade(socket);
-    }, { headersMs: 100, requestMs: 1_000 });
+    }, { headersMs: 100, requestMs: 1_000, requestBytes: 1_024 });
     origins.push(origin);
     const stream = await origin.connect({ peer: { kind: "device", id: "fixture" }, route: "relay" });
     streams.push(stream);

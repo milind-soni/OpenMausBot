@@ -51,7 +51,8 @@ export function createCloudSyncRoutes(options: {
         // `staged`: changes bots made to a lent folder while its computer was away, waiting for it.
         // `lentCopies`: this Cloud keeps lent folders' copies out of bots' reach and answers for them while their computer
         // is away; a desktop copies lent folders only to a Cloud that says so.
-        json(res, 200, { ...summary, lentCopies: true, folders: summary.folders.filter((entry) => shown(entry.id)).map((entry) => entry.kind === "pc" ? { ...entry, staged: lent.stagedCount(entry.id), ...(clones().cloning(entry.id) ? { cloning: true } : {}) } : entry) });
+        // `together`: this Cloud takes small files in one request (POST .../together).
+        json(res, 200, { ...summary, lentCopies: true, together: true, folders: summary.folders.filter((entry) => shown(entry.id)).map((entry) => entry.kind === "pc" ? { ...entry, staged: lent.stagedCount(entry.id), ...(clones().cloning(entry.id) ? { cloning: true } : {}) } : entry) });
         return;
       }
       if (method === "POST" && path === "/api/sync/lent") { lent.report(await readBody(req, 100_000)); json(res, 200, { ok: true }); return; }
@@ -96,6 +97,7 @@ export function createCloudSyncRoutes(options: {
       }
       if (method === "GET" && (m = match(`/api/sync/folders/${FOLDER}/files`))) { json(res, 200, { files: await s.files(m[1]!) }); return; }
       if (method === "POST" && (m = match(`/api/sync/folders/${FOLDER}/uploads`))) { json(res, 200, s.beginUpload(m[1]!, await readBody(req, 100_000))); return; }
+      if (method === "POST" && (m = match(`/api/sync/folders/${FOLDER}/together`))) { json(res, 200, await s.uploadTogether(m[1]!, req as AsyncIterable<Buffer>, () => res.destroyed)); return; }
       if (method === "PUT" && (m = match(`/api/sync/uploads/${UPLOAD}`))) {
         json(res, 200, await s.writePart(m[1]!, Number(url.searchParams.get("offset")), req as AsyncIterable<Buffer>));
         return;

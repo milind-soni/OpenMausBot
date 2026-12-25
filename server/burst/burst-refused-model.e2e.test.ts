@@ -79,7 +79,7 @@ it("runs every part on the chat's own model when the key may not use the small o
     const bot = await saved(), parts = bot.tasks.filter((task: any) => task.openedBy?.burstId === burstId);
     expect({ bot: bot.modelSelection, newThreads: bot.newThreadModel, chat: bot.tasks.find((task: any) => task.threadId === chat).modelSelection, parts: parts.map((task: any) => task.modelSelection) })
       .toEqual({ bot: on(SOL), newThreads: undefined, chat: on(TERRA), parts: [on(TERRA), on(TERRA)] });
-    const booked = () => readUsage(session.info.dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date(Date.now() + 86_400_000) })
+    const booked = async () => (await readUsage(session.info.dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date(Date.now() + 86_400_000) }))
       .filter((row) => parts.some((task: any) => task.threadId === row.threadId)).map((row) => row.model);
     await expect.poll(booked, { timeout: 10_000 }).toEqual([TERRA, TERRA]);
 

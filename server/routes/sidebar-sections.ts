@@ -210,7 +210,7 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
           : { error: "One or more bots are unavailable" });
       deps.syncDefaultGroups?.(section);
       const visible = deps.visibleFor(auth);
-      return json(res, 200, { sections: visible.everything || !visible.member ? store.sections : visible.sections(store.sections), bots: result.bots.map(wireBot) });
+      return json(res, 200, { sections: visible.everything || !visible.member ? store.sections : visible.sections(store.sections), bots: result.bots.map((bot) => wireBot(bot)) });
     }
     if (method === "POST" && path === "/api/sidebar-sections") {
       const parsed = createSidebarSectionSchema.safeParse(await readBody(req));
@@ -242,7 +242,7 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
         deps.broadcastDepartmentMeta?.();
       }
       if (name) deps.syncDefaultGroups?.(name);
-      return json(res, 200, { section: name, sections: store.sections, bots: result.bots.map(wireBot) });
+      return json(res, 200, { section: name, sections: store.sections, bots: result.bots.map((bot) => wireBot(bot)) });
     }
     return PASS;
   };
