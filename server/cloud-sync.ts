@@ -3,7 +3,6 @@
 // person's computer is a read-only copy for bots; a bot's own folder goes the other way. A bot's turn ending says its
 // folder changed (`noteBotTurn`), so nothing watches the disk.
 import { createHash, randomUUID } from "node:crypto";
-import { open } from "node:fs/promises";
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statfsSync, writeSync, existsSync } from "node:fs";
 import { dirname, join, posix, sep, win32 } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -56,21 +55,6 @@ async function readTogether(body: AsyncIterable<Buffer>): Promise<{ files: Array
   if (!Array.isArray(files) || files.length > TOGETHER_FILES || !files.every((file) => Number.isSafeInteger(file?.size) && file.size >= 0)
     || files.reduce((sum, file) => sum + file.size, 0) !== length - end - 1) throw new SyncError(400, { error: "invalid upload" });
   return { files, content: whole.subarray(end + 1) };
-}
-
-/** `file`'s first `size` bytes, or null when it holds fewer. */
-async function readBytes(file: string, size: number): Promise<Buffer | null> {
-  const handle = await open(file, "r");
-  try {
-    const bytes = Buffer.alloc(size);
-    let filled = 0;
-    while (filled < size) {
-      const { bytesRead } = await handle.read(bytes, filled, size - filled, filled);
-      if (bytesRead === 0) return null;
-      filled += bytesRead;
-    }
-    return bytes;
-  } finally { await handle.close(); }
 }
 
 export function createCloudSync(options: { dataDir: string; root?: string; now?: () => number; statfs?: (path: string) => { totalBytes: number; freeBytes: number } }) {
@@ -297,11 +281,9 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
         let bytes: Buffer | null = null;
         const most = Math.min(left, TOGETHER_FILE_BYTES);
         try {
-          if (lstatSync(fileOf(folder, wanted?.path)).size <= most) {
-            const { file, size, sha256 } = await this.download(id, wanted?.path);
-            if (sha256 === wanted?.sha256 && size <= most) bytes = await readBytes(file, size);
-            if (bytes && createHash("sha256").update(bytes).digest("hex") !== sha256) bytes = null;
-          }
+          fileOf(folder, wanted?.path);
+          bytes = await store.content(folder, wanted?.path as string, most);
+          if (bytes && createHash("sha256").update(bytes).digest("hex") !== wanted?.sha256) bytes = null;
         } catch {}
         left -= bytes?.length ?? 0;
         found.push(bytes);

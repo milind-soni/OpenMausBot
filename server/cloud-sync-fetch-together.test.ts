@@ -12,6 +12,12 @@ import type { RequestAuth } from "./request-auth.ts";
 import { createCloudSyncRoutes } from "./routes/cloud-sync.ts";
 import { dispatchRoutes } from "./routes/table.ts";
 
+const disk = vi.hoisted(() => ({ opened: (_file: string): unknown => undefined }));
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  return { ...fs, open: async (...args: Parameters<typeof fs.open>) => { disk.opened(String(args[0])); return fs.open(...args); } };
+});
+
 const GB = 1024 ** 3;
 const BOT = "bot-owl-thread1";
 const sha = (content: string | Buffer) => createHash("sha256").update(content).digest("hex");
@@ -23,6 +29,7 @@ beforeEach(() => {
   dataDir = join(home, "cloud");
   made = join(dataDir, "task-workspaces", "owl", "thread1");
   closing = [];
+  disk.opened = () => undefined;
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -92,22 +99,21 @@ it("reads no file that is too large to give", async () => {
   make("large.bin", over);
   make("small.md", "s");
   for (let n = 0; n < 5; n++) make(`quarter${n}.md`, quarter);
-  const read = vi.spyOn(sync.store, "current");
+  const read: string[] = [];
+  disk.opened = (file) => read.push(basename(file));
   await ask(sync, [{ path: "large.bin", sha256: sha(over) }, ...Array.from({ length: 5 }, (_, n) => ({ path: `quarter${n}.md`, sha256: sha(quarter) })), { path: "small.md", sha256: sha("s") }]);
-  expect(read.mock.calls.map(([, path]) => path)).toEqual(["quarter0.md", "quarter1.md", "quarter2.md", "quarter3.md"]);
+  expect(read).toEqual(["quarter0.md", "quarter1.md", "quarter2.md", "quarter3.md"]);
 });
 
-it("a file rewritten or cut short while it is read is left out, and the others stay whole", async () => {
+it("a file rewritten or cut short while it is read is left out, one that grows is read no further, and the others stay whole", async () => {
   const sync = service();
   for (const path of ["a.md", "b.md", "c.md", "d.md"]) make(path, `as listed ${path}`);
   const files = (await sync.files(BOT)).map(({ path, sha256 }) => ({ path, sha256 }));
-  const { current } = sync.store;
-  vi.spyOn(sync.store, "current").mockImplementation(async function (this: CloudSync["store"], folder, path) {
-    const found = await current.call(this, folder, path);
-    if (path === "b.md") make(path, "rewritten b.md");
-    if (path === "c.md") make(path, "cut");
-    return found;
-  });
+  disk.opened = (file) => {
+    if (basename(file) === "b.md") make("b.md", "rewritten b.md");
+    if (basename(file) === "c.md") make("c.md", "cut");
+    if (basename(file) === "d.md") make("d.md", `as listed d.md${" and grown".repeat(TOGETHER_BYTES)}`);
+  };
   expect(texts(await ask(sync, files))).toEqual(["as listed a.md", null, null, "as listed d.md"]);
 });
 
