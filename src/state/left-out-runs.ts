@@ -118,7 +118,6 @@ export function noteDeleted(botId: string, threadIds: readonly string[]): void {
 
 /** The open runs being asked for again. `sent`: a frame carried it meanwhile, which is newer than the answer. */
 const rechecks = new Map<string, { sent: boolean; again: boolean }>();
-const OPENED_MESSAGES = 80;
 
 /** Call with the bots of a list or a frame, once it is applied. A finished run that is open here is kept though the
  * list leaves it out, and the bot may have changed for all its conversations, or this one may have gone: it is asked
@@ -142,7 +141,7 @@ async function recheck(dispatch: Dispatch, state: () => AppState, botId: string,
   const known = () => state().bots.find((bot) => bot.id === botId);
   rechecks.set(key, check);
   try {
-    const { thread } = await api<{ thread: Task }>(`${path}/threads/${encodeURIComponent(threadId)}`);
+    const { thread } = await inTurn(() => api<{ thread: Task }>(`${path}/threads/${encodeURIComponent(threadId)}`));
     const bot = known();
     if (!bot || !holds(bot, threadId) || check.sent) return;
     // Without the messages, as a frame of one changed thread comes: with them it would stand for a transcript that is awaited.
@@ -150,10 +149,16 @@ async function recheck(dispatch: Dispatch, state: () => AppState, botId: string,
     dispatch({ type: "botPatched", bot: { ...announced, tasks: [thread] }, tasksPartial: true });
   } catch (error) {
     if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 410)) return;
+    if (!known() || check.sent) return;
     noteDeleted(botId, [threadId]);
     dispatch({ type: "threadsDeleted", botId, threadIds: [threadId] });
     if (known()?.threadId !== threadId) return;
-    await api<{ bot: BotAnnouncement }>(`${path}?messages=${OPENED_MESSAGES}`).then(({ bot }) => dispatch({ type: "botPatched", bot }), () => {});
+    await api<{ bot: BotAnnouncement }>(`${path}?messages=0`).then(({ bot }) => {
+      const now = known();
+      if (now?.threadId !== threadId) return;
+      const opened = (bot.tasks ?? []).filter((task) => task.threadId === bot.threadId && !now.tasks?.some((held) => held.threadId === task.threadId));
+      dispatch({ type: "botPatched", bot: { ...now, messages: undefined, threadId: bot.threadId, tasks: [...(now.tasks ?? []), ...opened] } as BotAnnouncement });
+    }, () => {});
   } finally {
     rechecks.delete(key);
     if (check.again && known()?.threadId === threadId && asked.get(key) !== "none") void recheck(dispatch, state, botId, threadId);

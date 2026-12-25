@@ -163,7 +163,7 @@ describe("live frames the store does not keep", () => {
     expect(open()).toEqual({ on: "open-run", title: "After a list" });
 
     gone.add("/api/bots/bot/threads/open-run");
-    answers["/api/bots/bot?messages=80"] = { bot: { ...bot, messages: [] } };
+    answers["/api/bots/bot?messages=0"] = { bot };
     stream().send({ kind: "hello", resumed: false, cursor: "run:60" });
     await settle();
     expect(open()).toEqual({ on: "thread", title: undefined });

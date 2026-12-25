@@ -230,13 +230,81 @@ describe("the open run, once a list has left it out", () => {
     const id = fresh(), { arrives, state } = setup(id);
     server.api.mockImplementation(async (path: string) => {
       if (path.includes("/threads/")) throw new ApiError("no such thread", 404);
-      return { bot: { ...sent([task("main")]), messages: [{ id: "m", at: 1, role: "bot", kind: "text", text: "Hi" }] } };
+      return { bot: sent([task("main")]) };
     });
     arrives(cut());
     await vi.waitFor(() => expect(state().bots[0]!.threadId).toBe("main"));
     expect(ids(state())).toEqual(["main"]);
-    expect(state().bots[0]!.messages.map((message) => message.id)).toEqual(["m"]);
-    expect(paths()).toEqual([`/api/bots/bot/threads/${id}`, "/api/bots/bot?messages=80"]);
+    expect(state().bots[0]).toMatchObject({ messages: [], awaitingThreadSnapshot: true, threadCounts: COUNTS });
+    expect(paths()).toEqual([`/api/bots/bot/threads/${id}`, "/api/bots/bot?messages=0"]);
+  });
+
+  /** The open run is gone, and the bot read to learn which chat is open instead has not answered yet. */
+  const goneAndSlow = async (id: string, tasks = [task("main")]) => {
+    let answer!: (value: unknown) => void;
+    const chat = setup(id);
+    server.api.mockImplementation((path: string) => path.includes("/threads/") ? Promise.reject(new ApiError("no such thread", 404))
+      : new Promise((resolve) => { answer = resolve; }));
+    chat.arrives(cut());
+    await vi.waitFor(() => expect(server.api).toHaveBeenCalledTimes(2));
+    return { ...chat, answers: async () => { answer({ bot: { ...sent(tasks), messages: [] } }); await settled(); } };
+  };
+
+  it("leaves a person who has opened a blank new chat meanwhile in it, also once its first message is on its way", async () => {
+    for (const sending of [false, true]) {
+      const { answers, dispatch, state } = await goneAndSlow(fresh());
+      dispatch({ type: "newTask", botId: "bot", blankChat: 7 });
+      if (sending) dispatch({ type: "newChatPending", session: 7, pending: { message: { id: "first", at: 1, role: "user", kind: "text", text: "Hi" } } });
+      const open = state().newChat;
+      expect(open).toMatchObject({ session: 7, botId: "bot" });
+      await answers();
+      expect(state().newChat).toEqual(open);
+      expect(state().bots[0]!.threadId, "the chat behind it").toBe("main");
+      server.api.mockReset();
+    }
+  });
+
+  it("leaves a person whose first message has made a new chat meanwhile in that one", async () => {
+    const { answers, dispatch, state } = await goneAndSlow(fresh());
+    const first: Message = { id: "first", at: 1, role: "user", kind: "text", text: "Hi" };
+    dispatch({ type: "taskSwitched", bot: { ...state().bots[0]!, threadId: "made", tasks: [task("main"), task("made")], messages: [first] } });
+    await answers();
+    expect(state().bots[0]).toMatchObject({ threadId: "made", messages: [first] });
+    expect(ids(state())).toEqual(["main", "made"]);
+  });
+
+  it("brings back no run that was deleted while the bot was read, and learns the chat it moves to", async () => {
+    const [id, other] = [fresh(), fresh()], { answers, dispatch, state } = await goneAndSlow(id, [task("main"), run(other)]);
+    dispatch({ type: "threadsLoaded", botId: "bot", threads: [run(other)] });
+    dispatch({ type: "threadsDeleted", botId: "bot", threadIds: [other, "main"] });
+    expect(ids(state())).toEqual([]);
+    await answers();
+    expect(ids(state())).toEqual(["main"]);
+    expect(state().bots[0]!.threadId).toBe("main");
+  });
+
+  it("stays when a frame carried it before the server's answer that it was gone", async () => {
+    const id = fresh(), { arrives, state } = setup(id);
+    let refuse!: (error: unknown) => void;
+    server.api.mockReturnValue(new Promise((_, reject) => { refuse = reject; }));
+    arrives(cut());
+    arrives(sent([run(id, { title: "Back" })]), true);
+    refuse(new ApiError("no such thread", 404));
+    await settled();
+    expect(known(state(), id)!.title).toBe("Back");
+    expect(server.api).toHaveBeenCalledTimes(1);
+  });
+
+  it("is asked for a few at a time, however many bots have one open", async () => {
+    const bots = Array.from({ length: 12 }, (_, at) => ({ ...announced, id: `bot-${at}`, threadId: "open", messages: [], tasks: [run("open")], threadCounts: COUNTS }));
+    const open: Array<() => void> = [];
+    let most = 0;
+    server.api.mockImplementation(() => new Promise((resolve) => { open.push(() => resolve({ thread: run("open") })); most = Math.max(most, open.length); }));
+    recheckOpenRuns(vi.fn(), () => ({ ...initialState, bots }), bots.map(({ id }) => cut({ id })));
+    for (let done = 0; done < 12; done++) { await settled(); open.shift()!(); }
+    await settled();
+    expect(server.api).toHaveBeenCalledTimes(12);
+    expect(most).toBe(4);
   });
 
   it("goes all the same when the person has opened another chat meanwhile, which stays open", async () => {
