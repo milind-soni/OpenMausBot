@@ -60,7 +60,7 @@ function BotsOwnPickerRow({ bot }: { bot: Bot }) {
   const dispatch = useStoreDispatch(), name = useModelName(bot.modelSelection);
   if (bot.busy) return <StillRow label={t("model.simple.model")}><span className={ROW_VALUE}>{name}</span></StillRow>;
   return (
-    <BackupChooser bot={bot} current={bot.modelSelection} exclude={new Set()} label={`${t("model.simple.model")}: ${name}`} className={COLUMN_ROW}
+    <BackupChooser main bot={bot} current={bot.modelSelection} exclude={new Set()} label={`${t("model.simple.model")}: ${name}`} className={COLUMN_ROW}
       onPick={(selection) => dispatch({ type: "setModel", botId: bot.id, selection })}>
       <span className="min-w-24 flex-1">{t("model.simple.model")}</span>
       <span className={cn(ROW_VALUE, "max-w-[65%]")}>{name}</span>
