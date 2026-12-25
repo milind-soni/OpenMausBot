@@ -82,7 +82,7 @@ const priceEntry = (objectOf: ObjectOf) => objectOf({
 }).refine((entry) => entry.changes === undefined || entry.changes.every((change, index, all) => index === 0 || all[index - 1]!.from < change.from),
   "price changes must be in date order");
 
-/** A row of a vendor's shutdown table. `on` may lie ahead: the row means nothing before that day. */
+/** A row of a vendor's shutdown table, added once `on` has passed: until then the vendor still serves the model. */
 const retiredEntry = (objectOf: ObjectOf) => objectOf({
   on: z.string().regex(DAY),
   models: z.array(z.string().max(MODEL_ID_MAX).regex(PRICE_KEY)).min(1).max(40),

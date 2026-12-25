@@ -161,7 +161,7 @@ describe("OpenAICompatDriver", () => {
     }
   });
 
-  it("offers no model OpenAI has announced a shutdown for when the key can't list models", async () => {
+  it("offers no model OpenAI has shut down when the key can't list models", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 403 })));
     const inst = await OpenAICompatDriver.create({
       instanceId: "openai", displayName: "OpenAI", enabled: true,

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { EngineAccess, ModelCatalog, ModelSelection, ProviderSnapshot } from "./contracts.ts";
 import { readyToRun, selectDefaultModelSelection, withInstanceConfig, withNewBotEffort, type SelectableInstance } from "./default-model-selection.ts";
+import { openAIReplacement } from "./drivers/model-not-found.ts";
 import { ManagedDesktopPolicy } from "./managed-policy.ts";
 
 const codex = {
@@ -305,7 +306,7 @@ describe("new bot default model selection wiring in index.ts", () => {
   };
   const companyClaude = { ...claude, instanceId: "company.fixture.anthropic", models: { default: "company-claude", options: [{ id: "company-claude", label: "Company" }] } };
   const signedOut = { ...claude, snapshot: { state: "available", authenticated: false } satisfies ProviderSnapshot };
-  function server(instances: unknown[], { enrolled = false, companyModelsOnly = false, saved, credit = null, configs = {}, answered }: { enrolled?: boolean; companyModelsOnly?: boolean; saved?: ModelSelection; credit?: string | null; configs?: Record<string, { enabled?: boolean; access?: EngineAccess }>; answered?: (instance: SelectableInstance) => boolean | undefined } = {}) {
+  function server(instances: unknown[], { enrolled = false, companyModelsOnly = false, saved, credit = null, configs = {}, answered }: { enrolled?: boolean; companyModelsOnly?: boolean; saved?: ModelSelection; credit?: string | null; configs?: Record<string, { config?: unknown; enabled?: boolean; access?: EngineAccess }>; answered?: (instance: SelectableInstance) => boolean | undefined } = {}) {
     const managedPolicy = new ManagedDesktopPolicy();
     if (companyModelsOnly) managedPolicy.apply({ organizationId: "11111111-1111-4111-8111-111111111111", organizationName: "Fixture Company", expiresAt: Date.now() + 60_000,
       version: 1, companyModelsOnly: true, allowedEngines: "all", mcp: { allowCustom: true, allowlist: [] },
@@ -313,10 +314,10 @@ describe("new bot default model selection wiring in index.ts", () => {
     const managedDesktop = { owns: (instanceId: string) => enrolled && instanceId.startsWith("company.") };
     const cloudCredit = credit ? { owns: (instanceId: string) => instanceId === credit } : null;
     const describe = vi.fn(async () => instances);
-    const defaultSelection = new Function("hostedModels", "cfg", "registry", "managedDesktop", "managedPolicy", "BUILT_IN_DRIVERS", "selectDefaultModelSelection", "cloudCredit", "providerConfigs", "heldKeys", "withInstanceConfig", "testedAi", "replacementForRetired",
+    const defaultSelection = new Function("hostedModels", "cfg", "registry", "managedDesktop", "managedPolicy", "BUILT_IN_DRIVERS", "selectDefaultModelSelection", "cloudCredit", "providerConfigs", "heldKeys", "withInstanceConfig", "testedAi", "openAIReplacement",
       `${code}; return defaultSelection;`)(undefined, { defaultModelSelection: saved }, { describe }, managedDesktop, managedPolicy,
       [{ driverKind: "claudeAgent", metadata: { displayName: "Claude" } }], selectDefaultModelSelection, cloudCredit, () => configs, null, withInstanceConfig,
-      { answered: answered ?? (() => undefined) }, (model: string) => model === "gpt-5" ? "gpt-6.2-sol" : null) as (saved?: ModelSelection | null, instances?: readonly SelectableInstance[]) => Promise<ModelSelection>;
+      { answered: answered ?? (() => undefined) }, openAIReplacement) as (saved?: ModelSelection | null, instances?: readonly SelectableInstance[]) => Promise<ModelSelection>;
     return { defaultSelection, describe, close: () => managedPolicy.close() };
   }
 
@@ -373,9 +374,13 @@ describe("new bot default model selection wiring in index.ts", () => {
       .resolves.toEqual({ instanceId: "claude", model: "claude-default" });
   });
 
-  it("passes the vendors' shutdown table into the choice, for a saved default that is gone", async () => {
-    const openai = { ...codex, instanceId: "openai", driverKind: "openai-compat", models: { default: "gpt-6.1-terra", options: ["gpt-6.1-terra", "gpt-6.2-sol"].map((id) => ({ id, label: id })) } };
-    await expect(server([claude, openai], { saved: { instanceId: "openai", model: "gpt-5" } }).defaultSelection()).resolves.toEqual({ instanceId: "openai", model: "gpt-6.2-sol" });
+  it.each([
+    ["on an OpenAI key, gives way to OpenAI's replacement", "openai-compat", { url: "https://api.openai.com/v1" }, { instanceId: "ai", model: "gpt-6.2-sol" }],
+    ["on someone else's gateway, sends new bots to setup", "openai-compat", { url: "https://llm.example.test/v1" }, { instanceId: "", model: "" }],
+    ["on a ChatGPT plan, sends new bots to setup", "codex", { authMode: "chatgpt-plan" }, { instanceId: "", model: "" }],
+  ])("a saved default OpenAI shut down, %s", async (_what, driverKind, config, chosen) => {
+    const ai = { ...codex, instanceId: "ai", driverKind, models: { default: "gpt-6.1-terra", options: ["gpt-6.1-terra", "gpt-6.2-sol"].map((id) => ({ id, label: id })) } };
+    await expect(server([claude, ai], { saved: { instanceId: "ai", model: "gpt-5" }, configs: { ai: { config } } }).defaultSelection()).resolves.toEqual(chosen);
   });
 
   it("passes the organisation's policy into the choice", async () => {

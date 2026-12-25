@@ -102,10 +102,10 @@ it.each([
 });
 
 it("names no replacement before the day of the shutdown", async () => {
-  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-13T23:59:00Z") });
-  expect((await failedTurn({ model: "gpt-4o", listed: ["gpt-6-luna"] })).text).toBeUndefined();
-  vi.setSystemTime(new Date("2027-01-14T00:00:00Z"));
-  expect((await failedTurn({ model: "gpt-4o", listed: ["gpt-6-luna"] })).text).toMatchObject({ key: "chat.notice.modelRetired", params: { replacement: "gpt-6-luna" } });
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-10T23:59:00Z") });
+  expect((await failedTurn()).text).toBeUndefined();
+  vi.setSystemTime(new Date("2026-12-11T00:00:00Z"));
+  expect((await failedTurn()).text).toMatchObject({ key: "chat.notice.modelRetired", params: { replacement: "gpt-6.2-sol" } });
 });
 
 it.each([

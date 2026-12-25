@@ -798,30 +798,6 @@
       "models": ["gpt-5-nano", "gpt-5-nano-2025-08-07"],
       "replacement": "gpt-6-luna",
       "source": "https://developers.openai.com/api/docs/deprecations"
-    },
-    {
-      "on": "2027-01-14",
-      "models": ["gpt-4o", "gpt-4o-2024-08-06", "gpt-4o-2024-11-20", "gpt-4o-mini", "gpt-4o-mini-2024-07-18"],
-      "replacement": "gpt-6-luna",
-      "source": "https://developers.openai.com/api/docs/deprecations"
-    },
-    {
-      "on": "2027-01-14",
-      "models": ["gpt-4.1", "gpt-4.1-2025-04-14", "gpt-4.1-mini", "gpt-4.1-mini-2025-04-14"],
-      "replacement": "gpt-6-luna",
-      "source": "https://developers.openai.com/api/docs/deprecations"
-    },
-    {
-      "on": "2027-04-01",
-      "models": ["gpt-5.1", "gpt-5.1-2025-11-13", "gpt-5.3-codex"],
-      "replacement": "gpt-6.2-sol",
-      "source": "https://developers.openai.com/api/docs/deprecations"
-    },
-    {
-      "on": "2027-04-01",
-      "models": ["gpt-5.4-nano", "gpt-5.4-nano-2026-03-17"],
-      "replacement": "gpt-6-luna",
-      "source": "https://developers.openai.com/api/docs/deprecations"
     }
   ]
 }

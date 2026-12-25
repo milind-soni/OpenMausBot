@@ -17,8 +17,8 @@ export interface DefaultSelectionContext {
   refusal?: (instance: SelectableInstance) => string | undefined;
   /** What this AI's test message showed: true it answered, false it didn't, undefined not tested (server/tested-ai.ts). */
   answered?: (instance: SelectableInstance) => boolean | undefined;
-  /** The model a vendor names in place of one it has shut down. */
-  replacement?: (model: string) => string | null;
+  /** The model a vendor names in place of one it has shut down, on an AI that runs at that vendor's own address. */
+  replacement?: (model: string, instanceId: string) => string | null;
 }
 
 /** The shared ranking (shared/ai-ranking.ts), with an AI that answered its test ahead of one that didn't or wasn't tested.
@@ -70,7 +70,7 @@ export function selectDefaultModelSelection(
   if (preferred && (preferred.instanceId || preferred.model)) {
     const instance = instances.find((candidate) => candidate.instanceId === preferred.instanceId);
     const offered = (id: string) => instance?.models.default === id || instance?.models.options.some((option) => option.id === id);
-    const model = [preferred.model, context.replacement?.(preferred.model) ?? ""].find((id) => id.trim() && offered(id));
+    const model = [preferred.model, context.replacement?.(preferred.model, preferred.instanceId) ?? ""].find((id) => id.trim() && offered(id));
     if (
       instance?.snapshot.state !== "available" ||
       instance.enabled === false ||
