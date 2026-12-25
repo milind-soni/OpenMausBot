@@ -61,7 +61,8 @@ export interface E2EOriginDeadlines {
 export const RELAY_STREAM_DEADLINES: E2EOriginDeadlines = { headersMs: 30_000, requestMs: UPLOAD_PACE.windowMs, requestBytes: UPLOAD_PACE.bytes };
 
 /** Each stream must send complete request headers within `headersMs` of opening or of its last response, and a request's
- * body at `requestBytes` or more in every `requestMs`; otherwise the stream is destroyed. */
+ * body within `requestMs`, or for somebody signed in at `requestBytes` or more in every `requestMs`; otherwise the
+ * stream is destroyed. */
 function enforceDeadlines(server: ReturnType<typeof createServer>, deadlines: E2EOriginDeadlines) {
   const timers = new WeakMap<object, { arm(): void; clear(): void; request: IncomingMessage | null }>();
   const onRequest = (req: IncomingMessage, res: ServerResponse) => {
@@ -70,7 +71,7 @@ function enforceDeadlines(server: ReturnType<typeof createServer>, deadlines: E2
     guard.request = req;
     guard.clear();
     // Only an unfinished request: a handler that never reads a GET (an event stream, a download) leaves it unconsumed.
-    const stopWatching = watchUploadPace(req, () => req.socket.destroy(), { windowMs: deadlines.requestMs, bytes: deadlines.requestBytes });
+    const stopWatching = watchUploadPace(req, res, () => req.socket.destroy(), { windowMs: deadlines.requestMs, bytes: deadlines.requestBytes });
     const responseDone = () => {
       if (guard.request !== req || !req.complete || !res.writableFinished) return;
       guard.request = null;

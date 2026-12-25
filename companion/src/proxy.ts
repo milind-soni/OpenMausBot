@@ -23,6 +23,7 @@ import {
   isNativeConsentRoute,
 } from "./routes.ts";
 import { sendTunnelJson } from "./tunnel-gzip.ts";
+import { allowLongUpload } from "./upload-pace.ts";
 import { forwardWebSession, forwardWebSessionUpgrade, webSessionPeer, type WebSessionTarget } from "./session-route.ts";
 import { CompanionViewerRelay, requestTarget } from "./viewer-relay.ts";
 import { createSseScrubber, isJson, scrub } from "./wire.ts";
@@ -351,6 +352,7 @@ export function createProxyHandler(options: ProxyOptions) {
     const webPeer = webSessionPeer(e2e, req);
     const speech = isNativeConsentRoute(method, path);
     if (webPeer) {
+      allowLongUpload(req);
       if (!speech) return forwardWebSession(webSessionTarget(req), webPeer, req, res);
       const paired = () => e2e && options.speechPaired?.(webPeer, e2e.route);
       if (!paired()) return sendJson(res, 401, { error: "pairing_ended" });
@@ -392,6 +394,7 @@ export function createProxyHandler(options: ProxyOptions) {
       authenticated: Boolean(device),
     });
     if (denial) return sendJson(res, denial.status, { error: denial.error });
+    if (device) allowLongUpload(req);
 
     // A provider key never crosses the LAN in the clear: on the plain listener it must arrive inside an encrypted session.
     if (!e2e && listener === "lan" && KEY_CARRYING.test(`${method} ${path}`)) {
