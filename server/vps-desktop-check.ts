@@ -22,8 +22,13 @@ export function desktopCheckScript(driver = CUA_EXECUTABLE, socket = CUA_SOCKET,
     `found=$(step version ${STEP_SECONDS.version} ${cua} --version 3>&1) || exit`,
     `[ "$found" = ${quote(`cua-driver ${version}`)} ] || { echo 'unexpected Cua Driver version' >&2; exit 1; }`,
     `step status ${STEP_SECONDS.status} ${cua} status ${at} 3>/dev/null`,
-    `step health_report ${STEP_SECONDS.health} ${cua} call health_report '{}' ${at}`,
+    `report=$(step health_report ${STEP_SECONDS.health} ${cua} call health_report '{}' ${at} 3>&1) || exit`,
+    `case $(printf '%s' "$report" | tr -d '[:space:]') in`,
+    `  *'"overall":"ok"'* | *'"overall":"degraded"'*) ;;`,
+    "  *) echo 'the Cua health report is neither ok nor degraded' >&2; exit 1 ;;",
+    "esac",
     `step get_desktop_state ${STEP_SECONDS.screen} ${cua} call get_desktop_state '{}' ${at} 3>/dev/null`,
+    `printf '%s\\n' "$report"`,
   ].join("\n");
 }
 

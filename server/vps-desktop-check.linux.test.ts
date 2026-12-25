@@ -42,6 +42,16 @@ describe.skipIf(process.platform !== "linux")("the VPS desktop check, run by a r
       .toEqual({ code: 1, stdout: "", stderr: "unexpected Cua Driver version" });
   });
 
+  it.each(["failed", "unknown"])("asks for no picture when the report says %s, and blames the report", (overall) => {
+    expect(check({ health_report: `echo '{"schema_version":"1","overall":"${overall}","checks":[]}'`, get_desktop_state: "echo asked >&2; exit 3" }))
+      .toEqual({ code: 1, stdout: "", stderr: "the Cua health report is neither ok nor degraded" });
+  });
+
+  it("reads a report spread over several lines", () => {
+    const report = JSON.stringify({ schema_version: "1", overall: "degraded", checks: [] }, null, 2);
+    expect(check({ health_report: `echo '${report}'` })).toEqual({ code: 0, stdout: report, stderr: "" });
+  });
+
   it.each(["version", "status", "health_report", "get_desktop_state"] as const)("fails with the driver's own words when %s fails", (call) => {
     expect(check({ [call]: `echo 'no ${call} today' >&2; exit 7` })).toMatchObject({ code: 7, stderr: `no ${call} today` });
   });

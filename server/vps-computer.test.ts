@@ -1143,7 +1143,7 @@ describe("VPS computer", () => {
   });
 
   it("blames the desktop, not the connection, when the driver outlasts its limit", async () => {
-    const fake = fixture();
+    const fake = fixture({ hostConfig: { PidsLimit: PIDS_LIMIT } });
     const status = await vpsComputerStatus(CONFIG, BOT_ID, async (args, options) => {
       const answer = await fake.runner(args, options);
       if (checksDesktop(args)) throw new Error("Cua Driver status timed out");
@@ -1154,7 +1154,7 @@ describe("VPS computer", () => {
   });
 
   it("looks at the image and the container at the same time, and at the desktop only once both are known to be safe", async () => {
-    const fake = fixture();
+    const fake = fixture({ hostConfig: { PidsLimit: PIDS_LIMIT } });
     const releases: Array<() => void> = [];
     const pending = vpsComputerStatus(CONFIG, BOT_ID, async (args, options) => {
       const answer = await fake.runner(args, options);
