@@ -23,6 +23,8 @@ export interface PersonWait {
   requeue?(note?: string): void;
   /** Already waiting in the queue: adds `note` after the person's words, for the turn that runs them. */
   note?(note: string): void;
+  /** It runs in a turn of its own (a command), so that turn is told even when a steered message is queued again too. */
+  alone?: boolean;
   /** A tool call returned since it was steered, so the engine may have read it. */
   read?: boolean;
 }
@@ -118,11 +120,11 @@ export function createPersonFirst(deps: PersonFirstDeps) {
       }
       const waits = watch.waits.splice(0).filter(current);
       if (!waits.length) { watch.acted = false; return; }
-      // A steered message runs ahead of what already waited, so a queued one carries the note only when none is requeued.
-      const noted = waits.findLast((wait) => wait.requeue && !wait.read) ?? (waits.some((wait) => wait.requeue) ? undefined : waits.find((wait) => wait.note));
+      const noted = waits.findLast((wait) => wait.requeue && !wait.read);
+      const told = waits.find((wait) => wait.note && (wait.alone || !waits.some((other) => other.requeue)));
       for (const wait of waits) {
         if (watches.get(threadId) !== watch || !current(wait)) continue;
-        if (wait === noted) wait.note?.(stoppedNote(tool.label, ran));
+        if (wait === told) wait.note?.(stoppedNote(tool.label, ran));
         wait.requeue?.(wait.read ? readNote(tool.label, ran) : wait === noted ? stoppedNote(tool.label, ran) : undefined);
       }
       if (watches.get(threadId) === watch && waits.some(current)) return deps.stop(threadId, stoppedLine(ran, conversationLanguage(threadId)));
@@ -164,6 +166,15 @@ export function createPersonFirst(deps: PersonFirstDeps) {
       const watch = watchOf(threadId);
       watch.waits.push(wait);
       check(threadId);
+    },
+
+    /** Before a stop after which the queue runs: every steered message the engine has not read is queued again. */
+    requeueUnread(threadId: string): void {
+      const watch = watches.get(threadId);
+      if (!watch) return;
+      const unread = watch.waits.filter((wait) => wait.requeue && !wait.read && current(wait));
+      watch.waits = watch.waits.filter((wait) => !unread.includes(wait));
+      for (const wait of unread) wait.requeue?.();
     },
 
     onEvent(event: RuntimeEvent): void {

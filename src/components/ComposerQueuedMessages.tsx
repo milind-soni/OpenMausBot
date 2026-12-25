@@ -15,6 +15,9 @@ export function queuedImageNeedsStop(text: string | undefined, steerImages: bool
   return !group && Boolean(text && IMAGE_TAG.test(text)) && steerImages !== true;
 }
 
+/** How long "Stop and send" ignores a press after it took Steer's place. */
+export const STOP_AFTER_STEER_MS = 1_000;
+
 /** The queued messages Steer takes. A command (/swarm, /setup) waits for a turn of its own where the engine runs the
  * app's commands; when only commands wait, Steer has nothing to take and "Stop and send" is offered instead. */
 export function steerableQueued<T extends { text: string }>(items: readonly T[], commandsWait: boolean): readonly T[] {

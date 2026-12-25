@@ -295,6 +295,39 @@ describe("steering the held bot queue", () => {
   });
 });
 
+describe("steering beside a queued command", () => {
+  it.each(["refused", "steered"] as const)("keeps the order they were sent in when the turn ends while the steer is on its way (%s)", async (outcome) => {
+    const ran: string[] = [];
+    const drain = () => drainSteeredMessages(f.store, (_botId, threadId, prompt) => {
+      ran.push(prompt);
+      f.store.setTaskActivity(f.bot.id, threadId, "working");
+    });
+    const f: Awaited<ReturnType<typeof fixture>> = await fixture({
+      liveTurn: () => "turn",
+      pendingComputerSelection: () => false,
+      engineSteersImages: () => false,
+      handoffs: { current: () => undefined, steered: vi.fn() },
+      clearUnattended: vi.fn(),
+      drainQueuedSends: () => drain(),
+      runningTurnInstance: () => ({ instanceId: "claude", adapter: { capabilities: { queueing: true, agentsMcp: true }, steer: async () => {
+        f.store.setTaskActivity(f.bot.id, f.threadId, "idle");
+        drain();
+        return outcome;
+      } } }),
+    });
+    f.store.setTaskActivity(f.bot.id, f.threadId, "working");
+    const ordinary = queueSteeredMessage(f.bot.id, f.threadId, "use euros");
+    const command = queueSteeredMessage(f.bot.id, f.threadId, "/swarm two shops");
+    try {
+      await f.steerQueued(ordinary.id);
+      expect(ran).toEqual([outcome === "refused" ? "use euros" : "/swarm two shops"]);
+      expect(_queuedCount(f.threadId)).toBe(outcome === "refused" ? 1 : 0);
+    } finally {
+      cancelSteeredMessage(f.bot.id, command.id, f.threadId);
+    }
+  });
+});
+
 describe("POST /api/threads/:id/respond from a desktop notification", () => {
   it("keeps routine computer consent in the chat without a Deny action on the banner", async () => {
     const f = await fixture();

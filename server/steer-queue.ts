@@ -221,6 +221,7 @@ export function drainSteeredMessages(
 ): void {
   // deleting only the entry being visited is safe under Map iteration
   for (const [threadId, entry] of queues) {
+    if (steering.has(threadId)) continue;
     const bot = store.projectBotForTask
       ? store.projectBotForTask(entry.botId, threadId)
       : store.bot(entry.botId);
@@ -368,6 +369,19 @@ export function cancelSteeredMessage(botId: string, messageId: string, expectedT
 export function noteQueuedMessage(threadId: string, queueId: string, note: string): void {
   const item = queues.get(threadId)?.items.find((candidate) => candidate.messageId === queueId);
   if (item) item.prompt = `${item.prompt}\n\n${note}`;
+}
+
+const steering = new Map<string, number>();
+
+/** Runs `steer` with the thread's queue held back: a turn that ends meanwhile would run a command that stayed behind ahead of
+ * the lines in flight. The caller drains the queue after. */
+export async function withQueueHeldBack<T>(threadId: string, steer: () => Promise<T>): Promise<T> {
+  steering.set(threadId, (steering.get(threadId) ?? 0) + 1);
+  try { return await steer(); } finally {
+    const left = steering.get(threadId)! - 1;
+    if (left) steering.set(threadId, left);
+    else steering.delete(threadId);
+  }
 }
 
 /** The entry leaves first, so a racing settle cannot also dispatch these words; the caller must restore or settle it.

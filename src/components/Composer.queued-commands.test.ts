@@ -14,7 +14,7 @@ vi.mock("@/state/store", async (importOriginal) => {
       ...original.initialState,
       bots: [bot],
       pendingQueued: { "bot-thread": fixture.queued },
-      instances: [{ instanceId: "engine", driverKind: "claudeAgent", displayName: "Claude", capabilities: { queueing: true, agentsMcp: true } }],
+      instances: [{ instanceId: "engine", driverKind: "claudeAgent", displayName: "Claude", capabilities: { queueing: true, agentsMcp: true, steerImages: false } }],
     },
     dispatch: fixture.dispatch,
   }) };
@@ -31,6 +31,7 @@ const bot: Bot = {
   modelSelection: { instanceId: "engine", model: "fake" },
 };
 const command = { queueId: "q-command", text: "/swarm compare three shops" };
+const picture = { queueId: "q-picture", text: 'like this\n\n<attached-image path="/a/b.png" name="b.png" />' };
 const ordinary = { queueId: "q-ordinary", text: "use euros" };
 
 let root: Root;
@@ -74,9 +75,28 @@ it("offers to stop the turn when only a command waits", () => {
   expect(actions()).toEqual([{ type: "interrupt", queueId: undefined }]);
 });
 
-it("does not stop the turn for a command when Enter is pressed again", () => {
+it("ignores the second click of a double click on Steer, which would stop the turn", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    render(command, ordinary);
+    press("Steer");
+    const [steer] = fixture.dispatch.mock.calls.map(([action]) => action as { type: string; onSettled?: () => void }).filter((action) => action.type === "steerQueued");
+    vi.setSystemTime(Date.now() + 3_000);
+    render(command);
+    flushSync(() => steer!.onSettled!());
+    press("Stop and send");
+    expect(actions()).toEqual([{ type: "steerQueued", queueId: ordinary.queueId }]);
+    vi.setSystemTime(Date.now() + 1_500);
+    press("Stop and send");
+    expect(actions().at(-1)).toEqual({ type: "interrupt", queueId: undefined });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([["a command", [command]], ["a command and a picture the engine cannot take", [command, picture]]] as const)("does not stop the turn for %s when Enter is pressed again", (_what, queued) => {
   render();
-  render(command);
+  render(...queued);
   const input = container.querySelector("textarea")!;
   flushSync(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
   expect(actions()).toEqual([]);

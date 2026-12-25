@@ -198,7 +198,34 @@ describe("the person's message goes first", () => {
     expect(notes).toEqual([stoppedNote("Bash: npm test", MIN)]);
   });
 
-  it("notes only the steered message, which runs first, when another waits in the queue", async () => {
+  it("queues every unread steered message again before a stop after which the queue runs", async () => {
+    const h = harness();
+    h.turnStarted();
+    h.toolStarted("first");
+    h.first.wait(T, h.steered());
+    h.toolDone("first");
+    h.toolStarted("second");
+    h.first.wait(T, h.steered());
+    h.first.wait(T, { ...h.steered(), current: () => false });
+    h.first.requeueUnread(T);
+    expect(h.requeued, "the first may have been read").toEqual([""]);
+    h.first.requeueUnread(T);
+    expect(h.requeued).toHaveLength(1);
+  });
+
+  it("tells a waiting command's own turn too when a steered message is queued again", async () => {
+    const h = harness();
+    const notes: string[] = [];
+    h.turnStarted();
+    h.toolStarted("poll");
+    h.first.wait(T, { alone: true, note: (note) => notes.push(note) });
+    h.first.wait(T, h.steered());
+    await h.advance(MIN);
+    const note = stoppedNote("Bash: gh run view 42; sleep 30", MIN);
+    expect([h.requeued, notes]).toEqual([[note], [note]]);
+  });
+
+  it("notes only the steered message when another that runs in the same turn waits in the queue", async () => {
     const h = harness();
     const notes: string[] = [];
     h.turnStarted();

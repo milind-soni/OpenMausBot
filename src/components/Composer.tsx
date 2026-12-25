@@ -93,7 +93,7 @@ import {
   QueuedComposerMessages,
   composerCanSteerQueuedMessages,
   doubleEnterSteerWindowExpiresAt,
-  doubleEnterSteersQueue, queuedImageNeedsStop, steerableQueued,
+  doubleEnterSteersQueue, queuedImageNeedsStop, steerableQueued, STOP_AFTER_STEER_MS,
   roomSteersQueued,
 } from "./ComposerQueuedMessages";
 import { skillReviewEnabled } from "@/lib/feature-flags";
@@ -425,7 +425,7 @@ export function Composer({
   const sharedChat = Boolean(state.config?.team && !group && profile?.tasks?.some((task) => task.threadId === threadId && !task.private));
   const queuedMessages = sharedChat ? [] : state.queued ?? [];
   const pendingCount = queuedMessages.length, steerable = steerableQueued(queuedMessages, !group && steerCapabilities?.agentsMcp === true);
-  const onlyCommandsQueued = pendingCount > 0 && steerable.length === 0, queuedNeedStop = onlyCommandsQueued || queuedImageNeedsStop(steerable[0]?.text, steerCapabilities?.steerImages, Boolean(group));
+  const commandQueued = steerable.length < pendingCount, queuedNeedStop = (commandQueued && steerable.length === 0) || queuedImageNeedsStop(steerable[0]?.text, steerCapabilities?.steerImages, Boolean(group));
   const canSteerQueued = composerCanSteerQueuedMessages(
     busy,
     locked,
@@ -438,9 +438,13 @@ export function Composer({
     if (group) dispatch({ type: "interruptGroup", groupId: group.id, threadId });
     else if (bot) dispatch({ type: "interrupt", botId: bot.id, threadId });
   };
+  const sendStops = !group && (!canSteer || queuedNeedStop), offered = canSteerQueued ? (sendStops ? "stop" : "steer") : null;
+  // Steer turns into "Stop and send" under the pointer once the messages it took are gone: the second click of a double click stops nothing.
+  const offer = useRef({ kind: offered, stopSince: 0 });
+  useEffect(() => { offer.current = { kind: offered, stopSince: offered === "stop" && offer.current.kind === "steer" ? Date.now() : 0 }; }, [offered]);
   const queueHeadId = (steerable[0] ?? queuedMessages[0])?.queueId;
   const steerQueued = () => {
-    if (!queueHeadId) return;
+    if (!queueHeadId || (sendStops && Date.now() - offer.current.stopSince < STOP_AFTER_STEER_MS)) return;
     setSteering(true);
     const settle = () => setSteering(false);
     if (group) {
@@ -767,7 +771,7 @@ export function Composer({
           oneThreadPerBot={state.config?.cloudStarter === true}
           onSeePlans={() => dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" })}
           onSteer={canSteerQueued && (!group || roomSteers) ? steerQueued : undefined}
-          steerInterrupts={!group && (!canSteer || queuedNeedStop)}
+          steerInterrupts={sendStops}
           held={Boolean(group) && busy && !roomSteers}
           steerMode={group ? "next" : "all"}
           steering={steering}
@@ -900,7 +904,7 @@ export function Composer({
             if (sendsMessage(e.nativeEvent, sendKey)) {
               e.preventDefault();
               if (
-                (group ? roomSteers : canSteer && !onlyCommandsQueued) &&
+                (group ? roomSteers : canSteer && !(commandQueued && queuedNeedStop)) &&
                 doubleEnterSteersQueue(steerAgainUntilRef.current, Date.now(), pendingCount, sendable)
               ) {
                 steerAgainUntilRef.current = 0;
