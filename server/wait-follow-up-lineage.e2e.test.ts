@@ -67,7 +67,7 @@ function home(base: string, as: Api, capability: (botId: string, threadId: strin
    * `waiter` is asked by this person, sets a wait for `busy` to finish with a follow-up, and both turns end: the
    * follow-up's own turn, running. Needs both bots idle.
    */
-  const followUpOfAWait = async (waiter: { id: string; threadId: string }, busy: { id: string; name: string; threadId: string }, marker: string, send: Api = as) => {
+  const followUpTurn = async (waiter: { id: string; threadId: string }, busy: { id: string; name: string; threadId: string }, marker: string, send: Api = as) => {
     writeFileSync(holding, "");
     expect((await send("POST", `/api/bots/${busy.id}/messages`, { text: `${marker}-busy`, threadId: busy.threadId })).status).toBe(202);
     await turnWith(`${marker}-busy`);
@@ -83,19 +83,24 @@ function home(base: string, as: Api, capability: (botId: string, threadId: strin
     writeFileSync(held, "");
     const turn = await turnWith(`${marker}-follow-up`);
     rmSync(held, { force: true });
+    return { turn, asked };
+  };
+  const followUpOfAWait = async (waiter: { id: string; threadId: string }, busy: { id: string; name: string; threadId: string }, marker: string, send: Api = as) => {
+    const { turn, asked } = await followUpTurn(waiter, busy, marker, send);
     const run = await until("the follow-up's run", async () => ((await send("GET", "/api/routines")).body.runs as any[]).find((one) => one.eventSource === "wait" && one.routineName === marker && one.threadId));
     return { turn, run, thread: run.threadId as string, asked };
   };
-  return { internal, runs, idle, finish, routineMadeIn, followUpOfAWait };
+  return { internal, runs, idle, finish, routineMadeIn, followUpTurn, followUpOfAWait };
 }
 
-let fx: CloudSendFixture, team: CloudTeamFixture, ada: string, ben: string;
+let fx: CloudSendFixture, team: CloudTeamFixture, ada: string, ben: string, cara: string;
 beforeAll(async () => {
   fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-${randomBytes(8).toString("hex")}`, cloudEngine: engine, desktopEngine: engine, env: { OMB_TEST_INTERNAL_CAPABILITY_KEY: KEY },
     team: { id: "team-acme-1", name: "Acme", engine } });
   team = fx.team!;
   ada = (await team.pair({ email: "ada@acme.test", role: "admin" })).token!;
   ben = (await team.pair({ email: BEN, role: "member" })).token!;
+  cara = (await team.pair({ email: "cara@acme.test", role: "admin" })).token!;
 }, hostTimeout(180_000));
 afterAll(async () => {
   writeFileSync(release, ""); writeFileSync(held, "");
@@ -160,7 +165,7 @@ describe("a personal Cloud only its owner has used", () => {
 });
 
 describe("a Team Cloud", () => {
-  it("runs a member's wait follow-up and the routine it makes with the shell, as the member's and never the owner's", async () => {
+  it("runs a member's wait follow-up and the routine it makes with the shell, as the member's and never the owner's, read by nobody new", async () => {
     const at = home(team.base, (method, path, body) => team.as(ada, method, path, body), (botId, threadId) => team.capability(botId, threadId));
     const asBen: Api = (method, path, body) => team.as(ben, method, path, body);
     const bot = async (name: string) => {
@@ -183,5 +188,12 @@ describe("a Team Cloud", () => {
     expect((await made.started()).status).toBe(201);
     expect(confined(await turnWith("routine-after-members-wait"))).toBe(false);
     await at.finish(scout.id, mate.id);
-  }, hostTimeout(240_000));
+
+    const pair = await own(scout, "Ben and Ada");
+    expect((await asBen("POST", `/api/bots/${scout.id}/tasks/${pair.threadId}/share`, { with: { email: "ada@acme.test" } })).status).toBe(200);
+    await at.followUpTurn(pair, await own(mate, "Ben's other busy work"), "wait-between-two", asBen);
+    await until("the follow-up in the conversation the two of them read", async () => JSON.stringify((await team.as(ada, "GET", `/api/threads/${pair.threadId}/messages?limit=50`)).body).includes("wait-between-two-follow-up"));
+    for (const list of ["/api/bots", "/api/routines"]) expect(JSON.stringify((await team.as(cara, "GET", list)).body), `nobody else sees it in ${list}`).not.toContain("wait-between-two");
+    await at.finish(scout.id, mate.id);
+  }, hostTimeout(300_000));
 });

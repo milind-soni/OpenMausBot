@@ -17,7 +17,7 @@ export interface WaitHostDeps {
   enqueue(input: Parameters<RoutineManager["enqueueWebhook"]>[0]): { id: string };
   enqueueEvent?(automationId: string, event: unknown, botId: string): void;
   /** Whether a follow-up goes on in the conversation its wait was set in. Security invariant: on a team it does in one
-   * that is one person's alone, since a conversation made for it would be the team's to read. */
+   * the team can't read, one person's or two people's, since a conversation made for it would be the team's to read. */
   staysInChat(threadId: string): boolean;
   now?: () => number;
 }
