@@ -115,7 +115,7 @@ function Sharing({ bot, team, onClose }: { bot: Bot; team: TeamPeople; onClose: 
       <div ref={body} className="flex flex-col">
         {newLevel && <div className="mb-4"><AddPeopleField ref={field} suggest={suggest} say={say} onAdd={add} onInvite={invite ? () => void openExternalLink(invite) : undefined} /></div>}
         <AccessAsks botId={bot.id} access={access} />
-        <ul ref={list} aria-label={t("botAccess.people")} className="flex max-h-[min(360px,48vh)] flex-col overflow-y-auto overscroll-contain">
+        <ul ref={list} aria-label={t("botAccess.people")} className="settings-scroll flex max-h-[min(360px,48vh)] flex-col overflow-y-auto overscroll-contain">
           <AccessRow name={t("teamSettings.everyone", { team: teamName })} face={<PeopleFace />} data-share-row="everyone"
             end={<LevelMenu of={t("teamSettings.everyone", { team: teamName })} shown={t(LEVEL[access.everyone])}
               items={levels(access.everyone, access.everyone === "view" ? ["none", "view", "chat", "edit"] as const : ["none", "chat", "edit"] as const, setEveryone)} />} />
@@ -133,7 +133,7 @@ function Sharing({ bot, team, onClose }: { bot: Bot; team: TeamPeople; onClose: 
           })}
         </ul>
         {failure && <div className="mt-3 px-[9px]"><Failed failure={failure} /></div>}
-        <p className="mt-4 px-[9px] text-[14px] leading-5 text-ink-tertiary">{t("share.private")}</p>
+        <p className="mt-4 text-pretty px-[9px] text-[14px] leading-5 text-ink-tertiary">{t("share.private")}</p>
       </div>
     </Sheet>
   );

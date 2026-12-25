@@ -15168,7 +15168,7 @@
   "share.remove": "Remove",
   "share.makeOwner": "Make owner",
   "share.makeOwnerTitle": "Make {name} the owner?",
-  "share.wants": "{name} wants to use this",
+  "share.wants": "Wants to use this",
   "share.private": "Each person gets their own private conversation.",
   "share.notHere": "Not on {team} yet.",
   "share.already": "{name} already has access.",
