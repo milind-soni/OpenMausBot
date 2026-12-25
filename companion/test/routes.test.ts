@@ -396,14 +396,12 @@ describe("what it may not", () => {
   it("keeps the rest of presets, folders, rooms, app triggers and usage on the computer", () => {
     for (const [method, path] of [
       ["DELETE", "/api/bot-presets/preset_1"],
-      ["POST", "/api/groups/room-1/tasks/th_1/forks"],
       ["GET", "/api/side-question"],
       ["PUT", "/api/bots/bot_123/tasks/th_1/title"],
       ["POST", "/api/bots/bot_123/tasks/th_1/forks/x"],
       ["PATCH", "/api/bots/bot_123/projects"],
       ["POST", "/api/bots/bot_123/projects/proj_1"],
       ["DELETE", "/api/bots/bot_123/projects/../tasks"],
-      ["DELETE", "/api/groups/room-1"],
       ["POST", "/api/groups/default"],
       ["POST", "/api/groups/cross-department"],
       ["GET", "/api/groups/room-1/holds"],
@@ -1028,9 +1026,12 @@ describe("browser control", () => {
     expect(allowed("GET", "/api/bots/b1/browser")).toBe(false);
   });
 
-  it("classifies exactly the two routes as needing the browser capability", () => {
+  it("classifies exactly the browser routes as needing the browser capability", () => {
     expect(isBrowserControlAccess("GET", "/api/bots/b1/browser/live")).toBe(true);
     expect(isBrowserControlAccess("POST", "/api/bots/b1/browser/action")).toBe(true);
+    expect(isBrowserControlAccess("GET", "/api/groups/room-1/browser-previews")).toBe(true);
+    expect(isBrowserControlAccess("GET", "/api/groups/room-1/browser-previews/th_1/b1")).toBe(true);
+    expect(isBrowserControlAccess("POST", "/api/groups/room-1/browser-previews")).toBe(false);
     expect(isBrowserControlAccess("GET", "/api/bots/b1/messages")).toBe(false);
     expect(isBrowserControlAccess("POST", "/api/bots/b1/computer/join")).toBe(false);
     expect(isCloudDesktopAccess("GET", "/api/bots/b1/browser/live")).toBe(false);
@@ -1041,6 +1042,32 @@ describe("browser control", () => {
     expect(allowed("GET", "/api/bots/b1/browser/live?x=1")).toBe(false);
     expect(isBrowserControlAccess("GET", "/api/bots/b1/browser/live/extra")).toBe(false);
   });
+});
+
+it("opens a room's delete, order, fork and browser stills, and nothing beside them", () => {
+  for (const [method, path] of [
+    ["DELETE", "/api/groups/room-1"],
+    ["PUT", "/api/groups/order"],
+    ["POST", "/api/groups/room-1/tasks/th_1/forks"],
+    ["GET", "/api/groups/room-1/browser-previews"],
+    ["GET", "/api/groups/room-1/browser-previews/th_1/b1"],
+  ] as Array<[string, string]>) {
+    expect(ask(method, path, false)?.status, `${method} ${path}`).toBe(401);
+    expect(allowed(method, path), `${method} ${path}`).toBe(true);
+  }
+  for (const [method, path] of [
+    ["DELETE", "/api/groups/order"],
+    ["POST", "/api/groups/order"],
+    ["PUT", "/api/groups/room-1/order"],
+    ["DELETE", "/api/groups/room-1/tasks"],
+    ["POST", "/api/groups/room-1/tasks/th_1/forks/x"],
+    ["GET", "/api/groups/room-1/browser-previews/th_1"],
+    ["GET", "/api/groups/room-1/browser-previews/th_1/b1/x"],
+    ["POST", "/api/groups/room-1/browser-previews/th_1/b1"],
+    ["GET", "/api/groups/room-1/browser-previews/../../config"],
+  ] as Array<[string, string]>) {
+    expect(allowed(method, path), `${method} ${path}`).toBe(false);
+  }
 });
 
 it("limits paired speech to direct posts and the room audience and send routes", () => {
