@@ -13250,5 +13250,11 @@
   "teamNews.ownClaude.picture": "以你的身份登录 Claude，仅用于你的私人聊天",
   "teamNews.ownClaude.private": "仅限你的私人聊天",
   "teamNews.ownClaude.signedIn": "已以你的身份登录",
-  "teamNews.ownClaude.title": "你的 Claude 方案，你的用量上限"
+  "teamNews.ownClaude.title": "你的 Claude 方案，你的用量上限",
+  "team.coordination.button": "协作",
+  "team.coordination.buttonChoice": "协作 · {choice}",
+  "apps.whom.me": "只有我",
+  "apps.whom.meHint": "只有你自己的私人聊天使用此账号。",
+  "apps.whom.team": "{team} 中的所有人",
+  "apps.whom.teamHint": "{team} 中的所有机器人、群组和聊天都使用此账号。"
 }
