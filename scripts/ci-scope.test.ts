@@ -16,6 +16,7 @@ import {
 import { HOST_E2E } from "./testing/host-e2e.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const repositoryGraph = importGraph(ROOT);
 const script = fileURLToPath(new URL("./ci-scope.mjs", import.meta.url));
 const ALL = ["macos-latest", "ubuntu-latest", "windows-latest"];
 const PR = ["ubuntu-latest", "windows-latest"];
@@ -147,7 +148,7 @@ describe("slow e2e files on a pull request", () => {
     for (const caught of ["server/cloud-team.e2e.test.ts", "server/delta-context.e2e.test.ts", "server/direct-coordination.e2e.test.ts",
       "server/context-compaction.e2e.test.ts"]) expect(listed, `${caught} caught a real break on a pull request`).not.toContain(caught);
     // On this repository a change to a file's own module keeps it, and a change only server/index.ts makes does not.
-    const real = importGraph(ROOT);
+    const real = repositoryGraph;
     expect(prDeferredE2e(["server/host/outside-fence.ts"], real)).not.toContain("server/outside-lineage.e2e.test.ts");
     expect(prDeferredE2e(["server/index.ts"], real)).toEqual(listed);
     // The code each one exercises through its fixture or the server, not its imports: the move's main-process side, the
@@ -925,7 +926,7 @@ describe("jobs that load only part of the server", () => {
 
   it("runs behavior evals for a file only its typecheck reads, through a type-only import", () => {
     // tsc -p evals/tsconfig.json follows `import type`; no other typecheck covers evals/.
-    const loads = importGraph(ROOT).closure(tracked.filter((file) => file.startsWith("evals/")));
+    const loads = repositoryGraph.closure(tracked.filter((file) => file.startsWith("evals/")));
     expect(loads).toContain("server/activity.ts");
     expect(readFileSync(join(ROOT, "server/activity.ts"), "utf8")).toMatch(/import type [^;]*"\.\.\/shared\/activity\.ts"/);
     expect(loads).not.toContain("shared/activity.ts");
@@ -948,7 +949,7 @@ describe("jobs that load only part of the server", () => {
   });
 
   it("finds each job's tests, and every Node process the browser driver's code starts is one the graph follows", () => {
-    const { closure } = importGraph(ROOT);
+    const { closure } = repositoryGraph;
     const tests = tracked.filter((file) => /\.test\.[cm]?[jt]sx?$/.test(file));
     const entriesOf = (job: string) => JOB_TESTS[job as keyof typeof JOB_TESTS].flatMap((filter) => (filter.endsWith("/") ? tracked : tests).filter((file) => file.includes(filter)));
     for (const job of Object.keys(IMPORT_SCOPED_JOBS)) {
@@ -1000,7 +1001,7 @@ describe("the renderer's tests on a renderer change", () => {
       .map((file) => relative(ROOT, file).split("\\").join("/"))
       .filter((file) => /\.(?:test|node-test)\.[cm]?[jt]sx?$/.test(file));
     // Every file that loads, at any depth, a renderer file or a file that reads one: one walk back from those.
-    const { imports } = importGraph(ROOT);
+    const { imports } = repositoryGraph;
     const code = ["server", "shared", "packages", "companion", "enterprise", "evals", "cloudflare", "connector", "src", "scripts", "electron"]
       .flatMap((directory) => codeFiles(join(ROOT, directory))).map((file) => relative(ROOT, file).split("\\").join("/"));
     const loadedBy = new Map<string, string[]>();
