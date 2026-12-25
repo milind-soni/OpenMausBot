@@ -59,6 +59,7 @@ describe("AI behaviour from a paired phone", () => {
     expect(isPhoneSettingsPatch({ decider: { jobs: { roomRouting: "yes" } } })).toBe(false);
     expect(isPhoneSettingsPatch({ decider: { jobs: { unknownJob: true } } })).toBe(false);
     expect(isPhoneSettingsPatch({ decider: { jobs: {} } })).toBe(false);
+    expect(isPhoneSettingsPatch({ decider: { provider: "off" } })).toBe(false);
     expect(isPhoneSettingsPatch({ opencodeGo: { providerKeys: { A_API_KEY: "a", B_API_KEY: "b" } } })).toBe(false);
     expect(isPhoneSettingsPatch({ opencodeGo: { providerKeys: { A_API_KEY: 5 } } })).toBe(false);
     expect(isPhoneSettingsPatch({ opencodeGo: { providerKeys: { A_API_KEY: "" } } })).toBe(true);

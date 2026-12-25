@@ -31,9 +31,10 @@ export const PHONE_CONFIG = Object.freeze({
   // The backup model passes the desktop's own model check (checkedModelSelection) on the harness.
   automaticRecovery: { set: "recovery", fields: { enabled: bool, backup: isRecord } },
   // Security: the addresses (customBaseUrl, baseUrl, openrouterBaseUrl, workersAiBaseUrl) and the custom gateway's model
-  // and protocol stay on the computer; a choice reaches only an address it already holds. deciderSavePatch has the last word.
+  // and protocol stay on the computer; a choice reaches only an address it already holds. "off" has no control on the
+  // desktop either. deciderSavePatch has the last word.
   decider: { set: "decider", fields: {
-    enabled: bool, provider: oneOf("jev", "openrouter", "custom", "off"), openrouterModel: text, openrouterApi: oneOf("chat", "decisions"),
+    enabled: bool, provider: oneOf("jev", "openrouter", "custom"), openrouterModel: text, openrouterApi: oneOf("chat", "decisions"),
     workersAiAccountId: text, jobs: deciderJobs,
   } },
   // A key OpenCode reads by its env name: the desktop saves these through this same config write, and
