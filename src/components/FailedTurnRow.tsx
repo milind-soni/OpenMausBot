@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { use, type ReactNode } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { useDesktopCapabilities } from "@/components/DesktopCapabilities";
 import type { InstanceInfo, Message } from "@/state/store";
@@ -15,7 +15,7 @@ import { cloudSignInRow } from "../../shared/sign-in-notice";
 import { CLOUD_PLACE, placeKeyOf } from "../../shared/place-ids";
 import { openPlacedBotThere, placedWords } from "@/lib/place-chat";
 import { openEngineSettings } from "@/lib/engine-focus";
-import { cloudSignInState } from "@/lib/cloud-sign-in";
+import { cloudSignInState, PageViewerContext } from "@/lib/cloud-sign-in";
 import { plainErrorLine } from "@/lib/plain-error";
 import { openPlaceAction, placeRowViewFor, usePlaceSeat, worksOnSimpleLabel } from "@/lib/place-view";
 import type { PlaceRow } from "../../shared/place-view";
@@ -150,18 +150,26 @@ function PlacedSignInRow({ tool, botId, text, quiet }: { tool: NonNullable<Messa
   return <ErrorRow message={text} headline={headline} quiet={quiet} action={{ label, onClick: () => openPlacedBotThere(botId) }} calm={usageLimitRow(tool)} />;
 }
 
+/** What a team's member reads of an AI only an admin can connect; null for whoever can do it themselves. */
+function useForAdmin(botId: string | undefined, engine: InstanceInfo | undefined): string | null {
+  const member = use(PageViewerContext)?.teamRole === "member";
+  const bot = useStoreSelector((state) => state.bots.find((candidate) => candidate.id === botId)?.name);
+  return member && !engine?.ownSignIn ? t("room.feed.aiSignedOut", { bot: bot ?? t("room.aBot") }) : null;
+}
+
 export function FailedTurnRow({ tool, engine, onRetry, botId, threadId, messageAt, quiet }: { tool: NonNullable<Message["tool"]>; engine: InstanceInfo | undefined; onRetry?: () => void; quiet?: boolean; botId?: string; threadId?: string; messageAt?: number }) {
   const resume = useLimitResetContinue(botId, threadId, tool.limitResetsAt), fix = useFailedTurnFix(tool, botId, threadId);
-  const past = usePastLimitNotice(tool, messageAt);
+  const past = usePastLimitNotice(tool, messageAt), forAdmin = useForAdmin(botId, engine);
+  const needsAdmin = forAdmin && !quiet ? <ErrorRow message={forAdmin} action={null} calm /> : null;
   if (tool.place && botId) return <PlaceFailedRow place={tool.place} botId={botId} threadId={threadId} onRetry={onRetry} quiet={quiet} />;
   const credit = trialCreditKind(failedTurnCause(tool.name) ?? "");
-  if (credit) return <TrialCreditFailedRow kind={credit} onRetry={onRetry} />;
+  if (credit) return ((credit === "used_up" || credit === "ended") && needsAdmin) || <TrialCreditFailedRow kind={credit} onRetry={onRetry} />;
   const { cause, notice } = failedTurnNotice(tool);
   if (tool.partial) return <PartlyDoneRow cause={notice ?? cause} onRetry={onRetry} />;
   if (past) return past;
   if (botId && isPlaceId(botId) && tool.setup) return <PlacedSignInRow tool={tool} botId={botId} text={notice ?? cause} quiet={quiet} />;
   const cloud = cloudSignInRow(tool);
-  if (cloud) return <CloudSignInRow tool={tool} kind={cloud} engine={engine} text={notice ?? cause} onRetry={onRetry} quiet={quiet} />;
+  if (cloud) return (cloudSignInState(engine) !== "signed-in" && needsAdmin) || <CloudSignInRow tool={tool} kind={cloud} engine={engine} text={notice ?? cause} onRetry={onRetry} quiet={quiet} />;
   const signedOut = signedOutEngine(tool, engine);
   return (
     <ErrorRow

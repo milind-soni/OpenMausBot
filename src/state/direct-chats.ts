@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { listenLiveFrames } from "@/lib/live-events";
 import type { DirectChat } from "../../shared/direct-messages";
@@ -41,15 +41,17 @@ export function useDirectChats(): readonly DirectChat[] {
   return useSyncExternalStore(subscribe, current, current);
 }
 
-/** Keeps those conversations read while `on`; the app mounts it once. A failed read keeps what was there. */
-export function useDirectChatsLoader(on: boolean): void {
-  const latest = useRef(0);
+/** Keeps those conversations read while `on`; the app mounts it once. A failed read keeps what was there. True once the
+ * first read is over. */
+export function useDirectChatsLoader(on: boolean): boolean {
+  const latest = useRef(0), [read, setRead] = useState(false);
   const load = useCallback(() => {
     if (!on) return;
     const request = ++latest.current;
     void api<{ chats?: DirectChat[] }>(DIRECT_PATH, { background: true })
       .then((answer) => { if (request === latest.current && Array.isArray(answer.chats)) setDirectChats(answer.chats); })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setRead(true));
   }, [on]);
   useDirectUpdates(load);
   useEffect(() => {
@@ -57,4 +59,5 @@ export function useDirectChatsLoader(on: boolean): void {
     latest.current++;
     if (chats.length) setDirectChats(NONE);
   }, [on]);
+  return read;
 }

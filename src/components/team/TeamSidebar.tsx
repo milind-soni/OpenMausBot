@@ -48,7 +48,7 @@ import { useTeamWorkKeeper } from "./work-store";
 
 const DRAG = { WebkitAppRegion: "drag" } as React.CSSProperties, NO_DRAG = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
 
-export const TeamSidebar = memoInLocale(function TeamSidebar({ open, onClose, onLeave, collapseToIcons = false }: { open: boolean; onClose: () => void; /** Something was picked in the list: it closes for it. */ onLeave: () => void; collapseToIcons?: boolean }) {
+export const TeamSidebar = memoInLocale(function TeamSidebar({ open, ready = true, onClose, onLeave, collapseToIcons = false }: { open: boolean; /** Everything the list is made of is here, so it can be drawn at once. */ ready?: boolean; onClose: () => void; /** Something was picked in the list: it closes for it. */ onLeave: () => void; collapseToIcons?: boolean }) {
   const store = useStoreRef(), { dispatch } = store;
   const state = useStoreSelector((s) => ({
     bots: s.bots, groups: s.groups, instances: s.instances, selectedId: s.selectedId, activeView: s.activeView, pluginsOpen: s.pluginsOpen,
@@ -164,8 +164,8 @@ export const TeamSidebar = memoInLocale(function TeamSidebar({ open, onClose, on
         </GlassBar>
         <GlassScroller className="overscroll-y-none px-3 [scrollbar-width:none]">
           <nav aria-label={t("palette.bots")} data-team-list="" className="flex flex-col gap-1 pb-3">
-            {rows.map(draw)}
-            {more > 0 && !compact && <button type="button" data-team-more={more} onClick={() => setEverything(true)}
+            {ready && rows.map(draw)}
+            {ready && more > 0 && !compact && <button type="button" data-team-more={more} onClick={() => setEverything(true)}
               className="flex h-9 items-center rounded-xl ps-[57px] text-start text-[14px] leading-5 text-ink-tertiary outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:h-11">{t("teamList.more", { count: more })}</button>}
           </nav>
         </GlassScroller>

@@ -43,12 +43,12 @@ const q = (selector: string) => document.querySelector<HTMLElement>(selector);
 const rows = () => [...host.querySelectorAll<HTMLElement>("[data-team-row]")].map((row) => [...row.children].slice(1).map((part) => part.textContent).join(""));
 const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.textContent);
 const press = (target: Element | null | undefined, type: "click" | "contextmenu" = "click") => act(async () => { target!.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })); await Promise.resolve(); });
-const draw = async (over: Partial<AppState> = {}, icons = false, shown = true) => {
+const draw = async (over: Partial<AppState> = {}, icons = false, shown = true, ready = true) => {
   const state = { ...initialState, connected: true, hydrated: true, config: { team: { id: "acme", name: "Acme", role: "admin" }, features: { teamLayout: true } },
     bots: [HELPDESK, TRIAGE, MAUS], groups: [LAUNCH], selectedId: "maus", ...over } as unknown as AppState;
   await act(async () => root.render(createElement(BotEditorStore, {
     value: { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} },
-    children: createElement(TeamSidebar, { open: shown, onClose: seen.closed, onLeave: seen.left, collapseToIcons: icons }),
+    children: createElement(TeamSidebar, { open: shown, ready, onClose: seen.closed, onLeave: seen.left, collapseToIcons: icons }),
   })));
 };
 const people = (admin: boolean, needsYou: unknown[] = []) => {
@@ -86,6 +86,14 @@ describe("a team's list", () => {
     expect(rows()).toEqual(["MausBotHi Ada!", "Prod triagePosted in #incidents.", "Bob ChenPricing is outUnread", "Launch weekDates and ownersUnread", "Everyone", "HelpdeskIT questions"]);
     expect(q('[data-team-row][aria-current="page"]')?.dataset.sidebarBotRow).toBe("maus");
     expect(host.querySelectorAll("h2, h3, [data-section]")).toHaveLength(0);
+  });
+
+  it("comes at once and whole, never a few rows first", async () => {
+    await draw({}, false, true, false);
+    expect(rows()).toEqual([]);
+    expect(q('[aria-label="Acme"], [aria-label="Search"]')).not.toBeNull();
+    await draw();
+    expect(rows()).toHaveLength(6);
   });
 
   it("says a bot is paused in place of its last line", async () => {

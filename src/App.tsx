@@ -61,7 +61,8 @@ import { LiveConnectionStrip } from "@/components/LiveConnectionStrip";
 import { CloudSendStrip } from "@/components/CloudSendStrip";
 import { HomeLine } from "@/components/HomeLine";
 import { useTeamChats } from "@/state/team-chats";
-import { useDirectChats, useDirectChatsLoader } from "@/state/direct-chats";
+import { useDirectChats } from "@/state/direct-chats";
+import { useTeamListReady } from "@/state/team-list-ready";
 import { useTeamLook, useTeamShell } from "@/lib/team-shell"; import { useTeamRule } from "@/lib/team-rules";
 import { needsYouVersion, useTeamPeopleLoader } from "@/state/team-people";
 import { newChatBot } from "@/state/new-chat";
@@ -154,7 +155,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const shell = useTeamShell();
   useTeamLook(shell);
   useTeamChats(config, shell);
-  useDirectChatsLoader(shell);
+  const listReady = useTeamListReady(shell, config?.team?.id ?? "");
   const directs = useDirectChats();
   const needsYou = needsYouVersion(bots, groups, notifications);
   useTeamPeopleLoader(config, needsYou);
@@ -526,7 +527,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       {/* A framed window: the sidebar sits on the frame with the top bar and the rail, one field in one colour, and the
           chat or page sits in a rounded card beside it. The sidebar and the frame share a colour, so a card around the
           sidebar too would round corners nobody can see. The card runs to the window's right and bottom edges. */}
-      {!calendarFocus && (shell ? <TeamSidebar open={drawerOpen} onClose={closeDrawer} onLeave={leaveDrawer} collapseToIcons={collapseSidebar} /> : <Sidebar
+      {!calendarFocus && (shell ? <TeamSidebar ready={listReady} open={drawerOpen} onClose={closeDrawer} onLeave={leaveDrawer} collapseToIcons={collapseSidebar} /> : <Sidebar
         collapseToIcons={collapseSidebar}
         besidePanel={sidebarBesidePanel}
         open={drawerOpen}
