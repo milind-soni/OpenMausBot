@@ -88,7 +88,7 @@ describe("phone screens on a desktop pairing", () => {
     expect((await owner("GET", "/api/config")).body.profile.aboutMe).toBe("I work nights.");
     expect((await phone("GET", "/api/config")).body.profile.aboutMe).toBe("I work nights.");
     expect(saved.body.profile.aboutMe).toBe("I work nights.");
-    expect((await phone("PUT", "/api/config", { profile: { aboutMe: "x", name: "Someone else" } })).status).toBe(403);
+    expect((await phone("PUT", "/api/config", { profile: { aboutMe: "x", avatarUrl: "", name: "Someone else", title: "x" } })).status).toBe(403);
     expect((await phone("POST", "/api/profile/learned/fact_gone/remove")).status).toBe(404);
   });
 
@@ -100,7 +100,27 @@ describe("phone screens on a desktop pairing", () => {
     expect(feature.status, feature.text).toBe(200);
     expect((await owner("GET", "/api/config")).body.features.suggestedReplies).toBe(false);
     expect((await phone("PUT", "/api/config", { features: { phonePush: false } })).status).toBe(403);
-    expect((await phone("PUT", "/api/config", { rooms: { turnTimeoutMinutes: 9 } })).status).toBe(403);
+    expect((await phone("PUT", "/api/config", { features: { suggestedReplies: true }, rooms: { turnTimeoutMinutes: 9 } })).status).toBe(403);
+  });
+
+  it("changes Settings › Bots: your name, rules for every bot, New bot defaults and the limits, never This computer", async () => {
+    const named = await phone("PUT", "/api/config", { profile: { name: "Omar", email: "omar@example.com" } });
+    expect(named.status, named.text).toBe(200);
+    expect(named.body.profile).toMatchObject({ name: "Omar", email: "omar@example.com" });
+    const rules = await phone("PUT", "/api/config", { everyBotRules: "Answer in British English." });
+    expect(rules.status, rules.text).toBe(200);
+    expect((await owner("GET", "/api/config")).body.everyBotRules).toBe("Answer in British English.");
+    const limits = await phone("PUT", "/api/config", { rooms: { turnTimeoutMinutes: 9 }, mcp: { callTimeoutMinutes: 5 }, threads: { maxConcurrentPerBot: 2 }, cacheKeepWarm: { enabled: true, windowMinutes: 120 }, teammateSkills: "ask", newBots: { effort: "high" } });
+    expect(limits.status, limits.text).toBe(200);
+    expect(limits.body).toMatchObject({ rooms: { turnTimeoutMinutes: 9 }, mcp: { callTimeoutMinutes: 5 }, threads: { maxConcurrentPerBot: 2 }, cacheKeepWarm: { enabled: true, windowMinutes: 120 }, teammateSkills: "ask", newBots: { effort: "high" } });
+    expect((await phone("PUT", "/api/config", { rooms: { turnTimeoutMinutes: 0 } })).status).toBe(400);
+    const defaults = (await phone("GET", "/api/bot-defaults")).body.defaults;
+    const saved = await phone("PUT", "/api/config", { newBotDefaults: { ...defaults, profile: { ...defaults.profile, approvalMode: "ask", computer: "vm" } } });
+    expect(saved.status, saved.text).toBe(200);
+    expect((await phone("GET", "/api/bot-defaults")).body.defaults.profile).toMatchObject({ approvalMode: "ask", computer: "vm" });
+    expect((await phone("PUT", "/api/config", { newBotDefaults: { ...defaults, profile: { computer: "local" } } })).status).toBe(403);
+    expect((await phone("PUT", "/api/config", { everyBotRules: "x", privacy: { usageData: false } })).status).toBe(403);
+    expect((await phone("DELETE", "/api/bot-presets/preset_gone")).status).toBe(404);
   });
 
   it("adds a server reached by URL and switches it, never one that runs a program, and reads no command or key", async () => {
