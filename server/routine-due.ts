@@ -46,11 +46,17 @@ const cloudChecksDue = <R extends Due>(now: number, runs: readonly Ended[], slee
   return Math.min(routine.wakeAt ?? Infinity, Math.max(retried ? now + every : after, routine.nextRunAt));
 };
 
-/** Hold the desktop awake: a run that started (or waits on a person), or one due within the horizon. */
-export function wakeHoldOf(routines: readonly Due[], runs: readonly Run[], now: number, horizonMs: number): { hold: boolean; reason?: "running" | "due"; at?: number } {
-  if (runs.some((run) => ["queued", "running", "waiting"].includes(run.status) && !startsLater(run, now))) return { hold: true, reason: "running" };
+type WakeHold = { hold: boolean; reason?: "running" | "due"; at?: number };
+/** Hold the desktop awake for a run due within the horizon. A started run is its bot's turn (server/bots-working.ts). */
+export function dueHoldOf(routines: readonly Due[], runs: readonly Run[], now: number, horizonMs: number): WakeHold {
   const due = dueTimes(routines, runs, now, meetingsDue).filter((at) => at <= now + horizonMs).sort((a, b) => a - b)[0];
   return due === undefined ? { hold: false } : { hold: true, reason: "due", at: due };
+}
+
+/** A run queued to start now, started or waiting on a person, or one due within the horizon. */
+export function wakeHoldOf(routines: readonly Due[], runs: readonly Run[], now: number, horizonMs: number): WakeHold {
+  if (runs.some((run) => ["queued", "running", "waiting"].includes(run.status) && !startsLater(run, now))) return { hold: true, reason: "running" };
+  return dueHoldOf(routines, runs, now, horizonMs);
 }
 
 /** A Cloud home's sleep check: a run queued to start now, or running, keeps it awake. One waiting for a person does

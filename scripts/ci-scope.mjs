@@ -128,7 +128,7 @@ export const VITEST_SUBSETS = {
       "server/cloud-send-routine-merge.e2e.test.ts",
       "server/cloud-send-store.e2e.test.ts",
       "server/cloud-send.e2e.test.ts",
-      "server/cloud-sync.e2e.test.ts",
+      "server/cloud-sync",
       "server/cloud-team-asker-owns.e2e.test.ts",
       "server/cloud-team-away.e2e.test.ts",
       "server/cloud-team-bitwarden.e2e.test.ts",
@@ -223,7 +223,7 @@ export const VITEST_SUBSETS = {
       "server/routine-requests.test.ts",
       "server/routine-request-script.test.ts",
       "server/cloud-send-arrived.test.ts",
-      "server/cloud-team-bot-access.e2e.test.ts",
+      "server/cloud-team-bot-access.e2e.test.ts", "server/own-cloud-speech.e2e.test.ts",
       "server/room-thread-summaries.e2e.test.ts",
       "server/room-thread-close.e2e.test.ts",
       "server/cloud-team-one-answer.e2e.test.ts",
@@ -594,8 +594,7 @@ export const SOURCE_GUARDS = [
 ];
 /** The tests of how CI picks its jobs, which static runs on every run too (its "Verify CI selection" step). */
 export const CI_TESTS = [
-  "scripts/ci-scope.test.ts", "scripts/ci-linux-lanes.test.ts", "scripts/ci-workflow.test.ts", "scripts/testing/verification-docs.test.ts",
-  "scripts/testing/no-shell-spawn.test.ts",
+  "scripts/ci-scope.test.ts", "scripts/ci-workflow.test.ts", "scripts/testing/verification-docs.test.ts", "scripts/testing/no-shell-spawn.test.ts",
 ];
 /** What static runs, as vite.config.ts's exclude reads it (OMB_VITEST_SKIP): a folder as a glob. */
 export const SOURCE_GUARD_SKIP = [...SOURCE_GUARDS, ...CI_TESTS].map((filter) => (filter.endsWith("/") ? `${filter}**` : filter));
@@ -778,27 +777,6 @@ export function ciOutputs({ checks }, oses, { skip = [], only = null, full = fal
   };
 }
 
-/** The outputs for a static job that does the Linux work itself (on a Boat VM, `OMB_CI_LINUX_IN_STATIC`): the Linux
- * vitest entries and the Linux packaged server smoke become `linux_lanes` (scripts/ci-linux-lanes.mjs), and the jobs
- * left with nothing to run drop out of the selection. */
-export function moveLinuxIntoStatic(outputs) {
-  const vitest = outputs.jobs.includes("vitest") ? outputs.vitest_matrix.include : [];
-  const others = vitest.filter((entry) => entry.os !== "ubuntu-latest");
-  const packagedOs = outputs.packaged_server_os.filter((os) => os !== "ubuntu-latest");
-  const packaged = outputs.jobs.includes("packaged-server");
-  return {
-    ...outputs,
-    jobs: outputs.jobs.filter((job) => !(job === "vitest" && others.length === 0) && !(job === "packaged-server" && packagedOs.length === 0)),
-    // A job that drops out keeps its old matrix: GitHub refuses an empty one, even for a skipped job.
-    vitest_matrix: others.length > 0 ? { include: others } : outputs.vitest_matrix,
-    packaged_server_os: packaged && packagedOs.length > 0 ? packagedOs : outputs.packaged_server_os,
-    linux_lanes: {
-      vitest: vitest.filter((entry) => entry.os === "ubuntu-latest"),
-      packaged_server: packaged && outputs.packaged_server_os.includes("ubuntu-latest"),
-    },
-  };
-}
-
 /** What the macOS smokes' last step builds and tests: the Pointer helper's Swift package and the script that bundles it. */
 const POINTER_HELPER = /^native\/pointer\/|^electron\/build-pointer-helper\.mjs$/;
 
@@ -977,14 +955,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       console.warn(`CI scope: using main's checks because the push diff or its CI is unavailable: ${error.message}`);
     }
   }
-  const linuxInStatic = process.env.OMB_CI_LINUX_IN_STATIC === "true";
-  const options = { skip: deferred, only, full: lane === "full" };
-  const outputs = linuxInStatic ? moveLinuxIntoStatic(ciOutputs(scope, vitestOs, options)) : ciOutputs(scope, vitestOs, options);
+  const outputs = ciOutputs(scope, vitestOs, { skip: deferred, only, full: lane === "full" });
   console.log(`CI scope: ${scope.areas.join(", ")} -> ${outputs.jobs.join(", ") || "static checks only"}`);
-  if (linuxInStatic) {
-    const { vitest, packaged_server: packaged } = outputs.linux_lanes;
-    console.log(`CI scope: this job runs ${vitest.length} Linux vitest lane(s)${packaged ? ", the packaged server smoke" : ""}`);
-  }
   // The gate fails a draft's run: its green would stay on the commit after the draft is marked ready, until that run's
   // gate reports, and the pull request could merge on the static checks alone.
   if (draft) outputs.draft = true;

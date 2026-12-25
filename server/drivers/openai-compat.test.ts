@@ -7,6 +7,7 @@ import { recordEvents } from "../testing/events.ts";
 import { buildTurnContext, replaysNatively } from "../turn-context.ts";
 import { instanceConfigs } from "../config.ts";
 import { forgetKey, noteKeyRejected } from "../key-rejections.ts";
+import { BUNDLED_MODEL_MANIFEST } from "../model-manifest/bundled.ts";
 import { OpenAICompatDriver, servesLocalModel } from "./openai-compat.ts";
 import { flushNativeLogs } from "./native.ts";
 
@@ -112,12 +113,31 @@ describe("OpenAICompatDriver", () => {
         environment: { OPENAI_COMPAT_API_KEY: "workspace-key" },
       });
       expect((await inst.snapshot()).state).toBe("unavailable");
-      expect(inst.models.default).toBe("gpt-5");
+      expect(inst.models.default).toBe("gpt-6.2-sol");
       await inst.dispose();
       expect(OpenAICompatDriver.decodeConfig({ apiKeyEnv: "GROQ_KEY" }).model).toBe("meta-llama/llama-3.3-70b-instruct");
     } finally {
       if (before === undefined) delete process.env.OPENAI_COMPAT_MODEL;
       else process.env.OPENAI_COMPAT_MODEL = before;
+    }
+  });
+
+  it.each([
+    ["OpenAI's own address", "https://api.openai.com/v1", "gpt-6.2-sol"],
+    ["another provider's address, which may serve it still", "https://llm.example.test/v1", "gpt-5"],
+  ])("offers a connection's saved model, or its replacement once OpenAI shut it down, at %s", async (_what, url, offered) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 403 })));
+    const inst = await OpenAICompatDriver.create({
+      instanceId: "api-1", displayName: "api", enabled: true, environment: {},
+      config: OpenAICompatDriver.decodeConfig({ url, key: "synthetic-fixture-key", model: "gpt-5", provider: "" }),
+    });
+    try {
+      await inst.refreshModels?.();
+      expect(inst.models.default).toBe(offered);
+      expect(inst.models.options.map((option) => option.id)).toContain(offered);
+      expect(inst.models.options.some((option) => option.id === "gpt-5")).toBe(offered === "gpt-5");
+    } finally {
+      await inst.dispose();
     }
   });
 
@@ -139,6 +159,21 @@ describe("OpenAICompatDriver", () => {
         else process.env[name] = value;
       }
     }
+  });
+
+  it("offers no model OpenAI has shut down when the key can't list models", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 403 })));
+    const inst = await OpenAICompatDriver.create({
+      instanceId: "openai", displayName: "OpenAI", enabled: true,
+      config: OpenAICompatDriver.decodeConfig({ url: "https://api.openai.com/v1", apiKeyEnv: "OMB_OPENAI_API_KEY", catalog: "openai" }),
+      environment: { OMB_OPENAI_API_KEY: "sk-fixture" },
+    });
+    await inst.refreshModels?.();
+    const listed = inst.models.options.map((option) => option.id);
+    expect(listed).toContain(inst.models.default);
+    const retired = BUNDLED_MODEL_MANIFEST.retired!.flatMap((row) => row.models);
+    expect(listed.filter((id) => retired.includes(id))).toEqual([]);
+    await inst.dispose();
   });
 
   it("lists only OpenAI's chat models, newest first", async () => {

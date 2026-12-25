@@ -551,15 +551,16 @@ export function openCardRows(): Array<{ threadId: string; id: string; at: number
   ).all() as Array<{ threadId: string; id: string; at: number; card: string | null; fromBotId: string | null; copyOf: string | null }>;
 }
 
+export const cardsSinceSql = (columns: string): string =>
+  `SELECT ${columns} FROM messages INDEXED BY messages_cards_at WHERE ${CARD_KINDS} AND at >= ? ` +
+  `UNION SELECT ${columns} FROM messages INDEXED BY messages_routine_asks WHERE ${ROUTINE_ASK} AND at >= ? ` +
+  `UNION SELECT ${columns} FROM messages INDEXED BY messages_work_at WHERE ${WORK_KINDS} AND kind = 'options' AND at >= ? ` +
+  "AND json_extract(json, '$.card.requestId') IS NOT NULL AND json_extract(json, '$.card.answered') IS NULL AND coalesce(json_extract(json, '$.card.dismissed'), 0) = 0";
+
 /** The conversations with a card or a routine's question asked since `since` that has not been answered, oldest first;
  * the caller reads each one. */
 export function threadsWithCardsSince(since: number): string[] {
-  const rows = prepared(
-    `SELECT DISTINCT thread_id AS threadId FROM messages INDEXED BY messages_cards_at WHERE ${CARD_KINDS} AND at >= ? ` +
-    `UNION SELECT DISTINCT thread_id AS threadId FROM messages INDEXED BY messages_routine_asks WHERE ${ROUTINE_ASK} AND at >= ? ` +
-    `UNION SELECT DISTINCT thread_id AS threadId FROM messages INDEXED BY messages_work_at WHERE ${WORK_KINDS} AND kind = 'options' AND at >= ? ` +
-    "AND json_extract(json, '$.card.requestId') IS NOT NULL AND json_extract(json, '$.card.answered') IS NULL AND coalesce(json_extract(json, '$.card.dismissed'), 0) = 0",
-  ).all(since, since, since) as Array<{ threadId: string }>;
+  const rows = prepared(cardsSinceSql("DISTINCT thread_id AS threadId")).all(since, since, since) as Array<{ threadId: string }>;
   return rows.map((row) => row.threadId);
 }
 

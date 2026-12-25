@@ -87,8 +87,9 @@ const sessionSchema = z.object({
   /** A team session the Admin's roster check (cloud-team-roster.ts) last found its member in the team, at this role: it ends
    * within the hour of that, so a browser or app in use stays signed in with no new pairing. */
   vouchedAt: z.number().optional(),
-  /** A browser sign-in (PairingCode `browser`): accepted only as its browser's cookie, never as a bearer token. */
-  cookieOnly: z.literal(true).optional(),
+  /** A browser sign-in (PairingCode `browser`): accepted only as its browser's cookie, never as a bearer token.
+   * `bearer`: its token was handed over in an answer (a script, a terminal, a phone), not set as a cookie. */
+  cookieOnly: z.literal(true).optional(), bearer: z.literal(true).optional(),
   owner: z.string().max(254).optional(),
   /** A Team Cloud's sign-in for moving one bot in (server/team-move-in.ts): it reaches that bot's move routes only. */
   moveIn: z.string().regex(/^[\w-]{1,128}$/).optional(),
@@ -275,7 +276,7 @@ export class SessionRegistry {
   private readonly tickets: SessionTickets;
   private failures: Failures = new Map();
   private codeFailures: Failures = new Map();
-  private replays: Array<{ codeHash: string; attemptId: string; browser: boolean; result: ExchangeResult; expiresAt: number }> = [];
+  private replays: Array<{ codeHash: string; attemptId: string; browser: boolean; cookie: boolean; result: ExchangeResult; expiresAt: number }> = [];
   private readonly onRevoked = new Set<(sessionId: string, reason: SessionEndReason) => void>();
   private readonly onIssued = new Set<(session: IssuedSession) => void>();
   private lastSeenWrites = new Map<string, number>();
@@ -562,7 +563,7 @@ export class SessionRegistry {
     source: string;
     fallbackLabel?: string;
     attemptId?: string;
-    browser?: boolean;
+    browser?: boolean; /** The caller sets the token as this browser's cookie; without it the session is marked `bearer`. */ cookie?: boolean;
     userAgent?: string;
     platform?: SessionClientPlatform;
     /** The copy of MausBot presenting the code. A code bound to another installation is a wrong code. */
@@ -579,9 +580,9 @@ export class SessionRegistry {
     if (read.kind === "wrong" && read.problem !== "notACode") return { ok: false, status: 400, code: PAIRING_INPUT_PROBLEM_CODE[read.problem], ...userError(PAIRING_INPUT_PROBLEM_KEY[read.problem]) };
     // A credential is hashed as presented: normalizePairingCode folds 0 to O and 1 to I, which would merge distinct secrets.
     const presented = sha256(read.kind === "credential" ? read.credential : read.kind === "code" ? read.code : normalizePairingCode(input.code));
-    const browser = input.browser === true;
+    const browser = input.browser === true, cookie = input.cookie === true;
     const attemptId = typeof input.attemptId === "string" && /^[\w-]{8,64}$/.test(input.attemptId) ? input.attemptId : null;
-    const replay = attemptId ? this.replays.find((r) => r.attemptId === attemptId && r.browser === browser && sameDigest(r.codeHash, presented)) : undefined;
+    const replay = attemptId ? this.replays.find((r) => r.attemptId === attemptId && r.browser === browser && r.cookie === cookie && sameDigest(r.codeHash, presented)) : undefined;
     if (replay) return replay.result;
     const unnamed = unnamedSource(input.source);
     const lock = unnamed ? { locked: false, retryAfterMs: 0 } : this.lockState(this.codeFailures, input.source);
@@ -626,7 +627,7 @@ export class SessionRegistry {
       createdAt: now,
       lastSeenAt: now,
       expiresAt: pairing.member ? teamSessionExpiresAt(checkedAt, now + SESSION_TTL_MS) : now + Math.min(pairing.tokenTtlMs ?? SESSION_TTL_MS, SESSION_MAX_AGE_MS),
-      ...(pairing.tokenTtlMs !== undefined ? { token: true as const } : {}),
+      ...(pairing.tokenTtlMs !== undefined ? { token: true as const } : {}), ...(cookie ? {} : { bearer: true as const }),
       ...(pairing.browser ? { cookieOnly: true as const, ...(pairing.owner ? { owner: pairing.owner } : {}) } : {}),
       ...(pairing.member ? { email: pairing.member.email, teamRole: pairing.member.role, membershipAuthority: "team" as const } : {}),
       ...(pairing.member && pairing.memberCheckedAt !== undefined ? { memberCheckedAt: pairing.memberCheckedAt } : {}),
@@ -640,7 +641,7 @@ export class SessionRegistry {
     this.persist();
     for (const listener of this.onIssued) listener({ ...record, pairingLabel: record.token ? "" : pairing.label });
     const result: ExchangeResult = { ok: true, token, session: publicSession(record) };
-    if (attemptId) this.replays.push({ codeHash: presented, attemptId, browser, result, expiresAt: now + EXCHANGE_REPLAY_MS });
+    if (attemptId) this.replays.push({ codeHash: presented, attemptId, browser, cookie, result, expiresAt: now + EXCHANGE_REPLAY_MS });
     return result;
   }
 

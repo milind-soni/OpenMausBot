@@ -109,6 +109,8 @@ describe("a Take turns call as a bar over the composer", () => {
   });
 });
 
+const ENDED = "The call ended by itself. Call again to keep talking.";
+
 describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target) => {
   const dispatch = vi.fn();
   const original = window.ogb;
@@ -226,8 +228,8 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
         await expect(pending).rejects.toThrow("microphone request failed");
       }
       if (action === "resume" || action === "muted") {
-        expect(dispatch).not.toHaveBeenCalled();
         expect(currentCall()).toBeNull();
+        expect(dispatch.mock.calls).toEqual([[{ type: "error", message: ENDED }]]);
         return;
       }
       expect(currentCall()).toBe("ada");
@@ -243,7 +245,7 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
         expect(subscribedKey).toBe(key);
         flushSync(() => report("ended"));
         expect(currentCall()).toBeNull();
-        expect(dispatch).not.toHaveBeenCalled();
+        expect(dispatch.mock.calls).toEqual([[{ type: "error", message: ENDED }]]);
         return;
       }
       render([card()]);
@@ -251,6 +253,31 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
       expect(container.textContent).toContain("Answer on screen");
       expect(dispatch).not.toHaveBeenCalled();
     });
+
+  it.each([
+    ["refused", undefined, "The call didn't start. Try again."],
+    ["refused", "approval", "This Mac wasn't approved to speak here, so the call didn't start."],
+    ["refused", "connection", "The connection to My Cloud failed, so the call didn't start. Try again."],
+    ["refused", "speech-not-authorized", "Allow Speech Recognition in System Settings → Privacy & Security, then try again."],
+    ["refused", "person", null], ["refused", "told", null],
+    ["open", "person", null], ["open", undefined, ENDED], ["open", "signed-out", ENDED],
+    ["open", "microphone", "Dictation stopped unexpectedly. Check Microphone and Speech Recognition access."],
+  ] as const)("says why a call the Mac app closed ended (%s, %s)", async (state, reason, message) => {
+    const reports: Array<(status: "ended", reason?: string) => void> = [];
+    const roomSpeech = {
+      ownCloud: true, listen: vi.fn(async () => true), pause: vi.fn(async () => true), stop: vi.fn(async () => true),
+      begin: vi.fn(async () => { if (state === "refused") reports[0]!("ended", reason); return state === "open"; }),
+      subscribe: (_key: string, report: (status: "ended", reason?: string) => void) => { reports.push(report); return () => {}; },
+    };
+    window.ogb = { ...original, app: { ownPage: false, version: "test" }, roomSpeech } as typeof window.ogb;
+    render([]);
+    if (state === "open") {
+      await vi.waitFor(() => expect(roomSpeech.listen).toHaveBeenCalledOnce());
+      flushSync(() => reports[0]!("ended", reason));
+    }
+    await vi.waitFor(() => expect(currentCall()).toBeNull());
+    expect(dispatch.mock.calls).toEqual(message ? [[{ type: "error", message }]] : []);
+  });
 
   if (target === "bot") {
     it("holds the native microphone while a conversation switch is pending and resumes it when the switch fails", async () => {
@@ -289,7 +316,7 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
       expect(currentCall()).toBeNull();
       render([]);
       flushSync(() => late!({ text: "private", partial: false }));
-      expect(dispatch).not.toHaveBeenCalled();
+      expect(dispatch.mock.calls).toEqual([[{ type: "error", message: "The call ended because the conversation changed. Call again to keep talking." }]]);
       expect(speechStart).toHaveBeenCalledOnce();
     });
   }

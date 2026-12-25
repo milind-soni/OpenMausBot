@@ -10,12 +10,13 @@ import { parse } from "yaml";
 import { importGraph } from "./ci-import-graph.mjs";
 import {
   ALL_OS, AREA_CHECKS, ciOutputs, codeOfLine, DRAFT_SCOPE, EVAL_TESTS, FULL_CI_LABEL, FULL_LANE_EVENTS, FULL_SCOPE, IMPORT_SCOPED_JOBS, JOB_TESTS, jobReach, laneOf, LINUX_OS,
-  affectedShards, MAIN_SCOPE, moveLinuxIntoStatic, PR_AFFECTED_MAX_FILES, prAffectedChecks, prAffectedTests, PR_CORE_TESTS, PR_DEFERRED_E2E, prDeferredE2e, QUEUED_SCOPE, RENDERER_TESTS_ELSEWHERE, SELECTABLE_JOBS, selectCiScope,
+  affectedShards, MAIN_SCOPE, PR_AFFECTED_MAX_FILES, prAffectedChecks, prAffectedTests, PR_CORE_TESTS, PR_DEFERRED_E2E, prDeferredE2e, QUEUED_SCOPE, RENDERER_TESTS_ELSEWHERE, SELECTABLE_JOBS, selectCiScope,
   selectPushScope, SOURCE_GUARD_SKIP, SRC_OUTSIDE_RENDERER, VITEST_INCLUDE, versionOnlyPackageJson, VITEST_SUBSETS, vitestMatrix, WEB_SHARED, WINDOWS_FULL_LANE_TESTS, WINDOWS_LABEL, WINDOWS_OS, windowsReason, skipsPointerHelper,
 } from "./ci-scope.mjs";
 import { HOST_E2E } from "./testing/host-e2e.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const repositoryGraph = importGraph(ROOT);
 const script = fileURLToPath(new URL("./ci-scope.mjs", import.meta.url));
 const ALL = ["macos-latest", "ubuntu-latest", "windows-latest"];
 const PR = ["ubuntu-latest", "windows-latest"];
@@ -162,7 +163,7 @@ describe("slow e2e files on a pull request", () => {
     for (const caught of ["server/cloud-team.e2e.test.ts", "server/delta-context.e2e.test.ts", "server/direct-coordination.e2e.test.ts",
       "server/context-compaction.e2e.test.ts"]) expect(listed, `${caught} caught a real break on a pull request`).not.toContain(caught);
     // On this repository a change to a file's own module keeps it, and a change only server/index.ts makes does not.
-    const real = importGraph(ROOT);
+    const real = repositoryGraph;
     expect(prDeferredE2e(["server/host/outside-fence.ts"], real)).not.toContain("server/outside-lineage.e2e.test.ts");
     expect(prDeferredE2e(["server/index.ts"], real)).toEqual(listed);
     // The code each one exercises through its fixture or the server, not its imports: the move's main-process side, the
@@ -370,7 +371,7 @@ describe("CI path scope", () => {
       .toEqual({ areas: ["control-plane", "locales", "web"], checks: ["build", "control-plane", "linux-tests", "ui-smoke"] });
   });
 
-  it.each([["scripts/ci-scope.mjs"], ["scripts/ci-import-graph.mjs"], ["scripts/ci-linux-lanes.mjs"]])(
+  it.each([["scripts/ci-scope.mjs"], ["scripts/ci-import-graph.mjs"]])(
     "runs the Linux shards, and Windows only for a reason, for the scripts that pick the jobs: %j", (file) => {
       expect(selectCiScope([file])).toEqual({ areas: ["ci-selection"], checks: ["host-tests", "linux-tests"] });
       expect(selectCiScope([file, "server/new.e2e.test.ts"])).toEqual({ areas: ["ci-selection", "server"], checks: checks("server") });
@@ -470,7 +471,7 @@ describe("CI outputs", () => {
       "server/cloud-send-routine-merge.e2e.test.ts",
       "server/cloud-send-store.e2e.test.ts",
       "server/cloud-send.e2e.test.ts",
-      "server/cloud-sync.e2e.test.ts",
+      "server/cloud-sync",
       "server/cloud-team-asker-owns.e2e.test.ts",
       "server/cloud-team-away.e2e.test.ts",
       "server/cloud-team-bitwarden.e2e.test.ts",
@@ -565,7 +566,7 @@ describe("CI outputs", () => {
       "server/routine-requests.test.ts",
       "server/routine-request-script.test.ts",
       "server/cloud-send-arrived.test.ts",
-      "server/cloud-team-bot-access.e2e.test.ts",
+      "server/cloud-team-bot-access.e2e.test.ts", "server/own-cloud-speech.e2e.test.ts",
       "server/room-thread-summaries.e2e.test.ts",
       "server/room-thread-close.e2e.test.ts",
       "server/cloud-team-one-answer.e2e.test.ts",
@@ -669,52 +670,6 @@ describe("CI outputs", () => {
     for (const event of FULL_LANE_EVENTS) expect(laneOf(event), event).toBe("full");
     expect(FULL_LANE_EVENTS).toEqual(["schedule", "workflow_dispatch"]);
     expect(ALL_OS).toEqual(ALL);
-  });
-});
-
-describe("the Linux work in the static job, on a Boat VM", () => {
-  const linuxShards = vitestMatrix(LINUX).include;
-
-  it("runs a server change's Linux shards and packaged server there, and no Linux job", () => {
-    const out = moveLinuxIntoStatic(ciOutputs(selectCiScope(["server/index.ts"]), LINUX));
-    expect(out.jobs).toEqual(SERVER_JOBS.filter((job) => !["vitest", "packaged-server"].includes(job)));
-    expect(out.linux_lanes).toEqual({ vitest: linuxShards, packaged_server: true });
-    expect(out.vitest_matrix).toEqual(vitestMatrix(LINUX));
-    expect(out.vitest_os).toEqual(LINUX);
-  });
-
-  it("keeps the Windows shards and packaged server as jobs", () => {
-    const out = moveLinuxIntoStatic(ciOutputs(FULL_SCOPE, PR));
-    expect(out.jobs).toEqual(SELECTABLE_JOBS);
-    expect(out.vitest_matrix).toEqual(vitestMatrix(["windows-latest"]));
-    expect(out.packaged_server_os).toEqual(["windows-latest"]);
-    expect(out.linux_lanes).toEqual({ vitest: linuxShards, packaged_server: true });
-    expect(moveLinuxIntoStatic(ciOutputs(MAIN_SCOPE, MAIN)).jobs).toEqual(MAIN_JOBS);
-  });
-
-  it("runs a docs or translation change's subset there, and nothing when nothing is selected", () => {
-    const docs = moveLinuxIntoStatic(ciOutputs({ checks: ["docs-tests"] }, LINUX));
-    expect(docs.jobs).toEqual([]);
-    expect(docs.linux_lanes).toEqual({ vitest: ciOutputs({ checks: ["docs-tests"] }, LINUX).vitest_matrix.include, packaged_server: false });
-    expect(moveLinuxIntoStatic(ciOutputs({ checks: [] }, LINUX))).toEqual({
-      ...staticOnly(LINUX, false), linux_lanes: { vitest: [], packaged_server: false },
-    });
-  });
-
-  it("does it only when the static job is told it runs on Boat", () => {
-    const { directory, git, base } = fixture("src/App.tsx");
-    writeFileSync(join(directory, "src/App.tsx"), "changed\n");
-    git("commit", "--quiet", "-am", "renderer");
-    const eventPath = join(directory, "event.json");
-    const outputPath = join(directory, "output.txt");
-    writeFileSync(eventPath, JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: git("rev-parse", "HEAD") } } }));
-    const result = spawnSync(process.execPath, [script], {
-      cwd: directory, encoding: "utf8", timeout: 5_000,
-      env: { ...process.env, GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: eventPath, GITHUB_OUTPUT: outputPath, OMB_CI_LINUX_IN_STATIC: "true" },
-    });
-    expect(result.status, result.stderr).toBe(0);
-    expect(outputs(readFileSync(outputPath, "utf8"))).toEqual(moveLinuxIntoStatic(ciOutputs(selectCiScope(["src/App.tsx"]), LINUX)));
-    expect(result.stdout).toContain("this job runs 2 Linux vitest lane(s)");
   });
 });
 
@@ -942,7 +897,7 @@ describe("jobs that load only part of the server", () => {
   });
 
   it("follows type-only imports only when asked, to the declaration file tsc reads for a JavaScript module", () => {
-    const loads = importGraph(ROOT);
+    const loads = repositoryGraph;
     const types = importGraph(ROOT, { types: true });
     expect(readFileSync(join(ROOT, "server/activity.ts"), "utf8")).toMatch(/import type [^;]*"\.\.\/shared\/activity\.ts"/);
     expect(loads.imports("server/activity.ts")).not.toContain("shared/activity.ts");
@@ -951,7 +906,7 @@ describe("jobs that load only part of the server", () => {
   });
 
   it("runs the behavior evals for what the server they start loads, their scenarios and the bundled skills", () => {
-    const graph = importGraph(ROOT);
+    const graph = repositoryGraph;
     const evals = (file: string) => prAffectedTests([file], graph, EVAL_TESTS);
     for (const test of EVAL_TESTS) expect(tracked).toContain(test);
     // Only the server they start loads this one.
@@ -975,7 +930,7 @@ describe("jobs that load only part of the server", () => {
   });
 
   it("finds each job's tests, and every Node process the browser driver's code starts is one the graph follows", () => {
-    const { closure } = importGraph(ROOT);
+    const { closure } = repositoryGraph;
     const tests = tracked.filter((file) => /\.test\.[cm]?[jt]sx?$/.test(file));
     const entriesOf = (job: string) => JOB_TESTS[job as keyof typeof JOB_TESTS].flatMap((filter) => tests.filter((file) => file.includes(filter)));
     for (const job of Object.keys(IMPORT_SCOPED_JOBS)) {
@@ -1025,7 +980,7 @@ describe("the renderer's tests on a renderer change", () => {
       .map((file) => relative(ROOT, file).split("\\").join("/"))
       .filter((file) => /\.(?:test|node-test)\.[cm]?[jt]sx?$/.test(file));
     // Every file that loads, at any depth, a renderer file or a file that reads one: one walk back from those.
-    const { imports } = importGraph(ROOT);
+    const { imports } = repositoryGraph;
     const code = ["server", "shared", "packages", "companion", "enterprise", "evals", "cloudflare", "connector", "src", "scripts", "electron"]
       .flatMap((directory) => codeFiles(join(ROOT, directory))).map((file) => relative(ROOT, file).split("\\").join("/"));
     const loadedBy = new Map<string, string[]>();

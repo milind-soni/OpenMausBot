@@ -491,7 +491,7 @@ export function commitPendingWorkspaceRestore(dataDir: string, id: string) {
   const metadata = readStagedWorkspaceBackup(dataDir, id);
   const manifest = validateAnyStaged(join(jobPath(dataDir, id), "staged"));
   // Adapt before persisting a restart request: a broken legacy file must not trap later boots.
-  prepareRestore(dataDir, id, manifest);
+  prepareRestore(dataDir, id, manifest, "trial");
   writeJson(join(root, "pending-restore.json"), { id });
   return { id, restartRequired: true as const, summary: metadata.summary };
 }
@@ -540,7 +540,7 @@ function rollback(dataDir: string, journal: RestoreJournal): void {
   }
 }
 
-function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest): string {
+function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest, purpose: "trial" | "install"): string {
   assertLocalAuthOutsideSnapshot(dataDir, [], manifest.summary.scope === "core-only");
   const job = jobPath(dataDir, id);
   const stagedDir = join(job, "staged");
@@ -560,7 +560,7 @@ function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest
       return;
     }
     ensurePrivateDir(dirname(destination), prepared, preparedDirs);
-    if (copyRegular(join(stagedDir, "data", entry.path), destination, true, copyScratch).sha256 !== entry.sha256) throw new Error("A workspace backup file failed its checksum.");
+    if (copyRegular(join(stagedDir, "data", entry.path), destination, purpose === "install", copyScratch).sha256 !== entry.sha256) throw new Error("A workspace backup file failed its checksum.");
     if (entry.size <= MAX_METADATA_BYTES && INSTRUCTION_FILE.test(entry.path)) instructionFiles.push({ path: entry.path, size: entry.size, mode: entry.mode });
     if (/^messages-[^/]+\.json$/.test(entry.path)) legacyMessageFiles.push(entry.path);
   });
@@ -770,7 +770,7 @@ export function applyPendingWorkspaceRestore(dataDir: string, { checked = false,
   }
   const staged = join(jobPath(dataDir, pending.id), "staged");
   const manifest = checked ? readAnyStagedManifest(staged) : validateAnyStaged(staged); onChecked();
-  const prepared = prepareRestore(dataDir, pending.id, manifest);
+  const prepared = prepareRestore(dataDir, pending.id, manifest, "install");
   const coreOnlyRestore = manifest.summary.scope === "core-only";
   const journal: RestoreJournal = {
     id: pending.id, phase: "applying",
