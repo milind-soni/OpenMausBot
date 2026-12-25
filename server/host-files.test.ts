@@ -12,11 +12,14 @@ import {
   HOST_FILE_SEARCH_EXCERPT,
   HOST_FILE_SEARCH_FILE_LIMIT,
   HOST_FILE_SEARCH_MAX_MATCHES,
+  HOST_FILE_SEARCH_REGEX_TIMEOUT_MS,
   HOST_FILE_TOOL_NAMES,
   HOST_FILE_TOOLS,
   HOST_FILE_WRITE_LIMIT,
+  compileGlob,
   hostFileRelay,
   placeNew,
+  searchText,
 } from "./host-file-tools.ts";
 import { withHostFiles } from "./local-computer.ts";
 
@@ -606,5 +609,189 @@ describe("file tools on disk", () => {
     expect(cut.text).toContain(`(${shown} matches shown, more exist):`);
     expect(cut.text).toMatch(new RegExp(`stopped at \\d+ characters after ${shown} matching lines`));
     expect(cut.text.length).toBeLessThan(HOST_FILE_SEARCH_CHARS + 500);
+  });
+
+  it("edit_file refuses a binary file whose NUL byte survives UTF-8 decoding (#1)", async () => {
+    const { home, call } = fixture();
+    const target = join(home, "Documents", "nul-only.bin");
+    const raw = Buffer.from([0x41, 0x00]);
+    writeFileSync(target, raw);
+    const rejected = await call("edit_file", { path: target, old_text: "A", new_text: "B" });
+    expect(rejected.error).toBe(true);
+    expect(rejected.text).toMatch(/not plain text/);
+    expect(readFileSync(target).equals(raw)).toBe(true);
+  });
+
+  it("edit_file treats overlapping matches as ambiguous unless replace_all is true (#2)", async () => {
+    const { home, call } = fixture();
+    const target = join(home, "Documents", "overlap.txt");
+    writeFileSync(target, "aaa");
+    const rejected = await call("edit_file", { path: target, old_text: "aa", new_text: "X" });
+    expect(rejected.error).toBe(true);
+    expect(rejected.text).toContain("matches 2 places");
+    expect(rejected.text).toContain("(lines 1, 1)");
+    expect(rejected.text).toContain("replace_all: true");
+    expect(readFileSync(target, "utf8")).toBe("aaa");
+
+    writeFileSync(target, "aaaaa");
+    const all = await call("edit_file", { path: target, old_text: "aa", new_text: "X", replace_all: true });
+    expect(all.error).toBe(false);
+    expect(all.text).toMatch(/replaced 2 occurrences/);
+    expect(readFileSync(target, "utf8")).toBe("XXa");
+
+    // A leading newline in old_text on a single CRLF line break is one match, never two (CR+LF and LF).
+    const crlf = join(home, "Documents", "leading-nl-crlf.txt");
+    writeFileSync(crlf, "alpha\r\nbeta\r\n");
+    const single = await call("edit_file", { path: crlf, old_text: "\nbeta", new_text: "\ngamma" });
+    expect(single.error).toBe(false);
+    expect(readFileSync(crlf, "utf8")).toBe("alpha\r\ngamma\r\n");
+  });
+
+  it("edit_file counts line numbers the same way as splitLines for lone CR line endings (#3)", async () => {
+    const { home, call } = fixture();
+    const target = join(home, "Documents", "cr-only.txt");
+    writeFileSync(target, "a\rb\rb");
+    const rejected = await call("edit_file", { path: target, old_text: "b", new_text: "x" });
+    expect(rejected.error).toBe(true);
+    expect(rejected.text).toContain("matches 2 places");
+    expect(rejected.text).toContain("(lines 2, 3)");
+    expect(readFileSync(target, "utf8")).toBe("a\rb\rb");
+  });
+
+  it("edit_file scans a flood of matches without keeping every match (#4)", async () => {
+    const { home, call } = fixture();
+    const target = join(home, "Documents", "flood-10mb.txt");
+    const raw = "a".repeat(HOST_FILE_READ_LIMIT);
+    writeFileSync(target, raw);
+    const started = performance.now();
+    const answer = await call("edit_file", { path: target, old_text: "a", new_text: "b" });
+    expect(answer.error).toBe(true);
+    expect(answer.text).toContain(`matches ${HOST_FILE_READ_LIMIT} places`);
+    expect(answer.text).toContain("lines 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, and 10485750 more");
+    expect(performance.now() - started).toBeLessThan(10_000);
+    expect(readFileSync(target, "utf8")).toBe(raw);
+  }, 30_000);
+
+  it("edit_file rejects an oversized edit from its projected UTF-8 size before building the output (#5)", async () => {
+    const { home, call } = fixture();
+    const target = join(home, "Documents", "grow.txt");
+    const raw = "a".repeat(HOST_FILE_READ_LIMIT);
+    writeFileSync(target, raw);
+    // 10,240 matches × 102,400 replacement bytes would be about 1 GB: the size is known before any string is built.
+    const started = performance.now();
+    const rejected = await call("edit_file", { path: target, old_text: "a".repeat(1024), new_text: "x".repeat(102_400), replace_all: true });
+    expect(rejected.error).toBe(true);
+    expect(rejected.text).toBe("Files up to 25 MB can be saved.");
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(readFileSync(target, "utf8")).toBe(raw);
+  });
+
+  it("file_glob matching rejects a backtracking pattern immediately without RegExp (#6)", async () => {
+    const pattern = "*a".repeat(12) + "b";
+    const matches = compileGlob(pattern);
+    const name = "a".repeat(24) + "!";
+    const started = performance.now();
+    for (let round = 0; round < 20; round++) expect(matches(name)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(5);
+    expect(matches("a".repeat(24) + "b")).toBe(true);
+    expect(compileGlob("src/**/*.{ts,tsx}")("src/deep/nested/a.tsx")).toBe(true);
+    expect(compileGlob("src/*.ts")("src/deep/a.ts")).toBe(false);
+
+    const { home, call } = fixture();
+    const tree = join(home, "redos");
+    mkdirSync(tree, { recursive: true });
+    writeFileSync(join(tree, name), "needle\n");
+    const searchStarted = performance.now();
+    const answer = await call("search_text", { path: tree, pattern: "needle", file_glob: pattern });
+    expect(answer.error).toBe(false);
+    expect(answer.text).toContain("(no matches)");
+    expect(performance.now() - searchStarted).toBeLessThan(2_000);
+  });
+
+  it("search_text skips only directories named build/dist and still searches plain files with those names (#7)", async () => {
+    const { home, call } = fixture();
+    const tree = join(home, "skip-names");
+    mkdirSync(join(tree, "sub", "build"), { recursive: true });
+    mkdirSync(join(tree, "sub", "dist"), { recursive: true });
+    mkdirSync(join(tree, "sub", "target"), { recursive: true });
+    writeFileSync(join(tree, "build"), "needle file named build\n");
+    writeFileSync(join(tree, "dist"), "needle file named dist\n");
+    writeFileSync(join(tree, "sub", "build", "inside.txt"), "needle inside build folder\n");
+    writeFileSync(join(tree, "sub", "dist", "inside.txt"), "needle inside dist folder\n");
+    writeFileSync(join(tree, "sub", "target", "inside.txt"), "needle inside target folder\n");
+    const answer = await call("search_text", { path: tree, pattern: "needle" });
+    expect(answer.error).toBe(false);
+    expect(answer.text.split("\n")[0]).toBe(`${tree} (2 matches):`);
+    expect(answer.text).toContain("build:1: needle file named build");
+    expect(answer.text).toContain("dist:1: needle file named dist");
+    expect(answer.text).not.toContain("inside");
+  });
+
+  it("search_text walks folders in ascending name order before applying the file cap (#8)", async () => {
+    const { home } = fixture();
+    const tree = join(home, "ordered");
+    const put = (relative: string, data: string) => {
+      const full = join(tree, relative);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, data);
+    };
+    put("a/1.txt", "needle a1\n");
+    put("a/2.txt", "needle a2\n");
+    put("z/1.txt", "needle z1\n");
+    put("z/2.txt", "needle z2\n");
+    const result = await searchText(home, { path: tree, pattern: "needle" }, 2);
+    expect(result.isError).toBeUndefined();
+    const lines = result.content.map((part) => part.text).join("\n").split("\n");
+    expect(lines).toEqual([
+      `${tree} (2 matches shown, more files were not searched):`,
+      "a/1.txt:1: needle a1",
+      "a/2.txt:1: needle a2",
+      "(stopped after 2 files)",
+    ]);
+  });
+
+  it("search_text interrupts a catastrophic regular expression within its time budget (#9)", async () => {
+    const { home, call } = fixture();
+    const target = join(home, "Documents", "evil.txt");
+    writeFileSync(target, `${"a".repeat(30)}!\n`);
+    // The same text as a literal is searched with indexOf, never the RegExp engine.
+    const asText = await call("search_text", { path: target, pattern: "^(a+)+$" });
+    expect(asText.error).toBe(false);
+    expect(asText.text).toContain("(no matches)");
+
+    const started = performance.now();
+    const answer = await call("search_text", { path: target, pattern: "^(a+)+$", regex: true });
+    const elapsed = performance.now() - started;
+    expect(answer.error).toBe(true);
+    expect(answer.text).toBe("Regular expression search timed out; simplify pattern or narrow the search.");
+    expect(elapsed).toBeLessThan(HOST_FILE_SEARCH_REGEX_TIMEOUT_MS + 2_000);
+  }, 10_000);
+
+  it("search_text tells 'more exist' apart from 'more files were not searched' (#10)", async () => {
+    const { home } = fixture();
+    const tree = join(home, "headed");
+    mkdirSync(tree, { recursive: true });
+    writeFileSync(join(tree, "a.txt"), "needle one\nneedle two\n");
+    writeFileSync(join(tree, "b.txt"), "needle three\n");
+    const run = async (args: Record<string, unknown>, fileLimit?: number) => {
+      const result = await searchText(home, { path: tree, pattern: "needle", ...args }, fileLimit);
+      expect(result.isError).toBeUndefined();
+      return result.content.map((part) => part.text).join("\n");
+    };
+
+    const cappedOnly = await run({}, 1);
+    expect(cappedOnly.split("\n")[0]).toBe(`${tree} (2 matches shown, more files were not searched):`);
+    expect(cappedOnly).toContain("(stopped after 1 files)");
+    expect(cappedOnly).not.toContain("more exist");
+
+    const moreMatches = await run({ max_matches: 1 }, 2);
+    expect(moreMatches.split("\n")[0]).toBe(`${tree} (1 match shown, more exist):`);
+    expect(moreMatches).toContain("first 1 matching lines");
+    expect(moreMatches).not.toContain("more files were not searched");
+
+    const both = await run({ max_matches: 1 }, 1);
+    expect(both.split("\n")[0]).toBe(`${tree} (1 match shown, more exist):`);
+    expect(both).toContain("first 1 matching lines");
+    expect(both).toContain("(stopped after 1 files)");
   });
 });

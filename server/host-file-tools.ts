@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { constants, promises as fs } from "node:fs";
 import path from "node:path";
+import { createContext, Script } from "node:vm";
 
 import type { ToolCall } from "./mcp-bridge.ts";
 
@@ -18,7 +19,10 @@ export const HOST_FILE_SEARCH_DEFAULT_MATCHES = 50;
 export const HOST_FILE_SEARCH_MAX_MATCHES = 150;
 export const HOST_FILE_SEARCH_EXCERPT = 220;
 export const HOST_FILE_SEARCH_CHARS = 64 * 1024;
-const SEARCH_FILES = 20_000;
+/** How many files a folder search collects before it stops. */
+export const HOST_FILE_SEARCH_FILES = 20_000;
+/** How long a regular-expression search may spend scanning lines in total before it is interrupted. */
+export const HOST_FILE_SEARCH_REGEX_TIMEOUT_MS = 2_000;
 const SEARCH_SKIP: ReadonlySet<string> = new Set([".git", "node_modules", ".venv", "__pycache__", "dist", "build", "target"]);
 
 const encoding = { type: "string", enum: ["utf8", "base64"], description: "utf8 (default) for text, base64 for any other file." };
@@ -126,7 +130,6 @@ function wanted(value: unknown): "utf8" | "base64" {
   throw new Mistake('encoding is "utf8" or "base64".');
 }
 
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 
@@ -312,6 +315,88 @@ function dominantEol(text: string): "\n" | "\r\n" {
   return crlf > 0 && crlf >= lf ? "\r\n" : "\n";
 }
 
+/** A found passage: UTF-16 offsets in the file body. */
+interface Passage {
+  at: number;
+  end: number;
+}
+
+/** Walks forward through text counting lines exactly as splitLines splits them: CRLF, LF and a lone CR each end a line. */
+class LineNumbers {
+  private at = 0;
+  private line = 1;
+  private readonly text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+
+  /** The 1-based line holding the character at `index`; calls must give non-decreasing indexes. */
+  atIndex(index: number): number {
+    while (this.at < index) {
+      const code = this.text.charCodeAt(this.at);
+      if (code === 13) {
+        this.at += this.text.charCodeAt(this.at + 1) === 10 ? 2 : 1;
+        this.line += 1;
+      } else {
+        this.at += 1;
+        if (code === 10) this.line += 1;
+      }
+    }
+    return this.line;
+  }
+}
+
+/** Finds the old text (already split on its LF) in `body` from `from`; each LF matches LF or CRLF in body. No RegExp. */
+function findPassage(body: string, parts: readonly string[], from: number): Passage | null {
+  const first = parts[0]!;
+  if (parts.length === 1) {
+    const at = body.indexOf(first, from);
+    return at < 0 ? null : { at, end: at + first.length };
+  }
+  const check = (at: number): Passage | null => {
+    // Do not start a leading-newline match on the LF half of a CRLF pair, or one CRLF would look like two overlapping hits.
+    if (!first && at > 0 && body.charCodeAt(at) === 10 && body.charCodeAt(at - 1) === 13) return null;
+    let cursor = at + first.length;
+    for (let index = 1; index < parts.length; index++) {
+      const code = body.charCodeAt(cursor);
+      if (code === 10) cursor += 1;
+      else if (code === 13 && body.charCodeAt(cursor + 1) === 10) cursor += 2;
+      else return null;
+      const part = parts[index]!;
+      if (part && !body.startsWith(part, cursor)) return null;
+      cursor += part.length;
+    }
+    return { at, end: cursor };
+  };
+  if (first) {
+    for (let at = body.indexOf(first, from); at >= 0; at = body.indexOf(first, at + 1)) {
+      const found = check(at);
+      if (found) return found;
+    }
+    return null;
+  }
+  for (let at = from; at <= body.length; at++) {
+    const found = check(at);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** UTF-8 bytes that `text.slice(from, to)` encodes to; the text is already known to be well-formed UTF-8. */
+function utf8BytesBetween(text: string, from: number, to: number): number {
+  let bytes = 0;
+  for (let at = from; at < to; at++) {
+    const code = text.charCodeAt(at);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (isHighSurrogate(code) && at + 1 < to && isLowSurrogate(text.charCodeAt(at + 1))) {
+      bytes += 4;
+      at += 1;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
 async function editFile(home: string, args: Record<string, unknown>): Promise<Result> {
   if (typeof args.old_text !== "string" || !args.old_text) throw new Mistake("Give old_text: the exact text to replace.");
   if (typeof args.new_text !== "string") throw new Mistake("Give new_text: the text to put in its place (it may be empty).");
@@ -323,38 +408,66 @@ async function editFile(home: string, args: Record<string, unknown>): Promise<Re
   if (stat.size > HOST_FILE_READ_LIMIT) return refused(`${target} is ${sizeText(stat.size)}; files up to 10 MB can be edited.`);
   const data = await fs.readFile(target);
   const text = data.toString("utf8");
-  if (!Buffer.from(text, "utf8").equals(data)) return refused(`${target} is not plain text. edit_file changes UTF-8 text files only.`);
+  // A NUL byte is binary even when the bytes happen to survive a UTF-8 round trip.
+  if (data.includes(0) || !Buffer.from(text, "utf8").equals(data)) return refused(`${target} is not plain text. edit_file changes UTF-8 text files only.`);
   const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
   const body = bom ? text.slice(1) : text;
   // Each newline in old_text finds LF or CRLF, so LF from a tool matches a CRLF file and the other way round.
-  const finder = new RegExp(escapeRegExp(args.old_text.replace(/\r\n/g, "\n")).replace(/\n/g, "\\r?\\n"), "g");
-  const places: Array<{ at: number; end: number; line: number }> = [];
-  let line = 1;
-  let scanned = 0;
-  for (const match of body.matchAll(finder)) {
-    for (let at = scanned; at < match.index; at++) if (body.charCodeAt(at) === 10) line += 1;
-    scanned = match.index;
-    places.push({ at: match.index, end: match.index + match[0].length, line });
+  const parts = args.old_text.replace(/\r\n/g, "\n").split("\n");
+  const replaceAll = args.replace_all === true;
+  const lines = new LineNumbers(body);
+  let count = 0;
+  let first: Passage | null = null;
+  const sampleLines: number[] = [];
+  let matchedUtf8Bytes = 0;
+  for (let from = 0;;) {
+    const found = findPassage(body, parts, from);
+    if (!found) break;
+    if (!first) first = found;
+    count += 1;
+    if (sampleLines.length < 10) sampleLines.push(lines.atIndex(found.at));
+    if (replaceAll) matchedUtf8Bytes += utf8BytesBetween(body, found.at, found.end);
+    // Without replace_all, step by one character so overlapping matches are seen too.
+    from = replaceAll ? found.end : found.at + 1;
   }
-  if (!places.length) throw new Mistake(`old_text was not found in ${target}. Read the file again and copy the passage exactly.`);
-  if (places.length > 1 && args.replace_all !== true) {
-    const shown = places.slice(0, 10).map((place) => place.line);
-    const rest = places.length > shown.length ? `, and ${places.length - 10} more` : "";
-    throw new Mistake(`old_text matches ${places.length} places in ${target} (lines ${shown.join(", ")}${rest}). Give more of the surrounding text so it matches once, or pass replace_all: true.`);
+  if (!first) throw new Mistake(`old_text was not found in ${target}. Read the file again and copy the passage exactly.`);
+  if (count > 1 && !replaceAll) {
+    const rest = count > sampleLines.length ? `, and ${count - sampleLines.length} more` : "";
+    throw new Mistake(`old_text matches ${count} places in ${target} (lines ${sampleLines.join(", ")}${rest}). Give more of the surrounding text so it matches once, or pass replace_all: true.`);
   }
   // Literal slices, never a replacement string's $ patterns; new text takes the newline the file already uses.
   const insert = args.new_text.replace(/\r\n/g, "\n").replace(/\n/g, dominantEol(body));
-  let changed = bom;
-  let from = 0;
-  for (const place of places) {
-    changed += body.slice(from, place.at) + insert;
-    from = place.end;
+  const removedUtf8Bytes = replaceAll ? matchedUtf8Bytes : utf8BytesBetween(body, first.at, first.end);
+  const insertUtf8Bytes = Buffer.byteLength(insert, "utf8");
+  // data includes the BOM and the matches were measured on the body without it, so this is the exact output size.
+  const projectedBytes = data.length - removedUtf8Bytes + count * insertUtf8Bytes;
+  if (projectedBytes > HOST_FILE_WRITE_LIMIT) throw new Mistake("Files up to 25 MB can be saved.");
+  let changed: string;
+  if (!replaceAll) {
+    changed = bom + body.slice(0, first.at) + insert + body.slice(first.end);
+  } else {
+    // Second streaming pass: no span list is kept, and pieces are flushed in batches so a file with many matches stays small.
+    changed = bom;
+    let pieces: string[] = [];
+    let from = 0;
+    for (let cursor = 0;;) {
+      const found = findPassage(body, parts, cursor);
+      if (!found) break;
+      pieces.push(body.slice(from, found.at), insert);
+      from = found.end;
+      cursor = found.end;
+      if (pieces.length >= 1024) {
+        changed += pieces.join("");
+        pieces = [];
+      }
+    }
+    pieces.push(body.slice(from));
+    changed += pieces.join("");
   }
-  changed += body.slice(from);
   const result = Buffer.from(changed, "utf8");
   if (result.length > HOST_FILE_WRITE_LIMIT) throw new Mistake("Files up to 25 MB can be saved.");
   await swapFile(target, result, stat.mode & 0o777, true);
-  return said(`Edited ${target}: replaced ${places.length} occurrence${places.length === 1 ? "" : "s"} (${sizeText(data.length)} → ${sizeText(result.length)}).`);
+  return said(`Edited ${target}: replaced ${count} occurrence${count === 1 ? "" : "s"} (${sizeText(data.length)} → ${sizeText(result.length)}).`);
 }
 
 /** {a,b} choices in a file_glob, up to a few dozen. */
@@ -390,29 +503,55 @@ function expandBraces(glob: string): string[] {
   return out;
 }
 
-/** A file_glob as a test on "/"-separated relative paths: * and ? stay in one name, ** spans folders, {a,b} picks either. */
-function compileGlob(raw: unknown): (relative: string) => boolean {
+/** One glob name segment against one path segment: * matches any run of characters, ? one, both inside the segment. */
+function segmentMatches(pattern: string, name: string): boolean {
+  let previous = new Uint8Array(name.length + 1);
+  previous[0] = 1;
+  for (let index = 0; index < pattern.length; index++) {
+    const current = new Uint8Array(name.length + 1);
+    const char = pattern[index]!;
+    if (char === "*") {
+      current[0] = previous[0]!;
+      for (let at = 1; at <= name.length; at++) current[at] = previous[at]! | current[at - 1]!;
+    } else {
+      for (let at = 1; at <= name.length; at++) current[at] = previous[at - 1] && (char === "?" || char === name[at - 1]) ? 1 : 0;
+    }
+    previous = current;
+  }
+  return previous[name.length] === 1;
+}
+
+/** Glob path segments against "/"-separated path segments: a whole `**` segment spans zero or more folders. */
+function segmentsMatch(pattern: readonly string[], pathParts: readonly string[]): boolean {
+  let previous = new Uint8Array(pathParts.length + 1);
+  previous[0] = 1;
+  for (const segment of pattern) {
+    const current = new Uint8Array(pathParts.length + 1);
+    if (segment === "**") {
+      let any = false;
+      for (let at = 0; at <= pathParts.length; at++) {
+        any = any || previous[at] === 1;
+        current[at] = any ? 1 : 0;
+      }
+    } else {
+      for (let at = 1; at <= pathParts.length; at++) current[at] = previous[at - 1] && segmentMatches(segment, pathParts[at - 1]!) ? 1 : 0;
+    }
+    previous = current;
+  }
+  return previous[pathParts.length] === 1;
+}
+
+/** A file_glob as a test on "/"-separated relative paths: * and ? stay in one name, ** spans folders, {a,b} picks either.
+ * Pure dynamic programming, never a RegExp, so a crafted pattern cannot backtrack exponentially. */
+export function compileGlob(raw: unknown): (relative: string) => boolean {
   if (typeof raw !== "string" || !raw.trim()) throw new Mistake("file_glob is a pattern like *.ts or src/*.py.");
   const glob = raw.trim().replace(/\\/g, "/").replace(/^\.\//, "");
   const alternatives = expandBraces(glob);
   if (alternatives.length > 64) throw new Mistake("file_glob has too many {a,b} choices.");
-  const compiled = alternatives.map((alternative) => {
-    let source = "";
-    for (let at = 0; at < alternative.length; at++) {
-      const char = alternative[at]!;
-      if (char === "*" && alternative[at + 1] === "*") {
-        at += 1;
-        if (alternative[at + 1] === "/") { at += 1; source += "(?:[^/]+/)*"; }
-        else source += ".*";
-      } else if (char === "*") source += "[^/]*";
-      else if (char === "?") source += "[^/]";
-      else source += escapeRegExp(char);
-    }
-    return { test: new RegExp(`^${source}$`), anywhere: !alternative.includes("/") };
-  });
+  const compiled = alternatives.map((alternative) => ({ anywhere: !alternative.includes("/"), segments: alternative.split("/") }));
   return (relative) => {
     const base = relative.slice(relative.lastIndexOf("/") + 1);
-    return compiled.some(({ test, anywhere }) => test.test(anywhere ? base : relative));
+    return compiled.some(({ anywhere, segments }) => segmentsMatch(segments, (anywhere ? base : relative).split("/")));
   };
 }
 
@@ -421,25 +560,26 @@ interface SearchFile {
   shown: string;
 }
 
-/** Regular files under root, relative names in "/" form; links and the usual build/VCS folders are left out. */
-async function collectSearchFiles(root: string, keep: (relative: string) => boolean, overLimit: () => void): Promise<SearchFile[]> {
+/** Regular files under root, relative names in "/" form, visited depth-first with each folder's names in ascending order;
+ * links and the usual build/VCS folders are left out, while a plain file that happens to share such a name is kept. */
+async function collectSearchFiles(root: string, keep: (relative: string) => boolean, overLimit: () => void, limit: number): Promise<SearchFile[]> {
   const found: SearchFile[] = [];
-  const pending: Array<{ dir: string; prefix: string }> = [{ dir: root, prefix: "" }];
-  outer: while (pending.length) {
-    const { dir, prefix } = pending.pop()!;
+  const visit = async (dir: string, prefix: string): Promise<boolean> => {
     let entries;
     try {
       entries = await fs.readdir(dir, { withFileTypes: true });
     } catch (error) {
       if (dir === root) throw error;
-      continue;
+      return false;
     }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
-      if (SEARCH_SKIP.has(entry.name) || entry.isSymbolicLink()) continue;
+      if (entry.isSymbolicLink()) continue;
       const full = path.join(dir, entry.name);
       const shown = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
-        pending.push({ dir: full, prefix: shown });
+        if (SEARCH_SKIP.has(entry.name)) continue;
+        if (await visit(full, shown)) return true;
         continue;
       }
       if (!entry.isFile()) {
@@ -447,18 +587,29 @@ async function collectSearchFiles(root: string, keep: (relative: string) => bool
         if (!info || info.isSymbolicLink() || !info.isFile()) continue;
       }
       if (!keep(shown)) continue;
-      if (found.length >= SEARCH_FILES) {
+      if (found.length >= limit) {
         overLimit();
-        break outer;
+        return true;
       }
       found.push({ file: full, shown });
     }
-  }
+    return false;
+  };
+  await visit(root, "");
   found.sort((a, b) => (a.shown < b.shown ? -1 : a.shown > b.shown ? 1 : 0));
   return found;
 }
 
-async function searchText(home: string, args: Record<string, unknown>): Promise<Result> {
+const REGEX_TIMED_OUT = "Regular expression search timed out; simplify pattern or narrow the search.";
+
+function regexTimedOut(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { code, message } = error as { code?: unknown; message?: unknown };
+  return code === "ERR_SCRIPT_EXECUTION_TIMEOUT" || (typeof message === "string" && /timed out/i.test(message));
+}
+
+/** Searches a file or folder. `fileLimit` is exposed so tests can exercise the folder cap without making 20,000 files. */
+export async function searchText(home: string, args: Record<string, unknown>, fileLimit: number = HOST_FILE_SEARCH_FILES): Promise<Result> {
   if (typeof args.pattern !== "string" || !args.pattern) throw new Mistake("Give pattern: the text to look for.");
   if (args.regex !== undefined && typeof args.regex !== "boolean") throw new Mistake("regex is true or false.");
   if (args.case_sensitive !== undefined && typeof args.case_sensitive !== "boolean") throw new Mistake("case_sensitive is true or false.");
@@ -470,12 +621,19 @@ async function searchText(home: string, args: Record<string, unknown>): Promise<
     }
     most = args.max_matches;
   }
-  let finder: RegExp;
-  try {
-    finder = new RegExp(args.regex === true ? args.pattern : escapeRegExp(args.pattern), args.case_sensitive === true ? "" : "i");
-  } catch (error) {
-    throw new Mistake(`Invalid regular expression: ${error instanceof Error ? error.message : String(error)}`);
+  const pattern = args.pattern;
+  const caseSensitive = args.case_sensitive === true;
+  const literal = args.regex !== true;
+  let finder: RegExp | null = null;
+  if (!literal) {
+    try {
+      finder = new RegExp(pattern, caseSensitive ? "" : "i");
+    } catch (error) {
+      throw new Mistake(`Invalid regular expression: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
+  // Literal searches compare with indexOf, so a literal pattern is never treated as a regular expression.
+  const needle = literal && !caseSensitive ? pattern.toLowerCase() : pattern;
   const target = await fs.realpath(fullPath(home, args.path));
   const stat = await fs.stat(target);
   const single = stat.isFile();
@@ -483,10 +641,44 @@ async function searchText(home: string, args: Record<string, unknown>): Promise<
   let capped = false;
   const files = single
     ? [{ file: target, shown: path.basename(target) }]
-    : await collectSearchFiles(target, keep ?? (() => true), () => { capped = true; });
+    : await collectSearchFiles(target, keep ?? (() => true), () => { capped = true; }, fileLimit);
+  // A regular expression can backtrack catastrophically, so it runs in its own V8 context under one hard search budget.
+  let runRegex: ((fileLines: string[], limit: number) => Array<{ index: number; at: number }>) | null = null;
+  if (finder) {
+    const deadline = Date.now() + HOST_FILE_SEARCH_REGEX_TIMEOUT_MS;
+    const globals = { lines: [] as string[], re: finder, out: [] as Array<{ index: number; at: number }>, limit: 0 };
+    createContext(globals);
+    const script = new Script(`{
+      for (let index = 0; index < lines.length && out.length < limit; index++) {
+        const at = lines[index].search(re);
+        if (at >= 0) out.push({ index: index, at: at });
+      }
+    }`);
+    runRegex = (fileLines, limit) => {
+      if (Date.now() >= deadline) throw new Mistake(REGEX_TIMED_OUT);
+      globals.lines = fileLines;
+      globals.out = [];
+      globals.limit = limit;
+      try {
+        script.runInContext(globals, { timeout: Math.max(1, deadline - Date.now()) });
+      } catch (error) {
+        if (regexTimedOut(error)) throw new Mistake(REGEX_TIMED_OUT);
+        throw error;
+      }
+      return globals.out;
+    };
+  }
   const rows: string[] = [];
   let chars = 0;
   let stop: "matches" | "output" | null = null;
+  const addRow = (shown: string, line: string, lineNumber: number, at: number): "matches" | "output" | null => {
+    if (rows.length >= most) return "matches";
+    const row = `${shown}:${lineNumber}: ${excerpt(line, at)}`;
+    if (rows.length && chars + row.length + 1 > HOST_FILE_SEARCH_CHARS) return "output";
+    rows.push(row);
+    chars += row.length + 1;
+    return null;
+  };
   scan: for (const { file, shown } of files) {
     const info = single ? stat : await fs.stat(file).catch(() => null);
     if (!info?.isFile() || info.size > HOST_FILE_SEARCH_FILE_LIMIT) continue;
@@ -501,23 +693,28 @@ async function searchText(home: string, args: Record<string, unknown>): Promise<
     let text = data.toString("utf8");
     if (text.startsWith("\uFEFF")) text = text.slice(1);
     const lines = splitLines(text);
-    for (let index = 0; index < lines.length; index++) {
-      const line = lines[index]!;
-      const match = finder.exec(line);
-      if (!match) continue;
-      if (rows.length >= most) { stop = "matches"; break scan; }
-      const row = `${shown}:${index + 1}: ${excerpt(line, match.index)}`;
-      if (rows.length && chars + row.length + 1 > HOST_FILE_SEARCH_CHARS) { stop = "output"; break scan; }
-      rows.push(row);
-      chars += row.length + 1;
+    if (literal) {
+      for (let index = 0; index < lines.length; index++) {
+        const line = lines[index]!;
+        const at = caseSensitive ? line.indexOf(pattern) : line.toLowerCase().indexOf(needle);
+        if (at < 0) continue;
+        const full = addRow(shown, line, index + 1, at);
+        if (full) { stop = full; break scan; }
+      }
+      continue;
+    }
+    for (const match of runRegex!(lines, most - rows.length + 1)) {
+      const full = addRow(shown, lines[match.index]!, match.index + 1, match.at);
+      if (full) { stop = full; break scan; }
     }
   }
-  if (!rows.length) return said(`${target}\n(no matches)${capped ? ` (stopped after ${SEARCH_FILES} files)` : ""}`);
+  if (!rows.length) return said(`${target}\n(no matches)${capped ? ` (stopped after ${fileLimit} files)` : ""}`);
   const notes: string[] = [];
   if (stop === "matches") notes.push(`(showing the first ${rows.length} matching lines; raise max_matches or narrow the search for more)`);
   if (stop === "output") notes.push(`(stopped at ${chars} characters after ${rows.length} matching lines; narrow the search or use a smaller file_glob)`);
-  if (capped) notes.push(`(stopped after ${SEARCH_FILES} files)`);
-  const head = notes.length ? `${rows.length} match${rows.length === 1 ? "" : "es"} shown, more exist` : `${rows.length} match${rows.length === 1 ? "" : "es"}`;
+  if (capped) notes.push(`(stopped after ${fileLimit} files)`);
+  const counted = `${rows.length} match${rows.length === 1 ? "" : "es"}`;
+  const head = stop !== null ? `${counted} shown, more exist` : capped ? `${counted} shown, more files were not searched` : counted;
   return said(`${target} (${head}):\n${rows.join("\n")}${notes.length ? `\n${notes.join("\n")}` : ""}`);
 }
 
