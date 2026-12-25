@@ -816,7 +816,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     const failed = run(["--domain", "maus.example.com"], { env: { FAKE_BOX_CHECK: BOX_FAILED } });
     expect(failed.status).toBe(1);
     expect(failed.stderr).toContain("MausBot's sandbox self-check did not show that a bot cannot read the server's settings (config-hidden)");
-    expect(failed.stderr).toContain("MausBot was stopped, so no bot runs until this is fixed. To see why: cd ");
+    expect(failed.stderr).toContain("MausBot was stopped, so no bot runs until this is fixed.");
     expect(failed.calls.indexOf("docker compose stop omb")).toBeGreaterThan(failed.calls.indexOf("docker compose up -d --remove-orphans"));
     expect(failed.all).not.toContain("MausBot is running at");
     const silent = run(["--domain", "maus.example.com"], { env: { FAKE_BOX_CHECK: '{"box":"bwrap","failed":[],"results":[]}' } });
@@ -833,6 +833,42 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(unpublished.status).toBe(1);
     expect(unpublished.stderr).toContain(`The files that prepare this server for the bots' sandbox could not be downloaded from ${FILES}.`);
     expect(unpublished.docker).not.toContain("docker compose up -d --remove-orphans");
+  });
+
+  it("shows the way back and the way to the cause when the sandbox does not hold, and never offers to go on without it on a server with customers", () => {
+    const failing = { env: { FAKE_BOX_CHECK: BOX_FAILED } };
+    const offer = "; or add --no-sandbox to install without the sandbox, on a server you alone sign in to.";
+    const words = (result: ReturnType<typeof run>) => result.stderr.trim().split("\n").slice(1).join("\n").trim();
+    const why = (install: string) => `To see why, with MausBot still stopped:\n  cd ${install} && sudo docker compose run --rm --no-deps omb node dist-server/bot-box/box-check.js --public=none\nSend us what it prints. Then run this again`;
+    // A first install: there is no update to undo, and nobody's customers.
+    const first = run(["--domain", "maus.example.com"], failing);
+    expect(words(first)).toBe(`${why(first.install)}${offer}`);
+
+    // After an update, as update.sh records it (write_record) for its --rollback.
+    const state = join(first.install, ".update"), last = join(state, "last");
+    mkdirSync(state);
+    const record = "phase=wait\nversion=0.1.151\nprevious_version=0.1.150\nbackup=openmausbot_data-before-update-20261110T114233Z\nstarted=2026-11-10T11:42:33Z\n";
+    writeFileSync(last, record);
+    const back = (version: string, taken: string) => `If this came with the last update, the quickest way back is:\n  sudo ${first.install}/update.sh --rollback\nIt puts back MausBot ${version} with its data as it was then${taken}. Anything newer is lost.\n\n`;
+    expect(words(run([], failing, { dir: first.dir }))).toBe(`${back("0.1.150", " (2026-11-10 11:42 UTC)")}${why(first.install)}${offer}`);
+    // A build of one's own has no version.
+    writeFileSync(last, record.replace("0.1.150", "").replace(/started=.*/, "started="));
+    expect(words(run([], failing, { dir: first.dir }))).toBe(`${back("from before that update", "")}${why(first.install)}${offer}`);
+    writeFileSync(last, record);
+
+    // With customers: the same help, and no message offers to run their bots without the sandbox.
+    const store = join(first.install, "data", ".openmausbot", "platform-v1");
+    mkdirSync(store, { recursive: true });
+    const refusals: Server[] = [failing, { env: { FAKE_PREPARE: "1" } }, { env: { FAKE_SOURCE: "missing" } }, { apparmor: null }, { userns: { max: "0" } }, { env: { FAKE_SECURITY: '["name=cgroupns"]' } }];
+    for (const refusal of refusals) expect(run([], refusal, { dir: first.dir }).all).toContain(offer);
+    writeFileSync(join(store, "runs.db"), "");
+    for (const refusal of refusals) {
+      const result = run([], refusal, { dir: first.dir });
+      expect(result.status).toBe(1);
+      expect(result.all).toMatch(/run this again\.$/m);
+      expect(result.all).not.toContain("--no-sandbox");
+    }
+    expect(words(run([], failing, { dir: first.dir }))).toBe(`${back("0.1.150", " (2026-11-10 11:42 UTC)")}${why(first.install)}.`);
   });
 
   const box = (results: { id: string; ok: boolean; detail: string; severity?: string }[]) => JSON.stringify({

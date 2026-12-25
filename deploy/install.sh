@@ -424,7 +424,7 @@ check_userns() {
   max=$(cat "$SYSROOT/proc/sys/user/max_user_namespaces" 2>/dev/null || echo 1)
   clone=$(cat "$SYSROOT/proc/sys/kernel/unprivileged_userns_clone" 2>/dev/null || echo 1)
   if [ "$max" = 0 ] || [ "$clone" != 1 ]; then
-    fix "This server switches off user namespaces, which the bots' sandbox needs. Run: printf 'user.max_user_namespaces=63000\\nkernel.unprivileged_userns_clone=1\\n' | sudo tee /etc/sysctl.d/90-mausbot.conf && sudo sysctl --system  and then run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
+    fix "This server switches off user namespaces, which the bots' sandbox needs. Run: printf 'user.max_user_namespaces=63000\\nkernel.unprivileged_userns_clone=1\\n' | sudo tee /etc/sysctl.d/90-mausbot.conf && sudo sysctl --system  and then run this again$(or_without_sandbox)."
   else
     ok "user namespaces: on"
   fi
@@ -438,7 +438,7 @@ check_sandbox() {
   fi
   enabled=$(cat "$SYSROOT/sys/module/apparmor/parameters/enabled" 2>/dev/null || true)
   if [ "$enabled" != Y ] || ! command -v apparmor_parser >/dev/null 2>&1; then
-    fix "This server is missing AppArmor or its tools, which the bots' sandbox needs. Run: sudo apt-get install -y apparmor  then restart the server and run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
+    fix "This server is missing AppArmor or its tools, which the bots' sandbox needs. Run: sudo apt-get install -y apparmor  then restart the server and run this again$(or_without_sandbox)."
     return
   fi
   # The sandbox's two profiles are Docker's to apply: a Docker that confines containers with neither would ignore them.
@@ -446,12 +446,21 @@ check_sandbox() {
     case "$security" in
       *name=apparmor*name=seccomp* | *name=seccomp*name=apparmor*) ;;
       *)
-        fix "Docker on this server does not confine containers with AppArmor and seccomp ($security), which the bots' sandbox needs. Install the current Docker with: curl -fsSL https://get.docker.com | sudo sh  and run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
+        fix "Docker on this server does not confine containers with AppArmor and seccomp ($security), which the bots' sandbox needs. Install the current Docker with: curl -fsSL https://get.docker.com | sudo sh  and run this again$(or_without_sandbox)."
         return
         ;;
     esac
   fi
   ok "bots' sandbox: AppArmor is on, so this server can be prepared for it"
+}
+
+# Whether this server has customers of the SDK: it keeps this file from the first one on (journalPresent in
+# server/platform/tenants.ts).
+serves_customers() { [ -f "$INSTALL_DIR/data/.openmausbot/platform-v1/runs.db" ]; }
+
+# How a message offers to go on without the sandbox; not on a server with customers, whose keys a bot could then read.
+or_without_sandbox() {
+  serves_customers || printf '%s' "; or add --no-sandbox to install without the sandbox, on a server you alone sign in to"
 }
 
 # Whether this install already runs its bots in the sandbox (the installer added the sandbox's Compose settings).
@@ -973,21 +982,39 @@ prepare_sandbox() {
     return
   fi
   if ! from_repository fetch_sandbox; then
-    fail "The files that prepare this server for the bots' sandbox could not be downloaded from ${SOURCE_ASKED:-$REPOSITORY_FILES}. Check this server's outbound HTTPS and run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
+    fail "The files that prepare this server for the bots' sandbox could not be downloaded from ${SOURCE_ASKED:-$REPOSITORY_FILES}. Check this server's outbound HTTPS and run this again$(or_without_sandbox)."
   fi
   say "Preparing this server for the bots' sandbox..."
   note "The sandbox's files are $SOURCE_NAME."
   MAUSBOT_OWN_PROJECT="$PROJECT" MAUSBOT_PROFILES_DIR="$INSTALL_DIR/box/profiles" sh "$INSTALL_DIR/box/prepare-host.sh" >/dev/null ||
-    fail "This server could not be prepared for the bots' sandbox (the reason is above). Fix that and run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
+    fail "This server could not be prepared for the bots' sandbox (the reason is above). Fix that and run this again$(or_without_sandbox)."
   set_compose_files compose.yaml:compose.box.yaml
   rm -f "$INSTALL_DIR/compose.nobox.yaml"
   SANDBOX=on
 }
 
 # The self-check failed: the server it just started is stopped, so it never serves bots outside a sandbox that holds.
+# This is read by someone whose server is down now: the way back comes first, and the way to the cause leaves the server
+# stopped (`run` is a container of its own; `exec` would need the server started again).
 sandbox_fail() { # why
   compose_quietly stop omb || true
-  fail "$1 MausBot was stopped, so no bot runs until this is fixed. To see why: cd $INSTALL_DIR && sudo docker compose start omb && sudo docker compose exec omb node dist-server/bot-box/box-check.js --public=none  and send us what it prints. Then run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
+  back=""
+  last="$INSTALL_DIR/.update/last"
+  if [ -f "$last" ]; then
+    # update.sh's record of the update that its --rollback undoes: the version from before, and when its data was copied.
+    before=$(sed -n 's/^previous_version=//p' "$last")
+    taken=$(sed -n 's/^started=\(.*\)T\(..:..\):..Z$/\1 \2 UTC/p' "$last")
+    back="
+If this came with the last update, the quickest way back is:
+  sudo $INSTALL_DIR/update.sh --rollback
+It puts back MausBot ${before:-from before that update} with its data as it was then${taken:+ ($taken)}. Anything newer is lost.
+"
+  fi
+  fail "$1 MausBot was stopped, so no bot runs until this is fixed.
+$back
+To see why, with MausBot still stopped:
+  cd $INSTALL_DIR && sudo docker compose run --rm --no-deps omb node dist-server/bot-box/box-check.js --public=none
+Send us what it prints. Then run this again$(or_without_sandbox)."
 }
 
 sandbox_field() { # result name: that field of one result of the self-check
