@@ -121,7 +121,7 @@ export function AskCard({
       {explanation && <div className="mt-1 text-[14px] leading-5 text-ink-secondary">{explanation}</div>}
       {media && <div className="-mx-4 mt-4">{media}</div>}
       {children && <div className="mt-3">{children}</div>}
-      {footer && <div className="mt-3 flex flex-wrap items-center justify-end gap-2">{footer}</div>}
+      {footer && <div data-ask-actions="" className="mt-3 flex flex-wrap items-center justify-end gap-2">{footer}</div>}
     </div>
   );
 }

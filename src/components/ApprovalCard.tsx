@@ -298,7 +298,7 @@ function AppliedChangeLine({
   return (
     <div className="w-full max-w-[840px] text-[13px] text-ink-secondary" data-applied-change={name}>
       <div className="flex items-center gap-x-2 leading-5">
-        {undone ? <Undo2 size={13} className="shrink-0 self-center" /> : <Check size={13} className="shrink-0 self-center text-success/80" />}
+        {undone ? <Undo2 size={13} className="shrink-0 self-center" /> : <Check size={13} data-change-mark="" className="shrink-0 self-center text-success/80" />}
         <span className="min-w-0 truncate" title={summary.line}>
           {summary.line}
           {shared && !undone && (
@@ -308,7 +308,7 @@ function AppliedChangeLine({
         </span>
         {!undone && canUndo && threadId && (
           <button
-            type="button"
+            type="button" data-change-action=""
             onClick={undo}
             disabled={undoing}
             className={cn(TEXT_TAG, "disabled:opacity-60")}
@@ -318,7 +318,7 @@ function AppliedChangeLine({
         )}
         {canShare && (
           <button
-            type="button"
+            type="button" data-change-action=""
             onClick={share}
             disabled={sharing}
             className={cn(TEXT_TAG, "disabled:opacity-60")}
@@ -327,7 +327,7 @@ function AppliedChangeLine({
           </button>
         )}
         <button
-          type="button"
+          type="button" data-change-action=""
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
           className={TEXT_TAG}

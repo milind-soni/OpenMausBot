@@ -2666,14 +2666,14 @@ body {
 [data-team-chat] [data-applied-change] {
   padding-inline: 12px;
 }
-[data-team-chat] [data-applied-change] .lucide-check {
+[data-team-chat] [data-change-mark] {
   display: none;
 }
-[data-team-chat] [data-applied-change] button {
+[data-team-chat] [data-change-action] {
   padding-inline: 6px;
   font-size: 13px;
 }
-[data-team-chat] [data-applied-change] button:not(:focus-visible) {
+[data-team-chat] [data-change-action]:not(:focus-visible) {
   box-shadow: none;
 }
 /* What waits to be sent, as small as it can be told: a picture is its picture, a file its name. */
@@ -2709,6 +2709,16 @@ body {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+@media (max-width: 480px) {
+  [data-team-chat] [data-ask-actions] {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: stretch;
+  }
+  [data-team-chat] [data-ask-actions] > :first-child:nth-last-child(odd) {
+    grid-column: 1 / -1;
+  }
 }
 @media (hover: none), (pointer: coarse) {
   [data-team-chat] :is([data-composer-plus], [data-composer-send], [data-composer-end], [data-call-button]) {

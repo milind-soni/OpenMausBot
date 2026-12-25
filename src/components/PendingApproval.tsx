@@ -253,7 +253,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
           <span>{heldNote}</span>
         </p>
       ))}
-      <div className="mt-3 flex flex-wrap items-center justify-end gap-2">{actions}</div>
+      <div data-ask-actions="" className="mt-3 flex flex-wrap items-center justify-end gap-2">{actions}</div>
       <div id={detailsId} hidden={!open} className="mt-3 space-y-2">
         {hidden && (
           <pre tabIndex={0} aria-label={t("approval.aria.reviewDetails")}
