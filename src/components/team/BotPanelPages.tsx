@@ -49,8 +49,11 @@ function InstructionsPage({ bot, bodies, reach }: BotPageContext) {
   useEffect(() => () => latest.current(), []);
   // The title has its own field only while the description is what stands under the name.
   const body = bodies.instructions({ job: Boolean(bot.description.trim()), history: reach.admin });
-  return reach.admin ? body : <BotEditorContext.Provider value={NOT_ASKED}>{body}</BotEditorContext.Provider>;
+  return <div className="flex flex-col gap-4 px-[9px]">{reach.admin ? body : <BotEditorContext.Provider value={NOT_ASKED}>{body}</BotEditorContext.Provider>}</div>;
 }
+
+/** Takes the box from around a page of cards, which here sit on the column itself. */
+const NO_BOX = "[&_.bg-card]:bg-transparent [&_.bg-card]:px-[9px] [&_.bg-card]:py-0 [&_.font-medium]:font-normal [&_.font-semibold]:font-normal";
 
 const sameModel = (a: object, b: object) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
@@ -85,7 +88,7 @@ function ComputerPage({ bot, derived }: BotPageContext) {
     <>
       <div className="[&_[data-card-label]]:hidden"><ComputerCard bot={bot} /></div>
       <PopupSection title={t("computer.simple.whereWorks", { name: bot.name })}><WherePage bot={bot} derived={derived} /></PopupSection>
-      <PopupSection title={t("settings.sites.title")}><BrowserLogins bot={bot} browserEnabled={derived.browserEnabled} onOpenBrowser={() => openComputer("browser")} /></PopupSection>
+      {derived.browserEnabled && derived.desktopBrowser && <PopupSection title={t("settings.sites.title")}><BrowserLogins bot={bot} browserEnabled onOpenBrowser={() => openComputer("browser")} /></PopupSection>}
     </>
   );
 }
@@ -155,9 +158,9 @@ const BODIES: Record<BotPage, (context: BotPageContext & { onOpen: (page: BotPag
   more: MorePage,
   skills: SkillsPage,
   voice: ({ bodies }) => bodies.voice(),
-  vault: ({ bot }) => <VaultSettings key={bot.id} botId={bot.id} />,
+  vault: ({ bot }) => <div className={NO_BOX}><VaultSettings key={bot.id} botId={bot.id} /></div>,
   checks: ({ bot }) => <div className="px-[9px]"><CheckWorkSetting bot={bot} bare /></div>,
-  connect: ({ bodies }) => bodies.connect(),
+  connect: ({ bodies }) => <div className={`flex flex-col gap-4 ${NO_BOX}`}>{bodies.connect()}</div>,
 };
 
 export function BotPanelPage({ page, ...context }: BotPageContext & { page: BotPage; onOpen: (page: BotPage) => void }) {

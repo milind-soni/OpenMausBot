@@ -92,7 +92,7 @@ export function RowText({ title, hint }: { title: ReactNode; hint?: ReactNode })
 
 export function RowIcon({ icon: Icon }: { icon: LucideIcon }) {
   return (
-    <span className="flex size-4 shrink-0 items-center justify-center text-ink-secondary max-md:size-8 max-md:rounded-full max-md:bg-ink/[0.05]" aria-hidden="true">
+    <span className="flex size-4 shrink-0 items-center justify-center text-ink-secondary in-data-bot-column:hidden max-md:size-8 max-md:rounded-full max-md:bg-ink/[0.05]" aria-hidden="true">
       <Icon size={16} />
     </span>
   );
@@ -228,7 +228,7 @@ export function Segmented<V extends string>({ options, value, onChange, label, a
   attr: string;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex w-full rounded-full bg-ink/[0.05] p-[3px]">
+    <div role="group" aria-label={label} className="flex w-full rounded-full bg-ink/[0.05] p-[3px] in-data-bot-column:mx-[9px] in-data-bot-column:w-auto">
       {options.map((option) => (
         <button
           key={option.value}

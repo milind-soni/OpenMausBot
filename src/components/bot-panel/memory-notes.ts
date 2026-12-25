@@ -43,3 +43,11 @@ export function panelMemoryNotes(docs: readonly MemoryDoc[]): PanelMemoryNote[] 
     return text ? [{ path: doc.path, line: null, text }] : [];
   });
 }
+
+const FILE_HEAD = /^# [^\n]+\n\n(?:[^\n]+\n)*?[^\n]*memory\/<[^>\n]+>\.md[^\n]*\n?(?:[^\n]+\n)*\s*/;
+
+/** The words every memory file starts with, which are for the bot, and what has been written under them. */
+export function splitMemoryHead(text: string): { head: string; notes: string } {
+  const head = FILE_HEAD.exec(text)?.[0] ?? "";
+  return { head: head && `${head.trimEnd()}\n\n`, notes: text.slice(head.length) };
+}

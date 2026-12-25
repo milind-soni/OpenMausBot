@@ -163,10 +163,10 @@ export function useSettingBodies(bot: Bot, derived: Derived) {
   const access = (): ReactNode => (
     <>
       <PopupSection data-popup-section="approval" title={t("botSettings.simple.beforeActs", { name })}>
-        {bot.busy && <p className="px-1 text-[13px] text-ink-secondary">{t("approvalMode.whileWorking")}</p>}
+        {bot.busy && <p className="px-1 text-[13px] text-ink-secondary in-data-bot-column:px-[9px]">{t("approvalMode.whileWorking")}</p>}
         <Segmented attr="data-approval-choice" label={t("botSettings.simple.beforeActs", { name })} value={approvalMode} onChange={chooseActs} options={actsOptions} />
         {alwaysAllow.length > 0 && (
-          <div data-panel-row="always-allow" className="flex min-w-0 flex-col gap-1 px-1">
+          <div data-panel-row="always-allow" className="flex min-w-0 flex-col gap-1 px-1 in-data-bot-column:px-[9px]">
             <span className="text-[13px] text-ink-secondary">{t("botAccess.always.title")}</span>
             {alwaysAllow.map((entry) => (
               <div key={entry} className="flex min-w-0 items-center gap-2">
@@ -183,7 +183,7 @@ export function useSettingBodies(bot: Bot, derived: Derived) {
       </PopupSection>
       {approval.choice && (
         <PopupSection data-popup-section="thread-approval" title={t("botPanel.thisConversation")}>
-          <div data-panel-row="thread-approval" className="flex"><ApprovalChip choice={approval.choice} /></div>
+          <div data-panel-row="thread-approval" className="flex in-data-bot-column:px-[9px]"><ApprovalChip choice={approval.choice} /></div>
         </PopupSection>
       )}
       {choosesVisibility && (
