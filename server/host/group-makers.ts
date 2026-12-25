@@ -49,17 +49,17 @@ export function createGroupMakers(deps: GroupMakersDeps) {
     }
   };
   const manageable = (group: Pick<MadeGroup, "dm" | "defaultKind">) => !group.dm && !group.defaultKind;
-  /** An admin manages every group already; MausBot in Chrome and a sign-in made for one task are never the maker. */
-  const makerSession = (auth: RequestAuth): auth is RequestAuth & { kind: "session" } =>
-    auth.kind === "session" && !auth.scopes.includes("admin") && Boolean(auth.session.email && auth.session.teamRole) &&
+  /** Someone's own sign-in to the team: not MausBot in Chrome, a script's token or a sign-in made for one task. */
+  const ownSignIn = (auth: RequestAuth): auth is RequestAuth & { kind: "session" } =>
+    auth.kind === "session" && Boolean(auth.session.email && auth.session.teamRole) &&
     !auth.session.installation && !auth.session.moveIn && !auth.session.token;
   const manages = (auth: RequestAuth, group: MadeGroup | undefined): group is MadeGroup =>
-    group !== undefined && makerSession(auth) && manageable(group) && makers.get(group.id) === personKey(auth.session);
+    group !== undefined && ownSignIn(auth) && !auth.scopes.includes("admin") && manageable(group) && makers.get(group.id) === personKey(auth.session);
 
   return {
     /** Records whoever made the group; it stays theirs. */
     made(auth: RequestAuth, group: Pick<GroupRecord, "id">): void {
-      if (auth.kind !== "session" || !auth.session.email || makers.has(group.id)) return;
+      if (!ownSignIn(auth) || makers.has(group.id)) return;
       const person = personKey(auth.session);
       makers.set(group.id, person);
       save();
@@ -99,11 +99,10 @@ export function createGroupMakers(deps: GroupMakersDeps) {
       }
       return null;
     },
-    /** Security invariant: whoever started the selected conversation of a group somebody else made, or of the team's own
-     * group, does not rename or instruct the group. */
-    othersGroup(auth: RequestAuth, group: Pick<GroupRecord, "id" | "defaultKind">): string | null {
+    /** Security invariant: whoever started the selected conversation of a group somebody else made does not rename or
+     * instruct the group. */
+    othersGroup(auth: RequestAuth, group: Pick<GroupRecord, "id">): string | null {
       if (auth.kind !== "session" || auth.session.scopes.includes("admin")) return null;
-      if (group.defaultKind) return "Only an admin can change this group chat.";
       const maker = makers.get(group.id);
       return maker === undefined || maker === personKey(auth.session) ? null : "Only an admin or whoever made this group chat can change it.";
     },
