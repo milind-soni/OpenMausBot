@@ -45,12 +45,13 @@ function headedByItsCard({ inbox, card }: Message): boolean {
 }
 
 /** Above an inbox line: from whom, through which bot, and the conversation it came from, which a press opens. In a team's
- * own layout a name that is the conversation's own is that link, so nothing is said twice. */
-export function InboxCaption({ message }: { message: Message }) {
+ * own layout a name that is the conversation's own is that link, and a line of the chat's own bot has no caption, so
+ * nothing is said twice. */
+export function InboxCaption({ message, botId }: { message: Message; botId: string }) {
   const origin = useInboxOrigin(message);
   const once = useTeamShell();
   const item = message.inbox;
-  if (!item || headedByItsCard(message) || (once && item.reason === "shared")) return null;
+  if (!item || headedByItsCard(message) || (once && (item.reason === "shared" || item.from.botId === botId))) return null;
   const who = item.assistant ? t("inbox.assistantOf", { name: item.from.name }) : t("inbox.from", { name: item.from.name });
   const title = once ? item.origin?.title : undefined;
   const link = (words: string, className: string) => origin && (
