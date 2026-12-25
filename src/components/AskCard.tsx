@@ -322,26 +322,16 @@ export function askPrimary(color: MausColor | undefined, shape = ASK_BUTTON_SHAP
   return botButton(color, shape, ASK_PRIMARY_LOOK);
 }
 
-/** Whether answers wear a team's own layout. A card drawn without a store (a preview) has no team. */
-export function useTeamAnswers(): boolean {
-  try {
-    return useTeamShell();
-  } catch {
-    return false;
-  }
-}
+/** Whether answers wear a team's own layout. */
+export const useTeamAnswers = useTeamShell;
 
 /** Whether the bot that asks is paused in a team's own layout: its card then says what it asked and offers no answer. */
 export function useAskerPaused(threadId: string, asker: Asker | undefined): boolean {
-  const team = useTeamAnswers();
-  try {
-    return useStoreSelector((state) => {
-      const botId = asker?.id ?? state.bots.find((bot) => bot.threadId === threadId || bot.tasks?.some((task) => task.threadId === threadId))?.id;
-      return team && botId !== undefined && isBotHeld(state.config, botId);
-    });
-  } catch {
-    return false;
-  }
+  const team = useTeamShell();
+  return useStoreSelector((state) => {
+    const botId = asker?.id ?? state.bots.find((bot) => bot.threadId === threadId || bot.tasks?.some((task) => task.threadId === threadId))?.id;
+    return team && botId !== undefined && isBotHeld(state.config, botId);
+  });
 }
 
 /** `askPrimary`, which in a team's own layout looks the same whichever bot asks. */
