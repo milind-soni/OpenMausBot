@@ -29,8 +29,8 @@ export class SseRecorder extends EventEmitter {
   readonly events: Array<{ type: string; data: Record<string, unknown> }> = [];
   writeHead() { this.headersSent = true; }
   flushHeaders() {}
-  write(chunk: string) {
-    const match = /^event: (\w+)\ndata: (.*)\n\n$/su.exec(chunk);
+  write(chunk: string | Uint8Array) {
+    const match = /^event: (\w+)\ndata: (.*)\n\n$/su.exec(String(chunk));
     if (match) {
       const event = { type: match[1]!, data: JSON.parse(match[2]!) as Record<string, unknown> };
       this.events.push(event);

@@ -449,7 +449,7 @@ describe("CI outputs", () => {
       "server/cloud-send-routine-merge.e2e.test.ts",
       "server/cloud-send-store.e2e.test.ts",
       "server/cloud-send.e2e.test.ts",
-      "server/cloud-sync.e2e.test.ts",
+      "server/cloud-sync",
       "server/cloud-team-asker-owns.e2e.test.ts",
       "server/cloud-team-away.e2e.test.ts",
       "server/cloud-team-bitwarden.e2e.test.ts",
