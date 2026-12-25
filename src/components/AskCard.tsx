@@ -173,7 +173,7 @@ export function AskChoices({ choices, label, onPick, sending = null, picked = []
   tag?: `data-${string}`;
 }) {
   return (
-    <div role={multi ? "group" : "radiogroup"} aria-label={label} onKeyDown={moveChoiceFocus} className="flex flex-col gap-1.5">
+    <div role={multi ? "group" : "radiogroup"} aria-label={label} onKeyDown={moveChoiceFocus} className="flex flex-col gap-1.5 in-data-team-layout:gap-2">
       {choices.map((choice) => {
         const on = picked.includes(choice.label) || sending === choice.label;
         return (
@@ -222,7 +222,7 @@ export function AskReply({ label, placeholder, color, onSend, sending = false, v
   };
   const team = useTeamAnswers(), button = useAskPrimary(color, team ? `${ASK_ICON_SHAPE} touch:size-10` : ASK_ICON_SHAPE);
   return (
-    <form onSubmit={send} className="flex items-end gap-2 rounded-[16px] bg-ink/[0.045] py-1 pe-1 ps-3 ring-[0.5px] ring-ink/[0.14] focus-within:ring-ink/30">
+    <form onSubmit={send} className="flex items-end gap-2 rounded-[16px] bg-ink/[0.045] py-1 pe-1 ps-3 in-data-team-layout:ps-3.5 ring-[0.5px] ring-ink/[0.14] focus-within:ring-ink/30">
       <textarea
         dir="auto"
         rows={1}

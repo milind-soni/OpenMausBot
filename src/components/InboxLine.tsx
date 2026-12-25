@@ -56,14 +56,14 @@ export function InboxCaption({ message, botId }: { message: Message; botId: stri
   const title = once ? item.origin?.title : undefined;
   const link = (words: string, className: string) => origin && (
     <button type="button" onClick={origin.open} aria-label={origin.hint} title={origin.hint}
-      className={cn("min-w-0 truncate rounded px-1 hover:bg-inset hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent", className)}>
+      className={cn("min-w-0 truncate rounded px-1 hover:bg-inset hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent", once && "-mx-1", className)}>
       {words}
     </button>
   );
   return (
     <div data-inbox-line={item.kind} className="-mb-2 flex min-w-0 items-center gap-1.5 pl-0.5 text-[11px] text-ink-tertiary">
       <InboxSender from={item.from} />
-      {title === item.from.name ? link(who, "-mx-1 font-medium text-ink-secondary") : <span className="truncate font-medium text-ink-secondary">{who}</span>}
+      {title === item.from.name ? link(who, "font-medium text-ink-secondary") : <span className="truncate font-medium text-ink-secondary">{who}</span>}
       {item.via && (title === item.via.name ? link(`· ${t("inbox.via", { name: item.via.name })}`, "") : <span className="shrink-0">· {t("inbox.via", { name: item.via.name })}</span>)}
       {origin && title !== item.from.name && title !== item.via?.name && link(`· ${origin.label}`, "")}
     </div>
