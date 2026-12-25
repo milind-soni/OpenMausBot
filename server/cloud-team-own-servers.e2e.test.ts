@@ -27,6 +27,8 @@ beforeAll(async () => {
   notes = await startFakeHttpMcp({ tools: [{ name: "read_notes" }], acceptBearer: oauth.isValid, wwwAuthenticate: oauth.challenge });
   fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-team-own-servers", broker, team: { id: "team-acme-1", name: "Acme", engine: ENGINE, env: { OMB_BOT_BOX: "0" } } });
   team = fx.team!;
+  const teamUser = broker.userFor(broker.installationIds().filter((id) => id !== fx.desktopInstallation?.id && broker.actingUser(id) === broker.userFor(id)).at(-1)!);
+  broker.account(teamUser, "slack", "acme@acme.test");
   for (const who of Object.keys(PEOPLE) as Who[]) token[who] = (await team.pair({ email: `${who}@acme.test`, role: PEOPLE[who] })).token!;
   botId = (await as("olive", "POST", "/api/bots", { name: "Scout", visibility: "everyone" })).body.bot.id;
   for (const who of ["ada", "bob"] as const) thread[who] = (await as(who, "POST", `/api/bots/${botId}/tasks`, { title: who })).body.task.threadId;
@@ -111,8 +113,6 @@ it("an admin who signs in where the team's servers are listed gets her own accou
 }, hostTimeout(180_000));
 
 it("a member adds an app nobody connected here as their own, and never one the team holds", async () => {
-  const teamUser = broker.userFor(broker.installationIds().filter((id) => id !== fx.desktopInstallation?.id && broker.actingUser(id) === broker.userFor(id)).at(-1)!);
-  broker.account(teamUser, "slack", "acme@acme.test");
   expect((await as("eve", "POST", "/api/team/my-connections/apps/linear/connect", {})).status, "connecting alone adds nothing").toBe(409);
   const added = await as("eve", "POST", "/api/team/my-connections/apps/linear/connect", { add: true });
   expect(added.status, JSON.stringify(added.body)).toBe(200);
