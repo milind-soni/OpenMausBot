@@ -13234,5 +13234,19 @@
   "hindsightOffer.title": "让你的机器人拥有长期记忆",
   "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住每次聊天中的要点，让你的机器人从上次停下的地方继续。",
   "hindsightOffer.setUp": "设置",
-  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。"
+  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。",
+  "pdf.closeFind": "关闭查找",
+  "pdf.document": "文档页面",
+  "pdf.find": "在文档中查找",
+  "pdf.fitWidth": "适合宽度",
+  "pdf.matchCount": "第 {current} 项，共 {total} 项",
+  "pdf.nextMatch": "下一个匹配项",
+  "pdf.noMatches": "没有匹配项",
+  "pdf.ofPages": "共 {count} 页",
+  "pdf.page": "页码",
+  "pdf.pageFailed": "无法绘制此页。",
+  "pdf.previousMatch": "上一个匹配项",
+  "pdf.searching": "正在搜索…",
+  "pdf.zoomIn": "放大",
+  "pdf.zoomOut": "缩小"
 }
