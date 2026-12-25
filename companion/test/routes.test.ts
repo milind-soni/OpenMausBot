@@ -1053,3 +1053,14 @@ it("limits paired speech to direct posts and the room audience and send routes",
   expect(allowed("GET", "/api/bots/a/speech")).toBe(false);
   expect(allowed("DELETE", "/api/groups/r/speech")).toBe(false);
 });
+
+it("opens trigger recipes and the owner's automation folders, and nothing beside them", () => {
+  for (const path of ["/api/trigger-recipes", "/api/automation-folders"]) {
+    expect(ask("GET", path, false)?.status).toBe(401);
+    expect(allowed("GET", path)).toBe(true);
+    expect(allowed("POST", path)).toBe(true);
+    expect(allowed("DELETE", path)).toBe(false);
+    expect(allowed("PATCH", path)).toBe(false);
+    expect(allowed("GET", `${path}/x`)).toBe(false);
+  }
+});
