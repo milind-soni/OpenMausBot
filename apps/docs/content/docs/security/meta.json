@@ -1,5 +1,7 @@
 {
-  "title": "Security",
-  "icon": "ShieldCheck",
-  "pages": ["index", "permissions-and-secrets", "analytics"]
+  "title": "Privacy and security",
+  "pages": [
+    "passwords",
+    "analytics"
+  ]
 }

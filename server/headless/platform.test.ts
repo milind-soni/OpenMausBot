@@ -224,12 +224,16 @@ describe("platform keys and refusals", () => {
     refuse = { status: 403, body: { error: "tenant_licence_required", limit: 1, used: 1 } };
     const free = await run(["platform", "provision", "south-sales", "--tenant", "south", "--name", "Sam", "--out", keysFile("s.json")]);
     expect(free.code).toBe(5);
-    expect(free.all).toContain("error: this server allows one tenant without a licence, and it has one");
-    expect(free.all).toContain("hint: to add another tenant, add a licence key that allows more");
+    expect(free.all).toContain("error: this server allows one tenant without an SDK licence, and it has one");
+    expect(free.all).toContain("hint: for more, get the MausBot SDK plan (https://mausbot.com/enterprise). If you have it, its licence is missing or out of date here: https://docs.openmausbot.com/docs/self-hosting/sdk-setup");
     expect(bots.size).toBe(0);
+    refuse = { status: 403, body: { error: "tenant_licence_required", limit: 1, used: 5 } };
+    const lapsed = await run(["platform", "provision", "south-sales", "--tenant", "south", "--name", "Sam", "--out", keysFile("s.json")]);
+    expect(lapsed.all).toContain("error: this server allows one tenant without an SDK licence, and it has 5");
     refuse = { status: 403, body: { error: "tenant_limit", limit: 25, used: 25 } };
     const full = await run(["platform", "provision", "south-sales", "--tenant", "south", "--name", "Sam", "--out", keysFile("s.json")]);
     expect(full.all).toContain("error: this server's licence allows 25 tenants, and 25 already have installations");
+    expect(full.all).toContain("hint: remove a tenant's installations, or ask us for a licence that allows more: https://mausbot.com/enterprise");
   });
 
   it("never deletes a bot whose Bot API could not be switched off again, and says it is left", async () => {

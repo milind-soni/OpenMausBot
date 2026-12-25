@@ -1096,7 +1096,7 @@ a Mac, macOS asks for Accessibility and Screen Recording the first time; on
 Windows there is nothing more. Folders and the terminal are added with
 **Choose what it can use**; the switch turns it off at once, and the menu bar's
 or tray's MausBot item pauses it with your Clouds. See
-`apps/docs/content/docs/computers/lend-to-your-server.mdx`. The server needs nothing turned on:
+`apps/docs/content/docs/self-hosting/this-computer.mdx`. The server needs nothing turned on:
 it takes a computer from its owner's pairings only, and a phone code or another
 person's pairing is never asked. Set `features.sharedComputers` to `false` in the
 server's config to turn this off, or to `true` to let every paired session lend

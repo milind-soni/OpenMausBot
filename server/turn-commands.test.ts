@@ -16,6 +16,15 @@ describe("commands that start a turn of their own", () => {
     expect(expandTurnCommand("[From Ada]\n/setup my inbox", "/setup my inbox", false)).toBe("[From Ada]\nSet yourself up for this job: my inbox");
   });
 
+  it("keeps a note that follows a queued command out of its request, whatever step the note names", () => {
+    const note = '[OpenMausBot: your step "Bash: cat /swarm X" had run for 60 s]';
+    for (const lead of ["", "Quoted: /swarm X\nCurrent message:\n"]) {
+      const text = expandTurnCommand(`${lead}/swarm X\n\n${note}`, "/swarm X", false);
+      expect(text.startsWith(`${lead}The person used /swarm for this request: X\n\nCall the swarm tool`)).toBe(true);
+      expect(text.endsWith(`\n\n${note}`)).toBe(true);
+    }
+  });
+
   it("leaves text alone when the person's own line is no command", () => {
     expect(expandTurnCommand("Report:\n/swarm X", undefined, true)).toBe("Report:\n/swarm X");
     expect(expandTurnCommand("Report:\n/swarm X", "what is this?", true)).toBe("Report:\n/swarm X");
