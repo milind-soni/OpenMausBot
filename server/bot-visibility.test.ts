@@ -208,6 +208,16 @@ describe("live frames for a member", () => {
   });
   const seen = (): StreamSeen => ({ bots: new Set(["pub", "corp"]), groups: new Set(["room-pub"]) });
 
+  it("filters extra bots in live schedules without changing the saved targets", () => {
+    const routine = { id: "r", botId: "pub", botIds: ["pub", "hr"] };
+    const frame = { kind: "routine", routine };
+    expect(frameForMember(frame, context(new VisibleSet(bots, groups, BOB)), seen())).toEqual({
+      kind: "routine", routine: { ...routine, botIds: ["pub"], readOnly: true },
+    });
+    expect(frameForMember(frame, context(new VisibleSet(bots, groups, ADA)), seen())).toBe(frame);
+    expect(routine.botIds).toEqual(["pub", "hr"]);
+  });
+
   it("drops every frame about a hidden bot, thread or room", () => {
     const bob = new VisibleSet(bots, groups, BOB);
     const ctx = context(bob);
@@ -233,6 +243,16 @@ describe("live frames for a member", () => {
       { kind: "future-kind", threadId: "t-hr" },
     ];
     for (const frame of hidden) expect(frameForMember(frame, ctx, seen()), JSON.stringify(frame)).toBeUndefined();
+  });
+
+  it("never sends a member a frame about the workspace's MCP servers", () => {
+    const open = new VisibleSet(bots.map(({ visibility: _v, ...bot }) => bot), groups, BOB);
+    expect(open.everything).toBe(true);
+    expect(frameForMember({ kind: "mcp.changed" }, context(open), seen())).toBeUndefined();
+    expect(frameForMember({ kind: "mcp.changed" }, context(new VisibleSet(bots, groups, BOB)), seen())).toBeUndefined();
+    expect(frameForMember({ kind: "mcp.changed" }, context(new VisibleSet(bots, groups, ADA)), seen())).toBeUndefined();
+    const admin = context(new VisibleSet(bots, groups, BEN_ADMIN, undefined, { of: () => undefined, person: "p_benbenbenbenbenbenben1" }));
+    expect(frameForMember({ kind: "mcp.changed" }, admin, seen())).toEqual({ kind: "mcp.changed" });
   });
 
   it("passes visible frames through untouched and narrows the lists", () => {
@@ -263,6 +283,15 @@ describe("live frames for a member", () => {
       { kind: "board.item", threadId: "t-room-pub", item: null },
       { kind: "board.item", groupId: "room-pub", item: null },
     ]) expect(frameForMember(frame, ctx, seen()), JSON.stringify(frame)).toBeUndefined();
+  });
+
+  it("sends a pinned widget only to someone who sees both its bot and its chat", () => {
+    const ctx = context(new VisibleSet(bots, groups, BOB));
+    const shown = { kind: "home-widget", widget: { id: "hwabcdef12", botId: "pub", threadId: "t-pub-2" } };
+    expect(frameForMember(shown, ctx, seen())).toBe(shown);
+    for (const widget of [{ botId: "hr", threadId: "t-hr" }, { botId: "pub", threadId: "t-hr" }, { threadId: "t-pub-2" }]) {
+      expect(frameForMember({ kind: "home-widget", widget }, ctx, seen()), JSON.stringify(widget)).toBeUndefined();
+    }
   });
 
   it("withdraws a bot once when it becomes hidden, and sends it whole when it appears", () => {
@@ -538,5 +567,12 @@ describe("a Team Cloud's audiences", () => {
   it("a bot's reorder is no bot's route", () => {
     expect(pathSubject("/api/bots/order")).toBeNull();
     expect(pathSubject("/api/bots/order-1/tasks")).toEqual({ kind: "bot", id: "order-1" });
+  });
+
+  it("copying app access to several bots is no bot's route, and nothing else under that word goes unchecked", () => {
+    expect(pathSubject("/api/bots/access/bulk-apply")).toBeNull();
+    expect(pathSubject("/api/bots/access/bulk-undo")).toBeNull();
+    for (const path of ["/api/bots/access", "/api/bots/access/messages", "/api/bots/access/bulk-apply/x"]) expect(pathSubject(path), path).toEqual({ kind: "bot", id: "access" });
+    expect(pathSubject("/api/bots/order/messages")).toEqual({ kind: "bot", id: "order" });
   });
 });

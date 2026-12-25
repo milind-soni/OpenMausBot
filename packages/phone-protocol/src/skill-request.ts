@@ -67,6 +67,8 @@ export interface SkillRequestCardData {
   allBots?: true;
   /** A Chief of Staff's change to its teammates' skills: every one listed is turned on or off together. */
   teammates?: TeammateSkillChange[];
+  /** A background review proposed this change after the turn ended. No turn awaits its decision. */
+  postTurnReview?: true;
   /** Set once the decision has been handed back to the turn that parked on this card. */
   resumed?: boolean;
 }

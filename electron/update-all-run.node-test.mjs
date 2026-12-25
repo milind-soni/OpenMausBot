@@ -389,7 +389,7 @@ function holdAt(busy) {
     if (running > 0) return Response.json({ held: false, busy: running }, { status: 409 });
     if (!hold.by) hold.taken += 1;
     hold.by = body.by;
-    return Response.json({ held: true, until: 0 });
+    return Response.json({ held: true, until: 1_600_000 });
   };
   return hold;
 }
@@ -441,7 +441,7 @@ test("this app installs only under its own server's hold, and lets it go when th
   const hold = holdAt(() => 0);
   const w = world({ "127.0.0.1:29270": { ...CALM_HERE, hold: hold.handle } });
   const app = fakeApp();
-  app.install = () => { assert.equal(hold.by, "update-all"); app.events.push("install"); app.set({ status: "downloaded" }); };
+  app.install = (until) => { assert.equal(until, 1_600_000); assert.equal(hold.by, "update-all"); app.events.push("install"); app.set({ status: "downloaded" }); };
   const { run, finished } = runner(w, app);
   run.start({ servers: [], withApp: true, here: "http://127.0.0.1:29270" });
   const end = await finished();
@@ -583,4 +583,13 @@ test("Retry on a server that now says it is up to date settles it by reading its
   run.retry("vps", { origin: "https://vps.example.com", current: true });
   const end = await finished();
   assert.deepEqual({ phase: end.rows.vps.phase, version: end.rows.vps.version }, { phase: "done", version: "0.1.175" });
+});
+
+test("Update all refuses an expired restart hold for this computer", async () => {
+  const w = world({ "127.0.0.1:29270": { ...CALM_HERE, hold: () => Response.json({ held: true, until: 999999 }) } });
+  const app = fakeApp();
+  const { run, finished } = runner(w, app);
+  run.start({ servers: [], withApp: true });
+  assert.equal((await finished()).rows.app.failure.why, "chats");
+  assert.deepEqual(app.events, []);
 });

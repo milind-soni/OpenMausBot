@@ -182,7 +182,7 @@ describe("what a limited turn's engine is given", () => {
       const [method, path] = memory.split(" ") as [string, string];
       expect(linkRouteRefused(method, path), memory).toBe(true);
     }
-    for (const kept of ["POST /api/internal/coordinate-bots", "GET /api/internal/assignment-status", "GET /api/internal/session-search", "POST /api/internal/connectors/mcp", "POST /api/internal/email/mcp"]) {
+    for (const kept of ["POST /api/internal/coordinate-bots", "GET /api/internal/assignment-status", "GET /api/internal/session-search", "POST /api/internal/connectors/mcp", "POST /api/internal/email/mcp", "POST /api/internal/icloudcalendar/mcp"]) {
       const [method, path] = kept.split(" ") as [string, string];
       expect(linkRouteRefused(method, path), kept).toBe(false);
     }

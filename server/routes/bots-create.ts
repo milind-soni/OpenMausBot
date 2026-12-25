@@ -7,7 +7,8 @@ import { validateBotCwd } from "../bot-cwd.ts";
 import { parseBotProfilePatch } from "../bot-profile.ts";
 import { parseVisibility } from "../bot-visibility.ts";
 import type { createCloudRoutineAuthors } from "../cloud-lending.ts";
-import type { AppConfig } from "../config.ts";
+import { DATA_DIR, type AppConfig } from "../config.ts";
+import { recordMade } from "../cloud-copy-made.ts";
 import type { ModelSelection } from "../contracts.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
 import { MAX_MCP_SERVERS_TOTAL, mcpServerNameError } from "../mcp-registry.ts";
@@ -121,8 +122,15 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       }
       // A bot arriving by a move (bot-moves.ts) is made held, hidden and taking no turn, so it is never live here beside
       // the place it comes from, not even until the move holds it.
-      const { arriving: askedArrival, ...unmarked } = body as Record<string, unknown>;
+      const { arriving: askedArrival, copied: askedCopy, ...unmarked } = body as Record<string, unknown>;
       body = unmarked;
+      // A bot a copy makes (Copy to My Cloud) starts archived and asking before it acts, never wider than the computer's,
+      // until the copy fills it; what it was made with is kept for that copy (cloud-copy-made.ts).
+      const copied = askedCopy === true && auth.kind === "session" && auth.scopes.includes("admin");
+      if (copied) {
+        const settings = unmarked.settings && typeof unmarked.settings === "object" && !Array.isArray(unmarked.settings) ? unmarked.settings : {};
+        body = { ...unmarked, useDefaults: false, settings: { ...settings, approvalMode: "ask" } };
+      }
       let arriving: z.infer<typeof arrivingSchema> | null = null;
       if (askedArrival !== undefined) {
         if (!deps.movesIn?.(auth)) return json(res, 403, { error: "forbidden: only a move makes a bot that arrives" });
@@ -258,6 +266,7 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
           voiceNoteEveryReply: ordinary.voiceNoteEveryReply ?? undefined,
           autoApprove: ordinary.approvalMode === "auto",
           ...(arriving ? { movedTo: arrivalMark(arriving.team, Date.now()), hidden: true } : {}),
+          ...(copied ? { hidden: true } : {}),
         } as Partial<BotRecord>);
       } });
       const createdRoutines: Array<{ id: string; enabled: boolean }> = [];
@@ -300,6 +309,7 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       }
       // Creation is complete: activation errors must not invite a duplicate retry or delete a bot whose routine may have run.
       const warnings: string[] = [];
+      if (copied) { try { recordMade(DATA_DIR, store.bot(bot.id) ?? bot); } catch { warnings.push("Bot created; what it was made with was not kept."); } }
       if (settings.chiefOfStaff) {
         try {
           store.patchBot(bot.id, { managedSections: settings.managedSections ?? [] });

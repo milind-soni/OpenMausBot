@@ -32,6 +32,7 @@ const CONTROL_LEASE = /^[A-Za-z0-9_-]{16,120}$/;
 const CONTROL_CHECK_MS = 3_000;
 const SESSION_TTL_MS = 8 * 60 * 60_000;
 const MAX_SESSIONS = 64;
+const LEASE_PREFACE_BYTES = 64 * 1024;
 
 function safeLoopbackViewer(raw: unknown): URL | null {
   if (typeof raw !== "string") return null;
@@ -132,12 +133,12 @@ export class CompanionViewerRelay {
     this.#checkMs = options.checkIntervalMs ?? CONTROL_CHECK_MS;
   }
 
-  #prune(): void {
+  #prune(reservedSlots = 0): void {
     const now = Date.now();
     for (const session of this.#sessions.values()) {
       if (session.expiresAt <= now) this.#remove(session);
     }
-    while (this.#sessions.size >= MAX_SESSIONS) {
+    while (this.#sessions.size + reservedSlots > MAX_SESSIONS) {
       const oldest = this.#sessions.values().next().value as ViewerSession | undefined;
       if (!oldest) break;
       this.#remove(oldest);
@@ -196,8 +197,8 @@ export class CompanionViewerRelay {
       throw new Error("a Local VM viewer needs a control lease");
     }
 
-    this.#prune();
     this.close(deviceId, botId);
+    this.#prune(1);
     const id = randomBytes(24).toString("base64url");
     const session: ViewerSession = {
       id,
@@ -314,9 +315,21 @@ export class CompanionViewerRelay {
     if (!session.leaseHolds) return this.#pipe(resolved, socket, head, headers);
 
     // The lease may have lapsed while no socket was open to check it. Reading meanwhile is what shows a hang-up.
-    const early = [head];
-    const keep = (chunk: Buffer) => early.push(chunk);
+    const early: Buffer[] = [];
+    let kept = 0;
     const hangUp = () => socket.destroy();
+    const keep = (chunk: Buffer) => {
+      kept += chunk.length;
+      if (kept > LEASE_PREFACE_BYTES) {
+        early.length = 0;
+        socket.off("data", keep).off("end", hangUp);
+        socket.destroy();
+        return false;
+      }
+      early.push(chunk);
+      return true;
+    };
+    if (!keep(head)) return;
     socket.on("data", keep).once("end", hangUp);
     void session.leaseHolds().then((owned) => {
       socket.off("data", keep).off("end", hangUp).pause();
@@ -355,7 +368,8 @@ export class CompanionViewerRelay {
       };
       socket.on("error", teardown);
       remote.on("error", teardown);
-      socket.once("close", release);
+      // A phone that stopped reading has left `remote` paused, so nothing else would end it.
+      socket.once("close", () => { release(); remote.destroy(); });
       remote.once("close", release);
       if (head.length) remote.write(head);
       if (remoteHead.length) socket.write(remoteHead);

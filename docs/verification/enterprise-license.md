@@ -10,7 +10,9 @@
 - From 30 days before a key expires: `expiresInDays` on `/api/edition`, a
   warning in the startup log, and a banner in Settings for admins. The dates
   reach admin sessions only: a member's `/api/edition` and config leave out
-  `expiresInDays`, `graceEndsAt` and the notice.
+  `expiresInDays`, `graceEndsAt` and the notice. While a licence renews itself
+  on time, the log warning and the banner stay away
+  (`enterprise/server/renewal-warning.test.ts`).
 - For 14 days after it expires the entitlements keep working, with a notice,
   `graceEndsAt` on `/api/edition`, and a banner saying until when. Then they
   stop, without a restart. The key format and signature check are unchanged.

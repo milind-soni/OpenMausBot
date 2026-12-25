@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isConversational, splitConversationalReply } from "./reply-style.ts";
+import { isConversational, splitConversationalReply, splitConversationalReplyParts } from "./reply-style.ts";
 
 describe("splitConversationalReply", () => {
   it("splits short paragraphs into separate messages", () => {
@@ -34,6 +34,14 @@ describe("splitConversationalReply", () => {
 
   it("keeps the indentation of an indented code block", () => {
     expect(splitConversationalReply("Run this:\n\n    npm test\n\nDone?")).toEqual(["Run this:", "    npm test", "Done?"]);
+  });
+
+  it("gives each part's start in the reply, so the part's own text is the reply's text from there", () => {
+    const text = "Here is the chart.  \n\n\n![Chart](file:///work/chart.png)\n\n- first\n\n\n- second\n";
+    const parts = splitConversationalReplyParts(text);
+    expect(parts.map((part) => part.text)).toEqual(splitConversationalReply(text));
+    for (const part of parts) expect(text.slice(part.start, part.start + part.text.length)).toBe(part.text);
+    expect(parts[1]).toEqual({ text: "![Chart](file:///work/chart.png)", start: text.indexOf("![Chart]") });
   });
 
   it("returns nothing for blank text", () => {

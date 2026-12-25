@@ -22,8 +22,8 @@ describe("Plan usage presentation", () => {
       }],
     };
     const html = renderToStaticMarkup(createElement(PlanUsage));
-    expect(html).toContain("68% left");
-    expect(html).toContain("70% used");
+    expect(html).toContain("32% used · 68% left");
+    expect(html).toContain("70% used · 30% left");
     expect(html).toContain("Not reported by this plan");
     expect(html).not.toContain("100% left");
     expect(html).toContain('aria-valuenow="32"');
@@ -43,7 +43,7 @@ describe("Plan usage presentation", () => {
     };
     const html = renderToStaticMarkup(createElement(PlanUsage));
     expect(html).toContain("Monthly spend");
-    expect(html).toContain("9% used");
+    expect(html).toContain("9% used · 91% left");
     expect(html).toContain("$46.31 of $500.00 spent");
     expect(html).toContain('aria-valuenow="9"');
   });
@@ -56,6 +56,22 @@ describe("Plan usage presentation", () => {
     } finally {
       setLocale("en");
     }
+  });
+
+  it("uses a single reported percentage and leaves a missing pair unreported", () => {
+    fixture.report = {
+      providers: [{
+        id: "fixture", name: "Fixture provider", driver: "claude", plan: null, ok: true, error: null,
+        weekly: { available: true, remainingPercent: null, usedPercent: null, resetsAt: null },
+        fiveHour: { available: true, remainingPercent: null, usedPercent: 40, resetsAt: null }, extra: [],
+      }],
+    };
+    const html = renderToStaticMarkup(createElement(PlanUsage));
+    expect(html).toContain("40% used · 60% left");
+    expect(html).toContain('stroke-dasharray="60 100"');
+    expect(html).toContain("Not reported by this plan");
+    expect(html).not.toContain('data-plan-ring="weekly"');
+    expect(html).not.toContain("<time");
   });
 
   it("shows an account error without inventing zero usage", () => {

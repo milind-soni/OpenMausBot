@@ -1,6 +1,7 @@
 // Which Chrome the bots' browser runs. The person's installed Google Chrome comes first, unless an organization manages it:
-// its policies can switch off remote debugging or force extensions in. Then Chrome for Testing, pinned and downloaded once.
-// A machine with neither keeps the engine's own browser, and that stays its choice; nothing switches browsers mid-session.
+// its policies can switch off remote debugging or force extensions in. Then Chrome for Testing, pinned and downloaded once,
+// or Microsoft Edge on Windows where no Chrome for Testing is pinned. A machine with none keeps the engine's own browser,
+// and that stays its choice; nothing switches browsers mid-session.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -43,8 +44,16 @@ export interface ChromeEngine {
 
 const MAC_CHROME_BINARY = "Contents/MacOS/Google Chrome";
 const MAC_POLICIES = "/Library/Managed Preferences";
-const WINDOWS_POLICIES = "HKLM\\SOFTWARE\\Policies\\Google\\Chrome";
+const WINDOWS_POLICIES = [
+  "HKLM\\SOFTWARE\\Policies\\Google\\Chrome",
+  "HKCU\\SOFTWARE\\Policies\\Google\\Chrome",
+];
 const WINDOWS_APP_PATHS = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe";
+const WINDOWS_EDGE_APP_PATHS = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\msedge.exe";
+const WINDOWS_EDGE_POLICIES = [
+  "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
+  "HKCU\\SOFTWARE\\Policies\\Microsoft\\Edge",
+];
 const LINUX_CHROME = "/opt/google/chrome/chrome";
 const LINUX_POLICIES = "/etc/opt/chrome/policies/managed";
 const AGENT_BROWSER_LAYOUTS: Partial<Record<NodeJS.Platform, string>> = {
@@ -81,14 +90,30 @@ export function installedGoogleChrome(host: ChromeHost): string | null {
   return candidates.find((candidate) => host.exists(candidate)) ?? null;
 }
 
-/** Machine policies only: a managed machine runs Chrome for Testing in profiles of OMB's own instead. */
+/** Microsoft Edge ships with Windows 10/11 and speaks CDP headless like Chrome, avoiding the console headless shell when Google Chrome is absent or policy-managed. */
+export function installedMicrosoftEdge(host: ChromeHost): string | null {
+  // An organization's Edge policies can switch off remote debugging or force extensions in, as Chrome's can.
+  if (host.platform !== "win32" || WINDOWS_EDGE_POLICIES.some((key) => host.registryKeyExists(key))) return null;
+  const { join } = paths(host.platform);
+  const candidates: string[] = [];
+  for (const hive of ["HKLM", "HKCU"]) {
+    const registered = host.registryValue(`${hive}\\${WINDOWS_EDGE_APP_PATHS}`);
+    if (registered) candidates.push(registered.replace(/^"|"$/gu, ""));
+  }
+  for (const root of [host.env["ProgramFiles(x86)"], host.env.ProgramFiles, host.env.LOCALAPPDATA]) {
+    if (root) candidates.push(join(root, "Microsoft", "Edge", "Application", "msedge.exe"));
+  }
+  return candidates.find((candidate) => host.exists(candidate)) ?? null;
+}
+
+/** Machine and user policies: a managed machine skips Google Chrome in favor of Chrome for Testing or Edge. */
 export function chromePolicyManaged(host: ChromeHost): boolean {
   const { basename, join } = paths(host.platform);
   if (host.platform === "darwin") {
     const user = host.env.USER || basename(host.home);
     return host.exists(join(MAC_POLICIES, "com.google.Chrome.plist")) || host.exists(join(MAC_POLICIES, user, "com.google.Chrome.plist"));
   }
-  if (host.platform === "win32") return host.registryKeyExists(WINDOWS_POLICIES);
+  if (host.platform === "win32") return WINDOWS_POLICIES.some((key) => host.registryKeyExists(key));
   if (host.platform === "linux") return host.list(LINUX_POLICIES).some((name) => name.endsWith(".json"));
   return false;
 }
@@ -154,6 +179,10 @@ export function resolveChromePlan(host: ChromeHost, engine: ChromeEngine | null,
     if (host.exists(executable)) return { kind: "chrome", chrome: { path: executable, source: "downloaded" }, fallback: null };
     if (platform === "linux" && !options.downloading && engineFindsLinuxBrowser(host)) return { kind: "legacy", reason: "agent-browser found a browser on this server" };
     return { kind: "download", pin };
+  }
+  if (platform === "win32") {
+    const edge = installedMicrosoftEdge(host);
+    if (edge) return { kind: "chrome", chrome: { path: edge, source: "installed" }, fallback: null };
   }
   return installed ? { kind: "legacy", reason: "Google Chrome here is managed by an organization" } : { kind: "legacy", reason: "no Chrome is installed and none is pinned for this platform", noChrome: true };
 }

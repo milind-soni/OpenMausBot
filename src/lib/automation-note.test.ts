@@ -5,7 +5,7 @@ import type { Bot, Message } from "@/state/store";
 import { continueNote, retryNote, startPrompt } from "../../server/routine-recovery";
 import { composeExecutionPrompt } from "../../server/routine-execution";
 import { createWaitHost } from "../../server/wait-host";
-import { automationNote, automationNoteTitle, knownWaits, lastRequests } from "./automation-note";
+import { automationNote, automationNoteTitle, knownWaits, lastRequests, redoTurn } from "./automation-note";
 import { setLocale } from "./i18n";
 import { unreadContextMessage } from "./unread-context";
 import { firstUnreadMessageId } from "./unread-divider";
@@ -126,6 +126,16 @@ describe("automationNote", () => {
     const later = typed("Thanks", { id: "later" }), liked = typed("👍", { id: "liked", reaction: "👍" } as Partial<Message>);
     expect(lastRequests([asked, wait, reply, later, liked])).toEqual({ answered: liked, typed: later });
     expect(lastRequests([reply])).toEqual({ answered: undefined, typed: undefined });
+  });
+
+  it("offers Redo for the latest step only while its own request is the newest user line, a peer's included", () => {
+    const asked = typed("Write the report", { id: "asked" });
+    const step = { id: "step", role: "bot", kind: "digest", at: 2, turnId: "t1", requestMessageId: "asked" } as Message;
+    const peer = typed("[From Ask doubts · bot · information only] The numbers changed", { id: "peer", peerAsk: { name: "Ask doubts" } } as Partial<Message>);
+    expect(redoTurn([asked, step])).toBe("t1");
+    expect(redoTurn([asked, step, peer])).toBeUndefined();
+    expect(redoTurn([asked, step, typed("Shorter please", { id: "later" })])).toBeUndefined();
+    expect(redoTurn([asked])).toBeUndefined();
   });
 
   it("is no bubble of the person's, no line they wrote, and previews in the app's words", () => {

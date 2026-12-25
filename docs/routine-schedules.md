@@ -114,11 +114,15 @@ use an appropriate event/webhook workflow instead of a fake weekly schedule.
   routines. There is no external always-on scheduling service: the schedule
   runs inside the app on your computer — it is not Grok's or anyone's cloud —
   so a sleeping computer or a quit app runs nothing, and the app cannot wake
-  a sleeping Mac. The desktop app does the one thing it can: while plugged
-  in, it keeps the computer from idle-sleeping for the hour before a due
-  routine and while one runs (Automations → *Keep this computer awake for
-  routines*, on by default; a closed lid still sleeps). For true 24/7, run
-  OpenMausBot on a VPS — see [deploy-vps.md](deploy-vps.md).
+  a sleeping Mac. The desktop app does the one thing it can: it keeps the
+  computer from idle-sleeping while a bot works, plugged in or on battery,
+  and lets go about a minute after; while plugged in, also for the hour
+  before a due routine and while a due run's cloud computer wakes
+  (Automations → *Keep this computer awake while bots work and for scheduled
+  automations*, on by default). A closed lid still sleeps, a bot waiting for
+  an answer holds nothing, and some Windows laptops on battery still sleep a
+  few minutes after their usual time. For true 24/7, run OpenMausBot on a VPS
+  — see [deploy-vps.md](deploy-vps.md).
 - Catching up after downtime (the app closed, the computer asleep, a Cloud
   home off or restarting): for each routine, the newest occurrence that came
   due meanwhile runs late, if it is no more than 12 hours past its time, and
@@ -136,6 +140,15 @@ use an appropriate event/webhook workflow instead of a fake weekly schedule.
   run's start (a pass ended after the run came due), the row says that
   instead ("…because the scheduler was held up starting another run") and the
   occurrences passed over are not counted as missed in the health report.
+  **Missed while offline** (the routine's editor, under *Stop a run after*):
+  *Run once when back online* is the default and is what is described above.
+  *Skip missed runs* runs none of them: every occurrence that came due while
+  nothing could start it closes on one Missed row that is shown as already
+  seen, and the routine waits for its next scheduled time. With *Run once
+  when back online* you can also choose how late the newest one may still be
+  (30 minutes to 7 days; 12 hours when left unset). A routine with checks
+  always runs its one check however late it is found, and a "when my limit
+  resets" routine ignores this setting.
   Queued/running/waiting work for the same cron routine does not accumulate
   overlapping copies (a run is waiting while teammates still owe it results on
   the job runtime, docs/runtime-contract.md §9).

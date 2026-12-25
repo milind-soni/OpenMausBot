@@ -38,7 +38,7 @@ export interface Place {
 
 /** The two places main lists today, as places. */
 export function placeOfHome(home: BotHome): Place {
-  return home === "cloud" ? { key: "cloud", kind: "my-cloud", label: t("cloudSetup.myCloud") } : { key: "computer", kind: "this-computer", label: t("place.local") };
+  return home === "cloud" ? { key: "cloud", kind: "my-cloud", label: t("cloudSetup.myCloud") } : { key: "computer", kind: "this-computer", label: t("rail.thisComputer") };
 }
 
 /** A bot's key in a list that holds several places: ids are unique only within one. */

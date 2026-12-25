@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { baseDomain, discoverMailServers, parseAutoconfig, smtpBeside, type DiscoverDeps } from "./discover.ts";
+import { baseDomain, discoverMailServers, liveDiscoverDeps, parseAutoconfig, smtpBeside, type DiscoverDeps } from "./discover.ts";
 
 const AUTOCONFIG = `<?xml version="1.0"?><clientConfig version="1.1"><emailProvider id="x">
   <incomingServer type="pop3"><hostname>pop.example.com</hostname><port>995</port><socketType>SSL</socketType></incomingServer>
@@ -123,5 +123,77 @@ describe("where a mailbox's servers are", () => {
     expect(baseDomain("mx3.mail.example.co.uk.")).toBe("example.co.uk");
     expect(baseDomain("mx1.world4you.com")).toBe("world4you.com");
     expect(baseDomain("mail.provider.at")).toBe("provider.at");
+  });
+});
+
+describe("liveDiscoverDeps().fetchText", () => {
+  const MAX_BODY = 256 * 1024;
+
+  it("rejects non-https or disallowed URLs without fetching", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    const httpDeps = liveDiscoverDeps(async () => true, fetchMock);
+    expect(await httpDeps.fetchText("http://autoconfig.example.com/mail/config-v1.1.xml")).toBeNull();
+
+    const blockedDeps = liveDiscoverDeps(async () => false, fetchMock);
+    expect(await blockedDeps.fetchText("https://autoconfig.example.com/mail/config-v1.1.xml")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("cancels the body and returns null on non-ok HTTP status", async () => {
+    const cancel = vi.fn(async () => {});
+    const stream = new ReadableStream<Uint8Array>({ cancel });
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(stream, { status: 404 }));
+    const result = await liveDiscoverDeps(async () => true, fetchMock).fetchText("https://autoconfig.example.com/mail/config-v1.1.xml");
+    expect(result).toBeNull();
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects oversized Content-Length before pulling any stream chunks", async () => {
+    const pull = vi.fn();
+    const cancel = vi.fn(async () => {});
+    const stream = new ReadableStream<Uint8Array>({ pull, cancel }, { highWaterMark: 0 });
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(stream, {
+      status: 200,
+      headers: { "content-length": String(MAX_BODY + 1) },
+    }));
+    const result = await liveDiscoverDeps(async () => true, fetchMock).fetchText("https://autoconfig.example.com/mail/config-v1.1.xml");
+    expect(result).toBeNull();
+    expect(pull).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops streaming and cancels as soon as chunked bytes exceed the cap", async () => {
+    let pulled = 0;
+    const cancel = vi.fn(async () => {});
+    const chunk = new Uint8Array(128 * 1024).fill(0x61);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(pulled <= 2 ? chunk : new Uint8Array(16).fill(0x62));
+      },
+      cancel,
+    }, { highWaterMark: 0 });
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(stream, { status: 200 }));
+    const result = await liveDiscoverDeps(async () => true, fetchMock).fetchText("https://autoconfig.example.com/mail/config-v1.1.xml");
+    expect(result).toBeNull();
+    expect(pulled).toBe(3);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("decodes streamed UTF-8 chunks up to the 256 KiB cap, including split multi-byte characters", async () => {
+    const multiByte = Buffer.from("é", "utf8");
+    const prefix = Buffer.alloc(MAX_BODY - multiByte.byteLength, 0x78);
+    const full = Buffer.concat([prefix, multiByte]);
+    const splitAt = full.byteLength - 1;
+    const chunks = [full.subarray(0, splitAt), full.subarray(splitAt)];
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(stream, { status: 200 }));
+    const result = await liveDiscoverDeps(async () => true, fetchMock).fetchText("https://autoconfig.example.com/mail/config-v1.1.xml");
+    expect(result).toBe(full.toString("utf8"));
   });
 });

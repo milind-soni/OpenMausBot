@@ -18,7 +18,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 
 import { rankSkills } from "../shared/skill-fit.ts";
-import { isSkillName } from "../shared/skill-md.ts";
+import { disableModelInvocationFromSkillMd, isSkillName } from "../shared/skill-md.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import { directoryEntryState, entryExistsWithoutFollowing } from "./skill-storage.ts";
@@ -346,6 +346,7 @@ export interface ImportedSkillView {
   /** Its folder, which native skill folders link to. */
   folder: string;
   file: string;
+  disableModelInvocation?: true;
 }
 
 function enabledFor(name: string, entry: ImportedSkillEntry, choices: Choices): boolean {
@@ -382,7 +383,9 @@ export function importedSkillsFor(botId: string, shadowed: ReadonlySet<string>, 
     const entry = index[name]!;
     if (!enabledFor(name, entry, choices) || loadedInPlace(entry, native) || !importedSkillIntact(name, entry)) return [];
     const folder = join(IMPORTED_SKILLS_DIR, name);
-    return [{ name, description: entry.description, folder, file: join(folder, "SKILL.md") }];
+    const file = join(folder, "SKILL.md");
+    const disableModelInvocation = disableModelInvocationFromSkillMd(readFileNoFollow(file)?.toString("utf8") ?? null);
+    return [{ name, description: entry.description, folder, file, ...(disableModelInvocation ? { disableModelInvocation } : {}) }];
   });
 }
 
@@ -401,13 +404,15 @@ export function importedSkillListings(botId: string, shadowed: ReadonlySet<strin
     const entry = index[name]!;
     const intact = importedSkillIntact(name, entry);
     const enabled = intact && enabledFor(name, entry, choices);
+    const file = join(IMPORTED_SKILLS_DIR, name, "SKILL.md");
+    const disableModelInvocation = intact ? disableModelInvocationFromSkillMd(readFileNoFollow(file)?.toString("utf8") ?? null) : undefined;
     return {
       name,
       description: entry.description,
       enabled,
       listed: false,
       sourceGone: sourceFolderGone(entry),
-      ...(enabled ? { file: join(IMPORTED_SKILLS_DIR, name, "SKILL.md") } : {}),
+      ...(enabled ? { file } : {}),
       editable: false,
       source: entry.label,
       sha256: entry.sha256,
@@ -417,6 +422,7 @@ export function importedSkillListings(botId: string, shadowed: ReadonlySet<strin
       warnings: intact ? entry.warnings : [...entry.warnings, IMPORTED_CHANGED_WARNING],
       skippedFiles: [],
       origin: "imported" as const,
+      ...(disableModelInvocation ? { disableModelInvocation } : {}),
     };
   });
   const listed = new Set(listedImportedSkills(botId, listings.filter((skill) => skill.enabled), about).map((skill) => skill.name));
@@ -506,10 +512,11 @@ export interface SkillTurnEngine {
 }
 
 /** The skill folders a turn's engine loads in place: ~/.claude/skills for Claude Code with "Also use my Claude Code
- * skills" (or OMB_CLAUDE_INHERIT_USER_CONFIG); for Codex, its user and admin scopes. */
+ * skills" (or OMB_CLAUDE_INHERIT_USER_CONFIG); for Codex, its user and admin scopes; for Antigravity, the cross-tool
+ * ~/.agents/skills each bot's child links into a home of its own. */
 export function nativeSkillFolders(
   engine: SkillTurnEngine | undefined,
-  options: { claudeUserSkills: boolean; home?: string; env?: Record<string, string | undefined> },
+  options: { claudeUserSkills: boolean; codexUserSkills?: boolean; home?: string; env?: Record<string, string | undefined> },
 ): string[] {
   if (!engine) return [];
   const env = { ...(options.env ?? process.env), ...engine.environment };
@@ -525,16 +532,30 @@ export function nativeSkillFolders(
       return [];
     }
   }
-  if (engine.driverKind === "codex") return codexSkillRoots(home, env.CODEX_HOME);
+  if (engine.driverKind === "antigravityAgent") return [join(home, ".agents", "skills")];
+  if (engine.driverKind === "codex") {
+    if (options.codexUserSkills === false) return codexAdminSkillRoots();
+    return codexSkillRoots(home, env.CODEX_HOME);
+  }
   return [];
 }
 
-/** The folders codex-cli (0.163.0–0.167.0) loads user and admin skills from, in its own order: $CODEX_HOME/skills (a
- * ChatGPT-plan instance links the person's into its own home), ~/.agents/skills and /etc/codex/skills. It also reads
+/** Personal Codex skill folders: $CODEX_HOME/skills (a ChatGPT-plan instance links the person's into its own home) and
+ * ~/.agents/skills. */
+export function codexPersonalSkillRoots(home: string, codexHome: string | undefined): string[] {
+  const own = codexHome && isAbsolute(codexHome) ? codexHome : join(home, ".codex");
+  return [join(own, "skills"), join(home, ".agents", "skills")];
+}
+
+/** Machine-level Codex skills an administrator installs for every user. */
+export function codexAdminSkillRoots(): string[] {
+  return process.platform === "win32" ? [] : ["/etc/codex/skills"];
+}
+
+/** The folders codex-cli (0.163.0–0.167.0) loads user and admin skills from, in its own order. It also reads
  * `.agents/skills` from the turn's folder up to the repository root, where OpenMausBot links a bot's granted skills. */
 export function codexSkillRoots(home: string, codexHome: string | undefined): string[] {
-  const own = codexHome && isAbsolute(codexHome) ? codexHome : join(home, ".codex");
-  return [join(own, "skills"), join(home, ".agents", "skills"), ...(process.platform === "win32" ? [] : ["/etc/codex/skills"])];
+  return [...codexPersonalSkillRoots(home, codexHome), ...codexAdminSkillRoots()];
 }
 
 /** One source's part of a turn's skills index, with a budget of its own so one source never pushes another out. `more`

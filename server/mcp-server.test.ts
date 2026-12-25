@@ -533,6 +533,9 @@ describe("MCP tool execution", () => {
     expect(result.instances[0]).not.toHaveProperty("cliCandidates");
     expect(result.instances[0]).not.toHaveProperty("install");
     expect(result.instances[0].snapshot).toEqual({ state: "available" });
+    // A refused key or a missing sign-in is said, but not the reason, which can name a path.
+    const refused: any = await handleToolCall("list_available_models", {}, async () => ({ instances: [{ instanceId: "openai", snapshot: { state: "available", authenticated: false, reason: "/secret/path" } }] }));
+    expect(refused.instances[0].snapshot).toEqual({ state: "available", authenticated: false });
   });
 });
 
@@ -641,7 +644,7 @@ describe("waiting on a conversation's job", () => {
   it("reads a failed turn that left a quota-switch offer as failed: nothing waits on the offer", async () => {
     const failure = [
       { id: "u1", at: 1, role: "user", kind: "text", text: "Summarise the quarter" },
-      { id: "e1", at: 2, role: "bot", kind: "activity", tool: { name: "error: This Claude account has reached its usage limit.", ok: false } },
+      { id: "e1", at: 2, role: "bot", kind: "activity", tool: { name: "error: Your Claude usage limit is used up.", ok: false } },
     ];
     const wait = (card: Record<string, unknown>) => handleToolCall("wait_for_conversation", { target_type: "bot", target_id: "bot-1", timeout_seconds: 1 },
       server({ fleet: bot(), tail: [...failure, { id: "c1", at: 3, role: "bot", kind: "options", card }], jobs: [{ state: "completed", version: "v1" }] }).fetcher);

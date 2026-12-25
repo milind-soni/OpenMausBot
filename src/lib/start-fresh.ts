@@ -7,12 +7,25 @@ export const START_FRESH_KEYS = {
   win: ["Ctrl", "Shift", "K"],
 } as const;
 
-type KeyEvent = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented" | "isComposing">;
+const MODAL_OPEN = 'dialog[open], [aria-modal="true"]';
+const IN_DIALOG = "dialog, [role=dialog], [role=alertdialog]";
+
+type KeyEvent = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented" | "isComposing"> & {
+  target?: EventTarget | null;
+};
 
 export function isStartFreshShortcut(event: KeyEvent): boolean {
-  return !event.defaultPrevented && !event.isComposing
-    && (event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey
-    && event.key.toLowerCase() === "k";
+  if (
+    event.defaultPrevented || event.isComposing
+    || !(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey
+    || event.key.toLowerCase() !== "k"
+  ) {
+    return false;
+  }
+  const target = event.target;
+  if (typeof Element !== "undefined" && target instanceof Element && target.closest(IN_DIALOG)) return false;
+  if (typeof document !== "undefined" && document.querySelector(MODAL_OPEN)) return false;
+  return true;
 }
 
 export type StartFreshRefusal = "busy" | "empty" | "fresh";

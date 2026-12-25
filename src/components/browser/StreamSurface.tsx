@@ -44,6 +44,8 @@ import { SelectPopup, type SelectPopupOption } from "./SelectPopup";
 export interface StreamSurfaceHandle {
   /** The canvas once it shows a frame, to seed picture in picture. */
   readonly canvas: () => HTMLCanvasElement | null;
+  /** The page's size in CSS px, which the frame shows, once known. */
+  readonly viewport: () => PreviewStreamViewport | null;
   readonly focusPage: () => void;
 }
 
@@ -343,6 +345,7 @@ export function StreamSurface(props: {
 
   useImperativeHandle(ref, () => ({
     canvas: () => (hasFrameRef.current ? canvasRef.current : null),
+    viewport: () => viewportRef.current,
     focusPage: focusInput,
   }), []);
 

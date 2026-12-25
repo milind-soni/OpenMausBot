@@ -1,82 +1,97 @@
 ---
-title: Connected apps
-description: Give bots secure, user-authorized tools for Gmail, GitHub, Slack, Notion, and hundreds more.
-icon: PlugZap
+title: Connect your apps
+description: Let bots read and act in Gmail, Calendar, Notion, GitHub and more.
 ---
 
-Open **Connected apps** from the sidebar, choose a service, and complete its authorization in your normal browser. MausBot turns the resulting connection into tools that supported agent engines can use.
+Connect an app once, and your bots can work in it: read your email, add an event to your calendar, update a page in Notion. You sign in on the app’s own page, so no bot ever sees your password.
 
-<ProductScreenshot name="docs-connected-apps" alt="The clean MausBot connected-app marketplace" caption="Search the marketplace or review every account from the Connected tab." />
+## Connect an app
 
-## Official packaged app
+<Steps>
+<Step>
+Choose **Connect apps** at the bottom left. Once something is connected, the button reads **Apps**.
+</Step>
+<Step>
+Find the app and press **Connect**. Give the account a label, such as “studio”, and press **Continue**.
+</Step>
+<Step>
+Sign in on the page that opens in your browser. Back in MausBot, the app has a check mark.
+</Step>
+</Steps>
 
-The signed desktop app registers its own installation with MausBot's managed connected-apps service. You do **not** need to find or paste a Composio key.
+<Shot name="connect-apps" alt="The Apps window with Gmail, Google Calendar and Notion connected, and the bots that use each one" />
 
-1. Open **Connected apps**.
-2. Search for Gmail, GitHub, Slack, Notion, or another toolkit.
-3. Select **Connect**.
-4. Finish OAuth in the browser window that opens.
-5. Return to the app and ask a bot to use the service.
+Now ask for something that needs it:
 
-The installation identity is stored using Electron's operating-system-backed secure storage. Provider OAuth tokens remain with Composio and are not written into bot prompts or the renderer.
+<Prompt to="Postie" face="inbox">Did Tom at the Old Mill confirm 14 March? If he did, put the workshop in my calendar from 10 to 4, with his address.</Prompt>
 
-## MausBot Cloud
+If a bot needs an app you haven’t connected, it asks for it in the chat.
 
-Connected apps come with a MausBot Cloud plan. Each Cloud registers its own installation with the same managed service when it starts, so there is no key to add: open **Connected apps** on the Cloud and connect an app as above. The installation stays with that Cloud across restarts and is never copied into a backup.
+## Choose which bots may use it
 
-## Self-hosted or source builds
+At first, every bot can use a new app. Press **Change** under the app to pick the bots. Or open one bot’s settings and choose **Apps it can use**.
 
-The managed service is a convenience for official packaged builds. A source build can use your own Composio project and `COMPOSIO_API_KEY`; see [Self-hosted Composio](./self-hosted-composio.mdx).
+<Shot name="app-access" alt="Apps it can use, for Postie: Gmail and Google Calendar are on, Notion is off" />
 
-You can also use your own Composio project in the packaged app or on a Cloud. Open **Settings → AI → Other services → Self-host connected apps** and paste its project key. A saved project key takes priority over the managed service for the marketplace, connection management, and bot tools. Clear the key to return to the managed service.
+A bot’s settings have two more limits, under **More in Advanced mode**:
 
-## Connect X (Twitter)
+- **Sending on your behalf** can show you [each email or post before it goes out](/docs/bots/approvals#check-before-anything-is-sent).
+- **Limit this bot to specific apps** sets each app to **Off**, **Read** or **Read & write**, and which of its accounts the bot may use.
 
-To let bots **search and read** X, you do not need an X account or a Composio connection. Open **Apps** and find the **X (Twitter)** card:
+## Use two accounts of one app
 
-- **On a paid MausBot Cloud plan** it says **Included with your plan**, with this month's use ("312 of 5,000 X calls this month"). There is nothing to set up. The allowance is 500 calls a month on Starter, 1,500 on Personal, 5,000 on Pro and 15,000 on Max, and it resets on the first of each month. Once it is used up, the card and your bots say so and when it resets.
-- **Everyone else** pastes their own [treg](https://treg.to) key on the card (it is the same key as under **Settings → AI → Other services**). The card checks it with treg and shows your balance or the exact problem. **Test** checks it again, and **Remove key** takes it away. Calls are billed to your treg balance, with no limits from MausBot.
-- **With both**, your own key is used first and the card says so. Remove it and your bots go back to the plan's included calls.
+Press **Add account** on the app and give the second one its own label. Then name it when you ask:
 
-Every bot then gets **Research (treg)**: read-only tools to search posts, read an account's posts, read a post with its replies and look up a profile, plus research tools that find and call treg's catalog for companies, people, funding, news and more. With neither a key nor a plan, no bot is shown these tools. Turn them off for one bot in its settings under **Access**. A routine on that bot can check X on a schedule and report only new posts. On a Cloud, your key stays with the Cloud's own settings: bots call X through MausBot and never see the key.
+<Prompt to="Postie" face="inbox">Check both Gmail accounts, studio and home. List what needs a reply today, and say which account each one is in.</Prompt>
 
-The steps below are only needed to **post** to X through Composio. Composio does not provide managed credentials for its `twitter` toolkit. To connect an X account:
+## Disconnect an app
 
-1. Create an app in the X Developer Portal.
-2. Create a `twitter` auth config in your Composio project using that app's credentials.
-3. Save the project's key under **Self-host connected apps**.
-4. Return to **Connected apps** and connect **X (Twitter)**.
+Press **Disconnect** next to the account. Other accounts of the same app stay connected. If an app shows **Reconnect**, its sign-in ran out: press it and sign in again.
 
-The official managed MausBot service keeps X disabled until it owns an appropriate X OAuth app. Older MausBot tasks that refer to the connector as `x` continue to work; MausBot translates that alias to Composio's `twitter` toolkit automatically.
+## What you need
 
-## Apps that need your own OAuth app
+In the desktop app and on [MausBot Cloud](/docs/cloud), connecting is included. On your own server, you connect through [your own Composio account](/docs/self-hosting#connected-apps). Composio is the service that holds these sign-ins. They never appear in a chat.
 
-Some apps, such as Xero and Buffer, have no sign-in that Composio provides, so they connect only with your own OAuth app:
+## Apps with a card of their own
 
-1. In your Composio project, create an auth config for the app (**Auth Configs → Create**) with your OAuth app's client ID and secret, and keep it enabled.
-2. Save the project's key under **Self-host connected apps**.
-3. Connect the app from **Connected apps**, or let a bot ask for it in chat.
+These connect in their own way. Open the card in **Apps** and follow it.
 
-MausBot finds the auth config by itself, switches on what Composio needs before it uses it ("enabled for Tool Router", which a config you made yourself can have off), and tells the bot which config it used. If you have several for one app, it uses the most recently created. A connection you made in the Composio dashboard itself is not visible to MausBot, so connect the app once from MausBot.
+| App | What bots do with it | What you need |
+|---|---|---|
+| **Telegram** | Answer you in Telegram | A Telegram bot, made in a minute |
+| **X (Twitter)** | Search and read posts | Nothing on a paid Cloud plan, else a key from [treg.to](https://treg.to) |
+| **Email** | Read and send mail on any mail host | Your address and mailbox password |
+| **iCloud Calendar** | Read, add and change events | An app-specific password from Apple |
+| Postiz | Schedule and publish social posts | A Postiz account |
+| **GitHub sign-in** | Push code, open pull requests | [Your GitHub account](/docs/connected-apps/github-sign-in) |
+| Google | Work in Gmail, Drive and more | [Your own Google Cloud client](/docs/connected-apps/google) |
+| AdPlug Ads | Report on ads and change them | [An AdPlug account](/docs/connected-apps/adplug) |
 
-With the managed service, these apps can't connect: it uses MausBot's own Composio project, which cannot use your OAuth app. Add your own project key as above.
+**Apps** also has cards for phone calls and texts, inboxes for bots, payments, and video. If your tool isn’t there but has an MCP server, [add that](/docs/connected-apps/mcp).
 
-## Multiple accounts
+<Accordions>
+<Accordion title="Set up Telegram">
 
-Connect more than one account for the same toolkit and give each a clear alias such as `work`, `personal`, or `client-acme`. When several accounts could perform an action, MausBot requires explicit selection instead of silently replacing the first connection.
+1. On the **Telegram** card, press **Connect**, then **Open BotFather**.
+2. Send BotFather `/newbot`. Paste the token it gives you into **Bot token** and press **Continue**.
+3. Open your new bot in Telegram and tap Start. Type the six-digit code it sends into MausBot within 10 minutes.
 
-## Limit which tools a bot may use
+Link only your own account: whoever holds it can ask MausBot to act as you. **Link a group** lets you ask from a group. Everyone there sees the answers.
 
-Connecting a service makes its tools available to the workspace; it does not hand every bot every tool. Open a bot's settings on the desktop and, under **Connected apps**, choose per service whether that bot gets **all tools**, an **exact list** of tools, or **no tools**.
+</Accordion>
+<Accordion title="Xero, Buffer, and posting to X">
 
-By default every bot keeps all tools on the apps it can see — nothing changes when you upgrade or connect a new app until you assign a grant. Once a bot has any grant, services missing from its list grant it nothing. Imported bots and shareable packages always land with no grants.
+These need a sign-in app of your own, registered with the service, and your own Composio project.
 
-Phones show each bot's grants read-only in its profile under **App tools**. Editing happens on the computer; a paired phone can never change grants.
+1. In the Composio project, create an auth config with the client ID and secret of your sign-in app.
+2. Save the project’s key in **Settings** → **AI** → **Other services** → **Composio key**.
+3. Connect the app in **Apps**.
 
-## Disconnecting
+Your key replaces the included connections, so connect your other apps again. Remove the key to go back.
 
-Disconnecting an account revokes the upstream grant. It does not only hide the account in the local UI. Other accounts for the same toolkit remain connected.
+</Accordion>
+</Accordions>
 
-<Callout type="info" title="No Connect key">
-  Current official builds provision connected apps automatically. A Composio project key is only needed when you deliberately run the integration yourself.
-</Callout>
+## If an app doesn’t show up
+
+Press **Refresh connection status** at the top of **Apps**. If the app is connected but a bot can’t use it, send a new message that names the app and the account.

@@ -1,0 +1,128 @@
+---
+title: Run your team
+description: Invite people, set rules, and see activity and spending.
+---
+
+If you’re an Owner or Admin, you run the team from two places. Bot access, spending and apps are in MausBot, under **Settings**. People, rules and activity are on a web page called Team admin: open **Settings** → **People** and press **Open Team admin**. Sign in there with the email you use in MausBot.
+
+## Invite and remove people
+
+In **Settings** → **People**, press **Invite people**. It opens the team’s People page in your browser. Each person signs in with exactly the address you invite. If the plan has no seat left, the Owner presses **Add seats** first.
+
+You remove people on the same page, and the Owner changes roles there. Someone you remove is signed out within minutes, and what was [theirs alone](/docs/teams/who-sees-what#when-someone-leaves) is deleted. The automations they made for the team keep running.
+
+## Choose a role
+
+| | Member | Admin | Owner |
+|---|---|---|---|
+| Use the bots shared with them, and make their own | Yes | Yes | Yes |
+| Connect their own apps | Yes | Yes | Yes |
+| Change any team bot, and who can use it | | Yes | Yes |
+| Connect the team’s AI, and apps for everyone | | Yes | Yes |
+| Invite people, set rules, see activity and spending | | Yes | Yes |
+| Change seats and the plan | | | Yes |
+
+The People page calls a Member **User**. No role opens another person’s private chats.
+
+## Decide who can use a bot
+
+**Bot access**, also in **Settings** → **People**, has two views:
+
+- **By bot** shows who can find each bot. Open one to share it with more people or fewer.
+- **By person** shows the bots one person has. Set each to **View only**, **Chat** or **Edit and share**.
+
+<Shot name="team-people" alt="Bot access, by bot: most bots are for everyone in the team, and three only for the people added" />
+
+Someone with **View only** can ask to chat from inside the bot’s chat. The bot’s owner answers.
+
+## Set rules
+
+In Team admin, under Settings, Rules sets what the whole team may use: which AI and models, which computers and apps, whether bots can add MCP servers, and whether the team opens on a phone. These limits hold for you too.
+
+You can also give some people a shorter list of apps, AI and models. That never applies to an Owner or Admin.
+
+A change counts from each bot’s next answer. In MausBot, what you limited says **Managed by Ada’s Pottery**.
+
+## Watch and limit spending
+
+**Settings** → **Spending** shows what the bots used, by person, bot, model or day. **Export CSV** saves it for your accounts.
+
+<Shot name="team-usage" alt="The breakdown by person: each one’s turns, share, tokens and spend" />
+
+To set a limit, fill in **Usage caps** on the same page:
+
+<Steps>
+<Step>
+Type an amount per day or per month, in dollars or tokens, for **All bots together**. For one bot, press **Add a cap for a bot**.
+</Step>
+<Step>
+Under **What a reached cap stops**, choose only work that runs by itself, such as automations, or **Everything, including your own messages**.
+</Step>
+</Steps>
+
+At the cap, bots finish the answer they’re on and start nothing new until the next day or month (midnight UTC). You get one notification.
+
+<Callout title="On a Claude, ChatGPT or Grok plan, cap tokens">The dollars shown are an estimate, not your bill. The plan costs the same however much you use it.</Callout>
+
+## See who changed what
+
+In Team admin, under Usage, Activity lists every change to the team’s settings: its bots, who can use them, AI, apps, spending limits and people. Each line says who made it, when, and what it was before. For a bot’s instructions it says only that they changed. Keys and passwords are never shown, and what people change on their own MausBot isn’t listed.
+
+## When a bot gets stuck
+
+If a bot’s work fails, or shows no activity for 20 minutes, the Chief of Staff hears first. In a thread called “Problems to look at” it tries again, gives the work to another bot, or tells you what only a person can fix, such as an expired sign-in.
+
+With no Chief of Staff, the bot’s owner gets a notification.
+
+## For larger companies
+
+<Accordions>
+<Accordion title="Reach sites that only open in your office">
+
+Bots on a Team Cloud can’t open a stock list or help desk that lives inside your office. A small program on one office computer lets them in:
+
+<Steps>
+<Step>
+Go to **Settings** → **Devices** → **Office network** and press **Add connector**.
+</Step>
+<Step>
+List the **Sites bots may reach**, such as `stock.local:443`.
+</Step>
+<Step>
+On a computer in the office with Node 22 or newer, download the program and run the command MausBot shows. The code in it works once, within 30 minutes.
+</Step>
+</Steps>
+
+Bots reach only those sites, and nothing in your office is opened to the internet. It works for a bot’s commands, not for its browser.
+
+</Accordion>
+<Accordion title="Run a second team">
+
+An agency can keep each client apart. Where the app lists your places (tabs at the top, or icons at the left edge), press ＋ and choose **New organization**. It gets its own Cloud, people, bots and apps, on the Team plan you already pay for.
+
+</Accordion>
+<Accordion title="Use your company’s AI in the desktop app">
+
+This is for companies that run OpenMaus Admin. Their people can use the company’s AI without a plan of their own.
+
+<Steps>
+<Step>
+Go to **Settings** → **Your account** → **Organization** and press **Sign in with your organization**.
+</Step>
+<Step>
+In the browser, enter your invited work address, then the code from the email. The page works for ten minutes.
+</Step>
+<Step>
+In a bot’s model menu, pick one of the models marked “Company”. Nothing switches by itself.
+</Step>
+</Steps>
+
+To leave, press **Disconnect…**. Your chats and your own AI sign-ins stay.
+
+</Accordion>
+<Accordion title="Show your own logo and bot pictures">
+
+In OpenMaus Admin, Branding takes a logo and up to 24 bot pictures: PNG, JPEG or WebP, up to 5 MB each. For everyone signed in through the company, the logo appears in the sidebar and the pictures among each bot’s avatars.
+
+</Accordion>
+</Accordions>

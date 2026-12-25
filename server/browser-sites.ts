@@ -2,7 +2,8 @@
 // it autosaves (`<restore key>-<session>.json.enc`, cli/src/native/state.rs: AES-256-GCM under SHA-256 of the key text,
 // 12-byte nonce first, 16-byte tag last); signing out clears all three. The key stays in this server process; no bot or page ever sees it.
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -412,6 +413,18 @@ function keptProfile(target: BrowserSitesTarget): boolean {
   return !!dir && existsSync(dir);
 }
 
+export async function cleanupBrowserStateTempDir(
+  dir: string,
+  remove: typeof rm = rm,
+  warn: (message: string, error: unknown) => void = console.warn,
+): Promise<void> {
+  try {
+    await remove(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch (error) {
+    warn(`[browser-sites] failed to remove temp dir ${dir}:`, error);
+  }
+}
+
 async function runningState(target: BrowserSitesTarget, deps: BrowserSitesDeps): Promise<SavedState | null> {
   const scratch = mkdtempSync(join(tmpdir(), "omb-browser-state-"));
   try {
@@ -421,7 +434,7 @@ async function runningState(target: BrowserSitesTarget, deps: BrowserSitesDeps):
     const written = [`${path}.enc`, path].find(existsSync);
     if (!written) throw new Error("The browser did not save its sign-ins.");
     return readState(written, target.encryptionKey);
-  } finally { rmSync(scratch, { recursive: true, force: true }); }
+  } finally { await cleanupBrowserStateTempDir(scratch); }
 }
 
 function directoryOf(target: BrowserSitesTarget): string {

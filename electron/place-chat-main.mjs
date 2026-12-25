@@ -37,6 +37,7 @@ const PAIR_MS = 30_000;
 const SESSION_TOKEN = /^omb_sess_[\w-]{8,256}$/;
 const CLOUD = "cloud";
 const SERVER_KEY = /^s[0-9a-f]{8}$/;
+const BOT_ID = /^[\w-]{1,128}$/;
 const CHECK_MS = 10_000;
 /** The most sign-outs kept for servers that could not be told yet. */
 const OWED_MAX = 20;
@@ -322,6 +323,12 @@ export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchIm
         opening = open(mine).finally(() => { if (epoch === mine) opening = null; });
       }
       return opening;
+    },
+    /** The bot the person opened here, by its own id at `place`, once its session is ready: this computer's server
+     * forwards only what is about the bots it is told of this way. */
+    openBot(bot, place = CLOUD) {
+      if (typeof bot !== "string" || !BOT_ID.test(bot)) return false;
+      try { server()?.postMessage({ type: "openmausbot:place-bot", place, bot }); return true; } catch (error) { log(`place chat: server not told (${error?.message ?? error})`); return false; }
     },
     /** The session is let go: at its place, and in this computer's server. With no `place`, every one. */
     close(place) {

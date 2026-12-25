@@ -1,0 +1,51 @@
+---
+title: Hindsight
+description: Give your bots long-term memory with Hindsight, a MausBot partner.
+---
+
+[Hindsight](https://hindsight.ai) is a memory service for AI agents, and a MausBot partner. With it on, a bot looks up what fits your message before it answers, and saves the exchange afterwards. It works beside the [notes each bot keeps](/docs/bots/memory) in MausBot.
+
+## Switch it on
+
+<Steps>
+<Step>
+Open **Settings** → **Features** and find **External memory**.
+</Step>
+<Step>
+Switch **Hindsight** on.
+</Step>
+<Step>
+In the desktop app, press **Connect with Hindsight** and approve in your browser. Anywhere else, copy a key from [Hindsight’s connect page](https://ui.hindsight.ai/connect), paste it and press **Save**.
+</Step>
+</Steps>
+
+When the row says **On for every bot**, ask about something from an earlier chat:
+
+<Prompt to="Scout" face="scout">Which venues did we rule out for the spring workshop, and why?</Prompt>
+
+Hindsight starts empty, so it only knows what you tell your bots from now on.
+
+## Know what it saves and shows
+
+By itself, MausBot saves only from a bot’s main conversation. To keep something from another one, say so: “Save this in Hindsight.”
+
+Each bot has a memory bank of its own. Automations don’t look in it by themselves, but a bot can search it when the task asks for it.
+
+<Callout type="warn" title="Group chats read the same bank">
+What a bot learned in your private chat can come up in its answer to a group, where everyone reads it.
+</Callout>
+
+## Two choices
+
+Both are switches under the key, and both start off. Neither deletes anything.
+
+| Switch | When it’s on |
+|---|---|
+| **Use instead of each bot’s own memory** | Hindsight is the only memory. The bots’ notes wait, and come back when you switch it off. |
+| **One shared bank for all bots** | What one bot learns, all of them know. |
+
+## Cost, and turning it off
+
+Hindsight bills your Hindsight account for the text it saves. Switch **Hindsight** off and your bots stop using it from the next message. **Remove** also deletes the key from MausBot. What was saved stays in your Hindsight account until you delete it there.
+
+Hindsight isn’t offered on a Team Cloud, where it would mix what different people said.

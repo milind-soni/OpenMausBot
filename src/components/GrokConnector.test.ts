@@ -58,7 +58,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-describe("Settings → AI: MausBot MCP", () => {
+describe("Settings → Import & export: MausBot MCP", () => {
   it("is off until turned on, then shows the link, its Copy and where to paste it, and turns off", async () => {
     await render();
     expect(shown()).toContain("MausBot MCP");
@@ -80,6 +80,17 @@ describe("Settings → AI: MausBot MCP", () => {
   it("asks for no arrivals: the move shows those", async () => {
     await render();
     expect(calls[0]).toBe(`GET /api/setup-import/grok/connector?after=${Number.MAX_SAFE_INTEGER}`);
+  });
+
+  it("asks once for the person, then keeps asking in the background", async () => {
+    vi.useFakeTimers();
+    try {
+      await act(async () => root.render(createElement(SettingsLook.Provider, { value: true }, createElement(GrokConnectorPart))));
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(f.api.mock.calls.map(([, init]) => (init as { background?: boolean }).background ?? false)).toEqual([false, true, true]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("lists the last tasks handed off by title and state, and a click opens that chat", async () => {
@@ -124,16 +135,36 @@ describe("Settings → AI: MausBot MCP", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("Couldn't make the link. Check that you're online and try again.");
   });
 
-  it("shows nothing where no link can be made: no connected-apps service, a browser or a Cloud", async () => {
+  it("shows nothing when this app has no connected-apps service to make the link", async () => {
     f.api.mockImplementation(async () => ({ available: false, arrived: [], handoffs: [] }));
     await render();
     expect(host.innerHTML).toBe("");
-    vi.stubGlobal("ogb", undefined);
-    f.api.mockClear();
-    await act(async () => root.unmount());
-    root = createRoot(host);
+  });
+
+  it.each([
+    ["inside the app", () => vi.stubGlobal("ogb", { remoteClient: { active: true } })],
+    ["in a browser", () => vi.stubGlobal("ogb", undefined)],
+  ])("on My Cloud's page %s, makes the link on My Cloud itself", async (_where, place) => {
+    place();
+    f.state = { ...f.state, config: { cloudHome: true } };
+    await render();
+    await act(async () => button("Get the link")!.click());
+    await tick();
+    expect(calls.at(-1)).toBe("POST /api/setup-import/grok/connector");
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Your MCP link"]')!.value).toBe(LINK);
+    expect(host.querySelector("[data-settings-inert]")).toBeNull();
+  });
+
+  it.each([
+    ["a browser", () => vi.stubGlobal("ogb", undefined)],
+    ["a team's Cloud", () => { f.state = { ...f.state, config: { cloudHome: true, team: { name: "Acme" } } }; }],
+    ["another computer it drives", () => vi.stubGlobal("ogb", { remoteClient: { active: true } })],
+  ])("on %s, keeps the row and says where to get the link, without asking this server", async (_where, place) => {
+    place();
     await render();
     expect(f.api).not.toHaveBeenCalled();
-    expect(host.innerHTML).toBe("");
+    expect(shown()).toContain("MausBot MCP");
+    expect(shown()).toContain("Your link comes from the MausBot desktop app on your computer. Open Settings for This computer there, then Import & export.");
+    expect(host.querySelector("[data-settings-inert]")).not.toBeNull();
   });
 });

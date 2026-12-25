@@ -26,7 +26,10 @@ function senderOrigin(event) {
 }
 
 function isLocalSender(event) {
-  // Until the local origin is known nothing is local: fail closed.
+  // Until the local origin is known nothing is local: fail closed. A child frame of the local page is not the local
+  // page: host-authority IPC answers only its own main frame (when the sender reports one).
+  const frame = event?.senderFrame, mainFrame = event?.sender?.mainFrame;
+  if (frame && mainFrame && frame !== mainFrame) return false;
   return localOrigin !== null && senderOrigin(event) === localOrigin;
 }
 

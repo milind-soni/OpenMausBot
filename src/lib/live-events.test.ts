@@ -100,10 +100,10 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); setRelayLink(null);
 
 describe("live events URL", () => {
   it("builds cold and resumable stream URLs", () => {
-    expect(liveEventsUrl()).toBe("/api/events?window=1&frames=thread");
-    expect(liveEventsUrl({ since: "ab12cd34:9" })).toBe("/api/events?since=ab12cd34%3A9&window=1&frames=thread");
-    expect(liveEventsUrl({ since: "ab12cd34:9", screens: false })).toBe("/api/events?since=ab12cd34%3A9&screens=off&window=1&frames=thread");
-    expect(liveEventsUrl({ screens: true })).toBe("/api/events?window=1&frames=thread");
+    expect(liveEventsUrl()).toBe("/api/events?window=1&frames=thread&replay=merged");
+    expect(liveEventsUrl({ since: "ab12cd34:9" })).toBe("/api/events?since=ab12cd34%3A9&window=1&frames=thread&replay=merged");
+    expect(liveEventsUrl({ since: "ab12cd34:9", screens: false })).toBe("/api/events?since=ab12cd34%3A9&screens=off&window=1&frames=thread&replay=merged");
+    expect(liveEventsUrl({ screens: true })).toBe("/api/events?window=1&frames=thread&replay=merged");
   });
 });
 
@@ -126,6 +126,26 @@ describe("the chat's status line", () => {
 });
 
 describe("live events supervisor", () => {
+  it.each([true, false])("keeps a hidden desktop retry independent of page timers and respects stop=%s", async stopped => {
+    const test = harness({ visible: false });
+    let wake!: () => void;
+    const retryDelay = vi.fn(() => new Promise<void>(resolve => { wake = resolve; }));
+    vi.stubGlobal("window", { ogb: { platform: "linux", retryDelay } });
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, test.platform);
+    try {
+      test.sources[0].open();
+      test.sources[0].error();
+      expect(retryDelay).toHaveBeenCalledWith(500);
+      if (stopped) stop();
+      wake();
+      await Promise.resolve();
+      expect(test.sources).toHaveLength(stopped ? 1 : 2);
+      vi.advanceTimersByTime(600);
+      expect(test.sources).toHaveLength(stopped ? 1 : 2);
+      expect(test.platform.isVisible()).toBe(false);
+    } finally { stop(); }
+  });
+
   it("retries immediately with its saved cursor, cancels backoff, and removes the retry listener on stop", () => {
     const test = harness();
     vi.stubGlobal("window", {
@@ -141,7 +161,7 @@ describe("live events supervisor", () => {
       test.sources[0].error();
       retryLiveEvents();
       expect(test.sources).toHaveLength(2);
-      expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread");
+      expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread&replay=merged");
       test.sources[1].open();
       test.sources[1].message({ kind: "ping" });
       vi.advanceTimersByTime(500);
@@ -177,6 +197,320 @@ describe("live events supervisor", () => {
     }
   });
 
+  it.each([true, false])("sends a sleeping Cloud nothing for hours with the page open and idle (seen: %s)", (seen) => {
+    const test = harness({ now: 1_000 });
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, test.platform);
+    try {
+      test.sources[0].message({ kind: "power", state: "sleeping" });
+      test.setVisible(seen);
+      // Hours go by; the network drops and comes back; nobody touches the page.
+      for (let minute = 0; minute < 6 * 60; minute++) {
+        test.setNow(1_000 + (minute + 1) * 60_000);
+        vi.advanceTimersByTime(60_000);
+      }
+      test.setOnline(false);
+      test.windowTarget.emit("offline");
+      test.setOnline(true);
+      test.windowTarget.emit("online");
+      vi.advanceTimersByTime(60 * 60_000);
+      expect(test.sources).toHaveLength(1);
+    } finally {
+      stop();
+    }
+  });
+
+  it("hands back an event id inside a merged replay exactly as it came", () => {
+    const test = harness();
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, retryMinMs: 100 }, test.platform);
+    try {
+      test.sources[0].open();
+      test.sources[0].message({ kind: "message" }, "run00000:4:90:88");
+      test.sources[0].error();
+      vi.advanceTimersByTime(100);
+      expect(new URL(test.sources[1].url, "http://x").searchParams.get("since")).toBe("run00000:4:90:88");
+    } finally { stop(); }
+  });
+
+  it("a page that missed the Cloud's sleeping frame asks the desktop before reconnecting by itself, and stays asleep when told so", async () => {
+    const test = harness({ now: 1_000 });
+    let asleep = true;
+    const asked: string[] = [];
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, {
+      ...test.platform, asleepElsewhere: () => { asked.push("asked"); return Promise.resolve(asleep); },
+    });
+    try {
+      test.sources[0].open();
+      // The Cloud was suspended under the page: the stream drops with no sleeping frame.
+      test.sources[0].error();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(test.sources).toHaveLength(1);
+      expect(cloudAsleep()).toBe(true);
+      expect(asked.length).toBeGreaterThan(0);
+      // Hours go by, the network drops and comes back, the page is hidden and shown: still nothing reaches the Cloud.
+      for (let minute = 0; minute < 6 * 60; minute++) { test.setNow(1_000 + (minute + 1) * 60_000); await vi.advanceTimersByTimeAsync(60_000); }
+      test.setOnline(false); test.windowTarget.emit("offline"); test.setOnline(true); test.windowTarget.emit("online");
+      test.setVisible(false); test.documentTarget.emit("visibilitychange"); test.setVisible(true); test.documentTarget.emit("visibilitychange");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(test.sources).toHaveLength(1);
+      // The person comes back (a click): it reconnects at once, which wakes it.
+      markCloudAwake();
+      expect(test.sources).toHaveLength(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it.each(["online", "visible", "stale", "retry"] as const)("reconnects by itself (%s) when the desktop says the Cloud is awake", async (how) => {
+    const test = harness({ now: 1_000 });
+    const asked: string[] = [];
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, {
+      ...test.platform, asleepElsewhere: () => { asked.push(how); return Promise.resolve(false); },
+    });
+    try {
+      test.sources[0].open();
+      if (how === "retry") test.sources[0].error();
+      if (how === "stale") { test.setNow(100_000); }
+      if (how === "online") { test.sources[0].error(); test.setOnline(false); test.setOnline(true); test.windowTarget.emit("online"); }
+      if (how === "visible") { test.setVisible(false); test.sources[0].error(); test.setVisible(true); test.documentTarget.emit("visibilitychange"); }
+      await vi.advanceTimersByTimeAsync(how === "retry" ? 60_000 : 25_000);
+      expect(test.sources.length).toBeGreaterThan(1);
+      expect(asked.length).toBeGreaterThan(0);
+      expect(cloudAsleep()).toBe(false);
+    } finally {
+      stop();
+    }
+  });
+
+  it("after the person wakes the Cloud from the page, its retries are theirs: a first connection that fails is tried again, whatever the desktop's old word says", async () => {
+    const test = harness({ now: 1_000 });
+    const asked: boolean[] = [];
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, {
+      ...test.platform, asleepElsewhere: (recent) => { asked.push(recent === true); return Promise.resolve(true); },
+    });
+    try {
+      test.sources[0].open();
+      test.sources[0].message({ kind: "power", state: "sleeping" });
+      expect(cloudAsleep()).toBe(true);
+      // The person clicks: the page wakes the Cloud and reconnects. It is still starting, so that first connection fails.
+      markCloudAwake();
+      expect(test.sources).toHaveLength(2);
+      test.sources[1].error();
+      for (let i = 0; i < 20 && test.sources.length < 4; i++) {
+        test.setNow(1_000 + (i + 1) * 1_000);
+        await vi.advanceTimersByTimeAsync(1_000);
+        test.sources.at(-1)!.error();
+      }
+      expect(test.sources.length).toBeGreaterThanOrEqual(4);
+      expect(cloudAsleep()).toBe(false);
+      expect(asked, "nothing asked of the desktop while the person's wake is fresh").toEqual([]);
+      // It answers: the next try opens, and the page is live again.
+      const tries = test.sources.length;
+      test.setNow(30_000);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(test.sources.length).toBeGreaterThan(tries);
+      test.sources.at(-1)!.open();
+      expect(livePhase()).toBe("open");
+    } finally {
+      stop();
+    }
+  });
+
+  it("past the person's first 30 s, the page asks the desktop to read its word again (up to 90 s), and keeps going on an awake answer", async () => {
+    const test = harness({ now: 1_000 });
+    const asked: Array<[number, boolean]> = [];
+    let asleep = false;
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000, retryMinMs: 1_000, retryMaxMs: 1_000 }, {
+      ...test.platform, asleepElsewhere: (recent) => { asked.push([test.platform.now(), recent === true]); return Promise.resolve(asleep); },
+    });
+    try {
+      test.sources[0].open();
+      test.sources[0].message({ kind: "power", state: "sleeping" });
+      markCloudAwake();
+      for (let i = 0; i < 120; i++) {
+        test.sources.at(-1)!.error();
+        test.setNow(1_000 + (i + 1) * 1_000);
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      expect(asked.length, `asked at most once per 15 s (${asked.length})`).toBeLessThanOrEqual(7);
+      expect(asked.every(([at]) => at - 1_000 >= 30_000)).toBe(true);
+      expect(asked.filter(([at]) => at - 1_000 < 90_000).every(([, recent]) => recent)).toBe(true);
+      expect(asked.filter(([at]) => at - 1_000 >= 91_000).every(([, recent]) => !recent)).toBe(true);
+      expect(cloudAsleep()).toBe(false);
+      asleep = true;
+    } finally {
+      stop();
+    }
+  });
+
+  it("a page told asleep by the desktop goes on by itself once the desktop says awake, asking at most once per 15 s and sending nothing as the person", async () => {
+    const fetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    const test = harness({ now: 1_000 });
+    let asleep = true, asks = 0;
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, {
+      ...test.platform, asleepElsewhere: () => { asks++; return Promise.resolve(asleep); },
+    });
+    try {
+      test.sources[0].open();
+      test.sources[0].error();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(cloudAsleep()).toBe(true);
+      expect(test.sources).toHaveLength(1);
+      const before = asks;
+      for (let i = 0; i < 12; i++) { test.setNow(11_000 + (i + 1) * 5_000); await vi.advanceTimersByTimeAsync(5_000); }
+      expect(asks - before, "60 s quiet: at most four questions").toBeLessThanOrEqual(4);
+      expect(test.sources).toHaveLength(1);
+      // Woken elsewhere (a phone, a schedule): the desktop's word turns awake.
+      asleep = false;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(cloudAsleep()).toBe(false);
+      expect(test.sources).toHaveLength(2);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
+  it("a person's reconnect while the desktop is still being asked wins: the late answer closes nothing", async () => {
+    const test = harness({ now: 1_000 });
+    let answer: (asleep: boolean) => void = () => {};
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, {
+      ...test.platform, asleepElsewhere: () => new Promise<boolean>((resolve) => { answer = resolve; }),
+    });
+    try {
+      test.sources[0].open();
+      test.setNow(100_000);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(test.sources).toHaveLength(1);
+      test.windowTarget.emit("focus");
+      expect(test.sources).toHaveLength(2);
+      answer(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(cloudAsleep()).toBe(false);
+      expect(test.sources[1].close).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
+  it("a click while the desktop is still being asked wins over its late asleep answer: the person is here", async () => {
+    const test = harness({ now: 1_000 });
+    let answer: (asleep: boolean) => void = () => {};
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, {
+      ...test.platform, asleepElsewhere: () => new Promise<boolean>((resolve) => { answer = resolve; }),
+    });
+    try {
+      test.sources[0].open();
+      test.setNow(100_000);
+      await vi.advanceTimersByTimeAsync(10_000);
+      test.setNow(101_000);
+      test.windowTarget.emit("pointerdown");
+      answer(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(cloudAsleep()).toBe(false);
+      expect(test.sources).toHaveLength(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it("a click before the desktop was asked is not one during it: a late asleep answer still leaves the Cloud asleep", async () => {
+    const test = harness({ now: 1_000 });
+    let answer: (asleep: boolean) => void = () => {};
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, {
+      ...test.platform, asleepElsewhere: () => new Promise<boolean>((resolve) => { answer = resolve; }),
+    });
+    try {
+      test.sources[0].open();
+      test.setNow(100_000);
+      test.windowTarget.emit("pointerdown");
+      await vi.advanceTimersByTimeAsync(10_000);
+      answer(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(cloudAsleep()).toBe(true);
+      expect(test.sources).toHaveLength(1);
+    } finally {
+      stop();
+    }
+  });
+
+  it("hears the person's keys before a dialog can stop them (capture), and lets go of them when closed", () => {
+    const test = harness();
+    const added: Array<[string, boolean | undefined]> = [], removed: Array<[string, boolean | undefined]> = [];
+    const windowTarget = {
+      addEventListener: (type: string, _listener: () => void, capture?: boolean) => { added.push([type, capture]); },
+      removeEventListener: (type: string, _listener: () => void, capture?: boolean) => { removed.push([type, capture]); },
+    };
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, { ...test.platform, windowTarget });
+    stop();
+    for (const list of [added, removed]) {
+      expect(list).toContainEqual(["keydown", true]);
+      expect(list).toContainEqual(["pointerdown", true]);
+    }
+  });
+
+  it("a retry whose desktop answer lands after the page was hidden opens nothing while hidden", async () => {
+    const test = harness({ now: 1_000 });
+    let answer: (asleep: boolean) => void = () => {};
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, {
+      ...test.platform, asleepElsewhere: () => new Promise<boolean>((resolve) => { answer = resolve; }),
+    });
+    try {
+      test.sources[0].open();
+      test.sources[0].error();
+      await vi.advanceTimersByTimeAsync(60_000);
+      test.setVisible(false);
+      answer(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(test.sources).toHaveLength(1);
+    } finally {
+      stop();
+    }
+  });
+
+  it("the live phase says offline when the person wakes the Cloud while this device is offline", () => {
+    const test = harness({ now: 1_000 });
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, test.platform);
+    try {
+      test.sources[0].open();
+      test.sources[0].message({ kind: "power", state: "sleeping" });
+      expect(livePhase()).toBe("asleep");
+      test.setOnline(false);
+      markCloudAwake();
+      expect(livePhase()).toBe("offline");
+    } finally {
+      stop();
+    }
+  });
+
+  it("the live phase says asleep once the desktop says so", async () => {
+    const test = harness({ now: 1_000 });
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, { ...test.platform, asleepElsewhere: () => Promise.resolve(true) });
+    try {
+      test.sources[0].open();
+      test.setNow(100_000);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(livePhase()).toBe("asleep");
+    } finally {
+      stop();
+    }
+  });
+
+  it("the window coming to the front reconnects at once, without asking the desktop", async () => {
+    const test = harness({ now: 1_000 });
+    const asked = vi.fn(() => Promise.resolve(true));
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, staleMs: 45_000 }, { ...test.platform, asleepElsewhere: asked });
+    try {
+      test.sources[0].open();
+      test.setNow(100_000);
+      test.windowTarget.emit("focus");
+      expect(test.sources).toHaveLength(2);
+      expect(asked).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
   it("uses data pings as liveness without forwarding them", () => {
     const test = harness();
     const onFrame = vi.fn();
@@ -198,7 +532,7 @@ describe("live events supervisor", () => {
     test.setNow(1_900);
     vi.advanceTimersByTime(500);
     expect(test.sources).toHaveLength(2);
-    expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread");
+    expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread&replay=merged");
     expect(test.sources[0].close).toHaveBeenCalledOnce();
     stop();
   });
@@ -240,19 +574,19 @@ describe("live events supervisor", () => {
     test.sources[0].message({ kind: "message" }, "oldrun00:10");
     test.sources[0].error();
     vi.advanceTimersByTime(100);
-    expect(test.sources[1].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread");
+    expect(test.sources[1].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread&replay=merged");
 
     test.sources[1].message({ kind: "hello", resumed: true, cursor: "oldrun00:13" });
     test.sources[1].error();
     vi.advanceTimersByTime(100);
-    expect(test.sources[2].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread");
+    expect(test.sources[2].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread&replay=merged");
 
     test.sources[2].message({ kind: "hello", resumed: false, cursor: "newrun00:7" });
     test.sources[2].message({ kind: "message", value: "behind failed snapshot" }, "newrun00:8");
     snapshotResolutions.shift()?.(false);
     await Promise.resolve();
     vi.advanceTimersByTime(100);
-    expect(test.sources[3].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread");
+    expect(test.sources[3].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread&replay=merged");
 
     test.sources[3].message({ kind: "hello", resumed: false, cursor: "newrun00:8" });
     test.sources[3].message({ kind: "message", value: "after snapshot" }, "newrun00:9");
@@ -260,7 +594,7 @@ describe("live events supervisor", () => {
     await Promise.resolve();
     test.sources[3].error();
     vi.advanceTimersByTime(100);
-    expect(test.sources[4].url).toBe("/api/events?since=newrun00%3A9&screens=off&window=1&frames=thread");
+    expect(test.sources[4].url).toBe("/api/events?since=newrun00%3A9&screens=off&window=1&frames=thread&replay=merged");
     expect(frames).toEqual([
       { kind: "message" },
       { kind: "message", value: "behind failed snapshot" },
@@ -332,6 +666,55 @@ describe("live events supervisor", () => {
     vi.advanceTimersByTime(1);
     expect(test.sources).toHaveLength(4);
     stop();
+  });
+
+  it.each(["dropped", "stale"])("receives notifications after a %s stream recovers on a hidden desktop", async (loss) => {
+    const test = harness({ visible: false });
+    vi.stubGlobal("window", Object.assign(test.windowTarget, { ogb: { platform: "linux" } }));
+    const onFrame = vi.fn();
+    const stop = openLiveEvents(
+      { onFrame, onSnapshotRequired: async () => true, staleMs: 1_000, retryMinMs: 100 },
+      { ...test.platform, asleepElsewhere: async () => false },
+    );
+    try {
+      test.sources[0].open();
+      if (loss === "dropped") test.sources[0].error();
+      else test.setNow(1_000);
+      await vi.advanceTimersByTimeAsync(loss === "dropped" ? 100 : 500);
+      expect(test.sources).toHaveLength(2);
+      test.sources[1].open();
+      test.sources[1].message({ kind: "notify" });
+      expect(onFrame).toHaveBeenCalledWith({ kind: "notify" });
+    } finally {
+      stop();
+    }
+  });
+
+  it("waits for the network and checks Cloud sleep before a hidden desktop reconnects", async () => {
+    const test = harness({ visible: false });
+    vi.stubGlobal("window", Object.assign(test.windowTarget, { ogb: { platform: "linux" } }));
+    const asleepElsewhere = vi.fn(async () => true);
+    const stop = openLiveEvents(
+      { onFrame: vi.fn(), onSnapshotRequired: async () => true },
+      { ...test.platform, asleepElsewhere },
+    );
+    try {
+      test.setOnline(false);
+      test.sources[0].error();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(asleepElsewhere).not.toHaveBeenCalled();
+      expect(test.sources).toHaveLength(1);
+      test.setOnline(true);
+      test.windowTarget.emit("focus");
+      test.windowTarget.emit("omb:retry-live-events");
+      test.windowTarget.emit("online");
+      await Promise.resolve();
+      expect(asleepElsewhere).toHaveBeenCalledWith(false);
+      expect(livePhase()).toBe("asleep");
+      expect(test.sources).toHaveLength(1);
+    } finally {
+      stop();
+    }
   });
 
   it("does not churn a suspended hidden stream and recovers once visible", () => {
@@ -425,7 +808,7 @@ describe("a Cloud home that goes to sleep", () => {
     expect(test.sources).toHaveLength(1);
     markCloudAwake();
     expect(test.sources).toHaveLength(2);
-    expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread");
+    expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread&replay=merged");
     stop();
   });
 
@@ -467,7 +850,7 @@ describe("a Cloud home that goes to sleep", () => {
     loading.sources[0].message(sleeping, "run00000:5");
     expect(cloudAsleep()).toBe(true);
     markCloudAwake();
-    expect(loading.sources[1].url).toBe("/api/events?screens=off&window=1&frames=thread");
+    expect(loading.sources[1].url).toBe("/api/events?screens=off&window=1&frames=thread&replay=merged");
     stopLoading();
   });
 
@@ -485,7 +868,7 @@ describe("live screens", () => {
   it("leave screens out until a view that draws them listens, then reopen from the cursor both ways", async () => {
     const test = harness();
     const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, test.platform);
-    expect(test.sources[0].url).toBe("/api/events?screens=off&window=1&frames=thread");
+    expect(test.sources[0].url).toBe("/api/events?screens=off&window=1&frames=thread&replay=merged");
     test.sources[0].open();
     test.sources[0].message({ kind: "hello", resumed: true, cursor: "run00000:3" });
     test.sources[0].message({ kind: "message" }, "run00000:4");
@@ -496,7 +879,7 @@ describe("live screens", () => {
     const viewer = listenLiveFrames({ screens: true, onFrame: () => {} });
     const second = listenLiveFrames({ screens: true, onFrame: () => {} });
     await Promise.resolve();
-    expect(test.sources.map((source) => source.url)).toEqual(["/api/events?screens=off&window=1&frames=thread", "/api/events?since=run00000%3A4&window=1&frames=thread"]);
+    expect(test.sources.map((source) => source.url)).toEqual(["/api/events?screens=off&window=1&frames=thread&replay=merged", "/api/events?since=run00000%3A4&window=1&frames=thread&replay=merged"]);
     expect(test.sources[0].close).toHaveBeenCalledOnce();
 
     viewer();
@@ -504,7 +887,7 @@ describe("live screens", () => {
     expect(test.sources).toHaveLength(2);
     second();
     await Promise.resolve();
-    expect(test.sources[2].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread");
+    expect(test.sources[2].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread&replay=merged");
     quiet();
     stop();
   });
@@ -600,6 +983,68 @@ describe("the WebSocket feed", () => {
     expect(h.sockets[0]!.close).toHaveBeenCalledOnce();
     expect(h.sources).toHaveLength(0);
     stop();
+  });
+
+  /** The page's main thread is busy for `ms`: a timer that comes due runs once, and what it sets counts from the end. */
+  function busyFor(ms: number) {
+    const freeAt = Date.now() + ms;
+    const schedule = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, delay = 0) =>
+      schedule(run, freeAt - Date.now() + delay)) as typeof setTimeout);
+    vi.advanceTimersByTime(ms);
+    spy.mockRestore();
+  }
+
+  it.each([[[20_000]], [[1_300, 300, 650, 1_100, 600, 1_100]]])("keeps a socket whose hello waited while the page was busy for %j ms", (stretches) => {
+    const h = socketHarness();
+    const onOpen = vi.fn();
+    const onError = vi.fn();
+    const stop = openLiveEvents({ onFrame: vi.fn(), onOpen, onError, onSnapshotRequired: async () => true }, { ...h.platform, now: Date.now });
+    for (const ms of stretches) {
+      busyFor(ms);
+      vi.advanceTimersByTime(10);
+    }
+    h.sockets[0]!.message({ kind: "hello", cursor: "epoch:1", resumed: true });
+    vi.advanceTimersByTime(5_000);
+    expect(onOpen).toHaveBeenCalledOnce();
+    expect(onError).not.toHaveBeenCalled();
+    expect(h.sockets).toHaveLength(1);
+    expect(h.sockets[0]!.close).not.toHaveBeenCalled();
+    expect(h.sources).toHaveLength(0);
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gives up a silent socket once the page has been free for the hello budget, and falls back to the event stream", () => {
+    const h = socketHarness();
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, { ...h.platform, now: Date.now });
+    busyFor(20_000);
+    vi.advanceTimersByTime(2_749);
+    expect(h.sockets[0]!.close).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(h.sockets[0]!.close).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(500);
+    expect(h.sockets).toHaveLength(1);
+    expect(h.sources).toHaveLength(1);
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("takes one slice at most from the hello budget for a busy stretch that ends hidden", () => {
+    const h = socketHarness();
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, { ...h.platform, now: Date.now });
+    vi.setSystemTime(Date.now() + 20_000);
+    h.setVisible(false);
+    h.documentTarget.emit("visibilitychange");
+    h.setVisible(true);
+    h.documentTarget.emit("visibilitychange");
+    expect(h.sockets).toHaveLength(1);
+    vi.advanceTimersByTime(2_749);
+    expect(h.sockets[0]!.close).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(h.sockets[0]!.close).toHaveBeenCalledOnce();
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("clears the handshake timer after hello and releases all timers on close", async () => {

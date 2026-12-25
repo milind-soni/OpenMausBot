@@ -235,9 +235,9 @@ function firstChangedPath(parsed: Record<string, unknown> | string | undefined):
 
 const WEB_SEARCH = /web.?search|search.?(?:the.?)?web|google.?search|brave.?search|bing.?search|tavily|exa.?search|duckduckgo|perplexity|internet.?search/i;
 const FETCH = /fetch|read.?page|read.?url|get.?page|scrape|crawl/i;
-const WRITE = /^(?:write|write.?file|create.?file)$/i;
-const EDIT = /^(?:edit|multi.?edit|notebook.?edit|str.?replace|replace|apply.?patch)$/i;
-const READ = /^(?:read|read.?file|view|open.?file)$/i;
+const WRITE = /^(?:write|write.?file|create.?file)(?:$|[\s:])/i;
+const EDIT = /^(?:edit|multi.?edit|notebook.?edit|str.?replace|replace|apply.?patch)(?:$|[\s:])/i;
+const READ = /^(?:read|read.?file|view|open.?file)(?:$|[\s:])/i;
 
 function withDetail(step: LiveStep, detail: string | undefined): LiveStep {
   const shown = detail ? cut(detail, COMMAND_SUMMARY_MAX) : "";
