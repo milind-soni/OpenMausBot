@@ -31,7 +31,7 @@ import { createPersonWaits } from "./host/person-waits.ts"; import { askToolName
 import { assertRequestTarget, requestConflict } from "./guarded-requests.ts"; import { buildGuardedRequestSnapshot, resumedReportAnchor, trackedRequestCompletion, type ReportAnchor } from "./host/direct-request-result.ts";
 import { botAvatarUrlFromStoredPath } from "../shared/bot-avatar.ts";
 import { BOT_PROFILE_LIMITS } from "../shared/bot-profile.ts"; import { failedTurnTool } from "../shared/failed-turn.ts";
-import { assistantTranscript, errorTranscript } from "../shared/client-cancel.ts"; import { PersonStops, stoppedTurnRow } from "./person-stops.ts"; import { LiveTurns } from "./live-turns.ts";
+import { assistantTranscript, errorTranscript } from "../shared/client-cancel.ts"; import { PersonStops, stoppedTurnRow } from "./person-stops.ts"; import { LiveTurns } from "./live-turns.ts"; import { turnStarts } from "./loop-pace.ts";
 import { repliedTeammate, taggedAnswerRow, taggedSection } from "./tagged-answer.ts"; import { personTagNames, withoutPersonTags } from "../shared/person-mention.ts";
 import { canWorkOnCloud, type CloudEngine } from "../shared/cloud-computer.ts";
 import {
@@ -7540,6 +7540,8 @@ async function beginTurn(
     try {
       if (startsRoot) opts?.onGoalRoot?.(dispatchClaimId);
       const setup = perf.setupClock(); await foreignTurns.get(dispatchClaimId)?.noted;
+      const otherStarts = turnStarts(); if (otherStarts) { await otherStarts; setup.lap("otherStarts"); }
+      if (otherStarts && !directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while other turns started");
       const engineRead = registry.engineRead(instance.instanceId);
       if (engineRead) {
         await engineRead; setup.lap("engineRead");
