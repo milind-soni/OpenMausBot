@@ -125,7 +125,7 @@ describe("phone screens on a desktop pairing", () => {
     expect(upkeep.status, upkeep.text).toBe(200);
     expect(upkeep.body.bot).toMatchObject({ memoryUpkeep: false, memoryLearnAboutMe: false });
     expect((await phone("PATCH", `/api/bots/${bot.id}`, { memoryUpkeep: "off" })).status).toBe(403);
-    const skills = await phone("PUT", "/api/config", { features: { skillAuthoring: true, skillReview: true, shareLearnedSkills: "ask", roomMemoryCapture: true } });
+    const skills = await phone("PUT", "/api/config", { features: { skillsLibrary: true, skillAuthoring: true, skillReview: true, shareLearnedSkills: "ask", roomMemoryCapture: true } });
     expect(skills.status, skills.text).toBe(200);
     expect((await owner("GET", "/api/config")).body.features).toMatchObject({ skillAuthoring: true, skillReview: true, shareLearnedSkills: "ask", roomMemoryCapture: true });
     expect((await phone("PUT", "/api/config", { features: { shareLearnedSkills: "always" } })).status).toBe(403);

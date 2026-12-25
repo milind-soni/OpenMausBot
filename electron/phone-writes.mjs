@@ -22,7 +22,14 @@ const botDefaults = (value) => isRecord(value) && !(isRecord(value.profile) && v
 export const PHONE_CONFIG = Object.freeze({
   profile: { set: "profile", fields: { avatarUrl: text, aboutMe: text, name: text, email: text } },
   privacy: { set: "switches", fields: { offTheGrid: bool, usageData: bool, dailyCheckin: bool } },
-  features: { set: "switches", fields: { skillBurger: bool, threadTabs: bool, suggestedReplies: bool, skillsLibrary: bool, promotions: bool } },
+  features: {
+    set: "switches",
+    fields: {
+      skillBurger: bool, threadTabs: bool, suggestedReplies: bool, skillsLibrary: bool, promotions: bool,
+      // Learned skills and memory, as Settings › Memory and Skills set them.
+      skillAuthoring: bool, skillReview: bool, skillReviewSteps: any, shareLearnedSkills: oneOf("off", "ask", "auto"), roomMemoryCapture: bool,
+    },
+  },
   // `provider` only as null, which puts Automatic back: a choice reaches only an address the computer already holds.
   imageGen: { set: "media", fields: { primary: imageSlot, fallback: imageSlot, provider: onlyNull, maxPerTurn: any, complexity: any } },
   videoGen: { set: "media", fields: { provider: any, model: any, maxPerTurn: any, dailyUsd: any } },
@@ -78,6 +85,8 @@ export const PHONE_BOT_FIELDS = Object.freeze({
   // A bot's access and permissions, as the owner sets them in its panel; the harness validates each value.
   connectorTools: any, toolsOff: any, phoneApps: any, browserProfile: any, teamFilesEdit: any, vpsAlias: any, autoStartVps: any,
   outbound: any, chiefOfStaff: bool, managedSections: any, acknowledgePeerScope: any, imageModelSelection: any,
+  // A bot's memory upkeep and whether it learns facts into About me.
+  memoryUpkeep: bool, memoryLearnAboutMe: bool,
 });
 
 const KEYS_BY_SECTION = {};
