@@ -214,6 +214,16 @@ describe("an admin", () => {
     expect(line("team:mcp:handbook")).toBe("Works, with 2 tools");
     expect(row("team:mcp:handbook")!.querySelector('[role="status"]')!.textContent, "and hears it").toBe("Works, with 2 tools");
   });
+  it("reads in plain words that a test or a sign-in didn't get through, and can try again", async () => {
+    answers["POST /api/mcp/servers/handbook/test"] = answers["POST /api/connectors/jira/authorize"] = new TypeError("Failed to fetch");
+    answers["GET /api/connectors?services=jira"] = { services: {} };
+    await page();
+    await choose("team:mcp:handbook", "Test");
+    expect(line("team:mcp:handbook")).toBe("That didn't go through. Try again.");
+    await pressIn("team:app:jira", "Sign in again");
+    expect(line("team:app:jira")).toBe("The sign-in wasn't finished.");
+    expect(buttons(row("team:app:jira"))).toContain("Try again: Jira");
+  });
   it("says who signs in to an app, and opens the sign-in at once", async () => {
     answers["POST /api/connectors/asana/authorize"] = { url: "https://sign.test/asana" };
     answers["GET /api/connectors?services=asana"] = { services: {} };

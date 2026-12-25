@@ -10,6 +10,7 @@ import { isBotLimitRefusal, showCreatedPaused } from "./bot-limit";
 import { createConfiguredBot } from "./create-configured-bot";
 import { t } from "./i18n";
 import { MAUS_COLOR_NAMES, type MausColor } from "./mascot";
+import { isTechnicalError } from "./plain-error";
 import { botCreated } from "./product-events";
 
 export interface BotDefaultsAnswer { defaults: NewBotDefaults; modelSelection: ModelSelection; suggestedName: string }
@@ -100,6 +101,10 @@ export function audiencePlacement(audience: NewBotAudience, department: string |
   return { ...(department ? { section: department } : {}), ...(audience === "everyone" ? { visibility: "everyone" as const } : {}) };
 }
 
+const saidBy = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+/** In the team layout, a failure in the browser's words or a proxy's, which nobody should read there. */
+const unreadable = (cause: unknown) => teamChats()?.oneList === true && isTechnicalError(saidBy(cause));
+
 const remoteClient = () => typeof window !== "undefined" && window.ogb?.remoteClient?.active === true;
 
 /** A team's User makes a bot of their own, which takes the server's own defaults: its department, whom it answers to
@@ -121,7 +126,7 @@ async function createNewBot(section: string | undefined, bots: readonly Bot[], t
       }
       if (chosen?.visibility === "everyone") bot = (await request<{ bot?: Bot }>(`/api/bots/${bot.id}/access`, { method: "PUT", body: JSON.stringify({ everyone: "chat", people: {} }) })).bot ?? bot;
     } catch (cause) {
-      warnings.push(cause instanceof Error ? cause.message : String(cause));
+      warnings.push(unreadable(cause) ? t("newBot.notShared", { name: bot.name }) : saidBy(cause));
     }
     return { bot, warnings, startsOnAsk: false, ...(made.paused ? { paused: made.paused } : {}) };
   }
@@ -147,7 +152,7 @@ async function createNewBot(section: string | undefined, bots: readonly Bot[], t
 
 const defaultsTemplate = async (request: typeof api) => startingTemplate(await request<BotDefaultsAnswer>("/api/bot-defaults"), true);
 
-const problemOf = (cause: unknown) => t("newBot.failed", { error: cause instanceof Error ? cause.message : String(cause) });
+const problemOf = (cause: unknown) => (unreadable(cause) ? t("handoff.error") : t("newBot.failed", { error: saidBy(cause) }));
 
 const failed = (action: Extract<Action, { type: "newBot" }>, dispatch: (action: Action) => void, cause: unknown) => {
   if (isBotLimitRefusal(cause)) return;

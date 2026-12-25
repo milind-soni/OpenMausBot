@@ -3,6 +3,7 @@ import type { ToolkitCard } from "@/components/ServiceIcon";
 import { api } from "@/state/store";
 import { ApiError } from "@/state/api";
 import { appMeta } from "../../shared/skill-burger/apps";
+import { isTechnicalError } from "./plain-error";
 import { connectorPollEnd } from "./connector-poll";
 import type { ConnectorStatus } from "./connector-status";
 import { mcpSignInLink, type McpSignInStatus } from "./mcp-sign-in";
@@ -89,6 +90,12 @@ export function takeWantedRow(): string | null {
 
 export const needsSignInAgain = (app: OwnApp | OwnServer): boolean =>
   !app.connected && (app.reconnect === true || ("accounts" in app && Boolean(app.accounts?.some((account) => /^(expired|inactive|revoked)$/i.test(account.status)))));
+
+/** What a failure says to a person: null when all it has is the browser's words or a proxy's. */
+export function wordsOf(error: unknown): string | null {
+  const said = error instanceof Error ? error.message : String(error);
+  return said && !isTechnicalError(said) ? said : null;
+}
 
 /** The server offers no sign-in that can finish here, so only a key connects it. `refused`: the one it was given did not. */
 export class NeedsKey extends Error {

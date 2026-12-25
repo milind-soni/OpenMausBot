@@ -25,6 +25,11 @@ it("names an app as people write it", () => {
   expect(apps.serverLabel("support-inbox")).toBe("Support inbox");
 });
 
+it("reads a person's words out of a failure, never the browser's or a proxy's", () => {
+  expect(apps.wordsOf(new Error("Paste the key alone."))).toBe("Paste the key alone.");
+  expect([new TypeError("Failed to fetch"), new ApiError("502 Bad Gateway", 502), new Error("")].map(apps.wordsOf)).toEqual([null, null, null]);
+});
+
 it("finds the connections a bot's sentence names, by either spelling, and never one inside another word", () => {
   const mine = { apps: [app("googlecalendar", false, { name: "Googlecalendar" }), app("gmail", false, { name: "Gmail" })], mcp: [server("support-inbox", false), server("mail", false)] };
   const named = (text: string) => apps.namedConnections(mine, text).map((each) => each.name);

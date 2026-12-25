@@ -7,7 +7,7 @@ import type { ToolkitCard } from "@/components/ServiceIcon";
 import { forgetConnectedApps } from "@/lib/connected-apps";
 import { t } from "@/lib/i18n";
 import {
-  addServer, disconnectOwnApp, disconnectOwnServer, ownAppSignIn, ownServerSignIn, saveOwnKey, saveServerKey, serverLabel, settleServer, signInAfter, teamAppSignIn, teamServerSignIn, testServer,
+  addServer, disconnectOwnApp, disconnectOwnServer, ownAppSignIn, ownServerSignIn, saveOwnKey, saveServerKey, serverLabel, settleServer, signInAfter, teamAppSignIn, teamServerSignIn, testServer, wordsOf,
   NeedsKey, type ConnectionScope, type NewServer, type ServerAddress, type ServerStep,
 } from "@/lib/team-apps";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -18,7 +18,7 @@ export interface Connection { mine: boolean; kind: "app" | "mcp"; id: string; la
 export interface RowNote { line: string; wrong: boolean }
 
 export const connectionKey = ({ mine, kind, id }: Connection): string => `${mine ? "own" : "team"}:${kind}:${id}`;
-const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const said = (error: unknown) => wordsOf(error) ?? t("handoff.error");
 const scopeOf = (of: Connection): ConnectionScope => (of.mine ? "person" : "team");
 
 export function useAppConnections(admin: boolean | null) {
