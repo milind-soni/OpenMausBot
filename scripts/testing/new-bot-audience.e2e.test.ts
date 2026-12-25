@@ -57,4 +57,14 @@ describe("who can use a bot made with New bot", () => {
     expect(await message("eve", made.id)).toBeLessThan(300);
     expect((await team.as(tokens.eve, "PATCH", `/api/bots/${made.id}`, { name: "Mine now" })).status).toBe(403);
   }, hostTimeout(60_000));
+
+  it("a Teammate bot made in a department can be used by its people and nobody else", async () => {
+    expect((await team.as(tokens.ada, "POST", "/api/sidebar-sections", { name: "Sales", botIds: [] })).status).toBeLessThan(300);
+    expect((await team.as(tokens.ada, "PUT", "/api/sidebar-sections/members?section=Sales", { people: [{ name: "Eve", email: address("eve") }] })).status).toBe(200);
+    const made = await make("ada", { name: "Quoter", audience: "department" }, "Sales");
+    expect(await seenBy("eve", made.id)).toMatchObject({ yourAccess: "chat", section: "Sales" });
+    expect(await seenBy("bob", made.id)).toBeUndefined();
+    const personal = await make("ada", { name: "Ada's quotes", audience: "me" }, "Sales");
+    expect(await seenBy("eve", personal.id), "Personal is filed in no department").toBeUndefined();
+  }, hostTimeout(60_000));
 });

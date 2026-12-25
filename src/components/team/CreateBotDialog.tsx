@@ -26,14 +26,14 @@ function Face({ look, onColor }: { look: NewBotLook; onColor: (color: MausColor)
     if (open) (swatches.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? swatches.current?.querySelector("button"))?.focus();
   }, [open]);
   return (
-    <div ref={root} className="relative mx-auto mt-2 w-fit">
+    <div ref={root} className="relative mt-2 flex justify-center">
       <button ref={button} type="button" aria-label={t("newBot.kind.look")} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}
         className="relative flex size-[60px] items-center justify-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">
         <BotAvatar bot={{ mascotMaterial: "matte", ...look, color: look.color ?? "green" }} size={73} label="" animated={false} />
         <span aria-hidden="true" className="absolute bottom-0.5 -end-3.5 flex size-6 items-center justify-center rounded-full bg-raised-hover text-ink-secondary"><Pencil size={14} strokeWidth={1.75} /></span>
       </button>
       {open && (
-        <div role="dialog" aria-label={t("newBot.kind.look")} className="popover-surface absolute left-1/2 top-full z-10 mt-2 w-max -translate-x-1/2 rounded-xl border border-hairline/50 p-3"
+        <div role="dialog" aria-label={t("newBot.kind.look")} className="popover-surface absolute top-full z-10 mt-2 rounded-xl border border-hairline/50 p-3"
           onKeyDown={(event) => { if (event.key === "Escape" && !imeComposing(event.nativeEvent)) { event.preventDefault(); close(); } }}
           onBlur={(event) => { if (event.relatedTarget instanceof Node && !root.current?.contains(event.relatedTarget)) setOpen(false); }}>
           <div ref={swatches} role="radiogroup" aria-label={t("newBot.kind.look")} className="grid grid-cols-6 gap-2">

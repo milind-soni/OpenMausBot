@@ -197,6 +197,15 @@ describe("New bot", () => {
     expect((await newBot(server({}, { on: "POST", error: "offline" }).request)).at(-1)).toEqual({ type: "error", message: "Couldn't make a new bot: offline" });
   });
 
+  it("in the team layout opens a shared bot on its maker's own conversation, never on a Team side", async () => {
+    setTeamPeople({ ...team, admin: false });
+    setTeamChats({ teamId: "acme", member: true, opened: [], oneList: true });
+    setNewBotNameAsker(async () => ({ name: "Quotes", audience: "everyone" }));
+    await newBot(server().request);
+    expect(fixture.openBot).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ id: "created" }), false);
+    expect(teamSide()).toBe("me");
+  });
+
   it("closes the dialog for the popup that explains the bot limit", async () => {
     setTeamPeople({ ...team, admin: false });
     const dialog = { close: vi.fn(() => true), retry: vi.fn(() => null) };
