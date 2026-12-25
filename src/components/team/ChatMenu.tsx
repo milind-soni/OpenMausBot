@@ -55,7 +55,7 @@ function useLongPress() {
 }
 
 const rows = (sheet: HTMLElement | null) => [...(sheet?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
-const ROW = cn(MENU_ITEM, "text-ink outline-none hover:bg-menu-hover touch:min-h-10");
+const ROW = cn(MENU_ITEM, "text-ink outline-none hover:bg-menu-hover");
 const Gutter = ({ children }: { children?: ReactNode }) => <span aria-hidden="true" className={cn("flex size-4 items-center justify-center", MENU_ICON)}>{children}</span>;
 
 interface MenuAction { key: string; label: string; icon: ReactNode; onSelect: () => void }
@@ -170,7 +170,10 @@ export function ChatMenu({ bot, messages, avatar, readers }: {
         className={HEADER_PILL}>
         <BotFace bot={bot} size={24} {...avatar} />
         <span dir="auto" className="truncate">{bot.name}</span>
-        {readers && <span dir="auto" className="min-w-0 shrink-[2] truncate text-ink-tertiary">{readers}</span>}
+        {readers && <>
+          <span dir="auto" className="min-w-0 shrink-[2] truncate text-ink-tertiary @max-md/header:hidden">{readers}</span>
+          <Users size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary @md/header:hidden" />
+        </>}
         {news && <span aria-hidden="true" data-pill-news="" className="size-2 shrink-0 rounded-full bg-accent" />}
       </button>
       {motion.shown && createPortal(
@@ -179,7 +182,7 @@ export function ChatMenu({ bot, messages, avatar, readers }: {
           {own.length + shared.length > 0 && <>
             <div role="group" className="flex flex-col" {...longPress}>
               {own.map((task) => (names.renamingKey === task.threadId
-                ? <ThreadRenameField key={task.threadId} title={conversationName(task)} label={t("rename.aria")} className="h-8 rounded-lg ps-8 text-[14px] leading-5 touch:h-10"
+                ? <ThreadRenameField key={task.threadId} title={conversationName(task)} label={t("rename.aria")} className="h-8 rounded-lg ps-8 text-[14px] leading-5 touch:h-11 touch:text-[16px]"
                     onDone={(title, refocus) => names.finishRename(task, title, refocus, (next) => dispatch({ type: "renameTask", botId: bot.id, threadId: task.threadId, title: next }))} />
                 : conversation(task, conversationName(task), task.shared === true, names.rowProps(task))))}
               {shared.map((task) => conversation(task, task.sharedChat ? t("task.sharedChat") : conversationName(task), true))}

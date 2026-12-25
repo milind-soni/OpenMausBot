@@ -1,6 +1,7 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Search, UserPlus, Users } from "lucide-react";
 
+import { useKeepFocus } from "@/hooks/use-keep-focus";
 import { openExternalLink } from "@/lib/app-links";
 import { isBotHeld } from "@/lib/bot-pause";
 import { cn } from "@/lib/cn";
@@ -10,6 +11,7 @@ import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
 import { isSidebarToggle } from "@/lib/keyboard-shortcuts";
 import { openRoomRow } from "@/lib/last-room-thread";
+import { memoInLocale } from "@/lib/locale-memo";
 import { setSidebarDensity, useSidebarDensity } from "@/lib/sidebar-preferences";
 import { useTeamRule } from "@/lib/team-rules";
 import { openTeamSheet } from "@/lib/team-sheets";
@@ -46,7 +48,7 @@ import { useTeamWorkKeeper } from "./work-store";
 
 const DRAG = { WebkitAppRegion: "drag" } as React.CSSProperties, NO_DRAG = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
 
-export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseToIcons = false }: { open: boolean; onClose: () => void; collapseToIcons?: boolean }) {
+export const TeamSidebar = memoInLocale(function TeamSidebar({ open, onClose, onLeave, collapseToIcons = false }: { open: boolean; onClose: () => void; /** Something was picked in the list: it closes for it. */ onLeave: () => void; collapseToIcons?: boolean }) {
   const store = useStoreRef(), { dispatch } = store;
   const state = useStoreSelector((s) => ({
     bots: s.bots, groups: s.groups, instances: s.instances, selectedId: s.selectedId, activeView: s.activeView, pluginsOpen: s.pluginsOpen,
@@ -67,8 +69,9 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
   const [menu, setMenu] = useState<{ kind: "bot" | "group"; id: string; x: number; y: number } | null>(null);
   const [deleting, setDeleting] = useState<{ bot: Bot } | { group: Group } | null>(null);
   const root = useRef<HTMLElement>(null);
-  const latest = useRef({ onClose });
-  latest.current = { onClose };
+  const latest = useRef({ onLeave });
+  latest.current = { onLeave };
+  useKeepFocus(root);
 
   useEffect(() => {
     if (phone || collapseToIcons) return;
@@ -88,7 +91,7 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
 
   const leave = () => {
     if (store.state().pluginsOpen) dispatch({ type: "togglePlugins", open: false });
-    latest.current.onClose();
+    latest.current.onLeave();
   };
   const actions = useMemo<RowActions>(() => ({
     bot: (bot, target) => {
@@ -144,14 +147,14 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
   ];
   const apps = t("sidebar.nav.apps");
   return (
-    <aside ref={root} data-look="sidebar" data-sidebar-root={!phone || open ? "" : undefined} tabIndex={-1} aria-label={t("sidebar.aria")} data-native-view-overlay="" data-sidebar="" data-team-sidebar=""
+    <aside ref={root} data-look="sidebar" data-sidebar-root={!phone || open ? "" : undefined} inert={phone && !open} tabIndex={-1} aria-label={t("sidebar.aria")} data-native-view-overlay="" data-sidebar="" data-team-sidebar=""
       className={cn("relative flex h-full shrink-0 flex-col border-e-[0.5px] border-edge bg-panel outline-none max-md:[--scroll-fade-surface:var(--color-app)]", compact ? "w-[72px]" : "w-[280px]",
         "max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-full max-md:bg-app max-md:transition-transform max-md:duration-200", open ? "max-md:translate-x-0" : "max-md:-translate-x-full")}>
       <GlassScrollFrame className="flex-1" fade><PlaceTint />
         <GlassBar edge="top" className="z-20">
           <div data-sidebar-top-row="team" style={draggable ? DRAG : undefined} className={cn("flex px-4 pt-3", compact ? cn("flex-col items-center gap-2 pb-3", lights && "pt-12") : "h-16 items-start gap-2.5")}>
             {!compact && (lights ? <span aria-hidden="true" data-traffic-light-space="" className="w-[72px] shrink-0" />
-              : <span className="flex h-9 min-w-0 items-center truncate ps-[5px] text-[15px] leading-5 text-ink">{state.teamName}</span>)}
+              : <span className="flex h-9 min-w-0 items-center truncate ps-[5px] touch:h-10 text-[15px] leading-5 text-ink">{state.teamName}</span>)}
             <div data-sidebar-top-buttons="" style={draggable ? NO_DRAG : undefined} className={cn("flex shrink-0 gap-2.5", compact ? "flex-col" : "ms-auto")}>
               <button type="button" onClick={openCommandPalette} aria-label={t("sidebar.search")} title={t("sidebar.search")} data-sidebar-search="" className={ROUND_BUTTON}><Search size={16} aria-hidden="true" /></button>
               <SidebarPopoverMenu items={plus} ariaLabel={t("sidebar.new")} triggerTitle={t("sidebar.new")} align={compact ? "start" : "end"} triggerClassName={ROUND_BUTTON} renderTrigger={() => <Plus size={18} aria-hidden="true" />} />
@@ -168,13 +171,13 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
         </GlassScroller>
         <GlassBar edge="bottom">
           <LiveCallPill currentBotId={chat ? state.selectedId : null} iconOnly={compact} onOpen={(botId, threadId) => { leave(); openThread(dispatch, { botId, threadId }, store.state(), false); }} />
-          <div data-sidebar-footer="team" className="px-4 pb-4 pt-2 max-md:pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div data-sidebar-footer="team" className="px-4 pb-4 pt-2">
             {!compact && <><SidebarPlaceStatus place={place} className="mb-2 px-1" /><StorageNotice className="mb-2 px-1" /></>}
             <div className={cn("flex items-center gap-2.5", compact && "flex-col-reverse")}>
               <div className={cn("min-w-0", !compact && "flex-1")}><TeamAccount compact={compact} onNavigate={leave} /></div>
               <UpdateIndicator />
               <button type="button" data-tour="nav-apps" data-sidebar-nav="apps" aria-label={apps} title={apps} aria-pressed={state.pluginsOpen}
-                onClick={() => { onClose(); dispatch({ type: "togglePlugins", open: !state.pluginsOpen }); }} className={ROUND_BUTTON}><AppsGlyph /></button>
+                onClick={() => { onLeave(); dispatch({ type: "togglePlugins", open: !state.pluginsOpen }); }} className={ROUND_BUTTON}><AppsGlyph /></button>
             </div>
           </div>
         </GlassBar>

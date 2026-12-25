@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronDown, ChevronLeft, Plus, X } from "lucide-react";
 
+import { useBackLayer } from "@/hooks/use-back-layer";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
@@ -93,6 +94,7 @@ export function WorkPanel({ overlay = false }: { overlay?: boolean }) {
 
   const open = (id: string) => { from.current = id; openInboxWork({ threadId: id }); };
   const back = () => { if (moving) { making.clear(); setMoving(null); } else openInboxWork(); };
+  useBackLayer((deep ? 1 : 0) + (moving ? 1 : 0), back);
   const talk = (one: BoardItem) => { if (openThread(store.dispatch, { botId: one.groupId, threadId: one.threadId }, store.state(), showThreads)) closeInbox(); };
   const onKeyDown = (event: KeyboardEvent) => {
     const elsewhere = event.target instanceof Node && !event.currentTarget.contains(event.target);

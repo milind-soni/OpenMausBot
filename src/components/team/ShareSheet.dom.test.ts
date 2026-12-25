@@ -99,6 +99,7 @@ const choose = async (who: string, key: string) => {
   await act(async () => item(key).click());
 };
 const button = (name: string) => [...document.querySelectorAll("button")].find((one) => one.textContent === name || one.getAttribute("aria-label") === name)!;
+const heard = () => document.querySelector('[data-share-sheet] [role="status"]')!.textContent;
 const saved = () => server.calls.at(-1)?.body;
 
 beforeEach(() => {
@@ -126,7 +127,7 @@ it("adds a teammate from the keyboard, at once and as Can use, and shows the sam
   await type("e");
   expect(offered()).toEqual(["eve"]);
   await type("a");
-  expect(document.querySelector('[role="status"]')?.textContent, "an admin already edits every bot").toBe("Ada already has access.");
+  expect(document.querySelector('[data-share-suggestions] [role="status"]')?.textContent, "an admin already edits every bot").toBe("Ada already has access.");
   let answer = () => {};
   server.hold = new Promise((resolve) => { answer = resolve; });
   await type("ca");
@@ -155,14 +156,14 @@ it("Enter never closes the sheet, and Escape closes the suggestions first", asyn
 it("says who is not on the team, and lets an admin invite them", async () => {
   await open();
   await type("frank@acme.test");
-  expect(document.querySelector('[role="status"]')?.textContent).toBe("Not on Acme yet.");
+  expect(document.querySelector('[data-share-suggestions] [role="status"]')?.textContent).toBe("Not on Acme yet.");
   await press("Enter");
   expect(links.opened).toHaveLength(1);
   expect(links.opened[0]).toContain("https://cloud.test/team/team-1/");
   await act(async () => viewAs(BOB));
   await reload();
   await type("frank@acme.test");
-  expect(document.querySelector('[role="status"]')?.textContent).toBe("Not on Acme yet.");
+  expect(document.querySelector('[data-share-suggestions] [role="status"]')?.textContent).toBe("Not on Acme yet.");
   expect(document.querySelector("[data-share-invite]")).toBeNull();
 });
 
@@ -298,7 +299,12 @@ it("answers the people asking for this bot, and only them", async () => {
   await open({ access: { everyone: "none", people: { [CARA.email]: "chat" } } });
   const asking = () => [...document.querySelectorAll<HTMLElement>("[data-access-ask]")].map((one) => one.dataset.accessAsk);
   expect(asking(), "not someone who can use it by now").toEqual([EVE.email]);
-  await act(async () => button("Allow").click());
+  const allow = button("Allow, Eve");
+  expect(button("Not now, Eve")).toBeDefined();
+  allow.focus();
+  await act(async () => allow.click());
+  expect(document.activeElement, "the button it took away leaves the sheet its keys").toBe(document.querySelector("[data-share-sheet]"));
+  expect(heard()).toBe("Eve, Can use");
   expect(sent.find((action) => action.type === "decideRequest")).toMatchObject({ threadId: "inbox", requestId: "access-1", behavior: "answer", message: "Allow" });
   expect(asking()).toEqual([]);
 });
@@ -313,4 +319,21 @@ it("closes for someone who may no longer share, and never opens on a person's ow
   await open({ yourAccess: "edit", defaultBot: { person: ADA.email } });
   expect(document.querySelector("[data-share-sheet]")).toBeNull();
   expect(onClose).toHaveBeenCalled();
+});
+
+it("says once what it did for a person, and keeps the focus in the sheet when their row goes", async () => {
+  await open({ access: { everyone: "none", people: { [DAN.email]: "edit" } } });
+  expect(heard()).toBe("");
+  await type("bob");
+  await press("Enter");
+  expect(heard()).toBe("Bob, Can use");
+  await choose("bob", "edit");
+  expect(heard()).toBe("Bob, Can edit");
+  await choose("everyone", "chat");
+  expect(heard()).toBe("Everyone in Acme, Can use");
+  document.querySelector<HTMLElement>(`[data-share-row="${DAN.email}"] button`)!.focus();
+  await choose("dan", "remove");
+  expect(heard()).toBe("Dan, No access");
+  expect(rows()).not.toHaveProperty("dan");
+  expect(document.activeElement).toBe(document.querySelector("[data-share-sheet]"));
 });

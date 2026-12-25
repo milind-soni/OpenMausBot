@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronLeft, X } from "lucide-react";
 
+import { useBackLayer } from "@/hooks/use-back-layer";
 import { t } from "@/lib/i18n";
 import type { Bot, BotSettingsSection } from "@/state/store";
 import { useTeamPeople } from "@/state/team-people";
@@ -39,6 +40,7 @@ export function TeamBotPanel({ bot, derived, linkedSection: section, onClose }: 
   }, [page]);
 
   const back = () => setTrail((pages) => pages.slice(0, -1));
+  useBackLayer(trail.length, back);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape" || event.defaultPrevented || !page) return;
     const dialog = event.target instanceof Element ? event.target.closest('[role="dialog"], [role="alertdialog"]') : null;

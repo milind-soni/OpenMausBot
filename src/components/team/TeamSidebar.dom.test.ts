@@ -7,7 +7,7 @@ import type { AppState, Bot, Group, Message, Task } from "@/state/store";
 import { OPEN_TEAM_RULES } from "../../../shared/team-rules";
 
 const ADA = "ada@acme.test", BOB = "bob@acme.test";
-const seen = vi.hoisted(() => ({ palette: vi.fn(), opened: vi.fn() }));
+const seen = vi.hoisted(() => ({ palette: vi.fn(), opened: vi.fn(), closed: vi.fn(), left: vi.fn() }));
 vi.mock("@/lib/default-bot", async (original) => ({ ...await original<typeof import("@/lib/default-bot")>(), useViewerEmail: () => ADA }));
 vi.mock("@/lib/app-links", async (original) => ({ ...await original<typeof import("@/lib/app-links")>(), openExternalLink: seen.opened }));
 vi.mock("../CommandPalette", () => ({ openCommandPalette: seen.palette }));
@@ -18,7 +18,7 @@ vi.mock("../DesktopCapabilities", async (original) => ({
 
 const { TeamSidebar } = await import("./TeamSidebar");
 const { BotEditorStore, initialState } = await import("@/state/store");
-const { setLocale } = await import("@/lib/i18n");
+const { loadLocale, setLocale } = await import("@/lib/i18n");
 const { setSidebarDensity } = await import("@/lib/sidebar-preferences");
 const { setDirectChats } = await import("@/state/direct-chats");
 const { currentInboxPanel, openInbox, setInboxView, closeInbox } = await import("@/state/inbox");
@@ -42,13 +42,13 @@ const q = (selector: string) => document.querySelector<HTMLElement>(selector);
 /** Each row's words, its face left out. */
 const rows = () => [...host.querySelectorAll<HTMLElement>("[data-team-row]")].map((row) => [...row.children].slice(1).map((part) => part.textContent).join(""));
 const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.textContent);
-const press = (target: Element | null, type: "click" | "contextmenu" = "click") => act(async () => { target!.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })); await Promise.resolve(); });
-const draw = async (over: Partial<AppState> = {}, icons = false) => {
+const press = (target: Element | null | undefined, type: "click" | "contextmenu" = "click") => act(async () => { target!.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })); await Promise.resolve(); });
+const draw = async (over: Partial<AppState> = {}, icons = false, shown = true) => {
   const state = { ...initialState, connected: true, hydrated: true, config: { team: { id: "acme", name: "Acme", role: "admin" }, features: { teamLayout: true } },
     bots: [HELPDESK, TRIAGE, MAUS], groups: [LAUNCH], selectedId: "maus", ...over } as unknown as AppState;
   await act(async () => root.render(createElement(BotEditorStore, {
     value: { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} },
-    children: createElement(TeamSidebar, { open: true, onClose: () => {}, collapseToIcons: icons }),
+    children: createElement(TeamSidebar, { open: shown, onClose: seen.closed, onLeave: seen.left, collapseToIcons: icons }),
   })));
 };
 const people = (admin: boolean, needsYou: unknown[] = []) => {
@@ -62,7 +62,7 @@ beforeEach(() => {
   localStorage.clear();
   setLocale("en");
   setSidebarDensity("comfortable");
-  for (const fn of [dispatch, seen.palette, seen.opened]) fn.mockReset();
+  for (const fn of [dispatch, seen.palette, seen.opened, seen.closed, seen.left]) fn.mockReset();
   setTeamChats({ teamId: "acme", member: false, opened: ["mine"], person: ADA, oneList: true });
   people(true);
   setDirectChats([{ email: BOB, at: 60, unread: true, last: { text: "Pricing is out", mine: false } }]);
@@ -174,10 +174,13 @@ describe("a team's list", () => {
     expect(currentInboxPanel().open).toBe(true);
   });
 
-  it("keeps the faces alone, named for assistive tech, when it is narrow", async () => {
+  it("keeps the faces alone to the eye, and all of a row for a screen reader, when it is narrow", async () => {
+    await draw();
+    const wide = rows();
     await draw({}, true);
-    expect(rows()).toEqual(["", "", "Unread", "Unread", "", ""]);
-    expect(q('[data-sidebar-bot-row="triage"]')?.getAttribute("aria-label")).toBe("Prod triage");
+    expect(rows()).toEqual(wide);
+    expect(q('[data-sidebar-bot-row="triage"]')?.getAttribute("aria-label")).toBeNull();
+    expect(q('[data-sidebar-bot-row="triage"] > [title="Prod triage"]')?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("leaves Apps when a row is pressed", async () => {
@@ -244,5 +247,31 @@ describe("its menus", () => {
     people(false);
     await draw();
     expect(items().some((label) => label === "Team")).toBe(false);
+  });
+
+  it("leaves the list for whatever is picked in it, and only closes it on Escape", async () => {
+    await draw();
+    for (const pick of ['[data-sidebar-bot-row="triage"]', '[data-sidebar-bot-row="maus"]', '[data-sidebar-group-row="launch"]', `[data-direct-email="${BOB}"]`, '[data-sidebar-nav="apps"]']) await press(q(pick));
+    expect(seen.left).toHaveBeenCalledTimes(5);
+    expect(seen.closed).not.toHaveBeenCalled();
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(seen.closed).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes no Tab stop while it is closed over a narrow window", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width: 767"), addEventListener() {}, removeEventListener() {} }));
+    await draw({}, false, false);
+    expect(q("[data-team-sidebar]")!.inert).toBe(true);
+    await draw();
+    expect(q("[data-team-sidebar]")!.inert).toBe(false);
+  });
+
+  it("speaks a language picked in Settings, with nothing else changed", async () => {
+    setDirectChats([{ email: BOB, at: 60, unread: false, last: { text: "On it", mine: true } }]);
+    await draw();
+    expect(q(`[data-direct-email="${BOB}"]`)!.textContent).toContain("You: On it");
+    await act(async () => { await loadLocale("de"); });
+    await draw();
+    expect(q(`[data-direct-email="${BOB}"]`)!.textContent).toContain("Du: On it");
   });
 });

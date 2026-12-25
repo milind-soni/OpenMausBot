@@ -53,26 +53,24 @@ function Sharing({ bot, team, onClose }: { bot: Bot; team: TeamPeople; onClose: 
   const { access, owner, department, failure, setPerson, setEveryone, setDepartment, setOwner } = useBotSharing(bot, team.admin);
   const [added, setAdded] = useState<readonly string[]>([]);
   const [kept, setKept] = useState<readonly string[]>([]);
+  const [done, setDone] = useState("");
   const [heir, setHeir] = useState<TeamPerson | null>(null);
-  const field = useRef<HTMLInputElement>(null), list = useRef<HTMLUListElement>(null), body = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLInputElement>(null), list = useRef<HTMLUListElement>(null);
   const touch = useMediaQuery(TOUCH_SCREEN);
   const entries = useMemo(() => listedEntries(access, owner, team, added, kept), [access, owner, team, added, kept]);
   const looksAfter = ownerOf({ createdBy: owner ?? undefined }, team);
+  const everyone = t("teamSettings.everyone", { team: teamName });
+  const tell = (name: string, level: BotAccessLevel) => setDone(`${name}, ${t(LEVEL[level])}`);
   const newLevel = levelWhenAdded(access.everyone);
   const shownDepartment = department && !atLeast(access.everyone, "chat") ? department : null;
 
-  // Sheet takes the focus as it opens, and a removed row takes it away: both times it goes to the field.
   useEffect(() => { if (!touch) field.current?.focus(); }, [touch]);
-  useEffect(() => {
-    if (document.activeElement === document.body) (touch || heir ? null : field.current ?? null)?.focus();
-    if (document.activeElement === document.body) body.current?.closest<HTMLElement>('[role="dialog"]')?.focus();
-  }, [entries.length, shownDepartment, heir, touch]);
 
   if (heir) {
     return (
       <Sheet title={t("share.makeOwnerTitle", { name: heir.name })} onClose={() => setHeir(null)} data={{ "data-share-sheet": bot.id }}
         action={{ label: t("share.makeOwner"), onPress: () => { setOwner(heir.email); setHeir(null); } }}>
-        <div ref={body} className="text-center text-[15px] leading-[22px] text-ink-secondary">{t("lookedAfter.makeBody", { name: heir.name, bot: bot.name })}</div>
+        <div className="text-center text-[15px] leading-[22px] text-ink-secondary">{t("lookedAfter.makeBody", { name: heir.name, bot: bot.name })}</div>
       </Sheet>
     );
   }
@@ -92,12 +90,13 @@ function Sharing({ bot, team, onClose }: { bot: Bot; team: TeamPeople; onClose: 
   };
   const add = (one: Suggestion) => {
     list.current?.scrollTo?.({ top: 0 });
-    if (one.kind === "department") return setDepartment(one.name, true);
+    if (one.kind === "department") { setDepartment(one.name, true); return tell(one.name, "chat"); }
     if (!newLevel) return;
     setAdded((before) => [...before, one.person.email]);
     setPerson(one.person.email, newLevel);
+    tell(one.person.name, newLevel);
   };
-  const setLevel = (entry: string, level: GrantedLevel) => { setKept((before) => [...before, entry]); setPerson(entry, level); };
+  const setLevel = (entry: string, level: GrantedLevel) => { setKept((before) => [...before, entry]); setPerson(entry, level); tell(nameOf(entry, team), level); };
   const handsOver = mayChangeOwner(bot, team);
 
   const levels = <L extends BotAccessLevel>(now: BotAccessLevel, offered: readonly L[], choose: (level: L) => void): SidebarMenuItem[] =>
@@ -107,25 +106,25 @@ function Sharing({ bot, team, onClose }: { bot: Bot; team: TeamPeople; onClose: 
     return [
       ...(admin ? [] : levels(level, level === "view" ? ["view", "chat", "edit"] as const : ["chat", "edit"] as const, (next) => setLevel(entry, next))),
       ...(handsOver && person ? [choiceItem("owner", t("share.makeOwner"), false, () => setHeir(person), { checked: undefined, separatorBefore: !admin })] : []),
-      choiceItem("remove", t("share.remove"), false, () => setPerson(entry, null), { checked: undefined, separatorBefore: !admin && !(handsOver && person) }),
+      choiceItem("remove", t("share.remove"), false, () => { setPerson(entry, null); tell(nameOf(entry, team), "none"); }, { checked: undefined, separatorBefore: !admin && !(handsOver && person) }),
     ];
   };
   const twins = (person: TeamPerson | null) => person !== null && team.people.some((other) => other.email !== person.email && other.name === person.name);
 
   return (
     <Sheet title={t("botAccess.title", { bot: bot.name })} onClose={onClose} data={{ "data-share-sheet": bot.id }}>
-      <div ref={body} className="flex flex-col">
+      <div className="flex flex-col">
         {newLevel && <div className="mb-4"><AddPeopleField ref={field} suggest={suggest} say={say} onAdd={add} onInvite={invite ? () => void openExternalLink(invite) : undefined} /></div>}
-        <AccessAsks botId={bot.id} access={access} />
+        <AccessAsks botId={bot.id} access={access} onAllowed={(name) => tell(name, "chat")} />
         <ul ref={list} aria-label={t("botAccess.people")} className="settings-scroll flex max-h-[min(360px,48vh)] flex-col overflow-y-auto overscroll-contain">
-          {(opens || access.everyone !== "none") && <AccessRow name={t("teamSettings.everyone", { team: teamName })} face={<PeopleFace />} data-share-row="everyone"
-            end={<LevelMenu of={t("teamSettings.everyone", { team: teamName })} shown={t(LEVEL[access.everyone])}
-              items={levels(access.everyone, EVERYONE.filter((level) => (level !== "view" || access.everyone === "view") && (opens || atLeast(access.everyone, level))), setEveryone)} />} />}
+          {(opens || access.everyone !== "none") && <AccessRow name={everyone} face={<PeopleFace />} data-share-row="everyone"
+            end={<LevelMenu of={everyone} shown={t(LEVEL[access.everyone])}
+              items={levels(access.everyone, EVERYONE.filter((level) => (level !== "view" || access.everyone === "view") && (opens || atLeast(access.everyone, level))), (level) => { setEveryone(level); tell(everyone, level); })} />} />}
           {looksAfter && <AccessRow name={looksAfter.name} you={looksAfter.email === team.me?.email} line={twins(looksAfter) ? looksAfter.email : undefined}
             face={<EntryFace person={looksAfter} size={36} />} data-share-row={looksAfter.email} end={<Fixed>{t("lookedAfter.owner")}</Fixed>} />}
           {shownDepartment && <AccessRow name={shownDepartment} line={peopleCount(departmentSize(members, shownDepartment, team))} face={<PeopleFace />} data-share-row={`department:${shownDepartment}`}
             end={mayMoveDepartment(members, shownDepartment, team)
-              ? <LevelMenu of={shownDepartment} shown={t("share.level.chat")} items={[choiceItem("remove", t("share.remove"), false, () => setDepartment(shownDepartment, false), { checked: undefined })]} />
+              ? <LevelMenu of={shownDepartment} shown={t("share.level.chat")} items={[choiceItem("remove", t("share.remove"), false, () => { setDepartment(shownDepartment, false); tell(shownDepartment, "none"); }, { checked: undefined })]} />
               : <Fixed>{t("share.level.chat")}</Fixed>} />}
           {entries.map((entry) => {
             const person = personOf(entry, team), level = access.people[entry]!;
@@ -134,6 +133,7 @@ function Sharing({ bot, team, onClose }: { bot: Bot; team: TeamPeople; onClose: 
               end={<LevelMenu of={nameOf(entry, team)} shown={person && person.role !== "member" ? t("share.admin") : t(LEVEL[level])} items={personItems(entry, level, person)} />} />;
           })}
         </ul>
+        <p role="status" className="sr-only">{done}</p>
         {failure && <div className="mt-3 px-[9px]"><Failed failure={failure} /></div>}
       </div>
     </Sheet>

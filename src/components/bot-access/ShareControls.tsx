@@ -9,11 +9,11 @@ import { PersonFace } from "../TeamOwner";
 const gutter = (checked: boolean) => (checked ? <Check size={14} aria-hidden="true" /> : <span aria-hidden="true" />);
 
 /** A choice shown as plain text with a chevron until it is opened. */
-export function QuietMenu({ label, shown, items, align = "end", className }: {
-  label: string; shown: string; items: SidebarMenuItem[]; align?: "start" | "end"; className?: string;
+export function QuietMenu({ label, triggerLabel, shown, items, align = "end", className }: {
+  label: string; /** The button's own name, when the menu's leaves out what is chosen. */ triggerLabel?: string; shown: string; items: SidebarMenuItem[]; align?: "start" | "end"; className?: string;
 }) {
   return (
-    <SidebarPopoverMenu items={items} ariaLabel={label} align={align}
+    <SidebarPopoverMenu items={items} ariaLabel={label} triggerLabel={triggerLabel} align={align}
       triggerClassName={cn("flex max-w-full items-center gap-1 rounded-md px-2 py-1 text-[13px] leading-[18px] hover:bg-ink/[0.06] aria-expanded:bg-ink/[0.06]", className ?? "text-ink-secondary hover:text-ink")}
       renderTrigger={() => <><span className="truncate">{shown}</span><ChevronDown size={14} aria-hidden="true" className="shrink-0 opacity-70" /></>} />
   );
