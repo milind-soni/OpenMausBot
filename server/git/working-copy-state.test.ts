@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import {
   driverOverrides, gitEnvironment, gitIsRecentEnough, isDisposable, remoteIsOffDisk, samePath, workingCopyState, type WorkKind, type WorkingCopyState,
 } from "./working-copy-state.ts";
@@ -27,21 +27,50 @@ function git(cwd: string, ...args: string[]): string {
 function gitMayFail(cwd: string, ...args: string[]): void {
   try { git(cwd, ...args); } catch {}
 }
-/** As if pushed: an off-disk origin whose remote-tracking ref is at HEAD. */
+/** As if pushed: origin's remote-tracking ref is at HEAD. */
 function markPushed(dir: string, branch = "main"): void {
-  if (!git(dir, "remote").includes("origin")) git(dir, "remote", "add", "origin", "https://example.invalid/repo.git");
   git(dir, "update-ref", `refs/remotes/origin/${branch}`, "HEAD");
 }
-function repo(name = "repo"): string {
-  const dir = join(scratch(), name);
-  mkdirSync(dir);
-  git(dir, "init", "-q");
-  writeFileSync(join(dir, "a.txt"), "one\n");
-  writeFileSync(join(dir, ".gitignore"), "node_modules/\n.env\n");
-  git(dir, "add", ".");
-  git(dir, "commit", "-qm", "first");
-  markPushed(dir);
+
+const templates = mkdtempSync(join(tmpdir(), "wcs-templates-"));
+afterAll(() => rmSync(templates, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
+const ready = new Set<string>();
+/** Git makes each kind of repository once and `dir` gets a copy: the many short gits are what takes these tests their time. */
+function copyOf(kind: string, dir: string, make: (template: string) => void): string {
+  const template = join(templates, kind);
+  if (!ready.has(kind)) {
+    rmSync(template, { recursive: true, force: true });
+    make(template);
+    ready.add(kind);
+  }
+  cpSync(template, dir, { recursive: true });
   return dir;
+}
+/** One commit, pushed to an origin off this disk. */
+function repo(name = "repo", dir = join(scratch(), name)): string {
+  return copyOf("repo", dir, (made) => {
+    mkdirSync(made);
+    git(made, "init", "-q");
+    writeFileSync(join(made, "a.txt"), "one\n");
+    writeFileSync(join(made, ".gitignore"), "node_modules/\n.env\n");
+    git(made, "add", ".");
+    git(made, "commit", "-qm", "first");
+    git(made, "remote", "add", "origin", "https://example.invalid/repo.git");
+    markPushed(made);
+  });
+}
+/** A `repo()` with another one checked out as its submodule `sm`, both pushed. */
+function repoWithSubmodule(): string {
+  return copyOf("with-submodule", join(scratch(), "repo"), (made) => {
+    const source = join(templates, "sub-source");
+    if (!existsSync(source)) repo("sub-source", source);
+    repo("repo", made);
+    git(made, "submodule", "add", "-q", source, "sm");
+    git(made, "commit", "-qm", "submodule");
+    markPushed(made);
+    git(join(made, "sm"), "remote", "set-url", "origin", "https://example.invalid/sub.git");
+    markPushed(join(made, "sm"));
+  });
 }
 function commit(dir: string, file: string, text: string, message = "change"): void {
   writeFileSync(join(dir, file), text);
@@ -226,16 +255,15 @@ describe("workingCopyState: what it judges", () => {
   });
 
   it("counts a merge, rebase, cherry-pick, revert or bisect in progress as work", async () => {
-    const conflicted = () => {
-      const dir = repo();
-      git(dir, "checkout", "-qb", "side");
-      commit(dir, "a.txt", "side\n");
-      markPushed(dir, "side");
-      git(dir, "checkout", "-q", "main");
-      commit(dir, "a.txt", "main\n");
-      markPushed(dir);
-      return dir;
-    };
+    const conflicted = () => copyOf("conflicted", join(scratch(), "repo"), (made) => {
+      repo("repo", made);
+      git(made, "checkout", "-qb", "side");
+      commit(made, "a.txt", "side\n");
+      markPushed(made, "side");
+      git(made, "checkout", "-q", "main");
+      commit(made, "a.txt", "main\n");
+      markPushed(made);
+    });
     const merge = conflicted();
     gitMayFail(merge, "merge", "-q", "side");
     const rebase = conflicted();
@@ -318,14 +346,8 @@ describe("workingCopyState: what it judges", () => {
   });
 
   it("judges each checked-out submodule as its own working copy", async () => {
-    const source = repo("sub-source");
-    const dir = repo();
-    git(dir, "submodule", "add", "-q", source, "sm");
-    git(dir, "commit", "-qm", "submodule");
-    markPushed(dir);
+    const dir = repoWithSubmodule();
     const sm = join(dir, "sm");
-    git(sm, "remote", "set-url", "origin", "https://example.invalid/sub.git");
-    markPushed(sm);
     expect(await workingCopyState(dir)).toEqual({ state: "disposable" });
 
     writeFileSync(join(sm, "new.txt"), "x");
@@ -412,13 +434,8 @@ describe("workingCopyState against a hostile repository config", () => {
   });
 
   it("runs no filter a submodule's own config names", async () => {
-    const source = repo("sub-source");
-    const dir = repo();
-    git(dir, "submodule", "add", "-q", source, "sm");
-    git(dir, "commit", "-qm", "submodule");
-    markPushed(dir);
+    const dir = repoWithSubmodule();
     const sm = join(dir, "sm");
-    git(sm, "remote", "set-url", "origin", "https://example.invalid/sub.git");
     writeFileSync(join(sm, ".gitattributes"), "*.txt filter=evil\n");
     git(sm, "add", ".gitattributes");
     git(sm, "commit", "-qm", "attributes");
@@ -460,14 +477,8 @@ describe("workingCopyState against a hostile repository config", () => {
   });
 
   it("is not blinded by config that ignores submodules", async () => {
-    const source = repo("sub-source");
-    const dir = repo();
-    git(dir, "submodule", "add", "-q", source, "sm");
-    git(dir, "commit", "-qm", "submodule");
-    markPushed(dir);
+    const dir = repoWithSubmodule();
     const sm = join(dir, "sm");
-    git(sm, "remote", "set-url", "origin", "https://example.invalid/sub.git");
-    markPushed(sm);
     git(dir, "config", "diff.ignoreSubmodules", "all");
     git(dir, "config", "submodule.sm.ignore", "all");
     writeFileSync(join(sm, "a.txt"), "changed\n");
