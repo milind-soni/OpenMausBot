@@ -31,6 +31,15 @@ it("names who asked, whether they were let in or not", () => {
   expect(texts(change({ action: "access.decline", target: PAYROLL, after: { asked: "eve@acme.test" } }))).toEqual(["Ada Reyes said no to Eve Novak, who asked for Payroll"]);
 });
 
+it("tells two people with one name apart by their address, on the team or gone from it", () => {
+  const twins = [...PEOPLE, person("Ada Reyes", "ada.r@acme.test")];
+  const lines = historyLines([
+    access({ everyone: "none", people: {} }, { everyone: "none", people: { "bob@acme.test": "chat", "ada.r@acme.test": "chat" } }),
+    change({ action: "bot.pause", target: PAYROLL, who: "bob.chen@acme.test" }),
+  ], twins, BOTS, NOW).map((line) => line.text);
+  expect(lines).toEqual(["Ada Reyes (ada@acme.test) let Bob Chen and Ada Reyes (ada.r@acme.test) use Payroll", "Bob Chen (bob.chen@acme.test) paused Payroll"]);
+});
+
 it("says the limit that was set, and nothing of how it is saved", () => {
   expect(texts(limit({ "usageCaps.server.monthlyUsd": 50, "usageCaps.stops": "everything" }))).toEqual(["Ada Reyes set the monthly limit to $50"]);
   expect(texts(limit({ "usageCaps.server.monthlyUsd": null, "usageCaps.server.dailyUsd": 5 }))).toEqual(["Ada Reyes removed the monthly limit", "Ada Reyes set the daily limit to $5"]);

@@ -16,7 +16,7 @@ import { BotFace } from "./BotFace";
 import { ListPage, LoadingRows } from "./ListPage";
 import { HEADER_BUTTON } from "./look";
 import { Sheet } from "./Sheet";
-import { bySpending, money, ownedBy, reachOf, sharedWith, spentBy, teamBots, type DepartmentMembers, type UsageByPerson } from "./team-page-data";
+import { bySpending, money, ownedBy, reachOf, sharedWith, spentBy, teamBots, twinAddress, type DepartmentMembers, type UsageByPerson } from "./team-page-data";
 import { TeamHistory } from "./TeamHistory";
 import { FailedLine, failureOf, Folded, PageGroup, PageRow, type Failure } from "./TeamPageRow";
 import { TeamPersonSheet } from "./TeamPersonSheet";
@@ -75,7 +75,6 @@ function People({ team, bots, members, usage }: { team: TeamPeople; bots: readon
   const [shown, setShown] = useState<string | null>(null);
   const person = team.people.find((one) => one.email === shown);
   const yours = ownedBy(useStoreSelector((state) => state.bots), team.me?.email ?? "").length > 0 && team.people.length > 1;
-  const names = team.people.map((one) => one.name);
   const spent = team.people.some((one) => spentBy(usage, one.email) !== null);
   return (
     <PageGroup label={t("teamHome.people")} end={spent ? t("teamHome.spending.month") : undefined} data-team-part="people">
@@ -85,7 +84,7 @@ function People({ team, bots, members, usage }: { team: TeamPeople; bots: readon
           const what = one.role in ROLE ? t(ROLE[one.role as keyof typeof ROLE]) : botCount(bots.filter((bot) => reachOf(bot, one.email, members).level !== "none").length);
           const you = one.email === team.me?.email;
           return <PageRow key={one.email} data-team-person={one.email} face={<PersonFace person={one} size={36} />} name={you ? t("botAccess.you", { name: one.name }) : one.name}
-            line={names.indexOf(one.name) !== names.lastIndexOf(one.name) ? `${what} · ${one.email}` : what} end={usd === null ? undefined : money(usd)} onPress={you && !yours ? undefined : () => setShown(one.email)} />;
+            line={[what, twinAddress(one, team.people)].filter(Boolean).join(" · ")} end={usd === null ? undefined : money(usd)} onPress={you && !yours ? undefined : () => setShown(one.email)} />;
         }}
       </Folded>
       {person && <TeamPersonSheet key={person.email} person={person} team={team} onClose={() => setShown(null)} />}
@@ -95,11 +94,15 @@ function People({ team, bots, members, usage }: { team: TeamPeople; bots: readon
 
 function Bots({ team, bots, members }: { team: TeamPeople; bots: readonly Bot[]; members: DepartmentMembers }) {
   const config = useStoreSelector((state) => state.config);
+  const madeBy = (bot: Bot) => {
+    const owner = ownerOf(bot, team);
+    return owner ? [owner.name, twinAddress(owner, team.people)].filter(Boolean).join(" · ") : t("teamHome.bots.noOwner");
+  };
   return (
     <PageGroup label={t("teamHome.bots")} data-team-part="bots">
       <Folded all={bots}>
         {(bot) => <PageRow key={bot.id} data-team-bot={bot.id} face={<BotFace bot={bot} />} name={bot.name} title={bot.name}
-          line={ownerOf(bot, team)?.name ?? t("teamHome.bots.noOwner")} end={isPausedHere(config, "bot", bot.id) ? t("pause.badge") : sharedWith(bot, members)} onPress={() => openTeamSheet({ kind: "share", botId: bot.id })} />}
+          line={madeBy(bot)} end={isPausedHere(config, "bot", bot.id) ? t("pause.badge") : sharedWith(bot, members)} onPress={() => openTeamSheet({ kind: "share", botId: bot.id })} />}
       </Folded>
       <EveryBotRow />
       <PauseAll />

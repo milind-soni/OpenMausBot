@@ -17,7 +17,7 @@ import { PersonFace } from "../TeamOwner";
 import { BotFace } from "./BotFace";
 import { PAGE_SIDE, ROW_LINE, ROW_NAME } from "./look";
 import { Sheet } from "./Sheet";
-import { inOrder, ownedBy, reachOf, teamBots, type DepartmentMembers, type Reach } from "./team-page-data";
+import { inOrder, ownedBy, reachOf, teamBots, twinAddress, type DepartmentMembers, type Reach } from "./team-page-data";
 import { FailedLine, failureOf, type Failure } from "./TeamPageRow";
 
 const ACTION = `${SHEET_ROW} w-full rounded-xl pe-[9px] text-[15px] leading-5 text-ink outline-none hover:bg-ink/[0.045] focus-visible:outline-2 focus-visible:outline-focus`;
@@ -132,7 +132,10 @@ function HandOver({ person, bots, team, onBack, onClose }: { person: TeamPerson;
         {inOrder(team.people).filter((one) => one.email !== person.email).map((one) => (
           <button key={one.email} type="button" role="radio" aria-checked={to === one.email} data-team-heir={one.email} onClick={() => setTo(one.email)} className={cn(ACTION, to === one.email && "bg-ink/[0.045]")}>
             <PersonFace person={one} size={36} />
-            <span className="min-w-0 flex-1 truncate">{one.name}</span>
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span dir="auto" title={one.name} className={ROW_NAME}>{one.name}</span>
+              {twinAddress(one, team.people) && <span className={ROW_LINE}>{one.email}</span>}
+            </span>
             {to === one.email && <Check size={16} aria-hidden="true" className="shrink-0" />}
           </button>
         ))}

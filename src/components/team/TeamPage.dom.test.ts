@@ -224,6 +224,18 @@ it("hands a person's bots to the one chosen, all at once", async () => {
   expect(document.querySelector("[data-team-hand-over]")).toBeNull();
 });
 
+it("tells two people with one name apart by their address, and nobody else", async () => {
+  const other = { ...DAN, email: "dan.o@acme.test" };
+  viewAs(ADA, [OLIVE, ADA, BOB, DAN, other]);
+  await draw({}, [bot("inbox", other.email, { everyone: "none", people: {} }), BOTS[0]!]);
+  expect(one(`[data-team-person="${DAN.email}"]`).textContent).toContain("1 bot · dan@acme.test");
+  expect(one('[data-team-bot="inbox"]').textContent).toContain("Dan · dan.o@acme.test");
+  expect(text("[data-team-page] [data-team-bot], [data-team-page] [data-team-person]").filter((row) => row!.includes("@"))).toHaveLength(3);
+  await press(`[data-team-person="${ADA.email}"]`);
+  await press("[data-team-person-hand]");
+  expect(text("[data-team-heir]")).toEqual(["OOlive", "BBob", "DDandan@acme.test", "DDandan.o@acme.test"]);
+});
+
 it("opens a chat with the person, and the website for what only it can do", async () => {
   await draw();
   await press(`[data-team-person="${BOB.email}"]`);

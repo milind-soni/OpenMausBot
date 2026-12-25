@@ -7,7 +7,7 @@ import { appName, serverLabel } from "@/lib/team-apps";
 import { en, type LocaleKey } from "@/locales";
 import type { Bot } from "@/state/store";
 import type { TeamPerson } from "@/state/team-people";
-import { money } from "./team-page-data";
+import { money, twinAddress } from "./team-page-data";
 
 type AdminEntry = Extract<ActivityEntry, { type: "admin" }>;
 interface Names { person(who: string): string; bot(id: string): string | undefined }
@@ -135,7 +135,11 @@ export interface HistoryLine { key: string; text: string; when: string }
 export function historyLines(entries: readonly ActivityEntry[], people: readonly TeamPerson[], bots: readonly Pick<Bot, "id" | "name">[], now = new Date()): HistoryLine[] {
   const known = new Map(people.map((person) => [person.email, person.name]));
   const names: Names = {
-    person: (who) => known.get(who) ?? (/^\S+@\S+$/.test(who) ? nameFromEmail(who) : whoLabel(who)),
+    person: (who) => {
+      if (!/^\S+@\S+$/.test(who)) return whoLabel(who);
+      const name = known.get(who) ?? nameFromEmail(who);
+      return twinAddress({ email: who, name }, people) ? `${name} (${who})` : name;
+    },
     bot: (id) => bots.find((bot) => bot.id === id)?.name,
   };
   const lines: HistoryLine[] = [];
