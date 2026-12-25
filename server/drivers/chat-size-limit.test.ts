@@ -21,10 +21,17 @@ const LLAMA_CPP = '{"error":{"code":400,"message":"request (98312 tokens) exceed
 const STRATA = '{"error":{"type":"invalid_request_error","message":"request exceeds the context window: prompt (131446 tokens) leaves no room to answer in the context (131072); requests are never truncated"}}';
 const STRATA_SMALL_PROMPT = STRATA.replace("131446", "131000");
 const STRATA_GENERIC_400 = '{"error":{"type":"invalid_request_error","message":"invalid model: nope"}}';
+/** vLLM, OpenRouter and DeepSeek answer a generic 400: only the sentence names the window. */
+const VLLM_WINDOW = '{"error":{"message":"This model\'s maximum context length is 32768 tokens. However, your prompt contains 40210 input tokens, which exceeds this limit even without any output tokens. Please reduce the length of the input prompt.","type":"BadRequestError","param":null,"code":400}}';
+const OPENROUTER_WINDOW = '{"error":{"message":"This endpoint’s maximum context length is 262144 tokens. However, you requested about 504212 tokens (504212 of text input). Please reduce the length of either one.","code":400}}';
+const DEEPSEEK_WINDOW = '{"error":{"message":"This model\'s maximum context length is 131072 tokens. However, you requested 140000 tokens (140000 in the messages, 0 in the completion). Please reduce the length of the messages or completion.","type":"invalid_request_error","param":null,"code":"invalid_request_error"}}';
+/** vLLM's answer to a max_tokens above the window. */
+const VLLM_MAX_TOKENS = '{"error":{"message":"\'max_tokens\' or \'max_completion_tokens\' is too large: 99999. This model\'s maximum context length is 32768 tokens and your request has 12 input tokens (99999 > 32768 - 12).","type":"BadRequestError","param":null,"code":400}}';
 const SIZE_REFUSALS = [
   { name: "HTTP 413", status: 413, body: NGINX_413 },
   { name: "HTTP 400 error.code", status: 400, body: CONTEXT_CODE },
   { name: "HTTP 400 error.type", status: 400, body: CONTEXT_TYPE },
+  { name: "HTTP 400 error.message", status: 400, body: VLLM_WINDOW },
 ];const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBv0AAAAASUVORK5CYII=";
 const image = (bytes: number) => ({ type: "image_url" as const, image_url: { url: `data:image/png;base64,${"A".repeat(bytes)}` } });
 const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
@@ -40,6 +47,9 @@ describe("refusesRequestSize", () => {
     [400, CONTEXT_TYPE],
     [400, LLAMA_CPP],
     [400, STRATA],
+    [400, VLLM_WINDOW],
+    [400, OPENROUTER_WINDOW],
+    [400, DEEPSEEK_WINDOW],
   ])("reads HTTP %i %j as a size refusal", (status, body) => {
     expect(refusesRequestSize(status, body)).toBe(true);
   });
@@ -55,6 +65,8 @@ describe("refusesRequestSize", () => {
     [400, '{"error":{"type":"context_length_exceeded_extra"}}'],
     [400, '{"error":{"message":"exceed_context_size_error"}}'],
     [400, STRATA_GENERIC_400],
+    [400, VLLM_MAX_TOKENS],
+    [429, VLLM_WINDOW],
     [500, LLAMA_CPP],
     [500, STRATA],
     [400, "null"],
