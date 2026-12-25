@@ -48,11 +48,12 @@ it("gives a right click the same menu, and closes on Escape", async () => {
   await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   expect(items()).toEqual([]);
 });
-it("reads its line out once something was chosen in its menu, and stays quiet until then", async () => {
+it("reads its line out from the moment its menu opens, and stays quiet until then", async () => {
   await draw(row());
   const live = () => host.querySelector("[title='Made by Bob']")!.getAttribute("aria-live");
   expect(live()).toBeNull();
   await press(buttons()[1]);
+  expect(live()).toBe("polite");
   await press(document.activeElement!);
   expect(live()).toBe("polite");
 });
