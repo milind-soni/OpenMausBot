@@ -33,7 +33,7 @@ const NO_SELECTION = { instanceId: "", model: "" };
 const modelKey = (instanceId: string, model: string) => `${instanceId}\u0000${model}`;
 const NOTHING_PROBED: ReadonlySet<string> = new Set();
 
-function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef, className, children, ...rest }: {
+export function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef, className, children, ...rest }: {
   bot: Bot;
   current: Backup | null;
   exclude: ReadonlySet<string>;
@@ -231,28 +231,33 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
   );
 }
 
-export function BackupAis({ bot, onChange }: { bot: Bot; onChange: (fallback: Backup[]) => void }) {
-  const state = useStoreSelector((s) => ({ instances: s.instances }), sameFields);
+/** The bot's backups as their list needs them; `others`: the models a new one, or the one at `except`, may not be. */
+export function useBackups(bot: Bot) {
+  const instances = useStoreSelector((s) => s.instances);
   const chain = bot.fallback ?? [];
-  const primary = state.instances.find((candidate) => candidate.instanceId === bot.modelSelection.instanceId);
-  const addRef = useRef<HTMLButtonElement>(null);
+  const primary = instances.find((candidate) => candidate.instanceId === bot.modelSelection.instanceId);
   const others = (except: number | null) => new Set([bot.modelSelection, ...chain.filter((_, index) => index !== except)]
     .map((entry) => modelKey(entry.instanceId, entry.model)));
   const describe = (entry: Backup) => {
-    const instance = state.instances.find((candidate) => candidate.instanceId === entry.instanceId);
+    const instance = instances.find((candidate) => candidate.instanceId === entry.instanceId);
     const option = instance?.models.options.find((candidate) => candidate.id === entry.model);
     const name = modelName(instance, entry.model);
-    return { instance, name, short: instance && option ? shortModelLabel(option.label, providerName(instance)) : name };
+    return { instance, name, short: instance && option ? shortModelLabel(option.label, providerName(instance)) : name, problem: primary && instance ? recoveryCapabilityProblem(primary, instance) : null };
   };
+  return { chain, others, describe };
+}
+
+export function BackupAis({ bot, onChange }: { bot: Bot; onChange: (fallback: Backup[]) => void }) {
+  const { chain, others, describe } = useBackups(bot);
+  const addRef = useRef<HTMLButtonElement>(null);
 
   return (
-    <div data-panel-row="backups" className="flex flex-col gap-3 in-data-bot-column:px-[9px]">
+    <div data-panel-row="backups" className="flex flex-col gap-3">
         <p className="text-[13px] leading-[1.35] text-ink-secondary">{t("botPanel.backups.hint", { name: bot.name })}</p>
         {chain.length > 0 && (
           <ol aria-label={t("botPanel.backups.title")} className="flex flex-col gap-1">
             {chain.map((entry, index) => {
-              const { instance, name, short } = describe(entry);
-              const problem = primary && instance ? recoveryCapabilityProblem(primary, instance) : null;
+              const { instance, name, short, problem } = describe(entry);
               return (
                 <li key={index} data-backup={entry.instanceId} className="flex min-w-0 items-center gap-1.5">
                   <span className="w-3 shrink-0 text-[12px] tabular-nums text-ink-tertiary" aria-hidden="true">{index + 1}</span>

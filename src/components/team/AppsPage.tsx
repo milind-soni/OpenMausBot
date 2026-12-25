@@ -27,6 +27,8 @@ export function AppsPage() {
   const [adding, setAdding] = useState(false);
   const [bots, setBots] = useState<BotsTarget | null>(null);
   const [removing, setRemoving] = useState<Connection | null>(null);
+  const forBot = page.startingBot?.id;
+  useEffect(() => { if (forBot) setAdding(true); }, [forBot]);
   const loaded = mine !== null && (!admin || team !== null || page.failed);
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -116,7 +118,7 @@ export function AppsPage() {
           {loaded && (ours.length > 0 || team) && <Group label={t("teamApps.teams", { team: teamName })} line={ours.length ? t("teamApps.teamsLine") : t("teamApps.teamsEmpty")}>{ours}</Group>}
         </div>
       </div>
-      {adding && loaded && <AddAppSheet admin={admin === true} taken={(team?.servers ?? []).map((server) => server.name)} held={held} onClose={() => setAdding(false)}
+      {adding && loaded && <AddAppSheet admin={admin === true} taken={(team?.servers ?? []).map((server) => server.name)} held={held} shared={Boolean(forBot)} onClose={() => { setAdding(false); page.backToBot(); }}
         onApp={(card, scope) => { setAdding(false); page.addApp(card, scope); }} onServer={(server) => { setAdding(false); page.addMcp(server); }} />}
       {page.asking && <AppKeySheet app={page.asking.of.label} shared={!page.asking.of.mine} refused={page.asking.refused} onSave={page.saveKey} onClose={page.stopAsking} />}
       {(bots ?? asked) && <BotsOf target={(bots ?? asked)!} connected={page.connected} onClose={() => { setBots(null); page.stopBots(); }} />}

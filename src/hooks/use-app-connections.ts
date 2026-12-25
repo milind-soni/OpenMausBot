@@ -1,14 +1,17 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 
 import { useAppGrants } from "@/components/AppGrantPrompt";
+import { openBotSettings } from "@/components/bot-panel/panel-link";
 import { isRemoteMcpListing } from "@/components/mcp-draft";
 import type { ToolkitCard } from "@/components/ServiceIcon";
+import { forgetConnectedApps } from "@/lib/connected-apps";
 import { reserveConnectionPage } from "@/lib/connector-oauth";
 import { t } from "@/lib/i18n";
 import {
   addServer, disconnectOwnApp, disconnectOwnServer, ownAppSignIn, ownServerSignIn, saveOwnKey, saveServerKey, serverLabel, settleServer, teamAppSignIn, teamServerSignIn, testServer,
   type ConnectionScope, type NewServer, type ServerAddress, type ServerStep,
 } from "@/lib/team-apps";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useSignIns, type ReservedPage } from "./use-sign-ins";
 import { useTeamConnections } from "./use-team-connections";
 
@@ -29,11 +32,29 @@ export function useAppConnections(admin: boolean | null) {
   const note = useCallback((key: string, next: RowNote | null) => setNotes(({ [key]: _was, ...others }) => (next ? { ...others, [key]: next } : others)), []);
   const grants = useAppGrants({ status: team?.services ?? {}, emailConnected: null, inventoryReady: team?.complete === true });
 
+  const dispatch = useStoreDispatch();
+  const startingBot = useStoreSelector((state) => state.bots.find((bot) => bot.id === grants.startingBot)), fromBot = useRef(startingBot);
+  fromBot.current = startingBot;
+  const backToBot = () => {
+    if (!fromBot.current) return;
+    forgetConnectedApps();
+    dispatch({ type: "togglePlugins", open: false });
+    openBotSettings(dispatch, "access", { botId: fromBot.current.id, page: "apps" });
+  };
+  /** What was added for a bot is on for it, and the person goes back to it. */
+  const connected = (of: Connection) => {
+    const bot = fromBot.current;
+    if (!of.mine && of.kind === "app") grants.appConnected(of.id, of.label);
+    // A bot with no list of its own has every server.
+    if (of.kind === "mcp" && bot?.mcpServers && !bot.mcpServers.includes(of.id)) dispatch({ type: "updateBot", botId: bot.id, patch: { mcpServers: [...bot.mcpServers, of.id] } });
+    backToBot();
+  };
+
   const signIns = useSignIns((key, how) => {
     const of = known.current.get(key);
     if (!of) return;
     if (how === "key") setAsking({ of, refused: false });
-    else if (!of.mine && of.kind === "app") grants.appConnected(of.id, of.label);
+    else connected(of);
     void reload(true);
   });
   const { start, fail, busy, clear } = signIns;
@@ -60,6 +81,7 @@ export function useAppConnections(admin: boolean | null) {
       if (typeof next === "string") clear(key);
       else fail(key, next.failed);
       if (next === "key" || next === "sign-in") setAsking({ of, refused: keyed });
+      if (next === "on") connected(of);
     } catch (error) {
       page?.cancel();
       fail(key, said(error));
@@ -104,6 +126,7 @@ export function useAppConnections(admin: boolean | null) {
       const check = server ? await testServer(of.id) : null;
       if (check && !check.ok) return check.auth || check.reason === "keys" ? "" : check.error ?? "";
       await reload(true);
+      connected(of);
       return null;
     } catch (error) { return said(error); }
   };
@@ -125,6 +148,8 @@ export function useAppConnections(admin: boolean | null) {
   const services = useMemo(() => Object.entries(team?.services ?? {}).filter(([, state]) => state.connected).map(([slug]) => slug), [team]);
   return {
     mine, team, failed, reload, connected: services, notes, states: signIns.states, cancel: signIns.cancel,
+    /** The bot whose settings asked for an app, until one is connected; and going back there. */
+    startingBot, backToBot,
     adding: adding.filter((of) => signIns.states[connectionKey(of)]),
     asking, stopAsking: () => setAsking(null), saveKey, connect, addApp, addMcp, disconnectOwn, test,
     /** The app whose bots someone asked to change, from the notice after connecting it. */

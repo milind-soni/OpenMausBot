@@ -38,6 +38,7 @@ const column = () => q("[data-bot-column]")!;
 const rows = () => [...host.querySelectorAll<HTMLElement>("[data-bot-page]")].map((row) => row.dataset.botPage);
 const row = (page: string) => q(`[data-bot-page="${page}"]`);
 const open = () => q("[data-bot-page-view]")?.dataset.botPageView ?? null;
+const menuItem = (name: string) => [...document.querySelectorAll('[role^="menuitem"]')].find((each) => each.textContent === name) ?? null;
 const doing = () => [...host.querySelectorAll<HTMLElement>("[data-bot-action]")].map((each) => each.dataset.botAction);
 const settle = () => act(async () => { for (let i = 0; i < 6; i += 1) await new Promise((done) => setTimeout(done, 0)); });
 const fire = async (target: Element | null, event: Event) => { expect(target).not.toBeNull(); await act(async () => { target!.dispatchEvent(event); }); await settle(); };
@@ -162,7 +163,8 @@ describe("the model a member picks", () => {
     expect(row("model")?.textContent).toContain("In this conversation");
     expect(row("model")?.textContent).toContain("Opus");
     await click(row("model"));
-    await click([...host.querySelectorAll('[data-popup-section="reasoning"] button')].find((button) => button.textContent === "High") ?? null);
+    await click(q('[aria-label^="Reasoning"]'));
+    await click(menuItem("High"));
     expect(sent("setModel")).toEqual([{ type: "setModel", botId: "triage", threadId: "mine", selection: { ...OPUS, effort: "high" } }]);
     dispatch.mockReset();
     await click(q('[data-bot-action="model-everywhere"]'));
@@ -174,7 +176,7 @@ describe("the model a member picks", () => {
     await draw(bot({ yourAccess: "chat" }));
     await click(row("model"));
     expect(q('[data-bot-action="model-everywhere"]')).toBeNull();
-    expect(q('[data-popup-section="backups"]')).toBeNull();
+    expect(q('[data-bot-group="backups"]')).toBeNull();
   });
 });
 

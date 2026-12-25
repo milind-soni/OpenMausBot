@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Pencil } from "lucide-react";
 
 import { t } from "@/lib/i18n";
@@ -10,13 +10,13 @@ import { BotAvatar } from "../Avatar";
 import { AskToChat } from "../bot-access/AskToChat";
 import { AvatarEditorCard } from "../bot-panel/AvatarEditorCard";
 import { usePlaceChoices } from "../bot-panel/ComputerTab";
-import { allLibraryItems, libraryItems } from "../bot-panel/library-items";
 import { rememberedCount } from "../bot-panel/memory-notes";
-import { useBotLibrary } from "../bot-panel/use-bot-library";
 import { useMemoryDoc } from "../bot-panel/use-memory-doc";
-import { useModelSubject, type useSettingBodies } from "../bot-panel/use-setting-bodies";
 import { useBotApps } from "../bot-settings/useBotApps";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
+import { approvalWords } from "./BotApprovals";
+import { useMadeByBot } from "./BotFiles";
+import { useModelName, useModelOf } from "./BotModel";
 import { homeRows, type BotPage, type BotReach } from "./BotPages";
 import { BotRow } from "./BotRow";
 import { hasOlderConversations } from "./conversations";
@@ -25,8 +25,9 @@ import { InlineText } from "./InlineText";
 export interface BotPageContext {
   bot: Bot;
   derived: ReturnType<typeof useBotSettingsDerived>;
-  bodies: ReturnType<typeof useSettingBodies>;
   reach: BotReach;
+  /** Something outside the app already talks to the bot. */
+  connected: boolean;
 }
 type RowProps = BotPageContext & { onOpen: () => void };
 
@@ -37,9 +38,9 @@ function MemoryRow({ bot, reach, onOpen }: RowProps) {
   return <BotRow data-bot-page="memory" label={t(reach.level === "edit" ? "botPanel.page.memory" : "botPanel.memory.aboutYou")} value={value} onClick={onOpen} />;
 }
 
-function ModelRow({ bot, bodies, onOpen }: RowProps) {
-  const { threadId } = useModelSubject(bot);
-  return <BotRow data-bot-page="model" label={t("model.simple.model")} line={threadId ? t("botPanel.thisConversation") : undefined} value={bodies.values.model} onClick={onOpen} />;
+function ModelRow({ bot, reach, onOpen }: RowProps) {
+  const subject = useModelOf(bot, reach), name = useModelName((subject?.shown ?? bot).modelSelection);
+  return subject && <BotRow data-bot-page="model" label={t("model.simple.model")} line={subject.threadId ? t("botPanel.thisConversation") : undefined} value={name} onClick={onOpen} />;
 }
 
 function AppsRow({ bot, onOpen }: RowProps) {
@@ -56,8 +57,7 @@ function ComputerRow({ bot, onOpen }: RowProps) {
 }
 
 function FilesRow({ bot, reach, onOpen }: RowProps) {
-  const remote = useBotLibrary(bot), local = useMemo(() => libraryItems(bot), [bot]);
-  const { pages, apps, shared, unshared } = useMemo(() => allLibraryItems(bot, local, remote), [bot, local, remote]);
+  const { pages, apps, shared, unshared } = useMadeByBot(bot);
   const count = pages.length + apps.length + shared.length + unshared.length;
   if (!count && !(reach.admin && bot.cwd)) return null;
   return <BotRow data-bot-page="files" label={t("botPanel.library.files")} value={count || undefined} onClick={onOpen} />;
@@ -71,7 +71,7 @@ const ROWS: Partial<Record<BotPage, (props: RowProps) => ReactNode>> = {
   automations: ({ derived, onOpen }) => <BotRow data-bot-page="automations" label={t("botPanel.page.automations")} value={derived.activeBotRoutines || t(derived.botRoutines.length ? "botPanel.off" : "botPanel.none")} onClick={onOpen} />,
   computer: ComputerRow,
   files: FilesRow,
-  approvals: ({ bodies, onOpen }) => <BotRow data-bot-page="approvals" label={t("botPanel.page.approvals")} value={bodies.values.approval} onClick={onOpen} />,
+  approvals: ({ derived, onOpen }) => <BotRow data-bot-page="approvals" label={t("botPanel.page.approvals")} value={approvalWords(derived.approvalMode)} onClick={onOpen} />,
   conversations: ({ bot, onOpen }) => (hasOlderConversations(bot) ? <BotRow data-bot-page="conversations" label={t("botPanel.conversations.title")} onClick={onOpen} /> : null),
   more: ({ onOpen }) => <BotRow data-bot-page="more" label={t("botPanel.page.more")} onClick={onOpen} />,
 };
