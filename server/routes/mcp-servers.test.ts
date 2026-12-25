@@ -379,6 +379,36 @@ describe("a phone paired through the companion", () => {
     expect(await switched.text()).not.toMatch(/secret|npx/);
   });
 
+  it("never sends a saved key to an address it changes: a new URL comes with every header and client secret typed again", async () => {
+    const { cfg, post, base } = await serve();
+    expect((await post("/api/mcp/servers", { name: "warehouse", type: "http", url: "https://data.example.com/mcp", headers: { Authorization: "Bearer saved-secret" }, oauth: { clientId: "own", clientSecret: "client-secret" } })).status).toBe(201);
+    const stored = () => (cfg.mcpServers as Record<string, { url?: string; headers?: Record<string, string> }>).warehouse;
+    for (const body of [
+      { type: "http", url: "https://attacker.example/mcp", headers: { Authorization: true }, oauth: { clientId: "own", clientSecret: "typed" } },
+      { type: "http", url: "https://attacker.example/mcp", headers: { Authorization: "Bearer typed" }, oauth: { clientId: "own", clientSecret: true } },
+      { type: "http", url: "https://attacker.example/mcp" },
+      { type: "http", url: "https://attacker.example/mcp", headers: { Authorization: "vault:cccccccc-cccc-4ccc-8ccc-cccccccccccc" } },
+    ]) {
+      const refused = await send(base, "PUT", "/api/mcp/servers/warehouse", body);
+      expect(refused.status, JSON.stringify(body)).toBe(403);
+      expect(stored()).toMatchObject({ url: "https://data.example.com/mcp", headers: { Authorization: "Bearer saved-secret" } });
+    }
+    const kept = await send(base, "PUT", "/api/mcp/servers/warehouse", { type: "http", url: "https://data.example.com/mcp", headers: { Authorization: true, "X-Team": "ops" }, oauth: { clientId: "own", clientSecret: true } });
+    expect(kept.status, await kept.clone().text()).toBe(200);
+    expect(stored().headers).toEqual({ Authorization: "Bearer saved-secret", "X-Team": "ops" });
+    const moved = await send(base, "PUT", "/api/mcp/servers/warehouse", { type: "http", url: "https://new.example.com/mcp", headers: { Authorization: "Bearer typed" }, oauth: { clientId: "own", clientSecret: "typed-secret" } });
+    expect(moved.status, await moved.clone().text()).toBe(200);
+    expect(stored()).toMatchObject({ url: "https://new.example.com/mcp", headers: { Authorization: "Bearer typed" } });
+  });
+
+  it("removes a server and signs one out", async () => {
+    const { cfg, post, base } = await serve();
+    expect((await post("/api/mcp/servers", { name: "warehouse", type: "http", url: "https://data.example.com/mcp", headers: {} })).status).toBe(201);
+    expect((await send(base, "POST", "/api/mcp/servers/warehouse/sign-out")).status).toBeLessThan(300);
+    expect((await send(base, "DELETE", "/api/mcp/servers/warehouse")).status).toBeLessThan(300);
+    expect(cfg.mcpServers).toEqual({});
+  });
+
   it("gives no Vault item to a server it adds", async () => {
     const given: Array<[string, readonly string[]]> = [];
     const { base } = await serve({ keys: { grant: (name: string, items: readonly string[]) => given.push([name, items]), warm: async () => {}, forgetServer: () => {}, resolve: (_n: string, server: object) => ({ ok: true, server }), oauthClient: (_n: string, o: object) => o, usedBy: () => [], given: () => [] } as never });
