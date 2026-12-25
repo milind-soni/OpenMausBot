@@ -1,10 +1,12 @@
 // Loaded with --import into a fixture server that scripts/bench-desktop.ts starts, never into the app: it counts
-// timer callbacks, child processes and file writes, and on SIGUSR2 writes the running totals, CPU and memory to $OMB_BENCH_TALLY.
+// timer callbacks, child processes, file writes and database statements, and on SIGUSR2 writes the running totals, CPU and memory to $OMB_BENCH_TALLY.
 import childProcess from "node:child_process";
 import fs from "node:fs";
 import module from "node:module";
 import { basename, dirname } from "node:path";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import timers from "node:timers";
+import { pathToFileURL } from "node:url";
 
 const out = process.env.OMB_BENCH_TALLY;
 delete process.env.OMB_BENCH_TALLY;
@@ -15,6 +17,7 @@ const writes = new Map();
 const fdPaths = new Map();
 let fsyncs = 0;
 let renames = 0;
+let statements = 0;
 let spawns = 0;
 
 const fileKey = (path) => {
@@ -26,7 +29,16 @@ const fileKey = (path) => {
   const folder = basename(dirname(String(path)));
   return name.startsWith("<id>") ? `${folder}/${name}` : name;
 };
-const byteLength = (data) => typeof data === "string" ? Buffer.byteLength(data) : data?.byteLength ?? 0;
+const CHECKOUT = dirname(dirname(import.meta.dirname));
+const CHECKOUT_ADDRESS = `${pathToFileURL(CHECKOUT).href}/`;
+const LARGEST_SETTINGS_FILE = 65_536;
+/** The bytes that were written, without the checkout's own path: two checkouts in different folders must count the same. */
+const byteLength = (data) => {
+  const bytes = typeof data === "string" ? Buffer.byteLength(data) : data?.byteLength ?? 0;
+  if (bytes > LARGEST_SETTINGS_FILE) return bytes;
+  const text = typeof data === "string" ? data : data?.buffer ? Buffer.from(data.buffer, data.byteOffset, bytes).toString() : "";
+  return bytes - (text.split(CHECKOUT).length - 1) * Buffer.byteLength(CHECKOUT);
+};
 const tallyWrite = (target, data) => {
   const path = typeof target === "number" ? fdPaths.get(target) : target;
   if (path === undefined) return;
@@ -40,7 +52,7 @@ const tallyWrite = (target, data) => {
 const countFire = (key) => fired.set(key, (fired.get(key) ?? 0) + 1);
 const siteOf = () => {
   const line = new Error().stack?.split("\n").slice(3).find((frame) => !frame.includes("bench-server-tally") && !frame.includes("node:internal"));
-  return line?.trim().replace(/^at /, "").replace(/^.*\((.*)\)$/, "$1").replace(/^file:\/\/.*?\/(server|shared)\//, "$1/") ?? "?";
+  return line?.trim().replace(/^at /, "").replace(/^.*\((.*)\)$/, "$1").replace(CHECKOUT_ADDRESS, "") ?? "?";
 };
 const wrapTimer = (original, kind) => function (callback, delay, ...args) {
   if (typeof callback !== "function") return original.call(this, callback, delay, ...args);
@@ -56,10 +68,21 @@ globalThis.setInterval = timers.setInterval = wrapTimer(timers.setInterval, "int
 const { openSync, closeSync, writeFileSync, writeSync, fsyncSync, renameSync } = fs;
 fs.openSync = function (path, ...rest) { const fd = openSync.call(this, path, ...rest); fdPaths.set(fd, String(path)); return fd; };
 fs.closeSync = function (fd) { fdPaths.delete(fd); return closeSync.call(this, fd); };
-fs.writeFileSync = function (target, data, ...rest) { tallyWrite(target, data); return writeFileSync.call(this, target, data, ...rest); };
-fs.writeSync = function (fd, data, ...rest) { tallyWrite(fd, data); return writeSync.call(this, fd, data, ...rest); };
+// For data that is not a string, Node's writeFileSync calls fs.writeSync itself.
+let insideWriteFile = false;
+fs.writeFileSync = function (target, data, ...rest) {
+  tallyWrite(target, data);
+  insideWriteFile = true;
+  try { return writeFileSync.call(this, target, data, ...rest); } finally { insideWriteFile = false; }
+};
+fs.writeSync = function (fd, data, ...rest) { if (!insideWriteFile) tallyWrite(fd, data); return writeSync.call(this, fd, data, ...rest); };
 fs.fsyncSync = function (fd) { fsyncs += 1; return fsyncSync.call(this, fd); };
 fs.renameSync = function (...args) { renames += 1; return renameSync.apply(this, args); };
+// SQLite writes past node:fs. Rows are changed with run(), and transactions begin and end with exec().
+for (const [owner, method] of [[StatementSync.prototype, "run"], [DatabaseSync.prototype, "exec"]]) {
+  const original = owner[method];
+  owner[method] = function (...args) { statements += 1; return original.apply(this, args); };
+}
 const { writeFile, appendFile } = fs.promises;
 fs.promises.writeFile = function (target, data, ...rest) { if (typeof target !== "object") tallyWrite(target, data); return writeFile.call(this, target, data, ...rest); };
 fs.promises.appendFile = function (target, data, ...rest) { if (typeof target !== "object") tallyWrite(target, data); return appendFile.call(this, target, data, ...rest); };
@@ -105,6 +128,7 @@ if (out) {
       writes: Object.fromEntries(writes),
       fsyncs,
       renames,
+      statements,
       spawned: Object.fromEntries(spawned),
       spawns,
     }));

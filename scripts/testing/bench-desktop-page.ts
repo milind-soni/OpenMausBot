@@ -36,6 +36,7 @@ class Cdp {
     });
   }
   send(method: string, params: Params = {}, sessionId?: string): Promise<Params> {
+    if (this.socket.readyState !== WebSocket.OPEN) return Promise.reject(new Error(`${method}: Chrome closed the connection`));
     const id = (this.nextId += 1);
     return new Promise((resolve, reject) => {
       // A page stuck in a loop never answers: fail by name rather than wait forever.
@@ -70,10 +71,11 @@ function probe(options: ProbeOptions): void {
     timerFires: {} as Record<string, number>, liveIntervals: new Map<number, string>(),
     sse: { frames: 0, bytes: 0, kinds: {} as Record<string, { n: number; bytes: number }> },
     longTasks: [] as Array<[number, number]>,
+    frames: 0, countFrames(_on: boolean) {},
     reset() {
       bench.commits = 0; bench.commitMs = 0; bench.probeMs = 0; bench.renderedTotal = 0; bench.maxRendered = 0;
       bench.renders = {}; bench.selfMs = {}; bench.mounts = {}; bench.why = {}; bench.timerFires = {}; bench.longTasks = [];
-      bench.sse = { frames: 0, bytes: 0, kinds: {} };
+      bench.sse = { frames: 0, bytes: 0, kinds: {} }; bench.frames = 0;
     },
   };
   (window as unknown as { __bench: typeof bench }).__bench = bench;
@@ -105,6 +107,10 @@ function probe(options: ProbeOptions): void {
   };
   window.clearInterval = (id?: number) => { if (id !== undefined) bench.liveIntervals.delete(id); nativeClearInterval(id); };
   window.requestAnimationFrame = (callback: FrameRequestCallback) => nativeFrame((time) => { fire("raf"); callback(time); });
+  let nextFrame = 0;
+  const countFrame = () => { bench.frames += 1; nextFrame = nativeFrame(countFrame); };
+  /** Asks for every frame, so that one in which nothing of the app runs counts too. A page at rest draws none: leave it off there. */
+  bench.countFrames = (on) => { cancelAnimationFrame(nextFrame); if (on) nextFrame = nativeFrame(countFrame); };
 
   const NativeSource = window.EventSource;
   if (NativeSource) {
@@ -114,13 +120,16 @@ function probe(options: ProbeOptions): void {
         this.addEventListener("message", (event) => {
           const started = performance.now();
           const data = String((event as MessageEvent).data);
-          bench.sse.frames += 1;
-          bench.sse.bytes += data.length;
           let kind = "?";
           try { kind = String(JSON.parse(data).kind ?? "?"); } catch { /* counted as ? */ }
-          const entry = bench.sse.kinds[kind] ?? (bench.sse.kinds[kind] = { n: 0, bytes: 0 });
-          entry.n += 1;
-          entry.bytes += data.length;
+          const heartbeat = kind === "ping";
+          if (!heartbeat) {
+            const entry = bench.sse.kinds[kind] ?? (bench.sse.kinds[kind] = { n: 0, bytes: 0 });
+            entry.n += 1;
+            entry.bytes += data.length;
+            bench.sse.frames += 1;
+            bench.sse.bytes += data.length;
+          }
           bench.probeMs += performance.now() - started;
         });
       }
@@ -210,16 +219,16 @@ export const TRANSCRIPT_BOX = `(() => {
 /** Records the time between animation frames until FRAMES_STOP runs. */
 export const FRAMES_START = `(() => {
   const b = window.__bench;
-  b.frames = []; b.recording = true; b.longTasksAtStart = b.longTasks.length;
+  b.frameTimes = []; b.recording = true; b.longTasksAtStart = b.longTasks.length;
   let last = performance.now();
-  const step = () => { const now = performance.now(); b.frames.push(now - last); last = now; if (b.recording) requestAnimationFrame(step); };
+  const step = () => { const now = performance.now(); b.frameTimes.push(now - last); last = now; if (b.recording) requestAnimationFrame(step); };
   requestAnimationFrame(step);
 })()`;
 export const FRAMES_STOP = `(() => {
   const b = window.__bench;
   b.recording = false;
   const el = window.__benchScroller;
-  return { frames: b.frames.slice(1), longTasks: b.longTasks.slice(b.longTasksAtStart), rows: document.querySelectorAll("[data-mid]").length,
+  return { frames: b.frameTimes.slice(1), longTasks: b.longTasks.slice(b.longTasksAtStart), rows: document.querySelectorAll("[data-mid]").length,
     nodes: document.getElementsByTagName("*").length, top: el ? el.scrollTop : null, height: el ? el.scrollHeight : null };
 })()`;
 /** Clicks a sidebar row and resolves, in the page, on the first frame after \`ready\` holds: the switch as a person sees it. */
@@ -273,7 +282,6 @@ export interface Chrome {
   cpu(): Promise<Record<string, number>>;
   /** Resident memory of each renderer process, in MB. */
   rendererRssMb(): Promise<number[]>;
-  close(): Promise<void>;
 }
 
 const CHROME_FLAGS = [
@@ -282,23 +290,32 @@ const CHROME_FLAGS = [
   "--enable-precise-memory-info",
 ];
 
-export async function launchChrome(executable: string): Promise<Chrome> {
+/** `started` gets what ends this Chrome before it is ready, so that a stop in between ends it too. */
+export async function launchChrome(executable: string, started: (end: () => Promise<void>) => void): Promise<Chrome> {
   const profile = mkdtempSync(join(tmpdir(), "openmausbot-bench-chrome-"));
-  const child: ChildProcess = spawn(executable, [...CHROME_FLAGS, `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"], { stdio: "ignore" });
+  const ownGroup = process.platform !== "win32";
+  const child: ChildProcess = spawn(executable, [...CHROME_FLAGS, `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"], { stdio: "ignore", detached: ownGroup });
+  let connected: Cdp | undefined;
+  const end = async () => {
+    await connected?.send("Browser.close").catch(() => {});
+    connected?.close();
+    await waitForExit(child, { signal: "SIGTERM" });
+    // On Linux, the helper processes of Chrome 151 outlive it for a moment and write into its profile again.
+    if (ownGroup) try { process.kill(-child.pid!, "SIGKILL"); } catch { /* none is left */ }
+    await removeTempDir(profile);
+  };
+  started(end);
   const portFile = join(profile, "DevToolsActivePort");
   const deadline = Date.now() + 30_000;
   while (!existsSync(portFile) || readFileSync(portFile, "utf8").split("\n").length < 2) {
-    if (Date.now() > deadline || child.exitCode !== null) {
-      child.kill("SIGKILL");
-      await removeTempDir(profile);
-      throw new Error("Chrome did not open its DevTools port");
-    }
+    if (Date.now() > deadline || child.exitCode !== null) throw new Error("Chrome did not open its DevTools port");
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   const [port, path] = readFileSync(portFile, "utf8").trim().split("\n");
   const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`);
   await new Promise((resolve, reject) => { socket.addEventListener("open", resolve); socket.addEventListener("error", () => reject(new Error("Chrome's DevTools socket did not open"))); });
   const cdp = new Cdp(socket);
+  connected = cdp;
   const processes = async () => ((await cdp.send("SystemInfo.getProcessInfo")) as { processInfo: Array<{ type: string; id: number; cpuTime: number }> }).processInfo;
   return {
     pid: child.pid!,
@@ -321,12 +338,6 @@ export async function launchChrome(executable: string): Promise<Chrome> {
       if (!ids.length) return [];
       const out = execFileSync("ps", ["-o", "rss=", "-p", ids.join(",")], { encoding: "utf8" });
       return out.trim().split("\n").map((line) => Math.round(Number(line.trim()) / 1024));
-    },
-    async close() {
-      await cdp.send("Browser.close").catch(() => {});
-      cdp.close();
-      await waitForExit(child, { signal: "SIGTERM" });
-      await removeTempDir(profile);
     },
   };
 }

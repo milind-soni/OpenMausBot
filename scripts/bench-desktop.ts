@@ -4,6 +4,7 @@
 //   node --experimental-strip-types scripts/bench-desktop.ts [--only bundle,server,start,screens,idle,stream,big,routines]
 //     [--chrome PATH] [--idle-seconds 30] [--bots 150] [--threads 300] [--messages 2000] [--advanced] [--out FILE] [--keep]
 //     [--screenshots DIR]
+// OMB_BENCH_DIST and OMB_BENCH_PROFILE_DIST name finished builds to measure instead of building this checkout.
 // bundle: the production build's first-load JavaScript and which libraries it pulls in eagerly.
 // server: fixture server spawn to /api/health, from source and as the packaged bundle with its compile cache; timer
 //   callbacks and CPU with no page open; child processes each engine-list read (a window focus) starts.
@@ -73,8 +74,14 @@ const STREAM_ENV = {
   FAKE_CLAUDE_STREAM_CADENCE: "6:10",
   FAKE_CLAUDE_TOOL_CALLS: JSON.stringify(TOOL_CALLS),
 };
+const PARTS = Array.from({ length: 14 }, (_, i) => `step ${i + 1} of the plan`), LAST = PARTS.at(-1);
+const asks = (element: string, test: string) => `((text) => ${test})(${element}?.textContent ?? "")`;
+/** An expression for the page: does this element show the reply from its first part to the last cell of its last table? */
+const replyStands = (element: string) => asks(element, `${JSON.stringify(PARTS)}.every((part) => text.includes(part)) && /Gamma\\s*9\\s*30%/.test(text.slice(text.lastIndexOf("${LAST}")))`);
+/** Does it show the first parts while the last one is still to come? */
+const replyComes = (element: string) => asks(element, `text.includes("${PARTS[1]}") && !text.includes("${LAST}")`);
 
-interface Tally { cpu: { user: number; system: number }; memory: { rss: number; heapUsed: number }; fired: Record<string, number>; intervals: Record<string, number>; writes: Record<string, { bytes: number; calls: number }>; fsyncs: number; renames: number; spawns: number; spawned?: Record<string, number> }
+interface Tally { cpu: { user: number; system: number }; memory: { rss: number; heapUsed: number }; fired: Record<string, number>; intervals: Record<string, number>; writes: Record<string, { bytes: number; calls: number }>; fsyncs: number; renames: number; statements: number; spawns: number; spawned?: Record<string, number> }
 interface Fixture {
   url: string; dataDir: string; pid: number; readyMs: number; logPath: string;
   api(method: string, path: string, body?: unknown): Promise<{ status: number; ms: number; bytes: number; body: any }>;
@@ -90,6 +97,7 @@ function platformEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
 
 function newDataDir(): string {
   const dir = mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "openmausbot-bench-"));
+  if (!values.keep) cleanups.push(() => removeTempDir(dir));
   mkdirSync(join(dir, "tmp"), { recursive: true });
   writeFileSync(join(dir, "config.json"), JSON.stringify({
     features: { smartSetupChoices: false },
@@ -106,15 +114,27 @@ async function startFixture(options: { dataDir?: string; staticDir?: string; fak
   const env = verificationServerEnvironment(platformEnv(options.fake), dataDir, port);
   const tallyPath = join(dataDir, "bench-tally.json");
   env.OMB_BENCH_TALLY = tallyPath;
+  // Both checks serialize the bots a second time, so with them a measured save costs more than a real one.
+  env.OMB_BOTS_SAVE_CHECK = "";
+  env.OMB_THREAD_ROWS_CHECK = "";
   if (options.staticDir) env.OMB_STATIC_DIR = options.staticDir;
   if (options.bundle) env.OMB_SERVER_COMPILE_CACHE = options.bundle.cache;
   const hook = ["--import", pathToFileURL(join(ROOT, "scripts", "testing", "bench-server-tally.mjs")).href];
   const args = options.bundle ? [...hook, options.bundle.entry] : [...hook, ...verificationServerArgs(env)];
   const logPath = join(work, `server-${port}.log`);
+  if (stopping) throw new Error("stopped by a signal");
   const logFd = openSync(logPath, "a", 0o600);
   const started = performance.now();
   const child: ChildProcess = spawn(process.execPath, args, { cwd: ROOT, env, stdio: ["ignore", logFd, logFd] });
   closeSync(logFd);
+  let closed = false;
+  const close = async (keepData = false) => {
+    if (closed) return;
+    closed = true;
+    await waitForExit(child, { signal: "SIGTERM" });
+    if (!keepData && !values.keep) await removeTempDir(dataDir);
+  };
+  cleanups.push(close);
   const url = `http://127.0.0.1:${port}`;
   let readyMs = NaN;
   for (const deadline = Date.now() + 60_000; Date.now() < deadline;) {
@@ -125,9 +145,9 @@ async function startFixture(options: { dataDir?: string; staticDir?: string; fak
     } catch { /* not listening yet */ }
     await sleep(25);
   }
-  let closed = false;
-  const fixture: Fixture = {
-    url, dataDir, pid: child.pid!, readyMs, logPath,
+  if (!Number.isFinite(readyMs)) throw new Error(`fixture server did not become ready; see ${logPath}`);
+  return {
+    url, dataDir, pid: child.pid!, readyMs, logPath, close,
     async api(method, path, body) {
       const at = performance.now();
       const response = await fetch(`${url}${path}`, { method, headers: { origin: url, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -148,16 +168,7 @@ async function startFixture(options: { dataDir?: string; staticDir?: string; fak
       }
       throw new Error("the fixture server did not write its tally");
     },
-    async close(keepData = false) {
-      if (closed) return;
-      closed = true;
-      await waitForExit(child, { signal: "SIGTERM" });
-      if (!keepData && !values.keep) await removeTempDir(dataDir);
-    },
   };
-  cleanups.push(() => fixture.close());
-  if (!Number.isFinite(readyMs)) throw new Error(`fixture server did not become ready; see ${logPath}`);
-  return fixture;
 }
 
 function tallyDelta(before: Tally, after: Tally) {
@@ -165,7 +176,8 @@ function tallyDelta(before: Tally, after: Tally) {
   for (const [file, entry] of Object.entries(after.writes)) {
     const bytes = entry.bytes - (before.writes[file]?.bytes ?? 0);
     const calls = entry.calls - (before.writes[file]?.calls ?? 0);
-    if (calls > 0) writes[file] = { kb: kb(bytes), calls };
+    // Three decimals, because this file and others of a few bytes are added up.
+    if (calls > 0) writes[file] = { kb: round(bytes / 1024, 3), calls };
   }
   const fired: Record<string, number> = {};
   for (const [key, count] of Object.entries(after.fired)) {
@@ -177,9 +189,10 @@ function tallyDelta(before: Tally, after: Tally) {
     timerCallbacks: Object.values(fired).reduce((sum, n) => sum + n, 0),
     fired: Object.fromEntries(Object.entries(fired).sort((a, b) => b[1] - a[1]).slice(0, 20)),
     writtenKb: round(Object.values(writes).reduce((sum, entry) => sum + entry.kb, 0)),
-    writes: Object.fromEntries(Object.entries(writes).sort((a, b) => b[1].kb - a[1].kb).slice(0, 15)),
+    writes: Object.fromEntries(Object.entries(writes).sort((a, b) => b[1].kb - a[1].kb)),
     fsyncs: after.fsyncs - before.fsyncs,
     renames: after.renames - before.renames,
+    databaseStatements: after.statements - before.statements,
   };
 }
 
@@ -238,7 +251,7 @@ const packageOf = (id: string) => {
   return shared >= 0 ? "shared" : "other";
 };
 
-async function buildUi(outDir: string, profiling: boolean) {
+async function buildUi(outDir: string) {
   const { build } = await import("vite");
   const chunks: ChunkInfo[] = [];
   const assets: Array<{ fileName: string; bytes: number }> = [];
@@ -246,7 +259,6 @@ async function buildUi(outDir: string, profiling: boolean) {
   await build({
     configFile: join(ROOT, "vite.config.ts"), root: ROOT, logLevel: "warn", mode: "production",
     build: { outDir, emptyOutDir: true, reportCompressedSize: false, chunkSizeWarningLimit: 100_000 },
-    ...(profiling ? { resolve: { alias: [{ find: /^react-dom\/client$/, replacement: "react-dom/profiling" }] }, esbuild: { keepNames: true } } : {}),
     plugins: [{
       name: "bench-stats",
       generateBundle(_options: unknown, bundle: Record<string, any>) {
@@ -266,7 +278,6 @@ async function buildUi(outDir: string, profiling: boolean) {
     }],
   });
   const buildMs = performance.now() - started;
-  if (profiling) return { buildMs: Math.round(buildMs) };
   const byName = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
   const entry = chunks.find((chunk) => chunk.isEntry && /index/.test(chunk.fileName)) ?? chunks.find((chunk) => chunk.isEntry)!;
   const initial = new Set<string>();
@@ -359,8 +370,8 @@ async function pageLoad(page: Page, url: string, timeoutMs = 60_000) {
 }
 
 async function benchSnapshot(page: Page) {
-  return page.evaluate<{ commits: number; commitMs: number; probeMs: number; renderedTotal: number; maxRendered: number; renders: Record<string, number>; selfMs: Record<string, number>; mounts: Record<string, number>; why: Record<string, Record<string, number>>; timerFires: Record<string, number>; sse: { frames: number; bytes: number; kinds: Record<string, { n: number; bytes: number }> }; longTasks: Array<[number, number]>; liveIntervals: string[] }>(
-    "(() => { const b = window.__bench; return { ...b, liveIntervals: [...b.liveIntervals.values()], reset: undefined }; })()");
+  return page.evaluate<{ commits: number; commitMs: number; probeMs: number; renderedTotal: number; maxRendered: number; renders: Record<string, number>; selfMs: Record<string, number>; mounts: Record<string, number>; why: Record<string, Record<string, number>>; timerFires: Record<string, number>; sse: { frames: number; bytes: number; kinds: Record<string, { n: number; bytes: number }> }; longTasks: Array<[number, number]>; frames: number; liveIntervals: string[] }>(
+    "(() => { const b = window.__bench; return { ...b, liveIntervals: [...b.liveIntervals.values()], reset: undefined, countFrames: undefined }; })()");
 }
 
 const METRIC_KEYS = ["TaskDuration", "ScriptDuration", "LayoutDuration", "RecalcStyleDuration", "LayoutCount", "RecalcStyleCount"] as const;
@@ -447,7 +458,7 @@ async function waitTurn(fixture: Fixture, botId: string) {
 
 /** One streamed reply with tool calls into `botId`'s open chat, measured in the page, Chrome and the server. */
 async function streamTurn(chrome: Chrome, page: Page, fixture: Fixture, botId: string) {
-  await page.evaluate("window.__bench.reset()");
+  await page.evaluate("window.__bench.reset(); window.__bench.countFrames(true)");
   const metrics0 = await page.metrics();
   const cpu0 = await chrome.cpu();
   const tally0 = await fixture.tally();
@@ -455,33 +466,38 @@ async function streamTurn(chrome: Chrome, page: Page, fixture: Fixture, botId: s
   await runControlOmb(["send", "--bot", botId, "--text", "Write the long report, please.", "--url", fixture.url]);
   await sleep(4_000);
   const animationsMidTurn = await page.evaluate<Record<string, number>>(RUNNING_ANIMATIONS);
+  const drawnLive = await page.waitFor(replyComes(`document.querySelector('[role="log"]')`), 60_000);
   const settled = await waitTurn(fixture, botId);
   const newest = [...settled.messages ?? []].reverse().find((message) => message.kind === "text" && message.role === "bot" && message.id);
-  const drawn = newest ? await page.waitFor(`document.querySelector('[data-mid="${newest.id}"]')`, 15_000) : false;
+  const drawn = newest ? await page.waitFor(replyStands(`document.querySelector('[data-mid="${newest.id}"]')`), 15_000) : false;
   const wallMs = performance.now() - started;
   await sleep(500);
   const metrics1 = await page.metrics();
   const cpu1 = await chrome.cpu();
   const tally1 = await fixture.tally();
   const snapshot = await benchSnapshot(page);
+  await page.evaluate("window.__bench.countFrames(false)");
   const delta = metricDelta(metrics0, metrics1);
   const mainMs = Math.max(0, Number(delta.taskMs) - snapshot.probeMs);
   const seconds = wallMs / 1000;
   const top = Object.entries(snapshot.renders).sort((a, b) => b[1] - a[1]).slice(0, 30);
   const server = tallyDelta(tally0, tally1);
   return {
-    settled: settled.status, drawn, wallMs: Math.round(wallMs),
+    settled: settled.status, drawn, drawnLive, wallMs: Math.round(wallMs),
     serverFrames: snapshot.sse.frames, serverFrameKb: kb(snapshot.sse.bytes),
     serverFrameKinds: Object.fromEntries(Object.entries(snapshot.sse.kinds).sort((a, b) => b[1].bytes - a[1].bytes).map(([kind, entry]) => [kind, { n: entry.n, kb: kb(entry.bytes) }])),
     reactCommits: snapshot.commits, commitsPerSec: round(snapshot.commits / seconds),
     renderMsTotal: Math.round(snapshot.commitMs),
-    componentsRenderedPerCommit: round(snapshot.renderedTotal / Math.max(1, snapshot.commits)), maxComponentsInOneCommit: snapshot.maxRendered,
+    componentsRendered: snapshot.renderedTotal, componentsRenderedPerCommit: round(snapshot.renderedTotal / Math.max(1, snapshot.commits)), maxComponentsInOneCommit: snapshot.maxRendered,
     topRendered: Object.fromEntries(top.map(([name, count]) => [name, { renders: count, perCommit: round(count / Math.max(1, snapshot.commits), 2), selfMs: Math.round(snapshot.selfMs[name] ?? 0), why: snapshot.why[name] }])),
     groups: componentGroups(snapshot.renders, snapshot.selfMs),
     mounts: Object.values(snapshot.mounts).reduce((sum, n) => sum + n, 0),
     animationsMidTurn,
     animationFramesPerSec: round((snapshot.timerFires.raf ?? 0) / seconds),
     timerFires: snapshot.timerFires,
+    frames: snapshot.frames,
+    perFrame: Object.fromEntries(Object.entries({ callbacks: snapshot.timerFires.raf ?? 0, styles: Number(delta.recalcStyleCount), layouts: Number(delta.layoutCount) })
+      .map(([what, count]) => [what, round(count / Math.max(1, snapshot.frames), 2)])),
     mainThreadMs: Math.round(mainMs), mainThreadMsPerServerFrame: round(mainMs / Math.max(1, snapshot.sse.frames), 2),
     ...delta,
     longTasks: snapshot.longTasks.length, longTaskMs: snapshot.longTasks.reduce((sum, task) => sum + task[1], 0), longestTaskMs: Math.max(0, ...snapshot.longTasks.map((task) => task[1])),
@@ -502,15 +518,15 @@ async function main() {
   const chromePath = values.chrome ?? installedChrome() ?? "";
   result.meta = { commit, date: new Date().toISOString(), node: process.version, platform: `${process.platform}-${process.arch}`, cpu: cpus()[0]?.model, cores: cpus().length, memoryGb: round(totalmem() / 2 ** 30), chrome: chromePath, mode: values.advanced ? "advanced" : "simple", idleSeconds: IDLE_MS / 1000 };
   const needsUi = ["start", "screens", "idle", "stream", "big"].some((phase) => only.has(phase));
-  const dist = join(work, "dist");
-  const profileDist = join(work, "dist-profile");
-  if (only.has("bundle") || needsUi) {
+  const dist = process.env.OMB_BENCH_DIST ?? join(work, "dist");
+  const profileDist = process.env.OMB_BENCH_PROFILE_DIST ?? join(work, "dist-profile");
+  if (only.has("bundle") || needsUi && !process.env.OMB_BENCH_DIST) {
     log("building the app");
-    result.bundle = await buildUi(dist, false);
-    if (only.has("stream") || only.has("big")) {
-      log("building the profiling variant");
-      (result.bundle as Record<string, unknown>).profilingBuildMs = (await buildUi(profileDist, true)).buildMs;
-    }
+    result.bundle = await buildUi(only.has("bundle") ? join(work, "dist") : dist);
+  }
+  if ((only.has("stream") || only.has("big")) && !process.env.OMB_BENCH_PROFILE_DIST) {
+    log("building the profiling variant");
+    execFileSync(process.execPath, ["--max-old-space-size=8192", join(ROOT, "scripts", "perf-gate", "build.mjs"), profileDist, "--profile"], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
   }
 
   if (only.has("server")) {
@@ -581,8 +597,7 @@ async function main() {
   let chrome: Chrome | undefined;
   if (needsUi) {
     if (!chromePath) throw new Error("no Chrome: run `control-omb ui launch` once, or pass --chrome PATH");
-    chrome = await launchChrome(chromePath);
-    cleanups.push(() => chrome!.close());
+    chrome = await launchChrome(chromePath, (end) => cleanups.push(end));
   }
 
   if (chrome && (only.has("start") || only.has("screens") || only.has("idle") || only.has("stream"))) {
@@ -836,11 +851,12 @@ async function main() {
 }
 
 let exitCode = 0;
-const stop = async () => {
+let stopping: Promise<void> | undefined;
+const stop = () => stopping ??= (async () => {
   for (const cleanup of cleanups.reverse()) await cleanup().catch(() => {});
   if (!values.keep) await removeTempDir(work);
-};
-process.once("SIGINT", () => { void stop().finally(() => process.exit(130)); });
+})();
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { exitCode = 130; void stop().finally(() => process.exit(exitCode)); });
 try {
   await main();
 } catch (error) {
