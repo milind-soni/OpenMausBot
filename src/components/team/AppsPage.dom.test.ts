@@ -100,6 +100,10 @@ describe("a member", () => {
     expect(buttons(row("own:mcp:inbox"))).toEqual(["Add a key: Inbox"]);
     expect(buttons(row("team:app:slack")), "nothing to press").toEqual([]);
   });
+  it("shows an app that brings no mark of its own with its picture, as a bot's settings do", async () => {
+    await page();
+    expect(row("team:app:slack")!.querySelector("img")?.getAttribute("src")).toBe("https://logos.composio.dev/api/slack");
+  });
   it("asks only for what a member may read", async () => {
     await page();
     expect([...new Set(calls())].sort()).toEqual(["GET /api/github/sign-in", "GET /api/team/my-connections?shared=1", "GET /api/telegram"]);

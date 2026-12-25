@@ -6,6 +6,7 @@ import { bundledLogo } from "@/lib/app-marks";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { serverLabel } from "@/lib/team-apps";
+import { appMeta } from "../../../shared/skill-burger/apps";
 import { ServiceIcon, type IconCard } from "../ServiceIcon";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
 import { ROW_LINE, ROW_NAME } from "./look";
@@ -13,7 +14,7 @@ import { ROW_LINE, ROW_NAME } from "./look";
 const FOCUS = "outline-none focus-visible:outline-2 focus-visible:outline-focus";
 const ACTION = `flex h-9 shrink-0 items-center rounded-full px-3 text-[15px] leading-5 text-ink-secondary hover:bg-ink/[0.06] hover:text-ink disabled:opacity-50 touch:h-10 ${FOCUS}`;
 
-export const AppIcon = ({ slug, label }: { slug: string; label: string }) => <ServiceIcon card={{ slug, label, domain: null, logo: null }} className="size-9 shrink-0 rounded-[10px]" />;
+export const AppIcon = ({ slug, label }: { slug: string; label: string }) => <ServiceIcon card={{ ...appMeta(slug), slug, label }} className="size-9 shrink-0 rounded-[10px]" />;
 
 /** An MCP server's icon: a known site's mark, else its initial. Its address is never sent anywhere to look one up. */
 export const serverCard = (name: string, host: string | null): IconCard => ({ label: serverLabel(name), domain: host && bundledLogo({ domain: host, label: name }) ? host : null, logo: null });
