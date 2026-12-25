@@ -81,6 +81,12 @@ export function createPagePublisher(deps: {
   paused?(): boolean;
 }) {
   const { client, store } = deps;
+  /** A page id recorded for another bot is not this bot's to change, switch or take down. */
+  const foreignPage = (pageId: string | undefined, botId: string | undefined): PageOutcome | null => {
+    if (!pageId || !botId) return null;
+    const record = store.get(pageId);
+    return record && record.botId !== botId ? { status: 404, text: "No page with that id was published by this bot. Pass the page_id from its link." } : null;
+  };
   // A conversation shows the plan's limit card once: asked again there, the bot is told and passes it on in words.
   const limitShown = new Set<string>();
 
@@ -113,6 +119,8 @@ export function createPagePublisher(deps: {
     async publish(input: PublishInput): Promise<PageOutcome> {
       if (!pageTitle(input.title)) return TITLE_REQUIRED;
       if (input.pageId !== undefined && !PAGE_ID.test(input.pageId)) return { status: 400, text: "page_id must be the id of a page you published, from its link." };
+      const foreign = foreignPage(input.pageId, input.botId);
+      if (foreign) return foreign;
       let bundle, signature: string | null = null;
       try {
         // A live page's fingerprint is taken before its files are read, so a change made during the read is published next.
@@ -382,6 +390,8 @@ export function createPagePublisher(deps: {
         });
       }
       if (!pageId) return { status: 400, text: "Pass the page_id of the page to unpublish, or the path it was published from." };
+      const foreign = foreignPage(pageId, input.botId);
+      if (foreign) return foreign;
       const record = store.get(pageId);
       return record ? serially(JSON.stringify([record.botId, record.source]), () => takeDown(pageId)) : takeDown(pageId);
     },
