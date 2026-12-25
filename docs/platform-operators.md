@@ -33,7 +33,7 @@ Creation and installation are separate writes. From the next SDK release, when t
 On a server made by the installer, MausBot runs in a container, so its own machine is inside that container. Run the installation calls there with the command the installer puts beside its settings. The command needs a server version from the next release on, which has the `platform` verb:
 
 ```sh
-sudo /opt/openmausbot/openmausbot platform provision north-sales --tenant north --name Piper --model openai/gpt-5 --out north-sales.json
+sudo /opt/openmausbot/openmausbot platform provision north-sales --tenant north --name Piper --model openai/gpt-6.2-sol --out north-sales.json
 ```
 
 `--out` is required and names a new file on the server that only root can read. It holds the `endpoint`, `tenant`, `key`, `workerKey` and `monitorKey` for your secret manager. Through this command the keys never go to standard output, so a forgotten `--out` is refused before anything changes, and they never reach a terminal or a job's log. `platform install`, `rotate`, `recover` and `disable` take a bot ID and `--tenant` the same way (`sudo /opt/openmausbot/openmausbot help platform provision`). On a server started with `openmausbot serve`, run `openmausbot platform …` as the user that runs it; on the Podman service, `(umask 077; podman exec -i openmausbot openmausbot platform … --out - > north-sales.json)`. Both listen on the machine's own loopback, so there the SDK can also use `http://127.0.0.1:8799` with an admin token, from the machine itself or through an SSH tunnel. A server started with `OMB_LOOPBACK_TRUST=service` does not trust commands on its own machine: give the command an admin token with `--url http://127.0.0.1:8799 --token-file FILE`.

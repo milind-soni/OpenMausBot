@@ -150,6 +150,9 @@ async function install(client: HeadlessClient, botId: string, tenant: string, ma
   }
 }
 
+const SDK_PLAN_URL = "https://mausbot.com/enterprise";
+const SDK_LICENCE_HELP = "https://docs.openmausbot.com/docs/self-hosting/sdk-setup";
+
 /** Plain words for the installation route's refusals; the rest keep the usual ones (client.ts `explain`). */
 const REFUSALS: Record<string, string> = {
   tenant_mismatch: "this bot is installed for another tenant",
@@ -175,12 +178,12 @@ async function platformPost(client: HeadlessClient, botId: string, body: Rec): P
   }
   const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
   if (code === "tenant_licence_required") {
-    throw new HeadlessError("this server allows one tenant without a licence, and it has one", EXIT.notAllowed,
-      "to add another tenant, add a licence key that allows more (docs/platform-operations.md)");
+    throw new HeadlessError(`this server allows one tenant without an SDK licence, and it has ${count(said.used) && said.used > 1 ? said.used : "one"}`,
+      EXIT.notAllowed, `for more, get the MausBot SDK plan (${SDK_PLAN_URL}). If you have it, its licence is missing or out of date here: ${SDK_LICENCE_HELP}`);
   }
   if (code === "tenant_limit" && count(said.limit) && count(said.used)) {
     throw new HeadlessError(`this server's licence allows ${said.limit} ${said.limit === 1 ? "tenant" : "tenants"}, and ${said.used} already have installations`,
-      EXIT.notAllowed, "remove a tenant's installations, or use a licence that allows more tenants");
+      EXIT.notAllowed, `remove a tenant's installations, or ask us for a licence that allows more: ${SDK_PLAN_URL}`);
   }
   if ((response.status === 403 || response.status === 409) && /^[a-z_]{1,64}$/.test(code) && code !== "forbidden") {
     const words = REFUSALS[code] ?? (typeof said.message === "string" ? said.message : `the server refused (${code})`);
