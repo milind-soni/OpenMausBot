@@ -85,6 +85,7 @@ export const CHAT_NOTICE = {
   "chat.notice.phone.denied.messages": "Messages is not allowed on the phone",
   "chat.notice.phone.denied.alarms": "Alarms is not allowed on the phone",
   "chat.notice.phone.denied.shortcuts": "Shortcuts is not allowed on the phone",
+  "chat.notice.phone.denied.notifications": "Notifications are not shared from the phone",
   "chat.notice.phone.write.PHONE_CREATE_EVENT": "Create event on {phone}",
   "chat.notice.phone.write.PHONE_UPDATE_EVENT": "Update event on {phone}",
   "chat.notice.phone.write.PHONE_DELETE_EVENT": "Delete event on {phone}",
