@@ -24,7 +24,7 @@ const WEEK_MS = 7 * 86_400_000;
 const TEST_KEPT_MS = 15 * 60_000;
 const TESTS_KEPT = 64;
 const TESTS_A_MINUTE = 5;
-const BOT_ON_PAGE = "A bot was using this page in your Chrome, so nothing was changed. Take the tab back, then try again in ten seconds.";
+const BOT_ON_PAGE = "A bot was using one of these pages in a connected Chrome, so nothing was changed. Take that tab back or close it, then try again in a minute.";
 
 const customerId = z.string().regex(/^[A-Za-z0-9_-]{1,96}$/);
 const botId = z.string().regex(/^[\w-]{1,128}$/);
@@ -64,6 +64,10 @@ export interface CustomersRouteDeps {
   engines(): string[];
   /** This server's own routes: the SDK's provisioning calls them here. */
   routes(): readonly RouteHandler[];
+  /** The command that makes a sign-in link on this server's own machine; undefined where it takes none from there. */
+  signInCommand(): string | undefined;
+  /** Whether a bot's command runs in the bots' sandbox here, or not at all. */
+  sandboxed(): boolean;
   ownAddress(url: string): boolean;
   /** False once this person signed out, or was. */
   signedIn(auth: RequestAuth): boolean;
@@ -101,10 +105,11 @@ export function createCustomersRoutes(deps: CustomersRouteDeps): RouteHandler {
     }
     const refusal = appChangeRefusal(ctx.req, ctx.auth, { ownAddress: deps.ownAddress, reading: true });
     const { limit, licensed } = tenantAllowance(now());
+    const command = refusal === "confirm_on_server" || refusal === "forbidden" || refusal === "admin_origin_required" ? deps.signInCommand() : undefined;
     return {
-      shown: true, locked: refusal === "forbidden" ? "confirm_on_server" : refusal, ...(refusal === "admin_origin_required" ? { adminOrigin: process.env.OMB_PLATFORM_ADMIN_ORIGIN?.trim() } : {}), limit, licensed, used: tenantsInUse() ?? customers.size,
+      shown: true, locked: refusal === "forbidden" ? "confirm_on_server" : refusal, ...(refusal === "admin_origin_required" ? { adminOrigin: process.env.OMB_PLATFORM_ADMIN_ORIGIN?.trim() } : {}), ...(command ? { command } : {}), limit, licensed, used: tenantsInUse() ?? customers.size,
       customers: [...customers.values()].sort((a, b) => a.id === null ? 1 : b.id === null ? -1 : a.id.localeCompare(b.id)),
-      engines: deps.engines(), ...(backupAt === undefined ? {} : { backupAt }),
+      engines: deps.engines(), ...(backupAt === undefined ? {} : { backupAt }), ...(deps.sandboxed() ? {} : { sandboxOff: true }),
     };
   }
 

@@ -31,12 +31,13 @@ export function useSettingsContext(): SettingsContext {
   const organization = Boolean(ogb?.organization) && !client;
   const environments = Boolean(ogb?.environments);
   const installations = workspacesAvailable(config);
+  const customers = config?.customers === true;
   const skills = skillsLibraryEnabled(config), savedSteps = savedStepsHere(config);
   const storage = useStorageReport({ enabled: admin && !client }).status === "ready";
   const ownSignIn = useStoreSelector((state) => state.instances.some((instance) => instance.readOnly && instance.ownSignIn));
   const voice = useLocalVoiceAvailable();
-  return useMemo(() => ({ desktop, here, home, cloud, team, client, admin, places: placesShown, plan, organization, environments, installations, skills, advanced, storage, savedSteps, ownSignIn, voice }),
-    [desktop, here, home, cloud, team, client, admin, placesShown, plan, organization, environments, installations, skills, advanced, storage, savedSteps, ownSignIn, voice]);
+  return useMemo(() => ({ desktop, here, home, cloud, team, client, admin, places: placesShown, plan, organization, environments, installations, customers, skills, advanced, storage, savedSteps, ownSignIn, voice }),
+    [desktop, here, home, cloud, team, client, admin, placesShown, plan, organization, environments, installations, customers, skills, advanced, storage, savedSteps, ownSignIn, voice]);
 }
 
 /** How many places this app knows (a hidden rail's included), from main's environments list. */

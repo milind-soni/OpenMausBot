@@ -84,7 +84,7 @@ A workspace moved or restored without `platform-v1/runs.db` keeps its installati
 
 ## Installations on hold
 
-When the teammate who provisioned an installation, or who made the bot's Bot API key, leaves, OMB revokes the installation's credentials and puts it on the same hold a restore leaves. On an installation without a tenant, **New key** and **Acts as me** on the bot's Bot API card do the same. The history, including executing steps, is kept. Only `recover` lifts the hold; `rotate` and `disable` are refused until then.
+When the teammate who provisioned an installation, or who made the bot's Bot API key, leaves, OMB revokes the installation's credentials and puts it on the same hold a restore leaves. On an installation without a tenant, **New key** and **Acts as me** on the bot's Bot API card do the same. The history, including executing steps, is kept. Only `recover` lifts the hold; `rotate` and `disable` are refused until then. A [pause](#pause-a-tenant) is kept with the bot's settings in `bot-api.json`, not in the history. If those settings were lost, for example because only part of a backup was restored, `recover` also forgets that the customer was stopped, so pause it again afterwards.
 
 ## Pause a tenant
 

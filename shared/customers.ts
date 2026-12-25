@@ -42,12 +42,16 @@ export type CustomersView = { shown: false } | {
   locked: CustomersLocked | null;
   /** The address changes are made at, with `admin_origin_required`. */
   adminOrigin?: string;
+  /** What to run on the server for a sign-in that may, with `confirm_on_server` and `admin_origin_required`. */
+  command?: string;
   used: number;
   limit: number;
   licensed: boolean;
   customers: Customer[];
   /** The latest verified backup of the customers' history; absent before the first. */
   backupAt?: number;
+  /** The bots' sandbox is off: a bot that can run commands acts as the server's owner, whatever this page allows. */
+  sandboxOff?: true;
   /** The AIs whose bots can answer a tenant: those that run a turn with no shell and no tools. */
   engines: string[];
 };

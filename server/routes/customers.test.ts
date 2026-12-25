@@ -24,11 +24,11 @@ function fixture(bots: Record<string, Bot>, broken?: string) {
   });
   const overview = () => ({ installations: Object.entries(bots).map(([bot, one]) => ({ bot, tenant: "north", answers: 0, failures: 0, waiting: 0, executing: false, ...one })) });
   const sendTest = vi.fn(async () => ({ thread: "thread", messageId: "message" }));
-  let at = 1_000_000, live = true, botThere = false;
+  let at = 1_000_000, live = true, botThere = false, sandboxed = true;
   const route = createCustomersRoutes({
     botApi: { installation, overview, sendTest, inspectTest: vi.fn() } as never, botName: (bot) => "Bot " + bot, engines: () => ["claude"],
     routes: () => [async ({ res, path, json }) => { if (!path.endsWith("/bot-api")) throw Object.assign(new Error("name must fit on one line"), { status: 400 }); json(res, 200, {}); }],
-    ownAddress: () => false, signedIn: () => live, botAtOwnPage: async () => botThere, now: () => at,
+    ownAddress: () => false, signedIn: () => live, botAtOwnPage: async () => botThere, signInCommand: () => "openmausbot pair", sandboxed: () => sandboxed, now: () => at,
   });
   const ask = async (body: unknown, path = "/api/customers/change", method = "POST") => {
     let answer: { status: number; body: any } | undefined;
@@ -42,7 +42,7 @@ function fixture(bots: Record<string, Bot>, broken?: string) {
     return answer!;
   };
   const change = (action: string, more: object = {}) => ask({ action, customer: "north", ...more });
-  return { ask, change, bots, sendTest, signOut: () => { live = false; }, botArrives: () => { botThere = true; }, wait: (ms: number) => { at += ms; },
+  return { ask, change, bots, sendTest, signOut: () => { live = false; }, botArrives: () => { botThere = true; }, sandboxGoes: () => { sandboxed = false; }, wait: (ms: number) => { at += ms; },
     did: () => installation.mock.calls.splice(0).map(([, bot, body]) => bot + " " + (body as { action: string }).action) };
 }
 
@@ -128,4 +128,12 @@ it("takes no change while a bot could have pressed it, and still shows the list"
   expect(f.did()).toEqual([]);
   expect(f.sendTest).not.toHaveBeenCalled();
   expect(await f.ask(undefined, "/api/customers", "GET")).toMatchObject({ status: 200, body: { locked: null, customers: [{ id: "north", bots: [{ state: "on" }] }] } });
+});
+
+it("says when the bots' sandbox is off, and nothing about one that holds", async () => {
+  const f = fixture({ one: on() });
+  const view = async () => (await f.ask(undefined, "/api/customers", "GET")).body;
+  expect(await view()).not.toHaveProperty("sandboxOff");
+  f.sandboxGoes();
+  expect(await view()).toMatchObject({ shown: true, locked: null, sandboxOff: true });
 });
