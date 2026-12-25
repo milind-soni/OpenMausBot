@@ -1,4 +1,6 @@
+import type { RuntimeEvent } from "../contracts.ts";
 import type { BotFrameForm } from "./bot-frames.ts";
+import type { StreamCursor } from "./event-stream-cursor.ts";
 
 export interface ReplayFrame {
   seq: number;
@@ -12,9 +14,22 @@ export interface ReplayFrame {
   frames?: BotFrameForm;
 }
 
-export const REPLAY_MAX_FRAMES = 500;
+/** A replayed frame, and where the stream is once it has it. */
+export interface ReplaySend {
+  kind: string;
+  json: string;
+  at: StreamCursor;
+}
+
+export const REPLAY_MAX_FRAMES = 10_000;
 /** A bot frame carries every task the bot has, so a few hundred of them can hold hundreds of megabytes. */
 export const REPLAY_MAX_CHARS = 8_000_000;
+/** A gap this short is always replayed. */
+export const REPLAY_SHORT_GAP = 500;
+/** A longer gap is replayed only up to this size: past it, a new snapshot is the smaller download for most accounts. */
+export const REPLAY_LONG_GAP_MAX_BYTES = 512 * 1024;
+
+export const numberedJson = (payload: Record<string, unknown>, seq: number) => JSON.stringify({ ...payload, seq });
 
 /** A frame's payload is kept beside its serialization and costs about as much again. */
 function retainedChars(entry: ReplayFrame): number {
@@ -27,10 +42,92 @@ function retainedChars(entry: ReplayFrame): number {
  * never the frame. A screen is a large picture, stale at once; a Cloud home's `power` frame ("going to sleep"), replayed
  * to a page that reconnects after waking the home, would send that page straight back to sleep. */
 const LIVE_ONLY = new Set(["screen", "power"]);
+const isEmptySlot = (frame: ReplayFrame) => frame.json === null && frame.clientJson === null;
+
+type TextDelta = Extract<RuntimeEvent, { type: "content.delta" }>;
+
+/** The frame's words, when every stream that may read their conversation gets the same frame. */
+function textDelta(frame: ReplayFrame): TextDelta | null {
+  if (frame.kind !== "runtime" || frame.json === null || frame.clientJson !== frame.json || frame.person || frame.frames) return null;
+  const event = frame.payload?.event as RuntimeEvent | undefined;
+  return event?.type === "content.delta" ? event : null;
+}
+
+const DELTA_OWN_FIELDS = new Set(["eventId", "createdAt", "delta"]);
+function continues(before: TextDelta, next: TextDelta): boolean {
+  const a = before as unknown as Record<string, unknown>, b = next as unknown as Record<string, unknown>;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => DELTA_OWN_FIELDS.has(key) || (key in b && a[key] === b[key]));
+}
+
+interface MergedText {
+  last: ReplayFrame;
+  event: TextDelta;
+  delta: string;
+}
+
+function mergedFrame({ last, event, delta }: MergedText): ReplayFrame {
+  if (event.delta === delta) return last;
+  const payload = { ...last.payload, event: { ...event, delta } };
+  const json = numberedJson(payload, last.seq);
+  return { ...last, payload, json, clientJson: json };
+}
+
+/** The frames after `from`, with each run of text deltas merged into one frame per text. `interleaved` merges the texts
+ * of several conversations written at once; the frames of such a run carry a cursor that names the run, so a stream cut
+ * between any two of them resumes with exactly the rest. Without it a run is one text, and every cursor a plain number. */
+function* mergedAfter(frames: Iterable<ReplayFrame>, from: StreamCursor, interleaved: boolean): Generator<{ frame: ReplayFrame; at: StreamCursor }> {
+  let texts: MergedText[] = [];
+  let openText = new Map<string, MergedText>();
+  let runStart = from.seq;
+  let runEnd = from.seq;
+  let previous = from.seq;
+
+  const endRun = () => {
+    const sent = from.run && runStart === from.seq ? from.run.upTo : from.seq;
+    const run = texts.sort((a, b) => a.last.seq - b.last.seq).filter((text) => text.last.seq > sent).map((text) => {
+      const seq = text.last.seq;
+      return { frame: mergedFrame(text), at: seq === runEnd ? { seq } : { seq: runStart, run: { end: runEnd, upTo: seq } } };
+    });
+    texts = [];
+    openText = new Map();
+    return run;
+  };
+
+  for (const frame of frames) {
+    if (frame.seq <= from.seq) continue;
+    const resumedRun = from.run !== undefined && frame.seq <= from.run.end;
+    if (from.run && !resumedRun && previous <= from.run.end) yield* endRun();
+    const event = textDelta(frame);
+    if (event) {
+      const open = openText.get(event.threadId);
+      const continued = open && continues(open.event, event) ? open : undefined;
+      if (!continued && !interleaved && !resumedRun) yield* endRun();
+      if (!texts.length) runStart = previous;
+      runEnd = frame.seq;
+      if (continued) {
+        continued.last = frame;
+        continued.event = event;
+        continued.delta += event.delta;
+      } else {
+        const text = { last: frame, event, delta: event.delta };
+        texts.push(text);
+        openText.set(event.threadId, text);
+      }
+    } else if (!isEmptySlot(frame)) {
+      yield* endRun();
+      yield { frame, at: { seq: frame.seq } };
+    }
+    previous = frame.seq;
+  }
+  yield* endRun();
+}
 
 /** The newest frames for reconnecting streams, oldest first; the newest frame always stays. */
 export class ReplayBuffer {
-  private frames: ReplayFrame[] = [];
+  private readonly slots: Array<ReplayFrame | undefined> = [];
+  private head = 0;
+  private count = 0;
   private chars = 0;
   private readonly maxFrames: number;
   private readonly maxChars: number;
@@ -42,20 +139,45 @@ export class ReplayBuffer {
 
   push(entry: ReplayFrame): void {
     const kept = LIVE_ONLY.has(entry.kind) ? { ...entry, json: null, clientJson: null, payload: null } : entry;
-    this.frames.push(kept);
+    if (this.count === this.maxFrames) this.dropOldest();
+    this.slots[(this.head + this.count) % this.maxFrames] = kept;
+    this.count += 1;
     this.chars += retainedChars(kept);
-    while (this.frames.length > 1 && (this.frames.length > this.maxFrames || this.chars > this.maxChars)) {
-      this.chars -= retainedChars(this.frames.shift()!);
-    }
+    while (this.count > 1 && this.chars > this.maxChars) this.dropOldest();
+  }
+
+  private dropOldest(): void {
+    this.chars -= retainedChars(this.slots[this.head]!);
+    this.slots[this.head] = undefined;
+    this.head = (this.head + 1) % this.maxFrames;
+    this.count -= 1;
   }
 
   /** Whether every frame after `since` is still here, so a stream resuming from it misses nothing. */
   covers(since: number, lastSeq: number): boolean {
-    const oldest = this.frames[0];
+    const oldest = this.count ? this.slots[this.head] : undefined;
     return oldest === undefined ? since === lastSeq : oldest.seq <= since + 1;
   }
 
-  [Symbol.iterator](): Iterator<ReplayFrame> {
-    return this.frames[Symbol.iterator]();
+  /** What a stream that stopped at `from` is sent to catch up; null when it has to load everything again. `jsonFor` is
+   * what that stream gets of a frame, null for nothing. `interleaved`: the stream hands cursors back as it got them, so
+   * they may name a place inside a run of several texts. */
+  resume(from: StreamCursor, lastSeq: number, interleaved: boolean, jsonFor: (frame: ReplayFrame) => string | null): ReplaySend[] | null {
+    if ((from.run?.end ?? from.seq) > lastSeq || !this.covers(from.seq, lastSeq)) return null;
+    const short = lastSeq - from.seq <= REPLAY_SHORT_GAP;
+    const sends: ReplaySend[] = [];
+    let bytes = 0;
+    for (const { frame, at } of mergedAfter(this, from, interleaved)) {
+      const json = jsonFor(frame);
+      if (json === null) continue;
+      bytes += Buffer.byteLength(json);
+      if (!short && bytes > REPLAY_LONG_GAP_MAX_BYTES) return null;
+      sends.push({ kind: frame.kind, json, at });
+    }
+    return sends;
+  }
+
+  *[Symbol.iterator](): Generator<ReplayFrame> {
+    for (let at = 0; at < this.count; at++) yield this.slots[(this.head + at) % this.maxFrames]!;
   }
 }

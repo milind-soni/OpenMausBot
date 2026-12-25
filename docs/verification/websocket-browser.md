@@ -13,6 +13,14 @@ switches to the event stream for the rest of the page's life. A browser whose
 socket has worked before switches after three failed handshakes in a row.
 Desktop and encrypted phone relay clients keep their existing transports.
 
+The server keeps the last 10,000 frames, up to 8 million characters, for a client
+that reconnects. A gap of up to 500 frames is always replayed; a longer one only
+when what it missed comes to 512 KB or less. Otherwise `hello` says
+`resumed: false` and the client loads a snapshot. In a replay, text deltas that
+followed each other arrive as one. A client that opens the stream with
+`?replay=merged` gets one delta for each of several replies written at the same
+time, and must resume from the last event id exactly as it came.
+
 The server authorization, heartbeat and revocation check:
 
 ```sh
