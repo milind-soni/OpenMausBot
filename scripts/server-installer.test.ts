@@ -618,7 +618,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     const bin = join(installed.dir, "wrapper-bin");
     mkdirSync(bin);
     const log = join(installed.dir, "wrapper.log");
-    writeFileSync(join(bin, "docker"), `#!/bin/sh\necho "$PWD | docker $*" >> "${log}"\n[ -z "\${FAKE_FAIL:-}" ] || exit 6\n[ -z "\${FAKE_NO_KEYS:-}" ] || exit 0\ncase "$*" in *"--out -"*|*"--out=-"*) echo '{"key":"omp_k"}' ;; esac\n`);
+    writeFileSync(join(bin, "docker"), `#!/bin/sh\necho "$PWD | docker $*" >> "${log}"\n[ -z "\${FAKE_FAIL:-}" ] || exit 6\n[ -z "\${FAKE_NO_KEYS:-}" ] || exit 0\n[ -z "\${FAKE_ERROR:-}" ] || { echo '{"ok":false,"error":"refused"}'; exit 5; }\ncase "$*" in *"--out -"*|*"--out=-"*) echo '{"key":"omp_k"}' ;; esac\n[ -z "\${FAKE_STOP:-}" ] || { kill -INT $PPID; exit 130; }\n`);
     chmodSync(join(bin, "docker"), 0o755);
     for (const tool of ["dirname", "mv", "rm", "sh", "mktemp", "readlink"]) {
       const found = ["/usr/bin", "/bin"].map((folder) => join(folder, tool)).find((path) => existsSync(path));
@@ -678,6 +678,15 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(failed.status).toBe(6);
     expect(existsSync(join(work, "lost.json"))).toBe(false);
     expect(readdirSync(work).filter((name) => name.startsWith("lost.json"))).toEqual([]);
+    // An error printed as JSON is not a keys file.
+    expect(wrapper(["platform", "provision", "north-sales", "--tenant", "north", "--name", "Piper", "--out", "lost.json", "--json"], { FAKE_ERROR: "1" }).status).toBe(5);
+    expect(readdirSync(work).filter((name) => name.startsWith("lost.json"))).toEqual([]);
+    // Stopped after the keys were issued, while the bot is being tried: they are kept, since they are shown nowhere else.
+    const stopped = wrapper(["platform", "provision", "north-sales", "--tenant", "north", "--name", "Piper", "--out", "stopped.json"], { FAKE_STOP: "1" });
+    expect(stopped.status).not.toBe(0);
+    expect(readFileSync(join(work, "stopped.json"), "utf8")).toBe('{"key":"omp_k"}\n');
+    expect(stopped.stderr).toContain("stopped.json, which only its owner can read.");
+    expect(readdirSync(work).filter((name) => name.startsWith("stopped.json"))).toEqual(["stopped.json"]);
 
     // A device or a pipe is refused, --force or not, before Docker is called: moving the keys there would replace it.
     const asked = calls().length;

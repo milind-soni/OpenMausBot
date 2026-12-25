@@ -10,11 +10,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { removeTempDir } from "../testing/cleanup.ts";
 import type { HeadlessIo } from "./output.ts";
 import { runHeadless } from "./main.ts";
+import type { TryResult } from "./platform-try.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "omb-platform-cli-"));
 let server: Server;
 let origin: string;
-type Bot = { id: string; enabled: boolean; canTakeCalls: boolean; instanceId: string; tenant?: string };
+type Bot = { id: string; enabled: boolean; canTakeCalls: boolean; instanceId: string; model?: string; tenant?: string };
 let bots: Map<string, Bot>;
 let calls: string[];
 /** What the platform route answers instead of issuing keys. */
@@ -24,6 +25,9 @@ let engineReady: boolean;
 let grok: Record<string, unknown> | null;
 /** The Bot API cannot be switched off (a tenant installation holds it). */
 let stuckOn: boolean;
+/** How the test message goes, and who it was sent to. */
+let tried: TryResult | Error;
+let tries: Array<{ endpoint: string; key: string; serverUrl: string }>;
 const KEYS = { key: "omp_backend-test", workerKey: "omw_worker-test", monitorKey: "ommon_monitor-test" };
 
 beforeAll(async () => {
@@ -36,14 +40,14 @@ beforeAll(async () => {
     if (req.method === "POST" && req.url === "/api/bots") {
       if (bots.has(body.id)) return send(409, { error: "a bot with this id already exists" });
       const instanceId = body.settings.modelSelection?.instanceId ?? "claude";
-      bots.set(body.id, { id: body.id, enabled: false, canTakeCalls: instanceId !== "grokBuild", instanceId });
+      bots.set(body.id, { id: body.id, enabled: false, canTakeCalls: instanceId !== "grokBuild", instanceId, model: body.settings.modelSelection?.model });
       return send(201, { bot: { id: body.id, name: body.settings.name } });
     }
     if (req.method === "GET" && req.url === "/api/bots?messages=0") {
-      return send(200, { bots: [...bots.values()].map((bot) => ({ id: bot.id, modelSelection: { instanceId: bot.instanceId, model: "m" } })) });
+      return send(200, { bots: [...bots.values()].map((bot) => ({ id: bot.id, modelSelection: { instanceId: bot.instanceId, model: bot.model ?? "claude-sonnet-5-5" } })) });
     }
     if (req.method === "GET" && req.url === "/api/instances") {
-      return send(200, { instances: [{ instanceId: "claude", snapshot: engineReady ? { state: "available", authenticated: true } : { state: "unavailable", reason: "`claude` isn't installed" } },
+      return send(200, { instances: [{ instanceId: "claude", models: { default: "claude-sonnet-5-5", options: [{ id: "claude-sonnet-5-5" }, { id: "claude-haiku-5" }] }, snapshot: engineReady ? { state: "available", authenticated: true } : { state: "unavailable", reason: "`claude` isn't installed" } },
         ...(grok ? [{ instanceId: "grokBuild", snapshot: grok }] : [])] });
     }
     const match = /^\/api\/bots\/([\w-]+)(\/bot-api(\/platform)?)?$/.exec(req.url ?? "");
@@ -73,6 +77,8 @@ beforeEach(() => {
   engineReady = true;
   grok = null;
   stuckOn = false;
+  tried = { status: "completed", via: "public", reply: "Hello." };
+  tries = [];
 });
 afterAll(async () => {
   await new Promise((done) => server.close(done));
@@ -83,7 +89,11 @@ const run = async (argv: string[]) => {
   const out: string[] = [];
   const err: string[] = [];
   const io: HeadlessIo = { out: (text) => out.push(text), err: (text) => err.push(text), readStdin: async () => "" };
-  const code = await runHeadless([...argv, "--url", origin], { io, env: {} });
+  const code = await runHeadless([...argv, "--url", origin], { io, env: {}, tryBot: async (issued, serverUrl) => {
+    tries.push({ endpoint: issued.endpoint, key: issued.key, serverUrl });
+    if (tried instanceof Error) throw tried;
+    return tried;
+  } });
   return { code, out, err, all: [...out, ...err].join("\n") };
 };
 const keysFile = (name: string) => join(mkdtempSync(join(dir, "keys-")), name);
@@ -147,6 +157,7 @@ describe("platform", () => {
 
   it("warns when the bot's engine is not set up, since its calls fail until it is", async () => {
     engineReady = false;
+    tried = { status: "failed", failure: "engine_missing", via: "public" };
     const made = await run(["platform", "provision", "north-sales", "--tenant", "north", "--name", "Piper", "--out", keysFile("k.json")]);
     expect(made.code).toBe(0);
     expect(made.all).toContain("warning: north-sales runs on claude, which is not ready here (`claude` isn't installed)");
@@ -182,6 +193,70 @@ describe("platform", () => {
     expect(again.code).toBe(7);
     expect(again.all).toContain("north-sales has no tenant installation to turn off");
     expect(again.all).not.toContain("Turned off");
+  });
+});
+
+describe("platform provision's test message", () => {
+  const provision = (...more: string[]) => run(["platform", "provision", "north-sales", "--tenant", "north", "--name", "Piper", ...more]);
+
+  it("sends one with the new key and prints the reply; --no-test sends none", async () => {
+    const made = await provision("--out", keysFile("k.json"));
+    expect(made.code).toBe(0);
+    expect(tries).toEqual([{ endpoint: "https://maus.example.test/hooks/platform/v1/north-sales", key: KEYS.key, serverUrl: origin }]);
+    expect(made.out).toContain('Test message: the bot replied "Hello."');
+    expect(made.err).toEqual(["Sending the bot one test message. This can take a minute."]);
+    bots.clear();
+    const json = await provision("--out", keysFile("k.json"), "--json");
+    expect(JSON.parse(json.out.join("\n")).test).toEqual({ status: "completed", via: "public", reply: "Hello." });
+    expect(json.err).toEqual([]);
+    bots.clear();
+    const without = await provision("--out", keysFile("k.json"), "--no-test", "--json");
+    expect(tries).toHaveLength(2);
+    expect(JSON.parse(without.out.join("\n"))).not.toHaveProperty("test");
+  });
+
+  it("keeps the bot, its keys and exit code 0 when the test fails, whatever went wrong", async () => {
+    for (const [result, words] of [
+      [{ status: "failed", failure: "engine_auth", via: "public" }, "warning: the test message failed (engine_auth): the AI provider refused the key"],
+      [new Error("boom"), "warning: no test message was sent, because https://maus.example.test did not answer from this server."],
+    ] as const) {
+      bots.clear();
+      calls = [];
+      tried = result as TryResult | Error;
+      const file = keysFile("k.json");
+      const made = await provision("--out", file);
+      expect(made.code, made.all).toBe(0);
+      expect(made.all).toContain(words);
+      expect(JSON.parse(readFileSync(file, "utf8")).key).toBe(KEYS.key);
+      expect(bots.get("north-sales")).toMatchObject({ enabled: true, tenant: "north" });
+      expect(calls.some((call) => call.startsWith("DELETE") || call.includes('"enabled":false'))).toBe(false);
+    }
+  });
+
+  it("says a reply came instead of repeating that the engine is not ready", async () => {
+    engineReady = false;
+    const made = await provision("--out", keysFile("k.json"));
+    expect(made.all).toContain("the bot replied");
+    expect(made.all).not.toContain("not ready here");
+  });
+});
+
+describe("platform provision --model", () => {
+  const provision = (model: string, ...more: string[]) => run(["platform", "provision", "north-sales", "--tenant", "north", "--name", "Piper", "--model", model, "--out", keysFile("k.json"), ...more]);
+
+  it("warns, and still makes the bot, when the server's list does not have the model", async () => {
+    const made = await provision("claude/claude-sonet-5-5", "--no-test");
+    expect(made.code).toBe(0);
+    expect(made.all).toContain("warning: claude-sonet-5-5 is not in this server's list of claude models. Did you mean claude-sonnet-5-5? If the name is wrong, the bot can't answer: openmausbot models claude");
+    expect(bots.has("north-sales")).toBe(true);
+    bots.clear();
+    expect(JSON.parse((await provision("claude/zzz", "--no-test", "--json")).out.join("\n")).warnings).toEqual(["zzz is not in this server's list of claude models. If the name is wrong, the bot can't answer: openmausbot models claude"]);
+  });
+
+  it("says nothing for a listed model, or once the bot has replied", async () => {
+    expect((await provision("claude/claude-haiku-5", "--no-test")).all).not.toContain("not in this server's list");
+    bots.clear();
+    expect((await provision("claude/brand-new")).all).not.toContain("not in this server's list");
   });
 });
 
@@ -260,6 +335,7 @@ describe("platform keys and refusals", () => {
     expect(JSON.parse(json.err.join("\n"))).toMatchObject({ ok: true, keys: "stdout" });
     // It cannot know where its standard output ends up, so it does not say.
     const words = await run(["platform", "rotate", "north-sales", "--tenant", "north", "--out", "-"]);
+    expect(tries).toEqual([]);
     expect(words.out).toEqual([]);
     expect(words.err).toEqual(["New keys for north-sales, tenant north: the old ones no longer work.",
       "Installation inst-1 at https://maus.example.test/hooks/platform/v1/north-sales"]);

@@ -1212,18 +1212,27 @@ if [ -n "$keys" ]; then
   if { [ -e "$out" ] || [ -L "$out" ]; } && [ -z "$force" ]; then refuse "$out already exists" "pass --force to replace it"; fi
   umask 077
   partial=$(mktemp "$out.XXXXXX")
-  trap 'rm -f "$partial"' EXIT
-  trap 'rm -f "$partial"; exit 130' HUP INT TERM
+  # An error can come out here too, as JSON, so only a line that names a key counts.
+  has_keys() {
+    while IFS= read -r line; do case "$line" in *'"key"'*) return 0 ;; esac; done <"$partial"
+    return 1
+  }
+  # Keys that came out are kept however this ends: the command goes on after issuing them, to send a test message, and
+  # stopping it there must not lose them.
+  keep() {
+    if ! has_keys; then rm -f "$partial"; return 0; fi
+    mv -f "$partial" "$out"
+    echo "The new keys are in $out, which only its owner can read." >&2
+  }
+  trap keep EXIT
+  trap 'exit 130' HUP INT TERM
   cd "$here"
   docker compose exec -T omb openmausbot "$@" >"$partial"
-  if [ ! -s "$partial" ]; then
+  if ! has_keys; then
     echo "error: the new keys could not be saved to $out: none came out of the server's container" >&2
     echo "hint: issue new ones with: sudo $here/openmausbot platform rotate $bot --tenant $tenant --out FILE" >&2
     exit 1
   fi
-  mv -f "$partial" "$out"
-  trap - EXIT HUP INT TERM
-  echo "The new keys are in $out, which only its owner can read." >&2
   exit 0
 fi
 cd "$here"

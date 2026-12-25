@@ -12,6 +12,8 @@ import { isatty } from "node:tty";
 import { EXIT, flag, HeadlessError, usageError } from "./args.ts";
 import type { HeadlessClient } from "./client.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
+import { unlistedModel } from "./model-names.ts";
+import { tryLines, type TryResult } from "./platform-try.ts";
 
 type Rec = Record<string, any>;
 type Issued = { id: string; tenant: string; endpoint: string; key: string; workerKey: string; monitorKey: string };
@@ -104,18 +106,20 @@ function writeKeys(keys: Keys, botId: string, issued: Issued): void {
 }
 
 /** The bot's engine and what the server says about it: a bot whose engine is missing or signed out fails every call. */
-async function engineOf(client: HeadlessClient, botId: string): Promise<{ instanceId?: string; ready: boolean; why?: string; absent?: true }> {
+async function engineOf(client: HeadlessClient, botId: string): Promise<{ instanceId?: string; ready: boolean; why?: string; absent?: true; unlisted?: string }> {
   try {
     const bots: Rec[] = (await client.json<Rec>("/api/bots?messages=0")).bots ?? [];
-    const instanceId: string | undefined = bots.find((bot) => bot.id === botId)?.modelSelection?.instanceId;
+    const selection: Rec | undefined = bots.find((bot) => bot.id === botId)?.modelSelection;
+    const instanceId: string | undefined = selection?.instanceId;
     const listed = await client.json<Rec>("/api/instances");
     const instances: Rec[] = Array.isArray(listed) ? listed : listed.instances ?? [];
     const instance = instances.find((item) => item.instanceId === instanceId);
     const snapshot = instance?.snapshot;
     if (!instanceId) return { ready: true };
     if (!snapshot) return { instanceId, ready: false, why: "it is not set up on this server", ...(instance ? {} : { absent: true as const }) };
-    if (snapshot.state === "available" && snapshot.authenticated !== false) return { instanceId, ready: true };
-    return { instanceId, ready: false, why: typeof snapshot.reason === "string" ? snapshot.reason : snapshot.state === "available" ? "not signed in" : String(snapshot.state) };
+    const unlisted = typeof selection?.model === "string" ? unlistedModel(instance, selection.model) : null;
+    if (snapshot.state === "available" && snapshot.authenticated !== false) return { instanceId, ready: true, ...(unlisted ? { unlisted } : {}) };
+    return { instanceId, ready: false, ...(unlisted ? { unlisted } : {}), why: typeof snapshot.reason === "string" ? snapshot.reason : snapshot.state === "available" ? "not signed in" : String(snapshot.state) };
   } catch {
     return { ready: true };
   }
@@ -254,6 +258,15 @@ async function disable(client: HeadlessClient, botId: string, tenant: string): P
   return { result: { ok: true, botId, tenant, action: "disable" }, exitCode: EXIT.done, human };
 }
 
+/** The test message, after the keys are written. It never fails the command. */
+async function sendTest(ctx: VerbContext, client: HeadlessClient, issued: Issued, keys: Keys): Promise<TryResult> {
+  // With --out - the caller keeps the keys only once this ends (the installer's command does), so it must not be stopped.
+  if (ctx.flags.quiet !== true && ctx.flags.json !== true) {
+    ctx.io.err(`Sending the bot one test message. This can take a minute.${keys.stdout ? " Do not stop this command: the keys are saved when it ends." : ""}`);
+  }
+  return ctx.tryBot(issued, client.baseUrl, { env: ctx.env }).catch((): TryResult => ({ status: "unreachable" }));
+}
+
 export async function platformVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const action = ctx.verb.split(" ")[1] as "provision" | "install" | "rotate" | "recover" | "disable";
   const botId = ctx.positionals[0]?.trim() ?? "";
@@ -281,7 +294,10 @@ export async function platformVerb(ctx: VerbContext): Promise<VerbOutcome> {
     throw error;
   }
   writeKeys(keys, botId, issued);
-  const engine = action === "provision" || action === "install" ? await engineOf(client, botId) : { ready: true };
+  const engine: Awaited<ReturnType<typeof engineOf>> = action === "provision" || action === "install" ? await engineOf(client, botId) : { ready: true };
+  const tried = action === "provision" && ctx.flags["no-test"] !== true ? await sendTest(ctx, client, issued, keys) : undefined;
+  // Only a model the caller named: the server's own default is its business.
+  const unlisted = action === "provision" && flag(ctx.flags, "model") && tried?.status !== "completed" ? engine.unlisted : undefined;
   const done = action === "provision" ? `Created ${created} (${botId}) and installed it for tenant ${tenant}.`
     : action === "install" ? `Installed ${botId} for tenant ${tenant}.`
       : action === "rotate" ? `New keys for ${botId}, tenant ${tenant}: the old ones no longer work.`
@@ -289,8 +305,12 @@ export async function platformVerb(ctx: VerbContext): Promise<VerbOutcome> {
   // With --out - it does not say where the keys went: only the caller, such as the installer's command, knows.
   const human = [done, `Installation ${issued.id} at ${issued.endpoint}`,
     ...(keys.stdout ? [] : [`The keys are in ${keys.path}, which only you can read. They are not shown again.`]),
-    ...(engine.ready ? [] : [`warning: ${botId} runs on ${engine.instanceId}, which is not ready here (${engine.why}). Its platform calls fail until it is: openmausbot engine list`])];
-  const result = { ok: true, botId, tenant, action, installation: issued.id, endpoint: issued.endpoint, keys: keys.path === "-" ? "stdout" : keys.path };
+    ...(unlisted ? [`warning: ${unlisted}`] : []),
+    // A reply shows the engine works, whatever its last check said.
+    ...(engine.ready || tried?.status === "completed" ? [] : [`warning: ${botId} runs on ${engine.instanceId}, which is not ready here (${engine.why}). Its platform calls fail until it is: openmausbot engine list`]),
+    ...(tried ? tryLines(tried, { botId, endpoint: issued.endpoint, ...(engine.instanceId ? { instanceId: engine.instanceId } : {}) }) : [])];
+  const result = { ok: true, botId, tenant, action, installation: issued.id, endpoint: issued.endpoint, keys: keys.path === "-" ? "stdout" : keys.path,
+    ...(unlisted ? { warnings: [unlisted] } : {}), ...(tried ? { test: tried } : {}) };
   if (keys.path !== "-") return { result, exitCode: EXIT.done, human };
   // Standard output holds the keys: the result goes to standard error, as JSON with --json, and --quiet drops the words.
   if (ctx.flags.json === true) ctx.io.err(JSON.stringify(result, null, 2));

@@ -1042,7 +1042,8 @@ export async function handleToolCall(
           instanceId: instance.instanceId,
           driverKind: instance.driverKind,
           displayName: instance.displayName,
-          snapshot: { state: instance.snapshot?.state },
+          // `authenticated: false`: its key was refused, or it is not signed in. Never the reason, which can name a path.
+          snapshot: { state: instance.snapshot?.state, ...(instance.snapshot?.authenticated === false ? { authenticated: false } : {}) },
           models: instance.models,
           capabilities: instance.capabilities,
           access: instance.access,

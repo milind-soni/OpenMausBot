@@ -26,6 +26,8 @@ export interface VerbContext {
   confirm(question: string): Promise<boolean>;
   /** Opens a web page in the person's browser; false when it could not. */
   openBrowser(url: string): Promise<boolean>;
+  /** Sends the test message of `platform provision` (platform-try.ts). */
+  tryBot: typeof import("./platform-try.ts").tryBot;
 }
 
 export interface VerbOutcome {
