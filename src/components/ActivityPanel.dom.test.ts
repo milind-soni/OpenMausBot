@@ -74,6 +74,7 @@ it("scrolls to the focused run once, not on every live refresh", async () => {
     expect(handler).toBeDefined();
     handler!.onFrame({ kind: "runtime", event: { threadId: "main", type: "item.completed" } });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 500)); });
+    expect(served).toBeGreaterThan(1);
     expect(scrolls).toEqual(["nearest"]);
   } finally {
     delete (Element.prototype as unknown as { scrollIntoView?: unknown }).scrollIntoView;
