@@ -110,11 +110,11 @@ it("sends only the conversations a change touched, and every app ends with the b
     }
 
     // One number per change whichever form a stream takes, so neither form shortens how far back a stream can resume.
-    const numbers = (stream: { frames: any[] }) => stream.frames.flatMap((frame) => frame.seq === undefined ? [] : [frame.seq as number]);
-    await every.until((frame) => frame.kind === "bot" && frame.bot.description === `step ${steps}`);
+    const last = (await every.until((frame) => frame.kind === "bot" && frame.bot.description === `step ${steps}`)).seq as number;
+    const numbers = (stream: { frames: any[] }) => stream.frames.map((frame) => frame.seq as number).filter((seq) => seq <= last);
     const all = numbers(every);
     expect(all, "none used up without a frame").toEqual(all.map((_, at) => all[0]! + at));
-    const live = every.frames.filter((frame) => frame.seq !== undefined && frame.kind !== "thread.deleted").map((frame) => frame.seq as number);
+    const live = every.frames.filter((frame) => frame.seq <= last && frame.kind !== "thread.deleted").map((frame) => frame.seq as number);
     expect(live.length).toBe(all.length - 1);
     expect(numbers(partial)).toEqual(live);
     expect(numbers(whole)).toEqual(live);
