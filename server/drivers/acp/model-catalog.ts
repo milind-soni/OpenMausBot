@@ -36,9 +36,9 @@ export function acpModelCatalog(input: {
   prepare?: () => PreparedRead;
   fixed: ModelCatalog;
   startFromSaved: boolean;
-  /** A saved list an older build read is replaced by `fixed` (still without spawning the engine), so a stock default the
-   * provider retired does not survive an upgrade; drivers whose saved list is the person's own leave this unset. */
-  savedCatalogFollowsBuild?: boolean;
+  /** Models the provider withdrew. A list an older build saved with one as its default gives way to `fixed`; any other
+   * saved list is the account's own and stays. */
+  withdrawn?: readonly string[];
   resolve?: (fresh: boolean, env?: PreparedRead["env"]) => ModelCatalog | Promise<ModelCatalog>;
   /** Names why a read failed; without it a failure is "failed". */
   explain?: (error: unknown) => ModelListProblem;
@@ -47,9 +47,7 @@ export function acpModelCatalog(input: {
   let context = input.prepare?.().context;
   const startupCache = context?.cache;
   const saved = resolve ? readStartupModelCacheEntry(instanceId) : null;
-  // A saved list read by this same build stands in; one an older build read only does when the driver keeps it
-  // (its own configuration), else this build's stock list takes over.
-  const savedStandsIn = saved && (!input.savedCatalogFollowsBuild || saved.build === buildStamp()) ? saved : null;
+  const savedStandsIn = saved && (saved.build === buildStamp() || !input.withdrawn?.includes(saved.catalog.default)) ? saved : null;
   let models = input.startFromSaved ? savedStandsIn?.catalog ?? input.fixed : input.fixed;
   // A previous run's checkedAt only lets the file stand in. This process confirms the ids when its own read returns them.
   let readFromEngine = false;

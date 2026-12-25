@@ -132,16 +132,15 @@ describe("ACP model catalog reads", () => {
     expect(catalog.unreadable).toBeUndefined();
   });
 
-  it("replaces a saved catalog an older build read with the stock list when the driver follows the build, and keeps it otherwise", async () => {
-    const retired: ModelCatalog = { default: "fixture-retired", options: [{ id: "fixture-retired", label: "Retired" }] };
-    const stale = `catalog-build-${Math.random().toString(36).slice(2)}`;
-    writeStartupModelCache(stale, retired, { build: "an-older-build" });
-    expect(readStartupModelCacheEntry(stale)?.build).toBe("an-older-build");
-    const follows = acpModelCatalog({ instanceId: stale, fixed: FIXED, startFromSaved: true, savedCatalogFollowsBuild: true, resolve: () => read("high") });
-    expect(follows.models).toEqual(FIXED);
-    const kept = `catalog-keep-${Math.random().toString(36).slice(2)}`;
-    writeStartupModelCache(kept, retired, { build: "an-older-build" });
-    const own = acpModelCatalog({ instanceId: kept, fixed: FIXED, startFromSaved: true, resolve: () => read("high") });
-    expect(own.models).toEqual(retired);
+  it("replaces a saved list an older build left on a withdrawn default, and keeps every other saved list", () => {
+    const list = (id: string): ModelCatalog => ({ default: id, options: [{ id, label: id }] });
+    const start = (saved: ModelCatalog, build: string | undefined) => {
+      const instanceId = `catalog-withdrawn-${Math.random().toString(36).slice(2)}`;
+      writeStartupModelCache(instanceId, saved, { build });
+      return acpModelCatalog({ instanceId, fixed: FIXED, startFromSaved: true, withdrawn: ["fixture-withdrawn"], resolve: () => read("high") }).models;
+    };
+    expect(start(list("fixture-withdrawn"), "an-older-build")).toEqual(FIXED);
+    expect(start(list("fixture-account"), "an-older-build")).toEqual(list("fixture-account"));
+    expect(start(list("fixture-withdrawn"), undefined), "read again by this build").toEqual(list("fixture-withdrawn"));
   });
 });

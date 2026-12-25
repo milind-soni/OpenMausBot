@@ -216,7 +216,7 @@ export const mistralVibeSupport: AcpSupport = {
   closeBeforeLiveLoad: true,
   resolveModels: resolveMistralVibeModels,
   resolveModelsOnCreate: false,
-  savedCatalogFollowsBuild: true,
+  withdrawnModels: ["mistral-medium-3.5", "mistral-medium"],
   fallbackModel(sessionConfig, catalogDefault) {
     const { values, current } = offeredModels(sessionConfig);
     if (catalogDefault && values.includes(catalogDefault)) return catalogDefault;
