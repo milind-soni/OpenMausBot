@@ -97,7 +97,10 @@ export function saveGroupChange(file: string, before: Rows, after: Rows, save: (
   const restoring = pending.length === 1 && (pending[0]?.restoredId || pending[0]?.restoredRevision !== undefined);
   if (!restoring) write(file, pending.length ? { stable, pending } : stable, unresolved);
   try {
-    save(restoring ? tmp => write(file, { stable, pending, staged: tmp.slice(file.length) }, unresolved) : undefined);
+    save(tmp => {
+      if (primary(file) !== original) throw new Error("Scheduler changed during group save");
+      if (restoring) write(file, { stable, pending, staged: tmp.slice(file.length) }, unresolved);
+    });
   }
   catch (error) {
     if (primary(file) === original) write(file, prior, unresolved);

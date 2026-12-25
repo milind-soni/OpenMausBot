@@ -356,7 +356,7 @@ function normalizedOperation(
     const script = changes.script === undefined ? current.script : changes.script;
     if ((botIds ?? current.botIds ?? []).length > 1) {
       if (script) throw new RoutineRequestError(userError("serverError.routine.script").error);
-      if (changes.sameConversation || (changes.schedule ?? current.schedule).type === "limit_reset") throw new RoutineRequestError(userError("serverError.routine.severalBots").error);
+      if (current.target !== "bot" || current.checks?.length || current.deliver != null || changes.sameConversation || (changes.schedule ?? current.schedule).type === "limit_reset") throw new RoutineRequestError(userError("serverError.routine.severalBots").error);
       if (current.sameConversation) changes.sameConversation = false;
     }
     const refusal = instructionsUpdateRefusal(current.prompt, changes.instructions);

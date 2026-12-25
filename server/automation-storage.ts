@@ -64,10 +64,17 @@ export class AutomationFile {
         event[key] = rows.filter(belongs); value[key] = rows.filter((row: Row) => !belongs(row));
       }
     }
-    this.main.write(JSON.stringify(value), beforeMainRename);
-    if (this.hadEvents || Object.values(event).some(rows => Array.isArray(rows) && rows.length)) {
-      this.events.write(JSON.stringify(event)); this.hadEvents = true;
-    }
+    const saveEvents = () => {
+      if (this.hadEvents || Object.values(event).some(rows => Array.isArray(rows) && rows.length)) {
+        this.events.write(JSON.stringify(event)); this.hadEvents = true;
+      }
+    };
+    const staged = beforeMainRename && ((tmp: string) => {
+      saveEvents();
+      beforeMainRename(tmp);
+    });
+    const changed = this.main.write(JSON.stringify(value), staged);
+    if (!staged || !changed) saveEvents();
   }
 }
 

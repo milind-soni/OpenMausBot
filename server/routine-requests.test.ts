@@ -1757,6 +1757,7 @@ describe("cross-bot routine targeting", () => {
       file: join(dir, "routines.json"),
       now: () => clock.now,
       botState: () => "busy",
+      goalState: () => "busy",
       createTask: () => null,
       startTurn: async () => {},
     });
@@ -2536,6 +2537,25 @@ describe("cross-bot routine targeting", () => {
     expect(Boolean(restarted.listRoutines()[0]?.sameConversation)).toBe(before.length === 1);
     expect(restarted.routineRequestReceipt(requestId)).toBeNull();
   });
+
+  it.each([{ checks: ["mail" as const] }, { deliver: "brief" as const }, { target: "room-message" as const, groupId: "room" }])(
+    "rejects inherited group restrictions before saving a card: %j", async settings => {
+      const { routines, service, store } = targetedHarness(() => null);
+      const chat = { botId: "bot-a", threadId: "thread-a" };
+      const { id } = routines.create({
+        botId: chat.botId, name: "Digest", prompt: "Summarize operations.",
+        schedule: { type: "daily", time: "09:00", weekdays: [1] }, ...settings,
+      });
+      await expect(service.submit({ ...chat, proposal: {
+        action: "update", routineId: id, changes: {}, botIds: ["bot-b"],
+      } })).rejects.toThrow();
+      expect(store.messagesFor(chat.threadId)).toHaveLength(0);
+      await service.submit({ ...chat, proposal: {
+        action: "update", routineId: id, changes: { name: "New digest" }, botIds: [chat.botId],
+      } });
+      expect(routines.listRoutines()[0]?.name).toBe("New digest");
+    },
+  );
 
   it("rejects group limit resets before saving a card", async () => {
     const { routines, service, store } = targetedHarness(() => null);

@@ -103,3 +103,15 @@ it("retains the original update when interrupted before the Undo rename", () => 
   writeFileSync(file + ".group-undo", JSON.stringify({ stable: [], pending: [restored], staged: suffix }));
   expect(restoreGroupReceipts(file, [])).toEqual([prior]);
 });
+
+it("keeps the previous schedule and receipts when a group save cannot write events", () => {
+  const disk = new AutomationFile(file, "routines");
+  const original = { routines: [{ id: "removed", schedule: { type: "daily" } }], runs: [] };
+  disk.write(original);
+  mkdirSync(join(dir, "routines-events.json"));
+  expect(() => saveGroupChange(file, [], [receipt], stage => disk.write({
+    routines: [{ id: "event", schedule: { type: "event" } }], runs: [], routineRequestReceipts: [receipt],
+  }, stage))).toThrow();
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(original);
+  expect(restoreGroupReceipts(file, [])).toEqual([]);
+});
