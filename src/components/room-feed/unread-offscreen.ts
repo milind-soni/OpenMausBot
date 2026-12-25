@@ -22,9 +22,9 @@ const MARKED = "li[data-feed-thread]:has([data-feed-mark])";
 
 /** The feed's nearest hidden marked row, kept up to date as it scrolls, resizes and changes; `jump` brings it into
  * view. The band under the room's header (its glass bar) and the one behind the composer count as out of sight.
- * `drawEarlier`: given while a marked row lies above the rows drawn; it draws that row, for the jump to land on. */
+ * `drawEarlier`: given while a marked row lies above the rows drawn; it draws that row and answers its thread, for the jump to land on. */
 export function useHiddenMark(scrollRef: RefObject<HTMLElement | null>, { changed, bottomInset, beforeJump, drawEarlier }: {
-  changed: unknown; bottomInset: number; beforeJump: () => void; drawEarlier?: () => void;
+  changed: unknown; bottomInset: number; beforeJump: () => void; drawEarlier?: () => string | undefined;
 }) {
   const earlier = drawEarlier !== undefined;
   const [dir, setDir] = useState<HiddenMark["dir"] | null>(null);
@@ -52,15 +52,16 @@ export function useHiddenMark(scrollRef: RefObject<HTMLElement | null>, { change
     return () => sizes.disconnect();
   }, [measure, changed, scrollRef]);
   const jump = useCallback(() => {
-    let hit = find();
+    const hit = find();
     if (!hit) return;
     beforeJump();
-    if (!hit.row && drawEarlier) {
-      flushSync(drawEarlier);
-      hit = find();
+    let row: HTMLElement | undefined = hit.row;
+    if (!row && drawEarlier) {
+      const threadId = flushSync(drawEarlier);
+      row = [...(scrollRef.current?.querySelectorAll<HTMLElement>(MARKED) ?? [])].find((each) => each.dataset.feedThread === threadId);
     }
-    hit?.row?.scrollIntoView({ block: "center" });
+    row?.scrollIntoView({ block: "center" });
     measure();
-  }, [find, measure, beforeJump, drawEarlier]);
+  }, [find, measure, beforeJump, drawEarlier, scrollRef]);
   return { dir, measure, jump };
 }

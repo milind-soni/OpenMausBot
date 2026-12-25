@@ -30,7 +30,8 @@ export function feedWindowStart(items: readonly Item[], drawn: Omit<Drawn, "view
 export function useFeedWindow(items: readonly Item[] | null, view: string, scrollRef: RefObject<HTMLElement | null>) {
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const drawn = useRef<Drawn | null>(null);
-  const held = useRef<{ row: Element; top: number } | null>(null);
+  /** Where each drawn row was: the first one the next drawing keeps is held still. */
+  const held = useRef<Array<{ row: Element; top: number }> | null>(null);
   const start = items ? feedWindowStart(items, drawn.current?.view === view ? drawn.current : null) : 0;
   const latest = useRef({ items, view, start });
   const topInFeed = useCallback((row: Element) => row.getBoundingClientRect().top + (scrollRef.current?.scrollTop ?? 0), [scrollRef]);
@@ -38,16 +39,15 @@ export function useFeedWindow(items: readonly Item[] | null, view: string, scrol
   useLayoutEffect(() => {
     latest.current = { items, view, start };
     drawn.current = items && { view, start, first: firstThread(items[start]) };
-    const { current: anchor } = held, scroller = scrollRef.current;
+    const anchor = held.current?.find(({ row }) => row.isConnected), scroller = scrollRef.current;
     held.current = null;
-    if (anchor?.row.isConnected && scroller) scroller.scrollTop += topInFeed(anchor.row) - anchor.top;
+    if (anchor && scroller) scroller.scrollTop += topInFeed(anchor.row) - anchor.top;
   });
 
   const drawFrom = useCallback((next: number) => {
     const { items: shown, view: shownView } = latest.current;
     if (!shown) return;
-    const row = scrollRef.current?.querySelector("li[data-feed-thread]");
-    held.current = row ? { row, top: topInFeed(row) } : null;
+    held.current = [...(scrollRef.current?.querySelectorAll("li[data-feed-thread]") ?? [])].map((row) => ({ row, top: topInFeed(row) }));
     drawn.current = { view: shownView, start: next, first: firstThread(shown[next]) };
     redraw();
   }, [scrollRef, topInFeed]);
@@ -59,7 +59,11 @@ export function useFeedWindow(items: readonly Item[] | null, view: string, scrol
   }, [scrollRef, drawFrom]);
 
   const marked = items ? items.slice(0, start).findLastIndex((item) => item.kind === "row" && item.row.mark !== null) : -1;
-  const drawMarked = useCallback(() => { if (marked >= 0) drawFrom(Math.max(0, marked - ROWS_ABOVE_JUMP)); }, [marked, drawFrom]);
+  const drawMarked = useCallback(() => {
+    if (marked < 0) return undefined;
+    drawFrom(Math.max(0, marked - ROWS_ABOVE_JUMP));
+    return firstThread(latest.current.items?.[marked]);
+  }, [marked, drawFrom]);
 
   return { items: items && (start === 0 ? items : items.slice(start)), extend, markedEarlier: marked >= 0, drawMarked };
 }

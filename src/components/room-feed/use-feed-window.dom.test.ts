@@ -119,6 +119,36 @@ describe("a room's feed with many threads", () => {
     expect(row.getBoundingClientRect().top, "the taller feed does not pull the reader back to its foot").toBe(0);
   });
 
+  it("lands on the older thread the button pointed at, though one below is nearer once it is drawn", () => {
+    const list = threads(1, 200);
+    list[9] = thread(10, { unread: true });
+    list[199] = thread(200, { unread: true });
+    render(list);
+    scrollTo(1500);
+    const landed: Array<string | undefined> = [];
+    vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(function (this: HTMLElement) { landed.push(this.dataset.feedThread); });
+    act(() => document.querySelector<HTMLButtonElement>('button[aria-label="Unread thread above"]')!.click());
+    expect(landed).toEqual(["t10"]);
+  });
+
+  it("holds the rows being read still when the oldest one drawn folds away as older ones come in", () => {
+    const list = threads(1, 200);
+    render(list);
+    fixture.threads = list.map((one, i) => (i === 159 || i === 160 || i === 161 ? thread(i + 1, { closedAt: NOW }) : one));
+    const group = { id: "room", name: "Project room", memberIds: [], threadId: "main", tasks: fixture.threads.map((one) => one.task) } as unknown as Group;
+    const readAt = () => document.querySelector('[data-feed-thread="t170"]')!.getBoundingClientRect().top;
+    let top = 0;
+    act(() => {
+      scroller().scrollTop = 500;
+      top = readAt();
+      root!.render(createElement(RoomFeedView, { group }));
+      scroller().dispatchEvent(new Event("scroll", { bubbles: true }));
+    });
+    expect(document.querySelector('[data-feed-thread="t161"]')).toBeNull();
+    expect(names()).toContain("t155");
+    expect(readAt()).toBe(top);
+  });
+
   it("starts the pinned threads from their own newest rows", () => {
     render(threads(1, 200).map((one, i) => (i < 60 ? thread(i + 1, { pinned: true }) : one)));
     act(() => document.querySelector<HTMLButtonElement>("[data-feed-pinned-toggle]")!.click());
