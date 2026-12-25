@@ -123,6 +123,26 @@ describe("live frames the store does not keep", () => {
     expect(heard).toEqual([{ kind: "runtime", event }]);
   });
 
+  // Ahead of the stream that missed frames below: that one reads the list again, and what it reads is whole.
+  it("a run the list left out: deleted only when the server says so, and opening one that is gone says so on its bot", async () => {
+    const threadCounts = { open: 1, settled: 0, archived: 0, runs: 2, settledMore: 0 };
+    const run = { threadId: "run", title: "Morning check", createdAt: 2, approvalMode: "ask", routineRunId: "r1", busy: true };
+    const threads = () => seen.bots[0]!.tasks!.map((task) => task.threadId);
+    await send({ kind: "bot", bot: { ...bot, tasks: [run] }, tasksPartial: true } as unknown as ServerFrame);
+    await send({ kind: "bot", bot: { ...bot, threadCounts } } as unknown as ServerFrame);
+    expect(threads()).toEqual(["thread", "run"]);
+    expect(seen.bots[0]!.tasks![1]!.busy).toBe(false);
+    await send({ kind: "thread.deleted", botId: "bot", threadIds: ["run"] });
+    expect(threads()).toEqual(["thread"]);
+
+    gone.add("/api/bots/bot/tasks/older-run");
+    act.dispatch({ type: "switchTask", botId: "bot", threadId: "older-run" });
+    await settle();
+    expect(seen.notice).toMatchObject({ kind: "thread-gone", botName: "Fixture" });
+    expect(seen.bots[0]!.threadId).toBe("thread");
+    await send({ kind: "bot", bot } as ServerFrame);
+  });
+
   it("tell listeners when the stream could not replay what it missed", async () => {
     const missed = vi.fn();
     const stop = listenLiveFrames({ onFrame: () => {}, onMissedFrames: missed });
@@ -162,24 +182,5 @@ describe("live frames the store does not keep", () => {
     await send({ kind: "bot", bot } as ServerFrame);
     onRuntimeEvent.mockRestore();
     completeBotText.mockRestore();
-  });
-
-  it("a run the list left out: deleted only when the server says so, and opening one that is gone says so on its bot", async () => {
-    const threadCounts = { open: 1, settled: 0, archived: 0, runs: 2, settledMore: 0 };
-    const run = { threadId: "run", title: "Morning check", createdAt: 2, approvalMode: "ask", routineRunId: "r1", busy: true };
-    const threads = () => seen.bots[0]!.tasks!.map((task) => task.threadId);
-    await send({ kind: "bot", bot: { ...bot, tasks: [run] }, tasksPartial: true } as unknown as ServerFrame);
-    await send({ kind: "bot", bot: { ...bot, threadCounts } } as unknown as ServerFrame);
-    expect(threads()).toEqual(["thread", "run"]);
-    expect(seen.bots[0]!.tasks![1]!.busy).toBe(false);
-    await send({ kind: "thread.deleted", botId: "bot", threadIds: ["run"] });
-    expect(threads()).toEqual(["thread"]);
-
-    gone.add("/api/bots/bot/tasks/older-run");
-    act.dispatch({ type: "switchTask", botId: "bot", threadId: "older-run" });
-    await settle();
-    expect(seen.notice).toMatchObject({ kind: "thread-gone", botName: "Fixture" });
-    expect(seen.bots[0]!.threadId).toBe("thread");
-    await send({ kind: "bot", bot } as ServerFrame);
   });
 });
