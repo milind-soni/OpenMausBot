@@ -98,6 +98,8 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo,
   } = deps;
   const mediaLinks = new MessageMediaLinks();
+  const snapshotPage = (threadId: string, limit: number | undefined, tail: number | undefined, cursor: string | undefined) =>
+    tail !== undefined && limit !== undefined && tail < limit ? heldTail((size) => messagePage(threadId, size), tail, limit, cursor) : messagePage(threadId, limit);
   // tasks stays explicit: clients expect [] where wireBot() would omit the key.
   const shownBot = (bot: BotRecord, visible: VisibleSet, limit: number | undefined, tail?: number) => {
     const wired = wireBot(bot);
@@ -106,7 +108,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     const threadId = shown.threadId;
     if (typeof threadId !== "string") return { ...shown, messages: [], hasMore: false, activeLeafId: null };
     const cursor = shown.tasks?.find((task) => task.threadId === threadId)?.lastReadMessageId;
-    return { ...shown, ...(tail !== undefined && limit !== undefined && tail < limit ? heldTail((size) => messagePage(threadId, size), tail, limit, cursor) : messagePage(threadId, limit)) };
+    return { ...shown, ...snapshotPage(threadId, limit, tail, cursor) };
   };
   const jobs = createJobRoutes({ store, coordinator: deps.coordinator, groupThreadIsWorking: deps.groupThreadIsWorking, viewerFor, visibleTo, sessions, ...(deps.stopRefusal ? { stopRefusal: deps.stopRefusal } : {}) });
   const handle = async ({ req, res, url, path, method, auth, json, readBody }: RouteContext): Promise<unknown> => {
@@ -126,6 +128,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const tail = pageSize(url.searchParams.get("tail"));
       if (tail === null) return json(res, 400, { error: "tail must be a non-negative whole number" });
       const open = new Set(url.searchParams.get("open")?.split(",") ?? []);
+      const roomTail = url.searchParams.get("rooms") === "tail" ? tail : undefined;
       const pageThreads = asksForThreadPages(url);
       const shownBots = (deps.botOrderFor?.(auth, store.bots) ?? store.bots).filter((bot) => visible.bot(bot.id));
       const queued = publicBotQueuedMessages();
@@ -143,7 +146,8 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         departmentMeta: visible.everything || !visible.member ? readDepartmentMeta() : readDepartmentMeta(visible.sections(store.sections)),
         groups: store.groups.filter((g) => visible.group(g.id)).map((g) => {
           const group = publicGroupState(g);
-          const room = { ...(deps.groupFor?.(auth, group) ?? group), ...messagePage(g.threadId, limit) };
+          const shown = deps.groupFor?.(auth, group) ?? group;
+          const room = { ...shown, ...snapshotPage(g.threadId, limit, open.has(g.id) ? undefined : roomTail, shown.lastReadMessageId) };
           return visible.everything || !visible.member ? room : memberGroup(room);
         }),
         computerControl: Object.fromEntries(

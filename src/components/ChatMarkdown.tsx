@@ -515,7 +515,7 @@ function Spoiler({ children }: { children?: ReactNode }) {
 
 const NO_MENTION_PEERS: readonly MentionPeer[] = [];
 
-const MARKDOWN_IMAGE = "![";
+export const MARKDOWN_IMAGE = "![";
 
 export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number, number>): string {
   if (!imageOffsets && !mayHoldMath(text)) return text;
