@@ -29,6 +29,7 @@ import { LendingReviewNotice } from "../bot-settings/MemorySection";
 import { useTeamMemoryEntries } from "../conversation-share/conversation-share";
 import type { SettingPopupId, SimplePageId } from "./page-registry";
 import { BotSwitch, buttonCls, Card, ItemRow, LinkRow, NoteRow, RadioRow, RowIcon, rowCls, RowText, SwitchRow, TextRow, TrashButton } from "./rows";
+import { splitMemoryHead } from "./memory-notes";
 import { useMemoryDoc } from "./use-memory-doc";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
@@ -128,8 +129,9 @@ export function AppsPage({ bot, derived }: PageContext) {
 
 /** The bot's memory as plain text, saved as the person types: this conversation's own notes when it keeps them, and
  * MEMORY.md, which loads in every conversation. On a Team Cloud the notes are the person's own layer of the bot's
- * memory, its topic files included, with the lines they saved to the team's memory. */
-export function MemoryPage({ bot }: PageContext) {
+ * memory, its topic files included, with the lines they saved to the team's memory. `labels`: a team's own page, which
+ * leaves out the words a memory file starts with. */
+export function MemoryPage({ bot, labels }: PageContext & { labels?: { everywhere: string; team: string } }) {
   const memory = useMemoryDoc(bot);
   const memoryOn = bot.memoryEnabled !== false;
   const teamSaved = useTeamMemoryEntries(bot.id, memory.mine && memoryOn && !bot.defaultBot?.person, memory.docs);
@@ -138,6 +140,12 @@ export function MemoryPage({ bot }: PageContext) {
   const index = memory.docs?.find((doc) => doc.path === MEMORY_INDEX);
   if (!index) return <Card><NoteRow>{t("common.checking")}</NoteRow></Card>;
   const thread = memory.thread;
+  const { head, notes } = labels ? splitMemoryHead(index.text) : { head: "", notes: index.text };
+  const saveNotes = async (text: string, hash: string) => {
+    const saved = await saveMemoryDoc(bot.id, MEMORY_INDEX, head + text, hash, memory.mine);
+    if (!head) return saved;
+    return saved.ok ? { ...saved, doc: { ...saved.doc, text } } : { ...saved, current: splitMemoryHead(saved.current).notes };
+  };
   const topics = memory.mine ? memory.docs!.filter((doc) => doc.path !== MEMORY_INDEX) : [];
   return (
     <div key={`${bot.id}:${bot.threadId}`} data-panel-memory="" className="flex flex-col gap-4 px-1 pt-2">
@@ -146,14 +154,14 @@ export function MemoryPage({ bot }: PageContext) {
         <MemoryText attr="thread" label={t("memoryPage.thisThread")} doc={thread} placeholder={t("memoryPage.empty")}
           save={(text, hash) => saveThreadNotes(bot.id, bot.threadId, text, hash)} />
       )}
-      <MemoryText attr="everywhere" label={t("memoryPage.everywhere")} doc={index} placeholder={t("memoryPage.empty")}
-        save={(text, hash) => saveMemoryDoc(bot.id, MEMORY_INDEX, text, hash, memory.mine)} />
+      <MemoryText attr="everywhere" label={labels?.everywhere ?? t("memoryPage.everywhere")} doc={{ ...index, text: notes }} placeholder={t("memoryPage.empty")}
+        save={saveNotes} />
       {topics.map((doc) => (
         <MemoryText key={doc.path} attr={doc.path} label={doc.path.replace(/^memory\//, "").replace(/\.md$/, "")} doc={doc} placeholder={t("memoryPage.empty")}
           save={(text, hash) => saveMemoryDoc(bot.id, doc.path, text, hash, true)} />
       ))}
       {teamSaved.entries.length > 0 && (
-        <Card>
+        <Card label={labels?.team}>
           {teamSaved.entries.map((entry) => (
             <div key={entry.id} data-team-memory-entry={entry.id} className={rowCls}>
               <div className="min-w-0 flex-1 text-[13px] leading-[1.45] text-ink">

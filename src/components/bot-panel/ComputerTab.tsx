@@ -104,7 +104,7 @@ export function WherePage({ bot, derived }: { bot: Bot; derived: Derived }) {
   return (
     <>
       <Card>
-        <div role="radiogroup" aria-label={t("computer.simple.whereWorks", { name: bot.name })} className="flex flex-col divide-y divide-ink/[0.05]">
+        <div role="radiogroup" aria-label={t("computer.simple.whereWorks", { name: bot.name })} className="flex flex-col divide-y divide-ink/[0.05] in-data-bot-column:divide-y-0">
           {options.map((option) => (
             <RadioRow
               key={option.value}
@@ -119,7 +119,7 @@ export function WherePage({ bot, derived }: { bot: Bot; derived: Derived }) {
         </div>
       </Card>
       <CloudPreference bot={bot} patch={patch} />
-      {usingNow && <p data-panel-using-now className="mx-1 text-[13px] text-ink-secondary">{t("computer.simple.usingNow", { place: usingNow })}</p>}
+      {usingNow && <p data-panel-using-now className="mx-1 in-data-bot-column:mx-[9px] text-[13px] text-ink-secondary">{t("computer.simple.usingNow", { place: usingNow })}</p>}
       <LocalComputerAutoWarning
         open={localAutoWarning !== null}
         onCancel={() => setLocalAutoWarning(null)}

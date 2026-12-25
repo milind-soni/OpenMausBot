@@ -246,7 +246,7 @@ export function BackupAis({ bot, onChange }: { bot: Bot; onChange: (fallback: Ba
   };
 
   return (
-    <div data-panel-row="backups" className="flex flex-col gap-3">
+    <div data-panel-row="backups" className="flex flex-col gap-3 in-data-bot-column:px-[9px]">
         <p className="text-[13px] leading-[1.35] text-ink-secondary">{t("botPanel.backups.hint", { name: bot.name })}</p>
         {chain.length > 0 && (
           <ol aria-label={t("botPanel.backups.title")} className="flex flex-col gap-1">

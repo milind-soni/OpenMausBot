@@ -19,10 +19,11 @@ type Derived = ReturnType<typeof useBotSettingsDerived>;
 
 /** Bot settings show and change the bot's own model and reasoning, which new conversations and rooms run on; the chat
  * header picks them for one conversation. A "Switch AI" from a conversation's rescue row opens the picker for that
- * conversation until the person picks, and the pick still sets the bot's model: a room never reads a conversation's. */
-export function ModelRows({ bot, show }: { bot: Bot; show: "model" | "reasoning" }) {
-  const switching = useAiSwitchPanelThread(bot.id);
-  if (show === "reasoning") return <EffortRow bot={bot} className="px-1 [&>*:first-child]:mt-0" />;
+ * conversation until the person picks, and the pick still sets the bot's model: a room never reads a conversation's.
+ * `threadId`: `bot` stands for that conversation, for someone who may change only its model. */
+export function ModelRows({ bot, show, threadId }: { bot: Bot; show: "model" | "reasoning"; threadId?: string }) {
+  const asked = useAiSwitchPanelThread(bot.id), switching = asked ?? threadId;
+  if (show === "reasoning") return <EffortRow bot={bot} threadId={threadId} className="px-1 [&>*:first-child]:mt-0 in-data-bot-column:px-[9px] in-data-bot-column:[&_[aria-pressed=true]]:border-ink/30 in-data-bot-column:[&_button]:text-[13px]" />;
   // A bot of another place picks among its place's models, with the menu its chat's model button opens.
   if (isPlaceId(bot.id)) return (
     <div data-panel-row="model" className={rowCls}>
