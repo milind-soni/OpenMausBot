@@ -65,15 +65,15 @@ function AddBots({ group, members, bots, onClose }: { group: Group; members: Bot
   );
 }
 
-function Bots({ group, members, edits }: { group: Group; members: Bot[]; edits: boolean }) {
+function Bots({ group, members, edits, onRemoved }: { group: Group; members: Bot[]; edits: boolean; onRemoved: () => void }) {
   const all = useStoreSelector((state) => state.bots);
   const save = useSaveBots(group);
   const [adding, setAdding] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const others = groupableBots(all).filter((bot) => !group.memberIds.includes(bot.id));
+  const others = groupableBots(all).filter((bot) => !group.memberIds.includes(bot.id) && (group.memberIds.length > 0 || !bot.onlyPeopleAdded));
   const remove = async (bot: Bot) => {
     setProblem(null);
-    try { await save(group.memberIds.filter((id) => id !== bot.id)); }
+    try { await save(group.memberIds.filter((id) => id !== bot.id)); onRemoved(); }
     catch (cause) { setProblem(cause instanceof ApiError && cause.status === 409 ? t("room.bots.busy", { bot: bot.name }) : t("room.bots.failed")); }
   };
   return (
@@ -112,10 +112,11 @@ function WhoAnswers({ group, members }: { group: Group; members: Bot[] }) {
     ...(members.length > 1 ? [["everyone", t("room.answers.everyone")] as [ResponderChoice, string]] : []),
     ...(current === "auto" || (picks && members.length > 1) ? [["auto", t("room.answers.auto")] as [ResponderChoice, string]] : []),
   ];
+  const shown = choices.find(([choice]) => choice === current)?.[1] ?? "";
   return (
     <div data-group-answers="" className={cn(ROW, "justify-between")}>
       <span className="shrink-0">{t("room.answers")}</span>
-      <span className="-me-2 flex min-w-0"><QuietMenu label={t("room.answers")} shown={choices.find(([choice]) => choice === current)?.[1] ?? ""} className="text-[15px] leading-5 text-ink-tertiary hover:text-ink touch:min-h-10"
+      <span className="-me-2 flex min-w-0"><QuietMenu label={`${t("room.answers")}, ${shown}`} shown={shown} className="text-[15px] leading-5 text-ink-tertiary hover:text-ink touch:min-h-10"
         items={choices.map(([choice, name]) => choiceItem(choice, name, choice === current, () => {
           if (choice !== current) dispatch({ type: "patchGroup", groupId: group.id, patch: { defaultResponder: chosenResponder(choice, responder) } });
         }))} /></span>
@@ -149,7 +150,7 @@ export function TeamGroupPanel({ group, overlay = false }: { group: Group; overl
   const readers = groupReaders(group.defaultKind === "team" || members.length < group.memberIds.length ? [] : members, team);
   const about = group.description?.trim() ?? "";
   return (
-    <aside ref={panel} role="dialog" aria-labelledby="room-panel-title" tabIndex={-1} data-room-panel="" className={sidePanelCls(overlay, "team")}>
+    <aside ref={panel} role="dialog" aria-label={title} tabIndex={-1} data-room-panel="" className={sidePanelCls(overlay, "team")}>
       <TeamHeader end={<>
         {edits && <SidebarPopoverMenu ariaLabel={t("chat.more")} triggerTitle={t("chat.more")} triggerClassName="rounded-full" align="end"
           renderTrigger={() => <span data-group-more="" className={ROUND_BUTTON}><MoreHorizontal size={16} aria-hidden="true" /></span>}
@@ -169,7 +170,7 @@ export function TeamGroupPanel({ group, overlay = false }: { group: Group; overl
             : about && <p dir="auto" className="px-2 py-0.5 text-pretty text-[14px] leading-5 text-ink-tertiary [overflow-wrap:anywhere]">{about}</p>}
         </div>
         <div className="mt-6 flex flex-col gap-6">
-          {members.length > 0 && <Bots group={group} members={members} edits={edits} />}
+          {(members.length > 0 || (edits && group.memberIds.length === 0)) && <Bots group={group} members={members} edits={edits} onRemoved={() => panel.current?.focus()} />}
           {manages && members.length > 0 && <WhoAnswers group={group} members={members} />}
           <p data-group-readers="" className="px-[9px] text-pretty text-[13px] leading-5 text-ink-tertiary">{readers}</p>
         </div>

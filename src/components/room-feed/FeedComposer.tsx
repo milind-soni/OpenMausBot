@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo } from "react";
-import { roomRespondersForComposer } from "@/lib/group-routing";
 import { t } from "@/lib/i18n";
 import { focusFeedComposer, takeFeedComposerWanted } from "@/lib/room-feed";
 import { useTeamShell } from "@/lib/team-shell";
@@ -24,10 +23,8 @@ export function FeedComposer({ group, members, onPending, onStarted }: {
   const send = useCallback((action: Parameters<NonNullable<Parameters<typeof RoomComposer>[0]["onSendGroup"]>>[0]) => {
     onPending(action.text);
     const failed = () => { action.onError?.(); onPending(null); };
-    // Between people alone nothing is coming that the feed itself does not show.
-    const answered = action.mode === "goal" || roomRespondersForComposer(action.text, members, group, action.mentions).length > 0;
-    void startFeedThread({ ...action, onError: failed }, dispatch, undefined, shell ? { quiet: !answered, failed: t("direct.notSent") } : {}).then((threadId) => { if (threadId) onStarted(threadId); });
-  }, [dispatch, group, members, onPending, onStarted, shell]);
+    void startFeedThread({ ...action, onError: failed }, dispatch, undefined, shell ? { quiet: true, failed: t("direct.notSent") } : {}).then((threadId) => { if (threadId) onStarted(threadId); });
+  }, [dispatch, onPending, onStarted, shell]);
   useEffect(() => {
     if (takeFeedComposerWanted(group.id)) requestAnimationFrame(() => focusFeedComposer(group.id));
   }, [group.id]);

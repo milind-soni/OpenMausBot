@@ -62,7 +62,7 @@ export function TeamDirect({ person, draft, update }: { person: TeamPerson; draf
               const above = page.messages[i - 1];
               return <div key={message.id} className="contents">
                 {stamped(above, message) && <DaySeparator at={message.at} today={today} simple />}
-                <TeamLine mine={message.mine} at={message.at} join={{ above: joins(above, message), below: joins(message, page.messages[i + 1]) }} className="chat-text whitespace-pre-wrap"
+                <TeamLine mine={message.mine} by={name} at={message.at} join={{ above: joins(above, message), below: joins(message, page.messages[i + 1]) }} className="chat-text whitespace-pre-wrap"
                   menu={[{ key: "copy", icon: <Copy size={16} aria-hidden="true" />, label: t("chat.copyMessage"), onSelect: () => copyText(message.text) }, ...shareWorkItems(true, message.text)]}><ThreadRefText text={message.text} /></TeamLine>
               </div>;
             })}
@@ -76,7 +76,7 @@ export function TeamDirect({ person, draft, update }: { person: TeamPerson; draf
             <form data-look="composer" onSubmit={(event) => { event.preventDefault(); void send(); }} className={cn("flex items-end gap-1.5 rounded-[22px]", SIMPLE_COMPOSER)}>
               <textarea ref={field} rows={1} maxLength={8000} dir="auto" readOnly={draft?.sending} value={draft?.text ?? ""}
                 aria-label={t("direct.start", { name })} placeholder={t("direct.start", { name })}
-                className="block max-h-[9rem] min-h-7 w-full min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-1.5 py-1 text-[15px] leading-5 placeholder:text-ink-tertiary focus:outline-none"
+                className="block max-h-[9rem] min-h-7 w-full min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-1.5 py-1 text-[15px] leading-5 touch:text-[16px] placeholder:text-ink-tertiary focus:outline-none"
                 onChange={(event) => write(event.target.value)}
                 onKeyDown={(event) => {
                   if (!sendsMessage(event.nativeEvent, sendKey) || window.matchMedia("(pointer: coarse)").matches) return;

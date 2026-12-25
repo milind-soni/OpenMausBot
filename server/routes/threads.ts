@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 
 import type { BotsResponse, SearchResponse, ThreadListGuards, WireBot, WireGroup } from "../../shared/wire.ts";
+import { serverPrompt } from "../../shared/room-threads.ts";
 import { NO_SUCH_BOT } from "../../shared/bot-read.ts";
 import { closeUnfinishedCodeFence } from "../../shared/markdown-code-fence.ts";
 import { defaultBotPerson } from "../../shared/default-bot.ts";
@@ -601,8 +602,12 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       if (!current.auth) return json(res, current.status, { error: current.error });
       const currentVisible = visibleTo(viewerFor(current.auth));
       if (threadId && !currentVisible.thread(threadId)) return json(res, 404, { error: "no such conversation" });
+      const promptHit = (hit: (typeof found)[number]) => {
+        const line = hit.role === "user" && currentVisible.filtersThreads && deps.opensOwnChats?.() && store.groupByThread(hit.threadId) ? readMessage(hit.threadId, hit.messageId) : null;
+        return line !== null && serverPrompt(line);
+      };
       const hits = found
-        .filter((hit) => currentVisible.thread(hit.threadId))
+        .filter((hit) => currentVisible.thread(hit.threadId) && !promptHit(hit))
         .slice(0, limit)
         .map((hit) => {
           const bot = store.botByThread(hit.threadId);

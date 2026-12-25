@@ -79,6 +79,21 @@ it("adds and removes bots, and says why a bot stays", async () => {
   expect(store.api).toHaveBeenLastCalledWith("/api/groups/room", { method: "PATCH", body: JSON.stringify({ memberIds: ["Scout", "Payroll", "Books"] }) });
   expect(q("[data-group-add-bots]")).toBeNull();
 });
+it("keeps the keyboard in the panel once a bot is gone, and names it and its choices", async () => {
+  await draw();
+  q('button[aria-label="Remove Scout"]').focus();
+  await press('button[aria-label="Remove Scout"]');
+  expect(document.activeElement).toBe(q("[data-room-panel]"));
+  expect(q("[data-room-panel]").getAttribute("aria-label")).toBe("Launch week");
+  expect(q("[data-group-answers] button").getAttribute("aria-label")).toBe("Who answers, Only bots you @");
+});
+it("lets a group of people take a bot everyone can see", async () => {
+  bots.push(bot("Private", { onlyPeopleAdded: true }));
+  await draw(room({ memberIds: [] }));
+  await press("[data-group-add]");
+  expect([...document.querySelectorAll<HTMLElement>("[data-bot-choice]")].map((one) => one.dataset.botChoice)).toEqual(["Scout", "Payroll", "Books"]);
+  bots.pop();
+});
 it("keeps the last bot", async () => {
   await draw(room({ memberIds: ["Scout"] }));
   expect(q('button[aria-label="Remove Scout"]')).toBeNull();

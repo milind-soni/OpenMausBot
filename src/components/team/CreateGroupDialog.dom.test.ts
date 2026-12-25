@@ -52,7 +52,7 @@ it("starts in the name and offers the bots this person can use", () => {
   expect(q<HTMLButtonElement>('[data-create-group] button[type="submit"]').disabled).toBe(true);
 });
 it("says who will be able to read it as bots are picked", async () => {
-  expect(q("[data-group-readers]").textContent).toBe("Everyone in Acme can read this. Without a bot now, none can join later.");
+  expect(q("[data-group-readers]").textContent).toBe("Everyone in Acme can read this group chat.");
   await pick("Payroll");
   expect(q("[data-group-readers]").textContent).toBe("Anyone Payroll is shared with can read this, and so can admins.");
   await pick("Books");

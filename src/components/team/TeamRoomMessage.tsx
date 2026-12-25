@@ -16,6 +16,7 @@ import { formatTime, type Bot, type Message } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeammates } from "@/state/team-people";
+import { serverPrompt } from "../../../shared/room-threads";
 import { stripLeakedSystemHarnessMessages } from "../../../shared/system-message-guard.ts";
 import { AttachmentGallery, MessageAttachmentGallery, replyAttachmentGroup } from "../AttachmentGallery";
 import { BugReportNote } from "../BugReportNote";
@@ -64,6 +65,7 @@ const sameRow = (previous: Props, next: Props) => (Object.keys(next) as (keyof P
 
 export const TeamRoomMessage = memo(function TeamRoomMessage(props: Props) {
   const message = useLiveRow(props.threadId, props.message);
+  if (serverPrompt(message)) return null;
   return message.role === "user" ? <PersonMessage {...props} message={message} /> : <BotMessage {...props} message={message} />;
 }, sameRow);
 
