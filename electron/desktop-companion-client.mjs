@@ -373,7 +373,7 @@ function pairedSpeech(origin, access, session, voice) {
         !/^\/api\/(auth\/session|speech\/devices\/(begin|finish|status|challenge|confirm))$/.test(target.pathname)) {
       throw new Error("Invalid approval request");
     }
-    return send(target, init, "application/json", signed);
+    return accountFetch(target, init);
   };
   return {
     origin,

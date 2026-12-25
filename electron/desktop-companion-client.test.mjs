@@ -330,6 +330,7 @@ describe("desktop companion loopback relay", () => {
     const computer = createServer(async (req, res) => {
       for await (const _chunk of req) { /* drain the request */ }
       received.push([req.url, req.headers.authorization]);
+      if (req.url === "/api/auth/session") res.statusCode = 401;
       if (req.url === "/api/auth/email/verify") res.setHeader("set-cookie", "omb_session_1234_fixture=" + cookie + "; HttpOnly");
       res.end("{}");
     });
@@ -340,7 +341,11 @@ describe("desktop companion loopback relay", () => {
       openStream: async () => createConnection({ host: "127.0.0.1", port: computer.address().port }),
     };
     const prompt = vi.fn(async ({ step }) => step === "email" ? "person@example.invalid" : "12345678");
-    const relay = await startDesktopCompanionRelay({ access, session, voice: { prompt }, ports: [0] });
+    const enroll = async (origin, call, request) => {
+      const response = await request(origin + "/api/auth/session", { signal: call.signal });
+      if (!response.ok) throw new Error("Session revoked");
+    };
+    const relay = await startDesktopCompanionRelay({ access, session, voice: { prompt, enroll }, ports: [0] });
     try {
       const url = relay.speech.origin + "/api/groups/room/speech";
       expect((await fetch(url)).status).toBe(403);
@@ -351,6 +356,9 @@ describe("desktop companion loopback relay", () => {
         ["/api/auth/email/start", undefined], ["/api/auth/email/verify", undefined],
         ["/api/groups/room/speech", "Bearer " + cookie],
       ]);
+      await expect(relay.speech.approveSpeech(init)).rejects.toThrow("Session revoked");
+      await relay.speech.fetch(url, init);
+      expect(prompt).toHaveBeenCalledTimes(4);
     } finally { relay.close(); }
   });
 
