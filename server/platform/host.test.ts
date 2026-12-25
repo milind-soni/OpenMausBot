@@ -919,3 +919,10 @@ it("keeps a paused tenant paused through new keys, and refuses to pause what it 
   f.restart(true);
   expect(() => f.host.pause("bot", true, "north")).toThrow("missing_journal");
 });
+
+it("refuses to pause an installation without a tenant, whose ordinary Bot API key would go on starting turns", async () => {
+  const f = await fixture();
+  expect(() => f.host.pause("bot", true)).toThrow("tenant_required");
+  expect(f.manager.platform("bot")?.paused).toBeUndefined();
+  await expect(f.client.list()).resolves.toMatchObject({ runs: [] });
+});

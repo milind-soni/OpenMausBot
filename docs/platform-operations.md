@@ -68,7 +68,11 @@ When the teammate who provisioned an installation, or who made the bot's Bot API
 
 ## Pause a tenant
 
-From the next release, `{"action":"pause","tenant":"north"}` on the installation route switches a tenant off with nothing lost, for example while a bill is unpaid. Its backend and worker keys answer 403 `paused`, its open sessions end and no new work starts. A step a worker had already claimed can still report its result, a chat reply being written still finishes, and the monitor key still reads `/health`. Runs, receipts and the tenant's place in the licence stay. `{"action":"resume","tenant":"north"}` switches it on again with the same keys; issue new sessions. Approvals that expired meanwhile stay expired. `rotate` leaves a paused tenant paused, and an installation on hold must be recovered first. A server put back on an earlier version does not know the pause and answers the keys again.
+From the next release, `{"action":"pause","tenant":"north"}` on the installation route switches a tenant off with nothing lost, for example while a bill is unpaid. Its backend and worker keys answer 403 `paused`, its open sessions end and it can start no new work. Pause every bot the tenant has: each installation is paused separately. Routines and messages you or your team send in the app still run, and a chat waiting for your approval continues if you allow it. A step a worker had already claimed can still report its result, a chat reply being written still finishes, and the monitor key still reads `/health`, where `worker_offline`, and after five minutes `approval_backlog`, are expected while paused. Runs, receipts and the tenant's place in the licence stay. `{"action":"resume","tenant":"north"}` switches it on again with the same keys; issue new sessions. Approvals that expired meanwhile stay expired. `rotate` leaves a paused tenant paused, and an installation on hold must be recovered first. An installation without a tenant can't be paused: it answers 409 `tenant_required`.
+
+A backup from before the pause doesn't contain it, so pause again after restoring one.
+
+**Going back to an earlier version ends every pause.** A paused customer has access again at once, and usually still has it after you update again: the earlier version drops the pause the first time it saves a change to any bot's Bot API. Before going back, run `rotate` for each paused bot and keep the new keys to yourself. After updating, pause them again.
 
 ## Tenants and the licence
 
