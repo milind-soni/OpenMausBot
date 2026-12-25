@@ -2864,7 +2864,7 @@ const wireTask = (task: TaskRecord, botModel: ModelSelection, awaiting = threads
 };
 
 /** Strips provider session ids (resumeCursors) here, not at call sites, so no broadcast or paired phone ever gets them. */
-const wireBot = (bot: BotRecord, onlyThreadIds?: ReadonlySet<string>): WireBot => {
+const wireBotThreads = (bot: BotRecord, onlyThreadIds?: ReadonlySet<string>): WireBot => {
   const { resumeCursors: _resumeCursors, tasks, approvalGrant, lastProfileRequestId: _lastProfileRequestId, lastTeamSetupReceipt: _lastTeamSetupReceipt, packageBase: _packageBase, assignedSkills: _assignedSkills, mainThreadChoice: _mainThreadChoice, mainThreadKept: _mainThreadKept, home: _home, ...rest } = bot;
   // Clients see Ask while an elevated grant awaits the desktop's confirmation, never a grant that may still roll back.
   const visible = approvalGrant && !approvalGrant.threadOnly
@@ -2875,6 +2875,7 @@ const wireBot = (bot: BotRecord, onlyThreadIds?: ReadonlySet<string>): WireBot =
     mainThreadId: main,
     avatarUrl: visible.avatarUrl ?? null, ...(tasks ? { tasks: withMainThreadTitle(tasks.filter((task) => (onlyThreadIds === undefined || onlyThreadIds.has(task.threadId)) && !preparedThreads.hidden(task.threadId)).map((task) => wireTask(task, bot.modelSelection, awaiting)), main) } : {}) };
 };
+/** The whole bot. It takes the bot alone: `list.map(wireBot)` would hand a second parameter the index, and no type stops that. */ const wireBot = (bot: BotRecord): WireBot => wireBotThreads(bot);
 
 function toolScopeForTurn(botId: string) {
   const bot = store.bot(botId);
@@ -4634,7 +4635,7 @@ const openEventFeed = createEventFeed(upgrades, SSE_HEARTBEAT_MS, id => sessions
 let lastSeq = 0;
 const replayBuffer = new ReplayBuffer();
 
-const wants = (client: SseClient, kind: string, form?: BotFrameForm) => (kind !== "screen" || client.screens) && threadPages.takes(client, kind) && takesFrame(threadFramesFor(client), form); /** A stream narrowed to what one person may see derives fields from the bot's whole thread list, so it keeps whole frames. */ const threadFramesFor = (client: SseClient) => client.threadFrames && client.viewer.kind === "all" && !visibleTo(client.viewer).filtersThreads; const botFrames = createBotFrames<BotRecord>({ broadcast, wire: (bot, onlyThreadId) => wireBot(bot, onlyThreadId), wholeListeners: () => Array.from(sseClients).some((client) => !threadFramesFor(client)), lastSeq: () => lastSeq });
+const wants = (client: SseClient, kind: string, form?: BotFrameForm) => (kind !== "screen" || client.screens) && threadPages.takes(client, kind) && takesFrame(threadFramesFor(client), form); /** A stream narrowed to what one person may see derives fields from the bot's whole thread list, so it keeps whole frames. */ const threadFramesFor = (client: SseClient) => client.threadFrames && client.viewer.kind === "all" && !visibleTo(client.viewer).filtersThreads; const botFrames = createBotFrames<BotRecord>({ broadcast, wire: wireBotThreads, wholeListeners: () => Array.from(sseClients).some((client) => !threadFramesFor(client)), lastSeq: () => lastSeq });
 
 const cursorSeq = (raw: string | string[] | undefined) => streamCursorSeq(STREAM_ID, raw);
 

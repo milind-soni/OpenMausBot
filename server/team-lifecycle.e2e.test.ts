@@ -39,6 +39,10 @@ it("retains empty teams, moves existing bots, and keeps legacy imports additive 
     const moved = await api("/api/sidebar-sections", "POST", { name: "Delivery", botIds: [a.id, b.id] });
     expect(moved.bots.map((bot: any) => bot.id)).toEqual([a.id, b.id]);
     expect(moved.bots.every((bot: any) => bot.section === "Delivery")).toBe(true);
+    /** The app puts each bot of the answer in place of its own, so it carries the bot's conversations too. */
+    const conversations = async (ids: string[]) => { const { bots } = await api("/api/bots?messages=0"); return ids.map((id) => bots.find((bot: any) => bot.id === id).tasks); };
+    expect(moved.bots.map((bot: any) => bot.tasks)).toEqual(await conversations([a.id, b.id]));
+    expect(moved.bots.every((bot: any) => bot.tasks.length > 0)).toBe(true);
     expect(await messages()).toEqual(transcript);
     await api("/api/sidebar-sections?section=Delivery", "PATCH", { name: "Renamed" });
     const renamed = await api("/api/bots?messages=0");
@@ -48,6 +52,7 @@ it("retains empty teams, moves existing bots, and keeps legacy imports additive 
     await api("/api/sidebar-sections?section=Renamed", "PATCH", { name: "Delivery" });
     const edited = await api("/api/sidebar-sections?section=Delivery", "PUT", { addBotIds: [], removeBotIds: [b.id] });
     expect(edited.bots.find((bot: any) => bot.id === b.id).section).toBeUndefined();
+    expect(edited.bots.map((bot: any) => bot.tasks)).toEqual(await conversations(edited.bots.map((bot: any) => bot.id)));
     await api("/api/sidebar-sections?section=Delivery", "PUT", { addBotIds: [a.id], removeBotIds: [b.id] }, 409);
     await api("/api/sidebar-sections?section=Delivery", "PUT", { addBotIds: ["missing"], removeBotIds: [a.id] }, 404);
     await api("/api/sidebar-sections?section=Delivery", "PUT", { addBotIds: [b.id], removeBotIds: [] });

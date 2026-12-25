@@ -279,6 +279,30 @@ it("a routine made with no audience named is its writer's alone; one sent to the
   expect(JSON.stringify(await routinesOf(marta))).not.toContain(unsaid.body.routine.id);
 }, hostTimeout(180_000));
 
+it("filing a bot in a department answers each person with only the conversations they may see", async () => {
+  const own = (await team.as(marta, "POST", `/api/bots/${quotes.id}/tasks`, { title: "Marta's own question" })).body.task.threadId as string;
+  const ari = (await botsOf(admin)).find((bot) => bot.id === quotes.id)!.tasks!.find((task) => task.private)!.threadId;
+  const answered = async (token: string, method: string, path: string, body: unknown) => {
+    const answer = await team.as(token, method, path, body);
+    expect(answer.status, `${method} ${path}: ${JSON.stringify(answer.body)}`).toBe(200);
+    expect(leaksIn(JSON.stringify(answer.body)), `${method} ${path} names nothing of Rui's`).toEqual([]);
+    const filed = (answer.body.bots as Bot[]).find((bot) => bot.id === quotes.id)!, shown = filed.tasks!.map((task) => task.threadId);
+    expect(shown, "the same conversations as this person's list").toEqual((await botsOf(token)).find((bot) => bot.id === quotes.id)!.tasks!.map((task) => task.threadId));
+    return shown;
+  };
+  const byAdmin = await answered(admin, "POST", "/api/sidebar-sections", { name: "Field", botIds: [quotes.id], people: [{ name: "Marta", email: MARTA.email, lead: true }] });
+  expect(byAdmin).toContain(ari);
+  expect(byAdmin).not.toContain(own);
+  // Marta leads the department, so she may move its bots; she is no admin.
+  const byLead = await answered(marta, "PUT", "/api/sidebar-sections/bots?section=Field", { addBotIds: [], removeBotIds: [quotes.id] });
+  expect(byLead).toContain(own);
+  expect(byLead).not.toContain(ari);
+  const again = await answered(owner, "PUT", "/api/sidebar-sections?section=Field", { addBotIds: [quotes.id], removeBotIds: [] });
+  expect(again).not.toContain(own);
+  expect(again).not.toContain(ari);
+  await answered(owner, "PUT", "/api/sidebar-sections?section=Field", { addBotIds: [], removeBotIds: [quotes.id] });
+}, hostTimeout(60_000));
+
 it("when Rui leaves, the Cloud itself still finds and deletes his MausBot", async () => {
   const left = await team.signed("POST", "/api/cloud/team/member-left", { email: RUI.email });
   expect(left.status, JSON.stringify(left.body)).toBe(200);
