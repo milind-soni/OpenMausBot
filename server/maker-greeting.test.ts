@@ -83,8 +83,9 @@ describe("the maker's answer", () => {
     expect(s.prompt(chat, "hi")).toContain("propose_profile");
     expect(s.prompt(chat, "sort my inbox every morning")).toContain("propose_profile");
     s.store.patchBot(s.bot.id, { description: "Sorts Bob's inbox" });
-    expect(s.mark(chat)).toBeUndefined();
     expect(s.prompt(chat, "and my calendar")).toBe("");
+    s.store.patchBot(s.bot.id, { description: "" });
+    expect(s.prompt(chat, "no, my calendar")).toContain("propose_profile");
   });
 
   it("leaves a command, another person's line and any other conversation as they are", () => {

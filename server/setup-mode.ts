@@ -99,7 +99,7 @@ function buildSetupPrompt(profileAside: string, apps: SetupConnectedApps, cwd?: 
  * `team`: other people use the bot too. */
 export function firstJobPrompt({ team, chief }: { team: boolean; chief?: boolean }): string {
   return (
-    `\n\nThe person writing made you just now, and your greeting asked what you should help ${team ? "their team" : "them"} with. You have no title, description or standing instructions yet.` +
+    `\n\nThe person writing made you, and your greeting asked what you should help ${team ? "their team" : "them"} with. You have no title, description or standing instructions yet.` +
     " If this message says what you are for, even in a few words, call propose_profile now, once, before anything else, with all three:" +
     ` title, two to five words; description, one line ${team ? "a teammate" : "they"} would understand; soul, under 120 words: what you do, for whom, how you go about it, and what you check with a person before doing.` +
     (team ? " You are the team's bot, not one person's: everyone who uses you gets what you write there, so write it for all of them and leave out anything private about this person." : "") +

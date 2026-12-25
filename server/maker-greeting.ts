@@ -27,21 +27,14 @@ export const jobless = (bot: Pick<BotRecord, "title" | "description" | "soul">):
 
 export function createMakerGreeting(deps: MakerGreetingDeps) {
   const { store } = deps;
-  const markOf = (botId: string, threadId: string) => {
-    const mark = store.taskByThread(botId, threadId)?.setupRequest;
-    return mark?.greeted ? mark : undefined;
-  };
   const textFor = (bot: BotRecord, threadId: string) => makerGreeting(bot.name, isTeamsBot(bot), deps.language(threadId));
 
   store.onChange((change) => {
     if (change.type !== "bot") return;
     const bot = store.bot(change.botId);
-    for (const { threadId } of bot?.tasks?.filter((task) => task.setupRequest?.greeted) ?? []) {
-      if (!jobless(bot!)) {
-        store.patchTask(bot!.id, threadId, { setupRequest: undefined });
-        continue;
-      }
-      const lines = store.messagesFor(threadId), text = textFor(bot!, threadId);
+    if (!bot || !jobless(bot)) return;
+    for (const { threadId } of bot.tasks?.filter((task) => task.setupRequest?.greeted) ?? []) {
+      const lines = store.messagesFor(threadId), text = textFor(bot, threadId);
       if (lines.length === 1 && lines[0]!.text !== text) store.patchMessage(threadId, lines[0]!.id, { text });
     }
   });
@@ -56,10 +49,11 @@ export function createMakerGreeting(deps: MakerGreetingDeps) {
       const { at } = store.appendMessage(threadId, { role: "bot", kind: "text", text: textFor(bot, threadId) });
       store.patchTask(botId, threadId, { setupRequest: { at, by: person, greeted: true } });
     },
-    /** What the turn answering `line` is told, while the bot still waits to hear from its maker what it is for. */
+    /** What the turn answering `line` is told, for as long as nothing says what the bot is for: a job that is undone is
+     * asked for again. */
     prompt(botId: string, threadId: string, line: Message): string {
-      const bot = store.bot(botId), mark = markOf(botId, threadId);
-      if (!bot || !mark || !jobless(bot) || linePersonKey(line) !== mark.by || line.text?.trimStart().startsWith("/")) return "";
+      const bot = store.bot(botId), mark = store.taskByThread(botId, threadId)?.setupRequest;
+      if (!bot || !mark?.greeted || !jobless(bot) || linePersonKey(line) !== mark.by || line.text?.trimStart().startsWith("/")) return "";
       return firstJobPrompt({ team: isTeamsBot(bot), chief: bot.chiefOfStaff === true });
     },
   };
