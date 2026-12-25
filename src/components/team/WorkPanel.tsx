@@ -61,7 +61,7 @@ export function WorkPanel({ overlay = false }: { overlay?: boolean }) {
   const [moving, setMoving] = useState<BoardItem | null>(null);
   const store = useStoreRef(), dispatch = useStoreDispatch(), showThreads = useShowThreads(), now = useSharedClock(60_000);
   const bots = useStoreSelector((state) => state.bots), groups = useStoreSelector((state) => state.groups), beside = useStoreSelector((state) => state.settingsOpen || Boolean(state.forkPanel));
-  const botBeside = useStoreSelector((state) => state.activeView === "chat" && !state.pluginsOpen && state.bots.some((bot) => bot.id === state.selectedId && !isBotHeld(state.config, bot.id)));
+  const botBeside = useStoreSelector((state) => state.activeView === "chat" && !state.pluginsOpen && state.bots.some((bot) => bot.id === state.selectedId && bot.yourAccess !== "view" && !isBotHeld(state.config, bot.id)));
   const covers = useMediaQuery(PHONE_LAYOUT) || overlay;
   useSidePanelLeave(aside);
 

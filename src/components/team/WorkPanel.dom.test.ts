@@ -97,7 +97,8 @@ describe("the Work column", () => {
     for (const view of [{}, { threadId: "a" }]) {
       await open(view);
       expect(await says({ selectedId: "scout" })).toBe(false);
-      for (const over of [{ selectedId: "g" }, { selectedId: "scout", activeView: "team" }, { selectedId: "scout", pluginsOpen: true }, { selectedId: "scout", config: { ...config, heldBots: ["scout"] } }] as Partial<AppState>[])
+      for (const over of [{ selectedId: "g" }, { selectedId: "scout", activeView: "team" }, { selectedId: "scout", pluginsOpen: true }, { selectedId: "scout", config: { ...config, heldBots: ["scout"] } },
+        { selectedId: "scout", bots: [{ ...state.bots[0]!, yourAccess: "view" }] }] as Partial<AppState>[])
         expect(await says(over), JSON.stringify(over)).toBe(true);
       expect(await says({ selectedId: "scout" }, true), "over the chat").toBe(true);
     }

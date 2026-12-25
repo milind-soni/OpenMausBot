@@ -32,7 +32,6 @@ export const WorkFacts = ({ item, words }: { item: BoardItem; words: WorkWords }
   {workFacts(item, words).map((fact, at) => <span key={at} className={fact.late && "text-danger"}>{at > 0 && <span className="text-ink-tertiary"> · </span>}{fact.text}</span>)}
 </>;
 
-/** Where the person says what they finished. It takes the keyboard as it appears, from nothing else they are using. */
 function HandIn(props: ComponentProps<"textarea">) {
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
