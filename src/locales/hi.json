@@ -1,4 +1,6 @@
 {
+  "serverError.model.changed": "बॉट बदल गया है। चयन फिर से खोलकर सेटिंग जाँचें।",
+  "serverError.model.incompatible": "बॉट की सेटिंग में खाता, मॉडल और अनुमतियाँ जाँचें।",
   "bulkModel.title": "कई बॉट के मॉडल बदलें",
   "bulkModel.source": "मौजूदा खाता",
   "bulkModel.preset": "प्रीसेट का नाम",

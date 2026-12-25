@@ -1,4 +1,6 @@
 {
+  "serverError.model.changed": "Bot się zmienił. Otwórz ponownie wybór i sprawdź ustawienia.",
+  "serverError.model.incompatible": "Sprawdź konto, model i uprawnienia w ustawieniach bota.",
   "bulkModel.title": "Zmień modele kilku botów",
   "bulkModel.source": "Bieżące konto",
   "bulkModel.preset": "Nazwa ustawienia",

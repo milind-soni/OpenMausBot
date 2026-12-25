@@ -1,4 +1,6 @@
 {
+  "serverError.model.changed": "The bot changed. Reopen the picker and check its settings.",
+  "serverError.model.incompatible": "Check the account, model and permissions in bot settings.",
   "bulkModel.title": "Change models for multiple bots",
   "bulkModel.source": "Current account",
   "bulkModel.preset": "Preset name",

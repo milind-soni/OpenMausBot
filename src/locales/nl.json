@@ -1,4 +1,6 @@
 {
+  "serverError.model.changed": "De bot is gewijzigd. Open de kiezer opnieuw en controleer de instellingen.",
+  "serverError.model.incompatible": "Controleer het account, het model en de rechten in de botinstellingen.",
   "bulkModel.title": "Modellen van meerdere bots wijzigen",
   "bulkModel.source": "Huidig account",
   "bulkModel.preset": "Naam voorinstelling",

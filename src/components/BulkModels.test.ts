@@ -7,7 +7,7 @@ import BulkModels from "./BulkModels";
 const fixture = vi.hoisted(() => ({ api: vi.fn(), dispatch: vi.fn() }));
 vi.mock("@/state/api", () => ({ api: fixture.api }));
 vi.mock("@/state/store-select", () => ({
-  sameFields: Object.is, useStoreDispatch: () => fixture.dispatch, useStoreSelector: () => ({
+  sameFields: Object.is, useStoreSource: () => ({ dispatch: fixture.dispatch, getState: () => ({ bots: [] }) }), useStoreSelector: () => ({
     bots: ["Ada", "Ben", "Cam"].map((name, index) => ({ id: name, name, section: index === 2 ? "Art" : "Sales",
       modelSelection: { instanceId: "one", model: "m" } })),
     instances: ["one", "two"].map(instanceId => ({ instanceId, displayName: instanceId, snapshot: { state: "available" },

@@ -1,4 +1,6 @@
 {
+  "serverError.model.changed": "ボットが変更されました。選択画面を開き直し、設定を確認してください。",
+  "serverError.model.incompatible": "ボットの設定でアカウント、モデル、権限を確認してください。",
   "bulkModel.title": "複数のボットのモデルを変更",
   "bulkModel.source": "現在のアカウント",
   "bulkModel.preset": "プリセット名",

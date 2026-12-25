@@ -1,4 +1,6 @@
 {
+  "serverError.model.changed": "Bot berubah. Buka kembali pemilih dan periksa pengaturannya.",
+  "serverError.model.incompatible": "Periksa akun, model, dan izin di pengaturan bot.",
   "bulkModel.title": "Ubah model beberapa bot",
   "bulkModel.source": "Akun saat ini",
   "bulkModel.preset": "Nama prasetel",

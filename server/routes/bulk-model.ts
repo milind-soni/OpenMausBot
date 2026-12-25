@@ -21,22 +21,22 @@ type Snapshot = ReturnType<typeof snapshot>;
 export function bulkModelChange(deps: BotSettingsRouteDeps) {
   const receipts = new Map<string, { token: string; before: Snapshot; after: string }>();
   return async (id: string, { auth, req, readBody, json, res }: RouteContext) => {
-    if (deps.cloudHome && !deps.cloudOwnerSession(auth)) return json(res, 403, { error: "Owner required" });
+    if (deps.cloudHome && !deps.cloudOwnerSession(auth)) return json(res, 403, userError("serverError.model.defaultAdmin"));
     const body = await readBody(req);
     if (!body || typeof body !== "object" || Array.isArray(body) ||
       Object.keys(body).some(k => body.undo !== undefined ? k !== "undo" : !["selection", "expected", "sync"].includes(k)) ||
       (body.undo !== undefined && typeof body.undo !== "string")) {
-      return json(res, 400, { error: "Invalid model change" });
+      return json(res, 400, userError("serverError.model.incompatible"));
     }
     const bot = deps.store.bot(id);
-    if (!bot) return json(res, 404, { error: "No such bot" });
+    if (!bot) return json(res, 404, userError("serverError.bot.missing"));
     const tasks = bot.tasks ?? [];
     if (deps.activeGroupTurnForBot(id) || deps.threadBusy(id, bot.threadId) || tasks.some(task => deps.threadBusy(id, task.threadId))) {
       return json(res, 409, userError("serverError.model.botBusy"));
     }
-    if (bot.approvalGrant) return json(res, 409, { error: "Wait for the approval change to finish" });
+    if (bot.approvalGrant) return json(res, 409, userError("serverError.model.incompatible"));
     const before = structuredClone(snapshot(bot));
-    const stale = () => json(res, 409, { error: "Settings changed. Reopen the model picker." });
+    const stale = () => json(res, 409, userError("serverError.model.changed"));
     let next: Snapshot;
     if (typeof body?.undo === "string") {
       const receipt = receipts.get(id);
@@ -56,11 +56,11 @@ export function bulkModelChange(deps: BotSettingsRouteDeps) {
     const option = provider?.models.options.find(m => m.id === next.selection.model);
     if (!provider?.enabled || option?.orgBlocked || option?.needsCliUpdate ||
         (next.selection.variant && !option?.variants?.some(v => v.id === next.selection.variant))) {
-      return json(res, 400, { error: "Model unavailable" });
+      return json(res, 400, userError("serverError.model.incompatible"));
     }
-    const state = await provider.snapshot();
-    if (state.state !== "available" || state.authenticated === false || state.authenticationUnavailableReason) {
-      return json(res, 409, { error: "Account unavailable" });
+    const state = await provider.snapshot().catch(() => null);
+    if (state?.state !== "available" || state.authenticated === false || state.authenticationUnavailableReason) {
+      return json(res, 409, userError("serverError.model.incompatible"));
     }
     if (deps.registry.get(next.selection.instanceId) !== provider || deps.store.bot(id) !== bot ||
         (bot.tasks && bot.tasks !== tasks) || bot.approvalGrant || JSON.stringify(snapshot(bot)) !== JSON.stringify(before) ||
@@ -72,7 +72,7 @@ export function bulkModelChange(deps: BotSettingsRouteDeps) {
       return deps.checkedModelSelection(to, undefined, true).ok && deps.supportsApprovalMode(to, mode) &&
         !deps.engineSwitchNeedsAsk(mode, owner.modelSelection, to);
     };
-    const refused = () => json(res, 409, { error: "Check model availability and permissions in bot settings." });
+    const refused = () => json(res, 409, userError("serverError.model.incompatible"));
     if (!allowed(bot, next.selection) || (next.starts && !allowed(bot, next.starts))) return refused();
     const changes: { threadId: string; from: ModelSelection; to: ModelSelection }[] = [];
     const updated = [];

@@ -1,4 +1,6 @@
 {
+  "serverError.model.changed": "Бот изменился. Откройте окно выбора заново и проверьте настройки.",
+  "serverError.model.incompatible": "Проверьте аккаунт, модель и разрешения в настройках бота.",
   "bulkModel.title": "Сменить модели нескольких ботов",
   "bulkModel.source": "Текущий аккаунт",
   "bulkModel.preset": "Название набора",

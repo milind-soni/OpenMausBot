@@ -1,4 +1,6 @@
 {
+  "serverError.model.changed": "Bot değişti. Seçiciyi yeniden açıp ayarları kontrol edin.",
+  "serverError.model.incompatible": "Bot ayarlarında hesabı, modeli ve izinleri kontrol edin.",
   "bulkModel.title": "Birden fazla botun modelini değiştir",
   "bulkModel.source": "Geçerli hesap",
   "bulkModel.preset": "Ön ayar adı",

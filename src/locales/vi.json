@@ -1,4 +1,6 @@
 {
+  "serverError.model.changed": "Bot đã thay đổi. Mở lại trình chọn và kiểm tra cài đặt.",
+  "serverError.model.incompatible": "Kiểm tra tài khoản, mô hình và quyền trong cài đặt bot.",
   "bulkModel.title": "Đổi mô hình cho nhiều bot",
   "bulkModel.source": "Tài khoản hiện tại",
   "bulkModel.preset": "Tên cấu hình",

@@ -57,6 +57,8 @@ export const USER_ERROR = {
   "serverError.googleSignIn.refused": "MausBot's sign-in service turned down this sign-in. Start again.",
   "serverError.cloud.personal": "My Cloud is personal: only your own devices can connect.",
   "serverError.seats.full": "This server's plan has {seats} seats, and {used} people can already sign in. Add seats from your MausBot account, then invite again.",
+  "serverError.model.changed": "The bot changed. Reopen the picker and check its settings.",
+  "serverError.model.incompatible": "Check the account, model and permissions in bot settings.",
   "serverError.model.botBusy": "the bot is working — stop it before changing models",
   "serverError.model.accountUpdating": "this provider account is being updated — try again shortly",
   "serverError.chat.busyEdit": "the thread is working — stop it before editing",

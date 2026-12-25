@@ -8,7 +8,7 @@ import { t } from "@/lib/i18n";
 import { isPlaceId } from "@/lib/place-chat";
 import { api } from "@/state/api";
 import type { Bot, BotAnnouncement, InstanceInfo, ModelSelection } from "@/state/store";
-import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { sameFields, useStoreSource, useStoreSelector } from "@/state/store-select";
 import { Select } from "./Select";
 
 type Preset = { name: string; selection: ModelSelection };
@@ -33,7 +33,7 @@ function account(instance: InstanceInfo) {
 
 export default function BulkModels({ botId, onClose }: { botId?: string; onClose: () => void }) {
   const { bots, instances } = useStoreSelector(s => ({ bots: s.bots, instances: s.instances }), sameFields);
-  const dispatch = useStoreDispatch();
+  const store = useStoreSource();
   const candidates = bots.filter(b => !isPlaceId(b.id) && !b.hidden && !b.movedTo);
   const [ids, setIds] = useState(() => new Set(botId ? [botId] : []));
   const [department, setDepartment] = useState("");
@@ -91,6 +91,8 @@ export default function BulkModels({ botId, onClose }: { botId?: string; onClose
       if (previous && !previous.undo) { rows.push(previous); continue; }
       const row = { id: bot.id, name: bot.name };
       try {
+        const current = () => store.getState().bots.find(candidate => candidate.id === bot.id);
+        const initial = current();
         const response = await api<{ bot: BotAnnouncement; undo?: string }>("/api/bots/" + bot.id + "/bulk-model", {
           method: "POST", body: JSON.stringify(previous ? { undo: previous.undo } :
             { selection, expected: bot.modelSelection, sync }),
@@ -98,7 +100,7 @@ export default function BulkModels({ botId, onClose }: { botId?: string; onClose
         if (response?.bot?.id !== bot.id || (!previous && typeof response.undo !== "string")) {
           throw new Error(t("subagents.failed"));
         }
-        dispatch({ type: "botPatched", bot: response.bot });
+        if (initial && current() === initial) store.dispatch({ type: "botPatched", bot: response.bot });
         rows.push({ ...row, undo: response.undo });
       } catch (cause) {
         rows.push({ ...row, undo: previous?.undo, error: cause instanceof Error ? cause.message : t("subagents.failed") });

@@ -1,4 +1,6 @@
 {
+  "serverError.model.changed": "บอตมีการเปลี่ยนแปลง เปิดตัวเลือกอีกครั้งแล้วตรวจสอบการตั้งค่า",
+  "serverError.model.incompatible": "ตรวจสอบบัญชี โมเดล และสิทธิ์ในการตั้งค่าบอต",
   "bulkModel.title": "เปลี่ยนโมเดลของบอตหลายตัว",
   "bulkModel.source": "บัญชีปัจจุบัน",
   "bulkModel.preset": "ชื่อค่าที่ตั้งไว้",
