@@ -5,7 +5,6 @@ import { smallMessageFileSide } from "@/lib/small-picture";
 import { requestMessageFile, type MessageAttachmentContext } from "../AttachmentPreview";
 import { FileTypeIcon } from "../FileTypeIcon";
 
-/** Bigger pictures keep their file-type icon: one no small copy could be made of is read whole. */
 const LIBRARY_THUMBNAIL_MAX_BYTES = 8 * 1024 * 1024;
 
 const PICTURE = /\.(?:avif|bmp|gif|jpe?g|png|webp)$/i;

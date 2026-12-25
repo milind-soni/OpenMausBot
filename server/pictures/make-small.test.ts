@@ -14,6 +14,8 @@ const small = (bytes: Buffer, side: SmallPictureSide = 288) => makeSmallPicture(
 const EXIF = Buffer.from("Exif\0\0", "latin1");
 const ICC = Buffer.from("ICC_PROFILE\0\x01\x01", "latin1");
 
+const ICCP = pngChunk("iCCP", Buffer.concat([Buffer.from("P3\0\0", "latin1"), deflateSync(rgbProfile())]));
+
 const W = 900, H = 600;
 /** Red, green, blue, yellow: top left, top right, bottom left, bottom right, as stored. */
 const quarters = (x: number, y: number): Pixel => {
@@ -77,6 +79,8 @@ describe("the picture itself is sent", () => {
     ["for a PNG with a gamma of its own", testPng(W, H, opaque, [pngChunk("gAMA", Buffer.from([0, 1, 134, 160]))])],
     ["for an RGB-coded JPEG", testJpeg(W, H, opaque, [[0xee, Buffer.from("Adobe\0\x64\0\0\0\0\0", "latin1")]])],
     ["for a JPEG with a CMYK profile", testJpeg(W, H, opaque, [[0xe2, Buffer.concat([ICC, Buffer.alloc(300, 1)])]])],
+    ["for a PNG with more than one profile", testPng(W, H, opaque, [ICCP, ICCP])],
+    ["when the copy would be longer than a JPEG can be", testPng(300, 70_000, (x, y) => [noise(x, y), noise(y, x), 90])],
     ["for a GIF", Buffer.concat([Buffer.from("GIF89a"), Buffer.alloc(500_000)])],
     ["for a WebP", Buffer.concat([Buffer.from("RIFF\0\0\0\0WEBPVP8 "), Buffer.alloc(500_000)])],
     ["for a file cut short", testJpeg(W, H, opaque).subarray(0, 300)],

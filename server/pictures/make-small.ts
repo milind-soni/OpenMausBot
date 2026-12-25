@@ -7,6 +7,7 @@ import { pictureFacts, type PictureFacts } from "./picture-facts.ts";
 const QUALITY = 82;
 /** Decoding takes four bytes of memory a pixel. */
 const MAX_PIXELS = 25_000_000;
+const JPEG_MAX_SIDE = 65_535;
 const PROFILE_PART_BYTES = 65_519;
 const HREF = "https://picture.invalid/";
 
@@ -79,6 +80,7 @@ export function makeSmallPicture(Resvg: typeof ResvgClass, bytes: Buffer, side: 
   if (scale >= 1) return null;
   const [shownWidth, shownHeight] = facts.orientation > 4 ? [facts.height, facts.width] : [facts.width, facts.height];
   const width = Math.round(shownWidth * scale), height = Math.round(shownHeight * scale);
+  if (Math.max(width, height) > JPEG_MAX_SIDE) return null;
   const pixels = draw(Resvg, bytes, facts, width, height);
   if (!pixels) return null;
   const small = withProfile(encode({ data: pixels, width, height }, QUALITY).data, facts.profile);

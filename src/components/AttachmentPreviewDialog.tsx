@@ -15,7 +15,7 @@ import {
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { smallPictureFirst } from "@/lib/small-picture";
+import { smallPictureBeneath } from "@/lib/small-picture";
 import {
   canonicalDownloadFilename,
   previewKeyAction,
@@ -102,7 +102,7 @@ export function AttachmentPreviewDialog({
 
   const loaded = loadedSources.has(current.src);
   const failed = failedSource === current.src;
-  const small = smallPictureFirst(current.src);
+  const small = smallPictureBeneath(current.src);
   const retry = () => {
     setFailedSource(null);
     setLoadedSources((sources) => {
@@ -201,9 +201,6 @@ export function AttachmentPreviewDialog({
           </div>
         </header>
         <div ref={zoom.stage} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4 sm:p-8">
-          {!loaded && !failed && small && (
-            <img src={small} alt="" aria-hidden="true" draggable={false} className="absolute inset-4 h-[calc(100%-2rem)] w-[calc(100%-2rem)] rounded-lg object-contain sm:inset-8 sm:h-[calc(100%-4rem)] sm:w-[calc(100%-4rem)]" />
-          )}
           {!loaded && !failed && (
             <div className="absolute inset-4 flex animate-pulse motion-reduce:animate-none items-center justify-center rounded-xl bg-white/[0.055] sm:inset-8" role="status">
               <span className="flex items-center gap-2 text-[13px] text-white/55">
@@ -227,7 +224,7 @@ export function AttachmentPreviewDialog({
             <img
               key={`${current.src}:${attempt}`}
               ref={zoom.image}
-              style={zoom.style}
+              style={!loaded && small ? { ...zoom.style, ...small } : zoom.style}
               draggable={false}
               src={current.src}
               alt={current.name}
@@ -236,7 +233,7 @@ export function AttachmentPreviewDialog({
               className={cn(
                 "block max-h-full max-w-full rounded-lg object-contain shadow-2xl",
                 !small && "transition-opacity duration-150",
-                loaded ? "opacity-100" : "opacity-0",
+                loaded || small ? "opacity-100" : "opacity-0",
               )}
             />
           )}

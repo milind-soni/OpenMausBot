@@ -4,12 +4,12 @@ import { Worker } from "node:worker_threads";
 
 import type { SmallPictureSide } from "../../shared/small-picture.ts";
 import { nativeRequire } from "../data/engine.ts";
-import { pictureFacts } from "./picture-facts.ts";
+import { isPngOrJpeg } from "./picture-facts.ts";
 
 const KEPT_MAX_BYTES = 32 * 1024 * 1024;
 const KEPT_MAX = 2_000;
 const WAITING_MAX = 32;
-const WAITING_MAX_BYTES = 64 * 1024 * 1024;
+const HELD_MAX_BYTES = 64 * 1024 * 1024;
 const SEND_ORIGINAL_AFTER_MS = 4_000;
 const JOB_MAX_MS = 30_000;
 const IDLE_MS = 30_000;
@@ -22,6 +22,7 @@ interface Job { key: string; bytes: Buffer; side: SmallPictureSide; done: (small
 export class SmallPictures {
   private readonly kept = new Map<string, Buffer | null>();
   private keptBytes = 0;
+  private heldBytes = 0;
   private readonly making = new Map<string, Promise<Buffer | null>>();
   private readonly waiting: Job[] = [];
   private current: { job: Job; timer: ReturnType<typeof setTimeout> } | null = null;
@@ -33,27 +34,35 @@ export class SmallPictures {
     this.sendOriginalAfterMs = sendOriginalAfterMs;
   }
 
-  /** The JPEG to send in place of `bytes`, or null to send `bytes` themselves. */
-  async of(bytes: Buffer, side: SmallPictureSide): Promise<Buffer | null> {
-    if (bytes.length < SMALL_ALREADY_BYTES[side] || !pictureFacts(bytes)) return null;
+  /** The JPEG to send in place of a picture of `size` bytes, or null to send the picture itself. With no room to hold
+   * the picture it is not even read. */
+  async of(size: number, read: () => Promise<Buffer | null>, side: SmallPictureSide): Promise<Buffer | null> {
+    if (size < SMALL_ALREADY_BYTES[side] || this.heldBytes + size > HELD_MAX_BYTES) return null;
+    this.heldBytes += size;
+    const bytes = await read().catch(() => null);
+    const copy = bytes && isPngOrJpeg(bytes) ? this.copyOf(bytes, side) : Promise.resolve(null);
+    void copy.then(() => { this.heldBytes -= size; });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const impatient = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), this.sendOriginalAfterMs); });
+    return Promise.race([copy, impatient]).finally(() => clearTimeout(timer));
+  }
+
+  private copyOf(bytes: Buffer, side: SmallPictureSide): Promise<Buffer | null> {
     const key = `${side}:${createHash("sha256").update(bytes).digest("hex")}`;
     const kept = this.kept.get(key);
     if (kept !== undefined) {
       this.kept.delete(key);
       this.kept.set(key, kept);
-      return kept;
+      return Promise.resolve(kept);
     }
     let making = this.making.get(key);
     if (!making) {
-      const waitingBytes = this.waiting.reduce((sum, job) => sum + job.bytes.length, 0);
-      if (this.waiting.length >= WAITING_MAX || waitingBytes + bytes.length > WAITING_MAX_BYTES) return null;
+      if (this.waiting.length >= WAITING_MAX) return Promise.resolve(null);
       making = new Promise<Buffer | null>((done) => { this.waiting.push({ key, bytes, side, done }); }).finally(() => this.making.delete(key));
       this.making.set(key, making);
       this.next();
     }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const impatient = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), this.sendOriginalAfterMs); });
-    return Promise.race([making, impatient]).finally(() => clearTimeout(timer));
+    return making;
   }
 
   async close(): Promise<void> {

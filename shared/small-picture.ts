@@ -4,4 +4,4 @@ export const SMALL_PICTURE_SIDES = [288, 768] as const;
 export type SmallPictureSide = (typeof SMALL_PICTURE_SIDES)[number];
 
 export const smallPictureSide = (value: unknown): SmallPictureSide | null =>
-  SMALL_PICTURE_SIDES.find((side) => String(side) === String(value)) ?? null;
+  typeof value === "string" || typeof value === "number" ? SMALL_PICTURE_SIDES.find((side) => String(side) === String(value)) ?? null : null;

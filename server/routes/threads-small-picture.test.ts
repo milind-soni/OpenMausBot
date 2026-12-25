@@ -18,9 +18,9 @@ import { createThreadRoutes, type ThreadRouteDeps } from "./threads.ts";
 const sonnet: ModelSelection = { instanceId: "claude", model: "claude-sonnet-5" };
 const PICTURE = testPng(900, 700, (x, y) => [noise(x, y) + 100, noise(y, x), 60]);
 const servers: Server[] = [];
-let allowed = true;
+let allowed = true, signedIn = true;
 
-beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); mkdirSync(ATTACHMENTS_DIR, { recursive: true }); allowed = true; });
+beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); mkdirSync(ATTACHMENTS_DIR, { recursive: true }); allowed = true; signedIn = true; });
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
   await smallPictures.close();
@@ -28,11 +28,11 @@ afterEach(async () => {
 
 async function serve() {
   const store = new Store(() => sonnet);
-  const deps = { store, viewerFor: () => ({}), visibleTo: () => ({ bot: () => true, group: () => true, thread: () => allowed }), workspaceAccess: () => null, desktopMutationToken: () => undefined, companionMutationToken: () => undefined, cliOwnerToken: () => undefined, userName: () => "Ada", messageFileRootsForThread: () => [DATA_DIR] } as unknown as ThreadRouteDeps;
+  const deps = { store, viewerFor: () => ({}), visibleTo: () => ({ bot: () => true, group: () => true, thread: () => allowed, attachment: () => allowed }), workspaceAccess: () => null, desktopMutationToken: () => undefined, companionMutationToken: () => undefined, cliOwnerToken: () => undefined, userName: () => "Ada", sessions: { isLive: () => signedIn }, messageFileRootsForThread: () => [DATA_DIR] } as unknown as ThreadRouteDeps;
   const routes = [createThreadRoutes(deps)];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
-    const auth = { kind: "loopback", scopes: ["admin"] } as RequestAuth;
+    const auth = { kind: "session", scopes: ["client"], session: { id: "ada" } } as unknown as RequestAuth;
     try {
       if (!await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody })) json(res, 404, {});
     } catch (error) {
@@ -70,13 +70,23 @@ it("a deleted picture's small copy is gone with it, although the server made one
   expect((await get(url)).status).toBe(404);
 });
 
-it("a picture deleted while its copy is drawn is not sent", async () => {
-  const { get } = await serve();
-  const { path } = saveImage(testPng(900, 700, (x, y) => [noise(x, y), noise(y, x) + 100, 60]), "image/png");
+it.each([
+  ["deleted", (path: string) => deleteAttachment(path), 404],
+  ["hidden from this person", () => { allowed = false; }, 404],
+  ["asked for by someone who then signs out", () => { signedIn = false; }, 401],
+] as const)("a picture %s while its copy is drawn is not sent", async (when, change, status) => {
+  const { store, get } = await serve();
+  const bot = store.createBot({ name: "Rex" });
+  const { path } = saveImage(PICTURE, "image/png");
+  const screen = store.appendMessage(bot.threadId, { role: "bot", kind: "screen", png: PICTURE.toString("base64"), mime: "image/png" });
   const of = smallPictures.of.bind(smallPictures);
-  smallPictures.of = async (bytes, side) => { const small = await of(bytes, side); deleteAttachment(path); return small; };
+  const asks = [`/api/attachments/${path.split(/[\\/]/).at(-1)}?side=288`, ...(when === "deleted" ? [] : [`/api/threads/${bot.threadId}/messages/${screen.id}/image?side=288`])];
   try {
-    expect((await get(`/api/attachments/${path.split(/[\\/]/).at(-1)}?side=288`)).status).toBe(404);
+    for (const ask of asks) {
+      allowed = signedIn = true;
+      smallPictures.of = async (...args) => { const small = await of(...args); change(path); return small; };
+      expect((await get(ask)).status, ask).toBe(status);
+    }
   } finally {
     smallPictures.of = of;
   }
@@ -102,6 +112,7 @@ it("a bot's screen and a picture a message links to come small too, until the co
     expect(small.bytes.length).toBeLessThan(PICTURE.length / 10);
     expect(await get(path.replace(/[?&]side=288/, ""), init && post({ path: file })), path).toMatchObject({ status: 200, type: "image/png", whole: true });
   }
+  expect(await get(`${of(text.id)}/file`, post({ path: file, side: { toString: 1 } }))).toMatchObject({ status: 200, whole: true });
   allowed = false;
   for (const [path, init] of asks) expect((await get(path, init)).status, path).toBe(404);
 });

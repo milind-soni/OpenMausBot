@@ -21,7 +21,7 @@ import { speakerOf, type PersonName } from "../replies.ts";
 import type { Coordinator } from "../coordinator.ts";
 import type { WorkspaceAccess } from "../enterprise.ts";
 import type { GroupUsageReader } from "../group-thread-usage.ts";
-import { readMessage, searchMessagesAsync } from "../message-db.ts";
+import { readMessage, searchMessagesAsync, threadsReferencing } from "../message-db.ts";
 import { threadGoalPage } from "../message-db-goals.ts";
 import { cappedMediaRange, MessageMediaLinks, STREAMABLE_MEDIA_MIMES } from "../message-media-links.ts";
 import {
@@ -122,6 +122,15 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     const desktopMutationToken = deps.desktopMutationToken();
     const companionMutationToken = deps.companionMutationToken();
     const cliOwnerToken = deps.cliOwnerToken();
+    /** Asked again after a wait: a sign-out or a lost membership in between must not be answered with what it hid. */
+    const signedOut = async (): Promise<{ status: number; body: object } | null> => {
+      if (auth.kind !== "session") return null;
+      if (HOSTED_WORKSPACE) {
+        const failure = workspaceAccess ? await workspaceAccess.authorize(req, auth) : { status: 503, error: "Workspace sign-in is unavailable." };
+        if (failure) return { status: failure.status, body: { error: failure.error } };
+      }
+      return sessions.isLive(auth.session.id) ? null : { status: 401, body: userError("serverError.auth.sessionRevoked") };
+    };
     if (method === "GET" && path === "/api/bots") {
       if (backgroundWhileAsleep(path, req.headers)) return answerAsleep(res, json);
       try { groupUsageReader.refresh(); } catch { }
@@ -220,7 +229,9 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       if (!message?.png) return json(res, 404, { error: "no image on that message" });
       const stored = Buffer.from(message.png, "base64");
       const side = smallPictureSide(url.searchParams.get("side"));
-      const small = side && await smallPictures.of(stored, side);
+      const small = side && await smallPictures.of(stored.length, async () => stored, side);
+      const refused = side && await signedOut();
+      if (refused) return json(res, refused.status, refused.body);
       if (side && !visibleTo(viewerFor(auth)).thread(m[1]!)) return json(res, 404, { error: "no such conversation" });
       const bytes = small || stored;
       res.writeHead(200, {
@@ -385,8 +396,12 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
           return res.end();
         }
         const side = smallPictureSide(streamsMessageImage ? url.searchParams.get("side") : body?.side);
-        const small = side && file.mime.startsWith("image/") && file.bytes <= MESSAGE_FILE_MAX_BYTES ? await smallPictures.of(await file.handle.readFile(), side) : null;
+        const { handle } = file;
+        const small = side && file.mime.startsWith("image/") && file.bytes <= MESSAGE_FILE_MAX_BYTES ? await smallPictures.of(file.bytes, () => handle.readFile(), side) : null;
+        const refused = side && await signedOut();
+        if (refused) return json(res, refused.status, refused.body);
         if (side && !visibleTo(viewerFor(auth)).thread(threadId)) return json(res, 404, { error: "no such conversation" });
+        if (small) res.removeHeader("x-openmausbot-kept-original");
         const [start, end] = range.kind === "range" ? [range.start, range.end] : [0, (small?.length ?? file.bytes) - 1];
         res.writeHead(range.kind === "range" ? 206 : 200, {
           "content-type": small ? "image/jpeg" : file.mime,
@@ -552,13 +567,15 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       };
       const side = smallPictureSide(url.searchParams.get("side"));
       if (side && attachment.mime.startsWith("image/")) {
-        const stored = await readAttachmentAsync(m[1]!);
-        if (!stored) return json(res, 404, { error: "no such attachment" });
-        const small = await smallPictures.of(stored.bytes, side);
-        if (!attachmentExists(m[1]!)) return json(res, 404, { error: "no such attachment" });
-        const bytes = small ?? stored.bytes;
-        res.writeHead(200, { ...headers, "content-type": small ? "image/jpeg" : attachment.mime, "content-length": String(bytes.length) });
-        return res.end(bytes);
+        const name = m[1]!;
+        const small = await smallPictures.of(size, async () => (await readAttachmentAsync(name))?.bytes ?? null, side);
+        const refused = await signedOut();
+        if (refused) return json(res, refused.status, refused.body);
+        if (!attachmentExists(name) || !visibleTo(viewerFor(auth)).attachment(name, threadsReferencing)) return json(res, 404, { error: "no such attachment" });
+        if (small) {
+          res.writeHead(200, { ...headers, "content-type": "image/jpeg", "content-length": String(small.length) });
+          return res.end(small);
+        }
       }
       if (attachment.mime.startsWith("audio/")) {
         const rawRange = Array.isArray(req.headers.range) ? req.headers.range[0] : req.headers.range;

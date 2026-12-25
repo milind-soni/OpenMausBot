@@ -2,10 +2,13 @@ import { isPlaceId, placeKeyOfFile } from "../../shared/place-ids";
 import { isLoopbackHost } from "../../shared/private-host";
 import { SMALL_PICTURE_SIDES, type SmallPictureSide } from "../../shared/small-picture";
 
-const ATTACHMENT = /^\/api\/attachments\/([^/?#]+)$/;
+const ATTACHMENT = /^\/api\/attachments\/([^/?#]+\.(?:png|jpe?g))$/i;
 const MESSAGE_PICTURE = /^\/api\/threads\/([^/?#]+)\/messages\/[^/?#]+\/(?:image$|file\?preview=1&)/;
 
 const decoded = (value: string): string => { try { return decodeURIComponent(value); } catch { return value; } };
+
+/** The desktop app shows another computer's server at a loopback address too; such a page gets no `remoteClient`, or an active one. */
+const tunnelled = (): boolean => { const app = globalThis.window?.ogb; return app !== undefined && app.remoteClient?.active !== false; };
 
 /** Whether the picture's bytes cross a network to this page: not for the desktop app's own server, unless the file is
  * one of a place it stands in for. */
@@ -13,7 +16,7 @@ function comesFromAfar(src: string): boolean {
   const file = ATTACHMENT.exec(src)?.[1], thread = MESSAGE_PICTURE.exec(src)?.[1];
   if (file === undefined && thread === undefined) return false;
   if (typeof location === "undefined") return false;
-  return !isLoopbackHost(location.hostname) || (file !== undefined ? placeKeyOfFile(decoded(file)) !== null : isPlaceId(decoded(thread!)));
+  return !isLoopbackHost(location.hostname) || tunnelled() || (file !== undefined ? placeKeyOfFile(decoded(file)) !== null : isPlaceId(decoded(thread!)));
 }
 
 const SHARP_ENOUGH_DOTS_PER_PIXEL = 2;
@@ -35,8 +38,9 @@ export function smallPictureSrc(src: string, cssPixels: number): string {
 export const smallMessageFileSide = (threadId: string, cssPixels: number): SmallPictureSide | null =>
   smallSideFor(`/api/threads/${encodeURIComponent(threadId)}/messages/any/image`, cssPixels);
 
-/** The small copy a full view shows until the picture itself is here, or null when there is none. */
-export function smallPictureFirst(src: string): string | null {
+/** Styles that show the small copy in a full view's own picture until its bytes are here, so both have one size and one
+ * zoom; undefined when there is none. */
+export function smallPictureBeneath(src: string): { backgroundImage: string; backgroundSize: string } | undefined {
   const small = smallPictureSrc(src, 288);
-  return small === src ? null : small;
+  return small === src ? undefined : { backgroundImage: `url(${JSON.stringify(small)})`, backgroundSize: "100% 100%" };
 }

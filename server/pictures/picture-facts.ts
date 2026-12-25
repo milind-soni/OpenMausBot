@@ -76,12 +76,15 @@ function pngFacts(bytes: Buffer): PictureFacts | null {
     if (name === "eXIf") orientation = exifOrientation(body);
     else if (name === "sRGB") srgb = true;
     else if (name === "gAMA") gamma = body.readUInt32BE(0);
+    else if (name === "iCCP" && profile) return null;
     else if (name === "iCCP") profile = inflateSync(body.subarray(body.indexOf(0) + 2), { maxOutputLength: PROFILE_MAX_BYTES });
     at += 12 + body.length;
   }
   if (profile ? !rgbProfile(profile) : !srgb && gamma !== SRGB_GAMMA) return null;
   return { mime: "image/png", width, height, orientation, profile };
 }
+
+export const isPngOrJpeg = (bytes: Buffer): boolean => bytes.subarray(0, 8).equals(PNG_SIGNATURE) || (bytes[0] === 0xff && bytes[1] === 0xd8);
 
 /** Null for anything a small JPEG could not show the same way: another format, an animation, 16-bit, CMYK or HDR
  * colour, a damaged header. */
