@@ -132,6 +132,15 @@ async function errorMessage(response) {
   return `The remote computer answered HTTP ${response.status}`;
 }
 
+export async function startPairedDesktop(app, access, { enroll, prompt, onReconnect }) {
+  return startDesktopCompanionRelay({
+    access,
+    session: await pairedDesktopSession(app, access, onReconnect),
+    voice: process.platform === "darwin" ? { enroll, prompt } : undefined,
+    staticDir: app.isPackaged ? path.join(process.resourcesPath, "ui") : path.join(app.getAppPath(), "dist"),
+  });
+}
+
 export async function pairedDesktopSession(app, access, onReconnect) {
   if (access.e2e === undefined) return undefined;
   const directory = app.isPackaged

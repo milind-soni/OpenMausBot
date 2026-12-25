@@ -76,7 +76,7 @@ import {
   desktopCompanionAccess,
   desktopCompanionRendererArguments,
   pairDesktopCompanion,
-  startDesktopCompanionRelay, pairedDesktopSession,
+  startPairedDesktop, pairedDesktopSession,
   withDesktopCompanionAccess,
   withoutDesktopCompanionAccess,
 } from "./desktop-companion-client.mjs";
@@ -2822,12 +2822,8 @@ app.whenReady().then(async () => { launchRecord.mark("ready"); quietCloudFetch.i
       : Promise.resolve({ mode: "unavailable", reason: "unsupported-platform" });
   if (desktopRemoteAccess) {
     try {
-      desktopCompanionRelay = await startDesktopCompanionRelay({
-        voice: process.platform === "darwin" ? { enroll: voiceEnrollment, prompt: voicePrompt } : undefined,
-        access: desktopRemoteAccess, session: await pairedDesktopSession(app, desktopRemoteAccess, () => talk.placeChanged()),
-        staticDir: app.isPackaged
-          ? path.join(process.resourcesPath, "ui")
-          : path.join(app.getAppPath(), "dist"),
+      desktopCompanionRelay = await startPairedDesktop(app, desktopRemoteAccess, {
+        enroll: voiceEnrollment, prompt: voicePrompt, onReconnect: () => talk.placeChanged(),
       });
       SERVER_PORT = desktopCompanionRelay.port;
       serverReady = true; launchAnalytics.stage("server_ready", { reason: "relay" });
