@@ -478,11 +478,22 @@ describe("a change to this place while a bot uses someone's Chrome", () => {
     expect(await during).toBe(false);
     expect(await failed).toMatchObject({ driverError: "no such element" });
 
-    void b.press();
+    void b.press({ op: "fillLogin", args: {}, remainingMs: 110_000 });
     const long = await b.sent(3);
-    expect(await links.botAtOwnPage(), "a step that still runs after the wait pressed nothing before the change").toBe(false);
+    expect(await links.botAtOwnPage(), "a sign-in there may take two minutes").toBe(false);
     b.answer(long, landed(BOT_PAGE));
     expect(await links.botAtOwnPage()).toBe(false);
+  });
+
+  it("is refused while a step still runs after the wait, which may have pressed here long before its answer", async () => {
+    const b = await bot();
+    // The page goes on to this server's after the first keys. The next ones reach a button here, and hundreds follow.
+    void b.press({ op: "type", args: { text: "\t\t " + "x".repeat(490), followMs: 4_000 } });
+    const typing = await b.sent(1);
+    expect(await links.botAtOwnPage()).toBe(true);
+    b.answer(typing, landed(BOT_PAGE));
+    // Only until it ends, and it ended elsewhere.
+    await expect.poll(() => links.botAtOwnPage()).toBe(false);
   });
 
   it("is refused when a step failed and the tab is here, or doesn't say", async () => {

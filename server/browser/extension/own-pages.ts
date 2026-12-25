@@ -34,14 +34,16 @@ export function keepOffOwnPages(ops: OpClient, urlOf: (grant: string) => string 
 
 /** How long after a bot's tab was on an own page a change may still come from there. */
 const DOUBT_MS = 10_000;
-/** How long a change waits for the steps running when it arrives. A step answers at most 5 s after its press (dispatch.ts,
- * `follow`), so one that still runs after this pressed nothing before the change arrived. Only fill_login goes on longer,
- * and it types into its own login's site alone. */
-export const SETTLE_MS = 8_000;
+/** How long a change waits for the steps running when it arrives: as long as one that may press can take (dispatch.ts,
+ * `remaining`), so a bot at work elsewhere holds a change up but has none refused. One that runs on even so may have
+ * pressed here: `type` presses key by key, long before its answer, and nothing promises that a move is told sooner. */
+export const SETTLE_MS = 15_000;
 /** These press nothing. Every other step, also one added later, may. */
 const PRESS_NOTHING: ReadonlySet<OpName> = new Set<OpName>([...READ_OPS, "open", "close", "navigate", "back", "forward", "reload", "wait", "bringToFront"]);
 
 interface Step {
+  /** fill_login types into its own login's site alone. It may run for two minutes, too long to refuse every change. */
+  fillsLogin: boolean;
   ended: boolean;
   /** It is known where it left its tab. */
   placed: boolean;
@@ -75,7 +77,7 @@ export class OwnPageWatch {
    * or no answer to `ask`, leaves that open, and open counts as an own page. */
   follow({ op, deadlineAt, outcome }: SentOp, ask: () => Promise<string | undefined>): void {
     if (PRESS_NOTHING.has(op) || !this.#own?.kept()) return;
-    const step: Step = { ended: false, placed: false, settled: Promise.resolve() };
+    const step: Step = { fillsLogin: op === "fillLogin", ended: false, placed: false, settled: Promise.resolve() };
     const settle = async () => {
       const ended = await outcome;
       step.ended = true;
@@ -101,7 +103,7 @@ export class OwnPageWatch {
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([Promise.all(before.map((step) => step.settled)), new Promise((resolve) => { timer = setTimeout(resolve, this.#settleMs); })]);
     clearTimeout(timer);
-    return doubted() || before.some((step) => step.ended && !step.placed);
+    return doubted() || before.some((step) => !step.placed && (step.ended || !step.fillsLogin));
   }
 
   #doubt(since: number): void {
