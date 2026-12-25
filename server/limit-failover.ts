@@ -119,6 +119,7 @@ function load(file: string): LimitFailover[] {
 export class LimitFailovers {
   private readonly deps: LimitFailoverDeps;
   private rows: LimitFailover[];
+  private restoring = false;
 
   constructor(deps: LimitFailoverDeps) {
     this.deps = deps;
@@ -145,6 +146,19 @@ export class LimitFailovers {
    * passed, or its usage read since the move shows room, as after a reset used early), or it is signed in again, with one
    * line saying so. A thread someone moved to another model since is left alone. */
   restore(botId: string, threadId: string): boolean {
+    // `blockedUntil()` can release an expired hold, whose callback runs `restoreAll()` again while this
+    // restoration is still in flight; a re-entrant pass would restore and forget the same row, leaving
+    // this outer pass to switch it back a second time and append a second recovery notice.
+    if (this.restoring) return false;
+    this.restoring = true;
+    try {
+      return this.restoreRow(botId, threadId);
+    } finally {
+      this.restoring = false;
+    }
+  }
+
+  private restoreRow(botId: string, threadId: string): boolean {
     const row = this.rows.find((candidate) => candidate.threadId === threadId && candidate.botId === botId);
     if (!row) return false;
     const now = this.deps.now?.() ?? Date.now();

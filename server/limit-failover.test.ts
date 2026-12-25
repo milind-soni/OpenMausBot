@@ -234,6 +234,25 @@ describe("LimitFailovers", () => {
     expect(f.failovers.list()).toEqual([]);
   });
 
+  it("restores a thread once when reading the hold releases it and the release re-enters restoration", () => {
+    const f = fixture({ blocked: NOW + HOUR });
+    f.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: NOW + HOUR, at: NOW });
+    f.at(NOW + HOUR + 1);
+    // Simulates the reset clock: `blockedUntil()` sees the hold ran out, drops it, and the release callback runs `restoreAll()`.
+    let reads = 0;
+    f.deps.blockedUntil = () => {
+      if (reads++ === 0) {
+        f.state.blocked = null;
+        f.failovers.restoreAll();
+      }
+      return f.state.blocked;
+    };
+    expect(f.failovers.restore("scout", "t")).toBe(true);
+    expect(f.switched).toEqual([expect.objectContaining({ threadId: "t", from, to })]);
+    expect(f.notes).toEqual(["Claude's limit has reset, so this conversation is back on Claude."]);
+    expect(f.failovers.list()).toEqual([]);
+  });
+
   it("shortens a failover with no known reset when the hour its engine was held for ends early", () => {
     const f = fixture();
     f.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: null, at: NOW });
