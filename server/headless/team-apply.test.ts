@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import type { HeadlessClient } from "./client.ts";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -736,6 +736,31 @@ describe("team export", () => {
       expect(existsSync(`${out}.manifest.json`)).toBe(false);
       expect(existsSync(join(dir, "skills", "room-lead"))).toBe(false);
     } finally {
+      await removeTempDir(dir);
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("keeps the previous backup and manifest when the manifest cannot be replaced", async () => {
+    const { client, state } = workspace();
+    await reconcile(client, file(), options());
+    state.skills["bot-1"]!["missing-notes"] = { text: "---\nname: missing-notes\ndescription: Gone.\n---\nBody\n", enabled: true };
+    const broken = failingSkillDetail(client, { "missing-notes": 404 });
+    const dir = mkdtempSync(join(tmpdir(), "omb-team-export-readonly-manifest-"));
+    const out = join(dir, "team.yaml");
+    const manifestPath = `${out}.manifest.json`;
+    try {
+      await teamExportVerb(exportContext(client, out));
+      const beforeContent = readFileSync(out, "utf8");
+      const beforeManifest = readFileSync(manifestPath, "utf8");
+      chmodSync(manifestPath, 0o444);
+
+      await expect(teamExportVerb(exportContext(broken, out))).rejects.toThrow();
+
+      expect(readFileSync(out, "utf8")).toBe(beforeContent);
+      expect(readFileSync(manifestPath, "utf8")).toBe(beforeManifest);
+      expect(JSON.parse(beforeManifest)).toEqual({ version: 1, status: "complete", skipped: [] });
+    } finally {
+      if (existsSync(manifestPath)) chmodSync(manifestPath, 0o644);
       await removeTempDir(dir);
     }
   });

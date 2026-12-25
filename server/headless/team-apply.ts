@@ -1,6 +1,6 @@
 // Not atomic: a refused step stops the run, says what was already done, and exits 1; running it again carries on.
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, resolve } from "node:path";
 
 import { stringify as stringifyYaml } from "yaml";
@@ -528,8 +528,28 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const serialized = /\.json$/i.test(out)
     ? `${JSON.stringify(document, null, 2)}\n`
     : `# Written by openmausbot team export on ${new Date().toISOString().slice(0, 10)}.\n# Engine keys are placeholders (SET_ME): set them before applying this elsewhere.\n${stringifyYaml(document, { lineWidth: 0 })}`;
-  writeFileSync(filePath, serialized);
-  writeFileSync(manifestPath, `${JSON.stringify({ version: 1, status, skipped }, null, 2)}\n`);
+  const manifestBody = `${JSON.stringify({ version: 1, status, skipped }, null, 2)}\n`;
+  const tmpSuffix = `.tmp-${process.pid}-${Date.now()}`;
+  const teamTmp = `${filePath}${tmpSuffix}`;
+  const manifestTmp = `${manifestPath}${tmpSuffix}`;
+  for (const target of [filePath, manifestPath]) {
+    try {
+      accessSync(target, constants.W_OK);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  try {
+    writeFileSync(teamTmp, serialized);
+    writeFileSync(manifestTmp, manifestBody);
+    // Replace the manifest first so an old "complete" status never survives a failed backup update.
+    renameSync(manifestTmp, manifestPath);
+    renameSync(teamTmp, filePath);
+  } catch (error) {
+    rmSync(teamTmp, { force: true });
+    rmSync(manifestTmp, { force: true });
+    throw error;
+  }
   return {
     result: { ok: true, file: filePath, manifest: manifestPath, status, teams: teamEntries.length, bots: botEntries.length, rooms: roomEntries.length, routines: routineEntries.length, skills, engines: Object.keys(engines), skipped, redacted },
     exitCode: EXIT.done,
