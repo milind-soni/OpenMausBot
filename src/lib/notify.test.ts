@@ -10,6 +10,7 @@ vi.mock("./notification-preferences", () => ({
 import { setLocale } from "./i18n";
 import {
   buildNotificationOptions,
+  personOfNotice,
   requestNotificationPermission,
   setNotificationPlace,
   showDirectNotification,
@@ -222,7 +223,7 @@ describe("on the desktop app, where main shows the banner so its click outlives 
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   function installBridge(answer: () => Promise<boolean>) {
     const installed = installNotification("granted");
-    const show = vi.fn(answer);
+    const show = vi.fn((_note: { botId: string; threadId: string }) => answer());
     vi.stubGlobal("window", { focus: vi.fn(), ogb: { desktopNotifications: { show } } });
     return { ...installed, show };
   }
@@ -235,6 +236,28 @@ describe("on the desktop app, where main shows the banner so its click outlives 
       title: frame.title, body: frame.body, tag: "openmausbot:bot-1", silent: false, picture: "/api/attachments/face.png", botId: "bot-1", threadId: "thread-1",
     });
     expect(notices).toHaveLength(0);
+  });
+
+  it("asks main for a colleague's message too, and knows them again from the two ids main hands back", async () => {
+    const { notices, show } = installBridge(async () => true);
+    showDirectNotification({ email: "zoë.o'neil+work@acme.test", name: "Zoë", pictureUrl: "/face.png" }, "Hi", false, vi.fn());
+    await flush();
+    expect(notices).toHaveLength(0);
+    const { botId, threadId, ...note } = show.mock.calls[0][0];
+    expect(note).toEqual({ title: "Zoë", body: "Hi", tag: "openmausbot:direct:zoë.o'neil+work@acme.test", silent: false, picture: "/face.png" });
+    expect(`${botId}${threadId}`).toMatch(/^[\w-]{1,128}$/);
+    expect(personOfNotice({ botId, threadId })).toBe("zoë.o'neil+work@acme.test");
+    expect(personOfNotice({ botId: "bot-1", threadId })).toBeNull();
+    expect(personOfNotice({ botId, threadId: "not base64url!" })).toBeNull();
+  });
+
+  it("shows a colleague's message itself when main shows nothing", async () => {
+    const { notices } = installBridge(async () => false);
+    const open = vi.fn();
+    showDirectNotification({ email: "cara@acme.test", name: "Cara" }, "Hi", false, open);
+    await flush();
+    notices[0]!.onclick!();
+    expect(open).toHaveBeenCalledOnce();
   });
 
   it("offers the translated denial only on the original approval banner", () => {
