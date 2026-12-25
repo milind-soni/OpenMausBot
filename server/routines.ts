@@ -24,7 +24,7 @@ import {
   routineFailure, supersededBy,
 } from "./routine-execution.ts";
 import {
-  dispatchRefusal, engineFacts, nextScheduledRun, recoverRun, requeueOnce, startPrompt, type RefusedRunLine, type RoutineAlert, type RoutineFailureFacts, type RoutineOwnerMark, type RoutineOwnerNotice,
+  dispatchRefusal, engineFacts, nextScheduledRun, recoverRun, requeueOnce, roomGoalAwaitsPerson, startPrompt, type RefusedRunLine, type RoutineAlert, type RoutineFailureFacts, type RoutineOwnerMark, type RoutineOwnerNotice,
 } from "./routine-recovery.ts";
 import { openAsk, settleAsk, waitingFor, type RoutineRunAsk } from "./routine-waits.ts";
 import { failsLikeLastOutcome, outcomesNewestFirst } from "./routine-outcomes.ts"; import { createRunGate, type RunPreparation } from "./routine-run-gate.ts";
@@ -139,7 +139,7 @@ export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark, WakeRetr
   workedMs?: number;
   triggerSource?: RoutineRunTrigger;
   /** "app": a connected-app event started it; "wait": a wait's follow-up did (its triggerSource stays "webhook", an outside event). sameConversation: its trigger keeps one conversation (routine-same-conversation.ts). */
-  eventSource?: "app" | "wait"; /** Security invariant: harness-set only, on the follow-up of a wait a person's own turn set (waits.ts setBy): that run is theirs, not an outside event's. */ waitSetBy?: "owner" | "person"; /** Security invariant: harness-set only, on the follow-up of a wait set by a turn that could use the person's lent computer on their own server (waits.ts lends). */ waitLends?: true; sameConversation?: true; /** A person's own "Run now" test of its webhook started it: a usage cap treats it as a run started by hand. */ byPerson?: true;
+  eventSource?: "app" | "wait"; /** Security invariant: harness-set only, on the follow-up of a wait a person's own turn set (waits.ts setBy): that run is theirs, not an outside event's. */ waitSetBy?: "owner" | "person"; /** Security invariant: harness-set only, on the follow-up of a wait set by a turn that could use the person's lent computer on their own server (waits.ts lends). */ waitLends?: true; sameConversation?: true; /** A person's own "Run now" test of its webhook started it: a usage cap treats it as a run started by hand. */ byPerson?: true; /** Security invariant: harness-set only, when the webhook that started it carried instructions the person set up (webhooks.ts webhookRunNote), so the work it hands on is theirs too (outside-lineage.ts routineRunOrigin). */ ownInstructions?: true;
   webhookId?: string;
   deliveryId?: string;
   sourceThreadId?: string; computer?: RoutineComputer;
@@ -310,8 +310,10 @@ export class RoutineManager {
       startupLaunchId: this.startupLaunchId, noStartOffsChecked: this.noStartOffsChecked, oneConversationDefaulted: this.oneConversationDefaulted } = read);
     this.disk.loaded(read.text);
     const cut = settleRestored(this.routines, this.runs, this.ledger.restoredThrough, this.now(), (routine, past) => this.advancePastOccurrence(routine, past, past)).map(cloneRun); this.ledger.restoredThrough = null; for (const run of read.spentArgs) cut.push(cloneRun(run));
+    const undatedWaits = this.runs.filter((run) => run.status === "waiting" && roomGoalAwaitsPerson(run) && run.waitingSince === undefined);
+    for (const run of undatedWaits) this.wait(run, run.attention);
     let restarts = 0;
-    for (const run of this.runs.filter((candidate) => candidate.status === "running" || candidate.status === "waiting")) {
+    for (const run of this.runs.filter((candidate) => (candidate.status === "running" || candidate.status === "waiting") && !roomGoalAwaitsPerson(candidate))) {
       const turnRan = run.status === "running"; settleAsk(run, undefined, this.now());
       if (run.threadId && run.target === "bot" && this.options.hasPendingDelegations?.(run.threadId) === true) {
         this.wait(run, ROUTINE_HANDOFF_WAIT);
@@ -327,7 +329,7 @@ export class RoutineManager {
     const back = look ? turnBackOn(this.routines, this.runs, this.holds[0], this.now(), (schedule, now) => initialOccurrence(schedule, now)) : [];
     // The look is noted with the next save: reading a file in which nothing changes writes nothing.
     if (look) { this.noStartOffsChecked = true; this.turnedBackOn = back.filter((routine) => routine.enabled); } this.ledger.observe(this.routines, this.runs.map(occurrenceRow), false)();
-    const flip = !this.oneConversationDefaulted && this.options.moveFrozen?.() !== true, kept = flip ? turnOnOneConversation(this.routines) : 0; if (flip) this.oneConversationDefaulted = true; if (cut.length > 0 || back.length > 0 || kept > 0) this.saveLater();
+    const flip = !this.oneConversationDefaulted && this.options.moveFrozen?.() !== true, kept = flip ? turnOnOneConversation(this.routines) : 0; if (flip) this.oneConversationDefaulted = true; if (cut.length > 0 || back.length > 0 || kept > 0 || undatedWaits.length > 0) this.saveLater();
     for (const run of cut) {
       if (run.threadId) this.options.onRunCut?.(run);
       this.notifyRunChanged(run);
@@ -721,7 +723,7 @@ export class RoutineManager {
 
   enqueueWebhook(input: {
     webhookId: string; webhookName: string; prompt: string; botId: string; runOn: RoutineRunOn; deliveryId: string; receivedAt: number;
-    eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person"; waitLends?: boolean; sameConversation?: boolean; byPerson?: boolean;
+    eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person"; waitLends?: boolean; sameConversation?: boolean; byPerson?: boolean; ownInstructions?: boolean;
     /** Where the run reports, instead of the event's own results chat. */
     resultsThreadId?: string;
   }): { id: string } {
@@ -735,7 +737,7 @@ export class RoutineManager {
       id: randomUUID(), routineId: input.webhookId, routineName: input.webhookName, prompt: input.prompt, target: "bot",
       botId: input.botId, runOn: input.runOn, scheduledFor: input.receivedAt, status: "queued", manual: false,
       triggerSource: "webhook", webhookId: input.webhookId, deliveryId: input.deliveryId, attachments: [], createdAt: this.now(),
-      resultsThreadId: input.resultsThreadId ?? this.options.eventResultsThread?.(input), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.eventSource === "wait" && input.waitSetBy ? { waitSetBy: input.waitSetBy } : {}), ...(input.eventSource === "wait" && input.waitLends ? { waitLends: true as const } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}),
+      resultsThreadId: input.resultsThreadId ?? this.options.eventResultsThread?.(input), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.eventSource === "wait" && input.waitSetBy ? { waitSetBy: input.waitSetBy } : {}), ...(input.eventSource === "wait" && input.waitLends ? { waitLends: true as const } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}), ...(input.ownInstructions ? { ownInstructions: true as const } : {}),
     };
     this.commitEvent(run, input.deliveryId, () => { this.runs.push(run); });
     return cloneRun(run);
@@ -1267,13 +1269,9 @@ export class RoutineManager {
       this.saveLater(); this.emitRun(run); return cloneRun(run);
     }
     // A room goal's orchestrator owns its result (finishGoalRun); a member's completion is intermediate.
-    if (
-      run.target === "room-goal" &&
-      (
-        run.goalStatus === "needs-input" || run.goalStatus === "paused" ||
-        event.type === "turn.completed" || (event.type === "item.completed" && event.itemType === "assistant_text")
-      )
-    ) return null;
+    if (roomGoalAwaitsPerson(run)) return null;
+    if (run.target === "room-goal" && (event.type === "turn.completed" ||
+        (event.type === "item.completed" && event.itemType === "assistant_text"))) return null;
     if (event.type === "turn.started") {
       this.clock.work(run, this.now());
     } else if (event.type === "request.opened") {

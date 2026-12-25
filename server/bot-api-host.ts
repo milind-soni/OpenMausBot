@@ -9,6 +9,7 @@
 // thread is fenced like any other API thread, and the key can't go on in it.
 import { z } from "zod";
 import { DATA_DIR } from "./config.ts";
+import { runFailure } from "./platform/failure.ts";
 import { createPlatformHost } from "./platform/host.ts";
 import { registerTenantSources } from "./license-tenants.ts";
 import { PlatformError, refuse } from "./platform/actions.ts";
@@ -446,7 +447,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       if (pendingCard(segment)) return { status: "operator_required" };
       if (deps.threadBusy(botId, thread) && lines.findLast(line => line.role === "user")?.id === messageId) return { status: "running" };
       const reply = replyText(segment);
-      return reply ? { status: "completed", reply } : { status: "failed" };
+      return reply ? { status: "completed", reply } : { status: "failed", failure: runFailure(segment) };
     },
     async cancel(botId, thread, messageId) {
       if (!deps.stopPlatformTurn || deps.store.messagesFor(thread).findLast(line => line.role === "user")?.id !== messageId) {

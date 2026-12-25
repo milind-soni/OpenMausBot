@@ -101,6 +101,11 @@ force, and issued after it (a company name corrected on it is fine). Then
 the server compares the renewal with the installed keys and saves the
 winning licence in `license.last-good`. Renewal never writes to
 `license.key`, so a concurrent manual installation remains intact.
+After the first renewal, the current licence is in `license.last-good`, and
+`license.key` still holds the one first installed. Back up or move both
+files. If `license.last-good` is lost, download the licence again from your
+MausBot account and install it as `license.key`.
+A save that fails is tried again at every re-read.
 Nothing here removes the licence
 in force or makes it expire sooner, and no failure of the request can stop
 the server. Each change of outcome is logged once.
@@ -131,7 +136,8 @@ one is answered "nothing newer" after it expires.
 ```
 
 `GET /api/license`, for the owner or an admin only, reports the licence for
-Settings: `valid`, `source` (`file`, `env` or `last-good`), `customer`, `plan`, `seats`,
+Settings: `valid`, `source` (`file`, `env` or `last-good`), `renewed` (only
+when the `last-good` copy is an automatic renewal), `customer`, `plan`, `seats`,
 `tenants`, `features`, `expiresAt`, `expiresInDays`, `graceEndsAt`, `graceDaysLeft`
 (once expired: whole days until the features stop, 0 after) and `notice`. It
 never includes the key. `tenantsUsed` is how many tenants have an installation.
@@ -143,8 +149,12 @@ or `off`) and `refreshDetail` (the refusal's reason, or why it failed).
 session's `/api/edition` leaves out `expiresInDays`, `graceEndsAt` and the
 notice. From 30 days
 before it, the server logs a warning at startup and admins see a banner in
-Settings. After the expiry date the features keep working for a 14-day grace
-period (or the licence's shorter `graceDays`, see Automatic renewal), with the
+Settings. While a licence renews itself on time, neither appears. They come
+back when the issuer answers `blocked`, when it has nothing newer although the
+next payment was due (3 days before a paid licence expires, or when a trial
+expires), when no renewed licence has arrived a day after that for any other
+reason, or when the renewed licence can't be saved. After the expiry date the
+features keep working for a 14-day grace period (or the licence's shorter `graceDays`, see Automatic renewal), with the
 notice above and a banner saying until when; then they stop,
 without a restart. The key format and its signature check do not change: the
 layer simply accepts a key that expired less than the grace period ago.

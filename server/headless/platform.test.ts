@@ -20,6 +20,8 @@ let calls: string[];
 /** What the platform route answers instead of issuing keys. */
 let refuse: { status: number; body: Record<string, unknown> } | null;
 let engineReady: boolean;
+/** The Grok engine's state here; null when this server does not have it. */
+let grok: Record<string, unknown> | null;
 /** The Bot API cannot be switched off (a tenant installation holds it). */
 let stuckOn: boolean;
 const KEYS = { key: "omp_backend-test", workerKey: "omw_worker-test", monitorKey: "ommon_monitor-test" };
@@ -41,7 +43,8 @@ beforeAll(async () => {
       return send(200, { bots: [...bots.values()].map((bot) => ({ id: bot.id, modelSelection: { instanceId: bot.instanceId, model: "m" } })) });
     }
     if (req.method === "GET" && req.url === "/api/instances") {
-      return send(200, { instances: [{ instanceId: "claude", snapshot: engineReady ? { state: "available", authenticated: true } : { state: "unavailable", reason: "`claude` isn't installed" } }] });
+      return send(200, { instances: [{ instanceId: "claude", snapshot: engineReady ? { state: "available", authenticated: true } : { state: "unavailable", reason: "`claude` isn't installed" } },
+        ...(grok ? [{ instanceId: "grokBuild", snapshot: grok }] : [])] });
     }
     const match = /^\/api\/bots\/([\w-]+)(\/bot-api(\/platform)?)?$/.exec(req.url ?? "");
     const bot = match ? bots.get(match[1]!) : undefined;
@@ -68,6 +71,7 @@ beforeEach(() => {
   calls = [];
   refuse = null;
   engineReady = true;
+  grok = null;
   stuckOn = false;
 });
 afterAll(async () => {
@@ -129,6 +133,16 @@ describe("platform", () => {
     expect(made.all).not.toContain("set-model");
     expect(bots.size).toBe(0);
     expect(calls.some((call) => call.includes('"enabled":true'))).toBe(false);
+  });
+
+  it("never gives a missing sign-in or install as the reason for an engine that can't take platform calls anyway", async () => {
+    for (const state of [{ state: "available", authenticated: false }, { state: "unavailable", reason: "`grok` isn't installed" }, { state: "available", authenticated: true }]) {
+      grok = state;
+      const made = await run(["platform", "provision", "grok-sales", "--tenant", "north", "--name", "Gina", "--model", "grokBuild/grok-build", "--out", keysFile("k.json")]);
+      expect(made.code).toBe(5);
+      expect(made.all).toContain("grok-sales cannot be installed: its engine, grokBuild, can't take platform calls");
+      expect(made.all).not.toMatch(/not signed in|isn't installed|not ready/);
+    }
   });
 
   it("warns when the bot's engine is not set up, since its calls fail until it is", async () => {
@@ -210,12 +224,16 @@ describe("platform keys and refusals", () => {
     refuse = { status: 403, body: { error: "tenant_licence_required", limit: 1, used: 1 } };
     const free = await run(["platform", "provision", "south-sales", "--tenant", "south", "--name", "Sam", "--out", keysFile("s.json")]);
     expect(free.code).toBe(5);
-    expect(free.all).toContain("error: this server allows one tenant without a licence, and it has one");
-    expect(free.all).toContain("hint: to add another tenant, add a licence key that allows more");
+    expect(free.all).toContain("error: this server allows one tenant without an SDK licence, and it has one");
+    expect(free.all).toContain("hint: for more, get the MausBot SDK plan (https://mausbot.com/enterprise). If you have it, its licence is missing or out of date here: https://docs.openmausbot.com/docs/self-hosting/sdk-setup");
     expect(bots.size).toBe(0);
+    refuse = { status: 403, body: { error: "tenant_licence_required", limit: 1, used: 5 } };
+    const lapsed = await run(["platform", "provision", "south-sales", "--tenant", "south", "--name", "Sam", "--out", keysFile("s.json")]);
+    expect(lapsed.all).toContain("error: this server allows one tenant without an SDK licence, and it has 5");
     refuse = { status: 403, body: { error: "tenant_limit", limit: 25, used: 25 } };
     const full = await run(["platform", "provision", "south-sales", "--tenant", "south", "--name", "Sam", "--out", keysFile("s.json")]);
     expect(full.all).toContain("error: this server's licence allows 25 tenants, and 25 already have installations");
+    expect(full.all).toContain("hint: remove a tenant's installations, or ask us for a licence that allows more: https://mausbot.com/enterprise");
   });
 
   it("never deletes a bot whose Bot API could not be switched off again, and says it is left", async () => {
@@ -244,6 +262,11 @@ describe("platform keys and refusals", () => {
     expect(json.code, json.all).toBe(0);
     expect(json.out).toEqual([]);
     expect(JSON.parse(json.err.join("\n"))).toMatchObject({ ok: true, keys: "stdout" });
+    // It cannot know where its standard output ends up, so it does not say.
+    const words = await run(["platform", "rotate", "north-sales", "--tenant", "north", "--out", "-"]);
+    expect(words.out).toEqual([]);
+    expect(words.err).toEqual(["New keys for north-sales, tenant north: the old ones no longer work.",
+      "Installation inst-1 at https://maus.example.test/hooks/platform/v1/north-sales"]);
     const quiet = await run(["platform", "rotate", "north-sales", "--tenant", "north", "--out", "-", "--quiet"]);
     expect(quiet.code).toBe(0);
     expect(quiet.err).toEqual([]);

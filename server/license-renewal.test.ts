@@ -1,12 +1,12 @@
 // Core's side of automatic licence renewal (license-renewal.ts) with a stand-in layer: where it starts, what it writes, and
 // the grace rule, in every combination. The real layer's asking is enterprise/server/renewal.test.ts.
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { entitled, graceDaysInForce, licenseState, loadEnterpriseLayer } from "./enterprise.ts";
+import { entitled, graceDaysInForce, licenseState, loadEnterpriseLayer, refreshLicense } from "./enterprise.ts";
 import { graceDaysAllowed, renewalTurnedOff } from "./license-renewal.ts";
 
 const DAY = 24 * 60 * 60_000;
@@ -26,10 +26,10 @@ const temp = (prefix: string) => { const dir = mkdtempSync(join(tmpdir(), prefix
 function fakeLayer(withRenewal = true): string {
   const dir = temp("omb-renewal-layer-");
   mkdirSync(join(dir, "server"));
-  writeFileSync(join(dir, "server", "index.js"), `export function register({ licenseKey, graceDays }) {
+  writeFileSync(join(dir, "server", "index.js"), `export function register({ licenseKey, graceDays, now = Date.now() }) {
     if (!licenseKey.startsWith("lic:")) throw new Error("OMB_LICENSE_KEY signature does not match any OpenMausBot signing key");
     const claims = JSON.parse(licenseKey.slice(4));
-    if (claims.expiresAt && Date.now() >= Date.parse(claims.expiresAt) + graceDays * 86400000) throw new Error("OMB_LICENSE_KEY expired on " + claims.expiresAt);
+    if (claims.expiresAt && now >= Date.parse(claims.expiresAt) + graceDays * 86400000) throw new Error("OMB_LICENSE_KEY expired on " + claims.expiresAt);
     return claims;
   }
   ${withRenewal ? `export function startLicenseRenewal(options) {
@@ -85,7 +85,6 @@ describe("where automatic renewal runs", () => {
     await loadEnterpriseLayer({ dir: fakeLayer(), dataDir: data, serverInstall: true, env: {} });
     expect(fake().started).toBe(0);
     writeFileSync(join(data, "license.key"), licence());
-    const { refreshLicense } = await import("./enterprise.ts");
     await refreshLicense(() => {});
     expect(fake().started).toBe(1);
   });
@@ -112,6 +111,129 @@ describe("what renewal hands core", () => {
     expect(readFileSync(join(data, "license.renewal"), "utf8").trim()).toBe('{"lastAttemptAt":1}');
     await fake().options!.saveState('{"lastAttemptAt":1}');
     expect(await fake().options!.loadState()).toBe('{"lastAttemptAt":1}');
+  });
+});
+
+describe("a renewed licence whose save failed", () => {
+  const renewed = licence({ issued: "2027-02-01", expiresAt: "2027-03-07", iat: 2 });
+  const kept = () => readFileSync(join(data, "license.last-good"), "utf8").trim();
+  /** A folder where the temporary file goes: the save fails on every system, and for root too. */
+  const blocker = () => join(data, `license.last-good.${process.pid}.tmp`);
+  const restart = async () => {
+    await loadEnterpriseLayer({ dir: join(tmpdir(), "omb-enterprise-absent"), licenseKey: undefined });
+    await loadEnterpriseLayer({ dir: fakeLayer(), dataDir: data, env: {} });
+  };
+  const log = vi.fn<(line: string) => void>();
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(async () => {
+    log.mockReset();
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    writeFileSync(join(data, "license.key"), licence());
+    await loadEnterpriseLayer({ dir: fakeLayer(), dataDir: data, env: {} });
+    mkdirSync(blocker());
+    // In force at once, but not taken: license.last-good still holds the old one.
+    expect(await fake().options!.accept(renewed, licence())).toBe(false);
+    expect(licenseState()).toMatchObject({ valid: true, expiresAt: "2027-03-07" });
+    expect(kept()).toBe(licence());
+  });
+  afterEach(() => warn.mockRestore());
+
+  it("is saved by a later re-read, so a restart after the old licence's grace still finds it", async () => {
+    // Still failing: said once, not at every re-read.
+    await refreshLicense(log);
+    await refreshLicense(log);
+    expect(log.mock.calls.filter(([line]) => line.startsWith("could not keep a copy")).length).toBeLessThanOrEqual(1);
+    expect(kept()).toBe(licence());
+    rmSync(blocker(), { recursive: true });
+    await refreshLicense(log);
+    vi.setSystemTime(E + 20 * DAY);
+    await restart();
+    expect(licenseState()).toMatchObject({ valid: true, expiresAt: "2027-03-07", source: "last-good" });
+    expect(entitled("whitelabel")).toBe(true);
+    expect(fake().options!.licence()).toBe(renewed);
+    expect(kept()).toBe(renewed);
+    expect(readFileSync(join(data, "license.key"), "utf8").trim()).toBe(licence());
+  });
+  it("gives way to a newer licence installed by hand before the retry", async () => {
+    rmSync(blocker(), { recursive: true });
+    const byHand = licence({ issued: "2027-02-02", expiresAt: "2027-06-01", iat: 3 });
+    writeFileSync(join(data, "license.key"), byHand);
+    await refreshLicense(log);
+    await refreshLicense(log);
+    expect(licenseState()).toMatchObject({ expiresAt: "2027-06-01", source: "file" });
+    expect(kept()).toBe(byHand);
+  });
+  it("is not saved once it has stopped: the issuer answered after its expiry that there is nothing newer, or that it is blocked", async () => {
+    rmSync(blocker(), { recursive: true });
+    const expiry = at("2027-03-07T00:00:00Z");
+    fake().status = answered(expiry + 60_000);
+    vi.setSystemTime(expiry + 2 * 60_000);
+    expect(entitled("whitelabel")).toBe(false);
+    await refreshLicense(log);
+    expect(entitled("whitelabel")).toBe(false);
+    expect(kept()).toBe(licence());
+    await restart();
+    expect(licenseState()).toMatchObject({ valid: false });
+  });
+});
+
+describe("what a server that renews itself says", () => {
+  const renewed = licence({ issued: "2027-02-01", expiresAt: "2027-03-07", iat: 2 });
+  const start = async (file: string | null, env: { licenseKey?: string } = {}) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    if (file === null) rmSync(join(data, "license.key"), { force: true });
+    else writeFileSync(join(data, "license.key"), file);
+    writeFileSync(join(data, "license.last-good"), renewed);
+    try {
+      await loadEnterpriseLayer({ dir: fakeLayer(), dataDir: data, env: {}, ...env });
+      await refreshLicense((line) => console.warn(line));
+      expect(licenseState()).toMatchObject({ valid: true, source: "last-good", expiresAt: "2027-03-07" });
+      return warn.mock.calls.map(([line]) => String(line));
+    } finally { warn.mockRestore(); }
+  };
+
+  it("nothing about license.key while it holds the licence first installed: valid, in its grace, or long expired", async () => {
+    for (const now of ["2027-02-02T00:00:00Z", "2027-02-10T00:00:00Z", "2027-03-01T00:00:00Z"]) {
+      vi.setSystemTime(at(now));
+      expect(await start(licence()), now).toEqual([]);
+      expect(licenseState().renewed, now).toBe(true);
+    }
+    // Installed in the environment instead: the same.
+    expect(await start(null, { licenseKey: licence() })).toEqual([]);
+    expect(licenseState().renewed).toBe(true);
+  });
+  it("still warns when the kept copy stands in for a broken file, another subscription's, or one that does not renew itself", async () => {
+    vi.setSystemTime(at("2027-03-01T00:00:00Z"));
+    for (const [file, why] of [["half a licence", "signature does not match"], [licence({ sub: "sub_2" }), "expired on"], [licence({ refresh: undefined }), "expired on"]] as const) {
+      const lines = await start(file);
+      expect(lines, file).toHaveLength(1);
+      expect(lines[0]).toContain(why);
+      expect(lines[0]).toMatch(/license\.key was refused: .*; using license\.last-good instead$/);
+      expect(licenseState()).not.toHaveProperty("renewed");
+    }
+    // Missing: no line at start, as before, and still shown as the kept copy.
+    await start(null);
+    expect(licenseState()).not.toHaveProperty("renewed");
+  });
+  it("warns when license.last-good loses the renewed licence while the server runs", async () => {
+    await start(licence());
+    rmSync(join(data, "license.last-good"));
+    const lines: string[] = [];
+    await refreshLicense((line) => lines.push(line));
+    await refreshLicense((line) => lines.push(line));
+    expect(lines).toEqual([`${join(data, "license.last-good")} no longer holds the renewed licence; keeping the licence in force until it expires`]);
+  });
+});
+
+describe("a licence removed by hand", () => {
+  it("is not written back by a re-read before the restart", async () => {
+    writeFileSync(join(data, "license.key"), licence());
+    await loadEnterpriseLayer({ dir: fakeLayer(), dataDir: data, env: {} });
+    expect(await fake().options!.accept(licence({ issued: "2027-02-01", expiresAt: "2027-03-07", iat: 2 }), licence())).toBe(true);
+    for (const name of ["license.key", "license.last-good"]) rmSync(join(data, name));
+    await refreshLicense(() => {});
+    expect(licenseState()).toMatchObject({ valid: true });
+    for (const name of ["license.key", "license.last-good"]) expect(existsSync(join(data, name)), name).toBe(false);
   });
 });
 

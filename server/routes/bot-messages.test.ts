@@ -18,7 +18,7 @@ import { askToUseYourComputer, resolveYourComputerAsk, YourComputerDeclined } fr
 import { liveDenialMessage } from "../request-card.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { acceptedSendMatch, directSendKey, sendFingerprint, SendSequencer } from "../send-idempotency.ts";
-import { _queuedCount, cancelSteeredMessage, drainSteeredMessages, queuedSteeredMessage, queuedSteerSnapshot, queueSteeredMessage } from "../steer-queue.ts";
+import { _queuedCount, cancelSteeredMessage, drainSteeredMessages, queuedSteeredMessage, queuedSteerSnapshot, queueSteeredMessage, STEER_HOLD_MS } from "../steer-queue.ts";
 import { Store, type Message } from "../store.ts";
 import { sendingSession } from "../sending-sessions.ts";
 import { ownersLine, ownWindowLine, settingsSessionLine } from "../own-window-sends.ts";
@@ -292,6 +292,79 @@ describe("steering the held bot queue", () => {
     expect(await steerQueued(queued.id)).toMatchObject({ status: 200, body: { steered: true, queueIds: [queued.id, next.id] } });
     expect(steer).toHaveBeenCalledExactlyOnceWith(threadId, "one addition\n\nanother");
     expect(clearUnattended).toHaveBeenCalledExactlyOnceWith(threadId);
+  });
+});
+
+describe("steering beside a queued command", () => {
+  it.each(["refused", "steered"] as const)("keeps the order they were sent in when the turn ends while the steer is on its way (%s)", async (outcome) => {
+    const ran: string[] = [];
+    const drain = () => drainSteeredMessages(f.store, (_botId, threadId, prompt) => {
+      ran.push(prompt);
+      f.store.setTaskActivity(f.bot.id, threadId, "working");
+    });
+    const f: Awaited<ReturnType<typeof fixture>> = await fixture({
+      liveTurn: () => "turn",
+      pendingComputerSelection: () => false,
+      engineSteersImages: () => false,
+      handoffs: { current: () => undefined, steered: vi.fn() },
+      clearUnattended: vi.fn(),
+      drainQueuedSends: () => drain(),
+      runningTurnInstance: () => ({ instanceId: "claude", adapter: { capabilities: { queueing: true, agentsMcp: true }, steer: async () => {
+        f.store.setTaskActivity(f.bot.id, f.threadId, "idle");
+        drain();
+        return outcome;
+      } } }),
+    });
+    f.store.setTaskActivity(f.bot.id, f.threadId, "working");
+    const ordinary = queueSteeredMessage(f.bot.id, f.threadId, "use euros");
+    const command = queueSteeredMessage(f.bot.id, f.threadId, "/swarm two shops");
+    try {
+      await f.steerQueued(ordinary.id);
+      expect(ran).toEqual([outcome === "refused" ? "use euros" : "/swarm two shops"]);
+      expect(_queuedCount(f.threadId)).toBe(outcome === "refused" ? 1 : 0);
+    } finally {
+      cancelSteeredMessage(f.bot.id, command.id, f.threadId);
+    }
+  });
+
+  it("runs the command that waits when the engine never answers the steer", async () => {
+    const ran: string[] = [];
+    let answer!: (outcome: "steered") => void, sent!: () => void;
+    const steering = new Promise<void>((resolve) => { sent = resolve; });
+    const drain = () => drainSteeredMessages(f.store, (_botId, threadId, prompt) => {
+      ran.push(prompt);
+      f.store.setTaskActivity(f.bot.id, threadId, "working");
+    });
+    const f: Awaited<ReturnType<typeof fixture>> = await fixture({
+      liveTurn: () => "turn",
+      pendingComputerSelection: () => false,
+      engineSteersImages: () => false,
+      handoffs: { current: () => undefined, steered: vi.fn() },
+      clearUnattended: vi.fn(),
+      drainQueuedSends: () => drain(),
+      runningTurnInstance: () => ({ instanceId: "claude", adapter: { capabilities: { queueing: true, agentsMcp: true }, steer: () => {
+        sent();
+        return new Promise((resolve) => { answer = resolve; });
+      } } }),
+    });
+    f.store.setTaskActivity(f.bot.id, f.threadId, "working");
+    const ordinary = queueSteeredMessage(f.bot.id, f.threadId, "use euros");
+    const command = queueSteeredMessage(f.bot.id, f.threadId, "/swarm two shops");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const reply = f.steerQueued(ordinary.id);
+      await steering;
+      f.store.setTaskActivity(f.bot.id, f.threadId, "idle");
+      drain();
+      expect(ran).toEqual([]);
+      vi.advanceTimersByTime(STEER_HOLD_MS);
+      expect(ran).toEqual(["/swarm two shops"]);
+      answer("steered");
+      await reply;
+    } finally {
+      vi.useRealTimers();
+      cancelSteeredMessage(f.bot.id, command.id, f.threadId);
+    }
   });
 });
 

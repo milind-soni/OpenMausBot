@@ -1,0 +1,111 @@
+---
+title: Start from an event
+description: Run a bot when an email arrives, a webhook fires, or a script says so.
+---
+
+An automation can wait for something to happen instead of a time: an email from Tom, a new order, a website that stops answering.
+
+## When something happens in an app
+
+[Connect the app](/docs/connected-apps) and let the bot use it. Then ask.
+
+<Prompts>
+<Prompt>When Tom at the Old Mill emails me, draft a reply and show it to me.</Prompt>
+<Prompt>When someone opens a pull request in ada/booking-site, review it.</Prompt>
+</Prompts>
+
+Some apps tell MausBot at once. Others are checked every 15 minutes.
+
+To choose the details yourself, open **Automations** → **New** → **Set it up yourself** → **When something happens in an app**. You can narrow it to one sender, a word in the subject, or a label.
+
+## Wait for one thing
+
+For something that happens once, ask the bot to tell you.
+
+<Prompt>Tell me when Dev has finished the booking form.</Prompt>
+
+It can wait up to seven days for a file, a web page, a program or another bot. No AI runs while it waits.
+
+## When another app sends something
+
+Any app that can send a webhook can start a bot: a shop, a form, a script of your own.
+
+<Steps>
+<Step>
+Open **Automations** → **New** → **Set it up yourself**, pick **When another app sends something**, and press **Continue**.
+</Step>
+<Step>
+Choose the bot, say what it should do with what arrives, and press **Set it up**.
+</Step>
+<Step>
+Press **Copy address** and paste the address into the other app.
+</Step>
+</Steps>
+
+<Shot name="automation-event" alt="The form for a webhook: Nib is chosen, and it should thank the customer for the order" />
+
+Results land in a conversation of their own, named after the automation. To see what arrived, click the automation and open **More** → **Recent calls**. Anyone who has the address can start your bot, so treat it like a password. If it leaks, press **Replace address** there.
+
+On your own computer, the address works only for programs on that computer. For apps on the internet, the bot has to run on [MausBot Cloud](/docs/cloud) or [your own server](/docs/self-hosting).
+
+## Watch a GitHub repository
+
+If GitHub is connected, ask in the chat, as above. For events you can’t get that way, use a recipe. You need admin access to the repository.
+
+<Steps>
+<Step>
+Open **Automations** → **New** → **Use a recipe**, and pick one, such as **Investigate failed workflows**. Enter the repository and press **Create paused draft**, then **Open in Automations**.
+</Step>
+<Step>
+On GitHub, open the repository’s settings, then **Webhooks** → **Add webhook**. Paste the address, set the content type to `application/json`, and select the events named under **More** in MausBot.
+</Step>
+<Step>
+When GitHub’s first call shows under **Recent calls**, switch the automation on.
+</Step>
+</Steps>
+
+## Let a script decide
+
+For a check that usually finds nothing, ask for a script. It runs each time without any AI, and wakes the bot only when there is something to do.
+
+<Prompt to="Dev" face="dev">Every 5 minutes, check our website with a script. Wake up only when it stops answering, and find out why.</Prompt>
+
+The bot writes the script. Unless it has [Full access](/docs/bots/approvals), it shows you the code first. Later, click the automation and press **Show the script**. A script can wake its bot 24 times a day, or as often as you set under **AI runs per day**.
+
+<Accordions>
+<Accordion title="Send from your own code">
+
+```sh
+curl -X POST "PASTE_THE_ADDRESS_HERE" \
+  -H "Content-Type: application/json" \
+  -d '{"order": 1042, "item": "large bowl", "email": "priya@example.com"}'
+```
+
+JSON, form fields and plain text work, up to 256 KB. The answer is `202` at once, and the bot starts after that. Add an `Idempotency-Key` header, and a call sent twice runs once.
+
+</Accordion>
+<Accordion title="Have GitHub sign its calls">
+
+The address you copied looks like `https://…/hooks/wh_abc/SECRET`. Give GitHub `https://…/hooks/wh_abc/github` instead, and put the secret in its **Secret** field. The bot then starts only for calls that GitHub signed.
+
+</Accordion>
+<Accordion title="What a script looks like">
+
+A script is JavaScript. It can fetch web pages, run commands, and use the bot’s browser and connected apps. This one wakes the bot once when a website goes down:
+
+```js
+let up = false;
+try { up = (await fetch('https://example.com')).ok; } catch {}
+if (up || state?.down) return { state: { down: !up } };
+return { state: { down: true }, send: { prompt: 'The website stopped answering.' } };
+```
+
+`state` is what the last check kept. `send` wakes the bot, and `{ done: true }` ends the automation. A check may take 30 seconds. Scripts don’t run on a Team Cloud yet.
+
+</Accordion>
+<Accordion title="If you use your own Composio key">
+
+App events need MausBot’s own app connections. Use a schedule that checks the app, or a webhook.
+
+</Accordion>
+</Accordions>
