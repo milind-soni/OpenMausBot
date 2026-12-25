@@ -165,10 +165,11 @@ describe.each(["conversation", "room"] as const)("a turn in a %s with cards open
     at.set("idle");
     at.set("working");
     at.ask("now");
-    at.settled("earlier");
-    expect(at.activity()).toBe("waiting-on-you");
     at.settled("now");
     expect(at.activity()).toBe("working");
+    at.ask("later");
+    at.settled("earlier");
+    expect(at.activity()).toBe("waiting-on-you");
   });
 
   it("does not wait for a bot with no turn running", () => {
