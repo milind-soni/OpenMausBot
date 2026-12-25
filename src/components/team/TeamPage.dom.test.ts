@@ -77,6 +77,7 @@ const type = (selector: string, text: string) => act(async () => {
   field.dispatchEvent(new Event("input", { bubbles: true }));
 });
 const text = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].map((each) => each.textContent);
+const heir = ({ email }: typeof BOB) => `[data-team-heir="${email}"] input`;
 const writes = () => server.calls.filter((call) => call.method !== "GET");
 
 beforeEach(() => {
@@ -217,11 +218,28 @@ it("hands a person's bots to the one chosen, all at once", async () => {
   await press("[data-team-person-hand]");
   expect((button("Hand over") as HTMLButtonElement).disabled).toBe(true);
   expect(document.querySelector(`[data-team-heir="${BOB.email}"]`)).toBeNull();
-  await press(`[data-team-heir="${DAN.email}"]`);
+  await press(heir(CARA));
+  server.refuse = new Error("offline");
   await press(button("Hand over"));
-  expect(writes()).toEqual([{ method: "PUT", path: "/api/team/reports-to", body: { botIds: ["inbox"], email: DAN.email } }]);
+  expect(one("[data-team-hand-over] [role=alert]").textContent).toContain("Try again");
+  server.refuse = null;
+  await press(heir(DAN));
+  expect(document.querySelector("[data-team-hand-over] [role=alert]"), "trying again would hand them to Cara").toBeNull();
+  await press(button("Hand over"));
+  expect(writes().at(-1)).toEqual({ method: "PUT", path: "/api/team/reports-to", body: { botIds: ["inbox"], email: DAN.email } });
   expect(one('[data-team-bot="inbox"]').textContent).toContain("Dan");
   expect(document.querySelector("[data-team-hand-over]")).toBeNull();
+});
+
+it("offers the people to hand over to as one choice for the keyboard", async () => {
+  await draw();
+  await press(`[data-team-person="${BOB.email}"]`);
+  await press("[data-team-person-hand]");
+  const radios = [...document.querySelectorAll<HTMLInputElement>("[data-team-hand-over] [role=radiogroup] input[type=radio]")];
+  expect(radios.map((radio) => radio.labels![0]!.dataset.teamHeir)).toEqual([OLIVE.email, ADA.email, CARA.email, DAN.email]);
+  expect(new Set(radios.map((radio) => radio.name)).size).toBe(1);
+  await press(heir(ADA));
+  expect(radios.map((radio) => radio.checked)).toEqual([false, true, false, false]);
 });
 
 it("tells two people with one name apart by their address, and nobody else", async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUpRight, Check, Plus } from "lucide-react";
+import { ArrowUpRight, Plus } from "lucide-react";
 
 import { atLeast, type BotAccessLevel, type GrantedLevel } from "../../../shared/bot-access";
 import { openExternalLink, teamAdminPage } from "@/lib/app-links";
@@ -14,6 +14,7 @@ import { choiceItem, FixedLevel, LEVEL, LevelMenu, SHEET_ROW } from "../bot-acce
 import { useBotSharing } from "../bot-access/use-bot-sharing";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
 import { PersonFace } from "../TeamOwner";
+import { RoundCheck } from "./BotChoices";
 import { BotFace } from "./BotFace";
 import { PAGE_SIDE, ROW_LINE, ROW_NAME } from "./look";
 import { Sheet } from "./Sheet";
@@ -129,16 +130,20 @@ function HandOver({ person, bots, team, onBack, onClose }: { person: TeamPerson;
     <Sheet title={person.email === team.me?.email ? t("teamHome.person.handOverYours") : t("teamHome.handOver.title", { name: person.name })} onClose={onBack} action={{ label: t("teamHome.handOver.action"), onPress: give, disabled: !to || saving || !bots.length }} data={{ "data-team-hand-over": person.email }}>
       <p dir="auto" className={cn("mb-4 px-[9px] text-[14px] leading-5 text-ink-tertiary", PAGE_SIDE)}>{bots.map((bot) => bot.name).join(", ")}</p>
       <div role="radiogroup" aria-label={t("teamHome.handOver.to")} className="settings-scroll flex max-h-[min(360px,48vh)] flex-col overflow-y-auto overscroll-contain">
-        {inOrder(team.people).filter((one) => one.email !== person.email).map((one) => (
-          <button key={one.email} type="button" role="radio" aria-checked={to === one.email} data-team-heir={one.email} onClick={() => setTo(one.email)} className={cn(ACTION, to === one.email && "bg-ink/[0.045]")}>
-            <PersonFace person={one} size={36} />
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span dir="auto" title={one.name} className={ROW_NAME}>{one.name}</span>
-              {twinAddress(one, team.people) && <span className={ROW_LINE}>{one.email}</span>}
-            </span>
-            {to === one.email && <Check size={16} aria-hidden="true" className="shrink-0" />}
-          </button>
-        ))}
+        {inOrder(team.people).filter((one) => one.email !== person.email).map((one) => {
+          const address = twinAddress(one, team.people);
+          return (
+            <label key={one.email} data-team-heir={one.email} className={cn(SHEET_ROW, "relative w-full cursor-pointer rounded-xl pe-[9px] hover:bg-ink/[0.045] has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-focus")}>
+              <input type="radio" name="team-heir" value={one.email} checked={to === one.email} onChange={() => { setFailure(null); setTo(one.email); }} className="sr-only scroll-my-6" />
+              <PersonFace person={one} size={36} />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span dir="auto" title={one.name} className={ROW_NAME}>{one.name}</span>
+                {address && <span className={ROW_LINE}>{address}</span>}
+              </span>
+              <RoundCheck checked={to === one.email} />
+            </label>
+          );
+        })}
       </div>
       <FailedLine failure={failure} className="mt-3" />
     </Sheet>
