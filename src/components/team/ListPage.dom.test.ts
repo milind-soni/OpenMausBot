@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
-import { EmptyList, ListRow, useRowFocus } from "./ListPage";
+import { EmptyList, ListPage, ListRow, useRowFocus } from "./ListPage";
 import type { RowMenuItem } from "./RowMenu";
 
 let host: HTMLDivElement, root: Root;
@@ -48,11 +48,30 @@ it("gives a right click the same menu, and closes on Escape", async () => {
   await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   expect(items()).toEqual([]);
 });
+it("reads its line out once something was chosen in its menu, and stays quiet until then", async () => {
+  await draw(row());
+  const live = () => host.querySelector("[title='Made by Bob']")!.getAttribute("aria-live");
+  expect(live()).toBeNull();
+  await press(buttons()[1]);
+  await press(document.activeElement!);
+  expect(live()).toBe("polite");
+});
 it("has no menu button for someone who may do nothing more", async () => {
   await draw(row({ menu: [] }));
   expect(buttons()).toHaveLength(1);
   await press(host.querySelector("[data-list-row] > div")!, "contextmenu");
   expect(items()).toEqual([]);
+});
+
+it("takes the keyboard to its name as it opens, but never out of a dialog", async () => {
+  const page = createElement(ListPage, { key: "page", title: "Automations", children: null }), dialog = createElement("div", { key: "dialog", "aria-modal": true }, createElement("input"));
+  await draw([dialog]);
+  host.querySelector("input")!.focus();
+  await draw([dialog, page]);
+  expect(document.activeElement?.tagName).toBe("INPUT");
+  await draw([]);
+  await draw([page]);
+  expect(document.activeElement).toBe(host.querySelector("h1"));
 });
 
 let leaving: (id: string, next?: string) => void;
