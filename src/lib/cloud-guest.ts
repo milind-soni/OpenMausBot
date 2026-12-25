@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { readSessionState, type SessionState } from "./session";
-import { onSharedSessionForgotten, SESSION_REUSE_MS, sharedSessionRead, type SessionForgotten } from "./session-reuse";
+import { forgetSharedSession, onSharedSessionForgotten, SESSION_REUSE_MS, sharedSessionRead, type SessionForgotten } from "./session-reuse";
 
 let session: Promise<SessionState | null> | null = null;
 const read = (fresh = false) => {
@@ -74,14 +74,10 @@ function applyReactor(state: SessionState | null): void {
 
 /** Re-reads the server's current reactor key and speaker id and syncs subscribers in both directions. */
 export function refreshReactor(fetchImpl?: typeof fetch): Promise<void> {
-  return applyWhenRead(fetchImpl ? readSessionState(fetchImpl) : read());
-}
-
-function applyWhenRead(answer: Promise<SessionState | null>): Promise<void> {
   cancelReadAfterWrite();
   // Only the newest read may apply: an older one still under way must not overwrite it.
   const generation = ++reactorGeneration;
-  const request = answer
+  const request = (fetchImpl ? readSessionState(fetchImpl) : read())
     .catch(() => null)
     .then((state) => { if (generation === reactorGeneration) applyReactor(state); })
     .finally(() => { if (reactorRead === request) reactorRead = null; });
@@ -108,8 +104,9 @@ function reactorKnown(): boolean {
 function subscribeReactor(listener: () => void): () => void {
   reactorListeners.add(listener);
   if (!stopWatchingReactor) {
+    if (missedChanges) forgetSharedSession();
     stopWatchingReactor = onSharedSessionForgotten(sessionForgotten);
-    void applyWhenRead(read(missedChanges));
+    void refreshReactor();
   } else if (!reactorKnown() && !reactorRead && !reactorAfterWrite) void refreshReactor();
   return () => {
     reactorListeners.delete(listener);

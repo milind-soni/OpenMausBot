@@ -96,6 +96,22 @@ describe("how often the page asks who is signed in", () => {
     expect(shown()).toBe("p_ben/p_ben");
   });
 
+  it("and never goes back to an answer asked for before every listener left", async () => {
+    let finishOld!: (response: Response) => void;
+    const live = fetch;
+    vi.stubGlobal("fetch", () => new Promise((resolve) => { finishOld = resolve; }));
+    await act(async () => forgetSharedSession());
+    await show(0);
+    vi.stubGlobal("fetch", live);
+    signedInAs("p_ben");
+    await show(1);
+    await elapse(SESSION_REUSE_MS - 100);
+    await act(async () => finishOld(new Response(JSON.stringify(person("p_ada")))));
+    await elapse(200);
+    await show(2);
+    expect(shown()).toBe("p_ben/p_ben");
+  });
+
   it("when a listener comes back while a read from before the change is still under way", async () => {
     let finishOld!: (response: Response) => void;
     const live = fetch;
