@@ -19,6 +19,8 @@ let proc = null;
 // New for each sidecar launch and held only by main and the sidecar, so a page served from the control port cannot drive it.
 let controlToken = "";
 let lastError = null;
+/** The sidecar died on its own and none has started since: the panel says so instead of "off". */
+let crashed = false;
 let advertisedHostedUrl = null;
 let originTarget = null;
 let lifecycleListener = () => {};
@@ -187,6 +189,7 @@ export function stopCompanion() {
 async function start({ resourcesPath, harnessPort, mutationToken, hostedUrl = null, secretPublicKey = null, log }) {
   if (proc) return companionState();
   lastError = null;
+  crashed = false;
   const resolved = entryPoint(resourcesPath);
   if (!resolved) {
     lastError = app.isPackaged
@@ -271,16 +274,20 @@ async function start({ resourcesPath, harnessPort, mutationToken, hostedUrl = nu
   child.stderr?.on("data", (d) => log?.(`[companion err] ${String(d).trimEnd()}`));
 
   let exited = false;
+  let readyAt = 0;
   child.once("exit", (code) => {
     exited = true;
     if (proc === child) {
       proc = null;
       advertisedHostedUrl = null;
       originTarget = null;
+      const expected = expectedStops.has(child);
+      crashed = !expected;
       lifecycleListener({
         type: "exit",
-        expected: expectedStops.has(child),
+        expected,
         pid: child.pid,
+        uptimeMs: performance.now() - readyAt,
       });
     }
     cleanupOrigin();
@@ -308,7 +315,9 @@ async function start({ resourcesPath, harnessPort, mutationToken, hostedUrl = nu
       }
       const target = { pid: child.pid, socketPath: allocatedOrigin.socketPath };
       if (!(await companionOriginHealth(target))) throw new Error("private origin not ready");
+      if (exited) continue; // it answered and died: a dead process must never count as the running one
       proc = child;
+      readyAt = performance.now();
       advertisedHostedUrl = hostedUrl;
       originTarget = Object.freeze(target);
       return companionState();
@@ -331,6 +340,7 @@ async function stop() {
   advertisedHostedUrl = null;
   originTarget = null;
   lastError = null;
+  crashed = false;
   if (!child) return companionState();
   expectedStops.add(child);
   try {
@@ -383,6 +393,7 @@ export async function companionState() {
       pairing: null,
     };
     if (lastError) state.error = lastError;
+    else if (crashed && anyRouteOn(rest)) state.error = "the companion stopped unexpectedly — check the log";
     return state;
   }
   try {

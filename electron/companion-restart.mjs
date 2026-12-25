@@ -1,35 +1,104 @@
-// An unexpected companion exit (a crash) used to leave the phone link down until the app was
-// restarted by hand. The start at launch already retries a failed start; a crash after a
-// successful start needs the same treatment, with a cap so a crash loop cannot spin forever.
+/**
+ * Starts the phone link again after its companion process died. Each restart waits longer than the one before, and the
+ * wait carries over from crash to crash: a companion that dies soon after every start runs out of attempts instead of
+ * looping at the shortest wait for ever.
+ */
 export const COMPANION_RESTART_DELAYS_MS = Object.freeze([5_000, 15_000, 30_000, 60_000]);
+/** A companion that ran this long before it died was working: the next crash starts at the first delay again. */
+export const COMPANION_HEALTHY_MS = 5 * 60_000;
 
 /**
- * Restarts after each delay while `wanted()` holds; stops as soon as a restart succeeds.
- * `restart` is expected to return the new state or throw; a throw is a failed attempt, not a
- * crash of the supervisor. Resolves once running, out of attempts, or no longer wanted.
+ * `start` resolves with the companion's state (a failed start carries `error`) and throws when a policy refuses it,
+ * which is never retried. `wanted` is asked again right before every start. `down` runs at once on a crash, before
+ * anything else; `restarted` runs after a restart that worked; `settled` runs whenever recovery begins, succeeds or
+ * ends, so what follows from the state (such as keeping the computer awake) can be brought up to date.
  */
-export async function restartCompanionWithBackoff({
-  restart,
+export function createCompanionRecovery({
+  start,
   wanted,
+  down = () => {},
+  restarted = () => {},
+  settled = () => {},
   log = () => {},
   delaysMs = COMPANION_RESTART_DELAYS_MS,
-  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  healthyMs = COMPANION_HEALTHY_MS,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
 }) {
-  for (const [index, delay] of delaysMs.entries()) {
-    log(`companion restart: trying again in ${Math.round(delay / 1000)}s (${index + 1} of ${delaysMs.length})`);
-    await sleep(delay);
+  let used = 0;
+  let timer = null;
+  let attempting = false;
+  /** Changes on every crash and every `cancel()`: a restart still under way from before it is no longer ours. */
+  let owner = 0;
+
+  const release = () => {
+    owner += 1;
+    attempting = false;
+    if (timer) clearTimer(timer);
+    timer = null;
+  };
+
+  const schedule = () => {
     if (!wanted()) {
-      log("companion restart skipped: the companion is no longer wanted");
-      return null;
+      log("companion restart: not needed any more");
+    } else if (used >= delaysMs.length) {
+      log(`companion restart: giving up after ${delaysMs.length} attempts; turn the phone link on again or restart the app`);
+    } else {
+      const delay = delaysMs[used];
+      used += 1;
+      log(`companion restart: trying again in ${Math.round(delay / 1000)}s (${used} of ${delaysMs.length})`);
+      timer = setTimer(() => void attempt(), delay);
     }
+    settled();
+  };
+
+  const attempt = async () => {
+    timer = null;
+    if (!wanted()) {
+      log("companion restart: not needed any more");
+      return settled();
+    }
+    const mine = owner;
+    attempting = true;
+    let state = null;
+    let refused = false;
     try {
-      const state = await restart();
-      log("companion restart: back up");
-      return state;
+      state = await start();
     } catch (error) {
-      log(`companion restart failed: ${error?.message ?? error}`);
+      refused = true;
+      log(`companion restart: not allowed: ${error?.message ?? error}`);
     }
-  }
-  log(`companion restart: giving up after ${delaysMs.length} attempts`);
-  return null;
+    // The person started or stopped the phone link meanwhile, or this companion has already died and been counted.
+    if (mine !== owner) return;
+    attempting = false;
+    if (refused) return settled();
+    if (state?.enabled !== true || state.error) {
+      log(`companion restart failed: ${state?.error ?? "it did not start"}`);
+      return schedule();
+    }
+    log("companion restart: running again");
+    restarted();
+    settled();
+  };
+
+  return {
+    /** A restart is waiting or under way. */
+    get active() {
+      return attempting || timer !== null;
+    },
+    /** For the companion's lifecycle listener, which runs synchronously on exit. */
+    exited({ expected, pid, uptimeMs = 0 }) {
+      if (expected) return;
+      log(`owned companion exited unexpectedly pid=${pid ?? "unknown"}`);
+      down();
+      release();
+      if (uptimeMs >= healthyMs) used = 0;
+      schedule();
+    },
+    /** The person (or the app quitting) started or stopped the phone link: that decision stands, with a fresh count. */
+    cancel() {
+      release();
+      used = 0;
+    },
+  };
 }
