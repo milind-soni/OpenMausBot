@@ -17,9 +17,11 @@ export function ListPage({ title, end, scroll, body, children, ...data }: {
   body?: HTMLAttributes<HTMLDivElement>;
   children: ReactNode;
 } & Data) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { if (!document.activeElement?.closest('[aria-modal="true"]')) heading.current?.focus({ preventScroll: true }); }, []);
   return (
-    <main {...data} aria-label={title} className="flex min-w-0 flex-1 flex-col bg-app text-ink">
-      <TeamHeader end={end}><h1 className="truncate text-[15px] leading-5">{title}</h1></TeamHeader>
+    <main {...data} aria-label={title} className="flex min-w-0 flex-1 flex-col bg-(--color-app) text-ink">
+      <TeamHeader end={end}><h1 ref={heading} tabIndex={-1} className="truncate text-[15px] leading-5 outline-none!">{title}</h1></TeamHeader>
       <div ref={scroll} {...body} className={cn("settings-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain", body?.className)}>
         <div className={cn(PAGE_COLUMN, "flex min-h-full flex-col gap-8 pb-16 pt-4")}>{children}</div>
       </div>
@@ -43,6 +45,7 @@ export function ListRow({ face, name, line, warn = false, menu = [], onOpen, chi
   children?: ReactNode;
 } & Data) {
   const [at, setAt] = useState<MenuPoint | null>(null);
+  const [acted, setActed] = useState(false);
   const wasOpen = useRef(false);
   const onContextMenu = (event: MouseEvent) => {
     if (!menu.length) return;
@@ -56,14 +59,14 @@ export function ListRow({ face, name, line, warn = false, menu = [], onOpen, chi
           {face}
           <span className="flex min-w-0 flex-1 flex-col">
             <span dir="auto" title={name} className={ROW_NAME}>{name}</span>
-            {line && <span title={line} className={cn(ROW_LINE, warn && "text-ink")}>{line}</span>}
+            {line && <span aria-live={at || acted ? "polite" : undefined} title={line} className={cn(ROW_LINE, warn && "text-ink")}>{line}</span>}
           </span>
         </button>
         {menu.length > 0 && <button type="button" aria-haspopup="menu" aria-expanded={at !== null} aria-label={t("sidebar.bot.actions", { name })} className={MORE}
           onPointerDown={() => { wasOpen.current = at !== null; }}
           onClick={(event) => { if (!wasOpen.current) setAt(under(event.currentTarget)); wasOpen.current = false; }}><MoreHorizontal size={18} aria-hidden="true" /></button>}
       </div>
-      {at && <RowMenu at={at} label={t("sidebar.bot.actions", { name })} items={menu} onClose={() => setAt(null)} />}
+      {at && <RowMenu at={at} label={t("sidebar.bot.actions", { name })} items={menu} onClose={() => { setAt(null); setActed(true); }} />}
       {children}
     </li>
   );
@@ -104,7 +107,7 @@ export function useRowFocus(ids: readonly string[]) {
     gone.current = null;
     const on = document.activeElement;
     if (on && on !== document.body && !on.closest('[aria-modal="true"]')) return;
-    const rows = list.current?.querySelectorAll<HTMLElement>("[data-list-row]");
+    const rows = list.current?.querySelectorAll<HTMLElement>("[data-list-row], [data-app-row]");
     const at = left.next !== undefined && ids.includes(left.next) ? ids.indexOf(left.next) : left.at;
     (rows?.[Math.min(at, rows.length - 1)] ?? list.current)?.querySelector("button")?.focus();
   }, [ids]);

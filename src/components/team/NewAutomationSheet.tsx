@@ -15,7 +15,9 @@ import { RoutineAudience } from "../routines/ResultsDestination";
 import { Select } from "../Select";
 import { suggestedName } from "../WebhookTrigger";
 import { AUDIENCE, Field, Problem } from "./AutomationSheet";
+import { untouchedChief } from "./list";
 import { Sheet } from "./Sheet";
+import { failureOf } from "./TeamPageRow";
 import { PICK, TEXTAREA, WhenFields } from "./WhenFields";
 
 /** The person's own conversation with a bot, made when they have none, so what they ask is never read by the team. Until
@@ -36,7 +38,7 @@ export function NewAutomationSheet({ onClose }: { onClose: () => void }) {
   const showThreads = useShowThreads();
   const people = useTeamPeople();
   const team = useStoreSelector((state) => state.config?.team);
-  const bots = schedulableBots(useStoreSelector((state) => state.bots), people);
+  const bots = schedulableBots(useStoreSelector((state) => state.bots), people).filter((one) => !untouchedChief(one));
   const [botId, setBotId] = useState(() => defaultBot(bots, store.state().selectedId)?.id ?? "");
   const [text, setText] = useState("");
   const [byHand, setByHand] = useState(false);
@@ -63,7 +65,7 @@ export function NewAutomationSheet({ onClose }: { onClose: () => void }) {
     if (!bot) return;
     setBusy(true);
     setProblem("");
-    void (byHand ? make(bot) : ask(bot)).then(onClose, (cause: unknown) => { setBusy(false); setProblem(cause instanceof Error ? cause.message : String(cause)); });
+    void (byHand ? make(bot) : ask(bot)).then(onClose, (cause: unknown) => { setBusy(false); setProblem(failureOf(cause, t("teamFiles.error.failed"), go).text); });
   };
   return (
     <Sheet title={t("automations.editor.new")} onClose={onClose} data={{ "data-new-automation": byHand ? "form" : "ask" }}
@@ -84,7 +86,7 @@ export function NewAutomationSheet({ onClose }: { onClose: () => void }) {
         {!bots.length && <Problem>{t("automations.newBox.noBots")}</Problem>}
         {byHand && bot && <RoutineAudience team={team} bot={bot} value={resultsThreadId} className={AUDIENCE} />}
         <Problem>{byHand && !schedule ? t("teamAutomations.past") : problem}</Problem>
-        {!byHand && <button type="button" onClick={() => setByHand(true)} className="-ms-1 self-start rounded px-1 text-[15px] leading-5 text-ink-secondary outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:min-h-10">{t("automations.newBox.yourself")}</button>}
+        {!byHand && <button type="button" onClick={() => setByHand(true)} className="ms-1 self-start rounded px-1 text-[15px] leading-5 text-ink-secondary outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:min-h-10">{t("automations.newBox.yourself")}</button>}
       </div>
     </Sheet>
   );

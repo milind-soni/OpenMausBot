@@ -15594,5 +15594,6 @@
   "teamAutomations.day": "Day",
   "teamAutomations.time": "Time",
   "teamAutomations.past": "Pick a time that is still to come.",
-  "teamAutomations.stopRun": "Stop waiting"
+  "teamAutomations.stopRun": "Stop waiting",
+  "teamAutomations.waits": "Waiting for {bot} to resume"
 }

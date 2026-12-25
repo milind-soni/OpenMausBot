@@ -1,31 +1,50 @@
 import { appWhen } from "./app-automations";
-import { automationStatus, capital, doesPhrase, latestRun, plainWhen, sourcePhrase, statusWord, type Automation } from "./automations";
+import { automationStatus, capital, doesPhrase, isDue, latestRun, plainWhen, runAwaitingAnswer, runLine, sourcePhrase, statusWord, type Automation } from "./automations";
 import { isBotHeld } from "./bot-pause";
 import type { CalendarCall } from "./calendar-calls";
 import { t } from "./i18n";
 import { fromLocalDateAndTime, toLocalDateInput, toLocalTimeInput } from "./routine-calendar";
-import { isRoutineProblemRun, type RoutineSchedule } from "./routines";
+import { isRoutineProblemRun, type RoutineRun, type RoutineSchedule } from "./routines";
+import { limitDay } from "./team-limit";
+import type { ConfigStatus } from "@/state/store";
 
 export const automationName = (automation: Pick<Automation, "name" | "instructions">): string => automation.name.trim() || capital(doesPhrase(automation.instructions));
 
+/** When a schedule runs, short enough that a phone's row still shows the time. */
+export const rowWhen = (schedule: RoutineSchedule): string => plainWhen(schedule, "short");
+
 export function automationWhen(automation: Pick<Automation, "kind" | "name" | "schedule" | "appTrigger">): string {
   if (automation.appTrigger) return appWhen(automation.appTrigger);
-  return automation.schedule ? plainWhen(automation.schedule) : t("teamAutomations.sends", { source: sourcePhrase(automation.name) });
+  return automation.schedule ? rowWhen(automation.schedule) : t("teamAutomations.sends", { source: sourcePhrase(automation.name) });
 }
 
+type Holds = Pick<ConfigStatus, "heldBots" | "teamLimit"> | null | undefined;
+
+/** What keeps an automation that is on from running: its paused bot, or the team's limit, whose end is then its new time. */
+export function automationHold(automation: Pick<Automation, "enabled" | "schedule" | "nextRunAt">, bot: { id: string; name: string } | undefined, config: Holds): string | null {
+  if (!automation.enabled) return null;
+  if (bot && isBotHeld(config, bot.id)) return t(isDue(automation) ? "teamAutomations.waits" : "teamAutomations.botPaused", { bot: bot.name });
+  const resetsAt = config?.teamLimit?.resetsAt;
+  return automation.schedule?.type === "once" && automation.schedule.at === resetsAt ? t("server.limit.team", { when: t("server.limit.on", { date: limitDay(resetsAt) }) }) : null;
+}
+
+const UNDER_WAY: ReadonlySet<RoutineRun["status"]> = new Set(["queued", "running", "waiting"]);
+
 /** The line under an automation: what is wrong first, else when it runs. `act`: the line is something to act on. */
-export function automationLine(automation: Automation, bot: { id: string; name: string } | undefined, config: Parameters<typeof isBotHeld>[0]): { line: string; act: boolean } {
-  const status = automationStatus(automation), when = automationWhen(automation), last = latestRun(automation);
+export function automationLine(automation: Automation, bot: { id: string; name: string } | undefined, config: Holds): { line: string; act: boolean } {
+  const status = automationStatus(automation), when = automationWhen(automation), last = latestRun(automation), newest = automation.runs[0];
   if (status.state === "needs-you") return { line: status.reason ?? statusWord(status), act: true };
+  if (status.state === "done" && newest && UNDER_WAY.has(newest.status)) return { line: capital(runLine(newest).text), act: runAwaitingAnswer(automation.runs) !== undefined };
   if (status.state !== "working") return { line: statusWord(status), act: status.unfinished === true };
   if (last?.status === "running") return { line: `${capital(t("automations.runningNow"))} · ${when}`, act: false };
-  if (bot && isBotHeld(config, bot.id)) return { line: t("teamAutomations.botPaused", { bot: bot.name }), act: false };
+  const hold = automationHold(automation, bot, config);
+  if (hold) return { line: hold, act: false };
   if (last?.status === "failed" || last?.status === "missed") return { line: `${t(last.status === "failed" ? "teamAutomations.failed" : "teamAutomations.missed")} · ${when}`, act: true };
   if (automation.runs.some((run) => isRoutineProblemRun(run) && !run.seenAt)) return { line: `${t("teamAutomations.someFailed")} · ${when}`, act: true };
   return { line: when, act: false };
 }
 
-export const callLine = (call: Pick<CalendarCall, "schedule">): string => `${t("teamAutomations.call")} · ${plainWhen(call.schedule)}`;
+export const callLine = (call: Pick<CalendarCall, "schedule">): string => `${t("teamAutomations.call")} · ${rowWhen(call.schedule)}`;
 
 export type Repeat = "once" | "daily" | "weekdays" | "weekly" | "kept";
 /** What the When fields hold. `kept`: a rhythm they can't show, which stays as it is until another is chosen. */

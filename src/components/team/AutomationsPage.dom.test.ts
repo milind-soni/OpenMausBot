@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,23 +11,29 @@ const f = vi.hoisted(() => ({ api: vi.fn(), dispatch: vi.fn(), admin: false }));
 vi.mock("@/state/api", async (original) => ({ ...await original<typeof import("@/state/api")>(), api: f.api }));
 vi.mock("@/state/store", async (original) => ({ ...await original<typeof import("@/state/store")>(), api: f.api }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => f.admin }));
+const { ApiError } = await import("@/state/api");
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { setLocale } = await import("@/lib/i18n");
+const { selectBehind } = await import("@/testing/select");
 const { setTeamChats } = await import("@/state/team-chats");
 const { AutomationsPage } = await import("./AutomationsPage");
+const { AutomationsPage: BotAutomations } = await import("./BotAutomations");
 
 const daily = (weekdays: number[], time = "09:00"): RoutineSchedule => ({ type: "daily", time, weekdays });
 const auto = (id: string, extra: Partial<Automation> = {}): Automation => ({ kind: "schedule", id, name: id, botId: "triage", instructions: `do ${id}`, enabled: true, schedule: daily([1]), nextRunAt: 5, runs: [], ...extra });
 const run = (status: RoutineRun["status"], extra: Partial<RoutineRun> = {}) => ({ id: `run-${status}`, routineId: "digest", status, scheduledFor: 1, createdAt: 1, ...extra }) as RoutineRun;
 const bot = (id: string, extra: object = {}) => ({ id, name: id, messages: [], tasks: [], threadId: `${id}-main`, ...extra });
 const BOTS = [bot("triage"), bot("payroll", { yourAccess: "view" })];
-const actions = { error: "", errorFor: null as string | null, copied: null, busy: null, runNow: vi.fn(), cancelRun: vi.fn(), toggle: vi.fn(), copyAddress: vi.fn(), openRun: vi.fn(), removeConfirmed: vi.fn(async () => true) };
+const actions = { error: "", errorFor: null as string | null, copied: null, busy: null, runNow: vi.fn(), cancelRun: vi.fn(), toggle: vi.fn(), copyAddress: vi.fn(), openRun: vi.fn() };
 let host: HTMLDivElement, root: Root;
 
 const settle = async () => { for (let at = 0; at < 8; at += 1) await act(async () => { await Promise.resolve(); }); };
-const draw = async (all: Automation[], state: object = {}, acts: object = {}) => {
+const inStore = (children: ReactNode, state: object = {}) => {
   const value = { state: { ...initialState, hydrated: true, routinesLoadState: "ready", bots: BOTS, config: { team: { id: "acme", name: "Acme" } }, ...state }, dispatch: f.dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
-  await act(async () => root.render(createElement(BotEditorStore, { value: value as never, children: createElement(AutomationsPage, { all, actions: { ...actions, ...acts } as never }) })));
+  return createElement(BotEditorStore, { value: value as never, children });
+};
+const draw = async (all: Automation[], state: object = {}, acts: object = {}) => {
+  await act(async () => root.render(inStore(createElement(AutomationsPage, { all, actions: { ...actions, ...acts } as never }), state)));
   await settle();
 };
 const press = async (target: Element | null | undefined) => { await act(async () => { target!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); }); await settle(); };
@@ -92,13 +98,26 @@ describe("the list", () => {
     await draw([auto("mine")]);
     expect(host.querySelector('[data-automation-call="call"]')?.textContent).toContain("Launch call");
   });
-  it("asks before it deletes", async () => {
+  it("says under a call that its room did not open", async () => {
+    f.admin = true;
+    await draw([auto("mine")], { bots: [] });
+    f.api.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(host.querySelector('[data-automation-call="call"] button'));
+    expect(host.querySelector('[data-automation-call="call"] [role="alert"]')!.textContent).toBe("That didn't work. Try again.");
+  });
+  it("asks before it deletes, and the question stays with what went wrong until it is gone", async () => {
     await draw([auto("mine")]);
     await choose("mine", "Delete");
-    expect(sheet()!.textContent).toContain("Delete mine?");
-    expect(actions.removeConfirmed).not.toHaveBeenCalled();
+    expect([sheet()!.textContent, wrote()]).toEqual([expect.stringContaining("Delete mine?"), []]);
+    for (const [cause, words] of [[new TypeError("Failed to fetch"), "That didn't work. Try again."], [new ApiError("Only Ada can delete this.", 403), "Only Ada can delete this."]] as const) {
+      f.api.mockRejectedValueOnce(cause);
+      await press(button("Delete", sheet()!));
+      expect(sheet()!.querySelector('[role="alert"]')!.textContent).toBe(words);
+    }
+    expect(f.dispatch).not.toHaveBeenCalled();
     await press(button("Delete", sheet()!));
-    expect(actions.removeConfirmed).toHaveBeenCalledWith(expect.objectContaining({ id: "mine" }));
+    expect(wrote().at(-1)).toEqual(["DELETE", "/api/routines/mine", undefined]);
+    expect(f.dispatch).toHaveBeenCalledWith({ type: "routineDeleted", routineId: "mine" });
     expect(sheet()).toBeNull();
   });
   it("says a refusal under the row it was about", async () => {
@@ -120,6 +139,13 @@ describe("the list", () => {
     f.api.mockResolvedValueOnce({ routines: [], runs: [] });
     await press(button("Try again", host));
     expect(f.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "routinesHydrated" }));
+  });
+  it("writes a schedule in the words its bot's own page has", async () => {
+    const schedule = daily([1], "10:00"), botRoutines = [{ id: "weekly", botId: "triage", name: "weekly", prompt: "do weekly", enabled: true, schedule, nextRunAt: 5 }];
+    await draw([auto("weekly", { schedule })]);
+    expect(row("weekly").textContent).toContain("Every Monday at 10 AM");
+    await act(async () => root.render(inStore(createElement(BotAutomations, { bot: BOTS[0], derived: { botRoutines }, reach: {} } as never))));
+    expect(host.querySelector('[data-bot-item="routine:weekly"]')!.textContent).toContain("Every Monday at 10 AM");
   });
   it("opens the one a link asked for, and never the calendar", async () => {
     await draw([auto("mine"), auto("other")], { routinesFocus: { view: "calendar", routineId: "other" } });
@@ -148,18 +174,29 @@ describe("one automation", () => {
     await submit();
     expect(wrote()).toEqual([["PATCH", "/api/routines/digest", { schedule: daily([1], "16:30") }]]);
   });
-  it("stays open with the reason when it was refused", async () => {
+  it("stays open with the reason when it was refused, or says that it did not save", async () => {
     await open(auto("digest"));
     await type(sheet()!.querySelector("textarea"), "something else");
-    f.api.mockRejectedValueOnce(new Error("Not now."));
-    await submit();
-    expect(sheet()!.querySelector('[role="alert"]')?.textContent).toBe("Not now.");
+    for (const [cause, words] of [[new ApiError("Not now.", 409), "Not now."], [new TypeError("Failed to fetch"), "That did not save."]] as const) {
+      f.api.mockRejectedValueOnce(cause);
+      await submit();
+      expect(sheet()!.querySelector('[role="alert"]')?.textContent).toBe(words);
+    }
   });
   it("is words and Done for whoever may only see it", async () => {
     await open(auto("pay", { botId: "payroll", mayChange: false }));
     expect(sheet()!.querySelectorAll("input, textarea, select")).toHaveLength(0);
     expect(sheet()!.textContent).toContain("do pay");
     expect([...sheet()!.querySelectorAll("button")].map((each) => each.textContent)).toEqual(["Done"]);
+  });
+  it("says why it does not run: its bot is paused, or what the app itself paused it for", async () => {
+    const past = 5, once = auto("pay", { botId: "payroll", mayChange: false, schedule: { type: "once", at: past }, nextRunAt: past });
+    await open(once, { config: { heldBots: ["payroll"] } });
+    const why = () => sheet()!.querySelector("[data-automation-reason]")?.textContent;
+    expect([why(), sheet()!.textContent!.includes(" at ")], "and no time that is over").toEqual(["Waiting for payroll to resume", false]);
+    await press(button("Done", sheet()!));
+    await open(auto("digest", { enabled: false }), { routines: [{ id: "digest", botId: "triage", enabled: false, heldFor: "no_engine" }] });
+    expect(why()).toContain("none of your AI accounts is signed in");
   });
   it("shows why a run failed, opens it, and counts it as seen", async () => {
     await open(auto("digest", { runs: [run("failed", { error: "The site is down.", threadId: "t1" })] }));
@@ -200,6 +237,19 @@ describe("a new one", () => {
     expect(wrote()).toEqual([["POST", "/api/routines", expect.objectContaining({ prompt: "Water the plants", botId: "triage", schedule: daily([1, 2, 3, 4, 5]) })]]);
     expect(wrote()[0]![2].resultsThreadId, "never the team's chat").toBe(RESULTS_JUST_ME);
     expect(sheet()).toBeNull();
+  });
+  it("keeps the words when it could not be made, and says so plainly", async () => {
+    await draw([auto("mine")]);
+    await ask("Every Friday, list what is open");
+    f.api.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await submit();
+    expect(sheet()!.querySelector("textarea")!.value).toBe("Every Friday, list what is open");
+    expect(sheet()!.querySelector('[role="alert"]')!.textContent).toBe("That didn't work. Try again.");
+  });
+  it("offers no bot that is nowhere else on the team", async () => {
+    await draw([auto("mine")], { bots: [...BOTS, bot("starter", { chiefOfStaff: true })] });
+    await press(button("New", host));
+    expect([...selectBehind(sheet()!.querySelector("[data-select-trigger]"))!.options].map((one) => one.value)).toEqual(["triage", "payroll"]);
   });
   it("waits for words", async () => {
     await draw([auto("mine")]);

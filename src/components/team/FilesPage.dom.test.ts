@@ -73,12 +73,20 @@ it("lists what is there and offers each person only what they may do", async () 
   await press(items()[0]);
   expect(await menuOf("notes.md")).toEqual(["Download", "Rename", "Move", "Delete"]);
 });
-it("walks into a folder and back by its path", async () => {
+it("walks into a folder and back by its path, and takes the keyboard along", async () => {
   await draw();
-  await press(row("Plans").querySelector("button"));
+  const enter = async (target: HTMLElement) => { target.focus(); await press(target); };
+  await enter(row("Plans").querySelector("button")!);
   expect(rows()).toEqual(["Plans/may.md"]);
-  await press(button("Team files"));
+  expect([document.activeElement?.textContent, document.activeElement?.getAttribute("aria-current")]).toEqual(["Plans", "page"]);
+  await enter(button("Team files")!);
   expect(rows()).toHaveLength(4);
+  expect(document.activeElement).toBe(row("Brand").querySelector("button"));
+});
+it("says who changed a folder a file arrived in, not who uploaded it", async () => {
+  shelf[""] = [folder("Brand"), { ...folder("Plans"), last: LAST } as TeamFileView];
+  await draw();
+  expect([row("Brand").textContent, row("Plans").textContent]).toEqual([expect.stringContaining("Made by Bob Chen"), expect.stringContaining("Changed by Bob Chen")]);
 });
 it("makes a folder in the folder on screen", async () => {
   await draw();
@@ -107,6 +115,8 @@ it("moves a folder anywhere but into itself", async () => {
   expect([...sheet()!.querySelectorAll<HTMLElement>("[data-move-to]")].map((one) => one.dataset.moveTo)).toEqual(["Brand"]);
   expect(button("Move", sheet()!)!.disabled, "it is here already").toBe(true);
   await press(sheet()!.querySelector("[data-move-to]"));
+  expect(document.activeElement, "the keyboard goes along").toBe(sheet()!.querySelector('[aria-current="page"]'));
+  expect(document.activeElement!.textContent).toBe("Brand");
   await submit();
   expect(posts()).toEqual([["rename", { from: "Plans", to: "Brand/Plans" }]]);
 });

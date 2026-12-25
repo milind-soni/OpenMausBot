@@ -8,7 +8,7 @@ import { FIELD, FIELD_LABEL } from "./look";
 
 export const INPUT = cn(FIELD, "touch:text-[16px]");
 export const TEXTAREA = cn(INPUT, "block h-auto touch:h-auto resize-none px-2.5 py-2 leading-[22px] touch:leading-[24px]");
-export const PICK = "w-full [&_[data-look=select]]:h-9 [&_[data-look=select]]:py-0 [&_[data-look=select]]:ps-2.5 [&_[data-look=select]]:text-[15px] [&_[data-look=select]]:border-ink/10 [&_[data-look=select]]:bg-app touch:[&_[data-look=select]]:h-11 touch:[&_[data-look=select]]:text-[16px]";
+export const PICK = "w-full [&_[data-look=select]]:h-9 [&_[data-look=select]]:py-0 [&_[data-look=select]]:ps-2.5 [&_[data-look=select]]:text-[15px] [&_[data-look=select]]:leading-5 [&_[data-look=select]]:border-ink/10 [&_[data-look=select]]:bg-app touch:[&_[data-look=select]]:h-11 touch:[&_[data-look=select]]:text-[16px]";
 
 const PART = cn(INPUT, "w-auto min-w-0 grow [color-scheme:var(--code-color-scheme)]");
 

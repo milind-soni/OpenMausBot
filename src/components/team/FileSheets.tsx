@@ -55,6 +55,11 @@ export function MoveSheet({ entry, from, change, onClose }: { entry: TeamFileVie
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const [tries, setTries] = useState(0);
+  const path = useRef<HTMLDivElement>(null), before = useRef(at);
+  useEffect(() => {
+    if (before.current !== at) path.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+    before.current = at;
+  }, [at]);
   useEffect(() => {
     let shown = true;
     setFolders(null);
@@ -70,8 +75,8 @@ export function MoveSheet({ entry, from, change, onClose }: { entry: TeamFileVie
   const go = (path: string) => { setProblem(""); setAt(path); };
   return (
     <Sheet title={t("teamFiles.moveTitle", { name: entry.name })} onClose={onClose} data={{ "data-file-move": "" }} action={{ label: t("teamFiles.move"), onPress: save, disabled: busy || at === from }}>
-      <div className="-mx-[9px] min-h-[194px]">
-        <div className="pb-2"><FolderPath path={at} onGo={go} /></div>
+      <div className="-mx-[9px] min-h-[198px] touch:min-h-[222px]">
+        <div ref={path} className="pb-2"><FolderPath path={at} onGo={go} /></div>
         {failed ? <FailedLine failure={{ text: t("teamFiles.loadFailed"), again: () => setTries((count) => count + 1) }} /> : folders === null ? <LoadingRows label={t("teamFiles.title")} count={3} /> : (
           <ul className="flex flex-col gap-1">
             {folders.map((one) => <li key={one.path}><button type="button" data-move-to={one.path} onClick={() => go(one.path)} className={cn(LIST_ROW, "hover:bg-ink/[0.045]")}>

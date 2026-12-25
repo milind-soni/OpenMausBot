@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { Download, FileText, Folder, FolderInput, FolderPlus, Image, Pencil, Plus, Trash2, Upload as UploadIcon, X } from "lucide-react";
 
 import { capital } from "@/lib/automations";
@@ -23,6 +23,9 @@ type Asked = { what: "folder" } | { what: "rename" | "move" | "delete" | "previe
 
 const iconOf = (entry: Pick<TeamFileView, "kind" | "name">) => (entry.kind === "folder" ? Folder : previewKind(entry.name) === "picture" ? Image : FileText);
 
+const lineOf = ({ kind, last, modifiedAt }: TeamFileView) =>
+  changedLine({ last: kind === "folder" && last?.action === "uploaded" ? { ...last, action: "changed" } : last }) ?? capital(relativeTime(modifiedAt));
+
 function download(entry: TeamFileView) {
   const link = document.createElement("a");
   link.href = fileUrl(entry.path, true);
@@ -38,8 +41,14 @@ export function FilesPage() {
   const [adding, setAdding] = useState<MenuPoint | null>(null);
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null), depth = useRef(0), wasAdding = useRef(false);
-  const entries = listing?.entries ?? [], folder = listing?.path ?? "";
-  const focused = useRowFocus(entries.map((entry) => entry.path));
+  const entries = listing?.entries ?? [], folder = listing?.path ?? "", at = listing?.path;
+  const { list, leaving } = useRowFocus(entries.map((entry) => entry.path));
+  const before = useRef(at);
+  useEffect(() => {
+    const walked = before.current !== undefined && before.current !== at, page = list.current;
+    before.current = at;
+    if (walked && document.activeElement === document.body) (page?.querySelector<HTMLElement>('[aria-current="page"]') ?? page?.querySelector("button"))?.focus();
+  }, [at, list]);
   const close = () => setAsked(null);
 
   const open = (entry: TeamFileView) => {
@@ -79,7 +88,7 @@ export function FilesPage() {
   return (
     <ListPage data-team-files={listing ? String(entries.length) : "loading"} title={t("teamFiles.title")} end={listing && !empty ? add(HEADER_BUTTON) : undefined}
       body={{ className: dragging ? "bg-ink/[0.045]" : undefined, onDragEnter: drag(true), onDragLeave: drag(false), onDragOver: (event) => { if (dataTransferHasFiles(event.dataTransfer)) event.preventDefault(); }, onDrop: drop }}>
-      <div ref={focused.list} className="flex flex-1 flex-col">
+      <div ref={list} className="flex flex-1 flex-col">
         <input ref={picker} type="file" multiple hidden data-testid="team-files-picker" onChange={(event) => { const picked = [...(event.target.files ?? [])]; event.target.value = ""; if (picked.length) files.add(picked); }} />
         {folder && <div className="pb-3"><FolderPath path={folder} onGo={(path) => void files.open(path)} /></div>}
         <FailedLine failure={files.failed === null ? null : { text: t("teamFiles.loadFailed"), again: () => void files.open(files.failed!) }} className="pb-4" />
@@ -88,7 +97,7 @@ export function FilesPage() {
         {listing && !empty && <ul aria-label={t("teamFiles.title")} className="flex flex-col gap-1">
           {uploads.map((one) => <UploadRow key={one.id} upload={one} onAgain={() => files.retry(one)} onDismiss={() => files.dismiss(one.id)} />)}
           {entries.map((entry) => <ListRow key={entry.path} data-team-file={entry.path} face={<FileChip icon={iconOf(entry)} />} name={entry.name}
-            line={changedLine(entry) ?? capital(relativeTime(entry.modifiedAt))} menu={menuOf(entry)} onOpen={() => open(entry)} />)}
+            line={lineOf(entry)} menu={menuOf(entry)} onOpen={() => open(entry)} />)}
         </ul>}
       </div>
       {dragging && <p className="pointer-events-none sticky bottom-8 self-center rounded-full bg-raised px-4 py-2 text-[15px] leading-5 text-ink">{t("teamFiles.drop")}</p>}
@@ -97,11 +106,11 @@ export function FilesPage() {
         { label: t("teamFiles.newFolder"), icon: <FolderPlus size={16} />, onSelect: () => setAsked({ what: "folder" }) },
       ]} />}
       {asked?.what === "folder" && <NameSheet folder={folder} change={files.change} onClose={close} />}
-      {asked?.what === "rename" && <NameSheet folder={folder} entry={asked.entry} onClose={close} change={(work, next) => { focused.leaving(asked.entry.path, next); return files.change(work); }} />}
-      {asked?.what === "move" && <MoveSheet entry={asked.entry} from={folder} onClose={close} change={(work) => { focused.leaving(asked.entry.path); return files.change(work); }} />}
+      {asked?.what === "rename" && <NameSheet folder={folder} entry={asked.entry} onClose={close} change={(work, next) => { leaving(asked.entry.path, next); return files.change(work); }} />}
+      {asked?.what === "move" && <MoveSheet entry={asked.entry} from={folder} onClose={close} change={(work) => { leaving(asked.entry.path); return files.change(work); }} />}
       {asked?.what === "preview" && <PreviewSheet entry={asked.entry} onClose={close} />}
       {asked?.what === "delete" && <DeleteSheet name={asked.entry.name} line={asked.entry.kind === "folder" ? t("teamFiles.deleteFolderLine") : undefined} onClose={close}
-        onDelete={() => { focused.leaving(asked.entry.path); return files.change(() => api(`${TEAM_FILES}/delete`, { method: "POST", body: JSON.stringify({ path: asked.entry.path }) })); }} />}
+        onDelete={() => { leaving(asked.entry.path); return files.change(() => api(`${TEAM_FILES}/delete`, { method: "POST", body: JSON.stringify({ path: asked.entry.path }) })); }} />}
     </ListPage>
   );
 }
