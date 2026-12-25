@@ -68,11 +68,11 @@ test("a burst of changes is reported once, after it goes quiet", async () => {
 });
 
 /** watchFolder over a scripted watcher and clock: `change` is one event, answered with the passes it started. */
-function watched(t, root) {
+function watched(t, root, options = {}) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const clock = { now: 1_000_000 }, seen = { passes: 0 };
   let listener;
-  const close = watchFolder(root, () => { seen.passes++; }, { now: () => clock.now, watchImpl: (_root, _options, onEvent) => { listener = onEvent; return { close() {}, on() {} }; } });
+  const close = watchFolder(root, () => { seen.passes++; }, { ...options, now: () => clock.now, watchImpl: (_root, _options, onEvent) => { listener = onEvent; return { close() {}, on() {} }; } });
   t.after(close);
   const wait = (ms) => { clock.now += ms; t.mock.timers.tick(ms); };
   const passesFrom = (act) => { const before = seen.passes; act(); wait(1_000); return seen.passes - before; };
@@ -134,12 +134,33 @@ test("a flood of skipped changes starts one pass: the system may have dropped th
   assert.equal(w.passesFrom(() => { for (let i = 0; i < 16_384; i++) w.listener("rename", `node_modules/${i}.js`); }), 1);
 });
 
+test("changes in the folder's own .git ask once, when they go quiet, whether what My Cloud was told of it moved", (t) => {
+  let asked = 0, moved = false;
+  const dir = folder(t);
+  mkdirSync(join(dir, ".git"));
+  const w = watched(t, dir, { gitMoved: () => { asked++; return moved; } });
+  w.settle();
+  asked = 0;
+  for (const answer of [false, true, false]) {
+    moved = answer;
+    for (const name of [".git/HEAD.lock", ".git\\refs\\heads\\main", ".git/packed-refs"]) assert.equal(w.change(name, "rename"), answer ? 1 : 0, name);
+    assert.equal(w.change(".git"), answer ? 1 : 0, "Windows names the folder a write was in");
+  }
+  w.settle();
+  asked = 0;
+  assert.equal(w.passesFrom(() => { for (let i = 0; i < 50; i++) w.listener("rename", ".git/index.lock"); }), 0);
+  assert.equal(asked, 1);
+  moved = true;
+  for (const name of ["node_modules/a/.git/HEAD", "web/.git/HEAD", "node_modules/a.js"]) assert.equal(w.change(name, "rename"), 0, name);
+  assert.equal(asked, 1);
+});
+
 for (const [name, before, act, carried] of [
   ["renamed out of a skipped name", ["node_modules/a.js"], (dir) => renameSync(join(dir, "node_modules"), join(dir, "lib")), "lib/a.js"],
   ["moved out of a skipped folder", ["node_modules/pkg/a.js", "src/b.js"], (dir) => renameSync(join(dir, "node_modules", "pkg"), join(dir, "src", "pkg")), "src/pkg/a.js"],
   ["renamed around a nested skipped folder", ["web/node_modules/a.js", "web/b.js"], (dir) => renameSync(join(dir, "web"), join(dir, "site")), "site/b.js"],
 ]) {
-  test(`this system's own watcher: a folder ${name} starts a pass, and so does a later write in it`, async (t) => {
+  test(`this system's own watcher: a folder ${name} starts a pass, and so does a later write in it`, { timeout: 30_000 }, async (t) => {
     const dir = realpathSync(folder(t));
     for (const file of before) { mkdirSync(dirname(join(dir, file)), { recursive: true }); writeFileSync(join(dir, file), "one"); }
     let passed;
@@ -150,6 +171,7 @@ for (const [name, before, act, carried] of [
     t.after(close);
     // macOS starts its event stream after watch() returns and reports nothing from before: write until it is live.
     const probe = setInterval(() => writeFileSync(join(dir, "probe.txt"), String(Date.now())), 100);
+    t.after(() => clearInterval(probe));
     await quiet;
     clearInterval(probe);
     quiet = nextPass();

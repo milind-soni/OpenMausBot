@@ -98,9 +98,12 @@ function unseenByScans(root, eventType, filename) {
 // unseen changes may have cost a seen one its event.
 const MAY_HAVE_DROPPED = 1_000;
 
+const inOwnGit = (filename) => /^\.git(?:[\\/]|$)/.test(filename);
+
 /** Calls `onChange` once a burst of changes goes quiet. Changes no scan could see count only while the last seen one may
- * still have been too fresh for a scan to carry (QUIET_MS). */
-export function watchFolder(root, onChange, { debounceMs = 1_000, watchImpl = watch, now = Date.now } = {}) {
+ * still have been too fresh for a scan to carry (QUIET_MS), or when they are in the folder's own .git and `gitMoved` then
+ * answers true. */
+export function watchFolder(root, onChange, { debounceMs = 1_000, watchImpl = watch, now = Date.now, gitMoved = () => false } = {}) {
   let timer = null;
   let watcher;
   let seenAt = now(), settled = false, unseen = 0;
@@ -114,9 +117,9 @@ export function watchFolder(root, onChange, { debounceMs = 1_000, watchImpl = wa
       if (!unseenByScans(root, eventType, filename) || ++unseen >= MAY_HAVE_DROPPED) {
         seenAt = now();
         settled = false;
-      } else if (settled) return;
+      } else if (settled && !inOwnGit(filename)) return;
       clearTimeout(timer);
-      timer = setTimeout(report, debounceMs);
+      timer = setTimeout(() => { if (!settled || gitMoved()) report(); }, debounceMs);
       timer.unref?.();
     });
     watcher.on?.("error", () => {});
