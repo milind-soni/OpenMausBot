@@ -587,10 +587,10 @@ describe("resumable event stream", () => {
     const seen = await first.until(nudged("Seen"));
     // A real client advances its cursor as frames arrive: resume from the last frame it saw.
     const cursor = `${hello.cursor.split(":")[0]}:${seen.seq}`;
-    for (const description of ["One", "Two", "Three"]) await nudge(botId, description);
-
-    const resumed = await openSse(`${BASE}/api/events?since=${encodeURIComponent(cursor)}`);
+    let resumed: Awaited<ReturnType<typeof openSse>> | undefined;
     try {
+      for (const description of ["One", "Two", "Three"]) await nudge(botId, description);
+      resumed = await openSse(`${BASE}/api/events?since=${encodeURIComponent(cursor)}`);
       const back = await resumed.until((f) => f.kind === "hello");
       expect(back.resumed).toBe(true);
       // The first client stayed connected, so it holds what the other one missed.
@@ -603,7 +603,7 @@ describe("resumable event stream", () => {
       expect([...new Set(changes)].filter((description) => description !== "Seen")).toEqual(["One", "Two", "Three"]);
     } finally {
       first.close();
-      resumed.close();
+      resumed?.close();
     }
   });
 

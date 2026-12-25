@@ -100,7 +100,7 @@ it("sends only the conversations a change touched, and every app ends with the b
     expect(await carried(() => sent("sent-thread", [], { threadId: "sent-thread", title: "Sent", createdAt: Date.now() }))).toBeNull();
     const page = await api("GET", `/api/cloud-send/chats/rows?thread=${second}&after=0`);
     expect(await carried(() => sent(second, page.rows, page.task))).toEqual([second]);
-    for (const query of ["?frames=thread", ""]) {
+    for (const query of ["?frames=thread&replay=merged", "?frames=thread", ""]) {
       const back = await openSse(`${url}/api/events${query}`, { origin: url, "last-event-id": cursor });
       try {
         expect(await back.until((frame) => frame.kind === "hello")).toMatchObject({ resumed: true });
@@ -121,7 +121,7 @@ it("sends only the conversations a change touched, and every app ends with the b
     const [id, from] = cursor.split(":") as [string, string];
     const missed = live.filter((seq) => seq > Number(from));
     expect(missed.length).toBeGreaterThan(3);
-    for (const query of ["?frames=thread", ""]) for (const seen of [Number(from), ...missed.slice(0, -1)]) {
+    for (const query of ["?frames=thread&replay=merged", "?frames=thread", ""]) for (const seen of [Number(from), ...missed.slice(0, -1)]) {
       const back = await openSse(`${url}/api/events${query}`, { origin: url, "last-event-id": `${id}:${seen}` });
       try {
         expect(await back.until((frame) => frame.kind === "hello")).toMatchObject({ resumed: true });
