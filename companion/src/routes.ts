@@ -356,6 +356,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/local-apps$/ },
   { method: "GET", path: /^\/api\/local-apps\/la_[A-Za-z0-9_-]{16}\/app$/ },
   { method: "GET", path: /^\/api\/published-apps$/ },
+  // An "Only you" page opened from the phone: a one-time link for that page alone (the server answers it to the owner only).
+  { method: "POST", path: /^\/api\/published-pages\/[a-z0-9]{20,63}\/open$/ },
   // The widgets bots pinned for the home screen, and removing one from the phone; the server lists only what this
   // viewer may see and removes only for someone who may edit the bot.
   { method: "GET", path: /^\/api\/home-widgets$/ },
