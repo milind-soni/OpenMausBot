@@ -144,7 +144,10 @@ async function recheck(dispatch: Dispatch, state: () => AppState, botId: string,
   try {
     const { thread } = await api<{ thread: Task }>(`${path}/threads/${encodeURIComponent(threadId)}`);
     const bot = known();
-    if (bot && holds(bot, threadId) && !check.sent) dispatch({ type: "botPatched", bot: { ...bot, tasks: [thread] }, tasksPartial: true });
+    if (!bot || !holds(bot, threadId) || check.sent) return;
+    // Without the messages, as a frame of one changed thread comes: with them it would stand for a transcript that is awaited.
+    const { messages: _held, ...announced } = bot;
+    dispatch({ type: "botPatched", bot: { ...announced, tasks: [thread] }, tasksPartial: true });
   } catch (error) {
     if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 410)) return;
     noteDeleted(botId, [threadId]);

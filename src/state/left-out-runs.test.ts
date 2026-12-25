@@ -217,6 +217,15 @@ describe("the open run, once a list has left it out", () => {
     expect(server.api, "a list that carries it says it all").toHaveBeenCalledTimes(1);
   });
 
+  it("does not stand for the transcript that chat is still waiting for", async () => {
+    const id = fresh();
+    let state = app([task("main"), run(id)], { threadId: id, threadCounts: COUNTS, awaitingThreadSnapshot: true });
+    server.api.mockResolvedValue({ thread: run(id, { title: "Renamed" }) });
+    recheckOpenRuns((action) => { state = reducer(state, action); }, () => state, [cut()]);
+    await vi.waitFor(() => expect(known(state, id)!.title).toBe("Renamed"));
+    expect(state.bots[0]!.awaitingThreadSnapshot).toBe(true);
+  });
+
   it("goes when the server no longer has it or no longer shows it, and the chat moves to the one the server has open", async () => {
     const id = fresh(), { arrives, state } = setup(id);
     server.api.mockImplementation(async (path: string) => {
