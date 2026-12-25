@@ -154,7 +154,7 @@ describe("a phone that is only slow or quiet", () => {
       setTimeout(() => reply.resume(), 2);
     });
     reply.resume();
-    await waitFor(() => reply.complete, 30_000);
+    await waitFor(() => reply.readableEnded, 30_000);
     expect([...seen.matchAll(/^id: (\d+)$/gm)].map((match) => Number(match[1]))).toEqual(Array.from({ length: count }, (_, id) => id));
   }, 40_000);
 
