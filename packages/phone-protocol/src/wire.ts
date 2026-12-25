@@ -193,10 +193,10 @@ export interface WireTask extends InboxTask, HandoffStatusField, TaskCreation {
   cacheKeepWarm?: CacheKeepWarmStatus;
   /** the folder this task's turns run in, pinned on its first turn; one in its own folder moves to its bot's working folder. */
   cwd?: string | null;
-  /** Set me up was pressed here (server/setup-request.ts): the person's next line in this conversation runs as a
-   * setup request. Server-owned; a client only shows it. `by`: who pressed, where several people share the place (their
-   * reactor key); only their next line takes it, and only they see its chip. */
-  setupRequest?: { at: number; by?: string };
+  /** Set me up was pressed here (server/setup-request.ts): the person's next line runs as a setup request. Server-owned; a
+   * client only shows it. `by`: who pressed, where several people share the place (their reactor key); only their next
+   * line takes it, and only they see its chip. `greeted`: the bot asked its maker what it is for; never sent. */
+  setupRequest?: { at: number; by?: string; greeted?: true };
 }
 
 /** One thread's keep-warm window as a client shows it. Times are epoch ms. */

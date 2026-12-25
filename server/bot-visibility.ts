@@ -110,6 +110,14 @@ export function accessOf(bot: AccessBot): BotAccess {
   return parsed.ok ? parsed.access : { everyone: "none", people: {} };
 }
 
+/** Whether a Team Cloud bot is for more people than whoever looks after it: shared with someone, or filed in a department,
+ * whose people it is for. A person's own MausBot never is. */
+export function isTeamsBot(bot: AccessBot): boolean {
+  if (bot.defaultBot) return false;
+  const { everyone, people } = accessOf(bot), owner = botOwner(bot);
+  return everyone !== "none" || Boolean(bot.section?.trim()) || Object.keys(people).some((entry) => entry !== owner);
+}
+
 /** What a Team Cloud member may do with the bot. Seeing it is still its visibility's to decide, which an access change
  * keeps in step; the owner can always edit; anyone who sees it can at least view it. */
 export function memberLevel(bot: AccessBot, email: string | undefined): BotAccessLevel {
