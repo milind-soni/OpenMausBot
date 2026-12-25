@@ -19,7 +19,7 @@ let fx: CloudSendFixture, team: CloudTeamFixture;
 let owner = "", ben = "", ada = "";
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-2", name: "Acme", engine: ENGINE } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-2", name: "Acme", alone: true, engine: ENGINE } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
   ben = (await team.pair(ADMIN)).token!;

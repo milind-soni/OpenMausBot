@@ -67,7 +67,7 @@ const openForMarco = async (work: string, question: string) =>
 const copyInInbox = async (question: string) => (await messages(inbox)).find((line) => line.inbox?.kind === "ask" && line.card?.subtitle === question);
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: "team-acme-dq", name: "Acme", engine: ENGINE, env: { OMB_HANDOFF_DECIDE_WAIT_MS: String(WAIT_MS) } } });
+  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: "team-acme-dq", name: "Acme", alone: true, engine: ENGINE, env: { OMB_HANDOFF_DECIDE_WAIT_MS: String(WAIT_MS) } } });
   team = fx.team!;
   writeFileSync(file("room-plan.json"), "{}");
   marco = (await team.pair(MARCO)).token!;

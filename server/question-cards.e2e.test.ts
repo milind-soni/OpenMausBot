@@ -104,7 +104,7 @@ async function cardIn(since: number, match: (card: Card) => boolean): Promise<{ 
 }
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: "team-acme-qc", name: "Acme", engine: ENGINE } });
+  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: "team-acme-qc", name: "Acme", alone: true, engine: ENGINE } });
   team = fx.team!;
   writeFileSync(file("room-plan.json"), "{}");
   cleo = (await team.pair(CLEO)).token!;
