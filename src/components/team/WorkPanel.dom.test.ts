@@ -6,10 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardItem } from "../../../shared/board";
 import type { AppState } from "@/state/store";
 
-const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; body: Record<string, unknown> | undefined }>, item: null as unknown }));
+const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; body: Record<string, unknown> | undefined }>, item: null as unknown, group: null as unknown }));
 vi.mock("@/state/api", async (original) => ({ ...await original<typeof import("@/state/api")>(), api: vi.fn(async (path: string, init?: RequestInit) => {
   sent.calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-  return path.startsWith("/api/board/people") ? { people: [{ email: "bob@acme.test", name: "Bob" }] } : { item: sent.item };
+  return path.startsWith("/api/board/people") ? { people: [{ email: "bob@acme.test", name: "Bob" }] } : { item: sent.item, group: sent.group };
 }) }));
 
 const { initialState, StoreContext } = await import("@/state/store");
@@ -126,7 +126,6 @@ describe("the Work column", () => {
     await show([]);
     await open({ text: "Write the launch post\nTwo paragraphs", groupId: "g" });
     expect(document.body.textContent).toContain("Everyone in Launch week will see this.");
-    expect(document.body.textContent).not.toContain("Group chat");
     expect((q("[data-work-form] button[type=submit]") as HTMLButtonElement).disabled).toBe(true);
     await type("[data-work-form] select", "p:bob@acme.test");
     await act(async () => q("[data-work-form] [role=switch]")!.click());
@@ -136,10 +135,24 @@ describe("the Work column", () => {
     expect(q("[data-work-item]")!.dataset.workItem).toBe("made");
   });
 
-  it("closes a bot's settings when it opens, and closes for them", async () => {
+  it("offers Everyone before anyone opened it, and makes that chat only when the work is made", async () => {
+    await show([]);
+    setTeamPeople({ people: [{ email: "bob@acme.test", name: "Bob", role: "member" }], me: null, admin: false, needsYou: [] } as never);
+    await open({ text: "Pick a date" });
+    expect(document.body.textContent).toContain("Everyone in Acme will see this.");
+    await type("[data-work-form] select", "p:bob@acme.test");
+    expect(sent.calls).toEqual([]);
+    sent.item = { ...base, threadId: "made" };
+    sent.group = { id: "all", name: "Everyone", defaultKind: "team" };
+    await act(async () => (q("[data-work-form]") as HTMLFormElement).requestSubmit());
+    expect(sent.calls.at(-1)).toMatchObject({ path: "/api/board/items", body: { groupId: "all", title: "Pick a date" } });
+  });
+
+  it("takes the place of a bot's settings or a thread, and gives it back to them", async () => {
     await act(async () => root.render(null));
     await draw({ settingsOpen: true });
     expect(dispatch).toHaveBeenCalledWith({ type: "toggleSettings", open: false });
+    expect(dispatch).toHaveBeenCalledWith({ type: "closeForkPanel" });
     await draw({ settingsOpen: false });
     expect(currentInboxPanel().open).toBe(true);
     await draw({ settingsOpen: true });

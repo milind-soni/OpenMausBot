@@ -5,7 +5,7 @@ import { cn } from "@/lib/cn";
 import { ensureDefaultGroup } from "@/lib/department-api";
 import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
-import type { Bot, Group } from "@/state/store";
+import type { Bot } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { BOARD_LIMITS } from "../../../shared/board";
@@ -14,7 +14,7 @@ import { Switch } from "../SettingsPrimitives";
 import { endOfDay, localDate, useCandidates } from "../TeamAssignment";
 import { FIELD, FIELD_LABEL } from "./look";
 import type { useWorkChange } from "./work-actions";
-import { workGroup } from "./work";
+import { EVERYONE, workPlace, workPlaces } from "./work";
 
 export const WORK_BUTTON = "ui-button ui-button-primary h-9 min-w-[68px] rounded-full px-4 text-[15px] font-normal touch:h-11";
 export const WORK_TEXT = `${FIELD} h-auto min-h-[84px] resize-none py-2 [field-sizing:content] max-h-64`;
@@ -26,12 +26,12 @@ const Labelled = ({ id, label, children }: { id?: string; label: string; childre
   <div className="flex min-w-0 flex-col gap-1.5"><label htmlFor={id} className={FIELD_LABEL}>{label}</label>{children}</div>
 );
 
-/** Who can be given work in a group: its people and its bots. The person is asked for the group only when there are several. */
+/** Who can be given work in a group: its people and its bots. */
 function useTakers(groupId: string) {
   const group = useStoreSelector((state) => state.groups.find((one) => one.id === groupId)), bots = useStoreSelector((state) => state.bots);
-  const team = useTeamPeople(), answer = useCandidates(groupId);
+  const team = useTeamPeople(), answer = useCandidates(group ? groupId : "");
   const members = (group?.memberIds ?? []).map((id) => bots.find((bot) => bot.id === id)).filter((bot): bot is Bot => Boolean(bot && !bot.hidden));
-  return { group, members, people: groupId ? answer?.people ?? [] : team?.people ?? [], failed: Boolean(answer && !answer.people), readOnly: members.some((bot) => bot.yourAccess === "view") };
+  return { group, members, people: group ? answer?.people ?? [] : groupId === EVERYONE ? team?.people ?? [] : [], failed: Boolean(answer && !answer.people), readOnly: members.some((bot) => bot.yourAccess === "view") };
 }
 
 function Who({ id, groupId, value, onChange }: { id: string; groupId: string; value: string; onChange: (value: string) => void }) {
@@ -75,11 +75,12 @@ export function WorkForm({ text: start, groupId: asked, change: { busy, change, 
   const open = useStoreSelector((state) => (state.activeView === "chat" ? state.selectedId : null));
   const team = useStoreSelector((state) => state.config?.team?.name) ?? "";
   const dispatch = useStoreDispatch(), ids = useId(), words = useRef<HTMLTextAreaElement>(null);
-  const [groupId, setGroupId] = useState(() => workGroup(groups, asked, open));
+  const places = workPlaces(groups, useStoreSelector((state) => state.departmentMeta.everyoneRemoved === true));
+  const [groupId, setGroupId] = useState(() => workPlace(groups, places, asked, open));
   const [text, setText] = useState(start ?? ""), [who, setWho] = useState(""), [due, setDue] = useState(""), [check, setCheck] = useState(false);
   const [starting, setStarting] = useState(false);
   const { group, readOnly } = useTakers(groupId);
-  const everyone = group?.defaultKind === "team" || (!group && !groups.length);
+  const everyone = group?.defaultKind === "team" || groupId === EVERYONE;
   const ready = Boolean((group || everyone) && text.trim() && who && !readOnly && text.length <= BOARD_LIMITS.textMax);
   useEffect(() => { const box = words.current; box?.focus(); box?.setSelectionRange(box.value.length, box.value.length); }, []);
 
@@ -95,7 +96,7 @@ export function WorkForm({ text: start, groupId: asked, change: { busy, change, 
       if (item) onMade(item);
     } finally { setStarting(false); }
   };
-  const name = (one: Group) => groupDisplayName(one);
+  const name = (id: string) => { const one = groups.find((other) => other.id === id); return one ? groupDisplayName(one) : t("team.defaultGroup.teamHub"); };
   return (
     <form data-work-form="new" onSubmit={(event) => void submit(event)} className="flex flex-col gap-4 px-[9px] pt-2">
       <Labelled id={`${ids}what`} label={t("home.whatWork")}>
@@ -104,17 +105,17 @@ export function WorkForm({ text: start, groupId: asked, change: { busy, change, 
       </Labelled>
       <Labelled id={`${ids}who`} label={t("inbox.work.who")}><Who id={`${ids}who`} groupId={groupId} value={who} onChange={setWho} /></Labelled>
       <Labelled id={`${ids}due`} label={t("inbox.work.when")}><input id={`${ids}due`} type="date" className={DATE} value={due} onChange={(event) => setDue(event.target.value)} /></Labelled>
-      {groups.length > 1 && <Labelled id={`${ids}group`} label={t("inbox.work.group")}>
+      {places.length > 1 && <Labelled id={`${ids}group`} label={t("inbox.work.group")}>
         <Select id={`${ids}group`} size="lg" className={PICK} required value={groupId} onChange={(event) => { setGroupId(event.target.value); setWho(""); }}>
-          {!group && <option value="">{t("home.choose")}</option>}
-          {groups.map((one) => <option key={one.id} value={one.id}>{name(one)}</option>)}
+          {!groupId && <option value="">{t("home.choose")}</option>}
+          {places.map((id) => <option key={id} value={id}>{name(id)}</option>)}
         </Select>
       </Labelled>}
       <label className="flex min-h-9 cursor-pointer items-center justify-between gap-4 ps-2 text-[15px] leading-5 text-ink touch:min-h-11">{t("inbox.work.check")}
         <Switch checked={check} onClick={() => setCheck(!check)} aria-label={t("inbox.work.check")} />
       </label>
       <div className="mt-2 flex items-center justify-between gap-4">
-        <p className="min-w-0 text-pretty ps-2 text-[13px] leading-5 text-ink-tertiary">{everyone ? t("inbox.work.seenByAll", { team }) : group ? t("inbox.work.seenBy", { group: name(group) }) : ""}</p>
+        <p className="min-w-0 text-pretty ps-2 text-[13px] leading-5 text-ink-tertiary">{everyone ? t("inbox.work.seenByAll", { team }) : group ? t("inbox.work.seenBy", { group: name(group.id) }) : ""}</p>
         <button type="submit" disabled={!ready || busy || starting} className={cn(WORK_BUTTON, "shrink-0")}>{t("inbox.work.create")}</button>
       </div>
     </form>

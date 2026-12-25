@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { BoardItem } from "../../../shared/board";
-import { workFacts, workGroup, workLists, type WorkWords } from "./work";
+import type { Group } from "@/state/store";
+import { EVERYONE, workFacts, workLists, workPlace, workPlaces, type WorkWords } from "./work";
 
 const DAY = 86_400_000, NOW = 1_800_000_000_000;
 const item = (over: Partial<BoardItem> = {}): BoardItem => ({ threadId: "a", groupId: "g", title: "Send the pricing", state: "ready", needs: [], labels: {}, attempts: 0, createdAt: 1, updatedAt: 1,
@@ -44,12 +45,20 @@ describe("the list", () => {
 });
 
 describe("where new work goes", () => {
-  const groups = [{ id: "g" }, { id: "all", defaultKind: "team" as const }];
-  it("is the chat it came from, else the open one, else Everyone, else the only one", () => {
-    expect(workGroup(groups, "g", "all")).toBe("g");
-    expect(workGroup(groups, undefined, "g")).toBe("g");
-    expect(workGroup(groups, undefined, "a-bot")).toBe("all");
-    expect(workGroup([{ id: "g" }], undefined, null)).toBe("g");
-    expect(workGroup([{ id: "g" }, { id: "h" }], undefined, null)).toBe("");
+  const group = (id: string, defaultKind?: "team") => ({ id, defaultKind }) as unknown as Group;
+  const goes = (groups: Group[], asked?: string, open: string | null = null, removed = false) => workPlace(groups, workPlaces(groups, removed), asked, open);
+  it("is the chat it came from, else the open one, else Everyone", () => {
+    const groups = [group("g"), group("all", "team")];
+    expect(goes(groups, "g", "all")).toBe("g");
+    expect(goes(groups, undefined, "g")).toBe("g");
+    expect(goes(groups, undefined, "a-bot")).toBe("all");
+    expect(goes([group("g")], undefined, "a-bot"), "Everyone nobody opened yet").toBe(EVERYONE);
+    expect(goes([])).toBe(EVERYONE);
+  });
+
+  it("leaves out an Everyone the team deleted, and asks when nothing says which", () => {
+    expect(workPlaces([group("g")], true)).toEqual(["g"]);
+    expect(goes([group("g")], undefined, null, true)).toBe("g");
+    expect(goes([group("g"), group("h")], undefined, null, true)).toBe("");
   });
 });

@@ -61,7 +61,7 @@ export function WorkPanel({ overlay = false }: { overlay?: boolean }) {
   const view = useInboxPanel().teamWork, work = useTeamWork(), making = useWorkChange();
   const [moving, setMoving] = useState<BoardItem | null>(null);
   const store = useStoreRef(), dispatch = useStoreDispatch(), showThreads = useShowThreads(), now = useSharedClock(60_000);
-  const bots = useStoreSelector((state) => state.bots), groups = useStoreSelector((state) => state.groups), settingsOpen = useStoreSelector((state) => state.settingsOpen);
+  const bots = useStoreSelector((state) => state.bots), groups = useStoreSelector((state) => state.groups), beside = useStoreSelector((state) => state.settingsOpen || Boolean(state.forkPanel));
   useSidePanelLeave(aside);
 
   const words: WorkWords = { you: work.you, bot: (id) => bots.find((bot) => bot.id === id)?.name, items: work.byThread, now };
@@ -76,8 +76,14 @@ export function WorkPanel({ overlay = false }: { overlay?: boolean }) {
     const row = !deep && from.current ? aside.current?.querySelector<HTMLElement>(`[data-work-row="${CSS.escape(from.current)}"]`) : null;
     if (row) { row.focus(); row.scrollIntoView({ block: "nearest" }); } else { aside.current?.focus({ preventScroll: true }); scroller.current?.scrollTo?.({ top: 0 }); }
   }, [place, form, deep]);
-  const settings = useRef(settingsOpen);
-  useEffect(() => { if (settings.current) { settings.current = false; dispatch({ type: "toggleSettings", open: false }); } else if (settingsOpen) closeInbox(); }, [settingsOpen, dispatch]);
+  const replaces = useRef(beside);
+  useEffect(() => {
+    if (!beside) return;
+    if (!replaces.current) return closeInbox();
+    replaces.current = false;
+    dispatch({ type: "toggleSettings", open: false });
+    dispatch({ type: "closeForkPanel" });
+  }, [beside, dispatch]);
 
   const open = (id: string) => { from.current = id; openInboxWork({ threadId: id }); };
   const back = () => { if (moving) { making.clear(); setMoving(null); } else openInboxWork(); };

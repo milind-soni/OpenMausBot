@@ -59,8 +59,14 @@ export function workLists(items: Iterable<BoardItem>, you: string | null, groups
   return lists;
 }
 
-/** Where new work goes unless the person says otherwise: the group chat they have open, else Everyone, else the only one. */
-export function workGroup(groups: readonly Pick<Group, "id" | "defaultKind">[], asked: string | undefined, open: string | null): string {
-  const known = (id: string | null | undefined) => groups.some((group) => group.id === id);
-  return known(asked) ? asked! : known(open) ? open! : (groups.find((group) => group.defaultKind === "team") ?? (groups.length === 1 ? groups[0] : undefined))?.id ?? "";
+/** The team's own group chat before anyone opened it. */
+export const EVERYONE = "everyone";
+
+/** Where new work can go: the person's group chats, and Everyone even before anyone opened it. */
+export const workPlaces = (groups: readonly Group[], everyoneRemoved: boolean): string[] =>
+  [...(groups.some((group) => group.defaultKind === "team") || (everyoneRemoved && groups.length) ? [] : [EVERYONE]), ...groups.map((group) => group.id)];
+
+/** Where it goes unless the person says otherwise: the group chat it came from or they have open, else Everyone, else the only one. */
+export function workPlace(groups: readonly Group[], places: readonly string[], asked: string | undefined, open: string | null): string {
+  return [asked, open, EVERYONE, groups.find((group) => group.defaultKind === "team")?.id, places.length === 1 ? places[0] : undefined].find((place) => place && places.includes(place)) ?? "";
 }
