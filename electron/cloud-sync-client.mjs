@@ -150,6 +150,7 @@ export function createSyncClient({ origin, fetch: fetchImpl, power = null, chunk
       const files = sent.map(({ index }) => { const { path, size, sha256, baseSha256 } = uploads[index]; return { path, size, sha256, baseSha256 }; });
       const raw = Buffer.concat([Buffer.from(`${JSON.stringify(files)}\n`), ...sent.map(({ content }) => content)]);
       const reply = await json("POST", `/api/sync/folders/${id(folderId)}/together`, { raw, timeoutMs: 30_000 + Math.ceil(raw.length / SLOWEST) }).catch((error) => {
+        room = 0;
         if (error instanceof SyncHttpError || error instanceof SyncAuthError || error?.name === "TimeoutError") return null;
         throw error;
       });

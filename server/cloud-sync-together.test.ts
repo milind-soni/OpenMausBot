@@ -330,16 +330,19 @@ it("an answer that breaks off while it is read stops neither the folder's other 
   c.write("old.md", "old");
   await c.pass();
   c.remove("old.md");
-  for (let n = 0; n < 70; n++) c.write(`${n}.md`, `file ${n}`);
+  for (let n = 0; n < 200; n++) c.write(`${n}.md`, `file ${n}`);
   c.write("video.bin", "v".repeat(300 * 1024));
+  let together = 0;
   c.intercept(async (url, init) => {
     const response = await fetch(url, init);
     if (!isTogether(url)) return response;
+    together += 1;
     await response.arrayBuffer();
     return new Response(new ReadableStream({ start(answer) { answer.enqueue(Buffer.from('{"results":[')); answer.error(new TypeError("terminated")); } }));
   });
-  expect(await c.pass()).toMatchObject({ phase: "idle", status: "synced", files: 71, done: 71, problem: null });
-  expect(readdirSync(c.folder.cloudPath)).toHaveLength(71);
+  expect(await c.pass()).toMatchObject({ phase: "idle", status: "synced", files: 201, done: 201, problem: null });
+  expect(together, "only the two already under way").toBeLessThanOrEqual(2);
+  expect(readdirSync(c.folder.cloudPath)).toHaveLength(201);
   expect(existsSync(join(c.folder.cloudPath, "old.md"))).toBe(false);
 });
 
