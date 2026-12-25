@@ -125,6 +125,10 @@ function createDecisionCache(limit = 200) {
 
 export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandler {
   const decisionsFor = createDecisionCache();
+  /** What each removal took away, by name, so its Undo puts that exact workflow back (a day). */
+  const removedFor = new Map<string, { workflow: Workflow; botId?: string; saver: string | null; at: number }>();
+  const REMOVED_KEEP_MS = 24 * 60 * 60_000;
+  const pruneRemoved = () => { for (const [name, entry] of removedFor) if (Date.now() - entry.at > REMOVED_KEEP_MS) removedFor.delete(name); };
   const admin = (auth: RequestAuth) => auth.scopes.includes("admin");
   const level = (auth: RequestAuth, botId: string) => (admin(auth) ? "edit" : deps.levelOf?.(auth, botId) ?? "none");
   /** Whoever can chat with the bot that made a run may add it for everyone. */
@@ -182,10 +186,17 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       let saved;
       const savedBy = deps.actorOf?.(auth) ?? null;
       if ("workflow" in body.data) {
-        // Undo of a removal: whoever removed it may put it back.
+        // Undo of a removal: only whoever saved it (or an admin) may put it back, and what goes back is the workflow that
+        // was removed here, never one the caller supplies.
+        pruneRemoved();
         const { workflow, name, botId } = body.data;
-        if (!admin(auth) && !(botId && mayAdd(auth, botId))) return json(res, 403, { error: NOT_YOURS });
-        saved = saveWorkflowSkill({ workflow, name, origin: botId, savedBy, botIds, root: deps.root });
+        const gone = removedFor.get(name);
+        const actor = deps.actorOf?.(auth) ?? null;
+        const allowed = admin(auth) || Boolean(gone && actor && gone.saver === actor) || mayChange(auth, name);
+        if (!allowed) return json(res, 403, { error: NOT_YOURS });
+        const put = gone?.workflow ?? workflow;
+        saved = saveWorkflowSkill({ workflow: put, name, origin: gone ? gone.botId : botId, savedBy: gone ? gone.saver : savedBy, botIds, root: deps.root });
+        removedFor.delete(name);
       } else {
         const { botId, threadId, summary, name, skip, inputs } = body.data;
         if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });
@@ -277,9 +288,13 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
     }
     if (method === "DELETE") {
       if (!mayChange(auth, name)) return json(res, 403, { error: NOT_YOURS });
+      const saver = saverOf(name, deps.root) ?? null;
+      const found = readWorkflowSkill(name, deps.root);
+      const botId = listWorkflowSkills(deps.root).find((skill) => skill.name === name)?.botId;
       const removed = removeWorkflowSkill(name, url.searchParams.get("sha256") ?? undefined, deps.root);
       if ("stale" in removed) return stale();
       if ("error" in removed) return json(res, 500, { error: removed.error });
+      if (found) { pruneRemoved(); removedFor.set(name, { workflow: found.workflow, ...(botId ? { botId } : {}), saver, at: Date.now() }); }
       return json(res, 200, { removed: true });
     }
     return json(res, 405, { error: "Use GET, PATCH or DELETE." });
