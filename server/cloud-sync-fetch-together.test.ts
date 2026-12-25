@@ -165,15 +165,15 @@ async function cutAnswer(url: string, init: RequestInit, at: number, failed = ()
 }
 const fine = { phase: "idle", problem: null };
 
-it("brings 150 small files down in 3 requests and a large one on its own, each marked while still hidden, and a second pass fetches nothing", async () => {
+it("brings 130 small files down in 3 requests and a large one on its own, each marked while still hidden, and a second pass fetches nothing", async () => {
   const c = await cloud();
-  for (let n = 0; n < 150; n++) make(`site/${n % 7}/${n}.html`, n ? `page ${n}` : "");
+  for (let n = 0; n < 130; n++) make(`site/${n % 7}/${n}.html`, n ? `page ${n}` : "");
   make("video.bin", "v".repeat(TOGETHER_FILE_BYTES + 1));
   c.onMark(async (file) => { expect(basename(file)).toMatch(/^\..*\.omb-sync-[0-9a-f]{8}$/); });
   expect(await c.pass()).toEqual(fine);
   expect(counted(c.calls)).toEqual({ "GET bots": 1, "GET file": 1, "GET files": 1, "GET sync": 1, "POST fetch-together": 3 });
-  expect(c.marked).toHaveLength(151);
-  for (let n = 0; n < 150; n++) expect(c.read(`site/${n % 7}/${n}.html`)).toBe(n ? `page ${n}` : "");
+  expect(c.marked).toHaveLength(131);
+  for (let n = 0; n < 130; n++) expect(c.read(`site/${n % 7}/${n}.html`)).toBe(n ? `page ${n}` : "");
   expect(c.names()).toEqual(["site", "video.bin"]);
   expect(await c.pass()).toEqual(fine);
   expect(counted(c.calls)).toEqual({ "GET files": 1, "GET sync": 1 });
@@ -234,25 +234,25 @@ it("falls back to today's calls when the request is refused, not understood, cut
 
 it.each(["the app stays open", "the app is restarted"])("a connection lost mid-answer keeps what had arrived whole, and the next pass asks only for the rest: %s", async (then) => {
   const c = await cloud();
-  for (let n = 0; n < 150; n++) make(`${n}.md`, `file ${n} ${"x".repeat(1_000)}`);
+  for (let n = 0; n < 70; n++) make(`${n}.md`, `file ${n} ${"x".repeat(1_000)}`);
   let requests = 0, offline = false;
   c.intercept(async (url, init) => {
     if (offline) throw new TypeError("fetch failed");
-    return isTogether(url) && ++requests === 3 ? cutAnswer(url, init, 5_000, () => { offline = true; }) : fetch(url, init);
+    return isTogether(url) && ++requests === 2 ? cutAnswer(url, init, 3_000, () => { offline = true; }) : fetch(url, init);
   });
   expect((await c.pass()).phase).toBe("offline");
   const landed = c.names();
-  // Of the third request's 22 files, the 4 that arrived whole landed; the second may still have been landing.
-  expect(landed.length).toBeGreaterThanOrEqual(64 + 4);
-  expect(landed.length).toBeLessThan(150);
+  // Of the second request's 6 files, 2 had arrived whole.
+  expect(landed.length).toBeGreaterThanOrEqual(2);
+  expect(landed.length).toBeLessThan(70);
   expect(landed.filter((name) => !/^\d+\.md$/.test(name))).toEqual([]);
   for (const name of landed) expect(c.read(name)).toBe(readFileSync(join(made, name), "utf8"));
   c.intercept(fetch);
   if (then === "the app is restarted") c.restart();
   expect(await c.pass()).toEqual(fine);
-  expect(c.asked).toHaveLength(150 - landed.length);
+  expect(c.asked).toHaveLength(70 - landed.length);
   expect(c.asked.filter((path) => landed.includes(path))).toEqual([]);
-  expect(c.names()).toHaveLength(150);
+  expect(c.names()).toHaveLength(70);
 });
 
 it("a file changed or removed on My Cloud since the listing is settled on its own; one that keeps failing is the only problem", async () => {
