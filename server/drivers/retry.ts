@@ -132,8 +132,8 @@ const messageOf = (err: FailureInput): string => {
 const HTTP_STATUS = /\(status (\d{3})\b[^)]*\)|\bHTTP (\d{3})\b|\bAPI Error:? (\d{3})\b/i;
 
 /** A link in a provider's message is where to read more, not what failed: Groq's per-minute limit ends with
- * "Upgrade to Dev Tier today at https://console.groq.com/settings/billing". */
-const LINK = /\bhttps?:\/\/[^\s"'`<>)\]\\]+/gi;
+ * "Upgrade to Dev Tier today at https://console.groq.com/settings/billing". A raw JSON body may write "/" as "\/". */
+const LINK = /\bhttps?:(?:\\?\/){2}(?:[^\s"'`<>)\]\\]|\\\/)+/gi;
 
 function terminalPatternText(message: string): string {
   const text = message.replace(LINK, "");

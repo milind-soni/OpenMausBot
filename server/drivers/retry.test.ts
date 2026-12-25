@@ -29,7 +29,8 @@ describe("classifyError", () => {
 
   it("does not read a link as the failure: Groq's per-minute limit links to its billing page", () => {
     const limited = "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_fixture` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 5511, Requested 6414. Please try again in 29.4375s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing";
-    for (const text of [limited, `Groq HTTP 429: ${limited}`, `HTTP 429: {"error":{"message":"${limited}","type":"tokens","code":"rate_limit_exceeded"}}`]) {
+    for (const text of [limited, `Groq HTTP 429: ${limited}`, `HTTP 429: {"error":{"message":"${limited}","type":"tokens","code":"rate_limit_exceeded"}}`,
+      'HTTP 429: {"detail":"Rate limit reached, see https:\\/\\/console.groq.com\\/settings\\/billing"}']) {
       expect(classifyError({ text }), text).toEqual({ transient: true, reason: "rate_limited" });
     }
     for (const text of [
