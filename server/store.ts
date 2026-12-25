@@ -1423,7 +1423,8 @@ export class Store {
     return true;
   }
   /** A bot's saved main thread, after saving the one `keep` names for it: no save of its own, it goes with the bot's next one. */ keepMainThread(id: string, keep: (chosen?: string) => string | undefined): string | undefined { const saved = (record?: BotRecord | null) => (record?.mainThreadKept?.id && record.mainThreadKept.under === record.mainThreadChoice ? record.mainThreadKept.id : record?.mainThreadChoice), bot = this.own(id); if (bot?.mainThreadKept && bot.mainThreadKept.under !== bot.mainThreadChoice) { delete bot.mainThreadKept; saveRegistryFor("bots.json", "a main thread saved under an older choice", () => this.saveBotThread(id, undefined, "pass")); } const next = bot && keep(saved(bot)); if (!bot || !next) return saved(this.bot(id)); this.registry.changedInPlace({ kind: "bot", id }); bot.mainThreadKept = { id: next, under: bot.mainThreadChoice }; return next; }
-  patchBot(id: string, patch: Partial<BotRecord>): BotRecord | null {
+  /** `touched`: threads the caller already changed in place, which this save's change then names too. */
+  patchBot(id: string, patch: Partial<BotRecord>, touched: readonly string[] = []): BotRecord | null {
     const bot = this.own(id);
     if (!bot) return null; patch = reshowWhenMoved(bot, patch); if (patch.modelSelection) patch = { ...patch, newThreadModel: undefined };
     if (patch.connectorTools !== undefined) {
@@ -1459,7 +1460,7 @@ export class Store {
       this.saveBots(this.bots.map((candidate) => candidate === bot ? { ...bot, toolScope: nextToolScope } : candidate));
       bot.toolScope = nextToolScope;
     } else this.saveBotThread(id, undefined, "now");
-    this.emit({ type: "bot", botId: id, threadIds: threadsPatched(patch, task, unreadTarget) });
+    this.emit({ type: "bot", botId: id, threadIds: threadsPatched(patch, task, unreadTarget, touched) });
     return bot;
   }
   patchBotsConnectorAccess(changes: ReadonlyArray<{ id: string; patch: BotConnectorAccessPatch }>): BotRecord[] { return applyBotConnectorAccessPatch({ bots: this.bots, own: (id) => this.own(id), saveBots: (bots) => this.saveBots(bots), emit: (change) => this.emit(change) }, changes); }

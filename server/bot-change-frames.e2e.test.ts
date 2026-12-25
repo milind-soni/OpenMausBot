@@ -39,9 +39,9 @@ it("sends only the conversations a change touched, and every app ends with the b
   const known = await held();
   const [partial, whole] = [await openSse(`${url}/api/events?frames=thread`, { origin: url }), await openSse(`${url}/api/events`, { origin: url })];
   const framesOf = (stream: { frames: any[] }) => stream.frames.filter((frame) => frame.kind === "bot" && frame.bot.id === bot.id);
-  const shownBy = (frames: any[]) => frames.reduce((state, frame) =>
+  const shownBy = (frames: any[], from = known) => frames.reduce((state, frame) =>
     reducer(state, { type: "botPatched", bot: frame.bot, ...(frame.tasksPartial ? { tasksPartial: true } : {}) }),
-  { ...initialState, bots: [{ ...known, messages: [] }], selectedId: "other" }).bots[0];
+  { ...initialState, bots: [{ ...from, messages: [] }], selectedId: "other" }).bots[0];
   const releasedBy = (frames: any[]) => frames.reduce((seen, frame) => frame.tasksPartial ? releasedWholeFrame(seen, frame.bot) : frame.bot, known);
 
   /** Runs one change and gives the conversations its frames carried, or null when one came whole. */
@@ -82,6 +82,30 @@ it("sends only the conversations a change touched, and every app ends with the b
     expect(await carried(() => api("PATCH", `${at}/model`, { instanceId: "claude", model: "claude-haiku-4-5" }))).toBeNull();
     expect(await carried(() => api("DELETE", `${at}/tasks/${fork}`))).toBeNull();
     expect((await held()).tasks.map((task: any) => task.threadId)).toEqual([third, second, first, main]);
+
+    // A computer sends its chats: more of one held here, then one that is new here.
+    const before = await held();
+    const opened = await openSse(`${url}/api/events?frames=thread`, { origin: url });
+    const { cursor } = await opened.until((frame) => frame.kind === "hello");
+    opened.close();
+    const sent = async (threadId: string, rows: any[], task: object) => {
+      const at = Date.now() + 60_000, row = { id: `sent-${threadId}`, at, parentId: rows.at(-1)?.id ?? null, role: "user", kind: "text", text: "From the computer" };
+      const answer = await api("POST", "/api/cloud-send/chats", { v: 1, dataDir: "/elsewhere/.openmausbot",
+        conversations: [{ bot: bot.id, threadId, task, rows: [...rows, row], leaf: row.id, sent: rows.length > 0 }] });
+      expect(answer).toMatchObject({ accepted: [threadId], messages: 1 });
+      expect((await held()).tasks.find((task: any) => task.threadId === threadId).updatedAt).toBe(at);
+    };
+    const page = await api("GET", `/api/cloud-send/chats/rows?thread=${second}&after=0`);
+    expect(await carried(() => sent(second, page.rows, page.task))).toEqual([second]);
+    expect(await carried(() => sent("sent-thread", [], { threadId: "sent-thread", title: "Sent", createdAt: Date.now() }))).toBeNull();
+    for (const query of ["?frames=thread", ""]) {
+      const back = await openSse(`${url}/api/events${query}`, { origin: url, "last-event-id": cursor });
+      try {
+        expect(await back.until((frame) => frame.kind === "hello")).toMatchObject({ resumed: true });
+        await back.until((frame) => frame.kind === "bot" && frame.bot.description === `step ${steps}`);
+        expect(shownBy(framesOf(back), before).tasks, `an app that comes back, ${query || "whole bots"}`).toEqual((await held()).tasks);
+      } finally { back.close(); }
+    }
   } finally {
     partial.close();
     whole.close();

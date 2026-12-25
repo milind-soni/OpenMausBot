@@ -3,6 +3,7 @@
 import { rmSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { addSentChats, type SentConversation } from "./cloud-chat-merge.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
 import { threadsPatched } from "./bot-patch-threads.ts";
@@ -27,6 +28,14 @@ function world() {
   return { store, bot, other, project, spare, open, second, third, own };
 }
 type World = ReturnType<typeof world>;
+
+/** One message more than the conversation has here, sent by the computer that keeps a copy of it. */
+function sendOne({ store, bot }: World, threadId: string) {
+  const held = store.messagesFor(threadId), at = Date.now() + 60_000;
+  const rows = [...held, { id: "sent", at, parentId: held.at(-1)?.id ?? null, role: "user", kind: "text", text: "From the computer" }];
+  const conversation = { bot: bot.id, threadId, task: { threadId, title: "Sent", createdAt: at - 1 }, rows, leaf: "sent", sent: held.length > 0 } as SentConversation;
+  expect(addSentChats(store, DATA_DIR, "/elsewhere/.openmausbot", [conversation], { busy: () => false })).toMatchObject({ accepted: [threadId], messages: 1 });
+}
 
 /** What a client shows of each bot's conversations, in the order it gets them. */
 const shown = (store: Store) => new Map(store.bots.map((bot) =>
@@ -64,6 +73,8 @@ const CHANGES: Array<[name: string, run: (w: World) => unknown, named: (w: World
   ["a department deleted", (w) => w.store.deleteSection("Sales"), NONE],
   ["the Chief of Staff", (w) => w.store.setChiefOfStaff(w.bot.id), NONE],
   ["every conversation's permissions", (w) => w.store.setAllThreadApprovalMode(w.bot.id, "auto"), () => "every"],
+  ["newer messages from another computer", (w) => sendOne(w, w.second), (w) => [w.second]],
+  ["a conversation from another computer", (w) => sendOne(w, "sent-thread"), () => "every"],
   ["conversations deleted", (w) => w.store.deleteTasks(w.bot.id, [w.second]), () => "every"],
 ];
 
@@ -71,19 +82,24 @@ describe("the conversations a bot's change names", () => {
   beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); });
 
   it.each(CHANGES)("%s", (_name, run, named) => {
-    const w = world(), before = shown(w.store);
+    const w = world(), before = shown(w.store), client = shown(w.store);
     const changes: Array<Extract<StoreChange, { type: "bot" }>> = [];
-    const stop = w.store.onChange((change) => { if (change.type === "bot") changes.push(change); });
+    const stop = w.store.onChange((change) => {
+      if (change.type !== "bot") return;
+      changes.push(change);
+      const now = shown(w.store).get(change.botId)!, named = change.threadIds ?? (change.threadId ? [change.threadId] : null);
+      if (named) for (const threadId of named) client.get(change.botId)!.set(threadId, now.get(threadId)!);
+      else client.set(change.botId, now);
+    });
     run(w);
     stop();
     expect(changes.filter((change) => change.botId === w.bot.id)).not.toHaveLength(0);
 
     for (const [botId, now] of shown(w.store)) {
       const was = before.get(botId)!, sent = changes.filter((change) => change.botId === botId);
+      const stale = [...now].filter(([threadId, task]) => client.get(botId)!.get(threadId) !== task).map(([threadId]) => threadId);
+      expect(stale, "changed after the last change that named it").toEqual([]);
       if (sent.some((change) => change.threadId === undefined && change.threadIds === undefined)) continue;
-      const told = new Set(sent.flatMap((change) => change.threadIds ?? [change.threadId!]));
-      const stale = [...now].filter(([threadId, task]) => was.get(threadId) !== task && !told.has(threadId)).map(([threadId]) => threadId);
-      expect(stale, "changed and not named").toEqual([]);
       const kept = [...now.keys()].filter((threadId) => was.has(threadId));
       expect(kept, "gone, or moved, and not sent whole").toEqual([...was.keys()]);
       expect([...now.keys()], "a new one anywhere but first").toEqual([...[...now.keys()].filter((threadId) => !was.has(threadId)), ...kept]);
@@ -99,7 +115,8 @@ describe("the conversations a bot's change names", () => {
     expect(threadsPatched({ name: "Atlas" }, open, undefined)).toEqual([]);
     expect(threadsPatched({ rewound: true }, open, unread)).toEqual(["open", "unread"]);
     expect(threadsPatched({ rewound: true }, open, open)).toEqual(["open"]);
-    expect(threadsPatched({ modelSelection: sonnet, name: "Atlas" }, open, undefined)).toBeUndefined();
+    expect(threadsPatched({ rewound: true }, open, undefined, ["merged", "open"])).toEqual(["open", "merged"]);
+    expect(threadsPatched({ modelSelection: sonnet, name: "Atlas" }, open, undefined, ["merged"])).toBeUndefined();
     expect(threadsPatched({ mainThreadChoice: "t" } as never, open, undefined)).toBeUndefined();
   });
 });

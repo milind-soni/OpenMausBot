@@ -244,15 +244,18 @@ export function applyChatMerge(store: ChatStore, plan: ChatMergePlan): void {
     const added = tasks.get(`group:${group.id}`);
     if (added) { group.tasks = [...group.tasks ?? [], ...added as GroupTaskRecord[]]; store.patchGroup(group.id, {}); }
   }
-  const touched = new Map<string, Owner>();
+  const touched = new Map<string, { owner: Owner; threadIds: string[] }>();
   for (const thread of plan.threads) {
     store.importTranscript(thread.threadId, thread.added, thread.leaf, thread.task ? undefined : thread.relinked);
-    if (!thread.task) touched.set(ownerKey(thread.owner), thread.owner);
+    const key = ownerKey(thread.owner), known = touched.get(key);
+    if (known) known.threadIds.push(thread.threadId);
+    else touched.set(key, { owner: thread.owner, threadIds: [thread.threadId] });
     if (thread.outside && thread.owner.kind === "bot") { const task = store.bot(thread.owner.id)?.tasks?.find((one) => one.threadId === thread.threadId); if (task) { task.outside = true; store.threadChangedInPlace(thread.owner.id, thread.threadId); } }
   }
-  // Saves the conversations' new activity times and tells open apps about them; no message frame, so nothing is read aloud or notified.
-  for (const owner of touched.values()) {
-    if (owner.kind === "bot") store.patchBot(owner.id, {});
+  // Saves the conversations' new activity times and tells open apps about them, new conversations too: their entries went
+  // out before their rows were here. No message frame, so nothing is read aloud or notified.
+  for (const { owner, threadIds } of touched.values()) {
+    if (owner.kind === "bot") store.patchBot(owner.id, {}, threadIds);
     else store.patchGroup(owner.id, {});
   }
 }
