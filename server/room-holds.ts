@@ -177,5 +177,5 @@ export function heldMemberLine(name: string, language?: string): string {
 }
 
 export function isHeldMemberLine(text: string): boolean {
-  return isServerLine("server.rooms.held", text);
+  return isServerLine("server.rooms.held", text) || isServerLine("server.pausedBot", text);
 }

@@ -256,7 +256,7 @@ export function VaultSettings({ botId, revision, onChange }: { botId?: string; r
   return (
     <div className="flex flex-col gap-6" aria-busy={logins === null || busy} data-vault>
       <SettingsGroup label={t("settings.vault.saved")} block="saved-list"
-        description={member ? t("settings.vault.memberSubtitle") : state.config?.cloudHome === true ? <span data-logins-cloud-own>{t("settings.logins.cloudOwn")}</span> : undefined}
+        description={member ? t("settings.vault.memberSubtitle") : state.config?.cloudHome === true && !state.config.team ? <span data-logins-cloud-own>{t("settings.logins.cloudOwn")}</span> : undefined}
         actions={member ? undefined : <div className="relative">
           <button type="button" className="ui-button gap-1" disabled={logins === null} aria-expanded={menu} onClick={() => setMenu(!menu)}
             onKeyDown={(event) => { if (event.key === "Escape") setMenu(false); }}>

@@ -47,6 +47,13 @@ export function boardTitle(raw: unknown): string {
   return title;
 }
 
+/** The words of `text` its title leaves out: all of them when the title holds only a part of the first line. */
+export function boardDetails(text: string | undefined, title: string): string | undefined {
+  const [first = "", ...rest] = (text ?? "").trim().split(/\r?\n/);
+  const details = (oneLine(first) === title ? rest.join("\n") : text ?? "").trim();
+  return (details.length > BOARD_LIMITS.detailsMax ? `${details.slice(0, BOARD_LIMITS.detailsMax - 1).trimEnd()}…` : details) || undefined;
+}
+
 export function boardLabels(raw: unknown): Record<string, string> {
   if (raw === undefined) return {};
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw badInput("labels must be an object of short texts.");
