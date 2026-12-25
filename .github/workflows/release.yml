@@ -63,6 +63,8 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
           fetch-depth: 0
+          # The one old file this job reads, package.json, is fetched when it is read.
+          filter: blob:none
       - id: pin
         env:
           BEFORE: ${{ github.event.before }}
@@ -643,9 +645,7 @@ jobs:
             echo "::error::$tag draft targets $target_sha, not pinned release commit $SHA"
             exit 1
           }
-          for file in assets/*; do
-            gh release upload "$tag" "$file" --repo "$GITHUB_REPOSITORY" --clobber
-          done
+          gh release upload "$tag" assets/* --repo "$GITHUB_REPOSITORY" --clobber
           # A rerun preserves human edits made while reviewing the canonical
           # draft, and mirrors that exact body into the compatibility release.
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/release-notes.md"
@@ -680,9 +680,7 @@ jobs:
             --draft --title "OpenMausBot $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md"
           gh release edit "$tag" --repo milind-soni/openmausbot-releases \
             --title "OpenMausBot $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md"
-          for file in assets/*; do
-            gh release upload "$tag" "$file" --repo milind-soni/openmausbot-releases --clobber
-          done
+          gh release upload "$tag" assets/* --repo milind-soni/openmausbot-releases --clobber
           echo "legacy asset count: $(gh release view "$tag" --repo milind-soni/openmausbot-releases --json assets --jq '.assets | length')"
 
       - name: Prove both drafts contain the exact staged bytes
