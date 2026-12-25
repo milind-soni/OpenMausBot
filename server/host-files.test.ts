@@ -794,4 +794,84 @@ describe("file tools on disk", () => {
     expect(both).toContain("first 1 matching lines");
     expect(both).toContain("(stopped after 1 files)");
   });
+
+  it("edit_file counts huge overlapping matches with linear-time KMP", async () => {
+    const { home, call } = fixture();
+    const single = join(home, "Documents", "overlap-kmp.txt");
+    const singleBody = "a".repeat(128 * 1024);
+    writeFileSync(single, singleBody);
+    const singleStarted = performance.now();
+    const singleAnswer = await call("edit_file", { path: single, old_text: "a".repeat(64 * 1024), new_text: "b" });
+    const singleElapsed = performance.now() - singleStarted;
+    expect(singleAnswer.error).toBe(true);
+    expect(singleAnswer.text).toContain("matches 65537 places");
+    expect(singleElapsed).toBeLessThan(2_000);
+    expect(readFileSync(single, "utf8")).toBe(singleBody);
+
+    const multi = join(home, "Documents", "overlap-kmp-lines.txt");
+    const multiBody = "a\n".repeat(40_000);
+    writeFileSync(multi, multiBody);
+    const multiStarted = performance.now();
+    const multiAnswer = await call("edit_file", { path: multi, old_text: "a\n".repeat(20_000), new_text: "b\n" });
+    const multiElapsed = performance.now() - multiStarted;
+    expect(multiAnswer.error).toBe(true);
+    expect(multiAnswer.text).toContain("matches 20001 places");
+    expect(multiElapsed).toBeLessThan(2_000);
+    expect(readFileSync(multi, "utf8")).toBe(multiBody);
+  }, 30_000);
+
+  it("search_text folds Greek sigma case-insensitively for literal searches", async () => {
+    const { home, call } = fixture();
+    const upper = join(home, "Documents", "greek-upper.txt");
+    writeFileSync(upper, "ΟΣ\n");
+    for (const pattern of ["σ", "ς"]) {
+      const answer = await call("search_text", { path: upper, pattern });
+      expect(answer.error, pattern).toBe(false);
+      expect(answer.text).toBe(`${upper} (1 match):\ngreek-upper.txt:1: ΟΣ`);
+    }
+
+    const lower = join(home, "Documents", "greek-lower.txt");
+    writeFileSync(lower, "ος\n");
+    const answer = await call("search_text", { path: lower, pattern: "Σ" });
+    expect(answer.error).toBe(false);
+    expect(answer.text).toBe(`${lower} (1 match):\ngreek-lower.txt:1: ος`);
+  });
+
+  it("search_text keeps match offsets exact for Turkish İ in literal search excerpts", async () => {
+    const { home, call } = fixture();
+    const target = join(home, "Documents", "turkish.txt");
+    writeFileSync(target, `${"İ".repeat(100)}needle${"x".repeat(300)}\n`);
+    const answer = await call("search_text", { path: target, pattern: "needle" });
+    expect(answer.error).toBe(false);
+    const rows = answer.text.split("\n");
+    expect(rows[0]).toBe(`${target} (1 match):`);
+    expect(rows[1]!.startsWith("turkish.txt:1: ")).toBe(true);
+    const found = rows[1]!.slice("turkish.txt:1: ".length);
+    expect(found).toContain("needle");
+    expect(found.length).toBeLessThanOrEqual(HOST_FILE_SEARCH_EXCERPT);
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    expect(lone.test(found)).toBe(false);
+  });
+
+  it("search_text caps examined entries when a file_glob matches nothing", async () => {
+    const { home } = fixture();
+    const tree = join(home, "entry-cap");
+    mkdirSync(tree, { recursive: true });
+    for (let index = 0; index < 5; index++) writeFileSync(join(tree, `note-${index}.txt`), "needle\n");
+    const result = await searchText(home, { path: tree, pattern: "needle", file_glob: "*.rs" }, undefined, 3);
+    expect(result.isError).toBeUndefined();
+    expect(result.content.map((part) => part.text).join("\n")).toBe(`${tree}\n(no matches) (stopped after examining 3 entries)`);
+  });
+
+  it("search_text runs a simple regular expression across multiple files", async () => {
+    const { home, call } = fixture();
+    const tree = join(home, "regex-files");
+    mkdirSync(tree, { recursive: true });
+    writeFileSync(join(tree, "a.txt"), "item 1\nskip\n");
+    writeFileSync(join(tree, "b.txt"), "item 22\nitem 3\n");
+    writeFileSync(join(tree, "c.txt"), "nothing\n");
+    const answer = await call("search_text", { path: tree, pattern: "item\\s+\\d+", regex: true });
+    expect(answer.error).toBe(false);
+    expect(answer.text).toBe(`${tree} (3 matches):\na.txt:1: item 1\nb.txt:1: item 22\nb.txt:2: item 3`);
+  });
 });

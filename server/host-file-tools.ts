@@ -66,7 +66,7 @@ export const HOST_FILE_TOOLS = [
   },
   {
     name: "edit_file",
-    description: "Replace old_text with new_text in a UTF-8 text file on this computer, up to 10 MB. old_text must match exactly once unless replace_all is true. LF or CRLF works either way round; the file keeps its own line endings, BOM and permissions. Nothing is written when old_text does not match.",
+    description: "Replace old_text with new_text in a UTF-8 text file on this computer, up to 10 MB. old_text must match exactly once unless replace_all is true. LF or CRLF works either way round; the file keeps its own line endings, BOM and POSIX mode bits. Nothing is written when old_text does not match.",
     inputSchema: {
       type: "object",
       properties: {
@@ -231,12 +231,14 @@ async function readFile(home: string, args: Record<string, unknown>): Promise<Re
 const alreadyThere = (target: string) => new Mistake(`${target} already exists. To replace it, call write_file again with overwrite: true.`);
 
 /** Writes data to a temp file beside target, then puts it at target: a reader sees the whole old file or the whole new
- * one. With a mode (an existing file), the temp copy keeps it. A failure removes the temp file. */
-async function swapFile(target: string, data: Buffer, mode: number | null, replace: boolean): Promise<void> {
+ * one. With a mode (an existing file), the temp copy keeps it. A failure removes the temp file. `beforeRename` runs
+ * after the temp file is flushed and before the rename, so a caller can refuse to replace a file that changed meanwhile. */
+async function swapFile(target: string, data: Buffer, mode: number | null, replace: boolean, beforeRename?: () => Promise<void>): Promise<void> {
   const temp = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID().slice(0, 8)}.tmp`);
   try {
     await fs.writeFile(temp, data, { flag: "wx", flush: true, ...(mode !== null ? { mode } : {}) });
     if (mode !== null && process.platform !== "win32") await fs.chmod(temp, mode);
+    if (beforeRename) await beforeRename();
     if (replace) await renameWithRetry(temp, target);
     else await placeNew(temp, target);
   } catch (error) {
@@ -346,40 +348,42 @@ class LineNumbers {
   }
 }
 
-/** Finds the old text (already split on its LF) in `body` from `from`; each LF matches LF or CRLF in body. No RegExp. */
-function findPassage(body: string, parts: readonly string[], from: number): Passage | null {
-  const first = parts[0]!;
-  if (parts.length === 1) {
-    const at = body.indexOf(first, from);
-    return at < 0 ? null : { at, end: at + first.length };
+/** Reports every match of `normalizedOld` in `body` in one linear-time KMP pass; each LF in the pattern matches LF or
+ * CRLF in body. With `overlap` true matches may overlap (count every place); otherwise the next match starts after the
+ * previous one. Memory stays constant: the match callback runs as each hit is found. No RegExp. */
+function scanPassages(body: string, normalizedOld: string, overlap: boolean, onMatch: (at: number, end: number) => void): void {
+  const m = normalizedOld.length;
+  if (m === 0) return;
+  const lps = new Int32Array(m);
+  for (let at = 1, matched = 0; at < m; at++) {
+    while (matched > 0 && normalizedOld.charCodeAt(at) !== normalizedOld.charCodeAt(matched)) matched = lps[matched - 1]!;
+    if (normalizedOld.charCodeAt(at) === normalizedOld.charCodeAt(matched)) matched += 1;
+    lps[at] = matched;
   }
-  const check = (at: number): Passage | null => {
-    // Do not start a leading-newline match on the LF half of a CRLF pair, or one CRLF would look like two overlapping hits.
-    if (!first && at > 0 && body.charCodeAt(at) === 10 && body.charCodeAt(at - 1) === 13) return null;
-    let cursor = at + first.length;
-    for (let index = 1; index < parts.length; index++) {
-      const code = body.charCodeAt(cursor);
-      if (code === 10) cursor += 1;
-      else if (code === 13 && body.charCodeAt(cursor + 1) === 10) cursor += 2;
-      else return null;
-      const part = parts[index]!;
-      if (part && !body.startsWith(part, cursor)) return null;
-      cursor += part.length;
+  // A logical token is one UTF-16 unit, or two for CRLF. Only multi-line patterns need each token's original start.
+  const starts = normalizedOld.includes("\n") ? new Int32Array(m) : null;
+  let matched = 0;
+  let token = 0;
+  for (let at = 0; at < body.length; token++) {
+    let ch: number;
+    let next: number;
+    if (body.charCodeAt(at) === 13 && body.charCodeAt(at + 1) === 10) {
+      ch = 10;
+      next = at + 2;
+    } else {
+      ch = body.charCodeAt(at);
+      next = at + 1;
     }
-    return { at, end: cursor };
-  };
-  if (first) {
-    for (let at = body.indexOf(first, from); at >= 0; at = body.indexOf(first, at + 1)) {
-      const found = check(at);
-      if (found) return found;
+    if (starts) starts[token % m] = at;
+    while (matched > 0 && normalizedOld.charCodeAt(matched) !== ch) matched = lps[matched - 1]!;
+    if (normalizedOld.charCodeAt(matched) === ch) matched += 1;
+    if (matched === m) {
+      const foundAt = starts ? starts[(token - m + 1) % m]! : next - m;
+      onMatch(foundAt, next);
+      matched = overlap ? lps[matched - 1]! : 0;
     }
-    return null;
+    at = next;
   }
-  for (let at = from; at <= body.length; at++) {
-    const found = check(at);
-    if (found) return found;
-  }
-  return null;
 }
 
 /** UTF-8 bytes that `text.slice(from, to)` encodes to; the text is already known to be well-formed UTF-8. */
@@ -413,24 +417,25 @@ async function editFile(home: string, args: Record<string, unknown>): Promise<Re
   const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
   const body = bom ? text.slice(1) : text;
   // Each newline in old_text finds LF or CRLF, so LF from a tool matches a CRLF file and the other way round.
-  const parts = args.old_text.replace(/\r\n/g, "\n").split("\n");
+  const normalizedOld = args.old_text.replace(/\r\n/g, "\n");
   const replaceAll = args.replace_all === true;
   const lines = new LineNumbers(body);
   let count = 0;
-  let first: Passage | null = null;
+  let firstAt = -1;
+  let firstEnd = -1;
   const sampleLines: number[] = [];
   let matchedUtf8Bytes = 0;
-  for (let from = 0;;) {
-    const found = findPassage(body, parts, from);
-    if (!found) break;
-    if (!first) first = found;
+  scanPassages(body, normalizedOld, !replaceAll, (at, end) => {
+    if (firstAt < 0) {
+      firstAt = at;
+      firstEnd = end;
+    }
     count += 1;
-    if (sampleLines.length < 10) sampleLines.push(lines.atIndex(found.at));
-    if (replaceAll) matchedUtf8Bytes += utf8BytesBetween(body, found.at, found.end);
-    // Without replace_all, step by one character so overlapping matches are seen too.
-    from = replaceAll ? found.end : found.at + 1;
-  }
-  if (!first) throw new Mistake(`old_text was not found in ${target}. Read the file again and copy the passage exactly.`);
+    if (sampleLines.length < 10) sampleLines.push(lines.atIndex(at));
+    if (replaceAll) matchedUtf8Bytes += utf8BytesBetween(body, at, end);
+  });
+  if (firstAt < 0) throw new Mistake(`old_text was not found in ${target}. Read the file again and copy the passage exactly.`);
+  const first: Passage = { at: firstAt, end: firstEnd };
   if (count > 1 && !replaceAll) {
     const rest = count > sampleLines.length ? `, and ${count - sampleLines.length} more` : "";
     throw new Mistake(`old_text matches ${count} places in ${target} (lines ${sampleLines.join(", ")}${rest}). Give more of the surrounding text so it matches once, or pass replace_all: true.`);
@@ -450,23 +455,25 @@ async function editFile(home: string, args: Record<string, unknown>): Promise<Re
     changed = bom;
     let pieces: string[] = [];
     let from = 0;
-    for (let cursor = 0;;) {
-      const found = findPassage(body, parts, cursor);
-      if (!found) break;
-      pieces.push(body.slice(from, found.at), insert);
-      from = found.end;
-      cursor = found.end;
+    scanPassages(body, normalizedOld, false, (at, end) => {
+      pieces.push(body.slice(from, at), insert);
+      from = end;
       if (pieces.length >= 1024) {
         changed += pieces.join("");
         pieces = [];
       }
-    }
+    });
     pieces.push(body.slice(from));
     changed += pieces.join("");
   }
   const result = Buffer.from(changed, "utf8");
   if (result.length > HOST_FILE_WRITE_LIMIT) throw new Mistake("Files up to 25 MB can be saved.");
-  await swapFile(target, result, stat.mode & 0o777, true);
+  await swapFile(target, result, stat.mode & 0o777, true, async () => {
+    const latest = await fs.stat(target);
+    if (latest.size !== stat.size || latest.mtimeMs !== stat.mtimeMs || (process.platform !== "win32" && (latest.ino !== stat.ino || latest.dev !== stat.dev))) {
+      throw new Mistake(`${target} changed while edit_file was running; read it again and retry.`);
+    }
+  });
   return said(`Edited ${target}: replaced ${count} occurrence${count === 1 ? "" : "s"} (${sizeText(data.length)} → ${sizeText(result.length)}).`);
 }
 
@@ -560,10 +567,19 @@ interface SearchFile {
   shown: string;
 }
 
+interface SearchCap {
+  reason: "files" | "entries";
+  limit: number;
+}
+
 /** Regular files under root, relative names in "/" form, visited depth-first with each folder's names in ascending order;
- * links and the usual build/VCS folders are left out, while a plain file that happens to share such a name is kept. */
-async function collectSearchFiles(root: string, keep: (relative: string) => boolean, overLimit: () => void, limit: number): Promise<SearchFile[]> {
+ * links and the usual build/VCS folders are left out, while a plain file that happens to share such a name is kept.
+ * Stops after `fileLimit` matching files or after examining `entryLimit` entries (so a glob that matches little cannot
+ * scan an unbounded tree). */
+async function collectSearchFiles(root: string, keep: (relative: string) => boolean, fileLimit: number, entryLimit: number): Promise<{ files: SearchFile[]; capped: SearchCap | null }> {
   const found: SearchFile[] = [];
+  let examined = 0;
+  let capped: SearchCap | null = null;
   const visit = async (dir: string, prefix: string): Promise<boolean> => {
     let entries;
     try {
@@ -574,11 +590,19 @@ async function collectSearchFiles(root: string, keep: (relative: string) => bool
     }
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
+      examined += 1;
+      if (examined > entryLimit) {
+        capped = { reason: "entries", limit: entryLimit };
+        return true;
+      }
       if (entry.isSymbolicLink()) continue;
       const full = path.join(dir, entry.name);
       const shown = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
         if (SEARCH_SKIP.has(entry.name)) continue;
+        // Re-check just before descending: the entry could have been replaced by a link after readdir.
+        const dirInfo = await fs.lstat(full).catch(() => null);
+        if (!dirInfo || dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) continue;
         if (await visit(full, shown)) return true;
         continue;
       }
@@ -587,8 +611,8 @@ async function collectSearchFiles(root: string, keep: (relative: string) => bool
         if (!info || info.isSymbolicLink() || !info.isFile()) continue;
       }
       if (!keep(shown)) continue;
-      if (found.length >= limit) {
-        overLimit();
+      if (found.length >= fileLimit) {
+        capped = { reason: "files", limit: fileLimit };
         return true;
       }
       found.push({ file: full, shown });
@@ -597,7 +621,7 @@ async function collectSearchFiles(root: string, keep: (relative: string) => bool
   };
   await visit(root, "");
   found.sort((a, b) => (a.shown < b.shown ? -1 : a.shown > b.shown ? 1 : 0));
-  return found;
+  return { files: found, capped };
 }
 
 const REGEX_TIMED_OUT = "Regular expression search timed out; simplify pattern or narrow the search.";
@@ -608,8 +632,30 @@ function regexTimedOut(error: unknown): boolean {
   return code === "ERR_SCRIPT_EXECUTION_TIMEOUT" || (typeof message === "string" && /timed out/i.test(message));
 }
 
-/** Searches a file or folder. `fileLimit` is exposed so tests can exercise the folder cap without making 20,000 files. */
-export async function searchText(home: string, args: Record<string, unknown>, fileLimit: number = HOST_FILE_SEARCH_FILES): Promise<Result> {
+/** ECMA-262 1-to-1 Canonicalize for non-Unicode case-insensitive literal matching: every UTF-16 code unit maps to
+ * exactly one code unit, so match offsets never drift (Greek sigma folds together, Turkish İ keeps its length). */
+function foldCase(text: string): string {
+  let out = "";
+  for (let at = 0; at < text.length; at++) {
+    const code = text.charCodeAt(at);
+    if (code < 128) {
+      out += code >= 97 && code <= 122 ? String.fromCharCode(code - 32) : text[at]!;
+    } else {
+      const upper = text[at]!.toUpperCase();
+      out += upper.length === 1 && upper.charCodeAt(0) >= 128 ? upper : text[at]!;
+    }
+  }
+  return out;
+}
+
+/** Searches a file or folder. `fileLimit` and `entryLimit` are exposed so tests can exercise the folder caps without
+ * making 20,000 files. */
+export async function searchText(
+  home: string,
+  args: Record<string, unknown>,
+  fileLimit: number = HOST_FILE_SEARCH_FILES,
+  entryLimit: number = fileLimit * 10,
+): Promise<Result> {
   if (typeof args.pattern !== "string" || !args.pattern) throw new Mistake("Give pattern: the text to look for.");
   if (args.regex !== undefined && typeof args.regex !== "boolean") throw new Mistake("regex is true or false.");
   if (args.case_sensitive !== undefined && typeof args.case_sensitive !== "boolean") throw new Mistake("case_sensitive is true or false.");
@@ -633,19 +679,21 @@ export async function searchText(home: string, args: Record<string, unknown>, fi
     }
   }
   // Literal searches compare with indexOf, so a literal pattern is never treated as a regular expression.
-  const needle = literal && !caseSensitive ? pattern.toLowerCase() : pattern;
+  const needle = literal && !caseSensitive ? foldCase(pattern) : pattern;
   const target = await fs.realpath(fullPath(home, args.path));
   const stat = await fs.stat(target);
   const single = stat.isFile();
   if (!single && !stat.isDirectory()) return refused(`${target} is not an ordinary file or folder.`);
-  let capped = false;
-  const files = single
-    ? [{ file: target, shown: path.basename(target) }]
-    : await collectSearchFiles(target, keep ?? (() => true), () => { capped = true; }, fileLimit);
+  const collected = single
+    ? { files: [{ file: target, shown: path.basename(target) }], capped: null }
+    : await collectSearchFiles(target, keep ?? (() => true), fileLimit, entryLimit);
+  const files = collected.files;
+  const capped = collected.capped;
   // A regular expression can backtrack catastrophically, so it runs in its own V8 context under one hard search budget.
+  // Only time the regex actually spends scanning lines counts; file stat/read time never eats the budget.
   let runRegex: ((fileLines: string[], limit: number) => Array<{ index: number; at: number }>) | null = null;
   if (finder) {
-    const deadline = Date.now() + HOST_FILE_SEARCH_REGEX_TIMEOUT_MS;
+    let spent = 0;
     const globals = { lines: [] as string[], re: finder, out: [] as Array<{ index: number; at: number }>, limit: 0 };
     createContext(globals);
     const script = new Script(`{
@@ -655,15 +703,18 @@ export async function searchText(home: string, args: Record<string, unknown>, fi
       }
     }`);
     runRegex = (fileLines, limit) => {
-      if (Date.now() >= deadline) throw new Mistake(REGEX_TIMED_OUT);
+      if (spent >= HOST_FILE_SEARCH_REGEX_TIMEOUT_MS) throw new Mistake(REGEX_TIMED_OUT);
       globals.lines = fileLines;
       globals.out = [];
       globals.limit = limit;
+      const started = Date.now();
       try {
-        script.runInContext(globals, { timeout: Math.max(1, deadline - Date.now()) });
+        script.runInContext(globals, { timeout: Math.max(1, HOST_FILE_SEARCH_REGEX_TIMEOUT_MS - spent) });
       } catch (error) {
         if (regexTimedOut(error)) throw new Mistake(REGEX_TIMED_OUT);
         throw error;
+      } finally {
+        spent += Date.now() - started;
       }
       return globals.out;
     };
@@ -680,8 +731,9 @@ export async function searchText(home: string, args: Record<string, unknown>, fi
     return null;
   };
   scan: for (const { file, shown } of files) {
-    const info = single ? stat : await fs.stat(file).catch(() => null);
-    if (!info?.isFile() || info.size > HOST_FILE_SEARCH_FILE_LIMIT) continue;
+    // Folder entries were collected earlier; lstat again so a path swapped for a link is never followed.
+    const info = single ? stat : await fs.lstat(file).catch(() => null);
+    if (!info || info.isSymbolicLink() || !info.isFile() || info.size > HOST_FILE_SEARCH_FILE_LIMIT) continue;
     let data: Buffer;
     try {
       data = await fs.readFile(file);
@@ -696,7 +748,7 @@ export async function searchText(home: string, args: Record<string, unknown>, fi
     if (literal) {
       for (let index = 0; index < lines.length; index++) {
         const line = lines[index]!;
-        const at = caseSensitive ? line.indexOf(pattern) : line.toLowerCase().indexOf(needle);
+        const at = caseSensitive ? line.indexOf(pattern) : foldCase(line).indexOf(needle);
         if (at < 0) continue;
         const full = addRow(shown, line, index + 1, at);
         if (full) { stop = full; break scan; }
@@ -708,11 +760,12 @@ export async function searchText(home: string, args: Record<string, unknown>, fi
       if (full) { stop = full; break scan; }
     }
   }
-  if (!rows.length) return said(`${target}\n(no matches)${capped ? ` (stopped after ${fileLimit} files)` : ""}`);
+  const capNote = capped ? (capped.reason === "files" ? `(stopped after ${capped.limit} files)` : `(stopped after examining ${capped.limit} entries)`) : "";
+  if (!rows.length) return said(`${target}\n(no matches)${capped ? ` ${capNote}` : ""}`);
   const notes: string[] = [];
   if (stop === "matches") notes.push(`(showing the first ${rows.length} matching lines; raise max_matches or narrow the search for more)`);
   if (stop === "output") notes.push(`(stopped at ${chars} characters after ${rows.length} matching lines; narrow the search or use a smaller file_glob)`);
-  if (capped) notes.push(`(stopped after ${fileLimit} files)`);
+  if (capped) notes.push(capNote);
   const counted = `${rows.length} match${rows.length === 1 ? "" : "es"}`;
   const head = stop !== null ? `${counted} shown, more exist` : capped ? `${counted} shown, more files were not searched` : counted;
   return said(`${target} (${head}):\n${rows.join("\n")}${notes.length ? `\n${notes.join("\n")}` : ""}`);
