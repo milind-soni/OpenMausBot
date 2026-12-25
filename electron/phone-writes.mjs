@@ -11,6 +11,8 @@ const onlyNull = (value) => value === null;
 /** The desktop's own schema decides the value; the phone guard only names the field. */
 const any = () => true;
 const oneOf = (...choices) => (value) => choices.includes(value);
+/** A name or id every bot reads (a voice, a model): the desktop's schema has no cap, so the phone's write gets one. */
+const shortText = (value) => typeof value === "string" && value.length <= 200;
 /** A provider and model for an image slot, or null for none: never an address or a key. */
 const imageSlot = (value) => value === null || (isRecord(value) && Object.keys(value).every((field) => field === "provider" || field === "model"));
 
@@ -24,6 +26,15 @@ export const PHONE_CONFIG = Object.freeze({
   imageGen: { set: "media", fields: { primary: imageSlot, fallback: imageSlot, provider: onlyNull, maxPerTurn: any, complexity: any } },
   videoGen: { set: "media", fields: { provider: any, model: any, maxPerTurn: any, dailyUsd: any } },
   hindsight: { set: "hindsight", fields: { enabled: bool } },
+  // Security: `baseUrl` (a local voice server's address) stays on the computer; a provider reaches only an address the
+  // computer already holds.
+  tts: {
+    set: "voice",
+    fields: {
+      provider: text, voice: shortText, model: shortText, fishModel: any, playbackRate: any, callPauseMs: any, everyReply: bool,
+      hearWith: oneOf("device", "elevenlabs"), hearLanguage: any,
+    },
+  },
 });
 
 /** The API keys a paired phone may save, by config path. `credential`: the desktop's credential:set name for it.
@@ -47,6 +58,12 @@ export const PHONE_KEYS = Object.freeze({
   "opencodeGo.apiKey": { credential: "opencodeGoApiKey" },
   // Security: the address comes only with the key that goes there, so a saved key never follows an address a phone chose.
   "openaiCompat.key": { credential: "openaiCompatApiKey", with: { url: "string", model: "string" } },
+  "tts.key": { credential: "ttsKey" },
+  "tts.fishKey": { credential: "fishAudioKey" },
+  "tts.geminiKey": { credential: "geminiTtsKey" },
+  "tts.cartesiaKey": { credential: "cartesiaTtsKey" },
+  // The server binds a Live key to the endpoint the computer saved (keyFor); a phone never names one.
+  "live.key": { credential: "openaiLiveKey" },
 });
 
 /** What any client session may set on a bot: how it looks and its reading state. */
@@ -63,6 +80,7 @@ export const PHONE_BOT_FIELDS = Object.freeze({
   computer: oneOf("cloud", "vm", "browser", "off"),
   cloudBackend: oneOf("box", "vps"),
   visibility: any, checkWork: any, memoryModel: any, cacheKeepWarm: any, maxThreads: any, mainThreadChoice: any,
+  voiceNotes: bool, voiceNoteEveryReply: (value) => value === null || bool(value), liveVoice: any, liveOverride: any,
 });
 
 const KEYS_BY_SECTION = {};

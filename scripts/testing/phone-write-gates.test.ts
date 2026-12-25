@@ -31,6 +31,7 @@ const FIELDS = [
   "skillBurger", "threadTabs", "suggestedReplies", "skillsLibrary", "promotions", "pointAndAsk", "phonePush", "continueAfterLimit",
   "roomMemoryCapture", "skillAuthoring",
   "primary", "fallback", "provider", "maxPerTurn", "complexity", "dailyUsd", "voice", "playbackRate", "admins",
+  "callPauseMs", "everyReply", "fishModel", "hearWith", "hearLanguage", "customEndpoint", "azureEndpoint",
   "toString", "__proto__", "constructor", "Key", "key ",
 ];
 const VALUES: unknown[] = [
