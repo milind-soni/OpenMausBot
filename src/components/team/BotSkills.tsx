@@ -4,6 +4,7 @@ import { MoreHorizontal } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
+import { failureWords } from "@/lib/team-apps";
 import { useFeature } from "@/lib/use-feature";
 import { useStoreDispatch } from "@/state/store-select";
 import { isBurgerSource } from "../../../shared/skill-burger/saved";
@@ -88,7 +89,7 @@ export function SkillsPage({ bot }: BotPageContext) {
           confirmLabel={t("teamApps.remove")} onCancel={() => setRemoving(null)} onConfirm={() => void remove(removing)} />
       )}
       {skills.reviewing && (
-        <SkillReviewDialog skill={skills.reviewing.skill} text={skills.reviewing.text} error={skills.error} working={skills.working === skills.reviewing.skill.name}
+        <SkillReviewDialog skill={skills.reviewing.skill} text={skills.reviewing.text} error={skills.error && failureWords(skills.error)} working={skills.working === skills.reviewing.skill.name}
           onCancel={() => skills.setReviewing(null)} onEnable={() => void skills.enableReviewed()} />
       )}
     </>

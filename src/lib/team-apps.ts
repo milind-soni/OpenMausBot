@@ -5,6 +5,7 @@ import { ApiError } from "@/state/api";
 import { appMeta } from "../../shared/skill-burger/apps";
 import { connectorPollEnd } from "./connector-poll";
 import type { ConnectorStatus } from "./connector-status";
+import { t } from "./i18n";
 import { mcpSignInLink, type McpSignInStatus } from "./mcp-sign-in";
 import { isTechnicalError } from "./plain-error";
 
@@ -96,6 +97,8 @@ export function wordsOf(error: unknown): string | null {
   const said = error instanceof Error ? error.message : String(error);
   return said && !isTechnicalError(said) ? said : null;
 }
+
+export const failureWords = (error: unknown): string => wordsOf(error) ?? t("handoff.error");
 
 /** The server offers no sign-in that can finish here, so only a key connects it. `refused`: the one it was given did not. */
 export class NeedsKey extends Error {

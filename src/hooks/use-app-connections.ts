@@ -7,7 +7,7 @@ import type { ToolkitCard } from "@/components/ServiceIcon";
 import { forgetConnectedApps } from "@/lib/connected-apps";
 import { t } from "@/lib/i18n";
 import {
-  addServer, disconnectOwnApp, disconnectOwnServer, ownAppSignIn, ownServerSignIn, saveOwnKey, saveServerKey, serverLabel, settleServer, signInAfter, teamAppSignIn, teamServerSignIn, testServer, wordsOf,
+  addServer, disconnectOwnApp, disconnectOwnServer, failureWords, ownAppSignIn, ownServerSignIn, saveOwnKey, saveServerKey, serverLabel, settleServer, signInAfter, teamAppSignIn, teamServerSignIn, testServer,
   NeedsKey, type ConnectionScope, type NewServer, type ServerAddress, type ServerStep,
 } from "@/lib/team-apps";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -18,7 +18,6 @@ export interface Connection { mine: boolean; kind: "app" | "mcp"; id: string; la
 export interface RowNote { line: string; wrong: boolean }
 
 export const connectionKey = ({ mine, kind, id }: Connection): string => `${mine ? "own" : "team"}:${kind}:${id}`;
-const said = (error: unknown) => wordsOf(error) ?? t("handoff.error");
 const scopeOf = (of: Connection): ConnectionScope => (of.mine ? "person" : "team");
 
 export function useAppConnections(admin: boolean | null) {
@@ -116,20 +115,20 @@ export function useAppConnections(admin: boolean | null) {
       await reload(true);
       connected(of);
       return null;
-    } catch (error) { return said(error); }
+    } catch (error) { return failureWords(error); }
   };
 
   const disconnectOwn = (of: Connection) => {
     const key = connectionKey(of);
     note(key, null);
     void (of.kind === "app" ? disconnectOwnApp(of.id) : disconnectOwnServer(of.id))
-      .then(() => reload(true), (error: unknown) => note(key, { line: said(error), wrong: true }));
+      .then(() => reload(true), (error: unknown) => note(key, { line: failureWords(error), wrong: true }));
   };
   const test = (of: Connection) => {
     const key = connectionKey(of);
     note(key, { line: t("teamApps.testing"), wrong: false });
     void testServer(of.id).then((check) => note(key, check.ok ? { line: check.tools?.length === 1 ? t("teamApps.worksOne") : t("teamApps.works", { count: check.tools?.length ?? 0 }), wrong: false } : { line: check.error || t("teamApps.notWorking"), wrong: true }),
-      (error: unknown) => note(key, { line: said(error), wrong: true }));
+      (error: unknown) => note(key, { line: failureWords(error), wrong: true }));
   };
 
   const services = useMemo(() => Object.entries(team?.services ?? {}).filter(([, state]) => state.connected).map(([slug]) => slug), [team]);

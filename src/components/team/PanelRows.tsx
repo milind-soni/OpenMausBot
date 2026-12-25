@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Check, ChevronRight, ChevronsUpDown } from "lucide-react";
 
 import { cn } from "@/lib/cn";
+import { failureWords } from "@/lib/team-apps";
 import { choiceItem } from "../bot-access/ShareControls";
 import { Switch } from "../SettingsPrimitives";
 import { SidebarPopoverMenu } from "../SidebarPopoverMenu";
@@ -119,5 +120,5 @@ export function RowGroup({ label, children, ...rest }: { label: string; children
 }
 
 export function RowNote({ children, wrong = false }: { children: ReactNode; wrong?: boolean }) {
-  return <p role={wrong ? "alert" : undefined} className={cn("px-[9px] text-pretty text-[13px] leading-5", wrong ? "text-danger" : "text-ink-secondary")}>{children}</p>;
+  return <p role={wrong ? "alert" : undefined} className={cn("px-[9px] text-pretty text-[13px] leading-5", wrong ? "text-danger" : "text-ink-secondary")}>{wrong && typeof children === "string" ? failureWords(children) : children}</p>;
 }
