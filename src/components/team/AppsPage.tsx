@@ -31,9 +31,11 @@ export function AppsPage() {
   const loaded = mine !== null && (!admin || team !== null || page.failed);
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const key = loaded && takeWantedRow(), wanted = key && list.current?.querySelector(`[data-app-row="${CSS.escape(key)}"]`);
-    if (!wanted) return;
-    wanted.scrollIntoView({ block: "center" });
+    const key = loaded && takeWantedRow(), around = list.current;
+    const wanted = key && around?.querySelector(`[data-app-row="${CSS.escape(key)}"]`);
+    if (!wanted || !around) return;
+    const row = wanted.getBoundingClientRect(), view = around.getBoundingClientRect();
+    around.scrollTop += row.top - view.top - (view.height - row.height) / 2;
     wanted.querySelector("button")?.focus({ preventScroll: true });
   }, [loaded]);
 
