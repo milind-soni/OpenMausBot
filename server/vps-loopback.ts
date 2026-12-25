@@ -33,23 +33,25 @@ export function loopbackAnswers(port: number): Promise<boolean> {
   });
 }
 
-export function loopbackHttpAnswers(port: number): Promise<boolean> {
+export function loopbackHttpAnswers(port: number, timeoutMs = 500): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false;
-    const finish = (answer: boolean) => {
-      if (settled) return;
-      settled = true;
-      resolve(answer);
-    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const req = request({ host: "127.0.0.1", port, path: "/vnc.html", method: "GET" }, (res) => {
       res.destroy();
       finish(res.statusCode !== undefined);
     });
-    req.once("error", () => finish(false));
-    req.setTimeout(500, () => {
+    const finish = (answer: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(answer);
+    };
+    timer = setTimeout(() => {
       req.destroy();
       finish(false);
-    });
+    }, Math.max(1, timeoutMs));
+    req.once("error", () => finish(false));
     req.end();
   });
 }

@@ -1,4 +1,5 @@
 import { ComputerIdleTimer } from "./computer-idle.ts";
+import { loopbackHttpAnswers } from "./vps-loopback.ts";
 import { describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { execFileSync } from "node:child_process";
@@ -1339,6 +1340,43 @@ describe("remote desktop tunnel ownership", () => {
     } finally {
       closeAllVpsDesktopTunnels();
       for (const child of children) if (!child.killed) child.kill();
+    }
+  });
+
+  it("does not kill an established tunnel on a later channel refusal diagnostic", async () => {
+    const { children, runner, cleanup } = tunnelFixture({ loopbackPort: 49152 });
+    try {
+      await vpsComputerJoin(CONFIG, BOT_ID, runner, true);
+      const child = children[0]!;
+      child.stderr.write("channel 2: open failed: administratively prohibited: port forwarding is not permitted\n");
+      expect(child.killed).toBe(false);
+    } finally { cleanup(); }
+  });
+
+  it("enforces the caller's elapsed deadline on loopbackHttpAnswers and allows slow healthy responses", async () => {
+    const slow = createServer((socket) => {
+      socket.on("error", () => {});
+      const t = setTimeout(() => socket.end("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"), 600);
+      socket.once("close", () => clearTimeout(t));
+    });
+    const drip = createServer((socket) => {
+      socket.on("error", () => {});
+      socket.write("HTTP/1.1 200 OK\r\n");
+      const iv = setInterval(() => socket.write("X-Wait: 1\r\n"), 40);
+      socket.once("close", () => clearInterval(iv));
+    });
+    await new Promise<void>((r) => slow.listen(0, "127.0.0.1", r));
+    await new Promise<void>((r) => drip.listen(0, "127.0.0.1", r));
+    try {
+      const slowPort = (slow.address() as { port: number }).port;
+      const dripPort = (drip.address() as { port: number }).port;
+      expect(await loopbackHttpAnswers(slowPort, 1500)).toBe(true);
+      const startedAt = Date.now();
+      expect(await loopbackHttpAnswers(dripPort, 200)).toBe(false);
+      expect(Date.now() - startedAt).toBeLessThan(1000);
+    } finally {
+      slow.close();
+      drip.close();
     }
   });
 

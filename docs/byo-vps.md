@@ -36,7 +36,8 @@ host. To move the whole server to a VPS, use [Deploy on a VPS](deploy-vps.md).
 - **Locally:** a `docker` CLI, version 18.09 or newer (that is when `docker -H ssh://` shipped). The Docker
   daemon does not need to run locally — only the CLI is used; install it with the one line for your platform
   below.
-- **On the VPS:** a running Docker daemon (`dockerd`) on x86_64 or arm64 Linux.
+- **On the VPS:** a running Docker daemon (`dockerd`) on x86_64 or arm64 Linux. Use Docker Engine 28.0.0 or newer
+  so loopback-published viewer ports stay unreachable from other hosts on the same Layer 2 network.
 - **The SSH user** must be in the `docker` group on the VPS, so `docker info` works without sudo.
 
 Be clear-eyed about that last point: membership in the `docker` group is root-equivalent on that machine.
@@ -183,7 +184,10 @@ internet, so firewall the machine: its SSH and Docker ports should accept connec
   back to the container's private bridge address only for older containers created without the loopback binding.
   If the SSH server refuses forwarding to that private address (Docker sandboxes do), recreate the desktop
   container so it publishes the viewer port on loopback; recreating wipes files inside the container, so copy
-  them out first.
+  them out first. Docker Engine 28.0.0 or newer is recommended on the VPS because earlier engines allow hosts
+  on the same Layer 2 segment to reach localhost-published ports. Older OpenMausBot releases reject containers
+  that publish the loopback viewer port; before rolling back the app, return to a compatible release or copy
+  needed files out and recreate the container without the binding.
 - **Firewall the VPS to SSH only**, ideally from your IP. Nothing OpenMausBot does needs any other inbound
   port open, so anything else open is pure attack surface.
 - **Nothing sensitive is stored.** The only thing OpenMausBot persists is the alias name itself

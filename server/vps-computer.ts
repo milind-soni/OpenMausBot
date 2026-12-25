@@ -1143,13 +1143,14 @@ async function startDesktopTunnel(cfg: AppConfig, botId: string, alias: string, 
   );
   start.child = child;
   let failure: string | null = null;
+  let started = false;
   let stderr = "";
   const isForwardRefusal = (text: string) =>
-    /open failed:|administratively prohibited|port forwarding is not permitted/i.test(text);
+    /administratively prohibited|port forwarding is not permitted/i.test(text);
   child.stderr?.setEncoding("utf8");
   child.stderr?.on("data", (chunk: string) => {
     stderr = `${stderr}${chunk}`.slice(-1000);
-    if (!failure && isForwardRefusal(stderr)) {
+    if (!started && !failure && isForwardRefusal(stderr)) {
       failure = connection.targetHost !== "127.0.0.1"
         ? `${stderr.trim()} — recreate this VPS desktop container so it publishes its viewer on loopback`
         : stderr.trim();
@@ -1172,9 +1173,13 @@ async function startDesktopTunnel(cfg: AppConfig, botId: string, alias: string, 
   const deadline = Date.now() + 10_000;
   let ready = false;
   while (Date.now() < deadline && !failure) {
-    if (await loopbackAnswers(localPort) && await loopbackHttpAnswers(localPort)) {
-      ready = !failure;
-      break;
+    if (await loopbackAnswers(localPort)) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      if (await loopbackHttpAnswers(localPort, remaining)) {
+        ready = !failure;
+        break;
+      }
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -1184,6 +1189,7 @@ async function startDesktopTunnel(cfg: AppConfig, botId: string, alias: string, 
     const detail = failure || stderr.trim() || "the SSH port forward did not become ready";
     throw Object.assign(new Error(`Could not open the VPS live desktop: ${detail}`), { status: 502 });
   }
+  started = true;
 
   const joinUrl = `http://127.0.0.1:${localPort}/vnc.html#autoconnect=true&resize=scale&password=${encodeURIComponent(connection.password)}`;
   const tunnel: DesktopTunnel = {
