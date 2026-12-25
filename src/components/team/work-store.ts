@@ -10,8 +10,8 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 const publish = (next: RoomWork) => { current = next; for (const listener of listeners) listener(); };
 
 export const useTeamWork = (): RoomWork => useSyncExternalStore(subscribe, () => current, () => current);
-/** Tests and previews show work of their own. */
-export const setTeamWork = (work: RoomWork | null): void => publish(work ?? NONE);
+
+const RETRY_MS = 10_000;
 
 const newer = (a: BoardItem | undefined, b: BoardItem) => (a && a.updatedAt > b.updatedAt ? a : b);
 
@@ -20,15 +20,21 @@ export function keepWork(item: BoardItem): void {
   publish({ ...current, byThread: new Map(current.byThread).set(item.threadId, newer(current.byThread.get(item.threadId), item)) });
 }
 
+const readAgain = () => { tries += 1; publish({ ...current }); };
+
 export function readTeamWorkAgain(): void {
-  tries += 1;
-  publish({ ...NONE });
+  current = NONE;
+  readAgain();
 }
 
 export function useTeamWorkKeeper(): void {
   const work = useRoomWork("*", useSyncExternalStore(subscribe, () => tries, () => tries));
   useEffect(() => {
     if (work.groupId === null) return;
+    if (work.failed && current.you) {
+      const later = setTimeout(readAgain, RETRY_MS);
+      return () => clearTimeout(later);
+    }
     publish({ ...work, byThread: new Map([...work.byThread].map(([id, item]) => [id, newer(current.byThread.get(id), item)])) });
   }, [work]);
   useEffect(() => () => publish(NONE), []);

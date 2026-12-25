@@ -13,6 +13,7 @@ import { nameFromEmail } from "../../../shared/bot-owner";
 import { greetingName } from "../../../shared/greeting-name";
 import { joinedCorners, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX } from "../chat-bubble";
 import { engineReady } from "../EngineLibrary";
+import { useHomeReady } from "../inbox/home-ready";
 import { useTeamInviteLink } from "../InvitePeople";
 import { firstChatLines, readyBots } from "./first-chat";
 import { teamList } from "./list";
@@ -33,8 +34,9 @@ export function TeamIntro({ botId, messageId, answered }: { botId: string; messa
   const invite = useTeamInviteLink();
   const [asked, setAsked] = useState(false);
   const bot = state.bots.find((candidate) => candidate.id === botId);
-  const known = viewer && chats?.opened && record !== undefined && (people || peopleStatus === "failed");
-  if (!known || !bot || !state.team) return <div data-team-intro="" aria-busy="true" className="min-h-24" />;
+  const ready = useHomeReady();
+  if (!ready) return <div data-team-intro="" aria-busy="true" className="min-h-24" />;
+  if (!viewer || !chats?.opened || record === undefined || (!people && peopleStatus !== "failed") || !bot || !state.team) return null;
 
   const me = chats.person ?? null;
   const { rows } = teamList({ bots: state.bots, groups: [], directs: [], team: chats, viewer: me, admin: !chats.member, members: state.members, selectedId: null, everyone: false }, true);

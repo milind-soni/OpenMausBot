@@ -529,6 +529,11 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     },
     openAsks,
     waitingAsks,
+    /** Whose inboxes hold this person's open request for this bot. */
+    accessAsked(botId: string, person: string): string[] {
+      return items.filter((item) => item.kind === "ask" && !item.origin && item.fromEmail && deps.personKeyOf(item.fromEmail) === person
+        && line(item)?.card?.accessRequest?.botId === botId && askWaits(item)).map((item) => item.person);
+    },
     /** A task's wire when it is a person's inbox: that it is, how many asks wait on them there, and when its list changed. */
     wire(threadId: string): InboxTask {
       if (!personOf(threadId)) return {};

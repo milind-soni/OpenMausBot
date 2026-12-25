@@ -7,10 +7,12 @@ import type { BoardItem } from "../../../shared/board";
 import type { InboxRow } from "../../../shared/inbox";
 import type { AppState, Bot, Message } from "@/state/store";
 
-const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; body: unknown }>, fail: null as Error | null }));
+const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; body: unknown }>, fail: null as Error | null, board: [] as unknown[] }));
+vi.mock("./home-ready", () => ({ useHomeReady: () => true }));
 vi.mock("@/lib/default-bot", async (original) => ({ ...await original<typeof import("@/lib/default-bot")>(), useViewerEmail: () => "ada@acme.test" }));
 vi.mock("@/state/api", async (original) => ({ ...await original<typeof import("@/state/api")>(), api: vi.fn(async (path: string, init?: RequestInit) => {
   sent.calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+  if (path === "/api/board") return { items: sent.board, you: "me" };
   if (sent.fail) throw sent.fail;
   return { item: { ...WORK, updatedAt: 99, handoff: { ...WORK.handoff, phase: "accepted" } } };
 }) }));
@@ -20,7 +22,7 @@ const { ApiError } = await import("@/state/api");
 const { closeInbox, currentInboxPanel, setInboxView } = await import("@/state/inbox");
 const { setTeamPeople } = await import("@/state/team-people");
 const { approvalRow, inboxView, messageRow, questionRow } = await import("@/testing/inbox-fixture");
-const { setTeamWork } = await import("../team/work-store");
+const { WorkKeeper } = await import("@/testing/work-keeper");
 const { asMessage } = await import("./inbox-answer");
 const { InboxCardSlot, InboxFoot, SignInUnlessAsked } = await import("./InboxCard");
 
@@ -33,30 +35,30 @@ let root: Root;
 const draw = (bot: Bot, child: ReactElement = createElement(InboxFoot, { bot }), teamLayout = true) => act(async () => root.render(createElement(StoreContext.Provider, { value: {
   state: { ...initialState, bots: [bot, { id: "scout", name: "Scout", color: "blue", threadId: "s", tasks: [], messages: [] }], groups: [{ id: "g", name: "Launch week", threadId: "gt", memberIds: [], tasks: [], messages: [] }],
     instances: [{ instanceId: "claude", displayName: "Claude" }], config: { team: { id: "acme", name: "Acme", role: "admin" }, features: { teamLayout } } } as unknown as AppState,
-  dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, child)));
+  dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, createElement(WorkKeeper), child)));
 const things = () => [...document.querySelectorAll<HTMLElement>("[data-waiting]")].map((one) => one.dataset.waiting);
 const press = (words: string) => act(async () => { [...document.querySelectorAll<HTMLElement>("button")].find((button) => button.textContent === words)!.click(); });
 const needs = (items: unknown[]) => setTeamPeople({ people: [], me: null, admin: true, needsYou: items } as never);
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  sent.calls = []; sent.fail = null;
+  sent.calls = []; sent.fail = null; sent.board = [];
   dispatch.mockReset();
   root = createRoot(document.body.appendChild(document.createElement("div")));
 });
 afterEach(async () => {
-  await act(async () => { root.unmount(); setTeamPeople(null); setInboxView(null); setTeamWork(null); closeInbox(); });
+  await act(async () => { root.unmount(); setTeamPeople(null); setInboxView(null); closeInbox(); });
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
 });
 
 describe("what waits, at the foot of MausBot's chat", () => {
-  it("is nothing while nothing waits, or while the last line holds the one ask", async () => {
+  it("is nothing while nothing waits, or while the one ask is above the composer", async () => {
     setInboxView(inboxView([messageRow]));
     await draw(maus([line(messageRow)]));
     expect(document.querySelector("[data-inbox-card]")).toBeNull();
-    await act(async () => setInboxView(inboxView([questionRow])));
-    await draw(maus([line(questionRow)]));
+    await act(async () => setInboxView(inboxView([approvalRow])));
+    await draw(maus([line(approvalRow)]));
     expect(document.querySelector("[data-inbox-card]")).toBeNull();
   });
 
@@ -67,6 +69,15 @@ describe("what waits, at the foot of MausBot's chat", () => {
     expect(document.body.textContent).not.toMatch(/Open inbox|for your info|need you/);
     await press("Pricing");
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "decideRequest", threadId: "inbox", requestId: "req-question", behavior: "answer", message: "Pricing" }));
+  });
+
+  it("asks once whether someone may use a bot, and says who and which", async () => {
+    setInboxView(inboxView([{ ...questionRow, text: "Bob can view Payroll.", card: { ...questionRow.card!, options: ["Allow", "Not now"], accessRequest: { botId: "payroll", botName: "Payroll", email: "bob@acme.test", name: "Bob Chen" } } as never }]));
+    await draw(maus());
+    expect(document.querySelector("[data-waiting=ask]")!.textContent).toBe("Bob Chen wants to use PayrollNot nowAllow");
+    await press("Allow");
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "decideRequest", threadId: "inbox", requestId: "req-question", behavior: "answer", message: "Allow" }));
+    expect([...document.querySelectorAll<HTMLButtonElement>("[data-waiting=ask] button")].every((button) => button.disabled)).toBe(true);
   });
 
   it("holds what has to be fixed before anything ever arrived, with its one action", async () => {
@@ -98,9 +109,11 @@ describe("what waits, at the foot of MausBot's chat", () => {
     expect(document.body.textContent).toBe("Sign in to Claude");
   });
 
-  it("opens a question from another chat at its card", async () => {
-    needs([{ kind: "question", id: "card", at: 1, botId: "scout", threadId: "s", text: "Which laptop?" }]);
+  it("opens a question from another chat at its card, and an approval with a word that is true", async () => {
+    needs([{ kind: "question", id: "card", at: 1, botId: "scout", threadId: "s", text: "Which laptop?" }, { kind: "question", id: "run", at: 2, botId: "scout", threadId: "t", text: "Approve: git push", textCode: "chat.notice.approve" }]);
     await draw(maus());
+    await press("Open");
+    expect(dispatch).toHaveBeenCalledWith({ type: "focusMessage", threadId: "t", messageId: "run" });
     await press("Answer");
     expect(dispatch).toHaveBeenCalledWith({ type: "focusMessage", threadId: "s", messageId: "card" });
   });
@@ -114,21 +127,61 @@ describe("what waits, at the foot of MausBot's chat", () => {
   });
 
   it("takes work given to the person, and it is done waiting", async () => {
-    setTeamWork({ groupId: "*", byThread: new Map([["work", WORK]]), you: "me" });
+    sent.board = [WORK];
     await draw(maus());
-    expect(document.body.textContent).toContain("Olive Park gave you this· in Launch week");
-    await press("Open");
-    expect(currentInboxPanel()).toMatchObject({ open: true, teamWork: { threadId: "work" } });
+    expect(document.querySelector("[data-waiting=work]")!.textContent).toBe("Olive Park gave you thisSend the pricingOpenAccept");
     await press("Accept");
     expect(sent.calls).toContainEqual({ path: "/api/board/items/work", body: { action: "accept", expectedAt: 2 } });
     expect(document.querySelector("[data-inbox-card]")).toBeNull();
+    expect(currentInboxPanel(), "the work itself opens, to be handed in").toMatchObject({ open: true, teamWork: { threadId: "work" } });
+  });
+
+  it("says when the work is due", async () => {
+    sent.board = [{ ...WORK, handoff: { ...WORK.handoff!, dueAt: Date.UTC(2999, 0, 15, 12) } }];
+    await draw(maus());
+    expect(document.querySelector("[data-waiting=work]")!.textContent).toBe("Olive Park gave you this· Due Jan 15Send the pricingOpenAccept");
+  });
+
+  it("keeps the cards on screen when a newer one comes", async () => {
+    const asks = (from: number) => [0, 1, 2].map((n) => ({ kind: "question", id: `q${from + n}`, at: from + n, botId: "scout", threadId: `t${from + n}`, text: `Question ${from + n}` }));
+    needs(asks(1));
+    await draw(maus());
+    const before = [...document.querySelectorAll("[data-waiting]")];
+    await act(async () => needs([...asks(1), ...asks(4).slice(0, 1)]));
+    const after = [...document.querySelectorAll("[data-waiting]")];
+    expect(after.slice(1)).toEqual(before);
+    expect(after[0]!.textContent).toContain("Question 4");
+  });
+
+  it("hands the focus to the next card when one is done, and to the composer after the last", async () => {
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => { run(0); return 0; });
+    const composer = document.body.appendChild(document.createElement("div"));
+    composer.innerHTML = '<div data-tour="composer"><textarea></textarea></div>';
+    const asks = [1, 2].map((n) => ({ kind: "question", id: `q${n}`, at: n, botId: "scout", threadId: `t${n}`, text: `Question ${n}` }));
+    needs(asks);
+    await draw(maus());
+    const cards = () => [...document.querySelectorAll<HTMLElement>("[data-waiting]")];
+    cards()[0]!.querySelector("button")!.focus();
+    await act(async () => needs(asks.slice(0, 1)));
+    expect(document.activeElement).toBe(cards()[0]);
+    expect(cards()[0]!.textContent).toContain("Question 1");
+    await act(async () => needs([]));
+    expect(document.activeElement).toBe(composer.querySelector("textarea"));
+  });
+
+  it("leaves the focus alone when a card elsewhere goes", async () => {
+    needs([{ kind: "question", id: "q1", at: 1, botId: "scout", threadId: "t1", text: "Question 1" }]);
+    await draw(maus());
+    await act(async () => needs([]));
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("says when the work changed under them", async () => {
-    setTeamWork({ groupId: "*", byThread: new Map([["work", WORK]]), you: "me" });
+    sent.board = [WORK];
     sent.fail = new ApiError("changed", 409, {} as never);
     await draw(maus());
     await press("Accept");
+    expect(currentInboxPanel().open).toBe(false);
     expect(document.querySelector('[role="alert"]')?.textContent).toBe("This work changed. Check the latest version before continuing.");
   });
 

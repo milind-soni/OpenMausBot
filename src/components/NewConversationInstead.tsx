@@ -9,14 +9,14 @@ import { COMPOSER_LINE } from "./team/look";
 
 /** In place of the composer where this person may not write: a Cloud guest in someone else's conversation, or a team
  * bot they can only view. */
-export function NewConversationInstead({ bot, room = false, onNew }: { bot?: Pick<Bot, "id" | "name" | "yourAccess" | "createdBy" | "reportsTo" | "defaultBot">; room?: boolean; onNew: () => void }) {
+export function NewConversationInstead({ bot, room = false, onNew }: { bot?: Pick<Bot, "id" | "name" | "yourAccess" | "createdBy" | "reportsTo" | "defaultBot" | "accessAsked">; room?: boolean; onNew: () => void }) {
   const shell = useTeamShell();
   const box = shell ? COMPOSER_LINE : "pointer-events-auto mx-5 mb-4 flex items-center gap-3 rounded-2xl border border-hairline/60 bg-raised px-4 py-3 text-[13px] text-ink-secondary";
   if (bot?.yourAccess === "view") {
     return (
       <div className={cn("flex-wrap", box)} data-testid="view-only-composer">
-        {!(shell && room) && <Eye size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />}
-        <p className="min-w-0 flex-1">{t(room ? shell ? "room.viewOnly" : "botAccess.viewOnlyRoom" : "botAccess.viewOnly", { bot: bot.name })}</p>
+        {!shell && <Eye size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />}
+        <p className={cn("min-w-0 flex-1", shell && "text-balance")}>{t(room ? shell ? "room.viewOnly" : "botAccess.viewOnlyRoom" : shell ? "botAccess.viewNotUse" : "botAccess.viewOnly", { bot: bot.name })}</p>
         <AskToChat bot={bot} />
       </div>
     );

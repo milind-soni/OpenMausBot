@@ -489,6 +489,8 @@ describe("asking to chat", () => {
     expect(asked.status, JSON.stringify(asked.body)).toBe(201);
     expect(asked.body.asked).toEqual([{ email: DAN.email, name: "Dan" }]);
     expect((await as("bob", "POST", `/api/bots/${ledger.id}/access-request`)).body.asked, "asking again sends nothing new").toEqual([{ email: DAN.email, name: "Dan" }]);
+    expect(await botOf("bob", ledger.id), "his own copy says so, on every device and after a reload").toMatchObject({ yourAccess: "view", accessAsked: ["Dan"] });
+    for (const other of ["dan", "ada"]) expect(await botOf(other, ledger.id), other).not.toHaveProperty("accessAsked");
     const [card] = await asks("dan", ledger.id);
     expect(await asks("dan", ledger.id)).toHaveLength(1);
     expect(card).toMatchObject({ kind: "ask", tab: "needs-you", card: { accessRequest: { botId: ledger.id, email: BOB.email } } });
@@ -497,7 +499,8 @@ describe("asking to chat", () => {
     expect((await as("bob", "POST", `/api/threads/${danInbox}/respond`, { requestId: card!.card!.requestId, behavior: "answer", message: "Allow" })).status, "the asker can't answer it").toBe(404);
 
     expect((await answer("dan", card!, "Not now")).status).toBe(200);
-    expect((await botOf("bob", ledger.id))).toMatchObject({ yourAccess: "view" });
+    expect(await botOf("bob", ledger.id)).toMatchObject({ yourAccess: "view" });
+    expect(await botOf("bob", ledger.id), "he may ask again").not.toHaveProperty("accessAsked");
     expect((await asks("dan", ledger.id))[0]).toMatchObject({ tab: "done", card: { answeredText: "Not now" } });
 
     expect((await as("bob", "POST", `/api/bots/${ledger.id}/access-request`)).status, "a new ask after Not now").toBe(201);
@@ -506,6 +509,7 @@ describe("asking to chat", () => {
     expect(allowed.status, JSON.stringify(allowed.body)).toBe(200);
     expect(allowed.body).toMatchObject({ outcome: "allowed" });
     expect((await botOf("bob", ledger.id))).toMatchObject({ yourAccess: "chat" });
+    expect(await botOf("bob", ledger.id)).not.toHaveProperty("accessAsked");
     expect((await botOf("dan", ledger.id))?.access?.people).toEqual({ [BOB.email]: "chat" });
     expect((await as("bob", "POST", `/api/bots/${ledger.id}/tasks`, { title: "Now mine" })).status).toBe(201);
     expect((await inbox("bob")).rows.some((row) => row.kind === "notice" && row.text === "Dan let you chat with Ledger.")).toBe(true);

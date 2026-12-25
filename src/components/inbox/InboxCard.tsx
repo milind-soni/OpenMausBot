@@ -17,6 +17,7 @@ import { pendingApprovals, PendingApprovalActions } from "../PendingApproval";
 import { ASK_QUIET_ANSWER, ASK_QUIET_BUTTON, AskChoices, AskError } from "../AskCard";
 import { ELEVATED_CARD } from "../elevated";
 import { InboxRowItem } from "./InboxRow";
+import { useHomeReady } from "./home-ready";
 import { asMessage } from "./inbox-answer";
 import { askOf, CARD_ROWS, choiceResponse, choicesOf, rowsIn, tabCounts } from "./inbox-view";
 import { accessRequestWords } from "../bot-access/access-card";
@@ -57,8 +58,8 @@ function useInboxHere(bot: InboxBot): boolean {
 }
 
 export function SignInUnlessAsked({ bot, children }: { bot: InboxBot & Pick<Bot, "modelSelection">; children: ReactNode }) {
-  const here = useInboxHere(bot), waiting = useWaiting();
-  return here && waiting.some((one) => one.kind === "fix" && one.item.kind === "signed-out" && one.item.instanceId === bot.modelSelection?.instanceId) ? null : children;
+  const here = useInboxHere(bot), waiting = useWaiting(), ready = useHomeReady();
+  return here && (!ready || waiting.some((one) => one.kind === "fix" && one.item.kind === "signed-out" && one.item.instanceId === bot.modelSelection?.instanceId)) ? null : children;
 }
 
 function Foot({ threadId }: { threadId: string }) {
@@ -69,10 +70,10 @@ function Foot({ threadId }: { threadId: string }) {
 const NO_INBOX: InboxView = { botId: null, threadId: null, rows: [], anchor: null };
 
 function TeamInbox({ threadId }: { threadId: string }) {
-  const view = useInboxView(), waiting = useWaiting(), { you } = useTeamWork();
+  const view = useInboxView(), waiting = useWaiting(), { you } = useTeamWork(), ready = useHomeReady();
   const messages = useStoreSelector((state) => state.bots.find((bot) => bot.threadId === threadId)?.messages);
   const below = useMemo(() => belowTheChat(waiting, threadId, messages ?? []), [waiting, threadId, messages]);
-  return <WaitingCards waiting={below} view={view ?? NO_INBOX} you={you} />;
+  return ready && <WaitingCards waiting={below} view={view ?? NO_INBOX} you={you} />;
 }
 
 function Answers({ row, view }: { row: InboxRow; view: InboxView }) {
