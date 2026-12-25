@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { inject } from "vitest";
 
 const REPOSITORY = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SOURCE = join(REPOSITORY, "server", "index.ts");
@@ -44,6 +45,12 @@ export function bundledServerArgs(bundle: string, args: readonly string[], nodeO
   if (entry === -1) return args;
   const preludes = [...preludesOf(args.slice(0, entry)), ...preludesOf(nodeOptions.split(/\s+/))];
   return preludes.some(needsSources) ? args : args.with(entry, bundle);
+}
+
+/** What node runs for the `openmausbot` command in a test: the bundle's where this run has one, else its source. */
+export function cliEntry(): string {
+  const bundle = inject("serverBundle");
+  return bundle ? join(dirname(bundle), "openmausbot.js") : join(REPOSITORY, "server", "openmausbot.ts");
 }
 
 export function startTestServersFromBundle(bundle: string): void {

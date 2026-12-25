@@ -14,7 +14,7 @@ import { SetupCancelled } from "./cli-prompts.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { startControlPlaneStub } from "./testing/control-plane-stub.ts";
 import { freePortBlock } from "./testing/ports.ts";
-import { testServersFromBundle } from "./testing/server-bundle.ts";
+import { cliEntry } from "./testing/server-bundle.ts";
 import { workerPort } from "./testing/worker-port.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -30,7 +30,7 @@ globalThis.fetch = async (url, init) => {
   if (gateway) return real("http://127.0.0.1:" + gateway + new URL(url).pathname, init);
   ahead += 60_000;
   throw new TypeError("fetch failed", { cause: Object.assign(new Error("no such name"), { code: "ENOTFOUND" }) });
-};`)}`, ...(testServersFromBundle() ? [join(SERVER_DIR, "..", "dist-server", "openmausbot.js")] : ["--experimental-strip-types", join(SERVER_DIR, "openmausbot.ts")])];
+};`)}`, "--experimental-strip-types", cliEntry()];
 const setup = vi.hoisted(() => ({ runSetup: vi.fn(), isSetupComplete: vi.fn(), readCliStartup: vi.fn(), saveCliStartup: vi.fn() }));
 vi.mock("./cli-setup.ts", () => setup);
 
