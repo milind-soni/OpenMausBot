@@ -42,16 +42,21 @@ function readBackTo(threadId: string, messageIds: readonly string[]): OpenCardPa
   return { rows: newestFirst.reverse(), whole: !next };
 }
 
+function holdsAll(rows: readonly JudgedRow[], messageIds: readonly string[]): boolean {
+  const held = new Set(rows.map((row) => row.id));
+  return messageIds.every((id) => held.has(id));
+}
+
 /** The newest rows of a conversation's visible branch, back at least to each of `messageIds` that is on it. Null when the
- * transcript is loaded already, or only the whole of it can say. */
+ * transcript is loaded already, only the whole of it can say, or the branch is too large to keep: the transcript stays in
+ * memory where the branch would be read again on every look. */
 export function openCardPath(threads: ThreadCache, threadId: string, messageIds: readonly string[]): readonly JudgedRow[] | null {
   if (threads.get(threadId)) return null;
   if (!messageIds.length) return [];
   const kept = threads.keptPath(threadId);
-  if (kept && (kept.whole || messageIds.every((id) => kept.rows.some((row) => row.id === id)))) return kept.rows;
+  if (kept && (kept.whole || holdsAll(kept.rows, messageIds))) return kept.rows;
   const path = readBackTo(threadId, messageIds);
-  if (path) threads.keepPath(threadId, path);
-  return path?.rows ?? null;
+  return path && threads.keepPath(threadId, path) ? path.rows : null;
 }
 
 /** The rows threadsWithCardsSince finds its conversations by, a settled secret, sign-in or connector card included. */

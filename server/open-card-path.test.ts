@@ -116,6 +116,22 @@ describe("reading a conversation back to its open cards", () => {
     expect(cache.keptPath("a")).toBeDefined();
     cache.keepPath("c", path("c"));
     expect(["a", "b", "c"].filter((id) => cache.keptPath(id))).toEqual(["a", "c"]);
+    const large = { whole: true, rows: [{ id: "d", at: 1, role: "user" as const, kind: "text" as const, text: "x".repeat(12_000) }] };
+    expect(cache.keepPath("d", large)).toBe(false);
+    expect(["a", "b", "c", "d"].filter((id) => cache.keptPath(id))).toEqual(["a", "c"]);
+  });
+
+  it("reads a branch too large to keep once, as the whole conversation", () => {
+    const { threadId, cardId } = chat(open(), 60, 40);
+    const store = open();
+    const loads = vi.spyOn(ThreadCache.prototype, "load");
+    vi.spyOn(ThreadCache.prototype, "keepPath").mockReturnValue(false);
+    expect(store.activePathBackTo(threadId, [cardId]).at(-1)!.id).toBe(`${threadId}-59`);
+    expect(loads).toHaveBeenCalledTimes(1);
+    const parsed = countRows();
+    store.activePathBackTo(threadId, [cardId]);
+    expect(loads).toHaveBeenCalledTimes(1);
+    expect(parsed()).toBe(0);
   });
 });
 

@@ -116,16 +116,19 @@ export class ThreadCache {
     return kept.path;
   }
 
-  /** Stays until the transcript is loaded, which every change to it does first, or deleted. */
-  keepPath(threadId: string, path: OpenCardPath): void {
+  /** Stays until the transcript is loaded, which every change to it does first, or deleted. False when it alone is more
+   * than all of them may hold: the others stay. */
+  keepPath(threadId: string, path: OpenCardPath): boolean {
     this.dropPath(threadId);
     const bytes = approxBytes(path.rows);
+    if (bytes > this.maxBytes * KEPT_PATHS_SHARE) return false;
     this.paths.set(threadId, { path, bytes });
     this.pathBytes += bytes;
     for (const oldest of this.paths.keys()) {
       if (this.pathBytes <= this.maxBytes * KEPT_PATHS_SHARE) break;
       this.dropPath(oldest);
     }
+    return true;
   }
 
   private dropPath(threadId: string): void {
