@@ -11,6 +11,7 @@ const f = vi.hoisted(() => ({ api: vi.fn(), dispatch: vi.fn(), admin: false }));
 vi.mock("@/state/api", async (original) => ({ ...await original<typeof import("@/state/api")>(), api: f.api }));
 vi.mock("@/state/store", async (original) => ({ ...await original<typeof import("@/state/store")>(), api: f.api }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => f.admin }));
+const { ApiError } = await import("@/state/api");
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { setLocale } = await import("@/lib/i18n");
 const { selectBehind } = await import("@/testing/select");
@@ -23,7 +24,7 @@ const auto = (id: string, extra: Partial<Automation> = {}): Automation => ({ kin
 const run = (status: RoutineRun["status"], extra: Partial<RoutineRun> = {}) => ({ id: `run-${status}`, routineId: "digest", status, scheduledFor: 1, createdAt: 1, ...extra }) as RoutineRun;
 const bot = (id: string, extra: object = {}) => ({ id, name: id, messages: [], tasks: [], threadId: `${id}-main`, ...extra });
 const BOTS = [bot("triage"), bot("payroll", { yourAccess: "view" })];
-const actions = { error: "", errorFor: null as string | null, copied: null, busy: null, runNow: vi.fn(), cancelRun: vi.fn(), toggle: vi.fn(), copyAddress: vi.fn(), openRun: vi.fn(), removeConfirmed: vi.fn(async () => true) };
+const actions = { error: "", errorFor: null as string | null, copied: null, busy: null, runNow: vi.fn(), cancelRun: vi.fn(), toggle: vi.fn(), copyAddress: vi.fn(), openRun: vi.fn() };
 let host: HTMLDivElement, root: Root;
 
 const settle = async () => { for (let at = 0; at < 8; at += 1) await act(async () => { await Promise.resolve(); }); };
@@ -97,13 +98,26 @@ describe("the list", () => {
     await draw([auto("mine")]);
     expect(host.querySelector('[data-automation-call="call"]')?.textContent).toContain("Launch call");
   });
-  it("asks before it deletes", async () => {
+  it("says under a call that its room did not open", async () => {
+    f.admin = true;
+    await draw([auto("mine")], { bots: [] });
+    f.api.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await press(host.querySelector('[data-automation-call="call"] button'));
+    expect(host.querySelector('[data-automation-call="call"] [role="alert"]')!.textContent).toBe("That didn't work. Try again.");
+  });
+  it("asks before it deletes, and the question stays with what went wrong until it is gone", async () => {
     await draw([auto("mine")]);
     await choose("mine", "Delete");
-    expect(sheet()!.textContent).toContain("Delete mine?");
-    expect(actions.removeConfirmed).not.toHaveBeenCalled();
+    expect([sheet()!.textContent, wrote()]).toEqual([expect.stringContaining("Delete mine?"), []]);
+    for (const [cause, words] of [[new TypeError("Failed to fetch"), "That didn't work. Try again."], [new ApiError("Only Ada can delete this.", 403), "Only Ada can delete this."]] as const) {
+      f.api.mockRejectedValueOnce(cause);
+      await press(button("Delete", sheet()!));
+      expect(sheet()!.querySelector('[role="alert"]')!.textContent).toBe(words);
+    }
+    expect(f.dispatch).not.toHaveBeenCalled();
     await press(button("Delete", sheet()!));
-    expect(actions.removeConfirmed).toHaveBeenCalledWith(expect.objectContaining({ id: "mine" }));
+    expect(wrote().at(-1)).toEqual(["DELETE", "/api/routines/mine", undefined]);
+    expect(f.dispatch).toHaveBeenCalledWith({ type: "routineDeleted", routineId: "mine" });
     expect(sheet()).toBeNull();
   });
   it("says a refusal under the row it was about", async () => {
@@ -160,12 +174,14 @@ describe("one automation", () => {
     await submit();
     expect(wrote()).toEqual([["PATCH", "/api/routines/digest", { schedule: daily([1], "16:30") }]]);
   });
-  it("stays open with the reason when it was refused", async () => {
+  it("stays open with the reason when it was refused, or says that it did not save", async () => {
     await open(auto("digest"));
     await type(sheet()!.querySelector("textarea"), "something else");
-    f.api.mockRejectedValueOnce(new Error("Not now."));
-    await submit();
-    expect(sheet()!.querySelector('[role="alert"]')?.textContent).toBe("Not now.");
+    for (const [cause, words] of [[new ApiError("Not now.", 409), "Not now."], [new TypeError("Failed to fetch"), "That did not save."]] as const) {
+      f.api.mockRejectedValueOnce(cause);
+      await submit();
+      expect(sheet()!.querySelector('[role="alert"]')?.textContent).toBe(words);
+    }
   });
   it("is words and Done for whoever may only see it", async () => {
     await open(auto("pay", { botId: "payroll", mayChange: false }));
@@ -221,6 +237,14 @@ describe("a new one", () => {
     expect(wrote()).toEqual([["POST", "/api/routines", expect.objectContaining({ prompt: "Water the plants", botId: "triage", schedule: daily([1, 2, 3, 4, 5]) })]]);
     expect(wrote()[0]![2].resultsThreadId, "never the team's chat").toBe(RESULTS_JUST_ME);
     expect(sheet()).toBeNull();
+  });
+  it("keeps the words when it could not be made, and says so plainly", async () => {
+    await draw([auto("mine")]);
+    await ask("Every Friday, list what is open");
+    f.api.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await submit();
+    expect(sheet()!.querySelector("textarea")!.value).toBe("Every Friday, list what is open");
+    expect(sheet()!.querySelector('[role="alert"]')!.textContent).toBe("That didn't work. Try again.");
   });
   it("offers no bot that is nowhere else on the team", async () => {
     await draw([auto("mine")], { bots: [...BOTS, bot("starter", { chiefOfStaff: true })] });

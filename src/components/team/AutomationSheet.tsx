@@ -15,6 +15,7 @@ import { RoutineAudience } from "../routines/ResultsDestination";
 import { BotFace } from "./BotFace";
 import { FIELD_LABEL, ROW_LINE, ROW_NAME } from "./look";
 import { Sheet } from "./Sheet";
+import { failureOf } from "./TeamPageRow";
 import { INPUT, TEXTAREA, WhenFields } from "./WhenFields";
 
 export const AUDIENCE = "mt-0 gap-1.5 text-[13px] leading-5 text-ink-secondary";
@@ -67,7 +68,7 @@ export function AutomationSheet({ automation, bot, mayChange, mayRun, actions, o
     const written = automation.kind === "app" ? appTriggerApi.update(automation.id, changes)
       : api(`/api/${automation.kind === "schedule" ? "routines" : "webhooks"}/${automation.id}`, { method: "PATCH", body: JSON.stringify(changes) })
         .then((answer) => dispatch(automation.kind === "schedule" ? { type: "routinePatched", routine: answer.routine } : { type: "webhookPatched", webhook: answer.webhook }));
-    void written.then(onClose, (cause: unknown) => { setBusy(false); setProblem(cause instanceof Error ? cause.message : String(cause)); });
+    void written.then(onClose, (cause: unknown) => { setBusy(false); setProblem(failureOf(cause, t("share.failed"), save).text); });
   };
   const runs = automation.runs.filter((run) => !isCountedSkip(run)).filter((run, at) => at < RUNS_SHOWN || unseen.has(run.id));
 

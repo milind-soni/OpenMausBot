@@ -17,6 +17,7 @@ import { suggestedName } from "../WebhookTrigger";
 import { AUDIENCE, Field, Problem } from "./AutomationSheet";
 import { untouchedChief } from "./list";
 import { Sheet } from "./Sheet";
+import { failureOf } from "./TeamPageRow";
 import { PICK, TEXTAREA, WhenFields } from "./WhenFields";
 
 /** The person's own conversation with a bot, made when they have none, so what they ask is never read by the team. Until
@@ -64,7 +65,7 @@ export function NewAutomationSheet({ onClose }: { onClose: () => void }) {
     if (!bot) return;
     setBusy(true);
     setProblem("");
-    void (byHand ? make(bot) : ask(bot)).then(onClose, (cause: unknown) => { setBusy(false); setProblem(cause instanceof Error ? cause.message : String(cause)); });
+    void (byHand ? make(bot) : ask(bot)).then(onClose, (cause: unknown) => { setBusy(false); setProblem(failureOf(cause, t("teamFiles.error.failed"), go).text); });
   };
   return (
     <Sheet title={t("automations.editor.new")} onClose={onClose} data={{ "data-new-automation": byHand ? "form" : "ask" }}

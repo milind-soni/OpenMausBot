@@ -9,6 +9,7 @@ import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { api, openBot, type Bot } from "@/state/store";
 import { ROUTINE_RUNS_WINDOW_MS } from "@/state/routine-runs";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { deleteAutomation } from "../automations/actions";
 import type { AutomationActions } from "../automations/app-actions";
 import { AutomationSheet } from "./AutomationSheet";
 import { BotFace } from "./BotFace";
@@ -17,9 +18,11 @@ import { EmptyList, ListPage, ListRow, LoadingRows, useRowFocus } from "./ListPa
 import { HEADER_BUTTON, PRIMARY_BUTTON } from "./look";
 import { NewAutomationSheet } from "./NewAutomationSheet";
 import type { RowMenuItem } from "./RowMenu";
-import { FailedLine } from "./TeamPageRow";
+import { FailedLine, failureOf } from "./TeamPageRow";
 
 type Leaving = { id: string; name: string; remove: () => Promise<string | void> };
+
+const failedWords = (cause: unknown) => failureOf(cause, t("teamFiles.error.failed"), () => {}).text;
 
 /** Everything the team's bots do on their own, in one list. `all` and `actions` are the Automations view's own. */
 export function AutomationsPage({ all, actions }: { all: readonly Automation[]; actions: AutomationActions }) {
@@ -31,6 +34,7 @@ export function AutomationsPage({ all, actions }: { all: readonly Automation[]; 
   const [openId, setOpenId] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
   const [leaving, setLeaving] = useState<Leaving | null>(null);
+  const [unopened, setUnopened] = useState<{ id: string; text: string } | null>(null);
   const { calls, drop } = useCalls(admin);
   const list = orderAutomations(all);
   const focused = useRowFocus([...list.map((one) => one.id), ...calls.map((one) => one.id)]);
@@ -52,16 +56,17 @@ export function AutomationsPage({ all, actions }: { all: readonly Automation[]; 
       ...(can.change && waiting ? [{ label: t("teamAutomations.stopRun"), icon: <CircleStop size={16} />, onSelect: () => void actions.cancelRun(automation, waiting) }] : []),
       ...(can.change && status.state !== "done" ? [{ label: t(automation.enabled ? "automations.pause" : "automations.resume"), icon: automation.enabled ? <Pause size={16} /> : <Play size={16} />, onSelect: () => void actions.toggle(automation) }] : []),
       ...(can.change && automation.kind === "webhook" ? [{ label: t("automations.address.copy"), icon: <Copy size={16} />, onSelect: () => void actions.copyAddress(automation.id) }] : []),
-      ...(can.change ? [{ label: t("common.delete"), icon: <Trash2 size={16} />, danger: true, onSelect: () => setLeaving({ id: automation.id, name: automationName(automation), remove: async () => { await actions.removeConfirmed(automation); } }) }] : []),
+      ...(can.change ? [{ label: t("common.delete"), icon: <Trash2 size={16} />, danger: true, onSelect: () => setLeaving({ id: automation.id, name: automationName(automation), remove: () => deleteAutomation(automation, dispatch).catch(failedWords) }) }] : []),
     ];
   };
   const openCall = (call: CalendarCall) => {
     const only = call.botIds.length === 1 ? botOf(call.botIds[0]) : undefined;
     if (only) return openBot(dispatch, only, false);
+    setUnopened(null);
     void api(`/api/calendar-calls/${call.id}/room`, { method: "POST" }).then(({ group }) => {
       dispatch({ type: "groupPatched", group });
       dispatch({ type: "select", id: group.id });
-    }).catch((cause: unknown) => dispatch({ type: "error", message: cause instanceof Error ? cause.message : String(cause) }));
+    }).catch((cause: unknown) => setUnopened({ id: call.id, text: failedWords(cause) }));
   };
 
   const open = all.find((one) => one.id === openId), read = list.some((one) => one.kind === "schedule");
@@ -86,7 +91,9 @@ export function AutomationsPage({ all, actions }: { all: readonly Automation[]; 
           {calls.map((call) => {
             const bot = botOf(call.botIds[0]);
             return <ListRow key={call.id} data-automation-call={call.id} face={bot ? <BotFace bot={bot} animated={false} /> : <span className="size-9 shrink-0" />} name={call.name} line={callLine(call)} onOpen={() => openCall(call)}
-              menu={[{ label: t("common.delete"), icon: <Trash2 size={16} />, danger: true, onSelect: () => setLeaving({ id: call.id, name: call.name, remove: () => drop(call.id) }) }]} />;
+              menu={[{ label: t("common.delete"), icon: <Trash2 size={16} />, danger: true, onSelect: () => setLeaving({ id: call.id, name: call.name, remove: () => drop(call.id) }) }]}>
+              {unopened?.id === call.id && <FailedLine failure={unopened} className="ps-[57px]" />}
+            </ListRow>;
           })}
         </ul>}
       </div>
@@ -113,6 +120,6 @@ function useCalls(admin: boolean) {
     return () => { shown = false; };
   }, [admin]);
   const drop = useCallback((id: string) => api(`/api/calendar-calls/${id}`, { method: "DELETE" })
-    .then(() => setCalls((shown) => shown.filter((call) => call.id !== id)), (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))), []);
+    .then(() => setCalls((shown) => shown.filter((call) => call.id !== id)), failedWords), []);
   return { calls, drop };
 }
