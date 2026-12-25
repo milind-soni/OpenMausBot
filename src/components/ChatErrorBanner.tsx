@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { cloudWorkNow, cloudWorkTitle, noteCloudUnanswered, onCloudWork, type CloudWork } from "@/lib/cloud-work";
 import { t } from "@/lib/i18n";
-import { plainErrorLine } from "@/lib/plain-error";
+import { isTechnicalError, plainErrorLine } from "@/lib/plain-error";
+import { useOnline } from "@/lib/use-online";
 import type { AppState } from "@/state/store";
 import { useTeamPeople } from "@/state/team-people";
 
@@ -37,13 +38,16 @@ export function chatErrorShape(message: string | null, work: CloudWork | null, c
   return message === calmFor ? "gone" : "error";
 }
 
-export function ChatErrorBanner({ message, onDismiss }: { message: string | null; onDismiss: () => void }) {
-  const member = useTeamPeople()?.admin === false;
+export function ChatErrorBanner({ message, team = false, onDismiss }: { message: string | null; /** Drawn in a team's own layout. */ team?: boolean; onDismiss: () => void }) {
+  const member = useTeamPeople()?.admin === false, online = useOnline();
   const [work, setWork] = useState(cloudWorkNow);
   const [calmFor, setCalmFor] = useState<string | null>(null);
   // Follows the window's word on an operation of ours (lib/cloud-work.ts), which lives outside React.
   useEffect(() => onCloudWork(setWork), []);
-  const shape = chatErrorShape(message, work, calmFor);
+  const unanswered = team && message !== null && NOT_ANSWERED.test(message) && isTechnicalError(message);
+  const said = chatErrorShape(message, work, calmFor);
+  // Offline, the strip over the page says why nothing goes through.
+  const shape = said === "error" && unanswered && !online ? "gone" : said;
   // A send that didn't reach the Cloud: the page asks what has it down now (once per message, not on every render).
   useEffect(() => {
     if (message && NOT_ANSWERED.test(message)) noteCloudUnanswered();
@@ -67,13 +71,13 @@ export function ChatErrorBanner({ message, onDismiss }: { message: string | null
       </div>
     );
   }
-  const plain = plainErrorLine(message) ?? (member && message.startsWith("forbidden:") ? t("serverError.chat.ownerOrAdmin") : undefined);
+  const plain = unanswered ? t("handoff.error") : plainErrorLine(message) ?? (member && message.startsWith("forbidden:") ? t("serverError.chat.ownerOrAdmin") : undefined);
   return (
     <div className="w-full px-5">
       <div role="alert" className="mb-2 flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger">
         <div className="min-w-0 flex-1 break-words">
           <p>{plain ?? message}</p>
-          {plain && <details className="mt-1 text-[12px] text-ink-secondary"><summary className="cursor-pointer">{t("chat.error.details")}</summary><p dir="auto" className="mt-1 break-words">{message}</p></details>}
+          {plain && !unanswered && <details className="mt-1 text-[12px] text-ink-secondary"><summary className="cursor-pointer">{t("chat.error.details")}</summary><p dir="auto" className="mt-1 break-words">{message}</p></details>}
         </div>
         <button
           type="button"

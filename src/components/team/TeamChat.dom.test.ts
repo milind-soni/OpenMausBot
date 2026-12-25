@@ -22,7 +22,7 @@ vi.mock("../ModelPicker", () => ({ ModelPicker: () => null }));
 const { ChatView } = await import("../ChatView");
 const { PRESENCE_OUT_MS } = await import("../TurnPresence");
 const { teamGreeting } = await import("./TeamGreeting");
-const { BotEditorStore, initialState } = await import("@/state/store");
+const { ApiError, BotEditorStore, initialState } = await import("@/state/store");
 const { setAdvancedMode } = await import("@/lib/interface-mode");
 const { setLocale } = await import("@/lib/i18n");
 const { setInboxHome } = await import("@/state/inbox");
@@ -182,10 +182,14 @@ describe("a chat in the team layout", () => {
     onTestFinished(() => setTeamPeople(null));
     await act(async () => setTeamPeople({ people: [me], me, admin: true, needsYou: [] }));
     expect(q("[data-bot-paused]")?.textContent).toBe("Prod triage is paused.Resume");
-    api.mockRejectedValueOnce(new Error("The server is restarting."));
-    await act(async () => q("[data-bot-paused] button")!.click());
+    const resume = async (failure: Error) => {
+      api.mockRejectedValueOnce(failure);
+      await act(async () => q("[data-bot-paused] button")!.click());
+      return q('[data-bot-paused] [role="alert"]')?.textContent;
+    };
+    expect(await resume(new TypeError("Failed to fetch"))).toBe("That didn't go through. Try again.");
     expect(api).toHaveBeenCalledWith("/api/paused", expect.objectContaining({ body: JSON.stringify({ kind: "bot", id: "triage", paused: false }) }));
-    expect(q('[data-bot-paused] [role="alert"]')?.textContent).toBe("The server is restarting.");
+    expect(await resume(new ApiError("Only an admin can resume it.", 403))).toBe("Only an admin can resume it.");
     await paused({ all: true });
     expect(q("[data-bot-paused] button")?.textContent).toBe("Resume");
     await draw(triage([says("m1", "bot", "Done.")]));
@@ -255,6 +259,17 @@ describe("a chat in the team layout", () => {
     expect(host.textContent!.split(words)).toHaveLength(2);
     await draw(triage([says("m1", "bot", "Done.")]), true, config, "Couldn't rename it.");
     expect(q('[role="alert"]')?.textContent).toContain("Couldn't rename it.");
+  });
+  it("says that something did not go through in one plain line, and nothing while the browser is offline", async () => {
+    const chat = triage([says("m1", "bot", "Done.")]), lost = "TypeError: Failed to fetch", said = () => q('[role="alert"]')?.textContent;
+    await draw(chat, true, {}, lost);
+    expect(said()).toBe("That didn't go through. Try again.");
+    expect(dispatch).not.toHaveBeenCalledWith({ type: "error", message: null });
+    await act(async () => { window.dispatchEvent(new Event("offline")); });
+    expect(said()).toBeUndefined();
+    expect(dispatch).toHaveBeenCalledWith({ type: "error", message: null });
+    await draw(chat, false, {}, lost);
+    expect(said(), "as it was with the layout off").toContain("Couldn't reach");
   });
   it("is not there in Advanced or with the layout off", async () => {
     await draw(triage([]), false);

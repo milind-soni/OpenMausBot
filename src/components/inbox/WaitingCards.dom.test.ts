@@ -78,6 +78,9 @@ describe("what waits, at the foot of MausBot's chat", () => {
     await press("Allow");
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "decideRequest", threadId: "inbox", requestId: "req-question", behavior: "answer", message: "Allow" }));
     expect([...document.querySelectorAll<HTMLButtonElement>("[data-waiting=ask] button")].every((button) => button.disabled)).toBe(true);
+    await act(async () => (dispatch.mock.lastCall![0] as { onError(reason: string): void }).onError("TypeError: Failed to fetch"));
+    expect(document.querySelector("[data-waiting=ask]")!.textContent).toBe("Bob Chen wants to use PayrollNot nowAllowCouldn't send your answer. Try again.");
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "error", message: null });
   });
 
   it("holds what has to be fixed before anything ever arrived, with its one action", async () => {

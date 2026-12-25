@@ -860,7 +860,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       <RoutineExecutionBanner bot={bot} />
       {findOpen && <ChatFindBar threadId={bot.threadId} inForkPanel={inForkPanel} onClose={() => setFindOpen(false)} />}
 
-      <ChatErrorBanner message={state.error === limit ? null : state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
+      <ChatErrorBanner message={state.error === limit ? null : state.error} team={shell} onDismiss={() => dispatch({ type: "error", message: null })} />
       <ChatNotice notice={state.notice} threadId={bot.threadId} />
       {!shell && <UnreadContextOverlay messages={chatMessages} windowedMessages={windowedMessages} unreadMessageId={unreadDivider.messageId} scrollRef={scrollRef} visitKey={`${bot.id}:${bot.threadId}:${openedAt}`} onJump={(messageId) => dispatch({ type: "focusMessage", threadId: bot.threadId, messageId })} />}
       <PinnedSignInSlot cards={pinnedSignIns} />

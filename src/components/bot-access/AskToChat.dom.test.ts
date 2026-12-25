@@ -5,13 +5,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { AppState, Bot } from "@/state/store";
 
-const server = vi.hoisted(() => ({ calls: [] as string[] }));
+const server = vi.hoisted(() => ({ calls: [] as string[], fail: null as Error | null }));
 vi.mock("@/state/store", async (original) => ({ ...await original<typeof import("@/state/store")>(), api: vi.fn(async (path: string) => {
   server.calls.push(path);
+  if (server.fail) throw server.fail;
   return { asked: [{ email: "ada@acme.test", name: "Ada Reyes" }] };
 }) }));
 
-const { initialState, reducer, StoreContext } = await import("@/state/store");
+const { ApiError, initialState, reducer, StoreContext } = await import("@/state/store");
 const { setTeamPeople } = await import("@/state/team-people");
 const { NewConversationInstead } = await import("../NewConversationInstead");
 
@@ -24,7 +25,7 @@ const words = () => document.querySelector('[data-testid="view-only-composer"]')
 
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  server.calls = [];
+  server.calls = []; server.fail = null;
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => setTeamPeople({ people: [{ email: "ada@acme.test", name: "Ada Reyes", role: "admin" }], me: null, admin: false, needsYou: [] } as never));
 });
@@ -44,6 +45,17 @@ it("says what a viewer may do with one button, and who was asked for as long as 
   expect(words()).toBe("You can view Payroll, not use it.You asked Ada Reyes.");
   await draw(payroll);
   expect(words(), "Not now: they may ask again").toBe("You can view Payroll, not use it.Ask to use it");
+});
+
+it("says when the asking did not go through, in the server's words when it refused", async () => {
+  await draw(payroll);
+  const ask = async (failure: Error) => {
+    server.fail = failure;
+    await act(async () => document.querySelector<HTMLElement>("[data-ask-to-chat]")!.click());
+    return document.querySelector('[role="alert"]')?.textContent;
+  };
+  expect(await ask(new TypeError("Failed to fetch"))).toBe("That didn't go through. Try again.");
+  expect(await ask(new ApiError("You asked already.", 409))).toBe("You asked already.");
 });
 
 it("says so on a page that only just opened", async () => {

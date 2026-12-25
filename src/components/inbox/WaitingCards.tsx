@@ -41,17 +41,17 @@ function useOpenAt() {
 }
 
 function AccessThing({ row, view }: { row: InboxRow; view: InboxView }) {
-  const { answer } = useInboxActions(view), [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
+  const { answer } = useInboxActions(view), [busy, setBusy] = useState(false), [failed, setFailed] = useState<string | null>(null);
   const { name, botName } = row.card!.accessRequest!;
   const say = (label: string) => () => {
-    setBusy(true); setFailed(false);
-    answer(row, choiceResponse(row, label), () => { setBusy(false); setFailed(true); });
+    setBusy(true); setFailed(null);
+    answer(row, choiceResponse(row, label), (why) => { setBusy(false); setFailed(why); });
   };
   const allow = t("botAccess.request.allow"), notNow = t("botAccess.request.notNow");
   return <Thing title={t("inbox.wants", { name, bot: botName })} actions={<>
     <button type="button" disabled={busy} onClick={say(notNow)} className={ASK_QUIET_ANSWER}>{notNow}</button>
     <Answer disabled={busy} onClick={say(allow)}>{allow}</Answer>
-  </>}>{failed && <AskError>{t("ask.error")}</AskError>}</Thing>;
+  </>}>{failed && <AskError>{failed}</AskError>}</Thing>;
 }
 
 function AskThing({ row, view }: { row: InboxRow; view: InboxView }) {

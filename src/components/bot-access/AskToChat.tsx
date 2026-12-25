@@ -6,6 +6,7 @@ import { api, type Bot } from "@/state/store";
 import { useTeamPeople } from "@/state/team-people";
 import { useTeamShell } from "@/lib/team-shell";
 import { HEADER_BUTTON } from "../team/look";
+import { failureOf } from "../team/TeamPageRow";
 
 type Asked = Array<{ email: string; name: string }>;
 
@@ -30,7 +31,7 @@ export function AskToChat({ bot }: { bot: Pick<Bot, "id" | "createdBy" | "report
       const answer = await api<{ asked?: Asked }>(`/api/bots/${bot.id}/access-request`, { method: "POST", body: "{}" });
       setAnswered((answer.asked ?? []).map((person) => person.name));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(shell ? failureOf(cause, t("handoff.error"), () => void ask()).text : cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBusy(false);
     }

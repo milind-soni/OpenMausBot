@@ -1,14 +1,15 @@
-import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUp, Check, Clock3, LoaderCircle, Square, X } from "lucide-react";
 import { botButton, type BotButton } from "@/lib/bot-button";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { MausColor } from "@/lib/mascot";
+import { isTechnicalError } from "@/lib/plain-error";
 import { imeComposing } from "@/lib/send-key";
 import { useTeamShell } from "@/lib/team-shell";
 import { isBotHeld } from "@/lib/bot-pause";
 import type { Bot } from "@/state/store";
-import { useStoreSelector } from "@/state/store-select";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { BotAvatar } from "./Avatar";
 import { ELEVATED_CARD, ELEVATED_FLOAT } from "./elevated";
 
@@ -247,8 +248,19 @@ export function AskReply({ label, placeholder, color, onSend, sending = false, v
 }
 
 /** Why an answer did not go, under the card, until the next try. */
-export function AskError({ children }: { children: ReactNode }) {
-  return <p role="alert" className="mt-2 text-[13px] leading-[18px] text-danger">{children}</p>;
+export function AskError({ children, className }: { children: ReactNode; className?: string }) {
+  return <p role="alert" className={cn("mt-2 text-[13px] leading-[18px] text-danger", className)}>{children}</p>;
+}
+
+/** The words for an answer that did not go. In a team's own layout they are the reason too, and the chat's error line leaves
+ * them to the card. */
+export function useAnswerFailed(): (reason: string) => string {
+  const shell = useTeamShell(), dispatch = useStoreDispatch();
+  return useCallback((reason) => {
+    if (!shell) return t("ask.error");
+    dispatch({ type: "error", message: null });
+    return isTechnicalError(reason) ? t("ask.error") : reason;
+  }, [shell, dispatch]);
 }
 
 export type AskSettledTone = "done" | "closed" | "stopped" | "expired";

@@ -119,6 +119,22 @@ describe("a waiting approval in a team's own layout", () => {
     expect(container.textContent).toContain("git push");
   });
 
+  it("says on the card that the answer did not go, with the server's reason when it gave one", async () => {
+    fixture.team = true;
+    const { approve } = await waitingCard();
+    const said = () => container.querySelector('[role="alert"]')?.textContent;
+    const fail = async (reason: string) => {
+      await click(approve);
+      await act(async () => (fixture.dispatch.mock.lastCall![0] as { onError(message: string): void }).onError(reason));
+      return said();
+    };
+    expect(await fail("TypeError: Failed to fetch")).toBe("Couldn't send your answer. Try again.");
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "error", message: null });
+    expect(await fail("Only the person who asked can answer this card.")).toBe("Only the person who asked can answer this card.");
+    await click(approve);
+    expect(said()).toBeUndefined();
+  });
+
   it("names who asks in a chat with more than one bot, unless the title does", async () => {
     expect(await show({}, bot)).toEqual({ title: "Scout wants to run a command", asker: undefined });
     expect(await show(send, bot)).toEqual({ title: "Send to Gmail?", asker: "Scout" });

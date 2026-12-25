@@ -6,6 +6,7 @@ import type { Bot } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { COMPOSER_LINE, HEADER_BUTTON } from "./look";
+import { failureOf } from "./TeamPageRow";
 
 const RESUME = { bot: "teamHome.pause.resume", all: "teamHome.pause.resume", department: "pause.resumeDepartment" } as const;
 
@@ -18,7 +19,7 @@ export function BotPaused({ bot }: { bot: Pick<Bot, "id" | "name" | "section"> }
   const resume = () => {
     setBusy(true);
     setProblem(null);
-    void hold.resume().catch((cause: unknown) => setProblem(cause instanceof Error ? cause.message : String(cause))).finally(() => setBusy(false));
+    void hold.resume().catch((cause: unknown) => setProblem(failureOf(cause, t("handoff.error"), resume).text)).finally(() => setBusy(false));
   };
   return (
     <div data-bot-paused={hold.by} className={COMPOSER_LINE}>
