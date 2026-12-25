@@ -4,7 +4,7 @@ import { act, createElement, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const server = vi.hoisted(() => ({ threads: {} as Record<string, object>, asked: [] as string[], activity: [] as object[], apps: [] as object[] }));
+const server = vi.hoisted(() => ({ threads: {} as Record<string, object>, asked: [] as string[], activity: [] as object[], apps: [] as object[], library: 0 }));
 vi.mock("./api", async (original) => {
   const actual = await original<typeof import("./api")>();
   return { ...actual, api: vi.fn(async (path: string) => {
@@ -15,12 +15,23 @@ vi.mock("./api", async (original) => {
       if (!thread) throw new actual.ApiError("no such thread", 404);
       return { thread };
     }
+    if (path === "/api/bots/bot?messages=0") return { bot: { id: "bot", threadId: "main", tasks: [main, ...Object.values(server.threads)] } };
+    if (path === "/api/bots/bot/library") {
+      server.library += 1;
+      const threadId = Object.keys(server.threads).at(-1), made = { threadId, messageId: "m", at: 5 };
+      return { pages: [{ ...made, title: "Daily list", url: "https://page.example.test/" }, { threadId: "deleted", messageId: "m", at: 4, title: "Old list", url: "https://old.example.test/" }],
+        apps: [], files: [{ ...made, attachments: [{ path: "/work/list.pdf", kind: "file", name: "list.pdf" }], links: [] }] };
+    }
     if (path === "/api/presence/active") return { ok: true, returned: true, open: { botId: "bot", threadId: Object.keys(server.threads).at(-1) } };
     return path === "/api/published-apps" ? { apps: server.apps } : {};
   }) };
 });
 vi.mock("@/lib/live-events", async (original) => ({ ...await original<typeof import("@/lib/live-events")>(), listenLiveFrames: () => () => {} }));
 
+import { LibraryTab } from "@/components/bot-panel/LibraryTab";
+import { UsageSection } from "@/components/bot-settings/UsageSection";
+import { firstReplyPending } from "@/lib/corner-popup";
+import { usedBefore } from "@/lib/notices";
 import { ActivityPanel } from "@/components/ActivityPanel";
 import { GroupView } from "@/components/GroupView";
 import { NotificationsPanel } from "@/components/NotificationsPanel";
@@ -34,6 +45,7 @@ import type { AutomationLine } from "../../packages/phone-protocol/src/routine-r
 import type { LocalApp } from "../../shared/local-apps";
 import { initialState, reducer, StoreContext, type Action, type AppState, type Bot, type Group, type Message, type Task } from "./store";
 import { StoreRefContext, type StoreRef } from "./store-ref-context";
+import { noteDeleted } from "./left-out-runs";
 import { useThreadRoutineRun } from "./older-routine-runs";
 
 const main: Task = { threadId: "main", title: "Main", createdAt: 1, busy: false, unread: false };
@@ -152,4 +164,38 @@ it("the conversation an open run reported in", async () => {
   await draw(() => { useThreadRoutineRun("bot", "open-run"); return null; }, {
     bots: [{ ...bot, tasks: [main, { ...main, threadId: "open-run", routineRunId: "r2" }] }], routineRuns: [{ ...run(), id: "r2", threadId: "open-run", resultsThreadId: id }] as never });
   expect(server.asked).toEqual([id]);
+});
+
+it("what a finished run made is in the bot's Library, under the run's name", async () => {
+  server.library = 0;
+  noteDeleted("bot", ["deleted"]);
+  await draw(() => createElement(LibraryTab, { bot: current.bots[0]! }));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(container.textContent).toContain("Daily list");
+  expect(container.textContent).toContain("list.pdf");
+  expect(container.textContent).toContain("The morning look");
+  expect(container.textContent, "a conversation the server deleted is not a run left out").not.toContain("Old list");
+  expect(server.asked).toEqual([id]);
+  expect(server.library, "learning the run's name does not read the Library again").toBe(1);
+});
+
+it("a bot's usage counts its finished runs, and says nothing before it has them", async () => {
+  const used = (turns: number) => ({ input: 0, output: 0, turns });
+  server.threads[id] = { ...server.threads[id], usage: used(40) };
+  const counted = { ...bot, tasks: [{ ...main, usage: used(2) }], threadCounts: { ...bot.threadCounts!, runs: 1 } } as Bot;
+  let first = "";
+  await draw(() => { const view = createElement(UsageSection, { bot: current.bots[0]! }); first ||= container.textContent ?? ""; return view; }, { bots: [counted] });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(first).not.toContain("2");
+  expect(container.textContent).toContain("42");
+});
+
+it("someone whose bots only ran automations has used the app before", () => {
+  const fresh = { hydrated: true as const, bots: [bot], groups: [] };
+  expect(firstReplyPending(fresh)).toBe(false);
+  expect(usedBefore([bot])).toBe(true);
+  // A run seen here since the app opened is held, and says for itself when it was made and whether it answered.
+  const seen = { ...bot, tasks: [main, { ...main, threadId: "seen", routineRunId: "r", createdAt: Date.now() + 1000 }], threadCounts: { ...bot.threadCounts!, runs: 1 } } as Bot;
+  expect(usedBefore([seen])).toBe(false);
+  expect(firstReplyPending({ ...fresh, bots: [seen] })).toBe(true);
 });

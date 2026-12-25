@@ -13,7 +13,12 @@ type Listed = Pick<Bot, "tasks" | "threadCounts">;
 /** A conversation as something names it: without `botId`, whichever bot has it. */
 export interface NamedThread { botId?: string; threadId: string }
 
-export const leavesRunsOut = (bot: Pick<Bot, "threadCounts"> | undefined): boolean => (bot?.threadCounts?.runs ?? 0) > 0;
+export const leavesRunsOut = (bot: { threadCounts?: { runs: number } } | undefined): boolean => (bot?.threadCounts?.runs ?? 0) > 0;
+
+/** Whether the bot has finished runs that are not held here. The number is the last whole list's: a run learned since is
+ * held, so it never hides one that is missing. */
+export const lacksRuns = (bot: { tasks?: ReadonlyArray<{ routineRunId?: string }>; threadCounts?: { runs: number } }): boolean =>
+  leavesRunsOut(bot) && bot.threadCounts!.runs > (bot.tasks ?? []).filter((task) => task.routineRunId).length;
 
 /** A run the list no longer carries has finished: the server sends every run that is working, waiting, pinned or unread. */
 function finished(run: Task): Task {
@@ -56,6 +61,10 @@ function holds({ threadId: shown, tasks }: Holder, threadId: string): boolean {
   if (!ids) idsOf.set(tasks, ids = new Set(tasks.map((task) => task.threadId)));
   return ids.has(threadId);
 }
+
+/** A conversation of the bot that something names and that is not held here, unless the server said it is gone. */
+export const mayBeLeftOut = (bot: Holder & Pick<Bot, "id" | "threadCounts">, threadId: string): boolean =>
+  leavesRunsOut(bot) && !holds(bot, threadId) && asked.get(`${bot.id}/${threadId}`) !== "none";
 
 /** The bots to ask for a conversation nothing here holds; none when it is held, or no bot it could be of left any out. */
 export function botsToAsk(state: Pick<AppState, "bots" | "groups">, { botId, threadId }: NamedThread): string[] {
