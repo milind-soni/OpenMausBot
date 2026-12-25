@@ -1,4 +1,4 @@
-48793 bodies; each one not listed: null
+54862 bodies; each one not listed: null
 {"name":"anthropicApiKey","value":"k","options":{"everyClaudeBot":false}}	{"anthropic":{"key":"k","everyClaudeBot":false}}
 {"name":"openaiCompatApiKey","value":"k","options":{"url":"https://llm.example.test/v1"}}	{"openaiCompat":{"key":"k","url":"https://llm.example.test/v1"}}
 {"name":"openaiCompatApiKey","value":"k","options":{"url":"https://llm.example.test"}}	{"openaiCompat":{"key":"k","url":"https://llm.example.test"}}
@@ -75,6 +75,31 @@
 {"name":"opencodeGoApiKey","value":" "}	{"opencodeGo":{"apiKey":" "}}
 {"name":"opencodeGoApiKey","value":"https://llm.example.test/v1"}	{"opencodeGo":{"apiKey":"https://llm.example.test/v1"}}
 {"name":"opencodeGoApiKey","value":"http://192.168.1.5/v1"}	{"opencodeGo":{"apiKey":"http://192.168.1.5/v1"}}
+{"name":"ttsKey","value":"k"}	{"tts":{"key":"k"}}
+{"name":"ttsKey","value":""}	{"tts":{"key":""}}
+{"name":"ttsKey","value":" "}	{"tts":{"key":" "}}
+{"name":"ttsKey","value":"https://llm.example.test/v1"}	{"tts":{"key":"https://llm.example.test/v1"}}
+{"name":"ttsKey","value":"http://192.168.1.5/v1"}	{"tts":{"key":"http://192.168.1.5/v1"}}
+{"name":"geminiTtsKey","value":"k"}	{"tts":{"geminiKey":"k"}}
+{"name":"geminiTtsKey","value":""}	{"tts":{"geminiKey":""}}
+{"name":"geminiTtsKey","value":" "}	{"tts":{"geminiKey":" "}}
+{"name":"geminiTtsKey","value":"https://llm.example.test/v1"}	{"tts":{"geminiKey":"https://llm.example.test/v1"}}
+{"name":"geminiTtsKey","value":"http://192.168.1.5/v1"}	{"tts":{"geminiKey":"http://192.168.1.5/v1"}}
+{"name":"fishAudioKey","value":"k"}	{"tts":{"fishKey":"k"}}
+{"name":"fishAudioKey","value":""}	{"tts":{"fishKey":""}}
+{"name":"fishAudioKey","value":" "}	{"tts":{"fishKey":" "}}
+{"name":"fishAudioKey","value":"https://llm.example.test/v1"}	{"tts":{"fishKey":"https://llm.example.test/v1"}}
+{"name":"fishAudioKey","value":"http://192.168.1.5/v1"}	{"tts":{"fishKey":"http://192.168.1.5/v1"}}
+{"name":"cartesiaTtsKey","value":"k"}	{"tts":{"cartesiaKey":"k"}}
+{"name":"cartesiaTtsKey","value":""}	{"tts":{"cartesiaKey":""}}
+{"name":"cartesiaTtsKey","value":" "}	{"tts":{"cartesiaKey":" "}}
+{"name":"cartesiaTtsKey","value":"https://llm.example.test/v1"}	{"tts":{"cartesiaKey":"https://llm.example.test/v1"}}
+{"name":"cartesiaTtsKey","value":"http://192.168.1.5/v1"}	{"tts":{"cartesiaKey":"http://192.168.1.5/v1"}}
+{"name":"openaiLiveKey","value":"k"}	{"live":{"key":"k"}}
+{"name":"openaiLiveKey","value":""}	{"live":{"key":""}}
+{"name":"openaiLiveKey","value":" "}	{"live":{"key":" "}}
+{"name":"openaiLiveKey","value":"https://llm.example.test/v1"}	{"live":{"key":"https://llm.example.test/v1"}}
+{"name":"openaiLiveKey","value":"http://192.168.1.5/v1"}	{"live":{"key":"http://192.168.1.5/v1"}}
 {"name":"hindsightApiKey","value":"k"}	{"hindsight":{"key":"k"}}
 {"name":"hindsightApiKey","value":""}	{"hindsight":{"key":""}}
 {"name":"hindsightApiKey","value":" "}	{"hindsight":{"key":" "}}
