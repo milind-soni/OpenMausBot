@@ -2512,6 +2512,10 @@ body {
 .glass-bar[data-chathead-float]::before {
   content: none;
 }
+@property --scroller-top-mask {
+  syntax: "*";
+  inherits: false;
+}
 .glass-scroller[data-top-fade] {
   /* The fade runs from the bar's bottom edge to --top-rest below it, where the first row rests: a row is gone before
      it reaches the pill's row, so nothing reads under or beside the pill. */
