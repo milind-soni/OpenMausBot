@@ -108,15 +108,20 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
     return result;
   }
 
+  /** The automations of the bots this viewer may see, with their attempts. */
+  const shownTo = (auth: RequestAuth) => {
+    const snapshot = manager.snapshot();
+    const triggers = snapshot.triggers.filter((trigger) => deps.visibleBot(auth, trigger.botId));
+    const ids = new Set(triggers.map((trigger) => trigger.id));
+    return { ...snapshot, triggers, attempts: snapshot.attempts.filter((attempt) => ids.has(attempt.triggerId)) };
+  };
+
   /** The person's side: /api/app-triggers. Reads follow what this viewer may see; changes need the owner. */
   const routes: RouteHandler = async ({ req, res, url, path, method, auth, json, readBody }: RouteContext) => {
     if (!path.startsWith("/api/app-triggers")) return PASS;
     try {
       if (path === "/api/app-triggers" && method === "GET") {
-        const snapshot = manager.snapshot();
-        const shown = snapshot.triggers.filter((trigger) => deps.visibleBot(auth, trigger.botId));
-        const ids = new Set(shown.map((trigger) => trigger.id));
-        return json(res, 200, { ...snapshot, triggers: shown, attempts: snapshot.attempts.filter((attempt) => ids.has(attempt.triggerId)) });
+        return json(res, 200, shownTo(auth));
       }
       if (path === "/api/app-triggers/events" && method === "GET") {
         const bot = deps.store.bot(url.searchParams.get("botId") ?? "");
@@ -125,7 +130,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
       }
       if (path === "/api/app-triggers/sync" && method === "POST") {
         await manager.reconcile();
-        return json(res, 200, manager.snapshot());
+        return json(res, 200, shownTo(auth));
       }
       if (path === "/api/app-triggers" && method === "POST") {
         const body = (await readBody(req)) as Record<string, unknown>;

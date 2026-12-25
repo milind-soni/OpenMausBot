@@ -740,12 +740,13 @@ describe("app-trigger routes check which bots the caller may see", () => {
       emit: () => {}, audit: () => {},
     });
     const theirs = await host.manager.create({ botId: "rui-maus", name: "Theirs", prompt: "Draft.", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE" });
-    const answers: Array<{ status: number; body: any }> = [];
-    const json = ((_res: unknown, status: number, body: unknown) => { answers.push({ status, body }); }) as never;
     const call = async (method: string, path: string, body?: unknown) => {
       const url = new URL(path, "http://localhost");
+      const answers: Array<{ status: number; body: any }> = [];
+      const json = ((_res: unknown, status: number, answer: unknown) => { answers.push({ status, body: answer }); }) as never;
       await host.routes({ req: {} as never, res: {} as never, url, path: url.pathname, method, auth: { kind: "session", scopes: ["admin"] } as never, json, readBody: async () => body });
-      return answers.at(-1)!;
+      expect(answers).toHaveLength(1);
+      return answers[0]!;
     };
     expect((await call("GET", "/api/app-triggers/events?botId=rui-maus")).status).toBe(404);
     expect((await call("GET", "/api/app-triggers/events?botId=mine")).status).toBe(200);
@@ -753,6 +754,8 @@ describe("app-trigger routes check which bots the caller may see", () => {
     expect((await call("PATCH", `/api/app-triggers/${theirs.id}`, { enabled: false })).status).toBe(404);
     expect((await call("POST", `/api/app-triggers/${theirs.id}/test`)).status).toBe(404);
     expect((await call("DELETE", `/api/app-triggers/${theirs.id}`)).status).toBe(404);
+    expect((await call("GET", "/api/app-triggers")).body.triggers).toEqual([]);
+    expect((await call("POST", "/api/app-triggers/sync")).body.triggers).toEqual([]);
     expect(host.manager.get(theirs.id)).toMatchObject({ enabled: true, name: "Theirs" });
   });
 });
