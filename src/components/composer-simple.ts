@@ -61,7 +61,7 @@ export function composerPlaceholder({ simple, approval, attaching, listening, re
   if (simple) {
     if (!busy && goal) return group ? t("composer.placeholder.goal", { name: groupDisplayName(group) }) : t("composer.placeholder.goalSolo", { name: botName });
     if (!busy && !group && setupHint) return setupHint;
-    if (group && !group.dm && effectiveDefaultResponder(group, members).kind === "mentions") {
+    if (!short && group && !group.dm && effectiveDefaultResponder(group, members).kind === "mentions") {
       return t("composer.placeholder.group", { name: groupDisplayName(group), hint: t("composer.hint.mentions") });
     }
     if (welcome && !group) return t("composer.placeholder.ask", { name: botName });

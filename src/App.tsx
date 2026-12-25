@@ -175,10 +175,10 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const sidebarAndPanelFit = useMediaQuery(SIDEBAR_AND_PANEL_FIT, true);
   const sidebarAndNarrowPanelFit = useMediaQuery(SIDEBAR_AND_NARROW_PANEL_FIT, true);
   const sidebarAndBotPanelFit = useMediaQuery(SIDEBAR_AND_BOT_PANEL_FIT, true);
-  const sidebarInline = useMediaQuery(SIDEBAR_INLINE, false);
+  const sidebarInline = useMediaQuery(SIDEBAR_INLINE, false), roomFeed = useRoomFeed(groups.find((candidate) => candidate.id === selectedId));
   useEffect(() => {
-    if (!sidebarInline && forkPanel) dispatch({ type: "closeForkPanel" });
-  }, [sidebarInline, forkPanel, dispatch]);
+    if (!sidebarInline && forkPanel && !roomFeed) dispatch({ type: "closeForkPanel" });
+  }, [sidebarInline, forkPanel, roomFeed, dispatch]);
   useRememberedSidePanel({ activeView, computerOpen, inspectorOpen, appSettingsOpen }, dispatch, { enabled: sidebarInline, inspector: !remoteClient });
   useEffect(() => {
     if (!window.ogb?.environments) return;
@@ -244,10 +244,10 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     view: activeView, pluginsOpen, settingsOpen });
   const closeDrawer = useCallback(() => { hideDrawer(); menuButtonRef.current?.focus(); }, [hideDrawer]);
   const notificationFeed = useNotificationFeed() && !remoteClient;
-  const advanced = useAdvancedMode(), skillBurger = useFeature("skillBurger"), roomFeed = useRoomFeed(group);
-  useTeamPresence({ activeView, selectedId, bots, groups, newChat, feed: roomFeed, panel: sidebarInline ? forkPanel : null });
+  const advanced = useAdvancedMode(), skillBurger = useFeature("skillBurger");
+  useTeamPresence({ activeView, selectedId, bots, groups, newChat, feed: roomFeed, panel: sidebarInline || roomFeed ? forkPanel : null });
   // A thread opened from a room's feed sits beside it while both fit, and takes the feed's place when they don't.
-  const feedThreadFull = useFeedThreadFull(group && roomFeed && sidebarInline && forkPanel?.kind === "group" && forkPanel.ownerId === group.id ? forkPanel.threadId : null);
+  const feedThreadFull = useFeedThreadFull(group && roomFeed && forkPanel?.kind === "group" && forkPanel.ownerId === group.id ? forkPanel.threadId : null);
   const roomPanelOpen = useRoomPanelShown({ group, state: { selectedId, activeView, settingsOpen }, simple: !advanced && !remoteClient });
   const appPreview = useAppPreview();
   const filePreview = useFilePreview();

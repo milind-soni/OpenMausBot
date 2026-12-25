@@ -2,6 +2,7 @@ import { memo, type MouseEvent, type ReactNode } from "react";
 import { Users } from "lucide-react";
 
 import { cn } from "@/lib/cn";
+import { useSpeakerViewer } from "@/lib/cloud-guest";
 import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
 import { stateForBot } from "@/lib/mascot";
@@ -106,8 +107,9 @@ export const GroupRow = memo(function GroupRow({ group, bots, instances, selecte
   compact: boolean;
   actions: RowActions;
 }) {
+  const viewer = useSpeakerViewer();
   return <Row data-sidebar-group-row={group.id} compact={compact} selected={selected} name={groupDisplayName(group)} unread={!selected && group.unread}
-    line={groupPreview(group, bots, instances, false) || group.description} face={<GroupFace />}
+    line={groupPreview(group, bots, instances, false, viewer) || group.description} face={<GroupFace />}
     onOpen={() => actions.group(group)} onMenu={(x, y) => actions.menu({ kind: "group", id: group.id }, x, y)} />;
 });
 

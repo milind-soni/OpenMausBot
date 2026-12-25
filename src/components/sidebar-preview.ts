@@ -101,7 +101,8 @@ export function automationRunPreview(run: Pick<RoutineRunCardData, "routineName"
   return t(RUN_PREVIEW[run.status], { name: run.routineName });
 }
 
-export function groupPreview(group: Group, bots: Bot[], instances: InstanceInfo[], advanced: boolean): string {
+/** `viewer`: whose list this is, so a teammate's line carries their name. */
+export function groupPreview(group: Group, bots: Bot[], instances: InstanceInfo[], advanced: boolean, viewer: string | null = null): string {
   const working = roomWorkingPreview(group, (botId) => bots.find((b) => b.id === botId)?.name);
   if (working) return working;
   if (group.working) return t("sidebar.preview.teamWorking");
@@ -123,6 +124,6 @@ export function groupPreview(group: Group, bots: Bot[], instances: InstanceInfo[
           ? optionCardPreview(last, last.from?.name ?? "", false, advanced)
           : botLineText(last);
   const readable = plainPreviewText(citationPreviewText(text));
-  if (last.role === "user") return t("sidebar.preview.you", { text: readable });
+  if (last.role === "user") return viewer && last.sender?.name && last.sender.id !== viewer ? `${last.sender.name}: ${readable}` : t("sidebar.preview.you", { text: readable });
   return last.from ? `${last.from.name}: ${readable}` : readable;
 }

@@ -13,7 +13,6 @@ import { WORK_INK, type WorkStatus } from "@/lib/room-work";
 import type { Group, GroupTask, Message } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { useTeamPeople } from "@/state/team-people";
-import { useTeamShell } from "@/lib/team-shell";
 import { PRESET_TURN_LIMITS, useConversationTurnLimit } from "../ConversationTurnLimit";
 import { roomThreadRowActions } from "../SidebarGroupThreadList";
 import { RoomAudienceMark } from "../TeamPrivateChatsLine";
@@ -29,7 +28,7 @@ const ITEM = "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left te
 export function ThreadPanelHeading({ group, task, messages, working, work, onClose, roomShown = true }: { group: Group; task: GroupTask; messages: readonly Message[]; working: boolean; work?: WorkStatus | null; onClose: () => void;
   /** The room's own header, which says who reads it, is on screen beside the thread. */
   roomShown?: boolean }) {
-  const store = useStoreRef(), shell = useTeamShell();
+  const store = useStoreRef();
   const dispatch = store.dispatch;
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const pinned = pinnedPreview(messages, task.pinnedMessageId, t("room.aBot"), false);
@@ -98,7 +97,6 @@ export function ThreadPanelHeading({ group, task, messages, working, work, onClo
       </div>
     </>,
   });
-  if (shell) return <h2 data-replies-heading="" title={title} className="min-w-0 flex-1 truncate text-[15px] font-normal leading-5 text-ink">{t("room.feed.replies")}</h2>;
   return <>
     <div className="min-w-0 flex-1">
       {renaming

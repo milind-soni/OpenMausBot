@@ -8,7 +8,7 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { railShown, usePlaces, type RailPlace } from "@/lib/places";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useLocalVoiceAvailable } from "@/lib/speech-models";
-import { teamShell } from "@/lib/team-shell";
+import { teamShell } from "@/lib/team-layout";
 import { useStorageReport } from "@/lib/use-storage-report";
 import { useStoreSelector } from "@/state/store-select";
 import { workspacesAvailable } from "../WorkspacesSection";

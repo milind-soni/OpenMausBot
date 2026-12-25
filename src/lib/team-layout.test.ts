@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { teamShell } from "./team-shell";
+import { teamShell } from "./team-layout";
 
 const team = { id: "t", name: "Acme" } as never;
 
