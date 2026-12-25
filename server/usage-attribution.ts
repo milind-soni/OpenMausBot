@@ -2,8 +2,9 @@
 // the routine (on a Team Cloud), and work a teammate did for a delegating turn names the person whose turn started the
 // job, followed down the trace's parent links; the department is the bot's when the row is booked, so moving a bot later
 // never rewrites what was spent. The tenant is settled when the turn starts: the one its bot is installed for, else the
-// one the turn that handed it the work ran for, else none. Whatever happens to the bot meanwhile changes nothing, and a
-// turn whose parent is no longer known counts for none: naming a tenant by guess could bill the wrong customer.
+// one the turn that handed it the work ran for, else the one kept with the wait it follows, else none. Whatever happens to
+// the bot meanwhile changes nothing, and a turn whose parent is no longer known counts for none: naming a tenant by guess
+// could bill the wrong customer.
 import type { UsageRow } from "./usage-ledger.ts";
 
 const REMEMBERED_TURNS = 5_000;
@@ -28,11 +29,14 @@ export function createUsageAttribution(deps: UsageAttributionDeps) {
     turns.set(turnId, value);
     if (turns.size > REMEMBERED_TURNS) turns.delete(turns.keys().next().value!);
   };
-  const tenantNow = (botId: string, parent: UsageRow["parent"]) => deps.tenant?.(botId) ?? (parent && turnTenant.get(parent.turnId)) ?? null;
+  const tenantNow = (botId: string, parent: UsageRow["parent"], kept?: string) => deps.tenant?.(botId) ?? (parent && turnTenant.get(parent.turnId)) ?? kept ?? null;
 
-  function began(turn: { botId: string | undefined; turnId: string; parent?: UsageRow["parent"] }): void {
-    if (turn.botId !== undefined) remember(turnTenant, turn.turnId, tenantNow(turn.botId, turn.parent));
+  function began(turn: { botId: string | undefined; turnId: string; parent?: UsageRow["parent"]; tenant?: string }): void {
+    if (turn.botId !== undefined) remember(turnTenant, turn.turnId, tenantNow(turn.botId, turn.parent, turn.tenant));
   }
+
+  /** The tenant a turn began for. */
+  const tenantOf = (turnId: string | undefined): string | undefined => (turnId && turnTenant.get(turnId)) || undefined;
 
   function booked<Row extends Pick<UsageRow, "botId" | "trigger" | "turnId" | "parent">>(row: Row): Row & Pick<UsageRow, "section" | "tenant"> {
     const section = deps.section(row.botId)?.trim();
@@ -53,7 +57,7 @@ export function createUsageAttribution(deps: UsageAttributionDeps) {
     return { ...row, trigger, ...(section ? { section } : {}), ...(tenant ? { tenant } : {}) };
   }
 
-  return { began, booked };
+  return { began, booked, tenantOf };
 }
 
 /** The person a row was spent for, if any. */

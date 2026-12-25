@@ -18,9 +18,10 @@
 - Keep the SDK tenant with each row, taken from the bot's installation when the
   turn starts and never from the request, and add up what each customer cost.
   Work a tenant's bot hands to a bot of no tenant counts as that tenant's,
-  whichever turn finishes first. A tenant removed later, or while the turn
-  runs, keeps its rows. A platform key, a session and a chat-only device are
-  refused on every usage route.
+  whichever turn finishes first, and so does the turn that follows a wait set
+  in that work. A tenant removed later, or while the turn runs, keeps its rows.
+  A platform key, a session and a chat-only device are refused on every usage
+  route.
 - Keep message text out of the ledger.
 - Record each turn as a trace: its turn id, start and end, the turn that
   started it (a delegation, a resume, a room handoff), its outcome, and one
@@ -91,10 +92,13 @@ one turns. Its
 backend, worker and monitor keys, a session and a chat-only device must get 403
 on all three usage routes.
 
-The other two tests in that file have a tenant's bot hand work to the owner's
+The other three tests in that file have a tenant's bot hand work to the owner's
 own bots, and compare turns and tokens. What the owner's bot sends into a chat
 the tenant's bot opened counts for no tenant, also when a restart cuts it, and
 neither does a turn already running when its bot is installed for a tenant. In
+the second, the owner's bot waits for a file (`wait_until`) and the server
+restarts before the file is there: the turn that follows, and the work it hands
+on, count for the tenant, and the owner's next question in that chat doesn't. In
 the last one the owner stops handed-on work that waits for memory
 (`OMB_TEST_MEMORY_GATE`), then asks something in that chat, which counts for no
 tenant either.
@@ -175,9 +179,11 @@ scope on both routes.
 
 - `tenant` is on rows booked since the ledger kept it. Older rows have none and
   show under "Not linked to a customer", like the owner's own bots. A turn has
-  the tenant its bot is installed for when it starts, else its parent turn's.
-  After a restart the parent is unknown, so work one bot handed to another is
-  then linked to none: a guess could name the wrong tenant.
+  the tenant its bot is installed for when it starts, else its parent turn's,
+  else the one saved with the wait it follows. After a restart the parent is
+  unknown, so work one bot handed to another is then linked to none: a guess
+  could name the wrong tenant. A wait keeps its tenant in `waits.json`, and
+  its follow-up's run in `routines.json`; the app is sent neither.
 - A background job in another bot's chat, such as its title or a compaction,
   has no turn, so it is linked to none even when that chat is work for a tenant.
 - The summary MausBot writes itself when a conversation outgrows its model

@@ -139,7 +139,7 @@ export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark, WakeRetr
   workedMs?: number;
   triggerSource?: RoutineRunTrigger;
   /** "app": a connected-app event started it; "wait": a wait's follow-up did (its triggerSource stays "webhook", an outside event). sameConversation: its trigger keeps one conversation (routine-same-conversation.ts). */
-  eventSource?: "app" | "wait"; /** Security invariant: harness-set only, on the follow-up of a wait a person's own turn set (waits.ts setBy): that run is theirs, not an outside event's. */ waitSetBy?: "owner" | "person"; /** Security invariant: harness-set only, on the follow-up of a wait set by a turn that could use the person's lent computer on their own server (waits.ts lends). */ waitLends?: true; sameConversation?: true; /** A person's own "Run now" test of its webhook started it: a usage cap treats it as a run started by hand. */ byPerson?: true; /** Security invariant: harness-set only, when the webhook that started it carried instructions the person set up (webhooks.ts webhookRunNote), so the work it hands on is theirs too (outside-lineage.ts routineRunOrigin). */ ownInstructions?: true;
+  eventSource?: "app" | "wait"; /** Security invariant: harness-set only, on the follow-up of a wait a person's own turn set (waits.ts setBy): that run is theirs, not an outside event's. */ waitSetBy?: "owner" | "person"; /** Security invariant: harness-set only, on the follow-up of a wait set by a turn that could use the person's lent computer on their own server (waits.ts lends). */ waitLends?: true; /** Harness-set only, on the follow-up of a wait: the SDK tenant it works for (waits.ts tenant). Read with waitTenantOf: no copy of a run has it, so no client is sent one. */ waitTenant?: string; sameConversation?: true; /** A person's own "Run now" test of its webhook started it: a usage cap treats it as a run started by hand. */ byPerson?: true; /** Security invariant: harness-set only, when the webhook that started it carried instructions the person set up (webhooks.ts webhookRunNote), so the work it hands on is theirs too (outside-lineage.ts routineRunOrigin). */ ownInstructions?: true;
   webhookId?: string;
   deliveryId?: string;
   sourceThreadId?: string; computer?: RoutineComputer;
@@ -405,7 +405,7 @@ export class RoutineManager {
       .map(cloneRun);
   }
   /** The run `listRuns()` lists first under this id, a copy as it gives, without every run sorted and copied to find it. */
-  runById(id: string): RoutineRun | undefined { const run = runHeldById(this.runs, id); return run && cloneRun(run); }
+  runById(id: string): RoutineRun | undefined { const run = runHeldById(this.runs, id); return run && cloneRun(run); } waitTenantOf(id: string | undefined): string | undefined { return id === undefined ? undefined : runHeldById(this.runs, id)?.waitTenant; }
 
   activeRunForBot(botId: string): RoutineRun | null {
     const run = this.runs.find(
@@ -723,7 +723,7 @@ export class RoutineManager {
 
   enqueueWebhook(input: {
     webhookId: string; webhookName: string; prompt: string; botId: string; runOn: RoutineRunOn; deliveryId: string; receivedAt: number;
-    eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person"; waitLends?: boolean; sameConversation?: boolean; byPerson?: boolean; ownInstructions?: boolean;
+    eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person"; waitLends?: boolean; waitTenant?: string; sameConversation?: boolean; byPerson?: boolean; ownInstructions?: boolean;
     /** Where the run reports, instead of the event's own results chat. */
     resultsThreadId?: string;
   }): { id: string } {
@@ -737,7 +737,7 @@ export class RoutineManager {
       id: randomUUID(), routineId: input.webhookId, routineName: input.webhookName, prompt: input.prompt, target: "bot",
       botId: input.botId, runOn: input.runOn, scheduledFor: input.receivedAt, status: "queued", manual: false,
       triggerSource: "webhook", webhookId: input.webhookId, deliveryId: input.deliveryId, attachments: [], createdAt: this.now(),
-      resultsThreadId: input.resultsThreadId ?? this.options.eventResultsThread?.(input), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.eventSource === "wait" && input.waitSetBy ? { waitSetBy: input.waitSetBy } : {}), ...(input.eventSource === "wait" && input.waitLends ? { waitLends: true as const } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}), ...(input.ownInstructions ? { ownInstructions: true as const } : {}),
+      resultsThreadId: input.resultsThreadId ?? this.options.eventResultsThread?.(input), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.eventSource === "wait" && input.waitSetBy ? { waitSetBy: input.waitSetBy } : {}), ...(input.eventSource === "wait" && input.waitLends ? { waitLends: true as const } : {}), ...(input.eventSource === "wait" && input.waitTenant ? { waitTenant: input.waitTenant } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}), ...(input.ownInstructions ? { ownInstructions: true as const } : {}),
     };
     this.commitEvent(run, input.deliveryId, () => { this.runs.push(run); });
     return cloneRun(run);

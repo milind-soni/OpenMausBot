@@ -158,6 +158,34 @@ it("counts work for whoever sent it: into a chat a customer's bot opened, across
   }
 }, hostTimeout(180_000));
 
+it("counts what a shared bot does after a wait for the customer it waited for, also when the server restarts meanwhile", async () => {
+  const server = await launchRestartableServer({ scripted: true });
+  try {
+    const { stock, own, call, send, file, plan, handOnTo, used, chatNorthOpened } = await northAndOwnBots(server);
+    const untilDelivered = { tool: "wait_until", arguments: { label: "the delivery", kind: "file_exists", path: file("delivery.txt"), follow_up: "DELIVERY: have it put away." } };
+    plan({
+      north001: { script: [{ key: "ask", match: ["Is it in stock?"], steps: [handOnTo(stock)], reply: "Asked." }] },
+      [stock]: { script: [
+        { key: "count", match: ["NORTH:"], steps: [untilDelivered], reply: "Waiting for the delivery." },
+        { key: "after", match: ["DELIVERY:"], steps: [handOnTo(own)], reply: "Counted." },
+        { key: "mine", match: ["My own question."], reply: "Yours." },
+      ] },
+      [own]: { script: [{ key: "store", match: ["NORTH:"], reply: "Put away." }] },
+    });
+    await send("north001", "Is it in stock?");
+    await expect.poll(used, wait).toEqual([["north", 2, 20]]);
+    await server.stop();
+    writeFileSync(file("delivery.txt"), "here");
+    await server.start();
+    await expect.poll(used, wait).toEqual([["north", 4, 40]]);
+
+    await call("POST", `/api/bots/${stock}/messages`, { text: "My own question.", threadId: await chatNorthOpened() });
+    await expect.poll(used, wait).toEqual([["north", 4, 40], [null, 1, 10]]);
+  } finally {
+    await server.close();
+  }
+}, hostTimeout(180_000));
+
 it("leaves out what the owner asks in a customer's chat after stopping the work there before it started", async () => {
   const server = await launchRestartableServer({ scripted: true, env: { ...process.env, OMB_TEST_MEMORY_GATE: "1" } });
   try {
