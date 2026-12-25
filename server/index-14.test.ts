@@ -261,6 +261,112 @@ describe("harness HTTP API", () => {
     }
   });
 
+  async function withConnectCard(run: (at: Awaited<ReturnType<typeof connectCard>>) => Promise<void>) {
+    const at = await connectCard();
+    try {
+      await run(at);
+    } finally {
+      fx.connectorAccountsGate = null;
+      fx.connectorAccounts = [];
+      await api("DELETE", `/api/bots/${at.botId}`);
+      await api("PUT", "/api/config", { composio: { apiKey: "" } });
+    }
+  }
+
+  async function connectCard() {
+    expect((await api("PUT", "/api/config", { composio: { apiKey: "ak_good" } })).status).toBe(200);
+    const { id: botId, threadId } = (await api("POST", "/api/bots")).body.bot;
+    const token = await mintTestCapability(BASE, botId, threadId, { kind: "connectors" });
+    const requested = await fetch(`${BASE}/api/internal/connectors/request`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ botId, threadId, resumeKey: "connect-card-races", items: [{ slug: "gmail", alias: "work" }] }),
+    });
+    const [cardId] = ((await requested.json()) as { messageIds: string[] }).messageIds;
+    const card = `/api/bots/${botId}/connector-cards/${cardId}`;
+    const composioSays = (status: string) => { fx.connectorAccounts = [{ id: "ca_work", alias: "work", status, toolkit: { slug: "gmail" } }]; };
+    return {
+      botId, cardId, composioSays,
+      check: () => api("GET", `${card}/status?threadId=${threadId}`),
+      authorize: (alias?: string) => api("POST", `${card}/authorize`, { threadId, alias }),
+      dismiss: () => api("POST", `${card}/dismiss`, { threadId }),
+      connector: async () => ((await api("GET", `/api/threads/${threadId}/messages`)).body.messages as any[]).find((message) => message.id === cardId).connector,
+      async whileWaiting(request: () => ReturnType<typeof api>, during: () => Promise<void>) {
+        const gate = deferredGate();
+        fx.connectorAccountsGate = gate;
+        const pending = request();
+        try {
+          await Promise.race([gate.entered, pending.then(({ status }) => { throw new Error(`answered ${status} before Composio was asked`); })]);
+          await during();
+        } finally {
+          gate.release();
+        }
+        return pending;
+      },
+    };
+  }
+
+  it("keeps a connect card dismissed when a check that began earlier answers", () => withConnectCard(async (at) => {
+    expect((await at.authorize()).status).toBe(200);
+    at.composioSays("FAILED");
+    const checked = await at.whileWaiting(at.check, async () => { expect((await at.dismiss()).status).toBe(200); });
+    expect(checked).toMatchObject({ status: 200, body: { connected: false, pending: false, status: "FAILED" } });
+    expect(await at.connector()).toMatchObject({ status: "authorizing", dismissed: true });
+  }));
+
+  it("keeps a connect card connected when an older check answers after the one that connected it", () => withConnectCard(async (at) => {
+    expect((await at.authorize()).status).toBe(200);
+    for (const older of ["INITIATED", "FAILED"]) {
+      await at.whileWaiting(at.check, async () => {
+        at.composioSays("ACTIVE");
+        expect((await at.check()).body.connected).toBe(true);
+        at.composioSays(older);
+      });
+      expect((await at.connector()).status).toBe("connected");
+    }
+  }));
+
+  it("keeps a connect card dismissed when the sign-in it was starting fails", () => withConnectCard(async (at) => {
+    at.composioSays("ACTIVE");
+    const refused = await at.whileWaiting(at.authorize, async () => { expect((await at.dismiss()).status).toBe(200); });
+    expect(refused.status).toBe(409);
+    const connector = await at.connector();
+    expect(connector).toMatchObject({ status: "authorizing", dismissed: true });
+    expect(connector.error).toBeUndefined();
+  }));
+
+  it("keeps a connect card's new account label when a check for the old one answers", () => withConnectCard(async (at) => {
+    expect((await at.authorize()).status).toBe(200);
+    const checked = await at.whileWaiting(at.check, async () => {
+      expect((await at.authorize("personal")).status).toBe(200);
+      at.composioSays("ACTIVE");
+    });
+    expect(checked.body.connected).toBe(true);
+    expect(await at.connector()).toMatchObject({ alias: "personal", status: "authorizing" });
+  }));
+
+  it("tells clients about a connect card only when a check changed it", () => withConnectCard(async (at) => {
+    const sse = await openSse(`${BASE}/api/events`);
+    try {
+      const patches = () => sse.frames.filter((frame) => frame.kind === "message.patch" && frame.message?.id === at.cardId);
+      const shown = (status: string) => sse.until((frame) => patches().includes(frame) && frame.message.connector.status === status);
+      expect((await at.authorize()).status).toBe(200);
+      at.composioSays("INITIATED");
+      for (let check = 0; check < 10; check++) expect((await at.check()).body).toEqual({ connected: false, pending: true, status: "INITIATED" });
+      at.composioSays("FAILED");
+      expect((await at.check()).body).toEqual({ connected: false, pending: false, status: "FAILED" });
+      await shown("failed");
+      at.composioSays("ACTIVE");
+      expect((await at.check()).body).toEqual({ connected: true, pending: false, status: "ACTIVE" });
+      await shown("connected");
+      expect(patches().map((frame) => [frame.message.connector.status, frame.message.connector.error])).toEqual([
+        ["authorizing", undefined], ["failed", "Connection FAILED"], ["connected", undefined],
+      ]);
+    } finally {
+      sse.close();
+    }
+  }));
+
   it.each([
     ["direct", false], ["room", false], ["direct", true], ["room", true],
   ] as const)("rechecks memory policy after connector validation when a %s turn starts (enabled=%s)", async (kind, enabled) => {
