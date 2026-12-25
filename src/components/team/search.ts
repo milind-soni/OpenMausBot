@@ -51,7 +51,7 @@ export function searchable({ bots, groups, people, pages, viewer }: {
 }
 
 /** Fewer letters than this fit too many of a page's other words. */
-const WHOLE_WORDS = 4;
+export const WHOLE_WORDS = 4;
 const ORDER = { bot: 0, person: 0, group: 0, page: 1, conversation: 2 } as const;
 
 function fitOf(item: Named, query: string): number | null {

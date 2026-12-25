@@ -54,8 +54,8 @@ export function FeaturesPage() {
     <>
       <SettingsGroup block="features">
         <SettingsRows>
-          <FeatureRow name="skillBurger" />
-          <FeatureRow name="threadTabs" />
+          {!ctx.teamLayout && <FeatureRow name="skillBurger" />}
+          {!ctx.teamLayout && <FeatureRow name="threadTabs" />}
           <FeatureRow name="teamLayout" />
           <FeatureRow name="suggestedReplies" />
           {ctx.advanced && <FeatureRow name="skillsLibrary" />}

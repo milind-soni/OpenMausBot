@@ -55,13 +55,14 @@ export function revealAnchor(scroller: HTMLElement | null, anchor: string | null
 
 export function SettingsWindow({ paged = false }: { paged?: boolean }) {
   const isTop = useIsTopLayer();
-  const section = useStoreSelector((state) => state.appSettingsSection), config = useStoreSelector((state) => state.config);
+  const section = useStoreSelector((state) => state.appSettingsSection), asked = useStoreSelector((state) => state.appSettingsAnchor), config = useStoreSelector((state) => state.config);
   const unreachable = useStoreSelector((state) => Boolean(state.error)), dispatch = useStoreDispatch();
   const ctx = useSettingsContext();
   const place = useSettingsPlace();
   const narrow = useMediaQuery(NARROW, false);
   const target = resolveSettingsTarget(section, ctx);
-  const [anchor, setAnchor] = useState<string | null>(target.anchor ?? null);
+  const landing = asked ?? target.anchor ?? null;
+  const [anchor, setAnchor] = useState<string | null>(landing);
   const [narrowPage, setNarrowPage] = useState(section !== "overview");
   const [query, setQuery] = useState("");
   const [sub, setSub] = useState<SettingsSub | null>(null);
@@ -73,7 +74,7 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { setAnchor(target.anchor ?? null); setNarrowPage((open) => open || section !== "overview"); }, [section, target.anchor]);
+  useEffect(() => { setAnchor(landing); setNarrowPage((open) => open || section !== "overview"); }, [section, landing]);
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       if (anchor) revealAnchor(scrollRef.current, anchor);
@@ -84,8 +85,8 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
   useEffect(() => window.ogb?.onOpenAppSettings?.(() => setQuery("")), []);
   useEffect(markOpened, []);
 
-  const hits = useMemo(() => searchSettings(query, ctx, (entry) => hitLabel({ entry, elsewhere: false, score: 0 }, place, ctx.desktop),
-    (candidate) => pageLabel(candidate, place, ctx.desktop)), [query, ctx, place]);
+  const hits = useMemo(() => searchSettings(query, ctx, (entry) => hitLabel({ entry, elsewhere: false, score: 0 }, place, ctx),
+    (candidate) => pageLabel(candidate, place, ctx)), [query, ctx, place]);
 
   const keyHits = useMemo(() => (ctx.client || !query.trim() ? [] : KEY_CATALOG.filter((entry) => !keyHidden(entry.id, config) && keyMatches(entry, query.trim().toLowerCase(), config)).slice(0, 8)), [ctx.client, query, config]);
   const lastHit = useRef<string | null>(null);
@@ -168,10 +169,10 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
   }, [dispatch, isTop]);
 
   const shell: SettingsShell = { ctx, place, page: target.page, anchor, go, narrow, setSub, setHeaderAction };
-  const missing = target.missing ? pageLabel(pageById(target.missing), place, ctx.desktop) : undefined;
+  const missing = target.missing ? pageLabel(pageById(target.missing), place, ctx) : undefined;
   const showList = narrow && !narrowPage;
   const backFull = sub ? sub.back : t("settings.title");
-  const headTitle = sub ? sub.short ?? sub.title : pageLabel(page, place, ctx.desktop);
+  const headTitle = sub ? sub.short ?? sub.title : pageLabel(page, place, ctx);
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!narrow || !dialog || !isTop() || dialog.contains(document.activeElement)) return;

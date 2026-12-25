@@ -11,6 +11,7 @@ import { openRoomRow } from "@/lib/last-room-thread";
 import { MIN_QUERY, type SearchHit } from "@/lib/search-hit";
 import { imeComposing } from "@/lib/send-key";
 import { openTeamSheet } from "@/lib/team-sheets";
+import type { Action } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople, type TeamPerson } from "@/state/team-people";
@@ -18,20 +19,23 @@ import { openBotRow, openTaskRow } from "@/state/thread-navigation";
 import { BotAvatar } from "../Avatar";
 import { Layer } from "../Layer";
 import { useSettingsContext, useSettingsPlace } from "../settings/settings-context";
-import { visiblePages } from "../settings/settings-index";
-import { pageLabel } from "../settings/SettingsNav";
+import { searchSettings } from "../settings/settings-index";
+import { hitLabel, pageLabel, searchWhere } from "../settings/SettingsNav";
 import { PersonFace } from "../TeamOwner";
 import { HereDot } from "../TeamPresence";
 import { AppsGlyph } from "./AppsGlyph";
 import type { TeamRow } from "./list";
 import { GROUP_LABEL, LIST_ROW, ROW_LINE, ROW_NAME } from "./look";
-import { aroundMatch, findByName, searchable, type Named, type SearchPage } from "./search";
+import { aroundMatch, findByName, searchable, WHOLE_WORDS, type Named, type SearchPage } from "./search";
 import { FACE, GroupFace } from "./TeamRow";
 import { useTeamRows } from "./use-team-rows";
 
-const RECENT = 5, PEOPLE = 6, MESSAGES = 12;
+const RECENT = 5, PEOPLE = 6, SETTINGS = 4, MESSAGES = 12;
 
-type Item = Named | { kind: "everyone"; key: string; name: string } | { kind: "message"; key: string; hit: SearchHit };
+type Item = Named | { kind: "setting"; key: string; name: string; where: string; action: Action } | { kind: "message"; key: string; hit: SearchHit };
+
+/** Settings' score for a word that is in a row's name rather than in its other words. */
+const BY_NAME = 50;
 
 const PAGE_ICONS: Record<string, LucideIcon> = { automations: Zap, files: FolderOpen, team: UsersRound, archived: Archive };
 const PageIcon = ({ id }: { id: string }) => { const Icon = PAGE_ICONS[id] ?? Settings; return id === "apps" ? <AppsGlyph /> : <Icon size={16} />; };
@@ -44,14 +48,10 @@ const Person = ({ person }: { person: TeamPerson }) => (
   <span className="relative inline-flex"><PersonFace person={person} size={FACE} />{person.here && <HereDot size={FACE} />}</span>
 );
 
-/** Pages of Settings that a team's own pages stand in for. */
-const ELSEWHERE = new Set(["overview", "people", "usage"]);
-
-/** The pages a person can go to by name: the team's own, then those of Settings. */
+/** The pages a person can go to by name. */
 function usePages(): SearchPage[] {
   const admin = useTeamPeople()?.admin === true;
   const archived = useStoreSelector((state) => state.bots.some((bot) => bot.hidden && !bot.movedTo));
-  const context = useSettingsContext(), place = useSettingsPlace();
   return useMemo(() => {
     const pages: SearchPage[] = [{ id: "apps", name: t("sidebar.nav.apps"), words: ["mcp", "connect"], action: { type: "togglePlugins", open: true } }];
     if (admin) pages.push({ id: "team", name: t("teamHome.title"), words: ["people", "members", "spending", "usage", "invite"], action: { type: "showTeam" } });
@@ -61,10 +61,17 @@ function usePages(): SearchPage[] {
     );
     if (archived) pages.push({ id: "archived", name: t("sidebar.archived.title") });
     pages.push({ id: "settings", name: t("sidebar.menu.settings"), action: { type: "toggleAppSettings", open: true, section: "overview" } });
-    for (const page of visiblePages(context)) if (!ELSEWHERE.has(page.id))
-      pages.push({ id: `settings:${page.id}`, name: pageLabel(page, place, context.desktop), words: page.synonyms, action: { type: "toggleAppSettings", open: true, section: page.id } });
     return pages;
-  }, [admin, archived, context, place]);
+  }, [admin, archived]);
+}
+
+/** Settings' own pages and rows that fit what was typed, each opening at its place. */
+function useSettingsFound(query: string): Item[] {
+  const context = useSettingsContext(), place = useSettingsPlace();
+  return useMemo(() => searchSettings(query, context, (entry) => hitLabel({ entry, elsewhere: false, score: 0 }, place, context), (page) => pageLabel(page, place, context))
+    .filter((hit) => !hit.elsewhere && !hit.advanced && !hit.entry.jump && (query.length >= WHOLE_WORDS || hit.score > BY_NAME)).slice(0, SETTINGS)
+    .map((hit): Item => ({ kind: "setting", key: `setting:${hit.entry.id}`, name: hitLabel(hit, place, context), where: [t("sidebar.menu.settings"), searchWhere(hit, place, context)?.owner].filter(Boolean).join(" › "),
+      action: { type: "toggleAppSettings", open: true, section: hit.entry.page, ...(hit.entry.anchor ? { anchor: hit.entry.anchor } : {}) } })), [query, context, place]);
 }
 
 const recentOf = (row: TeamRow): Named[] => {
@@ -91,6 +98,7 @@ export function TeamSearch({ onClose }: { onClose: () => void }) {
   const { hits, loading, failed, retry } = useMessageSearch(query.length >= MIN_QUERY ? query.toLowerCase() : "", MESSAGES, 150);
   const all = useMemo(() => searchable({ bots, groups, people: people ?? [], pages, viewer }), [bots, groups, people, pages, viewer]);
   const names = useMemo(() => findByName(all, query), [all, query]);
+  const settings = useSettingsFound(query);
   const recent = rows.filter((row) => row.key !== selectedId).flatMap((row): Item[] => {
     if (row.kind !== "person") return recentOf(row);
     const person = people?.find((candidate) => candidate.email === row.direct.email);
@@ -98,7 +106,7 @@ export function TeamSearch({ onClose }: { onClose: () => void }) {
   }).slice(0, RECENT);
   const others = all.filter((item) => item.kind === "person" && !recent.some((known) => known.key === item.key)).slice(0, PEOPLE);
   const groupsShown: { label?: string; items: Item[] }[] = query
-    ? [{ items: names }, { label: t("palette.messages"), items: hits.map((hit) => ({ kind: "message", key: `message:${hit.threadId}:${hit.messageId}`, hit })) }]
+    ? [{ items: [...names, ...settings] }, { label: t("palette.messages"), items: hits.map((hit) => ({ kind: "message", key: `message:${hit.threadId}:${hit.messageId}`, hit })) }]
     : [{ items: recent }, { label: t("teamSearch.people"), items: others }];
   const items = groupsShown.flatMap((group) => group.items);
   const at = Math.min(cursor, Math.max(0, items.length - 1));
@@ -107,6 +115,7 @@ export function TeamSearch({ onClose }: { onClose: () => void }) {
   const open = (item: Item) => {
     onClose();
     const state = store.state();
+    if (item.kind === "setting") return dispatch(item.action);
     if (item.kind === "page") return item.page.action ? dispatch(item.page.action) : openTeamSheet({ kind: "archived" });
     if (state.pluginsOpen) dispatch({ type: "togglePlugins", open: false });
     if (item.kind === "bot") openBotRow(dispatch, item.bot, false, false);
@@ -130,6 +139,7 @@ export function TeamSearch({ onClose }: { onClose: () => void }) {
       case "bot": case "conversation": return <span className="-m-[3px] flex"><BotAvatar bot={item.bot} size={FACE + 6} animated={false} /></span>;
       case "person": return <Person person={item.person} />;
       case "page": return <Chip><PageIcon id={item.page.id} /></Chip>;
+      case "setting": return <Chip><Settings size={16} /></Chip>;
       case "message": {
         const bot = bots.find((candidate) => candidate.id === item.hit.botId);
         return bot ? <span className="-m-[3px] flex"><BotAvatar bot={bot} size={FACE + 6} animated={false} /></span> : item.hit.groupId ? <GroupFace /> : <Chip><MessageCircle size={16} /></Chip>;
@@ -143,7 +153,7 @@ export function TeamSearch({ onClose }: { onClose: () => void }) {
       case "person": return item.person.email;
       case "group": return item.group.description;
       case "conversation": return t("teamSearch.with", { name: item.bot.name });
-      case "page": return item.page.id.startsWith("settings:") ? t("sidebar.menu.settings") : null;
+      case "setting": return item.where;
       case "message": { const { before, match, after } = aroundMatch(item.hit); return <>{before}<mark className="bg-transparent text-ink">{match}</mark>{after}</>; }
       default: return null;
     }

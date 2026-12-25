@@ -9,7 +9,7 @@ const bot = (id: string, name: string, more: Partial<Bot> = {}) => ({
 }) as unknown as Bot;
 const group = (id: string, name: string, more: Partial<Group> = {}) => ({ id, name, threadId: id, memberIds: [], createdAt: 1, messages: [], unread: false, ...more }) as unknown as Group;
 const person = (email: string, name: string, more: Partial<TeamPerson> = {}): TeamPerson => ({ email, name, role: "member", ...more });
-const pages: SearchPage[] = [{ id: "apps", name: "Apps", words: ["mcp"] }, { id: "settings:appearance", name: "Appearance", words: ["theme", "dark mode"] }];
+const pages: SearchPage[] = [{ id: "apps", name: "Apps", words: ["mcp"] }, { id: "appearance", name: "Appearance", words: ["theme", "dark mode"] }];
 
 const names = (typed: string, input: Partial<Parameters<typeof searchable>[0]>) =>
   findByName(searchable({ bots: [], groups: [], people: [], pages: [], viewer: "ada@acme.test", ...input }), typed).map((item) => `${item.kind}:${item.name}`);

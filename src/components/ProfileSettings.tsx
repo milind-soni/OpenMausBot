@@ -156,7 +156,7 @@ function ProfilePhoto({ initials }: { initials: string }) {
   );
 }
 
-export function ProfileFields() {
+export function ProfileFields({ personal = false }: { personal?: boolean }) {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const [name, setName] = useState(state.config?.profile?.name ?? "");
   const [email, setEmail] = useState(state.config?.profile?.email ?? "");
@@ -199,7 +199,7 @@ export function ProfileFields() {
         <input id="profile-name" aria-label={t("settings.profile.name")} value={name} onChange={(e) => setName(member ? [...e.target.value].slice(0, MEMBER_NAME_MAX).join("") : e.target.value)} onBlur={save} placeholder={t("settings.profile.name")} className={SETTINGS_INPUT} />
         {failed && <div role="alert" className="text-[12px] text-danger">{t("settings.profile.displayNameError")}</div>}
       </SettingsField>
-      <SettingsField label={t("phone.signIn.email")}>
+      {!personal && <SettingsField label={t("phone.signIn.email")}>
         <input
           type="email"
           aria-label={t("phone.signIn.email")}
@@ -210,9 +210,9 @@ export function ProfileFields() {
           placeholder={t("common.emailPlaceholder")}
           className={SETTINGS_INPUT}
         />
-      </SettingsField>
+      </SettingsField>}
       <AboutMeSettings />
-      <EveryBotRules />
+      {!personal && <EveryBotRules />}
     </div>
   );
 }

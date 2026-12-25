@@ -145,6 +145,24 @@ describe("searching a team", () => {
     expect(sheet).toEqual({ kind: "archived" });
   });
 
+  it("finds a setting by the name of its row and opens Settings there", async () => {
+    await draw();
+    await type("language");
+    expect(words()).toEqual(["Language | Settings › General"]);
+    await key("Enter");
+    expect(dispatch.mock.calls).toEqual([[{ type: "toggleAppSettings", open: true, section: "app", anchor: "typing" }]]);
+    await type("appearance");
+    expect(words()[0]).toBe("Appearance | Settings");
+  });
+
+  it("keeps settings that only fit by another word until enough is typed", async () => {
+    await draw();
+    await type("mut");
+    expect(words()).toEqual([]);
+    await type("mute");
+    expect(words()).toEqual(["Notifications | Settings › General"]);
+  });
+
   it("says when nothing matches, and offers another try when the search failed", async () => {
     await draw();
     await type("zzzz");
