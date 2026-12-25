@@ -1,6 +1,7 @@
-import { useLayoutEffect, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 import { cn } from "@/lib/cn";
+import { PHONE_LAYOUT } from "@/lib/use-media-query";
 
 export const BOT_PANEL_ID = "bot-panel";
 
@@ -101,17 +102,76 @@ export function leaveSidePanel(panel: HTMLElement, scrolled: Iterable<Element> =
   });
 }
 
-/** Slides the panel out when it unmounts (`leaveSidePanel`), back at the places the person scrolled it to. */
+/** What a panel that fills a phone's window lies over, besides the parts drawn before it in its own row. */
+const UNDER_PANELS = "[data-under-panels]";
+
+const panelsOver = new WeakMap<Element, number>();
+
+function putUnder(element: Element): () => void {
+  const others = panelsOver.get(element) ?? 0;
+  if (!others && element.hasAttribute("inert")) return () => {};
+  panelsOver.set(element, others + 1);
+  element.setAttribute("inert", "");
+  return () => {
+    const left = panelsOver.get(element)! - 1;
+    panelsOver.set(element, left);
+    if (!left) element.removeAttribute("inert");
+  };
+}
+
+/** Below md the panel fills the window: until it closes or the window widens, nothing it covers takes the keyboard or is
+ * read out. The function returned gives it all back and answers whether anything was covered. */
+function coverWhatLiesUnder(panel: HTMLElement): () => boolean {
+  const doc = panel.ownerDocument, row = panel.parentElement, phone = doc.defaultView?.matchMedia?.(PHONE_LAYOUT);
+  if (!row || !phone) return () => false;
+  const covered = new Map<Element, () => void>();
+  const cover = (fills = phone.matches) => {
+    const parts = [...row.children];
+    const below = fills ? [...parts.slice(0, parts.indexOf(panel)), ...doc.querySelectorAll(UNDER_PANELS)] : [];
+    for (const [part, giveBack] of covered) if (!below.includes(part)) { giveBack(); covered.delete(part); }
+    for (const part of below) if (!covered.has(part)) covered.set(part, putUnder(part));
+  };
+  const onResize = () => {
+    cover();
+    if (doc.activeElement?.closest("[inert]")) (panel.hasAttribute("tabindex") ? panel : panel.querySelector("button"))?.focus({ preventScroll: true });
+  };
+  const arrivals = new MutationObserver(() => cover());
+  cover();
+  arrivals.observe(row, { childList: true });
+  phone.addEventListener("change", onResize);
+  return () => {
+    const any = covered.size > 0;
+    arrivals.disconnect();
+    phone.removeEventListener("change", onResize);
+    cover(false);
+    return any;
+  };
+}
+
+/** Slides the panel out when it unmounts (`leaveSidePanel`), back at the places the person scrolled it to. In the team
+ * layout it also keeps what it covers on a phone out of reach, and hands the focus back to what opened it. */
 export function useSidePanelLeave(ref: RefObject<HTMLElement | null>): void {
+  const uncover = useRef<() => boolean>(() => false);
   useLayoutEffect(() => {
     const panel = ref.current;
     if (!panel) return;
+    const doc = panel.ownerDocument, opener = doc.activeElement;
     const scrolled = new Set<Element>();
     const noteScroll = (event: Event) => { if (event.target instanceof Element) scrolled.add(event.target); };
     panel.addEventListener("scroll", noteScroll, { capture: true, passive: true });
     return () => {
       panel.removeEventListener("scroll", noteScroll, { capture: true });
+      if (uncover.current()) queueMicrotask(() => {
+        for (const place of [opener, doc.querySelector(UNDER_PANELS)]) {
+          if (doc.activeElement === doc.body && place instanceof HTMLElement) place.focus({ preventScroll: true });
+        }
+      });
       leaveSidePanel(panel, scrolled);
     };
+  }, [ref]);
+  // Passive: a browser takes the focus from an inert element at the next paint, and panels note who had it in theirs.
+  useEffect(() => {
+    const panel = ref.current;
+    if (panel?.ownerDocument.documentElement.hasAttribute("data-team-layout")) uncover.current = coverWhatLiesUnder(panel);
   }, [ref]);
 }
