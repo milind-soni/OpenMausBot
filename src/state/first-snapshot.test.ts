@@ -21,7 +21,8 @@ class FixtureEventSource {
   onerror: (() => void) | null = null;
   onmessage: ((event: { data: string; lastEventId?: string }) => void) | null = null;
   constructor(readonly url: string) { FixtureEventSource.opened.push(this); }
-  close() {}
+  closed = false;
+  close() { this.closed = true; }
   send(frame: object, id?: string) { this.onmessage?.({ data: JSON.stringify(frame), lastEventId: id }); }
 }
 
@@ -350,6 +351,20 @@ describe("a store opened with a started snapshot", () => {
         body.error(new TypeError("network error"));
         await vi.waitFor(() => expect(shown(store)).toEqual(["a-1", "a-2", "a-3"]));
         expect(snapshotReads()).toBe(2);
+      } finally { store.unmount(); }
+    });
+
+    it("starts over with new live events when no snapshot could be read", async () => {
+      const { store, stream } = await opened({ error: "not a snapshot" });
+      try {
+        stream.send({ kind: "hello", resumed: true, cursor: "run:7" });
+        body.error(new TypeError("network error"));
+        await vi.waitFor(() => expect(FixtureEventSource.opened).toHaveLength(2));
+        expect(stream.closed).toBe(true);
+        expect(new URL(FixtureEventSource.opened[1]!.url, "http://page").searchParams.has("since")).toBe(false);
+        answer = (path) => path.startsWith("/api/bots?") ? { cursor: "run:8", bots: [bot("a")], groups: [] } : {};
+        FixtureEventSource.opened[1]!.send({ kind: "hello", resumed: false, cursor: "run:8" });
+        await vi.waitFor(() => expect(shown(store)).toEqual(["a-1"]));
       } finally { store.unmount(); }
     });
 

@@ -22,16 +22,18 @@ let started: Started | null = null;
 const SILENCE_TIMEOUT_MS = 5_000;
 export const FIRST_SNAPSHOT_MAX_MS = 180_000;
 const LEADING_CURSOR = /^\{"cursor":"([^"\\]+)"/;
+const LEADING_CURSOR_MAX_CHARS = 200;
 
-async function readJson(body: ReadableStream<Uint8Array>, onText: (text: string) => void): Promise<unknown> {
+async function readJson(body: ReadableStream<Uint8Array>, onPart: (part: string) => void): Promise<unknown> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let text = "";
   for (;;) {
     const { done, value } = await reader.read();
     if (done) return JSON.parse(text + decoder.decode());
-    text += decoder.decode(value, { stream: true });
-    onText(text);
+    const part = decoder.decode(value, { stream: true });
+    onPart(part);
+    text += part;
   }
 }
 
@@ -57,9 +59,12 @@ export function startFirstSnapshot(): void {
     .then(async (res) => {
       if (!res.ok || !res.body || controller.signal.aborted) return null;
       restartTimer();
-      const parsed = await readJson(res.body, (text) => {
+      let head = "";
+      const parsed = await readJson(res.body, (part) => {
         restartTimer();
-        const leading = LEADING_CURSOR.exec(text)?.[1];
+        if (head.length >= LEADING_CURSOR_MAX_CHARS) return;
+        head += part;
+        const leading = LEADING_CURSOR.exec(head)?.[1];
         if (leading) foundCursor(leading);
       });
       return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Body : null;
