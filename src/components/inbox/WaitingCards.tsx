@@ -67,13 +67,14 @@ function PlaceLink({ place }: { place: Place }) {
     className="-ms-1 min-w-0 shrink truncate rounded-md px-1 text-ink-tertiary outline-none hover:bg-ink/[0.06] hover:text-ink-secondary focus-visible:outline-2 focus-visible:outline-focus">· {place.label}</button>;
 }
 
-function Thing({ asker, line, due, place, title, subtitle, actions, children }: {
+function Thing({ asker, line, due, place, title, subtitle, file, actions, children }: {
   asker?: Bot;
   line?: string;
   due?: ReactNode;
   place?: Place;
   title: string;
   subtitle?: ReactNode;
+  file?: ReactNode;
   actions?: ReactNode;
   children?: ReactNode;
 }) {
@@ -89,6 +90,7 @@ function Thing({ asker, line, due, place, title, subtitle, actions, children }: 
           </div>}
           <div dir="auto" className="text-[15px] font-medium leading-[22px] text-ink [overflow-wrap:anywhere]">{title}</div>
           {subtitle && <div dir="auto" className="mt-0.5 text-[14px] leading-5 text-ink-secondary [overflow-wrap:anywhere]">{subtitle}</div>}
+          {file && <div className="mt-2">{file}</div>}
         </div>
         {actions && <div data-ask-actions="" className="ms-auto flex shrink-0 items-center gap-2">{actions}</div>}
       </div>
@@ -137,10 +139,10 @@ function WorkThing({ item, ask, you }: { item: BoardItem; ask: WorkAsk; you: str
       : <Answer disabled={busy} onClick={send({ move: "done" })}>{t("inbox.work.done")}</Answer>,
   };
   return (
-    <Thing line={line} title={item.title} due={due && <span className={cn("shrink-0", due.late && "text-danger")}>· {due.text}</span>}
+    <Thing line={line} title={item.title} due={due && <span className={cn("-ms-0.5 shrink-0", due.late && "text-danger")}>· {due.text}</span>}
       subtitle={said && said !== last?.file?.path ? <span className="line-clamp-4 whitespace-pre-wrap">{said}</span> : undefined}
+      file={ask === "review" && last?.file && <TeamDownload file={last.file} className="bg-ink/[0.06] rounded-xl hover:bg-ink/[0.1] hover:no-underline" />}
       actions={<>{item.handoff && (ask === "review" || ask === "assigned") && <button type="button" onClick={show} className={ASK_QUIET_ANSWER}>{t("inbox.waits.show")}</button>}{answers[ask]}</>}>
-      {ask === "review" && last?.file && <div className="mt-2"><TeamDownload file={last.file} className="bg-ink/[0.06] rounded-xl hover:bg-ink/[0.1] hover:no-underline" /></div>}
       {problem && <AskError>{problem}</AskError>}
     </Thing>
   );
@@ -165,6 +167,7 @@ export function WaitingCards({ waiting, view, you }: { waiting: readonly Waiting
   if (!waiting.length) return null;
   return (
     <section ref={section} data-inbox-card="open" aria-label={t(waiting.length === 1 ? "teamList.needYouOne" : "teamList.needYou", { count: waiting.length })} className="my-1 flex w-full max-w-[560px] flex-col items-start gap-3">
+      {more > 0 && <button type="button" data-waiting-more={more} onClick={() => setAll(true)} className="rounded-full px-3 py-1 text-[14px] leading-5 text-ink-tertiary outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:min-h-11">{t("teamList.more", { count: more })}</button>}
       {keys.map((key) => [key, byKey.get(key)!] as const).map(([key, one]) => (
         <div key={key} data-waiting={one.kind} tabIndex={-1} onFocus={() => { focused.current = key; }} onBlur={() => { focused.current = null; }}
           className="w-full rounded-[18px] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
@@ -174,7 +177,6 @@ export function WaitingCards({ waiting, view, you }: { waiting: readonly Waiting
                 : <AskThing row={one.row} view={view} />}
         </div>
       ))}
-      {more > 0 && <button type="button" data-waiting-more={more} onClick={() => setAll(true)} className="-ms-2 rounded-full px-3 py-1 text-[14px] leading-5 text-ink-tertiary outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:min-h-11">{t("teamList.more", { count: more })}</button>}
     </section>
   );
 }

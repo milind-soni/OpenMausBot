@@ -25,7 +25,7 @@ const NO_INBOX = { botId: null, threadId: null, rows: [], anchor: null };
 let root: Root, seen: boolean[];
 function Probe() { seen.push(useHomeReady()); return null; }
 const draw = (teamId: string) => act(async () => root.render(createElement(StoreContext.Provider, { value: {
-  state: { ...initialState, config: { team: { id: teamId, name: "Acme", role: "member" }, features: { teamLayout: true } } } as unknown as AppState,
+  state: { ...initialState, bots: [{ id: "maus", name: "MausBot", threadId: "m", defaultBot: { person: "ada@acme.test" }, tasks: [], messages: [{ id: "hi" }] }], config: { team: { id: teamId, name: "Acme", role: "member" }, features: { teamLayout: true } } } as unknown as AppState,
   dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never },
 createElement(PageViewerContext.Provider, { value: { hosted: true } as never }, createElement(WorkKeeper), createElement(Probe)))));
 const know = (teamId: string) => act(async () => {

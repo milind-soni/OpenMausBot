@@ -39,14 +39,18 @@ export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: Bo
   const canWrite = !useStoreSelector((state) => state.bots.some((bot) => bot.yourAccess === "view" && group?.memberIds.includes(bot.id)));
   const admin = useTeamPeople()?.admin === true;
   const [text, setText] = useState(""), [file, setFile] = useState<BoardFileRef>(), [asking, setAsking] = useState(false), [more, setMore] = useState(false), [stopping, setStopping] = useState(false);
-  const again = useRef<HTMLButtonElement>(null);
+  const again = useRef<HTMLButtonElement>(null), whole = useRef<HTMLDivElement>(null);
   const { you, bot } = words, flow = item.handoff, last = flow?.deliveries.at(-1);
   const manage = canWrite && (admin || (item.createdBy.kind === "person" && item.createdBy.id === you));
   const reviewing = item.state === "ready" && flow?.phase === "review", ask = canWrite ? workAsk(item, you) : null;
   const mine = canWrite && item.state === "ready" && !reviewing && item.forPerson?.key === you;
   const movable = manage && !item.decision && !reviewing && ["waiting", "ready", "failed", "cancelled"].includes(item.state);
   const settled = !isPending(item) && !item.decision;
-  const send = async (body: BoardItemPatchBody) => { if (await change(item.threadId, body)) { setText(""); setFile(undefined); setAsking(false); } };
+  const keepFocus = () => requestAnimationFrame(() => { if (document.activeElement === document.body) whole.current?.focus({ preventScroll: true }); });
+  const send = async (body: BoardItemPatchBody) => {
+    if (await change(item.threadId, body)) { setText(""); setFile(undefined); setAsking(false); }
+    keepFocus();
+  };
   const act = (action: BoardItemPatchBody["action"], result?: string) => void send({ action, expectedAt: item.updatedAt, result, file });
   const name = (by: string) => bot(by) ?? by;
 
@@ -90,7 +94,7 @@ export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: Bo
   ].filter(Boolean);
 
   return (
-    <div data-work-item={item.threadId} className="flex flex-col gap-6 pt-2">
+    <div ref={whole} tabIndex={-1} data-work-item={item.threadId} className="flex flex-col gap-6 pt-2 outline-none">
       <div className="px-[9px]">
         <h3 dir="auto" className="text-[17px] font-medium leading-6 text-ink [overflow-wrap:anywhere]">{item.title}</h3>
         <p className="mt-0.5 text-[14px] leading-5 text-ink-tertiary [overflow-wrap:anywhere]"><WorkFacts item={item} words={words} /></p>

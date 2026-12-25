@@ -64,16 +64,16 @@ export function SignInUnlessAsked({ bot, children }: { bot: InboxBot & Pick<Bot,
 
 function Foot({ threadId }: { threadId: string }) {
   useEffect(() => { stand(1); return () => stand(-1); }, []);
-  return useHomeReady() ? <TeamInbox threadId={threadId} /> : null;
+  return <TeamInbox threadId={threadId} />;
 }
 
 const NO_INBOX: InboxView = { botId: null, threadId: null, rows: [], anchor: null };
 
 function TeamInbox({ threadId }: { threadId: string }) {
-  const view = useInboxView(), waiting = useWaiting(), { you } = useTeamWork();
+  const view = useInboxView(), waiting = useWaiting(), { you } = useTeamWork(), ready = useHomeReady();
   const messages = useStoreSelector((state) => state.bots.find((bot) => bot.threadId === threadId)?.messages);
   const below = useMemo(() => belowTheChat(waiting, threadId, messages ?? []), [waiting, threadId, messages]);
-  return <WaitingCards waiting={below} view={view ?? NO_INBOX} you={you} />;
+  return ready && <WaitingCards waiting={below} view={view ?? NO_INBOX} you={you} />;
 }
 
 function Answers({ row, view }: { row: InboxRow; view: InboxView }) {

@@ -161,6 +161,18 @@ describe("the Work column", () => {
     expect(document.activeElement).toBe(from);
   });
 
+  it("keeps the focus in the item when its button goes with the answer", async () => {
+    await show([base]);
+    await open({ threadId: "a" });
+    sent.item = { ...base, handoff: { ...base.handoff!, phase: "accepted" } };
+    const accept = [...document.querySelectorAll<HTMLElement>("[data-work-item] button")].find((button) => button.textContent === "Accept")!;
+    accept.focus();
+    await press("Accept");
+    await act(async () => { await new Promise((done) => requestAnimationFrame(done)); });
+    expect(accept.isConnected).toBe(false);
+    expect(document.activeElement).toBe(q("[data-work-item]"));
+  });
+
   it("leaves Escape to a dialog or a menu of its own", async () => {
     await show([inReview]);
     await open({ threadId: "r" });
