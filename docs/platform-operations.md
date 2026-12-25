@@ -38,7 +38,7 @@ A customer's message that finds every place taken waits, as `starting`, and star
 - A backup, or a change of the bot's AI account, approvals or computer, holds the line up. It moves on by itself.
 - Pausing the tenant, replacing its keys, revoking the session a message came from, or `cancel` ends the wait as `cancelled`. So does anything your team writes in the same conversation meanwhile. A session that only runs out doesn't.
 - The text of a waiting message is held in memory only. It isn't in the journal, a backup or the app until it starts. Restarting the server ends every wait as `failed` with `busy`.
-- The bot goes on with an answer that a restart cut off, and the run stays `running` until it's done. It doesn't go on where it had already done something outside, such as sending an email, so that nothing happens twice, or where a second restart cuts the same answer off.
+- The bot goes on with an answer that a restart cut off, and the run stays `running` until it's done. It doesn't go on where it had already done something outside, such as sending an email, so that nothing happens twice, or where a second restart cuts the same answer off. The run then ends as `failed`.
 - Where the whole server has a limit on turns ([`OMB_TURNS_MAX_RUNNING`](self-hosting.md)), a message with a place at its bot may still wait for the server. It is `running` then, and the two minutes don't count.
 
 `recent_failures` counts messages that waited too long as well. If that happens often, raise the number.
