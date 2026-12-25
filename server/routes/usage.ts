@@ -131,8 +131,8 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
         "cache-control": "no-store",
       });
       return pipeline(async function* () {
-        yield usageCsv([], prices);
-        for await (const rows of rowsFor(auth, range)) yield usageCsvLines(rows, prices);
+        yield usageCsv([], prices, currency);
+        for await (const rows of rowsFor(auth, range)) yield usageCsvLines(rows, prices, currency);
       }, res).catch(() => {});
     }
     const requested = url.searchParams.get("groupBy") ?? "bot";
@@ -145,15 +145,20 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       return json(res, 400, { error: `splitBy must be one of ${USAGE_SPLITS.join(", ")}` });
     }
     const splitBy = requestedSplit === null || requestedSplit === groupBy ? null : requestedSplit as UsageSplitBy;
-    const summary = await inLine(res, (gone) => addUp(rowsFor(auth, range, gone), createUsageSummary(groupBy, prices, splitBy, deps.onPlan)));
+    const sums = await inLine(res, async (gone) => {
+      const summary = await addUp(rowsFor(auth, range, gone), createUsageSummary(groupBy, prices, splitBy, deps.onPlan));
+      const budget = deps.budget();
+      const thisMonth = budget && await addUp(usageRows(deps.dataDir, parseUsageRange(null, null)!, { gone }), createUsageSummary("bot"));
+      return { summary, budget: budget && { ...budget, unpriced: thisMonth!.total.unpriced } };
+    });
     res.setHeader("cache-control", "no-store");
-    return summary && json(res, 200, {
+    return sums && json(res, 200, {
       from: range.from.toISOString(),
       to: range.to.toISOString(),
       groupBy,
       splitBy,
-      ...summary,
-      budget: deps.budget(),
+      ...sums.summary,
+      budget: sums.budget,
       caps: deps.caps(auth),
       billing: prices ? { currency } : null,
     });

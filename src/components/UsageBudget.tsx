@@ -16,6 +16,8 @@ export interface BudgetState {
   warnAtPercent: number;
   warn: boolean;
   exceeded: boolean;
+  /** This month's turns with no known cost, which `spentUsd` leaves out. */
+  unpriced?: number;
 }
 
 export interface ModelPrice {
@@ -79,6 +81,7 @@ export function BudgetCard({ budget }: { budget: BudgetState | null }) {
           <div className="h-2 w-full overflow-hidden rounded-full bg-inset" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, budget.percent)}>
             <div className={cn("h-full rounded-full", tone === "danger" ? "bg-danger" : tone === "warning" ? "bg-warning" : "bg-accent")} style={{ width: `${Math.min(100, budget.percent)}%` }} />
           </div>
+          {!!budget.unpriced && <p className="mt-1.5 text-[12px] text-ink-secondary">{t("insights.noKnownCost", { count: String(budget.unpriced) })}</p>}
         </div>
       ) : (
         <p className="mb-4 text-[13px] text-ink-secondary">{t("usage.budget.none")}</p>

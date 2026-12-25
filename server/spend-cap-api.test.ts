@@ -181,7 +181,7 @@ describe("spend cap and prices through real turns", () => {
     expect(usage.total.billableUsd).toBeCloseTo(perTurn * 2, 9);
     expect(usage.groups[0].billableUsd).toBeCloseTo(perTurn * 2, 9);
     const csv = await (await api("/api/usage.csv")).text();
-    expect(csv.split("\n")[0]).toContain("billable_usd");
+    expect(csv.split("\n")[0]).toMatch(/,billable_usd,.*,billable_currency$/);
 
     expect((await put({ budgets: { monthlyUsd: 1 } })).status).toBe(200);
     expect((await send(botId, "fourth")).status).toBeLessThan(300);
@@ -224,7 +224,10 @@ describe("spend cap and prices through real turns", () => {
     expect(group("grok-4.7").billableUsd).toBeCloseTo(group("grok-4.7").turns * 702, 6);
     expect(group("house-model")).toMatchObject({ unpriced: group("house-model").turns });
     expect(group("house-model").billableUsd).toBeCloseTo(group("house-model").turns * 702, 6);
-    expect(usage.budget).toMatchObject({ monthlyUsd: 100, exceeded: false, spentUsd: expect.closeTo(group("grok-4.7").turns * listCost, 6) });
+    expect(usage.budget).toMatchObject({ monthlyUsd: 100, exceeded: false, spentUsd: expect.closeTo(group("grok-4.7").turns * listCost, 6), unpriced: usage.total.unpriced });
+    expect(usage.budget.unpriced).toBeGreaterThanOrEqual(group("house-model").turns);
+    const csv = (await (await api("/api/usage.csv")).text()).trim().split("\n").slice(1);
+    expect(new Set(csv.map((line) => line.split(",").at(-1)))).toEqual(new Set([currency]));
   }, 150_000);
 
   it.each([1, 2])("blocks a goal after %i paid turn(s) without retrying or spending another turn", async (allowedTurns) => {

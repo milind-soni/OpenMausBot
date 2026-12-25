@@ -37,6 +37,9 @@ describe("usage budget and prices cards", () => {
     expect(budgetsOnly).toContain("$42.50 of $50.00 (85%)");
     expect(budgetsOnly).toContain('aria-valuenow="85"');
     expect(budgetsOnly).not.toContain("Sell prices");
+    expect(budgetsOnly).not.toContain("no known cost");
+    expect(renderToStaticMarkup(createElement(UsageBudgetCards, { budget: { ...budget, unpriced: 0 } }))).not.toContain("no known cost");
+    expect(renderToStaticMarkup(createElement(UsageBudgetCards, { budget: { ...budget, unpriced: 12 } }))).toContain("Turns with no known cost: 12");
 
     fixture.config = config(["budgets", "billing"], { billing: { currency: "EUR", prices: { "claude-sonnet-5": { inputPerMillion: 4, outputPerMillion: 20 } } } });
     const both = renderToStaticMarkup(createElement(UsageBudgetCards, { budget: { ...budget, spentUsd: 50, percent: 100, exceeded: true } }));
