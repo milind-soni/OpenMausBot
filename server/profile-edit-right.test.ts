@@ -34,6 +34,11 @@ describe("who may have a bot change its own setup", () => {
     for (const behind of [[], [null], [BOB, null], [key("gone@acme.test")]]) expect(refusal(...behind)).toContain("Only people who can edit Helpdesk can change this.");
   });
 
+  it("says whether everyone the turn works for sees a bot", () => {
+    const sees = (levels: Record<string, BotAccessLevel>, ...behind: Array<string | null>) => right(behind, { level: (person) => levels[person.email] ?? "none" }).sees(TURN, "helpdesk");
+    expect([sees({ "ada@acme.test": "edit", "cara@acme.test": "view" }, ADA, CARA), sees({ "ada@acme.test": "edit" }, ADA, CARA), sees({ "ada@acme.test": "edit" })]).toEqual([true, false, false]);
+  });
+
   it("holds a Chief's setup to it for each bot it changes, and leaves the ones it makes to the team's rules", () => {
     const setup = (who: string, ...operations: Array<["create" | "update", string]>) =>
       right([who]).setup(TURN, { operations: operations.map(([action, botId]) => ({ action, botId, fields: {} })) });

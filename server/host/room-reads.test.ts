@@ -16,6 +16,13 @@ it("is unread for a person only while a bot's line follows where they read up to
   expect(roomUnreadFor(path, undefined, true), "never opened: the room's own mark").toBe(true);
 });
 
+it("has nothing unread for someone new in what was said before they joined", () => {
+  const said = [{ id: "m1", role: "bot", at: 10 }, { id: "m2", role: "user", at: 20, sender: { id: "ben", name: "Ben" } }];
+  const seen = (joinedAt: number, person?: string) => roomUnreadFor(said, undefined, true, { joinedAt, person });
+  expect([seen(21, "ada"), seen(15, "ada"), seen(15, "ben"), seen(15), seen(5)]).toEqual([false, true, false, false, true]);
+  expect(roomUnreadFor(said, undefined, false, { joinedAt: 5 }), "the room's own mark still decides").toBe(false);
+});
+
 it("counts only a bot's replies, not its tool or status lines", () => {
   const working = [{ id: "m1", role: "user", kind: "text" }, { id: "m2", role: "bot", kind: "activity" }, { id: "m3", role: "bot", kind: "screen" }];
   expect(roomUnreadFor(working, "m1", true)).toBe(false);
@@ -34,9 +41,9 @@ it("holds a conversation marked unread with it open until a reply follows the me
 
 it("reads a line no longer on the path as read up to the last message at or before it", () => {
   const timed = [{ id: "m1", role: "user", at: 1 }, { id: "m2", role: "bot", at: 2 }, { id: "m4", role: "bot", at: 4 }];
-  expect(roomUnreadFor(timed, "edited", true, () => 3), "only the reply after it is unread").toBe(true);
-  expect(roomUnreadFor(timed, "edited", true, () => 5)).toBe(false);
-  expect(roomUnreadFor(timed, "gone", true, () => undefined), "a line gone from the room reads as read").toBe(false);
+  expect(roomUnreadFor(timed, "edited", true, { atOf: () => 3 }), "only the reply after it is unread").toBe(true);
+  expect(roomUnreadFor(timed, "edited", true, { atOf: () => 5 })).toBe(false);
+  expect(roomUnreadFor(timed, "gone", true, { atOf: () => undefined }), "a line gone from the room reads as read").toBe(false);
 });
 
 it("keeps each person's line apart and across a restart", () => {

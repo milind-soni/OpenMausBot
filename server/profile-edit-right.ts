@@ -60,6 +60,8 @@ export function createProfileEditRight(deps: ProfileEditRightDeps) {
     edit,
     forBot,
     lost,
+    /** Whether everyone the turn works for may see the bot. */
+    sees: (turn: Turn, botId: string): boolean => everyoneMay(turn, (person) => deps.level(person, botId) !== "none"),
     /** Whether the person a routine is the work of may no longer use a bot it runs. */
     barred(routineId: string): boolean {
       const routine = deps.routine(routineId);

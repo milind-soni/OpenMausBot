@@ -14,6 +14,7 @@ import {
   createCrossDepartmentGroup,
   ensureDepartmentDefaultGroup,
   ensureTeamDefaultGroup,
+  syncEveryoneWith,
   syncExistingDefaultGroups,
   type DefaultGroupsDeps,
 } from "./default-groups.ts";
@@ -265,7 +266,51 @@ describe("default groups & cross-department sync groups", () => {
 
     const fresh = ensureTeamDefaultGroup({ ...team, store: makeFakeStore([chief, atlas], []).store });
     if (!("group" in fresh)) throw new Error(fresh.error);
-    expect(fresh.group).toMatchObject({ memberIds: ["chief", "atlas"], defaultResponder: { kind: "mentions" } });
+    expect(fresh.group, "the Chief nobody has written to waits outside").toMatchObject({ memberIds: ["atlas"], defaultResponder: { kind: "mentions" } });
+  });
+
+  it("seats every bot open to the team where bots answer only when called, and follows what each is shared with", () => {
+    const many = Array.from({ length: 12 }, (_, at) => fakeBot({ id: `bot-${at}`, name: `Bot ${at}` }));
+    const { store, bots } = makeFakeStore([...many], []);
+    const team: DefaultGroupsDeps = { store, roomAudienceConflict: () => null, answersWhenCalled: () => true };
+    const few = ensureTeamDefaultGroup({ ...team, answersWhenCalled: () => false, store: makeFakeStore([...many], []).store });
+    expect("group" in few && few.group.memberIds, "elsewhere a big team's group stays small").toHaveLength(2);
+    const hub = ensureTeamDefaultGroup(team);
+    if (!("group" in hub)) throw new Error(hub.error);
+    const seated = () => store.group(hub.group.id)!.memberIds;
+    expect(seated()).toEqual(many.map((bot) => bot.id));
+
+    const helpdesk = fakeBot({ id: "helpdesk", name: "Helpdesk", visibility: "admins" });
+    bots.push(helpdesk);
+    syncEveryoneWith(team, helpdesk);
+    expect(seated(), "not shared yet").not.toContain("helpdesk");
+    helpdesk.visibility = "everyone";
+    syncEveryoneWith({ ...team, answersWhenCalled: () => false }, helpdesk);
+    expect(seated(), "the earlier layout picks its own few").not.toContain("helpdesk");
+    syncEveryoneWith(team, helpdesk);
+    expect(seated()).toContain("helpdesk");
+    helpdesk.visibility = "admins";
+    syncEveryoneWith(team, helpdesk);
+    expect(seated()).not.toContain("helpdesk");
+  });
+
+  it("opens no Everyone because a bot changed", () => {
+    const atlas = fakeBot({ id: "atlas", name: "Atlas" });
+    const { store } = makeFakeStore([atlas], []);
+    syncEveryoneWith({ store, roomAudienceConflict: () => null, answersWhenCalled: () => true }, atlas);
+    expect(store.groups).toEqual([]);
+  });
+
+  it("seats a team's first Chief once somebody has written to it", () => {
+    const chief = fakeBot({ id: "chief", name: "Chief", chiefOfStaff: true, tasks: [{ threadId: "t1", title: "New chat", createdAt: 1, updatedAt: 1 }] as never });
+    const { store } = makeFakeStore([chief], []);
+    const team: DefaultGroupsDeps = { store, roomAudienceConflict: () => null, answersWhenCalled: () => true };
+    const hub = ensureTeamDefaultGroup(team);
+    if (!("group" in hub)) throw new Error(hub.error);
+    expect(hub.group.memberIds).toEqual([]);
+    chief.tasks![0]!.askedAt = 2;
+    syncEveryoneWith(team, chief);
+    expect(store.group(hub.group.id)?.memberIds).toEqual(["chief"]);
   });
 
   it("remembers a deleted Everyone until someone opens it again on purpose", () => {

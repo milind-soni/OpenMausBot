@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { adminAuditPlan, auditsWebhookCreation } from "./admin-audit-plan.ts";
 
+it("records a deleted group chat, and not one whose title or people changed", () => {
+  expect(adminAuditPlan("DELETE", "/api/groups/launch", false)).toMatchObject({ deletesRoom: "launch" });
+  expect(adminAuditPlan("PATCH", "/api/groups/launch", false)?.deletesRoom).toBeUndefined();
+  expect(adminAuditPlan("DELETE", "/api/groups/launch/members", false)?.deletesRoom).toBeUndefined();
+});
+
 describe("a webhook an admin created", () => {
   it("is in the plan for both ways one is made", () => {
     expect(adminAuditPlan("POST", "/api/webhooks", false)?.createsWebhook).toBe(true);

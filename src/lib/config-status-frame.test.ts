@@ -24,6 +24,12 @@ it("leaves older servers' missing pause fields absent and keeps plan pauses sepa
   expect(config).toMatchObject({ awakeLimit: 3, pausedBots: ["plan-limited"] });
 });
 
+it("follows a team's reached limit, and forgets it once a frame no longer has it", () => {
+  const stopped = configStatusFromFrame({ ...baseFrame, newBots: undefined, teamLimit: { resetsAt: 1 } } as never);
+  expect(stopped).toMatchObject({ teamLimit: { resetsAt: 1 } });
+  expect(configStatusFromFrame({ ...baseFrame, waitingForRoom: false } as never, stopped)).not.toHaveProperty("teamLimit");
+});
+
 it("carries a member's own-profile mark, so a live frame does not send their saves to the server's one profile", () => {
   expect(configStatusFromFrame({ ...baseFrame, ownProfile: true, profile: { name: "Jo", email: "jo@example.invalid", aboutMe: "Jo keeps bees." } }))
     .toMatchObject({ ownProfile: true, profile: { name: "Jo", email: "jo@example.invalid", aboutMe: "Jo keeps bees." } });

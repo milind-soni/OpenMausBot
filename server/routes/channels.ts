@@ -450,8 +450,8 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const group = store.group(m[1]);
       if (!group) return json(res, 404, { error: "no such channel" });
       if (!auth.scopes.includes("admin") && !deps.groupMakers?.manages(auth, group)) return json(res, 403, userError("serverError.auth.lacksScope", { scope: "admin" }));
-      if (phoneSecretSubmissions.hasGroup(group.id)) return json(res, 409, { error: "this channel is securely saving a credential — try again when it finishes" });
-      if (groupIsWorking(group)) return json(res, 409, { error: "this channel is working — stop that turn first" });
+      if (phoneSecretSubmissions.hasGroup(group.id)) return json(res, 409, userError("serverError.group.savingCredential"));
+      if (groupIsWorking(group)) return json(res, 409, userError("serverError.group.deleteBusy"));
       const threadIds = new Set([group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)]);
       const stagedSkillCleanups = [...threadIds].flatMap(stagedSkillCleanupsForThread);
       for (const threadId of threadIds) {

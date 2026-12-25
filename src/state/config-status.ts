@@ -105,6 +105,8 @@ export interface ConfigStatus {
   pausedByPerson?: { bots: string[]; departments: string[]; all?: true };
   /** Every bot taking no new work because the person paused it or its department. */
   heldBots?: string[];
+  /** A team's spending limit is reached and has stopped every bot; they start again at `resetsAt`, or once it is raised. */
+  teamLimit?: { resetsAt: number };
   /** The server cannot read its saved routines, so none runs until it can. */
   routinesUnreadable?: true;
   threads?: { maxConcurrentPerBot: number; eventLogMaxBytes?: number; eventLogRetentionDays?: number };

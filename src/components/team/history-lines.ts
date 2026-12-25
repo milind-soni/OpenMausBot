@@ -14,7 +14,7 @@ interface Names { person(who: string): string; bot(id: string): string | undefin
 interface AppChange { app: string; did: "added" | "removed" | "on" | "off" | "each" | "shared" }
 
 const DONE: Record<string, LocaleKey> = {
-  "bot.create": "teamHome.history.made", "bot.update": "teamHome.history.changed", "bot.delete": "teamHome.history.deleted",
+  "bot.create": "teamHome.history.made", "bot.update": "teamHome.history.changed", "bot.delete": "teamHome.history.deleted", "room.delete": "teamHome.history.deleted",
   "access.update": "teamHome.history.shared", "visibility.update": "teamHome.history.shared", "access.allow": "teamHome.history.allowed", "access.decline": "teamHome.history.declined",
   "owner.update": "teamHome.history.owner", "bot.pause": "teamHome.history.paused", "bot.resume": "teamHome.history.resumed",
   "all.pause": "teamHome.history.pausedAll", "all.resume": "teamHome.history.resumedAll", "budget.update": "teamHome.history.limit", "mcp.update": "teamHome.history.apps",

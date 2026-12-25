@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "../atomic.ts";
-import { limitLine } from "../limit-lines.ts";
+import { limitLine, type ReachedLimit } from "../limit-lines.ts";
 import { codedLine, type RoutineLine, type RoutineLineKey } from "../routine-lines.ts";
 import { serverLine, type ServerLineKey } from "../server-lines.ts";
 import { hostTimeZone } from "../turn-clock.ts";
@@ -40,6 +40,8 @@ export interface UsageCapGate {
   handoff(botId: string, origin: "user" | "outside" | undefined): string | null;
   /** After a turn's usage is booked: the 80% line and the reached notice, once each per cap per period. */
   booked(botId: string): void;
+  /** On a team's layout: every bot has stopped for a reached limit, a person's own messages included, and starts again at `resetsAt`. */
+  stopped(): { resetsAt: number } | undefined;
   view(): UsageCapView;
 }
 
@@ -79,6 +81,10 @@ export function createUsageCapGate(deps: {
   botName(botId: string): string | undefined;
   /** One notice to the owner, in the notifications list: never a card. `aboutBotId` is the bot whose work met the cap. */
   notice(aboutBotId: string | undefined, title: string, body: string): void;
+  /** Tells everyone who can raise a team's limit; false when it reached nobody, who then get the notice above. */
+  tellAdmins?(limit: ReachedLimit): boolean;
+  /** A cap was reached, for the first time in its period. */
+  reached?(): void;
   log(line: string): void;
   /** The team's layout is on: a reached limit is said in its words. */
   teamLayout?(): boolean;
@@ -112,10 +118,11 @@ export function createUsageCapGate(deps: {
 
   const nameOf = (state: CapState, language?: string) =>
     serverLine(language, NAME[`${state.scope}:${state.period}`].line, { bot: deps.botName(state.botId ?? "") ?? "" });
-  const teamWords = (state: CapState, language?: string): string | null => deps.teamLayout?.() ? limitLine({
+  const teamLimit = (state: CapState): ReachedLimit | null => deps.teamLayout?.() ? {
     period: state.period, resetsAt: state.resetsAt, ...(state.scope === "bot" ? { bot: deps.botName(state.botId ?? "") ?? "" } : {}),
     automationsOnly: effectiveCaps(deps.caps(), env).stops !== "everything",
-  }, language) : null;
+  } : null;
+  const teamWords = (state: CapState, language?: string): string | null => { const limit = teamLimit(state); return limit && limitLine(limit, language); };
   const refusedWords = (state: CapState, language?: string) => teamWords(state, language) ?? serverLine(language, "server.usageCap.refused",
     { cap: nameOf(state, language), limit: capAmount(state.unit, state.limit), resets: capResets(state.resetsAt) });
 
@@ -138,8 +145,10 @@ export function createUsageCapGate(deps: {
       const language = deps.language?.();
       const params = { cap: nameOf(state, language), limit: capAmount(state.unit, state.limit), resets: capResets(state.resetsAt) }, words = teamWords(state, language);
       deps.log(`usage cap reached: ${state.id} ${capAmount(state.unit, state.used)} of ${capAmount(state.unit, state.limit)}; ${stops === "everything" ? "all new work" : "unattended work"} waits until ${new Date(state.resetsAt).toISOString()}`);
-      deps.notice(state.botId ?? aboutBotId, serverLine(language, words ? "server.limit.title" : "server.usageCap.noticeTitle"),
+      const limit = teamLimit(state);
+      if (!limit || !deps.tellAdmins?.(limit)) deps.notice(state.botId ?? aboutBotId, serverLine(language, words ? "server.limit.title" : "server.usageCap.noticeTitle"),
         words ?? serverLine(language, stops === "everything" ? "server.usageCap.noticeEverything" : "server.usageCap.noticeUnattended", params));
+      deps.reached?.();
     } else if (state.warn && first(state, "warn")) {
       deps.log(`usage cap at ${state.percent}%: ${state.id} ${capAmount(state.unit, state.used)} of ${capAmount(state.unit, state.limit)}`);
     }
@@ -183,6 +192,10 @@ export function createUsageCapGate(deps: {
     },
     booked(botId) {
       for (const state of capStates(deps.caps(), deps.dataDir, now(), env, botId)) announce(state, botId);
+    },
+    stopped() {
+      const state = deps.teamLayout?.() ? reachedCap(deps.caps(), deps.dataDir, { personWaiting: true }, now(), env) : null;
+      return state ? { resetsAt: state.resetsAt } : undefined;
     },
     view() {
       const saved = deps.caps();

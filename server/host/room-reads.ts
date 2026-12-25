@@ -33,18 +33,28 @@ export function newestSaid(paths: ReadonlyArray<readonly PathMessage[]>): RoomSa
   return { text: [...(newest.text ?? "")].slice(0, ROOM_THREAD_LATEST_CHARS).join(""), at: newest.at ?? 0, ...speaker };
 }
 
-/** Unread for a person: a bot replied after where they read up to, or in a room (`person` given) somebody else wrote;
- * with no line yet, the room's own mark. A line no longer on the path (an edit or a retry moved it) reads up to the last
- * message at or before it; `atOf` gives its time. */
-export function roomUnreadFor(path: readonly PathMessage[], readUpTo: string | undefined, roomUnread: boolean, atOf?: (id: string) => number | undefined, person?: string): boolean {
-  if (readUpTo === undefined) return roomUnread;
+export interface UnreadView {
+  /** In a room: the person, to whom somebody else's words are news. */
+  person?: string;
+  /** When they joined the team: what was said before is no news to them. */
+  joinedAt?: number;
+  /** A message's time, for a read line no longer on the path. */
+  atOf?(id: string): number | undefined;
+}
+
+/** Unread for a person: a bot replied after where they read up to, or in a room somebody else wrote; with no line yet, the
+ * room's own mark, if something was said since they joined. A line no longer on the path (an edit or a retry moved it)
+ * reads up to the last message at or before it. */
+export function roomUnreadFor(path: readonly PathMessage[], readUpTo: string | undefined, roomUnread: boolean, { person, joinedAt, atOf }: UnreadView = {}): boolean {
+  const news = (message: PathMessage) => isReply(message) || (person !== undefined && personSaid(message) && Boolean(message.sender?.id) && message.sender!.id !== person);
+  if (readUpTo === undefined) return roomUnread && (joinedAt === undefined || path.some((message) => (message.at ?? 0) >= joinedAt && news(message)));
   let from = path.findIndex((message) => message.id === readUpTo) + 1;
   if (from === 0) {
     const readAt = atOf?.(readUpTo);
     if (readAt === undefined) return false;
     from = path.findLastIndex((message) => (message.at ?? 0) <= readAt) + 1;
   }
-  return path.slice(from).some((message) => isReply(message) || (person !== undefined && personSaid(message) && Boolean(message.sender?.id) && message.sender!.id !== person));
+  return path.slice(from).some(news);
 }
 
 /** The message a mark holds from: of those on the path, the one written last, whatever its clock says; "" for an empty
@@ -149,6 +159,8 @@ export interface PersonRoomsDeps {
   publicGroupState(room: GroupRecord): WireGroup;
   /** Whether this person made the group and may manage it. */
   managedBy?(person: string, group: WireGroup): boolean;
+  /** When this person joined the team. */
+  joinedAt?(person: string): number | undefined;
   broadcast(payload: Record<string, unknown>, options: { person: string }): void;
 }
 
@@ -165,7 +177,7 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
     return manages || said ? { ...read, ...(manages ? { youManage: true } : {}), ...(said ? { said } : {}) } : read;
   }
   function groupAsRead(reads: RoomReads, group: WireGroup, person: string): WireGroup {
-    const currentPath = deps.store().activePath(group.threadId);
+    const joinedAt = deps.joinedAt?.(person), currentPath = deps.store().activePath(group.threadId);
     const legacyRead = reads.readUpTo(group.id, person);
     const currentRead = reads.readUpTo(group.id, person, group.threadId)
       ?? (legacyRead && currentPath.some((message) => message.id === legacyRead) ? legacyRead : undefined);
@@ -173,11 +185,11 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
       const path = deps.store().activePath(task.threadId);
       const readUpTo = task.threadId === group.threadId ? currentRead : reads.readUpTo(group.id, person, task.threadId);
       const marked = reads.readUpTo(group.id, person, threadHoldKey(task.threadId)) !== undefined;
-      const unread = marked || roomUnreadFor(path, readUpTo, task.unread ?? false, atOf(task.threadId), person);
+      const unread = marked || roomUnreadFor(path, readUpTo, task.unread ?? false, { person, joinedAt, atOf: atOf(task.threadId) });
       const { manualUnread: _shared, ...rest } = task;
       return { ...rest, unread, ...(marked ? { manualUnread: true } : {}) };
     });
-    const unread = tasks ? tasks.some((task) => task.unread) : roomUnreadFor(currentPath, currentRead, group.unread, atOf(group.threadId), person);
+    const unread = tasks ? tasks.some((task) => task.unread) : roomUnreadFor(currentPath, currentRead, group.unread, { person, joinedAt, atOf: atOf(group.threadId) });
     if (unread === group.unread && currentRead === group.lastReadMessageId &&
       (!tasks || tasks.every((task, index) => task.unread === group.tasks?.[index]?.unread && task.manualUnread === group.tasks?.[index]?.manualUnread))) return group;
     const { lastReadMessageId: _shared, ...rest } = group;
@@ -189,7 +201,7 @@ export function createPersonRooms(deps: PersonRoomsDeps) {
     if (!reads || !deps.shared(task.threadId)) return task;
     const path = deps.store().activePath(task.threadId), readUpTo = reads.readUpTo(threadReadKey(task.threadId), person);
     const held = reads.readUpTo(threadHoldKey(task.threadId), person), heldUnread = stillHeldUnread(path, held, deps.store().messagesFor(task.threadId)) ? held : undefined;
-    const unread = heldUnread !== undefined || roomUnreadFor(path, readUpTo, task.unread === true, atOf(task.threadId));
+    const unread = heldUnread !== undefined || roomUnreadFor(path, readUpTo, task.unread === true, { joinedAt: deps.joinedAt?.(person), atOf: atOf(task.threadId) });
     if (unread === (task.unread === true) && readUpTo === task.lastReadMessageId && heldUnread === task.heldUnread) return task;
     const { lastReadMessageId: _shared, heldUnread: _held, ...rest } = task;
     return { ...rest, unread, ...(readUpTo ? { lastReadMessageId: readUpTo } : {}), ...(heldUnread !== undefined ? { heldUnread } : {}) } as T;

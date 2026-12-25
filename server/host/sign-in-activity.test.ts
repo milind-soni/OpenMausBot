@@ -13,6 +13,10 @@ describe("activityAfterSignInBlock", () => {
   it("leaves other failures as idle", () => {
     expect(activityAfterSignInBlock(false)).toBe("idle");
   });
+
+  it("is no wait of someone who can't sign the AI in", () => {
+    expect(activityAfterSignInBlock(true, false)).toBe("idle");
+  });
 });
 
 describe("settled sign-in waiting activity", () => {

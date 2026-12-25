@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
-import { barredRoutines } from "./routine-barred.ts";
+import { barredRoutines, BARRED_WHILE_RUNNING } from "./routine-barred.ts";
 import { RoutineManager, type RoutineInput } from "./routines.ts";
 
 const dirs: string[] = [];
@@ -74,7 +74,22 @@ it("is off as soon as access changes, says so once, and stays off when access co
   expect(h.started, "theirs to turn on again").toHaveLength(1);
 });
 
-it("names what is on, held, or about to run although off", () => {
-  const routines = [{ id: "on", enabled: true }, { id: "off", enabled: false }, { id: "held", enabled: false, heldFor: "no_engine" }, { id: "asked", enabled: false }, { id: "fine", enabled: true }] as never;
-  expect(barredRoutines(routines, [{ routineId: "asked", status: "queued" }, { routineId: "off", status: "completed" }] as never, (id) => id !== "fine").map((one) => one.id)).toEqual(["on", "held", "asked"]);
+it("stops the run going on now, so it brings nothing to someone who lost the bot", async () => {
+  const h = harness(), daily = h.routine({ type: "interval", everyMinutes: 60, anchorAt: START + HOUR }), byHand = h.routine({ type: "daily", time: "09:00" } as RoutineInput["schedule"]);
+  h.manager.update(byHand.id, { enabled: false });
+  h.at.now += HOUR;
+  await h.manager.tick();
+  h.manager.runNow(byHand.id);
+  await h.manager.tick();
+  expect(h.manager.listRuns().map((run) => run.status)).toEqual(["running", "running"]);
+  for (const one of [daily, byHand]) h.barred.add(one.id);
+  h.manager.endBarred();
+  await settled();
+  expect(h.manager.listRuns().map((run) => [run.status, run.error])).toEqual([["cancelled", BARRED_WHILE_RUNNING], ["cancelled", BARRED_WHILE_RUNNING]]);
+  expect(h.interrupted.sort()).toEqual([...h.started].sort());
+});
+
+it("names what is on, held, or has a run although off", () => {
+  const routines = [{ id: "on", enabled: true }, { id: "off", enabled: false }, { id: "held", enabled: false, heldFor: "no_engine" }, { id: "asked", enabled: false }, { id: "busy", enabled: false }, { id: "fine", enabled: true }] as never;
+  expect(barredRoutines(routines, [{ routineId: "asked", status: "queued" }, { routineId: "off", status: "completed" }, { routineId: "busy", status: "running" }] as never, (id) => id !== "fine").map((one) => one.id)).toEqual(["on", "held", "asked", "busy"]);
 });

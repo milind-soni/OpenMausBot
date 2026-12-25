@@ -61,7 +61,8 @@ The rest of this page is how the machine keeps people apart. In short, for an Ow
   Its unread mark, and that of a bot's shared chats, is each person's own: a bot's reply there, and in a group chat a
   colleague's message, is unread for everyone else until they read it, and one person reading it or marking it unread
   changes it for nobody else (`room-reads.json`, a bot's chat as `thread:<id>`); each person's lists and stream carry
-  only their own mark and read line, and a read reaches only their own streams. A private chat keeps its one mark. A
+  only their own mark and read line, and a read reaches only their own streams. In a conversation somebody has not opened
+  yet, only what was said since they joined counts. A private chat keeps its one mark. A
   notification everyone who sees a conversation gets (a "done", a mention) is one entry with each person's own read mark
   (`read_by` on the feed's row, never sent): reading it, Read all and opening its conversation mark it read for that
   person alone and tell only their own apps (`notifications.read`). A mark made before marks were each person's stays
@@ -538,9 +539,10 @@ record that still names it (a usage trace, an activity row) stays theirs and no 
 own chats before they go is not built.
 
 What they did for the team stays, without them. A routine they wrote for a shared place (a bot, a group chat) keeps
-running as the routine of whoever owns its bot now, or nobody's when nobody does, whose asks go to the Admins
-(`routinesHandedOver`); one that reported into a chat of theirs gets a chat of its new owner's. Each is one admin
-activity row, *Handed a routine over*, naming the routine and its new owner. They come off every bot's sharing
+running as nobody's (`routinesHandedOver`): its asks go to the Admins, and it changes no bot's setup, until somebody who
+may edit it saves it as theirs. It never becomes another person's by itself, as its words would then run with what that
+person may do. One that reported into a chat of theirs gets a chat of its own. Each is one admin
+activity row, *Handed a routine over*, naming the routine. They come off every bot's sharing
 (`access.people` and `visibility`, an `@domain` entry kept) and ownership: a bot they owned, by
 `reportsTo` or as its creator, is nobody's and falls to the Admins (`botsHandedBack`); a Chief that would then be its
 department's second gives up its crown. So joining again restores nothing: they start as a new member. One more row,
@@ -697,7 +699,10 @@ pictures.
   This is the one place a private chat writes into the team's audience, by an admin's choice; the conversation itself
   never goes there. The audience rule otherwise holds: the bot's own folder stays read-only in that chat (above).
 - **The template library** (`templates/`, `server/team-templates.ts`) is one folder of it: everyone reads it, only an
-  admin changes it from the page, and it is read-only in every box. It counts toward the 5 GB.
+  admin changes it from the page, and it is read-only in every box. It counts toward the 5 GB. A template a bot makes of
+  itself or its department carries only bots that everyone the turn works for sees, and only routines of shared places,
+  never one that is somebody's alone. Publishing one to the public library is for the Owner and Admins, also when a bot
+  is asked to do it.
 - **Who changed what** is kept in `team-files-activity.json`: the page's changes as they happen, a bot's after each turn
   that could write (the folder's sizes and times compared before and after), with the person the turn worked for (whoever
   asked, else the person whose private chat it is).
@@ -784,7 +789,9 @@ Team](#just-me-and-team) is the earlier layout.
   app. In a group chat a bot answers when it is called with @, unless an Admin or whoever made the group changes *Who
   answers*; an *Everyone* made before the layout was on keeps the setting it had. The answer comes under your message,
   and *Replies* opens beside the chat when you ask for it. A bot that can't answer, because it is paused or its AI
-  isn't connected, says so in the chat. See [Direct messages and group chats](#direct-messages-and-group-chats).
+  isn't connected, says so in the chat. Every bot everyone can see is in *Everyone*, from when it is shared with them
+  until it no longer is, and `@everyone` there speaks to the people: a bot answers to its own name. See [Direct messages
+  and group chats](#direct-messages-and-group-chats).
 - **Apps** has two lists: *Yours*, the accounts you sign in to for your own chats, and the team's, which its bots use
   for everyone. *Add* finds an app. An Admin is asked *Who signs in?*, *Each person* or *One account*; what a member
   adds is their own. A bot that needs an app shows a *Connect* button in the chat. See
