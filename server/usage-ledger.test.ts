@@ -151,7 +151,7 @@ describe("usage ledger files", () => {
       const billed = models.billed(booked, ran, () => undefined);
       const turn = shares ? { modelUsage: { [saved]: { ...tokens, costUsd: null } } } : {};
       const [row] = completedTurnRows(booked, saved, tokens, turn, billed);
-      return ledgerCost(row, prices).costUsd;
+      return ledgerCost(row, { prices, currency: "USD" }).costUsd;
     };
     expect(price(ran)).toBe(4);
     expect(price({ ...ran, turnId: "t1" })).toBe(1);

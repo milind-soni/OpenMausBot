@@ -5202,6 +5202,7 @@
   "usage.prices.add": "Model toevoegen",
   "usage.prices.remove": "Deze prijs verwijderen",
   "usage.prices.hint": "Een rij met de naam default prijst elk model dat niet in de lijst staat. Gecachte invoer valt terug op het invoertarief als je het leeg laat. Voor providers die geen kosten melden, vervangt een hier ingestelde prijs voor een model ook de lijstprijs in de kostenschatting en de uitgavenlimiet.",
+  "usage.prices.otherCurrency": "Prijzen in {currency} doen dat niet: kosten en de uitgavenlimiet zijn in Amerikaanse dollars. Een model zonder lijstprijs heeft dan geen bekende kosten en telt niet mee voor de uitgavenlimiet.",
   "usage.prices.invalid": "Controleer de getallen voor {model}: prijzen moeten 0 of meer zijn.",
   "usage.prices.currencyInvalid": "Valuta moet een code van drie letters zijn, zoals USD.",
   "usage.page.subtitle": "Waar de tijd en het geld naartoe gingen: elke run, de bots die erbij betrokken werden en elke stap die ze zetten.",

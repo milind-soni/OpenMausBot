@@ -4122,6 +4122,7 @@
   "usage.prices.add": "新增模型",
   "usage.prices.remove": "移除此價格",
   "usage.prices.hint": "名為 default 的資料列會套用到所有未列出的模型。快取輸入留空時，會沿用輸入費率。對於不回報費用的供應商，這裡設定的模型價格也會取代費用估算和支出上限中的標價。",
+  "usage.prices.otherCurrency": "以 {currency} 計價的價格不會這樣做，因為費用和支出上限都以美元計算。這時，沒有標價的模型就沒有已知費用，支出上限也不會計入它。",
   "usage.prices.invalid": "請檢查 {model} 的數字：價格必須為 0 以上。",
   "usage.prices.currencyInvalid": "幣別必須是三個字母的代碼，例如 USD。",
   "usage.page.subtitle": "時間和費用都花在哪裡：每次執行、參與其中的機器人，以及它們完成的每個步驟。",

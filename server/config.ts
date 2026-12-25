@@ -307,7 +307,7 @@ const appConfigSchema = z.object({
       warnAtPercent: z.number().int().min(1).max(100).optional(),
     })
     .optional(), /** Caps on a day's and a month's usage, for the server and for each bot; none by default (usage-caps.ts). */ usageCaps: usageCapsSchema.optional(),
-  /** Operator sell prices per million tokens by model id, `driver/model` or `default`; read only with the `billing` entitlement. */
+  /** Operator sell prices per million tokens by model id, `driver/model` or `default`; read only with the `billing` entitlement. `currency` is USD when absent; in another one they never stand in for a cost, which is in US dollars. */
   billing: z
     .object({
       currency: z.string().regex(/^[A-Z]{3}$/).optional(),

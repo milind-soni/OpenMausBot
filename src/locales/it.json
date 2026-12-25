@@ -4675,6 +4675,7 @@
   "usage.prices.add": "Aggiungi modello",
   "usage.prices.remove": "Rimuovi questo prezzo",
   "usage.prices.hint": "Una riga di nome default dà un prezzo a ogni modello non elencato. Se l'input in cache è vuoto, si usa la tariffa di input. Per i provider che non indicano un costo, un prezzo impostato qui per un modello sostituisce anche il prezzo di listino nella stima del costo e nel limite di spesa.",
+  "usage.prices.otherCurrency": "I prezzi in {currency} non lo fanno: i costi e il limite di spesa sono in dollari statunitensi. Un modello senza prezzo di listino non ha quindi un costo noto, e il limite di spesa non lo conta.",
   "usage.prices.invalid": "Controlla i numeri di {model}: i prezzi devono essere 0 o più.",
   "usage.prices.currencyInvalid": "La valuta deve essere un codice di tre lettere, come USD.",
   "usage.page.subtitle": "Dove sono finiti tempo e denaro: ogni esecuzione, i bot che ha coinvolto e ogni passo che hanno fatto.",

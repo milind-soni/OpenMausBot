@@ -5164,6 +5164,7 @@
   "usage.prices.add": "Tambah model",
   "usage.prices.remove": "Hapus harga ini",
   "usage.prices.hint": "Baris bernama default menetapkan harga untuk model apa pun yang tidak tercantum. Input cache memakai tarif input jika dikosongkan. Untuk penyedia yang tidak melaporkan biaya, harga yang ditetapkan di sini untuk suatu model juga menggantikan harga daftar dalam perkiraan biaya dan batas pengeluarannya.",
+  "usage.prices.otherCurrency": "Harga dalam {currency} tidak melakukannya: biaya dan batas pengeluaran memakai dolar AS. Model tanpa harga daftar kemudian tidak memiliki biaya yang diketahui, dan batas pengeluaran tidak menghitungnya.",
   "usage.prices.invalid": "Periksa angka untuk {model}: harga harus 0 atau lebih.",
   "usage.prices.currencyInvalid": "Mata uang harus berupa kode tiga huruf, seperti USD.",
   "usage.page.subtitle": "Ke mana waktu dan biaya digunakan: setiap eksekusi, bot yang dilibatkannya, dan setiap langkah yang diambil.",

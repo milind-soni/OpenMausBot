@@ -115,6 +115,7 @@ export function PricesCard() {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const saved = state.config?.billing;
   const [currency, setCurrency] = useState(saved?.currency ?? "USD");
+  const code = currency.trim().toUpperCase(), validCode = /^[A-Z]{3}$/.test(code);
   const [rows, setRows] = useState<PriceRow[]>(rowsFrom(saved?.prices));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -140,14 +141,14 @@ export function PricesCard() {
       }
       prices[key] = { inputPerMillion: input, outputPerMillion: output, ...(cached === undefined ? {} : { cachedInputPerMillion: cached }) };
     }
-    if (!/^[A-Z]{3}$/.test(currency.trim().toUpperCase())) {
+    if (!validCode) {
       setError(t("usage.prices.currencyInvalid"));
       return;
     }
     setSaving(true);
     setError(null);
     try {
-      const status: ConfigStatus = await api("/api/config", { method: "PUT", body: JSON.stringify({ billing: { currency: currency.trim().toUpperCase(), prices } }) });
+      const status: ConfigStatus = await api("/api/config", { method: "PUT", body: JSON.stringify({ billing: { currency: code, prices } }) });
       dispatch({ type: "configStatus", config: status });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -187,7 +188,7 @@ export function PricesCard() {
           {saving && <Loader2 size={13} className="animate-spin" />}{t("common.save")}
         </button>
       </div>
-      <p className="mt-2 text-[12px] leading-relaxed text-ink-secondary">{t("usage.prices.hint")}</p>
+      <p className="mt-2 text-[12px] leading-relaxed text-ink-secondary">{t("usage.prices.hint")}{validCode && code !== "USD" && ` ${t("usage.prices.otherCurrency", { currency: code })}`}</p>
       {error && <p role="alert" className="mt-2 text-[12px] text-danger">{error}</p>}
     </Card>
   );

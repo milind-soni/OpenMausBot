@@ -1917,6 +1917,11 @@ replaces the list price in its estimate; `default` is used only for models
 the list does not know. Both are plain settings in `config.json` (`budgets`,
 `billing`) and through `PUT /api/config`.
 
+Costs, the spend limit and the usage caps are in US dollars. So sell prices
+in another currency only fill the billable column: estimates keep to the list
+prices, and a model that is not in the list is unpriced and not counted. If
+you use such a model, set a [token cap](usage-caps.md) as well.
+
 ## A bot that also runs outside the server
 
 Some engines have their own long-running front door — a Hermes Agent Telegram

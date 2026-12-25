@@ -2871,6 +2871,7 @@
   "usage.prices.add": "Thêm mô hình",
   "usage.prices.remove": "Gỡ mức giá này",
   "usage.prices.hint": "Hàng có tên default sẽ định giá cho bất kỳ mô hình nào không có trong danh sách. Giá đầu vào cache sẽ mặc định theo giá đầu vào khi để trống. Đối với các nhà cung cấp không báo cáo chi phí, mức giá được đặt tại đây cho mô hình cũng sẽ thay thế giá niêm yết trong ước tính chi phí và hạn mức chi tiêu.",
+  "usage.prices.otherCurrency": "Giá bằng {currency} thì không: chi phí và hạn mức chi tiêu tính bằng đô la Mỹ. Khi đó, mô hình không có giá niêm yết sẽ không có chi phí được biết và hạn mức chi tiêu không tính mô hình đó.",
   "usage.prices.invalid": "Kiểm tra các con số cho {model}: giá phải từ 0 trở lên.",
   "usage.prices.currencyInvalid": "Tiền tệ phải là mã có ba chữ cái, chẳng hạn như USD.",
   "usage.page.subtitle": "Thời gian và tiền đã dùng vào đâu: mỗi lần chạy, các bot được gọi vào và từng bước chúng thực hiện.",

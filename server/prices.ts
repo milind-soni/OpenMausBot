@@ -8,6 +8,12 @@ export interface ModelPrice {
 /** Keyed by `driver/model`, by model id, or `default`. */
 export type PriceList = Record<string, ModelPrice>;
 
+export interface SellPrices {
+  prices: PriceList;
+  /** ISO 4217. */
+  currency: string;
+}
+
 export interface PricedTurn {
   driverKind: string;
   model: string;

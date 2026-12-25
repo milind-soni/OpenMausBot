@@ -44,6 +44,10 @@ describe("usage budget and prices cards", () => {
     expect(both).toContain("Sell prices");
     expect(both).toContain('value="claude-sonnet-5"');
     expect(both).toContain('value="EUR"');
+    expect(both).toContain("Prices in EUR don&#x27;t do that: costs and the spend limit are in US dollars.");
+
+    fixture.config = config(["billing"], { billing: { currency: "USD", prices: { "claude-sonnet-5": { inputPerMillion: 4, outputPerMillion: 20 } } } });
+    expect(renderToStaticMarkup(createElement(UsageBudgetCards, { budget: null }))).not.toContain("are in US dollars");
   });
 
   it("says when no cap is set and tones the bar by state", () => {

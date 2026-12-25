@@ -82,7 +82,7 @@ it.each(cases)("books $name through runtime events into the ledger and caps", as
   const now = new Date();
   const row = { at: now.toISOString(), botId: "bot", botName: "Bot", threadId, instanceId: instance.instanceId,
     driverKind: "openai-compat", model: MODEL, ...completed.usage, costUsd: null, trigger: { kind: "owner" as const } };
-  const priced = { ...row, ...ledgerCost(row, prices), ...trace.settle(threadId) };
+  const priced = { ...row, ...ledgerCost(row, { prices, currency: "USD" }), ...trace.settle(threadId) };
   expect(await appendUsage(dataDir, priced)).toBe(true);
   const booked = readUsage(dataDir, { from: new Date(now.getTime() - 1), to: new Date(now.getTime() + 1) });
   expect(booked).toHaveLength(1);

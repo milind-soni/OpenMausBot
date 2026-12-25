@@ -3511,6 +3511,7 @@
   "usage.prices.add": "Dodaj model",
   "usage.prices.remove": "Usuń tę cenę",
   "usage.prices.hint": "Wiersz o nazwie default wycenia każdy model, którego nie ma na liście. Dane wejściowe z pamięci podręcznej są rozliczane według stawki za wejście, gdy pole pozostanie puste. W przypadku dostawców, którzy nie podają kosztu, cena ustawiona tutaj dla modelu zastępuje również cenę z cennika w szacowanym koszcie i limicie wydatków.",
+  "usage.prices.otherCurrency": "Ceny w {currency} tego nie robią: koszty i limit wydatków są w dolarach amerykańskich. Model bez ceny w cenniku nie ma wtedy znanego kosztu i nie wlicza się do limitu wydatków.",
   "usage.prices.invalid": "Sprawdź liczby dla modelu {model}: ceny muszą wynosić 0 lub więcej.",
   "usage.prices.currencyInvalid": "Waluta musi być trzyliterowym kodem, np. USD.",
   "usage.page.subtitle": "Na co poszły czas i pieniądze: każde uruchomienie, boty, które w nim uczestniczyły, i każdy ich krok.",

@@ -3249,6 +3249,7 @@
   "usage.prices.add": "Añadir modelo",
   "usage.prices.remove": "Quitar este precio",
   "usage.prices.hint": "Una fila llamada default pone precio a cualquier modelo que no esté en la lista. Si se deja en blanco, la entrada en caché usa la tarifa de entrada. Para los proveedores que no informan coste, un precio definido aquí para un modelo también sustituye al precio de lista en su estimación de coste y en el límite de gasto.",
+  "usage.prices.otherCurrency": "Los precios en {currency} no lo hacen: los costes y el límite de gasto están en dólares estadounidenses. Un modelo sin precio de lista no tiene entonces un coste conocido, y el límite de gasto no lo cuenta.",
   "usage.prices.invalid": "Revisa los números de {model}: los precios deben ser 0 o más.",
   "usage.prices.currencyInvalid": "La moneda debe ser un código de tres letras, como USD.",
   "usage.page.subtitle": "Adónde fueron el tiempo y el dinero: cada ejecución, los bots que sumó y cada paso que dieron.",

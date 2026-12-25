@@ -5345,6 +5345,7 @@
   "usage.prices.add": "Add model",
   "usage.prices.remove": "Remove this price",
   "usage.prices.hint": "A row named default prices any model not listed. Cached input falls back to the input rate when left blank. For providers that report no cost, a price set here for a model also replaces the list price in its cost estimate and the spend limit.",
+  "usage.prices.otherCurrency": "Prices in {currency} don't do that: costs and the spend limit are in US dollars. A model without a list price then has no known cost, and the spend limit doesn't count it.",
   "usage.prices.invalid": "Check the numbers for {model}: prices must be 0 or more.",
   "usage.prices.currencyInvalid": "Currency must be a three-letter code, like USD.",
   "usage.page.subtitle": "Where the time and money went: every run, the bots it brought in and each step they took.",

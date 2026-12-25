@@ -10,7 +10,10 @@ import { openSse } from "./testing/sse.ts";
 import { CAPTURE_MARKER } from "./memory-capture.ts";
 import { ORGANIZE_MARKER } from "./memory-organize.ts";
 import { TIDY_MARKER } from "./memory-tidy.ts";
+import { listPriceFor } from "./model-prices.ts";
 import { readUsage } from "./usage-ledger.ts";
+
+const FAKE_ACP = join(import.meta.dirname, "testing", "fake-acp-cli.ts");
 
 describe("spend cap and prices through real turns", () => {
   let session: VerificationServer;
@@ -186,6 +189,42 @@ describe("spend cap and prices through real turns", () => {
     const raised = (await (await api("/api/usage")).json()) as any;
     expect(raised.total.turns).toBe(3);
     expect(raised.budget).toMatchObject({ monthlyUsd: 1, exceeded: false });
+  }, 150_000);
+
+  it("keeps costs and the limit in US dollars when the sell prices are in another currency", async () => {
+    await session.close();
+    const tokens = { inputTokens: 1_000_000, outputTokens: 100_000 };
+    session = await launchVerificationServer(process.env, undefined, undefined, undefined, { dir: layerDir, licenseKey: "fixture-key" },
+      undefined, [], undefined, undefined, (config) => {
+        config.instances.tokensOnly = { driver: "customAcp", displayName: "Reports tokens, no price", config: { cli: FAKE_ACP, fullAuto: true },
+          environment: { FAKE_ACP_MODELS: "grok-4.7,house-model", FAKE_ACP_TEXT_REPLY: "Done.", FAKE_ACP_TEXT_USAGE: JSON.stringify(tokens) } };
+      });
+    const rupees = { inputPerMillion: 540, outputPerMillion: 1_620 };
+    expect((await put({ budgets: { monthlyUsd: 100 }, billing: { currency: "INR", prices: { "grok-4.7": rupees, default: rupees } } })).status).toBe(200);
+    const { bot } = await control(["new-bot", "--name", "Priced in rupees"]);
+    for (const [model, text] of [["grok-4.7", "first"], ["grok-4.7", "second"], ["house-model", "third"]]) {
+      const picked = await api(`/api/bots/${bot.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ modelSelection: { instanceId: "tokensOnly", model } }) });
+      expect(picked.status, await picked.text()).toBe(200);
+      const sent = await send(bot.id, text!);
+      expect(sent.status, await sent.text()).toBeLessThan(300);
+      await control(["wait", "--bot", bot.id, "--timeout", "30"]);
+    }
+
+    const list = listPriceFor("grok-4.7")!;
+    const listCost = list.inputPerMillion + list.outputPerMillion / 10;
+    const rows = readUsage(session.info.dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date() }).filter((row) => row.trigger.kind === "owner");
+    expect(rows.map(({ model, costUsd, costSource }) => ({ model, costUsd, costSource }))).toEqual([
+      { model: "grok-4.7", costUsd: expect.closeTo(listCost, 9), costSource: "estimated" },
+      { model: "grok-4.7", costUsd: expect.closeTo(listCost, 9), costSource: "estimated" },
+      { model: "house-model", costUsd: null, costSource: undefined },
+    ]);
+    const usage = await (await api("/api/usage?groupBy=model")).json() as any;
+    const group = (model: string) => usage.groups.find((entry: any) => entry.label === model);
+    expect(usage.billing).toEqual({ currency: "INR" });
+    expect(group("grok-4.7").billableUsd).toBeCloseTo(group("grok-4.7").turns * 702, 6);
+    expect(group("house-model")).toMatchObject({ unpriced: group("house-model").turns });
+    expect(group("house-model").billableUsd).toBeCloseTo(group("house-model").turns * 702, 6);
+    expect(usage.budget).toMatchObject({ monthlyUsd: 100, exceeded: false, spentUsd: expect.closeTo(group("grok-4.7").turns * listCost, 6) });
   }, 150_000);
 
   it.each([1, 2])("blocks a goal after %i paid turn(s) without retrying or spending another turn", async (allowedTurns) => {

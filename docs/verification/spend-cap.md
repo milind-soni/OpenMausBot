@@ -18,6 +18,10 @@
   do not spend tokens and still run at the cap.
 - Price turns from the operator's list (`driver/model`, then model, then
   `default`) into a billable column in `/api/usage` and its CSV.
+- Let the operator's prices stand in for a cost the engine did not report only
+  when they are in US dollars. In another currency the cost is the list
+  price's, or unknown, and neither the cap nor a usage cap counts the number
+  as dollars.
 - Do nothing at all without the `budgets` / `billing` entitlements.
 
 ## User path
@@ -42,6 +46,10 @@ carries `billable_usd`, and that raising the cap lets the next turn through.
 It also holds an admin and a chat-only event stream open across the two turns
 and checks the admin gets exactly one warning and one cap notice and the
 chat-only device gets neither.
+Another case sets the prices in rupees for an engine that reports tokens and
+no price, and checks that three turns stay far below a $100 cap, that a model
+without a list price has no known cost, and that the billable column still uses
+the rupee prices.
 It prints the fixture's server log path and removes its temporary homes.
 The memory regression also proves that one helper reaching the cap blocks
 the next step in that same upkeep pass, and that raising the cap resumes it.

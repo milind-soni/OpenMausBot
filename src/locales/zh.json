@@ -4717,6 +4717,7 @@
   "usage.prices.add": "添加模型",
   "usage.prices.remove": "移除此价格",
   "usage.prices.hint": "名为 default 的数据行会套用到所有未列出的模型。缓存输入留空时，会沿用输入费率。对于不报告费用的提供方，这里设置的模型价格也会取代费用估算和支出上限中的标价。",
+  "usage.prices.otherCurrency": "以 {currency} 计价的价格不会这样做，因为费用和支出上限都以美元计算。这时，没有标价的模型就没有已知费用，支出上限也不会计入它。",
   "usage.prices.invalid": "请检查 {model} 的数字：价格必须为 0 以上。",
   "usage.prices.currencyInvalid": "币别必须是三个字母的代码，例如 USD。",
   "usage.page.subtitle": "时间和费用都花在了哪里：每次运行、参与其中的机器人，以及它们完成的每一步。",
