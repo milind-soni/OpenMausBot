@@ -260,7 +260,7 @@ jobs:
         if: matrix.os == 'windows-latest'
         run: |
           fsutil 8dot3name set $env:RUNNER_TEMP.Substring(0, 2) 0
-          $folder = New-Item -ItemType Directory "$env:RUNNER_TEMP\omb test temp"
+          $folder = New-Item -ItemType Directory "$env:RUNNER_TEMP\omb-test-temp"
           $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($folder.FullName).ShortPath
           if ($short -match '~') { "TEMP=$short", "TMP=$short" >> $env:GITHUB_ENV } else { "::warning::No short name for $folder" }
       - name: Run tests
