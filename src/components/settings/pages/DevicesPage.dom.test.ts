@@ -669,8 +669,11 @@ describe("Add a device, in the page", () => {
       routes: { ...companion.routes!, tailscale: { on: true, since: NOW, name: "ada.tail1.ts.net", computers: false } },
       endpoints: [{ url: "http://ada.tail1.ts.net:8810", kind: "tailnet", priority: 100 }, { url: "http://192.168.1.5:8810", kind: "lan", priority: 200 }],
     };
-    bridge.pairing.mockImplementation(async (open: boolean) => {
-      companion = { ...companion, pairing: open ? { code: "482913", token: `omb_pair_${"a".repeat(43)}`, expiresAt: NOW + 600_000 } : null };
+    let codes = 0;
+    bridge.pairing.mockImplementation(async (open: boolean, token?: string) => {
+      // Each code its own token; closing one by its token leaves a newer code open.
+      if (open) companion = { ...companion, pairing: { code: "482913", token: `omb_pair_${String(++codes).repeat(43)}`, expiresAt: NOW + 600_000 } };
+      else if (!token || companion.pairing?.token === token) companion = { ...companion, pairing: null };
       return companion;
     });
     const copied: string[] = [];
@@ -684,7 +687,8 @@ describe("Add a device, in the page", () => {
     expect(dialed().get("hosts") ?? "").not.toContain("ts.net");
     expect($("[data-pair-tailscale]")?.textContent).toBe("Pair using Tailscale");
     await click("[data-pair-tailscale]");
-    expect(bridge.pairing).toHaveBeenCalledTimes(2);
+    // A fresh code for Tailscale: the Wi-Fi code's credential is never reused for it.
+    expect(bridge.pairing.mock.calls).toEqual([[true], [true]]);
     await click("[data-add-panel] [data-copy-link]");
     expect(dialed().get("address")).toBe("ada.tail1.ts.net:8810");
     expect(dialed().get("hosts")).toBe("ada.tail1.ts.net");

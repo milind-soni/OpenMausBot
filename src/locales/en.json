@@ -5997,6 +5997,7 @@
   "phone.code.expiredDetail": "Create a fresh code when the other device is ready.",
   "phone.code.qrAria": "Device pairing QR code",
   "phone.code.createNew": "Create a new code",
+  "phone.code.tailscaleOwnCode": "This code doesn't include Tailscale. For a phone that reaches this computer over Tailscale, pair using Tailscale.",
   "phone.code.trouble": "Having trouble?",
   "phone.code.address": "Pairing address",
   "phone.code.publicNetwork": "Windows has this computer's {network} network set to Public, so its firewall may block your phone. If your phone can't connect, open Windows Settings → Network & internet → {network} and set the network profile type to Private.",
