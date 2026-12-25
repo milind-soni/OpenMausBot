@@ -67,7 +67,7 @@ it("starts in the name, on a personal bot, and waits for a name", async () => {
   const answers = await ask();
   expect(document.activeElement).toBe(field());
   expect(kinds().map((kind) => [kind.getAttribute("aria-label"), kind.checked])).toEqual([["Personal assistant", true], ["Teammate", false]]);
-  expect(dialog()!.textContent).toContain("Everyone in Acme can use it.");
+  expect(document.getElementById(kinds()[1]!.getAttribute("aria-describedby")!)?.textContent).toBe("Everyone in Acme can use it. You decide who can change it.");
   await type("   ");
   expect(submit().disabled).toBe(true);
   await type(" Prod triage ");
