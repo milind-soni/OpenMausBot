@@ -38,15 +38,14 @@ export function createCloudSyncRoutes(options: {
     if (auth.kind !== "session" || !auth.scopes.includes("admin")) { json(res, 403, { error: "Only your own desktop can sync with My Cloud." }); return; }
     res.setHeader("cache-control", "no-store");
     const s = service();
-    const shown = folderFilter(auth);
     const match = (pattern: string) => new RegExp(`^${pattern}$`).exec(path);
     let m: RegExpExecArray | null;
     // A bot's folder of someone else's private chat (a Team Cloud) answers as a folder that does not exist.
     const folder = /^\/api\/sync\/folders\/([\w-]{1,200})(?:\/|$)/.exec(path)?.[1];
-    if (folder && !shown(folder)) { json(res, 404, { error: "no such synced folder" }); return; }
+    if (folder && !folderFilter(auth)(folder)) { json(res, 404, { error: "no such synced folder" }); return; }
     try {
       if (method === "GET" && path === "/api/sync") {
-        const summary = s.summary();
+        const summary = await s.summary(), shown = folderFilter(auth);
         lent.sweep();
         // `staged`: changes bots made to a lent folder while its computer was away, waiting for it.
         // `lentCopies`: this Cloud keeps lent folders' copies out of bots' reach and answers for them while their computer
@@ -77,10 +76,10 @@ export function createCloudSyncRoutes(options: {
         const changes = await s.changes(Number(url.searchParams.get("cursor") ?? 0), Number(url.searchParams.get("waitMs") ?? 60_000),
           power ? AbortSignal.any([abort.signal, power.sleepSignal()]) : abort.signal);
         if (power?.sleeping()) { answerAsleep(res, json); return; }
-        json(res, 200, { ...changes, folderIds: changes.folderIds.filter(shown) });
+        json(res, 200, { ...changes, folderIds: changes.folderIds.filter(folderFilter(auth)) });
         return;
       }
-      if (method === "GET" && path === "/api/sync/trash") { json(res, 200, { entries: s.trash().entries.filter((entry) => shown(entry.folderId)) }); return; }
+      if (method === "GET" && path === "/api/sync/trash") { const shown = folderFilter(auth); json(res, 200, { entries: s.trash().entries.filter((entry) => shown(entry.folderId)) }); return; }
       if (method === "POST" && path === "/api/sync/trash/restore") { json(res, 200, await s.restore((await readBody(req, 10_000))?.entryId)); return; }
       if (method === "POST" && path === "/api/sync/folders") {
         const body = await readBody(req, 100_000);
@@ -139,3 +138,5 @@ type FolderFilter = (auth: RequestAuth) => (folderId: string) => boolean;
 export const lentCopies = createLentCopies({ dataDir: DATA_DIR });
 export const cloudSyncRoutes = createCloudSyncRoutes({ dataDir: DATA_DIR, cloudHome: () => cloudHomeConfigured(), power: cloudPowerNow, lent: lentCopies });
 export const noteSyncBotTurn = (botId: string, threadId: string) => cloudSyncRoutes.noteBotTurn(botId, threadId);
+/** Reads what folders hold, for as long as that takes, and saves only under sync/, which backups leave out: none waits for it. */
+export const readsSyncFolders = (method: string, path: string): boolean => method === "GET" && /^\/api\/sync(?:\/folders\/[\w-]{1,200}\/files)?$/.test(path);

@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { expect, it, vi } from "vitest";
-import { CloudSyncStore } from "./cloud-sync-store.ts";
+import { CloudSyncStore, walkAll } from "./cloud-sync-store.ts";
 
 vi.mock("node:fs", { spy: true });
 
@@ -28,7 +28,7 @@ it("reads no other conversation's folder to find one by its id", () => {
       return new Set(paths.map((path) => path.slice(base.length + 1).split(sep)).filter((parts) => parts.length > 1).map((parts) => parts.slice(0, 2).join("/")));
     };
     const pc = store.register({ computerId: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93", computerName: "PC", pcPath: "/p", name: "P" });
-    expect(conversationsRead(() => store.folders()).size).toBe(60);
+    expect(conversationsRead(() => walkAll({ kind: "folders", root: base })).size).toBe(60);
     expect(conversationsRead(() => expect(store.folder("bot-bot1-thread7")?.threadId).toBe("thread7"))).toEqual(new Set(["bot1/thread7"]));
     expect(conversationsRead(() => expect(store.folder("bot-bot1-x-thread7")?.botId).toBe("bot1-x"))).toEqual(new Set(["bot1-x/thread7"]));
     expect(conversationsRead(() => expect(store.folder("bot-bot1-gone")).toBeUndefined())).toEqual(new Set());

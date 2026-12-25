@@ -79,12 +79,15 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
     return run;
   };
 
-  const folderOf = (id: string): SyncFolder => {
-    const folder = store.folder(id);
-    if (!folder) throw new SyncError(404, { error: "no such synced folder" });
+  const inPlace = (folder: SyncFolder): SyncFolder => {
     // A link in its place is as good as missing: following it would sync, or trash, whatever it points at.
     if (!lstatSync(folder.cloudPath, { throwIfNoEntry: false })?.isDirectory()) throw new SyncError(410, { error: "this folder is missing on My Cloud" });
     return folder;
+  };
+  const folderOf = (id: string): SyncFolder => {
+    const folder = store.folder(id);
+    if (!folder) throw new SyncError(404, { error: "no such synced folder" });
+    return inPlace(folder);
   };
   const unreadable = (error: unknown): never => {
     if (error instanceof SyncError) throw error;
@@ -101,9 +104,9 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
     if (changes.length > CHANGE_LOG) changes.shift();
     for (const wake of waiters) wake();
   };
-  const disk = () => {
+  const disk = async () => {
+    const { pc, bot } = await store.bytesByKind();
     const { totalBytes, freeBytes } = statfs(store.root);
-    const { pc, bot } = store.bytesByKind();
     return { totalBytes, freeBytes, syncedBytes: pc, botFileBytes: bot, trashBytes: store.trashBytes(), reserveBytes: cloudReserveBytes(totalBytes) };
   };
   const uploadFile = (id: string, ext: "json" | "part") => join(uploadsDir, `${id}.${ext}`);
@@ -138,10 +141,12 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
   return {
     store,
     noteChange,
-    summary() {
-      store.sweepTrash();
+    async summary() {
+      await store.sweepTrash();
       for (const upload of uploads()) if (!pendingUploads.has(upload.id) && upload.updatedAt + UPLOAD_STALE_MS < now()) dropUpload(upload.id);
-      return { folders: store.folders(), cursor, disk: disk() };
+      // A change noted while the folders are read is then told again, never missed.
+      const from = cursor;
+      return { folders: await store.folders(), cursor: from, disk: await disk() };
     },
     register(body: unknown): SyncFolder {
       const input = (body ?? {}) as Record<string, unknown>;
@@ -168,8 +173,13 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
       });
     },
     async files(id: string): Promise<SyncFile[]> {
-      const folder = folderOf(id);
-      try { return await store.list(folder); } catch (error) { return unreadable(error); }
+      try {
+        const { folder, look } = await mutate(id, null, async () => {
+          const folder = folderOf(id), look = await store.look(folder);
+          return { folder: inPlace(folder), look };
+        });
+        return await store.list(folder, look);
+      } catch (error) { return unreadable(error); }
     },
     beginUpload(id: string, body: unknown): { uploadId: string; received: number } {
       const folder = folderOf(id);
@@ -319,14 +329,15 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
     /** A bot's turn ended: its folder may hold new work for the desktop. */
     noteBotTurn(botId: string, threadId: string) { noteChange(`bot-${botId}-${threadId}`); },
     async changes(since: number, waitMs: number, signal: AbortSignal): Promise<{ cursor: number; folderIds: string[] }> {
-      const pick = () => {
-        const issued = since === cursor || changes.some((change) => change.seq === since) || (changes.length > 0 && since === changes[0]!.seq - 1);
-        if (!issued) return { cursor, folderIds: store.folders().map((folder) => folder.id) };
-        return { cursor, folderIds: [...new Set(changes.filter((change) => change.seq > since).map((change) => change.folderId))] };
+      const pick = async () => {
+        const from = cursor;
+        const issued = since === from || changes.some((change) => change.seq === since) || (changes.length > 0 && since === changes[0]!.seq - 1);
+        if (!issued) return { cursor: from, folderIds: (await store.folders()).map((folder) => folder.id) };
+        return { cursor: from, folderIds: [...new Set(changes.filter((change) => change.seq > since).map((change) => change.folderId))] };
       };
-      const ready = pick();
+      const ready = await pick();
       if (ready.folderIds.length || signal.aborted) return ready;
-      await new Promise<void>((resolve) => {
+      if (ready.cursor === cursor) await new Promise<void>((resolve) => {
         const done = () => { clearTimeout(timer); waiters.delete(done); signal.removeEventListener("abort", done); resolve(); };
         const timer = setTimeout(done, Math.min(Math.max(waitMs, 0), 60_000));
         waiters.add(done);

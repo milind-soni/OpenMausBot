@@ -3,11 +3,12 @@ import { createServer, type Server } from "node:http";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { Worker } from "node:worker_threads";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { createLentClones } from "../lent-clone.ts";
-import { createCloudSyncRoutes } from "./cloud-sync.ts";
+import { createCloudSyncRoutes, readsSyncFolders } from "./cloud-sync.ts";
 import { dispatchRoutes } from "./table.ts";
 
 const PC = "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93";
@@ -31,6 +32,7 @@ beforeEach(async () => {
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   routes.close();
   await new Promise((resolve) => server.close(resolve));
   rmSync(home, { recursive: true, force: true });
@@ -86,6 +88,29 @@ it("a bot's folder of someone else's chat answers as missing under any spelling 
   hide("bot-bot1-mine");
   expect(await files("bot-bot1-theirs")).toBe(200);
   for (const id of ["bot-bot1-mine", "bot-BOT1-MINE"]) expect(await files(id), id).toBe(404);
+});
+
+it("hides a chat that became someone else's while the folders were read", async () => {
+  const dir = join(home, ".openmausbot", "task-workspaces", "bot1", "chat");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "report.md"), "x");
+  const { postMessage } = Worker.prototype;
+  let hidden = false;
+  routes.showFolders(() => { const shown = !hidden; return () => shown; });
+  vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (this: Worker, ...ask) { hidden = true; postMessage.apply(this, ask); });
+  for (const path of ["/api/sync", "/api/sync/changes?cursor=0&waitMs=0"]) {
+    hidden = false;
+    const { status, body } = await call("GET", path);
+    expect(status).toBe(200);
+    expect(body.folders ?? body.folderIds, path).toEqual([]);
+    expect(hidden).toBe(true);
+  }
+});
+
+it("keeps a backup waiting for every request but the two that only read what folders hold", () => {
+  const requests = [["GET", "/api/sync"], ["GET", "/api/sync/folders/bot-a-t/files"], ["POST", "/api/sync"], ["GET", "/api/sync/trash"], ["GET", "/api/sync/folders/f/file"], ["GET", "/api/sync/folders/f/staged"],
+    ["POST", "/api/sync/folders/f/uploads"], ["POST", "/api/sync/folders/f/together"], ["POST", "/api/sync/folders/f/ops"], ["DELETE", "/api/sync/folders/f"], ["GET", "/api/sync/folders/f/files/x"], ["GET", "/api/bots"]] as const;
+  expect(requests.filter(([method, path]) => readsSyncFolders(method, path)).map(([, path]) => path)).toEqual(["/api/sync", "/api/sync/folders/bot-a-t/files"]);
 });
 
 it("answers a stale commit with what is there now", async () => {

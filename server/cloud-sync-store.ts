@@ -5,9 +5,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { writeFileAtomic } from "./atomic.ts";
 import { TRASH_DAYS, foldKey, safeFolderName, skipped, validWirePath } from "../electron/cloud-sync-rules.mjs";
-import { lentRoot, syncRoot } from "./cloud-sync-paths.ts";
+import { SyncPathError, insideFolder, lentRoot, syncRoot } from "./cloud-sync-paths.ts";
+import { createWalkThread, walkError, type WalkAsk, type Walked } from "./cloud-sync-walk-thread.ts";
 
 export interface SyncFolder {
   id: string;
@@ -26,7 +28,10 @@ export interface SyncFolder {
   createdAt?: number;
 }
 
-export interface SyncFile { path: string; size: number; mtimeMs: number; sha256: string }
+interface WalkedFile { path: string; size: number; mtimeMs: number }
+export interface SyncFile extends WalkedFile { sha256: string }
+/** A folder as a walk met it, and what was recorded of it by then. */
+interface FolderLook { walked: Walked<WalkedFile>; records: Map<string, SyncFile> }
 export interface TrashEntry { id: string; folderId: string; path: string; size: number; deletedAt: number }
 
 export function sha256File(path: string): Promise<string> {
@@ -39,6 +44,10 @@ export function sha256File(path: string): Promise<string> {
 type FileRow = { path: string; size: number; mtime: number; sha256: string };
 type TrashRow = { id: string; folder: string; path: string; size: number; deleted_at: number; cloud_path: string | null };
 const trashEntryOf = (row: TrashRow): TrashEntry => ({ id: row.id, folderId: row.folder, path: row.path, size: row.size, deletedAt: row.deleted_at });
+
+const SLICE_MS = 10;
+const SUMMED_AT_ONCE = 2_000;
+const WALKED_AT_ONCE = 2_000;
 
 const WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -55,9 +64,15 @@ function directories(dir: string): string[] {
 
 const gone = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
 
+/** Lets the event loop go on once the work since the last pause took SLICE_MS. */
+function slices(): () => Promise<void> | undefined {
+  let started = performance.now();
+  return () => performance.now() - started < SLICE_MS ? undefined : nextTurn().then(() => { started = performance.now(); });
+}
+
 /** Regular, singly linked files under `root` as wire paths. Skips links, sync's skip list and names that cannot travel.
  * Only a folder that is not there reads as empty: any other error is thrown, so nothing reads as deleted unproven. */
-export function* walk(root: string, prefix = ""): Generator<{ path: string; size: number; mtimeMs: number }> {
+export function* walk(root: string, prefix = ""): Generator<WalkedFile> {
   let entries;
   try { entries = readdirSync(prefix ? join(root, ...prefix.split("/")) : root, { withFileTypes: true }); } catch (error) {
     if (gone(error)) return;
@@ -90,6 +105,40 @@ function botFolder(base: string, botId: string, threadId: string): SyncFolder | 
   return { id: `bot-${botId}-${threadId}`, kind: "bot", botId, threadId, cloudPath, newestMs };
 }
 
+function* walkBotFolders(base: string): Generator<SyncFolder> {
+  for (const botId of directories(base)) {
+    for (const threadId of directories(join(base, botId))) {
+      const folder = botFolder(base, botId, threadId);
+      if (folder) yield folder;
+    }
+  }
+}
+
+/** A walk to its end or its first error. `part` takes what was met so far, so nobody has to take a long list at once. */
+export function walkAll({ kind, root }: WalkAsk, part?: (found: unknown[]) => void): Walked {
+  let found: unknown[] = [];
+  try {
+    for (const entry of kind === "folders" ? walkBotFolders(root) : walk(root)) {
+      if (part && found.length === WALKED_AT_ONCE) { part(found); found = []; }
+      found.push(entry);
+    }
+    return { found };
+  } catch (error) {
+    return { found, failed: { message: String((error as Error)?.message ?? error), code: (error as NodeJS.ErrnoException)?.code } };
+  }
+}
+
+/** A file a walk met, as it is now: undefined when it is gone, or a link stands on its way. */
+function stillThere(root: string, path: string): WalkedFile | undefined {
+  try {
+    const stat = lstatSync(insideFolder(root, path), { throwIfNoEntry: false });
+    return stat?.isFile() && stat.nlink === 1 ? { path, size: stat.size, mtimeMs: stat.mtimeMs } : undefined;
+  } catch (error) {
+    if (error instanceof SyncPathError || gone(error) || (error as NodeJS.ErrnoException)?.code === "ENOTDIR") return undefined;
+    throw error;
+  }
+}
+
 export function readFolders(dataDir: string): SyncFolder[] {
   try {
     const value: unknown = JSON.parse(readFileSync(join(dataDir, "sync", "folders.json"), "utf8"));
@@ -111,6 +160,7 @@ export class CloudSyncStore {
   root: string;
   now: () => number;
   db: DatabaseSync;
+  walks = createWalkThread(walkAll);
 
   constructor(options: { dataDir: string; root?: string; now?: () => number }) {
     this.dataDir = options.dataDir;
@@ -127,16 +177,23 @@ export class CloudSyncStore {
   syncDir(): string { return join(this.dataDir, "sync"); }
   lentRoot(): string { return lentRoot(this.dataDir); }
   botRoot(): string { return join(this.dataDir, "task-workspaces"); }
-  close(): void { this.db.close(); }
+  close(): void {
+    this.walks.close();
+    this.db.close();
+  }
 
   pcFolders(): SyncFolder[] { return readFolders(this.dataDir); }
 
-  botFolders(): SyncFolder[] {
-    const base = this.botRoot();
-    return directories(base).flatMap((botId) => directories(join(base, botId)).flatMap((threadId) => botFolder(base, botId, threadId) ?? []));
+  async botFolders(): Promise<SyncFolder[]> {
+    const { found, failed } = await this.walks.walk<SyncFolder>({ kind: "folders", root: this.botRoot() });
+    if (failed) throw walkError(failed);
+    return found;
   }
 
-  folders(): SyncFolder[] { return [...this.pcFolders(), ...this.botFolders()]; }
+  async folders(): Promise<SyncFolder[]> {
+    const bots = await this.botFolders();
+    return [...this.pcFolders(), ...bots];
+  }
 
   /** The first folder of `folders()` with this id, without reading any other conversation's folder. */
   folder(id: string): SyncFolder | undefined {
@@ -193,17 +250,42 @@ export class CloudSyncStore {
     writeFileAtomic(join(this.syncDir(), "folders.json"), JSON.stringify(folders), { mode: 0o600 });
   }
 
+  private async records(folder: SyncFolder): Promise<Map<string, SyncFile>> {
+    const records = new Map<string, SyncFile>(), pause = slices();
+    const read = this.db.prepare("SELECT path, size, mtime, sha256 FROM files WHERE folder = ? AND path > ? ORDER BY path");
+    let after = "", rest: Promise<void> | undefined;
+    do {
+      rest = undefined;
+      for (const row of read.iterate(folder.id, after) as Iterable<FileRow>) {
+        records.set(row.path, { path: row.path, size: row.size, mtimeMs: row.mtime, sha256: row.sha256 });
+        after = row.path;
+        rest = pause();
+        if (rest) break;
+      }
+      await rest;
+    } while (rest);
+    return records;
+  }
+
+  /** What `list` compares. Whoever changes files in the folder waits until this is done: a file replaced in between
+   * would read as gone. */
+  async look(folder: SyncFolder): Promise<FolderLook> {
+    const walked = await this.walks.walk<WalkedFile>({ kind: "files", root: folder.cloudPath });
+    return { walked, records: await this.records(folder) };
+  }
+
   /** What a folder holds now. Rescans, and hashes only files whose size or modified time changed since last time. */
-  async list(folder: SyncFolder): Promise<SyncFile[]> {
-    const cached = new Map<string, SyncFile>();
-    for (const row of this.db.prepare("SELECT path, size, mtime, sha256 FROM files WHERE folder = ?").all(folder.id) as FileRow[]) {
-      cached.set(row.path, { path: row.path, size: row.size, mtimeMs: row.mtime, sha256: row.sha256 });
-    }
+  async list(folder: SyncFolder, look?: FolderLook): Promise<SyncFile[]> {
+    const { walked, records } = look ?? await this.look(folder);
     const files: SyncFile[] = [];
-    for (const entry of walk(folder.cloudPath)) {
-      const hit = cached.get(entry.path);
-      cached.delete(entry.path);
-      if (hit && hit.size === entry.size && hit.mtimeMs === entry.mtimeMs) { files.push(hit); continue; }
+    let pause = slices();
+    for (const met of walked.found) {
+      await pause();
+      const hit = records.get(met.path);
+      records.delete(met.path);
+      if (hit && hit.size === met.size && hit.mtimeMs === met.mtimeMs) { files.push(hit); continue; }
+      const entry = stillThere(folder.cloudPath, met.path);
+      if (!entry) continue;
       let sha256: string;
       try { sha256 = await sha256File(join(folder.cloudPath, ...entry.path.split("/"))); } catch (error) {
         if (gone(error)) continue;
@@ -212,8 +294,13 @@ export class CloudSyncStore {
       const file = { ...entry, sha256 };
       this.remember(folder, file);
       files.push(file);
+      pause = slices();
     }
-    for (const path of cached.keys()) this.forget(folder, path);
+    if (walked.failed) throw walkError(walked.failed);
+    for (const path of records.keys()) {
+      this.forget(folder, path);
+      await pause();
+    }
     return files;
   }
 
@@ -237,12 +324,18 @@ export class CloudSyncStore {
     this.db.prepare("DELETE FROM files WHERE folder = ? AND path = ?").run(folder.id, path);
   }
 
-  bytesByKind(): { pc: number; bot: number } {
+  async bytesByKind(): Promise<{ pc: number; bot: number }> {
+    const sum = this.db.prepare(`SELECT MAX(id) AS last, SUM(size) AS bytes, SUM(CASE WHEN bot THEN size ELSE 0 END) AS bot
+      FROM (SELECT rowid AS id, size, substr(folder, 1, 4) = 'bot-' AS bot FROM files WHERE rowid > ? ORDER BY rowid LIMIT ?)`);
     let pc = 0, bot = 0;
-    for (const row of this.db.prepare("SELECT folder, SUM(size) AS bytes FROM files GROUP BY folder").all() as Array<{ folder: string; bytes: number }>) {
-      if (row.folder.startsWith("bot-")) bot += row.bytes; else pc += row.bytes;
+    for (let after = 0;;) {
+      const part = sum.get(after, SUMMED_AT_ONCE) as { last: number | null; bytes: number; bot: number };
+      if (part.last === null) return { pc, bot };
+      pc += part.bytes - part.bot;
+      bot += part.bot;
+      after = part.last;
+      await nextTurn();
     }
-    return { pc, bot };
   }
 
   toTrash(folder: SyncFolder, path: string, file: string): TrashEntry {
@@ -268,9 +361,21 @@ export class CloudSyncStore {
     rmSync(join(this.syncDir(), "trash", id), { force: true });
   }
 
-  sweepTrash(): void {
-    const cutoff = this.now() - TRASH_DAYS * 86_400_000;
-    for (const row of this.db.prepare("SELECT id FROM trash WHERE deleted_at < ?").all(cutoff) as Array<{ id: string }>) this.dropTrash(row.id);
+  /** Each file goes before its row: one left without a row would stay for ever. */
+  async sweepTrash(): Promise<void> {
+    const expired = this.db.prepare("SELECT id FROM trash WHERE deleted_at < ?").all(this.now() - TRASH_DAYS * 86_400_000) as Array<{ id: string }>;
+    const drop = this.db.prepare("DELETE FROM trash WHERE id IN (SELECT value FROM json_each(?))"), pause = slices();
+    let removed: string[] = [];
+    for (const { id } of expired) {
+      try { rmSync(join(this.syncDir(), "trash", id), { force: true }); } catch { continue; }
+      removed.push(id);
+      const rest = pause();
+      if (!rest) continue;
+      drop.run(JSON.stringify(removed));
+      removed = [];
+      await rest;
+    }
+    if (removed.length) drop.run(JSON.stringify(removed));
   }
 
   trashBytes(): number {
