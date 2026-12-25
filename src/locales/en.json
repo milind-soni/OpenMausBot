@@ -1834,6 +1834,7 @@
   "customers.error.off": "This bot is stopped.",
   "customers.error.busy": "The bot is busy. Try again in a moment.",
   "customers.error.tests": "You can send each bot five test messages a minute. Wait a moment, then try again.",
+  "customers.error.testLost": "The answer didn't get here. Look in the bot's chats before you send this again.",
   "customers.error.instructions": "The instructions are too long. Shorten them, then try again.",
   "customers.error.detached": "One of its bots can't be reached from this page. Delete that bot first, then remove the customer.",
   "customers.error.signedOut": "You were signed out, so nothing was changed. Sign in again.",

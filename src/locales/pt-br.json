@@ -1666,6 +1666,7 @@
   "customers.error.off": "Este bot está parado.",
   "customers.error.busy": "O bot está ocupado. Tente de novo em instantes.",
   "customers.error.tests": "Você pode enviar cinco mensagens de teste por minuto a cada bot. Espere um pouco e tente de novo.",
+  "customers.error.testLost": "A resposta não chegou aqui. Veja as conversas do bot antes de enviar de novo.",
   "customers.error.instructions": "As instruções estão longas demais. Encurte-as e tente de novo.",
   "customers.error.detached": "Um dos bots não pode ser acessado por esta página. Exclua esse bot primeiro e depois remova o cliente.",
   "customers.error.signedOut": "Sua sessão terminou, então nada foi alterado. Entre de novo.",

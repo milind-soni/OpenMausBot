@@ -490,14 +490,49 @@ describe("a change whose answer never came", () => {
     expect(await after(north(), "[data-customer-remove]", north())).toBe(done);
   });
 
-  it.each(LOST)("says that a test message didn't work when %s: it changes nothing", async (_name, lost) => {
+  const TEST = "[data-settings-block=customer-test] form", UNHEARD = "The answer didn't get here. Look in the bot's chats before you send this again.";
+  const typeTest = async () => {
     await open();
     await click('[data-customer="north"]');
-    const form = "[data-settings-block=customer-test] form";
+    await type(TEST + " input", "Hello");
+  };
+  /** Answers the page's questions about a test message with `next`, one after the other, and gives the waits between them. */
+  const polled = (...next: (() => Response | Promise<Response>)[]) => {
+    const plain = vi.mocked(fetch).getMockImplementation()!, later = window.setTimeout, waits: number[] = [];
+    vi.mocked(fetch).mockImplementation(async (input, init) => String(input).includes("/api/customers/test/") ? next.shift()!() : plain(input, init));
+    vi.spyOn(window, "setTimeout").mockImplementation(((run: () => void, ms = 0) => { if (ms) waits.push(ms); return later(run, 0); }) as never);
+    return waits;
+  };
+
+  it.each(LOST)("says that the bot may answer a test message all the same when %s", async (_name, lost) => {
     answers["/api/customers/test"] = lost;
-    await type(form + " input", "Hello");
-    await submit(form);
-    expect($(form + " [role=alert]")!.textContent).toBe("That didn't work. Try again.");
+    await typeTest();
+    await submit(TEST);
+    expect($(TEST + " [role=alert]")!.textContent).toBe(UNHEARD);
+    expect(text()).not.toContain("Waiting for the answer");
+  });
+
+  it("goes on waiting for a test message's answer while the questions about it get lost, and asks less and less often", async () => {
+    const lost = LOST.map(([, answer]) => answer);
+    let hear = (_answer: Response) => {};
+    await typeTest();
+    const waits = polled(() => Response.json({ status: "running" }), ...lost, ...lost, () => new Promise((resolve) => { hear = resolve; }), lost[0]!, () => Response.json({ status: "answered", reply: "Hi there" }));
+    await submit(TEST);
+    await settle();
+    expect(waits).toEqual([1_000, 1_000, 2_000, 4_000, 8_000, 16_000, 16_000]);
+    expect(text()).toContain("Waiting for the answer…");
+    expect($(TEST + " [role=alert]")).toBeNull();
+    hear(Response.json({ status: "running" }));
+    for (let i = 0; i < 4; i++) await settle();
+    expect($("[data-customer-reply]")!.textContent).toBe("Hi there");
+    expect(waits.slice(7), "often again once one arrived").toEqual([1_000, 1_000]);
+  });
+
+  it("says where the answer to a test message is when the server no longer knows of it", async () => {
+    await typeTest();
+    polled(() => Response.json({ status: "running" }), () => Response.json({ error: "no_such_test" }, { status: 404 }));
+    await submit(TEST);
+    expect((await drawn(TEST + " [role=alert]"))!.textContent).toBe(UNHEARD);
     expect(text()).not.toContain("Waiting for the answer");
   });
 });

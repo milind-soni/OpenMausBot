@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type FormEvent, type ReactNode } from "reac
 import { Loader2 } from "lucide-react";
 import type { ChangeCustomerRequest, Customer, CustomerBot, CustomerChanged, CustomerTest } from "../../../shared/customers";
 import { cn } from "@/lib/cn";
-import { ACCESS_WORD, activityLine, botProblem, changeCustomers, customerAccess, failureWords, refusalCodeWords, refusalWords, type Access } from "@/lib/customers";
+import { ACCESS_WORD, activityLine, answerLost, botProblem, changeCustomers, customerAccess, failureWords, refusalCodeWords, refusalWords, type Access } from "@/lib/customers";
 import { t } from "@/lib/i18n";
 import { api } from "@/state/api";
 import { useStoreSelector } from "@/state/store-select";
@@ -48,6 +48,8 @@ function Ask({ customer, title, action, danger = false, busy, error, onClose, on
 }
 
 const POLL_MS = 1_000;
+/** The longest wait before an answer that got lost is asked for again; the first is a second, and each one doubles. */
+const LOST_POLL_MS = 16_000;
 
 function TestMessage({ customer, bots, settled }: { customer: string; bots: readonly CustomerBot[]; settled: () => boolean }) {
   const able = bots.filter((bot) => bot.state === "on");
@@ -63,12 +65,24 @@ function TestMessage({ customer, bots, settled }: { customer: string; bots: read
     if (!sent) return;
     let live = true;
     let timer = 0;
-    const ask = () => void api<CustomerTest>(`/api/customers/test/${sent}`).then((next) => {
-      if (!live) return;
+    let wait = POLL_MS;
+    const ask = () => void api<CustomerTest>(`/api/customers/test/${sent}`, { timeoutMs: LOST_POLL_MS }).then((next) => {
       if (!next.status) throw new Error("answer cut off");
+      if (!live) return;
       setResult(next);
-      if (next.status === "running") timer = window.setTimeout(ask, POLL_MS);
-    }).catch((failure: unknown) => { if (live) { setResult(null); setError(refusalWords(failure, t("customers.error.other"))); } });
+      wait = POLL_MS;
+      if (next.status === "running") timer = window.setTimeout(ask, wait);
+    }).catch((failure: unknown) => {
+      if (!live) return;
+      // The bot goes on answering, and costs money, whether or not this page hears of it.
+      if (answerLost(failure)) {
+        timer = window.setTimeout(ask, wait);
+        wait = Math.min(wait * 2, LOST_POLL_MS);
+        return;
+      }
+      setResult(null);
+      setError(refusalWords(failure));
+    });
     ask();
     return () => { live = false; window.clearTimeout(timer); };
   }, [sent]);
@@ -84,7 +98,7 @@ function TestMessage({ customer, bots, settled }: { customer: string; bots: read
       setSent(id);
     } catch (failure) {
       setResult(null);
-      setError(refusalWords(failure, t("customers.error.other")));
+      setError(refusalWords(failure, t("customers.error.testLost")));
     }
   };
 

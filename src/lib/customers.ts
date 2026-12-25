@@ -87,7 +87,7 @@ const REFUSALS: Record<string, LocaleKey> = {
   tenant_limit: "settings.licence.customersFull", tenant_licence_required: "settings.licence.customersFree",
   no_such_customer: "customers.error.gone", recovery_required: "customers.bot.hold", server_only: "customers.bot.detached",
   delete_bot_first: "customers.error.detached", reconcile_before_disable: "customers.error.running", customer_off: "customers.error.off",
-  busy: "customers.error.busy", spend_cap: "customers.failure.limit", too_many_tests: "customers.error.tests",
+  busy: "customers.error.busy", spend_cap: "customers.failure.limit", too_many_tests: "customers.error.tests", no_such_test: "customers.error.testLost",
   instructions_too_long: "customers.error.instructions", unavailable: "customers.bot.unavailable", missing_journal: "customers.bot.noHistory",
   nothing_to_change: "customers.error.gone", admin_origin_required: "customers.error.gone", not_used_here: "customers.error.gone", forbidden: "customers.error.gone",
   own_page_required: "customers.locked.ownPage", https_required: "customers.locked.https", confirm_on_server: "customers.locked.confirm",
