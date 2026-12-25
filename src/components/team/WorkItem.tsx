@@ -7,15 +7,13 @@ import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
 import { isPending, needsOwner } from "@/lib/team-work";
 import { TOUCH_SCREEN } from "@/lib/use-media-query";
-import { closeInbox } from "@/state/inbox";
 import { useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { TeamDeliverable, TeamDownload } from "../TeamDeliverable";
 import { WorkText } from "../WorkText";
 import { workAsk } from "../inbox/waiting";
-import { COLUMN_ROW, PAGE_SIDE, PRIMARY_BUTTON, SECONDARY_BUTTON, STOPPED_LINE } from "./look";
-import { TeamLimit } from "./TeamLimit";
+import { COLUMN_ROW, PAGE_SIDE, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./look";
 import { WORK_TEXT } from "./WorkForm";
 import { workDay, workFacts, type WorkWords } from "./work";
 import { useWorkChange } from "./work-actions";
@@ -43,7 +41,7 @@ function HandIn(props: ComponentProps<"textarea">) {
   return <textarea ref={field} rows={3} dir="auto" className={WORK_TEXT} maxLength={2000} aria-label={t("inbox.work.handIn")} placeholder={t("inbox.work.handIn")} {...props} />;
 }
 
-export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: BoardItem; words: WorkWords; onOpen: (threadId: string) => void; onReassign: () => void; onTalk: () => void }) {
+export function WorkItem({ item, words, limit, onOpen, onReassign, onTalk }: { item: BoardItem; words: WorkWords; limit: ReactNode; onOpen: (threadId: string) => void; onReassign: () => void; onTalk: () => void }) {
   const { busy, problem, change } = useWorkChange();
   const group = useStoreSelector((state) => state.groups.find((one) => one.id === item.groupId));
   const canWrite = !useStoreSelector((state) => state.bots.some((bot) => bot.yourAccess === "view" && group?.memberIds.includes(bot.id)));
@@ -110,7 +108,7 @@ export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: Bo
         <p className="mt-0.5 text-[14px] leading-5 text-ink-tertiary [overflow-wrap:anywhere]"><WorkFacts item={item} words={words} /></p>
         {item.details && <div className="mt-4"><WorkText text={item.details} /></div>}
       </div>
-      {botsTurn && <TeamLimit className={STOPPED_LINE} onRaise={closeInbox} />}
+      {botsTurn && limit}
       {item.question && <div className="px-[9px]"><WorkText text={item.question.text} /></div>}
       {(said || attached) && <div className="flex flex-col items-start gap-2 px-[9px]">
         {!changes && last && ask !== "review" && <p className="text-[13px] leading-5 text-ink-secondary">{t("inbox.work.handedIn", { name: name(last.by), date: workDay(last.at) })}</p>}

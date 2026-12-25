@@ -1,13 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronLeft, Plus, X } from "lucide-react";
 
 import { useBackLayer } from "@/hooks/use-back-layer";
+import { isBotHeld } from "@/lib/bot-pause";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
 import { useSharedClock } from "@/lib/shared-clock";
 import { needsOwner } from "@/lib/team-work";
 import { useShowThreads } from "@/lib/thread-preferences";
+import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { closeInbox, openInboxWork, useInboxPanel } from "@/state/inbox";
 import { openThread } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
@@ -27,7 +29,7 @@ import { readTeamWorkAgain, useTeamWork } from "./work-store";
 
 const SEARCH_FROM = 30;
 
-function WorkList({ lists, words, onOpen }: { lists: ReturnType<typeof workLists>; words: WorkWords; onOpen: (threadId: string) => void }) {
+function WorkList({ lists, words, limit, onOpen }: { lists: ReturnType<typeof workLists>; words: WorkWords; limit: ReactNode; onOpen: (threadId: string) => void }) {
   const [query, setQuery] = useState(""), [finished, setFinished] = useState(false);
   const count = lists.mine.length + lists.open.length + lists.finished.length, needle = query.trim().toLowerCase();
   const found = (items: BoardItem[]) => needle ? items.filter((item) => [item.title, workHolder(item, words), item.createdBy.name].join(" ").toLowerCase().includes(needle)) : items;
@@ -36,7 +38,7 @@ function WorkList({ lists, words, onOpen }: { lists: ReturnType<typeof workLists
   return (
     <div className="flex flex-col gap-6">
       {count >= SEARCH_FROM && <input type="search" dir="auto" className={cn(FIELD, "mx-[9px] w-auto touch:text-[16px]")} value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t("home.search")} placeholder={t("home.search")} />}
-      {mine.length + open.length > 0 && <TeamLimit className={STOPPED_LINE} onRaise={closeInbox} />}
+      {mine.length + open.length > 0 && limit}
       {mine.length > 0 && <section aria-label={t("inbox.work.forYou")}><h3 className={cn(GROUP_LABEL, "pb-1")}>{t("inbox.work.forYou")}</h3>{rows(mine)}</section>}
       {open.length > 0 && <section aria-label={t("inbox.work.others")}>{mine.length > 0 && <h3 className={cn(GROUP_LABEL, "pb-1")}>{t("inbox.work.others")}</h3>}{rows(open)}</section>}
       {done.length > 0 && <section>
@@ -59,6 +61,8 @@ export function WorkPanel({ overlay = false }: { overlay?: boolean }) {
   const [moving, setMoving] = useState<BoardItem | null>(null);
   const store = useStoreRef(), dispatch = useStoreDispatch(), showThreads = useShowThreads(), now = useSharedClock(60_000);
   const bots = useStoreSelector((state) => state.bots), groups = useStoreSelector((state) => state.groups), beside = useStoreSelector((state) => state.settingsOpen || Boolean(state.forkPanel));
+  const botBeside = useStoreSelector((state) => state.activeView === "chat" && !state.pluginsOpen && state.bots.some((bot) => bot.id === state.selectedId && !isBotHeld(state.config, bot.id)));
+  const covers = useMediaQuery(PHONE_LAYOUT) || overlay;
   useSidePanelLeave(aside);
 
   const words: WorkWords = { you: work.you, bot: (id) => bots.find((bot) => bot.id === id)?.name, items: work.byThread, now };
@@ -99,6 +103,7 @@ export function WorkPanel({ overlay = false }: { overlay?: boolean }) {
     event.preventDefault(); event.stopPropagation();
     if (deep) back(); else closeInbox();
   };
+  const limit = (covers || !botBeside) && <TeamLimit className={STOPPED_LINE} onRaise={closeInbox} />;
   const title = t(form ? "home.new" : moving ? (needsOwner(moving) ? "inbox.work.giveOut" : "inbox.work.giveTo") : "inbox.work.title");
   return (
     <aside ref={aside} tabIndex={-1} aria-label={t("inbox.work.title")} data-work-panel="" onKeyDown={onKeyDown}
@@ -116,10 +121,10 @@ export function WorkPanel({ overlay = false }: { overlay?: boolean }) {
           : !work.you ? <p role="status" className="px-[9px] pt-2 text-[14px] leading-5 text-ink-tertiary">{t("home.loading")}</p>
             : form ? <WorkForm text={view?.text} groupId={view?.groupId} change={making} onMade={(made) => open(made.threadId)} />
               : moving ? <WorkReassign item={work.byThread.get(moving.threadId) ?? moving} change={making} onDone={() => setMoving(null)} />
-                : item ? <WorkItem key={item.threadId} item={item} words={words} onOpen={open} onReassign={() => setMoving(item)} onTalk={() => talk(item)} />
+                : item ? <WorkItem key={item.threadId} item={item} words={words} limit={limit} onOpen={open} onReassign={() => setMoving(item)} onTalk={() => talk(item)} />
                   : threadId ? <p className="px-[9px] pt-2 text-[14px] leading-5 text-ink-tertiary">{t("home.unavailable")}</p>
                     : empty ? <EmptyList line={t("home.empty")}><button type="button" className={PRIMARY_BUTTON} onClick={() => openInboxWork({ text: "" })}>{t("home.new")}</button></EmptyList>
-                      : lists && <WorkList lists={lists} words={words} onOpen={open} />}
+                      : lists && <WorkList lists={lists} words={words} limit={limit} onOpen={open} />}
         {(form || moving) && making.problem && <p role="alert" className="px-[9px] pt-3 text-[14px] leading-5 text-danger">{making.problem}</p>}
       </div>
     </aside>

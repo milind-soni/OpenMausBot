@@ -19,7 +19,7 @@ const { setTeamPeople } = await import("@/state/team-people");
 const { readTeamWorkAgain } = await import("./work-store");
 const { publishMissedFrames } = await import("@/lib/live-events");
 const { WorkKeeper } = await import("@/testing/work-keeper");
-const { TOUCH_SCREEN } = await import("@/lib/use-media-query");
+const { PHONE_LAYOUT, TOUCH_SCREEN } = await import("@/lib/use-media-query");
 const { WorkPanel } = await import("./WorkPanel");
 const { WorkText } = await import("../WorkText");
 
@@ -88,6 +88,20 @@ describe("the Work column", () => {
     await press("Raise it");
     expect(dispatch).toHaveBeenCalledWith({ type: "showTeam" });
     expect(currentInboxPanel().open).toBe(false);
+  });
+
+  it("leaves the limit to a bot's chat beside it, which says it where the composer was", async () => {
+    const config = { team: { id: "acme", name: "Acme" }, features: { teamLayout: true }, teamLimit: { resetsAt: Date.UTC(2099, 0, 1) } } as unknown as AppState["config"];
+    const says = async (over: Partial<AppState>) => { await draw({ config, ...over }); return q("[data-team-limit-line]") !== null; };
+    await show([{ ...base, forPerson: undefined, handoff: undefined, forBotId: "scout" }]);
+    for (const view of [{}, { threadId: "a" }]) {
+      await open(view);
+      expect(await says({ selectedId: "scout" })).toBe(false);
+      for (const over of [{ selectedId: "g" }, { selectedId: "scout", activeView: "team" }, { selectedId: "scout", pluginsOpen: true }, { selectedId: "scout", config: { ...config, heldBots: ["scout"] } }] as Partial<AppState>[])
+        expect(await says(over), JSON.stringify(over)).toBe(true);
+    }
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === PHONE_LAYOUT, addEventListener() {}, removeEventListener() {} }));
+    expect(await says({ selectedId: "scout" }), "a phone").toBe(true);
   });
 
   it("opens a piece in place, goes back to its row, and closes from the list", async () => {
