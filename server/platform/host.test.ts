@@ -157,6 +157,17 @@ it("keeps so many sessions of a bot, and opens another once one is revoked", asy
   expect(await open()).toMatchObject({ ...scope, permissions: ["read"] });
 }, 30_000);
 
+it("opens sessions at a quiet bot while four busy ones hold as many as they get", async () => {
+  const f = await fixture("north");
+  const open = (client: typeof f.client) => client.createSession({ ...scope, permissions: ["read"] });
+  for (const bot of ["busy-1", "busy-2", "busy-3", "busy-4"]) {
+    f.manager.enable(bot);
+    const client = createPlatformClient({ endpoint: f.endpoint.replace(/bot$/, bot), tenant: "north", token: f.host.configure(bot, "enable", "admin", "north").key! });
+    for (let refused = false; !refused;) refused = (await Promise.allSettled(Array.from({ length: 64 }, () => open(client)))).some(made => made.status === "rejected");
+  }
+  expect(await open(f.client)).toMatchObject(scope);
+}, 60_000);
+
 it("advances scheduled reviews, expires unused approvals and enforces the live session and entitlement", async () => {
   const f = await fixture();
   const { client } = f;

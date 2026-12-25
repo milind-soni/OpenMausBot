@@ -13,7 +13,7 @@ import { openJournal, type Entry, type Journal } from "./journal.ts";
 import { createPace } from "./pace.ts";
 import { journalPresent, refuseNewTenant, tenantsHeld } from "./tenants.ts";
 import { createWaitingLine } from "./waiting.ts";
-import { createWatchers } from "./watchers.ts";
+import { createWatchers, hasRoom } from "./watchers.ts";
 
 const sessionSchema = z.strictObject({
   ...scopeFields,
@@ -347,7 +347,7 @@ export function createPlatformHost(deps: PlatformDeps) {
         for (const [id, grant] of sessions) if (grant.expiresAt <= at) sessions.delete(id);
         let used = 0;
         for (const grant of sessions.values()) if (grant.installation === installation) used++;
-        if (used >= SESSIONS_PER_BOT || sessions.size >= SESSIONS_PER_SERVER) refuse(429, "session_limit");
+        if (!hasRoom(used, sessions.size, SESSIONS_PER_BOT, SESSIONS_PER_SERVER)) refuse(429, "session_limit");
         const secret = "oms_" + randomBytes(32).toString("base64url");
         const grant = { ...input, id: randomUUID(), expiresAt: at + ttlSeconds * 1000 };
         sessions.set(hash(secret), { ...grant, installation, generation: credential.keyHash, limit: budget() });
