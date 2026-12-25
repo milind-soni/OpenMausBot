@@ -79,19 +79,19 @@ const mainLane = () => ({ jobs: MAIN_JOBS, vitest_os: MAIN, packaged_server_os: 
 function prRun(files: string[], oses: string[]) {
   const scope = selectCiScope(files);
   const pointer = scope.checks.includes("electron-smokes") && skipsPointerHelper(files, scope) ? { skip_pointer_helper: true } : {};
-  if (!scope.checks.includes("linux-tests")) return { ...ciOutputs(scope, oses, { lane: "pr" }), ...pointer };
-  return { ...ciOutputs({ ...scope, checks: [...new Set([...scope.checks, ...prAffectedChecks(files)])].sort() }, oses, { lane: "pr", only: [] }), ...pointer };
+  if (!scope.checks.includes("linux-tests")) return { ...ciOutputs(scope, oses), ...pointer };
+  return { ...ciOutputs({ ...scope, checks: [...new Set([...scope.checks, ...prAffectedChecks(files)])].sort() }, oses, { only: [] }), ...pointer };
 }
 /** Main's lane for a push that changes nothing the control-plane checks or the broker deploy read. */
 const mainLaneNoDeploy = () => ({ ...mainLane(), jobs: MAIN_JOBS.filter((job) => job !== "control-plane") });
 
 describe("vitest matrix", () => {
-  it("gives Linux and Windows eight shards each and macOS four, and only Linux every e2e file", () => {
+  it("gives Linux eight shards, Windows four and macOS five, and only Linux every e2e file", () => {
     const { include } = vitestMatrix(["macos-latest", "ubuntu-latest", "windows-latest"]);
     const count = (os: string) => include.filter((entry) => entry.os === os).length;
-    expect([count("ubuntu-latest"), count("windows-latest"), count("macos-latest")]).toEqual([8, 8, 5]);
-    expect(include.find((entry) => entry.os === "windows-latest" && entry.shard === 8))
-      .toEqual({ os: "windows-latest", part: "shard 8/8", shard: 8, shards: 8, files: "", skip: GUARDS, e2e: "host", node_tests: false, workers: 2 });
+    expect([count("ubuntu-latest"), count("windows-latest"), count("macos-latest")]).toEqual([8, 4, 5]);
+    expect(include.find((entry) => entry.os === "windows-latest" && entry.shard === 4))
+      .toEqual({ os: "windows-latest", part: "shard 4/4", shard: 4, shards: 4, files: "", skip: GUARDS, e2e: "host", node_tests: false, workers: 4 });
     expect(include.filter((entry) => entry.node_tests).map((entry) => [entry.os, entry.shard]))
       .toEqual([["macos-latest", 1], ["ubuntu-latest", 1], ["windows-latest", 1]]);
     expect(include.filter((entry) => entry.e2e === "all").every((entry) => entry.os === "ubuntu-latest")).toBe(true);
@@ -101,15 +101,11 @@ describe("vitest matrix", () => {
     expect(vitestMatrix(["ubuntu-latest", "windows-latest"]).include.some((entry) => entry.os === "macos-latest")).toBe(false);
   });
 
-  it("gives a pull request four Windows shards of four files at once, Linux's eight as main has, and its left-out files", () => {
-    const { include } = vitestMatrix(["ubuntu-latest", "windows-latest"], { lane: "pr", skip: ["server/a.e2e.test.ts", "server/b.e2e.test.ts"] });
-    const windows = include.filter((entry) => entry.os === "windows-latest");
-    expect(windows.map((entry) => [entry.part, entry.workers])).toEqual([1, 2, 3, 4].map((shard) => [`shard ${shard}/4`, 4]));
-    expect(include.filter((entry) => entry.os === "ubuntu-latest").map((entry) => [entry.part, entry.workers]))
-      .toEqual(vitestMatrix(["ubuntu-latest"]).include.map((entry) => [entry.part, entry.workers]));
+  it("leaves a pull request's skipped files out of every shard", () => {
+    const { include } = vitestMatrix(["ubuntu-latest", "windows-latest"], { skip: ["server/a.e2e.test.ts", "server/b.e2e.test.ts"] });
     expect(include.every((entry) => entry.skip === `${GUARDS} server/a.e2e.test.ts server/b.e2e.test.ts`)).toBe(true);
+    expect(include.map((entry) => entry.part)).toEqual(vitestMatrix(["ubuntu-latest", "windows-latest"]).include.map((entry) => entry.part));
     expect(ciOutputs(MAIN_SCOPE, MAIN).vitest_matrix).toEqual(vitestMatrix(MAIN));
-    expect(vitestMatrix(MAIN).include.filter((entry) => entry.os === "windows-latest")).toHaveLength(8);
   });
 });
 
@@ -232,18 +228,18 @@ describe("a pull request's own Linux tests", () => {
   });
 
   it("runs the list on Linux beside the subsets its scope selects, leaving out the source guards, and nothing for an empty list", () => {
-    const out = ciOutputs({ checks: ["build", "docs-tests", "host-tests", "linux-tests"] }, PR, { lane: "pr", only: ["server/a.test.ts", "server/b.test.ts"] });
+    const out = ciOutputs({ checks: ["build", "docs-tests", "host-tests", "linux-tests"] }, PR, { only: ["server/a.test.ts", "server/b.test.ts"] });
     const linux = out.vitest_matrix.include.filter((entry: { os: string }) => entry.os === "ubuntu-latest");
     expect(linux).toEqual([
       { os: "ubuntu-latest", part: "affected tests", shard: 1, shards: 1, files: "server/a.test.ts server/b.test.ts", skip: GUARDS, e2e: "all", node_tests: true, workers: 4 },
       { os: "ubuntu-latest", part: "docs tests", shard: 1, shards: 1, files: VITEST_SUBSETS["docs-tests"].files.join(" "), skip: GUARDS, e2e: "all", node_tests: false, workers: 4 },
     ]);
     expect(out.vitest_matrix.include.filter((entry: { os: string }) => entry.os === "windows-latest")).toHaveLength(4);
-    expect(ciOutputs({ checks: ["linux-tests"] }, LINUX, { lane: "pr", only: [] }).jobs).toEqual([]);
+    expect(ciOutputs({ checks: ["linux-tests"] }, LINUX, { only: [] }).jobs).toEqual([]);
   });
 
   it.each(["server/unusual file.test.ts", "server/a;b.test.ts", "--option.test.ts"])("rejects the selection instead of dropping %s", (name) => {
-    const select = (only: string[]) => ciOutputs({ checks: ["linux-tests"] }, LINUX, { lane: "pr", only });
+    const select = (only: string[]) => ciOutputs({ checks: ["linux-tests"] }, LINUX, { only });
     expect(() => select([name])).toThrow(/unsupported path/);
     expect(() => select(["server/a.test.ts", name])).toThrow(/unsupported path/);
   });
@@ -619,7 +615,7 @@ describe("CI outputs", () => {
   it("runs Linux's and Windows' every shard, the macOS smokes and the short Linux checks for main", () => {
     const out = ciOutputs(MAIN_SCOPE, MAIN);
     expect(out).toEqual(mainLane());
-    expect(out.vitest_matrix.include.map((entry: { os: string }) => entry.os)).toEqual([...Array(8).fill("ubuntu-latest"), ...Array(8).fill("windows-latest")]);
+    expect(out.vitest_matrix.include.map((entry: { os: string }) => entry.os)).toEqual([...Array(8).fill("ubuntu-latest"), ...Array(4).fill("windows-latest")]);
     expect(out.packaged_server_os).toEqual(MAIN);
     for (const job of ["windows-cua", "package-linux", "browser-driver", "cloudflared-linux-arm64"]) expect(out.jobs, job).not.toContain(job);
     expect(MAIN_SCOPE.checks.every((check) => FULL_SCOPE.checks.includes(check))).toBe(true);
@@ -1102,7 +1098,7 @@ describe("CI scope CLI", () => {
     });
     expect(result.status, result.stderr).toBe(0);
     const output = outputs(readFileSync(join(directory, "output.txt"), "utf8"));
-    expect(output).toEqual({ ...ciOutputs(selectCiScope(["server/feature.ts"]), LINUX, { lane: "pr", only: ["server/feature.test.ts"] }), skip_pointer_helper: true });
+    expect(output).toEqual({ ...ciOutputs(selectCiScope(["server/feature.ts"]), LINUX, { only: ["server/feature.test.ts"] }), skip_pointer_helper: true });
     expect(output.vitest_matrix.include.map((entry: { part: string; files: string }) => [entry.part, entry.files])).toEqual([["affected tests", "server/feature.test.ts"]]);
     expect(result.stdout).toContain('Linux runs the 1 test file(s) this change reaches and the core e2e files; main runs every file (label the PR "full-ci"');
   });

@@ -100,8 +100,8 @@ sets (`laneOf` in `scripts/ci-scope.mjs`):
 
 | Event | Lane | What runs |
 | --- | --- | --- |
-| `pull_request` | its areas | the table above, with the Linux tests its change reaches (Affected tests below), and Windows jobs, in four shards, only for a change that can break Windows (Windows below) |
-| `push` to main, `merge_group` | main | static (lint and the CI checks), the build, the eight Linux and eight Windows shards with the Electron node tests, every test file, the macOS smokes job, behavior evals, the Linux and Windows packaged server smokes, the open-source edition, the renderer smoke and Linux and Windows browser identity; the control plane and the broker deploy when the push changes what they read (below) |
+| `pull_request` | its areas | the table above, with the Linux tests its change reaches (Affected tests below), and Windows jobs only for a change that can break Windows (Windows below) |
+| `push` to main, `merge_group` | main | static (lint and the CI checks), the build, the eight Linux and four Windows shards with the Electron node tests, every test file, the macOS smokes job, behavior evals, the Linux and Windows packaged server smokes, the open-source edition, the renderer smoke and Linux and Windows browser identity; the control plane and the broker deploy when the push changes what they read (below) |
 | `schedule` (nightly, 21:17 UTC), `workflow_dispatch` (manual runs, the release branch's CI that `prepare-release.yml` starts, and the release lane) | full | every job on every platform: also the Windows and macOS shards, the Windows packaged server and Windows CUA smokes, Windows and macOS browser identity, the browser driver on all three, the Linux package and the Linux ARM64 installer |
 
 The main lane runs Linux, Windows and one macOS job. The macOS shards, the
@@ -149,25 +149,39 @@ run in the Windows Vitest/Electron jobs.
 
 ## Vitest shards
 
-The slowest shard sets how long a PR and a release wait. Linux and Windows run
-eight shards each, macOS five (the full lane only); `scripts/ci-scope.mjs`
-builds the matrix. A pull request that runs Windows (unless it is labelled
-`full-ci`) runs it in four shards of four files at once (`PR_VITEST_SHARDS`,
-`PR_VITEST_WORKERS`): eight shards of
-two cost about 122 runner-minutes on a main push in December 2026, 15 of them
-setting up, and GitHub runs only about 35 of this repository's jobs at once.
+Linux runs eight shards, Windows four and macOS five (the full lane only);
+`scripts/ci-scope.mjs` builds the matrix. GitHub runs 40 of this account's
+jobs at once, and that queue, not the slowest shard, is most of what a run
+waits for: in December 2026 a push to main waited up to 90 minutes (median)
+for a runner, for shards of at most 18. So the number to keep down is a run's
+runner minutes. Every job also spends 40 seconds (Linux) to 90 (Windows)
+setting up, which more, shorter shards only add to.
 
-**Files at once.** A Linux shard runs four files at a time (`VITEST_WORKERS`,
-`OMB_VITEST_WORKERS` in `vite.config.ts`), one for each of the runner's vCPUs.
-Most of a shard's time is waiting on real servers and fake engines: one file at
-a time it took 16 minutes with the machine 70% idle, and four at a time 5.
-A Windows shard runs two files at a time: one at a time it took 9 to 14
-minutes and was the last job of every run that had one. macOS shards, and
-every local run, still run one file at a time. So
-that files side by side never share a port, each worker picks from its own
+**Files at once.** A Linux or Windows shard runs four files at a time
+(`VITEST_WORKERS`, `OMB_VITEST_WORKERS` in `vite.config.ts`), one for each of
+the runner's vCPUs. macOS shards, and every local run, run one file at a time.
+So that files side by side never share a port, each worker picks from its own
 (`server/testing/worker-port.ts`); a test that picks a port some other way can
 meet another file's. Files share the runner's CPU, so test and hook
 timeouts double there, as on Windows (`server/testing/host-timeout.ts`).
+
+**One server bundle.** More than 500 test files start a real server, and
+loading its thousand source files was half the processor time of each start,
+on runners whose processor is the limit. The shards set
+`OMB_TEST_SERVER_BUNDLE=1`: `server/testing/build-server-bundle.ts` bundles the
+server once per run, as the app's is bundled, and
+`server/testing/server-bundle.ts` starts that bundle wherever a test starts
+`server/index.ts`. The bundle still answers that it runs from its sources, so
+it is a development server as before, and it lives in a folder nothing
+packages. A server started with a hook that rewrites one of its modules, or
+with a prelude that imports one, runs from the sources. So does every server
+of a run without the variable, which is what a local run wants: its stack
+traces name the source files.
+
+**Temp folder on Windows.** Tests write many small files and flush databases.
+A flush takes about 3 ms on a Windows runner's `C:`, where its temp folder is,
+and 0.2 ms on `D:`, so the job moves the temp folder there and keeps the short
+(8.3) form of its path, which product code has to cope with.
 
 **Which files run where.** Linux runs every file. Most e2e files drive
 OMB's own logic through a real server and fake engines, which is the same on
@@ -219,23 +233,25 @@ To reproduce a failing Vitest job locally:
    and Linux shard 3 do not contain the same files.
 3. Copy the expanded command from **Run tests**, including any file filters
    and the complete `--shard=n/count` fraction. Copy its `OMB_VITEST_E2E`,
-   `OMB_VITEST_SUBSET` and `OMB_VITEST_WORKERS` environment values too. On Boat, the static job
+   `OMB_VITEST_SUBSET`, `OMB_VITEST_WORKERS` and `OMB_TEST_SERVER_BUNDLE`
+   environment values too. On Boat, the static job
    contains each shard's output in a `vitest (ubuntu-latest, ...)` lane's
    log group; the lane uses the same matrix values.
 
-For example, a full Windows shard 3/8 uses PowerShell syntax:
+For example, a full Windows shard 3/4 uses PowerShell syntax:
 
 ```powershell
 $env:OMB_VITEST_E2E = "host"
 $env:OMB_VITEST_SUBSET = ""
-$env:OMB_VITEST_WORKERS = "2"
-pnpm exec vitest run --shard=3/8
+$env:OMB_VITEST_WORKERS = "4"
+$env:OMB_TEST_SERVER_BUNDLE = "1"
+pnpm exec vitest run --shard=3/4
 ```
 
 The full Linux shard 3/8 uses a POSIX shell:
 
 ```sh
-OMB_VITEST_E2E=all OMB_VITEST_SUBSET= OMB_VITEST_WORKERS=4 pnpm exec vitest run --shard=3/8
+OMB_VITEST_E2E=all OMB_VITEST_SUBSET= OMB_VITEST_WORKERS=4 OMB_TEST_SERVER_BUNDLE=1 pnpm exec vitest run --shard=3/8
 ```
 
 Docs and locale jobs select smaller file lists and have their own shard
@@ -397,7 +413,7 @@ checks its change selects. The static job reads the draft state and labels
 from GitHub when it runs, so a re-run after marking it ready sees it.
 
 To run every check a pull request can run (every job, the eight Linux and
-eight Windows shards) whatever it changes, a draft or not, add the `full-ci`
+four Windows shards) whatever it changes, a draft or not, add the `full-ci`
 label and re-run the CI workflow (or push). As with `windows`, adding the label
 alone starts nothing.
 

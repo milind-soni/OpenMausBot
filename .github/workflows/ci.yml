@@ -213,11 +213,10 @@ jobs:
     # manual runs, the release lane) all three. A pull request that
     # cannot affect a platform's results leaves it out, one that changes
     # only translations runs the locale tests alone, and one that changes only
-    # the renderer runs the renderer's tests in two shards. A pull request's
-    # Windows run is four shards of four files at once, and it leaves the slow
-    # e2e files its change does not reach to main (OMB_VITEST_SKIP,
-    # prDeferredE2e in scripts/ci-scope.mjs). On a Boat VM the static
-    # job runs the Linux entries itself. Linux runs every file;
+    # the renderer runs the renderer's tests in two shards. A pull request
+    # leaves the slow e2e files its change does not reach to main
+    # (OMB_VITEST_SKIP, prDeferredE2e in scripts/ci-scope.mjs). On a Boat VM
+    # the static job runs the Linux entries itself. Linux runs every file;
     # Windows and macOS run every file but the e2e files that test only OMB's
     # own logic (OMB_VITEST_E2E=host, scripts/testing/host-e2e.ts). The split
     # is deterministic, so a failure names the same shard on every run, and
@@ -234,12 +233,12 @@ jobs:
     # have here. Move to 26.04 once those suites pass with a real box.
     runs-on: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}
     # scripts/testing/duration-sequencer.ts splits each platform's files by
-    # their recorded seconds on that platform, about 6 minutes a Linux shard
-    # (four files at once); a Windows shard runs two files at once. The cap
-    # catches a hang, not normal suite growth; Windows runners are about 1.45x
-    # slower and vary more. A macOS shard runs one file at a time and took 24 to
-    # 30 minutes in December 2026, so its cap is 40; more shards would wait,
-    # since the account runs five macOS jobs at a time.
+    # their recorded seconds on that platform; a Linux or Windows shard runs
+    # four files at once. The cap catches a hang, not normal suite growth;
+    # Windows runners are about 1.45x slower and vary more. A macOS shard runs
+    # one file at a time and took 24 to 30 minutes in December 2026, so its cap
+    # is 40; more shards would wait, since the account runs five macOS jobs at
+    # a time.
     timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 25 || matrix.os == 'macos-latest' && 40 || 30 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -254,6 +253,16 @@ jobs:
         # before Vitest starts so a cold download cannot consume the fixture
         # timeout.
         run: node --input-type=commonjs -e "require('electron')"
+      - name: Temp folder on the fast drive
+        # Tests write many small files and flush databases in the temp folder. On a Windows runner a flush takes about
+        # 3 ms on C:, where that folder is, and 0.2 ms on D:. Its path keeps the short (8.3) form the runner's own has,
+        # which product code has to cope with; a runner that makes no short name keeps its own folder.
+        if: matrix.os == 'windows-latest'
+        run: |
+          fsutil 8dot3name set $env:RUNNER_TEMP.Substring(0, 2) 0
+          $folder = New-Item -ItemType Directory "$env:RUNNER_TEMP\omb test temp"
+          $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($folder.FullName).ShortPath
+          if ($short -match '~') { "TEMP=$short", "TMP=$short" >> $env:GITHUB_ENV } else { "::warning::No short name for $folder" }
       - name: Run tests
         # The github-actions reporter turns each failure into an annotation
         # on the PR, so the failing test and its assertion are readable
@@ -266,6 +275,8 @@ jobs:
           OMB_VITEST_SUBSET: ${{ matrix.files }}
           OMB_VITEST_SKIP: ${{ matrix.skip }}
           OMB_VITEST_WORKERS: ${{ matrix.workers }}
+          # Servers that tests start run from one bundle, not from a thousand source files each (server/testing/server-bundle.ts).
+          OMB_TEST_SERVER_BUNDLE: "1"
         run: pnpm exec vitest run ${{ matrix.files }} --shard=${{ matrix.shard }}/${{ matrix.shards }} --reporter=default --reporter=github-actions
       - name: Report flaky tests that needed a retry
         # Known flakes (scripts/testing/ci-retry-list.json) get two retries in
