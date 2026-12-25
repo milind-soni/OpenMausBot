@@ -120,7 +120,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
       }
       if (path === "/api/app-triggers/events" && method === "GET") {
         const bot = deps.store.bot(url.searchParams.get("botId") ?? "");
-        if (!bot) return json(res, 404, { error: "no such bot" });
+        if (!bot || !deps.visibleBot(auth, bot.id)) return json(res, 404, { error: "no such bot" });
         return json(res, 200, await catalog(bot));
       }
       if (path === "/api/app-triggers/sync" && method === "POST") {
@@ -130,7 +130,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
       if (path === "/api/app-triggers" && method === "POST") {
         const body = (await readBody(req)) as Record<string, unknown>;
         const bot = deps.store.bot(typeof body.botId === "string" ? body.botId : "");
-        if (!bot) return json(res, 404, { error: "no such bot" });
+        if (!bot || !deps.visibleBot(auth, bot.id)) return json(res, 404, { error: "no such bot" });
         const app = typeof body.app === "string" ? body.app.trim().toLowerCase() : "";
         if (!botMayWatchApp(bot, app)) return json(res, 403, { error: `${bot.name} has not been given access to ${appLabel(app)}. Allow it in the bot's Access settings first.` });
         const trigger = await manager.create({
@@ -147,6 +147,9 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
       const match = path.match(/^\/api\/app-triggers\/([\w-]+)(?:\/(test))?$/);
       if (!match) return PASS;
       const id = match[1]!;
+      // An automation of a bot this viewer cannot see answers as one that does not exist.
+      const owned = manager.get(id);
+      if (owned && !deps.visibleBot(auth, owned.botId)) return json(res, 404, { error: "no such automation" });
       if (match[2] === "test" && method === "POST") {
         const result = await manager.runNow(id);
         return result ? json(res, 202, result) : json(res, 404, { error: "no such automation" });
