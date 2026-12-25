@@ -15582,6 +15582,7 @@
   "teamApps.github.open": "Copy and open GitHub",
   "teamApps.github.code": "GitHub for code",
   "teamApps.needsKey": "Ask an admin to finish setting up apps.",
+  "teamApps.removeFailed": "That did not go through.",
   "teamAutomations.sends": "When {source} sends something",
   "teamAutomations.failed": "Last run failed",
   "teamAutomations.missed": "Last run was missed",
