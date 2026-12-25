@@ -129,7 +129,7 @@ export function ChatMenu({ bot, messages, avatar, shared }: {
   // Someone who may only look at the bot, with nowhere else to go, has one thing to press: the pill does it.
   const lone = own.length === 0 && !sharedChat && actions.length === 1 ? actions[0] : undefined;
 
-  const press = useMenuPress(() => (lone ? lone.onSelect() : setOpen((was) => !was)), { focusesMenu: !lone, open });
+  const press = useMenuPress(() => (lone ? lone.onSelect() : open ? close() : setOpen(true)), { focusesMenu: !lone, open });
   const close = () => {
     // A title being renamed is saved by its blur, which never comes once the field is gone.
     if (document.activeElement instanceof HTMLInputElement && sheet.current?.contains(document.activeElement)) document.activeElement.blur();
@@ -191,7 +191,7 @@ export function ChatMenu({ bot, messages, avatar, shared }: {
         {shared && <span className="shrink-0 text-ink-tertiary">{t("task.sharedChat")}</span>}
       </button>
       {motion.shown && createPortal(
-        <div ref={sheet} id={menuId} role="menu" tabIndex={-1} data-look="menu" data-chat-menu="" aria-label={label} onKeyDown={onKeyDown}
+        <div ref={sheet} id={menuId} role="menu" tabIndex={-1} data-look="menu" data-quiet-focus="" data-chat-menu="" aria-label={label} onKeyDown={onKeyDown}
           className={cn("fixed z-[60] outline-none w-[min(280px,calc(100vw-16px))] origin-top", MENU_SHEET, motion.className)} {...motion.exitProps}>
           {(own.length > 0 || sharedChat) && <>
             <div role="group" className="flex flex-col gap-1" {...longPress}>
