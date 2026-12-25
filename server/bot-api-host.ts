@@ -45,8 +45,7 @@ const BOT_API_IMAGE_LIMIT = 5 * 1024 * 1024;
 const PUBLIC_PATH = /^\/hooks\/api\/bots\/([\w-]{1,128})\/messages$/;
 const APP_PATH = /^\/api\/bots\/([\w-]{1,128})\/bot-api(?:\/(new-key|acts-as-owner|platform))?$/;
 
-/** `reopen`: whichever of resume, recover or rotate the installation needs to work again. */
-const INSTALLATION_CHANGE = z.strictObject({ action: z.enum(["enable", "rotate", "disable", "recover", "pause", "resume", "reopen"]),
+const INSTALLATION_CHANGE = z.strictObject({ action: z.enum(["enable", "rotate", "disable", "recover", "pause", "resume"]),
   tenant: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional() });
 
 const callSchema = z.object({
@@ -406,11 +405,6 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     return userMessage;
   }
 
-  function platformReady(botId: string) {
-    if (pendingFor(botId) >= BOT_API_MAX_PENDING) refuse(409, "busy");
-    if (!manager.admit(botId)) refuse(429, "rate_limited");
-  }
-
   function inspectPlatform(botId: string, thread: string, messageId: string): ReturnType<PlatformDeps["inspect"]> {
     const task = deps.store.taskByThread(botId, thread);
     if (!task?.botApiPlatform || task.botApiAsOwner) return { status: "failed" };
@@ -430,7 +424,10 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       return !!left && !!right && sameAudience(audienceOf(left), audienceOf(right));
     },
     available: botId => included() && !!deps.store.bot(botId) && deps.canConfine(botId),
-    ready: platformReady,
+    ready(botId) {
+      if (pendingFor(botId) >= BOT_API_MAX_PENDING) refuse(409, "busy");
+      if (!manager.admit(botId)) refuse(429, "rate_limited");
+    },
     async dispatch(botId, message, thread, bind) {
       try {
         const answer = await runCall(botId, { message, thread, wait: 0 }, () => {}, false, bind);
@@ -619,8 +616,8 @@ export function createBotApiHost(deps: BotApiHostDeps) {
   };
 
   /** One change to a bot's tenant installation, answered as the installation route answers it. The caller has settled who
-   * asks and from where (platform/app-admin.ts). */
-  function installation(auth: RequestAuth, botId: string, body: unknown): { status: number; body: Record<string, unknown> } {
+   * asks and from where (platform/app-admin.ts). `evenHeld`: `disable` also ends an installation on hold. */
+  function installation(auth: RequestAuth, botId: string, body: unknown, evenHeld = false): { status: number; body: Record<string, unknown> } {
     const bot = deps.store.bot(botId);
     if (!bot) return { status: 404, body: { error: "no such bot" } };
     const parsed = INSTALLATION_CHANGE.safeParse(body);
@@ -631,9 +628,8 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (!ends && !deps.canConfine(botId)) return { status: 403, body: { error: "unavailable", message: CANNOT_CONFINE } };
     try {
       const result = action === "pause" || action === "resume" ? platform.pause(botId, action === "pause", tenant)
-        : action === "reopen" ? platform.reopen(botId, minter(auth), tenant ?? refuse(400, "invalid_request"))
-          : platform.configure(botId, action, minter(auth), tenant);
-      deps.record?.(auth, { category: "bot-api", action: "bot-api.platform." + (action === "reopen" ? "resume" : action), target: { kind: "bot", id: bot.id, name: bot.name } });
+        : platform.configure(botId, action, minter(auth), tenant, evenHeld);
+      deps.record?.(auth, { category: "bot-api", action: "bot-api.platform." + action, target: { kind: "bot", id: bot.id, name: bot.name } });
       const endpoint = deps.hooksBaseUrl().replace(/\/+$/, "") + "/hooks/platform/v1/" + botId;
       return { status: 200, body: { ...result, endpoint } };
     } catch (error) {
@@ -642,9 +638,10 @@ export function createBotApiHost(deps: BotApiHostDeps) {
   }
 
   /** An admin's own message to a tenant's bot, answered the way the tenant's are: confined, as outside work, in a thread
-   * the app shows. It never enters the tenant's journal, so its backend does not see it and it is not counted. */
+   * the app shows. It never enters the tenant's journal, so its backend does not see it and it is not counted, and it takes
+   * none of the tenant's calls a minute: its caller has a limit of its own. */
   async function sendTest(auth: RequestAuth, botId: string, message: string): Promise<{ thread: string; messageId: string }> {
-    platformReady(botId);
+    if (pendingFor(botId) >= BOT_API_MAX_PENDING) refuse(409, "busy");
     let bound: { thread: string; messageId: string } | undefined;
     const bot = deps.store.bot(botId);
     if (bot) deps.record?.(auth, { category: "bot-api", action: "bot-api.platform.test", target: { kind: "bot", id: bot.id, name: bot.name } });

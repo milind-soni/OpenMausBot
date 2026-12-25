@@ -42,6 +42,9 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
     ' installation TEXT NOT NULL, status TEXT NOT NULL, at INTEGER NOT NULL);' +
     'CREATE INDEX IF NOT EXISTS feed ON changes(installation,cursor);' +
     'CREATE INDEX IF NOT EXISTS by_run ON changes(runId);');
+  // For `activity` alone, and the first time it reads every run. Without it (a full disk, a file in use) the list is only slower.
+  try { db.exec(`CREATE INDEX IF NOT EXISTS answered ON runs(installation,updated,state,${KIND}) WHERE state IN ('completed','failed')`); }
+  catch { console.error("Could not index the platform journal"); }
 
   function commit(write: () => void) {
     db.exec("BEGIN IMMEDIATE");
@@ -96,9 +99,8 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       return { counts, total, pending, failedLastHour: Number(failed?.n), oldestApprovedMs: age("approved"), oldestExecutingMs: age("executing") };
     },
     /** What each installation did since `since`: its latest change, the chat runs answered and failed, and whether a step is
-     * executing. Counted from indexes alone, never the runs' text. The counting index is made the first time it is asked for. */
+     * executing. Counted from indexes alone, never the runs' text. */
     activity(since: number) {
-      db.exec(`CREATE INDEX IF NOT EXISTS answered ON runs(installation,updated,state,${KIND}) WHERE state IN ('completed','failed')`);
       const counted = db.prepare(`SELECT state,count(*) n FROM runs WHERE installation=? AND updated>=? AND state IN ('completed','failed') AND ${KIND}='message' GROUP BY state`);
       const latest = db.prepare("SELECT max(updated) at FROM runs WHERE installation=?");
       const executing = db.prepare("SELECT 1 FROM runs WHERE installation=? AND state='executing' LIMIT 1");
