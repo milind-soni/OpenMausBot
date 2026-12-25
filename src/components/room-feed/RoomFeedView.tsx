@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { t } from "@/lib/i18n";
 import { catchUpOldMarks, openFeedThread } from "@/lib/room-feed";
-import { simpleRoomHeader } from "@/lib/room-panel";
+import { closeRoomPanel, simpleRoomHeader } from "@/lib/room-panel";
 import { foldClosedRuns, unfoldStep } from "@/lib/room-thread-close";
 import { useComposerDockPad } from "@/lib/composer-dock";
 import { api, type Bot, type Group } from "@/state/store";
@@ -54,6 +54,7 @@ export function RoomFeedView({ group }: { group: Group }) {
   const notice = useStoreSelector((state) => state.notice);
   const openThread = useStoreSelector((state) => (state.forkPanel?.kind === "group" && state.forkPanel.ownerId === group.id ? state.forkPanel.threadId : null));
   const advanced = useAdvancedMode(), shell = useTeamShell(), viewer = useSpeakerViewer(), admin = useTeamPeople()?.admin === true;
+  useEffect(() => { if (shell && openThread) closeRoomPanel(); }, [shell, openThread]);
   const [deleting, setDeleting] = useState<string | null>(null);
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const simpleHeader = simpleRoomHeader({ advanced, remoteClient, group });

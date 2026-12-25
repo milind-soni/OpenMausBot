@@ -74,7 +74,7 @@ describe("a conversation with a teammate", () => {
   });
   it("opens the first time with one sentence", async () => {
     await draw();
-    expect(q("[data-direct-empty]")!.textContent).toBe("Say hello to Bob Chen. Only the two of you can read this.");
+    expect(q("[data-direct-empty]")!.textContent).toBe("Say hello to Bob Chen. Only you two can see this in the app.");
   });
   it("counts as read in the list the moment it is on screen", async () => {
     setDirectChats([{ email: bob.email, at: 1, unread: true, preview: "hi" } as never]);

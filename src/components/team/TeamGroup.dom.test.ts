@@ -93,6 +93,17 @@ describe("a group's one conversation", () => {
 });
 
 describe("a group's feed", () => {
+  it("shows its panel or its replies, whichever was opened last", async () => {
+    const replies = { forkPanel: { kind: "group", ownerId: "room", threadId: "a", messages: [], activeLeafId: null, loading: false, loadId: "", loadFailed: false } };
+    summaries = [summary("a")];
+    const view = createElement(RoomFeedView, { group: room({ tasks: [{ threadId: "a", title: "a", createdAt: 1 } as GroupTask] }) });
+    await show(view);
+    await act(async () => q("[data-group-pill]")!.click());
+    expect(dispatch).toHaveBeenCalledWith({ type: "closeForkPanel" });
+    expect(q("[data-group-pill]")!.getAttribute("aria-expanded")).toBe("true");
+    await show(view, replies);
+    expect(q("[data-group-pill]")!.getAttribute("aria-expanded")).toBe("false");
+  });
   it("names a run once, and starts over after replies", () => {
     const row = (name: string, extra = {}) => ({ threadId: name, speaker: { person: { id: name, name } }, text: "", at: NOW, replies: 0, lastReplyAt: null, repliers: [], mark: null, working: false, workingBotId: null, ...extra }) as never;
     const lines = feedLines([row("Dan"), row("Dan", { replies: 1 }), row("Dan"), row("Ada"), row("p_me", { speaker: { person: { id: "p_me", name: "Me" } } })], "p_me", bots);
