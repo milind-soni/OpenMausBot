@@ -9,7 +9,7 @@ import { api, type Bot } from "@/state/store";
 import { openTeamSheet } from "@/lib/team-sheets";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { ownerChanged, type TeamPeople, type TeamPerson } from "@/state/team-people";
-import { accessOfBot, saveAccess, withPerson } from "../bot-access/access";
+import { changeAccess } from "../bot-access/access";
 import { choiceItem, FixedLevel, LEVEL, LevelMenu, SHEET_ROW } from "../bot-access/ShareControls";
 import { useBotSharing } from "../bot-access/use-bot-sharing";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
@@ -42,7 +42,7 @@ export function TeamPersonSheet({ person, team, onClose }: { person: TeamPerson;
 
   const add = (bot: Bot) => {
     setFailure(null);
-    void saveAccess(bot.id, withPerson(accessOfBot(bot), person.email, "chat")).then((saved) => dispatch({ type: "botPatched", bot: saved }), (cause) => setFailure(failureOf(cause, t("share.failed"), () => add(bot))));
+    void changeAccess(bot.id, { people: { [person.email]: "chat" } }).then((saved) => dispatch({ type: "botPatched", bot: saved }), (cause) => setFailure(failureOf(cause, t("share.failed"), () => add(bot))));
   };
   const website = teamAdminPage(place), owner = team.me?.role === "owner";
   const remove = website && !you && (owner || !admin) ? `${website}/people` : null;

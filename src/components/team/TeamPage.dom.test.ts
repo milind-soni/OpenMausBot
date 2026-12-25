@@ -87,7 +87,6 @@ beforeEach(() => {
     "GET /api/usage": usage(),
     "PATCH /api/usage/caps": (body: { server?: object }) => ({ ...caps(), ...body, server: { ...caps().server, ...body.server } }),
     "GET /api/admin-activity": { entries: [] },
-    ...Object.fromEntries(BOTS.map((each) => [`PUT /api/bots/${each.id}/access`, (access: unknown) => ({ bot: { ...each, access } })])),
     ...Object.fromEntries(BOTS.map((each) => [`PATCH /api/bots/${each.id}/access`, (change: BotAccessChange) => ({ bot: { ...each, access: changedAccess(each.access!, change) } })])),
     "PUT /api/team/reports-to": { bots: [{ ...BOTS[1], reportsTo: DAN.email }] },
   } });
@@ -172,7 +171,7 @@ it("adds a bot for a person by name", async () => {
   await press(button("Add a bot"));
   expect(choices()).toEqual(["inbox", "payroll"]);
   await press(item("payroll")!);
-  expect(writes()).toEqual([{ method: "PUT", path: "/api/bots/payroll/access", body: { everyone: "none", people: { [CARA.email]: "edit", [BOB.email]: "view", [DAN.email]: "chat" } } }]);
+  expect(writes()).toEqual([{ method: "PATCH", path: "/api/bots/payroll/access", body: { people: { [DAN.email]: "chat" } } }]);
   expect(one('[data-team-person-bot="payroll"]')).not.toBeNull();
 });
 
