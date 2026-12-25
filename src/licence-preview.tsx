@@ -1,7 +1,7 @@
 // Dev-only: the real Settings window of a self-hosted server, as its admin sees it, served at /licence-preview.html; not in
 // the packaged app. Every request is answered here, so it needs no server.
 // ?state=connected|pasted|env|kept|renewed|grace|graceover|lapsed|over|domains|waiting|never|unlicensed
-//   |sdk|sdkfull|sdkfailing|sdkrefused|sdklapsed|sdkfree&page=overview|people|customers&customers=some|empty|locked|full|free|stopfails&skin=midnight|daylight&lang=pt-br
+//   |sdk|sdkfull|sdkfailing|sdkrefused|sdklapsed|sdkfree&page=overview|people|customers&customers=some|empty|locked|http|origin|full|free|twins|names|stopfails&skin=midnight|daylight&lang=pt-br
 // `never`: a free server install that never had a licence (no card, as before the card existed). `waiting`: connected to
 // MausBot, no licence yet. `unlicensed`: a server from before the card, or a desktop.
 import { StrictMode, useEffect } from "react";
@@ -51,15 +51,20 @@ const BOTS = [["piper", "Piper", "blue"], ["alma", "Alma", "orange"], ["otto", "
 const customerBot = (at: number, over: object = {}) => ({ botId: BOTS[at]!.id, name: BOTS[at]!.name, state: "on", answers: 0, failures: 0, waiting: 0, ...over });
 const CUSTOMERS = [
   { id: "east", bots: [customerBot(4, { state: "hold", blocked: "recovery_required" })] },
-  { id: "harbour-4021", bots: [customerBot(1, { state: "off", answers: 6, lastActivityAt: Date.now() - 50 * HOUR })] },
+  { id: "harbour-4021", bots: [customerBot(1, { state: "off", paused: true, answers: 6, lastActivityAt: Date.now() - 50 * HOUR })] },
   { id: "north", bots: [customerBot(0, { answers: 128, failures: 2, lastFailure: "provider_limit", lastActivityAt: Date.now() - 600_000 }), customerBot(2, { answers: 41, waiting: 1, lastActivityAt: Date.now() - 2 * HOUR })] },
   { id: null, bots: [customerBot(3, { answers: 3, lastActivityAt: Date.now() - 80 * HOUR })] },
 ];
 const shownCustomers = params.get("customers") ?? "some";
+/** Two customers whose IDs differ only in capital letters. */
+const TWINS = [{ id: "acme", bots: [customerBot(1, { answers: 12, lastActivityAt: Date.now() - 3 * HOUR })] }, { id: "Acme", bots: [customerBot(2, { answers: 57, lastActivityAt: Date.now() - HOUR })] }];
+/** Names a customer could have chosen to look like something else: markup, and marks that turn the words around them. */
+const NAMES = [{ id: "north", bots: [customerBot(0, { name: "<b>Piper</b>", answers: 9 }), customerBot(1, { name: "\u202eAlma\u202c", answers: 4 }), customerBot(2, { name: "\u05d0\u05dc\u05de\u05d4", answers: 2 })] }];
+const LOCKS: Record<string, string> = { locked: "confirm_on_server", http: "https_required", origin: "admin_origin_required" };
 const VIEW = {
-  shown: true, locked: shownCustomers === "locked" ? "confirm_on_server" : null, command: "openmausbot pair", licensed: shownCustomers !== "free", engines: ["claude", "openai"], backupAt: Date.now() - 5 * HOUR,
-  used: shownCustomers === "empty" ? 0 : shownCustomers === "full" ? 25 : shownCustomers === "free" ? 1 : 3, limit: shownCustomers === "free" ? 1 : 25,
-  customers: shownCustomers === "empty" ? [] : shownCustomers === "free" ? [CUSTOMERS[1]] : CUSTOMERS,
+  shown: true, locked: LOCKS[shownCustomers] ?? null, ...(shownCustomers === "origin" ? { adminOrigin: "https://admin.acme.example" } : {}), ...(shownCustomers === "http" ? {} : { command: "openmausbot pair" }), licensed: shownCustomers !== "free", engines: ["claude", "openai"], backupAt: Date.now() - 5 * HOUR,
+  used: ({ empty: 0, full: 25, free: 1, names: 1, twins: 5 } as Record<string, number>)[shownCustomers] ?? 3, limit: shownCustomers === "free" ? 1 : 25,
+  customers: shownCustomers === "empty" ? [] : shownCustomers === "free" ? [CUSTOMERS[1]] : shownCustomers === "names" ? NAMES : shownCustomers === "twins" ? [...TWINS, ...CUSTOMERS] : CUSTOMERS,
 };
 const KEYS = (tenant: string) => ({ botId: "piper", id: "11111111-2222-4333-8444-555555555555", tenant, endpoint: "https://bots.acme.example/hooks/platform/v1/piper", key: "omp_example-key", workerKey: "omw_example-key", monitorKey: "ommon_example-key" });
 const instance = (instanceId: string, displayName: string, models: string[], snapshot: object) => ({
@@ -71,7 +76,8 @@ function changed(path: string, body: Record<string, string>): unknown {
   const id = body.customer!;
   if (path === "/api/customers") return { keys: [KEYS(id)], failed: [], view: { ...VIEW, used: VIEW.used + 1, customers: [...VIEW.customers, { id, bots: [customerBot(0, { name: body.name })] }] } };
   const stays = shownCustomers === "stopfails" ? "otto" : "";
-  return { keys: body.action === "keys" ? [KEYS(id)] : [], failed: stays ? [{ botId: stays, error: "busy" }] : [], view: { ...VIEW, customers: VIEW.customers.flatMap((one) => one?.id !== id ? [one] : body.action === "remove" ? [] : [{ ...one, bots: one.bots.map((bot) => ({ ...bot, state: body.action === "pause" && bot.botId !== stays ? "off" : "on" })) }]) } };
+  const renewed = body.action === "keys" || body.action === "resume" && VIEW.customers.some((one) => one?.id === id && one.bots.some((bot) => bot.state === "hold"));
+  return { keys: renewed ? [KEYS(id)] : [], failed: stays ? [{ botId: stays, error: "busy" }] : [], view: { ...VIEW, customers: VIEW.customers.flatMap((one) => one?.id !== id ? [one] : body.action === "remove" ? [] : [{ ...one, bots: one.bots.map((bot) => body.action === "keys" ? bot : body.action === "pause" && bot.botId !== stays ? { ...bot, state: "off", paused: true } : { ...bot, state: "on", paused: undefined, blocked: undefined }) }]) } };
 }
 const PEOPLE = ["maya@acme.example", "sam@acme.example", "lee@acme.example", "noor@acme.example", "ravi@acme.example"];
 

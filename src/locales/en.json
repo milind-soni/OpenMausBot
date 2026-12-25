@@ -1789,6 +1789,7 @@
   "customers.failure.model": "The AI doesn't have this bot's model. Choose another one for the bot.",
   "customers.failure.limit": "A usage or spending limit was reached.",
   "customers.failure.timeout": "The AI took too long to answer.",
+  "customers.failure.busy": "The bot was too busy to answer within two minutes.",
   "customers.failure.internal": "Something went wrong on the server. Its log says more.",
   "customers.test.title": "Test message",
   "customers.test.hello": "Hello, what can you help me with?",

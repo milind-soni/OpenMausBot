@@ -65,7 +65,7 @@ export function activityLine(bots: readonly CustomerBot[], now = Date.now()): st
 
 const FAILURES: Record<string, LocaleKey> = {
   engine_auth: "customers.failure.auth", engine_missing: "customers.failure.missing", model_unknown: "customers.failure.model",
-  provider_limit: "customers.failure.limit", timeout: "customers.failure.timeout",
+  provider_limit: "customers.failure.limit", spend_cap: "customers.failure.limit", timeout: "customers.failure.timeout", busy: "customers.failure.busy",
 };
 
 /** Why a chat failed: a RunFailure code of the SDK in words. */

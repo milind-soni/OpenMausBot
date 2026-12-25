@@ -1619,6 +1619,7 @@
   "customers.failure.model": "A IA não tem o modelo deste bot. Escolha outro para o bot.",
   "customers.failure.limit": "Um limite de uso ou de gasto foi atingido.",
   "customers.failure.timeout": "A IA demorou demais para responder.",
+  "customers.failure.busy": "O bot estava ocupado demais para responder em dois minutos.",
   "customers.failure.internal": "Algo deu errado no servidor. O log dele diz mais.",
   "customers.test.title": "Mensagem de teste",
   "customers.test.hello": "Olá, em que você pode me ajudar?",

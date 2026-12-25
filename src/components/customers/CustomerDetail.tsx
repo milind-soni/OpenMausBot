@@ -38,7 +38,7 @@ function Ask({ customer, title, action, danger = false, busy, error, onClose, on
       <div className="flex flex-col gap-2 text-[13px] leading-[18px] text-ink-secondary">{children}</div>
       <form id={form} onSubmit={(event) => { event.preventDefault(); if (!busy && typed === customer) onConfirm(); }}>
         <SettingsField label={t("customers.confirm.type", { customer })} hint={typed !== customer && typed.toLowerCase() === customer.toLowerCase() ? t("customers.confirm.capitals") : undefined}>
-          <input className={SETTINGS_INPUT} value={text} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} disabled={busy} onChange={(event) => setText(event.target.value)} />
+          <input data-customer-typed="" className={SETTINGS_INPUT} value={text} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} disabled={busy} onChange={(event) => setText(event.target.value)} />
         </SettingsField>
       </form>
       {error && <p role="alert" className="text-[13px] leading-[18px] text-danger">{error}</p>}
@@ -140,7 +140,7 @@ export function CustomerDetail({ customer, twin, locked, onChanged }: { customer
   const dialog = { customer: id, busy, error, onClose: () => { setAsking(null); setError(null); } };
 
   return <>
-    {twin && <p data-customer-twin="" className="text-[13px] leading-[18px] text-ink-secondary">{t("customers.twin", { other: twin })}</p>}
+    {twin && <p data-customer-twin="" className="px-4 text-[13px] leading-[18px] text-ink-secondary">{t("customers.twin", { other: twin })}</p>}
     <SettingsGroup label={t(bots.length === 1 ? "customers.bot.one" : "customers.bot.many")} block="customer-bots">
       <SettingsRows icons>
         {bots.map((bot) => {
