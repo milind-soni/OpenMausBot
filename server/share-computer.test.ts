@@ -182,6 +182,36 @@ describe("the home network listener", () => {
     await expect(ask(port, `127.0.0.1:${port}`)).rejects.toThrow();
   });
 
+  it("logs an error once while it lasts, and again when it changes or returns after a recovery", async () => {
+    const port = await free();
+    const away = "this computer isn't on that home network now";
+    // TEST-NET-1 (RFC 5737): no computer has this address, so listening on it always fails.
+    const unbindable = "192.0.2.1";
+    const lines: string[] = [];
+    let here: string[] = [];
+    share = createLanShare({
+      port, wanted: () => ["127.0.0.1", unbindable], addresses: () => here, attach: (_server: Server) => {},
+      handle: async (_req, res) => { res.end(); }, log: (line) => lines.push(line),
+    });
+    const syncs = async (addresses: string[]) => {
+      here = addresses;
+      lines.length = 0;
+      for (let i = 0; i < 3; i++) await share!.sync();
+      return [...lines];
+    };
+    await share.start();
+    expect(lines).toEqual([`home network: ${away}`]);
+    expect(await syncs([])).toEqual([]);
+    expect(share.state().error).toBe(away);
+    const refused = `could not listen on the home network (${unbindable}: EADDRNOTAVAIL)`;
+    expect(await syncs([unbindable])).toEqual([`home network: ${refused}`]);
+    expect(share.state().error).toBe(refused);
+    expect(await syncs(["127.0.0.1"])).toEqual([`home network: listening on 127.0.0.1:${port}`]);
+    expect(share.state().error).toBeNull();
+    expect(await syncs([])).toEqual([`home network: ${away}`]);
+    expect(share.state().error).toBe(away);
+  });
+
   it("gives a request from another device on the home network no owner trust, whatever Host it sends", () => {
     for (const host of ["192.168.1.23:8799", "127.0.0.1:8799", "localhost:8799"]) {
       const req = { method: "GET", url: "/api/config", headers: { host }, socket: { remoteAddress: "192.168.1.30", remoteFamily: "IPv4" } } as unknown as IncomingMessage;

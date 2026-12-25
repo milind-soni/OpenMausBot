@@ -8,12 +8,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { readAcpImageBlocks, withoutReplayImages } from "./image-input.ts";
 import { join } from "node:path";
-import { answerClientFileRequest } from "./client-file-request.ts"; import { loadUntilReplayQuiet } from "./load-replay.ts";
+import { acpClientFileCapabilities, answerClientFileRequest, type AcpClientFileSystem } from "./client-file-request.ts"; import { loadUntilReplayQuiet } from "./load-replay.ts";
 import { createHash } from "node:crypto";
 
 import { PROVIDER_CREDENTIAL_ENV, stripControlPlaneEnv, stripCredentialEnv, WORKSPACE_CREDENTIAL_ENV } from "../../config.ts";
 import { openStartupModelCatalog, startupRefreshNow } from "../../startup-model-catalog.ts";
-import { acpModelCatalog, type CatalogContext } from "./model-catalog.ts";
+import { acpModelCatalog, type CatalogContext } from "./model-catalog.ts"; import { createTargetedModelVariantDiscovery, type AcpModelVariantResolver } from "./targeted-model-variant-discovery.ts";
 import { acpDiscoveryProblem } from "./custom-model-catalog.ts";
 import { skipSubscriptionAuthForLocalInject } from "../local-inject.ts";
 import { DeviceAuthController, deviceAuthInstanceSurface, type DeviceSignIn } from "../device-auth.ts";
@@ -118,7 +118,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
     environment: Record<string, string | undefined>,
     config: AcpConfig,
     instanceId: string, fresh?: boolean, allowEnv?: readonly string[],
-  ): ModelCatalog | Promise<ModelCatalog>;
+  ): ModelCatalog | Promise<ModelCatalog>; resolveModelVariants?: AcpModelVariantResolver<AcpConfig>;
   /** Some managed agents are not probed at app startup; their Refresh is the only lookup. */
   resolveModelsOnCreate?: boolean;
   /** Lifetime of the account whose last-good models may stand in for a failed read. */
@@ -202,13 +202,13 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
    * instead of about 450 MB a process), up to SHARED_SESSIONS_MAX. */
   shareProcess?: boolean; /** mistral-vibe 3.1.2 loads its live session as a second open copy, and both stream every reply. */ closeBeforeLiveLoad?: boolean;
   /** Route workspace file access through ACP so edits retain approval cards. */
-  clientFileSystem?: boolean;
+  clientFileSystem?: AcpClientFileSystem;
   /** Additional server-owned directories this turn may read; writes remain confined to cwd. */
   clientReadRoots?(turn: SendTurnInput, where: { instanceId: string; sessionId: string | null }): readonly string[]; /** Images (base64) a finished call of the engine's own media tool made, which its update names but does not carry as an image block. */ toolMedia?(update: { rawOutput?: unknown; content?: unknown }, where: { env: Record<string, string | undefined>; cwd: string }): string[];
   /** Sent as `clientCapabilities._meta` on initialize, where agents read vendor capabilities. */
   clientCapabilitiesMeta?: Record<string, unknown>;
   /** Made once per process: rewrites a session/update before the turn reads it, or drops it by returning null; `calls` is this session's tool-call record, shared with permissionRequest. */
-  updateFilter?(calls: Map<string, Record<string, any>>): (update: Record<string, any>) => Record<string, any> | null; /** Rewrites a session/request_permission's params (its options and tool call) before the card is built, with the tool calls this session's filter recorded. */ permissionRequest?(params: Record<string, any>, calls: ReadonlyMap<string, Record<string, any>>): Record<string, any>;
+  updateFilter?(calls: Map<string, Record<string, any>>): (update: Record<string, any>, sessionId?: string) => Record<string, any> | null; trackFilteredTools?: boolean; /** Rewrites a session/request_permission's params (its options and tool call) before the card is built, with the tool calls this session's filter recorded. */ permissionRequest?(params: Record<string, any>, calls: ReadonlyMap<string, Record<string, any>>): Record<string, any>;
   /** OpenMausBot's own MCP servers as this server's endpoints, no process each: always, or in each session whose agent's `initialize` says it reaches MCP servers by URL. */
   ownMcpOverHttp?: boolean | "advertised"; /** Under `ownMcpOverHttp: "advertised"`, whether an agent whose `initialize` advertises no MCP transport reaches MCP servers by URL anyway. */ takesUnadvertisedHttpMcp?(init: unknown): boolean; /** The agent's budget in bytes for all of a session's MCP tool definitions, by its `initialize` answer: OpenMausBot's own servers share it out. */ sessionToolBudget?(init: unknown): number | undefined;
   /** How many tools the agent lists of its own beside the MCP servers', counted against a provider's tool limit. */
@@ -347,7 +347,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         startFromSaved: Boolean(support.resolveModels) && support.resolveModelsOnCreate === false,
         resolve: support.resolveModels && ((fresh, env = childEnv()) => support.resolveModels!(env, config, instanceId, fresh, spawnAllowEnv(input.environment, env, support.credentialEnv))),
         explain: (error) => acpDiscoveryProblem(error, support.classifyError) });
-      const refreshModels = (fresh?: boolean) => catalog.refresh(fresh);
+      const refreshModels = (fresh?: boolean) => catalog.refresh(fresh); const targetedVariants = createTargetedModelVariantDiscovery({ resolve: support.resolveModelVariants, environment: () => childEnv(), config, instanceId, catalog, agentDefault: support.selectModel?.agentDefault });
       let startupModelRefresh: Promise<void> | null = null, startupSaved = false;
       if (support.resolveModels && support.resolveModelsOnCreate !== false) {
         startupModelRefresh = (await openStartupModelCatalog({
@@ -547,7 +547,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         const handleServerRequest = (msg: any, current: AcpTurn) => {
           current.state.startupActivity = true; if (current.state.promptSent) current.acknowledge();
           if (msg.method === "fs/read_text_file" || msg.method === "fs/write_text_file") {
-            void answerClientFileRequest(msg, { send, cwd, enabled: support.clientFileSystem === true, readRoots: () => support.clientReadRoots?.(current.turn, { instanceId, sessionId: acp.sessionId }) });
+            void answerClientFileRequest(msg, { send, cwd, enabled: support.clientFileSystem, readRoots: () => support.clientReadRoots?.(current.turn, { instanceId, sessionId: acp.sessionId }) });
             return;
           }
           const question = questionRequestFor(support.questionRequests, msg.method);
@@ -691,7 +691,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             current.state.startupActivity = true; if (current.state.promptSent) { current.acknowledge(); clocks.get(current.turnId)?.firstUpdate(Date.now()); }
           }
           if (!current || !current.state.promptSent) return void (!current && support.backgroundWork?.wakes(p.update, Date.now() - (session.settledAt ?? 0)) && endBackground(threadId, session));
-          const u = filterUpdate ? filterUpdate(p.update ?? {}) : p.update ?? {};
+          const raw = p.update ?? {}; const u = filterUpdate ? filterUpdate(raw, typeof p.sessionId === "string" ? p.sessionId : undefined) : raw;
+          if (support.trackFilteredTools && (raw.sessionUpdate === "tool_call" || raw.sessionUpdate === "tool_call_update") && u?.sessionUpdate !== "tool_call" && u?.sessionUpdate !== "tool_call_update") { if (raw.sessionUpdate === "tool_call") current.flushAssistantText(); trackRunningTool(current, raw, raw.sessionUpdate === "tool_call" ? "pending" : undefined); if (raw.status === "completed" && (typeof raw.toolCallId !== "string" || !raw.toolCallId || !current.endedToolIds.has(raw.toolCallId))) { if (typeof raw.toolCallId === "string" && raw.toolCallId) current.endedToolIds.add(raw.toolCallId); trackToolEndShown(current.state); } }
           if (!u || (u.sessionUpdate === "agent_message_chunk" && typeof u.content?.text === "string" && current.steering?.swallow(u.content.text))) return;
           const finished = u.status === "completed" || u.status === "failed";
           const toolEnded = (itemId: string | undefined) => {
@@ -737,7 +738,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               break;
             }
             case "tool_call": {
-              current.flushAssistantText();
+              if (raw.sessionUpdate === "tool_call") current.flushAssistantText();
               trackRunningTool(current, u, "pending"); current.toolDetails.record(u, true);
               // ACP can send a tool_call already marked completed or failed (e.g. on a denied permission) with no
               // tool_call_update after it.
@@ -1070,10 +1071,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                     protocolVersion: 1, ...(support.initializeMeta ? { _meta: support.initializeMeta } : {}),
                     clientInfo: ACP_CLIENT_INFO,
                     clientCapabilities: {
-                      fs: {
-                        readTextFile: support.clientFileSystem === true,
-                        writeTextFile: support.clientFileSystem === true,
-                      },
+                      fs: acpClientFileCapabilities(support.clientFileSystem),
                       terminal: false,
                       ...(support.clientCapabilitiesMeta ? { _meta: support.clientCapabilitiesMeta } : {}),
                     },
@@ -1122,6 +1120,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               }
               const selectionParams = narrowsNativeTools(turn.toolScope)
                 ? support.toolScopeSessionParams!(turn, init, mcpServers.length > 0, { config: turnConfig, env, cwd }) : {};
+              const sessionMcp = support.mcpServersFromLaunch ? [] : acpSessionMcpServers(mcpServers, ownMcp, init, support.takesUnadvertisedHttpMcp, support.sessionToolBudget, { botId: turn.botId, selection: JSON.stringify(turn.toolScope) });
               let loaded = false;
               if (cursor && !brokenSessions.has(cursor) && !staleBearer && (!support.closeBeforeLiveLoad || liveSessionId !== cursor || await request("session/close", { sessionId: cursor }, 30_000).then(() => { session.sessionId = session.sessionKey = null; return true; }, () => false))) {
                 try {
@@ -1129,7 +1128,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                     link: session.acp, sessionId: cursor, quietMs: support.loadReplayQuietMs?.(turn), replayed: () => session.sessionConfigResult ?? {},
                     send: (receive) => request(
                       support.resumeMethod === "resume" ? "session/resume" : "session/load",
-                      { sessionId: cursor, cwd, mcpServers: support.mcpServersFromLaunch ? [] : acpSessionMcpServers(mcpServers, ownMcp, init, support.takesUnadvertisedHttpMcp, support.sessionToolBudget, { botId: turn.botId, selection: JSON.stringify(turn.toolScope) }), ...selectionParams, ...support.sessionSetupParams?.(init, heldSystem()) },
+                      { sessionId: cursor, cwd, mcpServers: sessionMcp, ...selectionParams, ...support.sessionSetupParams?.(init, heldSystem(), sessionMcp) },
                       support.sessionSetupTimeoutMs ?? LOAD_SESSION_TIMEOUT, receive),
                     receive: (result) => {
                       if (result) {
@@ -1172,7 +1171,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 promptTurn = { ...turn, text: recovery.text };
                 rebuiltFromReplay = recovery.replayed;
               }
-              await sessionNewRetried(() => request("session/new", { cwd, mcpServers: support.mcpServersFromLaunch ? [] : acpSessionMcpServers(mcpServers, ownMcp, init, support.takesUnadvertisedHttpMcp, support.sessionToolBudget, { botId: turn.botId, selection: JSON.stringify(turn.toolScope) }), ...selectionParams, ...support.sessionSetupParams?.(init, heldSystem()) }, support.sessionSetupTimeoutMs ?? NEW_SESSION_TIMEOUT, (result) => {
+              await sessionNewRetried(() => request("session/new", { cwd, mcpServers: sessionMcp, ...selectionParams, ...support.sessionSetupParams?.(init, heldSystem(), sessionMcp) }, support.sessionSetupTimeoutMs ?? NEW_SESSION_TIMEOUT, (result) => {
                 session.sessionId = typeof result?.sessionId === "string" ? result.sessionId : null;
                 session.sessionKey = liveSessionKey(sessionKey, heldSystem());
                 receiveModelVariants(result, true);
@@ -1461,7 +1460,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         },
         get modelsUnconfirmed() { return catalog.unconfirmed; },
         get modelsUnreadable() { return catalog.unreadable; },
-        refreshModels: support.resolveModels ? () => refreshModels(true) : undefined,
+        refreshModels: support.resolveModels ? () => refreshModels(true) : undefined, ...(targetedVariants.discover ? { discoverModelVariants: targetedVariants.discover } : {}),
         ...(startupModelRefresh ? { startupModelRefresh } : {}),
         ...(support.deviceSignIn && deviceSignIn ? deviceAuthInstanceSurface(deviceSignIn, support.deviceSignIn) : {}), ...(support.browserSignIn && browserSignIn ? acpBrowserAuthInstanceSurface(browserSignIn, support.browserSignIn) : {}), ...(support.readPlanUsage ? { readPlanUsage: () => { const env = childEnv(); return support.readPlanUsage!(env, config, instanceId, spawnAllowEnv(input.environment, env, support.credentialEnv)); } } : {}),
         snapshot,
@@ -1494,7 +1493,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           },
         },
         dispose: async () => {
-          disposing = true;
+          disposing = true; targetedVariants.dispose();
           const disposingSessions = Array.from(sessions), stoppingTurns = Array.from(active.values());
           for (const { stop } of stoppingTurns) stop();
           await deviceSignIn?.dispose(); await browserSignIn?.dispose();

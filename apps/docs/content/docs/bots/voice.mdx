@@ -1,0 +1,85 @@
+---
+title: Talk, call and point
+description: Dictate, listen, hold a live call, or point at your screen and ask.
+---
+
+You can speak to your bots instead of typing, hear them answer, and show them what you mean.
+
+## Speak a message
+
+Click the microphone in the message box, or press <Keys>⌘ D</Keys>, and talk. Your words appear as text. Click it again to stop, then send.
+
+This works in the desktop app. A Mac asks once for the microphone and for speech recognition. Linux has no speech recognition of its own, so it needs a Fish Audio or ElevenLabs key.
+
+## Hear an answer
+
+Press **Read this aloud** under any answer. The first time, pick a voice. The ones built into Mac and Windows are free. ElevenLabs, OpenAI, Gemini and others sound more natural and need your own key, in **Settings** → **AI** → **Other services** → **Voice and calls**.
+
+<Prompt to="Sigma" face="sigma">Send me this week’s sign-ups as a voice note. One minute, no more.</Prompt>
+
+## Call a bot
+
+Click the round button with sound bars, at the end of the message box. The bot works while you talk, and a clear yes or no answers its approvals. When you hang up, the chat keeps what you asked and what the bot did.
+
+Choose how calls go in the bot’s settings, under **Voice**:
+
+| Call mode | How it feels | What you need |
+|---|---|---|
+| **Take turns** | You talk, you pause, the bot answers. | The desktop app, and a voice for the bot |
+| **Live** | A phone call. You can interrupt at any time. | Your own OpenAI key, at about $0.05 a minute |
+
+<Shot name="live-call" alt="A live call with Scout, with buttons to mute and hang up" />
+
+A live call sends your voice, recent messages and the bot’s answers to OpenAI. It ends by itself after five minutes of silence.
+
+## Call several bots at once
+
+In a [group chat](/docs/bots/together) on This computer, click the same button, then **Start meeting**. Each bot speaks in its own voice. Say a name to hear from one bot only. Work they take on starts when you hang up, and a short recap lands in the chat.
+
+## Send a bot to an online meeting
+
+A bot with a [cloud desktop](/docs/computers/cloud-desktop) can join Google Meet, Microsoft Teams or Jitsi, listen, and write [notes and tasks](/docs/examples/meeting-to-tasks).
+
+<Prompt to="any bot" face="minutes">Join this meeting and take notes: https://meet.jit.si/spring-workshop</Prompt>
+
+## Point at your screen and ask
+
+This needs a Mac with macOS 14 or later.
+
+<Steps>
+<Step>
+In the bot’s chat, press **+** and turn on **Show and tell**. Allow what macOS asks for.
+</Step>
+<Step>
+In any app, hold Control and Option. Point at something, or circle it, then let go.
+</Step>
+<Step>
+Type your question and press **Send**. You can also say it while you hold the keys.
+</Step>
+</Steps>
+
+The bot gets your question with a picture of what you pointed at.
+
+To teach it a whole job, tap Control three times, do the job while you explain it, and tap three times again. Passwords you type are left out.
+
+## Ask from any app
+
+On a Mac, hold Control, Option and Space, speak, and let go. The answer appears in a small box at the bottom of the screen.
+
+<Accordions>
+<Accordion title="Use another service for live calls">
+
+Gemini, ElevenLabs, Fish Audio, Azure, and a ChatGPT sign-in through Codex can carry live calls too. Pick the **Service** in **Voice and calls**.
+
+</Accordion>
+<Accordion title="Keep your voice on this computer">
+
+On a Mac with Apple silicon, install a voice model in **Settings** → **Voice**. Every microphone in the app then turns speech into text without your voice leaving the Mac.
+
+</Accordion>
+<Accordion title="Hear every answer, or get more time to think">
+
+In [Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced), open **Voice & alerts** in the bot’s settings. **Read replies aloud** speaks every answer. **Wait after you stop talking** sets how long a pause ends your turn in a call.
+
+</Accordion>
+</Accordions>

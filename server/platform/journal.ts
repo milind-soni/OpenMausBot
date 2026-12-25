@@ -2,11 +2,14 @@ import { closeSync, constants, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Change, Run, Scope, Status } from "../../packages/mausbot-sdk/src/index.ts";
+import type { FailureCode } from "./failure.ts";
 
 export type Entry = {
   run: Run;
   thread?: string;
   messageId?: string;
+  /** Why this chat run failed. Kept beside the run, not in it, so only a reader that may see it is given it. */
+  failure?: FailureCode;
   signalKey?: string;
   finished?: { key: string; receipt: string; outcome: string }[];
   claimKey?: string;

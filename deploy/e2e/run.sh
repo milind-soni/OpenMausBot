@@ -17,6 +17,22 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=${OUT:-$(mktemp -d)}
 mkdir -p "$OUT"
 DOMAIN=installer-e2e.internal
+INSTALLER="$ROOT/deploy/install.sh"
+TLS_PORT=443
+# Some GitHub-hosted runners reserve 443 for outbound-proxy. Keep Caddy's internal port and TLS origin intact.
+if [[ ${GITHUB_ACTIONS:-} == true ]] && sudo ss -Hltnp 'sport = :443' | grep -F '"outbound-proxy"' >/dev/null; then
+  TLS_PORT=8443
+  INSTALLER=$(mktemp "$OUT/installer.XXXXXXXX")
+  sed -e "s/for port in 80 443;/for port in 80 $TLS_PORT;/" \
+      -e "s/ports 80 and 443:/ports 80 and $TLS_PORT:/g" \
+      -e "s/443:443/$TLS_PORT:443/" \
+      -e "s/--resolve \"\\\$DOMAIN:443:127.0.0.1\"/--connect-to \"\$DOMAIN:443:127.0.0.1:$TLS_PORT\"/" \
+      "$ROOT/deploy/install.sh" >"$INSTALLER"
+  grep -F "for port in 80 $TLS_PORT;" "$INSTALLER" >/dev/null
+  grep -F "\"$TLS_PORT:443\"" "$INSTALLER" >/dev/null
+  grep -F "127.0.0.1:$TLS_PORT" "$INSTALLER" >/dev/null
+  echo "Runner proxy owns port 443, using local port $TLS_PORT for HTTPS"
+fi
 DIR=/opt/openmausbot
 SETTINGS=(OMB_INSTALL_SKIP_DNS=1 OMB_INSTALL_HTTPS_WAIT_S=20 "OMB_INSTALL_SOURCE=file://$ROOT")
 # The workflow's token, when it gives one, reaches the installer's lookup of the newest release (deploy/install.sh
@@ -27,9 +43,9 @@ if [ -n "${OMB_INSTALL_GITHUB_TOKEN:-}" ]; then AS_ROOT=(sudo --preserve-env=OMB
 # Without a version asked for: what a person's later run is, which must keep the version update.sh pinned.
 # Under umask 000, as a root shell may have it: what the installer makes must not take its modes from there.
 UMASK_000=(sh -c "umask 000; exec sh \"\$0\" \"\$@\"")
-PLAIN_INSTALL=("${AS_ROOT[@]}" env "${SETTINGS[@]}" "${UMASK_000[@]}" "$ROOT/deploy/install.sh")
+PLAIN_INSTALL=("${AS_ROOT[@]}" env "${SETTINGS[@]}" "${UMASK_000[@]}" "$INSTALLER")
 if [ -n "${OMB_INSTALL_IMAGE:-}" ]; then SETTINGS+=("OMB_INSTALL_IMAGE=$OMB_INSTALL_IMAGE"); fi
-INSTALL=("${AS_ROOT[@]}" env "${SETTINGS[@]}" "${UMASK_000[@]}" "$ROOT/deploy/install.sh")
+INSTALL=("${AS_ROOT[@]}" env "${SETTINGS[@]}" "${UMASK_000[@]}" "$INSTALLER")
 box_check() { (cd "$DIR" && sudo docker compose exec -T omb node dist-server/bot-box/box-check.js --public=none "$@"); }
 OLD_IMAGE=${OLD_IMAGE:-ghcr.io/milind-soni/openmausbot:v0.1.182}
 OS_VERSION=$(sed -n 's/^VERSION_ID="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' /etc/os-release)
@@ -58,8 +74,8 @@ fail() {
 through_caddy() { # what happened
   local _
   for _ in $(seq 1 60); do
-    if curl -sk --max-time 5 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/health" 2>/dev/null | grep -qx '{"app":"openmausbot"}' &&
-      [ "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/bots")" = 403 ]; then
+    if curl -sk --max-time 5 --connect-to "$DOMAIN:443:127.0.0.1:$TLS_PORT" "https://$DOMAIN/api/health" 2>/dev/null | grep -qx '{"app":"openmausbot"}' &&
+      [ "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 --connect-to "$DOMAIN:443:127.0.0.1:$TLS_PORT" "https://$DOMAIN/api/bots")" = 403 ]; then
       echo "HTTPS through Caddy answers after: $1"
       return 0
     fi
@@ -128,12 +144,12 @@ containers_before=$(sudo docker ps -aq | sort)
 # covered by scripts/server-installer.test.ts; without OMB_INSTALL_IMAGE this step still makes it, as a person's run does.
 CHECK=("${AS_ROOT[@]}")
 if [ -n "${OMB_INSTALL_IMAGE:-}" ]; then CHECK+=(env "OMB_INSTALL_IMAGE=$OMB_INSTALL_IMAGE"); fi
-"${CHECK[@]}" sh "$ROOT/deploy/install.sh" --check --domain "$DOMAIN" >"$OUT/check.txt" 2>&1 || status=$?
+"${CHECK[@]}" sh "$INSTALLER" --check --domain "$DOMAIN" >"$OUT/check.txt" 2>&1 || status=$?
 cat "$OUT/check.txt"
 [ "$status" = 1 ] || fail "--check exited $status, not 1"
 [ "$(grep -c '^  FIX   ' "$OUT/check.txt")" = 1 ] || fail "--check found more than the DNS record to fix"
 contains "$OUT/check.txt" "  FIX   $DOMAIN does not resolve yet." "--check did not name the DNS record"
-for line in "operating system: Ubuntu $OS_VERSION" "processor: x86-64" "processor cores:" "memory:" "Docker:" "free disk:" "ports 80 and 443: free" "outbound:" "user namespaces: on" "bots' sandbox: AppArmor is on" "clock: right" "version:"; do
+for line in "operating system: Ubuntu $OS_VERSION" "processor: x86-64" "processor cores:" "memory:" "Docker:" "free disk:" "ports 80 and $TLS_PORT: free" "outbound:" "user namespaces: on" "bots' sandbox: AppArmor is on" "clock: right" "version:"; do
   contains "$OUT/check.txt" "  ok    $line" "--check did not pass: $line"
 done
 if [ -n "${OMB_INSTALL_IMAGE:-}" ]; then contains "$OUT/check.txt" "  ok    version: $OMB_INSTALL_IMAGE, as asked" "--check did not take the version asked for"; fi
@@ -272,7 +288,7 @@ contains "$OUT/pinned.txt" "version: the one update.sh pinned here" "the install
 sudo grep -qx "OMB_IMAGE=$pin" "$DIR/.env" || fail "the installer overwrote the pinned version"
 
 step "an install from before, with Caddy in the server's network, moves to the new layout when the installer runs"
-sudo tee "$DIR/compose.yaml" >/dev/null <<'OLD'
+sed "s/443:443/$TLS_PORT:443/" <<'OLD' | sudo tee "$DIR/compose.yaml" >/dev/null
 name: openmausbot
 services:
   omb:
@@ -313,7 +329,7 @@ OLD
 sudo sed -i 's#unix//run/openmausbot/hooks.sock#127.0.0.1:8800#; s#unix//run/openmausbot/http.sock#127.0.0.1:8799#' "$DIR/Caddyfile"
 (cd "$DIR" && sudo docker compose up -d --remove-orphans >/dev/null 2>&1) && healthy_again
 (cd "$DIR" && sudo docker compose restart >/dev/null 2>&1) && healthy_again
-if curl -sk --max-time 5 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/health" >/dev/null 2>&1; then
+if curl -sk --max-time 5 --connect-to "$DOMAIN:443:127.0.0.1:$TLS_PORT" "https://$DOMAIN/api/health" >/dev/null 2>&1; then
   echo "(the layout from before happened to come back after this restart)"
 else
   echo "the layout from before: HTTPS refused after docker compose restart, as found on a real server"
@@ -323,7 +339,7 @@ sudo grep -q network_mode "$DIR/compose.yaml" && fail "the run left Caddy in the
 (cd "$DIR" && sudo docker compose restart >/dev/null 2>&1) && healthy_again && through_caddy "docker compose restart, once moved"
 
 step "uninstall: the server stops, the data stays"
-sudo sh "$ROOT/deploy/install.sh" --uninstall | tee "$OUT/uninstall.txt"
+sudo sh "$INSTALLER" --uninstall | tee "$OUT/uninstall.txt"
 contains "$OUT/uninstall.txt" "Your data is kept in $DIR/data" "uninstall did not say where the data is"
 [ -z "$(sudo docker ps -aq --filter label=com.docker.compose.project=openmausbot)" ] || fail "uninstall left a container"
 [ "$(sudo cat "$DIR/data/e2e-marker")" = kept ] || fail "uninstall touched the data"
@@ -335,7 +351,7 @@ contains "$OUT/reinstall.txt" "MausBot is running, but https://$DOMAIN did not a
 [ "$(sudo cat "$DIR/data/e2e-marker")" = kept ] || fail "the reinstall touched the data"
 
 step "uninstall takes the host's preparation back"
-sudo sh "$ROOT/deploy/install.sh" --uninstall | tee "$OUT/uninstall-again.txt"
+sudo sh "$INSTALLER" --uninstall | tee "$OUT/uninstall-again.txt"
 if [ -n "${OMB_INSTALL_IMAGE:-}" ]; then
   [ ! -e /etc/mausbot/seccomp-omb-home.json ] || fail "uninstall left the sandbox's seccomp profile"
   [ ! -e /etc/apparmor.d/omb-home-narrow ] || fail "uninstall left the sandbox's AppArmor profile"
@@ -346,7 +362,7 @@ fi
 if [ -n "${OMB_INSTALL_IMAGE:-}" ]; then
   step "an install from before the sandbox ($OLD_IMAGE), updated with update.sh to this version: it keeps working and says how to turn the sandbox on"
   sudo rm -rf "$DIR"
-  BEFORE=("${AS_ROOT[@]}" env "${SETTINGS[@]}" "OMB_INSTALL_IMAGE=$OLD_IMAGE" "${UMASK_000[@]}" "$ROOT/deploy/install.sh")
+  BEFORE=("${AS_ROOT[@]}" env "${SETTINGS[@]}" "OMB_INSTALL_IMAGE=$OLD_IMAGE" "${UMASK_000[@]}" "$INSTALLER")
   install_until_https "$OUT/before.txt" "${BEFORE[@]}"
   contains "$OUT/before.txt" "has no bots' sandbox yet." "the release before the sandbox was installed with it"
   if sudo grep -q '^COMPOSE_FILE=' "$DIR/.env"; then fail "an install without the sandbox names Compose files"; fi
@@ -394,7 +410,7 @@ if [ -n "${OMB_INSTALL_IMAGE:-}" ]; then
   contains "$OUT/downgrade.txt" "This install runs its bots in the sandbox, and" "update.sh did not say why it refused"
   status=$(sandbox_status)
   jq -e '.state == "on" and .required == true' <<<"$status" >/dev/null || fail "the refused update changed the server: $status"
-  sudo sh "$ROOT/deploy/install.sh" --uninstall >/dev/null
+  sudo sh "$INSTALLER" --uninstall >/dev/null
 fi
 
 printf '\nAll steps passed. Evidence: %s\n' "$OUT"
