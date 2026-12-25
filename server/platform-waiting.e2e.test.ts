@@ -207,19 +207,19 @@ it("ends a waiting message when the team writes in its conversation meanwhile, a
 }, hostTimeout(90_000));
 
 it("has an admin's test message wait its turn behind the customer's, and shows it to no backend", async () => {
-  const hall = await bot("hall");
-  const waiting = await hall.fill(), test = await adminTest(hall.id, "I am user hallAdmin");
+  const wing = await bot("wing");
+  const waiting = await wing.fill(), test = await adminTest(wing.id, "I am user wingAdmin");
   expect(await test()).toEqual([200, { status: "running" }]);
   ai.answer();
-  await expect.poll(() => hall.asked(), patient).toContain("Last");
-  expect(hall.asked()).not.toContain("Admin");
+  await expect.poll(() => wing.asked(), patient).toContain("Last");
+  expect(wing.asked()).not.toContain("Admin");
   ai.answer();
-  await expect.poll(() => hall.asked(), patient).toContain("Admin");
+  await expect.poll(() => wing.asked(), patient).toContain("Admin");
   expect(await test()).toEqual([200, { status: "running" }]);
   while (ai.waiting()) ai.answer();
   await expect.poll(test, patient).toEqual([200, { status: "answered", reply: "Hello" }]);
-  await hall.status(waiting).toBe("completed");
-  expect((await hall.client.list()).runs).toHaveLength(PLACES + 1);
+  await wing.status(waiting).toBe("completed");
+  expect((await wing.client.list()).runs).toHaveLength(PLACES + 1);
 }, hostTimeout(90_000));
 
 it("ends a customer's waiting messages when an admin stops it, and starts none of them once it is turned on again", async () => {
