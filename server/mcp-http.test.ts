@@ -369,4 +369,27 @@ describe("RemoteMcpClient bearer renewal", () => {
     expect(refreshCalls).toBe(1);
     expect(seen.filter((entry) => entry.method === "ping")).toEqual([{ method: "ping", id: 2, auth: "Bearer shared-tok" }]);
   });
+
+  it("retries brokered mounts without adding an Authorization header on refreshed: true", async () => {
+    const authHeaders: Array<string | null> = [];
+    let calls = 0;
+    const client = new RemoteMcpClient(
+      { type: "http", url: "http://127.0.0.1:9999/b/tok/mcp-srv", headers: {} },
+      {
+        fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
+          authHeaders.push(new Headers(init?.headers).get("authorization"));
+          calls += 1;
+          if (calls === 1) return new Response("", { status: 401 });
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }), { headers: { "content-type": "application/json" } });
+        }) as typeof fetch,
+        refreshBearer: async (refused, failedToken) => {
+          expect({ refused, failedToken }).toEqual({ refused: true, failedToken: undefined });
+          return { refreshed: true, expiresAt: Date.now() + 60 * 60_000 };
+        },
+      },
+    );
+
+    await client.request("ping", undefined, AbortSignal.timeout(5_000));
+    expect(authHeaders).toEqual([null, null]);
+  });
 });

@@ -113,13 +113,20 @@ export function retryBrokeredMcp(turn: BrokerTurn, failed: readonly string[]): s
   return retried;
 }
 
-/** Updates a live brokered MCP grant's Authorization header after an in-turn OAuth bearer renewal. */
-export function refreshBrokeredMcpBearer(turn: BrokerTurn, name: string, token: string): void {
+/** Returns whether a conversation currently mounts this URL MCP server through the credential broker. */
+export function isBrokeredMcp(turn: BrokerTurn, name: string): boolean {
   const known = remembered.get(conversation(turn));
-  if (!known || !known.names.includes(name)) return;
+  return Boolean(known && known.names.includes(name) && known.broker.lookup(known.token, mcpGrantName(name)).ok);
+}
+
+/** Updates a live brokered MCP grant's Authorization header after an in-turn OAuth bearer renewal. */
+export function refreshBrokeredMcpBearer(turn: BrokerTurn, name: string, token: string): boolean {
+  const known = remembered.get(conversation(turn));
+  if (!known || !known.names.includes(name)) return false;
   const verdict = known.broker.lookup(known.token, mcpGrantName(name));
-  if (!verdict.ok) return;
+  if (!verdict.ok) return false;
   verdict.grant.headers.authorization = `Bearer ${token}`;
+  return true;
 }
 
 /** What the chat says when URL servers didn't connect as the engine started, and when they will, in `language`. */

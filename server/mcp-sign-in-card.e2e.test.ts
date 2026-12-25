@@ -78,7 +78,10 @@ it("a bot adds an OAuth server and asks the person to sign in; they sign in on t
 
   let resumed: any;
   await expect.poll(() => { resumed = dump(); return JSON.stringify(resumed?.prompt ?? "").includes("the person signed in to postiz"); }, { timeout: 20_000 }).toBe(true);
-  expect(resumed.mcpConfig.mcpServers.postiz, "the resumed turn has the server, signed in").toMatchObject({ url: serverUrl, headers: { Authorization: `Bearer ${provider.issued[0]}` } });
+  const postizMount = resumed.mcpConfig.mcpServers.postiz;
+  const postizRemote = postizMount?.env?.OMB_REMOTE_MCP_SERVER ? JSON.parse(postizMount.env.OMB_REMOTE_MCP_SERVER) : postizMount;
+  expect(postizRemote, "the resumed turn has the server, signed in").toMatchObject({ url: serverUrl, headers: { Authorization: `Bearer ${provider.issued[0]}` } });
+  expect(JSON.parse(postizMount.env.OMB_REMOTE_MCP_AUTH)).toMatchObject({ harnessUrl: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/), token: expect.any(String) });
   await expect.poll(async () => (await messages()).find((message) => message.id === shown.id)?.connector, { timeout: 20_000 })
     .toMatchObject({ status: "connected", resumed: true });
   const transcript = JSON.stringify(await messages());

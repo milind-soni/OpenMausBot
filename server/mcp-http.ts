@@ -304,7 +304,7 @@ export class RemoteMcpClient {
   private readonly fetchImpl: typeof fetch;
   private readonly maxBytes: number;
   private readonly onNotification: ((message: JsonRpcMessage) => void) | undefined;
-  private readonly refreshBearer: ((refused: boolean) => Promise<{ token: string; expiresAt: number | null } | null>) | undefined;
+  private readonly refreshBearer: ((refused: boolean, failedToken?: string) => Promise<{ token?: string; refreshed?: boolean; expiresAt: number | null } | null>) | undefined;
   private readonly onToken: ((token: string) => void) | undefined;
   private bearerToken: string | undefined;
   private bearerExpiresAt: number | null;
@@ -322,7 +322,7 @@ export class RemoteMcpClient {
     fetch?: typeof fetch;
     maxBytes?: number;
     onNotification?: (message: JsonRpcMessage) => void;
-    refreshBearer?: (refused: boolean) => Promise<{ token: string; expiresAt: number | null } | null>;
+    refreshBearer?: (refused: boolean, failedToken?: string) => Promise<{ token?: string; refreshed?: boolean; expiresAt: number | null } | null>;
     bearerExpiresAt?: number | null;
     onToken?: (token: string) => void;
   } = {}) {
@@ -428,8 +428,14 @@ export class RemoteMcpClient {
       return Promise.resolve(false);
     }
     if (this.bearerRefresh) return this.bearerRefresh;
-    const run = this.refreshBearer(refused).then((renewed) => {
-      if (!renewed?.token) return false;
+    const failedToken = refused ? (this.bearerToken ?? (/^bearer\s+(.+)$/i.exec(new Headers(this.target.headers).get("authorization") ?? "")?.[1]?.trim() || undefined)) : undefined;
+    const run = this.refreshBearer(refused, failedToken).then((renewed) => {
+      if (!renewed) return false;
+      if (renewed.refreshed === true) {
+        this.bearerExpiresAt = renewed.expiresAt;
+        return true;
+      }
+      if (!renewed.token) return false;
       this.bearerToken = renewed.token;
       this.bearerExpiresAt = renewed.expiresAt;
       this.onToken?.(renewed.token);
