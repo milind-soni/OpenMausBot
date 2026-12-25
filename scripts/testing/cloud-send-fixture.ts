@@ -113,7 +113,7 @@ export interface CloudSendFixture {
   addDesk(options: { label: string }): Promise<CloudSendDesk>;
   /** A server of the person's own (`openmausbot serve`, nothing of MausBot Cloud), paired with this app as a pairing link
    * pairs it. `clock`: a file holding how many ms its clock runs ahead, read every 100 ms: a server that saw time pass
-   * while this computer slept. */
+   * while this computer slept, so what it does at intervals came due meanwhile. */
   addServer(name: string, options?: { env?: NodeJS.ProcessEnv; clock?: string }): Promise<OwnServer>;
   close(): Promise<void>;
 }
@@ -550,8 +550,11 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   const servers: OwnServer[] = [];
   async function addServer(name: string, { env: more = {}, clock }: { env?: NodeJS.ProcessEnv; clock?: string } = {}): Promise<OwnServer> {
     const port = await freePortBlock([0, 1]), base = `http://127.0.0.1:${port}`, home = `server-${servers.length + 1}`;
-    const ahead = clock ? ["--import", `data:text/javascript,${encodeURIComponent(`import { readFileSync } from "node:fs"; const real = Date.now; let ahead = 0;
-      const look = () => { try { ahead = Number(readFileSync(${JSON.stringify(clock)}, "utf8")) || 0; } catch {} }; look(); setInterval(look, 100).unref(); Date.now = () => real() + ahead;`)}`] : [];
+    const ahead = clock ? ["--import", `data:text/javascript,${encodeURIComponent(`import { readFileSync } from "node:fs"; const { setInterval: every, clearInterval: clear } = globalThis, real = Date.now, repeated = new Map(); let ahead = 0;
+      globalThis.setInterval = (work, ms, ...given) => { const timer = every(work, ms, ...given); repeated.set(timer, { ms, run: () => work(...given) }); return timer; };
+      globalThis.clearInterval = globalThis.clearTimeout = (timer) => { repeated.delete(timer); clear(timer); };
+      const look = () => { let passed = -ahead; try { ahead = Number(readFileSync(${JSON.stringify(clock)}, "utf8")) || 0; } catch {} passed += ahead; for (const { ms, run } of [...repeated.values()]) if (ms <= passed) run(); };
+      look(); every(look, 100).unref(); Date.now = () => real() + ahead;`)}`] : [];
     await start(home, { OMB_ENVIRONMENT_LABEL: name, ...more }, port, ahead);
     // `openmausbot pair` on that server, then the link opened in this app: a session of the admin scope.
     const minted = await fetch(`${base}/api/auth/pairing`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ label: "My desktop" }) });

@@ -26,6 +26,7 @@ describe("surface pin provenance against the real server", () => {
   let inertBrowser = "";
   let output = "";
   let child: ChildProcess | null = null;
+  let startedWith: boolean | null = null;
   let base = "";
   let boatServer: Server;
   let boatApi = "";
@@ -33,15 +34,15 @@ describe("surface pin provenance against the real server", () => {
 
   const vmState = (state: Record<string, unknown> = {}) => writeFileAtomic(stateFile, JSON.stringify(state));
   const resetTurn = () => { vmState(); rmSync(dumpFile, { force: true }); rmSync(finishFile, { force: true }); };
-  const api = async (method: string, path: string, body?: unknown) => {
+  const api = async (method: string, path: string, body?: unknown, fromApp = false) => {
     const response = await fetch(base + path, {
-      method, headers: { "content-type": "application/json" },
+      method, headers: { "content-type": "application/json", ...(fromApp ? { origin: base } : {}) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     return { status: response.status, body: await response.json() as any };
   };
-  const apiOk = async (method: string, path: string, body?: unknown) => {
-    const result = await api(method, path, body);
+  const apiOk = async (method: string, path: string, body?: unknown, fromApp = false) => {
+    const result = await api(method, path, body, fromApp);
     expect(result.status, `${method} ${path}: ${JSON.stringify(result.body)}`).toBeLessThan(400);
     return result.body;
   };
@@ -66,8 +67,8 @@ describe("surface pin provenance against the real server", () => {
   const threadState = (botId: string, threadId: string) =>
     api("GET", "/api/bots?messages=0").then(({ body }) =>
       body.bots.find((bot: any) => bot.id === botId)?.tasks.find((task: any) => task.threadId === threadId));
-  /** The chat's computer as the devices map reads it (GET /api/computers/bots): "ready" once the server can use it. */
-  const computerState = (botId: string, threadId: string) =>
+  /** The chat's computer, or the bot's own, as the devices map reads it (GET /api/computers/bots): "ready" once the server can use it. */
+  const computerState = (botId: string, threadId?: string) =>
     apiOk("GET", "/api/computers/bots").then((payload) =>
       payload.rows.find((row: any) => row.botId === botId && row.threadId === threadId)?.state as string | undefined);
   const busy = (botId: string, threadId: string) => until(() => threadState(botId, threadId), Boolean);
@@ -81,7 +82,14 @@ describe("surface pin provenance against the real server", () => {
     writeRegistry(data, { bots });
   };
 
+  /** The tests with a browser share one server in one home, and so do those without; a server a test stopped starts again there. */
   async function start(withBrowser = false) {
+    if (child && startedWith === withBrowser) return;
+    if (startedWith !== null && startedWith !== withBrowser) {
+      await dropHome();
+      makeHome();
+    }
+    startedWith = withBrowser;
     const port = await freePortBlock([0, 1]);
     base = `http://127.0.0.1:${port}`;
     output = "";
@@ -131,9 +139,7 @@ describe("surface pin provenance against the real server", () => {
     await new Promise<void>(resolve => boatServer.listen(0, "127.0.0.1", resolve));
     boatApi = `http://127.0.0.1:${(boatServer.address() as { port: number }).port}`;
   });
-  // A home of its own for every test and every retry of one: a run a failed attempt left cut off would otherwise resume
-  // on the next boot, on the same fixture engine, and its dump would stand in for the turn under test.
-  beforeEach(() => {
+  function makeHome() {
     home = mkdtempSync(join(tmpdir(), "omb-surface-pins-"));
     data = join(home, "data");
     ui = join(home, "static");
@@ -156,16 +162,26 @@ describe("surface pin provenance against the real server", () => {
       driver: "claudeAgent", config: { cli: join(ROOT, "server/testing/fake-claude-cli.ts") },
       environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_DUMP: join(home, "teammate-dump.json"), FAKE_CLAUDE_SLOW_FINISH_GATE: join(home, "teammate-finish"), FAKE_CLAUDE_USES_CLOUD_COMPUTER: "1" },
     } } }));
-  });
-  afterAll(async () => {
+  }
+  async function dropHome() {
     await stop();
-    if (boatServer) await new Promise<void>(resolve => boatServer.close(() => resolve()));
-  });
-  afterEach(async () => {
-    await stop();
-    boatDown = false;
     if (home) await removeTempDir(home);
     home = "";
+    startedWith = null;
+  }
+  beforeEach(() => {
+    if (home) resetTurn();
+    else makeHome();
+  });
+  // A failed test's home goes with it: a run it left cut off would otherwise resume on the next boot, on the same fixture
+  // engine, and its dump would stand in for the turn under test.
+  afterEach(async ({ task }) => {
+    boatDown = false;
+    if (task.result?.state === "fail") await dropHome();
+  });
+  afterAll(async () => {
+    await dropHome();
+    if (boatServer) await new Promise<void>(resolve => boatServer.close(() => resolve()));
   });
 
   it("marks a person's thread pin as theirs and clears provenance with the pin", async () => {
@@ -182,44 +198,6 @@ describe("surface pin provenance against the real server", () => {
     expect(cleared.surface).toBeUndefined();
     expect(cleared.surfaceSource).toBeUndefined();
     await apiOk("DELETE", `/api/bots/${bot.id}`);
-    await stop();
-  });
-
-  it.each([
-    ["ask", "default"], ["auto", "auto"], ["full", "bypassPermissions"],
-  ] as const)("keeps native file access in the generated browser Surface section with %s permissions", async (approvalMode, permissionMode) => {
-    await start(true);
-    const { bot } = await apiOk("POST", "/api/bots", { name: "Native files bot" });
-    await apiOk("PATCH", `/api/bots/${bot.id}`, { computer: "browser", browserProfile: "guest" });
-    const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, { approvalMode: "ask" });
-    await apiOk("PATCH", `/api/bots/${bot.id}/tasks/${task.threadId}`, { surface: "browser" });
-    await stop();
-    editSavedBot(bot.id, saved => { saved.tasks.find((entry: any) => entry.threadId === task.threadId).approvalMode = approvalMode; });
-    await start(true);
-    resetTurn();
-    await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Read the local repository with your existing file tools.", threadId: task.threadId });
-    const sent = await dump();
-    const servers = sent.mcpConfig.mcpServers;
-    expect(servers.browser).toBeDefined();
-    expect(servers.agents).toBeDefined();
-    expect(servers.computer).toBeUndefined();
-    expect(sent.argv[sent.argv.indexOf("--permission-mode") + 1]).toBe(permissionMode);
-    expect(sent.argv).not.toContain("--tools");
-    expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "browser", surfaceSource: "user", approvalMode });
-    const exec = await fetch(base + "/api/internal/vm-exec", { method: "POST",
-      headers: { authorization: `Bearer ${servers.agents.env.OMB_COMMS_TOKEN}`, "content-type": "application/json" },
-      body: JSON.stringify({ command: "printf fixture" }) });
-    expect(exec.status).toBe(409);
-    expect(await exec.json()).toMatchObject({ code: "no_vm_for_turn" });
-    expect(existsSync(stateFile + ".exec")).toBe(false);
-    expect(sent.systemPrompt).toContain("your own shell and file tools still work for ordinary code and file tasks");
-    expect(sent.systemPrompt).toContain("when they can already access the requested files within their existing sandbox and permissions");
-    expect(sent.systemPrompt).toContain("a local path alone does not require switching computers");
-    expect(sent.systemPrompt).toContain("To use this computer's OpenMausBot desktop or file tools, switch it to This computer:");
-    expect(sent.systemPrompt).not.toContain("To use files on this computer, switch");
-    writeFileSync(finishFile, "finish");
-    await idle(bot.id, task.threadId);
-    expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "browser", surfaceSource: "user", approvalMode });
   });
 
   it("keeps failed vm_exec host-file guidance within native permissions and the selected VM", async () => {
@@ -272,7 +250,6 @@ describe("surface pin provenance against the real server", () => {
     writeFileSync(finishFile, "finish");
     await idle(bot.id, task.threadId);
     await apiOk("DELETE", `/api/bots/${bot.id}`);
-    await stop();
   });
 
   it("sweeps only conflicting auto pins when Works on is set, and nothing when it returns to Auto", async () => {
@@ -301,7 +278,6 @@ describe("surface pin provenance against the real server", () => {
     expect(savedTask(bot.id, autoMatch.threadId)?.surface).toBe("vm");
     expect(savedTask(bot.id, autoMismatch.threadId)?.surface).toBeUndefined();
     await apiOk("DELETE", `/api/bots/${bot.id}`);
-    await stop();
   });
 
   it("preserves pre-provenance user pins at boot and after Works on changes", async () => {
@@ -329,7 +305,6 @@ describe("surface pin provenance against the real server", () => {
     expect(output).not.toContain("auto-pinned thread");
     expect(savedTask(bot.id, task.threadId)?.surface).toBe("local");
     await apiOk("DELETE", `/api/bots/${bot.id}`);
-    await stop();
   });
 
   it("mounts the VM for a turn into a thread auto-pinned to this computer", async () => {
@@ -357,51 +332,7 @@ describe("surface pin provenance against the real server", () => {
     await idle(bot.id, task.threadId);
     expect(savedTask(bot.id, task.threadId)?.surface).toBeUndefined();
     await apiOk("DELETE", `/api/bots/${bot.id}`);
-    await stop();
   });
-
-  it("mounts the built-in browser beside the computer in a person's thread and in a thread a teammate opened", async () => {
-    await start(true);
-    const { bot } = await apiOk("POST", "/api/bots", { name: "Delegated Browser Bot" });
-    const [own, delegated] = (await Promise.all([
-      apiOk("POST", `/api/bots/${bot.id}/tasks`, {}),
-      apiOk("POST", `/api/bots/${bot.id}/tasks`, {}),
-    ])).map(({ task }) => task);
-    await stop();
-    editSavedBot(bot.id, saved => {
-      saved.browserProfile = "guest";
-      saved.tasks.find((task: any) => task.threadId === delegated.threadId).openedBy = { botId: "coordinator", name: "Coordinator", kind: "work", at: Date.now() };
-    });
-    const turnIn = async (threadId: string) => {
-      resetTurn();
-      await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Check the signed-in page.", threadId });
-      const servers = (await dump()).mcpConfig.mcpServers;
-      writeFileSync(finishFile, "finish");
-      await idle(bot.id, threadId);
-      return servers;
-    };
-    for (const computer of [undefined, "vm"]) {
-      if (computer) {
-        await stop();
-        editSavedBot(bot.id, saved => { saved.computer = computer; });
-        for (const threadId of [own.threadId, delegated.threadId]) {
-          editSavedBot(bot.id, saved => {
-            const task = saved.tasks.find((entry: any) => entry.threadId === threadId);
-            delete task.surface;
-            delete task.surfaceSource;
-          });
-        }
-      }
-      await start(true);
-      const person = await turnIn(own.threadId);
-      expect(person.computer?.args.some((arg: string) => arg.includes("container-mcp")), `${computer} person`).toBe(true);
-      expect(person.browser, `${computer} person`).toBeDefined();
-      const teammate = await turnIn(delegated.threadId);
-      expect(teammate.computer?.args.some((arg: string) => arg.includes("container-mcp")), `${computer} teammate`).toBe(true);
-      expect(teammate.browser, `${computer} teammate`).toBeDefined();
-    }
-    await stop();
-  }, 60_000);
 
   it("records future auto pins and moves them when Works on changes", async () => {
     await start();
@@ -431,7 +362,6 @@ describe("surface pin provenance against the real server", () => {
     writeFileSync(finishFile, "finish");
     await idle(bot.id, task.threadId);
     await apiOk("DELETE", `/api/bots/${bot.id}`);
-    await stop();
   });
 
   it("keeps a person's pin when Works on changes under it", async () => {
@@ -476,18 +406,16 @@ describe("surface pin provenance against the real server", () => {
       rmSync(cuaDescriptor, { force: true });
     }
     await apiOk("DELETE", `/api/bots/${bot.id}`);
-    await stop();
   });
 
   // Linux needs a separately validated native runtime descriptor for this computer (see the test above).
   it.skipIf(process.platform === "linux")("runs two threads of one bot on two computers at once, and keeps each choice to its own thread", async () => {
-    // The app's driver record is there from the server's start, so this computer is ready before the first turn.
+    await start();
     mkdirSync(dirname(cuaDescriptor), { recursive: true });
     writeFileSync(cuaDescriptor, JSON.stringify({
       mode: "embedded", status: "ready", socketPath: join(home, "cua.sock"),
       mcpCommand: "/fixture/cua-driver", mcpArgs: ["mcp"], mcpEnv: {},
     }), { mode: 0o600 });
-    await start();
     const { bot } = await apiOk("POST", "/api/bots", { name: "Two Places Bot" });
     const { bot: neighbour } = await apiOk("POST", "/api/bots", { name: "Neighbour Bot" });
     for (const id of [bot.id, neighbour.id]) await apiOk("PATCH", `/api/bots/${id}`, { computer: "vm" });
@@ -497,6 +425,7 @@ describe("surface pin provenance against the real server", () => {
     ])).map(({ task }) => task);
     const { task: theirs } = await apiOk("POST", `/api/bots/${neighbour.id}/tasks`, {});
     await apiOk("PATCH", `/api/bots/${bot.id}/tasks/${mine.threadId}`, { surface: "local" });
+    await until(() => computerState(bot.id, mine.threadId), (state) => state === "ready");
     expect((await apiOk("GET", `/api/bots/${bot.id}/computer?threadId=${mine.threadId}`)).surface).toBe("local");
     expect((await apiOk("GET", `/api/bots/${bot.id}/computer?threadId=${sibling.threadId}`)).surface).toBe("vm");
     const onVm = (sent: any) => mountedComputer(sent)?.args.some((arg: string) => arg.includes("container-mcp")) === true;
@@ -549,19 +478,19 @@ describe("surface pin provenance against the real server", () => {
     await apiOk("PATCH", `/api/bots/${bot.id}/tasks/${mine.threadId}`, { surface: null });
     expect((await apiOk("GET", `/api/bots/${bot.id}/computer?threadId=${mine.threadId}`)).surface).toBe("vm");
     for (const id of [bot.id, neighbour.id]) await apiOk("DELETE", `/api/bots/${id}`);
-    await stop();
   }, 60_000);
 
   it.skipIf(process.platform === "linux")("never puts a thread chosen for the Local VM on this computer when the VM can't be had", async () => {
+    await start();
     mkdirSync(dirname(cuaDescriptor), { recursive: true });
     writeFileSync(cuaDescriptor, JSON.stringify({
       mode: "embedded", status: "ready", socketPath: join(home, "cua.sock"),
       mcpCommand: "/fixture/cua-driver", mcpArgs: ["mcp"], mcpEnv: {},
     }), { mode: 0o600 });
-    await start();
     try {
       const { bot } = await apiOk("POST", "/api/bots", { name: "Isolated Bot" });
       await apiOk("PATCH", `/api/bots/${bot.id}`, { computer: "local" });
+      await until(() => computerState(bot.id), (state) => state === "ready");
       const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, {});
       await apiOk("PATCH", `/api/bots/${bot.id}/tasks/${task.threadId}`, { surface: "vm" });
       resetTurn();
@@ -581,7 +510,6 @@ describe("surface pin provenance against the real server", () => {
     } finally {
       rmSync(cuaDescriptor, { force: true });
     }
-    await stop();
   }, 60_000);
 
   it("clears a select_computer pin to a cloud computer that fails, and keeps a person's pin", async () => {
@@ -625,7 +553,6 @@ describe("surface pin provenance against the real server", () => {
     expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "cloud", surfaceSource: "user" });
     boatDown = false;
     await apiOk("DELETE", `/api/bots/${bot.id}`);
-    await stop();
   });
 
   it("never takes a relayed line's conversation for where the person writes, when select_computer continues its turn", async () => {
@@ -654,23 +581,94 @@ describe("surface pin provenance against the real server", () => {
     expect(savedTask(bot.id, task.threadId)).not.toHaveProperty("askedAt");
     boatDown = false;
     await apiOk("DELETE", `/api/bots/${bot.id}`);
-    await stop();
   });
 
+  it.each([
+    ["ask", "default"], ["auto", "auto"], ["full", "bypassPermissions"],
+  ] as const)("keeps native file access in the generated browser Surface section with %s permissions", async (approvalMode, permissionMode) => {
+    await start(true);
+    const { bot } = await apiOk("POST", "/api/bots", { name: "Native files bot" });
+    await apiOk("PATCH", `/api/bots/${bot.id}`, { computer: "browser", browserProfile: "guest" });
+    const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, { approvalMode: "ask" });
+    await apiOk("PATCH", `/api/bots/${bot.id}/tasks/${task.threadId}`, { surface: "browser" });
+    // Raising a thread's level is the app's own to do.
+    await apiOk("PATCH", `/api/bots/${bot.id}/tasks/${task.threadId}`, { approvalMode }, true);
+    resetTurn();
+    await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Read the local repository with your existing file tools.", threadId: task.threadId });
+    const sent = await dump();
+    const servers = sent.mcpConfig.mcpServers;
+    expect(servers.browser).toBeDefined();
+    expect(servers.agents).toBeDefined();
+    expect(servers.computer).toBeUndefined();
+    expect(sent.argv[sent.argv.indexOf("--permission-mode") + 1]).toBe(permissionMode);
+    expect(sent.argv).not.toContain("--tools");
+    expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "browser", surfaceSource: "user", approvalMode });
+    const exec = await fetch(base + "/api/internal/vm-exec", { method: "POST",
+      headers: { authorization: `Bearer ${servers.agents.env.OMB_COMMS_TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify({ command: "printf fixture" }) });
+    expect(exec.status).toBe(409);
+    expect(await exec.json()).toMatchObject({ code: "no_vm_for_turn" });
+    expect(existsSync(stateFile + ".exec")).toBe(false);
+    expect(sent.systemPrompt).toContain("your own shell and file tools still work for ordinary code and file tasks");
+    expect(sent.systemPrompt).toContain("when they can already access the requested files within their existing sandbox and permissions");
+    expect(sent.systemPrompt).toContain("a local path alone does not require switching computers");
+    expect(sent.systemPrompt).toContain("To use this computer's OpenMausBot desktop or file tools, switch it to This computer:");
+    expect(sent.systemPrompt).not.toContain("To use files on this computer, switch");
+    writeFileSync(finishFile, "finish");
+    await idle(bot.id, task.threadId);
+    expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "browser", surfaceSource: "user", approvalMode });
+  });
+
+  it("mounts the built-in browser beside the computer in a person's thread and in a thread a teammate opened", async () => {
+    await start(true);
+    const { bot } = await apiOk("POST", "/api/bots", { name: "Delegated Browser Bot" });
+    const [own, delegated] = (await Promise.all([
+      apiOk("POST", `/api/bots/${bot.id}/tasks`, {}),
+      apiOk("POST", `/api/bots/${bot.id}/tasks`, {}),
+    ])).map(({ task }) => task);
+    await stop();
+    editSavedBot(bot.id, saved => {
+      saved.browserProfile = "guest";
+      saved.tasks.find((task: any) => task.threadId === delegated.threadId).openedBy = { botId: "coordinator", name: "Coordinator", kind: "work", at: Date.now() };
+    });
+    const turnIn = async (threadId: string) => {
+      resetTurn();
+      await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Check the signed-in page.", threadId });
+      const servers = (await dump()).mcpConfig.mcpServers;
+      writeFileSync(finishFile, "finish");
+      await idle(bot.id, threadId);
+      return servers;
+    };
+    await start(true);
+    for (const computer of [undefined, "vm"]) {
+      if (computer) {
+        await apiOk("PATCH", `/api/bots/${bot.id}`, { computer });
+        for (const threadId of [own.threadId, delegated.threadId]) {
+          await apiOk("PATCH", `/api/bots/${bot.id}/tasks/${threadId}`, { surface: null });
+          expect(savedTask(bot.id, threadId)).not.toHaveProperty("surface");
+        }
+      }
+      const person = await turnIn(own.threadId);
+      expect(person.computer?.args.some((arg: string) => arg.includes("container-mcp")), `${computer} person`).toBe(true);
+      expect(person.browser, `${computer} person`).toBeDefined();
+      const teammate = await turnIn(delegated.threadId);
+      expect(teammate.computer?.args.some((arg: string) => arg.includes("container-mcp")), `${computer} teammate`).toBe(true);
+      expect(teammate.browser, `${computer} teammate`).toBeDefined();
+    }
+  }, 60_000);
+
   it("lets a teammate's hand-off move to the built-in browser only, and returns the result from there", async () => {
+    await start(true);
     // The teammate runs on its own fixture engine, so its turn waits on its own gate while the asker's turn ends.
     const teammateDump = join(home, "teammate-dump.json"), teammateFinish = join(home, "teammate-finish");
     rmSync(teammateDump, { force: true });
     rmSync(teammateFinish, { force: true });
-    await start(true);
     const asker = (await apiOk("POST", "/api/bots", { name: "Asker" })).bot;
     const tester = (await apiOk("POST", "/api/bots", { name: "Tester" })).bot;
     await apiOk("PATCH", `/api/bots/${tester.id}`, { modelSelection: { ...tester.modelSelection, instanceId: "teammate" } });
-    await stop();
     // Both bots use the guest browser: the asker's own turn mounts it beside its computer too, and the fixture's inert
     // browser binary cannot prepare a saved profile in time.
-    for (const id of [asker.id, tester.id]) editSavedBot(id, saved => { saved.browserProfile = "guest"; });
-    await start(true);
+    for (const id of [asker.id, tester.id]) await apiOk("PATCH", `/api/bots/${id}`, { browserProfile: "guest" });
     const { task: own } = await apiOk("POST", `/api/bots/${asker.id}/tasks`, {});
     resetTurn();
     await apiOk("POST", `/api/bots/${asker.id}/messages`, { text: "Ask Tester to check the site.", threadId: own.threadId });
@@ -718,6 +716,5 @@ describe("surface pin provenance against the real server", () => {
     expect(await until(replies, (text) => /reply to: [^"]*The computer selection is now the built-in browser/.test(text))).toBeTruthy();
     await idle(tester.id, workThread);
     await idle(asker.id, own.threadId);
-    await stop();
   }, 60_000);
 });
