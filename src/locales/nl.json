@@ -1,4 +1,10 @@
 {
+  "bulkModel.title": "Modellen van meerdere bots wijzigen",
+  "bulkModel.source": "Huidig account",
+  "bulkModel.preset": "Naam voorinstelling",
+  "bulkModel.sync": "Ook bestaande chats wijzigen",
+  "bulkModel.future": "Bestaande chats behouden hun modellen",
+  "bulkModel.restored": "Hersteld",
   "native.update.restartDeferred": "Opnieuw starten is uitgesteld. Wacht tot de chats klaar zijn en start de app dan opnieuw om het nog eens te proberen.",
   "settings.externalMemory.group": "Extern geheugen",
   "settings.externalMemory.hindsight.line": "Langetermijngeheugen voor elke bot. Bots raadplegen het voordat ze antwoorden en voegen elk gesprek eraan toe.",

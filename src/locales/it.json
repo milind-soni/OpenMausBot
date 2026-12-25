@@ -1,4 +1,10 @@
 {
+  "bulkModel.title": "Cambia modello per più bot",
+  "bulkModel.source": "Account attuale",
+  "bulkModel.preset": "Nome preimpostazione",
+  "bulkModel.sync": "Cambia anche le chat esistenti",
+  "bulkModel.future": "Mantieni i modelli delle chat esistenti",
+  "bulkModel.restored": "Ripristinato",
   "native.update.restartDeferred": "Riavvio in pausa. Attendi che le chat finiscano prima di riavviare l’app per riprovare.",
   "native.voice.missing": "Dettatura interrotta. Attiva la modalità avanzata nelle impostazioni. Poi apri Voce per scegliere un altro motore di riconoscimento.",
   "settings.voice.external": "{engine} (cartella collegata)",

@@ -1,4 +1,10 @@
 {
+  "bulkModel.title": "تغيير نماذج عدة روبوتات",
+  "bulkModel.source": "الحساب الحالي",
+  "bulkModel.preset": "اسم الإعداد المسبق",
+  "bulkModel.sync": "تغيير المحادثات الحالية أيضًا",
+  "bulkModel.future": "الاحتفاظ بنماذج المحادثات الحالية",
+  "bulkModel.restored": "تمت الاستعادة",
   "native.update.restartDeferred": "تم إيقاف إعادة التشغيل مؤقتًا. انتظر انتهاء المحادثات قبل إعادة تشغيل التطبيق للمحاولة مجددًا.",
   "connectedWorkspaces.localTitle": "البيئات على هذا الكمبيوتر",
   "connectedWorkspaces.missing": "مفقودة",

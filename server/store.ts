@@ -1367,10 +1367,10 @@ export class Store {
     }));
   }
 
-  applyModelDefault(id: string, modelSelection: ModelSelection): BotRecord | null {
-    const previous = this.own(id);
-    if (!previous) return null;
-    const next: BotRecord = { ...previous, modelSelection: structuredClone(modelSelection), newThreadModel: undefined, tasks: this.withDefaultModel(previous, modelSelection) };
+  applyModelDefault(id: string, modelSelection: ModelSelection, checked?: Pick<BotRecord, "tasks" | "newThreadModel">): BotRecord | null {
+    const previous = this.own(id); if (!previous) return null;
+    const next: BotRecord = { ...previous, modelSelection: structuredClone(modelSelection), newThreadModel: checked?.newThreadModel, tasks: checked?.tasks ?? this.withDefaultModel(previous, modelSelection) };
+    const active = checked?.tasks?.find(task => task.threadId === next.threadId); if (active) this.mirrorActiveTask(next, active);
     this.saveBots(this.bots.map((candidate) => candidate.id === id ? next : candidate));
     this.bots = this.bots.map((candidate) => candidate.id === id ? next : candidate);
     this.emit({ type: "bot", botId: id });

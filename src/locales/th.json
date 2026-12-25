@@ -1,4 +1,10 @@
 {
+  "bulkModel.title": "เปลี่ยนโมเดลของบอตหลายตัว",
+  "bulkModel.source": "บัญชีปัจจุบัน",
+  "bulkModel.preset": "ชื่อค่าที่ตั้งไว้",
+  "bulkModel.sync": "เปลี่ยนแชตที่มีอยู่ด้วย",
+  "bulkModel.future": "คงโมเดลเดิมของแชตที่มีอยู่",
+  "bulkModel.restored": "คืนค่าแล้ว",
   "native.update.restartDeferred": "พักการเริ่มใหม่ไว้ รอให้แชตเสร็จก่อนเริ่มแอปใหม่เพื่อลองอีกครั้ง",
   "chat.emailDraft.openInGmail": "เปิดใน Gmail",
   "serverError.emailDraft.sendTooLarge": "ฉบับร่างนี้ใหญ่เกินกว่าจะตรวจสอบที่นี่ ยังไม่ได้ส่งอีเมล เลือก “เปิดใน Gmail” เพื่อตรวจสอบและส่ง",

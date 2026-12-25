@@ -1,4 +1,10 @@
 {
+  "bulkModel.title": "Birden fazla botun modelini değiştir",
+  "bulkModel.source": "Geçerli hesap",
+  "bulkModel.preset": "Ön ayar adı",
+  "bulkModel.sync": "Mevcut sohbetleri de değiştir",
+  "bulkModel.future": "Mevcut sohbetlerin modellerini koru",
+  "bulkModel.restored": "Geri yüklendi",
   "native.update.restartDeferred": "Yeniden başlatma ertelendi. Tekrar denemek için uygulamayı yeniden başlatmadan önce sohbetlerin bitmesini bekleyin.",
   "native.voice.missing": "Dikte durdu. Ayarlar’dan gelişmiş modu açın. Ardından ses ayarlarından başka bir tanıma motoru seçin.",
   "settings.voice.external": "{engine} (bağlı klasör)",

@@ -1,3 +1,6 @@
+import { effortLabel } from "@/lib/effort-label";
+export { effortLabel };
+import { useBulkModels } from "@/components/useBulkModels";
 import { GlmServer, GLM_SETUP_ID } from "./GlmServer";
 import { modelLabel, modelProvider } from "@/lib/model-label";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
@@ -43,10 +46,6 @@ import { USAGE_WARN_WIDENS, UsageBars, UsageMenuRows } from "./EngineUsage";
 import { Select } from "./Select";
 
 const COMPACT_MODEL_COUNT = 5;
-
-export function effortLabel(level: EffortLevel): string {
-  return t(`model.effort.${level}` as Parameters<typeof t>[0]);
-}
 
 /**
  * Default (undefined) sends nothing and lets the engine decide; `none` is a level the engine is told to use. Only pi
@@ -200,11 +199,9 @@ export const SIMPLE_POPOVER_WIDTH = 324;
 const MENU_ITSELF = ":scope";
 
 export function ModelPicker({
-  bot: shown,
-  threadId,
+  bot: shown, threadId,
   className,
-  contained = false,
-  label,
+  contained = false, label,
   size = "md", quiet = false, folded = false, setsBotModel = false, plain = false,
 }: {
   bot: Bot;
@@ -216,6 +213,7 @@ export function ModelPicker({
   /** Bot settings: a pick is the bot's own model (rooms and new threads run on it), even when `threadId` names the conversation it also moves. */ setsBotModel?: boolean;
 }) {
   const { dispatch: storeDispatch, refreshInstances, refreshModels: refreshInstanceModels } = useStoreActions(), state = useStoreSelector((s) => ({ instances: s.instances, modelVariantSessions: s.modelVariantSessions, profile: s.bots.find((candidate) => candidate.id === shown.id) }), sameFields);
+  const bulk = useBulkModels(shown.id);
   const usedInstances = useStoreSelector(usedInstanceIds, sameIds), warnedInstances = useStoreSelector(warnedInstanceIds, sameIds);
   const [open, setOpen] = useState(false);
   const { bot, dispatch } = useAiSwitch({ bot: shown, threadId, contained, dispatch: storeDispatch, setOpen: (next) => (next ? openMenu() : setOpen(false)) });
@@ -962,6 +960,7 @@ export function ModelPicker({
           onResetVariant={resetVariant}
         />
       ) : fullPane}
+      {threadId && !contained && bulk.entry(() => close(false), "shrink-0 p-2 text-start text-[13px] text-ink-secondary hover:bg-ink/5")}
     </div>
   );
 
@@ -975,6 +974,7 @@ export function ModelPicker({
       ) : (
         trigger
       )}
+      {bulk.dialog}
       {menu && floating ? createPortal(menu, document.body) : menu}
       <ConfirmDialog
         open={pendingSwitch !== null}

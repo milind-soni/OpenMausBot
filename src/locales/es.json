@@ -1,4 +1,10 @@
 {
+  "bulkModel.title": "Cambiar modelos de varios bots",
+  "bulkModel.source": "Cuenta actual",
+  "bulkModel.preset": "Nombre del ajuste",
+  "bulkModel.sync": "Cambiar también los chats existentes",
+  "bulkModel.future": "Conservar los modelos de los chats existentes",
+  "bulkModel.restored": "Restaurado",
   "native.update.restartDeferred": "Reinicio en pausa. Espera a que terminen los chats antes de reiniciar la aplicación para volver a intentarlo.",
   "room.topics": "Temas",
   "serverError.secret.conversationOwnerOnly": "Esta cuenta no puede introducir este secreto. Inicia sesión con la cuenta a la que va dirigida la solicitud. Nunca pegues secretos en el chat.",

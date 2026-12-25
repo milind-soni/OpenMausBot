@@ -1,4 +1,10 @@
 {
+  "bulkModel.title": "Modelle für mehrere Bots ändern",
+  "bulkModel.source": "Aktuelles Konto",
+  "bulkModel.preset": "Name der Vorlage",
+  "bulkModel.sync": "Bestehende Chats ebenfalls umstellen",
+  "bulkModel.future": "Bestehende Chats behalten ihre Modelle",
+  "bulkModel.restored": "Wiederhergestellt",
   "native.update.restartDeferred": "Neustart pausiert. Warte, bis die Chats fertig sind, bevor du die App für einen neuen Versuch neu startest.",
   "serverError.secret.conversationOwnerOnly": "Dieses Konto darf dieses Geheimnis nicht eingeben. Melde dich mit dem Konto an, an das die Anfrage gerichtet ist. Füge niemals Geheimnisse in den Chat ein.",
   "native.voice.missing": "Diktat gestoppt. Aktiviere in den Einstellungen den erweiterten Modus. Wähle dann in den Spracheinstellungen eine andere Erkennung.",

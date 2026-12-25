@@ -1,4 +1,10 @@
 {
+  "bulkModel.title": "Zmień modele kilku botów",
+  "bulkModel.source": "Bieżące konto",
+  "bulkModel.preset": "Nazwa ustawienia",
+  "bulkModel.sync": "Zmień też istniejące czaty",
+  "bulkModel.future": "Zachowaj modele istniejących czatów",
+  "bulkModel.restored": "Przywrócono",
   "native.update.restartDeferred": "Wstrzymano ponowne uruchomienie. Poczekaj na zakończenie czatów, a potem uruchom aplikację ponownie i spróbuj jeszcze raz.",
   "room.topics": "Tematy",
   "serverError.secret.conversationOwnerOnly": "To konto nie może wprowadzić tego sekretu. Zaloguj się na konto, do którego skierowano prośbę. Nigdy nie wklejaj sekretów na czacie.",

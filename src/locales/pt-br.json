@@ -1,4 +1,10 @@
 {
+  "bulkModel.title": "Alterar modelos de vários bots",
+  "bulkModel.source": "Conta atual",
+  "bulkModel.preset": "Nome da predefinição",
+  "bulkModel.sync": "Alterar também as conversas existentes",
+  "bulkModel.future": "Manter os modelos das conversas existentes",
+  "bulkModel.restored": "Restaurado",
   "native.update.restartDeferred": "Reinício em pausa. Aguarde o fim das conversas antes de reiniciar o aplicativo para tentar de novo.",
   "native.voice.missing": "Ditado interrompido. Ative o modo avançado nas configurações. Depois abra Voz para escolher outro mecanismo de reconhecimento.",
   "settings.voice.external": "{engine} (pasta vinculada)",

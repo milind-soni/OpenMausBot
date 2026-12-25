@@ -1,4 +1,10 @@
 {
+  "bulkModel.title": "Ubah model beberapa bot",
+  "bulkModel.source": "Akun saat ini",
+  "bulkModel.preset": "Nama prasetel",
+  "bulkModel.sync": "Ubah juga obrolan yang ada",
+  "bulkModel.future": "Pertahankan model obrolan yang ada",
+  "bulkModel.restored": "Dipulihkan",
   "native.update.restartDeferred": "Mulai ulang dijeda. Tunggu hingga obrolan selesai sebelum memulai ulang aplikasi untuk mencoba lagi.",
   "routines.eventSchedule": "Saat ada peristiwa",
   "native.voice.missing": "Dikte berhenti. Aktifkan mode lanjutan di Pengaturan. Lalu buka Suara untuk memilih pengenal lain.",

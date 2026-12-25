@@ -1,4 +1,10 @@
 {
+  "bulkModel.title": "Change models for multiple bots",
+  "bulkModel.source": "Current account",
+  "bulkModel.preset": "Preset name",
+  "bulkModel.sync": "Also switch existing chats",
+  "bulkModel.future": "Keep existing chats on their current models",
+  "bulkModel.restored": "Restored",
   "native.update.restartDeferred": "Restart paused. Wait for chats to finish before restarting the app to try again.",
   "routines.eventSchedule": "On event",
   "botPanel.jobs.title": "Unfinished jobs",
