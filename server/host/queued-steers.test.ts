@@ -67,13 +67,11 @@ it("lets go once the request it joined is stopped, replaced or over", () => {
   expect(current()).toBe(false);
 });
 
-it("queues unread messages again before a Stop only where messages wait", async () => {
+it("queues unread messages again for Stop and send only where messages wait", () => {
   const h = harness();
-  const stop = vi.fn(async () => {});
-  await h.steers.stopping(stop)(B, T);
+  h.steers.beforeStopAndSend(B, T);
   expect(h.requeueUnread).not.toHaveBeenCalled();
   queue("/swarm two shops");
-  await h.steers.stopping(stop)(B, T);
+  h.steers.beforeStopAndSend(B, T);
   expect(h.requeueUnread).toHaveBeenCalledExactlyOnceWith(T);
-  expect(h.requeueUnread.mock.invocationCallOrder[0]).toBeLessThan(stop.mock.invocationCallOrder[1]!);
 });

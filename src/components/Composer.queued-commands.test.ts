@@ -45,8 +45,8 @@ const press = (label: string) => {
   expect(button, label).toBeTruthy();
   flushSync(() => button!.click());
 };
-const actions = () => fixture.dispatch.mock.calls.map(([action]) => action as { type: string; queueId?: string })
-  .filter((action) => action.type === "steerQueued" || action.type === "interrupt").map(({ type, queueId }) => ({ type, queueId }));
+const actions = () => fixture.dispatch.mock.calls.map(([action]) => action as { type: string; queueId?: string; sendQueued?: true })
+  .filter((action) => action.type === "steerQueued" || action.type === "interrupt").map(({ type, queueId, sendQueued }) => ({ type, ...(queueId ? { queueId } : {}), ...(sendQueued ? { sendQueued } : {}) }));
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -72,7 +72,7 @@ it("steers the message beside a queued command", () => {
 it("offers to stop the turn when only a command waits", () => {
   render(command);
   press("Stop and send");
-  expect(actions()).toEqual([{ type: "interrupt", queueId: undefined }]);
+  expect(actions()).toEqual([{ type: "interrupt", sendQueued: true }]);
 });
 
 it("ignores the second click of a double click on Steer, which would stop the turn", () => {
@@ -88,7 +88,7 @@ it("ignores the second click of a double click on Steer, which would stop the tu
     expect(actions()).toEqual([{ type: "steerQueued", queueId: ordinary.queueId }]);
     vi.setSystemTime(Date.now() + 1_500);
     press("Stop and send");
-    expect(actions().at(-1)).toEqual({ type: "interrupt", queueId: undefined });
+    expect(actions().at(-1)).toEqual({ type: "interrupt", sendQueued: true });
   } finally {
     vi.useRealTimers();
   }

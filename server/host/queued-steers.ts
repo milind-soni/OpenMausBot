@@ -51,13 +51,10 @@ export function createQueuedSteers(deps: QueuedSteersDeps) {
         }
       };
     },
-    /** The person's Stop where messages wait, which run once it lands ("Stop and send"): what they steered in and the
-     * engine has not read runs with them. With nothing waiting, a Stop is only a stop. */
-    stopping<Rest extends unknown[]>(stop: (botId: string, threadId: string, ...rest: Rest) => Promise<void>) {
-      return (botId: string, threadId: string, ...rest: Rest): Promise<void> => {
-        if (hasQueuedPersonMessage(botId, threadId)) deps.personFirst.requeueUnread(threadId);
-        return stop(botId, threadId, ...rest);
-      };
+    /** Before the turn is stopped by "Stop and send": what the person steered in and the engine has not read is sent with
+     * the queue. A plain Stop never comes here, so it also takes back a steered message still unread. */
+    beforeStopAndSend(botId: string, threadId: string): void {
+      if (hasQueuedPersonMessage(botId, threadId)) deps.personFirst.requeueUnread(threadId);
     },
   };
 }

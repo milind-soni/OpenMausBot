@@ -150,7 +150,7 @@ async function heldScout(markers: Record<string, string>, script: unknown[] = [P
     };
     const steer = (queueId: string) => api("POST", `/api/bots/${bot.id}/queue/${queueId}/steer`, { threadId });
     const remove = (queueId: string) => api("DELETE", `/api/bots/${bot.id}/queue/${queueId}?threadId=${threadId}`);
-    const stop = () => api("POST", `/api/bots/${bot.id}/interrupt`, { threadId });
+    const stop = (body: Record<string, unknown> = {}) => api("POST", `/api/bots/${bot.id}/interrupt`, { threadId, ...body });
     return { send, transcript, busy, queued, prompt, steer, remove, stop, close };
   } catch (error) {
     await close();
@@ -204,12 +204,28 @@ it.each([
     expect((await scout.send({ text: "/swarm check both shops" })).body).toMatchObject({ queued: true });
     const { queueId } = (await scout.send({ text: "use euros", followUp: "queue" })).body;
     expect((await scout.steer(queueId)).body).toMatchObject({ steered: true, queueIds: [queueId] });
-    if (firstMs > 60_000) expect((await scout.stop()).status).toBe(200);
+    if (firstMs > 60_000) expect((await scout.stop({ sendQueued: true })).status).toBe(200);
     const said = async () => (await scout.transcript()).filter((message) => message.role === "bot" && message.kind === "text").map((message) => message.text);
     await expect.poll(said, { timeout: hostTimeout(30_000) }).toEqual(expect.arrayContaining(["Press Run.", "Euros it is."]));
     await expect.poll(scout.busy, { timeout: hostTimeout(15_000) }).toBe(false);
     expect((await scout.transcript()).filter((message) => message.role === "user").map((message) => message.text).sort(), "each message stays one row")
       .toEqual(["/swarm check both shops", "Open the PR and watch CI", "use euros"]);
+  } finally {
+    await scout.close();
+  }
+}, hostTimeout(90_000));
+
+it("takes back an unread steered message with a plain Stop, though another message waits and runs next", async () => {
+  const scout = await heldScout({ "delete the old invoices": "Deleted.", "then write the summary": "Summary written." }, [POLL], 120_000);
+  try {
+    expect((await scout.send({ text: "then write the summary", followUp: "queue" })).body).toMatchObject({ queued: true });
+    expect((await scout.send({ text: "delete the old invoices" })).body).toMatchObject({ steered: true });
+    expect((await scout.stop()).status).toBe(200);
+    const said = async () => (await scout.transcript()).filter((message) => message.role === "bot" && message.kind === "text").map((message) => message.text);
+    await expect.poll(said, { timeout: hostTimeout(30_000) }).toContain("Summary written.");
+    await expect.poll(scout.busy, { timeout: hostTimeout(15_000) }).toBe(false);
+    expect(scout.queued("delete the old invoices")).toBeUndefined();
+    expect(await said()).not.toContain("Deleted.");
   } finally {
     await scout.close();
   }

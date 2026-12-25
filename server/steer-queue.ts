@@ -373,14 +373,26 @@ export function noteQueuedMessage(threadId: string, queueId: string, note: strin
 
 const steering = new Map<string, number>();
 
+/** An engine may never answer a steer: the queue then goes on without the lines in flight. */
+export const STEER_HOLD_MS = 30_000;
+
 /** Runs `steer` with the thread's queue held back: a turn that ends meanwhile would run a command that stayed behind ahead of
- * the lines in flight. The caller drains the queue after. */
-export async function withQueueHeldBack<T>(threadId: string, steer: () => Promise<T>): Promise<T> {
-  steering.set(threadId, (steering.get(threadId) ?? 0) + 1);
-  try { return await steer(); } finally {
+ * the lines in flight. The caller drains the queue after; `drain` runs it when no answer came in STEER_HOLD_MS. */
+export async function withQueueHeldBack<T>(threadId: string, drain: () => void, steer: () => Promise<T>): Promise<T> {
+  let held = true;
+  const release = () => {
+    if (!held) return;
+    held = false;
     const left = steering.get(threadId)! - 1;
     if (left) steering.set(threadId, left);
     else steering.delete(threadId);
+  };
+  steering.set(threadId, (steering.get(threadId) ?? 0) + 1);
+  const late = setTimeout(() => { release(); drain(); }, STEER_HOLD_MS);
+  late.unref?.();
+  try { return await steer(); } finally {
+    clearTimeout(late);
+    release();
   }
 }
 

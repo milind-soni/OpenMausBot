@@ -454,7 +454,7 @@ export function Composer({
     } else if (bot && canSteer && !queuedNeedStop) {
       dispatch({ type: "steerQueued", botId: bot.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
     } else if (bot) {
-      dispatch({ type: "interrupt", botId: bot.id, threadId, onError: settle });
+      dispatch({ type: "interrupt", botId: bot.id, threadId, sendQueued: true, onError: settle });
     }
   };
   useEffect(() => setSteering(false), [threadId, queueHeadId]);
