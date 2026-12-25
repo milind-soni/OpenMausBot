@@ -287,6 +287,9 @@ posixOnly("per-bot visibility on a shared workspace", () => {
       expect(JSON.stringify(res.body)).not.toContain("forbidden");
     }
     expect(await status("POST", "/api/routines", BOB, { name: "Mine", botId: ids.hr, prompt: "x", schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 86_400_000 } })).toBe(404);
+    // Copying app access names its bots in the body, so the route itself answers for a hidden one.
+    const copyFrom = (sourceBotId: string) => api("POST", "/api/bots/access/bulk-apply", { sourceBotId, targetBotIds: ["no-such-bot"] }, BOB);
+    expect(await copyFrom(ids.hr!)).toEqual(await copyFrom("missing-source"));
     expect(await status("POST", "/api/groups", BOB, { memberIds: [ids.pub, ids.hr], name: "Sneaky" })).toBe(400);
     expect((await api("GET", "/api/routines", undefined, BOSS)).body.routines.find((r: any) => r.id === ids.hrRoutine).enabled).toBe(false);
     expect((await api("GET", `/api/bots?messages=0`, undefined, BOSS)).body.groups.find((g: any) => g.id === ids.roomMixed).name).toBe("Pay questions");

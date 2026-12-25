@@ -12,7 +12,7 @@ export const SNAPSHOT_TAIL = 20;
  * is asked for each bot on the person's own chat (`own`); any other server ignores that. */
 export function chatSnapshotPath(open: ReadonlyArray<string | null | undefined>): string {
   const ids = [...new Set(open.filter(Boolean))].map((id) => encodeURIComponent(id!)).join(",");
-  return `/api/bots?messages=${MESSAGE_PAGE_SIZE}&tail=${SNAPSHOT_TAIL}${readAdvancedMode() ? "" : "&own=1"}${ids ? `&open=${ids}` : ""}`;
+  return `/api/bots?messages=${MESSAGE_PAGE_SIZE}&tail=${SNAPSHOT_TAIL}&rooms=tail${readAdvancedMode() ? "" : "&own=1"}${ids ? `&open=${ids}` : ""}`;
 }
 
 /** The snapshot a fresh store asks for first: nothing selected yet, the last conversation to resume. */
