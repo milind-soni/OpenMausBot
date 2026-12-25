@@ -21,8 +21,7 @@
   main { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; width: 100%; max-width: 1040px; margin: 0 auto; padding: 20px; }
   aside, #chat { background: #fff; border: 1px solid #e1e4e9; border-radius: 12px; }
   aside { padding: 18px; align-self: start; }
-  aside h2 { margin: 16px 0 8px; font-size: 16px; }
-  aside ul { margin: 0; padding-left: 18px; }
+  aside ul { margin: 14px 0 0; padding-left: 18px; }
   aside select { width: 100%; padding: 7px; border: 1px solid #c9ced6; border-radius: 8px; background: #fff; }
   #chat { display: flex; flex-direction: column; height: calc(100dvh - 150px); min-height: 380px; }
   #turns { flex: 1; overflow-y: auto; padding: 18px; }
@@ -35,7 +34,7 @@
   #turns .fresh { max-width: none; width: 100%; padding: 0; text-align: center; color: #5b6470; font-size: 13px; }
   form { display: flex; gap: 10px; align-items: flex-end; padding: 14px; border-top: 1px solid #e1e4e9; }
   textarea { flex: 1; resize: none; padding: 9px 12px; border: 1px solid #c9ced6; border-radius: 8px; background: #fff; }
-  @media (max-width: 720px) { main { grid-template-columns: 1fr; padding: 12px; } #chat { height: 62dvh; } }
+  @media (max-width: 720px) { main { grid-template-columns: 1fr; padding: 12px; } #chat { height: calc(100dvh - 390px); min-height: 320px; } }
 </style>
 
 <p id="stand-in" hidden>Stand-in sign-in: there are no passwords. Replace <code>your-product.mjs</code> with your own sign-in and records.</p>
@@ -52,9 +51,8 @@
 
 <main id="app" hidden>
   <aside>
-    <label for="record">Record</label>
+    <label for="record">Enquiry</label>
     <select id="record"></select>
-    <h2 id="title"></h2>
     <ul id="facts"></ul>
   </aside>
   <section id="chat" aria-label="Assistant">
@@ -176,7 +174,6 @@ async function open(id) {
   record = me.records.find((entry) => entry.id === id) ?? me.records[0];
   history.replaceState(null, "", `#${record.id}`);
   $("record").value = record.id;
-  $("title").textContent = record.title;
   $("facts").replaceChildren(...record.facts.map((fact) => Object.assign(document.createElement("li"), { textContent: fact })));
   turns = [];
   while (!mine.signal.aborted) {

@@ -22,9 +22,14 @@ const folder = resolve("mausbot-chat-demo");
 const own = join(folder, ".mausbot");
 const keys = join(own, "north-sales.json");
 const omb = join(folder, "node_modules", "openmausbot", "cli.js");
-// A home of its own: the server here never sees your sign-ins, or a MausBot you already use.
+// A home of its own and no programs but the system's: the server here never sees your sign-ins, a MausBot you already use
+// or the AI programs you have installed, which it would otherwise start to ask their versions.
 const home = join(own, "home");
-const env = { ...process.env, HOME: home, USERPROFILE: home, OMB_DATA_DIR: join(own, "data") };
+const PATH = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32") : "/usr/bin:/bin:/usr/sbin:/sbin";
+const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"),
+  OMB_DATA_DIR: join(own, "data"), OMB_TEST_SEALED_PATH: "1" };
+for (const name of Object.keys(env)) if (name.toUpperCase() === "PATH") delete env[name];
+env.PATH = PATH;
 for (const name of ["OPENMAUSBOT_URL", "OPENMAUSBOT_TOKEN", "OMB_PORT"]) delete env[name];
 
 const children = new Set();

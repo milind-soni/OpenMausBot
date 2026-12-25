@@ -1,5 +1,5 @@
-// examples/embedded-chat as a buyer runs it: its own process, a real server with a scripted engine, and requests like the
-// page's. A relay between the two can lose an answer and shows which sessions the example opened.
+// examples/embedded-chat as a buyer runs it: its own process, a real server with a scripted AI provider, and requests like
+// the page's. A relay between the two can lose an answer and shows which sessions the example opened.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -46,9 +46,33 @@ function start(dir: string, keysFile: string, env: Record<string, string> = {}) 
   return { child, said };
 }
 
+/** The AI provider: repeats what it was asked, holds its answer while `hold` is set and refuses the key while `refuse` is. */
+async function scriptedProvider() {
+  const state = { hold: false, refuse: false, asked: [] as string[] };
+  const server = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    if (!raw) return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "scripted" }] }));
+    const messages = JSON.parse(raw).messages as Array<{ role: string; content: unknown }>;
+    state.asked.push(JSON.stringify(messages.filter(({ role }) => role === "user")));
+    while (state.hold && !res.destroyed) await new Promise((resolve) => setTimeout(resolve, 20));
+    if (state.refuse) return void res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "Incorrect API key provided" } }));
+    const content = `You said: ${JSON.stringify(messages.at(-1)!.content)}`;
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+  });
+  return { state, url: await listen(server) };
+}
+
+async function listen(server: Server): Promise<string> {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  cleanups.push(() => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)); });
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
 async function relay(target: string) {
   const state = { loseNextAnswerTo: "", grants: [] as Array<{ id: string; token: string; subject: string }> };
-  const server: Server = createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
     const { host: _host, connection: _connection, "content-length": _length, ...headers } = req.headers;
@@ -64,19 +88,21 @@ async function relay(target: string) {
     }
     res.writeHead(answer.status, { "content-type": "application/json" }).end(text);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  cleanups.push(() => { server.closeAllConnections(); return new Promise((resolve) => server.close(resolve)); });
-  return { state, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+  return { state, url: await listen(server) };
 }
 
 it("answers each user from their own session, survives expiry, a reload, a lost answer and a failure, and shows no key", async () => {
   const dir = installExample();
-  const gate = join(dir, "answer-now");
-  const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate });
+  const { state: provider, url: providerUrl } = await scriptedProvider();
+  const fixture = await launchVerificationServer();
   cleanups.push(() => fixture.close());
+  const configured = await fetch(fixture.info.url + "/api/config", { method: "PATCH", headers: { origin: fixture.info.url, "content-type": "application/json" },
+    body: JSON.stringify({ openaiCompat: { key: "sk-fixture", url: providerUrl + "/v1", model: "scripted" } }) });
+  expect(configured.status).toBe(200);
   const keysFile = join(dir, "north-sales.json");
   const io = { out() {}, err() {}, readStdin: async () => "" };
-  expect(await runHeadless(["platform", "provision", "north-sales", "--tenant", "north", "--name", "Piper", "--out", keysFile, "--url", fixture.info.url], { io, env: {} })).toBe(0);
+  expect(await runHeadless(["platform", "provision", "north-sales", "--tenant", "north", "--name", "Piper",
+    "--model", "openaiCompat/scripted", "--out", keysFile, "--url", fixture.info.url], { io, env: {} })).toBe(0);
   const keys = JSON.parse(readFileSync(keysFile, "utf8")) as Record<"endpoint" | "key" | "workerKey" | "monitorKey" | "tenant", string>;
   const backend = createPlatformClient({ endpoint: keys.endpoint, tenant: keys.tenant, token: keys.key });
   const between = await relay(new URL(keys.endpoint).origin);
@@ -116,11 +142,12 @@ it("answers each user from their own session, survives expiry, a reload, a lost 
 
   // The session ends while the bot is answering, and the page is reloaded.
   const first = randomUUID();
+  provider.hold = true;
   expect((await send(asha, "What is the budget?", first)).body.turns).toMatchObject([{ id: first, status: "working" }]);
   expect((await send(asha, "And another thing")).status).toBe(409);
   expect((await asha(chat)).body.turns).toMatchObject([{ id: first, question: "What is the budget?", status: "working" }]);
   await backend.revokeSession(between.state.grants[0]!.id);
-  writeFileSync(gate, "");
+  provider.hold = false;
   const answered = await settled(asha);
   expect(answered.status).toBe("answered");
   expect(answered.reply).toContain("Budget: 18,000");
@@ -132,6 +159,7 @@ it("answers each user from their own session, survives expiry, a reload, a lost 
   expect((await send(asha, "Is a test drive booked?", second)).body.turns.at(-1)).toMatchObject({ id: second, status: "not_sent" });
   await send(asha, "Is a test drive booked?", second);
   expect(await settled(asha)).toMatchObject({ id: second, status: "answered", fresh: false });
+  expect(provider.asked.at(-1)).toContain("What is the budget?");
   const runs = (await backend.list()).runs;
   expect(runs).toHaveLength(2);
   expect(runs.filter((run) => run.kind === "message" && run.parentId)).toHaveLength(1);
@@ -141,19 +169,22 @@ it("answers each user from their own session, survives expiry, a reload, a lost 
   expect((await ben("/api/chat?record=enquiry-42")).status).toBe(404);
   await send(ben, "My own question", first);
   expect((await settled(ben)).reply).toContain("My own question");
+  expect(provider.asked.at(-1)).not.toContain("Is a test drive booked?");
   expect((await ben(chat)).body.turns).toHaveLength(1);
   const bens = createSessionClient({ endpoint: keys.endpoint, tenant: keys.tenant, token: between.state.grants.find(({ subject }) => subject === "user-ben")!.token });
   for (const run of runs) await expect(bens.get(run.id)).rejects.toMatchObject({ status: 404 });
   expect((await bens.list()).runs).toHaveLength(1);
 
   // A failure is shown, the cause goes to the operator only, and the next question starts over.
-  writeFileSync(gate, "fail");
+  provider.refuse = true;
   await send(asha, "Will this fail?");
   expect(await settled(asha)).toMatchObject({ status: "failed" });
-  await expect.poll(() => said.text, poll).toMatch(/could not answer \(run [\w-]+\): internal/);
-  writeFileSync(gate, "");
+  await expect.poll(() => said.text, poll).toMatch(/could not answer \(run [\w-]+\): engine_auth/);
+  provider.refuse = false;
   await send(asha, "Are you back?");
   expect(await settled(asha)).toMatchObject({ status: "answered", fresh: true });
+  expect(provider.asked.at(-1)).toContain("Are you back?");
+  expect(provider.asked.at(-1)).not.toContain("What is the budget?");
 
   // Signing out ends the session on the bot's server too.
   const last = between.state.grants.findLast(({ subject }) => subject === "user-asha")!;
@@ -164,9 +195,17 @@ it("answers each user from their own session, survives expiry, a reload, a lost 
 
   expect(between.state.grants.length).toBeGreaterThan(2);
   const secrets = [keys.key, keys.workerKey, keys.monitorKey, ...between.state.grants.map(({ token }) => token)];
-  for (const secret of [...secrets, "omp_", "oms_", between.url, "internal"]) expect(received).not.toContain(secret);
+  for (const secret of [...secrets, "omp_", "oms_", between.url, "engine_auth", "Incorrect API key"]) expect(received).not.toContain(secret);
   for (const secret of secrets) expect(said.text).not.toContain(secret);
 }, hostTimeout(180_000));
+
+it("downloads every file it needs", () => {
+  const folder = join(root, "examples", "embedded-chat");
+  const needed = readdirSync(folder).filter((name) => !["README.md", "try.mjs"].includes(name)).sort();
+  const listed = (file: string, list: RegExp) => list.exec(readFileSync(join(folder, file), "utf8"))![1]!.match(/[\w-]+\.\w+/g)!.sort();
+  expect(listed("try.mjs", /FILES = \[(.+)\]/)).toEqual(needed);
+  expect(listed("README.md", /for f in (.+); do/)).toEqual(needed);
+});
 
 it("keeps the stand-in sign-in on this computer", async () => {
   const dir = installExample();
