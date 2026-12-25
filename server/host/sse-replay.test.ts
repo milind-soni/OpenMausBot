@@ -172,6 +172,15 @@ describe("resuming a stream", () => {
     expect(texts(filled(frames).resume({ seq: 0 }, 5, true, reader(undefined, "thread"))!)).toEqual({ a: "1 5 " });
   });
 
+  it("sends nothing more of a conversation hidden from the stream while its replay was cut, and the rest whole", () => {
+    const frames = replies(9, ["a", "b", "c"]), buffer = filled(frames);
+    const [first] = buffer.resume({ seq: 0 }, 9, true, sent)!;
+    const hidden = (one: ReplayFrame) => one.json!.includes("thread-b") ? null : one.json;
+    const rest = buffer.resume(first!.at, 9, true, hidden)!;
+    expect(texts([first!, ...rest])).toEqual({ a: "1 4 7 ", c: "3 6 9 " });
+    expect(rest.at(-1)!.at).toEqual({ seq: 9 });
+  });
+
   it("replays no live-only frame, and merges a reply's words around one", () => {
     const frames = [delta(1, "a", "1 "), event(2, { kind: "screen", png: "picture" }), delta(3, "a", "3 "), event(4, { kind: "power", state: "sleeping" })];
     const missed = filled(frames).resume({ seq: 0 }, 4, true, sent)!;
