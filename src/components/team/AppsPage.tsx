@@ -124,7 +124,7 @@ export function AppsPage() {
       {loaded && <Group label={t("teamApps.yours")} line={t("teamApps.yoursLine")}>
         {byName([
           ...[...mine.apps, ...mine.mcp].map(ownRow), ...coming(true),
-          { name: "GitHub", row: <GithubRow key="github" beside={mine.apps.some((app) => app.slug === "github")} /> },
+          { name: "GitHub", row: <GithubRow key="github" beside={[...listed, ...page.adding.map(connectionKey)].includes("own:app:github")} /> },
           { name: "Telegram", row: <TelegramRow key="telegram" telegram={extras.telegram} /> },
         ])}
       </Group>}

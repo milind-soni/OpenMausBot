@@ -368,6 +368,18 @@ describe("GitHub", () => {
     await page(rules);
     expect(line("github-sign-in")).toBe("@bob");
   });
+  it("says what it is for as soon as the catalog's GitHub is being added beside it", async () => {
+    f.admin = false;
+    answers["GET /api/team/my-connections?catalog=1"] = { cards: [{ slug: "github", label: "GitHub", blurb: "Issues", logo: null, domain: null }] };
+    answers["POST /api/team/my-connections/apps/github/connect"] = { url: "https://sign.test/github" };
+    await act(async () => { await github("signed-out"); });
+    await page();
+    const named = () => ["own:app:github", "github-sign-in"].map((id) => row(id)?.querySelector("span[dir=auto]")?.textContent);
+    expect(named()).toEqual([undefined, "GitHub"]);
+    await press(host.querySelector("[data-apps-add]"));
+    await press(sheet()!.querySelector('[data-add-card="github"]'));
+    expect(named()).toEqual(["GitHub", "GitHub for code"]);
+  });
 });
 
 describe("Connect in a message", () => {
