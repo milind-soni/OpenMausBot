@@ -3,7 +3,7 @@
 // team as a new server has it.
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, onTestFinished } from "vitest";
+import { afterAll, onTestFinished, vi } from "vitest";
 
 import type { VerificationServer } from "../../scripts/control-omb.ts";
 import { request } from "../../scripts/mcp-server.ts";
@@ -51,7 +51,8 @@ export function sharedServer(launch: () => Promise<VerificationServer>): (test: 
       const { session, starter, earlier } = await server;
       await test(turnOn(session, earlier));
       const { bots, groups } = await team(session);
-      const remove = (path: string) => request(path, { method: "DELETE" }, session.info.url);
+      // The server deletes no room or bot that is still at work.
+      const remove = (path: string) => vi.waitFor(() => request(path, { method: "DELETE" }, session.info.url), { timeout: 20_000 });
       for (const room of groups) await remove(`/api/groups/${room.id}`);
       for (const bot of bots) {
         earlier.add(bot.id);
