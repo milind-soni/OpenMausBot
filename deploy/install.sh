@@ -1244,7 +1244,8 @@ if [ -n "$keys" ]; then
     why=""
     if says '"botId"'; then why="only a part came out of the server's container"
     elif [ -n "$ended" ]; then why="none came out of the server's container"
-    elif ! printf '%4096s' '' >>"$partial" 2>/dev/null; then why="there is no room left on the disk"
+    elif [ "$code" -gt 128 ]; then why="this command was stopped. If the bot is installed now, its new keys are lost"
+    elif ! printf '%4096s' '' >>"$partial" 2>/dev/null; then why="the disk is full. If the bot is installed now, its new keys are lost"
     elif [ -n "$json" ]; then
       while IFS= read -r line; do case "$line" in *[!\ ]*) printf '%s\n' "$line" >&2 ;; esac; done <"$partial"
     fi

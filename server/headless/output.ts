@@ -25,7 +25,7 @@ export function processIo(): HeadlessIo {
  * runs this one in the server's container, passes its own path in OMB_HOST_COMMAND. */
 export function hostCommand(text: string, env: NodeJS.ProcessEnv): string {
   const command = env.OMB_HOST_COMMAND?.trim();
-  return command ? text.replace(/(?<![\w./-])openmausbot(?= (?:help|models|engine|platform|set-model|bots)\b)/g, () => command) : text;
+  return command ? text.replace(/(?<![\w./-])openmausbot(?= (?:help|status|models|engine|platform|set-model|bots|channels)\b)/g, () => command) : text;
 }
 
 export function redactDeep<T>(value: T): T {

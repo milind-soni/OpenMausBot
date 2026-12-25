@@ -621,7 +621,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     // As platformVerb writes them (server/headless/platform.ts); FAKE_HALF is what a lost connection leaves.
     const keys = `${JSON.stringify({ botId: "north-sales", key: "omp_k", workerKey: "omw_w", monitorKey: "ommon_m" }, null, 2)}\n`;
     const half = keys.slice(0, keys.indexOf("omw_w"));
-    writeFileSync(join(bin, "docker"), `#!/bin/sh\necho "$PWD | docker $*" >> "${log}"\n[ -z "\${FAKE_FAIL:-}" ] || exit 6\n[ -z "\${FAKE_NO_KEYS:-}" ] || exit 0\n[ -z "\${FAKE_ERROR:-}" ] || { printf '{\\n  "ok": false,\\n  "error": "refused"\\n}\\n'; exit 5; }\ncase "$*" in *"--out -"*|*"--out=-"*) [ -z "\${FAKE_HALF:-}" ] || { printf '%s' '${half}'; exit 1; }; printf '%s' '${keys}' ;; esac\n[ -z "\${FAKE_STOP:-}" ] || { kill "-$FAKE_STOP" $PPID; exit "\${FAKE_STOP_EXIT:-130}"; }\n`);
+    writeFileSync(join(bin, "docker"), `#!/bin/sh\necho "$PWD | docker $*" >> "${log}"\n[ -z "\${FAKE_FAIL:-}" ] || exit 6\n[ -z "\${FAKE_NO_KEYS:-}" ] || exit 0\n[ -z "\${FAKE_ERROR:-}" ] || { printf '{\\n  "ok": false,\\n  "error": "refused"\\n}\\n'; exit 5; }\ncase "$*" in *"--out -"*|*"--out=-"*) [ -z "\${FAKE_HALF:-}" ] || { [ -z "\${FAKE_STOP:-}" ] || { kill "-$FAKE_STOP" $PPID; exit 130; }; printf '%s' '${half}'; exit 1; }; printf '%s' '${keys}' ;; esac\n[ -z "\${FAKE_STOP:-}" ] || { kill "-$FAKE_STOP" $PPID; exit "\${FAKE_STOP_EXIT:-130}"; }\n`);
     chmodSync(join(bin, "docker"), 0o755);
     for (const tool of ["dirname", "mv", "rm", "sh", "mktemp", "readlink"]) {
       const found = ["/usr/bin", "/bin"].map((folder) => join(folder, tool)).find((path) => existsSync(path));
@@ -702,6 +702,12 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
       expect(stopped.stderr).toContain(`${out}, which only its owner can read.`);
       expect(left(out)).toEqual([out]);
     }
+    // Stopped before they arrived: they may be issued, so it says how to get new ones.
+    const early = provision("early.json", { FAKE_HALF: "1", FAKE_STOP: "INT" });
+    expect(early.status).toBe(130);
+    expect(early.stderr).toContain("early.json: this command was stopped. If the bot is installed now, its new keys are lost\n");
+    expect(early.stderr).toContain("platform rotate north-sales --tenant north --out FILE");
+    expect(left("early.json")).toEqual([]);
     // Half of them is none: the file is not made, and it says how to issue new ones.
     const cut = provision("cut.json", { FAKE_HALF: "1" });
     expect(cut.status).toBe(1);
