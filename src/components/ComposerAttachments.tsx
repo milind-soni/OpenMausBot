@@ -316,13 +316,14 @@ function Chip({
   return (
     <div
       title={title}
+      data-attachment={label}
       className={cn(
         "group relative w-[172px] rounded-xl border border-hairline/40 bg-raised px-2.5 py-2",
         "transition-colors hover:border-hairline",
       )}
     >
       {children}
-      <div className="mt-1 flex items-center gap-1">
+      <div data-attachment-kind="" className="mt-1 flex items-center gap-1">
         <Icon size={11} className="text-ink-tertiary" />
         <span className="rounded border border-hairline/60 px-1 py-px text-[10px] font-medium tracking-wide text-ink-secondary">
           {t(CHIP_LABEL[label])}
