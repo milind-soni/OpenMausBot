@@ -4,7 +4,7 @@ import { act, createElement, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const server = vi.hoisted(() => ({ threads: {} as Record<string, object>, asked: [] as string[], activity: [] as object[] }));
+const server = vi.hoisted(() => ({ threads: {} as Record<string, object>, asked: [] as string[], activity: [] as object[], apps: [] as object[] }));
 vi.mock("./api", async (original) => {
   const actual = await original<typeof import("./api")>();
   return { ...actual, api: vi.fn(async (path: string) => {
@@ -16,7 +16,7 @@ vi.mock("./api", async (original) => {
       return { thread };
     }
     if (path === "/api/presence/active") return { ok: true, returned: true, open: { botId: "bot", threadId: Object.keys(server.threads).at(-1) } };
-    return {};
+    return path === "/api/published-apps" ? { apps: server.apps } : {};
   }) };
 });
 vi.mock("@/lib/live-events", async (original) => ({ ...await original<typeof import("@/lib/live-events")>(), listenLiveFrames: () => () => {} }));
@@ -25,9 +25,12 @@ import { ActivityPanel } from "@/components/ActivityPanel";
 import { GroupView } from "@/components/GroupView";
 import { NotificationsPanel } from "@/components/NotificationsPanel";
 import { EventDetails } from "@/components/RoutineCalendarPage";
+import { PublishedAppsPage } from "@/components/published-apps/PublishedAppsPage";
+import { AutomationCaption } from "@/components/RoutineRunCard";
 import { goToAppChat } from "@/components/published-apps/LocalAppsSection";
 import { useExternalChatLinks } from "@/hooks/use-external-chat-links";
 import { usePresence } from "@/hooks/use-presence";
+import type { AutomationLine } from "../../packages/phone-protocol/src/routine-run";
 import type { LocalApp } from "../../shared/local-apps";
 import { initialState, reducer, StoreContext, type Action, type AppState, type Bot, type Group, type Message, type Task } from "./store";
 import { StoreRefContext, type StoreRef } from "./store-ref-context";
@@ -90,6 +93,22 @@ it("a run's line in a room", async () => {
   await draw(() => createElement(GroupView, { group }), { groups: [group], selectedId: "room" });
   expect(server.asked).toEqual([id]);
   await press(button("Open run"));
+  opened();
+});
+
+it("the line above what a run wrote in a chat", async () => {
+  const message = { id: "m", at: 1, role: "bot", kind: "text", text: "All quiet." } as unknown as Message;
+  const line = { routineId: "x", runId: "r1", name: "Morning check", trigger: "schedule", executionThreadId: id, scheduledFor: 1 } as AutomationLine;
+  await draw(() => createElement(AutomationCaption, { message, line, botId: "bot" }));
+  expect(server.asked).toEqual([id]);
+  await press(container.querySelector("button"));
+  opened();
+});
+
+it("the chat that published an app", async () => {
+  server.apps = [{ id: "page-1", source: "page", title: "Sales report", url: "https://sales.example.test/", bot: { id: "bot", name: "Morning" }, threadId: id, publishedAt: 1, access: "link", canDelete: true }];
+  await draw(() => createElement(PublishedAppsPage));
+  await press(container.querySelector(`[aria-label="Ask Morning to change it"]`));
   opened();
 });
 
