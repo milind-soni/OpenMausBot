@@ -18,7 +18,7 @@ export function ListPage({ title, end, scroll, body, children, ...data }: {
   children: ReactNode;
 } & Data) {
   return (
-    <main {...data} aria-label={title} className="flex min-w-0 flex-1 flex-col bg-app text-ink">
+    <main {...data} aria-label={title} className="flex min-w-0 flex-1 flex-col bg-(--color-app) text-ink">
       <TeamHeader end={end}><h1 className="truncate text-[15px] leading-5">{title}</h1></TeamHeader>
       <div ref={scroll} {...body} className={cn("settings-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain", body?.className)}>
         <div className={cn(PAGE_COLUMN, "flex min-h-full flex-col gap-8 pb-16 pt-4")}>{children}</div>
