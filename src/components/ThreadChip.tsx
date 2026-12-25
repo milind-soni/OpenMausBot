@@ -12,6 +12,21 @@ import { OpenExchangeContext } from "./HandoffExchange";
 import { HandoffReply } from "./HandoffReply";
 import { HandoffStatusChip } from "./HandoffStatusChip";
 
+import { useInboxView } from "@/state/inbox";
+import { answerKindOf, asMessage } from "./inbox/inbox-answer";
+import { answerThread } from "./inbox/inbox-view";
+import { QuestionCard } from "./QuestionCard";
+
+function DelegatedQuestion({ target, asker, children }: { asker?: Message["from"]; target: NonNullable<Message["threadRef"]>; children: React.ReactNode }) {
+  const view = useInboxView();
+  const matches = view?.rows.filter(row => row.card?.requestId === target.questionRequestId && row.tab === "needs-you");
+  const row = matches?.find(item => item.origin?.botId === target.botId && item.origin.threadId === target.threadId && !item.origin.groupId);
+  if (!row || (view?.threadId && matches?.length !== 1) || answerKindOf(row) !== "question") return children;
+  const threadId = answerThread(view, row);
+  if (!threadId) return children;
+  return <QuestionCard key={row.id} threadId={threadId} message={asMessage(row)} asker={asker} />;
+}
+
 export function ThreadChip({ message, threadId }: { message: Message; threadId?: string }) {
   const store = useStoreRef();
   const showThreads = useShowThreads();
@@ -67,6 +82,7 @@ export function ThreadChip({ message, threadId }: { message: Message; threadId?:
     {message.handoff && <HandoffStatusChip line={message.handoff} />}
     </span>
   );
+  if (ref.questionRequestId) return <DelegatedQuestion target={ref} asker={message.from}>{chip}</DelegatedQuestion>;
   return (
     <HandoffReply message={message} threadId={threadId}>
       {message.checkChanges ? (
