@@ -15161,5 +15161,12 @@
   "teamList.more": "{count} more",
   "teamSearch.label": "Search people, bots, conversations and messages",
   "teamSearch.people": "People",
-  "teamSearch.with": "With {name}"
+  "teamSearch.with": "With {name}",
+  "teamChat.menu": "{name}: conversations and settings",
+  "teamChat.untitled": "Untitled conversation",
+  "teamChat.main": "Main conversation",
+  "teamChat.pinned": "Pinned message",
+  "teamChat.delete": "Delete",
+  "teamChat.deleteConfirm": "Delete this conversation?",
+  "teamChat.deleteBody": "“{title}” will be deleted for good."
 }

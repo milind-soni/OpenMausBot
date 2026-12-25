@@ -1,16 +1,21 @@
-import { Lock } from "lucide-react";
+import { Lock, Monitor } from "lucide-react";
 
+import { useLiveToolIds } from "@/hooks/use-live-tool-ids";
 import { t } from "@/lib/i18n";
+import { effectivePlace } from "@/lib/place";
 import { openTeamSheet } from "@/lib/team-sheets";
-import type { Bot, Message } from "@/state/store";
-import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { openThread, type Bot, type Message } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
 import { teamsBot } from "@/state/team-side";
-import { BotAvatar } from "../Avatar";
 import { canShare } from "../bot-access/access";
-import { BOT_PANEL_ID } from "../bot-panel/side-panel";
 import type { HeadAvatar } from "../ChatHeadPill";
-import { HEADER_BUTTON, HEADER_PILL } from "./look";
+import { LiveCallChip } from "../LiveCallPill";
+import { useWatchScreen } from "../WatchScreenButton";
+import { ChatMenu } from "./ChatMenu";
+import { HEADER_BUTTON, ROUND_BUTTON } from "./look";
 import { TeamHeader } from "./TeamHeader";
+
+const FIRST_ONE_ON_PHONES = "max-md:[&>*:not(:first-child)]:hidden";
 
 /** Who can use this bot, said by the one thing to do about it: nothing for someone who may not share it. An unshared bot
  * is Private only over a conversation that is the person's `own`: an admin may read its main chat. */
@@ -20,28 +25,40 @@ function BotReach({ bot, own }: { bot: Bot; own: boolean }) {
   if (!canShare(bot)) return null;
   const mine = own && !teamsBot(bot);
   return (
-    <button type="button" data-bot-reach={mine ? "private" : "share"} aria-haspopup="dialog" onClick={() => openTeamSheet({ kind: "share", botId: bot.id })} className={HEADER_BUTTON}>
+    <button type="button" data-bot-reach={mine ? "private" : "share"} aria-haspopup="dialog" onClick={() => openTeamSheet({ kind: "share", botId: bot.id })} className={`${HEADER_BUTTON} max-md:px-3`}>
       {mine ? <>{lock}{t("chat.kind.private")}</> : t("botAccess.share")}
     </button>
   );
 }
 
+/** The bot's screen, while a tool call is using it and the panel that shows it is closed. */
+function WatchScreen({ bot, messages }: { bot: Bot; messages: Message[] }) {
+  const place = effectivePlace(bot, bot.tasks?.find((task) => task.threadId === bot.threadId));
+  const { screen, watch } = useWatchScreen(bot.id, messages, useLiveToolIds(messages, bot), place);
+  if (!screen) return null;
+  return (
+    <button type="button" data-testid="watch-screen" onClick={watch} aria-label={t("chat.watchScreen")} title={t("chat.watchScreenHint")} className={`${ROUND_BUTTON} relative`}>
+      <Monitor size={16} aria-hidden="true" />
+      <span aria-hidden="true" className="absolute end-1 top-1 size-1.5 animate-pulse rounded-full bg-success motion-reduce:animate-none" />
+    </button>
+  );
+}
+
 /** Over a team's bot chat: who it is with, and who else can use them. */
-export function TeamChatHeader({ bot, own, avatar }: {
+export function TeamChatHeader({ bot, messages, own, avatar }: {
   bot: Bot;
   messages: Message[];
   /** The conversation is this person's alone. */
   own: boolean;
   avatar: HeadAvatar;
 }) {
-  const open = useStoreSelector((state) => state.settingsOpen), dispatch = useStoreDispatch();
-  return (
-    <TeamHeader end={<BotReach bot={bot} own={own} />}>
-      <button type="button" data-chathead-pill="" aria-expanded={open} aria-controls={open ? BOT_PANEL_ID : undefined} onClick={() => dispatch({ type: "toggleSettings", open: !open })} className={HEADER_PILL}>
-        <span className="-m-0.5 flex shrink-0"><BotAvatar bot={bot} size={28} {...avatar} /></span>
-        <span className="truncate">{bot.name}</span>
-        {!own && teamsBot(bot) && <span className="shrink-0 text-ink-tertiary">{t("task.sharedChat")}</span>}
-      </button>
-    </TeamHeader>
+  const store = useStoreRef();
+  const end = (
+    <div className={`flex items-center gap-2 ${FIRST_ONE_ON_PHONES}`}>
+      <LiveCallChip currentBotId={bot.id} onOpen={(botId, threadId) => openThread(store.dispatch, { botId, threadId }, store.state(), false)} />
+      <WatchScreen bot={bot} messages={messages} />
+      <BotReach bot={bot} own={own} />
+    </div>
   );
+  return <TeamHeader end={end}><ChatMenu key={bot.id} bot={bot} messages={messages} avatar={avatar} shared={!own && teamsBot(bot)} /></TeamHeader>;
 }
