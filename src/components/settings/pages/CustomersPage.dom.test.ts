@@ -542,6 +542,20 @@ describe("one customer", () => {
     expect(dialog()!.textContent).toContain("Keys for north");
   });
 
+  it("tells two bots with the same name apart by their IDs, wherever one of them is chosen or named", async () => {
+    await open(shown({ customers: [{ id: "north", bots: [bot("piper"), bot("piper-2", { name: "Piper" }), bot("alma")] }] }));
+    await click('[data-customer="north"]');
+    const names = ["Piper (piper)", "Piper (piper-2)", "Alma"];
+    expect([...document.querySelectorAll("[data-settings-block=customer-bots] [role=group]")].map((row) => document.getElementById(row.getAttribute("aria-labelledby")!)!.textContent)).toEqual(names);
+    await openSelect("[data-settings-block=customer-test] [data-select-trigger]");
+    expect(menuOptions().map((option) => option.textContent)).toEqual(names);
+    answers["/api/customers/change"] = () => ({ body: { view, keys: [keysOf("north", "piper"), keysOf("north", "piper-2")], failed: [] } });
+    await click('[data-customer-keys-replace="piper-2"]');
+    expect(dialog()!.getAttribute("aria-label")).toBe("Replace the keys of Piper (piper-2)?");
+    await sure("north");
+    expect($('[data-customer-keys="piper-2"]')!.textContent).toContain("Piper (piper-2)");
+  });
+
   it("removes a customer after its ID was typed, saying what is deleted, and goes back to the list", async () => {
     await open(shown({ used: 2, customers: [north(), { id: "south", bots: [bot("alma")] }] }));
     answers["/api/customers/change"] = () => ({ body: { view: shown({ customers: [{ id: "south", bots: [bot("alma")] }] }), keys: [], failed: [] } });

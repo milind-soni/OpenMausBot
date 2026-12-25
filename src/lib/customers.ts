@@ -24,9 +24,16 @@ export function plainName(name: string): string {
   return RIGHT_TO_LEFT.test(plain) ? `\u2068${plain}\u2069` : plain;
 }
 
+/** Two bots of a customer with the same name carry their IDs, so that nobody replaces the keys of the wrong one: the start
+ * of them, unless that is the same too. */
+function namedBots(bots: readonly CustomerBot[]): CustomerBot[] {
+  const names = bots.map((bot) => plainName(bot.name)), starts = bots.map((bot) => bot.botId.slice(0, 8));
+  const idOf = (at: number) => new Set(starts).size === bots.length ? starts[at] : bots[at]!.botId;
+  return bots.map((bot, at) => ({ ...bot, name: names.filter((name) => name === names[at]).length > 1 ? `${names[at]} (${idOf(at)})` : names[at]! }));
+}
+
 export function withPlainNames(view: CustomersView): CustomersView {
-  if (!view.shown) return view;
-  return { ...view, customers: view.customers.map((customer) => ({ ...customer, bots: customer.bots.map((bot) => ({ ...bot, name: plainName(bot.name) })) })) };
+  return view.shown ? { ...view, customers: view.customers.map((customer) => ({ ...customer, bots: namedBots(customer.bots) })) } : view;
 }
 
 /** Another customer whose ID differs from `id` only in capital letters. */
