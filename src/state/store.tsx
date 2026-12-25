@@ -25,7 +25,7 @@ import type { EngineInstall } from "./engine-install"; import { holdRestoredUnre
 import { leafAfterOptimisticRollback, optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
 import { applyRoomSnapshot, patchedGroups, roomAnswers, type GroupSnapshotAction } from "./room-frames";
 import { savedStateAction, type SavedOwner, type SavedSnapshot } from "./saved-state";
-import { advancesSelection, hydratedSelectedId, keepBotNavigation, keepGroupNavigation, navigatedSince, reconcileSwitchRead, replaySwitchEvents, switchedBot, switchBotBranch, visibleMessages } from "./snapshot-navigation";
+import { advancesSelection, homeSelection, hydratedSelectedId, keepBotNavigation, keepGroupNavigation, navigatedSince, reconcileSwitchRead, replaySwitchEvents, switchedBot, switchBotBranch, visibleMessages } from "./snapshot-navigation";
 export { visibleMessages } from "./snapshot-navigation";
 export { awayFromMainThread, botOpensTo, markedThread, openBot, openBotRow, openBotThread, openRoomThread, openThread, visibleNotificationThread, type ThreadTarget } from "./thread-navigation";
 import type { TurnDigest } from "../../shared/digest";
@@ -71,7 +71,7 @@ import { createBotPatchQueue, flushWhenLeaving, keepaliveFits, type BotUpdatePat
 import { liveCallFromFrame, nextLiveCallLookup } from "./live-call";
 import { isNoAiRefusal, useChatErrorClear } from "./chat-error"; import { useAwaitedChat } from "./awaited-chat";
 import { openLiveEvents, placeFrames, publishLiveFrame, publishMissedFrames, withoutScreenPixels } from "@/lib/live-events"; import { isPlaceId, keptPlaceBots } from "@/lib/place-chat";
-import { unlessRefused } from "@/lib/admin-scope";
+import { asAdmin, unlessRefused } from "@/lib/admin-scope";
 import { olderRunsSince, ROUTINE_RUNS_WINDOW_MS, trimRoutineRuns, withOlderRoutineRuns } from "./routine-runs";
 import { reconcileSnapshotQueues, rememberConsumedQueueId, replaceBotQueues } from "./queue-receipts";
 
@@ -162,7 +162,7 @@ export interface Message extends Pick<import("../../shared/wire").WireMessage, "
 
 export type GroupDefaultResponder = import("../../shared/wire").GroupDefaultResponder;
 
-export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chiefAbsent" | "farMembers" | "turnsPerMember" | "defaultKind" | "crossDepartment"> {
+export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chiefAbsent" | "farMembers" | "turnsPerMember" | "defaultKind" | "crossDepartment" | "youManage" | "said"> {
   usage?: GroupThreadUsage | null;
   id: string;
   threadId: string;
@@ -273,7 +273,7 @@ export interface TaskUsage {
   context?: { tokens: number; window?: number };
 }
 
-export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" | "mascotBodyColor" | "mascotMaterial" | "access" | "yourAccess" | "onlyPeopleAdded" | "departmentShared" | "departmentPlusPeople" | "voicePlaybackRate" | "liveOverride" | "newThreadModel"> {
+export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" | "mascotBodyColor" | "mascotMaterial" | "access" | "yourAccess" | "onlyPeopleAdded" | "departmentShared" | "departmentPlusPeople" | "accessAsked" | "voicePlaybackRate" | "liveOverride" | "newThreadModel"> {
   toolScope?: ToolScope;
   waitingForTeammates?: boolean;
   id: string;
@@ -486,8 +486,8 @@ export interface AppState {
   liveCall: LiveCallState | null;
   liveCallVersion: number;
   liveCallLookupSeq: number;
-  selectedId: string;
-  directPeer?: string; activeView: "team-bots" | "direct" | "chat" | "team-map" | "routines" | "files" | "web-panel" | "published-apps" | "team-files" | "announcements" | "skill-burgers" | "skills";
+  selectedId: string; home?: string;
+  directPeer?: string; activeView: "team" | "team-bots" | "direct" | "chat" | "team-map" | "routines" | "files" | "web-panel" | "published-apps" | "team-files" | "announcements" | "skill-burgers" | "skills";
   /** Folders a finished move left on this computer, for Files to offer sharing. */
   filesSuggest: string[] | null; webPanelId?: string; skillsFocusBotId?: string | null;
   routines: Routine[]; routineRunLimits?: RoutineRunLimits;
@@ -510,7 +510,7 @@ export interface AppState {
   notificationsPinned: boolean;
   notifications: NotificationLogEntry[];
   appSettingsOpen: boolean;
-  appSettingsSection: AppSettingsSection;
+  appSettingsSection: AppSettingsSection; appSettingsAnchor: string | null;
   appSettingsCloudLink: number;
   appSettingsPhonePairing: number;
   shortcutsOpen: boolean;
@@ -565,14 +565,14 @@ export type Action =
       preserveNavigation?: boolean;
       navigationSince?: AppState["transcriptGeneration"];
       taskIdsAtStart?: ReadonlySet<string>;
-      resumeId?: string;
+      resumeId?: string; home?: string;
     }
   | { type: "botQueues"; queues: AppState["pendingQueued"] }
   | { type: "sections"; sections: string[] } | { type: "sectionsOrdered"; sections: string[] } | { type: "departmentMeta"; departmentMeta: DepartmentMetaSnapshot }
   | { type: "botsOrdered"; botIds: string[] } | { type: "groupsOrdered"; groupIds: string[] }
   | { type: "sectionDeleted"; section: string; sections: string[] }
   | { type: "showRoutines"; section?: "schedule" | "logs" | "history"; view?: "calendar" | "list"; botId?: string; routineId?: string; runStatus?: RoutineRunStatusFilter }
-  | { type: "showTeamMap" } | { type: "showPublishedApps" } | { type: "showSkillBurgers" } | { type: "showTeamFiles" } | { type: "showTeamBots" } | { type: "showDirect"; peer?: string } | { type: "showAnnouncements" } | { type: "showSkills"; botId?: string } | { type: "showWebPanel"; id: string }
+  | { type: "showTeamMap" } | { type: "showPublishedApps" } | { type: "showSkillBurgers" } | { type: "showTeamFiles" } | { type: "showTeam" } | { type: "showTeamBots" } | { type: "showDirect"; peer?: string } | { type: "showAnnouncements" } | { type: "showSkills"; botId?: string } | { type: "showWebPanel"; id: string }
   | { type: "showFiles"; suggest?: string[] }
   | { type: "showChat" }
   | { type: "peripheralSnapshot"; snapshot: Action; updates: readonly Action[] }
@@ -615,7 +615,7 @@ export type Action =
       groupId: string;
       patch: Partial<Pick<Group, "name" | "bulletin" | "description" | "memberIds" | "defaultResponder" | "turnsPerMember" | "pinnedMessageId" | "section">>;
     }
-  | { type: "deleteGroup"; groupId: string }
+  | { type: "deleteGroup"; groupId: string; onError?: (cause: unknown) => void }
   | { type: "newGroupTask"; groupId: string }
   | ForkPanelAction | NewChatAction
   | { type: "switchGroupTask"; groupId: string; threadId: string; selectOnSuccess?: boolean; onError?: () => void }
@@ -686,7 +686,7 @@ export type Action =
   | { type: "deleteProject"; botId: string; projectId: string; onDeleted?: () => void; onError?: (message: string) => void }
   | { type: "reorderProjects"; botId: string; projectIds: string[]; onSaved?: () => void; onError?: (message: string) => void }
   | { type: "botAdded"; bot: Bot; preserveSelection?: boolean }
-  | { type: "deleteBot"; botId: string }
+  | { type: "deleteBot"; botId: string; onError?: (cause: unknown) => void }
   | { type: "botDeletionPending"; botId: string; on: boolean }
   | { type: "duplicateBot"; botId: string }
   | { type: "markUnread"; botId: string }
@@ -718,7 +718,7 @@ export type Action =
   | { type: "focusMessage"; threadId: string; messageId: string; matchText?: string }
   | { type: "focusMessageConsumed"; nonce: number }
   | { type: "unreadDividerDone"; threadId: string }
-  | { type: "toggleAppSettings"; open?: boolean; section?: AppSettingsSection; cloudLink?: boolean; phonePairing?: boolean }
+  | { type: "toggleAppSettings"; open?: boolean; section?: AppSettingsSection; anchor?: string; cloudLink?: boolean; phonePairing?: boolean }
   | { type: "toggleShortcuts"; open?: boolean }
   | { type: "openCloudAdd"; source: import("@/lib/cloud-plan").CloudSource; signIn?: true }
   | { type: "closeCloudAdd" }
@@ -853,9 +853,9 @@ function reduceApp(state: AppState, action: Action): AppState {
   if (isNotificationFeedAction(action)) return { ...state, notifications: reduceNotificationFeed(state.notifications, action) };
   switch (action.type) {
     case "hydrate": {
-      const placed = keptPlaceBots(state.bots), selectedId = hydratedSelectedId(state.selectedId, [...action.bots, ...placed], action.groups, action.resumeId); // a bot open in place is My Cloud's
+      const placed = keptPlaceBots(state.bots), selectedId = hydratedSelectedId(state.selectedId, [...action.bots, ...placed], action.groups, action.resumeId, action.home); // a bot open in place is My Cloud's
       const hydrated = {
-        ...state,
+        ...state, home: action.home ?? state.home,
         bots: [...action.bots.map((sent) => {
           const bot = sent.messages ? sent : { ...sent, messages: [] };
           const previous = state.bots.find((candidate) => candidate.id === bot.id);
@@ -922,8 +922,8 @@ function reduceApp(state: AppState, action: Action): AppState {
     case "forkMessage": case "openForkPanel": case "forkPanelLoaded": case "forkPanelLoadFailed":
     case "forkPanelMessage": case "forkPanelActive": case "closeForkPanel":
       return reduceForkPanel(state, action);
-    case "showTeamBots": case "showDirect":
-      return state.config?.team ? { ...state, activeView: action.type === "showDirect" ? "direct" : "team-bots", directPeer: action.type === "showDirect" ? action.peer : undefined, forkPanel: null, settingsOpen: false,
+    case "showTeam": case "showTeamBots": case "showDirect":
+      return state.config?.team ? { ...state, activeView: action.type === "showDirect" ? "direct" : action.type === "showTeam" ? "team" : "team-bots", directPeer: action.type === "showDirect" ? action.peer : undefined, forkPanel: null, settingsOpen: false,
         computerOpen: false, inspectorOpen: false, activityOpen: false, notificationsOpen: false, appSettingsOpen: false, pluginsOpen: false } : state;
     case "showTeamMap":
     case "showFiles": case "showWebPanel": case "showPublishedApps": case "showSkillBurgers": case "showTeamFiles": case "showAnnouncements": case "showSkills":
@@ -992,7 +992,7 @@ function reduceApp(state: AppState, action: Action): AppState {
     case "groupSnapshot": return applyRoomSnapshot(state, action, reducer);
     case "groupDeleted": {
       const groups = state.groups.filter((g) => g.id !== action.groupId);
-      const selectedId = state.selectedId === action.groupId ? (state.bots[0]?.id ?? "") : state.selectedId;
+      const selectedId = state.selectedId === action.groupId ? homeSelection(state.bots, state.home) : state.selectedId;
       return { ...state, groups, selectedId };
     }
     case "instances": {
@@ -1079,8 +1079,7 @@ function reduceApp(state: AppState, action: Action): AppState {
       }, action.bot.id, "arrive");
     case "deleteBot": {
       const bots = state.bots.filter((b) => b.id !== action.botId);
-      const selectedId =
-        state.selectedId === action.botId ? (bots.find((b) => !b.hidden)?.id ?? bots[0]?.id ?? "") : state.selectedId;
+      const selectedId = state.selectedId === action.botId ? homeSelection(bots, state.home) : state.selectedId;
       const { [action.botId]: _deleted, ...deletingBots } = state.deletingBots;
       return reconcileModelVariantSessions({ ...state, bots, selectedId, deletingBots });
     }
@@ -1129,7 +1128,7 @@ function reduceApp(state: AppState, action: Action): AppState {
       if ((switchedThread || (before.awaitingThreadSnapshot && action.bot.threadId === before.threadId)) &&
           Array.isArray(action.bot.messages)) {
         // The slim deletion broadcast can beat the full snapshot; later duplicate snapshots must not overwrite newer messages. Neither leaves a blank new chat.
-        return { ...reducer(switching, { type: "taskSwitched", bot: { ...before, ...action.bot, computer: action.bot.computer, section: action.bot.section, toolScope: action.bot.toolScope, managedSections: action.bot.managedSections, messages: action.bot.messages, browserProfile: action.bot.browserProfile, vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, departmentPlusPeople: action.bot.departmentPlusPeople, liveVoice: action.bot.liveVoice, newThreadModel: action.bot.newThreadModel } }), newChat: switching.newChat };
+        return { ...reducer(switching, { type: "taskSwitched", bot: { ...before, ...action.bot, computer: action.bot.computer, section: action.bot.section, toolScope: action.bot.toolScope, managedSections: action.bot.managedSections, messages: action.bot.messages, browserProfile: action.bot.browserProfile, vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, departmentPlusPeople: action.bot.departmentPlusPeople, accessAsked: action.bot.accessAsked, liveVoice: action.bot.liveVoice, newThreadModel: action.bot.newThreadModel } }), newChat: switching.newChat };
       }
       const patched = updateBot(switching, action.bot.id, (b) => ({
         ...b,
@@ -1142,7 +1141,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         computer: action.bot.computer,
         toolScope: action.bot.toolScope,
         section: action.bot.section, managedSections: action.bot.managedSections,
-        vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, departmentPlusPeople: action.bot.departmentPlusPeople, liveVoice: action.bot.liveVoice, liveOverride: action.bot.liveOverride, newThreadModel: action.bot.newThreadModel,
+        vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, departmentPlusPeople: action.bot.departmentPlusPeople, accessAsked: action.bot.accessAsked, liveVoice: action.bot.liveVoice, liveOverride: action.bot.liveOverride, newThreadModel: action.bot.newThreadModel,
         ...(action.bot.tasks ? { tasks: mergeTaskStamps(b.tasks, action.bot.tasks), threadCounts: action.bot.threadCounts } : { tasks: b.tasks }),
         // Old approvals must never be sent to the replacement thread while its transcript loads.
         messages: switchedThread ? [] : b.messages,
@@ -1473,7 +1472,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         ...state,
         appSettingsOpen: open,
         activityOpen: open ? false : state.activityOpen,
-        appSettingsSection: action.section ?? (open ? "overview" : state.appSettingsSection),
+        appSettingsSection: action.section ?? (open ? "overview" : state.appSettingsSection), appSettingsAnchor: action.anchor ?? null,
         appSettingsCloudLink: action.cloudLink && open ? state.appSettingsCloudLink + 1 : 0,
         appSettingsPhonePairing: action.phonePairing && open ? state.appSettingsPhonePairing + 1 : 0,
         settingsOpen: open ? false : state.settingsOpen,
@@ -1803,7 +1802,7 @@ export const initialState: AppState = {
   notificationsPinned: false,
   notifications: [],
   appSettingsOpen: false,
-  appSettingsSection: "overview",
+  appSettingsSection: "overview", appSettingsAnchor: null,
   appSettingsCloudLink: 0,
   appSettingsPhonePairing: 0,
   shortcutsOpen: false,
@@ -2481,7 +2480,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               if (answer?.notice) wrapped({ type: "notice", notice: { kind: "note", botName: null, text: answer.notice } });
             },
           )
-            .catch(showError)
+            .catch(action.onError ?? showError)
             .finally(() => rawDispatch({ type: "botDeletionPending", botId: action.botId, on: false }));
           break;
         case "markUnread":
@@ -2576,7 +2575,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }).catch(showSavedState({ groupId: action.groupId }));
           break;
         case "deleteGroup":
-          api(`/api/groups/${action.groupId}`, { method: "DELETE" }).catch(showError);
+          api(`/api/groups/${action.groupId}`, { method: "DELETE" }).then(() => rawDispatch({ type: "groupDeleted", groupId: action.groupId }), action.onError ?? showError);
           break;
         case "setModel":
           if (action.threadId) {
@@ -2896,14 +2895,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const taskIdsAtStart = new Set([...stateRef.current.bots, ...stateRef.current.groups].flatMap(owner => owner.tasks?.map(task => task.threadId) ?? []));
       const since = stateRef.current.liveCallVersion;
       const seq = nextLiveCallLookup();
-      void unlessRefused<unknown>("/api/live/call", () => api<unknown>("/api/live/call"), null)
+      void asAdmin<unknown>("/api/live/call", () => api<unknown>("/api/live/call"), null)
         .then((body) => {
           const answer = liveCallFromFrame(body);
           if (alive && answer) flushSync(() => rawDispatch({ type: "liveCallLookup", call: answer.call, since, seq }));
         })
         .catch(() => {});
       const chat = () =>
-        readChatSnapshot(store.getState, readLastConversation() ?? undefined).then(({ bots, groups, sections, departmentMeta, computerControl, botQueuedMessages }) => {
+        readChatSnapshot(store.getState, readLastConversation() ?? undefined).then(({ home, bots, groups, sections, departmentMeta, computerControl, botQueuedMessages }) => {
           if (!alive) return;
           rawDispatch({
             type: "hydrate",
@@ -2915,7 +2914,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             preserveNavigation: selectionRevision.current !== navigationAtStart,
             navigationSince,
             taskIdsAtStart,
-            resumeId: readLastConversation() ?? undefined,
+            resumeId: readLastConversation() ?? undefined, home,
           }); recheckRuns(bots);
         });
       const peripherals = peripheralParts.map((part) => ({

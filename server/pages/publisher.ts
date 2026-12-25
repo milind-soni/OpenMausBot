@@ -24,6 +24,8 @@ export interface PublishInput {
   post: (text: string, card: PublishedPageCard, bundle?: PageBundle) => string | null;
   /** The bot's tool call: nothing is sent to the pages service once its turn has ended or its request is gone. */
   call?: PagesCall;
+  /** Why whoever asks may not replace this page of another bot, or null. */
+  refusal?(page: PublishedPageRecord): string | null;
   /** Publish it again by itself whenever its folder changes; kept as it was for a page published before when omitted. */
   live?: boolean;
   /** Who may open it; kept as it was for a page published before when omitted, and public for a new page. */
@@ -79,17 +81,8 @@ export function createPagePublisher(deps: {
   liveRoots?(botId: string, threadId: string): readonly string[] | null;
   /** True while the workspace is being backed up, restored or moved: live pages wait. */
   paused?(): boolean;
-  /** Whether anyone besides this server's own person can ask its bots; omitted counts as yes. */
-  severalPeople?(): boolean;
 }) {
   const { client, store } = deps;
-  /** Security: a page's id is in its public link, so where several people ask the bots, another bot's page is not this
-   * bot's to change, switch or take down. One person's own bots work on each other's pages. */
-  const foreignPage = (pageId: string | undefined, botId: string | undefined): PageOutcome | null => {
-    if (!pageId || !botId || deps.severalPeople?.() === false) return null;
-    const record = store.get(pageId);
-    return record && record.botId !== botId ? { status: 404, text: "No page with that id was published by this bot. Only the bot that published a page can change it or take it down." } : null;
-  };
   // A conversation shows the plan's limit card once: asked again there, the bot is told and passes it on in words.
   const limitShown = new Set<string>();
 
@@ -122,8 +115,9 @@ export function createPagePublisher(deps: {
     async publish(input: PublishInput): Promise<PageOutcome> {
       if (!pageTitle(input.title)) return TITLE_REQUIRED;
       if (input.pageId !== undefined && !PAGE_ID.test(input.pageId)) return { status: 400, text: "page_id must be the id of a page you published, from its link." };
-      const foreign = foreignPage(input.pageId, input.botId);
-      if (foreign) return foreign;
+      const named = input.pageId ? store.get(input.pageId) : null;
+      const refused = named && named.botId !== input.botId && input.refusal?.(named);
+      if (refused) return { status: 403, text: refused };
       let bundle, signature: string | null = null;
       try {
         // A live page's fingerprint is taken before its files are read, so a change made during the read is published next.
@@ -372,11 +366,15 @@ export function createPagePublisher(deps: {
       return changed;
     },
 
-    /** Takes a page down, by its id or the file or folder it came from (with the bot's folders). */
-    async unpublish(input: { pageId?: string; path?: string; botId?: string; roots?: readonly string[]; call?: PagesCall }): Promise<PageOutcome> {
+    /** Takes a page down, by its id or the file or folder it came from (with the bot's folders). `refusal`: why whoever
+     * asks may not take this one down, or null. */
+    async unpublish(input: { pageId?: string; path?: string; botId?: string; roots?: readonly string[]; call?: PagesCall; refusal?(page: PublishedPageRecord): string | null }): Promise<PageOutcome> {
       const pageId = input.pageId;
       if (pageId !== undefined && !PAGE_ID.test(pageId)) return { status: 400, text: "page_id must be the id of a page you published, from its link." };
-      const takeDown = (id: string) => serially(pageKey(id), () => unpublishNow(id, input.call));
+      const takeDown = (id: string) => serially(pageKey(id), async () => {
+        const page = store.get(id), refused = page && input.refusal?.(page);
+        return refused ? { status: 403, text: refused } : unpublishNow(id, input.call);
+      });
       if (!pageId && input.path && input.botId && input.roots) {
         const botId = input.botId;
         const notFound: PageOutcome = { status: 404, text: `No page was published from ${input.path}. Pass the page_id from its link instead.` };
@@ -393,8 +391,6 @@ export function createPagePublisher(deps: {
         });
       }
       if (!pageId) return { status: 400, text: "Pass the page_id of the page to unpublish, or the path it was published from." };
-      const foreign = foreignPage(pageId, input.botId);
-      if (foreign) return foreign;
       const record = store.get(pageId);
       return record ? serially(JSON.stringify([record.botId, record.source]), () => takeDown(pageId)) : takeDown(pageId);
     },

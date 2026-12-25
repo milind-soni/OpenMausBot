@@ -22,6 +22,7 @@ import type { RoutineManager } from "../routines.ts";
 import { installOrgSkill, installSkill, parseSkillMd, setSkillEnabled } from "../skills.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { TeamPeople } from "../team-people.ts";
+import type { RuleRefusal } from "../team-rules.ts";
 import { writeMemoryFile, writeMemoryTopic } from "../workspace.ts";
 import { refusalBody, userError } from "../user-errors.ts";
 import type { ServerErrorBody } from "../../shared/server-text.ts";
@@ -59,6 +60,8 @@ export interface BotCreateRouteDeps {
   team?: { name: string; people: Pick<TeamPeople, "has"> } | null;
   /** Starts writing personal answers for a new bot's setup card; never awaited. */
   personaliseSetupCard?(bot: BotRecord): void;
+  /** Why the team's rules let this person make no bot, or null. */
+  makeRefusal?(auth: RequestAuth): RuleRefusal | null;
   /** The Chief of Staff of a scope changed: these bots' flags did. */
   chiefChanged?(changed: readonly BotRecord[]): void;
   /** Optional per-department defaults inherited by newly created bots in that department. */
@@ -120,6 +123,8 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return json(res, 400, { error: "bot must be a JSON object" });
       }
+      const refused = deps.makeRefusal?.(auth);
+      if (refused) return json(res, 403, refused);
       // A bot arriving by a move (bot-moves.ts) is made held, hidden and taking no turn, so it is never live here beside
       // the place it comes from, not even until the move holds it.
       const { arriving: askedArrival, copied: askedCopy, ...unmarked } = body as Record<string, unknown>;

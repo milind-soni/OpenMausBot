@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { TextCursorInput } from "lucide-react";
+import { useBackLayer } from "@/hooks/use-back-layer";
 import { opensRowMenuFromKey } from "@/lib/bulk-select";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -71,6 +72,8 @@ export function ThreadContextMenu({ menu, label, items, onClose }: {
     closeRef.current();
     if (restore) focusReturnTarget(current?.returnTo, current?.keyboard);
   };
+
+  useBackLayer(open ? 1 : 0, () => dismiss(true));
 
   useLayoutEffect(() => {
     const el = menuRef.current;

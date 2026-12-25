@@ -14,7 +14,10 @@ vi.mock("@/state/api", async (original) => ({ ...(await original<typeof import("
 vi.mock("@/state/store-select", () => ({ useStoreDispatch: () => vi.fn(), useStoreSelector: (select: (value: typeof state) => unknown) => select(state) }));
 vi.mock("@/state/store-ref", () => ({ useStoreRef: () => ({ state: () => state }), useOptionalStoreRef: () => null }));
 vi.mock("./use-room-threads", () => ({ useRoomThreads: () => ({ threads: fixture.threads, failed: false, retry: () => {} }) }));
-vi.mock("./use-room-work", () => ({ useRoomWorkStatuses: () => new Map() }));
+vi.mock("./use-room-work", () => {
+  const none = new Map(), work = { groupId: null, byThread: none, you: null };
+  return { useRoomWork: () => work, useWorkStatuses: () => none };
+});
 vi.mock("./FeedComposer", () => ({ FeedComposer: () => null }));
 vi.mock("../RoomHeader", () => ({ RoomHeader: () => null }));
 vi.mock("../RoomBulletin", () => ({ RoomBulletin: () => null }));
@@ -36,6 +39,7 @@ const rows = () => [...document.querySelectorAll<HTMLElement>("li[data-feed-thre
 const names = () => rows().map((row) => row.dataset.feedThread);
 const scroller = () => document.querySelector<HTMLElement>("[data-room-feed] .glass-scroller")!;
 let resized: Array<() => void> = [];
+let paddingGrew: Array<() => void> = [];
 let root: Root | null = null;
 const render = (list: FeedThread[]) => {
   fixture.threads = list;
@@ -53,8 +57,14 @@ const scrollTo = (top: number) => act(() => {
 // happy-dom lays nothing out: every feed item is ROW_PX tall, in a view of viewPx.
 beforeEach(() => {
   resized = [];
+  paddingGrew = [];
   viewPx = 800;
-  vi.stubGlobal("ResizeObserver", class { constructor(run: () => void) { resized.push(run); } observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private readonly run: () => void) { resized.push(run); }
+    observe(_: Element, options?: ResizeObserverOptions) { if (options?.box === "border-box") paddingGrew.push(this.run); }
+    unobserve() {}
+    disconnect() {}
+  });
   const items = () => [...document.querySelectorAll("[data-room-feed] ol > li")];
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this === scroller() ? viewPx : 0; });
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this === scroller() ? Math.max(viewPx, items().length * ROW_PX) : 0; });
@@ -67,6 +77,12 @@ beforeEach(() => {
 afterEach(() => { act(() => root?.unmount()); root = null; fixture.threads = null; document.body.innerHTML = ""; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("a room's feed with many threads", () => {
+  it("stays at its foot when only the space under it grows, as it does with the composer", () => {
+    render(threads(1, 20));
+    scroller().scrollTop = 0;
+    act(() => paddingGrew.forEach((run) => run()));
+    expect(scroller().scrollTop).toBe(scroller().scrollHeight);
+  });
   it("draws every thread of a room that fits the first window", () => {
     render(threads(1, FEED_WINDOW_FIRST));
     expect(rows()).toHaveLength(FEED_WINDOW_FIRST);

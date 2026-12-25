@@ -17,6 +17,8 @@ export type Entry = {
 };
 
 const KIND = "json_extract(data,'$.run.kind')";
+/** Up to this many runs of a user are looked up one by one. With more, going through everyone's in order finds theirs sooner. */
+const FEW_RUNS = 1_000;
 
 export function openJournal(home: string, notify: (installation: string, run: Run) => void) {
   const directory = join(home, "platform-v1");
@@ -60,6 +62,8 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
   const decode = (row: { data: unknown }) => JSON.parse(String(row.data)) as Entry;
   const scopeQuery = (scope?: Scope) => scope ? " AND r.subject=? AND r.resource=?" : "";
   const args = (scope?: Scope) => scope ? [scope.subject, scope.resource] : [];
+  const hasFewRuns = (installation: string, scope: Scope) =>
+    !db.prepare("SELECT 1 FROM runs r WHERE installation=?" + scopeQuery(scope) + " LIMIT 1 OFFSET ?").get(installation, ...args(scope), FEW_RUNS);
   return {
     close: () => db.close(),
     binding(bot: string) { return db.prepare("SELECT tenant FROM bindings WHERE bot=?").get(bot)?.tenant; },
@@ -146,7 +150,9 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
     },
     continued: (id: string) => !!db.prepare("SELECT 1 FROM runs WHERE parent=?").get(id),
     recent(installation: string, scope?: Scope) {
-      return db.prepare("SELECT data FROM runs r WHERE installation=?" + scopeQuery(scope) + " ORDER BY updated DESC, rowid DESC LIMIT 25")
+      // The plus keeps SQLite from walking the index on `updated`, which holds everyone's runs.
+      const updated = scope && hasFewRuns(installation, scope) ? "+updated" : "updated";
+      return db.prepare("SELECT data FROM runs r WHERE installation=?" + scopeQuery(scope) + " ORDER BY " + updated + " DESC, rowid DESC LIMIT 25")
         .all(installation, ...args(scope)).map(row => decode({ data: row.data }));
     },
     work(installation: string) {
@@ -157,7 +163,7 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       return Number(db.prepare("SELECT max(cursor) AS latest FROM changes WHERE installation=?").get(installation)?.latest ?? 0);
     },
     active(installation: string, scope?: Scope) {
-      return db.prepare("SELECT data FROM runs r WHERE installation=? AND state IN ('starting','running','operator_required','waiting','review','approved')" + scopeQuery(scope))
+      return db.prepare("SELECT data FROM runs r INDEXED BY active WHERE installation=? AND state IN ('starting','running','operator_required','waiting','review','approved')" + scopeQuery(scope))
         .all(installation, ...args(scope)).map(row => decode({ data: row.data }));
     },
     capacity(installation: string, now: number) {
@@ -190,8 +196,12 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       notify(installation, run);
     },
     events(installation: string, after: number, scope?: Scope): Change[] {
-      return db.prepare("SELECT c.cursor,c.runId,c.status,c.at FROM changes c JOIN runs r ON r.id=c.runId WHERE c.installation=? AND c.cursor>?" +
-        scopeQuery(scope) + " ORDER BY c.cursor LIMIT 100").all(installation, after, ...args(scope)) as Change[];
+      // SQLite reads the tables of a CROSS JOIN in the order they are written.
+      const source = scope && hasFewRuns(installation, scope)
+        ? "runs r CROSS JOIN changes c ON c.runId=r.id WHERE r.installation=?"
+        : "changes c CROSS JOIN runs r ON r.id=c.runId WHERE c.installation=?";
+      return db.prepare("SELECT c.cursor,c.runId,c.status,c.at FROM " + source + " AND c.cursor>?" + scopeQuery(scope) + " ORDER BY c.cursor LIMIT 100")
+        .all(installation, after, ...args(scope)) as Change[];
     },
   };
 }

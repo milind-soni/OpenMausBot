@@ -14,6 +14,11 @@ import { PagesStore } from "./store.ts";
 /** How often live published pages' folders are checked for changes. */
 const LIVE_EVERY_MS = 15_000;
 
+/** Why a bot off a Team Cloud may not change or take down a page. Security: a page's id is in its public link, so where
+ * several people ask the bots, another bot's page is not theirs to touch; one person's own bots work on each other's. */
+export const anotherBotsPage = (page: { botId: string }, botId: string, severalPeople: boolean): string | null =>
+  severalPeople && page.botId !== botId ? "Another bot published this page. Only that bot can change it or take it down." : null;
+
 /** Pages bots publish to a link: the bot tools' internal routes, the card's Unpublish, the desktop's sign-in message, and
  * the chat's page cards, which show a published page and its link. */
 export function createPublishedPages(options: {
@@ -30,8 +35,6 @@ export function createPublishedPages(options: {
   /** Live pages stop when their bot can no longer read the folder, and wait while the workspace is backed up or moved. */
   liveRoots?(botId: string, threadId: string): readonly string[] | null;
   paused?(): boolean;
-  /** Whether anyone besides this server's own person can ask its bots; omitted counts as yes. */
-  severalPeople?(): boolean;
   fetch?: typeof fetch;
   apps?: {
     chat: Pick<ChatApps, "publishablePage" | "showPublishedPage">;
@@ -51,7 +54,7 @@ export function createPublishedPages(options: {
     if (pageRow(threadId, messageId)) apps!.store.patchMessage(threadId, messageId, { publishedPage: card });
     else options.patch(threadId, messageId, text, card);
   };
-  const publisher = createPagePublisher({ client, store, files, patch, liveRoots: options.liveRoots, paused: options.paused, severalPeople: options.severalPeople, pageOrigin: options.pageOrigin });
+  const publisher = createPagePublisher({ client, store, files, patch, liveRoots: options.liveRoots, paused: options.paused, pageOrigin: options.pageOrigin });
   // Live pages whose folders changed are published again; each at most once a minute (the publisher's own limit).
   const liveTimer = setInterval(() => { void publisher.refreshLive(); }, LIVE_EVERY_MS);
   liveTimer.unref?.();
