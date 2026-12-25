@@ -80,8 +80,9 @@ const settle = async () => {
 const ids = { deviceId: "11111111-1111-4111-8111-111111111111", organizationId: "22222222-2222-4222-8222-222222222222", email: "person@example.test" };
 const policy = (remoteAccess, version = 1) => ({ version, companyModelsOnly: false, allowedEngines: "all", mcp: { allowCustom: true, allowlist: [] }, computers: { thisComputer: true, localVm: true, box: true, vps: true }, remoteAccess });
 
-/** One launch of an app signed in to an organization. `admin.answer` is what the portal says next; `saved` the policy on disk. */
-async function launch(t, { routes = { wifi: true, relay: true, tailscale: true, https: true }, phones = PHONES, saved = true, answer = policy(saved), read } = {}) {
+/** One launch of an app signed in to an organization. `admin.answer` is what the portal says next; `saved` the policy on
+ * disk; `stored`, the whole sign-in an earlier launch left there. */
+async function launch(t, { routes = { wifi: true, relay: true, tailscale: true, https: true }, phones = PHONES, saved = true, answer = policy(saved), read, stored } = {}) {
   await companion.stopCompanion();
   await settle();
   children.length = 0;
@@ -90,18 +91,19 @@ async function launch(t, { routes = { wifi: true, relay: true, tailscale: true, 
   for (const route of ["wifi", "relay", "tailscale", "https"]) await companion.rememberCompanionRoute(route, routes[route] === true);
   companion.rememberCompanionKeepAwake(true);
   const grant = { portalOrigin: "https://company.example.test", token: `omd_${"a".repeat(43)}`, expiresAt: Date.now() + 86_400_000, ...ids };
-  const admin = { answer, grant: { ...grant, policy: { ...policy(saved), organizationName: "Example company" } } };
+  const admin = { answer, later: 0, grant: stored === undefined ? { ...grant, policy: { ...policy(saved), organizationName: "Example company" } } : stored };
   const seen = { awake: false, share: false, hosted: false, logs: [] };
   const managedDesktop = createManagedDesktopClient({
     platform: "linux", deviceName: "Fixture", openBrowser: async () => {}, applyConnection: async () => {},
-    store: { read: read ?? (async () => admin.grant), write: async () => {} },
+    store: { read: read ?? (async () => admin.grant), write: async (value) => void (admin.grant = value) },
+    now: () => Date.now() + admin.later,
     onState: (state) => context.onState(state),
     fetch: async (url, options) => {
       if (url.endsWith("/api/public/config")) return Response.json({ desktopContractVersion: 1, capabilities: {} });
       if (options.method === "DELETE") return Response.json({ ok: true });
       if (typeof admin.answer === "function") return admin.answer();
       return Response.json({ desktopContractVersion: 1, modelAccessToken: `omg_${"b".repeat(43)}`, device: { id: ids.deviceId, organizationId: ids.organizationId, email: ids.email, revokedAt: null, expiresAt: grant.expiresAt },
-        organization: { id: ids.organizationId, name: "Example company" }, providers: [], policy: admin.answer });
+        organization: { id: ids.organizationId, name: "Example company" }, providers: [], ...(admin.answer ? { policy: admin.answer } : {}) });
     },
   });
   t.after(() => managedDesktop.close());
@@ -177,6 +179,87 @@ test("allowed again, it comes back as the person had it, with the same paired ph
   assert.equal(alive(), 0, "and a second time off stops it again");
 });
 
+/** The ways a policy stops applying without the company's answer allowing remote access. `kept`: the sign-in on disk
+ * still holds the old policy, so the next launch starts with that. */
+const GONE = {
+  "the portal answers 401": { go: ({ check }) => check(() => Response.json({ error: "no" }, { status: 401 })), kept: true },
+  "the portal answers 403": { go: ({ check }) => check(() => Response.json({ error: "no" }, { status: 403 })), kept: true },
+  "the sign-in runs out while offline": { go: ({ admin, check }) => { admin.later = 2 * 86_400_000; return check(() => { throw new Error("offline"); }); } },
+  "the person disconnects the organization": { go: async ({ client }) => { await client.disconnect(); await settle(); } },
+  "the answer has no policy in it": { go: ({ check }) => check(null) },
+};
+
+for (const [name, { go, kept = false }] of Object.entries(GONE)) {
+  test(`${name}: a phone link the policy stopped stays down until the person starts it`, async (t) => {
+    const run = await launch(t);
+    const { app, client, check } = run;
+    await check(policy(false, 2));
+    await go(run);
+    await client.refresh();
+    await settle();
+    assert.deepEqual([client.policy(), children.length, alive()], [null, 1, 0], "nothing starts it");
+    const state = await app.desktopCompanionState();
+    assert.deepEqual([state.enabled, state.error, routesOn().length], [false, undefined, 4], "off, and no longer the company's doing");
+    await app.startDesktopCompanion();
+    assert.equal(alive(), 1, "the person can");
+  });
+
+  test(`${name}: a phone link that runs keeps running`, async (t) => {
+    const run = await launch(t);
+    await go(run);
+    assert.deepEqual([run.client.policy(), children.length, alive(), run.seen.awake], [null, 1, 1, true]);
+  });
+
+  test(`${name}: the next launch ${kept ? "still has the saved policy, so nothing starts" : "has no policy, so the phone link starts"}`, async (t) => {
+    const run = await launch(t);
+    await run.check(policy(false, 2));
+    await go(run);
+    const { later, grant, answer } = run.admin;
+    run.client.close();
+    const again = await launch(t, { stored: later ? { ...grant, expiresAt: Date.now() - 1 } : grant, answer });
+    assert.equal(alive(), kept ? 0 : 1);
+    if (kept) await again.app.startDesktopCompanion();
+    assert.equal(alive(), 1);
+  });
+}
+
+test("the policy gone and back again: off stops a phone link the person started meanwhile, allowed brings one back", async (t) => {
+  for (const name of ["the portal answers 401", "the portal answers 403", "the answer has no policy in it"]) {
+    const run = await launch(t);
+    await run.check(policy(false, 2));
+    await GONE[name].go(run);
+    await run.app.startDesktopCompanion();
+    assert.equal(alive(), 1, name);
+    await run.check(policy(false, 3));
+    assert.equal(alive(), 0, name);
+    await GONE[name].go(run);
+    assert.equal(alive(), 0, name);
+    await run.check(policy(true, 4));
+    assert.equal(alive(), 1, name);
+  }
+});
+
+test("started by hand while no server was ready to bring it back, it stops at the next off", async (t) => {
+  const { app, check } = await launch(t);
+  await check(policy(false, 2));
+  app.serverReady = false;
+  await check(policy(true, 3));
+  assert.equal(alive(), 0);
+  await app.startDesktopCompanion();
+  assert.equal(alive(), 1);
+  await check(policy(false, 4));
+  assert.equal(alive(), 0);
+});
+
+test("allowed again after the person started it by hand, it is left as it runs", async (t) => {
+  const { app, check } = await launch(t);
+  await check(policy(false, 2));
+  await check(null);
+  await app.startDesktopCompanion();
+  await check(policy(true, 3));
+  assert.deepEqual([children.length, alive()], [2, 1]);
+});
+
 test("a phone link the person had off, or with nothing paired, stays off when remote access is allowed again", async (t) => {
   for (const options of [{ routes: {} }, { phones: '{"devices":[]}' }]) {
     const { app, check } = await launch(t, options);
@@ -201,6 +284,7 @@ test("a policy that can't be fetched keeps the last one, whichever it was", asyn
     () => { throw new Error("offline"); },
     () => Response.json({ error: "busy" }, { status: 500 }),
     () => new Response("not json"),
+    () => new Response("<h1>Forbidden</h1>", { status: 403 }),
     () => Response.json({ code: "admin_license_expired" }, { status: 503 }),
     { ...policy(false), remoteAccess: "perhaps" },
   ];
@@ -279,11 +363,11 @@ test("a Tailscale share that closes with the policy lets go of keep awake too", 
 
 test("a stop that fails is tried again on the next check", async () => {
   const logs = [];
-  let refused = true;
+  let remoteAccess = false;
   let stops = 0;
   let resumes = 0;
   const follower = createPhoneLinkPolicy({
-    refused: () => refused,
+    policy: () => ({ remoteAccess }),
     stop: async () => { if (++stops === 1) throw new Error("busy"); },
     resume: () => void (resumes += 1),
     log: (line) => logs.push(line),
@@ -291,7 +375,7 @@ test("a stop that fails is tried again on the next check", async () => {
   for (let i = 0; i < 3; i++) await follower.recheck();
   assert.equal(stops, 2);
   assert.ok(logs.includes("phone link: could not stop for the policy: busy"));
-  refused = false;
+  remoteAccess = true;
   await Promise.all([follower.recheck(), follower.recheck()]);
   assert.equal(resumes, 1);
 });

@@ -2216,7 +2216,7 @@ function managedRemoteAccessRefusal() {
 function startPairedPhoneLink() {
   if (companionStartsAtLaunch({ remoteClient: Boolean(desktopRemoteAccess), serverReady })) void autoStartCompanion({ restored: managedDesktop?.whenRestored(), start: () => startDesktopCompanion({ waitForHosted: false, remember: false }), wanted: () => !desktopShutdownStarted && companionEnabledAtRest() && !companionRunning(), log: slog });
 }
-const phoneLinkPolicy = createPhoneLinkPolicy({ refused: () => managedRemoteAccessRefusal() !== null, stop: () => stopDesktopCompanion({ remember: false }), resume: () => !desktopShutdownStarted && serverReady && startPairedPhoneLink(), share: () => tailnetShare.recheck(), settled: () => desktopCompanionState(), log: slog });
+const phoneLinkPolicy = createPhoneLinkPolicy({ policy: () => managedDesktop?.policy?.() ?? null, stop: () => stopDesktopCompanion({ remember: false }), resume: () => !desktopShutdownStarted && serverReady && startPairedPhoneLink(), share: () => tailnetShare.recheck(), settled: () => desktopCompanionState(), log: slog });
 ipcMain.handle("companion:start", localOnly("companion:start", (_event, routes) => startDesktopCompanion({ routes: Array.isArray(routes) ? routes : undefined })));
 ipcMain.handle("companion:stop", localOnly("companion:stop", () => stopDesktopCompanion()));
 ipcMain.handle("companion:keep-awake", localOnly("companion:keep-awake", async (_event, enabled) => {
