@@ -1098,7 +1098,7 @@ function reduceApp(state: AppState, action: Action): AppState {
     case "botPatched": {
       const before = state.bots.find((b) => b.id === action.bot.id); const listed = action.tasksPartial ? action.bot : withKnownRuns(before, action.bot);
       if (listed !== action.bot) return reducer(state, { type: "botPatched", bot: listed });
-      if (action.tasksPartial) return before ? reducer(state, { type: "botPatched", bot: wholeBotFrame(before, action.bot) }) : state;
+      if (action.tasksPartial) return before ? reducer(state, { type: "botPatched", bot: { ...wholeBotFrame(before, action.bot), threadCounts: before.threadCounts } }) : state;
       if (!before) {
         const added = {
           ...state,

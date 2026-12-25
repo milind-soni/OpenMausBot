@@ -4465,7 +4465,7 @@ function pageIfThreadChanged(id: string, threadId: string) {
 }
 // Paged conversation lists. Made before the store's first change is heard; what it asks of later wiring is asked per request.
 const threadPages = createThreadPagesHost({
-  store, broadcast, wireBot: (bot, onlyThreadId) => wireBot(bot, onlyThreadId), visibleFor: (auth) => visibleTo(viewerFor(auth)),
+  store, broadcast, wireBot: (bot) => wireBot(bot), visibleFor: (auth) => visibleTo(viewerFor(auth)),
   unlisted: (threadId) => preparedThreads.unlisted(threadId),
   claimed: (threadId) => directTurnDispatchClaims.has(threadId),
   awaitingAnswer: () => coordinator.active().filter((node) => node.status === "waiting").map((node) => node.threadId),
@@ -4504,8 +4504,8 @@ const roomPlans = createRoomPlanStore({ dataDir: DATA_DIR, redact: redactSecrets
       }
       broadcast({ kind: "bot.queued", queues: publicBotQueuedMessages() });
       break;
-    case "bot": {
-      const bot = store.bot(change.botId); if (change.threadId === undefined) threadPages.tellDeletions();
+    case "bot": { if (change.threadId === undefined) threadPages.tellDeletions();
+      const bot = store.bot(change.botId);
       if (bot) botFrames.send(bot, change.threadId, pageIfThreadChanged(bot.id, bot.threadId));
       if (bot && audienceOf(bot) !== "everyone" && store.groups.some((group) => group.defaultKind === "team" && group.memberIds.includes(bot.id))) ensureTeamDefaultGroup({ store, roomAudienceConflict }); if (bot) for (const group of store.groups.filter((candidate) => candidate.memberIds.includes(bot.id))) settleRoomFloor(group);
       break;

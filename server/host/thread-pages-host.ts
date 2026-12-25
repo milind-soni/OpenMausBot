@@ -13,7 +13,7 @@ import { createThreadDeletions } from "./thread-deletions.ts";
 export interface ThreadPagesHostDeps {
   store: Pick<Store, "bot" | "taskByThread">;
   broadcast(frame: Record<string, unknown>): void;
-  wireBot(bot: BotRecord, onlyThreadId?: string): WireBot;
+  wireBot(bot: BotRecord): WireBot;
   visibleFor(auth: RequestAuth): VisibleSet;
   /** A conversation no list ever showed: made ahead and never used. */
   unlisted(threadId: string): boolean;

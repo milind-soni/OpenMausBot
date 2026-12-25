@@ -32,9 +32,8 @@ export function narrowedBot(wired: WireBot, visible: VisibleSet): WireBot & { ta
 export interface ThreadPageRouteDeps {
   store: Pick<Store, "bot" | "taskByThread">;
   visibleFor(auth: RequestAuth): VisibleSet;
-  /** The bot as the snapshot wires it, before any narrowing: without conversations kept out of every list. With
-   * `onlyThreadId`, carrying that conversation alone. */
-  wireBot(bot: BotRecord, onlyThreadId?: string): WireBot;
+  /** The bot as the snapshot wires it, before any narrowing: without conversations kept out of every list. */
+  wireBot(bot: BotRecord): WireBot;
   /** What keeps an idle conversation of this bot open, beyond what each conversation says of itself. */
   guardsFor?(botId: string): ThreadListGuards;
   /** When this conversation of the bot was deleted, if this server run saw it go. */
@@ -58,8 +57,9 @@ export function createThreadPageRoutes(deps: ThreadPageRouteDeps): RouteHandler 
     const threadId = m[2];
     // A run needs nothing from the bot's other conversations. Any other one does: which is the team's shared chat is
     // worked out from all of them.
-    if (threadId !== undefined && store.taskByThread(bot.id, threadId)?.routineRunId) {
-      const run = narrowedBot(deps.wireBot(bot, threadId), visible).tasks.find((task) => task.threadId === threadId);
+    const known = threadId === undefined ? null : store.taskByThread(bot.id, threadId);
+    if (known?.routineRunId) {
+      const run = narrowedBot(deps.wireBot({ ...bot, tasks: [known] }), visible).tasks.find((task) => task.threadId === threadId);
       if (run) return json(res, 200, { thread: run });
     }
     const tasks = narrowedBot(deps.wireBot(bot), visible).tasks;
