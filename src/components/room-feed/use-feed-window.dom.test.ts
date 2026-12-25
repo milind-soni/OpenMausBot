@@ -24,7 +24,8 @@ vi.mock("../RoomHoldsBanner", () => ({ RoomHoldsBanner: () => null }));
 const { RoomFeedView } = await import("./RoomFeedView");
 const { FEED_WINDOW_FIRST, FEED_WINDOW_STEP, feedWindowStart } = await import("./use-feed-window");
 
-const ROW_PX = 100, VIEW_PX = 800, NOW = Date.UTC(2026, 11, 25, 12, 0, 0);
+let viewPx = 800;
+const ROW_PX = 100, NOW = Date.UTC(2026, 11, 25, 12, 0, 0);
 const thread = (n: number, extra: Partial<GroupTask> = {}): FeedThread => ({
   task: { threadId: `t${n}`, title: `t${n}`, createdAt: NOW + n, ...extra } as GroupTask,
   summary: { threadId: `t${n}`, first: { speaker: { person: { name: "Ana" } }, text: `Start ${n}`, at: NOW + n }, replies: 1, lastReplyAt: NOW + n, repliers: [] },
@@ -49,15 +50,16 @@ const scrollTo = (top: number) => act(() => {
   scroller().dispatchEvent(new Event("scroll", { bubbles: true }));
 });
 
-// happy-dom lays nothing out: every feed item is ROW_PX tall, in a view of VIEW_PX.
+// happy-dom lays nothing out: every feed item is ROW_PX tall, in a view of viewPx.
 beforeEach(() => {
   resized = [];
+  viewPx = 800;
   vi.stubGlobal("ResizeObserver", class { constructor(run: () => void) { resized.push(run); } observe() {} unobserve() {} disconnect() {} });
   const items = () => [...document.querySelectorAll("[data-room-feed] ol > li")];
-  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this === scroller() ? VIEW_PX : 0; });
-  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this === scroller() ? items().length * ROW_PX : 0; });
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this === scroller() ? viewPx : 0; });
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this === scroller() ? Math.max(viewPx, items().length * ROW_PX) : 0; });
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-    if (this === scroller()) return new DOMRect(0, 0, 600, VIEW_PX);
+    if (this === scroller()) return new DOMRect(0, 0, 600, viewPx);
     const index = items().indexOf(this);
     return index < 0 ? new DOMRect() : new DOMRect(0, index * ROW_PX - scroller().scrollTop, 600, ROW_PX);
   });
@@ -83,6 +85,13 @@ describe("a room's feed with many threads", () => {
     expect(names()[0]).toBe(`t${200 - FEED_WINDOW_FIRST - FEED_WINDOW_STEP + 1}`);
     const read = document.querySelector('[data-feed-thread="t166"]')!;
     expect(read.getBoundingClientRect().top).toBe(0);
+  });
+
+  it("fills a pane taller than the first rows, though its content box does not grow until they do", () => {
+    viewPx = 7_500;
+    render(threads(1, 200));
+    expect(rows().length * ROW_PX).toBeGreaterThan(viewPx);
+    expect(names().at(-1)).toBe("t200");
   });
 
   it("reaches the oldest thread", () => {

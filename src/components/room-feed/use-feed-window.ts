@@ -30,33 +30,36 @@ export function feedWindowStart(items: readonly Item[], drawn: Omit<Drawn, "view
 export function useFeedWindow(items: readonly Item[] | null, view: string, scrollRef: RefObject<HTMLElement | null>) {
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const drawn = useRef<Drawn | null>(null);
-  /** Where each drawn row was: the first one the next drawing keeps is held still. */
-  const held = useRef<Array<{ row: Element; top: number }> | null>(null);
+  const rowTopsBeforeDraw = useRef<Array<{ row: Element; top: number }> | null>(null);
   const start = items ? feedWindowStart(items, drawn.current?.view === view ? drawn.current : null) : 0;
   const latest = useRef({ items, view, start });
   const topInFeed = useCallback((row: Element) => row.getBoundingClientRect().top + (scrollRef.current?.scrollTop ?? 0), [scrollRef]);
 
-  useLayoutEffect(() => {
-    latest.current = { items, view, start };
-    drawn.current = items && { view, start, first: firstThread(items[start]) };
-    const anchor = held.current?.find(({ row }) => row.isConnected), scroller = scrollRef.current;
-    held.current = null;
-    if (anchor && scroller) scroller.scrollTop += topInFeed(anchor.row) - anchor.top;
-  });
-
   const drawFrom = useCallback((next: number) => {
     const { items: shown, view: shownView } = latest.current;
     if (!shown) return;
-    held.current = [...(scrollRef.current?.querySelectorAll("li[data-feed-thread]") ?? [])].map((row) => ({ row, top: topInFeed(row) }));
+    rowTopsBeforeDraw.current = [...(scrollRef.current?.querySelectorAll("li[data-feed-thread]") ?? [])].map((row) => ({ row, top: topInFeed(row) }));
     drawn.current = { view: shownView, start: next, first: firstThread(shown[next]) };
     redraw();
   }, [scrollRef, topInFeed]);
 
   const extend = useCallback(() => {
     const scroller = scrollRef.current, from = latest.current.start;
-    if (!scroller || from === 0 || held.current) return;
+    if (!scroller || from === 0 || rowTopsBeforeDraw.current) return;
     if (scroller.scrollTop < Math.max(STEP_AHEAD_MIN_PX, scroller.clientHeight * STEP_AHEAD_VIEWS)) drawFrom(Math.max(0, from - FEED_WINDOW_STEP));
   }, [scrollRef, drawFrom]);
+
+  useLayoutEffect(() => {
+    latest.current = { items, view, start };
+    drawn.current = items && { view, start, first: firstThread(items[start]) };
+    const before = rowTopsBeforeDraw.current, scroller = scrollRef.current;
+    rowTopsBeforeDraw.current = null;
+    if (!before || !scroller) return;
+    const anchor = before.find(({ row }) => row.isConnected);
+    if (anchor) scroller.scrollTop += topInFeed(anchor.row) - anchor.top;
+    const fillsPane = scroller.scrollHeight > scroller.clientHeight;
+    if (!fillsPane) extend();
+  });
 
   const marked = items ? items.slice(0, start).findLastIndex((item) => item.kind === "row" && item.row.mark !== null) : -1;
   const drawMarked = useCallback(() => {
