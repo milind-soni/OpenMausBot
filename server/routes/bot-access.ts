@@ -3,7 +3,7 @@
 // person must be a member of the team, and the bot's visibility follows in the same write so the rest of the server's
 // "who sees it" checks stay true.
 import type { BotAccess } from "../../shared/bot-access.ts";
-import { sameAccess, visibilityFromAccess } from "../../shared/bot-access.ts";
+import { levelRank, sameAccess, visibilityFromAccess } from "../../shared/bot-access.ts";
 import { botOwner } from "../../shared/bot-owner.ts";
 import type { WireBot } from "../../shared/wire.ts";
 import { accessOf, parseBotAccess, sameAudience } from "../bot-visibility.ts";
@@ -13,6 +13,7 @@ import type { AdminActionRow } from "../admin-activity.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
 import type { TeamPeople } from "../team-people.ts";
+import type { RuleRefusal } from "../team-rules.ts";
 import { userError } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -29,6 +30,8 @@ export interface BotAccessRouteDeps {
   audienceChanged(): void;
   /** Settings → Activity: the request is client-scoped, so the admin audit never sees it. */
   record?(auth: RequestAuth, row: Omit<AdminActionRow, "at" | "actor">): void;
+  /** Why the team's rules let this person open no bot to everyone, or null. */
+  openRefusal?(auth: RequestAuth): RuleRefusal | null;
   /** The sharing was written: whoever it newly names is told. */
   shared?(auth: RequestAuth, bot: BotRecord, before: BotAccess, after: BotAccess): void;
 }
@@ -78,6 +81,8 @@ export function createBotAccessRoutes(deps: BotAccessRouteDeps): RouteHandler {
     const settled = settledAccess(current, parsed.access, (email) => people.has(email));
     if (!settled.ok) return json(res, 400, { error: settled.error });
     const before = accessOf(current);
+    const refused = levelRank(settled.access.everyone) > levelRank(before.everyone) ? deps.openRefusal?.(auth) : null;
+    if (refused) return json(res, 403, refused);
     const updated = writeAccess(deps, current, settled.access);
     if (updated && !sameAccess(before, settled.access)) {
       deps.record?.(auth, { category: "visibility", action: "access.update", target: { kind: "bot", id: updated.id, name: updated.name }, before: { access: before }, after: { access: settled.access } });

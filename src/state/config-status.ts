@@ -9,6 +9,7 @@ import type { VoicePlaybackRate } from "../../shared/voice-playback";
 import type { OnboardingStatus } from "@/lib/onboarding";
 import type { ModelSelection } from "./store";
 import type { BotSandboxStatus } from "../../shared/bot-sandbox";
+import type { TeamRules } from "../../shared/team-rules";
 
 /** A saved credential: whether it is set and, for admins, its last four characters. The key itself never comes back. */
 export interface SavedKey { configured: boolean; last4?: string }
@@ -240,6 +241,8 @@ export interface ConfigStatus {
   /** A Team Cloud: the team this server is the home of, and the Plan page (MausBot Cloud) where its people and plan
    * are managed. Absent everywhere else. */
   team?: { id: string; name: string; cloudPage?: string };
+  /** What a member of the team may do without an admin. Absent off a Team Cloud. */
+  teamRules?: TeamRules;
 }
 
 export interface ManagedPolicySummary {
