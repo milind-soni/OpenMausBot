@@ -205,15 +205,15 @@ describe("everyone else keeps the approval", () => {
     expect(await said(botThread)).not.toContain("From elsewhere");
   });
 
-  it("refuses an access token kept as a cookie, and a guest's sign-in", async () => {
+  it("refuses an access token kept as a cookie, and opens no sign-in for a guest", async () => {
     const owner = await cloudWindow();
     const token = await owner.ask("POST", "/api/auth/pairing", { label: "Script", tokenTtlMs: 60 * 60_000 });
     expect(token.status, JSON.stringify(token.body)).toBe(200);
     expect(await oneLine((await redeem(fx.cloudBase, fx.edge, token.body.code)).ask, botId, botThread)).toEqual(refused);
 
+    // No guest can sign in to a personal My Cloud at all: the code itself is refused.
     const guest = await owner.ask("POST", "/api/auth/pairing", { label: "Guest", scopes: ["client"] });
-    const signedIn = guest.body.code ? await forwarded(`${fx.cloudBase}/api/auth/pair`, { method: "POST", headers: { ...fx.edge, "content-type": "application/json" }, body: JSON.stringify({ code: guest.body.code, cookie: true, label: "Guest" }) }) : null;
-    expect([guest.status, signedIn?.status]).toContain(403);
+    expect(guest).toMatchObject({ status: 403, body: { code: "cloud_personal" } });
   });
 
   it("refuses Team Cloud's owner, a self-hosted server's owner and this computer's", async () => {

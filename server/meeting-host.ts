@@ -317,7 +317,12 @@ export function createMeetingHost(deps: MeetingHostDeps) {
       if (store.messagesFor(meeting.threadId).length || store.groupTasks(meeting.groupId).length < 2) return false;
       forget(meeting);
       deps.stopThread(meeting.groupId, meeting.threadId, meeting.id);
-      return Boolean(store.deleteGroupTasks(meeting.groupId, [meeting.threadId])?.deleted.length);
+      try {
+        return Boolean(store.deleteGroupTasks(meeting.groupId, [meeting.threadId])?.deleted.length);
+      } catch (error) {
+        console.warn("room meetings: could not remove an unused meeting thread", error);
+        return false;
+      }
     },
     ended: (meeting, auth) => {
       forget(meeting);
