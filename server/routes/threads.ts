@@ -234,6 +234,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const refused = side && await signedOut();
       if (refused) return json(res, refused.status, refused.body);
       if (side && !visibleTo(viewerFor(auth)).thread(m[1]!)) return json(res, 404, { error: "no such conversation" });
+      if (side && readMessage(m[1]!, m[2]!)?.png !== png) return json(res, 404, { error: "no image on that message" });
       const bytes = small || stored();
       res.writeHead(200, {
         "content-type": small ? "image/jpeg" : message.mime ?? "image/png",
@@ -402,6 +403,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         const refused = side && await signedOut();
         if (refused) return json(res, refused.status, refused.body);
         if (side && !visibleTo(viewerFor(auth)).thread(threadId)) return json(res, 404, { error: "no such conversation" });
+        if (side && !readMessage(threadId, message.id)) return json(res, 404, { error: "no such message" });
         if (small) res.removeHeader("x-openmausbot-kept-original");
         const [start, end] = range.kind === "range" ? [range.start, range.end] : [0, (small?.length ?? file.bytes) - 1];
         res.writeHead(range.kind === "range" ? 206 : 200, {

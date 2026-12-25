@@ -71,7 +71,7 @@ it.skipIf(process.platform === "win32")("a drawing process too busy to notice do
     while (!smallPictures.drawer) await new Promise((next) => setImmediate(next));
     process.kill(smallPictures.drawer.pid, "SIGSTOP");
     process.stdout.write(String(smallPictures.drawer.pid), () => process.exit());`;
-  const pid = Number(execFileSync(process.execPath, ["--input-type=module", "-e", server], { encoding: "utf8" }));
+  const pid = Number(execFileSync(process.execPath, ["--input-type=module", "-e", server], { encoding: "utf8", timeout: 20_000 }));
   expect(pid).toBeGreaterThan(1);
   try {
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 5_000, interval: 50 });

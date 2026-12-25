@@ -8,6 +8,7 @@ import { ATTACHMENTS_DIR, deleteAttachment, saveImage } from "../attachments.ts"
 import { DATA_DIR } from "../config.ts";
 import type { ModelSelection } from "../contracts.ts";
 import { json, readBody } from "../harness/http.ts";
+import { deleteThread } from "../message-db.ts";
 import { smallPictures } from "../pictures/small-pictures.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { Store } from "../store.ts";
@@ -93,6 +94,29 @@ it.each([
       allowed = signedIn = true;
       smallPictures.of = async (...args) => { const small = await of(...args); change(path); return small; };
       expect((await get(ask)).status, ask).toBe(status);
+    }
+  } finally {
+    smallPictures.of = of;
+  }
+});
+
+it("a screen that newer ones replace, or a picture in a chat that is deleted, while its copy is drawn is not sent", async () => {
+  const { store, get } = await serve();
+  const bot = store.createBot({ name: "Rex" });
+  const file = join(DATA_DIR, "chart.png");
+  writeFileSync(file, PICTURE);
+  const addScreen = () => store.appendMessage(bot.threadId, { role: "bot", kind: "screen", png: PICTURE.toString("base64"), mime: "image/png" });
+  const screen = addScreen();
+  const text = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: `![chart](${file})` });
+  const of = smallPictures.of.bind(smallPictures);
+  const cases: [string, () => void][] = [
+    [`${screen.id}/image?side=288`, () => { for (let newer = 0; newer < 4; newer += 1) addScreen(); }],
+    [`${text.id}/file?preview=1&ref=0&side=288`, () => deleteThread(bot.threadId)],
+  ];
+  try {
+    for (const [ask, change] of cases) {
+      smallPictures.of = async (...args) => { const small = await of(...args); change(); return small; };
+      expect((await get(`/api/threads/${bot.threadId}/messages/${ask}`)).status, ask).toBe(404);
     }
   } finally {
     smallPictures.of = of;
