@@ -371,7 +371,7 @@ it("keeps the stand-in sign-in on this computer", async () => {
   for (const name of ["forwarded", "via", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "cf-connecting-ip"]) {
     expect(await ask({ [name]: "203.0.113.9" }), name).toBe(403);
   }
-  // As older versions of nginx pass a request on when they are given nothing but an address.
+  // As some proxies pass a request on when they are given nothing but an address.
   const plain = connect(Number(url.port), url.hostname).setEncoding("utf8");
   plain.end(`GET / HTTP/1.0\r\nHost: ${url.host}\r\nConnection: close\r\n\r\n`);
   let answer = "";

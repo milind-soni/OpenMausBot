@@ -202,9 +202,9 @@ const PROXY_HEADERS = ["forwarded", "via", "x-forwarded-for", "x-forwarded-host"
 /** Refuses what most proxies and tunnels pass on, because the stand-in lets anyone in. One that adds nothing to a request
  * cannot always be told from this computer, so put none in front of this server while the stand-in is here. */
 function fromThisComputer({ httpVersion, headers }) {
-  // Older versions of nginx speak HTTP/1.0 to the server behind them. No browser does.
+  // Some proxies speak HTTP/1.0 to the server behind them. No browser does.
   if (httpVersion === "1.0" || PROXY_HEADERS.some((name) => name in headers)) return false;
-  // Newer ones add nothing and replace the host, but what a browser sends still names the address its page came from.
+  // Others add nothing and replace the host, but what a browser sends still names the address its page came from.
   const isHere = (address) => LOCAL.includes(address.replace(/^https?:\/\//, "").replace(/:\d+$/, ""));
   return isHere(headers.host ?? "") && isHere(headers.origin ?? headers.host);
 }
