@@ -134,6 +134,22 @@ it("a Chief makes and changes a group only as whoever asks could, by asking and 
   expect(await launch()).toEqual(["Launch week", "Ship it", before[2]]);
 }, hostTimeout(240_000));
 
+it("what someone automated stops and waits, switched off, once the bot is no longer theirs to use", async () => {
+  type Routine = { id: string; enabled: boolean; nextRunAt: number | null };
+  const mine = async () => ((await ok("eve", "GET", "/api/routines")).routines as Routine[]);
+  const make = async (schedule: unknown) => (await ok("eve", "POST", "/api/routines", { botId: helpdesk.id, name: "Hers", prompt: `Look at the desk ${JSON.stringify(schedule)}`, schedule })).routine as Routine;
+  const made = [await make({ type: "daily", time: "09:00" }), await make({ type: "once", at: Date.now() + 86_400_000 })];
+  await ok("ada", "PATCH", `/api/bots/${helpdesk.id}/access`, { everyone: "view" });
+  const states = async () => { const now = await mine(); return made.map((one) => now.find(({ id }) => id === one.id)?.enabled); };
+  expect(await states()).toEqual([false, false]);
+  expect((await as("eve", "POST", `/api/routines/${made[0]!.id}/run`, {})).status).toBe(403);
+  await ok("ada", "PATCH", `/api/bots/${helpdesk.id}/access`, { everyone: "none" });
+  await ok("ada", "PATCH", `/api/bots/${helpdesk.id}/access`, { everyone: "chat" });
+  expect(await states(), "hers again, and still off").toEqual([false, false]);
+  await ok("eve", "PATCH", `/api/routines/${made[0]!.id}`, { enabled: true });
+  expect(await states()).toEqual([true, false]);
+}, hostTimeout(120_000));
+
 it("says why in the sentence the app itself uses", async () => {
   expect(await ask("eve", helpdesk, [make("eves")])).toContain(ONLY_EDITORS("Helpdesk"));
   const { group } = await ok("dan", "POST", "/api/groups", { name: "Retro", memberIds: [clive.id, helpdesk.id] });

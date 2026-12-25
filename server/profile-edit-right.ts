@@ -51,6 +51,12 @@ export function createProfileEditRight(deps: ProfileEditRightDeps) {
   return {
     edit,
     forBot,
+    /** Whether the person a routine is the work of may no longer use a bot it runs. Someone who left the team is not
+     * meant: what they wrote is handed on or deleted as they go. */
+    barred(routineId: string): boolean {
+      const routine = deps.routine(routineId), author = routine && deps.people().find(({ email }) => personKey({ id: "", email }) === routine.author);
+      return author !== undefined && routine!.botIds.some((botId) => deps.bot(botId) && !atLeast(deps.level(author, botId), "chat"));
+    },
     /** Everyone the turn works for, as a rule about something other than one bot weighs them; none when one of them is not
      * a member here. */
     people(turn: Turn): Array<{ key: string; admin: boolean; level(botId: string): BotAccessLevel }> {

@@ -50,6 +50,12 @@ describe("who may have a bot change its own setup", () => {
     expect([remove(BOB, NOTES), remove(CARA, HELPDESK), remove(null, HELPDESK)]).not.toContain(null);
   });
 
+  it("says when the author of a routine may no longer use a bot it runs, and leaves one nobody known wrote or who left alone", () => {
+    const barred = (author: string | null, levels: Record<string, BotAccessLevel>) => right([], { routine: () => ({ author, botIds: ["helpdesk", "notes"] }), level: (_person, botId) => levels[botId]! }).barred("r1");
+    expect([barred(CARA, { helpdesk: "chat", notes: "edit" }), barred(CARA, { helpdesk: "view", notes: "edit" }), barred(CARA, { helpdesk: "edit", notes: "none" })]).toEqual([false, true, true]);
+    expect([barred(null, { helpdesk: "none", notes: "none" }), barred(key("gone@acme.test"), { helpdesk: "none", notes: "none" }), right([]).barred("gone")]).toEqual([false, false, false]);
+  });
+
   describe("an automation changed by asking", () => {
     const automation = (behind: string[], routineId?: string, running?: string) => right(behind, {
       routine: (id) => (id === "caras" ? { author: CARA, botIds: ["helpdesk"] } : id === "adas" ? { author: ADA, botIds: ["helpdesk"] } : { author: null, botIds: ["helpdesk"] }),
