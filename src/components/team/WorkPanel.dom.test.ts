@@ -84,8 +84,12 @@ describe("the Work column", () => {
     await open({ threadId: "a" });
     expect(words()).toEqual(expect.arrayContaining(["Accept"]));
     expect(words()).not.toContain("More");
-    await type("[data-work-item] textarea", "Done, see the sheet");
+    expect(q("[data-work-item] textarea"), "nothing to hand in before they said yes").toBeNull();
+    sent.item = { ...base, handoff: { ...base.handoff!, phase: "accepted" } };
+    await press("Accept");
+    expect(sent.calls.at(-1)).toEqual({ path: "/api/board/items/a", body: { action: "accept", expectedAt: 7 } });
     expect(words()).not.toContain("Accept");
+    await type("[data-work-item] textarea", "Done, see the sheet");
     sent.item = { ...base, updatedAt: 8, state: "done" };
     await press("Hand in");
     expect(sent.calls.at(-1)).toEqual({ path: "/api/board/items/a", body: { action: "submit", expectedAt: 7, result: "Done, see the sheet" } });

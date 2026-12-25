@@ -56,11 +56,10 @@ describe("what is left for the card under the chat", () => {
   const below = (messages: Message[], over: Partial<WaitingInput> = {}) => belowTheChat(list(over), "inbox", messages).map((one) => one.id);
   const words: InboxRow = { ...questionRow, id: "line-words", at: questionRow.at - 1, origin: undefined };
 
-  it("leaves out an ask the last lines still hold, news after it or not", () => {
+  it("holds every open question, wherever its line is in the chat", () => {
     const view = inboxView([questionRow, words, messageRow]);
-    expect(below([line(words), line(questionRow)], { view })).toEqual([]);
-    expect(below([line(words), said, line(questionRow), line(messageRow)], { view })).toEqual(["line-words"]);
-    expect(below([line(questionRow), line(words), line(messageRow), line(reportRow), line(settledRow)], { view })).toEqual([questionRow.id, "line-words"]);
+    expect(below([line(words), line(questionRow)], { view })).toEqual([questionRow.id, "line-words"]);
+    expect(below([line(words), said, line(questionRow), line(messageRow)], { view })).toEqual([questionRow.id, "line-words"]);
   });
 
   it("leaves an approval to the composer wherever it is in the chat, and shows it when the chat doesn't hold it", () => {
@@ -76,12 +75,22 @@ describe("what is left for the card under the chat", () => {
 
   it("accounts for every counted thing, above or below", () => {
     const over = { view: inboxView([approvalRow, questionRow, words]), needsYou: [signedOut], work: [work()] };
-    const above = [approvalRow, questionRow];
-    expect([...above.map((row) => row.id), ...below(above.map(line), over)].sort()).toEqual(list(over).map((one) => one.id).sort());
+    const chat = [approvalRow, questionRow].map(line);
+    const above = withoutWorkNews(chat).map((one) => one.id);
+    expect(above).toEqual([approvalRow.id]);
+    expect([...above, ...below(chat, over)].sort()).toEqual(list(over).map((one) => one.id).sort());
   });
 });
 
-describe("news that a piece of work is yours", () => {
+describe("what has a card of its own under the chat", () => {
+  it("is no line in it while it is open, and one again once answered", () => {
+    const open = line(questionRow), answered = { ...open, card: { ...open.card!, answered: "Pricing" } } as Message;
+    expect(withoutWorkNews([said, open])).toEqual([said]);
+    expect(withoutWorkNews([said, answered])).toEqual([said, answered]);
+    expect(withoutWorkNews([line(approvalRow)]), "an approval stands above the composer").toHaveLength(1);
+    const own = { ...open, inbox: undefined } as Message;
+    expect(withoutWorkNews([own]), "MausBot's own question").toEqual([own]);
+  });
   it("is left to the work's own card", () => {
     const news = { ...said, id: "news", role: "bot", inbox: { kind: "message", work: true, from: { name: "Launch week" } } } as Message;
     expect(withoutWorkNews([said, news, line(messageRow)]).map((one) => one.id)).toEqual(["said", messageRow.id]);
@@ -94,11 +103,15 @@ describe("one waiting thing in its own words", () => {
   const says = (over: Partial<WaitingInput>) => waitingLine(list(over)[0]!, names);
   it("says who asks for what", () => {
     const access: InboxRow = { ...questionRow, card: { ...questionRow.card!, options: ["Allow", "Not now"], accessRequest: { name: "Bob Chen", botName: "Payroll", email: "b", botId: "p" } as never } };
-    expect(says({ view: inboxView([access]) })).toBe("Bob Chen asks to chat with Payroll");
+    expect(says({ view: inboxView([access]) })).toBe("Bob Chen wants to use Payroll");
     expect(says({ view: inboxView([questionRow]) })).toBe("Which landing page should I rewrite?");
     expect(says({ view: inboxView([{ ...approvalRow, text: "rm -rf\n./build" }]) })).toBe("Approve: rm -rf ./build");
     expect(says({ view: inboxView([notice]), resting: new Set(["launch"]) })).toBe("Helpdesk needs you: To run the test charges.");
     expect(says({ view: null, needsYou: [signedOut] })).toBe("Claude is signed out");
     expect(says({ view: null, work: [work()] })).toBe("Work for you: Send the pricing");
+    const flow = work().handoff!, delivery = { by: "Bob Chen", at: 1, text: "Here", reviewer: "Ada Reyes", feedback: "Shorter" };
+    expect(says({ view: null, work: [work({ handoff: { ...flow, phase: "returned", deliveries: [delivery] } })] })).toBe("Ada Reyes asked for changes");
+    expect(says({ view: null, work: [work({ handoff: { ...flow, phase: "review", deliveries: [delivery] } })] })).toBe("Bob Chen asked for your approval");
+    expect(says({ view: null, work: [work({ state: "needs_person", question: { person: "me", text: "Which?" } as never })] })).toBe('Question about "Send the pricing"');
   });
 });

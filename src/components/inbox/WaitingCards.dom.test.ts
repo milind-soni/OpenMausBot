@@ -51,12 +51,12 @@ afterEach(async () => {
 });
 
 describe("what waits, at the foot of MausBot's chat", () => {
-  it("is nothing while nothing waits, or while the last line holds the one ask", async () => {
+  it("is nothing while nothing waits, or while the one ask is above the composer", async () => {
     setInboxView(inboxView([messageRow]));
     await draw(maus([line(messageRow)]));
     expect(document.querySelector("[data-inbox-card]")).toBeNull();
-    await act(async () => setInboxView(inboxView([questionRow])));
-    await draw(maus([line(questionRow)]));
+    await act(async () => setInboxView(inboxView([approvalRow])));
+    await draw(maus([line(approvalRow)]));
     expect(document.querySelector("[data-inbox-card]")).toBeNull();
   });
 
@@ -98,9 +98,11 @@ describe("what waits, at the foot of MausBot's chat", () => {
     expect(document.body.textContent).toBe("Sign in to Claude");
   });
 
-  it("opens a question from another chat at its card", async () => {
-    needs([{ kind: "question", id: "card", at: 1, botId: "scout", threadId: "s", text: "Which laptop?" }]);
+  it("opens a question from another chat at its card, and an approval with a word that is true", async () => {
+    needs([{ kind: "question", id: "card", at: 1, botId: "scout", threadId: "s", text: "Which laptop?" }, { kind: "question", id: "run", at: 2, botId: "scout", threadId: "t", text: "Approve: git push", textCode: "chat.notice.approve" }]);
     await draw(maus());
+    await press("Open");
+    expect(dispatch).toHaveBeenCalledWith({ type: "focusMessage", threadId: "t", messageId: "run" });
     await press("Answer");
     expect(dispatch).toHaveBeenCalledWith({ type: "focusMessage", threadId: "s", messageId: "card" });
   });
@@ -116,12 +118,28 @@ describe("what waits, at the foot of MausBot's chat", () => {
   it("takes work given to the person, and it is done waiting", async () => {
     setTeamWork({ groupId: "*", byThread: new Map([["work", WORK]]), you: "me" });
     await draw(maus());
-    expect(document.body.textContent).toContain("Olive Park gave you this· in Launch week");
-    await press("Open");
-    expect(currentInboxPanel()).toMatchObject({ open: true, teamWork: { threadId: "work" } });
+    expect(document.querySelector("[data-waiting=work]")!.textContent).toBe("Olive Park gave you thisSend the pricingOpenAccept");
     await press("Accept");
     expect(sent.calls).toContainEqual({ path: "/api/board/items/work", body: { action: "accept", expectedAt: 2 } });
     expect(document.querySelector("[data-inbox-card]")).toBeNull();
+    expect(currentInboxPanel(), "the work itself opens, to be handed in").toMatchObject({ open: true, teamWork: { threadId: "work" } });
+  });
+
+  it("says when the work is due", async () => {
+    setTeamWork({ groupId: "*", byThread: new Map([["work", { ...WORK, handoff: { ...WORK.handoff!, dueAt: Date.UTC(2999, 0, 15, 12) } }]]), you: "me" });
+    await draw(maus());
+    expect(document.querySelector("[data-waiting=work]")!.textContent).toBe("Olive Park gave you this· Due Jan 15Send the pricingOpenAccept");
+  });
+
+  it("keeps the cards on screen when a newer one comes", async () => {
+    const asks = (from: number) => [0, 1, 2].map((n) => ({ kind: "question", id: `q${from + n}`, at: from + n, botId: "scout", threadId: `t${from + n}`, text: `Question ${from + n}` }));
+    needs(asks(1));
+    await draw(maus());
+    const before = [...document.querySelectorAll("[data-waiting]")];
+    await act(async () => needs([...asks(1), ...asks(4).slice(0, 1)]));
+    const after = [...document.querySelectorAll("[data-waiting]")];
+    expect(after.slice(1)).toEqual(before);
+    expect(after[0]!.textContent).toContain("Question 4");
   });
 
   it("says when the work changed under them", async () => {
@@ -129,6 +147,7 @@ describe("what waits, at the foot of MausBot's chat", () => {
     sent.fail = new ApiError("changed", 409, {} as never);
     await draw(maus());
     await press("Accept");
+    expect(currentInboxPanel().open).toBe(false);
     expect(document.querySelector('[role="alert"]')?.textContent).toBe("This work changed. Check the latest version before continuing.");
   });
 

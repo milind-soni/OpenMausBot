@@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { MausColor } from "@/lib/mascot";
 import { imeComposing } from "@/lib/send-key";
+import { useTeamShell } from "@/lib/team-shell";
 import type { Bot } from "@/state/store";
 import { BotAvatar } from "./Avatar";
 import { ELEVATED_CARD, ELEVATED_FLOAT } from "./elevated";
@@ -216,7 +217,7 @@ export function AskReply({ label, placeholder, color, onSend, sending = false, v
     event?.preventDefault();
     if (ready) onSend(value.trim());
   };
-  const button = askPrimary(color, ASK_ICON_SHAPE);
+  const button = useAskPrimary(color, ASK_ICON_SHAPE);
   return (
     <form onSubmit={send} className="flex items-end gap-2 rounded-[16px] bg-ink/[0.045] py-1 pe-1 ps-3 ring-[0.5px] ring-ink/[0.14] focus-within:ring-ink/30">
       <textarea
@@ -317,6 +318,20 @@ export const ASK_PRIMARY_BUTTON = `${ASK_SHAPE} ${ASK_PRIMARY_LOOK}`;
 /** The answer a card waits for, in the asking bot's own button; the plain primary when no single bot asked. */
 export function askPrimary(color: MausColor | undefined, shape = ASK_BUTTON_SHAPE): BotButton {
   return botButton(color, shape, ASK_PRIMARY_LOOK);
+}
+
+/** Whether answers wear a team's own layout. A card drawn without a store (a preview) has no team. */
+export function useTeamAnswers(): boolean {
+  try {
+    return useTeamShell();
+  } catch {
+    return false;
+  }
+}
+
+/** `askPrimary`, which in a team's own layout looks the same whichever bot asks. */
+export function useAskPrimary(color: MausColor | undefined, shape?: string): BotButton {
+  return askPrimary(useTeamAnswers() ? undefined : color, shape);
 }
 
 /** The one answer a place card waits for (Take over, Connect): the dark pill, whoever asks. */
