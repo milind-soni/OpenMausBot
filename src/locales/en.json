@@ -14371,6 +14371,7 @@
   "room.answers.auto": "The right bot",
   "room.delete.title": "Delete {name}?",
   "room.delete.body": "Its messages will be gone for everyone, and automations that post here will stop.",
+  "room.replies.close": "Close replies",
   "team.defaults.menu": "New bot defaults",
   "team.defaults.title": "{department} — new bot defaults",
   "team.defaults.subtitle": "New bots added to this department inherit these defaults unless overridden.",
