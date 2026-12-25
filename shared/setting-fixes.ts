@@ -13,12 +13,28 @@ const MODEL_NOTICES = /^chat\.notice\.(?:usageLimit\w*|claudeExtraUsage|claudeLi
 const MODEL_WORDS = /\baccount is out of credits\b|\bhit a rate limit\b|\bhas reached its usage limit\b|\busage limit is used up\b|\bis overloaded right now\b|\bhad a temporary server problem\b|\bswitch (?:this|the) bot to another (?:AI|model)\b/i;
 const SIGNED_OUT = /\b(?:is signed out|isn't signed in|sign in again|sign-in has expired)\b/i;
 
+const RETIRED = "chat.notice.modelRetired";
+
+/** The provider has no such model for this key. Chat providers close their line with this code; a gateway also sends it with
+ * a 429 or 5xx while its model is only busy. */
+function modelIsGone(tool: Pick<FailedTurnTool, "name" | "nameCode">): boolean {
+  if (tool.nameCode === RETIRED) return true;
+  return tool.name.endsWith("(model_not_found)") && !/^(?:429|5)/.test(/\bHTTP (\d{3})\b/.exec(tool.name)?.[1] ?? "");
+}
+
+/** Whether the row says its provider has no model named `model`. A row outlives a switch to another model, and a
+ * conversation can run on a model its bot doesn't. */
+export function saysModelIsGone(tool: Pick<FailedTurnTool, "name" | "nameCode" | "nameParams">, model: string): boolean {
+  if (tool.nameCode === RETIRED) return tool.nameParams?.model === model;
+  return modelIsGone(tool) && (tool.name.match(/[\w.:/@+-]+/g) ?? []).some((word) => word.replace(/[.:]+$/, "") === model);
+}
+
 export function settingFix(tool: Pick<FailedTurnTool, "name" | "nameCode" | "setup">): SettingFix | null {
   const cause = failedTurnCause(tool.name);
   if (cause === null) return null;
   if (cause.toLowerCase().includes(SPEND_LIMIT_REFUSAL)) return "spend-limit";
   if (tool.nameCode && MODEL_NOTICES.test(tool.nameCode)) return "model";
-  if (MODEL_WORDS.test(cause)) return "model";
+  if (MODEL_WORDS.test(cause) || modelIsGone(tool)) return "model";
   if (tool.setup && SIGNED_OUT.test(cause)) return "sign-in";
   return null;
 }

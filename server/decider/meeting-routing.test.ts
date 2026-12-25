@@ -32,6 +32,14 @@ it("uses the desktop relay only for meetings, honors opt-out and drops the grant
   expect(meetingReady(config)).toBe(false);
 });
 
+it.each([[400, "unknown_seam"], [402, "subscription_inactive"], [403, "forbidden"]])("leaves the choice to the meeting's own AI when Cloud answers %i", async (status, code) => {
+  access(PLAN);
+  const request = vi.fn<typeof fetch>(async () => Response.json({ error: { code } }, { status }));
+  const decider = createDecider({ config: () => config, fetch: request });
+  expect(await meetingPick(decider, input, new AbortController().signal)).toBeNull();
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
 it("gives no answer, without waiting for an unresponsive provider beyond the meeting deadline", async () => {
   vi.useFakeTimers();
   try {
