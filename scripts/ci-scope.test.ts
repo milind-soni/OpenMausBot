@@ -21,7 +21,7 @@ const ALL = ["macos-latest", "ubuntu-latest", "windows-latest"];
 const PR = ["ubuntu-latest", "windows-latest"];
 const LINUX = ["ubuntu-latest"];
 const MAIN = ["ubuntu-latest", "windows-latest"];
-const SERVER_JOBS = ["build", "vitest", "behavior-evals", "packaged-server", "electron-smokes", "foss", "browser-identity", "browser-driver"];
+const SERVER_JOBS = ["build", "vitest", "behavior-evals", "packaged-server", "electron-smokes", "foss", "browser-identity", "browser-driver", "perf-counters"];
 /** Every vitest entry leaves out the source guards, which static runs. */
 const GUARDS = SOURCE_GUARD_SKIP.join(" ");
 const temporaryDirectories: string[] = [];
@@ -284,12 +284,12 @@ describe("CI path scope", () => {
 
   it("runs the build, the renderer's tests on two shards and the renderer smoke for a renderer change", () => {
     expect(selectCiScope(["src/App.tsx", "public/icon.svg", "cloud-buy-preview.html", "docs/guide.md"]))
-      .toEqual({ areas: ["docs", "web"], checks: ["build", "docs-tests", "ui-smoke", "web-tests"] });
+      .toEqual({ areas: ["docs", "web"], checks: ["build", "docs-tests", "perf-counters", "ui-smoke", "web-tests"] });
   });
 
   it.each(WEB_SHARED.map((file) => [file]))("runs every Linux shard for %s, which tests outside the renderer load", (file) => {
-    expect(selectCiScope([file])).toEqual({ areas: ["web-shared"], checks: ["build", "linux-tests", "ui-smoke"] });
-    expect(selectCiScope(["src/App.tsx", file]).checks).toEqual(["build", "linux-tests", "ui-smoke", "web-tests"]);
+    expect(selectCiScope([file])).toEqual({ areas: ["web-shared"], checks: ["build", "linux-tests", "perf-counters", "ui-smoke"] });
+    expect(selectCiScope(["src/App.tsx", file]).checks).toEqual(["build", "linux-tests", "perf-counters", "ui-smoke", "web-tests"]);
   });
 
   it("runs the locale tests alone for translations, their tests and their hashes", () => {
@@ -345,7 +345,7 @@ describe("CI path scope", () => {
 
   it("selects every area's checks for a change across areas, and the Linux shards for the renderer's and the locale tests together", () => {
     expect(selectCiScope(["src/App.tsx", "src/locales/de.json", "cloudflare/control-plane/src/index.ts"]))
-      .toEqual({ areas: ["control-plane", "locales", "web"], checks: ["build", "control-plane", "linux-tests", "ui-smoke"] });
+      .toEqual({ areas: ["control-plane", "locales", "web"], checks: ["build", "control-plane", "linux-tests", "perf-counters", "ui-smoke"] });
   });
 
   it.each([["scripts/ci-scope.mjs"], ["scripts/ci-import-graph.mjs"], ["scripts/ci-linux-lanes.mjs"]])(
@@ -385,7 +385,7 @@ describe("CI path scope", () => {
 describe("CI outputs", () => {
   it("runs a renderer change's tests on two Linux shards, with the Electron node tests", () => {
     const out = ciOutputs(selectCiScope(["src/App.tsx"]), PR);
-    expect(out).toMatchObject({ jobs: ["build", "vitest", "ui-smoke"], vitest_os: PR, packaged_server_os: PR });
+    expect(out).toMatchObject({ jobs: ["build", "vitest", "ui-smoke", "perf-counters"], vitest_os: PR, packaged_server_os: PR });
     expect(out.vitest_matrix.include).toEqual([1, 2].map((shard) => ({
       os: "ubuntu-latest", part: `renderer tests ${shard}/2`, shard, shards: 2,
       files: VITEST_SUBSETS["web-tests"].files.join(" "), skip: GUARDS, e2e: "all", node_tests: shard === 1, workers: 4,
@@ -1070,8 +1070,8 @@ describe("CI scope CLI", () => {
   });
 
   it("runs a renderer pull request's tests on Linux, and a translation pull request's locale tests", () => {
-    for (const [source, jobs, oses] of [["src/App.tsx", ["build", "vitest", "ui-smoke"], []], ["src/locales/de.json", ["build", "vitest"], []],
-      ["src/locales/en.json", ["build", "vitest", "ui-smoke"], []]] as const) {
+    for (const [source, jobs, oses] of [["src/App.tsx", ["build", "vitest", "ui-smoke", "perf-counters"], []], ["src/locales/de.json", ["build", "vitest"], []],
+      ["src/locales/en.json", ["build", "vitest", "ui-smoke", "perf-counters"], []]] as const) {
       const { directory, git, base } = fixture(source);
       writeFileSync(join(directory, source), "changed\n");
       git("commit", "--quiet", "-am", "change");
