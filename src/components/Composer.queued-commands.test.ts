@@ -75,6 +75,14 @@ it("offers to stop the turn when only a command waits", () => {
   expect(actions()).toEqual([{ type: "interrupt", sendQueued: true }]);
 });
 
+it("only stops with the plain Stop button while messages wait, and asks for nothing to be sent", () => {
+  render(command, ordinary);
+  const stop = container.querySelector<HTMLButtonElement>('button[data-composer-stop]')!;
+  expect(stop.getAttribute("aria-label")).toBe("Stop this turn");
+  flushSync(() => stop.click());
+  expect(actions()).toEqual([{ type: "interrupt" }]);
+});
+
 it("ignores the second click of a double click on Steer, which would stop the turn", () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   try {
