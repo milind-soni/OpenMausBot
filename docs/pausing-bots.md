@@ -7,6 +7,9 @@ It is the one switch for "stop all effort for now", for example to save what is 
 **Pause every bot** (any bot's menu, under More) does the same for all bots at once, the ones made later included,
 until **Resume every bot**.
 
+In a team's [plain layout](team-cloud.md#the-team-layout) there is one switch, *Pause all bots* on the Team page. To pause one
+bot or a department, an Admin turns on Advanced mode.
+
 ## What pausing does
 
 Right away, for every bot it pauses:

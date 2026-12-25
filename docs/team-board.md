@@ -1,13 +1,26 @@
 # Team Board
 
 A work layer over a Team Cloud's rooms. A room thread can carry one **board item**: a title, a state, what it waits
-for, labels, and which bot may take it. Rooms and threads stay what they are; the item only says where the work in that
-thread stands. A person sees an item exactly when they can see its room thread.
+for, labels, and which bot may take it. Rooms and threads stay what they are; the item only says where the work in
+that thread stands. A person sees an item exactly when they can see its room thread.
 
 It is on every Team Cloud, with no switch; anywhere else the routes below answer 404 and the bots have no board tools.
 An older `config.json` that still has `features.teamBoard` loads as before, and the key is dropped.
 
+## In the team layout
+
+Open **Work** in the account menu. *Waiting for you* comes first, then *Everything else*, then *Finished*. Open a
+piece of work to answer it, hand it in or give it to somebody else. What waits for you is also in the chat with your
+MausBot.
+
+To give out work, press **＋**, or choose **Assign work** in a message's menu. Say what needs doing, who does it and,
+if you like, by when. *Check the result with me first* sends the result back to you for approval. Everyone in the
+group chat you pick can see the work and its conversation; without one, it goes to *Everyone*.
+
 ## Team work in Inbox
+
+This is the panel in Advanced mode, and with the [team layout](team-cloud.md#the-team-layout) off. AI catch-up and
+decisions are only here.
 
 Open **Inbox**. **All** shows your updates, **My work** takes you to your assignments and reviews,
 and **Team** shows shared work in the groups you can see. Use the Recent menu to find decisions, finished results

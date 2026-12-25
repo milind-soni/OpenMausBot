@@ -105,7 +105,9 @@ skipped meanwhile are not made up; a one-time run that waited runs now.
 
 **Settings → Usage → Usage caps**, shown to the owner only (the `admin`
 scope; on a Team Cloud, its admins). The card shows each cap's use now, and
-saves `stops`, the server's caps and each bot's.
+saves `stops`, the server's caps and each bot's. In a team's
+[plain layout](team-cloud.md#the-team-layout) the Team page's *Limit*, under *Spending*, sets the whole team's monthly cap;
+everything else on the card needs Advanced mode.
 
 `config.json`, for a server with no screen:
 

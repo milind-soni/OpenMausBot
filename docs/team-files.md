@@ -6,7 +6,8 @@ whichever chat they are in.
 
 ## For people
 
-**Team files** in the Tools menu (and the sidebar's tools) opens it, only on a Team Cloud. The page lists one folder at
+**Team files** in the Tools menu (and the sidebar's tools; *Files* in the account menu in the
+[team layout](team-cloud.md#the-team-layout)) opens it, only on a Team Cloud. The page lists one folder at
 a time with breadcrumbs back up, and for each file its size and its last change: *"Uploaded by Ben · 5 min ago"*,
 *"Changed by Mira with Payroll · 2 hr ago"* (Payroll changed it in a turn Mira asked for). Under the title it shows the
 space used of 5 GB.

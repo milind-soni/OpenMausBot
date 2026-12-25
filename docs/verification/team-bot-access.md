@@ -2,7 +2,8 @@
 
 A Team Cloud bot is shared like a document: what everyone in the team gets (No access, Can view, Can chat or Can edit)
 and a level for each person added. Admins and the bot's owner always edit. The contract is in
-[team-cloud.md](../team-cloud.md#who-can-use-a-bot).
+[team-cloud.md](../team-cloud.md#who-can-use-a-bot). The Share dialog, Bot access and pictures here are those of Advanced mode
+and of a team with the team layout off; [the team layout](team-layout.md) has the Share sheet.
 
 ## Driving it
 
