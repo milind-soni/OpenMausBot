@@ -10,7 +10,7 @@ import { useWelcomeViewer } from "@/components/onboarding/welcome-viewer";
 import { PageViewerContext } from "@/lib/cloud-sign-in";
 import {
   LazyAppNotices, LazyCliUpdateCorner, LazyConversationShareDialogs, LazyFirstConversationTour, LazyGuidedTour,
-  LazyMausBotWelcome, LazyPublishTemplateHost, LazyWelcomeGate,
+  LazyMausBotWelcome, LazyPublishTemplateHost, LazyTeamFirstRun, LazyWelcomeGate,
 } from "@/components/lazy-overlays";
 import { NewBotNameHost } from "@/components/NewBotName";
 import { CloudTimeZoneSync } from "@/components/CloudTimeZone";
@@ -25,6 +25,7 @@ import { cloudAccountBridge, openCloudOnWeb } from "@/lib/cloud-add-web";
 import { parseComputerHelp } from "@/lib/computer-control";
 import { viewerClosedRelease } from "@/components/computer-takeover";
 import { Sidebar } from "@/components/Sidebar";
+import { TeamStrip } from "@/components/team/TeamStrip";
 import { TeamSheets } from "@/components/team/TeamSheets";
 import { TeamSidebar } from "@/components/team/TeamSidebar";
 import { TeamBotDirectory } from "@/components/TeamBotDirectory";
@@ -291,13 +292,13 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   }), cloudIntent);
   const cloudJobWaiting = Boolean(viewer?.cloudHome && viewer.canSave && cloudIntent.pending);
   const welcome = useCloudWelcome();
-  const welcomeOnScreen = cloudWelcomeVisible({ viewer, connected, enginesKnown: instances.length > 0, onboarding: config?.onboarding }, welcome)
+  const welcomeOnScreen = !shell && cloudWelcomeVisible({ viewer, connected, enginesKnown: instances.length > 0, onboarding: config?.onboarding }, welcome)
     && activeView === "chat" && !(!remoteClient && localVmWorkspaceBotId);
   const firstRun = cloudFirstRun({ welcome: welcomeOnScreen, intent: cloudAsk, signIn: cloudSignIn || cloudJobWaiting });
   const team = config?.team ?? null;
   const invited = invitedToTeam(viewer);
   const teamWelcomeRecord = useTeamWelcomeRecord(team && invited ? team.id : null);
-  const teamWelcomeOn = teamWelcomeDue({ team, invited, record: teamWelcomeRecord }) && activeView === "chat";
+  const teamWelcomeOn = !shell && teamWelcomeDue({ team, invited, record: teamWelcomeRecord }) && activeView === "chat";
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -475,12 +476,15 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const memberApps = Boolean(team) && viewer?.canSave === false;
   // The sidebar is on screen, so its update button is too. In Simple that button is the one; the top bar leaves its own out.
   const sidebarShown = !calendarFocus && (sidebarInline || drawerOpen);
-  const strips = <>
-    <UpdateBanner sidebarIndicator={framed || sidebarShown} />
+  const lines = <>
     <CloudAsleepStrip />
     <LiveConnectionStrip connected={connected} hydrated={hydrated === true} />
     <CloudSendStrip cloudHome={config?.cloudHome === true} />
     <HomeLine />
+  </>;
+  const strips = <>
+    <UpdateBanner sidebarIndicator={framed || sidebarShown} />
+    {shell ? <TeamStrip>{lines}</TeamStrip> : lines}
     <LazyAppNotices quiet={paletteOpen || drawerOpen || Boolean(localVmWorkspaceBotId)} viewer={viewer} />
     <CliLoginCard />
     <LazyCliUpdateCorner />
@@ -617,7 +621,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       {appSettingsOpen && <SettingsModal />}
       {cloudAddOpened.current && <CloudAddDialog />}
       <CloudHowTo />
-      <CloudSetup viewer={viewer} welcomeShown={welcomeOnScreen} />
+      {shell ? <LazyTeamFirstRun viewer={viewer} /> : <CloudSetup viewer={viewer} welcomeShown={welcomeOnScreen} />}
       <WelcomeKeeper viewer={viewer} />
       {pluginsOpen && !shell && (memberApps ? <MemberApps /> : <PluginsPanel />)}
       {shell && <TeamSheets />}
