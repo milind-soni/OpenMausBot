@@ -102,9 +102,12 @@ describe.skipIf(process.platform === "win32")("openmausbot serve under service l
     for (const origin of places) expect(await signIn(origin, await pair()), origin).toBe(200);
     const kept = JSON.parse(readFileSync(join(home, "data", "sessions.json"), "utf8")) as { sessions: { label: string; madeOnServer?: true }[] };
     expect(places.map((origin) => kept.sessions.find((one) => one.label === origin)?.madeOnServer)).toEqual([true, true, undefined, undefined]);
-    for (const [name, text] of [["empty", ""], ["missing", null]] as const) {
-      if (text !== null) writeFileSync(join(home, name), text);
-      expect(await cli(["pair", "--token-file", join(home, name)])).toMatchObject({ code: 2, stderr: expect.stringContaining(`--token-file ${join(home, name)}`) });
+    const token = readFileSync(join(home, "admin-token"), "utf8").trim();
+    writeFileSync(join(home, "noted-token"), `${token}\n# for the server\n`);
+    for (const command of ["pair", "devices"]) for (const given of [join(home, "noted-token"), token]) {
+      const { code, stdout, stderr } = await cli([command, "--token-file", given]);
+      expect({ code, stderr }).toEqual({ code: 2, stderr: expect.stringContaining("the file given with --token-file") });
+      expect(stdout + stderr).not.toContain(token);
     }
   }, 60_000);
 
