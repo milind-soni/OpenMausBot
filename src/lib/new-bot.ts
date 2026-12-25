@@ -152,7 +152,7 @@ async function createNewBot(section: string | undefined, bots: readonly Bot[], t
 
 const defaultsTemplate = async (request: typeof api) => startingTemplate(await request<BotDefaultsAnswer>("/api/bot-defaults"), true);
 
-const problemOf = (cause: unknown) => (unreadable(cause) ? t("handoff.error") : t("newBot.failed", { error: saidBy(cause) }));
+const problemOf = (cause: unknown) => (unreadable(cause) ? t("teamFiles.error.failed") : t("newBot.failed", { error: saidBy(cause) }));
 
 const failed = (action: Extract<Action, { type: "newBot" }>, dispatch: (action: Action) => void, cause: unknown) => {
   if (isBotLimitRefusal(cause)) return;

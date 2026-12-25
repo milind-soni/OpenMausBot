@@ -100,6 +100,8 @@ it("keeps the question with what went wrong, and closes it once the thing is gon
   for (const [cause, said] of [[new TypeError("Failed to fetch"), "That didn't work. Try again."], [new ApiError("Only an admin can delete it", 403), "Only an admin can delete it"]] as const) {
     await confirm();
     expect(question()!.getAttribute("aria-busy")).toBe("true");
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); });
+    expect(question(), "it waits for the answer").not.toBeNull();
     expect(store.dispatch.mock.calls.map(([action]) => action.type).slice(-2), "its open panel goes first").toEqual(["toggleSettings", "deleteBot"]);
     await act(async () => lastAsked().onError!(cause));
     expect([question()!.getAttribute("aria-busy"), question()!.querySelector('[role="alert"]')!.textContent]).toEqual(["false", said]);

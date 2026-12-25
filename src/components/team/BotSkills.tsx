@@ -15,7 +15,8 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
 import { SavedWorkflowsCard } from "../skill-burger/SavedWorkflowsCard";
 import type { BotPageContext } from "./BotPanelHome";
-import { PanelRow, ROW_BUTTON, RowGroup, RowNote, StillRow, SwitchRow, WIDE_FIELD } from "./PanelRows";
+import { WIDE_FIELD } from "./look";
+import { PanelRow, ROW_BUTTON, RowGroup, RowNote, StillRow, SwitchRow } from "./PanelRows";
 
 export function SkillsPage({ bot }: BotPageContext) {
   const { request } = useBotEditor(), dispatch = useStoreDispatch(), workflows = useFeature("skillBurger");

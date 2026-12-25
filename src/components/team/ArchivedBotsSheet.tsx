@@ -22,7 +22,7 @@ export function ArchivedBotsSheet({ bots, onRestore, onClose }: { bots: readonly
   const mayDelete = (bot: Bot) => team?.admin === true || userBotMenu(bot, team?.me?.email).delete === "own";
   return (
     <>
-      <Sheet title={t("sidebar.archived.title")} onClose={onClose} className="outline-none!" data={{ "data-archived-bots": String(bots.length) }}>
+      <Sheet title={t("sidebar.archived.title")} onClose={onClose} data={{ "data-archived-bots": String(bots.length) }}>
         <div ref={list}>
           <ul aria-label={t("sidebar.archived.title")} className="flex flex-col gap-1">
             {bots.map((bot) => (

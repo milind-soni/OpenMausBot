@@ -203,8 +203,8 @@ describe("New bot", () => {
     const retry = vi.fn(() => null);
     setNewBotNameAsker(async () => ({ name: "Quotes", audience: "everyone", dialog: { close: () => true, retry } }));
     const last = async (on: "POST" | "PUT", error: string) => (await newBot(server({}, { on, error }).request)).at(-1);
-    expect(await last("POST", "Failed to fetch")).toEqual({ type: "error", message: "That didn't go through. Try again." });
-    expect(retry).toHaveBeenLastCalledWith("That didn't go through. Try again.");
+    expect(await last("POST", "Failed to fetch")).toEqual({ type: "error", message: "That didn't work. Try again." });
+    expect(retry).toHaveBeenLastCalledWith("That didn't work. Try again.");
     expect(await last("POST", "the bot limit is 200")).toEqual({ type: "error", message: "Couldn't make a new bot: the bot limit is 200" });
     expect(await last("PUT", "Failed to fetch")).toEqual({ type: "error", message: "Quotes is made, but not shared yet. Open Share to try again." });
   });

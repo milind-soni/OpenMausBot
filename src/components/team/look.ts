@@ -1,3 +1,4 @@
+import { cn } from "@/lib/cn";
 import { ELEVATED_CONTROL, ELEVATED_HOVER } from "../elevated";
 
 const FOCUS = "outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
@@ -44,4 +45,6 @@ export const DIALOG_SECONDARY = `${SECONDARY} h-8 touch:h-10`;
 
 /** A text field, and the label over it. */
 export const FIELD = "h-9 w-full rounded-lg border border-ink/10 bg-app px-2.5 text-[15px] leading-5 text-ink placeholder:text-ink-tertiary focus:border-ink/30 focus:outline-none touch:h-11 touch:text-[16px]";
+/** A field as wide as the rows, so that its words stand under theirs. */
+export const WIDE_FIELD = cn(FIELD, "px-2 touch:text-[16px]");
 export const FIELD_LABEL = "ps-2 text-[13px] leading-5 text-ink-secondary";

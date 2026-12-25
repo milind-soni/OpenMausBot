@@ -13,7 +13,8 @@ import { useMemoryDoc } from "../bot-panel/use-memory-doc";
 import { useTeamMemoryEntries } from "../conversation-share/conversation-share";
 import { SoulField } from "../SoulField";
 import type { BotPageContext } from "./BotPanelHome";
-import { PanelRow, ROW_BUTTON, RowGroup, RowNote, StillRow, WIDE_FIELD, WRITING_FIELD } from "./PanelRows";
+import { WIDE_FIELD } from "./look";
+import { PanelRow, ROW_BUTTON, RowGroup, RowNote, StillRow, WRITING_FIELD } from "./PanelRows";
 
 function GrowingField({ value, className, ...props }: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value"> & { value: string }) {
   const field = useRef<HTMLTextAreaElement>(null);

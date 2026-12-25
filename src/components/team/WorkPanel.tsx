@@ -17,7 +17,7 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import type { BoardItem } from "../../../shared/board";
 import { sidePanelCls, useSidePanelLeave } from "../bot-panel/side-panel";
 import { EmptyList } from "./ListPage";
-import { COLUMN_ROW, FIELD, GROUP_LABEL, PRIMARY_BUTTON, ROUND_BUTTON, STOPPED_LINE } from "./look";
+import { COLUMN_ROW, GROUP_LABEL, PRIMARY_BUTTON, ROUND_BUTTON, STOPPED_LINE, WIDE_FIELD } from "./look";
 import { TeamHeader } from "./TeamHeader";
 import { TeamLimit } from "./TeamLimit";
 import { WorkForm, WorkReassign } from "./WorkForm";
@@ -37,7 +37,7 @@ function WorkList({ lists, words, limit, onOpen }: { lists: ReturnType<typeof wo
   const rows = (items: BoardItem[]) => items.map((item) => <WorkRow key={item.threadId} item={item} facts={<WorkFacts item={item} words={words} />} onOpen={() => onOpen(item.threadId)} />);
   return (
     <div className="flex flex-col gap-6">
-      {count >= SEARCH_FROM && <input type="search" dir="auto" className={cn(FIELD, "mx-[9px] w-auto touch:text-[16px]")} value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t("home.search")} placeholder={t("home.search")} />}
+      {count >= SEARCH_FROM && <input type="search" dir="auto" className={WIDE_FIELD} value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t("home.search")} placeholder={t("home.search")} />}
       {mine.length + open.length > 0 && limit}
       {mine.length > 0 && <section aria-label={t("inbox.work.forYou")}><h3 className={cn(GROUP_LABEL, "pb-1")}>{t("inbox.work.forYou")}</h3>{rows(mine)}</section>}
       {open.length > 0 && <section aria-label={t("inbox.work.others")}>{mine.length > 0 && <h3 className={cn(GROUP_LABEL, "pb-1")}>{t("inbox.work.others")}</h3>}{rows(open)}</section>}

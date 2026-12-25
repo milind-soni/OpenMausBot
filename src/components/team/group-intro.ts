@@ -1,8 +1,13 @@
 import { effectiveDefaultResponder } from "@/lib/group-routing";
 import { intlLocale, t } from "@/lib/i18n";
 import type { Bot, Group } from "@/state/store";
+import { untouchedChief } from "./list";
 
 const NAMED = 3;
+
+/** The bots a group is said to have: the Chief nobody has written to only where it answers for the group. */
+export const groupBots = (group: Pick<Group, "defaultResponder">, members: readonly Bot[]): Bot[] =>
+  members.filter((bot) => !untouchedChief(bot) || (group.defaultResponder.kind === "member" && group.defaultResponder.botId === bot.id));
 
 /** "Scout, Payroll and 2 more". */
 export function namesOf(names: readonly string[], type: "conjunction" | "disjunction" = "conjunction"): string {

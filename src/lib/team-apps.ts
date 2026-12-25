@@ -98,7 +98,7 @@ export function wordsOf(error: unknown): string | null {
   return said && !isTechnicalError(said) ? said : null;
 }
 
-export const failureWords = (error: unknown): string => wordsOf(error) ?? t("handoff.error");
+export const failureWords = (error: unknown): string => wordsOf(error) ?? t("teamFiles.error.failed");
 
 /** The server offers no sign-in that can finish here, so only a key connects it. `refused`: the one it was given did not. */
 export class NeedsKey extends Error {

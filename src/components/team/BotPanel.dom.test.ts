@@ -332,7 +332,7 @@ describe("the other pages", () => {
     await page("more.skills");
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
     await click(q('[data-bot-item="skill:runbook"] [role="switch"]'));
-    expect(q('[role="alert"]')?.textContent).toBe("That didn't go through. Try again.");
+    expect(q('[role="alert"]')?.textContent).toBe("That didn't work. Try again.");
   });
   it("switch an automation where it is listed, and say when it didn't work", async () => {
     const routine = { id: "r1", botId: "triage", name: "Morning summary", prompt: "Sum up", enabled: true, failureStreak: 3, schedule: { kind: "daily", time: "08:00" }, nextRunAt: 9 };

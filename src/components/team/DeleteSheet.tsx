@@ -16,7 +16,7 @@ export function DeleteSheet({ name, line, onDelete, onClose, returnFocusRef }: {
     void onDelete().then((failed) => { if (failed) { setProblem(failed); setBusy(false); } else onClose(); });
   };
   return <ConfirmDialog open title={t("teamList.deleteTitle", { name })} body={problem ? <span role="alert">{problem}</span> : line ?? t("teamList.deleteLine")}
-    confirmLabel={t("common.delete")} pending={busy} onCancel={onClose} onConfirm={go} returnFocusRef={returnFocusRef} />;
+    confirmLabel={t("common.delete")} pending={busy} onCancel={() => { if (!busy) onClose(); }} onConfirm={go} returnFocusRef={returnFocusRef} />;
 }
 
 const LIST = { get current() { return document.querySelector<HTMLElement>("[data-sidebar-root]"); } };

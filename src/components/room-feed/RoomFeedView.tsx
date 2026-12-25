@@ -34,9 +34,8 @@ import { localDay } from "@/lib/transcript-derivations";
 import { useTeamPeople } from "@/state/team-people";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { DaySeparator } from "../DaySeparator";
-import { groupIntro } from "../team/group-intro";
+import { groupBots, groupIntro } from "../team/group-intro";
 import { GroupNews } from "../team/GroupNews";
-import { untouchedChief } from "../team/list";
 import { GroupHeader } from "../team/PeopleHeader";
 import { feedLines, TeamFeedRow } from "../team/TeamFeedRow";
 import { TEAM_REST_PX } from "../team/TeamLine";
@@ -208,7 +207,7 @@ export function RoomFeedView({ group }: { group: Group }) {
             {shell && failed ? (
               <p role="alert" className="px-3 text-[14px] leading-5 text-ink-tertiary">{t("room.feed.notLoaded")} <button type="button" className="rounded-md text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus" onClick={retry}>{t("common.tryAgain")}</button></p>
             ) : shell && rows ? (rows.length === 0
-              ? <p data-group-intro="" className="px-3 text-[14px] leading-5 text-ink-tertiary">{groupIntro(group, members.filter((bot) => !untouchedChief(bot) || (group.defaultResponder.kind === "member" && group.defaultResponder.botId === bot.id)), teamName ?? "")}</p>
+              ? <p data-group-intro="" className="px-3 text-[14px] leading-5 text-ink-tertiary">{groupIntro(group, groupBots(group, members), teamName ?? "")}</p>
               : <ol aria-label={t("room.aria", { name: groupDisplayName(group) })} className="flex flex-col gap-5">
                 {rows.slice(undrawn).map((row, at) => {
                   const { voice, opens, stamped, join } = lines[undrawn + at]!;

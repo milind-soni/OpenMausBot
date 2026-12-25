@@ -216,7 +216,7 @@ describe("an admin", () => {
     answers["GET /api/connectors?services=jira"] = { services: {} };
     await page();
     await choose("team:mcp:handbook", "Test");
-    expect(line("team:mcp:handbook")).toBe("That didn't go through. Try again.");
+    expect(line("team:mcp:handbook")).toBe("That didn't work. Try again.");
     await pressIn("team:app:jira", "Sign in again");
     expect(line("team:app:jira")).toBe("The sign-in wasn't finished.");
     expect(buttons(row("team:app:jira"))).toContain("Try again: Jira");
