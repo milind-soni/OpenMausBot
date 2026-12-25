@@ -14,17 +14,38 @@ export type ShownCustomers = Extract<CustomersView, { shown: true }>;
 /** The tenant ID's rule, as the server checks it. */
 export const CUSTOMER_ID = /^[A-Za-z0-9_-]{1,96}$/;
 
+/** Marks that turn the direction of the words around them. */
+const TURNS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+
+/** A bot's name inside other words: its own letters only, and one read right to left set apart from them. */
+export function plainName(name: string): string {
+  const plain = name.replace(TURNS, "");
+  return RIGHT_TO_LEFT.test(plain) ? `\u2068${plain}\u2069` : plain;
+}
+
+export function withPlainNames(view: CustomersView): CustomersView {
+  if (!view.shown) return view;
+  return { ...view, customers: view.customers.map((customer) => ({ ...customer, bots: customer.bots.map((bot) => ({ ...bot, name: plainName(bot.name) })) })) };
+}
+
+/** Another customer whose ID differs from `id` only in capital letters. */
+export function twinOf(id: string, customers: readonly Customer[]): string | null {
+  return customers.find((one) => one.id !== null && one.id !== id && one.id.toLowerCase() === id.toLowerCase())?.id ?? null;
+}
+
 export function customerName(customer: Customer): string {
   return customer.id ?? t(customer.nameLost ? "customers.nameLost" : "customers.unlinked");
 }
 
 export type Access = "on" | "partly" | "off" | "hold";
 
-/** One word for a customer with several bots: `partly` while some still answer and others were stopped or are on hold. */
+/** One word for a customer with several bots: `partly` while some still answer and others were stopped or are on hold.
+ * With one stopped and none on, new keys turn nothing on, as the server settles it. */
 export function customerAccess(bots: readonly CustomerBot[]): Access {
   if (bots.every((bot) => bot.state === "on")) return "on";
   if (bots.some((bot) => bot.state === "on")) return "partly";
-  return bots.some((bot) => bot.state === "off") ? "off" : "hold";
+  return bots.some((bot) => bot.paused) ? "off" : "hold";
 }
 
 export const ACCESS_WORD: Record<Access, LocaleKey> = { on: "customers.state.on", partly: "customers.state.partly", off: "customers.state.off", hold: "customers.state.hold" };
@@ -61,11 +82,12 @@ export function botProblem(bot: CustomerBot): string | null {
 const REFUSALS: Record<string, LocaleKey> = {
   customer_exists: "customers.error.exists", engine_cannot: "customers.error.engine", left_behind: "customers.error.leftBehind",
   tenant_limit: "settings.licence.customersFull", tenant_licence_required: "settings.licence.customersFree",
-  no_such_customer: "customers.error.gone", recovery_required: "customers.error.hold", server_only: "customers.bot.detached",
-  reconcile_before_disable: "customers.error.running", customer_off: "customers.error.off", busy: "customers.error.busy",
-  spend_cap: "customers.failure.limit", rate_limited: "customers.error.rate", unavailable: "customers.bot.unavailable",
-  missing_journal: "customers.bot.noHistory", nothing_to_change: "customers.error.gone", own_page_required: "customers.locked.ownPage",
-  confirm_on_server: "customers.locked.confirm",
+  no_such_customer: "customers.error.gone", recovery_required: "customers.bot.hold", server_only: "customers.bot.detached",
+  delete_bot_first: "customers.error.detached", reconcile_before_disable: "customers.error.running", customer_off: "customers.error.off",
+  busy: "customers.error.busy", spend_cap: "customers.failure.limit", too_many_tests: "customers.error.tests",
+  instructions_too_long: "customers.error.instructions", unavailable: "customers.bot.unavailable", missing_journal: "customers.bot.noHistory",
+  nothing_to_change: "customers.error.gone", own_page_required: "customers.locked.ownPage", https_required: "customers.locked.https",
+  confirm_on_server: "customers.locked.confirm", session_ended: "customers.error.signedOut", bot_on_page: "customers.error.botOnPage",
 };
 
 /** A refused change in plain words; the server's own when it gave a sentence and no code. */
@@ -76,7 +98,7 @@ export function refusalWords(error: unknown): string {
 }
 
 export function refusalCodeWords(code: string, params: { bot?: string } = {}): string {
-  return t(Object.hasOwn(REFUSALS, code) ? REFUSALS[code]! : "customers.error.other", { bot: params.bot ?? "" });
+  return t(Object.hasOwn(REFUSALS, code) ? REFUSALS[code]! : "customers.error.other", { bot: plainName(params.bot ?? "") });
 }
 
 export interface ModelGroup { instanceId: string; name: string; models: { id: string; label: string }[] }

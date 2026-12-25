@@ -1,6 +1,8 @@
 // Settings → Customers on a real server: who may read and change its tenants, and one tenant from adding to removing it.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { request } from "node:http";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import { launchVerificationServer } from "../scripts/control-omb.ts";
 import { createPlatformClient } from "../packages/mausbot-sdk/src/index.ts";
@@ -120,7 +122,11 @@ it.skipIf(!layer)("adds, tests, stops, reopens and removes a tenant, and shows i
     const before = await bots();
     expect(await s.add(admin, "east")).toMatchObject({ status: 409, body: { error: "tenant_limit", limit: 2, used: 2 } });
     expect(await bots(), "the bot made for the refused tenant goes again").toBe(before);
-    expect(await s.ask("POST", "/api/customers", admin, { customer: "a b", name: "Piper", modelSelection: { instanceId: "x", model: "y" } })).toMatchObject({ status: 400 });
+    for (const wrong of [{ customer: "a b" }, { name: "Pi\u0007per" }, { name: "x".repeat(101) }]) {
+      expect(await s.ask("POST", "/api/customers", admin, { customer: "west", name: "Piper", modelSelection: { instanceId: "x", model: "y" }, ...wrong })).toMatchObject({ status: 400, body: { error: "invalid_request" } });
+    }
+    const broken = await fetch(s.url + "/api/customers", { method: "POST", headers: { ...admin, "content-type": "application/json" }, body: "{" });
+    expect([broken.status, await broken.json()]).toEqual([400, { error: "invalid_request" }]);
 
     const client = createPlatformClient({ endpoint: keys.endpoint, token: keys.key, tenant: "north" });
     const run = await client.send({ ...context, message: "Hello" }, { idempotencyKey: "first" });
@@ -168,6 +174,79 @@ it.skipIf(!layer)("adds, tests, stops, reopens and removes a tenant, and shows i
     for (const issued of [keys, replaced.body.keys[0]]) for (const name of ["key", "workerKey", "monitorKey"]) expect(everything).not.toContain(issued[name]);
   } finally { await s.close(); }
 }, hostTimeout(180_000));
+
+it("keeps a stopped tenant stopped through a hold, new keys and a new bot, and can remove it", async () => {
+  const s = await setup();
+  try {
+    const install = async (name: string) => {
+      const { bot } = (await s.ask("POST", "/api/bots", s.shell, { name })).body;
+      await s.ask("POST", `/api/bots/${bot.id}/bot-api`, s.shell, { enabled: true });
+      return (await s.ask("POST", `/api/bots/${bot.id}/bot-api/platform`, s.shell, { action: "enable", tenant: "north" })).body as { id: string; key: string; endpoint: string; paused?: true };
+    };
+    const botOf = ({ endpoint }: { endpoint: string }) => endpoint.slice(endpoint.lastIndexOf("/") + 1);
+    const works = (issued: { key: string; endpoint: string }) => createPlatformClient({ endpoint: issued.endpoint, token: issued.key, tenant: "north" }).list();
+    const first = await install("First");
+    const admin = await s.browser();
+    const states = async () => (await s.list(admin)).customers.map(({ id, bots }: any) => [id, ...bots.map((bot: any) => bot.state + (bot.paused ? " stopped" : ""))]);
+    // As a restored backup leaves it.
+    const db = new DatabaseSync(join(s.dataDir, "platform-v1", "runs.db"));
+    const hold = (id: string) => db.prepare("UPDATE protection SET held=1 WHERE installation=?").run(id);
+    try {
+      hold(first.id);
+      expect(await states()).toEqual([["north", "hold"]]);
+      expect(await s.change(admin, { action: "pause", customer: "north" })).toMatchObject({ status: 200, body: { failed: [] } });
+      expect(await states()).toEqual([["north", "hold stopped"]]);
+      const { body } = await s.change(admin, { action: "keys", customer: "north", botId: botOf(first) });
+      await expect(works(body.keys[0])).rejects.toMatchObject({ status: 403, code: "paused" });
+      const second = await install("Second");
+      expect(second).toMatchObject({ paused: true });
+      expect(await states()).toEqual([["north", "off stopped", "off stopped"]]);
+
+      hold(second.id);
+      const again = await s.change(admin, { action: "resume", customer: "north" });
+      expect(again.body).toMatchObject({ failed: [], keys: [{ botId: botOf(second) }] });
+      expect(await states()).toEqual([["north", "on", "on"]]);
+      await Promise.all([works(body.keys[0]), works(again.body.keys[0])]);
+
+      hold(second.id);
+      expect(await s.change(admin, { action: "remove", customer: "north", confirm: "north" })).toMatchObject({ status: 200, body: { failed: [], view: { shown: false } } });
+      // Its bots stay, so the same person's next customer starts afresh.
+      await s.ask("POST", `/api/bots/${botOf(first)}/bot-api`, s.shell, { enabled: true });
+      expect((await s.ask("POST", `/api/bots/${botOf(first)}/bot-api/platform`, s.shell, { action: "enable", tenant: "north" })).body).not.toHaveProperty("paused");
+      await s.change(admin, { action: "pause", customer: "north" });
+      await s.ask("DELETE", `/api/bots/${botOf(first)}`, s.shell);
+      expect(await s.list(admin), "a customer whose last bot was deleted is gone").toEqual({ shown: false });
+    } finally { db.close(); }
+    await expect.poll(() => kept(join(s.dataDir, "admin-activity")).match(/bot-api\.platform\.[a-z]+/g)?.map((action) => action.slice(17)) ?? [], { timeout: hostTimeout(5_000) })
+      .toEqual(["enable", "pause", "recover", "enable", "recover", "resume", "resume", "disable", "disable", "enable", "pause"]);
+  } finally { await s.close(); }
+}, hostTimeout(120_000));
+
+it("stops a change whose sender signs out before its body arrives", async () => {
+  const s = await setup();
+  try {
+    const { bot } = (await s.ask("POST", "/api/bots", s.shell, { name: "First" })).body;
+    await s.ask("POST", `/api/bots/${bot.id}/bot-api`, s.shell, { enabled: true });
+    await s.ask("POST", `/api/bots/${bot.id}/bot-api/platform`, s.shell, { action: "enable", tenant: "north" });
+    const admin = await s.browser();
+    const body = JSON.stringify({ action: "keys", customer: "north", botId: bot.id });
+    let sent!: ReturnType<typeof request>;
+    const answered = new Promise<{ status?: number; text: string }>((resolve, reject) => {
+      sent = request(s.url + "/api/customers/change", { method: "POST", headers: { ...admin, "content-type": "application/json", "content-length": body.length, expect: "100-continue" } }, (response) => {
+        let text = "";
+        response.setEncoding("utf8").on("data", (part) => { text += part; }).on("end", () => resolve({ status: response.statusCode, text }));
+      }).on("error", reject);
+    });
+    // The server has the request, and waits for the rest of its body.
+    await new Promise<void>((resolve) => { sent.on("continue", () => { sent.write(body.slice(0, 10), () => resolve()); }); });
+    const { sessions } = (await s.ask("GET", "/api/auth/sessions", s.shell)).body;
+    for (const one of sessions) await s.ask("DELETE", "/api/auth/sessions/" + one.id, s.shell);
+    sent.end(body.slice(10));
+    const { status, text } = await answered;
+    expect([status, JSON.parse(text)]).toEqual([401, { error: "session_ended" }]);
+    expect(kept(join(s.dataDir, "admin-activity"))).not.toContain("bot-api.platform.rotate");
+  } finally { await s.close(); }
+}, hostTimeout(120_000));
 
 it("lets one tenant in without a licence and says what a second needs", async () => {
   const s = await setup();

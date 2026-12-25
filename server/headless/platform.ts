@@ -342,7 +342,7 @@ export async function platformVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const human = [done, `Installation ${issued.id} at ${issued.endpoint}`,
     ...(keys.stdout ? [] : [`The keys are in ${keys.path}, which only you can read. They are not shown again.`]),
     ...(unlisted ? [`warning: ${unlisted}`] : []),
-    ...(issued.paused ? [`warning: tenant ${tenant} is paused, so ${botId} is paused too. Turn both on in Settings → Customers.`] : []),
+    ...(issued.paused ? [`warning: ${botId} is paused, so these keys don't work yet. Turn tenant ${tenant} on in Settings → Customers.`] : []),
     // A reply shows the engine works, whatever its last check said.
     ...(engine.ready || tried?.status === "completed" ? [] : [`warning: ${botId} runs on ${engine.instanceId}, which is not ready here (${engine.why}). Its platform calls fail until it is: openmausbot engine list${engine.instead ? `. This server's Claude key works for another engine, so use that: openmausbot set-model ${botId} --model ${engine.instead}` : ""}`]),
     ...(tried ? tryLines(tried, { botId, endpoint: issued.endpoint, ...(engine.instanceId ? { instanceId: engine.instanceId } : {}), ...(engine.instead ? { instead: engine.instead } : {}) }) : [])]

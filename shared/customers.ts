@@ -1,13 +1,15 @@
 // Settings → Customers: the tenants of a server that uses the SDK (server/routes/customers.ts).
 import type { PlatformKeys } from "./platform-keys.ts";
 
-/** `off`: an admin stopped its access, everything kept; `hold`: its keys no longer work and only new ones reopen it. */
+/** `off`: an admin stopped its access, everything kept; `hold`: its keys no longer work and it needs new ones. */
 export type CustomerState = "on" | "off" | "hold";
 
 export interface CustomerBot {
   botId: string;
   name: string;
   state: CustomerState;
+  /** An admin stopped it. One on hold then stays off with new keys. */
+  paused?: true;
   /** Why it is on hold: its keys were revoked, its history is missing, or its keys and its history are from different backups. */
   blocked?: "recovery_required" | "missing_journal" | "credential_mismatch";
   /** Only commands on the server bring this one back. */
@@ -33,14 +35,14 @@ export interface Customer {
 }
 
 /** Why this browser may not change customers; the list is still shown. */
-export type CustomersLocked = "confirm_on_server" | "own_page_required" | "admin_origin_required";
+export type CustomersLocked = "confirm_on_server" | "own_page_required" | "admin_origin_required" | "https_required";
 
 export type CustomersView = { shown: false } | {
   shown: true;
   locked: CustomersLocked | null;
   /** The address changes are made at, with `admin_origin_required`. */
   adminOrigin?: string;
-  /** What to run on the server for a sign-in that may, with `confirm_on_server`. */
+  /** What to run on the server for a sign-in that may, with `confirm_on_server` and `admin_origin_required`. */
   command?: string;
   used: number;
   limit: number;

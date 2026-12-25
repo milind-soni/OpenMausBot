@@ -10,7 +10,7 @@ export type BotSummary = Pick<BotProfile, "name" | "title" | "description" | "se
   id: string; computer?: string; browser?: boolean; cloudBackend?: string;
 };
 export type Installation = { id: string; endpoint: string; tenant: string };
-/** `paused`: the tenant's other bots are paused, so this one starts paused too. */
+/** `paused`: this bot is paused, as its tenant was, so its new keys work once it is resumed. */
 export type IssuedKeys = Installation & { key: string; workerKey: string; monitorKey: string; paused?: true };
 export type Workspace = {
   slug: string; host: string; status: string; live: string;

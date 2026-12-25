@@ -64,6 +64,8 @@ export interface InstallationView {
   nameLost?: true;
   /** `off`: paused by an admin; `hold`: `blocked` says why. */
   state: "on" | "off" | "hold";
+  /** Paused by an admin, also while on hold. */
+  paused?: true;
   blocked?: InstallationBlock;
   /** Its Bot API is off or acts as the owner: only the server's own commands bring it back. */
   detached?: true;
@@ -161,12 +163,15 @@ export function createPlatformHost(deps: PlatformDeps) {
     });
   }
 
-  /** Keys, sessions and new work stop; the journal and the tenant's place stay, and the same keys work after `resume`. */
+  /** Keys, sessions and new work stop; the journal and the tenant's place stay, and the same keys work after `resume`. One
+   * on hold can be paused too, so that the new keys it needs do not give access back. */
   function pause(bot: string, paused: boolean, tenant?: string) {
     const existing = manager.platform(bot) ?? refuse(409, "not_installed");
     if (existing.tenant !== tenant) refuse(409, "tenant_mismatch");
+    // Without a tenant the bot's ordinary Bot API key still starts turns, so a pause would not stop the work.
+    if (paused && !tenant) refuse(409, "tenant_required");
     if (!journal().exists(bot, existing.id)) refuse(409, "missing_journal");
-    if (existing.held || journal().protection(existing.id)?.held === 1) refuse(409, "recovery_required");
+    if (!paused && (existing.held || journal().protection(existing.id)?.held === 1)) refuse(409, "recovery_required");
     if ((existing.paused === true) !== paused) {
       manager.pausePlatform(bot, paused);
       if (paused) invalidate(existing.id);
@@ -174,7 +179,8 @@ export function createPlatformHost(deps: PlatformDeps) {
     return { id: existing.id, tenant, paused };
   }
 
-  function configure(bot: string, action: "enable" | "rotate" | "disable" | "recover", actor?: string, tenant?: string) {
+  /** `evenHeld`: `disable` also ends an installation on hold, whose history it deletes. */
+  function configure(bot: string, action: "enable" | "rotate" | "disable" | "recover", actor?: string, tenant?: string, evenHeld = false) {
     const existing = manager.platform(bot);
     // The Bot API switched off and on again, or a bot-api.json older than the journal: only the journal still holds the
     // installation, on hold until `recover` gives it new credentials under the same ID.
@@ -186,7 +192,7 @@ export function createPlatformHost(deps: PlatformDeps) {
       refuse(409, "missing_journal");
     }
     const held = !!orphan || (!missing && !!existing && (existing.held === true || journal().protection(existing.id)?.held === 1));
-    if (held && action !== "recover") refuse(409, "recovery_required");
+    if (held && action !== "recover" && !(evenHeld && existing && action === "disable")) refuse(409, "recovery_required");
     if (!held && !missing && action === "recover") refuse(409, "not_restored");
     const binding = action === "disable" ? undefined : journal().binding(bot);
     if (binding ? !tenant || binding !== hash(tenant) : orphan && tenant) refuse(409, "tenant_mismatch");
@@ -198,20 +204,23 @@ export function createPlatformHost(deps: PlatformDeps) {
     if (existing && action === "enable" && existing.monitorHash && journal().protection(existing.id)?.generation !== generation(existing)) {
       refuse(409, "credential_mismatch");
     }
-    const paused = action === "enable" && !existing && !!tenant && switchedOff(tenant);
+    const stopped = !!tenant && (action === "enable" ? !existing : action !== "disable") && switchedOff(tenant);
     const result = manager.configurePlatform(bot, action === "recover" ? "rotate" : action, actor, tenant,
-      credential => journal().activate(bot, credential.id, generation(credential), tenant && hash(tenant)), orphan, paused);
+      credential => journal().activate(bot, credential.id, generation(credential), tenant && hash(tenant)), orphan, stopped);
     if (existing && result.key) invalidate(existing.id);
-    return paused ? { ...result, paused } : result;
+    return { ...result, ...(result.key && manager.platform(bot)?.paused ? { paused: true as const } : {}) };
   }
 
-  /** Whether every bot of `tenant` is paused or on hold, with one paused: a bot added then must not give access back. */
+  /** Whether every bot of `tenant` is paused or on hold, with one paused: a bot added then, or one given new keys, must
+   * not give access back. */
   function switchedOff(tenant: string): boolean {
     const own = manager.installations().filter(({ platform }) => platform.tenant === tenant);
     return own.some(({ platform }) => platform.paused) && own.every(({ botId, platform }) => platform.paused || !!journalBlock(journal(), botId, platform));
   }
 
   const present = () => closed ? undefined : storage ?? (journalPresent(deps.home) ? journal() : undefined);
+  // At start, before any request: the first opening after an update reads every run once, for a new index.
+  try { present(); } catch { console.error("Could not open the platform journal"); }
   /** The tenants with an installation here; counting them never makes a journal. */
   const tenants = () => tenantsHeld(manager, present());
 
@@ -243,7 +252,7 @@ export function createPlatformHost(deps: PlatformDeps) {
       const detached = manager.actsAsOwner(botId);
       const blocked = detached ? "recovery_required" : journalBlock(db, botId, platform);
       return { bot: botId, ...(platform.tenant ? { tenant: platform.tenant } : {}), state: blocked ? "hold" : platform.paused ? "off" : "on",
-        ...(blocked ? { blocked } : {}), ...(detached ? { detached: true as const } : {}), ...(deps.available(botId) ? {} : { unavailable: true as const }),
+        ...(platform.paused ? { paused: true as const } : {}), ...(blocked ? { blocked } : {}), ...(detached ? { detached: true as const } : {}), ...(deps.available(botId) ? {} : { unavailable: true as const }),
         waiting: waiting.get(platform.id) ?? 0, ...did(rows.find(one => one.id === platform.id && one.bot === botId)) };
     });
     // The journal keeps a tenant's ID hashed, so one whose keys are gone is named only while another installation names it.
@@ -255,15 +264,6 @@ export function createPlatformHost(deps: PlatformDeps) {
     });
     const backupAt = db?.backupAt();
     return { installations: [...listed, ...lost], ...(backupAt === undefined ? {} : { backupAt }) };
-  }
-
-  /** Switches a tenant's installation on again. One on hold gets new keys, which are returned; a paused one keeps its own. */
-  function reopen(bot: string, actor: string | undefined, tenant: string) {
-    const existing = manager.platform(bot) ?? refuse(409, "not_installed");
-    const blocked = journalBlock(journal(), bot, existing);
-    const issued = blocked ? configure(bot, blocked === "credential_mismatch" ? "rotate" : "recover", actor, tenant) : undefined;
-    if (manager.platform(bot)?.paused) pause(bot, false, tenant);
-    return issued ?? { id: existing.id, tenant };
   }
 
   const door: IngressDoor = async (req, res, url) => {
@@ -567,6 +567,6 @@ export function createPlatformHost(deps: PlatformDeps) {
       sessions.clear();
       metrics.clear();
     },
-    tenants, overview, reopen,
+    tenants, overview,
   };
 }

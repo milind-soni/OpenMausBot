@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LINK_LIMITS, REFUSAL_TEXT, type FillLoginResult, type OpCancel, type OpRequest, type OtpSupplied } from "../../../shared/browser-link.ts";
 import { loginMatchesHost, loginOriginCheck, loginPlace } from "../../../shared/logins.ts";
+import { ownAddressMatcher } from "../../platform/app-admin.ts";
 import { CODE_FROM_INBOX, CODE_MISS, FROM_MAILBOX, type EmailCodeAnswer, type FillCandidate, type FillLoginInput } from "../../login-fill.ts";
 import { BotTabs, executeExtensionTool, LINK_CANCELLED, LINK_LOST, LINK_TIMEOUT, outcomeText } from "./dispatch.ts";
 import { ExtensionEngine, extensionSpec, extensionTarget, LOGINS_NOT_SENT } from "./engine.ts";
@@ -227,7 +228,7 @@ describe("what this place itself lets a bot open in the person's Chrome", () => 
 });
 
 describe("this server's own pages in the person's Chrome", () => {
-  const own = (url: string) => new URL(url).hostname === "maus.example.test";
+  const own = ownAddressMatcher(() => ["https://maus.example.test"], 8799, () => "https://admin.example.test");
   function guarded(at: { url: string }, moved?: string) {
     const sent: string[] = [];
     let ops!: OpClient;
@@ -248,10 +249,13 @@ describe("this server's own pages in the person's Chrome", () => {
     expect(await away.ask("navigate", { url: "https://maus.example.test/?settings=customers" })).toMatchObject({ ok: false, refusal: "consent-page" });
     expect(await away.ask("snapshot")).toMatchObject({ ok: true });
     expect(away.sent).toEqual(["snapshot"]);
-    const there = guarded({ url: "https://maus.example.test/" });
-    for (const op of ["snapshot", "click"] as const) expect(await there.ask(op)).toMatchObject({ ok: false, refusal: "consent-page" });
-    expect(there.sent).toEqual([]);
-    expect(await there.ask("close")).toMatchObject({ ok: true });
+    for (const url of ["https://maus.example.test/", "https://admin.example.test/", "http://127.0.0.1:8799/", "http://192.168.1.20:8799/"]) {
+      const there = guarded({ url });
+      for (const op of ["snapshot", "click"] as const) expect(await there.ask(op), url).toMatchObject({ ok: false, refusal: "consent-page" });
+      expect(there.sent).toEqual([]);
+      expect(await there.ask("close")).toMatchObject({ ok: true });
+    }
+    expect(await guarded({ url: "http://127.0.0.1:3000/" }).ask("click"), "another program's page").toMatchObject({ ok: true });
   });
 
   it("give nothing back when a page moved there while the step ran", async () => {

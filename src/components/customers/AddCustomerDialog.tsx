@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
+import { BOT_PROFILE_LIMITS } from "../../../shared/bot-profile";
 import type { AddCustomerRequest, CustomerChanged } from "../../../shared/customers";
-import { CUSTOMER_ID, customerModels, refusalWords, type ShownCustomers } from "@/lib/customers";
+import { CUSTOMER_ID, customerModels, refusalWords, twinOf, type ShownCustomers } from "@/lib/customers";
 import { t } from "@/lib/i18n";
 import { api } from "@/state/api";
 import { useStoreSelector } from "@/state/store-select";
@@ -24,7 +25,8 @@ export function AddCustomerDialog({ view, onClose, onAdded, onSetUpAi }: { view:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = customer.trim();
-  const wrongId = id !== "" && !CUSTOMER_ID.test(id);
+  const wrongId = id === "" ? null : !CUSTOMER_ID.test(id) ? "customers.form.idWrong" : view.customers.some((one) => one.id === id) ? "customers.error.exists" : null;
+  const twin = id === "" ? null : twinOf(id, view.customers);
   const model = chosen ?? (first && usual ? pick(first.instanceId, usual.id) : "");
   const ready = id !== "" && !wrongId && name.trim() !== "" && model !== "";
 
@@ -55,14 +57,15 @@ export function AddCustomerDialog({ view, onClose, onAdded, onSetUpAi }: { view:
   return (
     <SettingsDialog title={t("customers.add")} onClose={() => { if (!busy) onClose(); }}>
       <form data-add-customer="" className="flex flex-col gap-4" onSubmit={(event) => void add(event)}>
-        <SettingsField label={t("customers.form.id")} hint={wrongId ? <span role="alert" className="text-danger">{t("customers.form.idWrong")}</span> : t("customers.form.idHint")}>
-          <input className={SETTINGS_INPUT} value={customer} maxLength={96} autoComplete="off" autoCapitalize="off" spellCheck={false} disabled={busy} aria-invalid={wrongId || undefined} onChange={(event) => setCustomer(event.target.value)} />
+        <SettingsField label={t("customers.form.id")} hint={wrongId ? <span role="alert" className="text-danger">{t(wrongId)}</span>
+          : twin ? <span role="alert" data-customer-twin="" className="text-warning">{t("customers.form.twin", { other: twin })}</span> : t("customers.form.idHint")}>
+          <input className={SETTINGS_INPUT} value={customer} maxLength={96} autoComplete="off" autoCapitalize="off" spellCheck={false} disabled={busy} aria-invalid={wrongId !== null || undefined} onChange={(event) => setCustomer(event.target.value)} />
         </SettingsField>
         <SettingsField label={t("customers.form.bot")}>
-          <input className={SETTINGS_INPUT} value={name} maxLength={120} autoComplete="off" disabled={busy} onChange={(event) => setName(event.target.value)} />
+          <input className={SETTINGS_INPUT} value={name} maxLength={BOT_PROFILE_LIMITS.name} autoComplete="off" disabled={busy} onChange={(event) => setName(event.target.value)} />
         </SettingsField>
         <SettingsField label={t("customers.form.instructions")}>
-          <textarea className={`${SETTINGS_INPUT} h-24 resize-y py-1.5`} value={instructions} maxLength={100_000} disabled={busy} placeholder={t("customers.form.instructionsHint")} onChange={(event) => setInstructions(event.target.value)} />
+          <textarea className={`${SETTINGS_INPUT} h-24 resize-y py-1.5`} value={instructions} maxLength={BOT_PROFILE_LIMITS.soul} disabled={busy} placeholder={t("customers.form.instructionsHint")} onChange={(event) => setInstructions(event.target.value)} />
         </SettingsField>
         <SettingsField label={t("customers.form.model")}>
           <Select value={model} disabled={busy} onChange={(event) => setChosen(event.target.value)}>

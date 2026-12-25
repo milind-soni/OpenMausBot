@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "reac
 import type { Customer, CustomerChanged, CustomersView } from "../../../../shared/customers";
 import type { PlatformKeys } from "../../../../shared/platform-keys";
 import { DOCS_URL, SDK_PLAN_URL } from "@/lib/app-links";
-import { activityLine, customerAccess, customerName, type ShownCustomers } from "@/lib/customers";
+import { activityLine, customerAccess, customerName, twinOf, withPlainNames, type ShownCustomers } from "@/lib/customers";
 import { activeLocale, t } from "@/lib/i18n";
 import { localizedRelativeTime } from "@/lib/relative-time";
 import { api } from "@/state/api";
@@ -20,9 +20,10 @@ function LookOnly({ view }: { view: ShownCustomers }) {
   const { locked, command, adminOrigin } = view;
   return (
     <div data-customers-locked={locked} role="note" className="flex flex-col gap-2 rounded-xl border border-hairline/40 bg-card px-4 py-3 text-[13px] leading-[18px] text-ink">
-      {locked === "confirm_on_server" && command ? <><p>{t("customers.locked.run")}</p><CommandLine command={command} copyLabel={t("customers.locked.copy")} /></>
-        : locked === "admin_origin_required" && adminOrigin ? <p>{t("customers.locked.origin")} <LearnMore href={adminOrigin} label={adminOrigin} /></p>
-          : <p>{t(locked === "own_page_required" ? "customers.locked.ownPage" : "customers.locked.confirm")} <LearnMore href={GUIDE_URL} /></p>}
+      {locked === "admin_origin_required" && adminOrigin ? <p>{t("customers.locked.origin")} <LearnMore href={adminOrigin} label={adminOrigin} /></p>
+        : locked === "confirm_on_server" && command ? <p>{t("customers.locked.run")}</p>
+          : <p>{t(locked === "own_page_required" ? "customers.locked.ownPage" : locked === "https_required" ? "customers.locked.https" : "customers.locked.confirm")} <LearnMore href={GUIDE_URL} /></p>}
+      {command && <>{locked === "admin_origin_required" && <p>{t("customers.locked.originRun")}</p>}<CommandLine command={command} copyLabel={t("customers.locked.copy")} /></>}
     </div>
   );
 }
@@ -32,11 +33,11 @@ function botNames(customer: Customer): string {
   return names.length > 2 ? t("customers.bots", { count: names.length }) : names.join(", ");
 }
 
-function CustomerRow({ customer, onOpen }: { customer: Customer; onOpen: (id: string) => void }) {
+function CustomerRow({ customer, twin, onOpen }: { customer: Customer; twin: string | null; onOpen: (id: string) => void }) {
   const { id, bots } = customer;
   const title = customerName(customer);
   const leading = <CustomerBotIcon botId={bots[0]!.botId} name={bots[0]!.name} />;
-  const subtitle = `${botNames(customer)} · ${activityLine(bots)}`;
+  const subtitle = [twin && t("customers.twin", { other: twin }), botNames(customer), activityLine(bots)].filter(Boolean).join(" · ");
   const access = <AccessWord access={customerAccess(bots)} />;
   if (id === null) return <SettingRow title={title} subtitle={subtitle} leading={leading} message={t(customer.nameLost ? "customers.nameLostLine" : "customers.unlinkedLine")}>{access}</SettingRow>;
   return <SettingsLinkRow title={title} subtitle={subtitle} leading={leading} value={access} onClick={() => onOpen(id)} data={{ "data-customer": id }} />;
@@ -58,7 +59,7 @@ export function CustomersPage() {
   const [adding, setAdding] = useState(false);
   const [issued, setIssued] = useState<{ customer: string; keys: PlatformKeys[] } | null>(null);
 
-  const load = useCallback(() => api<CustomersView>("/api/customers").then(setView).catch(() => setView((now) => now && now !== "failed" ? now : "failed")), []);
+  const load = useCallback(() => api<CustomersView>("/api/customers").then((next) => setView(withPlainNames(next))).catch(() => setView((now) => now && now !== "failed" ? now : "failed")), []);
   useEffect(() => { void load(); }, [load]);
 
   const shown = view && view !== "failed" && view.shown ? view : null;
@@ -82,7 +83,7 @@ export function CustomersPage() {
   }, [setHeaderAction, canAdd, listed, add]);
 
   const changed = (customer: string, next: CustomerChanged) => {
-    setView(next.view);
+    setView(withPlainNames(next.view));
     if (next.keys.length) setIssued({ customer, keys: next.keys });
   };
   const nameOf = (botId: string) => shown?.customers.flatMap((customer) => customer.bots).find((bot) => bot.botId === botId)?.name ?? botId;
@@ -91,10 +92,10 @@ export function CustomersPage() {
   if (view === "failed") return <SettingsUnreachable place={place.name} onRetry={() => void load()} />;
   return <>
     {shown?.locked && <LookOnly view={shown} />}
-    {current ? <CustomerDetail key={current.id} customer={current} locked={shown?.locked !== null} onChanged={(next) => changed(current.id, next)} />
+    {current ? <CustomerDetail key={current.id} customer={current} twin={twinOf(current.id, shown!.customers)} locked={shown?.locked !== null} onChanged={(next) => changed(current.id, next)} />
       : <SettingsGroup label={shown?.licensed ? t("customers.count", { used: shown.used, limit: shown.limit }) : undefined} block="customers" footnote={shown ? <Places view={shown} /> : undefined}>
         <SettingsRows icons={listed}>
-          {listed ? shown!.customers.map((customer) => <CustomerRow key={customer.id ?? (customer.nameLost ? "lost" : "unlinked")} customer={customer} onOpen={setOpen} />)
+          {listed ? shown!.customers.map((customer) => <CustomerRow key={customer.id ?? (customer.nameLost ? "lost" : "unlinked")} customer={customer} twin={customer.id === null ? null : twinOf(customer.id, shown!.customers)} onOpen={setOpen} />)
             : <SettingsEmptyRow><span className="flex flex-1 flex-wrap items-center justify-between gap-3"><span className="min-w-[min(100%,14rem)] flex-1">{t("customers.empty")}</span>{canAdd && add}</span></SettingsEmptyRow>}
         </SettingsRows>
       </SettingsGroup>}
