@@ -24,25 +24,25 @@ function fixture(bots: Record<string, Bot>, broken?: string) {
   });
   const overview = () => ({ installations: Object.entries(bots).map(([bot, one]) => ({ bot, tenant: "north", answers: 0, failures: 0, waiting: 0, executing: false, ...one })) });
   const sendTest = vi.fn(async () => ({ thread: "thread", messageId: "message" }));
-  let at = 1_000_000, live = true;
+  let at = 1_000_000, live = true, botThere = false;
   const route = createCustomersRoutes({
     botApi: { installation, overview, sendTest, inspectTest: vi.fn() } as never, botName: (bot) => "Bot " + bot, engines: () => ["claude"],
     routes: () => [async ({ res, path, json }) => { if (!path.endsWith("/bot-api")) throw Object.assign(new Error("name must fit on one line"), { status: 400 }); json(res, 200, {}); }],
-    ownAddress: () => false, signedIn: () => live, signInCommand: () => "openmausbot pair", now: () => at,
+    ownAddress: () => false, signedIn: () => live, botAtOwnPage: async () => botThere, signInCommand: () => "openmausbot pair", now: () => at,
   });
-  const ask = async (body: unknown, path = "/api/customers/change") => {
+  const ask = async (body: unknown, path = "/api/customers/change", method = "POST") => {
     let answer: { status: number; body: any } | undefined;
     const headers = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787", "sec-fetch-site": "same-origin", "content-type": "application/json" };
     await route({
       // SAFETY: the route and its access rule read only these
-      req: { method: "POST", headers, socket: { remoteAddress: "127.0.0.1" } } as unknown as IncomingMessage, res: { setHeader() {} } as unknown as ServerResponse,
-      url: new URL("http://127.0.0.1" + path), path, method: "POST", auth: { kind: "loopback", scopes: ["admin", "client"], desktopViewer: true },
+      req: { method, headers, socket: { remoteAddress: "127.0.0.1" } } as unknown as IncomingMessage, res: { setHeader() {} } as unknown as ServerResponse,
+      url: new URL("http://127.0.0.1" + path), path, method, auth: { kind: "loopback", scopes: ["admin", "client"], desktopViewer: true },
       readBody: async () => { if (body instanceof Error) throw body; return body; }, json: (_res, status, sent) => { answer = { status, body: sent }; },
     } satisfies RouteContext);
     return answer!;
   };
   const change = (action: string, more: object = {}) => ask({ action, customer: "north", ...more });
-  return { ask, change, bots, sendTest, signOut: () => { live = false; }, wait: (ms: number) => { at += ms; },
+  return { ask, change, bots, sendTest, signOut: () => { live = false; }, botArrives: () => { botThere = true; }, wait: (ms: number) => { at += ms; },
     did: () => installation.mock.calls.splice(0).map(([, bot, body]) => bot + " " + (body as { action: string }).action) };
 }
 
@@ -116,4 +116,16 @@ it("answers a body it can't use with 400, or 413 when it is too long", async () 
   expect(await add({ instructions: "é".repeat(12_001) })).toMatchObject({ status: 400, body: { error: "instructions_too_long" } });
   expect(await add({ modelSelection: { instanceId: "other", model: "small" } })).toMatchObject({ status: 409, body: { error: "engine_cannot" } });
   expect(await add({}), "what the bot's own route refuses, in its words").toMatchObject({ status: 400, body: { error: "refused", words: "name must fit on one line" } });
+});
+
+it("takes no change while a bot could have pressed it, and still shows the list", async () => {
+  const f = fixture({ one: on() });
+  f.botArrives();
+  const refused = { status: 409, body: { error: "bot_on_page", message: expect.stringContaining("nothing was changed") } };
+  for (const action of ["pause", "resume", "keys", "remove"]) expect(await f.change(action, { botId: "one", confirm: "north" }), action).toEqual(refused);
+  expect(await f.ask({ customer: "south", name: "Alma", modelSelection: { instanceId: "claude", model: "m" } }, "/api/customers")).toEqual(refused);
+  expect(await f.ask({ customer: "north", botId: "one", message: "hi" }, "/api/customers/test")).toEqual(refused);
+  expect(f.did()).toEqual([]);
+  expect(f.sendTest).not.toHaveBeenCalled();
+  expect(await f.ask(undefined, "/api/customers", "GET")).toMatchObject({ status: 200, body: { locked: null, customers: [{ id: "north", bots: [{ state: "on" }] }] } });
 });

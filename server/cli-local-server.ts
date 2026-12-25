@@ -1,6 +1,5 @@
 // How a command reaches the MausBot server on this computer, and what it shows to be let in.
-import { readFileSync } from "node:fs";
-
+import { tokenInFile } from "./given-token.ts";
 import { savedSessionHeaders } from "./headless/saved-servers.ts";
 
 /** On a service-trust server: the secret `serve` handed the server it started, which opens its pairing route. */
@@ -16,8 +15,10 @@ export function setServeOwnerToken(token: string | undefined): void {
 export function readGivenToken(file: string | undefined): string | null {
   givenToken = undefined;
   if (!file) return null;
-  try { givenToken = readFileSync(file, "utf8").trim(); } catch (error) { return `--token-file ${file} could not be read (${(error as NodeJS.ErrnoException).code ?? "error"})`; }
-  return givenToken ? null : `--token-file ${file} is empty`;
+  const given = tokenInFile(file);
+  if ("problem" in given) return given.problem;
+  givenToken = given.token;
+  return null;
 }
 
 async function credential(port: number, path: string): Promise<Record<string, string>> {

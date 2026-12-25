@@ -2,7 +2,8 @@
 // one. Provisioning is the SDK's own `bots.provision`, run in this process against this server's routes.
 //
 // Security: reading is an admin's; every change asks platform/app-admin.ts first, because it can hand out a tenant's keys
-// or end its access. New keys are in one answer and nowhere else: never a log, an event, an address or a file.
+// or end its access, and none is taken while a bot in someone's Chrome could have pressed it. New keys are in one answer
+// and nowhere else: never a log, an event, an address or a file.
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
@@ -23,6 +24,7 @@ const WEEK_MS = 7 * 86_400_000;
 const TEST_KEPT_MS = 15 * 60_000;
 const TESTS_KEPT = 64;
 const TESTS_A_MINUTE = 5;
+const BOT_ON_PAGE = "A bot was using this page in your Chrome, so nothing was changed. Take the tab back, then try again in ten seconds.";
 
 const customerId = z.string().regex(/^[A-Za-z0-9_-]{1,96}$/);
 const botId = z.string().regex(/^[\w-]{1,128}$/);
@@ -67,6 +69,9 @@ export interface CustomersRouteDeps {
   ownAddress(url: string): boolean;
   /** False once this person signed out, or was. */
   signedIn(auth: RequestAuth): boolean;
+  /** Whether a bot in someone's Chrome could have pressed this change on this server's page there
+   * (browser/extension/own-pages.ts). May take a few seconds. */
+  botAtOwnPage(): Promise<boolean>;
   now?: () => number;
 }
 
@@ -239,6 +244,7 @@ export function createCustomersRoutes(deps: CustomersRouteDeps): RouteHandler {
       if (method === "GET" && test) return json(res, 200, testState(test[1]!));
       if (method !== "POST") return json(res, 405, { error: "method_not_allowed" });
       if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) return json(res, 415, { error: "expected_json" });
+      if (await deps.botAtOwnPage()) return json(res, 409, { error: "bot_on_page", message: BOT_ON_PAGE });
       if (path === PATH) return json(res, 201, await add(ctx));
       if (path === PATH + "/change") return json(res, 200, await changed(ctx));
       if (path === PATH + "/test") return json(res, 202, await startTest(ctx));

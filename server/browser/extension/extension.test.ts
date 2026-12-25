@@ -10,9 +10,9 @@ import { BotTabs, executeExtensionTool, LINK_CANCELLED, LINK_LOST, LINK_TIMEOUT,
 import { ExtensionEngine, extensionSpec, extensionTarget, LOGINS_NOT_SENT } from "./engine.ts";
 import { CODE_FROM_PERSON, fillLoginInChrome } from "./fill-login.ts";
 import type { Grant, LiveLink } from "./links.ts";
-import { keepOffOwnPages } from "./own-pages.ts";
+import { keepOffOwnPages, OwnPageWatch, type OwnPages } from "./own-pages.ts";
 import { linkUrlRefusal } from "./url-check.ts";
-import { opBudget, OpClient } from "./ops.ts";
+import { opBudget, OpClient, type OpOutcome, type SentOp } from "./ops.ts";
 import { parseToolCall } from "../tools.ts";
 import { NOT_CONNECTED, pickChrome, WHICH_CHROME } from "./select.ts";
 
@@ -263,6 +263,23 @@ describe("this server's own pages in the person's Chrome", () => {
     expect(await ask("click")).toEqual({ ok: false, refusal: "consent-page", message: "" });
     expect(await ask("snapshot")).toMatchObject({ ok: false });
     expect(sent).toEqual(["click"]);
+  });
+
+  it("are asked about after a step that failed, and only after one that may have pressed something there", async () => {
+    const own: OwnPages = { kept: () => true, has: (url) => url === "own" };
+    const fails: OpOutcome = { ok: false, driverError: "no such element" };
+    const follow = async (op: SentOp["op"], outcome: OpOutcome, answer: string | undefined, pages = own) => {
+      const watch = new OwnPageWatch(pages, () => 0), ask = vi.fn(async () => answer);
+      watch.follow({ op, tab: { grant: "g1" }, botId: "b", threadId: "t", deadlineAt: 0, outcome: Promise.resolve(outcome) }, ask);
+      return { doubted: await watch.mayHavePressed(() => []), asked: ask.mock.calls.length };
+    };
+    expect(await follow("click", fails, "elsewhere")).toEqual({ doubted: false, asked: 1 });
+    expect(await follow("click", fails, "own")).toEqual({ doubted: true, asked: 1 });
+    expect(await follow("click", fails, undefined), "nobody says where the tab is").toEqual({ doubted: true, asked: 1 });
+    expect(await follow("press", { ok: true, value: null }, "own"), "an answer without an address").toEqual({ doubted: true, asked: 1 });
+    expect(await follow("press", { ok: true, value: null, tab: { grant: "g1", url: "elsewhere", title: "" } }, "own")).toEqual({ doubted: false, asked: 0 });
+    for (const op of ["wait", "navigate", "close", "open", "snapshot"] as const) expect(await follow(op, fails, undefined), op).toEqual({ doubted: false, asked: 0 });
+    expect(await follow("click", fails, "own", { ...own, kept: () => false }), "a server without tenants").toEqual({ doubted: false, asked: 0 });
   });
 });
 
