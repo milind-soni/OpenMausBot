@@ -2204,8 +2204,10 @@ ipcMain.handle("desktop:relaunch", localOnly("desktop:relaunch", (event) => {
   return true;
 }));
 
+const voicePrompt = detail => promptMacApproval({ BrowserWindow, parent: mainWindow, t: nativeT }, detail);
+const voiceEnrollment = createMacEnrollment({ dir: path.join(app.getPath("userData"), "speech-devices"), encryption: cloudEncryption, prompt: voicePrompt });
 const talk = installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech: nativeActions.appleSpeech, windowsSpeech: nativeActions.windowsSpeech,
-  speech: { start: startSpeech, stop: stopSpeech, finish: finishSpeech, turn: speechTurn, busy: speechBusy, micStatus: speechMicStatus }, userData: app.getPath("userData"), dialog, roomSpeech: { enrolledMac: createMacEnrollment({ dir: path.join(app.getPath("userData"), "speech-devices"), encryption: cloudEncryption, prompt: detail => promptMacApproval({ BrowserWindow, parent: mainWindow, t: nativeT }, detail) }), dialog, Tray, Menu, parent: () => mainWindow, selectedOrigin: event => activePageOrigin(event), ownCloudPage: event => cloudPageAsking(event) === "cloud" || Boolean(ownCloudPage(event)), pairing: event => desktopRemoteAccess && !desktopShutdownStarted && event.sender === placePage() && event.senderFrame === event.sender.mainFrame && senderIsLocal(event) ? desktopCompanionRelay?.speech : null, placeTurn: () => placeSwitch.target() ? null : placeSwitch.turn() }, language: () => nativeText.prefs.language() ?? "", packaged: app.isPackaged, devUrl: DEV_URL, nativeImage, iconPath: APP_ICON, openLink: queueChatLink, reveal: revealForLink, log: slog, t: nativeT, privacySettings, openExternal: url => void shell.openExternal(url), systemPreferences });
+  speech: { start: startSpeech, stop: stopSpeech, finish: finishSpeech, turn: speechTurn, busy: speechBusy, micStatus: speechMicStatus }, userData: app.getPath("userData"), dialog, roomSpeech: { enrolledMac: voiceEnrollment, dialog, Tray, Menu, parent: () => mainWindow, selectedOrigin: event => activePageOrigin(event), ownCloudPage: event => cloudPageAsking(event) === "cloud" || Boolean(ownCloudPage(event)), pairing: event => desktopRemoteAccess && !desktopShutdownStarted && event.sender === placePage() && event.senderFrame === event.sender.mainFrame && senderIsLocal(event) ? desktopCompanionRelay?.speech : null, placeTurn: () => placeSwitch.target() ? null : placeSwitch.turn() }, language: () => nativeText.prefs.language() ?? "", packaged: app.isPackaged, devUrl: DEV_URL, nativeImage, iconPath: APP_ICON, openLink: queueChatLink, reveal: revealForLink, log: slog, t: nativeT, privacySettings, openExternal: url => void shell.openExternal(url), systemPreferences });
 
 ipcMain.handle("companion:state", localOnly("companion:state", () => desktopCompanionState()));
 function managedRemoteAccessRefusal() {
@@ -2821,6 +2823,7 @@ app.whenReady().then(async () => { launchRecord.mark("ready"); quietCloudFetch.i
   if (desktopRemoteAccess) {
     try {
       desktopCompanionRelay = await startDesktopCompanionRelay({
+        voice: process.platform === "darwin" ? { enroll: voiceEnrollment, prompt: voicePrompt } : undefined,
         access: desktopRemoteAccess, session: await pairedDesktopSession(app, desktopRemoteAccess, () => talk.placeChanged()),
         staticDir: app.isPackaged
           ? path.join(process.resourcesPath, "ui")

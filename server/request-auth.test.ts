@@ -417,6 +417,21 @@ describe("resolveRequestAuth", () => {
     expect(check("", "test-relay")).toBeNull();
   });
 
+  it.each(["begin", "finish", "status", "challenge", "confirm"])("requires an email session and trusted device identity for %s", step => {
+    sessions = new SessionRegistry({ file: join(dir, "sessions.json"), emailScopes: () => ["client"] });
+    const { token } = sessions.issue({ label: "paired", email: "person@example.test", scopes: ["client"] });
+    const host = "desktop:" + "ab".repeat(16);
+    const check = (identity: string, proof = "test-relay", bearer = token) => resolveRequestAuth(request({
+      host: "companion-relay.invalid", authorization: "Bearer " + bearer, "x-openmausbot-companion-device": "mac-one",
+      "x-openmausbot-companion-auth": proof, "x-openmausbot-speech-host": identity,
+    }, "POST"), { sessions, cookieName, streamPath: "/api/events",
+      url: new URL("https://companion-relay.invalid/api/speech/devices/" + step), companionMutationToken: "test-relay" }).auth;
+    expect(check(host)).toMatchObject({ kind: "session", speechDevice: "mac-one", speechHost: host });
+    expect(check(host, "wrong")).toBeNull();
+    expect(check("http://server.ts.net")).toBeNull();
+    expect(check(host, "test-relay", sessions.issue({ label: "paired", scopes: ["client"] }).token)).toBeNull();
+  });
+
   it("accepts authenticated relay mutations without exposing the desktop owner capability", () => {
     const headers = {
       host: "127.0.0.1:8799",

@@ -30,6 +30,8 @@ const HOST = "companion-relay.invalid";
 /** The device whose request goes to the web server as a remote one, or null: the companion's own surface answers it. */
 export function webSessionPeer(context: E2EContext | null, req: IncomingMessage): string | null {
   if (context?.peer.kind !== "device") return null;
+  if (req.method === "POST" && ["/api/auth/email/start", "/api/auth/email/verify"].includes(req.url ?? "") &&
+      !req.headers.authorization && context.route === "tailscale") return context.peer.id;
   const token = bearerToken(req.headers.authorization);
   if (token) return token.startsWith("omb_sess_") ? context.peer.id : null;
   return `${req.method ?? "GET"} ${(req.url ?? "/").split("?")[0]}` === SERVER_PAIRING ? context.peer.id : null;
@@ -67,11 +69,12 @@ const reply = (res: ServerResponse, status: number, error: string) => {
 };
 
 /** Where the harness listens, and how long it may take to answer (the proxy's own deadline for that path). */
-export type WebSessionTarget = { harnessPort: number; headersTimeoutMs: number; speechProof?: string; speechBody?: string };
+export type WebSessionTarget = { harnessPort: number; headersTimeoutMs: number; speechHost?: string; speechProof?: string; speechBody?: string };
 
 export function forwardWebSession(target: WebSessionTarget, deviceId: string, req: IncomingMessage, res: ServerResponse): void {
   const headers = webSessionHeaders(req, deviceId);
   if (target.speechProof) {
+    if (target.speechHost) headers["x-openmausbot-speech-host"] = target.speechHost;
     headers["x-openmausbot-companion-device"] = deviceId;
     headers["x-openmausbot-companion-auth"] = target.speechProof;
   }

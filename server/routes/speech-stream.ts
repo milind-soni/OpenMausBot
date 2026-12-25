@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createSpeechApprovals } from "./speech-approvals.ts";
 import type { SpeechRegistration } from "./speech-devices.ts";
+import { verifiedSpeechHost } from "./speech-enrollment.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 
 const opening = z.object({
@@ -43,7 +44,7 @@ export function createSpeechStream(origin: () => string | null, find: (session: 
     const { server, device, audience, line } = parsed.data;
     const registration = () => {
       try {
-        if (server.startsWith("https://") && server === origin() && new URL(server).origin === server) return find(session, device);
+        if (server === origin() && verifiedSpeechHost(server)) return find(session, device);
       } catch {
         return undefined;
       }

@@ -78,3 +78,18 @@ it("refuses a superseded send, even when it finishes last, and caps wrong attemp
   expect(service.finish(request, next.match, next.proof)).toBeUndefined();
   expect(service.find(request.account, request.device)).toBeUndefined();
 });
+
+it("binds the approval email to the encrypted desktop identity, never an HTTP address", async () => {
+  using db = new DatabaseSync(":memory:");
+  const send = vi.fn(async (_mail: ApprovalMail) => {});
+  const service = createSpeechEnrollment(db, send);
+  const server = "desktop:" + "ab".repeat(16);
+  for (const bad of ["http://desktop.ts.net", server + " ", "desktop:abc", server.toUpperCase()]) {
+    await expect(service.begin({ ...request, server: bad })).rejects.toThrow();
+  }
+  const { match } = await service.begin({ ...request, server });
+  const mail = send.mock.calls[0]![0];
+  expect(mail).toMatchObject({ server, match });
+  expect(service.finish({ ...request, server: "desktop:" + "cd".repeat(16) }, match, mail.proof)).toBeUndefined();
+  expect(service.finish({ ...request, server }, match, mail.proof)).toBeTruthy();
+});

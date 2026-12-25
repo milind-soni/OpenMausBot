@@ -323,6 +323,37 @@ describe("desktop companion loopback relay", () => {
     }
   });
 
+  it("uses a separate email session on the paired channel and keeps the sign-in secret out of the web page", async () => {
+    const host = "desktop:" + "ab".repeat(16);
+    const cookie = "omb_sess_" + "Z".repeat(43);
+    const received = [];
+    const computer = createServer(async (req, res) => {
+      for await (const _chunk of req) { /* drain the request */ }
+      received.push([req.url, req.headers.authorization]);
+      if (req.url === "/api/auth/email/verify") res.setHeader("set-cookie", "omb_session_1234_fixture=" + cookie + "; HttpOnly");
+      res.end("{}");
+    });
+    servers.push(computer);
+    await new Promise(resolve => computer.listen(0, "127.0.0.1", resolve));
+    const session = {
+      signal: new AbortController().signal, speechHost: host, shutdown: vi.fn(),
+      openStream: async () => createConnection({ host: "127.0.0.1", port: computer.address().port }),
+    };
+    const prompt = vi.fn(async ({ step }) => step === "email" ? "person@example.invalid" : "12345678");
+    const relay = await startDesktopCompanionRelay({ access, session, voice: { prompt }, ports: [0] });
+    try {
+      const url = relay.speech.origin + "/api/groups/room/speech";
+      expect((await fetch(url)).status).toBe(403);
+      const init = { method: "POST", signal: session.signal, body: "{}" };
+      await relay.speech.fetch(url, init);
+      expect(prompt.mock.calls.map(([detail]) => detail.server)).toEqual([host, host]);
+      expect(received).toEqual([
+        ["/api/auth/email/start", undefined], ["/api/auth/email/verify", undefined],
+        ["/api/groups/room/speech", "Bearer " + cookie],
+      ]);
+    } finally { relay.close(); }
+  });
+
   it("only sends speech through main and blocks loopback access to the paired route", async () => {
     const received = [];
     const companion = createServer(async (req, res) => {

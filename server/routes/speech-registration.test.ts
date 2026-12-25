@@ -22,19 +22,19 @@ const identity = { device: "mac", publicKey: keys.publicKey.export({ type: "spki
 
 const mac = { ...identity, session: session.id };
 
-function fixture(db: DatabaseSync, lookup?: SessionRegistry["record"], portalReady?: () => boolean, current = () => session.id, teamId?: string, personal = false) {
+function fixture(db: DatabaseSync, lookup?: SessionRegistry["record"], portalReady?: () => boolean, current = () => session.id, teamId?: string, personal = false, desktop = false) {
   const sendMail = vi.fn(async (_message: MailMessage) => {});
   const record = vi.fn((): typeof session | null => session);
   const allow = { admins: [email], members: [] as string[] };
   const origin = vi.fn(() => server);
   const { route, find, admitSpeech, portalEligible, ownerEligible } = createSpeechRegistration({
-    personal, ...(teamId && { teamId }), ...(portalReady && { portalReady }), db: () => db, origin, record: lookup ?? record, allow: () => allow,
+    personal, desktop, ...(teamId && { teamId }), ...(portalReady && { portalReady }), db: () => db, origin, record: lookup ?? record, allow: () => allow,
     smtp: { url: "smtps://sender%40example.invalid@smtp.example.invalid", transport: { sendMail } },
   });
-  async function post(step: string, body: unknown, duringRead?: () => void) {
+  async function post(step: string, body: unknown, duringRead?: () => void, speechHost?: string) {
     const json = vi.fn();
     await route({ method: "POST", path: "/api/speech/devices/" + step, req: {}, res: {},
-      auth: { kind: "session", session: { ...session, id: current() }, scopes: ["client"] }, json,
+      auth: { kind: "session", ...(speechHost && { via: "bearer", speechDevice: "mac", speechHost }), session: { ...session, id: current() }, scopes: ["client"] }, json,
       readBody: async () => { duringRead?.(); return body; },
     } as unknown as RouteContext);
     const [, status, data] = json.mock.calls[0]!;
@@ -321,4 +321,20 @@ it("never sends personal Mac approval to a device label, guest or ordinary accou
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it("requires the same verified desktop on both steps and includes it in the approval email", async () => {
+  using db = new DatabaseSync(":memory:");
+  const { post, sendMail } = fixture(db, undefined, undefined, undefined, undefined, false, true);
+  const host = "desktop:" + "ab".repeat(16);
+  expect((await post("begin", mac)).status).toBe(403);
+  expect(sendMail).not.toHaveBeenCalled();
+  const { data } = await post("begin", mac, undefined, host);
+  expect(data.server).toBe(host);
+  const message = sendMail.mock.calls[0]![0];
+  expect(message.text).toContain(host);
+  expect(message.text).toContain(data.match);
+  const body = { ...mac, match: data.match, proof: message.text.match(/\b\d{8}\b/)![0] };
+  expect((await post("finish", body, undefined, "desktop:" + "cd".repeat(16))).status).toBe(403);
+  expect((await post("finish", body, undefined, host)).status).toBe(200);
 });

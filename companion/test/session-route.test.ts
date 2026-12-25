@@ -273,3 +273,32 @@ it("forwards paired web speech with the current device and session", async () =>
       "x-openmausbot-companion-auth": "private-relay-secret" },
   });
 });
+
+it.each(["begin", "finish", "status", "challenge", "confirm"])("attaches the pinned host on %s and rejects a disconnected pairing", async step => {
+  const { received, origin } = await rig();
+  const url = "/api/speech/devices/" + step;
+  const headers = { authorization: "Bearer omb_sess_abc", "content-type": "application/json", "x-openmausbot-speech-host": "fake" };
+  const ctx = { ...DEVICE, route: "tailscale" as const, speechHost: "desktop:" + "ef".repeat(16) };
+  expect((await send(await origin.connect(ctx), null, "POST", url, headers, "{}")).status).toBe(200);
+  expect(received[0]?.headers).toMatchObject({
+    "x-openmausbot-speech-host": ctx.speechHost,
+    "x-openmausbot-companion-device": "web-1", "x-openmausbot-companion-auth": "private-relay-secret",
+  });
+  const revoked = await rig(undefined, () => false);
+  expect((await send(await revoked.origin.connect(ctx), null, "POST", url, headers, "{}")).status).toBe(401);
+  expect(revoked.received).toHaveLength(0);
+  expect((await send(await origin.connect(ctx), null, "POST", url, { ...headers, authorization: "Bearer phone-token" }, "{}")).status).not.toBe(200);
+  expect(received).toHaveLength(1);
+});
+
+it.each(["start", "verify"])("keeps email %s on a live, identified paired desktop", async step => {
+  const { received, origin } = await rig();
+  const url = "/api/auth/email/" + step;
+  const headers = { "content-type": "application/json", "x-openmausbot-speech-host": "fake" };
+  const ctx = { ...DEVICE, route: "tailscale" as const, speechHost: "desktop:" + "ab".repeat(16) };
+  expect((await send(await origin.connect(ctx), null, "POST", url, headers, "{}")).status).toBe(200);
+  expect(received[0]?.headers["x-openmausbot-speech-host"]).toBe(ctx.speechHost);
+  expect(received[0]?.headers.authorization).toBeUndefined();
+  expect((await send(await origin.connect(DEVICE), null, "POST", url, headers, "{}")).status).not.toBe(200);
+  expect(received).toHaveLength(1);
+});

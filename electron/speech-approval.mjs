@@ -27,13 +27,14 @@ async function challengeFrame(reader) {
 }
 
 // Only main has the enrolled key. Reconstruct the signed bytes from native consent.
-export async function approveSpeech(mac, call, fetch, line) {
-  const server = new URL(call.endpoint).origin;
+export async function approveSpeech(mac, call, fetch, line, desktop) {
+  const origin = new URL(call.endpoint).origin;
+  const server = desktop ?? origin;
   const { audience, signal, stop } = call;
   const scope = line ? ["quick", line.sendId, line.text] : ["call"];
   async function post(step, data) {
     requireApproval(call.current());
-    const response = await fetch(server + "/api/speech/devices/" + step, {
+    const response = await fetch(origin + "/api/speech/devices/" + step, {
       method: "POST", redirect: "error", cache: "no-store", signal,
       headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
     });
@@ -41,7 +42,9 @@ export async function approveSpeech(mac, call, fetch, line) {
     return response;
   }
   try {
-    requireApproval(server.startsWith("https://") && server === mac.server && mac.privateKey.asymmetricKeyType === "ed25519");
+    requireApproval(desktop === undefined ? server.startsWith("https://") :
+      /^desktop:[a-f0-9]{32}$/.test(desktop) && /^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
+    requireApproval(server === mac.server && mac.privateKey.asymmetricKeyType === "ed25519");
     const response = await post("challenge", { server, device: mac.device, audience, line });
     requireApproval(response.headers.get("content-type") === "application/x-ndjson");
     requireApproval(call.current());

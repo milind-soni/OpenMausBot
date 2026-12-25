@@ -8,11 +8,12 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createMacEnrollment } from "./speech-enrollment.mjs";
 
-async function setup(t) {
+async function setup(t, desktop) {
   const dir = await mkdtemp(join(tmpdir(), "speech-mac-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const abort = new AbortController();
-  const server = "https://one.example";
+  const origin = desktop ? "http://127.0.0.1:8798" : "https://one.example";
+  const server = desktop ?? origin;
   const auth = { kind: "session", email: "one@example.test", id: randomUUID() };
   const challenge = { server, match: "123456" };
   const receipt = { registration: randomUUID() };
@@ -30,7 +31,7 @@ async function setup(t) {
   const call = { signal: abort.signal, current: () => !abort.signal.aborted };
   async function fetch(url, init) {
     assert.equal(init.redirect, "error");
-    assert.equal(new URL(url).origin, server);
+    assert.equal(new URL(url).origin, origin);
     const path = new URL(url).pathname;
     requests.push({ path, data: init.body && JSON.parse(init.body) });
     if (path === "/api/auth/session") return Response.json(auth);
@@ -39,7 +40,7 @@ async function setup(t) {
     assert.equal(path, "/api/speech/devices/finish");
     return Response.json(receipt);
   }
-  return { options, requests, auth, challenge, receipt, abort, run: () => createMacEnrollment(options)(server, call, fetch) };
+  return { options, requests, auth, challenge, receipt, abort, run: () => createMacEnrollment(options)(origin, call, fetch, desktop) };
 }
 
 test("trust survives restart for only the approved account and server", async t => {
@@ -181,4 +182,14 @@ test("disconnect closes the isolated Mac approval prompt without submitting a co
   controller.abort();
   assert.equal(await pending, null);
   assert.equal(destroyed, true);
+});
+
+test("the paired Mac checks the desktop identity before asking for the matching email", async t => {
+  const host = "desktop:" + "ab".repeat(16);
+  const { run, challenge, requests } = await setup(t, host);
+  challenge.server = "desktop:" + "cd".repeat(16);
+  await assert.rejects(run);
+  assert.equal(requests.length, 2);
+  challenge.server = host;
+  assert.equal((await run()).server, host);
 });
