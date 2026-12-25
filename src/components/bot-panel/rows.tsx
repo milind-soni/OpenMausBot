@@ -8,9 +8,9 @@ import { MAUS_COLORS, type MausColor } from "@/lib/mascot";
 import { ELEVATED_CONTROL, ELEVATED_HOVER } from "../elevated";
 import { Switch } from "../SettingsPrimitives";
 
-export const rowCls = "flex min-h-[46px] items-center gap-2.5 px-3.5 py-[11px]";
+export const rowCls = "flex min-h-[46px] items-center gap-2.5 px-3.5 py-[11px] in-data-bot-column:min-h-11 in-data-bot-column:rounded-xl in-data-bot-column:px-[9px] in-data-bot-column:py-2";
 export const roundButtonCls = `flex size-[34px] shrink-0 items-center justify-center rounded-full text-ink ${ELEVATED_CONTROL} ${ELEVATED_HOVER} [:root[data-skin=daylight]_&]:shadow-[0_1px_3px_rgb(28_28_28/0.12)] [:root[data-skin=classic-daylight]_&]:shadow-[0_1px_3px_rgb(28_28_28/0.12)]`;
-const titleCls = "text-[14px] font-medium text-ink";
+const titleCls = "text-[14px] font-medium text-ink in-data-bot-column:text-[15px] in-data-bot-column:font-normal in-data-bot-column:leading-5";
 const hintCls = "mt-px text-[13px] leading-[1.35] text-ink-secondary";
 export const buttonCls =
   "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-control px-3.5 text-[13px] font-medium text-ink hover:bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50";
@@ -22,7 +22,7 @@ export const sidePanelSectionBodyCls = "px-4 pb-4 pt-4";
 
 export function CardLabel({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
-    <div data-card-label="" className="mx-3.5 mb-2 mt-5 flex min-h-5 items-center justify-between gap-3 text-[13px] font-semibold text-ink-secondary">
+    <div data-card-label="" className="mx-3.5 mb-2 mt-5 flex min-h-5 items-center justify-between gap-3 text-[13px] font-semibold text-ink-secondary in-data-bot-column:mx-[9px] in-data-bot-column:mb-1 in-data-bot-column:font-normal">
       <span className="min-w-0 truncate">{children}</span>
       {action}
     </div>
@@ -56,6 +56,7 @@ export const labelIconButtonCls = "flex size-6 shrink-0 items-center justify-cen
 
 export const panelCardSurfaceCls = (advanced: boolean) => cn(
   "overflow-hidden max-md:rounded-[16px] max-md:border-hairline max-md:bg-card",
+  "in-data-bot-column:rounded-none in-data-bot-column:border-0 in-data-bot-column:bg-transparent in-data-bot-column:ring-0 max-md:in-data-bot-column:rounded-none max-md:in-data-bot-column:border-0 max-md:in-data-bot-column:bg-transparent",
   advanced ? "rounded-[12px] border border-ink/[0.04] bg-ink/[0.03]" : "rounded-[12px] bg-composer ring-1 ring-inset ring-ink/[0.06] max-md:border max-md:ring-0",
 );
 
@@ -63,8 +64,8 @@ export function Card({ label, action, anchor, children }: { label?: ReactNode; a
   const advanced = useAdvancedMode();
   return (
     <section data-panel-card={anchor}>
-      {label ? <CardLabel action={action}>{label}</CardLabel> : <div data-card-spacer="" className="h-3.5" />}
-      <div data-panel-card-surface="" className={cn("divide-y divide-ink/[0.05]", panelCardSurfaceCls(advanced))}>
+      {label ? <CardLabel action={action}>{label}</CardLabel> : <div data-card-spacer="" className="h-3.5 in-data-bot-column:hidden" />}
+      <div data-panel-card-surface="" className={cn("divide-y divide-ink/[0.05] in-data-bot-column:divide-y-0", panelCardSurfaceCls(advanced))}>
         {children}
       </div>
     </section>
@@ -205,7 +206,7 @@ export function LinkRow({ children, onClick, icon: Icon = ChevronRight, ...rest 
   "data-panel-link"?: string;
 }) {
   return (
-    <button type="button" {...rest} onClick={onClick} className="flex w-full items-center gap-2 px-3.5 py-[11px] text-left text-[13px] text-ink-secondary enabled:hover:text-ink disabled:opacity-50">
+    <button type="button" {...rest} onClick={onClick} className="flex w-full items-center gap-2 px-3.5 py-[11px] text-left text-[13px] text-ink-secondary in-data-bot-column:min-h-11 in-data-bot-column:rounded-xl in-data-bot-column:px-[9px] in-data-bot-column:text-[15px] in-data-bot-column:text-ink in-data-bot-column:hover:bg-ink/[0.045] enabled:hover:text-ink disabled:opacity-50">
       <span className="min-w-0 flex-1">{children}</span>
       <Icon size={14} className="shrink-0" aria-hidden="true" />
     </button>
@@ -363,5 +364,5 @@ export function PageHeader({ back, title, action, onBack }: { back: string; titl
 }
 
 export function PageIntro({ children }: { children: ReactNode }) {
-  return <p className="mx-1 text-[13px] leading-normal text-ink-secondary">{children}</p>;
+  return <p className="mx-1 text-[13px] leading-normal text-ink-secondary in-data-bot-column:mx-[9px]">{children}</p>;
 }

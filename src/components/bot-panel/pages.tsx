@@ -129,7 +129,7 @@ export function AppsPage({ bot, derived }: PageContext) {
 /** The bot's memory as plain text, saved as the person types: this conversation's own notes when it keeps them, and
  * MEMORY.md, which loads in every conversation. On a Team Cloud the notes are the person's own layer of the bot's
  * memory, its topic files included, with the lines they saved to the team's memory. */
-export function MemoryPage({ bot }: PageContext) {
+export function MemoryPage({ bot, labels }: PageContext & { labels?: { everywhere: string; team: string } }) {
   const memory = useMemoryDoc(bot);
   const memoryOn = bot.memoryEnabled !== false;
   const teamSaved = useTeamMemoryEntries(bot.id, memory.mine && memoryOn && !bot.defaultBot?.person, memory.docs);
@@ -146,14 +146,14 @@ export function MemoryPage({ bot }: PageContext) {
         <MemoryText attr="thread" label={t("memoryPage.thisThread")} doc={thread} placeholder={t("memoryPage.empty")}
           save={(text, hash) => saveThreadNotes(bot.id, bot.threadId, text, hash)} />
       )}
-      <MemoryText attr="everywhere" label={t("memoryPage.everywhere")} doc={index} placeholder={t("memoryPage.empty")}
+      <MemoryText attr="everywhere" label={labels?.everywhere ?? t("memoryPage.everywhere")} doc={index} placeholder={t("memoryPage.empty")}
         save={(text, hash) => saveMemoryDoc(bot.id, MEMORY_INDEX, text, hash, memory.mine)} />
       {topics.map((doc) => (
         <MemoryText key={doc.path} attr={doc.path} label={doc.path.replace(/^memory\//, "").replace(/\.md$/, "")} doc={doc} placeholder={t("memoryPage.empty")}
           save={(text, hash) => saveMemoryDoc(bot.id, doc.path, text, hash, true)} />
       ))}
       {teamSaved.entries.length > 0 && (
-        <Card>
+        <Card label={labels?.team}>
           {teamSaved.entries.map((entry) => (
             <div key={entry.id} data-team-memory-entry={entry.id} className={rowCls}>
               <div className="min-w-0 flex-1 text-[13px] leading-[1.45] text-ink">

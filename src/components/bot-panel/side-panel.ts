@@ -7,10 +7,11 @@ export const BOT_PANEL_ID = "bot-panel";
 const PANEL_WIDTH = {
   bot: "[--side-panel-w:370px]",
   room: "[--side-panel-w:320px]",
+  team: "[--side-panel-w:360px]",
   advanced: "[--side-panel-w:min(420px,42vw)]",
 } as const;
 
-/** Simple's bot panel, a room's panel, or Advanced's wider bot panel. */
+/** Simple's bot panel, a room's panel, a team's bot settings, or Advanced's wider bot panel. */
 export type SidePanelKind = keyof typeof PANEL_WIDTH;
 
 /** From md up the panel takes its room at once and slides in from the window's edge on the compositor

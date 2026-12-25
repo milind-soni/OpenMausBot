@@ -45,7 +45,7 @@ function SettingPopupCard({ title, onClose: dismiss, children, ...rest }: PopupP
 export function PopupSection({ title, children, ...rest }: { title: string; children: ReactNode; "data-popup-section"?: string }) {
   return (
     <section {...rest} className="flex flex-col gap-2 pt-2 first:pt-0">
-      <h3 className="px-1 text-[13px] font-medium text-ink-secondary">{title}</h3>
+      <h3 className="px-1 text-[13px] font-medium text-ink-secondary in-data-bot-column:px-[9px] in-data-bot-column:font-normal">{title}</h3>
       {children}
     </section>
   );
