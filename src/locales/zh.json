@@ -13234,5 +13234,15 @@
   "hindsightOffer.title": "让你的机器人拥有长期记忆",
   "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住每次聊天中的要点，让你的机器人从上次停下的地方继续。",
   "hindsightOffer.setUp": "设置",
-  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。"
+  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。",
+  "sideQuestion.close": "关闭顺带一问",
+  "sideQuestion.empty": "问点什么，但不会加入此聊天。",
+  "sideQuestion.field": "提出一个顺带的问题",
+  "sideQuestion.followUp": "继续追问",
+  "sideQuestion.fork": "转为分支",
+  "sideQuestion.forking": "正在转换…",
+  "sideQuestion.note": "不会加入此聊天",
+  "sideQuestion.send": "提问",
+  "sideQuestion.thinking": "思考中…",
+  "sideQuestion.title": "顺带一问"
 }
