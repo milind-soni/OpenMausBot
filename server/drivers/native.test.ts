@@ -9,7 +9,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureDirs, NATIVE_DIR } from "../config.ts";
 import type { RuntimeEvent } from "../contracts.ts";
 import { EventBus } from "../harness/bus.ts";
-import { appendNative, discardNativeLog, flushNativeLog, flushNativeLogs, streamedFragment } from "./native.ts";
+import { appendNative, discardNativeLog, flushNativeLog, flushNativeLogs, removeNativeLog, streamedFragment } from "./native.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof fsp>();
@@ -132,22 +132,16 @@ describe("the native tee", () => {
   });
 
   it("holds incoming lines, in order, until a flush or the timer, and writes what it sent at once", async () => {
-    vi.useFakeTimers();
-    try {
-      appendNative("t-held", { dir: "in", source: "claude.sdk.message", msg: { type: "system", n: 1 } });
-      appendNative("t-held", { dir: "in", source: "claude.sdk.message", msg: { type: "stream_event", event: { type: "content_block_delta" } } });
-      appendNative("t-held", { dir: "in", source: "claude.sdk.message", msg: { type: "assistant", n: 2 } });
-      expect(rows("t-held")).toEqual([]);
-      appendNative("t-held", { dir: "out", source: "claude.sdk.message", msg: { type: "user", n: 3 } });
-      await flushNativeLog("t-held");
-      expect(rows("t-held").map((row) => row.msg.n)).toEqual([1, 2, 3]);
-      appendNative("t-held", { dir: "in", source: "claude.sdk.message", msg: { type: "result", n: 4 } });
-      vi.advanceTimersByTime(300);
-      await flushNativeLogs();
-      expect(rows("t-held").map((row) => row.msg.n)).toEqual([1, 2, 3, 4]);
-    } finally {
-      vi.useRealTimers();
-    }
+    appendNative("t-held", { dir: "in", source: "claude.sdk.message", msg: { type: "system", n: 1 } });
+    appendNative("t-held", { dir: "in", source: "claude.sdk.message", msg: { type: "stream_event", event: { type: "content_block_delta" } } });
+    appendNative("t-held", { dir: "in", source: "claude.sdk.message", msg: { type: "assistant", n: 2 } });
+    expect(rows("t-held")).toEqual([]);
+    appendNative("t-held", { dir: "out", source: "claude.sdk.message", msg: { type: "user", n: 3 } });
+    await flushNativeLog("t-held");
+    expect(rows("t-held").map((row) => row.msg.n)).toEqual([1, 2, 3]);
+    // The timer writes the held lines on its own; nothing flushes them here.
+    appendNative("t-held", { dir: "in", source: "claude.sdk.message", msg: { type: "result", n: 4 } });
+    await vi.waitFor(() => { expect(rows("t-held").map((row) => row.msg.n)).toEqual([1, 2, 3, 4]); });
   });
 
   it("writes an out line through the async fs API, never on the caller's stack", async () => {
@@ -167,8 +161,8 @@ describe("the native tee", () => {
     const bus = new EventBus(() => {});
     appendNative("t-turn-end", { dir: "in", source: "claude.sdk.message", msg: { type: "assistant", n: 1 } });
     bus.publish({ eventId: "e1", provider: "claudeAgent", threadId: "t-turn-end", createdAt: new Date().toISOString(), type: "turn.completed", ok: true } as unknown as RuntimeEvent);
-    await flushNativeLog("t-turn-end");
-    expect(rows("t-turn-end").map((row) => row.msg.n)).toEqual([1]);
+    // The bus writes the lines itself; nothing flushes them here.
+    await vi.waitFor(() => { expect(rows("t-turn-end").map((row) => row.msg.n)).toEqual([1]); });
   });
 
   it("drops a deleted thread's held lines, so no flush recreates its log", async () => {
@@ -177,6 +171,36 @@ describe("the native tee", () => {
     await flushNativeLog("t-deleted");
     await flushNativeLogs();
     expect(existsSync(file("t-deleted"))).toBe(false);
+  });
+
+  it("does not bring a removed thread's log back", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const real = await vi.importActual<typeof fsp>("node:fs/promises");
+    vi.mocked(fsp.appendFile).mockClear().mockImplementationOnce(async (...args) => { await gate; return real.appendFile(...args); });
+    appendNative("t-removed", { dir: "out", source: "acp", msg: { n: 1 } });
+    await vi.waitFor(() => { expect(vi.mocked(fsp.appendFile)).toHaveBeenCalledOnce(); });
+    removeNativeLog("t-removed");
+    release();
+    await flushNativeLog("t-removed");
+    await flushNativeLogs();
+    expect(existsSync(file("t-removed"))).toBe(false);
+  });
+
+  it("drops the oldest queued lines when a stalled target holds too much", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const real = await vi.importActual<typeof fsp>("node:fs/promises");
+    vi.mocked(fsp.appendFile).mockClear().mockImplementationOnce(async (...args) => { await gate; return real.appendFile(...args); });
+    const megabyte = "x".repeat(1024 * 1024);
+    for (let n = 0; n < 6; n++) appendNative("t-cap", { dir: "out", source: "acp", msg: { n, megabyte } });
+    await vi.waitFor(() => { expect(vi.mocked(fsp.appendFile)).toHaveBeenCalledOnce(); });
+    release();
+    await flushNativeLog("t-cap");
+    await flushNativeLogs();
+    const written = rows("t-cap").map((row) => row.msg.n);
+    expect(written).toContain(5);
+    expect(written).not.toContain(1);
   });
 
   it("writes every held line when the process exits", () => {
@@ -188,5 +212,16 @@ describe("the native tee", () => {
     });
     expect(child.status, child.stderr).toBe(0);
     expect(rows("t-exit").map((row) => row.msg.n)).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it("writes a line that was queued but not yet written when the process exits", () => {
+    const script = `const { appendNative } = await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, "native.ts")).href)});
+      appendNative("t-exit-queued", { dir: "out", source: "claude.sdk.message", msg: { type: "assistant", n: 0 } });
+      process.exit(0);`;
+    const child = spawnSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", script], {
+      env: { ...process.env, OMB_DATA_DIR: dirname(NATIVE_DIR) }, encoding: "utf8",
+    });
+    expect(child.status, child.stderr).toBe(0);
+    expect(rows("t-exit-queued").map((row) => row.msg.n)).toEqual([0]);
   });
 });

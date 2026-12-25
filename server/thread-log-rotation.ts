@@ -1,6 +1,8 @@
 // Opt-in size cap for per-thread NDJSON logs: keep the newest half, cut on a line boundary, same filename.
 // Asynchronous throughout: the log target can be a stalled or unreachable filesystem, and a synchronous
 // stat or open of it would freeze the server's event loop (a symlinked file on a hung external volume did).
+// Removing a log belongs here as well: a trim that is still running must not put the log back once it is gone.
+import { rmSync, unlinkSync } from "node:fs";
 import { open, rename, rm, stat } from "node:fs/promises";
 
 /** Where no limit is set, each conversation's event log is still trimmed (to its newest half) past this: one runaway
@@ -26,8 +28,38 @@ export function currentThreadLogCap(): number | null {
 
 const knownSizes = new Map<string, number>();
 
+/** Trims in flight, so a removal that lands mid-trim can stop that trim from putting the log back. */
+const inFlightTrims = new Map<string, { cancelled: boolean }>();
+
 export function forgetThreadLogSize(file: string): void {
   knownSizes.delete(file);
+}
+
+/**
+ * The log is being removed while a trim may be in flight, so that trim must not restore it: the rename at the
+ * end of the trim would otherwise put the log back after the removal, and the staged copy would be left behind.
+ */
+export function cancelThreadLogTrim(file: string): void {
+  const trim = inFlightTrims.get(file);
+  if (trim) trim.cancelled = true;
+}
+
+/** Removes a log and the copy a trim stages beside it; returns whether the log was there. */
+export function removeThreadLog(file: string): boolean {
+  cancelThreadLogTrim(file);
+  forgetThreadLogSize(file);
+  let removed = false;
+  try {
+    unlinkSync(file);
+    removed = true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+  }
+  try {
+    rmSync(`${file}.trim`, { force: true });
+  } catch {
+  }
+  return removed;
 }
 
 export async function capThreadLog(file: string, maxBytes: number | null, appendedBytes?: number): Promise<void> {
@@ -65,6 +97,8 @@ export async function capThreadLog(file: string, maxBytes: number | null, append
 
 async function trimToTail(file: string, keepBytes: number): Promise<void> {
   const staging = `${file}.trim`;
+  const trim = { cancelled: false };
+  inFlightTrims.set(file, trim);
   try {
     const source = await open(file, "r");
     try {
@@ -96,11 +130,22 @@ async function trimToTail(file: string, keepBytes: number): Promise<void> {
     } finally {
       await source.close();
     }
+    if (trim.cancelled) {
+      // The log was removed while its tail was staged: leave it removed and drop the staged copy.
+      await rm(staging, { force: true });
+      return;
+    }
     await rename(staging, file);
+    if (trim.cancelled) {
+      // The removal landed while the rename was in flight, so drop the log the rename just put back.
+      await rm(file, { force: true });
+    }
   } catch {
     try {
       await rm(staging, { force: true });
     } catch {
     }
+  } finally {
+    if (inFlightTrims.get(file) === trim) inFlightTrims.delete(file);
   }
 }

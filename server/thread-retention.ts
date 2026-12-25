@@ -1,8 +1,8 @@
 // Removes only the event logs of long-idle closed or archived threads; never transcripts or records, nor a busy, unread or handed-off thread.
-import { unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { EVENTS_DIR, NATIVE_DIR } from "./config.ts";
-import { forgetThreadLogSize } from "./thread-log-rotation.ts";
+import { removeNativeLog } from "./drivers/native.ts";
+import { removeThreadLog } from "./thread-log-rotation.ts";
 
 export interface ThreadLogRetentionCandidate {
   threadId: string;
@@ -35,16 +35,14 @@ export function sweepThreadEventLogs(
     const since = idleSince(candidate);
     if (since === null || since >= cutoff) continue;
     let removedAny = false;
+    // A write that is still queued for this log would bring it back, so the log is gone before its files are.
+    removeNativeLog(candidate.threadId);
     for (const dir of [EVENTS_DIR, NATIVE_DIR]) {
       const path = join(dir, `${candidate.threadId}.ndjson`);
       try {
-        unlinkSync(path);
-        forgetThreadLogSize(path);
-        removedAny = true;
+        if (removeThreadLog(path)) removedAny = true;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
-          console.warn(`[retention] could not remove ${path}: ${(error as Error).message}`);
-        }
+        console.warn(`[retention] could not remove ${path}: ${(error as Error).message}`);
       }
     }
     if (removedAny) swept++;

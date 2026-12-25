@@ -1,6 +1,6 @@
 // Tees every provider-native message beside the canonical stream, so protocol drift shows up in a diff. Lines are held
 // per thread and appended together every FLUSH_MS, when a caller flushes, and at exit.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, unlinkSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -91,19 +91,35 @@ export function appendNative(threadId: string, entry: { dir: "in" | "out"; sourc
 // thread pool instead of freezing the server's event loop.
 const writes = new Map<string, Promise<void>>();
 
+/** What a thread's log still owes the disk, one entry per flush, so the oldest can be dropped whole. */
+interface Waiting {
+  payloads: string[];
+  chars: number;
+}
+const waiting = new Map<string, Waiting>();
+
+/** What a stalled log target may hold for one thread before its oldest queued lines are dropped. */
+const MAX_WAITING_CHARS = 4 * 1024 * 1024;
+
 /** Resolves once every line queued for this thread so far is durable; the write itself runs off the event loop. */
 export function flushNativeLog(threadId: string): Promise<void> {
   const file = join(NATIVE_DIR, `${threadId}.ndjson`);
   const lines = take(threadId);
   if (lines) {
-    const payload = lines.join("");
+    queue(threadId, lines.join(""));
     const write = (writes.get(file) ?? Promise.resolve())
       .then(async () => {
-        try {
-          await appendFile(file, payload, { mode: 0o600 });
-          await capThreadLog(file, currentThreadLogCap(), Buffer.byteLength(payload));
-        } catch {
-          forgetThreadLogSize(file);
+        for (;;) {
+          const queued = waiting.get(threadId);
+          if (!queued || queued.payloads.length === 0) return;
+          waiting.delete(threadId);
+          const payload = queued.payloads.join("");
+          try {
+            await appendFile(file, payload, { mode: 0o600 });
+            await capThreadLog(file, currentThreadLogCap(), Buffer.byteLength(payload));
+          } catch {
+            forgetThreadLogSize(file);
+          }
         }
       })
       .finally(() => {
@@ -114,6 +130,21 @@ export function flushNativeLog(threadId: string): Promise<void> {
   return writes.get(file) ?? Promise.resolve();
 }
 
+function queue(threadId: string, payload: string): void {
+  const queued = waiting.get(threadId) ?? { payloads: [], chars: 0 };
+  queued.payloads.push(payload);
+  queued.chars += payload.length;
+  let dropped = 0;
+  while (queued.chars > MAX_WAITING_CHARS && queued.payloads.length > 1) {
+    const oldest = queued.payloads.shift();
+    if (oldest === undefined) break;
+    queued.chars -= oldest.length;
+    dropped += oldest.length;
+  }
+  if (dropped > 0) console.error(`native log: dropped ${dropped} queued characters for ${threadId}; its log target is not keeping up.`);
+  waiting.set(threadId, queued);
+}
+
 export function flushNativeLogs(): Promise<void> {
   if (timer) clearTimeout(timer);
   timer = null;
@@ -121,9 +152,18 @@ export function flushNativeLogs(): Promise<void> {
   return Promise.all(writes.values()).then(() => undefined);
 }
 
-/** A deleted thread's held lines are dropped, so a later flush cannot recreate its log. */
+/** A thread's held and queued lines are dropped, so a later flush starts its log again. */
 export function discardNativeLog(threadId: string): void {
   take(threadId);
+  waiting.delete(threadId);
+}
+
+/** The thread's log is gone: its lines are dropped, and nothing may bring that log back. */
+export function removeNativeLog(threadId: string): void {
+  discardNativeLog(threadId);
+  const file = join(NATIVE_DIR, `${threadId}.ndjson`);
+  // A write that started before the removal can still recreate the file, so it goes once that write settles.
+  void (writes.get(file) ?? Promise.resolve()).then(() => { try { unlinkSync(file); } catch {} });
 }
 
 function take(threadId: string): string[] | undefined {
@@ -134,15 +174,18 @@ function take(threadId: string): string[] | undefined {
   return lines;
 }
 
-// 'exit' runs no asynchronous work, so lines still held at shutdown go out with one synchronous append;
-// the size cap resumes on the next run's first flush.
+// 'exit' runs no asynchronous work, so the lines still held or queued at shutdown go out with one synchronous
+// append; the size cap resumes on the next run's first flush.
 process.once("exit", () => {
-  for (const threadId of Array.from(held.keys())) {
+  for (const threadId of new Set([...held.keys(), ...waiting.keys()])) {
+    const queued = waiting.get(threadId)?.payloads ?? [];
+    waiting.delete(threadId);
     const lines = take(threadId);
-    if (!lines) continue;
+    const payload = [...queued, ...(lines ?? [])].join("");
+    if (!payload) continue;
     const file = join(NATIVE_DIR, `${threadId}.ndjson`);
     try {
-      appendFileSync(file, lines.join(""), { mode: 0o600 });
+      appendFileSync(file, payload, { mode: 0o600 });
     } catch {
       forgetThreadLogSize(file);
     }
