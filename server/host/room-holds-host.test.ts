@@ -57,7 +57,7 @@ describe("a paused bot in a group", () => {
     listening.skip("triage");
     expect(listening.lines()).toEqual([]);
 
-    const answering = room({ kind: "bot", botId: "triage" });
+    const answering = room({ kind: "member", botId: "triage" });
     for (const text of ["good morning", "anyone?"]) { answering.say(text); answering.skip("triage"); }
     expect(answering.lines()).toEqual([PAUSED]);
   });

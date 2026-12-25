@@ -9,7 +9,7 @@ export type SettingFix = "model" | "sign-in" | "spend-limit";
 export const SPEND_LIMIT_REFUSAL = "this workspace has reached its monthly spend limit";
 
 /** On the row of a turn a team's limit refused, in the team's own words: its `tool.nameCode`. */
-export const TEAM_LIMIT_ROW = "server.limit";
+export const TEAM_LIMIT_ROW = "team-limit";
 
 const MODEL_NOTICES = /^chat\.notice\.(?:usageLimit\w*|claudeExtraUsage|claudeLimit\w*|toolCount\w*|modelNoRoute\w*)$/;
 /** engine-errors.ts's own sentences for an AI that is out of credits, limited, overloaded or failing. */

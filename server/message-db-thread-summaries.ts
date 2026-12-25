@@ -1,7 +1,7 @@
 import { ORDERING_ROW, prepared } from "./message-db.ts";
 import { ROOM_THREAD_FIRST_CHARS, ROOM_THREAD_LATEST, ROOM_THREAD_LATEST_CHARS, ROOM_THREAD_REPLIERS, ROOM_THREAD_SPOKEN_CHARS, type RoomThreadLine,
   type RoomThreadSpeaker, type RoomThreadSummary } from "../shared/room-threads.ts";
-import type { WireTool } from "../shared/wire.ts";
+import type { WireMessage } from "../shared/wire.ts";
 
 /** A thread's conversation lines: a person's text that no bot asked or slipped into a running turn for them, and each
  * bot turn's final answer.
@@ -101,7 +101,7 @@ export function roomThreadSummaries(threadIds: readonly string[], spoken = false
   const latestRows = new Map<string, LineRow[]>();
   for (const row of lastRows) (latestRows.get(row.threadId) ?? latestRows.set(row.threadId, []).get(row.threadId)!).push(row);
   const excuses = new Map(spoken ? (prepared(EXCUSES).all(JSON.stringify(ids)) as Array<{ threadId: string; at: number; botId: string | null; tool: string }>)
-    .map((row) => [row.threadId, { ...(row.botId ? { speaker: { botId: row.botId } } : {}), at: Number(row.at), tool: JSON.parse(row.tool) as WireTool }]) : []);
+    .map((row) => [row.threadId, { ...(row.botId ? { speaker: { botId: row.botId } } : {}), at: Number(row.at), tool: JSON.parse(row.tool) as NonNullable<WireMessage["tool"]> }]) : []);
   return ids.map((threadId) => {
     const first = firsts.get(threadId), excuse = excuses.get(threadId);
     if (!first) return { threadId, first: null, replies: 0, lastReplyAt: null, repliers: [], ...(excuse ? { excuse } : {}) };

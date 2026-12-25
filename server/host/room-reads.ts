@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { ROOM_THREAD_LATEST_CHARS, serverPrompt, type RoomSaid } from "../../shared/room-threads.ts";
-import type { Message, WireGroup } from "../../shared/wire.ts";
+import type { WireGroup, WireMessage } from "../../shared/wire.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { isReply } from "../held-unread.ts";
 import { personKey } from "../person-key.ts";
@@ -13,7 +13,7 @@ import type { GroupRecord } from "../store.ts";
 const ROOM_READS_FILE = "room-reads.json";
 const fileSchema = z.object({ version: z.literal(1), reads: z.record(z.string(), z.record(z.string(), z.string())) });
 
-type PathMessage = { id: string; role: string; kind?: string; at?: number } & Partial<Pick<Message, "text" | "from" | "sender" | "origin" | "via" | "relayed" | "peerAsk" | "aside" | "reaction" | "attachments" | "turnId" | "turnTerminal">>;
+type PathMessage = { id: string; role: string; kind?: string; at?: number } & Partial<Pick<WireMessage, "text" | "from" | "sender" | "origin" | "via" | "relayed" | "peerAsk" | "aside" | "reaction" | "attachments" | "turnId" | "turnTerminal">>;
 
 /** A person's own words in a room, not what the server or a bot put in their place. */
 const personSaid = (message: PathMessage): boolean =>

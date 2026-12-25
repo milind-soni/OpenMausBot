@@ -33,7 +33,7 @@ export function createUsageCapRoutes(deps: UsageCapRouteDeps): RouteHandler {
     if (!parsed.success) return void json(res, 400, { error: schemaIssue(parsed.error, "Send stops (unattended or everything), server and bots, each cap a number of dollars or tokens.") });
     const unknown = Object.keys(parsed.data.bots ?? {}).find((botId) => !deps.botExists(botId));
     if (unknown) return void json(res, 404, { error: `No such bot: ${unknown}` });
-    const kept = method === "PATCH" ? deps.view() : { savedStops: "unattended" as const, server: {}, bots: {} };
+    const kept: Pick<UsageCapView, "savedStops" | "server" | "bots"> = method === "PATCH" ? deps.view() : { savedStops: "unattended", server: {}, bots: {} };
     const named = Object.entries(parsed.data.bots ?? {}).map(([botId, limits]) => [botId, { ...kept.bots[botId], ...limits }] as const);
     const bots = Object.fromEntries(Object.entries({ ...kept.bots, ...Object.fromEntries(named) }).map(([botId, limits]) => [botId, setLimits(limits)] as const).filter(([, limits]) => Object.keys(limits).length));
     deps.save({ stops: parsed.data.stops ?? kept.savedStops, server: setLimits({ ...kept.server, ...parsed.data.server }), bots });
