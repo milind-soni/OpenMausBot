@@ -214,7 +214,7 @@ if (!args.includes('-L')) process.exit(0);
 (await import('node:fs')).writeFileSync(process.env.FAKE_DOCKER_DIR + '/viewer.pid', String(process.pid));
 const forward = args[args.indexOf('-L') + 1];
 const port = Number(forward.split(':')[1]);
-createServer(socket => socket.end()).listen(port, '127.0.0.1');
+createServer(socket => { socket.on('error', () => {}); socket.end('HTTP/1.1 200 OK\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n'); }).listen(port, '127.0.0.1');
 `, { mode: 0o755 });
     writeFileSync(join(fakeBin, "image.json"), imageInspectJson());
     writeFileSync(join(fakeBin, "container.json.tpl"), containerInspectTemplate());

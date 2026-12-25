@@ -1,7 +1,7 @@
 // BYO Linux VPS: Docker's SSH transport reaches the user's daemon; one Cua MCP container per bot.
 import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
-import { loopbackAnswers, unusedLoopbackPort } from "./vps-loopback.ts";
+import { loopbackAnswers, loopbackHttpAnswers, unusedLoopbackPort } from "./vps-loopback.ts";
 import { OWN_GROUP, stopGroup } from "./group-exec.ts";
 import {
   BASE_IMAGE,
@@ -81,7 +81,7 @@ const SCREENSHOT_CLEANUP_BUDGET_MS = 10_000;
 const PREPARATION_LOCK_TIMEOUT_MS = SCREENSHOT_BUDGET_MS + LOCK_ACQUIRE_TIMEOUT_MS;
 type VpsScreenshot = { png: string; format: "png" | "jpeg" };
 const pendingScreenshots = new Map<string, Promise<VpsScreenshot>>();
-const viewerConnections = new Map<string, { privateIp: string; password: string }>();
+const viewerConnections = new Map<string, { targetHost: string; targetPort: number; password: string }>();
 const REMOTE_VIEWER_GRACE_MS = 30_000;
 const NATIVE_VIEWER_LIFETIME_MS = 8 * 60 * 60_000;
 type DesktopTunnel = { onViewerClosed?: () => void; child: ReturnType<typeof spawn>; joinUrl: string; expiry: ReturnType<typeof setTimeout>; viewers: number; localViewer: boolean };
@@ -164,11 +164,20 @@ export function vpsDockerArgs(alias: string, args: string[]): string[] {
   return ["-H", `ssh://${alias}`, ...args];
 }
 
-/** Never published by Docker: SSH forwards one loopback port to noVNC, and every caller-controlled part is validated before argv. */
-export function vpsSshTunnelArgs(alias: string, localPort: number, privateIp: string, configPath: string | null = null): string[] {
+/** SSH forwards one local loopback port to noVNC on remote loopback (preferred) or a legacy container's private IP. */
+export function vpsSshTunnelArgs(
+  alias: string,
+  localPort: number,
+  targetHost: string,
+  configPath: string | null = null,
+  targetPort = INTERNAL_VIEWER_PORT,
+): string[] {
   if (!isValidSshAlias(alias)) throw new Error("invalid VPS SSH config alias");
   if (!Number.isInteger(localPort) || localPort < 1024 || localPort > 65535) throw new Error("invalid VPS viewer port");
-  if (!privateDockerIpv4(privateIp)) throw new Error("invalid VPS private container address");
+  if (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) throw new Error("invalid VPS viewer port");
+  if (targetHost !== "127.0.0.1" && !privateDockerIpv4(targetHost)) {
+    throw new Error("invalid VPS private container address");
+  }
   return [
     ...(configPath ? ["-F", configPath] : []),
     "-N",
@@ -185,7 +194,7 @@ export function vpsSshTunnelArgs(alias: string, localPort: number, privateIp: st
     "-o",
     "ServerAliveCountMax=3",
     "-L",
-    `127.0.0.1:${localPort}:${privateIp}:${INTERNAL_VIEWER_PORT}`,
+    `127.0.0.1:${localPort}:${targetHost}:${targetPort}`,
     alias,
   ];
 }
@@ -325,9 +334,9 @@ function hasNoHostMounts(detail: {
   );
 }
 
-function hasNoPublishedPorts(config: {
+function hasOnlyLoopbackViewerPort(config: {
   NetworkMode?: string;
-  PortBindings?: Record<string, unknown> | null;
+  PortBindings?: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null> | null;
   PublishAllPorts?: boolean;
 } | undefined, networks?: Record<string, unknown> | null): boolean {
   if (!config) return false;
@@ -335,10 +344,24 @@ function hasNoPublishedPorts(config: {
   if (!["default", "bridge"].includes(networkMode)) return false;
   const attached = Object.keys(networks ?? {}).map((name) => name.toLowerCase());
   if (attached.length !== 1 || !["default", "bridge"].includes(attached[0]!)) return false;
-  return (
-    config.PublishAllPorts !== true &&
-    !Object.values(config.PortBindings ?? {}).some((value) => Array.isArray(value) && value.length > 0)
+  if (config.PublishAllPorts === true) return false;
+  const bindings = Object.entries(config.PortBindings ?? {}).filter(
+    ([, value]) => Array.isArray(value) && value.length > 0,
   );
+  if (bindings.length === 0) return true;
+  return (
+    bindings.length === 1 &&
+    bindings[0]![0] === `${INTERNAL_VIEWER_PORT}/tcp` &&
+    bindings[0]![1]!.every((entry) => entry.HostIp === "127.0.0.1")
+  );
+}
+
+function loopbackViewerPort(
+  ports: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null> | undefined | null,
+): number | null {
+  const raw = ports?.[`${INTERNAL_VIEWER_PORT}/tcp`]?.find((entry) => entry.HostIp === "127.0.0.1")?.HostPort;
+  const parsed = raw ? Number(raw) : NaN;
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65_535 ? parsed : null;
 }
 
 function statusProblem(status: VpsComputerStatus): string | null {
@@ -411,13 +434,16 @@ async function computeVpsComputerStatus(
         Binds?: string[] | null;
         VolumesFrom?: string[] | null;
         NetworkMode?: string;
-        PortBindings?: Record<string, unknown> | null;
+        PortBindings?: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null> | null;
         PublishAllPorts?: boolean;
       };
       Id?: string;
       id?: string;
       Image?: string;
-      NetworkSettings?: { Networks?: Record<string, { IPAddress?: string }> | null };
+      NetworkSettings?: {
+        Networks?: Record<string, { IPAddress?: string }> | null;
+        Ports?: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null> | null;
+      };
       Mounts?: unknown;
       State?: { Running?: boolean };
     }>;
@@ -440,17 +466,20 @@ async function computeVpsComputerStatus(
       labels?.[VPS_CONTAINER_LABEL] === status.container_name &&
       ((!requireEnvironmentLabel && environmentLabel === undefined) || environmentLabel === vpsEnvironmentId());
     if (status.managed && status.container_id) raisePidsLimit(status.container_id, detail?.HostConfig?.PidsLimit, run);
-    status.network = hasNoPublishedPorts(detail?.HostConfig, detail?.NetworkSettings?.Networks) ? "private" : "unsafe";
+    status.network = hasOnlyLoopbackViewerPort(detail?.HostConfig, detail?.NetworkSettings?.Networks) ? "private" : "unsafe";
     status.mounts = hasNoHostMounts(detail ?? {}) ? "none" : "unsafe";
     status.security = dockerSecurityIsHardened(detail?.HostConfig, { restartPolicy: "any" })
       ? "hardened"
       : "unsafe";
 
     const connectionKey = `${alias}:${status.container_name}`;
+    const publishedPort = loopbackViewerPort(detail?.NetworkSettings?.Ports);
     const privateIp = Object.values(detail?.NetworkSettings?.Networks ?? {})[0]?.IPAddress;
     const password = viewerPassword(detail?.Config?.Env);
-    if (status.managed && privateIp && privateDockerIpv4(privateIp) && password) {
-      viewerConnections.set(connectionKey, { privateIp, password });
+    if (status.managed && password && publishedPort !== null) {
+      viewerConnections.set(connectionKey, { targetHost: "127.0.0.1", targetPort: publishedPort, password });
+    } else if (status.managed && password && privateIp && privateDockerIpv4(privateIp)) {
+      viewerConnections.set(connectionKey, { targetHost: privateIp, targetPort: INTERNAL_VIEWER_PORT, password });
     } else {
       viewerConnections.delete(connectionKey);
     }
@@ -744,6 +773,8 @@ export function vpsContainerRunArgs(
     "--pids-limit", String(PIDS_LIMIT),
     "--network",
     "bridge",
+    "-p",
+    `127.0.0.1::${INTERNAL_VIEWER_PORT}`,
     "--ipc",
     "private",
     "--cgroupns",
@@ -1100,18 +1131,31 @@ async function startDesktopTunnel(cfg: AppConfig, botId: string, alias: string, 
   const localPort = await unusedLoopbackPort();
   assertOpen();
   const ssh = prepareVpsSsh(DATA_DIR, augmentedPath());
-  const child = spawn("ssh", vpsSshTunnelArgs(alias, localPort, connection.privateIp, ssh.configPath), {
-    shell: false,
-    env: { ...process.env, PATH: ssh.path },
-    stdio: ["ignore", "ignore", "pipe"],
-    ...OWN_GROUP, // with ssh's ProxyCommand, if any, so a stop reaches it
-  });
+  const child = spawn(
+    "ssh",
+    vpsSshTunnelArgs(alias, localPort, connection.targetHost, ssh.configPath, connection.targetPort),
+    {
+      shell: false,
+      env: { ...process.env, PATH: ssh.path },
+      stdio: ["ignore", "ignore", "pipe"],
+      ...OWN_GROUP, // with ssh's ProxyCommand, if any, so a stop reaches it
+    },
+  );
   start.child = child;
   let failure: string | null = null;
+  let started = false;
   let stderr = "";
+  const isForwardRefusal = (text: string) =>
+    /administratively prohibited|port forwarding is not permitted/i.test(text);
   child.stderr?.setEncoding("utf8");
   child.stderr?.on("data", (chunk: string) => {
     stderr = `${stderr}${chunk}`.slice(-1000);
+    if (!started && !failure && isForwardRefusal(stderr)) {
+      failure = connection.targetHost !== "127.0.0.1"
+        ? `${stderr.trim()} — recreate this VPS desktop container so it publishes its viewer on loopback`
+        : stderr.trim();
+      stopGroup(child);
+    }
   });
   child.once("error", (error) => {
     failure = error.message;
@@ -1127,17 +1171,25 @@ async function startDesktopTunnel(cfg: AppConfig, botId: string, alias: string, 
   });
 
   const deadline = Date.now() + 10_000;
+  let ready = false;
   while (Date.now() < deadline && !failure) {
-    if (await loopbackAnswers(localPort)) break;
+    if (await loopbackAnswers(localPort)) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      if (await loopbackHttpAnswers(localPort, remaining)) {
+        ready = !failure;
+        break;
+      }
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  const ready = !failure && await loopbackAnswers(localPort);
   if (start.cancelled || failure || !ready) {
     stopGroup(child);
     assertOpen();
     const detail = failure || stderr.trim() || "the SSH port forward did not become ready";
     throw Object.assign(new Error(`Could not open the VPS live desktop: ${detail}`), { status: 502 });
   }
+  started = true;
 
   const joinUrl = `http://127.0.0.1:${localPort}/vnc.html#autoconnect=true&resize=scale&password=${encodeURIComponent(connection.password)}`;
   const tunnel: DesktopTunnel = {

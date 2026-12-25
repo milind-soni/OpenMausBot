@@ -1,4 +1,5 @@
 import { ComputerIdleTimer } from "./computer-idle.ts";
+import { loopbackHttpAnswers } from "./vps-loopback.ts";
 import { describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { execFileSync } from "node:child_process";
@@ -88,6 +89,7 @@ function fixture({
   managed = true,
   mounts = false,
   publicPorts = false,
+  loopbackPort = null,
   publishAllPorts = false,
   deviceRequests = false,
   networkMode = "default",
@@ -116,6 +118,7 @@ function fixture({
   managed?: boolean;
   mounts?: boolean;
   publicPorts?: boolean;
+  loopbackPort?: number | null;
   publishAllPorts?: boolean;
   deviceRequests?: boolean;
   networkMode?: string;
@@ -190,7 +193,11 @@ function fixture({
             Binds: mounts ? ["/host:/container"] : [],
             VolumesFrom: [],
             NetworkMode: networkMode,
-            PortBindings: publicPorts ? { "6901/tcp": [{ HostIp: "0.0.0.0" }] } : {},
+            PortBindings: publicPorts
+              ? { "6901/tcp": [{ HostIp: "0.0.0.0" }] }
+              : loopbackPort !== null
+                ? { "6901/tcp": [{ HostIp: "127.0.0.1", HostPort: "" }] }
+                : {},
             PublishAllPorts: publishAllPorts,
             Memory: memory,
             MemorySwap: 4 * 1024 * 1024 * 1024,
@@ -215,6 +222,7 @@ function fixture({
           },
           NetworkSettings: {
             Networks: { [networkMode === "default" ? "bridge" : networkMode]: { IPAddress: "172.17.0.5" } },
+            ...(loopbackPort !== null ? { Ports: { "6901/tcp": [{ HostIp: "127.0.0.1", HostPort: String(loopbackPort) }] } } : {}),
           },
           Mounts: mounts ? [{ Source: "/host", Destination: "/container" }] : [],
           State: { Running: state.running },
@@ -310,12 +318,15 @@ describe("VPS computer", () => {
   it("keeps the live desktop behind a validated loopback SSH forward", () => {
     const args = vpsSshTunnelArgs("production-vps", 45678, "172.17.0.5");
     expect(args).toContain("127.0.0.1:45678:172.17.0.5:6901");
+    expect(vpsSshTunnelArgs("production-vps", 45678, "127.0.0.1", null, 49152))
+      .toContain("127.0.0.1:45678:127.0.0.1:49152");
     expect(args.at(-1)).toBe("production-vps");
     expect(args).toContain("ExitOnForwardFailure=yes");
     expect(args).toContain("ControlPath=none");
     expect(vpsSshTunnelArgs("production-vps", 45678, "172.17.0.5", "/data/ssh/config").slice(0, 3)).toEqual(["-F", "/data/ssh/config", "-N"]);
     expect(vpsSshTunnelArgs("production-vps", 45678, "172.17.0.5", null)[0]).toBe("-N");
     expect(() => vpsSshTunnelArgs("production-vps", 80, "172.17.0.5")).toThrow(/port/);
+    expect(() => vpsSshTunnelArgs("production-vps", 45678, "127.0.0.1", null, 0)).toThrow(/port/);
     expect(() => vpsSshTunnelArgs("production-vps", 45678, "203.0.113.8")).toThrow(/private/);
   });
 
@@ -393,6 +404,26 @@ describe("VPS computer", () => {
     const publicPorts = await vpsComputerStatus(CONFIG, BOT_ID, fixture({ publicPorts: true }).runner);
     expect(publicPorts.ready).toBe(false);
     expect(publicPorts.network).toBe("unsafe");
+
+    const loopbackViewer = await vpsComputerStatus(CONFIG, BOT_ID, fixture({ loopbackPort: 49152 }).runner);
+    expect(loopbackViewer.ready).toBe(true);
+    expect(loopbackViewer.network).toBe("private");
+
+    const wildcardHostIp = await vpsComputerStatus(
+      CONFIG,
+      BOT_ID,
+      fixture({ hostConfig: { PortBindings: { "6901/tcp": [{ HostIp: "" }] } } }).runner,
+    );
+    expect(wildcardHostIp.ready).toBe(false);
+    expect(wildcardHostIp.network).toBe("unsafe");
+
+    const extraPublishedPort = await vpsComputerStatus(
+      CONFIG,
+      BOT_ID,
+      fixture({ hostConfig: { PortBindings: { "6901/tcp": [{ HostIp: "127.0.0.1" }], "8080/tcp": [{ HostIp: "127.0.0.1" }] } } }).runner,
+    );
+    expect(extraPublishedPort.ready).toBe(false);
+    expect(extraPublishedPort.network).toBe("unsafe");
 
     const publishedAll = await vpsComputerStatus(CONFIG, BOT_ID, fixture({ publishAllPorts: true }).runner);
     expect(publishedAll.ready).toBe(false);
@@ -487,7 +518,7 @@ describe("VPS computer", () => {
     expect(run).toContain("-e");
     expect(run.some((arg) => /^VNC_PW=[A-Za-z0-9_-]{8,}$/.test(arg))).toBe(true);
     expect(run).not.toContain("--mount");
-    expect(run).not.toContain("-p");
+    expect(run.slice(run.indexOf("-p"), run.indexOf("-p") + 2)).toEqual(["-p", "127.0.0.1::6901"]);
     const build = provision.calls.find(({ args }) => args[2] === "build");
     expect(build?.args.slice(2)).toEqual(["build", "--force-rm", "-t", VPS_IMAGE, "-"]);
   });
@@ -1249,11 +1280,17 @@ describe("VPS computer", () => {
 
 // A real loopback listener stands in for SSH; no host or remote daemon is used.
 describe("remote desktop tunnel ownership", () => {
-  function tunnelFixture() {
+  function tunnelFixture(options: Parameters<typeof fixture>[0] = {}) {
     const children: ReturnType<typeof fakeTunnel>[] = [];
+    const forwards: string[] = [];
     function fakeTunnel(args: string[]) {
-      const port = Number(args[args.indexOf("-L") + 1].split(":")[1]);
-      const server: Server = createServer(socket => socket.end()).listen(port, "127.0.0.1");
+      const forward = args[args.indexOf("-L") + 1]!;
+      forwards.push(forward);
+      const port = Number(forward.split(":")[1]);
+      const server: Server = createServer((socket) => {
+        socket.on("error", () => {});
+        socket.end("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+      }).listen(port, "127.0.0.1");
       const child = Object.assign(new EventEmitter(), {
         exitCode: null as number | null, killed: false, stderr: new PassThrough(),
         kill: vi.fn(() => { child.killed = true; server.close(); child.emit("close", 0); return true; }),
@@ -1265,11 +1302,83 @@ describe("remote desktop tunnel ownership", () => {
       children.push(child);
       return child;
     });
-    return { children, runner: fixture().runner, cleanup: () => {
+    return { children, forwards, runner: fixture(options).runner, cleanup: () => {
       closeAllVpsDesktopTunnels();
       for (const child of children) if (!child.killed) child.kill();
     } };
   }
+
+  it("forwards to remote loopback when the container publishes its viewer port there", async () => {
+    const { forwards, runner, cleanup } = tunnelFixture({ loopbackPort: 49152 });
+    try {
+      const joined = await vpsComputerJoin(CONFIG, BOT_ID, runner, true);
+      expect(joined.joinUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/vnc\.html#/);
+      expect(forwards[0]).toMatch(/^127\.0\.0\.1:\d+:127\.0\.0\.1:49152$/);
+    } finally { cleanup(); }
+  });
+
+  it("fails immediately when SSH refuses a forwarded channel instead of hanging", async () => {
+    const children: Array<{ killed: boolean; kill: () => boolean }> = [];
+    spawnMock.mockImplementation((_binary, args: string[]) => {
+      const port = Number(args[args.indexOf("-L") + 1]!.split(":")[1]);
+      const stderr = new PassThrough();
+      const server: Server = createServer((socket) => {
+        socket.on("error", () => {});
+        stderr.write("channel 1: open failed: administratively prohibited: port forwarding is not permitted\n");
+        socket.resetAndDestroy();
+      }).listen(port, "127.0.0.1");
+      const child = Object.assign(new EventEmitter(), {
+        exitCode: null as number | null, killed: false, stderr,
+        kill: vi.fn(() => { child.killed = true; server.close(); child.emit("close", 0); return true; }),
+      });
+      children.push(child);
+      return child;
+    });
+    try {
+      await expect(vpsComputerJoin(CONFIG, BOT_ID, fixture().runner, true))
+        .rejects.toThrow(/administratively prohibited.*recreate/i);
+    } finally {
+      closeAllVpsDesktopTunnels();
+      for (const child of children) if (!child.killed) child.kill();
+    }
+  });
+
+  it("does not kill an established tunnel on a later channel refusal diagnostic", async () => {
+    const { children, runner, cleanup } = tunnelFixture({ loopbackPort: 49152 });
+    try {
+      await vpsComputerJoin(CONFIG, BOT_ID, runner, true);
+      const child = children[0]!;
+      child.stderr.write("channel 2: open failed: administratively prohibited: port forwarding is not permitted\n");
+      expect(child.killed).toBe(false);
+    } finally { cleanup(); }
+  });
+
+  it("enforces the caller's elapsed deadline on loopbackHttpAnswers and allows slow healthy responses", async () => {
+    const slow = createServer((socket) => {
+      socket.on("error", () => {});
+      const t = setTimeout(() => socket.end("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"), 600);
+      socket.once("close", () => clearTimeout(t));
+    });
+    const drip = createServer((socket) => {
+      socket.on("error", () => {});
+      socket.write("HTTP/1.1 200 OK\r\n");
+      const iv = setInterval(() => socket.write("X-Wait: 1\r\n"), 40);
+      socket.once("close", () => clearInterval(iv));
+    });
+    await new Promise<void>((r) => slow.listen(0, "127.0.0.1", r));
+    await new Promise<void>((r) => drip.listen(0, "127.0.0.1", r));
+    try {
+      const slowPort = (slow.address() as { port: number }).port;
+      const dripPort = (drip.address() as { port: number }).port;
+      expect(await loopbackHttpAnswers(slowPort, 1500)).toBe(true);
+      const startedAt = Date.now();
+      expect(await loopbackHttpAnswers(dripPort, 200)).toBe(false);
+      expect(Date.now() - startedAt).toBeLessThan(1000);
+    } finally {
+      slow.close();
+      drip.close();
+    }
+  });
 
   async function openFixture(onViewerClosed?: () => void) {
     const { children, runner, cleanup } = tunnelFixture();
