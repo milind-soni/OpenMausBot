@@ -18,12 +18,13 @@ import { AUDIENCE, Field, Problem } from "./AutomationSheet";
 import { Sheet } from "./Sheet";
 import { PICK, TEXTAREA, WhenFields } from "./WhenFields";
 
-/** The person's own conversation with a bot, made when they have none, so what they ask is never read by the team. */
+/** The person's own conversation with a bot, made when they have none, so what they ask is never read by the team. Until
+ * the session has said which conversations are theirs, it is refused rather than sent where others read. */
 async function ownConversation(dispatch: ReturnType<typeof useStoreRef>["dispatch"], bot: Bot): Promise<string> {
-  const team = teamChats(), own = team ? ownChatOf(bot, team) : bot.threadId;
+  const team = teamChats(), own = team && ownChatOf(bot, team);
   if (own) return own;
-  const made = await api<{ bot?: Bot; task?: { threadId?: string } }>(`/api/bots/${bot.id}/tasks`, { method: "POST", body: "{}" });
-  if (!made.task?.threadId) throw new Error(t("teamFiles.error.failed"));
+  const made = team && await api<{ bot?: Bot; task?: { threadId?: string } }>(`/api/bots/${bot.id}/tasks`, { method: "POST", body: "{}" });
+  if (!made?.task?.threadId) throw new Error(t("teamFiles.error.failed"));
   rememberOwnChat(team!.teamId, made.task.threadId);
   if (made.bot) dispatch({ type: "taskSwitched", bot: made.bot });
   return made.task.threadId;
