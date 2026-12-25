@@ -4,6 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { allowLongUpload, paceUploads } from "./upload-pace.mjs";
 
 export const MANAGED_COMPANION_ORIGIN_HOST = "127.0.0.1";
 export const MANAGED_COMPANION_ORIGIN_PORT = 8812;
@@ -244,6 +245,7 @@ export function createCompanionOriginGateway({
   createServer = http.createServer,
   request = http.request,
   upstreamTimeoutMs = 30_000,
+  uploadPace,
 } = {}) {
   if (!validCompanionOriginTarget(target)) {
     throw new Error("The companion origin target is invalid");
@@ -255,6 +257,8 @@ export function createCompanionOriginGateway({
 
   const server = createServer((incoming, outgoing) => {
     if (!accepting || !isTargetAlive(target)) return unavailable(outgoing);
+    // Who sent it is for the listener behind the socket to say; an upload it ends must not go on here.
+    allowLongUpload(incoming);
     const upstream = request(
       {
         headers: endToEndHeaders(incoming.headers),
@@ -276,6 +280,7 @@ export function createCompanionOriginGateway({
         response.once("close", () => {
           if (!response.complete) outgoing.destroy();
         });
+        if (response.statusCode === 408) outgoing.once("finish", () => incoming.complete || incoming.socket.destroy());
         response.pipe(outgoing);
       },
     );
@@ -285,6 +290,7 @@ export function createCompanionOriginGateway({
     outgoing.once("close", () => upstream.destroy());
     incoming.pipe(upstream);
   });
+  paceUploads(server, uploadPace);
   server.on("upgrade", (incoming, socket, head) => {
     // Node removes its own error listener from a socket it hands to `upgrade`.
     socket.on("error", () => socket.destroy());

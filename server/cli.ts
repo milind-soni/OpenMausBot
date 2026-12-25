@@ -32,7 +32,6 @@ import { writeFileAtomic } from "./atomic.ts"; import { webhookPublicUrlForEdge 
 import { ensureCaddy, normalizeDomainOption, startCaddy, type RunningCaddy } from "./caddy.ts";
 import { runServiceCommand } from "./service-cli.ts";
 import { runSentinelCli } from "./sentinel/cli.ts";
-import { runConfigCli } from "./config-cli.ts";
 import { runFleetCommand, type FleetInput } from "./fleet-cli.ts";
 import { startFleetAgent } from "./fleet-agent.ts";
 import { fleetLayout } from "./fleet.ts";
@@ -46,7 +45,7 @@ import { checkReach, envPublicUrl, lanProblem, localLinkBase, noRouteLines, publ
 import { lanUrl } from "./lan-address.ts";
 import { isLoopbackHost } from "../electron/server-address.mjs";
 import { describeMs, parseDuration, serveReadyTimeoutMs, uiDirectory } from "./headless/args.ts";
-import { signInFromEnv, type AppConfig } from "./config.ts";
+import type { AppConfig } from "./config.ts"; import { signInFromEnv } from "./sign-in-env.ts";
 import {
   cleanupTunnelOrigin,
   createTunnelAccount,
@@ -973,7 +972,7 @@ export async function runOnboardingCommand(
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (argv[0] === "sentinel") return runSentinelCli(argv.slice(1));
-  if (argv[0] === "config") return runConfigCli(argv.slice(1));
+  if (argv[0] === "config") return (await import("./config-cli.ts")).runConfigCli(argv.slice(1));
   const routed = routeCli(argv); if (routed.headless) return (await import("./headless/main.ts")).runHeadless(routed.argv); argv = routed.argv;
   const options = parseArgs(argv);
   if ("error" in options) {
