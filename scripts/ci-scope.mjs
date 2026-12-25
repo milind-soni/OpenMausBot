@@ -3,6 +3,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CODE, importGraph } from "./ci-import-graph.mjs";
+import { versionOnlyPackageJson } from "./ci-version-bump.mjs";
 
 // The ci.yml jobs a pull request runs only when its change can affect them;
 // `static` and the `CI` gate always run. Besides these job ids a scope's checks
@@ -319,7 +320,7 @@ const AREAS = [
   [DOCS, "docs"],
   [/^(?:apps\/)?docs\//, "docs"],
   [/^scripts\/.+\.test\.[cm]?[jt]sx?$/, "script-tests"],
-  [/^scripts\/ci-(?:scope|import-graph|linux-lanes)\.mjs$/, "ci-selection"],
+  [/^scripts\/ci-(?:scope|import-graph|linux-lanes|version-bump)\.mjs$/, "ci-selection"],
   [/^\.github\/(?:workflows\/(?!ci\.yml$)[^/]+\.ya?ml|ISSUE_TEMPLATE\/[^/]+|CODEOWNERS|pull_request_template\.md|release\.yml)$/, "github"],
   [/^src\/locales\/(?:(?!en\.json$)[^/]+\.json|[^/]+\.test\.ts)$/, "locales"],
   [/^(?:src|public)\/|^[^/]+-preview\.html$/, "web"],
@@ -373,6 +374,15 @@ export function deployReach(root, trackedFiles) {
 /** Main's checks for a push whose own commits change nothing the control-plane checks or the broker deploy read: the
  * nightly run checks and deploys the broker whatever changed. */
 export const MAIN_SCOPE_NO_DEPLOY = { areas: ["main"], checks: MAIN_SCOPE.checks.filter((check) => check !== "control-plane") };
+
+/** The areas whose change no Windows job, eval, package or server smoke can see: a push to main that changes only these runs
+ * the checks a pull request runs for them. The nightly run tests every commit's result on every platform. */
+export const NARROW_ON_MAIN = ["docs", "locales", "web", "web-shared", "announcements", "relay", "github"];
+
+/** The checks for a push to main that changes only NARROW_ON_MAIN's areas, or null when it runs main's. */
+export function narrowMainScope(files) {
+  return files.length > 0 && files.every((file) => NARROW_ON_MAIN.includes(areaOf(file))) ? selectCiScope(files) : null;
+}
 
 /** The test files each of these jobs runs, as its vitest filters in ci.yml (ci-scope.test.ts holds them equal). A change
  * to one of them selects its job whatever its area. */
@@ -527,25 +537,6 @@ export function windowsReason({ files, labels = [], hostE2e = [], lines = () => 
     return WINDOWS_TEXT.test(code) || (inFile === SELECTION_LOGIC && code.trim() !== "" && !LIST_ENTRY.test(code));
   });
   return line ? `the changed line ${JSON.stringify(line.slice(0, 80))}` : null;
-}
-
-/** True when two package.json texts differ only in the top-level "version"
- * (the release bump, prepare-release.yml). Anything else that changed, a
- * reordered key included, or text that is not a JSON object, is false. */
-export function versionOnlyPackageJson(before, after) {
-  let a, b;
-  try {
-    a = JSON.parse(before);
-    b = JSON.parse(after);
-  } catch {
-    return false;
-  }
-  const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-  if (!isObject(a) || !isObject(b)) return false;
-  if (typeof a.version !== "string" || typeof b.version !== "string" || a.version === b.version) return false;
-  const { version: _before, ...restBefore } = a;
-  const { version: _after, ...restAfter } = b;
-  return JSON.stringify(restBefore) === JSON.stringify(restAfter);
 }
 
 /** A push's own diff (before..after) needs no runtime jobs when it is docs
@@ -853,13 +844,12 @@ async function pullRequestState(pr) {
 
 const trackedFiles = () => git(["ls-files", "-z"]).split("\0").filter(Boolean);
 
-/** Did the commit before this push get a green CI run of its own? Main keeps
- * one run going and one waiting, and a push replaces the waiting run: if the
- * previous commit's run was replaced, its changes were never tested, so this
- * push must run main's checks even when its own diff is docs or a version. */
-async function previousCommitGreen(sha) {
+/** Does the commit before this push have a CI run of its own, waiting, running or finished? ci.yml gives every push to
+ * main one, so that run answers for its changes, red or green. Without one, or with only a cancelled one, nothing
+ * tested them, and this push must run main's checks whatever its own diff. */
+async function previousCommitHasRun(sha) {
   return (await ciRuns(sha)).some((run) => ["push", "merge_group", ...FULL_LANE_EVENTS].includes(run.event)
-    && run.status === "completed" && run.conclusion === "success");
+    && run.conclusion !== "cancelled");
 }
 
 /** Did this exact commit pass the CI gate in the merge queue? The queue lands a merge group's own commit, so its run
@@ -955,21 +945,26 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const revs = { before, after };
       const files = changedFiles(`${before}..${after}`);
       const selected = selectPushScope(files, (rev, path) => git(["show", `${revs[rev]}:${path}`]));
+      const narrow = selected.runtime ? narrowMainScope(files) : { areas: ["docs or version only"], checks: ["build"] };
       if (await passedMergeQueue(after)) {
         scope = QUEUED_SCOPE;
-      } else if (!selected.runtime && !(await previousCommitGreen(before))) {
-        console.warn(`CI scope: using main's checks because ${before} has no green CI run of its own`);
-      } else if (!selected.runtime) {
-        scope = { areas: ["docs or version only"], checks: ["build"] };
+      } else if (narrow && !(await previousCommitHasRun(before))) {
+        console.warn(`CI scope: using main's checks because ${before} has no CI run of its own`);
+      } else if (narrow) {
+        scope = narrow;
       }
-      if (scope === MAIN_SCOPE) {
+      if (scope === MAIN_SCOPE || (scope === narrow && selected.runtime)) {
+        const withDeploy = { ...scope, checks: [...new Set([...scope.checks, "control-plane"])].sort() };
         try {
           const reach = deployReach(process.cwd(), trackedFiles());
-          if (!files.some(reach)) {
-            scope = MAIN_SCOPE_NO_DEPLOY;
+          if (files.some(reach)) {
+            scope = withDeploy;
+          } else {
+            if (scope === MAIN_SCOPE) scope = MAIN_SCOPE_NO_DEPLOY;
             console.log("CI scope: nothing here changes the control plane or the broker, so their checks and the broker deploy wait for the nightly run");
           }
         } catch (error) {
+          scope = withDeploy;
           console.warn(`CI scope: running the control-plane checks and the broker deploy, because the import graph is unavailable: ${error.message}`);
         }
       }

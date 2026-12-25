@@ -8,7 +8,8 @@
 // run is never re-run in place: the re-run would join main's group and cancel
 // the newest merge's waiting run.
 import { pathToFileURL } from "node:url";
-import { FULL_LANE_EVENTS, VITEST_SHARDS, versionOnlyPackageJson } from "./ci-scope.mjs";
+import { FULL_LANE_EVENTS, VITEST_SHARDS } from "./ci-scope.mjs";
+import { versionOnlyPackageJson } from "./ci-version-bump.mjs";
 
 const RELEASE_EVENTS = new Set(["push", "merge_group", ...FULL_LANE_EVENTS]);
 /** Every platform's every shard, by job name. */

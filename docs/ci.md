@@ -24,7 +24,7 @@ too) into areas, and runs only the jobs some area can affect:
 | web | the rest of `src/`, `public/`, the root `*-preview.html` pages | the build, the renderer tests (every `src/`, `scripts/` and `electron/` test, the `*.ui.e2e` journeys, and the tests elsewhere that load or read a renderer file, `RENDERER_TESTS_ELSEWHERE`) in two Linux shards with the Electron node tests, the renderer smoke |
 | web shared | `src/locales/en.json`, `src/locales/index.ts`, `src/testing/all-locales.ts` | the build, the eight Linux shards, the renderer smoke |
 | script tests | `scripts/**/*.test.*` | the Linux tests (and Windows', see Windows), and a job that runs the changed test itself (`JOB_TESTS`: the renderer smoke, browser identity) |
-| CI selection | `scripts/ci-scope.mjs`, `scripts/ci-import-graph.mjs`, `scripts/ci-linux-lanes.mjs` | the Linux tests, and Windows only for a changed line of `ci-scope.mjs`'s code (Windows below); `static` runs their own tests |
+| CI selection | `scripts/ci-scope.mjs`, `scripts/ci-import-graph.mjs`, `scripts/ci-linux-lanes.mjs`, `scripts/ci-version-bump.mjs` | the Linux tests, and Windows only for a changed line of `ci-scope.mjs`'s code (Windows below); `static` runs their own tests |
 | server | `server/`, `shared/`, `enterprise/`, `companion/`, `evals/`, `skills/`, `deploy/`, the composio broker, the Dockerfile, and the renderer files the server or a smoke loads | the build, the Linux tests the change reaches (Affected tests below; Windows', see Windows), packaged server, open-source edition, the macOS smokes; behavior evals, browser identity and the browser driver only when the change touches a file their tests load (below) |
 | Windows computer control | the `electron/` modules that start computer control and lend a PC's screen: `cua`, `cua-failure`, `cua-connection`, `capabilities`, `screen-status`, `shared-cua-connection`, `shared-computer-access`, `lent-screen-tools`, `lent-screen-failures`, `paced-typing` | the same as desktop, and Windows CUA |
 | desktop | the rest of `electron/`, `build/`, `electron-builder.yml`, `index.html` | the same as server, and the Linux package and the renderer smoke |
@@ -114,10 +114,15 @@ lane, which only an emergency `ship_without_ci` release skips.
 - A push to main is scoped by its own commits (`before..after`): docs only
   (root Markdown, Markdown under `docs/`, `.github/FUNDING.yml`), or a
   `package.json` change that only bumps `"version"` (the release bump), skips
-  the runtime jobs. It does so only when the commit before the push has a green
-  CI run of its own. Main's waiting run is replaced by each push, so without
-  that check a replaced run's code would never be tested. Every other push runs
-  the main lane.
+  the runtime jobs. A push that changes only the renderer, translations, docs,
+  announcements, the relay or another workflow (`NARROW_ON_MAIN`) runs what a
+  pull request runs for those areas, with every one of its Linux tests and no
+  Windows job: none of the jobs it leaves out can see the change. From December
+  12 to 24 2026 that was 132 of 743 merges. Both happen only when the commit
+  before the push has a CI run of its own that was not cancelled; that run
+  answers for its changes, whether it is red, green or still waiting. Every
+  other push runs the main lane, and the nightly run tests the result on every
+  platform.
 - A push to main runs the control-plane job, and so the composio broker deploy
   after it, only when its own commits change what they read (`deployReach`):
   a file under `cloudflare/`, a file the broker or the control plane loads
