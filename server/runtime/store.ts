@@ -226,6 +226,11 @@ function readEvent(row: Row): AssignmentEvent {
   return event;
 }
 
+/** removeTempDir (server/testing/cleanup.ts) closes the ones a test left open: a closed coordinator keeps its store for
+ * turns that end late, and Windows will not remove a folder holding an open database. */
+const openInTests = process.env.VITEST === undefined ? undefined
+  : ((globalThis as { ombRuntimeStores?: Map<string, DatabaseSync> }).ombRuntimeStores ??= new Map());
+
 export function openRuntimeStore(path: string): RuntimeStore {
   const memory = path === ":memory:";
   if (!memory) {
@@ -238,6 +243,7 @@ export function openRuntimeStore(path: string): RuntimeStore {
   }
   const db = new DatabaseSync(path);
   if (!memory) {
+    openInTests?.set(path, db);
     db.exec("PRAGMA busy_timeout = 5000");
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA synchronous = NORMAL");

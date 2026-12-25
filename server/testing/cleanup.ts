@@ -1,7 +1,7 @@
 // Teardown primitives for suites that spawn a real process against a throwaway home.
 import type { ChildProcess } from "node:child_process";
 import { chmodSync, lstatSync, readdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 export interface WaitForExitOptions {
   /** Sent immediately. Omit for a child the caller has already signalled. */
@@ -47,6 +47,7 @@ export function waitForExit(
 /** A just-killed child lets go of its files a beat later, and rmSync's maxRetries misses EACCES/EPERM on
  * the directory itself: retry briefly, then warn and leave it. */
 export async function removeTempDir(dir: string): Promise<void> {
+  closeRuntimeStores(dir);
   let lastError: unknown;
   for (let i = 0; i < 20; i++) {
     try {
@@ -63,6 +64,16 @@ export async function removeTempDir(dir: string): Promise<void> {
   // Written straight to stderr: a caller that does not wait for this gets here after its test file has ended, and a
   // console line then fails the whole run as an unhandled error.
   process.stderr.write(`test cleanup could not remove ${dir}: ${lastError instanceof Error ? lastError.message : String(lastError)}\n`);
+}
+
+/** The runtime stores (server/runtime/store.ts) this test file opened in `dir`. */
+function closeRuntimeStores(dir: string): void {
+  const stores = (globalThis as { ombRuntimeStores?: Map<string, { isOpen: boolean; close(): void }> }).ombRuntimeStores;
+  for (const [path, db] of stores ?? []) {
+    if (!path.startsWith(dir + sep)) continue;
+    stores!.delete(path);
+    if (db.isOpen) db.close();
+  }
 }
 
 function openFolders(dir: string): void {
