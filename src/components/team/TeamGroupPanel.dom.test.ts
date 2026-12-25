@@ -129,6 +129,17 @@ it("keeps the team's own group as the server made it, even for an admin", async 
   expect(q("[data-edit], [data-group-add], [data-group-more], button[aria-label^='Remove']")).toBeNull();
   expect(q("[data-group-answers]")).not.toBeNull();
 });
+it("lists the bots the chat names, without a Chief nobody wrote to, but counts it for who can read", async () => {
+  bots.push(bot("Seedling", { chiefOfStaff: true }), bot("Audit", { onlyPeopleAdded: true }));
+  const listed = () => [...document.querySelectorAll<HTMLElement>("[data-group-bot]")].map((one) => one.dataset.groupBot);
+  await draw(room({ memberIds: ["Seedling", "Audit"] }));
+  expect(listed()).toEqual(["Audit"]);
+  expect(q('button[aria-label="Remove Audit"]'), "the last one shown stays").toBeNull();
+  expect(q("[data-group-readers]").textContent).toBe("Everyone in Acme can read this group chat.");
+  await draw(room({ memberIds: ["Seedling", "Audit"], defaultResponder: { kind: "member", botId: "Seedling" } }));
+  expect(listed(), "it answers here").toEqual(["Seedling", "Audit"]);
+  bots.splice(-2);
+});
 it("names no narrower audience when a bot of the group is not known here", async () => {
   await draw(room({ memberIds: ["Scout", "elsewhere"] }));
   expect(q("[data-group-readers]").textContent).toBe("Everyone in Acme can read this group chat.");
