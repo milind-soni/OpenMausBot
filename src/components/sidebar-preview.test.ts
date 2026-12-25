@@ -91,6 +91,14 @@ describe("sidebar previews", () => {
     expect(line()).toBe("");
   });
 
+  it("shows a teammate's list that a bot stopped for an answer in a group, not work that rests on one person", () => {
+    const line = (task: object, viewer: string | null = "p_bob") => groupPreview({ id: "g", threadId: "g1", name: "Launch", memberIds: [bot.id], messages: [], said: { text: "Go", at: 1, id: "p_ann", name: "Ann" },
+      tasks: [{ threadId: "t1", title: "t1", createdAt: 1, activity: "waiting-on-you", ...task }] } as unknown as Group, [bot], [], false, viewer);
+    expect(line({ working: true, busyBotId: bot.id })).toBe("Waiting for you…");
+    expect(line({ working: false, busyBotId: null })).toBe("Ann: Go");
+    expect(line({ working: true, busyBotId: bot.id }, null)).not.toBe("Waiting for you…");
+  });
+
   it("says nothing under a room nobody has written in", () => {
     expect(groupPreview({ id: "g", name: "Corporate", memberIds: ["ada"], messages: [] } as unknown as Group, [bot], [], false)).toBe("");
   });

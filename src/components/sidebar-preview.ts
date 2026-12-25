@@ -13,7 +13,7 @@ import { sidebarConnectorPreview, sidebarGoalRunPreview } from "@/lib/sidebar-la
 import { citationPreviewText } from "@/lib/citations";
 import { plainPreviewText } from "@/lib/plain-preview";
 import { isClientCancellation, isStoppedTurnName } from "../../shared/client-cancel";
-import { roomWorkingPreview } from "@/lib/room-threads";
+import { roomThreadWorking, roomWorkingPreview } from "@/lib/room-threads";
 import { localizedCard } from "@/lib/widget-text";
 import { widgetToText } from "../../shared/widget-text";
 import { isSavedToThreadLine } from "@/lib/activity-text";
@@ -110,8 +110,13 @@ function saidPreview(said: Group["said"], bots: readonly Bot[], viewer: string):
   return `${name}: ${text}`;
 }
 
+/** Whether a bot in the group has stopped for an answer. Work that rests on one person has no bot at it, and does not count. */
+export const groupWaits = (group: Group): boolean =>
+  group.tasks?.some((task) => task.activity === "waiting-on-you" && roomThreadWorking(group, task.threadId)) ?? false;
+
 /** `viewer`: whose list this is on a team, where a group is one line of news. */
 export function groupPreview(group: Group, bots: Bot[], instances: InstanceInfo[], advanced: boolean, viewer: string | null = null): string {
+  if (viewer !== null && groupWaits(group)) return t("sidebar.preview.waiting");
   const working = roomWorkingPreview(group, (botId) => bots.find((b) => b.id === botId)?.name);
   if (working) return working;
   if (group.working) return t("sidebar.preview.teamWorking");
