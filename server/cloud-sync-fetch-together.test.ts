@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -103,6 +103,15 @@ it("reads no file that is too large to give", async () => {
   disk.opened = (file) => read.push(basename(file));
   await ask(sync, [{ path: "large.bin", sha256: sha(over) }, ...Array.from({ length: 5 }, (_, n) => ({ path: `quarter${n}.md`, sha256: sha(quarter) })), { path: "small.md", sha256: sha("s") }]);
   expect(read).toEqual(["quarter0.md", "quarter1.md", "quarter2.md", "quarter3.md"]);
+});
+
+it("reads no more than its bounds of files that are no longer what was asked for", async () => {
+  const sync = service();
+  for (let n = 0; n < 6; n++) make(`${n}.md`, "q".repeat(TOGETHER_BYTES / 4));
+  const read: string[] = [];
+  disk.opened = (file) => read.push(basename(file));
+  expect(texts(await ask(sync, Array.from({ length: 6 }, (_, n) => ({ path: `${n}.md`, sha256: sha("as listed") }))))).toEqual(Array(6).fill(null));
+  expect(read).toEqual(["0.md", "1.md", "2.md", "3.md"]);
 });
 
 it("gives nothing more of a folder that stops being shared, or goes away, meanwhile", async () => {
@@ -259,6 +268,40 @@ it("falls back to today's calls when the request is refused, not understood, cut
   for (let n = 0; n < 5; n++) make(`later/${n}.md`, `later file ${n}`);
   expect(await c.pass()).toEqual(fine);
   expect(counted(c.calls)).toEqual({ "GET files": 1, "GET sync": 1, "POST fetch-together": 1 });
+});
+
+it.each([10, TOGETHER_FILES + 10])("fetches the %i files a refused request leaves two at a time, never more", async (files) => {
+  const c = await cloud();
+  for (let n = 0; n < files; n++) make(`${n}.md`, `file ${n}`);
+  let now = 0, most = 0;
+  c.intercept(async (url, init) => {
+    if (isTogether(url)) return new Response("no such route", { status: 404 });
+    if (!url.includes("/file?")) return fetch(url, init);
+    most = Math.max(most, ++now);
+    try {
+      const whole = await fetch(url, init);
+      return new Response(await whole.arrayBuffer(), { status: whole.status, headers: whole.headers });
+    } finally { now--; }
+  });
+  expect(await c.pass()).toEqual(fine);
+  expect(c.names()).toHaveLength(files);
+  expect(most).toBe(2);
+});
+
+it("leaves no half-written file behind when this computer can't write one", async () => {
+  const c = await cloud();
+  for (const path of ["a.md", "b.md"]) make(path, `file ${path}`);
+  const write = fs.promises.writeFile;
+  vi.spyOn(fs.promises, "writeFile").mockImplementation(async (file, content, options) => {
+    if (!String(file).includes("b.md")) return write(file, content, options);
+    await write(file, "half", options);
+    throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+  });
+  await c.pass();
+  expect(c.names()).toEqual(["a.md"]);
+  vi.restoreAllMocks();
+  expect(await c.pass()).toEqual(fine);
+  expect(c.read("b.md")).toBe("file b.md");
 });
 
 it.each(["the app stays open", "the app is restarted"])("a connection lost mid-answer keeps what had arrived whole, and the next pass asks only for the rest: %s", async (then) => {

@@ -138,8 +138,8 @@ export async function fetchOutputs({ client, state, folder, local, platform = pr
     result.done++;
   });
   const room = client.fetchesTogether() && downloads.length > 1 ? freeBytes(local) - RESERVE_BYTES : 0;
-  await inPool(groupTogether(downloads.sort(smallestFirst), room), CONCURRENCY, async ({ together, files }) => {
-    const alone = new Set(files);
+  const alone = new Set(downloads.sort(smallestFirst));
+  await inPool(groupTogether(downloads, room), CONCURRENCY, async ({ together, files }) => {
     // A single file gains nothing from the shared request, and on its own a later pass resumes it.
     if (together && files.length > 1 && files.reduce((bytes, { size }) => bytes + size, RESERVE_BYTES) < freeBytes(local)) {
       for await (const { file, content } of client.downloadTogether(folder.id, files)) {
@@ -147,8 +147,8 @@ export async function fetchOutputs({ client, state, folder, local, platform = pr
         await land(file, content);
       }
     }
-    for (const file of alone) await land(file);
   });
+  await inPool([...alone], CONCURRENCY, (file) => land(file));
   result.status = result.waitingBytes ? "waiting" : result.problem ? "problem" : result.done < result.files ? "copying" : "synced";
   return result;
 }
@@ -197,7 +197,7 @@ async function receive(ctx, { path: wire, sha256, size, replace, beside }, conte
   fs.mkdirSync(path.dirname(target), { recursive: true });
   const tag = createHash("sha256").update(`${folder.id}\n${wire}`).digest("hex").slice(0, 8);
   const temporary = path.join(path.dirname(target), `.${path.basename(target).slice(0, 180)}${TEMP_TAG}${tag}`);
-  if (content) await fs.promises.writeFile(temporary, content, { mode: 0o600 });
+  if (content) await fs.promises.writeFile(temporary, content, { mode: 0o600 }).catch((error) => { fs.rmSync(temporary, { force: true }); throw error; });
   const sent = content ? { sha256 } : await client.download(folder.id, wire, temporary, size);
   const got = await sha256File(temporary);
   if (got !== (sent.sha256 ?? sha256)) { fs.rmSync(temporary, { force: true }); throw new Error("The download was damaged; it will be fetched again."); }

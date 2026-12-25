@@ -284,9 +284,9 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
           const folder = folderOf(id);
           fileOf(folder, wanted?.path);
           bytes = await store.content(folder, wanted?.path as string, most);
+          left -= bytes?.length ?? 0;
           if (bytes && createHash("sha256").update(bytes).digest("hex") !== wanted?.sha256) bytes = null;
         } catch {}
-        left -= bytes?.length ?? 0;
         found.push(bytes);
       }
       return found;
