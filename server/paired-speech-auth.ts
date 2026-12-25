@@ -1,5 +1,4 @@
 import type { IncomingMessage } from "node:http";
-import { isNativeConsentRoute, isSpeechRegistration } from "../companion/src/routes.ts";
 import { headerValue, secureTokenMatch } from "./request-credentials.ts";
 import type { SessionRecord } from "./sessions.ts";
 
@@ -14,14 +13,12 @@ export function pairedSpeechHost(req: IncomingMessage, proof?: string) {
 }
 
 export function pairedSpeechCredentials(
-  req: IncomingMessage, method: string, path: string, via: string, session: SessionRecord, proof?: string,
+  req: IncomingMessage, route: "registration" | "consent" | null, via: string, session: SessionRecord, proof?: string,
 ): { speechDevice?: string; speechHost?: string } | null {
-  if (headerValue(req.headers.host) !== "companion-relay.invalid") return {};
-  const registration = isSpeechRegistration(method, path);
-  if (!registration && !isNativeConsentRoute(method, path)) return {};
+  if (!route || headerValue(req.headers.host) !== "companion-relay.invalid") return {};
   const speechDevice = headerValue(req.headers["x-openmausbot-companion-device"]);
   if (via !== "bearer" || !speechDevice || !/^[\w-]{1,128}$/.test(speechDevice)) return null;
-  if (!registration) return verifiedRelay(req, proof) ? { speechDevice } : null;
+  if (route === "consent") return verifiedRelay(req, proof) ? { speechDevice } : null;
   const speechHost = pairedSpeechHost(req, proof);
   return speechHost && session.email && !session.installation ? { speechDevice, speechHost } : null;
 }
