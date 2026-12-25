@@ -2,6 +2,8 @@
 
 Use the TypeScript SDK to add an assistant or approval flow inside an app your customers already use. Your team builds the buttons and connects the business data. OpenMausBot (OMB) keeps the conversation, tracks each step and records approvals. A worker you run calls the tools you allow. For a single question and reply, start with the [Bot API](bot-api.md).
 
+**Setting up your own server for the first time?** Follow [Set up the MausBot SDK](https://docs.openmausbot.com/docs/self-hosting/sdk-setup): it ends with a bot that answers your backend.
+
 **Self-hosting?** Start with [evaluation, licensing and launch](platform-onboarding.md). To build a **Create bot** form, connect apps, delegate to a second bot or run browser and VM tasks, see the [operator guide](platform-operators.md).
 
 ## What the user sees
@@ -45,10 +47,10 @@ Run `pnpm demo:platform` for [chat and a two-step support workflow](../examples/
 
 See [admin setup and subscriptions](platform-admin.md) for who manages access and usage.
 
-Install the [SDK release candidate](https://github.com/milind-soni/OpenMausBot/releases/tag/mausbot-sdk-v0.2.0-rc.3) in your backend with Node 22 or later. Run the matching OMB server on Node 24.
+Install the SDK in your backend with Node 22 or later. It is a release candidate: add `--save-exact` to stay on one version. Run the OMB server on Node 24.
 
 ```sh
-npm install https://github.com/milind-soni/OpenMausBot/releases/download/mausbot-sdk-v0.2.0-rc.3/mausbot-sdk-0.2.0-rc.3.tgz
+npm install @mausbot/sdk
 ```
 
 For a local build, run `npm pack ./packages/mausbot-sdk` from the checkout and install the resulting tarball. See the [HTTP and SDK reference](../packages/mausbot-sdk/README.md).
@@ -58,7 +60,7 @@ For a local build, run `npm pack ./packages/mausbot-sdk` from the checkout and i
 1. Give each tenant a fresh, dedicated bot. Use separate workspaces for independent companies with separate administrators, storage or residency requirements. Bots in a workspace share operators, host resources and a database. Everyone who can prompt a given bot may learn its instructions and memory.
 2. Enable [Bot API](bot-api.md#turning-it-on) with a confined engine and **Acts as me** off. As an admin on the trusted app origin, send `POST /api/bots/<botId>/bot-api/platform` with JSON `{"action":"enable","tenant":"north"}`. Tenant IDs are case sensitive and use 1–96 letters, digits, underscores or hyphens. Use opaque IDs. One tenant is free; more need a licence ([details](platform-operations.md#tenants-and-the-licence)).
 3. Save `id` as the installation ID and `endpoint` as its URL. Deliver the one-time `key` to your backend and `workerKey` only to that tenant’s worker via your secret manager. Give `monitorKey` only to your monitoring service. Enabling the tenant invalidates the previous Bot API key and blocks the regular Bot API endpoint. The binding survives disabling and reenabling on the same journal; reenabling a tenant's last installation needs a free place ([details](platform-operations.md#tenants-and-the-licence)).
-4. Route only `/hooks/platform/v1/<botId>/*` to the receiver over HTTPS, preserving authorization and `X-OMB-Tenant`. Allow requests lasting over 20 seconds. Use one OMB writer per persistent workspace. The installation route, `POST /api/bots/<botId>/bot-api/platform`, answers only requests made directly on the server's own machine. Through a proxy, a socket or from another machine it answers 403 `admin_origin_required`, unless `OMB_PLATFORM_ADMIN_ORIGIN` names the origin the request arrives on (for example `https://omb-admin.internal` behind a proxy of your own; the server compares it with the forwarded Host, so your public proxy must not serve that host). The repository's Caddyfiles also refuse it. On a server made by the installer, from the next release, run the installation calls with `sudo /opt/openmausbot/openmausbot platform …`, or set `OMB_PLATFORM_ADMIN_ORIGIN=http://127.0.0.1:PORT`, the only form the installer serves, which it answers on the server's loopback only ([details](platform-operators.md#on-the-server-itself)). The other operator calls use the ordinary app API: they answer wherever the main server is reachable, guarded only by the admin token, which behind `deploy/Caddyfile` or on a hosted Cloud is the public app origin. Keep the admin token on trusted infrastructure.
+4. Route only `/hooks/platform/v1/<botId>/*` to the receiver over HTTPS, preserving authorization and `X-OMB-Tenant`. Allow requests lasting over 20 seconds. Use one OMB writer per persistent workspace. The installation route, `POST /api/bots/<botId>/bot-api/platform`, answers only requests made directly on the server's own machine. Through a proxy, a socket or from another machine it answers 403 `admin_origin_required`, unless `OMB_PLATFORM_ADMIN_ORIGIN` names the origin the request arrives on (for example `https://omb-admin.internal` behind a proxy of your own; the server compares it with the forwarded Host, so your public proxy must not serve that host). The repository's Caddyfiles also refuse it. On a server made by the installer, from version 0.1.217, run the installation calls with `sudo /opt/openmausbot/openmausbot platform …`, or set `OMB_PLATFORM_ADMIN_ORIGIN=http://127.0.0.1:PORT`, the only form the installer serves, which it answers on the server's loopback only ([details](platform-operators.md#on-the-server-itself)). The other operator calls use the ordinary app API: they answer wherever the main server is reachable, guarded only by the admin token, which behind `deploy/Caddyfile` or on a hosted Cloud is the public app origin. Keep the admin token on trusted infrastructure.
 
 ## Add chat to a record
 
