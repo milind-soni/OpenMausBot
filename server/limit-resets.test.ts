@@ -753,6 +753,16 @@ describe("LimitResetClock and the turns that follow a refusal", () => {
     expect(instance.blockedUntil("opencodeGo", "opencode-go/beam-contributor"), "a refusal of the whole account still holds it").toBe(NOW + 2 * HOUR);
   });
 
+  it("sends a conversation back to a free Go model once usage shows room", () => {
+    const goAccounts = [{ id: "opencodeGo", name: "OpenCode", driver: "opencode" as const, environment: {} }];
+    const instance = new LimitResetClock({ accounts: () => goAccounts, now: () => NOW, freeOfPlanLimit: () => true });
+    instance.noteUsage(report(row("opencodeGo", "opencode", parseOpenCodeUsage({ usage: {
+      rolling: { percent: 5, resetsAt: iso(NOW + 4 * HOUR) },
+      weekly: { percent: 60, resetsAt: iso(NOW + 5 * 24 * HOUR) },
+    } }))));
+    expect(instance.roomSince("opencodeGo", "opencode-go/beam-contributor", NOW - HOUR)).toBe(true);
+  });
+
   it("still holds every model of an engine other than OpenCode at a full window", () => {
     const instance = new LimitResetClock({ accounts: () => accounts, now: () => NOW });
     instance.noteUsage(report(claude([100, NOW + 2 * HOUR], [40, NOW + 3 * 24 * HOUR])));

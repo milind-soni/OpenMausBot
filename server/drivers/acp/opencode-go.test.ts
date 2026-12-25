@@ -634,6 +634,8 @@ describe("OpenCode catalog", () => {
     expect(isFreeOfGoLimit("opencode-go/beam-contributor")).toBe(true);
     expect(isFreeOfGoLimit("opencode-go/glm-5.3")).toBe(false);
     expect(openCodeLimitFacts("GoUsageLimitError", "opencode-go/glm-5.3", priced).limitModels).toContain("opencode-go/beam-contributor");
+    expect(openCodeLimitFacts("GoUsageLimitError", "opencode-go/glm-5.3", undefined, priced).limitModels, "while the list is read again")
+      .toContain("opencode-go/beam-contributor");
   });
 
   // A usage limit on one provider's key holds that provider's models: Zen, OpenRouter and the other providers the

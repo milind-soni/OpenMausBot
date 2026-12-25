@@ -862,7 +862,7 @@ const support = (
     },
     classifyError: classifyOpenCodeError,
     promptUnreachedModel: openCodePromptUnreachedModel,
-    freeOfPlanLimit: (model) => isFreeOfGoLimit(model, priceCatalog),
+    freeOfPlanLimit: (model) => isFreeOfGoLimit(model, priceCatalog ?? currentCache()?.lastSuccessfulCatalog),
     limitFacts: (text, model) => openCodeLimitFacts(text, model, priceCatalog, currentCache()?.lastSuccessfulCatalog),
     describeAccountError: describeOpenCodeAccountError,
     modelConfigMtimeMs: openCodeConfigMtimeMs,
@@ -925,9 +925,10 @@ export function openCodeLimitFacts(
       : failing?.includes("/") ? failing.slice(0, failing.indexOf("/")) : "";
     if (!provider) return { limit: "engine" };
     const prefix = `${provider}/`;
-    const listed = (catalog ?? lastSuccessful)?.options.map((option) => option.id) ?? [];
-    const paid = provider === "opencode-go" ? ((catalog && catalogPrices.get(catalog)?.paid) ?? []) : [];
-    const shared = provider === "opencode-go" ? listed.filter((id) => !isFreeOfGoLimit(id, catalog)) : listed;
+    const known = catalog ?? lastSuccessful;
+    const listed = known?.options.map((option) => option.id) ?? [];
+    const paid = provider === "opencode-go" ? ((known && catalogPrices.get(known)?.paid) ?? []) : [];
+    const shared = provider === "opencode-go" ? listed.filter((id) => !isFreeOfGoLimit(id, known)) : listed;
     const models = [...new Set([failing ?? "", ...paid, ...shared].filter((id) => id.startsWith(prefix)))];
     // No model of the named provider is known to hold: the account is held rather than a wrong model guessed.
     return models.length ? { limit: "model", limitModels: models } : { limit: "engine" };
