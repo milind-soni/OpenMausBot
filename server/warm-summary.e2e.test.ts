@@ -11,7 +11,7 @@ import { request } from "../scripts/mcp-server.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { readRegistry } from "./testing/registry.ts";
 
-const COMPACT_MS = 6_000;
+const COMPACT_MS = 4_000;
 
 async function fixture(env: NodeJS.ProcessEnv, test: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
   const f = await setup(env);
@@ -49,7 +49,12 @@ async function setup(extra: NodeJS.ProcessEnv) {
     const lastPrompt = () => readFileSync(prompts, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).at(-1);
     const lastLaunch = () => JSON.parse(readFileSync(session.fixtureDumpPath, "utf8")).argv as string[];
     const compactDump = () => existsSync(env.FAKE_CLAUDE_COMPACT_DUMP) ? JSON.parse(readFileSync(env.FAKE_CLAUDE_COMPACT_DUMP, "utf8")) : null;
-    return { session, bot, thread, task, send, messages, lastPrompt, lastLaunch, compactDump, cli,
+    /** Returns once a summary's fork has begun to write it. */
+    const summaryBegun = async () => {
+      await expect.poll(compactDump, { timeout: 20_000 }).not.toBeNull();
+      return compactDump();
+    };
+    return { session, bot, thread, task, send, messages, lastPrompt, lastLaunch, compactDump, summaryBegun, cli,
       close: async () => { try { await session.close(); } finally { await removeTempDir(scratch); } } };
   } catch (error) {
     await session.close();
@@ -59,6 +64,7 @@ async function setup(extra: NodeJS.ProcessEnv) {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const words = (prompt: any) => JSON.stringify(prompt);
 /** Each run's times to the next reply, kept with the fixtures' other evidence. */
 const record = (entry: Record<string, unknown>) => {
@@ -69,7 +75,8 @@ const record = (entry: Record<string, unknown>) => {
 
 it("before: the next turn waits for Claude Code to summarize a conversation past its point", () => fixture({ OMB_WARM_SUMMARY: "0" }, async (f) => {
   for (const text of ["MSG-1 build the landing page", "MSG-2 make the title bold", "MSG-3 and the subtitle"]) await f.send(text);
-  await sleep(COMPACT_MS + 3_000);
+  // Idle long enough for a summary to have begun, many times over.
+  await sleep(2_000);
   const before = await f.send("MSG-4 what changed?");
   record({ case: "before", nextReplyMs: before });
   expect(before).toBeGreaterThanOrEqual(COMPACT_MS);
@@ -79,7 +86,7 @@ it("before: the next turn waits for Claude Code to summarize a conversation past
 it("after: the conversation is summarized while idle, so the next turn starts small and fast and keeps the last messages word for word", () => fixture({}, async (f) => {
   for (const text of ["MSG-1 build the landing page", "MSG-2 make the title bold", "MSG-3 and the subtitle"]) await f.send(text);
   const before = f.task().resumeCursors.claude;
-  await sleep(COMPACT_MS + 3_000);
+  await expect.poll(() => f.task().resumeCursors.claude, { timeout: COMPACT_MS + 20_000 }).not.toBe(before);
   // The summary ran on a fork of the conversation's session, with Claude Code's own /compact.
   const dump = f.compactDump();
   expect(dump.prompt).toMatch(/^\/compact Keep the person's latest requests/);
@@ -87,12 +94,11 @@ it("after: the conversation is summarized while idle, so the next turn starts sm
   expect(dump.argv).toContain("--fork-session");
   expect(dump.argv).not.toContain("--no-session-persistence");
   const fork = f.task().resumeCursors.claude;
-  expect(fork).not.toBe(before);
   expect((await f.messages()).some((m) => m.kind === "activity" && /summarized this conversation while it was idle; the latest messages carry on word for word/.test(m.tool?.name))).toBe(true);
 
   const after = await f.send("MSG-4 what changed?");
   record({ case: "after", nextReplyMs: after });
-  expect(after).toBeLessThan(COMPACT_MS / 2);
+  expect(after).toBeLessThan(COMPACT_MS - 1_000);
   const launch = f.lastLaunch();
   expect(launch[launch.indexOf("--resume") + 1]).toBe(fork);
   // The person's last two messages and the replies since went word for word; the first went into the summary.
@@ -105,10 +111,10 @@ it("after: the conversation is summarized while idle, so the next turn starts sm
 
 it("a message sent while the summary it needs is being written waits for it rather than starting a second one", () => fixture({}, async (f) => {
   for (const text of ["MSG-1 build the landing page", "MSG-2 make the title bold", "MSG-3 and the subtitle"]) await f.send(text);
-  await sleep(1_000);
+  await f.summaryBegun();
   const waited = await f.send("MSG-4 what changed?");
   record({ case: "sent during the summary it needs", nextReplyMs: waited });
-  // It waited out the rest of the summary (about 5 s), not a whole second compaction on top (11 s or more).
+  // It waited out the rest of the summary (about 4 s), not a whole second compaction on top (8 s or so).
   expect(waited).toBeLessThan(COMPACT_MS + 3_000);
   const launch = f.lastLaunch();
   expect(launch[launch.indexOf("--resume") + 1]).toBe(f.task().resumeCursors.claude);
@@ -127,7 +133,7 @@ it("a summary that fails while a turn waits for it lets the turn run on its own 
 }, async (f) => {
   for (const text of ["MSG-1 build the landing page", "MSG-2 make the title bold", "MSG-3 and the subtitle"]) await f.send(text);
   const session = f.task().resumeCursors.claude;
-  await sleep(1_000);
+  await f.summaryBegun();
   const waited = await f.send("MSG-4 what changed?");
   record({ case: "sent during a summary that failed", nextReplyMs: waited });
   expect(waited).toBeLessThan(COMPACT_MS + 3_000);
@@ -141,14 +147,15 @@ it("a summary that fails while a turn waits for it lets the turn run on its own 
 
 it("Stop ends a turn that waits for a summary, and the next message is answered", () => fixture({ FAKE_CLAUDE_AUTOCOMPACT_AT: "900000" }, async (f) => {
   for (const text of ["MSG-1 build the landing page", "MSG-2 make the title bold", "MSG-3 and the subtitle"]) await f.send(text);
-  await sleep(1_000);
+  await f.summaryBegun();
   await f.cli("send", "--bot", f.bot.id, "--task", f.thread, "--text", "MSG-4 what changed?");
-  await sleep(1_000);
+  // The line a turn puts in the chat as it begins to wait.
+  await expect.poll(async () => (await f.messages()).some((m) => m.kind === "activity" && m.tool?.name === "context compaction started (auto)"), { timeout: 20_000 }).toBe(true);
   const stopped = performance.now();
   await f.cli("interrupt", "--bot", f.bot.id, "--task", f.thread);
   expect((await f.cli("wait", "--bot", f.bot.id, "--task", f.thread, "--timeout", "30")).status).toBe("settled");
-  // Well before the summary (about 6 s) would have finished.
-  expect(performance.now() - stopped).toBeLessThan(COMPACT_MS - 2_500);
+  // Well before the summary (about 4 s) would have finished.
+  expect(performance.now() - stopped).toBeLessThan(COMPACT_MS - 1_000);
   expect(words(f.lastPrompt())).not.toContain("MSG-4 what changed?");
   const next = await f.send("MSG-5 carry on");
   expect(next).toBeLessThan(COMPACT_MS + 3_000);
@@ -158,15 +165,16 @@ it("Stop ends a turn that waits for a summary, and the next message is answered"
 it("a message sent during a summary the turn did not need is never held up by it", () => fixture({ FAKE_CLAUDE_CONTEXT_GROWTH: "100000:10000" }, async (f) => {
   for (const text of ["MSG-1 build the landing page", "MSG-2 make the title bold", "MSG-3 and the subtitle"]) await f.send(text);
   const session = f.task().resumeCursors.claude;
-  // 1/100 of 3 minutes: the summary starts after 1.8 s and runs for 6 s.
-  await sleep(3_000);
-  expect(f.compactDump()).not.toBeNull();
+  // 1/100 of 3 minutes: the summary starts after 1.8 s and runs for 4 s.
+  const fork = await f.summaryBegun();
   const overtook = await f.send("MSG-4 what changed?");
   record({ case: "sent during a summary it did not need", nextReplyMs: overtook });
-  // Held up, it would have waited out the rest of the summary (about 5 s).
+  // Held up, it would have waited out the rest of the summary (about 4 s).
   expect(overtook).toBeLessThan(3_000);
-  await sleep(COMPACT_MS);
-  // The abandoned fork never replaced the session the turn ran on.
+  // The abandoned fork never replaced the session the turn ran on: its process is gone and its end is logged, so nothing
+  // of it is still to come.
+  await expect.poll(() => alive(fork.pid), { timeout: COMPACT_MS + 20_000 }).toBe(false);
+  await expect.poll(() => readFileSync(f.session.info.logPath, "utf8"), { timeout: 20_000 }).toContain(`warm summary ${f.thread}: abandoned`);
   expect(f.task().resumeCursors.claude).toBe(session);
   expect((await f.messages()).some((m) => m.kind === "activity" && /while it was idle/.test(m.tool?.name ?? ""))).toBe(false);
 }), 120_000);
