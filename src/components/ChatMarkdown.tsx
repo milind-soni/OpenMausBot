@@ -739,7 +739,7 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
   }
   const github = githubRefFromProps(props, href);
   const Icon = github ? GITHUB_REF_ICONS[github.kind] : null;
-  return (
+  return withConnect(href, (
     <LinkHoverCard href={href} github={github}>
       {(hoverAnchor) => { const anchor = withPageOpen(href, openPage, linkMenu.onContextMenu ? { ...hoverAnchor, onContextMenu: linkMenu.onContextMenu } : hoverAnchor); return <>{linkMenu.menu}{Icon ? (
         <a {...anchor} href={href} target="_blank" rel="noreferrer" dir="ltr" title={href} data-github-ref={github!.kind} className={GITHUB_REF_CLASS}>
@@ -752,7 +752,7 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
         </a>
       )}</>; }}
     </LinkHoverCard>
-  );
+  ));
 }
 
 const MARKDOWN_COMPONENTS: Components = {
@@ -770,7 +770,7 @@ const MARKDOWN_COMPONENTS: Components = {
     const { node: _node, children, ...rest } = props;
     return <span {...rest}>{children}</span>;
   },
-  a: withConnect(MarkdownLink),
+  a: MarkdownLink,
   table({ node, children }: BlockProps) {
     return <MarkdownTable direction={blockDirection(node)}>{children}</MarkdownTable>;
   },

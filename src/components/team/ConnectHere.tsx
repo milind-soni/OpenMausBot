@@ -1,4 +1,4 @@
-import { useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
 
 import { useSignIns } from "@/hooks/use-sign-ins";
@@ -13,11 +13,8 @@ const KEY = "here";
 
 const TEAM_PAGE = /\/team\/[^/?#]+(?:\/apps)?$/;
 
-/** A message's links, with the page where a bot sends this person to connect their own account as a Connect button. */
-export const withConnect = <Props extends { href?: string }>(Link: ComponentType<Props>) => function ChatLink(props: Props) {
-  const link = <Link {...props} />;
-  return props.href && TEAM_PAGE.test(props.href) ? <ConnectLink href={props.href}>{link}</ConnectLink> : link;
-};
+/** A message's link; one to the page where a bot sends this person to connect their own account is a Connect button. */
+export const withConnect = (href: string, link: ReactNode): ReactNode => (TEAM_PAGE.test(href) ? <ConnectLink href={href}>{link}</ConnectLink> : link);
 
 function ConnectLink({ href, children }: { href: string; children: ReactNode }) {
   const shell = useTeamShell();
