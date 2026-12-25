@@ -320,7 +320,7 @@ describe("Allow on the card, in a conversation whose waiting state follows its o
 
   function conversation({ stopped = false, rejects = false } = {}) {
     const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
-    createPersonWaits({ store, notify: () => {}, threadsWithCards: () => [] });
+    createPersonWaits({ store, notify: () => {}, cardsSince: () => new Map() });
     const bot = store.createBot({ name: "Postmeister" });
     const thread = bot.threadId;
     const request = store.appendMessage(thread, { role: "user", kind: "text", text: "Save it into my folder" });
