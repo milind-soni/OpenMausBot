@@ -22,7 +22,7 @@ const { setTeamPeople } = await import("@/state/team-people");
 const { approvalRow, inboxView, messageRow, questionRow } = await import("@/testing/inbox-fixture");
 const { setTeamWork } = await import("../team/work-store");
 const { asMessage } = await import("./inbox-answer");
-const { InboxCardSlot, InboxFoot } = await import("./InboxCard");
+const { InboxCardSlot, InboxFoot, SignInUnlessAsked } = await import("./InboxCard");
 
 const WORK: BoardItem = { threadId: "work", groupId: "g", title: "Send the pricing", state: "ready", needs: [], labels: {}, attempts: 0, createdAt: 1, updatedAt: 2,
   createdBy: { kind: "person", id: "olive", name: "Olive Park" }, forPerson: { key: "me", name: "Ada" }, handoff: { target: { kind: "person", key: "me", name: "Ada" }, review: true, phase: "assigned", deliveries: [] } };
@@ -76,6 +76,17 @@ describe("what waits, at the foot of MausBot's chat", () => {
     expect(document.body.textContent).toBe("Claude is signed outScout and 1 other bot can't answer until this is fixed.Sign in");
     await press("Sign in");
     expect(dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "engines" });
+  });
+
+  it("asks for a sign-in once in a chat", async () => {
+    const chat = (instanceId: string, teamLayout = true) => draw({ ...maus(), modelSelection: { instanceId } } as Bot, createElement(SignInUnlessAsked, { bot: { ...maus(), modelSelection: { instanceId } } as Bot, children: "Sign in to Claude" }), teamLayout);
+    needs([{ kind: "signed-out", id: "s", at: 1, instanceId: "claude", botIds: ["maus"] }]);
+    await chat("claude");
+    expect(document.body.textContent).toBe("");
+    await chat("codex");
+    expect(document.body.textContent).toBe("Sign in to Claude");
+    await chat("claude", false);
+    expect(document.body.textContent).toBe("Sign in to Claude");
   });
 
   it("opens a question from another chat at its card", async () => {

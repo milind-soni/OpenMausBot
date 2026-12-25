@@ -2,7 +2,7 @@
 // line that needed them and updates in place: how many need them and how many are news, the newest few that need them
 // with their answers right there (the line it sits under answers on its own card), and the way into the whole inbox.
 // With nothing open it shrinks to one line.
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Check, CornerUpLeft, Inbox } from "lucide-react";
 import type { InboxRow, InboxView } from "../../../shared/inbox";
 import { cn } from "@/lib/cn";
@@ -46,10 +46,21 @@ const stand = (by: 1 | -1) => { feet += by; for (const listener of footListeners
 const useFooted = () => useSyncExternalStore((listener) => { footListeners.add(listener); return () => { footListeners.delete(listener); }; }, () => feet > 0, () => false);
 
 /** The end of a chat: in the team layout, what waits on the person stands under the last line of their own MausBot's. */
-export function InboxFoot({ bot }: { bot: Pick<Bot, "threadId" | "defaultBot"> }) {
+export function InboxFoot({ bot }: { bot: InboxBot }) {
+  return useInboxHere(bot) ? <Foot threadId={bot.threadId} /> : null;
+}
+
+type InboxBot = Pick<Bot, "threadId" | "defaultBot">;
+
+function useInboxHere(bot: InboxBot): boolean {
   const shell = useTeamShell(), view = useInboxView(), viewer = useViewerEmail();
-  const here = shell && viewer != null && bot.defaultBot?.person?.toLowerCase() === viewer && (!view?.threadId || view.threadId === bot.threadId);
-  return here ? <Foot threadId={bot.threadId} /> : null;
+  return shell && viewer != null && bot.defaultBot?.person?.toLowerCase() === viewer && (!view?.threadId || view.threadId === bot.threadId);
+}
+
+/** A chat's own line about its signed-out AI, left out where the card at its foot already asks for that sign-in. */
+export function SignInUnlessAsked({ bot, children }: { bot: InboxBot & Pick<Bot, "modelSelection">; children: ReactNode }) {
+  const here = useInboxHere(bot), waiting = useWaiting();
+  return here && waiting.some((one) => one.kind === "fix" && one.item.kind === "signed-out" && one.item.instanceId === bot.modelSelection?.instanceId) ? null : children;
 }
 
 function Foot({ threadId }: { threadId: string }) {
