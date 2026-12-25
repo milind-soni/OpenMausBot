@@ -45,6 +45,7 @@ export function deviceSignInProvider(driverKind: string): DeviceSignInProvider {
     case "grokAgent": return "grok";
     case "kimiAgent": return "kimi";
     case "minimaxCodeAgent": return "minimax";
+    case "copilotAgent": return "copilot";
     default: return "codex";
   }
 }
@@ -93,6 +94,17 @@ export const DEVICE_SIGN_IN_COPY: Record<DeviceSignInProvider, Record<"descripti
     connectedAccount: "engineSetup.minimaxCode.connectedAccount",
     failed: "engineSetup.minimaxCode.failed",
     invalidChallenge: "engineSetup.minimaxCode.invalidChallenge",
+  },
+  copilot: {
+    description: "engineSetup.copilot.description",
+    start: "engineSetup.copilot.start",
+    enterCode: "engineSetup.copilot.enterCode",
+    open: "engineSetup.copilot.open",
+    security: "engineSetup.copilot.security",
+    connected: "engineSetup.copilot.connected",
+    connectedAccount: "engineSetup.copilot.connectedAccount",
+    failed: "engineSetup.copilot.failed",
+    invalidChallenge: "engineSetup.copilot.invalidChallenge",
   },
   grokBuild: {
     description: "engineSetup.grokBuild.description",

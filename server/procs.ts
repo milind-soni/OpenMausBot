@@ -10,6 +10,7 @@ import {
   type ExecFileOptions,
   type SpawnOptions,
 } from "node:child_process";
+import { hasWindowsCapture, stopCapturedWindowsChildren } from "./windows-cli-tree.ts";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
@@ -618,7 +619,10 @@ export function killCliTree(child: ChildProcess, timeoutMs = 5_000): Promise<boo
   if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return Promise.resolve(false);
 
   captureCliTree(child);
-  const run = stopCliTree(child, pid, Number.isFinite(timeoutMs) ? Math.max(0, timeoutMs) : 5_000);
+  const root = stopCliTree(child, pid, Number.isFinite(timeoutMs) ? Math.max(0, timeoutMs) : 5_000);
+  const run = process.platform === "win32" && hasWindowsCapture(child)
+    ? root.then(stopped => stopped && stopCapturedWindowsChildren(child))
+    : root;
   stopping.set(child, run);
   // Remember success, so a delayed caller cannot signal a reused PID/group.
   void run.then((stopped) => { if (!stopped) stopping.delete(child); else engineStopped(child); });
@@ -702,11 +706,11 @@ async function stopCliTree(child: ChildProcess, pid: number, timeoutMs: number):
         return;
       }
       try {
-        child.kill();
+        if (!exited()) child.kill();
       } catch {
       }
       // taskkill /T also fails when one process in the tree could not be stopped; that one may still hold the pipes the CLI
-      // inherited, so "close" never comes. The CLI itself exiting is what counts.
+      // inherited, so "close" never comes. The captured workers are checked separately.
       if (exited()) done(true);
       else child.once("exit", closed);
     });

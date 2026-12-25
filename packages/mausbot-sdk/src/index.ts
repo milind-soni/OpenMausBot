@@ -17,10 +17,14 @@ export type Proposal = {
 };
 export type Status = "starting" | "running" | "operator_required" | "waiting" | "review" |
   "approved" | "executing" | "completed" | "failed" | "rejected" | "expired" | "cancelled";
+/** Why a chat run failed. A newer server may send a code this version does not name: treat it as `internal`. */
+export type RunFailure = "engine_auth" | "engine_missing" | "model_unknown" | "provider_limit" | "timeout" | "internal" | (string & {});
 export type Run = Scope & {
   id: string; createdAt: number; updatedAt: number; status: Status;
   decisionAt?: number; receipt?: string; receipts?: string[];
-} & ({ kind: "message"; parentId?: string; reply?: string; delegation?: { target: string; sourceRunId: string } } | ({ kind: "action" } & Proposal));
+} & ({ kind: "message"; parentId?: string; reply?: string; delegation?: { target: string; sourceRunId: string };
+  /** With `status` `failed`, for the backend key only. Absent in a session, on an older server and on runs that failed there. */
+  failure?: RunFailure } | ({ kind: "action" } & Proposal));
 export type PlatformHealth = {
   status: "ok" | "degraded";
   alerts: string[];
@@ -41,8 +45,8 @@ export type Submission = Options & { idempotencyKey: string };
 export class MausBotError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string) {
-    super("MausBot " + status + " (" + code + ")");
+  constructor(status: number, code: string, detail?: string) {
+    super("MausBot " + status + " (" + code + ")" + (detail ? ": " + detail : ""));
     this.name = "MausBotError";
     this.status = status;
     this.code = code;
@@ -53,6 +57,8 @@ function segment(id: string) {
   if (!/^[\w-]{1,128}$/.test(id)) throw new TypeError("Invalid identifier");
   return id;
 }
+
+const PLATFORM_PATH = /^\/hooks\/platform\/v1\/[\w-]{1,128}\/?$/;
 
 function transport({ endpoint, tenant, token, fetch: request = globalThis.fetch }: Connection) {
   if (tenant !== undefined && !/^[A-Za-z0-9_-]{1,96}$/.test(tenant)) throw new TypeError("Invalid tenant");
@@ -78,6 +84,10 @@ function transport({ endpoint, tenant, token, fetch: request = globalThis.fetch 
       redirect: "error", credentials: "omit", cache: "no-store", headers, signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
     });
     const value = await res.json().catch(() => null) as { error?: unknown } | null;
+    // A server from before the platform routes /hooks/platform/… to its ordinary webhooks, which know no such hook.
+    if (res.status === 404 && value?.error === "Unknown webhook endpoint" && PLATFORM_PATH.test(url.pathname)) {
+      throw new MausBotError(404, "platform_missing", "this MausBot server version has no platform: update the server");
+    }
     if (!res.ok || !value) throw new MausBotError(res.status,
       typeof value?.error === "string" && /^[a-z_]{1,64}$/.test(value.error) ? value.error : "invalid_response");
     return value as T;

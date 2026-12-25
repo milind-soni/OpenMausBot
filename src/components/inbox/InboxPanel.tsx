@@ -7,6 +7,7 @@ import { Check, ChevronRight, Inbox, Maximize2, Minimize2, Search, X } from "luc
 import type { InboxRow } from "../../../shared/inbox";
 import { cn } from "@/lib/cn";
 import { useAdvancedMode } from "@/lib/interface-mode";
+import { readInboxWaitingOnly, writeInboxWaitingOnly } from "@/lib/inbox-waiting-only";
 import { t } from "@/lib/i18n";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { closeInbox, openInboxWork, markAllInboxRead, readInboxLine, useInboxMarkingAll, useInboxPanel, useInboxView, widenInbox } from "@/state/inbox";
@@ -50,10 +51,16 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
   const now = useSharedClock(30_000);
   const [query, setQuery] = useState("");
   const [showDone, setShowDone] = useState(false);
+  const [waitingOnly, setWaitingOnly] = useState(readInboxWaitingOnly);
   const [earlier, setEarlier] = useState(false);
   const [filter, setFilter] = useState<ThreadFilter>({});
   const [queueTab, setQueueTab] = useState<"all" | "my-work">("all");
   const [myWorkDept, setMyWorkDept] = useState("all");
+  const toggleWaitingOnly = () => {
+    const next = !waitingOnly;
+    setWaitingOnly(next);
+    writeInboxWaitingOnly(next);
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
     event.stopPropagation();
@@ -79,7 +86,8 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
   };
   // Finished work the person has read leaves the list for the Done line at the foot; its conversation moves to Finished.
   const listed = listedRows(view, held);
-  const groups = groupRows(listed.filter((row) => matchesSearch(row, query)));
+  const shown = waitingOnly ? listed.filter((row) => row.tab === "needs-you") : listed;
+  const groups = groupRows(shown.filter((row) => matchesSearch(row, query)));
   const rows = [...groups["for-you"], ...groups.activity];
   const done = rowsIn(view, "done").filter((row) => row.id !== held && matchesSearch(row, query)).sort((a, b) => b.at - a.at);
   const ids = rows.map((row) => row.id);
@@ -157,7 +165,7 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
   const headline = <h2 className="text-[24px] font-medium leading-7 text-ink">{tabs && queueTab === "my-work" ? t("inbox.myWork.tab") : onlyWork ? t("inbox.panel.title") : count === 0 ? threads.unread === 0 ? t("inbox.headline.none") : threads.unread === 1 ? t("inbox.headline.unreadOne") : t("inbox.headline.unreadMany", { count: threads.unread }) : count === 1 ? t("inbox.headline.one") : t("inbox.headline.many", { count })}</h2>;
   const hint = <p className="mt-1 text-[13px] leading-[18px] text-ink-secondary">{t(onlyWork ? "inbox.myWork.hint" : count ? "inbox.headline.hint" : threads.unread ? "inbox.headline.unreadHint" : "inbox.headline.noneHint")}</p>;
   const headlineLeads = simpleDesk && !reading && !teamWork;
-  const markAll = (className?: string) => view?.rows.some((row) => row.unread) && (
+  const markAll = (className?: string) => !waitingOnly && view?.rows.some((row) => row.unread) && (
     <button type="button" data-inbox-mark-all onClick={markAllInboxRead} disabled={markingAll}
       className={cn("shrink-0 whitespace-nowrap text-[12px] text-accent hover:underline disabled:opacity-50 disabled:hover:no-underline", className)}>
       {t("inbox.markAllRead")}
@@ -171,6 +179,20 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
     </label>
   );
   const searching = Boolean(query.trim());
+  const waitingPill = (
+    <button type="button" data-inbox-waiting-only aria-pressed={waitingOnly} onClick={toggleWaitingOnly}
+      className={cn("shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] transition-colors",
+        waitingOnly ? "bg-ink/[0.12] font-medium text-ink" : "text-ink-secondary hover:bg-raised hover:text-ink")}>
+      {t("inbox.waitingOnly")}
+    </button>
+  );
+  const waitingEmpty = waitingOnly && shown.length === 0 && listed.length > 0 && !searching && fixes === 0 && (
+    <div data-inbox-waiting-empty className="mx-auto flex max-w-[16rem] flex-col items-center px-4 py-10 text-center">
+      <Inbox size={22} aria-hidden="true" className="text-ink-tertiary" />
+      <p className="mt-3 text-[14px] font-medium text-ink">{t("inbox.waitingOnly.empty")}</p>
+      <button type="button" onClick={toggleWaitingOnly} className="mt-1 text-[12px] text-accent hover:underline">{t("inbox.waitingOnly.showAll")}</button>
+    </div>
+  );
   const filterEmpty = !searching && threadFilterOn(filter) && !threads.any && (
     <div data-inbox-filter-empty className="flex flex-col items-center gap-1 px-4 py-6 text-center">
       <p className="text-[13px] text-ink-secondary">{t("inbox.filter.noMatch")}</p>
@@ -249,15 +271,17 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
         ) : simpleDesk ? (
           <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
             {hint}
+            {(listed.length > 0 || waitingOnly) && <div className="mt-2 flex items-center">{waitingPill}</div>}
             <div data-inbox-list className="mt-3 flex flex-col gap-2 empty:hidden">
-              {(listed.length > FILTERS_ABOVE_ROWS || searching) && search("")}
-              {rows.length === 0 && searching && done.length === 0 && <p role="status" className="py-6 text-center text-[13px] text-ink-secondary">{t("inbox.noMatch")}</p>}
+              {(shown.length > FILTERS_ABOVE_ROWS || searching) && search("")}
+              {waitingEmpty}
+              {rows.length === 0 && searching && (waitingOnly || done.length === 0) && <p role="status" className="py-6 text-center text-[13px] text-ink-secondary">{t("inbox.noMatch")}</p>}
               <InboxGroups groups={{ ...groups, activity: [] }} now={now} current={held} onOpen={open} onAction={act} moreForYou className="" />
-              {!searching && <InboxActive view={view} current={openThread} exclude={pinnedThreads} faces={faces} filter={filter} work={work} pin={false} className="" />}
+              {!searching && <InboxActive view={view} current={openThread} exclude={pinnedThreads} faces={faces} filter={filter} work={work} conversations={!waitingOnly} pin={false} className="" />}
               <InboxGroups groups={{ ...groups, "for-you": [] }} now={now} current={held} onOpen={open} onAction={act} moreForYou className="" />
-              {((hasEarlier && !searching) || markAll()) && (
+              {((!waitingOnly && hasEarlier && !searching) || markAll()) && (
                 <div className="flex items-center gap-3">
-                  {hasEarlier && !searching && (
+                  {!waitingOnly && hasEarlier && !searching && (
                     <button type="button" data-inbox-earlier-toggle aria-expanded={earlier} aria-controls={earlier ? EARLIER_ID : undefined} onClick={toggleEarlier}
                       className="-ms-2 flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] text-ink-tertiary transition-colors duration-[120ms] hover:bg-ink/[0.06] hover:text-ink-secondary motion-reduce:transition-none">
                       <ChevronRight size={12} aria-hidden="true" className={cn("shrink-0", earlier ? "rotate-90" : "rtl:-scale-x-100")} />
@@ -267,7 +291,7 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
                   {markAll("ms-auto")}
                 </div>
               )}
-              {earlier && hasEarlier && !searching && (
+              {!waitingOnly && earlier && hasEarlier && !searching && (
                 <div id={EARLIER_ID} data-inbox-earlier className="flex flex-col gap-2">
                   {(threads.count > FILTERS_ABOVE_ROWS || threadFilterOn(filter)) && <ThreadFilterBar owners={threads.owners} filter={filter} onChange={setFilter} className="" />}
                   {filterEmpty}
@@ -276,27 +300,28 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
                   {doneLines("")}
                 </div>
               )}
-              {searching && doneLines("")}
+              {!waitingOnly && searching && doneLines("")}
             </div>
           </div>
         ) : (
           <>
+            <div className="flex shrink-0 items-center px-[13px] pt-2">{waitingPill}</div>
             <div className="min-h-0 flex-1 overflow-y-auto">
               <div data-inbox-headline className="px-4 pb-2 pt-1">{headline}{hint}</div>
               {/* The conversations each bot and room pinned, at the top of the list. */}
-              {!searching && <PinnedThreads rows={pinnedRows} faces={faces} now={now} current={openThread} onOpen={jump} onUnpin={(row) => dispatch(attentionUnpinAction(row))} />}
-              {(listed.length > 0 || searching) && search("mx-[13px] my-2.5")}
+              {!searching && !waitingOnly && <PinnedThreads rows={pinnedRows} faces={faces} now={now} current={openThread} onOpen={jump} onUnpin={(row) => dispatch(attentionUnpinAction(row))} />}
+              {(shown.length > 0 || searching) && search("mx-[13px] my-2.5")}
               <div data-inbox-list className="px-1.5 pb-1.5">
                 {rows.length === 0
-                  ? searching && done.length === 0 && <p role="status" className="px-4 py-8 text-center text-[13px] text-ink-secondary">{t("inbox.noMatch")}</p>
+                  ? waitingEmpty || (searching && (waitingOnly || done.length === 0) && <p role="status" className="px-4 py-8 text-center text-[13px] text-ink-secondary">{t("inbox.noMatch")}</p>)
                   : <InboxGroups groups={groups} now={now} current={held} onOpen={open} onAction={act} moreForYou={fixes > 0} />}
               </div>
-              {!searching && threads.owners.length > 0 && <ThreadFilterBar owners={threads.owners} filter={filter} onChange={setFilter} />}
-              {filterEmpty}
-              {!searching && <InboxActive view={view} current={openThread} exclude={pinnedThreads} faces={faces} filter={filter} work={work} />}
+              {!searching && !waitingOnly && threads.owners.length > 0 && <ThreadFilterBar owners={threads.owners} filter={filter} onChange={setFilter} />}
+              {!waitingOnly && filterEmpty}
+              {!searching && <InboxActive view={view} current={openThread} exclude={pinnedThreads} faces={faces} filter={filter} work={work} conversations={!waitingOnly} />}
               {/* The finished, already-read conversations. */}
-              {!searching && <FinishedThreads rows={threads.finishedRows} faces={faces} now={now} current={openThread} onOpen={jump} work={work} />}
-              {doneLines("px-1.5 pb-1.5")}
+              {!searching && !waitingOnly && <FinishedThreads rows={threads.finishedRows} faces={faces} now={now} current={openThread} onOpen={jump} work={work} />}
+              {!waitingOnly && doneLines("px-1.5 pb-1.5")}
             </div>
           </>
         )}

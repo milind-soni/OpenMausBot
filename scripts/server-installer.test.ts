@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -54,7 +54,7 @@ const STUBS: Record<string, string> = {
   nproc: 'echo "$FAKE_CPUS"',
   sleep: 'echo "sleep $*" >> "$FAKE_LOG"',
   df: 'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; echo "/dev/sda1 0 0 $((FAKE_FREE_GB * 1048576)) 10% /"',
-  ss: `case "$*" in *":80") printf '%s' "\${FAKE_SS_80:-}" ;; *":443") printf '%s' "\${FAKE_SS_443:-}" ;; esac`,
+  ss: `case "$*" in *":80") printf '%s' "\${FAKE_SS_80:-}" ;; *":443") printf '%s' "\${FAKE_SS_443:-}" ;; *":8798") printf '%s' "\${FAKE_SS_8798:-}" ;; esac`,
   getent: 'for address in ${FAKE_DNS:-}; do echo "$address STREAM $2"; done',
   ip: 'echo "2: eth0    inet $FAKE_LOCAL_IP/24 brd 10.0.0.255 scope global eth0"',
   date: `case "$*" in
@@ -225,7 +225,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     ["no os-release", { osRelease: null }, /operating system can't be identified/],
     ["an ARM processor", { env: { FAKE_ARCH: "aarch64" } }, /^This server's processor is aarch64\..*pick an x86-64 server\.$/],
     ["one core", { env: { FAKE_CPUS: "1" } }, /^This server has 1 processor core\. MausBot needs at least 2/],
-    ["2 GB of memory", { memoryKb: 2_000_000 }, /^This server has 1\.9 GB of memory\. MausBot needs at least 4 GB/],
+    ["2 GB of memory", { memoryKb: 2_000_000 }, /^This server has 1\.9 GB of memory\. MausBot needs a 4 GB server, which shows at least 3\.5 GB here/],
     ["a full disk", { env: { FAKE_FREE_GB: "5" } }, /^This server has only 5 GB free at .*MausBot needs at least 20 GB/],
     ["no curl", { without: ["curl"] }, /^curl isn't installed\. Run: sudo apt-get install -y curl/],
     ["no Docker", { without: ["docker"] }, /^Docker isn't installed\. Run this again with --install-docker/],
@@ -522,13 +522,196 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(noCertificate.all).not.toContain("MausBot is running at");
   });
 
+  it("passes a 4 GB server, which shows about 3.7 GB, and refuses one that shows less than 3.5 GB", () => {
+    expect(run(["--check", "--domain", "maus.example.com"], { memoryKb: 3_880_000 }).fixes).toEqual([]);
+    expect(run(["--check", "--domain", "maus.example.com"], { memoryKb: 3_500_000 }).fixes).toEqual([
+      "This server has 3.3 GB of memory. MausBot needs a 4 GB server, which shows at least 3.5 GB here: pick a bigger server.",
+    ]);
+  });
+
+  it("answers the platform's admin origin on the server's loopback only when asked, keeps it on a re-run, and takes it away", () => {
+    const first = run(["--domain", "maus.example.com"], { env: { OMB_PLATFORM_ADMIN_ORIGIN: "http://127.0.0.1:8798" } });
+    expect(first.status, first.all).toBe(0);
+    const env = join(first.install, ".env");
+    const settings = () => readFileSync(env, "utf8").split("\n").filter((line) => /^[A-Z_]+=/.test(line));
+    expect(settings()).toEqual(["DOMAIN=maus.example.com", "OMB_IMAGE=ghcr.io/milind-soni/openmausbot:v0.1.151",
+      "OMB_PLATFORM_ADMIN_ORIGIN=http://127.0.0.1:8798", "COMPOSE_FILE=compose.yaml:compose.box.yaml:compose.admin.yaml"]);
+    const overlay = readFileSync(join(first.install, "compose.admin.yaml"), "utf8");
+    expect(overlay).toContain("      OMB_PLATFORM_ADMIN_ORIGIN: http://127.0.0.1:8798\n");
+    expect(overlay).toContain('      - "127.0.0.1:8798:8798"\n');
+    expect(overlay).toContain('command: ["caddy", "run", "--config", "/etc/caddy/admin.caddy", "--adapter", "caddyfile"]');
+    expect(readFileSync(join(first.install, "admin.caddy"), "utf8")).toContain("import /etc/caddy/Caddyfile\n\nhttp://:8798 {\n\treverse_proxy unix//run/openmausbot/http.sock {");
+    expect(first.stdout).toContain("The platform's admin origin answers on this server only: http://127.0.0.1:8798");
+    // The public site and the server's own Compose file are as they are without it.
+    const plain = run(["--domain", "maus.example.com"]);
+    for (const file of ["compose.yaml", "Caddyfile"]) expect(readFileSync(join(first.install, file), "utf8"), file).toBe(readFileSync(join(plain.install, file), "utf8"));
+    expect(existsSync(join(plain.install, "compose.admin.yaml"))).toBe(false);
+    expect(readFileSync(join(plain.install, ".env"), "utf8")).not.toContain("PLATFORM_ADMIN");
+
+    // Run again over a Caddyfile edited by hand: the installer writes its own again, as always, and admin.caddy takes it in.
+    const caddyfile = join(first.install, "Caddyfile");
+    const written = readFileSync(caddyfile, "utf8");
+    writeFileSync(caddyfile, "{$DOMAIN} {\n\treverse_proxy unix//run/openmausbot/http.sock\n}\n");
+    const again = run([], {}, { dir: first.dir });
+    expect(again.status, again.all).toBe(0);
+    expect(readFileSync(caddyfile, "utf8")).toBe(written);
+    expect(readFileSync(join(first.install, "compose.admin.yaml"), "utf8")).toBe(overlay);
+    expect(settings()).toContain("OMB_PLATFORM_ADMIN_ORIGIN=http://127.0.0.1:8798");
+    expect(settings()).toContain("COMPOSE_FILE=compose.yaml:compose.box.yaml:compose.admin.yaml");
+
+    writeFileSync(env, readFileSync(env, "utf8").replace(/^OMB_PLATFORM_ADMIN_ORIGIN=.*\n/m, ""));
+    const off = run([], {}, { dir: first.dir });
+    expect(off.status, off.all).toBe(0);
+    expect(settings()).toContain("COMPOSE_FILE=compose.yaml:compose.box.yaml");
+    for (const file of ["compose.admin.yaml", "admin.caddy"]) expect(existsSync(join(first.install, file)), file).toBe(false);
+  });
+
+  it.each(["https://omb-admin.internal", "http://0.0.0.0:8798", "http://127.0.0.1:80", "http://127.0.0.1:8798/path", "http://localhost:8798",
+    "http://127.0.0.1:1000", "http://127.0.0.1:65536", "http://127.0.0.1:99999", "http://127.0.0.1:x:8798", "http://127.0.0.1:08798"])(
+    "refuses an admin origin it cannot keep on the server's loopback (%s), before changing anything", (origin) => {
+      const result = run(["--domain", "maus.example.com"], { env: { OMB_PLATFORM_ADMIN_ORIGIN: origin } });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("OMB_PLATFORM_ADMIN_ORIGIN must be http://127.0.0.1:PORT here, with a port from 1024 to 65535");
+      expect(result.all).not.toContain("integer expression");
+      expect(existsSync(result.install)).toBe(false);
+    });
+
+  it("leaves an admin origin in .env that it cannot serve unused, says so, and goes on; and stops on a port already taken", () => {
+    const first = run(["--domain", "maus.example.com"]);
+    const env = join(first.install, ".env");
+    writeFileSync(env, `${readFileSync(env, "utf8")}OMB_PLATFORM_ADMIN_ORIGIN=https://omb-admin.internal\n`);
+    const again = run([], {}, { dir: first.dir });
+    expect(again.status, again.all).toBe(0);
+    expect(again.stdout).toContain("OMB_PLATFORM_ADMIN_ORIGIN in " + first.install + "/.env is not http://127.0.0.1:PORT, the only admin origin this installer serves, so the server does not get it.");
+    expect(existsSync(join(first.install, "compose.admin.yaml"))).toBe(false);
+    expect(readFileSync(env, "utf8")).toContain("OMB_PLATFORM_ADMIN_ORIGIN=https://omb-admin.internal\n");
+    expect(readFileSync(env, "utf8")).toMatch(/^COMPOSE_FILE=compose\.yaml:compose\.box\.yaml$/m);
+
+    const taken = 'LISTEN 0 4096 127.0.0.1:8798 0.0.0.0:* users:(("python3",pid=9,fd=4))';
+    const busy = run(["--domain", "maus.example.com"], { env: { OMB_PLATFORM_ADMIN_ORIGIN: "http://127.0.0.1:8798", FAKE_SS_8798: taken } });
+    expect(busy.status).not.toBe(0);
+    expect(busy.stderr).toContain("Port 8798, which OMB_PLATFORM_ADMIN_ORIGIN names, is already in use on this server.");
+    expect(existsSync(busy.install)).toBe(false);
+    const ours = run(["--domain", "maus.example.com"], { env: { OMB_PLATFORM_ADMIN_ORIGIN: "http://127.0.0.1:8798", FAKE_SS_8798: taken, FAKE_OURS: "c1" } });
+    expect(ours.status, ours.all).toBe(0);
+  });
+
+  it("never places the command over a folder or a file of someone else's, and then does not offer it", () => {
+    const first = run(["--domain", "maus.example.com"]);
+    const path = join(first.install, "openmausbot");
+    rmSync(path);
+    mkdirSync(path);
+    const folder = run([], {}, { dir: first.dir });
+    expect(folder.status, folder.all).toBe(0);
+    expect(folder.stdout).toContain(`${first.install}/openmausbot is something else of yours, so the openmausbot command was not placed there.`);
+    expect(folder.stdout).not.toContain("The openmausbot command on this server");
+    expect(readdirSync(path)).toEqual([]);
+    rmSync(path, { recursive: true });
+    writeFileSync(path, "#!/bin/sh\necho mine\n");
+    expect(run([], {}, { dir: first.dir }).status).toBe(0);
+    expect(readFileSync(path, "utf8")).toBe("#!/bin/sh\necho mine\n");
+  });
+
+  it("places the openmausbot command, which runs in the server's container and brings platform keys out to a file only its owner reads", () => {
+    const installed = run(["--domain", "maus.example.com"]);
+    expect(installed.stdout).toContain(`The openmausbot command on this server, in its container: sudo ${installed.install}/openmausbot help`);
+    const bin = join(installed.dir, "wrapper-bin");
+    mkdirSync(bin);
+    const log = join(installed.dir, "wrapper.log");
+    writeFileSync(join(bin, "docker"), `#!/bin/sh\necho "$PWD | docker $*" >> "${log}"\n[ -z "\${FAKE_FAIL:-}" ] || exit 6\n[ -z "\${FAKE_NO_KEYS:-}" ] || exit 0\ncase "$*" in *"--out -"*|*"--out=-"*) echo '{"key":"omp_k"}' ;; esac\n`);
+    chmodSync(join(bin, "docker"), 0o755);
+    for (const tool of ["dirname", "mv", "rm", "sh", "mktemp", "readlink"]) {
+      const found = ["/usr/bin", "/bin"].map((folder) => join(folder, tool)).find((path) => existsSync(path));
+      if (found) symlinkSync(found, join(bin, tool));
+    }
+    const work = join(installed.dir, "work");
+    mkdirSync(work);
+    const command = join(installed.install, "openmausbot");
+    const wrapper = (args: string[], env: Record<string, string> = {}, through = command) =>
+      spawnSync("/bin/sh", [through, ...args], { cwd: work, encoding: "utf8", input: "", env: { PATH: bin, ...env } });
+    const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
+
+    expect(wrapper(["status"]).status).toBe(0);
+    const home = realpathSync(installed.install);
+    expect(calls().at(-1)).toBe(`${home} | docker compose exec -T omb openmausbot status`);
+    // Called through a link elsewhere, it still runs Compose in the install's folder.
+    const linked = join(installed.dir, "linked-openmausbot");
+    symlinkSync(command, linked);
+    expect(wrapper(["status"], {}, linked).status).toBe(0);
+    expect(calls().at(-1)).toBe(`${home} | docker compose exec -T omb openmausbot status`);
+
+    // Keys never go to standard output through it, whatever that is: --out FILE is required, and Docker is not called.
+    const before = calls().length;
+    for (const out of [[], ["--out", "-"], ["--out=-"]]) {
+      const refused = wrapper(["platform", "rotate", "north-sales", "--tenant", "north", ...out]);
+      expect(refused.status).toBe(2);
+      expect(refused.stderr).toBe("error: the new keys go to a file here, never to standard output\nhint: pass --out FILE\n");
+      expect(refused.stdout).toBe("");
+    }
+    expect(calls().length).toBe(before);
+    expect(wrapper(["platform", "provision", "--help"]).status).toBe(0);
+    expect(wrapper(["platform", "disable", "north-sales", "--tenant", "north"]).status).toBe(0);
+
+    const made = wrapper(["platform", "provision", "north-sales", "--tenant", "north", "--name", "Piper", "--out", "north.json"]);
+    expect(made.status, made.stderr).toBe(0);
+    expect(made.stdout).toBe("");
+    expect(made.stderr).toBe(`The new keys are in ${join(realpathSync(work), "north.json")}, which only its owner can read.\n`);
+    expect(calls().at(-1)).toBe(`${home} | docker compose exec -T omb openmausbot platform provision north-sales --tenant north --name Piper --out -`);
+    expect(readFileSync(join(work, "north.json"), "utf8")).toBe('{"key":"omp_k"}\n');
+    expect(statSync(join(work, "north.json")).mode & 0o777).toBe(0o600);
+    const taken = wrapper(["platform", "rotate", "north-sales", "--tenant", "north", "--out=north.json"]);
+    expect(taken.status).toBe(2);
+    expect(taken.stderr).toContain("north.json already exists");
+    expect(wrapper(["platform", "rotate", "north-sales", "--tenant", "north", "--out=north.json", "--force"]).status).toBe(0);
+    expect(calls().at(-1)).toContain("platform rotate north-sales --tenant north --out=- --force");
+    // A folder is refused, --force or not; a link at FILE is replaced, never written through.
+    mkdirSync(join(work, "keys"));
+    const folder = wrapper(["platform", "rotate", "north-sales", "--tenant", "north", "--out", "keys", "--force"]);
+    expect(folder.status).toBe(2);
+    expect(folder.stderr).toContain("keys is a folder");
+    writeFileSync(join(work, "target.json"), "someone else's\n");
+    symlinkSync(join(work, "target.json"), join(work, "linked.json"));
+    expect(wrapper(["platform", "rotate", "north-sales", "--tenant", "north", "--out", "linked.json", "--force"]).status).toBe(0);
+    expect(readFileSync(join(work, "target.json"), "utf8")).toBe("someone else's\n");
+    expect(readFileSync(join(work, "linked.json"), "utf8")).toBe('{"key":"omp_k"}\n');
+    const failed = wrapper(["platform", "rotate", "north-sales", "--tenant", "north", "--out", "lost.json"], { FAKE_FAIL: "1" });
+    expect(failed.status).toBe(6);
+    expect(existsSync(join(work, "lost.json"))).toBe(false);
+    expect(readdirSync(work).filter((name) => name.startsWith("lost.json"))).toEqual([]);
+
+    // A device or a pipe is refused, --force or not, before Docker is called: moving the keys there would replace it.
+    const asked = calls().length;
+    expect(spawnSync("mkfifo", [join(work, "pipe")]).status).toBe(0);
+    symlinkSync("/dev/null", join(work, "null.json"));
+    for (const out of ["/dev/stdout", "/dev/omb-no-such-device", "pipe", "null.json"]) {
+      for (const force of [[], ["--force"]]) {
+        const refused = wrapper(["platform", "rotate", "north-sales", "--tenant", "north", "--out", out, ...force]);
+        expect(refused.status, out).toBe(2);
+        expect(refused.stderr).toBe(`error: ${out.startsWith("/") ? out : join(realpathSync(work), out)} is not a file\nhint: name a file for the keys\n`);
+      }
+    }
+    expect(calls().length).toBe(asked);
+    expect(lstatSync(join(work, "pipe")).isFIFO()).toBe(true);
+    expect(lstatSync(join(work, "null.json")).isSymbolicLink()).toBe(true);
+
+    // No keys came out: an older keys file stays as it was, and it says how to issue new ones.
+    for (const args of [["north-sales", "--tenant", "north"], ["north-sales", "--tenant=north"], ["--tenant", "north", "north-sales"], ["--name", "My bot", "--tenant=north", "north-sales"]]) {
+      const none = wrapper(["platform", "rotate", ...args, "--out", "north.json", "--force"], { FAKE_NO_KEYS: "1" });
+      expect(none.status).toBe(1);
+      expect(none.stderr).toBe(`error: the new keys could not be saved to ${join(realpathSync(work), "north.json")}: none came out of the server's container\n`
+        + `hint: issue new ones with: sudo ${home}/openmausbot platform rotate north-sales --tenant north --out FILE\n`);
+    }
+    expect(readFileSync(join(work, "north.json"), "utf8")).toBe('{"key":"omp_k"}\n');
+    expect(readdirSync(work).filter((name) => name.startsWith("north.json"))).toEqual(["north.json"]);
+  });
+
   it("gives what it makes fixed modes whatever the umask it is started with, and closes a folder others could change", () => {
     const mode = (path: string) => statSync(path).mode & 0o777;
     const first = run(["--domain", "maus.example.com"], { umask: "000" });
     expect(first.status, first.all).toBe(0);
     const expected: Record<string, number> = {
       "": 0o755, "compose.yaml": 0o644, Caddyfile: 0o644, ".env": 0o600, data: 0o700, "update.sh": 0o755,
-      caddy: 0o755, "caddy/data": 0o755, "caddy/config": 0o755,
+      caddy: 0o755, "caddy/data": 0o755, "caddy/config": 0o755, openmausbot: 0o755,
     };
     for (const [path, want] of Object.entries(expected)) expect(mode(join(first.install, path)).toString(8), path || "the install's folder").toBe(want.toString(8));
     chmodSync(first.install, 0o777);
@@ -561,8 +744,10 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     writeFileSync(join(installed.install, "data", "messages.db"), "chats");
     const result = run(["--uninstall"], { env: { FAKE_CONNECTOR: "c9" } }, { dir: installed.dir });
     expect(result.status).toBe(0);
+    // The sockets' in-memory volume goes too, by its exact name; nothing else is removed.
     expect(result.docker).toEqual([
       "docker compose down --remove-orphans",
+      "docker volume rm openmausbot_edge",
       "docker ps -aq --filter name=mausbot-connector",
     ]);
     expect(result.stdout).toContain(`Your data is kept in ${result.install}/data, your settings in ${result.install}/.env and the HTTPS certificates in ${result.install}/caddy.`);

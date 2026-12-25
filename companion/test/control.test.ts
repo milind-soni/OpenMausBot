@@ -1,4 +1,5 @@
 import { request, type Server } from "node:http";
+import { Window } from "happy-dom";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createControlServer, hostCandidates, initialControlToken, originIsLoopback } from "../src/control.ts";
@@ -31,6 +32,36 @@ const ask = async (
     return { status: res.status, body: text };
   }
 };
+
+function pageState(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    addresses: ["127.0.0.1"],
+    port,
+    discovery: { advertising: false, name: "Test computer" },
+    pairing: null,
+    devices: [],
+    ...extra,
+  };
+}
+
+/** The page's own `render`. The trailing poll is left off so the test does not keep fetching. */
+function openControlPage(html: string): { devices: (state: Record<string, unknown>) => string; close: () => Promise<void> } {
+  const script = html.match(/<script type="module">([\s\S]*)<\/script>/);
+  if (!script?.[1]) throw new Error("control page has no module script");
+  const source = script[1].replace(/\nrender\(await api\("\/state"\)\);[\s\S]*$/, "\n");
+  const win = new Window({ settings: { disableJavaScriptEvaluation: true } });
+  win.document.write(html.replace(/<script[\s\S]*<\/script>/, ""));
+  win.eval(`(function () {\n${source}\nthis.__render = render;\n}).call(this);`);
+  const render = (win as unknown as { __render?: (state: Record<string, unknown>) => void }).__render;
+  if (!render) throw new Error("control page did not expose render");
+  return {
+    devices: (state) => {
+      render(state);
+      return win.document.getElementById("devices")?.textContent ?? "";
+    },
+    close: () => win.happyDOM.close(),
+  };
+}
 
 beforeAll(async () => {
   devices = new DeviceRegistry();
@@ -256,6 +287,22 @@ describe("hostCandidates", () => {
       expect((await ask("GET", "/state")).body.devicesUnreadable).toBe(true);
     } finally {
       unreadable.mockRestore();
+    }
+  });
+
+  it("says on the control page that the device file could not be read", async () => {
+    const html = String((await ask("GET", "/", {}, undefined, {})).body);
+    const page = openControlPage(html);
+    try {
+      const unread = page.devices({ ...pageState(), devicesUnreadable: true });
+      expect(unread).toContain("could not be read");
+      expect(unread).not.toContain("No phones are paired yet");
+      expect(page.devices(pageState())).toContain("No phones are paired yet");
+      expect(page.devices(pageState({
+        devices: [{ id: "phone-1", name: "Ada", lastSeenAt: Date.now(), cloudDesktopAccess: false, browserControlAccess: false }],
+      }))).toContain("Ada");
+    } finally {
+      await page.close();
     }
   });
 

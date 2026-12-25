@@ -1,3 +1,5 @@
+import type { MaskedScrubber, MaskedScrubberSource } from "./vault.ts";
+
 // Keeping secrets out of text that crosses a trust boundary: the native
 // protocol log, tool titles, activity chips. The log keeps the shape (the
 // name, the length) and loses the values.
@@ -249,12 +251,44 @@ const URL_USERINFO = /([a-z][a-z0-9+.-]{0,31}:\/\/[^\s/:@'"]+:)([^\s/@'"«»]+)(
 /** What a held secret becomes wherever it would have appeared. */
 export const HELD_SECRET_MASK = "••••••";
 
-const heldSecretScrubbers = new Set<(text: string, botId?: string) => string>();
+type HeldSecretScrubber = (text: string, botId?: string) => string;
+const heldSecretScrubbers = new Set<HeldSecretScrubber>();
+const heldWordScrubbers = new Set<HeldSecretScrubber>();
+const heldSecretDescriptions = new Map<HeldSecretScrubber, { source: MaskedScrubberSource; count(): number }>();
 
-/** Register a scrubber for held secret values; returns its removal. */
-export function addHeldSecretScrubber(scrub: (text: string, botId?: string) => string): () => void {
+/** Register a scrubber for held secret values; returns its removal. `describe` lists it, by source and count, in the
+ * Vault's masked listing. */
+export function addHeldSecretScrubber(scrub: HeldSecretScrubber, describe?: { source: MaskedScrubberSource; count(): number }): () => void {
   heldSecretScrubbers.add(scrub);
-  return () => { heldSecretScrubbers.delete(scrub); };
+  if (describe) heldSecretDescriptions.set(scrub, describe);
+  return () => { heldSecretScrubbers.delete(scrub); heldSecretDescriptions.delete(scrub); };
+}
+
+/** Register a scrubber for words a person chose to mask. It runs after every credential scrubber, so a word that overlaps a
+ * held credential cannot break that credential's exact match and leave the rest readable. Returns its removal. */
+export function addHeldWordScrubber(scrub: HeldSecretScrubber): () => void {
+  heldWordScrubbers.add(scrub);
+  return () => { heldWordScrubbers.delete(scrub); };
+}
+
+const heldCredentialScreens = new Set<(text: string) => boolean>();
+
+/** Register a check for credentials a person kept out of chat masking: such a value is still a credential, so text that
+ * holds one cannot travel in a shared file. Returns its removal. */
+export function addHeldCredentialScreen(screen: (text: string) => boolean): () => void {
+  heldCredentialScreens.add(screen);
+  return () => { heldCredentialScreens.delete(screen); };
+}
+
+/** Whether `text` holds a credential, for a gate that refuses a file instead of rewriting it. Custom words are left out:
+ * a word a person chose to mask is a preference, not a reason to keep a file from travelling. */
+export function holdsHeldCredential(text: string): boolean {
+  return scrubHeldCredentials(text) !== text || [...heldCredentialScreens].some((screen) => screen(text));
+}
+
+/** Each described scrubber that masks something now, with how many values: never the values. */
+export function heldSecretSources(): MaskedScrubber[] {
+  return [...heldSecretDescriptions.values()].map(({ source, count }) => ({ source, count: count() })).filter((row) => row.count > 0);
 }
 
 let heldSecretMates: (botId: string) => readonly string[] = () => [];
@@ -266,14 +300,30 @@ export function setHeldSecretMates(mates: (botId: string) => readonly string[]):
   return () => { if (heldSecretMates === mates) heldSecretMates = () => []; };
 }
 
-/** Held values in `text`. `botId` is whose text it is, so a value kept to other bots (and not to a bot sharing its
- * browser) stays as it is; without one, every held value is masked. */
-export function scrubHeldSecrets(text: string, botId?: string): string {
+/** Held credentials in `text`, for the bot and for the bots sharing its browser, which read the same pages. `botId` is
+ * whose text it is, so a value kept to other bots (and not to a bot sharing its browser) stays as it is; without one,
+ * every held value is masked. */
+export function scrubHeldCredentials(text: string, botId?: string): string {
   if (!text || heldSecretScrubbers.size === 0) return text;
   const viewers: Array<string | undefined> = botId ? [...new Set([botId, ...heldSecretMates(botId)])] : [undefined];
   let out = text;
   for (const scrub of heldSecretScrubbers) for (const viewer of viewers) out = scrub(out, viewer);
   return out;
+}
+
+/** Words a person chose to mask, only for the bots they chose: a bot sharing the browser of a chosen one is not chosen.
+ * Without a bot id every word applies, since an unattributed diagnostic that leaks is worse than one masked too much. */
+export function scrubHeldWords(text: string, botId?: string): string {
+  if (!text || heldWordScrubbers.size === 0) return text;
+  let out = text;
+  for (const scrub of heldWordScrubbers) out = scrub(out, botId);
+  return out;
+}
+
+/** Every held value: credentials, then words. Callers that also apply the built-in patterns run the two halves around
+ * them instead (`redactSecretsInText`), so a word never splits a token before its pattern can mask it whole. */
+export function scrubHeldSecrets(text: string, botId?: string): string {
+  return scrubHeldWords(scrubHeldCredentials(text, botId), botId);
 }
 
 /** The tails for a text cut short. Run before any inner pattern: masking a JWT-shaped run inside a URL password
@@ -292,9 +342,9 @@ function redactOpenEnds(text: string): string {
 
 export function redactSecretsInText(text: string, botId?: string): string {
   if (!text) return text;
-  // Held values first: a short one-time code is still a secret.
-  const held = scrubHeldSecrets(text, botId);
-  return held.length < 8 ? held : redact(held, false);
+  // Held credentials first: a short one-time code is still a secret. Words last, so one cannot split a token the patterns mask whole.
+  const held = scrubHeldCredentials(text, botId);
+  return scrubHeldWords(held.length < 8 ? held : redact(held, false), botId);
 }
 
 /** A held value has no shape to redact by, so a caller keeping a prefix of a longer text asks this for each value it
@@ -314,8 +364,8 @@ export function maskValueAtEnd(text: string, value: string): string {
  * exist: an inner mask can hide the `@` or quote the outer one needs to see. */
 export function redactSecretsInPrefix(text: string, botId?: string): string {
   if (!text) return text;
-  const held = scrubHeldSecrets(text, botId);
-  return held.length < 8 ? held : redact(redactOpenEnds(held), true);
+  const held = scrubHeldCredentials(text, botId);
+  return scrubHeldWords(held.length < 8 ? held : redact(redactOpenEnds(held), true), botId);
 }
 
 /** Security invariant: a sentence's params are scrubbed like the English they fill, so a secret survives in neither. */

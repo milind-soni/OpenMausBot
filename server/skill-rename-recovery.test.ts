@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+﻿import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -254,5 +254,50 @@ describe("durable skill rename recovery", () => {
     const record = JSON.parse(readFileSync(f.intentPath, "utf8"));
     expect(() => writeSkillRenameRecovery(f.root, record)).toThrow(/earlier/);
     expect(JSON.parse(readFileSync(f.intentPath, "utf8"))).toEqual(record);
+  });
+
+  it("ignores optional version metadata in rename journal identities and skips indented name lines inside description blocks", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-rename-version-"));
+    roots.push(root);
+    const text = [
+      "---",
+      "description: |",
+      "  Keep this example intact:",
+      "  name: decoy-inside-description",
+      "metadata:",
+      '  version: "1.2.3"',
+      "name: old-name",
+      "---",
+      "# old-name",
+      "Body.",
+    ].join("\n");
+    const skill = installLibrarySkill({ name: "old-name", instructions: text, source: "local-import", reviewState: "approved", root });
+    expect("error" in skill).toBe(false);
+    if ("error" in skill) return;
+    const bots = [{ id: "bot-a", createdAt: 10, assignedSkills: ["old-name"] }];
+    const dataDir = join(root, "data");
+    const write = atomic.writeFileAtomic;
+    vi.spyOn(atomic, "writeFileAtomic").mockImplementation((path, data, options) => {
+      if (path === join(root, "index.json") && String(data).includes('"old-name":')) throw new Error("rollback fail");
+      return write(path, data, options);
+    });
+    const failed = renameLibrarySkill({ from: "old-name", to: "new-name", expectSha256: skill.sha256, root, dataDir, bots, patchAssigned: () => { throw new Error("save fail"); } });
+    expect(failed).toEqual({ error: expect.stringContaining("save fail") });
+    vi.restoreAllMocks();
+
+    const intent = JSON.parse(readFileSync(join(root, "rename-recovery", "intent.json"), "utf8"));
+    expect(JSON.parse(intent.beforeIdentity)).not.toHaveProperty("version");
+    expect(JSON.parse(intent.afterIdentity)).not.toHaveProperty("version");
+
+    // Simulate an older build stripping `version` from index.json before recovery runs.
+    const indexPath = join(root, "index.json");
+    const idx = JSON.parse(readFileSync(indexPath, "utf8"));
+    delete idx["new-name"].version;
+    writeFileSync(indexPath, JSON.stringify(idx));
+
+    expect(recoverLibrarySkillRename({ root, dataDir, bots, patchAssigned: (id, names) => { bots.find((b) => b.id === id)!.assignedSkills = names; } })).toEqual({ recovered: true });
+    const rewritten = readLibrarySkillFile("new-name", root);
+    expect(rewritten).toContain("name: new-name");
+    expect(rewritten).toContain("  name: decoy-inside-description");
   });
 });

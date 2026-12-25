@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 
-import { DESCRIPTION_MAX, isSkillName, isTruthyFrontmatterFlag, parseSkillMd, readSkillFrontmatter, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX } from "../shared/skill-md.ts";
+import { DESCRIPTION_MAX, isSkillName, isTruthyFrontmatterFlag, parseSkillMd, readSkillFrontmatter, replaceSkillFrontmatterName, SKILL_FILE_MAX_BYTES, SKILL_FRONTMATTER, SKILL_NAME_MAX, SKILL_VERSION_MAX } from "../shared/skill-md.ts";
 import {
   ALL_BOTS_SCOPE,
   normalizeSkillScope,
@@ -35,7 +35,6 @@ import { ownSkillFiles } from "./skill-side-files.ts";
 import { buildScriptSkillMd, ensureSkillFrontmatter, slugifySkillName } from "./workspace-skills-archive.ts";
 import { librarySnapshotItems } from "./workspace-skills-library.ts";
 import {
-  computerLocationSpecs,
   listRelativeFiles,
   readFolderFilesFromDisk,
   scanComputerLocations,
@@ -43,7 +42,7 @@ import {
   type ScannedDiskSkill,
 } from "./workspace-skills-scan.ts";
 
-export { computerLocationSpecs, readFolderFilesFromDisk, scanComputerLocations };
+export { scanComputerLocations };
 
 const scopeSchema = z.object({
   allBots: z.boolean().default(true),
@@ -55,6 +54,7 @@ const scopeSchema = z.object({
 const workspaceEntrySchema = z.object({
   name: z.string(),
   description: z.string(),
+  version: z.string().min(1).max(SKILL_VERSION_MAX).optional(),
   source: z.string(),
   sourceKind: z.enum(["claudeCode", "hermes", "codex", "openclaw", "agents", "cursor", "github", "local", "created", "linked", "bot"]).default("local"),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -69,7 +69,7 @@ const workspaceEntrySchema = z.object({
   plugin: z.object({ name: z.string(), version: z.string().optional() }).optional().catch(undefined),
 });
 
-type WorkspaceEntry = z.infer<typeof workspaceEntrySchema>;
+export type WorkspaceEntry = z.infer<typeof workspaceEntrySchema>;
 const workspaceIndexSchema = z.record(z.string(), workspaceEntrySchema);
 
 const linkedFolderSchema = z.object({
@@ -123,16 +123,19 @@ function sha256Hex(text: string): string {
 }
 
 export function readWorkspaceIndex(dataDir: string = DATA_DIR): Record<string, WorkspaceEntry> {
+  const index: Record<string, WorkspaceEntry> = Object.create(null);
   try {
     const parsed = workspaceIndexSchema.safeParse(JSON.parse(readFileSync(indexPath(dataDir), "utf8")));
-    if (!parsed.success) return {};
-    return Object.fromEntries(Object.entries(parsed.data).filter(([name]) => isSkillName(name)));
+    if (parsed.success) {
+      for (const [name, entry] of Object.entries(parsed.data)) if (isSkillName(name)) index[name] = entry;
+    }
   } catch {
-    return {};
+    return index;
   }
+  return index;
 }
 
-function writeWorkspaceIndex(index: Record<string, WorkspaceEntry>, dataDir: string = DATA_DIR): void {
+export function writeWorkspaceIndex(index: Record<string, WorkspaceEntry>, dataDir: string = DATA_DIR): void {
   const root = workspaceSkillsRoot(dataDir);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   writeFileAtomic(indexPath(dataDir), `${JSON.stringify(index, null, 2)}\n`, { mode: 0o600 });
@@ -213,7 +216,7 @@ function scanLinkedFolderItems(dataDir: string): { folders: LinkedSkillFolder[];
   return { folders, skills, diskById };
 }
 
-function workspaceItemFromEntry(entry: WorkspaceEntry, dataDir: string, usage?: { uses: number; lastUsedAt?: number }): WorkspaceSkillItem {
+export function workspaceItemFromEntry(entry: WorkspaceEntry, dataDir: string, usage?: { uses: number; lastUsedAt?: number }): WorkspaceSkillItem {
   const dir = workspaceSkillDir(entry.name, dataDir);
   const files = entry.files.length ? ["SKILL.md", ...entry.files] : listRelativeFiles(dir);
   return {
@@ -312,14 +315,12 @@ function uniqueWorkspaceName(name: string, index: Record<string, WorkspaceEntry>
 }
 
 function rewriteSkillNameInFrontmatter(text: string, nextName: string): string {
-  const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  const replaced = replaceSkillFrontmatterName(text, nextName);
+  if (replaced !== null) return replaced;
+  const fm = SKILL_FRONTMATTER.exec(text);
   if (!fm) return ensureSkillFrontmatter(text, nextName);
-  const fields = fm[1]!;
-  if (/^[ \t]*name[ \t]*:/m.test(fields)) {
-    const updated = fields.replace(/^([ \t]*name[ \t]*:[ \t]*)([^\r\n]*)/m, `$1${nextName}`);
-    return `${text.slice(0, fm.index)}---\n${updated}\n---${text.slice(fm.index + fm[0].length)}`;
-  }
-  return `${text.slice(0, fm.index)}---\nname: ${nextName}\n${fields}\n---${text.slice(fm.index + fm[0].length)}`;
+  const eol = fm[1]!.endsWith("\r\n") ? "\r\n" : "\n";
+  return `${fm[1]}name: ${nextName}${eol}${fm[2]}${fm[3]}${text.slice(fm[0].length)}`;
 }
 
 export function createWorkspaceSkill(input: {
@@ -388,6 +389,7 @@ export function installWorkspaceSkillFolder(input: {
     const entry: WorkspaceEntry = {
       name,
       description: prepared.parsed.description,
+      ...(prepared.parsed.version ? { version: prepared.parsed.version } : {}),
       source: input.source,
       sourceKind: input.sourceKind,
       sha256: sha256Hex(skillMd),
@@ -631,6 +633,8 @@ export function writeWorkspaceSkillFile(
     if ("error" in parsed) return parsed;
     writeFileAtomic(join(dir, "SKILL.md"), normalized, { mode: 0o600 });
     entry.description = parsed.description;
+    if (parsed.version) entry.version = parsed.version;
+    else delete entry.version;
     entry.sha256 = sha256Hex(normalized);
     entry.warnings = scanSkillText(normalized);
   } else {

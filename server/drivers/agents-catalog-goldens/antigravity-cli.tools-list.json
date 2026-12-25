@@ -177,6 +177,9 @@
         "properties": {
           "page": {
             "type": "integer"
+          },
+          "group_id": {
+            "type": "string"
           }
         }
       }
@@ -638,6 +641,9 @@
           "message": {
             "type": "string"
           },
+          "thread_id": {
+            "type": "string"
+          },
           "attach_voice_note": {
             "type": "boolean"
           },
@@ -853,6 +859,26 @@
                         "instanceId",
                         "model"
                       ]
+                    },
+                    "fallback": {
+                      "type": "array",
+                      "maxItems": 5,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "instanceId": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "instanceId",
+                          "model"
+                        ]
+                      }
                     },
                     "mcpServers": {
                       "type": "array",
@@ -1498,6 +1524,9 @@
             ]
           },
           "timeout_minutes": {
+            "type": "integer"
+          },
+          "max_ai_runs_per_day": {
             "type": "integer"
           },
           "clear_timeout": {

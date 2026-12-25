@@ -8,6 +8,7 @@ import type { AcpConfig } from "./core.ts";
 import { killCliTree, spawnCli } from "../../procs.ts";
 import { acpModelOption, acpVariantOption } from "./config-options.ts";
 import { deleteAcpSessions, deletesAcpSessions } from "./session-delete.ts";
+import type { AcpModelVariantRead } from "./targeted-model-variant-discovery.ts";
 
 const REQUEST_TIMEOUT_MS = 8_000;
 const DISCOVERY_TIMEOUT_MS = 60_000;
@@ -26,6 +27,8 @@ export interface AcpDiscoveryOptions {
   variants?: boolean;
   /** Above this catalog size, read only the current model's variants and skip per-model switches. */
   variantLimit?: number;
+  /** One additional model whose variants are read even when the catalog is above variantLimit. */
+  variantModel?: string;
   /** Maximum advertised models accepted before discovery refuses the catalog. */
   maxModels?: number;
   /** The catalog default when the agent offers it; otherwise the session's current model. */
@@ -34,6 +37,8 @@ export interface AcpDiscoveryOptions {
   clientCapabilitiesMeta?: Record<string, unknown>;
   /** The keys this engine's own spawn vouches for in the bot box, so a token only it may get reaches discovery too. */
   allowEnv?: readonly string[];
+  /** The driver kind whose sign-in the bot box leaves readable; without it an engine that signs in with a file looks signed out. */
+  engine?: string;
   /** Some CLIs refuse session/new until authenticate ran with a method they advertised. */
   authMethod?(methods: Array<{ id?: string }>, env: Record<string, string | undefined>): string | null;
   authMeta?(env: Record<string, string | undefined>): Record<string, unknown> | undefined;
@@ -129,6 +134,20 @@ export function resolveCustomAcpModels(
   return discoverAcpModels(env, config.cli, [], { passthrough: AGENT_DEFAULT, custom: true });
 }
 
+/** Reads one advertised model's variant choices without surveying the rest of the catalog. */
+export async function discoverAcpModelVariants(
+  env: Record<string, string | undefined>,
+  cli: string,
+  args: string[],
+  model: string,
+  discovery: AcpDiscoveryOptions = {},
+): Promise<AcpModelVariantRead> {
+  const catalog = await discoverAcpModels(env, cli, args, { ...discovery, variants: false, variantModel: model });
+  const option = catalog.options.find((candidate) => candidate.id === model);
+  if (!option) return null;
+  return option.variants === undefined ? { state: "unconfirmed" } : { state: "confirmed", variants: option.variants };
+}
+
 /** Reads the models an ACP agent advertises in an empty folder, without a prompt, tool, MCP server or permission. */
 export async function discoverAcpModels(
   env: Record<string, string | undefined>,
@@ -136,7 +155,7 @@ export async function discoverAcpModels(
   args: string[],
   discovery: AcpDiscoveryOptions = {},
 ): Promise<ModelCatalog> {
-  return runDiscovery(env, cli, args, discovery, (_request, readModels) => readModels());
+  return runDiscovery(env, cli, args, discovery, (_request, readModels) => readModels(), discovery.engine);
 }
 
 type Request = (method: string, params: unknown) => Promise<unknown>;
@@ -330,7 +349,8 @@ async function runDiscovery<T>(
       if (!usableDiscoveredId(model.id)) continue;
       discovered++;
       let confirmed: unknown;
-      const switches = discovery.variants !== false && modelOption.options.length <= (discovery.variantLimit ?? Number.POSITIVE_INFINITY);
+      const switches = model.id === discovery.variantModel
+        || (discovery.variants !== false && modelOption.options.length <= (discovery.variantLimit ?? Number.POSITIVE_INFINITY));
       if (model.id === modelOption.currentValue) {
         confirmed = catalogSource;
       } else if (switches && failure) {
@@ -347,16 +367,18 @@ async function runDiscovery<T>(
           if (failure || error instanceof AcpDiscoveryTimeoutError) stoppedEarly = true;
         }
       }
-      const variants = confirmed ? acpVariantOption(confirmed)?.options.flatMap((variant) => usableDiscoveredId(variant.id)
+      const variants = confirmed ? (acpVariantOption(confirmed)?.options.flatMap((variant) => usableDiscoveredId(variant.id)
         ? [{ ...variant, label: usableDiscoveredLabel(variant.label) ? variant.label : variant.id }]
-        : []) : undefined;
+        : []) ?? []) : undefined;
       const named = discovery.label ? discovery.label(model, initial) : model.label;
       const label = usableDiscoveredLabel(named) ? named : model.id;
       const provider = usableDiscoveredLabel(model.provider) ? model.provider : undefined;
       options.push({
         id: model.id, label,
         ...(provider ? { provider } : {}), ...mark,
-        ...(variants?.length ? { variants } : {}),
+        // A read that confirmed the model keeps its ladder even when empty: undefined would read as
+        // "never looked" and a later refresh would resurrect the ladder an earlier read had replaced.
+        ...(variants !== undefined ? { variants } : {}),
       });
     }
     // Only the passthrough default left means every advertised model was unusable: keeping the previous catalog

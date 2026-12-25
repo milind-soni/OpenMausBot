@@ -93,12 +93,12 @@ import {
   QueuedComposerMessages,
   composerCanSteerQueuedMessages,
   doubleEnterSteerWindowExpiresAt,
-  doubleEnterSteersQueue, queuedImageNeedsStop,
+  doubleEnterSteersQueue, queuedImageNeedsStop, steerableQueued, STOP_AFTER_STEER_MS,
   roomSteersQueued,
 } from "./ComposerQueuedMessages";
 import { skillReviewEnabled } from "@/lib/feature-flags";
 import { departmentChoices, mentionChoicesForQuery, mentionQueryAt, teamDepartmentChoices } from "@/lib/mentions"; import { mentionPicksFor, restoreMentionPicks } from "@/lib/mention-picks";
-import { serializeThreadRefs, threadTokenFromPaste, threadTokenSpacing } from "@/lib/thread-refs";
+import { serializeThreadRefs, threadTokenFromPaste, threadTokenSpacing } from "@/lib/thread-refs"; import { pasteLinkOverSelection } from "@/lib/paste-link";
 import {
   composerSlashTrigger,
   goalTextFromComposer,
@@ -110,7 +110,7 @@ import {
 } from "@/lib/composer-commands";
 import { useSlashSkills } from "@/lib/use-slash-skills";
 import { randomUuid } from "@/lib/random-uuid";
-import { conversationCommands, useComposerThreadCommand } from "./use-composer-thread-command"; import { RoomMessageSchedule } from "./RoomMessageSchedule";
+import { conversationCommands, useComposerThreadCommand } from "./use-composer-thread-command"; import { RoomMessageSchedule } from "./RoomMessageSchedule"; import { useChatContextPick } from "./ChatContextMenu";
 
 const supportsAgents = (instances: InstanceInfo[], candidate?: Bot) =>
   Boolean(candidate && instances.find((instance) => instance.instanceId === candidate.modelSelection.instanceId)?.capabilities?.agentsMcp);
@@ -324,7 +324,7 @@ export function Composer({
   const engineSupportsImages = imageTargetsSupport(effectiveText, effectiveChannelMode);
 
   const slash = composerSlashTrigger(text, caret);
-  const locale = activeLocale();
+  const locale = activeLocale(), chatPick = useChatContextPick({ text, caret, threadId, draftId, enabled: !isPlaceId(bot?.id), attachments, editText, setCaret, inputRef });
   const slashSkills = useSlashSkills((group ? (members ?? []).filter((member) => !isPlaceId(member.id)) : bot ? [bot] : []).map((member) => member.id), threadId, Boolean(slash) && slash?.start !== dismissedSlashAt);
   const canRefine = !group && skillReviewEnabled(state.config);
   const commandCandidates = useMemo(() => {
@@ -345,11 +345,11 @@ export function Composer({
       description: t("composer.command.setupDesc"),
     }, { kind: "command", id: "swarm", label: "/swarm", description: t("composer.command.burstDesc") });
     if (builtIns && forkOwnerId) available.push({ kind: "command", id: "fork", label: "/fork", description: t("composer.command.forkDesc") }); if (builtIns && side.available) available.push({ kind: "command", id: "btw", label: "/btw", description: t("composer.command.btwDesc"), aliases: SIDE_QUESTION_ALIASES }); if (builtIns && canRefine) available.push({ kind: "command", id: "refine", label: "/refine", description: t("chat.reviewNow") });
-    if (builtIns && threadCommandAvailable && bot) available.push(...conversationCommands(startedThread));
+    if (builtIns && threadCommandAvailable && bot) available.push(...conversationCommands(startedThread)); if (chatPick.command) available.push(chatPick.command);
     available.push(...skillSlashCommands(slashSkills).filter((command) => !available.some((builtIn) => builtIn.id === command.id)));
     return available.filter((command) => slashCommandMatches(command, slash.query))
       .sort((a, b) => Number(b.id === slash.query.toLowerCase()) - Number(a.id === slash.query.toLowerCase()));
-  }, [slash, dismissedSlashAt, group, bot, threadCommandAvailable, startedThread, state.instances, locale, slashSkills, forkOwnerId, side.available, canRefine]);
+  }, [slash, dismissedSlashAt, group, bot, threadCommandAvailable, startedThread, state.instances, locale, slashSkills, forkOwnerId, side.available, canRefine, chatPick.command]);
   const commandPickerOpen = commandCandidates.length > 0;
 
   const mention = mentionQueryAt(text, caret); const teammates = useTeammates(); const viewer = useViewerEmail(); const appChoices = useMentionApps(bot, Boolean(bot && !group && !isPlaceId(bot.id)), text, bots, teammates.people);
@@ -424,7 +424,8 @@ export function Composer({
 
   const sharedChat = Boolean(state.config?.team && !group && profile?.tasks?.some((task) => task.threadId === threadId && !task.private));
   const queuedMessages = sharedChat ? [] : state.queued ?? [];
-  const pendingCount = queuedMessages.length, queuedImagesNeedStop = queuedImageNeedsStop(queuedMessages[0]?.text, steerCapabilities?.steerImages, Boolean(group));
+  const pendingCount = queuedMessages.length, steerable = steerableQueued(queuedMessages, !group && steerCapabilities?.agentsMcp === true);
+  const commandQueued = steerable.length < pendingCount, queuedNeedStop = (commandQueued && steerable.length === 0) || queuedImageNeedsStop(steerable[0]?.text, steerCapabilities?.steerImages, Boolean(group));
   const canSteerQueued = composerCanSteerQueuedMessages(
     busy,
     locked,
@@ -437,19 +438,23 @@ export function Composer({
     if (group) dispatch({ type: "interruptGroup", groupId: group.id, threadId });
     else if (bot) dispatch({ type: "interrupt", botId: bot.id, threadId });
   };
-  const queueHeadId = queuedMessages[0]?.queueId;
+  const sendStops = !group && (!canSteer || queuedNeedStop), offered = canSteerQueued ? (sendStops ? "stop" : "steer") : null;
+  // Steer turns into "Stop and send" under the pointer once the messages it took are gone: the second click of a double click stops nothing.
+  const offer = useRef({ kind: offered, stopSince: 0 });
+  useEffect(() => { offer.current = { kind: offered, stopSince: offered === "stop" && offer.current.kind === "steer" ? Date.now() : 0 }; }, [offered]);
+  const queueHeadId = (steerable[0] ?? queuedMessages[0])?.queueId;
   const steerQueued = () => {
-    if (!queueHeadId) return;
+    if (!queueHeadId || (sendStops && Date.now() - offer.current.stopSince < STOP_AFTER_STEER_MS)) return;
     setSteering(true);
     const settle = () => setSteering(false);
     if (group) {
       // The Steer chip is a person's explicit override: force the queue head into the current speaker's turn.
       if (roomSteers) dispatch({ type: "steerGroupQueued", groupId: group.id, threadId, queueId: queueHeadId, force: true, onError: settle, onSettled: settle });
       else settle();
-    } else if (bot && canSteer && !queuedImagesNeedStop) {
+    } else if (bot && canSteer && !queuedNeedStop) {
       dispatch({ type: "steerQueued", botId: bot.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
     } else if (bot) {
-      dispatch({ type: "interrupt", botId: bot.id, threadId, onError: settle });
+      dispatch({ type: "interrupt", botId: bot.id, threadId, sendQueued: true, onError: settle });
     }
   };
   useEffect(() => setSteering(false), [threadId, queueHeadId]);
@@ -564,6 +569,7 @@ export function Composer({
   const send = (followUp: FollowUp | undefined = followUpFor(false), fromCiteCard = false, emailAsked = false) => {
     if (locked || attachmentPending) return;
     if (threadCommand && !freshPrompt) { setDismissedSlashAt(slash?.start ?? 0); runThreadCommand(); return; } if (side.command && sideRoute?.sameName) return void dispatch({ type: "error", message: sameNameNotice(sideRoute.sameName) });
+    if (side.command && attachments.some((attachment) => attachment.kind === "paste" && attachment.chat)) return void dispatch({ type: "error", message: t("composer.chatContext.sideQuestion") });
     if (fork.command || side.command) {
       setDismissedSlashAt(slash?.start ?? 0);
       (fork.command ? fork : side).submit();
@@ -678,6 +684,11 @@ export function Composer({
       return;
     }
     const pasted = e.clipboardData.getData("text/plain");
+    const writeAt = (next: string, at: number) => {
+      editText(next);
+      setCaret(at);
+      requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.setSelectionRange(at, at); });
+    };
     const reference = threadTokenFromPaste(pasted, threads, currentBotId);
     if (reference) {
       e.preventDefault();
@@ -685,15 +696,10 @@ export function Composer({
       const end = e.currentTarget.selectionEnd ?? start;
       const { lead, trail } = threadTokenSpacing(text, start, end);
       const token = lead + reference.token + trail;
-      editText(text.slice(0, start) + token + text.slice(end));
-      const at = start + token.length;
-      setCaret(at);
-      requestAnimationFrame(() => {
-        inputRef.current?.focus();
-        inputRef.current?.setSelectionRange(at, at);
-      });
+      writeAt(text.slice(0, start) + token + text.slice(end), start + token.length);
       return;
     }
+    if (pasteLinkOverSelection(e.currentTarget, pasted, writeAt)) { e.preventDefault(); return; }
     if (!isLongPaste(pasted)) return;
     e.preventDefault();
     const start = e.currentTarget.selectionStart;
@@ -731,7 +737,7 @@ export function Composer({
         {side.target && <SideQuestionDrawer target={side.target} onClosed={side.focusComposer} forkable={!group} answerer={group ? members?.find((member) => member.id === side.target?.botId)?.name : undefined} />}{fork.error && <ComposerForkError message={fork.error} onRetry={() => { inputRef.current?.focus(); send(); }} />}
         <ComposerFailedSends draftId={draftId} failedSends={failedSends} onRetry={retryFailedSend} onDismiss={(failed) => requeueFileComments(failed.threadId, failed.commentIds ?? [])} />
         <SlashCommandMenu listRef={commandListRef} motion={commandMotion} commands={commandCandidates} highlight={highlight}
-          onPick={pickCommand} onHighlight={setHighlight} />
+          onPick={pickCommand} onHighlight={setHighlight} />{chatPick.menu}
         <MentionMenu listRef={mentionListRef} motion={mentionMotion} choices={candidates} highlight={highlight} unmatched={unmatched} onPick={pickMention} onHighlight={setHighlight} />
         {approval && (
           <div className={cn("mb-2 overflow-hidden rounded-[18px]", ELEVATED_CARD)}>
@@ -761,11 +767,11 @@ export function Composer({
           uploadImage={uploadImage}
         />
         <QueuedComposerMessages
-          items={queuedMessages}
+          items={queuedMessages} steerable={steerable}
           oneThreadPerBot={state.config?.cloudStarter === true}
           onSeePlans={() => dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" })}
           onSteer={canSteerQueued && (!group || roomSteers) ? steerQueued : undefined}
-          steerInterrupts={!group && (!canSteer || queuedImagesNeedStop)}
+          steerInterrupts={sendStops}
           held={Boolean(group) && busy && !roomSteers}
           steerMode={group ? "next" : "all"}
           steering={steering}
@@ -820,7 +826,7 @@ export function Composer({
           )}
           <MentionTextarea
           wrapperClassName={stacked ? "basis-full" : undefined} ghost={suggestion.text ? <SuggestedReplyGhost text={suggestion.text} onUse={suggestion.accept} /> : undefined}
-          inputRef={inputRef} {...composerFocus}
+          inputRef={inputRef} {...composerFocus} {...chatPick.inputAria}
           peers={[...(group ? [...(members ?? []), ...(group.dm ? [] : [...departmentChoices(members ?? []), ...teamDepartmentChoices(bots, state.departmentMeta.members, departmentChoices(members ?? []))]) ] : [...bots.filter((member) => member.id !== bot?.id), ...teamDepartmentChoices(bots, state.departmentMeta.members), ...appChoices]), ...teammates.peers]}
           everyone={Boolean(group && !group.dm)}
           dir="auto"
@@ -839,7 +845,7 @@ export function Composer({
           onClick={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
           onKeyDown={(e) => {
             // An input method's confirming Enter and arrows pick its own candidates, not a mention or command.
-            if (imeComposing(e.nativeEvent) || suggestion.onKeyDown(e)) return;
+            if (imeComposing(e.nativeEvent) || suggestion.onKeyDown(e) || chatPick.onKeyDown(e)) return;
             const submitsFork = ((fork.command && commandCandidates[highlight]?.id === "fork") || (side.command && commandCandidates[highlight]?.id === "btw")) && sendsMessage(e.nativeEvent, sendKey);
             const submitsThreadCommand = Boolean(threadCommand) && commandCandidates[highlight]?.id === threadCommand && sendsMessage(e.nativeEvent, sendKey);
             if (commandPickerOpen && !submitsFork && !submitsThreadCommand) {
@@ -898,7 +904,7 @@ export function Composer({
             if (sendsMessage(e.nativeEvent, sendKey)) {
               e.preventDefault();
               if (
-                (group ? roomSteers : canSteer) &&
+                (group ? roomSteers : canSteer && !(commandQueued && queuedNeedStop)) &&
                 doubleEnterSteersQueue(steerAgainUntilRef.current, Date.now(), pendingCount, sendable)
               ) {
                 steerAgainUntilRef.current = 0;

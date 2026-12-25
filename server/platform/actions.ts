@@ -4,9 +4,12 @@ import type { Entry, Journal } from "./journal.ts";
 
 export class PlatformError extends Error {
   readonly status: number;
-  constructor(status: number, code: string) {
+  /** Numbers the answer carries beside the code, such as a limit and how much of it is in use. */
+  readonly detail?: Readonly<Record<string, number>>;
+  constructor(status: number, code: string, detail?: Record<string, number>) {
     super(code);
     this.status = status;
+    if (detail) this.detail = detail;
   }
 }
 

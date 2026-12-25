@@ -53,7 +53,8 @@ function harness({ userData, packaged = true, appleSpeech = true, windowsSpeech 
   // The window a sender belongs to comes from place-page.mjs, as main installs it.
   installPlacePage({ window: () => null, BrowserWindow: FakeBrowserWindow });
   h.talk = installTalk({
-    dialog: { showErrorBox: (_title, message) => h.notices.push(message) },
+    roomSpeech: userData ? undefined : { get enrolledMac() { return h.enrolledMac; }, parent: () => ({}), placeTurn: () => 1 },
+    dialog: { showMessageBox: (...args) => h.confirm(...args), showErrorBox: (_title, message) => h.notices.push(message) },
     ipcMain: { handle: (channel, handler) => h.handlers.set(channel, handler) },
     localOnly: guard("localOnly"), localOrHome: guard("localOrHome"), BrowserWindow: FakeBrowserWindow, appleSpeech, windowsSpeech, language, platform: userData ? "darwin" : "linux", userData, systemVersion: () => "13.6", resourcesPath: here,
     speech: {
@@ -72,7 +73,7 @@ function harness({ userData, packaged = true, appleSpeech = true, windowsSpeech 
     unregister: accelerator => { h.registered.delete(accelerator); },
   };
   const screen = { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } }) };
-  h.start = () => h.talk.start({ globalShortcut, screen, prefs: createDesktopPrefs({ read: () => null, write: () => {} }), remote: () => remote,
+  h.start = () => h.talk.start({ pointPlace: () => h.place ?? ({ active: h.active }), globalShortcut, screen, prefs: createDesktopPrefs({ read: () => null, write: record => h.onSave?.(record) }), remote: () => remote,
     away: failing("away", () => h.away), starting: () => h.starting,
     localRequest: route => { h.requests.push(["local", route]); return answer(route); }, dataDir: () => "/Users/a/.openmausbot" });
   h.handle = (channel, event, ...args) => h.handlers.get(channel)(event, ...args);
@@ -92,9 +93,9 @@ test("every list of the app's windows leaves the talk box out", () => {
 });
 
 test("main hands the talk wiring its speech sinks, this computer's own server and window, and closes it first on quit", () => {
-  assert.match(main, /const talk = installTalk\(\{ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech: nativeActions\.appleSpeech,\s*windowsSpeech: nativeActions\.windowsSpeech,\s*speech: \{ start: startSpeech, stop: stopSpeech, finish: finishSpeech, busy: speechBusy, micStatus: speechMicStatus \}, userData: app\.getPath\("userData"\),/);
+  assert.match(main, /const talk = installTalk\(\{ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech: nativeActions\.appleSpeech,\s*windowsSpeech: nativeActions\.windowsSpeech,\s*speech: \{ start: startSpeech, stop: stopSpeech, finish: finishSpeech, turn: speechTurn, busy: speechBusy, micStatus: speechMicStatus \}, userData: app\.getPath\("userData"\),/);
   assert.match(main, /packaged: app\.isPackaged, devUrl: DEV_URL, nativeImage, iconPath: APP_ICON, openLink: queueChatLink, reveal: revealForLink, log: slog, t: nativeT, privacySettings, openExternal: url => void shell\.openExternal\(url\), systemPreferences \}\);/);
-  assert.match(main, /talk\.start\(\{ pointPlace: \(\) => \(\{ account: cloudAccount, active: activeRemote\(environmentsState\), page: placePage\(\) \}\),\s*cookies: session\.defaultSession\.cookies, cloudFetch: [^\n]+\n\s*unavailable: [^\n]+\n\s*globalShortcut, screen, prefs: desktopPrefs, remote: \(\) => Boolean\(desktopRemoteAccess\), away: \(\) => homeWindow\.current\(\)\.kind !== "computer" && !homeWindow\.profile\(\), starting: \(\) => !serverReady, localRequest: localServerRequest, dataDir: \(\) => runningDataDir, origin: rendererOrigin, menuChanged: refreshApplicationMenu \}\);/);
+  assert.match(main, /talk\.start\(\{ pointPlace: \(\) => \(\{ selection: placeSwitch\.selectionSignal\(\), account: cloudAccount, active: activeRemote\(environmentsState\), page: placePage\(\), paired: desktopRemoteAccess && !desktopShutdownStarted \? desktopCompanionRelay\?\.speech : null \}\),\s*cookies: session\.defaultSession\.cookies, cloudFetch: [^\n]+\n\s*unavailable: [^\n]+\n\s*globalShortcut, screen, prefs: desktopPrefs, remote: \(\) => Boolean\(desktopRemoteAccess\), away: \(\) => homeWindow\.current\(\)\.kind !== "computer" && !homeWindow\.profile\(\), starting: \(\) => !serverReady, localRequest: localServerRequest, dataDir: \(\) => runningDataDir, origin: rendererOrigin, menuChanged: refreshApplicationMenu \}\);/);
   assert.match(main, /onOpenSettings: \(\) => \{ placePage\(\)\?\.send\("app:open-settings"\); \}, pointAt: pointAtMenu\(\),/, "the app's menu asks for Point at something each time it is built");
   assert.match(main, /app\.on\("before-quit", \(e\) => \{\s*talk\.close\(\);/);
   assert.doesNotMatch(main, /ipcMain\.handle\("(?:speech|talk-shortcut|call):/);
@@ -116,7 +117,7 @@ test("the talk bridge keys stay off other servers' pages; a call can be reported
 test("every microphone channel answers only this computer's page; a call can be reported from My Cloud's page too", () => {
   const { guards, handlers } = harness();
   assert.deepEqual(Object.fromEntries(guards), {
-    "speech:start": "localOnly", "speech:stop": "localOnly", "speech:finish": "localOnly",
+    "speech:start": "localOnly", "speech:stop": "localOnly", "speech:finish": "localOnly", "speech:turn": "localOnly",
     "talk-shortcut:state": "localOnly", "talk-shortcut:set": "localOnly", "point-and-ask:state": "localOnly", "point-and-ask:set": "localOnly", "local-voice": "localOnly", "call:active": "localOrHome",
   });
   assert.deepEqual([...handlers.keys()], [...guards.keys()]);
@@ -341,6 +342,7 @@ test("quitting while listening logs a failure to stop speech and still lets the 
   h.fail.stop = "stop broke";
   assert.doesNotThrow(() => h.talk.close());
   assert.deepEqual(h.log, ["talk close failed: stop broke"]);
+  assert.equal(h.talk.busy(), false);
   assert.deepEqual([...h.registered.keys()], []);
 });
 
@@ -372,3 +374,158 @@ test("a Mac without the model helper respects a newer profile and exempts only t
   h.handle("speech:start", call, { endpointMs: 800 });
   assert.equal(h.started.length, 2);
 });
+
+test("a selected server never sends Quick asks to this computer", () => {
+  const h = harness();
+  h.active = { origin: "https://team.example.invalid" };
+  h.start();
+  try {
+    h.press();
+    assert.deepEqual(h.requests, []);
+    assert.deepEqual(h.started, []);
+  } finally { h.talk.close(); }
+});
+
+test("switching away cancels listening and discards a late local bot list", async () => {
+  let answer;
+  const h = harness({ serve: () => new Promise(resolve => { answer = resolve; }) });
+  h.start();
+  try {
+    h.press();
+    const [sink] = h.started[0];
+    h.active = { origin: "https://team.example.invalid" };
+    h.talk.placeChanged();
+    h.active = null;
+    h.talk.placeChanged();
+    sink.transcript({ text: "late" });
+    sink.end({ code: 0, reason: "completed" });
+    answer(await json({ bots: [{ id: "local", defaultBot: true, tasks: [] }] }));
+    await settle();
+    assert.deepEqual(h.requests, [["local", "/api/bots?messages=0"]]);
+    assert.deepEqual(h.stopped, [sink]);
+  } finally { h.talk.close(); }
+});
+
+test("a late Quick asks task body cannot overwrite the chat saved after returning home", { timeout: 5000 }, async () => {
+  const body = Promise.withResolvers();
+  const reading = Promise.withResolvers();
+  const saved = Promise.withResolvers();
+  const writes = [];
+  let tasks = 0;
+  const h = harness({ serve: route => {
+    if (route === "/api/bots?messages=0") return json({ bots: [{ id: "local", defaultBot: {}, tasks: [] }] });
+    if (route !== "/api/bots/local/tasks") return undefined;
+    if (++tasks > 1) return json({ task: { threadId: "new" } });
+    return Promise.resolve({ ok: true, json() { reading.resolve(); return body.promise; } });
+  } });
+  h.onSave = record => {
+    const chat = record.quickAsks?.["/Users/a/.openmausbot"];
+    if (chat) {
+      writes.push(chat.threadId);
+      saved.resolve();
+    }
+  };
+  h.start();
+  try {
+    h.press();
+    await reading.promise;
+    h.active = { origin: "https://team.example.invalid" };
+    h.talk.placeChanged();
+    h.active = null;
+    h.talk.placeChanged();
+    h.press();
+    await saved.promise;
+    body.resolve({ task: { threadId: "old" } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(writes, ["new"]);
+  } finally { h.talk.close(); }
+});
+
+for (const paired of [true, false]) for (const outcome of ["send", "cancel", "switch", ...(paired ? ["unsupported"] : ["sign out", "revoked", "team revoked", "personal", "guest"])]) {
+  test((paired ? "paired" : "signed in") + " Quick asks waits for review after release: " + outcome, async () => {
+    const h = harness({ remote: paired });
+    const origin = paired ? "http://127.0.0.1:4567" : "https://team.example.invalid";
+    const cookie = { name: "omb_session_test", value: "fixture" };
+    const cookies = Object.assign(new EventEmitter(), { get: async () => [cookie] });
+    const selection = new AbortController();
+    const sent = [], prompts = [], checks = [];
+    const revoked = outcome.endsWith("revoked");
+    if (revoked || outcome === "guest" || outcome === "personal") h.enrolledMac = async (server, call, request) => {
+      await request(server + "/api/speech/devices/status", { method: "POST", signal: call.signal });
+      throw new Error("Device revoked");
+    };
+    const judgment = Promise.withResolvers();
+    h.confirm = (_win, box) => { prompts.push(box); return judgment.promise; };
+    const speech = async (url, init) => {
+      assert.equal(url, origin + "/api/bots/ada/speech");
+      const payload = JSON.parse(init.body);
+      if (payload.text) {
+        sent.push(payload.text);
+        if (paired) assert.equal(payload.grant, "approved");
+        return Response.json({ unconfirmed: false }, { status: 202 });
+      }
+      return json({ ...(paired && { paired }), botId: "ada", threadId: "one", title: "Quick asks", name: "Ada", people: [], audience: "a".repeat(64) });
+    };
+    const page = Object.assign(new EventEmitter(), {
+      mainFrame: { url: origin + "/" }, getURL: () => origin + "/", isDestroyed: () => false,
+      session: { cookies, fetch: async (url, init) => {
+        if (!paired && url === origin + "/api/auth/session") {
+          if (outcome === "personal") return json({ kind: "session", cloudHome: true });
+          if (outcome === "team revoked" || outcome === "guest") return json({
+            kind: "session", cloudHome: true, cloudGuest: outcome === "guest",
+            team: { id: "one", role: "member" }, email: "one@example.invalid", id: "signed",
+          });
+          return json({ kind: "session" });
+        }
+        if (url === origin + "/api/speech/devices/status") {
+          assert.equal(init.headers.Origin, origin);
+          assert.equal(init.credentials, "include");
+          checks.push(init.method);
+          return json({ active: false });
+        }
+        if (!paired && url.endsWith("/speech")) return speech(url, init);
+        if (url === origin + "/api/bots?messages=0") return json({ bots: [{ id: "ada", defaultBot: {} }] });
+        if (url === origin + "/api/bots/ada/tasks") return json({ task: { threadId: "one" } });
+        if (url === origin + "/api/events?screens=off") return new Response(new ReadableStream({
+          start(controller) { controller.enqueue(new TextEncoder().encode('data: {"kind":"hello"}\n\n')); },
+        }));
+        throw new Error("Unexpected route");
+      } },
+    });
+    h.place = { page, selection: selection.signal, active: paired ? null : { kind: "remote", id: "team", origin }, paired: paired ? {
+      origin, server: "Office", pointScope: "device", signal: new AbortController().signal,
+      fetch: speech, approveSpeech: outcome === "unsupported" ? undefined : async () => "approved",
+    } : undefined };
+    h.start();
+    try {
+      if (outcome === "unsupported") {
+        assert.equal(h.handle("talk-shortcut:state", {}).available, false);
+        assert.equal(h.registered.has("Control+Alt+Space"), false);
+        assert.deepEqual(h.started, []);
+        return;
+      }
+      h.press();
+      const [[sink]] = h.started;
+      sink.transcript({ text: "Check my calendar" });
+      await settle();
+      assert.equal(prompts.length, 0);
+      sink.end({ code: 0 });
+      await settle();
+      if (outcome === "personal" || outcome === "guest") {
+        assert.deepEqual(prompts, []);
+        assert.deepEqual(sent, []);
+        return;
+      }
+      assert.equal(prompts.length, 1);
+      assert.match(prompts[0].detail, /Check my calendar/);
+      assert.deepEqual(sent, []);
+      if (outcome === "switch") selection.abort();
+      if (outcome === "sign out") cookies.emit("changed", {}, cookie, "explicit", true);
+      judgment.resolve({ response: outcome === "cancel" ? 0 : 1 });
+      await settle();
+      assert.deepEqual(checks, revoked ? ["POST"] : []);
+      assert.deepEqual(sent, outcome === "send" ? ["Check my calendar"] : []);
+      assert.deepEqual(h.requests, []);
+    } finally { h.talk.close(); }
+  });
+}

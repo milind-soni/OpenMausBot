@@ -167,7 +167,8 @@ describe("CodexDriver turns (fake app-server)", () => {
       // The first attempt lands during process shutdown, the second while token revocation is pending.
       await assertBlocked();
       expect(revoke).not.toHaveBeenCalled();
-      await vi.waitFor(() => expect(revoke).toHaveBeenCalledOnce());
+      // Revocation follows the task's process stopping, which can take over a second on a busy Windows runner.
+      await vi.waitFor(() => expect(revoke).toHaveBeenCalledOnce(), { timeout: 10_000 });
       await assertBlocked();
       expect(fx.instance.adapter.hasSession("plan-running")).toBe(false);
       expect(spawn).toHaveBeenCalledOnce();

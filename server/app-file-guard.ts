@@ -70,5 +70,3 @@ export function createAppFileSendGuard(deps: AppFileSendGuardDeps) {
     },
   };
 }
-
-export type AppFileSendGuard = ReturnType<typeof createAppFileSendGuard>;
