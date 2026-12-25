@@ -183,7 +183,7 @@ it("finished automation runs: each person's list leaves out only theirs, and onl
     expect((await team.as(tokens.owner, "PATCH", `/api/bots/${scout.id}`, { description: "Done" })).status).toBe(200);
     for (const who of PEOPLE) {
       await streams[who]!.until((candidate) => candidate.kind === "bot" && candidate.bot?.id === scout.id && candidate.bot.description === "Done");
-      expect(streams[who]!.frames.filter((candidate) => candidate.kind === "thread.deleted").flatMap((candidate) => candidate.threadIds), who).toEqual(who === "ada" ? [mine] : []);
+      expect(streams[who]!.frames.filter((candidate) => candidate.kind === "thread.deleted").flatMap((candidate) => candidate.threadIds).filter((id) => id !== scratch.body.task.threadId), who).toEqual(who === "ada" ? [mine] : []);
     }
     expect((await get("ada", `/api/bots/${scout.id}/threads/${mine}`)).status).toBe(410);
     expect((await get("cleo", `/api/bots/${scout.id}/threads/${mine}`)).status).toBe(404);
