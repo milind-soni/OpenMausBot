@@ -32,19 +32,23 @@ export function LiveConnectionStrip({ connected, hydrated }: { connected: boolea
     };
   }, []);
   useEffect(() => {
-    setLate(false);
-    setHelp(false);
-    if (!down || asleep || !online) return;
+    if (connected || asleep || !online) return;
     // The stream is a browser EventSource, so a refused handshake looks like any other drop. Ask the session endpoint
     // once it is late: an ended sign-in then shows the pairing page instead of "Connecting…" forever. Neither a sleeping
     // Cloud nor an offline device is woken just to ask.
-    const probe = setTimeout(() => noteRefusedRequest(), RECONNECTING_AFTER_MS);
+    const probes = [RECONNECTING_AFTER_MS, CONNECTION_HELP_AFTER_MS].map((after) => setTimeout(noteRefusedRequest, after));
+    return () => probes.forEach(clearTimeout);
+  }, [connected, asleep, online]);
+  useEffect(() => {
+    setLate(false);
+    setHelp(false);
+    if (!down || asleep || !online) return;
     const timer = setTimeout(() => setLate(true), RECONNECTING_AFTER_MS);
-    const helpTimer = setTimeout(() => { setHelp(true); noteRefusedRequest(); }, CONNECTION_HELP_AFTER_MS);
-    return () => { clearTimeout(probe); clearTimeout(timer); clearTimeout(helpTimer); };
+    const helpTimer = setTimeout(() => setHelp(true), CONNECTION_HELP_AFTER_MS);
+    return () => { clearTimeout(timer); clearTimeout(helpTimer); };
   }, [down, asleep, online]);
   // Asked only once the drop is long enough to say so (or a send got no answer), then less and less often (lib/cloud-work.ts).
-  const work = useCloudWork(down && !asleep && online, late);
+  const work = useCloudWork(!connected && !asleep && online, late);
   const now = useNow(Boolean(work));
   if (asleep) return null;
   const notice = !online ? "offline" : down && work ? "working" : down && late && (hydrated || help) ? "reconnecting" : null;

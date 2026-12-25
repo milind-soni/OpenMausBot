@@ -63,7 +63,7 @@ it.each([true, false])("offers help and a retry after a prolonged connection fai
   expect(container.querySelector("button")).toBeNull();
 });
 
-it("says nothing while the first snapshot is still coming in, and counts from its end", async () => {
+it("says nothing while the first snapshot is still coming in, and counts from its end, but still asks whether the sign-in ended", async () => {
   let body!: ReadableStreamDefaultController<Uint8Array>;
   vi.stubGlobal("fetch", async () => new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } })));
   try {
@@ -76,7 +76,7 @@ it("says nothing while the first snapshot is still coming in, and counts from it
       });
       expect(container.textContent).toBe("");
     }
-    expect(session.noteRefusedRequest).not.toHaveBeenCalled();
+    expect(session.noteRefusedRequest).toHaveBeenCalledTimes(2);
     await act(async () => { body.close(); await vi.advanceTimersByTimeAsync(CONNECTION_HELP_AFTER_MS - 1); });
     expect(container.textContent).toBe("");
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });

@@ -19,6 +19,7 @@ export const firstChatSnapshotPath = () => chatSnapshotPath([readLastConversatio
 type Body = Record<string, unknown>;
 let started: { path: string; body: Promise<Body | null> } | null = null;
 const SILENCE_TIMEOUT_MS = 5_000;
+export const FIRST_SNAPSHOT_MAX_MS = 180_000;
 
 const arrivingListeners = new Set<(arriving: boolean) => void>();
 let arriving = false;
@@ -52,7 +53,8 @@ async function readJson(body: ReadableStream<Uint8Array>, onChunk: () => void): 
 }
 
 /** Asks for the first snapshot while the app's scripts are still loading. An answer that isn't a 200 with a JSON object
- * is dropped, as is one that sends nothing for SILENCE_TIMEOUT_MS, and the store reads the snapshot again itself. */
+ * is dropped, as is one that sends nothing for SILENCE_TIMEOUT_MS or has not ended after FIRST_SNAPSHOT_MAX_MS, and the
+ * store reads the snapshot again itself. */
 export function startFirstSnapshot(): void {
   const path = firstChatSnapshotPath();
   const controller = new AbortController();
@@ -65,6 +67,7 @@ export function startFirstSnapshot(): void {
     if (!controller.signal.aborted) timer = setTimeout(() => controller.abort(), SILENCE_TIMEOUT_MS);
   };
   restartTimer();
+  const limit = setTimeout(() => controller.abort(), FIRST_SNAPSHOT_MAX_MS);
   const response = serverFetch(path, { headers: { "content-type": "application/json" }, signal: controller.signal })
     .then(async (res) => {
       if (!res.ok || !res.body || controller.signal.aborted) return null;
@@ -78,6 +81,7 @@ export function startFirstSnapshot(): void {
     path,
     body: Promise.race([response, timeout]).finally(() => {
       clearTimeout(timer);
+      clearTimeout(limit);
       setArriving(false);
     }),
   };

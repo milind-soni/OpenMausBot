@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readChatSnapshot } from "./chat-snapshot";
 import {
-  chatSnapshotPath, dropFirstSnapshot, firstChatSnapshotPath, firstSnapshotArriving, onFirstSnapshotArriving, openAfterFirstSnapshot,
+  chatSnapshotPath, dropFirstSnapshot, FIRST_SNAPSHOT_MAX_MS, firstChatSnapshotPath, firstSnapshotArriving, onFirstSnapshotArriving, openAfterFirstSnapshot,
   startFirstSnapshot,
 } from "./first-snapshot";
 import type { AppState, BotAnnouncement } from "./store";
@@ -179,6 +179,17 @@ describe("how long the started snapshot may take", () => {
     await passes(4_999);
     expect(open).not.toHaveBeenCalled();
     await passes(1);
+    await expectReadAgain();
+  });
+
+  it("gives up on a body that keeps trickling in without an end, and reads again", async () => {
+    await headers();
+    for (let waited = 4_000; waited < FIRST_SNAPSHOT_MAX_MS; waited += 4_000) {
+      await passes(4_000);
+      body.enqueue(new Uint8Array([32]));
+    }
+    expect(open).not.toHaveBeenCalled();
+    await passes(4_000);
     await expectReadAgain();
   });
 

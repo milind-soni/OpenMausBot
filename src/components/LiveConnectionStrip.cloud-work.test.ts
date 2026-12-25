@@ -6,8 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // The strip's own session check at 4 s and 20 s reads the page's server: not here.
 vi.mock("@/lib/session-ended", () => ({ noteRefusedRequest: () => {} }));
 
-import { endCloudWork, noteCloudUnanswered } from "@/lib/cloud-work";
+import { cloudWorkEndsAt, endCloudWork, noteCloudUnanswered } from "@/lib/cloud-work";
 import { setLocale } from "@/lib/i18n";
+import { startFirstSnapshot } from "@/state/first-snapshot";
 import { LiveConnectionStrip, RECONNECTING_AFTER_MS } from "./LiveConnectionStrip";
 
 // The Cloud's own page asks the window what has its Cloud down only once its live stream has been down long enough to say so,
@@ -38,6 +39,25 @@ const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync
 const strip = () => host.querySelector("[data-live-connection]");
 
 describe("asking what has the Cloud down", () => {
+  it("keeps the operation and its hard end while a first snapshot comes in, so a failed one shows them again at once", async () => {
+    let answer!: (response: Response) => void, body!: ReadableStreamDefaultController<Uint8Array>;
+    vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => { answer = resolve; }));
+    try {
+      startFirstSnapshot();
+      await show(false);
+      await pass(RECONNECTING_AFTER_MS);
+      expect(strip()?.getAttribute("data-live-connection")).toBe("working");
+      const endsAt = cloudWorkEndsAt();
+      await act(async () => { answer(new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } }))); });
+      await pass(3_000);
+      expect(strip()).toBeNull();
+      await act(async () => { body.error(new TypeError("network error")); });
+      expect(strip()?.getAttribute("data-live-connection")).toBe("working");
+      expect(cloudWorkEndsAt()).toBe(endsAt);
+      expect(asks).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("asks nothing on a page load or a dropout shorter than the strip's 4 s", async () => {
     await show(false);
     await pass(RECONNECTING_AFTER_MS - 1_000);
