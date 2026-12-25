@@ -81,13 +81,42 @@ export function caseInsensitive(root, platform = process.platform) {
   } catch { return false; }
 }
 
-export function watchFolder(root, onChange, { debounceMs = 1_000, watchImpl = watch } = {}) {
+/**
+ * True when no scan could see this change: it is inside a folder scans skip, or an entry they skip was written in place.
+ * An entry that came, went or was renamed may have been, or have become, one they read.
+ */
+function unseenByScans(root, eventType, filename) {
+  if (typeof filename !== "string") return false;
+  const parents = filename.split(/[\\/]/);
+  const name = parents.pop();
+  if (parents.some((parent) => skipped(parent, true))) return true;
+  if (eventType !== "change" || !(skipped(name, true) || skipped(name, false))) return false;
+  try { return skipped(name, lstatSync(join(root, filename)).isDirectory()); } catch { return false; }
+}
+
+// Linux drops events past fs.inotify.max_queued_events (16,384 by default) and Node does not report the loss: this many
+// unseen changes may have cost a seen one its event.
+const MAY_HAVE_DROPPED = 1_000;
+
+/** Calls `onChange` once a burst of changes goes quiet. Changes no scan could see count only while the last seen one may
+ * still have been too fresh for a scan to carry (QUIET_MS). */
+export function watchFolder(root, onChange, { debounceMs = 1_000, watchImpl = watch, now = Date.now } = {}) {
   let timer = null;
   let watcher;
+  let seenAt = now(), settled = false, unseen = 0;
+  const report = () => {
+    settled = now() - seenAt >= QUIET_MS;
+    unseen = 0;
+    onChange();
+  };
   try {
-    watcher = watchImpl(root, { recursive: true }, () => {
+    watcher = watchImpl(root, { recursive: true }, (eventType, filename) => {
+      if (!unseenByScans(root, eventType, filename) || ++unseen >= MAY_HAVE_DROPPED) {
+        seenAt = now();
+        settled = false;
+      } else if (settled) return;
       clearTimeout(timer);
-      timer = setTimeout(onChange, debounceMs);
+      timer = setTimeout(report, debounceMs);
       timer.unref?.();
     });
     watcher.on?.("error", () => {});
