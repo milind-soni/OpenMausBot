@@ -17,7 +17,7 @@ function asked(place: Partial<typeof here> = {}, session: Partial<SessionRecord>
 }
 
 describe("speaking on a personal My Cloud with no emailed approval", () => {
-  it("is for its owner's own full session, in the Mac app or a browser", () => {
+  it("is for its owner's own full session, in the Mac app or a browser, one from before sessions were marked included", () => {
     for (const session of [{}, { cookieOnly: true as const, owner: "ada@example.test" }, { audience: "own" as const }, { deviceKind: "laptop" as const }]) {
       const { owns, admitted } = asked({}, session);
       expect([owns, admitted?.()]).toEqual([true, true]);
@@ -37,6 +37,7 @@ describe("speaking on a personal My Cloud with no emailed approval", () => {
     ["a guest", { audience: "guest" }],
     ["a chat-only session", { scopes: ["client"] }],
     ["a session without chat", { scopes: ["admin"] }],
+    ["a terminal or operator whose token arrives as a cookie", { bearer: true }],
     ["a script's token", { token: true }],
     ["a sign-in for a few minutes", { fixedTerm: true }],
     ["a copy of MausBot", { installation: "copy" }],

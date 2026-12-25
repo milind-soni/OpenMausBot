@@ -1,7 +1,7 @@
 // The owner of a personal My Cloud speaks from the Mac app with no emailed approval: the app's own main-process speech code
 // (electron/room-speech-main.mjs), signed in the way its Cloud window is, against real servers. Everyone else, and every
 // other place, keeps today's approval. Disposable homes and the synthetic Claude CLI; no microphone and no network.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { request } from "node:http";
 import { Readable } from "node:stream";
@@ -72,7 +72,7 @@ function macApp(window: Window) {
     speech: { busy: () => false, start: (sink) => { heard.push(sink); }, stop: () => {} },
     // Its emailed code (electron/speech-enrollment.mjs), which a customer's Cloud can't send.
     enrolledMac: async () => { codes.push("asked"); throw new Error("Mac approval unavailable"); },
-    selectedOrigin: () => origin, placeTurn: () => 1, parent: () => parent, t: (key) => key,
+    selectedOrigin: () => origin, ownCloudPage: () => true, placeTurn: () => 1, parent: () => parent, t: (key) => key,
     dialog: { showMessageBox: async (_parent, { message }) => { dialogs.push(message); return { response: 1 }; } },
     nativeImage: { createEmpty: () => null }, Menu: { buildFromTemplate: (items) => items },
     Tray: class { setTitle() {} setContextMenu() {} destroy() {} },
@@ -168,6 +168,14 @@ describe("a meeting whose microphone never opened", () => {
     expect(again.status).toBe(201);
   });
 
+  it("leaves no thread when the app went away and the person starts another", async () => {
+    const window = await cloudWindow(), call = await meeting(window);
+    const again = await window.ask("POST", `/api/groups/${call.room}/meetings`, { client: call.client, title: "Meeting", sendId: randomId("start") });
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    expect(await threads(call.room)).not.toContain(call.threadId);
+    expect(await threads(call.room)).toContain(again.body.meeting.threadId);
+  });
+
   it("keeps the thread once something was said in it", async () => {
     const window = await cloudWindow(), mac = macApp(window), call = await meeting(window);
     expect(await mac.invoke("begin", call.room, call.threadId, call.id)).toBe(true);
@@ -188,12 +196,30 @@ describe("everyone else keeps the approval", () => {
     const line = await ask("POST", `/api/bots/${id}/speech`, { ...target, audience: look.body?.audience ?? "a".repeat(64), text: "No approval", sendId: randomId("line") });
     return { says: session.body?.speechApproval, look: look.status, line: line.status, code: line.body?.code };
   }
-  const refused = { says: undefined, look: 200, line: 403, code: "speech_approval_required" };
+  const refused = { says: "mac", look: 200, line: 403, code: "speech_approval_required" };
 
   it("takes the owner's cookie, but never the same session's bearer, on My Cloud", async () => {
     const { ask } = await cloudWindow();
     expect(await oneLine(ask, botId, botThread)).toEqual({ says: "none", look: 200, line: 202, code: undefined });
     expect(await oneLine(fx.onCloud, botId, botThread)).toEqual(refused);
+  });
+
+  it("refuses a token handed to a terminal or an operator, sent as a cookie too", async () => {
+    const owner = await cloudWindow(), name = owner.cookie.split("=")[0]!;
+    const asCookie = async (token: string) => oneLine(browser(fx.cloudBase, fx.edge, `${name}=${token}`).ask, botId, botThread);
+    const send = async (path: string, body: object) => {
+      const answer = await forwarded(fx.cloudBase + path, { method: "POST", headers: { ...fx.edge, "content-type": "application/json" }, body: JSON.stringify(body) });
+      return parse(await answer.text());
+    };
+    const paired = await send("/api/auth/pair", { code: (await fx.grant("Operator")).code, label: "Operator" });
+    expect(await asCookie(paired.token)).toEqual(refused);
+    const phone = await send("/api/pair", { credential: (await fx.grant("Phone")).code, deviceName: "Phone" });
+    expect(await asCookie(phone.token)).toEqual(refused);
+
+    const verifier = randomBytes(32).toString("base64url");
+    const login = await send("/api/auth/cli-login", { label: "Terminal", scope: "admin", verifierHash: createHash("sha256").update(verifier).digest("base64url") });
+    expect((await owner.ask("POST", `/api/auth/cli-login/${login.id}/allow`, {})).status).toBe(200);
+    expect(await asCookie((await send(`/api/auth/cli-login/${login.id}`, { verifier })).token)).toEqual(refused);
   });
 
   it("refuses a line a page elsewhere sends with the owner's cookie", async () => {
@@ -226,7 +252,7 @@ describe("everyone else keeps the approval", () => {
     const code = (await selfHosted.as("POST", "/api/auth/pairing", { label: "My desktop" })).body.code as string;
     const studio = await redeem(selfHosted.base, edge, code);
     const own = (await studio.ask("GET", "/api/bots?messages=0")).body.bots[0];
-    expect(await oneLine(studio.ask, own.id, own.threadId)).toEqual(refused);
+    expect(await oneLine(studio.ask, own.id, own.threadId)).toEqual({ ...refused, says: undefined });
 
     const here = (await fx.local("GET", "/api/bots?messages=0")).body.bots[0];
     const local = await oneLine(fx.local, here.id, here.threadId);

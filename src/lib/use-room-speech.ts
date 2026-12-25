@@ -14,6 +14,7 @@ const MIC_REASONS: ReadonlySet<string> = new Set(["helper-build-failed", "dictat
  * the person ended it or the app has already said why. An older app gives no reason. */
 export function callEndedNote(reason: string | undefined, started: boolean): string | null {
   if (reason === "person" || reason === "told") return null;
+  if (reason === "connection") return t("call.turns.noConnection");
   if (reason === "approval") return t("call.turns.notApproved");
   if (reason === "microphone") return t("call.turns.dictationStopped");
   if (reason && MIC_REASONS.has(reason)) return t(callSpeechEndNote(reason));

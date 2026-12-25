@@ -5,6 +5,8 @@ export interface RoomSpeechHost {
   enrolledMac?: (origin: string, call: any, fetch: any) => Promise<unknown>;
   pairing?: (event: any) => any;
   selectedOrigin(event: any): string | null | undefined;
+  /** Whether the page is a Cloud of the account signed in to this app: the only server asked whether its owner needs approval. */
+  ownCloudPage(event: any): boolean;
   placeTurn(): number | null;
   parent(): any;
   dialog: { showMessageBox(...args: any[]): Promise<{ response: number }> };

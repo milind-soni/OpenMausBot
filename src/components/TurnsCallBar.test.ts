@@ -257,6 +257,7 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
   it.each([
     ["refused", undefined, "The call didn't start. Try again."],
     ["refused", "approval", "This Mac wasn't approved to speak here, so the call didn't start."],
+    ["refused", "connection", "The connection to My Cloud failed, so the call didn't start. Try again."],
     ["refused", "speech-not-authorized", "Allow Speech Recognition in System Settings → Privacy & Security, then try again."],
     ["refused", "person", null], ["refused", "told", null],
     ["open", "person", null], ["open", undefined, ENDED], ["open", "signed-out", ENDED],

@@ -14428,6 +14428,7 @@
   "call.turns.didNotStart": "A chamada não começou. Tente novamente.",
   "call.turns.endedByItself": "A chamada terminou sozinha. Ligue de novo para continuar.",
   "call.turns.conversationChanged": "A chamada terminou porque a conversa mudou. Ligue de novo para continuar.",
+  "call.turns.noConnection": "A conexão com o My Cloud falhou, então a chamada não começou. Tente novamente.",
   "call.turns.notApproved": "Este Mac não foi aprovado para falar aqui, então a chamada não começou.",
   "call.group.meetingUnavailable": "As reuniões ainda não estão disponíveis aqui.",
   "call.capability.updateMacApp": "Atualize o app do Mac para ligar daqui",

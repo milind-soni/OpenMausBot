@@ -12,6 +12,7 @@ function fixture(paired = false, enrolledMac) {
     send: (...args) => events.push(args),
     session: { cookies: Object.assign(new EventEmitter(), { get: async () => [signIn] }), fetch: async (url, init) => {
       traffic.push({ url, init });
+      if (url.includes("/api/bots/")) return Response.json({ botId: "room", threadId: "task", name: "Ana", audience: "a".repeat(64), people: [] });
       return Response.json({ id: "room", threadId: "task", name: "Team", meetingId: "meeting-one", audience: "a".repeat(64),
         members: [{ id: "bot", name: "Ana" }], people: [] });
     } },
@@ -37,7 +38,7 @@ function fixture(paired = false, enrolledMac) {
     speech: { busy: () => false, start: sink => { controls.owner = sink; }, stop: sink => { controls.stopped = sink; } },
     dialog: { showMessageBox: async (_parent, options) => { dialogs.push(options.message); return { response: 1 }; } },
     selectedOrigin: e => e.sender === page && e.senderFrame === page.mainFrame ? origin : null,
-    placeTurn: () => controls.turn, parent: () => win, t: k => k,
+    ownCloudPage: e => controls.ownCloud === true && e.sender === page && e.senderFrame === page.mainFrame, placeTurn: () => controls.turn, parent: () => win, t: k => k,
     nativeImage: { createEmpty: () => null }, Menu: { buildFromTemplate: items => items },
     Tray: class {
       setTitle(title) { controls.title = title; }
@@ -227,22 +228,52 @@ test("pairing proof alone cannot start a call without native approval", async ()
 
 const ownCloud = { kind: "session", via: "cookie", cloudHome: true, id: "session", scopes: ["admin", "client"] };
 
-function onCloud(auth) {
-  const asked = [];
+/** `own`: a Cloud of the account signed in to this app. `auth`: what the server says of the session; an error: it can't be reached. */
+function onCloud(auth, own = true) {
+  const asked = [], questions = [];
   const f = fixture(false, async (...args) => { asked.push(args); throw new Error("no approval here"); });
+  f.controls.ownCloud = own;
   const { session } = f.event.sender, read = session.fetch;
-  session.fetch = async (url, init) => url.endsWith("/api/auth/session") ? Response.json(auth) : read(url, init);
-  return { ...f, asked };
+  session.fetch = async (url, init) => {
+    if (!url.endsWith("/api/auth/session")) return read(url, init);
+    questions.push(url);
+    if (auth instanceof Error) throw auth;
+    return auth instanceof Response ? auth.clone() : Response.json(auth);
+  };
+  return { ...f, asked, questions };
 }
 
-test("the owner's own My Cloud needs no approved Mac, only the Mac's own confirmation", async () => {
-  const { invoke, asked, dialogs, controls } = onCloud({ ...ownCloud, speechApproval: "none" });
-  assert.equal(await invoke("begin"), true);
-  assert.equal(await invoke("listen"), true);
-  assert.deepEqual(asked, []);
-  assert.deepEqual(dialogs, ["native.roomSpeech.ask"]);
-  assert.ok(controls.owner);
-});
+for (const [action, ask] of [["begin", "native.roomSpeech.ask"], ["direct", "native.directSpeech.ask"]]) {
+  test("the owner's own My Cloud needs no approved Mac, only the Mac's own confirmation: " + action, async () => {
+    const { invoke, asked, dialogs, controls } = onCloud({ ...ownCloud, speechApproval: "none" });
+    assert.equal(await invoke(action), true);
+    assert.equal(await invoke("listen"), true);
+    assert.deepEqual(asked, []);
+    assert.deepEqual(dialogs, [ask]);
+    assert.ok(controls.owner);
+  });
+
+  test("a server that isn't the account's own Cloud can't say no approval is needed, and isn't asked: " + action, async () => {
+    const { invoke, asked, questions, dialogs, controls, events } = onCloud({ ...ownCloud, speechApproval: "none" }, false);
+    assert.equal(await invoke(action), false);
+    assert.equal(await invoke("listen"), false);
+    assert.equal(asked.length, 1);
+    assert.deepEqual(questions, []);
+    assert.deepEqual(dialogs, [ask]);
+    assert.deepEqual(events.at(-1).slice(2), ["ended", "approval"]);
+    assert.equal(controls.owner, undefined);
+  });
+
+  test("a session check that fails says the connection failed, not that this Mac wasn't approved: " + action, async () => {
+    for (const failure of [new Error("net::ERR_INTERNET_DISCONNECTED"), new Response("", { status: 502 })]) {
+      const { invoke, asked, controls, events } = onCloud(failure);
+      assert.equal(await invoke(action), false);
+      assert.deepEqual(asked, []);
+      assert.deepEqual(events, [["room-speech:status", "1234567890abcdef", "ended", "connection"]]);
+      assert.equal(controls.owner, undefined);
+    }
+  });
+}
 
 test("a My Cloud from before that says it needs an update, and never opens the microphone", async () => {
   const { invoke, asked, dialogs, controls, events } = onCloud(ownCloud);
@@ -251,6 +282,14 @@ test("a My Cloud from before that says it needs an update, and never opens the m
   assert.deepEqual(dialogs, ["native.roomSpeech.ask", "native.roomSpeech.oldCloud"]);
   assert.deepEqual(events, [["room-speech:status", "1234567890abcdef", "ended", "told"]]);
   assert.equal(controls.owner, undefined);
+});
+
+test("a session that doesn't qualify on a current My Cloud isn't told that My Cloud needs an update", async () => {
+  const { invoke, asked, dialogs, events } = onCloud({ ...ownCloud, speechApproval: "mac" });
+  assert.equal(await invoke("begin"), false);
+  assert.equal(asked.length, 1);
+  assert.deepEqual(dialogs, ["native.roomSpeech.ask"]);
+  assert.deepEqual(events.at(-1).slice(2), ["ended", "approval"]);
 });
 
 test("everywhere else the Mac still has to be approved", async () => {

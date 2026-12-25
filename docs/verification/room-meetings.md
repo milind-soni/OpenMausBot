@@ -86,7 +86,8 @@ ending finishes ending, and an ended meeting whose work or record was not
 finished is taken up again. A line spoken after the end is refused
 (`meeting_over`).
 An app whose microphone never opened ends its meeting with `unopened`: with no
-line, work or message in it, the meeting and its thread are removed.
+line, work or message in it, the meeting and its thread are removed. The same
+happens to an unused meeting whose app went away, or whose window starts another.
 
 Meetings run on This computer and personal My Cloud. Team Cloud and hosted team
 workspaces still refuse with `meetings_local_only`.
@@ -114,7 +115,15 @@ that a customer's Cloud has no mail server for. `server/own-cloud-speech.ts`
 decides it from how the server was started and from its own record of the
 session, for each line again. Guests, teammates, access tokens, copies of
 MausBot, move-ins, bearers and every other kind of server keep the emailed
-approval. No request stays open during the call: while the microphone is on, the
+approval; there a Cloud answers `speechApproval: "mac"`. A session whose token was
+handed over in an answer (a terminal, an operator, a phone) is saved as `bearer`,
+so sending that token as a cookie changes nothing.
+
+The app asks that question only of a Cloud of the account signed in to it
+(`ownCloudPage` in `electron/main.mjs`), since any other server could claim it. If
+the question can't be answered, the app says the connection failed.
+
+No request stays open during the call: while the microphone is on, the
 app asks for the destination every 10 seconds, and a session that has ended
 closes the call.
 
@@ -125,7 +134,7 @@ that My Cloud needs an update.
 ```sh
 pnpm exec vitest run server/own-cloud-speech.test.ts server/own-cloud-speech.e2e.test.ts
 pnpm exec vitest run server/cloud-home-server.test.ts server/cloud-team-bot-access.e2e.test.ts src/components/CallView.journeys.test.ts
-node --test electron/room-speech-main.node-test.mjs electron/room-speech-session.node-test.mjs
+node --test electron/room-speech-main.node-test.mjs electron/room-speech-wiring.node-test.mjs electron/room-speech-session.node-test.mjs
 ```
 
 Only a real Mac against a real Cloud shows that macOS opens the microphone and

@@ -14936,6 +14936,7 @@
   "call.turns.didNotStart": "The call didn't start. Try again.",
   "call.turns.endedByItself": "The call ended by itself. Call again to keep talking.",
   "call.turns.conversationChanged": "The call ended because the conversation changed. Call again to keep talking.",
+  "call.turns.noConnection": "The connection to My Cloud failed, so the call didn't start. Try again.",
   "call.turns.notApproved": "This Mac wasn't approved to speak here, so the call didn't start.",
   "call.capability.updateMacApp": "Update the Mac app to call here",
   "call.capability.updateMacAppReason": "Calls on My Cloud need a newer version of the Mac app. Update it, then try again.",

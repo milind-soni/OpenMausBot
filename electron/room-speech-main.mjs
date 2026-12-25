@@ -19,7 +19,7 @@ async function watchSignIn(record, origin) {
 }
 
 /** A room can request a native confirmation. Only main knows the authenticated origin and receives helper output. */
-export function installRoomSpeech({ ipcMain, speech, enrolledMac, pairing = () => null, selectedOrigin, placeTurn, parent, dialog, Tray, Menu, nativeImage, t }) {
+export function installRoomSpeech({ ipcMain, speech, enrolledMac, pairing = () => null, selectedOrigin, ownCloudPage, placeTurn, parent, dialog, Tray, Menu, nativeImage, t }) {
   let current;
   function stop() {
     const previous = current;
@@ -57,7 +57,15 @@ export function installRoomSpeech({ ipcMain, speech, enrolledMac, pairing = () =
     const session = createRoomSpeechSession({
       page, selected, speech, paired,
       approve: paired ? call => paired.approveSpeech?.(call) : enrolledMac ? async (call, fetch) => {
-        const ownCloud = await readOwnCloudApproval(origin, call, fetch);
+        // Security: only a Cloud of the account signed in to this app may say its owner needs no approved Mac. Any other
+        // server could say it too, so it is never asked.
+        let ownCloud = null;
+        try {
+          if (ownCloudPage(source)) ownCloud = await readOwnCloudApproval(origin, call, fetch);
+        } catch {
+          session.stop("connection");
+          return null;
+        }
         if (ownCloud === "none") return true;
         if (ownCloud === "old") {
           // A page from that Cloud has no words for this, so the app says it.

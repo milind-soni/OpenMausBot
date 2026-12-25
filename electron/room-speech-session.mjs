@@ -8,7 +8,7 @@ const micCode = value => typeof value === "string" && /^[a-z]+(?:-[a-z]+){0,5}$/
 export const LIVE_CHECK_MS = 10_000;
 
 /** Per selected desktop page. No speech data goes to a renderer, including on failure: a call that ends says only why, as
- * "person", "told", "approval", "signed-out", "microphone" or the speech helper's own code.
+ * "person", "told", "approval", "connection", "signed-out", "microphone" or the speech helper's own code.
  * `approve` resolves to a grant, or to true where the server takes this session's speech with no approved Mac. */
 export function createRoomSpeechSession({ page, selected, speech, paired, fetch, approve, confirm, indicator, notify }) {
   let active;
