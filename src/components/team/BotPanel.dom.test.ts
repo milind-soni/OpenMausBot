@@ -268,8 +268,8 @@ describe("Apps", () => {
       "/api/mcp/servers": { servers: [server("support-inbox"), server("wiki", { offFor: ["triage"] }), server("drafts", { enabled: false })] },
     };
     await page("apps", bot({ composio: true } as Partial<Bot>));
-    expect(items().map((item) => [...item.querySelectorAll("span[dir=auto]")].map((each) => each.textContent))).toEqual([["Wiki", "Didn't start for this bot"], ["Drafts"], ["Notion"], ["Slack"], ["Support inbox"]]);
-    expect(host.querySelectorAll("[role=switch]"), "one that is off for the team can't be switched here").toHaveLength(4);
+    expect(items().map((item) => [...item.querySelectorAll("span[dir=auto]")].map((each) => each.textContent))).toEqual([["Wiki", "Didn't start for this bot"], ["Notion"], ["Slack"], ["Support inbox"]]);
+    expect(host.querySelectorAll("[role=switch]"), "one that is off for the team isn't here").toHaveLength(4);
     await click(button("Prod triage can use Support inbox"));
     expect(patched()).toEqual([{ mcpServers: expect.not.arrayContaining(["support-inbox"]) }]);
   });
