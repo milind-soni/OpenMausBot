@@ -317,7 +317,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "thread-tabs", page: "features", anchor: "features", labelKey: "settings.features.threadTabs", when: (ctx) => !ctx.teamLayout, synonyms: ["tabs", "threads"] },
   { id: "team-layout", page: "features", anchor: "features", labelKey: "settings.features.teamLayout", when: (ctx) => ctx.team, synonyms: ["team layout", "sidebar", "earlier layout"] },
   { id: "suggested-replies", page: "features", anchor: "features", labelKey: "settings.features.suggestedReplies", synonyms: ["suggestions", "autocomplete", "next reply", "tab"] },
-  { id: "promotions", page: "features", anchor: "features", labelKey: "settings.features.promotions", synonyms: ["ads", "offers", "upgrade messages", "sponsor"] },
+  { id: "promotions", page: "features", anchor: "features", labelKey: "settings.features.promotions", when: (ctx) => !ctx.teamLayout, synonyms: ["ads", "offers", "upgrade messages", "sponsor"] },
   { id: "apps", page: "overview", labelKey: "settings.search.apps", jump: "apps", synonyms: ["apps", "gmail", "slack", "calendar", "notion", "connect app", "integrations"] },
   { id: "bot-settings", page: "overview", labelKey: "settings.search.bot", jump: "bot", synonyms: ["approvals", "safety", "routines", "memory", "bot's notifications"] },
   { id: "shortcuts", page: "app", labelKey: "sidebar.menu.shortcuts", jump: "shortcuts", synonyms: ["keyboard shortcuts", "hotkeys", "cheat sheet"] },

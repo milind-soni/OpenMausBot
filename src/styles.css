@@ -2740,6 +2740,15 @@ body {
     position: absolute;
     inset: -6px;
   }
+  [data-team-chat] .chat-code-block pre {
+    padding-top: 44px;
+  }
+  [data-team-chat] [data-code-plate] {
+    inset: 0 0 auto auto;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+  }
 }
 @media (prefers-reduced-transparency: reduce) {
   .glass-bar::before {

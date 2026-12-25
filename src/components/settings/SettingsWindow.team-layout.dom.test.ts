@@ -101,7 +101,7 @@ describe("Settings in the simple team layout", () => {
 
   it("offers an admin the features this layout has", async () => {
     await draw("admin", "features");
-    await vi.waitFor(() => expect(rows()).toEqual(["Simple team layout", "Suggested replies", "Promotional messages"]));
+    await vi.waitFor(() => expect(rows()).toEqual(["Simple team layout", "Suggested replies"]));
   });
 
   it("lands on the row a link asks for", async () => {
