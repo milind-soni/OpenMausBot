@@ -50,6 +50,15 @@ describe("usage budget and prices cards", () => {
     expect(renderToStaticMarkup(createElement(UsageBudgetCards, { budget: null }))).not.toContain("are in US dollars");
   });
 
+  it("names every amount beside its own field, for a card too narrow for column headings", () => {
+    const price = { inputPerMillion: 4, outputPerMillion: 20 };
+    fixture.config = config(["billing"], { billing: { currency: "USD", prices: { "claude-sonnet-5": price, "claude-opus-5-5": price } } });
+    const card = renderToStaticMarkup(createElement(UsageBudgetCards, { budget: null }));
+    for (const amount of ["Input / 1M", "Output / 1M", "Cached / 1M"]) {
+      expect(card.match(new RegExp(`<label[^>]*><span[^>]*>${amount}</span><input [^>]*aria-label="${amount}"`, "g"))).toHaveLength(2);
+    }
+  });
+
   it("asks for the currency when the saved one can't be read, and keeps the prices", () => {
     fixture.config = config(["billing"], { billing: { currency: "XXX", prices: { "claude-sonnet-5": { inputPerMillion: 4, outputPerMillion: 20 } } } });
     const card = renderToStaticMarkup(createElement(UsageBudgetCards, { budget: null }));
