@@ -148,6 +148,18 @@ it("records no hash for a file rewritten, removed or linked during the listing",
   expect(rows()).toEqual(now);
 });
 
+it("a folder that turns into a file during the listing costs only its own files their hash", async () => {
+  write("kept.txt", "kept");
+  write("sub/lost.txt", "lost");
+  write("zz.txt", "last");
+  await whileReading("zz.txt", () => {
+    rmSync(at("sub"), { recursive: true });
+    write("sub", "a file now");
+  });
+  await listed();
+  expect(rows()).toEqual({ "kept.txt": sha("kept"), "zz.txt": sha("last") });
+});
+
 it("leaves the rows uploads and removals write during a listing as they are", async () => {
   write("back.txt", "back");
   write("known.txt", "known");

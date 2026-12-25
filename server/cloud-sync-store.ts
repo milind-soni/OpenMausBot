@@ -57,6 +57,8 @@ function directories(dir: string): string[] {
 }
 
 const gone = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
+/** Also a path whose folder is a file by now. */
+const noLonger = (error: unknown) => gone(error) || (error as NodeJS.ErrnoException)?.code === "ENOTDIR";
 
 /** A regular, singly linked file's stat; undefined for anything sync does not carry. */
 function fileStat(path: string): Stats | undefined {
@@ -273,7 +275,8 @@ export class CloudSyncStore {
     try {
       for (const file of outdated) drop.run(folder.id, file.path, file.size, file.mtimeMs, file.sha256);
       for (const file of hashed) {
-        const stat = fileStat(join(folder.cloudPath, ...file.path.split("/")));
+        let stat: Stats | undefined;
+        try { stat = fileStat(join(folder.cloudPath, ...file.path.split("/"))); } catch (error) { if (!noLonger(error)) throw error; }
         if (stat?.size === file.size && stat.mtimeMs === file.mtimeMs) add.run(folder.id, file.path, file.size, file.mtimeMs, file.sha256);
       }
       this.db.exec("COMMIT");
