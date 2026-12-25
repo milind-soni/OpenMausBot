@@ -26,7 +26,7 @@ import { cloudHomeLendingRefusal, cloudHomeOwnTurnRefusal, createCloudRoutineAut
 import { botMemoryInputs, createLendingMemory } from "./lending-memory.ts"; import { createMemoryScanWorker } from "./lending-memory-worker.ts";
 import { SharedComputerControl } from "./shared-computer-control.ts";
 import { STATUS_REPLY_TIMEOUT_MS } from "./runtime/status-reply.ts"; import { createCoordinator, sameTurnReturns, type ComposedTurn, type CoordinateBotsCall, type Coordinator, type HandoffOpener, type HandoffOptions, type HandoffView, type HostTurnResult } from "./coordinator.ts"; import { handoffReply } from "./runtime-coordinator.ts";
-import { queuedBehindPersonText, turnWaitedOnPerson, UnansweredApprovals } from "./waiting-on-person.ts";
+import { queuedBehindPersonText, turnRequestSettled, turnWaitsOnPerson, UnansweredApprovals } from "./waiting-on-person.ts";
 import { createPersonWaits } from "./host/person-waits.ts"; import { askToolName, createAskCards, settleRequestCard } from "./host/ask-cards.ts"; import { createQuestionRouting } from "./host/question-routing.ts"; import { besideBusy, workThreadFor } from "./host/work-thread.ts"; import { createHandedClose, keepHandedThread, reopenHandedThread, SYSTEM_STOP } from "./host/finished-work.ts"; import { leaveThreadPost, postToThread, threadWaitsOn, unreadThreadPosts } from "./host/thread-posts.ts"; import { anyCardLive, closedByStop, resumableCards as cardsWaitedOn } from "./host/resumable-cards.ts"; import { createMcpChat } from "./host/mcp-chat.ts"; import { isCardOwnerLive, isMcpSignInCard } from "./host/mcp-sign-in-cards.ts"; import { createConnectCardSettle } from "./host/connect-card-settle.ts";
 import { assertRequestTarget, requestConflict } from "./guarded-requests.ts"; import { buildGuardedRequestSnapshot, resumedReportAnchor, trackedRequestCompletion, type ReportAnchor } from "./host/direct-request-result.ts";
 import { botAvatarUrlFromStoredPath } from "../shared/bot-avatar.ts";
@@ -273,7 +273,7 @@ import { CLOUD_HOME_SECRET_KEYS, CLOUD_IGNORED_KEYS, cloudHomeConfiguration, clo
 import { botBox, startBotBoxAtBoot } from "./bot-box/boot.ts"; import { botSandboxField } from "../shared/bot-sandbox.ts"; import { attachmentsForBox } from "./box-attachments.ts"; import { withAttachmentContents } from "./attachment-contents.ts"; import { brokerPath } from "./bot-box/broker-probe.ts";
 import { createCloudSignedHost } from "./host/cloud-signed-host.ts"; import { knownThreads, startThreadLogSweep } from "./host/thread-log-sweep.ts"; import { createDeleteLeftovers, engineSessionFolders, instanceEnvironment } from "./host/delete-leftovers.ts"; import { createConversationFolderCleanup, deleteTimeCleanup, linuxProcessPaths } from "./host/conversation-folder-cleanup.ts"; import { threadsMentioning, transcriptThreads } from "./host/transcript-mentions.ts"; import { orphanSweepMode, startOrphanSweep } from "./host/orphan-sweep.ts"; import { idleReclaimMode, idleReclaimNote, startIdleReclaim } from "./host/idle-reclaim.ts"; import { createBotNameClash } from "./host/bot-name-clash.ts"; import { hiddenThreadRefusal, hideOthersSyncFolders } from "./host/team-private.ts"; import { createTeamMemberLeft, memoryLayerRecords } from "./host/team-member-left.ts"; import { createUploadOwners, createUploadSenders, uploadsFor } from "./host/member-uploads.ts"; import { createMemberOwnBot } from "./host/member-own-bot.ts"; import { createVisibilityHost } from "./host/visibility-host.ts"; import { createBotAccessHost, refusalFor, relayedSendRefusal } from "./host/bot-access-gate.ts"; import { createBotAccessRoutes, writeAccess } from "./routes/bot-access.ts"; import { createAccessRequests } from "./host/access-requests.ts";
 import { createBotAccessBulkRoutes } from "./routes/bot-access-bulk.ts";
-import { cloudPowerNow, createCloudPower, registerCloudPower, wokeFromSleep, type CloudPower } from "./cloud-power.ts"; import { createWokeNotifier } from "./cloud-woke.ts"; import { createSharedComputerRoutes } from "./routes/shared-computers.ts";
+import { cloudPowerNow, createCloudPower, registerCloudPower, wokeFromSleep, type CloudPower } from "./cloud-power.ts"; import { createWokeNotifier } from "./cloud-woke.ts"; import { botsWorking, tellWorkChanges, type WorkChanged } from "./bots-working.ts"; import { createSharedComputerRoutes } from "./routes/shared-computers.ts";
 import { lentCopies, noteSyncBotTurn } from "./routes/cloud-sync.ts"; import { mcpReconnectLine, retryBrokeredMcp } from "./bot-box/broker-mcp.ts"; import { createSetupRecovery } from "./host/setup-recovered.ts";
 import { type CloudOwnership } from "./cloud-owner.ts"; import { memberLoginRefusal, personalMoveRefusal } from "./cloud-team.ts"; import { createCloudTeamHost, type MemberProfile } from "./host/cloud-team-host.ts"; import { createTeamFilesHost } from "./host/team-files-host.ts"; import { createTeamFilesRoutes } from "./routes/team-files.ts"; import { engineHomes } from "./engine-homes/engine-homes.ts"; import { audienceMember, baseBotId, layerId, memberAudience } from "./audience.ts"; import { createPersonRooms, createRoomReads, type OwnGroupFrames } from "./host/room-reads.ts"; import { createPersonBotOrder } from "./host/person-bot-order.ts"; import { createMeRoutes } from "./routes/me.ts"; import { cleanDisplayName, createOwnerDevices, createPersonNames, seedFromPairing, selfHostedMember } from "./host/person-names.ts"; import { createTeamPhoneRoutes } from "./routes/team-phone.ts"; import { settleCloudHome } from "./cloud-home-settle.ts"; import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts"; import { createTelegramHost } from "./host/telegram-host.ts"; import { createTeamSlackHost, type TeamSlackHostDeps } from "./host/team-slack-host.ts"; import { createTeamSlackMessages } from "./team-slack.ts"; import { createTeamSlackRoutes } from "./routes/team-slack.ts";
 import { createCloudMoveRoutes } from "./cloud-move-http.ts";
@@ -1407,7 +1407,7 @@ const HAS_USB_PORT = !CLOUD_HOME && !HOSTED_WORKSPACE, usbPhoneTakeoverOn = () =
 
 // The desktop app's private port, heard only through its one dispatcher (parent-port.ts); plain Node leaves it absent.
 const utilityParentPort = desktopParent; const linkLimits = createLinkLimits({ selfKind: CLOUD_HOME ? "cloud" : DESKTOP_MANAGED ? "computer" : "server", grant: (peer) => botLink.commands.granted(peer), sourceKind: (peer) => botLink.link.kindOfLinked(peer), source: (id) => botLink.link.sourceOf(id), placeName: (peer) => botLink.link.placeName(peer), node: (id) => coordinator.node(id), confinable: (bot) => registry.get(store.bot(bot.id)?.modelSelection.instanceId ?? "")?.adapter.capabilities.guestTurns === "confined" }), linkLineage = createOwnerLineage({ single: () => botLink.accepts(), run: (threadId) => activeRoutineRunForThread(threadId), guest: (threadId, handoffId) => cloudGuestDriven(threadId) || cloudGuestDrivenHandoff(handoffId), api: (threadId) => botApiThread(threadId), lastLine: (threadId) => store.activePath(threadId).findLast((line) => line.kind === "text" && Boolean(line.text)) });
-type DesktopPrivateMessage = BrowserCleanupWireRequest | import("./login-handoff.ts").LoginHandoffResult | {
+type DesktopPrivateMessage = BrowserCleanupWireRequest | WorkChanged | import("./login-handoff.ts").LoginHandoffResult | {
   type: "openmausbot:browser-control";
   botId: string;
   held: true;
@@ -6472,8 +6472,7 @@ bus.subscribe((event: RuntimeEvent) => {
       if (asker) {
         const card = store.messagesFor(event.threadId).find((candidate) => candidate.id === message.id)?.card;
         if (card && !card.answered) {
-          if (bot) store.setTaskActivity(bot.id, event.threadId, "waiting-on-you");
-          else if (store.roomActivities.of(asker.id, event.threadId).busy) store.setActivity(asker.id, "waiting-on-you", event.threadId);
+          turnWaitsOnPerson(store, asker.id, event.threadId, event.requestId ?? "", Boolean(bot));
           if (event.requestId) askCards.showWaitingOnPersonChip(event.threadId, event.requestId, asker, permission ? "approval" : "answer");
           const notificationBot = (routineRun && routineSourceOwner(routineRun)?.bot) || asker;
           notify(buildNotification(
@@ -6493,9 +6492,7 @@ bus.subscribe((event: RuntimeEvent) => {
       if (event.requestId) pendingCommandRules.delete(`${event.threadId}:${event.requestId}`);
       if (event.requestId) askCards.settleWaitingOnPersonChips(event.threadId, event);
       const waiting = bot ?? (speaker ? store.bot(speaker.botId) : undefined);
-      if (bot && turnWaitedOnPerson(store.taskByThread(bot.id, event.threadId))) {
-        store.setTaskActivity(bot.id, event.threadId, "working");
-      } else if (!bot && waiting && turnWaitedOnPerson(store.roomActivities.of(waiting.id, event.threadId))) store.setActivity(waiting.id, "working", event.threadId);
+      if (waiting) turnRequestSettled(store, waiting.id, event.threadId, event.requestId ?? "");
       const messageId = event.requestId ? askMessageByRequest.get(`${event.threadId}:${event.requestId}`) : null;
       if (messageId) {
         const existing = store.messagesFor(event.threadId).find((m) => m.id === messageId);
@@ -12260,7 +12257,7 @@ ROUTES.push(
     cloudRoutineAuthors,
     phonesRoutineAuthors: phones.routineAuthors,
     phonesRoutineEdited: (auth, routine, ownerPrompt) => phones.routineEdited(auth, routine, ownerPrompt),
-    moveFrozen: () => moveFreeze.frozen(),
+    moveFrozen: () => moveFreeze.frozen(), botsWorking: () => botsWorking(store),
     recordOwnerStartedRun: (runId) => {
       if (ownerStartedRoutineRuns.size >= 2_000) ownerStartedRoutineRuns.delete(ownerStartedRoutineRuns.values().next().value!);
       ownerStartedRoutineRuns.add(runId);
@@ -14231,7 +14228,7 @@ if (CLOUD_HOME) registerCloudPower(cloudPower = createCloudPower({ dataDir: DATA
   liveCall: () => liveCalls.current() !== null, computer: () => cloudComputerPower.awake() || boatLifecycleBusyBots.size > 0, nextDueAt: () => { const due = [routines?.nextDueAt() ?? null, proactive.brief.nextWakeAt(), botWaits.nextWakeAt(), checkBacks.nextDueAt(), botMoves?.nextLapseAt() ?? null, teamBoard.nextDueAt()].filter((at): at is number => at !== null); return due.length ? Math.min(...due) : null; },
   maintenance: () => workspaceMaintenance.active || workspaceBackupRoutes.hasActiveWork() || providerFleetReloading || providerAuthSessions.active || browserEngineInstall !== null } }));
 
-botLink.start(); let pausedSent = starterAwake.paused().join(); store.onChange((change) => { if (change.type === "bot.deleted") botHolds.forget("bot", change.botId); if (change.type !== "bot" && change.type !== "bot.deleted") return; const paused = starterAwake.paused().join(); if (paused !== pausedSent) { pausedSent = paused; broadcast({ kind: "config", ...configStatus() }); } });
+if (utilityParentPort) tellWorkChanges(store, postDesktopPrivateMessage); botLink.start(); let pausedSent = starterAwake.paused().join(); store.onChange((change) => { if (change.type === "bot.deleted") botHolds.forget("bot", change.botId); if (change.type !== "bot" && change.type !== "bot.deleted") return; const paused = starterAwake.paused().join(); if (paused !== pausedSent) { pausedSent = paused; broadcast({ kind: "config", ...configStatus() }); } });
 const listenAddress = listenHost(server); server.listen(PORT, listenAddress, async () => {
   utilityParentPort?.seal(); companyRuntimeReady(); cloudHealth?.speed.ready(); signInTrace?.recover(); void tailnetShare.start(process.env); void lanShare.start();
   console.log(listenLine(listenAddress, PORT)); publishListenUrl(server, DATA_DIR); launchListening(); startThreadRows(); // thread rows (registry-dual.ts): after listening, never on the way to it
