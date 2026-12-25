@@ -1124,10 +1124,11 @@ describe("steer-queue e2e (fake ACP fleet)", () => {
     if (process.env.PATH) env.PATH = process.env.PATH;
     // Without SystemRoot, winsock fails to initialize in the child.
     if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
-    child = spawn(process.execPath, ["--import", pathToFileURL(prelude).href, join(SERVER_DIR, "index.ts")], {
+    const clock = pathToFileURL(join(SERVER_DIR, "testing", "movable-clock.mjs")).href;
+    child = spawn(process.execPath, ["--import", clock, "--import", pathToFileURL(prelude).href, join(SERVER_DIR, "index.ts")], {
       cwd: join(SERVER_DIR, ".."),
       env,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
     });
     child.stderr!.on("data", (c) => (stderr += c));
 
@@ -1285,6 +1286,8 @@ describe("steer-queue e2e (fake ACP fleet)", () => {
         }
       }, "the hung prompt");
       expect((await api("POST", `/api/bots/${bot.id}/interrupt`)).status).toBe(200);
+      // This engine ignores the stop, so its process is ended five seconds later. They pass at once on the server's clock.
+      child.send(5_000);
 
       await until(async () => {
         const snapshot = await botById(bot.id);

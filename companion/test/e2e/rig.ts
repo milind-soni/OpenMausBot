@@ -19,8 +19,8 @@ import { startFakeHarness, type FakeHarness } from "./fake-harness.ts";
 const ENTRY = fileURLToPath(new URL("../../src/index.ts", import.meta.url));
 const RELAY_MAIN = fileURLToPath(new URL("../../../relay/src/main.ts", import.meta.url));
 
-/** A `movable` process runs on a clock that `passing` moves on (movable-clock.mjs). */
-const clock = (movable: boolean) => (movable ? ["--import", new URL("./movable-clock.mjs", import.meta.url).href] : []);
+/** A `movable` process runs on a clock that `passing` moves on (server/testing/movable-clock.mjs). */
+const clock = (movable: boolean) => (movable ? ["--import", new URL("../../../server/testing/movable-clock.mjs", import.meta.url).href] : []);
 const stdio = (movable: boolean): StdioOptions => ["ignore", "pipe", "pipe", ...(movable ? (["ipc"] as const) : [])];
 const passing = (child: ChildProcess) => (ms: number) => new Promise<void>((resolve) => {
   child.once("message", () => resolve());
