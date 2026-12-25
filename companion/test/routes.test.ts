@@ -1053,3 +1053,12 @@ it("limits paired speech to direct posts and the room audience and send routes",
   expect(allowed("GET", "/api/bots/a/speech")).toBe(false);
   expect(allowed("DELETE", "/api/groups/r/speech")).toBe(false);
 });
+
+it("opens an Only you page through a one-time link, and nothing else of the page routes", () => {
+  const page = "/api/published-pages/abcdefghij0123456789";
+  expect(ask("POST", `${page}/open`, false)?.status).toBe(401);
+  expect(allowed("POST", `${page}/open`)).toBe(true);
+  for (const [method, path] of [["GET", `${page}/open`], ["POST", `${page}/unpublish`], ["GET", `${page}/`], ["POST", "/api/published-pages/short/open"], ["POST", `${page}/open/extra`], ["POST", `${page}/../open`]]) {
+    expect(allowed(method, path)).toBe(false);
+  }
+});
