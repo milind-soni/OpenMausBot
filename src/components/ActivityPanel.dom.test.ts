@@ -58,7 +58,7 @@ it("omits unavailable Files and hidden bots without an empty active section", as
 });
 
 it("scrolls to the focused run once, not on every live refresh", async () => {
-  const row = { at: new Date().toISOString(), threadId: "main", turnId: "t1", tool: "shell", app: null, label: "Run", outcome: "ran" } as never;
+  const row = { at: new Date().toISOString(), threadId: "main", turnId: "t1", tool: "shell", app: null, label: "Run", outcome: "ran" };
   let served = 0;
   const fetchImpl = async () => Response.json({ rows: [{ ...row, at: new Date(Date.now() + served++).toISOString() }] });
   const scrolls: string[] = [];
