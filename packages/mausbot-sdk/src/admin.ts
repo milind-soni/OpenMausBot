@@ -1,4 +1,5 @@
-import { sendable } from "./token.js";
+// `.ts`, because the server runs this file as it is; the build writes `.js` into the package.
+import { sendable } from "./token.ts";
 import type { Handler } from "./workflow.js";
 
 export type AdminConnection = { endpoint: string; fetch?: typeof fetch } &
