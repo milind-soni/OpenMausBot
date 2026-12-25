@@ -4,6 +4,7 @@ import { openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
 import { PageViewerContext } from "@/lib/cloud-sign-in";
 import { t } from "@/lib/i18n";
+import { workedEarlier } from "@/lib/onboarding";
 import { invitedToTeam, useTeamWelcomeRecord } from "@/lib/team-welcome";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople, useTeamPeopleStatus } from "@/state/team-people";
@@ -22,7 +23,7 @@ import { HEADER_BUTTON } from "./look";
 export function TeamIntro({ botId, messageId, answered }: { botId: string; messageId: string; answered: boolean }) {
   const state = useStoreSelector((s) => ({
     bots: s.bots, members: s.departmentMeta.members, team: s.config?.team, name: s.config?.profile?.name,
-    noAi: s.instances.length > 0 && !s.instances.some(engineReady),
+    noAi: s.instances.length > 0 && !s.instances.some((instance) => engineReady(instance) || instance.snapshot.busy || (workedEarlier(instance) && instance.snapshot.authenticated !== false)),
   }), sameFields);
   const dispatch = useStoreDispatch();
   const viewer = useContext(PageViewerContext);
@@ -30,7 +31,7 @@ export function TeamIntro({ botId, messageId, answered }: { botId: string; messa
   const { team: chats } = useTeamSide();
   const record = useTeamWelcomeRecord(state.team?.id ?? null);
   const invite = useTeamInviteLink();
-  const [invited, setInvited] = useState(false);
+  const [asked, setAsked] = useState(false);
   const bot = state.bots.find((candidate) => candidate.id === botId);
   const known = viewer && chats?.opened && record !== undefined && (people || peopleStatus === "failed");
   if (!known || !bot || !state.team) return <div data-team-intro="" aria-busy="true" className="min-h-24" />;
@@ -39,15 +40,16 @@ export function TeamIntro({ botId, messageId, answered }: { botId: string; messa
   const { rows } = teamList({ bots: state.bots, groups: [], directs: [], team: chats, viewer: me, admin: !chats.member, members: state.members, selectedId: null, everyone: false }, true);
   const named = (email: string) => greetingName(people?.people.find((person) => person.email === email)?.name) || nameFromEmail(email);
   const owner = people?.people.find((person) => person.role === "owner");
+  const invitedHere = invitedToTeam(viewer);
   const lines = firstChatLines({
-    bot: bot.name, team: state.team.name, person: greetingName(state.name), invited: invitedToTeam(viewer),
+    bot: bot.name, team: state.team.name, person: greetingName(state.name), invited: invitedHere,
     inviter: record?.invitedBy && record.invitedBy !== me ? named(record.invitedBy) : "",
-    ready: readyBots(rows, me), ...(state.noAi ? { aiWaitsFor: owner ? named(owner.email) : "" } : {}),
+    ready: readyBots(rows), ...(state.noAi ? { aiWaitsFor: owner ? named(owner.email) : "" } : {}),
   });
   const alone = (people?.people.length ?? 0) === 1;
-  const offers = answered || state.noAi ? [] : [
+  const offers = answered || invitedHere || state.noAi ? [] : [
     ...(rows.some((row) => row.kind === "bot" && !row.bot.defaultBot) ? [] : [{ key: "bot", label: t("teamHome.makeBot"), open: () => dispatch({ type: "newBot" as const }) }]),
-    ...(invite && alone && !invited ? [{ key: "people", label: t("sidebar.invitePeople"), open: () => { setInvited(true); void openExternalLink(invite); } }] : []),
+    ...(invite && alone && !asked ? [{ key: "people", label: t("sidebar.invitePeople"), open: () => { setAsked(true); void openExternalLink(invite); } }] : []),
   ];
   return (
     <div data-team-intro={messageId} className="flex w-full flex-col items-start gap-1">

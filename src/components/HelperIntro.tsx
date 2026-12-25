@@ -26,8 +26,9 @@ interface IntroProps {
 
 /** MausBot's first message: Simple mode's few short bubbles and follow-up, or Advanced mode's one bubble with asks. */
 export function HelperIntro(props: IntroProps) {
-  if (useTeamShell()) return <TeamIntro botId={props.botId} messageId={props.message.id} answered={props.answered} />;
-  return useAdvancedMode() ? <AdvancedHelperIntro {...props} /> : <SimpleHelperIntro {...props} />;
+  const shell = useTeamShell(), advanced = useAdvancedMode();
+  if (shell) return <TeamIntro botId={props.botId} messageId={props.message.id} answered={props.answered} />;
+  return advanced ? <AdvancedHelperIntro {...props} /> : <SimpleHelperIntro {...props} />;
 }
 
 /** Advanced mode's intro, in the viewer's language. Its asks go once one is tapped, it is dismissed, or the person writes

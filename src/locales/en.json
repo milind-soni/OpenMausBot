@@ -15163,7 +15163,7 @@
   "teamHome.readyOne": "{bot} is ready for you. Ask me how to do anything here.",
   "teamHome.ready": "{bots} are ready for you. Ask me how to do anything here.",
   "teamHome.readyMany": "{first}, {second} and more are ready for you. Ask me how to do anything here.",
-  "teamHome.none": "Nothing is shared with you yet, but I can help right now. What are you working on?",
+  "teamHome.none": "Nothing is shared with you yet. What are you working on?",
   "teamHome.noAi": "I can help once {person} connects an AI for {team}.",
   "teamHome.noAiOwner": "I can help once the owner connects an AI for {team}.",
   "teamHome.makeBot": "Make a bot",
