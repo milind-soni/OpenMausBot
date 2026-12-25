@@ -22,12 +22,12 @@ afterEach(async () => {
   closeEdges(); vi.useRealTimers(); vi.unstubAllGlobals();
 });
 
-async function show(props: { botPanel?: boolean; top?: boolean; canOpenBotPanel?: boolean } = {}) {
+async function show(props: { botPanel?: boolean; top?: boolean; canOpenBotPanel?: boolean; captionRoom?: number; captionLeft?: number } = {}) {
   const value = { state: initialState, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   await act(async () => root.render(createElement(StoreContext.Provider, { value },
     createElement("aside", { "data-sidebar-root": "" }, createElement(KeepOpen, { edge: "left" })),
     createElement("main", { id: "chat" }),
-    createElement(EdgePull, { top: props.top ?? true, botPanel: props.botPanel ?? false, canOpenBotPanel: props.canOpenBotPanel ?? true }))));
+    createElement(EdgePull, { top: props.top ?? true, botPanel: props.botPanel ?? false, canOpenBotPanel: props.canOpenBotPanel ?? true, captionRoom: props.captionRoom, captionLeft: props.captionLeft }))));
 }
 const zone = (edge: string) => container.querySelector<HTMLElement>(`[data-edge-zone="${edge}"]`)!;
 const line = (edge: string) => container.querySelector<HTMLElement>(`[data-edge-line="${edge}"]`)!;
@@ -117,6 +117,13 @@ it("in full screen the cursor leaving through the top of the screen, into macOS'
     await leave(0);
     expect(readEdgePull().open.top).toBe(true);
   } finally { document.documentElement.removeAttribute("data-window-fullscreen"); }
+});
+
+it("keeps the top edge zone clear of both left and right caption button groups", async () => {
+  await show({ top: true, captionLeft: 40, captionRoom: 70 });
+  const topZone = zone("top");
+  expect(topZone.style.left).toBe("40px");
+  expect(topZone.style.right).toBe("70px");
 });
 
 it("without the top edge there is no top zone, and leaving full screen through the top brings nothing down", async () => {

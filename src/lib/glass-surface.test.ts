@@ -91,6 +91,7 @@ describe("glass surface", () => {
     expect(pane).toContain("height: min(760px, 100%)");
     expect(glassPopupTopInset("mac-inset")).toBe(56);
     expect(glassPopupTopInset("win-caption")).toBe(56);
+    expect(glassPopupTopInset("linux-csd")).toBe(56);
     expect(glassPopupTopInset("native")).toBe(24);
     for (const file of ["settings/SettingsWindow.tsx", "PluginsPanel.tsx"]) {
       const source = readFileSync(join(src, "components", file), "utf8");

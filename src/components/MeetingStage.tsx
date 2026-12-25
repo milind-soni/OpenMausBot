@@ -116,7 +116,7 @@ export function MeetingStage(props: StageProps) {
   const historyButton = useRef<HTMLButtonElement>(null);
   const transcriptId = useId();
   const [history, setHistory] = useState(false);
-  const { dragProps, windowsCaption, draggable } = useCaptionChrome();
+  const { dragProps, windowsCaption, linuxCsd, captionLeft, captionRight, draggable } = useCaptionChrome();
   const closeHistory = () => {
     setHistory(false);
     historyButton.current?.focus();
@@ -140,7 +140,11 @@ export function MeetingStage(props: StageProps) {
     <Layer modal>
       <div ref={dialog} role="dialog" aria-modal="true" tabIndex={-1} aria-label={t("call.group.with", { name })}
         data-meeting-stage={phase} className="fixed inset-0 z-50 flex min-h-0 flex-col overflow-hidden bg-app px-3 text-ink outline-none sm:px-5">
-        <header {...dragProps} className={cn("flex h-14 shrink-0 items-center gap-3 sm:h-16", draggable && (windowsCaption ? "pr-[140px]" : "pl-[72px]"))}>
+        <header
+          {...dragProps}
+          style={linuxCsd ? { ...dragProps.style, ...(captionLeft ? { paddingLeft: captionLeft } : null), ...(captionRight ? { paddingRight: captionRight } : null) } : dragProps.style}
+          className={cn("flex h-14 shrink-0 items-center gap-3 sm:h-16", draggable && !linuxCsd && (windowsCaption ? "pr-[140px]" : "pl-[72px]"))}
+        >
           <h1 className="min-w-0 truncate text-[17px] leading-[22px] font-semibold tracking-[-0.01em] sm:text-xl" title={name}>{name}</h1>
           <span className="flex shrink-0 items-center gap-2">
             <span aria-hidden="true" className="size-2 rounded-full bg-success" />

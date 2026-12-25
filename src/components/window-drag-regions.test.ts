@@ -6,14 +6,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { StoreProvider, type Bot, type Group } from "@/state/store";
 
-type Chrome = "mac-inset" | "win-caption" | "native";
-const PLATFORM: Record<Chrome, string> = { "mac-inset": "darwin", "win-caption": "win32", native: "linux" };
-const fixture = { chrome: "native" as Chrome };
+type Chrome = "mac-inset" | "win-caption" | "linux-csd" | "native";
+const PLATFORM: Record<Chrome, string | undefined> = { "mac-inset": "darwin", "win-caption": "win32", "linux-csd": "linux", native: undefined };
+const fixture = vi.hoisted(() => ({
+  chrome: "native" as Chrome,
+  windowControlsLayout: undefined as WindowControlsLayout | undefined,
+}));
 
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => true, setAdvancedMode: () => {} }));
+vi.mock("@/lib/desktop", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/desktop")>();
+  return {
+    ...actual,
+    initialDesktopCapabilities: () => ({
+      ...actual.initialDesktopCapabilities(),
+      windowChrome: fixture.chrome,
+      ...(fixture.chrome === "linux-csd" ? { windowControlsLayout: fixture.windowControlsLayout ?? { left: [], right: ["minimize", "maximize", "close"] } } : {}),
+    }),
+  };
+});
 
 const { ChatView } = await import("./ChatView");
 const { GroupView } = await import("./GroupView");
+const { ToolPageHeader } = await import("./ToolPageShell");
 const { DesktopCapabilitiesProvider, WindowDragStrip, captionChrome, windowFramed } = await import("./DesktopCapabilities");
 
 const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
@@ -34,7 +49,8 @@ const room: Group = {
 };
 
 const dom = (element: ReactElement) => {
-  vi.stubGlobal("window", { ...globalThis.window, ogb: { platform: PLATFORM[fixture.chrome] } });
+  const platform = PLATFORM[fixture.chrome];
+  vi.stubGlobal("window", { ...globalThis.window, ogb: platform ? { platform } : undefined });
   const markup = renderToStaticMarkup(createElement(DesktopCapabilitiesProvider, null, createElement(StoreProvider, null, element)));
   const window = new Window();
   window.document.body.innerHTML = markup;
@@ -53,13 +69,15 @@ const cutOut = (control: DomNode, header: DomNode) => {
 };
 
 beforeEach(() => {
+  fixture.chrome = "native";
+  fixture.windowControlsLayout = undefined;
   vi.stubGlobal("window", { ogb: undefined, location: { protocol: "http:", search: "" }, innerWidth: 1280 });
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
 });
 afterEach(() => vi.unstubAllGlobals());
 
 describe("caption chrome", () => {
-  it.each<[Chrome, boolean]>([["mac-inset", true], ["win-caption", true], ["native", false]])(
+  it.each<[Chrome, boolean]>([["mac-inset", true], ["win-caption", true], ["linux-csd", true], ["native", false]])(
     "%s headers drag: %s",
     (chrome, drags) => {
       const value = captionChrome(chrome);
@@ -71,15 +89,33 @@ describe("caption chrome", () => {
     },
   );
 
-  it("frames the window on macOS and Windows: nothing under the frame's top bar moves out of the window's buttons", () => {
-    expect([windowFramed({ windowChrome: "mac-inset" }), windowFramed({ windowChrome: "win-caption" }), windowFramed({ windowChrome: "native" }), windowFramed(undefined)])
-      .toEqual([true, true, false, false]);
+  it("frames the window on macOS and Windows, while Linux CSD integrates controls into the app's own headerbar without an extra frame bar", () => {
+    expect([windowFramed({ windowChrome: "mac-inset" }), windowFramed({ windowChrome: "win-caption" }), windowFramed({ windowChrome: "linux-csd" }), windowFramed({ windowChrome: "native" }), windowFramed(undefined)])
+      .toEqual([true, true, false, false, false]);
     expect(windowFramed({ windowChrome: "mac-inset", windowFrame: false }), "the person turned it off").toBe(false);
+    expect(windowFramed({ windowChrome: "linux-csd", windowFrame: false }), "the person turned it off").toBe(false);
     expect(captionChrome("mac-inset").draggable, "the headers still drag a window with no title bar of its own").toBe(true);
-    for (const chrome of ["mac-inset", "win-caption", "native"] as const) {
+    expect(captionChrome("linux-csd", { left: ["close"], right: ["minimize", "maximize"] })).toMatchObject({ linuxCsd: true, captionLeft: 54, captionRight: 91 });
+    expect(captionChrome("linux-csd", undefined)).toMatchObject({ linuxCsd: true, captionLeft: 0, captionRight: 128 });
+    expect(captionChrome("linux-csd").dragProps).not.toHaveProperty("onDoubleClick");
+    expect(captionChrome("mac-inset").dragProps).not.toHaveProperty("onDoubleClick");
+    for (const chrome of ["mac-inset", "win-caption", "linux-csd", "native"] as const) {
       expect(Object.keys(captionChrome(chrome))).not.toContain("padClass");
       expect(Object.keys(captionChrome(chrome))).not.toContain("controlsShiftStyle");
     }
+  });
+
+  it("makes ToolPageHeader draggable on Linux CSD and clears left window controls when not beside a sidebar", () => {
+    fixture.chrome = "linux-csd";
+    fixture.windowControlsLayout = { left: ["close", "minimize", "maximize"], right: [] };
+    const document = dom(createElement(ToolPageHeader, { backLabel: "Back", onBack: () => {}, besideSidebar: false, children: "Calendar" }));
+    const header = document.querySelector("header")!;
+    expect(header.hasAttribute("data-window-drag")).toBe(true);
+    expect(region(header)).toBe("drag");
+    expect(styleValue(header, "padding-left")).toBe("128px");
+    expect(css).toContain('[data-look="app"][data-linux-csd-right]');
+    const appSource = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
+    expect(appSource).toContain("calc(var(--rail-beside, 0px) + ${captionChrome.captionLeft}px)");
   });
 
   it("opts controls, menus and dialogs out of a drag region in styles.css", () => {
@@ -94,7 +130,7 @@ describe.each([
   ["chat", () => createElement(ChatView, { bot }), "[data-chathead-row]"],
   ["room", () => createElement(GroupView, { group: room }), "[data-roomhead-row]"],
 ] as const)("%s header", (_name, view, rowSelector) => {
-  it.each<Chrome>(["mac-inset", "win-caption"])("is a drag region with every control cut out on %s", (chrome) => {
+  it.each<Chrome>(["mac-inset", "win-caption", "linux-csd"])("is a drag region with every control cut out on %s", (chrome) => {
     fixture.chrome = chrome;
     const document = dom(view());
     const header = document.querySelector(rowSelector)!.parentElement!;
@@ -112,10 +148,11 @@ describe.each([
       return dom(view()).querySelector("[data-chathead-controls], [data-roomhead-controls]");
     };
     expect(styleValue(controls("win-caption"), "margin-top")).toBe("");
+    expect(styleValue(controls("linux-csd"), "margin-top")).toBe("");
     expect(styleValue(controls("mac-inset"), "margin-top")).toBe("");
   });
 
-  it("leaves Linux's native title bar alone", () => {
+  it("leaves a native title bar alone", () => {
     fixture.chrome = "native";
     const document = dom(view());
     expect(document.querySelector("[data-window-drag]")).toBeNull();
@@ -124,7 +161,7 @@ describe.each([
 });
 
 describe("headerless views", () => {
-  it.each<[Chrome, boolean]>([["mac-inset", true], ["win-caption", true], ["native", false]])(
+  it.each<[Chrome, boolean]>([["mac-inset", true], ["win-caption", true], ["linux-csd", true], ["native", false]])(
     "get a top drag strip on %s: %s",
     (chrome, drags) => {
       fixture.chrome = chrome;

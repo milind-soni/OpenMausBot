@@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
 import { imeComposing } from "@/lib/send-key";
 import { t } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
+import { useCaptionChrome } from "../DesktopCapabilities";
 import { Select } from "../Select";
 import type { FinderBreadcrumb, FinderViewMode } from "./finder-model";
 
@@ -55,10 +56,11 @@ export function FinderToolbar({
   onRefresh: () => void;
   onOpenAddMenu: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
+  const { dragProps } = useCaptionChrome();
   const currentTitle = breadcrumbs[breadcrumbs.length - 1]?.label ?? t("skillsFinder.title");
 
   return (
-    <header className="flex min-h-[52px] shrink-0 items-center justify-between gap-3 border-b border-edge bg-panel/80 px-3 py-2 @max-3xl/finder:flex-col @max-3xl/finder:items-stretch @max-3xl/finder:gap-2 max-md:pt-3">
+    <header {...dragProps} className="flex min-h-[52px] shrink-0 items-center justify-between gap-3 border-b border-edge bg-panel/80 px-3 py-2 @max-3xl/finder:flex-col @max-3xl/finder:items-stretch @max-3xl/finder:gap-2 max-md:pt-3">
       <div className="flex min-w-0 items-center gap-2 max-md:gap-1 max-md:pl-11">
         <button
           type="button"

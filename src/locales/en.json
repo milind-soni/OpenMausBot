@@ -1153,6 +1153,7 @@
   "rail.showSub": "An icon for each place your bots live, on the left of the app.",
   "settings.windowFrame.title": "Window frame",
   "settings.windowFrame.subtitle": "A thin bar across the top that says where you are, with the chat in a rounded card. Off, the window looks as it did before.",
+  "settings.windowFrame.subtitleLinux": "Places GNOME window buttons directly in the top bar without a separate title bar. Off, the system title bar comes back.",
   "settings.windowFrame.restart": "Takes effect when {app} restarts.",
   "settings.windowFrame.restartNow": "Restart now",
   "rail.ended": "{name}: ended",

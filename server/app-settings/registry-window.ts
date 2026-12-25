@@ -33,7 +33,7 @@ export function windowEntries(windowPref: WindowPref, read: (id: WindowPrefId) =
         ? `Pin these pages beside the chat: ${pages.map((page) => `${page.name} (${page.url})`).join(", ")}` : "Unpin every web page beside the chat") }),
     flag("appearance.showComputers", "Show your computers", "The rail of places down the side of the window (desktop app).", "layout", ["rail", "show your computers", "places"],
       "Show the rail of your computers and Clouds", "Hide the rail of your computers and Clouds"),
-    flag("appearance.windowFrame", "Window frame", "Draw the system's own title bar around the window (desktop app; on Windows after a restart).", "layout", ["window frame", "title bar"],
+    flag("appearance.windowFrame", "Window frame", "Draw the system's own title bar around the window (desktop app; on Windows and Linux after a restart).", "layout", ["window frame", "title bar"],
       "Draw the system title bar around the window", "Draw the window without the system title bar"),
     windowPref("appearance.sidebarColor", "Sidebar colour", "This place's colour, tinting its sidebar and its circle on the rail (desktop app).", "sidebar-color", ["sidebar color", "sidebar colour", "tint", "cloud color", "place color"],
       `${PLACE_SWATCHES.join(", ")} or none`, { says: (swatch: string) => (swatch === "none" ? "Take the colour off this place's sidebar" : `Tint this place's sidebar ${swatch}`) }),

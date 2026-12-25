@@ -7,11 +7,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { TABS_ROOM_CSS } from "../../electron/chrome-rail.mjs";
 
-const fixture = vi.hoisted(() => ({ windowChrome: "mac-inset" as "mac-inset" | "win-caption" | "native", windowFrame: undefined as boolean | undefined }));
+const fixture = vi.hoisted(() => ({
+  windowChrome: "mac-inset" as "mac-inset" | "win-caption" | "linux-csd" | "native",
+  windowFrame: undefined as boolean | undefined,
+  windowControlsLayout: undefined as WindowControlsLayout | undefined,
+}));
 vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   ...await importOriginal<typeof import("./DesktopCapabilities")>(),
   DesktopCapabilitiesProvider: ({ children }: { children: unknown }) => children,
-  useDesktopCapabilities: () => ({ capabilities: { windowChrome: fixture.windowChrome, windowFrame: fixture.windowFrame }, ready: true }),
+  useDesktopCapabilities: () => ({ capabilities: { windowChrome: fixture.windowChrome, windowFrame: fixture.windowFrame, windowControlsLayout: fixture.windowControlsLayout }, ready: true }),
 }));
 
 const { PageFrame } = await import("./PageFrameBar");
@@ -32,7 +36,7 @@ async function mount() {
 const bar = () => host.querySelector<HTMLElement>("[data-page-frame-bar]");
 
 beforeEach(() => {
-  fixture.windowChrome = "mac-inset"; fixture.windowFrame = undefined; placesSay.tabs = true;
+  fixture.windowChrome = "mac-inset"; fixture.windowFrame = undefined; fixture.windowControlsLayout = undefined; placesSay.tabs = true;
   Object.assign(window, { ogb: { rail: { drawsFrame, tabs }, workspaces } });
   vi.clearAllMocks();
   host = document.createElement("div"); document.body.append(host);
@@ -82,6 +86,40 @@ it("Windows: no room is kept for the traffic lights", async () => {
   await mount();
   expect(bar()!.querySelector("[data-frame-tabs-room]")!.parentElement!.className).toContain("pl-2");
   expect(drawsFrame).toHaveBeenCalledWith(true, 40);
+});
+
+it("Linux CSD: renders a pointer-events-none top drag strip before the page and libadwaita caption buttons after it without blocking top controls", async () => {
+  fixture.windowChrome = "linux-csd";
+  fixture.windowControlsLayout = { left: ["close", "minimize", "maximize"], right: [] };
+  Object.assign(window, {
+    ogb: {
+      rail: { drawsFrame, tabs },
+      workspaces,
+      windowControls: {
+        minimize: vi.fn(async () => true),
+        toggleMaximize: vi.fn(async () => true),
+        close: vi.fn(async () => true),
+        state: vi.fn(async () => ({ maximized: false, focused: true })),
+        onMaximizedChanged: vi.fn(() => () => {}),
+        onFocusedChanged: vi.fn(() => () => {}),
+      },
+    },
+  });
+  await mount();
+  expect(bar(), "no extra opaque WindowFrameBar/PageFrameBar on Linux CSD").toBeNull();
+  const dragBar = host.querySelector<HTMLElement>("[data-linux-csd-drag-bar]")!;
+  const page = host.querySelector<HTMLElement>("[data-own-page]")!;
+  expect(dragBar).not.toBeNull();
+  expect(dragBar.hasAttribute("data-window-drag")).toBe(true);
+  expect(dragBar.className).toContain("pointer-events-none");
+  expect(dragBar.className).toContain("h-[60px]");
+  expect(dragBar.className).not.toContain("bg-frame");
+  expect(dragBar.compareDocumentPosition(page) & Node.DOCUMENT_POSITION_FOLLOWING, "drag strip precedes page content in DOM order").toBeTruthy();
+  const leftGroup = host.querySelector<HTMLElement>('[data-window-caption-group="left"]')!;
+  expect(leftGroup).not.toBeNull();
+  expect(page.compareDocumentPosition(leftGroup) & Node.DOCUMENT_POSITION_FOLLOWING, "caption buttons follow page content so they stay clickable").toBeTruthy();
+  expect([...leftGroup.querySelectorAll("button")].map((b) => b.getAttribute("data-window-control"))).toEqual(["close", "minimize", "maximize"]);
+  expect(drawsFrame).not.toHaveBeenCalled();
 });
 
 it("with the frame turned off there is no bar, and main hears the page draws none", async () => {

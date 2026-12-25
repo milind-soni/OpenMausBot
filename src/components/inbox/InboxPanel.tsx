@@ -31,6 +31,7 @@ import { InboxRowItem } from "./InboxRow";
 import { useInboxActions, useInboxJump } from "./use-inbox-actions";
 import { useInboxHold } from "./use-inbox-hold";
 import { roundButtonCls } from "../bot-panel/rows";
+import { useCaptionChrome } from "../DesktopCapabilities";
 import { matchesThreadFilter, threadFilterOn, threadOwners, type ThreadFilter } from "./thread-filter";
 import { ThreadFilterBar } from "./ThreadFilterBar";
 
@@ -40,6 +41,7 @@ const EARLIER_ID = "inbox-earlier";
 
 /** `overlay`: over another side panel's edge instead of beside it, in a window too narrow for both. */
 export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overlay?: boolean }) {
+  const { dragProps } = useCaptionChrome();
   const view = useInboxView();
   const dispatch = useStoreDispatch();
   useActiveLocale();
@@ -214,7 +216,7 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
   const toggleEarlier = () => { if (earlier) setFilter({}); setEarlier(!earlier); };
   const body = (
     <>
-      <div className={headlineLeads ? "flex shrink-0 items-center gap-2 px-4 pt-4" : "flex h-[50px] shrink-0 items-start gap-2.5 px-[13px] pt-[13px]"}>
+      <div {...dragProps} className={headlineLeads ? "flex shrink-0 items-center gap-2 px-4 pt-4" : "flex h-[50px] shrink-0 items-start gap-2.5 px-[13px] pt-[13px]"}>
         {headlineLeads ? <div data-inbox-headline className="min-w-0 flex-1">{headline}</div> : (
           <div data-inbox-tab-chip className="flex h-[34px] min-w-0 flex-1 items-center gap-2 ps-1 text-[14px]">
             <Inbox size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />

@@ -32,6 +32,18 @@ const __APP_VERSION__: string;
     /** `paused`: only when this computer is lent there by the Cloud rules. `home`: the server the person's bots moved to. */
     | { name: string; lendable: false; why: "team" | "cloud" | "not-owner" | "shared" | "old" | "off" | "unreachable" | "settings"; paused?: boolean; home?: boolean };
 
+  type WindowControlButton = "minimize" | "maximize" | "close";
+  type WindowControlsLayout = {
+    left: readonly WindowControlButton[];
+    right: readonly WindowControlButton[];
+  };
+  type WindowControlsIcons = {
+    minimize: string;
+    maximize: string;
+    restore: string;
+    close: string;
+  };
+
   type DesktopCapabilities = {
     host: {
       platform: "darwin" | "linux" | "win32" | "other";
@@ -41,10 +53,16 @@ const __APP_VERSION__: string;
       session: "x11" | "wayland" | "headless" | "unknown";
       packaged: boolean;
     };
-    windowChrome: "mac-inset" | "win-caption" | "native";
+    windowChrome: "mac-inset" | "win-caption" | "linux-csd" | "native";
     /** The page draws the window's frame: false once the person turned it off. Absent on an older app, whose window
      * draws it. */
     windowFrame?: boolean;
+    /** Whether this host desktop supports toggling the custom window frame (macOS, Windows, and Linux GNOME). */
+    windowFrameSupported?: boolean;
+    /** Linux CSD window control placement parsed from GNOME button-layout, or default right-aligned buttons. */
+    windowControlsLayout?: WindowControlsLayout;
+    /** Linux CSD symbolic SVG data URIs resolved from the active GNOME icon theme (or Adwaita fallback). */
+    windowControlsIcons?: WindowControlsIcons;
     screenPreview: {
       available: boolean;
       interaction: "direct" | "portal-picker" | "none";
@@ -477,14 +495,14 @@ const __APP_VERSION__: string;
         /** From the person's click on another server's page. */
         set(on: boolean): Promise<import("../../electron/desktop-prefs.mjs").WindowFrameState>;
       };
-      /** The renderer-drawn Windows caption buttons; absent outside the
-       * frameless Windows shell (macOS/Linux/browser keep native chrome). */
+      /** The renderer-drawn Windows/Linux CSD caption buttons; absent in the browser. */
       windowControls?: {
         minimize(): Promise<boolean>;
         toggleMaximize(): Promise<boolean>;
         close(): Promise<boolean>;
-        state(): Promise<{ maximized: boolean }>;
+        state(): Promise<{ maximized: boolean; focused?: boolean }>;
         onMaximizedChanged(cb: (maximized: boolean) => void): () => void;
+        onFocusedChanged?(cb: (focused: boolean) => void): () => void;
       };
       /** Receives a GitHub package URL opened through openmausbot://install. */
       onPackageInstall?(cb: (url: string) => void): () => void;

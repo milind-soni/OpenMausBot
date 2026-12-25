@@ -49,8 +49,15 @@ export function createWindowStateFile({ file, log = () => {} }) {
         if (!win.isDestroyed()) pageOf(win).send("window:maximized-changed", win.isMaximized());
       } catch {}
     };
+    const pushFocused = (focused) => {
+      try {
+        if (!win.isDestroyed()) pageOf(win).send("window:focused-changed", focused);
+      } catch {}
+    };
     win.on("maximize", pushMaximized);
     win.on("unmaximize", pushMaximized);
+    win.on("focus", () => pushFocused(true));
+    win.on("blur", () => pushFocused(false));
     win.on("maximize", schedule);
     win.on("unmaximize", schedule);
     win.on("close", flush);

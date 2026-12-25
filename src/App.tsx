@@ -1,5 +1,5 @@
 import { CliUpdatesProvider } from "./components/CliUpdateState";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ChevronLeft, Loader2, Menu } from "lucide-react";
 import { CLOUD_LINK_SETTINGS, openBot, StoreProvider } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
@@ -499,8 +499,24 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     <ExtensionLoginCard />
   </>;
   if (!layoutKnown) return <div data-look="app" aria-busy="true" className="h-full bg-app" />;
+  const linuxCsdStyle = captionChrome.linuxCsd ? ({
+    "--linux-csd-left": `${captionChrome.captionLeft}px`,
+    "--linux-csd-right": `${captionChrome.captionRight}px`,
+  } as CSSProperties) : undefined;
+  const drawerLeftStyle = captionChrome.linuxCsd && captionChrome.captionLeft > 0
+    ? { left: `calc(var(--rail-beside, 0px) + ${captionChrome.captionLeft}px)` }
+    : undefined;
   return (
-    <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
+    <div
+      data-look="app"
+      data-linux-csd={captionChrome.linuxCsd ? "" : undefined}
+      data-linux-csd-left={captionChrome.linuxCsd && captionChrome.captionLeft > 0 ? "" : undefined}
+      data-linux-csd-right={captionChrome.linuxCsd && captionChrome.captionRight > 0 ? "" : undefined}
+      style={linuxCsdStyle}
+      className={cn("flex h-full flex-col", framed && "bg-frame")}
+      onClickCapture={drawerOpen ? noteDrawerAction : undefined}
+      onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}
+    >
       <PhoneBack enabled={phoneLayout || (shell && touchScreen)} layered={shell} steps={phoneLayout ? phoneBackSteps(backPlace) : 0} onBack={stepBack} />
       <WindowFrameBar notifications={notificationTray} sidebarUpdate={!advanced && sidebarShown} />
       <BotLimitPopup />
@@ -515,6 +531,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         aria-label={t("app.openBotList")}
         aria-expanded={drawerOpen}
         onClick={openDrawer}
+        style={drawerLeftStyle}
         className={shell ? `absolute start-3 top-3 z-30 md:hidden ${ROUND_BUTTON}` : "absolute left-3 top-3 z-30 rounded-md p-1.5 text-ink-secondary hover:bg-raised hover:text-ink max-md:flex max-md:size-9 max-md:touch:size-10 max-md:items-center max-md:justify-center max-md:rounded-full max-md:border max-md:border-hairline max-md:bg-card max-md:p-0 max-md:text-ink md:hidden"}
       >
         <Menu size={18} className="max-md:hidden" />
@@ -542,7 +559,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       <div inert={listCovers} data-window-card={framed ? "" : undefined} data-chat-card={framed && !advanced ? "" : undefined}
         data-look={framed ? "window" : undefined} className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
       {framed && strips}
-      <div className={framed ? "relative flex min-h-0 flex-1 overflow-x-clip" : "contents"}>
+      <div data-app-content="" className={framed ? "relative flex min-h-0 flex-1 overflow-x-clip" : "contents"}>
       {team && <DirectMessages teamId={team.id} active={activeView === "direct" && !(shell && pluginsOpen)} />}
       {shell && pluginsOpen ? <AppsPage /> : shell && activeView === "team" ? <TeamPage /> : activeView === "team-bots" && team ? <TeamBotDirectory /> : activeView === "direct" && team ? null : activeView === "team-map" ? (
         <TeamMapPage />
@@ -648,16 +665,21 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       {!calendarFocus && <span
         aria-hidden
         data-drawer-button-no-drag
-        style={captionChrome.noDragStyle}
+        style={drawerLeftStyle ? { ...captionChrome.noDragStyle, ...drawerLeftStyle } : captionChrome.noDragStyle}
         className="pointer-events-none absolute left-3 top-3 size-[30px] md:hidden"
       />}
       </div>
       {/* After the headers, which drag the window: an edge over one has to take the cursor (no-drag, resolved in DOM order). */}
       {!advanced && !shell && !phoneLayout && <EdgePull top={false} botPanel={settingsOpen && Boolean(bot) && !remoteClient}
-        canOpenBotPanel={activeView === "chat" && Boolean(bot) && !remoteClient && !isPlaceId(bot?.id ?? "")} captionRoom={captionChrome.windowsCaption ? 140 : 0} />}
+        canOpenBotPanel={activeView === "chat" && Boolean(bot) && !remoteClient && !isPlaceId(bot?.id ?? "")}
+        captionRoom={captionChrome.windowsCaption || captionChrome.linuxCsd ? captionChrome.captionRight : 0}
+        captionLeft={captionChrome.linuxCsd ? captionChrome.captionLeft : 0} />}
       {/* Last child on purpose: Blink resolves -webkit-app-region in DOM order, so no-drag buttons must follow every drag region. */}
       <WindowCaptionButtons
-        visible={capabilities.windowChrome === "win-caption" && Boolean(window.ogb?.windowControls)}
+        visible={((framed && capabilities.windowChrome === "win-caption") || capabilities.windowChrome === "linux-csd") && Boolean(window.ogb?.windowControls)}
+        variant={capabilities.windowChrome === "linux-csd" ? "linux-csd" : "win-caption"}
+        layout={capabilities.windowControlsLayout}
+        icons={capabilities.windowControlsIcons}
       />
     </div>
   );

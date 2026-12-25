@@ -200,7 +200,7 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
             data-settings-page-open={target.page} data-settings-advanced={ctx.advanced ? "" : undefined}
             className={cn("relative flex flex-col overflow-hidden text-ink", paged ? "min-h-0 flex-1" : "glass-surface glass-popup animate-pop-in")}>
             {paged
-              ? <ToolPageHeader backLabel={t("settings.close")} onBack={close}><h2 id="app-settings-title" className="text-[17px] font-semibold leading-6 text-ink">{t("settings.title")}</h2></ToolPageHeader>
+              ? <ToolPageHeader backLabel={t("settings.close")} onBack={close} besideSidebar={false}><h2 id="app-settings-title" className="text-[17px] font-semibold leading-6 text-ink">{t("settings.title")}</h2></ToolPageHeader>
               : <span id="app-settings-title" className="sr-only">{t("settings.title")}</span>}
             {narrow && (
               <div className="flex shrink-0 flex-col">

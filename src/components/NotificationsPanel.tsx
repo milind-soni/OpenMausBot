@@ -10,6 +10,7 @@ import { setNotificationTrayPinned } from "@/lib/notification-preferences";
 import { useShowThreads } from "@/lib/thread-preferences";
 import type { LocaleKey } from "@/locales";
 import { BotAvatar, type BotAvatarProps } from "./Avatar";
+import { useCaptionChrome } from "./DesktopCapabilities";
 import { threadUpdatedLabel } from "./SidebarThreadRow";
 import type { NotificationLogEntry, NotifyKind } from "../../shared/notification";
 import { plainPreviewText } from "../../shared/plain-preview";
@@ -103,7 +104,7 @@ export function NotificationRail() {
   const notificationsOpen = useStoreSelector((s) => s.notificationsOpen);
   if (notificationsOpen) return null;
   return (
-    <aside aria-label={t("notifications.title")} className="absolute right-0 top-1/2 z-20 -translate-y-1/2 rounded-l-lg border border-r-0 border-hairline/40 bg-panel p-1 shadow-sm">
+    <aside data-notification-rail="" aria-label={t("notifications.title")} className="absolute right-0 top-1/2 z-20 -translate-y-1/2 rounded-l-lg border border-r-0 border-hairline/40 bg-panel p-1 shadow-sm">
       <NotificationBell />
     </aside>
   );
@@ -126,6 +127,7 @@ export async function postNotificationRead(path: string, dispatch: (action: Acti
 }
 
 export function NotificationsPanel() {
+  const { dragProps } = useCaptionChrome();
   const state = useStoreSelector((s) => ({
     notifications: s.notifications,
     notificationsPinned: s.notificationsPinned,
@@ -206,7 +208,7 @@ export function NotificationsPanel() {
       aria-label={t("notifications.title")}
       className="animate-panel-in flex h-full w-[300px] max-w-full shrink-0 flex-col border-l border-hairline/40 bg-panel max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30"
     >
-      <div className="flex items-center gap-1.5 border-b border-hairline/40 px-3.5 py-2.5">
+      <div {...dragProps} className="flex items-center gap-1.5 border-b border-hairline/40 px-3.5 py-2.5">
         <span className="flex-1 text-[13px] font-medium text-ink">
           {t("notifications.title")}
           {unreadCount > 0 && <span className="ml-1.5 text-[12px] font-normal text-accent">· {t("notifications.unread", { count: unreadCount })}</span>}

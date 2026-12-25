@@ -111,6 +111,7 @@ const ABORTED = -3;
  *   url: () => string,
  *   wanted: () => boolean,
  *   prefs?: () => { railHidden(): boolean, setRailHidden(hidden: boolean): void, windowFrame?(): boolean } | null,
+ *   frameBar?: () => boolean,
  *   changed?: () => void,
  *   log?: (line: string) => void,
  *   openComputer?: ((page: string) => unknown) | null,
@@ -119,7 +120,7 @@ const ABORTED = -3;
  * (railPlaces: everyone has one); `several()`: whether it has two or more, for the tabs; `args()`: the preload's arguments, as the window's own page gets them; `prefs()`:
  * where this desktop keeps the person's choice to hide it; `changed()`: the rail came or went beside the page.
  */
-export function createChromeRail({ createView, preload, args, url, wanted, several = () => true, prefs = () => null, changed = () => {}, log = () => {}, openComputer = null }) {
+export function createChromeRail({ createView, preload, args, url, wanted, several = () => true, prefs = () => null, frameBar = () => true, changed = () => {}, log = () => {}, openComputer = null }) {
   let view = null, win = null, shown = false, expanded = false, held = false;
   // The rail's page didn't load (this app's server was restarting): it loads again at the next refresh, or it stays a blank strip.
   let unloaded = false;
@@ -247,7 +248,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
       win = next;
       shown = false; expanded = false; held = false; offered = false; hung = false; told = "";
       skin = null; look = null; tabs = null;
-      framed = prefs()?.windowFrame?.() !== false;
+      framed = frameBar() !== false && prefs()?.windowFrame?.() !== false;
       lights = framed ? TRAFFIC_LIGHTS.framed : TRAFFIC_LIGHTS.unframed;
       // The window's first document has the same time as any other to offer the button, to draw the frame and to say
       // where its tabs go.

@@ -73,7 +73,7 @@ export interface DesktopPrefs {
 /** The window's frame, this desktop's choice, as Settings reads and changes it. */
 export interface WindowFrameState {
   on: boolean;
-  /** The choice changes this window only when the app starts again (Windows). */
+  /** The choice changes this window only when the app starts again (Windows and Linux). */
   restart: boolean;
 }
 type Files = Pick<typeof import("node:fs"), "readFileSync" | "writeFileSync" | "renameSync" | "rmSync">;

@@ -530,6 +530,7 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
 
   return (
     <div
+      data-plugins-paged={paged ? "" : undefined}
       className={paged ? "absolute inset-0 z-40 flex flex-col bg-app" : "glass-popup-frame"}
       style={paged ? undefined : glassPopupFrameStyle()}
       onMouseDown={(event) => event.target === event.currentTarget && close()}
@@ -546,7 +547,7 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
         onKeyDown={(event) => { if (imeComposing(event.nativeEvent) && event.key === "Escape") event.stopPropagation(); }}
         className={cn("relative flex flex-col overflow-hidden", paged ? "min-h-0 flex-1" : "glass-surface glass-popup animate-pop-in max-w-[780px] rounded-2xl")}
       >
-        {paged && <ToolPageHeader backLabel={t("connectors.closeAria")} onBack={close}><span aria-hidden="true" className="text-[17px] font-semibold leading-6 text-ink">{t("apps.title")}</span></ToolPageHeader>}
+        {paged && <ToolPageHeader backLabel={t("connectors.closeAria")} onBack={close} besideSidebar={false}><span aria-hidden="true" className="text-[17px] font-semibold leading-6 text-ink">{t("apps.title")}</span></ToolPageHeader>}
         <header className={cn("flex flex-col gap-4 px-5 pb-4 pt-5 sm:px-7 sm:pt-6", paged && PAGE_COLUMN)}>
           <div>
           <div className="flex items-center justify-between gap-3">

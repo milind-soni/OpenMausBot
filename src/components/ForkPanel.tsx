@@ -10,6 +10,7 @@ import { currentTaskBot, type Bot } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import { ChatView } from "./ChatView";
+import { useCaptionChrome } from "./DesktopCapabilities";
 import { GroupView } from "./GroupView";
 import { openInboxWork } from "@/state/inbox";
 import { RoomTopicsDrawer } from "./room-feed/RoomTopicsDrawer";
@@ -32,6 +33,7 @@ const EMPTY_BOTS: Bot[] = [];
  * opened. `full`: that room thread takes the feed's place, because the two don't fit side by side; its back button
  * returns to the feed. */
 export function ForkPanel({ full = false }: { full?: boolean }) {
+  const { dragProps } = useCaptionChrome();
   const dispatch = useStoreDispatch();
   const { panel, bot, group, feedRoomId, workBots, roomShown } = useStoreSelector((state) => {
     const forkPanel = state.forkPanel;
@@ -138,7 +140,7 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
           <h2 data-replies-heading="" className="truncate text-[15px] leading-5 text-ink">{label}</h2>
         </TeamHeader>
       ) : beside ? (
-        <header className="flex shrink-0 items-center gap-2 py-2.5 ps-4 pe-3">
+        <header {...dragProps} className="flex shrink-0 items-center gap-2 py-2.5 ps-4 pe-3">
           {inPlace && group && <button type="button" aria-label={t("room.thread.backToFeed", { name: groupDisplayName(group) })} title={t("room.thread.backToFeed", { name: groupDisplayName(group) })}
             data-thread-back="" className="ui-icon-button shrink-0" onClick={close}><ArrowLeft size={16} aria-hidden="true" /></button>}
           {topics && <button ref={topicsRef} type="button" data-thread-topics="" aria-label={t("room.topics")} title={t("room.topics")}
@@ -153,7 +155,7 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
             className="ui-icon-button shrink-0" onClick={close}><X size={16} aria-hidden="true" /></button>}
         </header>
       ) : (
-        <div className="flex items-center justify-between border-b border-hairline px-4 py-2 text-sm font-medium text-ink">
+        <div {...dragProps} className="flex items-center justify-between border-b border-hairline px-4 py-2 text-sm font-medium text-ink">
           <span className="truncate">{task?.title ?? t("chat.forkPanel")}</span>
           <button type="button" aria-label={t("chat.closeForkPanel")} className="rounded p-1 text-ink-secondary hover:bg-raised hover:text-ink"
             onClick={close}><X size={16} /></button>

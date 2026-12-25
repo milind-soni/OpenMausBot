@@ -99,10 +99,58 @@ describe("desktop capabilities", () => {
     expect(capabilities.windowFrame).toBe(true);
   });
 
-  it("reports the frame as the window draws it: macOS keeps its inset title bar, Windows its own title bar once made without the frame", () => {
-    expect(desktopCapabilities({ platform: "darwin", frame: false })).toMatchObject({ windowChrome: "mac-inset", windowFrame: false });
-    expect(desktopCapabilities({ platform: "win32", frame: false })).toMatchObject({ windowChrome: "native", windowFrame: false });
-    expect(desktopCapabilities({ platform: "linux", frame: false })).toMatchObject({ windowChrome: "native", windowFrame: false });
+  it("reports Linux CSD chrome and button layout only on GNOME when framed, including on remote pages", () => {
+    const gnomeEnv = { XDG_CURRENT_DESKTOP: "GNOME" };
+    const defaultCaps = desktopCapabilities({ platform: "linux", env: gnomeEnv });
+    expect(defaultCaps).toMatchObject({
+      windowChrome: "linux-csd",
+      windowFrame: true,
+      windowFrameSupported: true,
+      windowControlsLayout: { left: [], right: ["minimize", "maximize", "close"] },
+    });
+    expect(defaultCaps.windowControlsIcons?.close).toMatch(/^data:image\/svg\+xml;base64,/);
+
+    const gnomeLeft = desktopCapabilities({
+      platform: "linux",
+      env: { XDG_CURRENT_DESKTOP: "ubuntu:GNOME" },
+      buttonLayout: { left: ["close", "minimize", "maximize"], right: [] },
+      remote: true,
+    });
+    expect(gnomeLeft).toMatchObject({
+      windowChrome: "linux-csd",
+      windowFrame: true,
+      windowFrameSupported: true,
+      windowControlsLayout: { left: ["close", "minimize", "maximize"], right: [] },
+    });
+
+    const rawString = desktopCapabilities({ platform: "linux", env: gnomeEnv, buttonLayout: "'appmenu:close'" });
+    expect(rawString.windowControlsLayout).toEqual({ left: [], right: ["close"] });
+
+    for (const nonGnomeEnv of [
+      { XDG_CURRENT_DESKTOP: "KDE" },
+      { XDG_CURRENT_DESKTOP: "XFCE" },
+      { XDG_CURRENT_DESKTOP: "sway" },
+      { XDG_CURRENT_DESKTOP: "Hyprland" },
+      { XDG_CURRENT_DESKTOP: "i3" },
+      {},
+    ]) {
+      const nativeCaps = desktopCapabilities({ platform: "linux", env: nonGnomeEnv });
+      expect(nativeCaps).toMatchObject({
+        windowChrome: "native",
+        windowFrameSupported: false,
+      });
+      expect(nativeCaps.windowControlsLayout).toBeUndefined();
+      expect(nativeCaps.windowControlsIcons).toBeUndefined();
+    }
+  });
+
+  it("reports the frame as the window draws it: macOS keeps its inset title bar, Windows and Linux GNOME restore the system title bar once made without the frame", () => {
+    expect(desktopCapabilities({ platform: "darwin", frame: false })).toMatchObject({ windowChrome: "mac-inset", windowFrame: false, windowFrameSupported: true });
+    expect(desktopCapabilities({ platform: "win32", frame: false })).toMatchObject({ windowChrome: "native", windowFrame: false, windowFrameSupported: true });
+    const linuxNative = desktopCapabilities({ platform: "linux", env: { XDG_CURRENT_DESKTOP: "GNOME" }, frame: false });
+    expect(linuxNative).toMatchObject({ windowChrome: "native", windowFrame: false, windowFrameSupported: true });
+    expect(linuxNative.windowControlsLayout).toBeUndefined();
+    expect(linuxNative.windowControlsIcons).toBeUndefined();
   });
 
   it("offers Windows local control once the driver is connected", () => {
