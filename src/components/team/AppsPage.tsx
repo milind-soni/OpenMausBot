@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Bot as BotIcon, Plus, Trash2, Unplug, Zap } from "lucide-react";
 
 import { connectionKey, useAppConnections, type Connection } from "@/hooks/use-app-connections";
 import { accountToReconnect, hasActiveConnection } from "@/lib/connector-status";
 import { t } from "@/lib/i18n";
 import { serverHost, useMcpServers } from "@/lib/mcp-servers";
-import { appName, byNeed, disconnectTeamApp, needsSignInAgain, removeServer, serverLabel, takeWantedRow, type OwnApp, type OwnServer } from "@/lib/team-apps";
+import { appName, disconnectTeamApp, needsSignInAgain, removeServer, serverLabel, takeWantedRow, type OwnApp, type OwnServer } from "@/lib/team-apps";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useStoreSelector } from "@/state/store-select";
 import { isRemoteMcpListing, type McpServerListing } from "../mcp-draft";
@@ -16,6 +16,9 @@ import { AppBotsSheet, AppKeySheet, RemoveAppSheet, type BotsTarget } from "./Ap
 import { ListPage, LoadingRows } from "./ListPage";
 import { GROUP_LABEL, HEADER_BUTTON } from "./look";
 import { GithubRow, TelegramRow, useOwnExtras } from "./OwnExtras";
+
+interface Named { name: string; row: ReactNode }
+const byName = (rows: Named[]) => rows.sort((a, b) => a.name.localeCompare(b.name)).map(({ row }) => row);
 
 export function AppsPage() {
   const admin = useOwnerOrAdmin();
@@ -45,11 +48,16 @@ export function AppsPage() {
     if (document.activeElement === document.body) list.current?.focus({ preventScroll: true });
   }, [removing]);
 
-  const row = (of: Connection, how: { line: string; action?: RowAction; menu?: SidebarMenuItem[]; host?: string | null }) => {
+  const newest = page.adding.map(connectionKey).at(-1);
+  useEffect(() => {
+    if (newest) list.current?.querySelector(`[data-app-row="${CSS.escape(newest)}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [newest]);
+
+  const row = (of: Connection, how: { line: string; action?: RowAction; menu?: SidebarMenuItem[]; host?: string | null }): Named => {
     const key = connectionKey(of), note = page.notes[key];
     const now = signingInRow(page.states[key], { again: () => page.connect(of), cancel: () => page.cancel(key) });
-    return <AppRow key={key} id={key} name={of.label} icon={of.kind === "app" ? <AppIcon slug={of.id} label={of.label} /> : <ServerIcon name={of.id} host={how.host ?? null} />}
-      line={note?.line ?? how.line} wrong={note?.wrong} action={how.action} menu={how.menu} {...now} />;
+    return { name: of.label, row: <AppRow key={key} id={key} name={of.label} icon={of.kind === "app" ? <AppIcon slug={of.id} label={of.label} /> : <ServerIcon name={of.id} host={how.host ?? null} />}
+      line={note?.line ?? how.line} wrong={note?.wrong} action={how.action} menu={how.menu} {...now} /> };
   };
   const connectIt = (of: Connection, label: string): RowAction => ({ label, onPress: () => page.connect(of) });
   const removal = (of: Connection, label: string): SidebarMenuItem => ({ key: "remove", label, icon: of.kind === "app" ? <Unplug /> : <Trash2 />, separatorBefore: true, onSelect: () => setRemoving(of) });
@@ -92,20 +100,19 @@ export function AppsPage() {
     });
   };
 
-  const servers = useMemo(() => (team?.servers ?? []).filter((server) => !server.bot && (server.scope !== "person" || !isRemoteMcpListing(server)))
-    .sort((a, b) => a.name.localeCompare(b.name)), [team]);
-  const slugs = useMemo(() => Object.entries(team?.services ?? {}).filter(([, state]) => !state.own && (hasActiveConnection(state) || accountToReconnect(state)))
-    .map(([slug]) => slug).sort((a, b) => appName({ slug: a }).localeCompare(appName({ slug: b }))), [team]);
+  const servers = (team?.servers ?? []).filter((server) => !server.bot && (server.scope !== "person" || !isRemoteMcpListing(server)));
+  const slugs = Object.entries(team?.services ?? {}).filter(([, state]) => !state.own && (hasActiveConnection(state) || accountToReconnect(state))).map(([slug]) => slug);
   const listed = new Set([
     ...(mine?.apps ?? []).map((app) => `own:app:${app.slug}`), ...(mine?.mcp ?? []).map((server) => `own:mcp:${server.name}`),
     ...slugs.map((slug) => `team:app:${slug}`), ...servers.map((server) => `team:mcp:${server.name}`),
   ]);
   const coming = (own: boolean) => page.adding.filter((of) => of.mine === own && !listed.has(connectionKey(of))).map((of) => row(of, { line: "" }));
 
-  const ours: ReactNode[] = admin ? [...coming(false), ...slugs.map(teamApp), ...servers.map(teamServer)] : [
-    ...(mine?.shared?.apps ?? []).map((app) => <AppRow key={app.slug} id={`team:app:${app.slug}`} name={appName(app)} icon={<AppIcon slug={app.slug} label={appName(app)} />} />),
-    ...(mine?.shared?.mcp ?? []).map((name) => <AppRow key={name} id={`team:mcp:${name}`} name={serverLabel(name)} icon={<ServerIcon name={name} host={null} />} />),
-  ];
+  const named = (id: string, name: string, icon: ReactNode): Named => ({ name, row: <AppRow key={id} id={id} name={name} icon={icon} /> });
+  const ours = byName(admin ? [...slugs.map(teamApp), ...servers.map(teamServer), ...coming(false)] : [
+    ...(mine?.shared?.apps ?? []).map((app) => named(`team:app:${app.slug}`, appName(app), <AppIcon slug={app.slug} label={appName(app)} />)),
+    ...(mine?.shared?.mcp ?? []).map((name) => named(`team:mcp:${name}`, serverLabel(name), <ServerIcon name={name} host={null} />)),
+  ]);
   const held = new Set([...(mine?.apps ?? []).map((app) => app.slug), ...slugs, ...(mine?.shared?.apps ?? []).map((app) => app.slug)]);
   const asked = page.botsAsked ? { kind: "app" as const, id: page.botsAsked, label: appName({ slug: page.botsAsked }) } : null;
 
@@ -115,7 +122,11 @@ export function AppsPage() {
       {page.failed && <Failed onAgain={() => void page.reload(true)} />}
       {!loaded && !page.failed && <LoadingRows label={t("sidebar.nav.apps")} />}
       {loaded && <Group label={t("teamApps.yours")} line={t("teamApps.yoursLine")}>
-        {coming(true)}{byNeed([...mine.apps, ...mine.mcp]).map(ownRow)}<GithubRow beside={mine.apps.some((app) => app.slug === "github")} /><TelegramRow telegram={extras.telegram} />
+        {byName([
+          ...[...mine.apps, ...mine.mcp].map(ownRow), ...coming(true),
+          { name: "GitHub", row: <GithubRow key="github" beside={mine.apps.some((app) => app.slug === "github")} /> },
+          { name: "Telegram", row: <TelegramRow key="telegram" telegram={extras.telegram} /> },
+        ])}
       </Group>}
       {loaded && (ours.length > 0 || team) && <Group label={t("teamApps.teams", { team: teamName })} line={ours.length ? t("teamApps.teamsLine") : t("teamApps.teamsEmpty")}>{ours}</Group>}
       {adding && loaded && <AddAppSheet admin={admin === true} taken={(team?.servers ?? []).map((server) => server.name)} held={held} shared={Boolean(forBot)} onClose={() => { setAdding(false); page.backToBot(); }}

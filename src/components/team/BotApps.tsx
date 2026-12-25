@@ -14,7 +14,7 @@ import { PanelRow, RowNote, SwitchRow } from "./PanelRows";
 
 interface Item { key: string; label: string; icon: IconCard; on: boolean; line?: string; toggle: () => void }
 
-/** Everything connected and on for the team that this bot may use, in one list; what does not start for it comes first. */
+/** Everything connected and on for the team that this bot may use, in one list by name. */
 export function AppsPage({ bot, derived }: BotPageContext) {
   const dispatch = useStoreDispatch(), apps = useBotApps(bot), { servers: all, error } = useMcpServers(true);
   const { patch, canUseConnectedApps } = derived;
@@ -30,7 +30,7 @@ export function AppsPage({ bot, derived }: BotPageContext) {
       ...(server.offFor?.includes(bot.id) ? { line: t("botPanel.apps.notStarting") } : {}),
       toggle: () => patch({ mcpServers: mcpSwitch(servers, bot.mcpServers, server.name) }),
     })),
-  ].sort((a, b) => Number(Boolean(b.line)) - Number(Boolean(a.line)) || a.label.localeCompare(b.label));
+  ].sort((a, b) => a.label.localeCompare(b.label));
   const note = !canUseConnectedApps && apps.connectedSlugs.length > 0 ? t("botSettings.simple.appsCannot", { name: bot.name }) : apps.phase === "unknown" || error ? t("botSettings.simple.appsUnknown") : null;
   return (
     <div className="flex flex-col">

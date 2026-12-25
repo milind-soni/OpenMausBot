@@ -56,6 +56,7 @@ const draw = async (view: () => unknown, state = {}) => {
 };
 const page = (state = {}) => draw(() => createElement(AppsPage), state);
 const row = (id: string) => host.querySelector<HTMLElement>(`[data-app-row="${id}"]`);
+const order = () => [...host.querySelectorAll("[data-app-row]")].map((each) => each.getAttribute("data-app-row"));
 const line = (id: string) => row(id)?.querySelector<HTMLElement>("[role=status], [role=alert]")?.textContent;
 const buttons = (within: ParentNode | null) => [...within?.querySelectorAll("button, a[href]") ?? []].map((each) => each.getAttribute("aria-label") ?? each.textContent);
 const press = async (target: Element | null | undefined) => { await act(async () => { target!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); }); await settle(); };
@@ -92,13 +93,35 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 
 describe("a member", () => {
   beforeEach(() => { f.admin = false; });
-  it("sees their own accounts, what needs them first, and only names of the team's", async () => {
+  it("sees their own accounts by name, each saying what it needs, and only names of the team's", async () => {
     await page();
-    expect([...host.querySelectorAll("[data-app-row]")].map((each) => each.getAttribute("data-app-row"))).toEqual(["own:app:linear", "own:mcp:notes", "own:mcp:inbox", "own:app:gmail", "team:app:slack", "team:mcp:handbook"]);
+    expect(order()).toEqual(["own:app:gmail", "own:mcp:inbox", "own:app:linear", "own:mcp:notes", "team:mcp:handbook", "team:app:slack"]);
     expect([line("own:app:linear"), line("own:mcp:notes"), line("own:app:gmail"), line("team:app:slack")]).toEqual(["Signed out", "Not connected", "bob@acme.test", undefined]);
     expect(buttons(row("own:app:linear"))).toEqual(["Sign in again: Linear"]);
     expect(buttons(row("own:mcp:inbox"))).toEqual(["Add a key: Inbox"]);
     expect(buttons(row("team:app:slack")), "nothing to press").toEqual([]);
+  });
+  it("finds a row where it was once its app is connected", async () => {
+    answers["POST /api/team/my-connections/apps/linear/connect"] = { url: "https://sign.test/linear" };
+    await page();
+    const before = order(), [gmail, linear] = mine().apps;
+    await pressIn("own:app:linear", "Sign in again");
+    answers["GET /api/team/my-connections"] = answers["GET /api/team/my-connections?shared=1"] = mine({ apps: [gmail, { ...linear, connected: true, accounts: [{ id: "9", alias: null, status: "ACTIVE" }] }] });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_600); });
+    await settle();
+    expect(line("own:app:linear")).toBe("Connected");
+    expect(order()).toEqual(before);
+  });
+  it("sees an app they add where its name stands, brought into view", async () => {
+    answers["GET /api/team/my-connections?catalog=1"] = { cards: [{ slug: "trello", label: "Trello", blurb: "Boards", logo: null, domain: null }] };
+    answers["POST /api/team/my-connections/apps/trello/connect"] = { url: "https://sign.test/trello" };
+    const shown = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+    await page();
+    await press(host.querySelector("[data-apps-add]"));
+    await press(sheet()!.querySelector('[data-add-card="trello"]'));
+    expect(order().filter((id) => id!.startsWith("own:")).at(-1)).toBe("own:app:trello");
+    expect(shown.mock.contexts).toEqual([row("own:app:trello")]);
+    shown.mockRestore();
   });
   it("shows an app that brings no mark of its own with its picture, as a bot's settings do", async () => {
     await page();
@@ -170,7 +193,7 @@ describe("a member", () => {
 describe("an admin", () => {
   it("sees the team's connections with a menu, never a person's or one bot's own among them", async () => {
     await page();
-    expect([...host.querySelectorAll('[data-app-row^="team:"]')].map((each) => each.getAttribute("data-app-row"))).toEqual(["team:app:jira", "team:app:slack", "team:mcp:drafts", "team:mcp:handbook"]);
+    expect(order().filter((id) => id!.startsWith("team:"))).toEqual(["team:mcp:drafts", "team:mcp:handbook", "team:app:jira", "team:app:slack"]);
     expect([line("team:app:jira"), line("team:app:slack"), line("team:mcp:drafts"), line("team:mcp:handbook")]).toEqual(["Signed out", "acme", "Off", "handbook.test"]);
     await pressIn("team:mcp:handbook", "More for");
     expect(items().map((item) => item.textContent)).toEqual(["Which bots", "Test", "Remove"]);

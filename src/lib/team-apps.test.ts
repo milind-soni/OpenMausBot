@@ -20,15 +20,9 @@ const server = (name: string, connected: boolean, extra = {}) => ({ name, host: 
 const open = new AbortController().signal;
 beforeEach(() => { f.api.mockReset(); });
 
-describe("what a person sees first", () => {
-  it("is a connection that stopped, then one still to make, then the ones that work", () => {
-    const list = [app("gmail", true), app("linear", false), server("notes", false, { reconnect: true }), app("slack", false, { accounts: [{ id: "1", alias: null, status: "EXPIRED" }] })];
-    expect(apps.byNeed(list).map((each) => ("slug" in each ? each.slug : each.name))).toEqual(["notes", "slack", "linear", "gmail"]);
-  });
-  it("is an app's name as people write it", () => {
-    expect(apps.appName({ slug: "googlecalendar", name: "Googlecalendar" })).toBe("Google Calendar");
-    expect(apps.serverLabel("support-inbox")).toBe("Support inbox");
-  });
+it("names an app as people write it", () => {
+  expect(apps.appName({ slug: "googlecalendar", name: "Googlecalendar" })).toBe("Google Calendar");
+  expect(apps.serverLabel("support-inbox")).toBe("Support inbox");
 });
 
 it("finds the connections a bot's sentence names, by either spelling, and never one inside another word", () => {

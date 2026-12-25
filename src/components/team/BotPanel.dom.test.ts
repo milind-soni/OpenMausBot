@@ -268,13 +268,13 @@ describe("Approvals", () => {
 
 describe("Apps", () => {
   const server = (name: string, extra = {}) => ({ name, type: "http", url: `https://${name}.test/mcp`, enabled: true, ...extra });
-  it("are one list by name, with what doesn't start first, named as on the Apps page", async () => {
+  it("are one list by name, as on the Apps page, where one that doesn't start says so", async () => {
     answers = {
       "/api/connectors/connected": { services: { slack: { connected: true, accounts: [] }, notion: { connected: true, accounts: [] } } },
       "/api/mcp/servers": { servers: [server("support-inbox"), server("wiki", { offFor: ["triage"] }), server("drafts", { enabled: false })] },
     };
     await page("apps", bot({ composio: true } as Partial<Bot>));
-    expect(items().map((item) => [...item.querySelectorAll("span[dir=auto]")].map((each) => each.textContent))).toEqual([["Wiki", "Didn't start for this bot"], ["Notion"], ["Slack"], ["Support inbox"]]);
+    expect(items().map((item) => [...item.querySelectorAll("span[dir=auto]")].map((each) => each.textContent))).toEqual([["Notion"], ["Slack"], ["Support inbox"], ["Wiki", "Didn't start for this bot"]]);
     expect(host.querySelectorAll("[role=switch]"), "one that is off for the team isn't here").toHaveLength(4);
     await click(button("Prod triage can use Support inbox"));
     expect(patched()).toEqual([{ mcpServers: expect.not.arrayContaining(["support-inbox"]) }]);

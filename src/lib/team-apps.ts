@@ -90,12 +90,6 @@ export function takeWantedRow(): string | null {
 export const needsSignInAgain = (app: OwnApp | OwnServer): boolean =>
   !app.connected && (app.reconnect === true || ("accounts" in app && Boolean(app.accounts?.some((account) => /^(expired|inactive|revoked)$/i.test(account.status)))));
 
-/** Every connection a person still has to make, first; a stopped one before a new one. */
-export function byNeed<Item extends OwnApp | OwnServer>(items: readonly Item[]): Item[] {
-  const rank = (item: Item) => (item.connected ? 2 : needsSignInAgain(item) ? 0 : 1);
-  return [...items].sort((a, b) => rank(a) - rank(b));
-}
-
 /** The server offers no sign-in that can finish here, so only a key connects it. `refused`: the one it was given did not. */
 export class NeedsKey extends Error {
   constructor(readonly refused = false) { super(); }
