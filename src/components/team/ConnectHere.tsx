@@ -1,30 +1,15 @@
-import { useContext, useRef, useState, type ReactNode } from "react";
+import { useContext, useRef, useState } from "react";
 import { Check } from "lucide-react";
 
 import { useSignIns } from "@/hooks/use-sign-ins";
 import { t } from "@/lib/i18n";
 import { appName, namedConnections, NeedsKey, ownAppSignIn, ownServerSignIn, readMyConnections, serverLabel, signInAfter, wantRow, type OwnApp, type OwnServer } from "@/lib/team-apps";
-import { useTeamShell } from "@/lib/team-shell";
 import { useStoreRef } from "@/state/store-ref";
-import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { useStoreDispatch } from "@/state/store-select";
+import { CONNECT_PILL as PILL, CONNECT_SPOT as SPOT } from "../ChatLinks";
 import { ChatRowsContext } from "../ChatRows";
 
-const PILL = "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full bg-ink/[0.09] px-3 align-middle text-[14px] leading-5 text-ink hover:bg-ink/[0.14] outline-none focus-visible:outline-2 focus-visible:outline-focus touch:h-10 touch:px-4";
 const KEY = "here";
-
-const TEAM_PAGE = /\/team\/[^/?#]+(?:\/apps)?$/;
-
-/** A message's link; one to the page where a bot sends this person to connect their own account is a Connect button. */
-export const withConnect = (href: string, link: ReactNode, messageId?: string): ReactNode => (TEAM_PAGE.test(href) ? <ConnectLink href={href} messageId={messageId}>{link}</ConnectLink> : link);
-
-function ConnectLink({ href, messageId, children }: { href: string; messageId?: string; children: ReactNode }) {
-  const shell = useTeamShell();
-  const here = useStoreSelector(({ config }) => {
-    const team = config?.team, page = team?.cloudPage && `${team.cloudPage}/team/${encodeURIComponent(team.id)}`;
-    return Boolean(page) && (href === page || href === `${page}/apps`);
-  });
-  return shell && here ? <ConnectHere messageId={messageId} /> : children;
-}
 
 /** The bot's "Connect your Gmail here", as a button that signs in from the chat. A sentence that names no single app, or
  * one that takes a key, opens the Apps page instead. */
@@ -59,7 +44,7 @@ export function ConnectHere({ messageId }: { messageId?: string }) {
   if (state?.phase === "waiting" || state?.phase === "starting") {
     const blocked = state.phase === "waiting" ? state.url : undefined;
     return (
-      <span data-connect-here="waiting" className="inline-flex flex-wrap items-center gap-2 align-middle">
+      <span data-connect-here="waiting" className={SPOT}>
         <span role="status" className="text-ink-secondary">{t(state.phase === "starting" ? "teamApps.starting" : blocked ? "teamApps.blocked" : "teamApps.waiting")}</span>
         {blocked && <a href={blocked} target="_blank" rel="noopener noreferrer" className={PILL}>{t("teamApps.openPage")}</a>}
         <button type="button" onClick={() => cancel(KEY)} className={PILL}>{t("common.cancel")}</button>
@@ -67,7 +52,7 @@ export function ConnectHere({ messageId }: { messageId?: string }) {
     );
   }
   return (
-    <span data-connect-here="" className="inline-flex flex-wrap items-center gap-2 align-middle">
+    <span data-connect-here="" className={SPOT}>
       {state?.phase === "failed" && <span role="alert" className="text-ink-secondary">{state.reason || t("teamApps.notFinished")}</span>}
       <button type="button" onClick={(event) => void connect(event.currentTarget.closest("p, li")?.textContent ?? "")} className={PILL}>{t(state ? "common.tryAgain" : "connectors.action.connect")}</button>
     </span>

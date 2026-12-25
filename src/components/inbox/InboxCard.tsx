@@ -25,7 +25,7 @@ import { useInboxActions, useInboxAsker } from "./use-inbox-actions";
 import { useTeamWork } from "../team/work-store";
 import { useWaiting } from "./use-waiting";
 import { belowTheChat } from "./waiting";
-import { WaitingCards } from "./WaitingCards";
+import { WaitingCards } from "../lazy-views";
 
 /** Most choices a question shows as buttons on the card; one with more opens in the inbox. */
 const CARD_CHOICES = 3;

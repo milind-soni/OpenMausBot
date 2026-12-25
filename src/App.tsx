@@ -42,7 +42,7 @@ import {
   PluginsPanel, preloadScreens, PublishedAppsPage, RemoteAgentSettingsPanel, SkillBurgersPage, SkillsFinderPage, RemoteDesktopPanel, RoomPanel, SettingsModal, TeamFilesPage, TeamMapPage, TriggersPage,
 } from "@/components/lazy-screens";
 import {
-  AppsPage, CloudEngineSignIn, CloudIntent, CloudWelcome, ForkPanel, GroupView, MemberApps, NoEngines, RoomFeedView, TeamPage, TeamWelcome, WebPanelPage, WorkPanel,
+  AppsPage, CloudEngineSignIn, CloudIntent, CloudWelcome, ForkPanel, GroupView, MemberApps, NoEngines, preloadTeamViews, RoomFeedView, TeamPage, TeamWelcome, WebPanelPage, WorkPanel,
 } from "@/components/lazy-views";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { closeRoomPanel, useRoomPanelShown } from "@/lib/room-panel";
@@ -389,6 +389,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   useUsageSnapshot();
 
   useEffect(() => preloadScreens(), []);
+  useEffect(() => (shell ? preloadTeamViews() : undefined), [shell]);
 
   useAppsPage(shell && pluginsOpen, `${activeView}:${selectedId}:${group?.threadId ?? chatBot?.threadId}`, dispatch);
   useAutomationsSeenOnLeave(activeView, dispatch);

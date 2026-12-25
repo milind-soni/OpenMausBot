@@ -25,6 +25,7 @@ const { approvalRow, inboxView, messageRow, questionRow } = await import("@/test
 const { WorkKeeper } = await import("@/testing/work-keeper");
 const { asMessage } = await import("./inbox-answer");
 const { InboxCardSlot, InboxFoot, SignInUnlessAsked } = await import("./InboxCard");
+await (await import("../lazy-views")).WaitingCards.preload();
 
 const WORK: BoardItem = { threadId: "work", groupId: "g", title: "Send the pricing", state: "ready", needs: [], labels: {}, attempts: 0, createdAt: 1, updatedAt: 2,
   createdBy: { kind: "person", id: "olive", name: "Olive Park" }, forPerson: { key: "me", name: "Ada" }, handoff: { target: { kind: "person", key: "me", name: "Ada" }, review: true, phase: "assigned", deliveries: [] } };

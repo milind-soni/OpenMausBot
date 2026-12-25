@@ -27,3 +27,15 @@ export const ShareConversationSheet = lazyScreen("ShareConversationSheet", async
 export const CreateBotDialog = lazyScreen("CreateBotDialog", async () => (await import("./team/CreateBotDialog")).CreateBotDialog);
 export const CreateGroupDialog = lazyScreen("CreateGroupDialog", async () => (await import("./team/CreateGroupDialog")).CreateGroupDialog);
 export const SignOutConfirm = lazyScreen("SignOutConfirm", async () => (await import("./settings/SignOutConfirm")).SignOutConfirm);
+export const WaitingCards = lazyScreen("WaitingCards", async () => (await import("./inbox/WaitingCards")).WaitingCards);
+export const TeamDirect = lazyScreen("TeamDirect", async () => (await import("./team/TeamDirect")).TeamDirect);
+export const ConnectHere = lazyScreen("ConnectHere", async () => (await import("./team/ConnectHere")).ConnectHere);
+
+const AFTER_LAUNCH_MS = 2_000;
+
+/** What a team's first screen shows is fetched beside its data; what a tap from there shows, once launch is over. */
+export function preloadTeamViews(): () => void {
+  void WaitingCards.preload().catch(() => {});
+  const later = setTimeout(() => { for (const view of [TeamDirect, ConnectHere]) void view.preload().catch(() => {}); }, AFTER_LAUNCH_MS);
+  return () => clearTimeout(later);
+}
