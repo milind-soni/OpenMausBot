@@ -1173,26 +1173,42 @@ here=$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")
 out=""
 force=""
 keys=""
+bot=""
+tenant=TENANT
 if [ "${1:-}" = platform ]; then
+  position=0
   case "${2:-}" in provision | install | rotate | recover) keys=yes ;; esac
   next=""
   for arg do
     shift
+    position=$((position + 1))
+    if [ "$position" -le 2 ]; then set -- "$@" "$arg"; continue; fi
+    if [ "$next" = value ]; then next=""; set -- "$@" "$arg"; continue; fi
     if [ "$next" = out ]; then out=$arg; next=""; set -- "$@" -; continue; fi
+    if [ "$next" = tenant ]; then tenant=$arg; next=""; set -- "$@" "$arg"; continue; fi
     case "$arg" in
       --out) next=out ;;
       --out=*) out=${arg#--out=}; set -- "$@" --out=-; continue ;;
+      --tenant) next=tenant ;;
+      --tenant=*) tenant=${arg#--tenant=} ;;
       --force) force=yes ;;
       --help | -h) keys="" ;;
+      --name | --model | --title | --instructions | --url | --token | --timeout | --config) next=value ;;
+      -*) ;;
+      *) if [ -z "$bot" ]; then bot=$arg; fi ;;
     esac
     set -- "$@" "$arg"
   done
+  bot=${bot:-BOT}
 fi
 refuse() { echo "error: $1" >&2; echo "hint: $2" >&2; exit 2; }
 if [ -n "$keys" ]; then
   case "$out" in "" | -) refuse "the new keys go to a file here, never to standard output" "pass --out FILE" ;; esac
   case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
   [ ! -d "$out" ] || refuse "$out is a folder" "name a file for the keys"
+  # A device or a pipe is never a place for keys, --force or not: moving the keys there would replace it.
+  case "$out" in /dev/*) refuse "$out is not a file" "name a file for the keys" ;; esac
+  if [ -e "$out" ] && [ ! -f "$out" ]; then refuse "$out is not a file" "name a file for the keys"; fi
   if { [ -e "$out" ] || [ -L "$out" ]; } && [ -z "$force" ]; then refuse "$out already exists" "pass --force to replace it"; fi
   umask 077
   partial=$(mktemp "$out.XXXXXX")
@@ -1200,9 +1216,14 @@ if [ -n "$keys" ]; then
   trap 'rm -f "$partial"; exit 130' HUP INT TERM
   cd "$here"
   docker compose exec -T omb openmausbot "$@" >"$partial"
+  if [ ! -s "$partial" ]; then
+    echo "error: the new keys could not be saved to $out: none came out of the server's container" >&2
+    echo "hint: issue new ones with: sudo $here/openmausbot platform rotate $bot --tenant $tenant --out FILE" >&2
+    exit 1
+  fi
   mv -f "$partial" "$out"
   trap - EXIT HUP INT TERM
-  echo "They are now in $out, which only its owner can read." >&2
+  echo "The new keys are in $out, which only its owner can read." >&2
   exit 0
 fi
 cd "$here"
