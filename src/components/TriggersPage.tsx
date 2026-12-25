@@ -316,7 +316,7 @@ function usePauseAll(listed: readonly Automation[], everyAutomation: readonly Au
   };
 }
 
-/** While a Mac sleeps no schedule runs: the shell can hold it awake the hour before one is due, plugged in only. */
+/** Nothing runs while a computer sleeps: the shell can keep it awake while bots work, and plugged in the hour before a run is due. */
 function RoutineWakeBar({ cloudLine }: { cloudLine: ReactNode }) {
   const bridge = typeof window !== "undefined" ? window.ogb?.routines : undefined;
   const [state, setState] = useState<DesktopRoutineWake | null>(null);

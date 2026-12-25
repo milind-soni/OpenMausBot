@@ -75,20 +75,35 @@ it("holds for a turn in a conversation or a room, not while one waits on a perso
 
   const socket: Socket = connect(askSocket);
   closers.push(() => { socket.destroy(); });
-  const requestId = randomUUID();
-  socket.write(`${JSON.stringify({ t: "ask", id: requestId, tool: "Bash", input: { command: "printf hello" } })}\n`);
+  const [first, second, third] = [randomUUID(), randomUUID(), randomUUID()];
+  const ask = (at: Socket, id: string) => at.write(`${JSON.stringify({ t: "ask", id, tool: "Bash", input: { command: `printf ${id}` } })}\n`);
+  const cards = async (threadId: string, answered: boolean) => (await app.api("GET", `/api/threads/${threadId}/messages`)).messages
+    .filter((message: { card?: { requestId?: string; answered?: string } }) => message.card?.requestId && Boolean(message.card.answered) === answered).length;
+  ask(socket, first);
+  ask(socket, second);
+  await expect.poll(() => cards(bot.threadId, false), { timeout: hostTimeout(20_000) }).toBe(2);
   await expect.poll(app.wake, { timeout: hostTimeout(20_000) }).toEqual(NOTHING);
   await expect.poll(app.told).toBe(before + 2);
-  await app.api("POST", `/api/threads/${bot.threadId}/respond`, { requestId, behavior: "allow" });
+  await app.api("POST", `/api/threads/${bot.threadId}/respond`, { requestId: first, behavior: "allow" });
+  await expect.poll(() => cards(bot.threadId, true), { timeout: hostTimeout(20_000) }).toBe(1);
+  expect(await app.wake(), "the other card still waits").toEqual(NOTHING);
+  await app.api("POST", `/api/threads/${bot.threadId}/respond`, { requestId: second, behavior: "allow" });
   await expect.poll(app.wake, { timeout: hostTimeout(20_000) }).toEqual(WORKING);
+  await expect.poll(app.told).toBe(before + 3);
   await app.api("POST", `/api/bots/${bot.id}/interrupt`, { threadId: bot.threadId });
   await expect.poll(app.wake, { timeout: hostTimeout(20_000) }).toEqual(NOTHING);
   await expect.poll(app.told).toBe(before + 4);
 
   const { group } = await app.api("POST", "/api/groups", { name: "Night shift", memberIds: [bot.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } } });
-  await app.turn(() => app.api("POST", `/api/groups/${group.id}/messages`, { text: "Work until you are stopped.", threadId: group.threadId }));
+  const roomSocket = await app.turn(() => app.api("POST", `/api/groups/${group.id}/messages`, { text: "Work until you are stopped.", threadId: group.threadId }));
   expect(await app.wake()).toEqual(WORKING);
   await expect.poll(app.told).toBe(before + 5);
+  const room: Socket = connect(roomSocket);
+  closers.push(() => { room.destroy(); });
+  ask(room, third);
+  await expect.poll(app.wake, { timeout: hostTimeout(20_000) }).toEqual(NOTHING);
+  await app.api("POST", `/api/threads/${group.threadId}/respond`, { requestId: third, behavior: "allow" });
+  await expect.poll(app.wake, { timeout: hostTimeout(20_000) }).toEqual(WORKING);
 
   await app.kill();
   await app.start();
