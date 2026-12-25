@@ -7,6 +7,7 @@ import { createMonitorClient, createPlatformClient, createSessionClient, type Ru
 import { BotApiManager } from "../bot-api.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { createPlatformHost } from "./host.ts";
+import { MESSAGES_PER_USER } from "./pace.ts";
 import { LONGEST_WAIT_MS, WAITING_PER_BOT, WAITING_PER_USER } from "./waiting.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -22,7 +23,7 @@ async function fixture(tenant?: string) {
   let clock = Date.now(), usable = true, frozen = false, claims = 0, threads = 0;
   let refusal: Error | undefined;
   const create = () => createPlatformHost({
-    home, manager, now: () => clock, ready() {}, available: () => usable, sameAudience: () => true,
+    home, manager, now: () => clock, available: () => usable, sameAudience: () => true,
     claim() {
       if (frozen) throw Object.assign(new Error("moving"), { status: 409 });
       claims++;
@@ -289,4 +290,28 @@ it("reports a full line as healthy, and messages that waited too long as failure
   f.tick(LONGEST_WAIT_MS);
   await expect.poll(async () => (await f.health()).counts, { interval: 100, timeout: 5_000 }).toEqual({ running: 1, failed: WAITING_PER_BOT });
   expect((await f.health()).alerts).toEqual(["backup_due", "recent_failures"]);
+});
+
+it("counts each user's messages a minute for themselves, also one another bot hands over, and a repeated one once", async () => {
+  const f = await fixture("north");
+  const stock = f.install("stock");
+  await stock.client.setSenders([f.id]);
+  const send = async (subject: string, message: string, to: Pick<Fixture, "send"> = f) => {
+    const run = await to.send(subject, message);
+    f.finish();
+    f.finish("stock");
+    return run;
+  };
+  const source = await send("ann", "ann 0");
+  for (let at = 1; at < MESSAGES_PER_USER; at++) await send("ann", `ann ${at}`);
+  await expect(f.send("ann", "one too many")).rejects.toMatchObject({ status: 429, code: "rate_limited" });
+  expect(await send("ann", "ann 0")).toMatchObject({ id: source.id });
+  await send("bob", "bob 1");
+  for (let at = 1; at < MESSAGES_PER_USER; at++) await send("ann", `stock ${at}`, stock);
+  const hand = (instruction: string) => f.client.delegate({ target: stock.id, sourceRunId: source.id, instruction }, { idempotencyKey: instruction });
+  await hand("last");
+  await expect(hand("one-too-many")).rejects.toMatchObject({ status: 429, code: "rate_limited" });
+  await send("bob", "stock bob", stock);
+  f.tick(60_000);
+  await send("ann", "ann again");
 });

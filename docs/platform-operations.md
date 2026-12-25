@@ -40,6 +40,8 @@ A customer's message that finds every place taken waits, as `starting`, and star
 
 `recent_failures` counts messages that waited too long as well. If that happens often, raise the number.
 
+Each user (`subject`) can send a bot ten new messages a minute, and a bot takes 120 from all its users. More are refused with 429 `rate_limited`. A busy bot can therefore run up costs quickly: give it a [usage cap](usage-caps.md). Once one is reached, its messages end as `failed` with `spend_cap`.
+
 ## Back up
 
 Use Node 24 and the packaged `dist-server/platform-backup.js` from `pnpm build:server`. Run as the workspace owner. Provide a private key path and a new archive path **outside** the data directory. Protect the key separately from the archives. Provision and escrow the key once.

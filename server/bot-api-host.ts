@@ -421,10 +421,6 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       return !!left && !!right && sameAudience(audienceOf(left), audienceOf(right));
     },
     available: botId => included() && !!deps.store.bot(botId) && (deps.canConfine(botId) || !!deps.settling?.(botId)),
-    ready(botId) {
-      if (pendingFor(botId) >= BOT_API_MAX_PENDING) refuse(429, "busy");
-      if (!manager.admit(botId)) refuse(429, "rate_limited");
-    },
     placeFree: (botId, thread) => !deps.settling?.(botId, thread) && deps.canStart(botId, thread ?? ""),
     async dispatch(botId, message, thread, bind) {
       try {

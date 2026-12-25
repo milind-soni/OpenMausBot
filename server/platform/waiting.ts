@@ -70,7 +70,7 @@ export function createWaitingLine({ placeFree, now }: {
     /** Refuses a message that would wait behind too many others. */
     assertRoom(bot: string, subject: string) {
       const line = lineOf(bot);
-      if (line.length >= WAITING_PER_BOT || line.filter(message => message.subject === subject).length >= WAITING_PER_USER) refuse(429, "busy");
+      if (line.length >= WAITING_PER_BOT || line.filter(message => message.subject === subject).length >= WAITING_PER_USER) refuse(429, "busy", { retryAfter: 10 });
     },
     /** Starts the message at once when a place is free and it is next; else it waits here for one. */
     add(message: WaitingMessage) {

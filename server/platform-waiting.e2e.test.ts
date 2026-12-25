@@ -84,12 +84,12 @@ afterAll(async () => {
   await ai?.close();
 });
 
-it("answers eight users who write at the same moment, never more at once than the bot has places", async () => {
+it("answers twelve users who write at the same moment, never more at once than the bot has places", async () => {
   const shop = await bot("shop");
-  const users = Array.from({ length: 8 }, (_, at) => `Ann${at}`);
+  const users = Array.from({ length: 12 }, (_, at) => `Ann${at + 10}`);
   const runs = await Promise.all(users.map(user => shop.send(user)));
-  expect(runs.map(run => run.status).sort()).toEqual([...Array(PLACES).fill("running"), ...Array(8 - PLACES).fill("starting")]);
-  for (let left = 8; left; left--) {
+  expect(runs.map(run => run.status).sort()).toEqual([...Array(PLACES).fill("running"), ...Array(users.length - PLACES).fill("starting")]);
+  for (let left = users.length; left; left--) {
     await expect.poll(() => ai.waiting(), patient).toBe(Math.min(PLACES, left));
     ai.answer();
   }

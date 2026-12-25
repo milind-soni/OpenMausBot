@@ -9,6 +9,7 @@ import { bearerSecret, header, json, readRawBody, type IngressDoor } from "../we
 import { advance, dueStatus, identifier, initialStatus, PlatformError, proposalSchema, refuse, scopeFields, signal } from "./actions.ts";
 import { startFailure, type FailureCode } from "./failure.ts";
 import { openJournal, type Entry, type Journal } from "./journal.ts";
+import { createPace } from "./pace.ts";
 import { journalPresent, refuseNewTenant, tenantsHeld } from "./tenants.ts";
 import { createWaitingLine } from "./waiting.ts";
 
@@ -50,7 +51,6 @@ export interface PlatformDeps {
   available(bot: string): boolean;
   sameAudience?(a: string, b: string): boolean;
   claim?(): () => void;
-  ready(bot: string): void;
   /** Whether the bot would start a turn now, in `thread` or else in a new conversation. */
   placeFree(bot: string, thread?: string): boolean;
   dispatch(bot: string, message: string, thread: string | undefined, bind: (thread: string, messageId: string) => void): Promise<void>;
@@ -84,6 +84,7 @@ export function createPlatformHost(deps: PlatformDeps) {
   const metrics = new Map<string, { poll?: number; service: Window; worker: Window; monitor: Window }>();
   const dispatching = new Set<string>();
   const waiting = createWaitingLine({ placeFree: deps.placeFree, now });
+  const pace = createPace(now);
 
   function fail(installation: string, entry: Entry, failure: FailureCode = "internal") {
     entry.failure = failure;
@@ -437,7 +438,7 @@ export function createPlatformHost(deps: PlatformDeps) {
             if (message.length > BOT_API_MAX_MESSAGE_CHARS) refuse(413, "reply_too_long");
           }
           waiting.assertRoom(agent, input.subject);
-          deps.ready(agent);
+          pace.count(agent, input.subject);
           db.create(installation, request, signature, { run: { ...common, kind: "message", status: "starting", parentId: input.parentId,
             ...(relay && { delegation: { target: relay.target, sourceRunId: relay.sourceRunId } }) } });
           const thread = parent ? parent.thread : undefined;
@@ -487,7 +488,7 @@ export function createPlatformHost(deps: PlatformDeps) {
         send(command === "claim" ? { acquired, run: entry.run } : entry.run);
       } else refuse(404, "not_found");
     } catch (error) {
-      if (error instanceof PlatformError && error.status === 429) res.setHeader("Retry-After", error.message === "busy" ? "10" : "60");
+      if (error instanceof PlatformError && error.status === 429) res.setHeader("Retry-After", String(error.detail?.retryAfter ?? 60));
       if (error instanceof PlatformError) json(res, error.status, { error: error.message });
       else if (error instanceof z.ZodError) json(res, 400, { error: "invalid_request" });
       else if ((error as { status?: number })?.status === 413) json(res, 413, { error: "body_too_large" });

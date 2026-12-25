@@ -231,6 +231,6 @@ Older servers don’t let messages wait: there, one too many ends as `failed` at
 
 A refused request throws a `MausBotError` with a `status` and a `code`. `401`: open a new session. `409`: something changed, so read it again. `429`: wait ten seconds if the code is `busy`, otherwise a minute.
 
-- Ten new messages a minute for each bot, from all customers together.
+- Ten new messages a minute for each person (`subject`), and 120 for each bot. To keep what they can cost you in bounds, set a [usage cap](/docs/providers/usage) for the bot.
 - 120 requests a minute for each session.
 - 250 open messages and actions for each bot. Finished ones are deleted after 30 days.
