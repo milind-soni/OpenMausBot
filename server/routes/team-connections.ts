@@ -53,6 +53,8 @@ export async function connectOwnApp(deps: OwnAppDeps, who: { person: string; ema
   if (refused) return { status: 403, body: { error: refused, code: "managed_policy" } };
   if (deps.host.ownAppsNeedKey()) return { status: 409, body: { ...userError("serverError.team.ownAppsNeedKey", { team: deps.host.team?.name ?? "" }), code: "own_apps_need_key" } };
   try {
+    const ruled = await deps.host.addRefusal(who.person, [slug]);
+    if (ruled) return { status: 403, body: ruled };
     const access = await deps.host.people.ensureAppsAccess(who.person, who.email);
     if (!access) return { status: 503, body: { error: "Connected apps aren't available on this Cloud right now. Try again in a minute." } };
     const [asThem, installation] = deps.host.via(access);
@@ -90,7 +92,7 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
         if (scope === "person" && !isRemoteMcpServer(found)) return json(res, 409, { error: "Only a server reached by its address can be connected by each person." });
       }
       const before = deps.host.scopes.scope(kind, id);
-      if (before !== scope || !deps.host.scopes.recorded(kind, id)) deps.host.scopes.set(kind, id, scope);
+      if (before !== scope || !(kind === "app" ? deps.host.scopes.chosen(id) : deps.host.scopes.recorded(kind, id))) deps.host.scopes.set(kind, id, scope);
       if (before !== scope) {
         deps.record?.(auth, { category: kind === "mcp" ? "mcp" : "config", action: `${kind}.update`, target: { kind, id },
           changed: [scope === "person" ? "each person connects their own" : "connected for the whole team"] });
@@ -115,7 +117,7 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
         link: deps.host.link(),
         email,
         ...(deps.host.ownAppsNeedKey() ? { ownApps: "needs-key" as const } : {}),
-        apps: apps.map((slug) => {
+        apps: apps.filter((slug) => !deps.host.ruleRefusal(person, slug) || (access && (!states || (states[slug]?.accounts ?? []).length > 0))).map((slug) => {
           const state = states?.[slug];
           return { slug, name: appLabel(slug), connected: state?.connected === true,
             ...(again && state?.connected !== true ? { reconnect: true as const } : {}),
