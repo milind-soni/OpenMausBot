@@ -6,7 +6,9 @@
 import { randomUUID } from "node:crypto";
 
 import { TurnAuthenticationRefusedError, type InstanceConfig, type ProviderInstance, type ProviderSnapshot } from "../contracts.ts";
-import { claudeAuthStatus } from "../drivers/claude-auth-status.ts";
+import { memberAudience } from "../audience.ts";
+import { audienceHomeKey } from "./layout.ts";
+import { claudeAuthStatus, personalLogin, type claudeLogins } from "../drivers/claude-auth-status.ts";
 import { ClaudeLoginController } from "../drivers/claude-login-auth.ts";
 import { CLAUDE_ACCOUNT_ENV_KEYS, resolveClaudeConfigDir } from "../drivers/claude.ts";
 import { decodeInjectId } from "../drivers/local-inject.ts";
@@ -105,13 +107,15 @@ export function withOwnSignIns(instance: ProviderInstance, input: OwnSignInsInpu
     upgrading = upgrade(instance.instanceId, name, cli, base(), place, log);
     return upgrading;
   };
+  const logins = (instance as { [personalLogin]?: ReturnType<typeof claudeLogins> })[personalLogin];
+  const loginState = (person: string) => logins?.(audienceHomeKey(memberAudience(person)));
   const controllers = new Map<string, ClaudeLoginController>();
   const statuses = new Map<string, { at: number; status: Promise<OwnStatus> }>();
   const personEnv = (person: string) => homes.forPerson(base(), person)?.env ?? base();
   const controller = (person: string) => {
     let found = controllers.get(person);
     if (!found) {
-      found = new ClaudeLoginController({ cli, environment: () => personEnv(person), onAuthenticated: async () => { statuses.delete(person); } });
+      found = new ClaudeLoginController({ cli, environment: () => personEnv(person), onAuthenticated: async () => { loginState(person)?.renewed(); statuses.delete(person); } });
       controllers.set(person, found);
     }
     return found;
@@ -124,15 +128,22 @@ export function withOwnSignIns(instance: ProviderInstance, input: OwnSignInsInpu
       getAuthentication: (flowId) => controller(person).get(flowId),
       completeAuthentication: (flowId, code) => controller(person).complete(flowId, code).finally(() => { statuses.delete(person); }),
       cancelAuthentication: () => controller(person).cancel(),
-      signOut: async () => { try { await controller(person).signOut(); } finally { statuses.delete(person); } },
+      signOut: async () => { try { await controller(person).signOut(); loginState(person)?.renewed(); } finally { statuses.delete(person); } },
     }),
     status: async (person) => {
       const upgraded = await ready();
       const homed = homes.forPerson(base(), person);
-      if (!upgraded || !homed || !ownSignInIn(homed.personal)) { statuses.delete(person); return { authenticated: false }; }
+      if (!upgraded || !homed || !ownSignInIn(homed.personal)) { statuses.delete(person); if (upgraded && homed) loginState(person)?.renewed(); return { authenticated: false }; }
       const known = statuses.get(person);
-      if (known && Date.now() - known.at < STATUS_MS) return known.status;
-      const status = claudeAuthStatus(cli, homed.env).then((read) => ({ authenticated: read.authenticated !== false, ...(read.account ? { account: read.account } : {}) }));
+      const login = loginState(person);
+      if (known && !login?.pending() && Date.now() - known.at < STATUS_MS) return known.status;
+      const status = claudeAuthStatus(cli, homed.env).then((read) => {
+        if (login?.standsAfterTerminal(read, homed.env, true) || login?.pending()) {
+          statuses.delete(person);
+          return { authenticated: false };
+        }
+        return { authenticated: read.authenticated !== false, ...(read.account ? { account: read.account } : {}) };
+      });
       statuses.set(person, { at: Date.now(), status });
       return status;
     },

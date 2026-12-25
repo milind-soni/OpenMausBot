@@ -225,3 +225,18 @@ test("a volume that could not grow is said, and none of the files goes", async (
     assert.deepEqual(sides.uploads, []);
   }
 });
+
+test("moving a capped routine requires a policy-aware receipt even when the Cloud definition wins", async () => {
+  const local = { id: "r1", maxAiRunsPerDay: 5, checkRunTimes: [10] };
+  const move = createMoveKinds({ localJson: async () => ({ record: local }), entry: () => ({ on: {} }), persist() {} });
+  const row = { kind: "routine", key: "routine:r1" };
+  const ctx = { ownMove: true, localItems: new Map(), cloudItems: new Map([[row.key, { parts: { def: "remote" } }]]),
+    session: { call: async (method, path, body) => {
+      if (method === "GET") return { ok: true, body: { record: { id: "r1", maxAiRunsPerDay: 4, checkRunTimes: [20] } } };
+      assert.equal(body.v, 2);
+      assert.equal(body.record.maxAiRunsPerDay, 4);
+      assert.deepEqual(body.record.checkRunTimes, [10]);
+      return { ok: true, body: { v: 1, ok: true } };
+    } } };
+  await assert.rejects(move.sendKind(ctx, row), /daily AI/i);
+});

@@ -189,6 +189,8 @@ export interface Routine {
   botId: string;
   /** Present when a routine runs for several bots; the primary bot is first. */
   botIds?: string[];
+  /** Some assigned bots are hidden from this viewer. */
+  readOnly?: boolean;
   /** The room a room target runs in; a room goal without one runs in the bot's own one-on-one chat. */
   groupId?: string;
   /** The bots picked from the @ list for a room message's words, so a name several bots share reaches the one meant.
@@ -203,6 +205,8 @@ export interface Routine {
   /** How many minutes a run may take before it is stopped, 5 to 1,440. Missing means the default limit on its work:
    * ROUTINE_RUN_LIMIT_MINUTES, or ROUTINE_GOAL_RUN_LIMIT_MINUTES for a room goal. */
   timeoutMinutes?: number;
+  /** The most AI runs its checks may start in any 24 hours; absent takes the server default of 24. */
+  maxAiRunsPerDay?: number;
   overlap?: "skip" | "queue";
   /** Each run starts with the previous run's report. */
   continuity?: boolean;
@@ -354,6 +358,8 @@ export interface RoutineInput {
   durationMinutes?: number;
   /** `null` explicitly removes the limit; omission preserves it on updates. */
   timeoutMinutes?: number | null;
+  /** A higher daily cap for the AI runs its checks start; `null` goes back to the default. Omission preserves it. */
+  maxAiRunsPerDay?: number | null;
   overlap?: "skip" | "queue";
   /** Each run starts with the previous run's report. */
   continuity?: boolean;

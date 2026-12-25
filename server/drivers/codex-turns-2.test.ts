@@ -1,6 +1,7 @@
 // Codex turns on the fake CLI, part 2; the fixture is server/testing/codex-driver-turns.ts.
+import { endpointCodexArgs, codexWebSearchRefused } from "./codex-endpoint-config.ts";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DATA_DIR, NATIVE_DIR } from "../config.ts";
@@ -21,6 +22,40 @@ vi.mock("./codex-release.ts", async (importOriginal) => ({
 }));
 describe("CodexDriver turns (fake app-server)", () => {
   const fx = useCodexTurns();
+
+  it("runs a Direct API request again without web search when the endpoint refuses the tool, and leaves it off after", async () => {
+    process.env.FAKE_CODEX_RETRY_SCALE = "0.001";
+    const dump = join(fx.scratch, "web-search-refused.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    await fx.create({ endpoint: true, environment: { HOME: fx.scratch, USERPROFILE: fx.scratch, FAKE_CODEX_REFUSE_WEB_SEARCH: "1" } });
+    const first = await fx.instance.adapter.sendTurn({ threadId: "t-web-search-refused", text: "Search the docs", model: "gateway-model" });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId)).resolves.toMatchObject({ ok: true });
+    expect(fx.recorder.events.filter((event) => event.type === "turn.retrying")).toMatchObject([{ reason: "web_search_unsupported" }]);
+    expect(fx.recorder.events.filter((event) => event.type === "runtime.error")).toEqual([]);
+    expect(JSON.parse(readFileSync(dump, "utf8")).argv).toContain('web_search="disabled"');
+
+    fx.recorder.events.length = 0;
+    rmSync(dump, { force: true });
+    const next = await fx.instance.adapter.sendTurn({ threadId: "t-web-search-next", text: "Again", model: "gateway-model" });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === next.turnId)).resolves.toMatchObject({ ok: true });
+    expect(fx.recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
+    expect(JSON.parse(readFileSync(dump, "utf8")).argv).toContain('web_search="disabled"');
+  });
+
+  it("keeps web search on a Direct API endpoint that accepts it, and fails other refusals without a retry", async () => {
+    expect(endpointCodexArgs({ url: "https://gateway.example/v1", models: ["m"] })).not.toContain('web_search="disabled"');
+    expect(endpointCodexArgs({ url: "https://gateway.example/v1", models: ["m"] }, false)).toEqual(expect.arrayContaining(["-c", 'web_search="disabled"']));
+    expect(codexWebSearchRefused("unexpected status 400 Bad Request: {\"error\":{\"message\":\"The 'web_search' tool is not supported…\"}}")).toBe(true);
+    expect(codexWebSearchRefused("Unsupported tool type: web_search_preview")).toBe(true);
+    for (const other of ["unexpected status 400 Bad Request: model not supported", "stream disconnected before completion", "The web_search tool returned no results"]) {
+      expect(codexWebSearchRefused(other)).toBe(false);
+    }
+    process.env.FAKE_CODEX_DUMP = join(fx.scratch, "web-search-own.json");
+    await fx.create({ environment: { HOME: fx.scratch, USERPROFILE: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_REFUSE_WEB_SEARCH: "1" } });
+    const { turnId } = await fx.instance.adapter.sendTurn({ threadId: "t-web-search-own", text: "Search" });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).resolves.toMatchObject({ ok: false });
+    expect(fx.recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
+  });
 
   it.each([
     { approvalMode: "ask", approvalPolicy: "untrusted", approvalsReviewer: "user" },

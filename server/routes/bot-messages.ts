@@ -48,6 +48,7 @@ import { parseMentionPicks } from "../../shared/room-mentions.ts";
 import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import { refusalBody, refusalText, userError } from "../user-errors.ts";
 import { createPutBackTurnFiles, redoStep, type PutBackFiles } from "./put-back-files.ts";
+import { isTurnCommand } from "../turn-commands.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import type { ReviewReport } from "../skill-review.ts";
 import { refineFocus } from "../review-signals.ts";
@@ -485,6 +486,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         engineCanSteerImages: Boolean(steerInput) && engineSteersImages(instance),
         pendingComputerSelection: pendingComputerSelection(bot.threadId),
         engineCanSteer,
+        ownTurn: instance?.adapter.capabilities.agentsMcp === true && held.items.some((item) => !item.peerAsk && isTurnCommand(item.text)),
       });
       if (steerAdmission.action === "queue" && steerAdmission.blockedBy) {
         restoreHeldSteeredQueue(held);
