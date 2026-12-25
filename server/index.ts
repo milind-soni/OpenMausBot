@@ -4770,6 +4770,8 @@ async function answerRequestNow(
     if (existing?.card && !existing.card.answered && !persistentQuestion) {
       store.patchMessage(threadId, existing.id, { card: { ...existing.card, answered: "unavailable", dismissed: true } });
     }
+    const asker = store.botByThread(threadId)?.id ?? groupSpeakers.get(threadId)?.botId;
+    if (asker && !persistentQuestion) turnRequestSettled(store, asker, threadId, requestId); // no card is left to answer
     if (messageId) askMessageByRequest.delete(`${threadId}:${requestId}`);
     if (!persistentQuestion && !existing?.card?.answered) store.appendMessage(threadId, {
       role: "bot",
@@ -6472,7 +6474,7 @@ bus.subscribe((event: RuntimeEvent) => {
       if (asker) {
         const card = store.messagesFor(event.threadId).find((candidate) => candidate.id === message.id)?.card;
         if (card && !card.answered) {
-          turnWaitsOnPerson(store, asker.id, event.threadId, event.requestId ?? "", Boolean(bot));
+          if (event.blocking !== false) turnWaitsOnPerson(store, asker.id, event.threadId, event.requestId ?? "", Boolean(bot));
           if (event.requestId) askCards.showWaitingOnPersonChip(event.threadId, event.requestId, asker, permission ? "approval" : "answer");
           const notificationBot = (routineRun && routineSourceOwner(routineRun)?.bot) || asker;
           notify(buildNotification(

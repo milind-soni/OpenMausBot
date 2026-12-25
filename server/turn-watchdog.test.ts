@@ -137,6 +137,22 @@ describe("TurnWatchdog", () => {
     expect(stalls).toHaveLength(1);
   });
 
+  it("still stalls a turn whose engine works on beside its question, and never lets that question end another wait", () => {
+    const { dog, stalls, tick } = rig();
+    dog.watch("t1", "bot1");
+    const question: RuntimeEvent = { ...base, type: "request.opened", requestId: "q", requestType: "question", blocking: false, tool: "ask_user", summary: "Which?" };
+    expect(dog.noteWait(question), "an ordinary event of a working turn").toBe(false);
+    expect(dog.waiting("t1")).toBe(false);
+    dog.noteWait(opened("a"));
+    dog.noteWait({ ...base, type: "request.resolved", requestId: "q", blocking: false, behavior: "answer", source: "user" });
+    expect(dog.waiting("t1")).toBe(true);
+    dog.noteWait(resolved("a"));
+    dog.noteWait(question);
+    tick(STALL);
+    dog.sweep();
+    expect(stalls).toHaveLength(1);
+  });
+
   it("is not held by a request sent twice, one that can't be answered, or one an earlier turn left open", () => {
     const { dog, stalls, tick } = rig();
     dog.watch("t1", "bot1");

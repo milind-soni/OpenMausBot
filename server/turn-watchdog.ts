@@ -174,6 +174,7 @@ export class TurnWatchdog {
 
   /** True when the event starts or ends a wait on a person or a computer, which this then counts. */
   noteWait(event: RuntimeEvent): boolean {
+    if ((event.type === "request.opened" || event.type === "request.resolved") && event.blocking === false) return false;
     switch (event.type) {
       case "request.opened": this.requestOpened(event.threadId, event.requestId); return true;
       case "request.resolved": this.requestSettled(event.threadId, event.requestId); return true;
