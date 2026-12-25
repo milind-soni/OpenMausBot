@@ -160,7 +160,8 @@ it("answers each user from their own session, survives expiry, a reload, a lost 
   await send(asha, "Is a test drive booked?", second);
   expect(await settled(asha)).toMatchObject({ id: second, status: "answered", fresh: false });
   expect(provider.asked.at(-1)).toContain("What is the budget?");
-  const runs = (await backend.list()).runs;
+  // `provision` sends a test message of its own.
+  const runs = (await backend.list()).runs.filter(({ subject }) => subject === "user-asha");
   expect(runs).toHaveLength(2);
   expect(runs.filter((run) => run.kind === "message" && run.parentId)).toHaveLength(1);
 

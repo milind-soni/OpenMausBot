@@ -50,7 +50,7 @@ process.once("SIGINT", () => stop()).once("SIGTERM", () => stop());
 
 async function run(what, args, options) {
   const child = start(args, options);
-  if (await child.done) stop(`${what} failed.\n${child.said}`);
+  if (await child.done) stop(`${what} failed.\n${child.said}\nTo start over, delete ${folder} and run the command again.`);
 }
 
 const listen = (server, port = 0) => new Promise((done, failed) => {
@@ -119,7 +119,7 @@ const again = existsSync(keys);
 await run("Making the bot", [omb, "platform", again ? "rotate" : "provision", "north-sales", "--tenant", "north", "--out", keys, "--url", url,
   ...(again ? ["--force"] : ["--name", "Piper", "--instructions", "Answer questions about enquiries, briefly.", "--model", "openaiCompat/scripted"])]);
 
-const example = start(["server.mjs", keys], { env: { ...process.env, HOST: "", PORT: String(await freePort(3000)) }, stdio: ["ignore", "pipe", "inherit"] });
+const example = start(["server.mjs", keys], { env: { ...process.env, HOST: "", PORT: String(await freePort(Number(process.env.PORT) || 3000)) }, stdio: ["ignore", "pipe", "inherit"] });
 void example.done.then(() => stop("The example stopped."));
 example.stdout.on("data", () => {
   const address = /Open (http\S+)/.exec(example.said)?.[1];

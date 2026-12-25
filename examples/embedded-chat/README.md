@@ -12,7 +12,7 @@ curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/exampl
 
 On Windows, write `curl.exe` instead of `curl`.
 
-It makes the folder `mausbot-chat-demo`, installs the SDK and a MausBot server from npm there (about 200 MB), makes a bot and opens the page. The first start takes about a minute, most of it the download; later ones take a few seconds. Everything runs on your computer. The answers are scripted, because no AI is connected: each one repeats the facts the bot received about the record.
+It makes the folder `mausbot-chat-demo`, installs the SDK and a MausBot server from npm there (about 200 MB), makes a bot and opens the page. The first start takes up to a minute, most of it the download; later ones take a few seconds. Everything runs on your computer. The answers are scripted, because no AI is connected: each one repeats the facts the bot received about the record.
 
 Continue as Asha, ask something, then sign out and continue as Ben: he may open the same enquiry but does not see her conversation. Ctrl+C stops it, the same command starts it again, and deleting the folder removes it.
 

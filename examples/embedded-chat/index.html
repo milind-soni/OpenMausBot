@@ -4,36 +4,48 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Enquiries</title>
 <style nonce="NONCE">
+  :root {
+    color-scheme: light dark;
+    --page: #f4f5f7; --card: #fff; --text: #1c2024; --quiet: #5b6470; --line: #e1e4e9; --edge: #c9ced6; --reply: #eef0f3;
+    --main: #1d4ed8; --focus: #1d4ed8; --notice: #fff3cd; --notice-text: #5c4400; --problem: #fdecec; --problem-text: #8c1d18;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #101214; --card: #1a1d21; --text: #e8eaed; --quiet: #a0a7b1; --line: #2b3036; --edge: #454c55; --reply: #282d33;
+      --main: #2958d9; --focus: #8ab0ff; --notice: #3a2f0b; --notice-text: #f4dc94; --problem: #45211f; --problem-text: #ffb9b3;
+    }
+  }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; background: #f4f5f7; color: #1c2024; font: 15px/1.5 system-ui, sans-serif; }
+  body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; background: var(--page); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
   button, select, textarea { font: inherit; color: inherit; }
-  button { cursor: pointer; border: 1px solid #c9ced6; border-radius: 8px; background: #fff; padding: 7px 14px; }
-  button.main { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+  button { cursor: pointer; border: 1px solid var(--edge); border-radius: 8px; background: var(--card); padding: 7px 14px; }
+  button.main { background: var(--main); border-color: var(--main); color: #fff; }
   button:disabled { opacity: .5; cursor: default; }
-  :focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
-  #stand-in { margin: 0; padding: 8px 20px; background: #fff3cd; color: #5c4400; font-size: 13px; }
-  header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: #fff; border-bottom: 1px solid #e1e4e9; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  #stand-in { margin: 0; padding: 8px 20px; background: var(--notice); color: var(--notice-text); font-size: 13px; }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: var(--card); border-bottom: 1px solid var(--line); }
   header strong { margin-right: auto; }
-  #sign-in { margin: 12vh auto; padding: 28px; background: #fff; border: 1px solid #e1e4e9; border-radius: 12px; text-align: center; }
+  #sign-in { margin: 12vh auto; padding: 28px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; text-align: center; }
   #sign-in h1 { margin: 0 0 16px; font-size: 18px; }
   #sign-in button + button { margin-left: 8px; }
   main { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; width: 100%; max-width: 1040px; margin: 0 auto; padding: 20px; }
-  aside, #chat { background: #fff; border: 1px solid #e1e4e9; border-radius: 12px; }
+  aside, #chat { background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
   aside { padding: 18px; align-self: start; }
   aside ul { margin: 14px 0 0; padding-left: 18px; }
-  aside select { width: 100%; padding: 7px; border: 1px solid #c9ced6; border-radius: 8px; background: #fff; }
+  aside select { width: 100%; padding: 7px; border: 1px solid var(--edge); border-radius: 8px; background: var(--card); }
   #chat { display: flex; flex-direction: column; height: calc(100dvh - 150px); min-height: 380px; }
   #turns { flex: 1; overflow-y: auto; padding: 18px; }
   #turns p { margin: 0 0 12px; width: fit-content; max-width: 85%; padding: 9px 13px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  #turns .question { margin-left: auto; background: #1d4ed8; color: #fff; }
-  #turns .reply { background: #eef0f3; }
-  #turns .note { padding: 0; color: #5b6470; }
-  #turns .problem { background: #fdecec; color: #8c1d18; }
+  #turns .question { margin-left: auto; background: var(--main); color: #fff; }
+  #turns .reply { background: var(--reply); }
+  #turns .note { padding: 0; color: var(--quiet); }
+  #turns .problem { background: var(--problem); color: var(--problem-text); }
   #turns .problem button { display: block; margin-top: 8px; }
-  #turns .fresh { max-width: none; width: 100%; padding: 0; text-align: center; color: #5b6470; font-size: 13px; }
-  form { display: flex; gap: 10px; align-items: flex-end; padding: 14px; border-top: 1px solid #e1e4e9; }
-  textarea { flex: 1; resize: none; padding: 9px 12px; border: 1px solid #c9ced6; border-radius: 8px; background: #fff; }
+  #turns .fresh { max-width: none; width: 100%; padding: 0; text-align: center; color: var(--quiet); font-size: 13px; }
+  form { display: flex; gap: 10px; align-items: flex-end; padding: 14px; border-top: 1px solid var(--line); }
+  textarea { flex: 1; resize: none; padding: 9px 12px; border: 1px solid var(--edge); border-radius: 8px; background: var(--card); }
+  ::placeholder { color: var(--quiet); opacity: 1; }
   @media (max-width: 720px) { main { grid-template-columns: 1fr; align-content: start; padding: 12px; } #chat { height: calc(100dvh - 390px); min-height: 320px; } }
 </style>
 
@@ -191,6 +203,8 @@ async function open(id) {
   }
 }
 
+// Keeps the newest line in view when a phone turns or shows its keyboard.
+addEventListener("resize", () => { $("turns").scrollTop = $("turns").scrollHeight; });
 $("ask").onsubmit = (event) => {
   event.preventDefault();
   const question = $("question").value.trim();
