@@ -710,6 +710,18 @@ describe("the model picker in Simple mode", () => {
     }));
   });
 
+  it.each([[true, true], [false, false]] as const)("returns the bot's own variant to the session setting only for an owner or admin (owner status: %s)", (ownerOrAdmin, updateBotDefault) => {
+    fixture.ownerOrAdmin = ownerOrAdmin;
+    const variants = [{ id: "low", label: "Low" }, { id: "high", label: "High" }];
+    fixture.instances = [{ ...engine("antigravity", "antigravityAgent", "Google Gemini", "subscription", [
+      { id: "gemini-4-neon", label: "Gemini 4 Neon", variants },
+    ]), capabilities: { modelVariants: true } }];
+    const neon = { instanceId: "antigravity", model: "gemini-4-neon" };
+    const simple = pane(open({ ...bot(), modelSelection: { ...neon, variant: "low" } }, { contained: true }))!;
+    (simple.props as { onResetVariant: () => void }).onResetVariant();
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", selection: neon, updateBotDefault }));
+  });
+
   it.each([true, false] as const)("lets the bot panel's picker return its conversation's variant to the session setting, in that conversation only (owner: %s)", (ownerOrAdmin) => {
     fixture.ownerOrAdmin = ownerOrAdmin;
     const variants = [{ id: "low", label: "Low" }, { id: "high", label: "High" }];
