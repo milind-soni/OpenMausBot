@@ -31,11 +31,13 @@ export function useTeamWorkKeeper(): void {
   const work = useRoomWork("*", useSyncExternalStore(subscribe, () => tries, () => tries));
   useEffect(() => {
     if (work.groupId === null) return;
-    if (work.failed && current.you) {
-      const later = setTimeout(readAgain, RETRY_MS);
-      return () => clearTimeout(later);
+    if (!work.failed) {
+      publish({ ...work, byThread: new Map([...work.byThread].map(([id, item]) => [id, newer(current.byThread.get(id), item)])) });
+      return;
     }
-    publish({ ...work, byThread: new Map([...work.byThread].map(([id, item]) => [id, newer(current.byThread.get(id), item)])) });
+    if (!current.you) publish({ ...current, groupId: work.groupId, failed: true });
+    const later = setTimeout(readAgain, RETRY_MS);
+    return () => clearTimeout(later);
   }, [work]);
   useEffect(() => () => publish(NONE), []);
 }

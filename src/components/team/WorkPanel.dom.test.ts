@@ -159,6 +159,21 @@ describe("the Work column", () => {
     expect(q('[data-work-row="a"]')).not.toBeNull();
   });
 
+  it("keeps reading by itself after a first read that failed, and says so only until one goes through", async () => {
+    vi.useFakeTimers();
+    try {
+      sent.board = null;
+      await act(async () => readTeamWorkAgain());
+      const later = () => act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      await later();
+      expect(q('[role="alert"]'), "a second one failed too").not.toBeNull();
+      sent.board = { items: [base], you: "me" };
+      await later();
+      expect(q('[role="alert"]')).toBeNull();
+      expect(q('[data-work-row="a"]')).not.toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("gives the focus back to where it was opened from", async () => {
     await act(async () => closeInbox());
     await draw();
