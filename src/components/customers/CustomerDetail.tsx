@@ -166,7 +166,7 @@ export function CustomerDetail({ customer, twin, locked, settled, load, onChange
   const dialog = { customer: id, busy, error, onClose: () => { setAsking(null); setError(null); } };
 
   return <>
-    {twin && <p data-customer-twin="" className="px-4 text-[13px] leading-[18px] text-ink-secondary">{t("customers.twin", { other: twin })}</p>}
+    {twin && <p data-customer-twin="" className="break-words px-4 text-[13px] leading-[18px] text-ink-secondary">{t("customers.twin", { other: twin })}</p>}
     <SettingsGroup label={t(bots.length === 1 ? "customers.bot.one" : "customers.bot.many")} block="customer-bots">
       <SettingsRows icons>
         {bots.map((bot) => {

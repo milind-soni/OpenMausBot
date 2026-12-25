@@ -178,6 +178,31 @@ describe("the list", () => {
     expect($("[data-customer-twin]")!.textContent).toBe("Not the same as acme");
   });
 
+  it("breaks or cuts an ID of 96 letters wherever it stands, so it never leaves its column", async () => {
+    const id = "a".repeat(96), other = "A".repeat(96);
+    const held = () => {
+      const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const loose: string[] = [];
+      let seen = 0;
+      while (texts.nextNode()) {
+        if (!texts.currentNode.textContent!.toLowerCase().includes(id)) continue;
+        seen++;
+        if (!texts.currentNode.parentElement!.closest(".break-words, .break-all, .truncate")) loose.push(texts.currentNode.parentElement!.outerHTML.slice(0, 120));
+      }
+      expect(loose).toEqual([]);
+      return seen;
+    };
+    await open(shown({ used: 2, customers: [{ id, bots: [bot("piper")] }, { id: other, bots: [bot("alma")] }] }));
+    expect(held(), "two rows, each naming the other").toBe(4);
+    await click("[data-add-customer-open]");
+    await type("[data-add-customer] input", id.slice(1) + "A");
+    expect(held(), "the field's warning, over the list").toBe(5);
+    await click("[role=dialog] [aria-label=Close]");
+    await click(`[data-customer="${id}"]`);
+    await click("[data-customer-stop]");
+    expect(held(), "the other's name, the step's title and what to type").toBe(3);
+  });
+
   it("warns when the bots' sandbox is off, on the list and on a customer", async () => {
     await open(shown({ sandboxOff: true }));
     expect($("[data-customers-sandbox-off]")!.textContent).toContain("a bot that can run commands can act as you here, and make or replace your customers' keys");
@@ -875,6 +900,7 @@ describe("the keyboard, in the window of Settings itself", () => {
     await openWindow(PHONE, shown({ customers: [north(), harbour()] }));
     await enter('[data-customer="harbour"]');
     at("[data-settings-back]");
+    expect($("[data-settings-back]")!.parentElement!.className, "a long ID beside it gives way, not its label").toContain("grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_");
     await enter("[data-settings-back]");
     expect($("[data-customer-stop]")).toBeNull();
     at("[data-settings-back]");

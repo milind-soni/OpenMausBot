@@ -36,7 +36,7 @@ export function SettingsDialog({ title, onClose, children, footer, label, busy =
     <Layer modal>
       <div ref={root} role="dialog" tabIndex={-1} aria-modal="true" aria-label={label ?? title} data-settings-look="simple" data-settings-dialog=""
         className="ui-scrim ui-scrim-light fixed inset-0 z-50 flex items-center justify-center p-4" onMouseDown={(event) => event.target === event.currentTarget && event.detail < 2 && onClose()}>
-        <div className="relative flex max-h-full w-full max-w-[440px] flex-col gap-4 overflow-y-auto rounded-2xl border-[0.5px] border-(--settings-edge) bg-app p-4 text-ink shadow-xl sm:p-6">
+        <div className="relative flex max-h-full w-full max-w-[440px] flex-col gap-4 overflow-y-auto break-words rounded-2xl border-[0.5px] border-(--settings-edge) bg-app p-4 text-ink shadow-xl sm:p-6">
           <DialogTitle title={title} onClose={onClose} />
           {children}
           {footer && <div className="flex flex-wrap items-center justify-end gap-2">{footer}</div>}

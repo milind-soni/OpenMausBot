@@ -202,12 +202,12 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
             {narrow && (
               <div className="flex shrink-0 flex-col">
                 <span aria-hidden="true" className="mx-auto mt-2 h-1 w-8 rounded-full bg-ink/15" />
-                <div className="grid h-12 grid-cols-[minmax(40px,1fr)_auto_minmax(40px,1fr)] items-center gap-1 px-2">
+                <div className="grid h-12 grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(40px,1fr)] items-center gap-1 px-2">
                   {showList ? <h2 className="col-span-2 px-2 text-[17px] font-semibold leading-[22px] text-ink">{t("settings.title")}</h2> : (
                     <>
                       <button type="button" data-settings-back="" aria-label={sub?.back ?? t("settings.backTo")} title={backFull}
                         onClick={() => { if (sub) { sub.onBack(); return; } setNarrowPage(false); }}
-                        className="flex h-10 min-w-0 max-w-full cursor-pointer items-center gap-0.5 justify-self-start rounded-full pe-2 ps-1 text-[13px] font-medium leading-5 text-ink-secondary hover:bg-menu-hover hover:text-ink touch:min-w-10">
+                        className="flex h-10 min-w-0 max-w-[45vw] cursor-pointer items-center gap-0.5 justify-self-start rounded-full pe-2 ps-1 text-[13px] font-medium leading-5 text-ink-secondary hover:bg-menu-hover hover:text-ink touch:min-w-10">
                         <ChevronLeft size={16} aria-hidden="true" className="shrink-0 rtl:-scale-x-100" />
                         <span className="truncate max-[359px]:hidden">{backFull}</span>
                       </button>
