@@ -14,8 +14,8 @@ const row = (botId: string, trigger: UsageTrigger, turnId?: string, parent?: str
 describe("which SDK tenant a usage row was spent for", () => {
   const north = () => {
     const installed: Record<string, string> = { helpdesk: "north" };
-    const { began, booked: attribute } = createUsageAttribution({ section: () => undefined, routineWriter: () => undefined, tenant: (botId) => installed[botId] });
-    return { attribute, began, installed };
+    const { began, booked: attribute, tenantOf } = createUsageAttribution({ section: () => undefined, routineWriter: () => undefined, tenant: (botId) => installed[botId] });
+    return { attribute, began, tenantOf, installed };
   };
 
   it("takes the tenant from the server's installation, whatever started the turn, and none for a bot of no tenant", () => {
@@ -67,6 +67,21 @@ describe("which SDK tenant a usage row was spent for", () => {
     began({ botId: "stock", turnId: "turn-south" });
     expect(attribute(row("research", openedByNorth, "turn-from-own", "turn-own"))).not.toHaveProperty("tenant");
     expect(attribute(row("research", openedByNorth, "turn-from-south", "turn-south"))).toMatchObject({ tenant: "south" });
+  });
+
+  it("goes on with the tenant a wait kept, also for the work that turn hands on, unless its bot has a tenant of its own", () => {
+    const { attribute, began, tenantOf } = north();
+    began({ botId: "helpdesk", turnId: "turn-asked" });
+    began({ botId: "payroll", turnId: "turn-waits", parent: { threadId: "t", turnId: "turn-asked" } });
+    began({ botId: "payroll", turnId: "turn-own" });
+    expect([tenantOf("turn-waits"), tenantOf("turn-own"), tenantOf("turn-unknown"), tenantOf(undefined)]).toEqual(["north", undefined, undefined, undefined]);
+
+    began({ botId: "payroll", turnId: "turn-after-the-wait", tenant: "south" });
+    began({ botId: "research", turnId: "turn-handed", parent: { threadId: "t", turnId: "turn-after-the-wait" } });
+    began({ botId: "helpdesk", turnId: "turn-installed", tenant: "south" });
+    expect(attribute(row("payroll", { kind: "bot" }, "turn-after-the-wait"))).toMatchObject({ tenant: "south" });
+    expect(attribute(row("research", { kind: "bot" }, "turn-handed", "turn-after-the-wait"))).toMatchObject({ tenant: "south" });
+    expect(attribute(row("helpdesk", { kind: "bot" }, "turn-installed"))).toMatchObject({ tenant: "north" });
   });
 
   it("names no tenant when a restart lost the turn the work came from", () => {

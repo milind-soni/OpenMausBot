@@ -4618,6 +4618,19 @@ describe("runs that report into a chat", () => {
     }
   });
 
+  it("keeps the SDK tenant a wait's follow-up works for across a restart, and shows it on no copy of the run", () => {
+    const h = harness();
+    const event = { prompt: "[Wait finished: the build] Deploy.", botId: "maus-1", runOn: "maus" as const, receivedAt: Date.now(), waitTenant: "north" };
+    const follow = h.manager.enqueueWebhook({ ...event, webhookId: "wait:w1", webhookName: "the build", deliveryId: "w1", eventSource: "wait" });
+    const app = h.manager.enqueueWebhook({ ...event, webhookId: "trigger-1", webhookName: "Mail", deliveryId: "m1", eventSource: "app" });
+    for (const manager of [h.manager, new RoutineManager(h.options)]) {
+      expect([follow.id, app.id, "gone", undefined].map((id) => manager.waitTenantOf(id))).toEqual(["north", undefined, undefined, undefined]);
+      expect(JSON.stringify([manager.listRuns(), manager.runById(follow.id)])).not.toContain("north");
+    }
+    expect(h.emitted).not.toHaveLength(0);
+    expect(JSON.stringify([follow, h.emitted])).not.toContain("north");
+  });
+
   it("finds a conversation's live run before an older finished one", async () => {
     const h = harness();
     h.options.joinConversation = () => "chat";

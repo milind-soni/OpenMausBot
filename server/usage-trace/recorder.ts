@@ -77,7 +77,7 @@ interface Turn {
   flushed: boolean;
 }
 
-type Expectation = { node: string; resumed?: boolean } | { parent: TraceParent };
+type Expectation = { node: string; resumed?: boolean } | { parent: TraceParent } | { tenant: string };
 
 /** A turn not seen to finish by then is closed as stopped: its engine went away without saying so. */
 const STALE_MS = 30 * 60_000;
@@ -124,7 +124,7 @@ function difference(now: TraceTokens, before: TraceTokens): TraceTokens | null {
 
 export type TraceRecorder = ReturnType<typeof createTraceRecorder>;
 
-export function createTraceRecorder(options: { dataDir: string; now?: () => number; began?: (turn: Pick<LiveTurnView, "threadId" | "turnId" | "parent">) => void }) {
+export function createTraceRecorder(options: { dataDir: string; now?: () => number; began?: (turn: Pick<LiveTurnView, "threadId" | "turnId" | "parent"> & { tenant?: string }) => void }) {
   const now = options.now ?? Date.now;
   const live = new Map<string, Turn>();
   const ended = new Map<string, { turn: Turn; timer: ReturnType<typeof setTimeout> }>();
@@ -147,14 +147,13 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
     turn.openStep = null;
   };
 
-  function parentFor(threadId: string, turnId: string): TraceParent | undefined {
+  function originOf(threadId: string, turnId: string): { parent?: TraceParent; tenant?: string } {
     const expectation = expected.get(threadId);
     expected.delete(threadId);
-    if (!expectation) return undefined;
-    if ("parent" in expectation) return expectation.parent;
-    if (expectation.resumed) return nodeTurns.get(expectation.node);
+    if (!expectation || "parent" in expectation || "tenant" in expectation) return expectation ?? {};
+    if (expectation.resumed) return { parent: nodeTurns.get(expectation.node) };
     remember(nodeTurns, expectation.node, { threadId, turnId });
-    return nodeParents.get(expectation.node);
+    return { parent: nodeParents.get(expectation.node) };
   }
 
   function begin(event: RuntimeEvent, turnId: string): Turn {
@@ -166,11 +165,11 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
     };
     const replaced = live.get(event.threadId);
     if (replaced) close(replaced, replaced.lastEventAt, "interrupted");
-    const parent = parentFor(event.threadId, turnId);
+    const { parent, tenant } = originOf(event.threadId, turnId);
     if (parent && !(parent.threadId === turn.threadId && parent.turnId === turnId)) turn.parent = parent;
     openStep(turn, startedAt);
     live.set(event.threadId, turn);
-    options.began?.(turn);
+    options.began?.({ ...turn, tenant });
     return turn;
   }
 
@@ -437,8 +436,8 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
     timeServed,
     settle,
     liveTurns,
-    /** The turn about to be sent on `threadId` belongs to coordinator node `node`, to an explicit parent turn, or to neither.
-     * It may start much later or never, so every send calls this. */
+    /** The turn about to be sent on `threadId` belongs to coordinator node `node`, to an explicit parent turn, to a tenant
+     * whose work it goes on with, or to none of these. It may start much later or never, so every send calls this. */
     dispatching(threadId: string, expectation?: Expectation): void {
       if (expectation) expected.set(threadId, expectation);
       else expected.delete(threadId);

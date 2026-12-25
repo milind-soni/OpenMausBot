@@ -67,16 +67,23 @@ describe("trace recorder", () => {
     });
   });
 
-  it("says once that a turn began, with the turn that handed it on", () => {
+  it("says once that a turn began, with the turn that handed it on or the tenant whose work it goes on with", () => {
     const began: unknown[] = [];
-    const recorder = createTraceRecorder({ dataDir: dataDir(), began: ({ threadId, turnId, parent }) => began.push({ threadId, turnId, parent }) });
+    const recorder = createTraceRecorder({ dataDir: dataDir(), began: ({ threadId, turnId, parent, tenant }) => began.push({ threadId, turnId, parent, tenant }) });
     recorder.observe(started("chief", "c1", 0));
     recorder.observe(tool("chief", "c1", 10, "toolu_1", "Read"));
     recorder.dispatching("helper", { parent: { threadId: "chief", turnId: "c1" } });
     recorder.observe(started("helper", "h1", 20));
     recorder.observe(completed("helper", "h1", 30));
     recorder.observe(completed("chief", "c1", 40));
-    expect(began).toEqual([{ threadId: "chief", turnId: "c1", parent: undefined }, { threadId: "helper", turnId: "h1", parent: { threadId: "chief", turnId: "c1" } }]);
+    recorder.dispatching("helper", { tenant: "north" });
+    recorder.observe(started("helper", "h2", 50));
+    recorder.observe(completed("helper", "h2", 60));
+    recorder.observe(started("helper", "h3", 70));
+    expect(began).toEqual([
+      { threadId: "chief", turnId: "c1" }, { threadId: "helper", turnId: "h1", parent: { threadId: "chief", turnId: "c1" } },
+      { threadId: "helper", turnId: "h2", tenant: "north" }, { threadId: "helper", turnId: "h3" },
+    ]);
   });
 
   it("links a delegated turn, a resumed turn and a room handoff to the turns that started them", () => {
