@@ -1901,8 +1901,9 @@ tokens but no price, so the server books an **estimate** from a built-in list
 of vendor list prices (`server/model-prices.ts`, each entry with its source
 and the date it was read) and marks the row `costSource: "estimated"`. A model
 that is not in the list is unpriced and not counted; Usage says how many
-turns that was. Estimates use each vendor's standard short-context rate, so
-long prompts, cache writes and priority tiers cost more than estimated.
+turns that was, and the limit's card says it for this month. Estimates use
+each vendor's standard short-context rate, so long prompts, cache writes and
+priority tiers cost more than estimated.
 DeepSeek estimates use the standard peak rate, and DeepSeek charges half that
 rate off-peak. The DeepSeek Harness (`dsh`) ACP prompt result carries no usage.
 MausBot reads the tokens for each model call, including subagent calls, from
@@ -1913,7 +1914,9 @@ own price page lists are priced; the same model through another provider
 
 With the `billing` entitlement, **Sell prices** takes your own price per
 million tokens by model id, `driver/model`, or `default`, and History and the
-CSV export gain a **billable** column next to the provider's cost. For an
+CSV export gain a **billable** column next to the provider's cost. In the CSV
+that column is always called `billable_usd`, so that imports keep working; the
+last column, `billable_currency`, says which currency it is in. For an
 engine that reports no cost, a price you set for that exact model also
 replaces the list price in its estimate; `default` is used only for models
 the list does not know. Both are plain settings in `config.json` (`budgets`,
@@ -1926,7 +1929,7 @@ prices, and a model that is not in the list is unpriced and not counted. If
 you use such a model, set a [token cap](usage-caps.md) as well. The same goes
 for a `billing.currency` in `config.json` that is no such code, also a blank
 one or `null`: Settings asks for the currency, and until you save one the
-usage API reports it as `XXX`, the code for no currency.
+usage API and the CSV report it as `XXX`, the code for no currency.
 
 ## A bot that also runs outside the server
 

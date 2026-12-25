@@ -112,8 +112,8 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
         "cache-control": "no-store",
       });
       return pipeline(async function* () {
-        yield usageCsv([], prices);
-        for await (const rows of rowsFor(auth, range)) yield usageCsvLines(rows, prices);
+        yield usageCsv([], prices, currency);
+        for await (const rows of rowsFor(auth, range)) yield usageCsvLines(rows, prices, currency);
       }, res).catch(() => {});
     }
     const requested = url.searchParams.get("groupBy") ?? "bot";
@@ -128,6 +128,8 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
     const splitBy = requestedSplit === null || requestedSplit === groupBy ? null : requestedSplit as UsageSplitBy;
     await flushUsageLedger(deps.dataDir);
     const summary = await addUp(rowsFor(auth, range), createUsageSummary(groupBy, prices, splitBy, deps.onPlan));
+    const budget = deps.budget();
+    const thisMonth = budget && await addUp(usageRows(deps.dataDir, parseUsageRange(null, null)!), createUsageSummary("bot"));
     res.setHeader("cache-control", "no-store");
     return json(res, 200, {
       from: range.from.toISOString(),
@@ -135,7 +137,7 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       groupBy,
       splitBy,
       ...summary,
-      budget: deps.budget(),
+      budget: budget && { ...budget, unpriced: thisMonth!.total.unpriced },
       caps: deps.caps(auth),
       billing: prices ? { currency } : null,
     });

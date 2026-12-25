@@ -673,7 +673,7 @@ export function csvCell(value: string | number | null): string {
   return /[",\n\r]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }
 
-export const usageCsvLines = (rows: UsageRow[], prices: PriceList | null): string => rows.map((row) => [
+export const usageCsvLines = (rows: UsageRow[], prices: PriceList | null, currency: string): string => rows.map((row) => [
   row.at,
   row.botName || row.botId,
   row.model,
@@ -689,9 +689,11 @@ export const usageCsvLines = (rows: UsageRow[], prices: PriceList | null): strin
   row.section ?? "",
   personOf(row.trigger) ?? "",
   row.tenant ?? "",
+  ...(prices ? [currency] : []),
 ].map(csvCell).join(",") + "\n").join("");
 
-export function usageCsv(rows: UsageRow[], prices: PriceList | null = null): string {
-  const header = ["time", "bot", "model", "engine", "triggered_by", "input_tokens", "output_tokens", "cached_input_tokens", "cost_usd", "cost_source", ...(prices ? ["billable_usd"] : []), "thread", "department", "person", "customer"];
-  return header.join(",") + "\n" + usageCsvLines(rows, prices);
+/** People import this file: `billable_usd` keeps its name whatever the sell prices are in, and `billable_currency` says which. */
+export function usageCsv(rows: UsageRow[], prices: PriceList | null = null, currency = "USD"): string {
+  const header = ["time", "bot", "model", "engine", "triggered_by", "input_tokens", "output_tokens", "cached_input_tokens", "cost_usd", "cost_source", ...(prices ? ["billable_usd"] : []), "thread", "department", "person", "customer", ...(prices ? ["billable_currency"] : [])];
+  return header.join(",") + "\n" + usageCsvLines(rows, prices, currency);
 }

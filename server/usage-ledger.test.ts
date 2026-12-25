@@ -457,7 +457,9 @@ describe("usage summaries", () => {
     expect(summarizeUsage(rows, "bot").total.billableUsd).toBeNull();
     expect(usageCsv([rows[0]!], prices).split("\n")[0]).toContain(",cost_usd,cost_source,billable_usd,thread");
     expect(usageCsv([rows[0]!], prices).split("\n")[1]).toContain(",0.012,reported,1.8,t1");
-    expect(usageCsv([rows[0]!]).split("\n")[0]).not.toContain("billable_usd");
+    const lastColumns = (csv: string) => csv.trim().split("\n").map((line) => line.split(",").at(-1));
+    expect(lastColumns(usageCsv([rows[0]!], prices, "INR"))).toEqual(["billable_currency", "INR"]);
+    expect(usageCsv([rows[0]!]).split("\n")[0]).not.toContain("billable_");
   });
 
   it("groups by department as booked, and counts a routine's or a teammate's work for a person as theirs", () => {
