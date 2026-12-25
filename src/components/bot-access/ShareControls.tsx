@@ -41,7 +41,6 @@ export function EntryFace({ person, size }: { person: TeamPerson | null; size: n
   );
 }
 
-/** Several people at once: everyone on the team, or a department. */
 export const PeopleFace = () => (
   <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-ink/[0.08] text-ink-secondary"><Users size={16} /></span>
 );

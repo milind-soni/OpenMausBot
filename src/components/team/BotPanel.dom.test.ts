@@ -132,7 +132,7 @@ describe("a bot's settings on a team", () => {
     as(BOB, false);
     await draw(bot({ yourAccess: "chat" }));
     expect(rows()).toEqual(["memory", "model"]);
-    expect(host.querySelector("[data-bot-face], [data-bot-edit]")).toBeNull();
+    expect(host.querySelector("[data-bot-face], [data-edit]")).toBeNull();
     expect(host.querySelector(":disabled")).toBeNull();
     expect(q("[data-bot-hero]")?.textContent).toContain("Made by Ada Reyes");
     expect(asked.map(([, path]) => path).filter((path) => REFUSED.test(path))).toEqual([]);
@@ -183,29 +183,29 @@ describe("the name and what it does", () => {
 
   it("are changed where they stand: Enter saves, Escape leaves them", async () => {
     await draw(bot());
-    await click(q("[data-bot-edit=name]"));
-    await type(q("[data-bot-edit=name]"), "  Night\nwatch ");
+    await click(q("[data-edit=name]"));
+    await type(q("[data-edit=name]"), "  Night\nwatch ");
     await key("Enter");
     expect(patches()).toEqual([{ name: "Night watch" }]);
-    expect(document.activeElement).toBe(q("[data-bot-edit=name]"));
-    await click(q("[data-bot-edit=about]"));
-    await type(q("[data-bot-edit=about]"), "Something else");
+    expect(document.activeElement).toBe(q("[data-edit=name]"));
+    await click(q("[data-edit=about]"));
+    await type(q("[data-edit=about]"), "Something else");
     await key("Escape");
     expect(patches()).toHaveLength(1);
-    expect(q("[data-bot-edit=about]")?.textContent).toBe("Triages production incidents");
+    expect(q("[data-edit=about]")?.textContent).toBe("Triages production incidents");
     expect(sent("toggleSettings"), "the panel stays").toEqual([]);
   });
 
   it("never leaves the bot without a name, and shows the title while there is no description", async () => {
     await draw(bot({ description: "" }));
-    await click(q("[data-bot-edit=name]"));
-    await type(q("[data-bot-edit=name]"), " ");
+    await click(q("[data-edit=name]"));
+    await type(q("[data-edit=name]"), " ");
     await key("Enter");
     expect(patches()).toEqual([]);
-    expect(q("[data-bot-edit=about]")?.textContent).toBe("Incidents");
-    await click(q("[data-bot-edit=about]"));
-    await type(q("[data-bot-edit=about]"), "Alerts");
-    await fire(q("[data-bot-edit=about]"), new FocusEvent("focusout", { bubbles: true }));
+    expect(q("[data-edit=about]")?.textContent).toBe("Incidents");
+    await click(q("[data-edit=about]"));
+    await type(q("[data-edit=about]"), "Alerts");
+    await fire(q("[data-edit=about]"), new FocusEvent("focusout", { bubbles: true }));
     expect(patches()).toEqual([{ title: "Alerts" }]);
   });
 });

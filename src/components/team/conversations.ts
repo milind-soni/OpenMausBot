@@ -61,7 +61,6 @@ export function botConversations(bot: Bot): Task[] {
   return [...[...of(bot, "own"), ...of(bot, "shared")].filter(listed).sort(newestFirst), ...of(bot, "everyone")];
 }
 
-/** Whether there is a conversation the chat's menu does not list. */
 export function hasOlderConversations(bot: Bot): boolean {
   const open = openTabId(bot), { own, shared } = chatMenuPlaces(bot), listed = new Set([...own, ...shared].map((task) => task.threadId));
   return botConversations(bot).some((task) => task.threadId !== open && !listed.has(task.threadId));

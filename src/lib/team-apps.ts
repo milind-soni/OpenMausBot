@@ -25,7 +25,6 @@ export interface OwnServer {
   offers: "sign-in" | "key";
   /** This page's sign-in still waits for the person. */
   signingIn?: boolean;
-  /** It was signed in, and stopped working. */
   reconnect?: boolean;
 }
 
@@ -61,7 +60,6 @@ export const turnServer = (name: string, enabled: boolean) => api(shared(name), 
 export interface ServerCheck { ok: boolean; tools?: unknown[]; error?: string; auth?: "required"; reason?: string }
 export const testServer = (name: string) => api<ServerCheck>(shared(name, "/test"), { method: "POST" });
 
-/** "support-inbox" as people read it. */
 export function serverLabel(name: string): string {
   const words = name.replace(/[-_]+/g, " ").trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
@@ -89,7 +87,6 @@ export function takeWantedRow(): string | null {
   return key;
 }
 
-/** Signed in once, and not any more. */
 export const needsSignInAgain = (app: OwnApp | OwnServer): boolean =>
   !app.connected && (app.reconnect === true || ("accounts" in app && Boolean(app.accounts?.some((account) => /^(expired|inactive|revoked)$/i.test(account.status)))));
 
@@ -133,7 +130,6 @@ export function ownAppSignIn(slug: string, adding?: "admin" | "member"): SignInT
   };
 }
 
-/** The one sign-in all of the team's bots use. */
 export function teamAppSignIn(slug: string): SignInTarget {
   let before: ConnectorStatus | undefined;
   const now = () => api<{ services: Record<string, ConnectorStatus> }>(`/api/connectors?services=${encodeURIComponent(slug)}`, { background: true }).then(({ services }) => services[slug]);
@@ -158,7 +154,6 @@ const startServerSignIn = async (path: string): Promise<McpSignInStatus> => {
   }
 };
 
-/** A person's own sign-in to an MCP server. */
 export function ownServerSignIn(name: string): SignInTarget {
   return {
     begin: () => startServerSignIn(own("mcp", name, "/sign-in")).then((auth) => auth.authorizationUrl ?? ""),

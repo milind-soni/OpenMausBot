@@ -22,7 +22,6 @@ export function workHolder(item: BoardItem, { you, bot }: Pick<WorkWords, "you" 
   return bot((target?.kind === "bot" ? target.id : undefined) ?? item.holder?.botId ?? item.forBotId ?? "") ?? item.forDepartment;
 }
 
-/** One quiet line about a piece of work: who has it, and when it is due or what it waits for. */
 export function workFacts(item: BoardItem, words: WorkWords): Array<{ text: string; late?: true }> {
   const { you, bot, items, now } = words, ask = workAsk(item, you), holder = workHolder(item, words), last = item.handoff?.deliveries.at(-1);
   const facts: Array<{ text: string; late?: true } | null | undefined | false> = [];

@@ -33,7 +33,6 @@ export const WorkFacts = ({ item, words }: { item: BoardItem; words: WorkWords }
   {workFacts(item, words).map((fact, at) => <span key={at} className={fact.late && "text-danger"}>{at > 0 && <span className="text-ink-tertiary"> · </span>}{fact.text}</span>)}
 </>;
 
-/** One piece of work: what it is, what was handed in, and the buttons this person can use now. */
 export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: BoardItem; words: WorkWords; onOpen: (threadId: string) => void; onReassign: () => void; onTalk: () => void }) {
   const { busy, problem, change } = useWorkChange();
   const group = useStoreSelector((state) => state.groups.find((one) => one.id === item.groupId));

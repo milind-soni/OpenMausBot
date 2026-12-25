@@ -10,8 +10,6 @@ export const TEAM_REST_PX = 32;
 
 const ALONE: BubbleJoin = { above: false, below: false };
 
-/** One line somebody wrote, in its bubble: the reader's own at the end, anybody else's at the start, with its actions
- * and its time beside it. */
 export function TeamLine({ mine, at, menu, actions, join = ALONE, bare = false, below, children, className }: {
   mine: boolean;
   at: number;

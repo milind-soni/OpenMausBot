@@ -5,7 +5,6 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { useTeamShell } from "./team-shell";
 
-/** The parts of the Team page a link can land on. */
 export type TeamPagePart = "people" | "bots" | "spending";
 
 let wanted: TeamPagePart | null = null;
@@ -13,7 +12,6 @@ const listeners = new Set<() => void>();
 const set = (part: TeamPagePart | null) => { wanted = part; for (const listener of listeners) listener(); };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
-/** Opens the Team page, at one of its parts when it is named. */
 export function openTeamPage(dispatch: Dispatch<Action>, part?: TeamPagePart): void {
   set(part ?? null);
   dispatch({ type: "showTeam" });

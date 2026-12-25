@@ -9,7 +9,6 @@ import { COMPOSER_LINE, HEADER_BUTTON } from "./look";
 
 const RESUME = { bot: "teamHome.pause.resume", all: "teamHome.pause.resume", department: "pause.resumeDepartment" } as const;
 
-/** In place of the composer while a bot is paused: whoever may resume it can do so here. */
 export function BotPaused({ bot }: { bot: Pick<Bot, "id" | "name" | "section"> }) {
   const hold = holdOf(useStoreSelector((state) => state.config), bot);
   const admin = useTeamPeople()?.admin === true;

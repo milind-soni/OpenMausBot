@@ -23,7 +23,6 @@ export function ServerIcon({ name, host }: { name: string; host: string | null }
 
 export interface RowAction { label: string; onPress: () => void; disabled?: boolean }
 
-/** One app or MCP server: what it is, how it stands, and the one thing to do about it. */
 export function AppRow({ id, icon, name, line, wrong = false, action, link, menu }: {
   id: string;
   icon: ReactNode;

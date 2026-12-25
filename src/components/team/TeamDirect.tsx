@@ -29,7 +29,6 @@ const stamped = (above: DirectMessage | undefined, line: DirectMessage) =>
 const joins = (above: DirectMessage | undefined, line: DirectMessage | undefined) =>
   Boolean(above && line && above.mine === line.mine && line.at - above.at < RUN_MS && !stamped(above, line));
 
-/** Two people's conversation, drawn as a bot's is. */
 export function TeamDirect({ person, draft, update }: { person: TeamPerson; draft?: DirectDraft; update: (next?: DirectDraft) => void }) {
   const name = person.name.trim() || person.email, peer = person.email;
   const { field, log, pinned, page, failed, older, load, earlier, scrolled, write, send } = useDirectThread(peer, draft, update);

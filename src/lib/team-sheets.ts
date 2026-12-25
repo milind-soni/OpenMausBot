@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-/** The one dialog a team's layout may have open. New bot asks through `setNewBotNameAsker` (new-bot.ts) instead. */
+/** The one dialog a team's layout may have open. New bot asks through `setNewBotNameAsker` instead. */
 export type TeamSheet = { kind: "share"; botId: string } | { kind: "conversation"; botId: string; threadId: string } | { kind: "group" } | { kind: "archived" };
 
 let shown: TeamSheet | null = null;

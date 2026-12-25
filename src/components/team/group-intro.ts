@@ -11,7 +11,6 @@ export function namesOf(names: readonly string[], type: "conjunction" | "disjunc
   return new Intl.ListFormat(intlLocale(), { type }).format(rest ? [...shown, t("room.intro.more", { count: rest })] : shown);
 }
 
-/** What an empty group chat says over its composer: who is in it and how to ask one of them. */
 export function groupIntro(group: Pick<Group, "defaultResponder">, members: readonly Pick<Bot, "id" | "name">[], team: string): string {
   if (!members.length) return t("room.intro.people", { team });
   const responder = effectiveDefaultResponder(group, [...members]);

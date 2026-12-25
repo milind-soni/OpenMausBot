@@ -62,7 +62,6 @@ interface Props {
 const sameMembers = (a: readonly Bot[], b: readonly Bot[]) => a === b || (sameDrawnBots(a, b) && a.every((bot, index) => bot.voice === b[index]!.voice && bot.voicePlaybackRate === b[index]!.voicePlaybackRate));
 const sameRow = (previous: Props, next: Props) => (Object.keys(next) as (keyof Props)[]).every((key) => key === "members" ? sameMembers(previous.members, next.members) : Object.is(previous[key], next[key]));
 
-/** A message somebody wrote in a group chat. Drawn again only when what it shows changes. */
 export const TeamRoomMessage = memo(function TeamRoomMessage(props: Props) {
   const message = useLiveRow(props.threadId, props.message);
   return message.role === "user" ? <PersonMessage {...props} message={message} /> : <BotMessage {...props} message={message} />;

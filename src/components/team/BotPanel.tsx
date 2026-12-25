@@ -13,7 +13,6 @@ import { BotPanelPage, PAGE_TITLE } from "./BotPanelPages";
 import { ROUND_BUTTON } from "./look";
 import { TeamHeader } from "./TeamHeader";
 
-/** A team's bot settings: one column beside the chat, and each of its rows a page inside it. */
 export function TeamBotPanel({ bot, derived, linkedSection: section, onClose }: {
   bot: Bot;
   derived: ReturnType<typeof useBotSettingsDerived>;

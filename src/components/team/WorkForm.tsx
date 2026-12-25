@@ -26,7 +26,6 @@ const Labelled = ({ id, label, children }: { id?: string; label: string; childre
   <div className="flex min-w-0 flex-col gap-1.5"><label htmlFor={id} className={FIELD_LABEL}>{label}</label>{children}</div>
 );
 
-/** Who can be given work in a group: its people and its bots. */
 function useTakers(groupId: string) {
   const group = useStoreSelector((state) => state.groups.find((one) => one.id === groupId)), bots = useStoreSelector((state) => state.bots);
   const team = useTeamPeople(), answer = useCandidates(group ? groupId : "");

@@ -16,7 +16,6 @@ const RULES: ReadonlyArray<readonly [TeamRule, LocaleKey]> = [["makeBots", "team
 
 const SWITCH = "h-5 w-8 [&>span]:start-0.5 [&>span]:top-0.5 [&>span]:size-4 aria-checked:[&>span]:start-3.5 before:absolute before:-inset-x-2 before:-inset-y-3";
 
-/** What members may do on their own. */
 export function MemberRules() {
   const rules = useStoreSelector((state) => state.config?.teamRules, sameJson);
   const [mine, setMine] = useState<Partial<TeamRules>>({});
@@ -43,7 +42,6 @@ export function MemberRules() {
   );
 }
 
-/** What every bot of the team follows: its first line, and all of it to write. */
 export function EveryBotRow() {
   const everyBot = useEveryBotRules();
   const [writing, setWriting] = useState(false);

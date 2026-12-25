@@ -59,7 +59,6 @@ export function feedLines(rows: readonly FeedRowData[], viewer: string | null, b
   return lines;
 }
 
-/** A message in a group chat's feed, the last reply to it, and how many there are. The replies open beside the feed. */
 export const TeamFeedRow = memo(function TeamFeedRow({ row, voice, opens, joinAbove, joinBelow, bots, viewer, now, open, onOpen, actions, mayDelete }: {
   row: FeedRowData;
   voice: FeedLine["voice"];

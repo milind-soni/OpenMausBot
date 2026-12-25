@@ -11,8 +11,8 @@ import { mcpServersOfBot, mcpSwitch, type McpServerSummary } from "@/lib/mcp-ser
 import type { Bot } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { botsForApps } from "../AppGrantPrompt";
-import { BotAvatar } from "../Avatar";
 import { Switch } from "../SettingsPrimitives";
+import { BotFace } from "./BotFace";
 import { FIELD, FIELD_LABEL, ROW_NAME } from "./look";
 import { Sheet } from "./Sheet";
 
@@ -45,7 +45,6 @@ export function AppKeySheet({ app, shared, refused, onSave, onClose }: { app: st
 
 export type BotsTarget = { kind: "app"; id: string; label: string } | { kind: "mcp"; id: string; label: string };
 
-/** Which bots may use one of the team's connections; each switch is saved as it is made. */
 export function AppBotsSheet({ target, connected, servers, onClose }: { target: BotsTarget; connected: readonly string[]; servers: McpServerSummary[]; onClose: () => void }) {
   const dispatch = useStoreDispatch();
   const everyBot = useStoreSelector((state) => state.bots), instances = useStoreSelector((state) => state.instances);
@@ -62,7 +61,7 @@ export function AppBotsSheet({ target, connected, servers, onClose }: { target: 
         <ul className="-mx-[9px] flex max-h-[min(378px,52vh)] flex-col overflow-y-auto overscroll-contain">
           {bots.map((bot) => (
             <li key={bot.id} className="flex h-[54px] shrink-0 items-center gap-3 px-[9px]">
-              <span className="-m-[3px] flex shrink-0"><BotAvatar bot={bot} size={42} animated={false} label="" /></span>
+              <BotFace bot={bot} animated={false} label="" />
               <span dir="auto" className={cn(ROW_NAME, "min-w-0 flex-1")} title={bot.name}>{bot.name}</span>
               <Switch checked={uses(bot)} aria-label={t("botSettings.simple.appToggle", { name: bot.name, app: target.label })} onClick={() => flip(bot)} />
             </li>
@@ -73,7 +72,6 @@ export function AppBotsSheet({ target, connected, servers, onClose }: { target: 
   );
 }
 
-/** What stops working for everyone before it is taken away. */
 export function RemoveAppSheet({ app, title, action, line, onConfirm, onClose }: { app: string; title: string; action: string; line: string; onConfirm: () => Promise<unknown>; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);

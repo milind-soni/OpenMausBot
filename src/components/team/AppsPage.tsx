@@ -19,7 +19,6 @@ import { TeamHeader } from "./TeamHeader";
 
 const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).host : url);
 
-/** The apps and MCP servers bots can use: the person's own, and the team's. */
 export function AppsPage() {
   const admin = useOwnerOrAdmin();
   const teamName = useStoreSelector((state) => state.config?.team?.name ?? "");

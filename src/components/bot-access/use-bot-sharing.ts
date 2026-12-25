@@ -15,7 +15,6 @@ export interface Sharing {
 }
 
 interface Change {
-  /** The sharing as it will be once this is saved. */
   after: (now: Sharing) => Sharing;
   save: (now: Sharing) => Promise<Bot | undefined>;
 }

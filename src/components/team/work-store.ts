@@ -9,7 +9,6 @@ const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 const publish = (next: RoomWork) => { current = next; for (const listener of listeners) listener(); };
 
-/** The team's work as every part of the window reads it. */
 export const useTeamWork = (): RoomWork => useSyncExternalStore(subscribe, () => current, () => current);
 /** Tests and previews show work of their own. */
 export const setTeamWork = (work: RoomWork | null): void => publish(work ?? NONE);
@@ -26,7 +25,6 @@ export function readTeamWorkAgain(): void {
   publish({ ...NONE });
 }
 
-/** Reads the team's work once for the whole window and keeps it current. */
 export function useTeamWorkKeeper(): void {
   const work = useRoomWork("*", useSyncExternalStore(subscribe, () => tries, () => tries));
   useEffect(() => {

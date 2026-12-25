@@ -47,7 +47,6 @@ import { useTeamWorkKeeper } from "./work-store";
 
 const DRAG = { WebkitAppRegion: "drag" } as React.CSSProperties, NO_DRAG = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
 
-/** A team's list: everyone and every bot this person talks to, the newest first, and nothing else. */
 export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseToIcons = false }: { open: boolean; onClose: () => void; collapseToIcons?: boolean }) {
   const store = useStoreRef(), { dispatch } = store;
   const state = useStoreSelector((s) => ({

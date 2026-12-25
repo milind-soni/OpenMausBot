@@ -16,7 +16,6 @@ const asksFor = (row: InboxRow, botId: string, access: BotAccess) => {
   return ask?.botId === botId && askOf(row) === "question" && !atLeast(sharedLevel(access, ask.email), "chat") ? ask : null;
 };
 
-/** The people waiting for this person to let them use the bot: the same asks as in their inbox, answered here. */
 export function AccessAsks({ botId, access }: { botId: string; access: BotAccess }) {
   const view = useInboxView(), team = useTeamPeople();
   const { answer } = useInboxActions(view);

@@ -17,10 +17,10 @@ import { useMemoryDoc } from "../bot-panel/use-memory-doc";
 import { useModelSubject, type useSettingBodies } from "../bot-panel/use-setting-bodies";
 import { useBotApps } from "../bot-settings/useBotApps";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
-import { BotInlineText } from "./BotInlineText";
 import { homeRows, type BotPage, type BotReach } from "./BotPages";
 import { BotRow } from "./BotRow";
 import { hasOlderConversations } from "./conversations";
+import { InlineText } from "./InlineText";
 
 export interface BotPageContext {
   bot: Bot;
@@ -83,7 +83,6 @@ function MadeBy({ bot }: { bot: Bot }) {
   return <p data-bot-made-by="" className="px-2 text-center text-[13px] leading-5 text-ink-tertiary">{maker.email === team?.me?.email ? t("botPanel.madeByYou") : t("botPanel.madeBy", { name: maker.name })}</p>;
 }
 
-/** The bot itself: its face, its name and what it does, which an editor changes where they stand. */
 function Hero({ bot, derived, reach }: BotPageContext) {
   const [looks, setLooks] = useState(false);
   const face = useRef<HTMLButtonElement>(null);
@@ -107,11 +106,11 @@ function Hero({ bot, derived, reach }: BotPageContext) {
       </>}
       <h2 id="bot-settings-title" className="mt-2 flex w-full justify-center">
         {edits
-          ? <BotInlineText data-bot-edit="name" value={bot.name} name={t("botSettings.simple.name")} required maxLength={BOT_PROFILE_LIMITS.name} clamp="line-clamp-2" className="text-center text-[17px] font-medium leading-6 text-ink" onSave={(name) => derived.patch({ name })} />
+          ? <InlineText data-edit="name" value={bot.name} name={t("botSettings.simple.name")} required maxLength={BOT_PROFILE_LIMITS.name} clamp="line-clamp-2" className="text-center text-[17px] font-medium leading-6 text-ink" onSave={(name) => derived.patch({ name })} />
           : <span dir="auto" className="px-2 py-0.5 text-[17px] font-medium leading-6 text-ink [overflow-wrap:anywhere]">{bot.name}</span>}
       </h2>
       {edits
-        ? <BotInlineText key={field} data-bot-edit="about" value={line} name={t("botPanel.about.name")} placeholder={t("botPanel.about.add")} maxLength={BOT_PROFILE_LIMITS[field]} clamp="line-clamp-3 text-pretty" className="text-center text-[14px] leading-5 text-ink-tertiary" onSave={(next) => derived.patch({ [field]: next })} />
+        ? <InlineText key={field} data-edit="about" value={line} name={t("botPanel.about.name")} placeholder={t("botPanel.about.add")} maxLength={BOT_PROFILE_LIMITS[field]} className="text-center text-[14px] leading-5 text-ink-tertiary" onSave={(next) => derived.patch({ [field]: next })} />
         : line && <p dir="auto" className="px-2 py-0.5 text-[14px] leading-5 text-ink-tertiary text-pretty [overflow-wrap:anywhere]">{line}</p>}
       {!edits && <MadeBy bot={bot} />}
     </div>

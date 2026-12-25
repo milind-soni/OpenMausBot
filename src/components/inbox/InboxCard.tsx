@@ -45,7 +45,6 @@ const footListeners = new Set<() => void>();
 const stand = (by: 1 | -1) => { feet += by; for (const listener of footListeners) listener(); };
 const useFooted = () => useSyncExternalStore((listener) => { footListeners.add(listener); return () => { footListeners.delete(listener); }; }, () => feet > 0, () => false);
 
-/** The end of a chat: in the team layout, what waits on the person stands under the last line of their own MausBot's. */
 export function InboxFoot({ bot }: { bot: InboxBot }) {
   return useInboxHere(bot) ? <Foot threadId={bot.threadId} /> : null;
 }
@@ -57,7 +56,6 @@ function useInboxHere(bot: InboxBot): boolean {
   return shell && viewer != null && bot.defaultBot?.person?.toLowerCase() === viewer && (!view?.threadId || view.threadId === bot.threadId);
 }
 
-/** A chat's own line about its signed-out AI, left out where the card at its foot already asks for that sign-in. */
 export function SignInUnlessAsked({ bot, children }: { bot: InboxBot & Pick<Bot, "modelSelection">; children: ReactNode }) {
   const here = useInboxHere(bot), waiting = useWaiting();
   return here && waiting.some((one) => one.kind === "fix" && one.item.kind === "signed-out" && one.item.instanceId === bot.modelSelection?.instanceId) ? null : children;

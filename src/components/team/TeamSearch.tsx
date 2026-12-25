@@ -16,7 +16,6 @@ import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople, type TeamPerson } from "@/state/team-people";
 import { openBotRow, openTaskRow } from "@/state/thread-navigation";
-import { BotAvatar } from "../Avatar";
 import { Layer } from "../Layer";
 import { useSettingsContext, useSettingsPlace } from "../settings/settings-context";
 import { searchSettings } from "../settings/settings-index";
@@ -24,6 +23,7 @@ import { hitLabel, pageLabel, searchWhere } from "../settings/SettingsNav";
 import { PersonFace } from "../TeamOwner";
 import { HereDot } from "../TeamPresence";
 import { AppsGlyph } from "./AppsGlyph";
+import { BotFace } from "./BotFace";
 import type { TeamRow } from "./list";
 import { GROUP_LABEL, LIST_ROW, ROW_LINE, ROW_NAME } from "./look";
 import { aroundMatch, findByName, searchable, WHOLE_WORDS, type Named, type SearchPage } from "./search";
@@ -48,7 +48,6 @@ const Person = ({ person }: { person: TeamPerson }) => (
   <span className="relative inline-flex"><PersonFace person={person} size={FACE} />{person.here && <HereDot size={FACE} />}</span>
 );
 
-/** The pages a person can go to by name. */
 function usePages(): SearchPage[] {
   const admin = useTeamPeople()?.admin === true;
   const archived = useStoreSelector((state) => state.bots.some((bot) => bot.hidden && !bot.movedTo));
@@ -65,7 +64,6 @@ function usePages(): SearchPage[] {
   }, [admin, archived]);
 }
 
-/** Settings' own pages and rows that fit what was typed, each opening at its place. */
 function useSettingsFound(query: string): Item[] {
   const context = useSettingsContext(), place = useSettingsPlace();
   return useMemo(() => searchSettings(query, context, (entry) => hitLabel({ entry, elsewhere: false, score: 0 }, place, context), (page) => pageLabel(page, place, context))
@@ -79,7 +77,6 @@ const recentOf = (row: TeamRow): Named[] => {
   return row.kind === "group" ? [{ kind: "group", key: row.key, name: row.group.name, at: row.at, group: row.group }] : [];
 };
 
-/** Finding anyone, any bot, a conversation, something said in one, or a page. */
 export function TeamSearch({ onClose }: { onClose: () => void }) {
   const store = useStoreRef(), { dispatch } = store;
   const { bots, groups, selectedId } = useStoreSelector((state) => ({ bots: state.bots, groups: state.groups, selectedId: state.activeView === "chat" ? state.selectedId : null }), sameFields);
@@ -136,13 +133,13 @@ export function TeamSearch({ onClose }: { onClose: () => void }) {
 
   const face = (item: Item) => {
     switch (item.kind) {
-      case "bot": case "conversation": return <span className="-m-[3px] flex"><BotAvatar bot={item.bot} size={FACE + 6} animated={false} /></span>;
+      case "bot": case "conversation": return <BotFace bot={item.bot} animated={false} />;
       case "person": return <Person person={item.person} />;
       case "page": return <Chip><PageIcon id={item.page.id} /></Chip>;
       case "setting": return <Chip><Settings size={16} /></Chip>;
       case "message": {
         const bot = bots.find((candidate) => candidate.id === item.hit.botId);
-        return bot ? <span className="-m-[3px] flex"><BotAvatar bot={bot} size={FACE + 6} animated={false} /></span> : item.hit.groupId ? <GroupFace /> : <Chip><MessageCircle size={16} /></Chip>;
+        return bot ? <BotFace bot={bot} animated={false} /> : item.hit.groupId ? <GroupFace /> : <Chip><MessageCircle size={16} /></Chip>;
       }
       default: return <GroupFace />;
     }

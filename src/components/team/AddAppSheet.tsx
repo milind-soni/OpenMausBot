@@ -29,7 +29,6 @@ function pastedServer(text: string, taken: readonly string[]): PastedRemoteServe
 
 type Picked = { kind: "app"; card: ToolkitCard } | { kind: "server"; server: PastedRemoteServer };
 
-/** Add an app: find it or paste a server's address, then say who signs in. A member's own is the only answer a member has. */
 export function AddAppSheet({ admin, taken, held, onApp, onServer, onClose }: {
   admin: boolean;
   /** Names of the MCP servers already here. */

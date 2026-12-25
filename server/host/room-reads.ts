@@ -127,7 +127,7 @@ export interface PersonRoomsDeps {
   /** The newest message on a conversation's path, the line a room is read up to. */
   newestMessageId(threadId: string): string | undefined;
   publicGroupState(room: GroupRecord): WireGroup;
-  /** Whether this person made the group and may manage it (group-makers.ts). */
+  /** Whether this person made the group and may manage it. */
   managedBy?(person: string, group: WireGroup): boolean;
   broadcast(payload: Record<string, unknown>, options: { person: string }): void;
 }

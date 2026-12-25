@@ -24,7 +24,6 @@ export const teamBots = (bots: readonly Bot[]): Bot[] => bots.filter((bot) => !b
 export const ownedBy = (bots: readonly Bot[], email: string): Bot[] => bots.filter((bot) => botOwner(bot) === email && !bot.movedTo && isTeams(bot)).sort(byName);
 
 const RANK: Record<string, number> = { owner: 0, admin: 1 };
-/** The Owner, the Admins, then everyone else, each by name. */
 export const inOrder = (people: readonly TeamPerson[]): TeamPerson[] =>
   [...people].sort((a, b) => (RANK[a.role] ?? 2) - (RANK[b.role] ?? 2) || a.name.localeCompare(b.name));
 
@@ -39,7 +38,6 @@ export interface Reach {
   department?: string;
 }
 
-/** What one member of the team may do with a bot, and where they get it. */
 export function reachOf(bot: Bot, email: string, members: DepartmentMembers): Reach {
   const access = accessOfBot(bot);
   if (botOwner(bot) === email) return { level: "edit", inherited: "edit", owner: true };
@@ -51,7 +49,6 @@ export function reachOf(bot: Bot, email: string, members: DepartmentMembers): Re
   return { level: higherLevel(inherited, own), inherited, owner: false, ...(department !== "none" && inherited !== everyone ? { department: bot.section!.trim() } : {}) };
 }
 
-/** Who besides its owner a bot is shared with. */
 export function sharedWith(bot: Bot, members: DepartmentMembers): string {
   const access = accessOfBot(bot), owner = botOwner(bot);
   if (access.everyone !== "none") return t("teamHome.bots.everyone");
@@ -103,7 +100,6 @@ export function thisMonth(now = new Date()): { from: string; to: string } {
   return { from: `${today.slice(0, 7)}-01`, to: today };
 }
 
-/** The limits on the whole team in words, the monthly one first. */
 export function limitText(caps: UsageCapView): string {
   const limits = { ...caps.server, ...caps.env.values?.server };
   const said = [limits.monthlyUsd && t("teamHome.limit.month", { amount: money(limits.monthlyUsd) }), limits.dailyUsd && t("teamHome.limit.day", { amount: money(limits.dailyUsd) })].filter(Boolean);
@@ -157,7 +153,6 @@ export function historyLines(entries: readonly ActivityEntry[], people: readonly
   return lines;
 }
 
-/** The time for today, the day for anything older. */
 function shortTime(at: Date, now: Date): string {
   if (Number.isNaN(at.getTime())) return "";
   if (at.toDateString() === now.toDateString()) return at.toLocaleTimeString(intlLocale(), clockOptions(intlLocale()));

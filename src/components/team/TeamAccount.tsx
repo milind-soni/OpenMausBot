@@ -25,7 +25,6 @@ const ROLES = { owner: "sidebar.menu.role.owner", admin: "sidebar.menu.role.admi
 const roleWord = (role: string | undefined) => (role && role in ROLES ? t(ROLES[role as keyof typeof ROLES]) : "");
 const DOT = { danger: "bg-danger", accent: "bg-accent" } as const;
 
-/** The person at the foot of the list: a press opens everything that is not a conversation. */
 export function TeamAccount({ compact, onNavigate }: { compact: boolean; onNavigate: () => void }) {
   const { cloudHome, configProfile, teamName, activeView } = useStoreSelector((state) => ({
     cloudHome: state.config?.cloudHome === true, configProfile: state.config?.profile, teamName: state.config?.team?.name ?? "", activeView: state.activeView,

@@ -24,7 +24,6 @@ import { Sheet } from "./Sheet";
 const LEVEL = { none: "share.level.none", view: "share.level.view", chat: "share.level.chat", edit: "share.level.edit" } as const;
 const EVERYONE = ["none", "view", "chat", "edit"] as const satisfies readonly BotAccessLevel[];
 
-/** Who may use a bot, and who may change it. Every choice is saved as it is made. */
 export function ShareSheet({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const team = useTeamPeople();
   const shares = canShare(bot) && !bot.defaultBot?.person;

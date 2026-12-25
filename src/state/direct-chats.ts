@@ -29,7 +29,6 @@ const NONE: readonly DirectChat[] = [];
 let chats = NONE;
 const listeners = new Set<() => void>();
 
-/** The person's own conversations with teammates, newest first. */
 export function setDirectChats(next: readonly DirectChat[]): void {
   chats = next;
   for (const listener of listeners) listener();

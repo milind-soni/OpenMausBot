@@ -9,9 +9,9 @@ import { openTeamSheet } from "@/lib/team-sheets";
 import type { Bot } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
 import { ownerOf, retryTeamPeople, useTeamPeople, useTeamPeopleStatus, type TeamPeople } from "@/state/team-people";
-import { BotAvatar } from "../Avatar";
 import { useTeamInviteLink } from "../InvitePeople";
 import { PersonFace } from "../TeamOwner";
+import { BotFace } from "./BotFace";
 import { HEADER_BUTTON, PAGE_COLUMN } from "./look";
 import { Sheet } from "./Sheet";
 import { inOrder, money, reachOf, sharedWith, spentBy, teamBots, type DepartmentMembers } from "./team-page-data";
@@ -23,7 +23,6 @@ import { EveryBotRow, MemberRules } from "./TeamRulesGroup";
 import { TeamSpending } from "./TeamSpending";
 import { useTeamUsage, type TeamUsage } from "./use-team-usage";
 
-/** For the team's Owner and Admins: its people, what they can use and what they spend. */
 export function TeamPage() {
   const team = useTeamPeople(), missing = useTeamPeopleStatus() === "failed";
   const invite = useTeamInviteLink();
@@ -96,7 +95,7 @@ function Bots({ team, bots, members }: { team: TeamPeople; bots: readonly Bot[];
   return (
     <PageGroup label={t("teamHome.bots")} data-team-part="bots">
       <Folded all={bots}>
-        {(bot) => <PageRow key={bot.id} data-team-bot={bot.id} face={<span className="-m-[3px] flex shrink-0"><BotAvatar bot={bot} size={42} /></span>} name={bot.name} title={bot.name}
+        {(bot) => <PageRow key={bot.id} data-team-bot={bot.id} face={<BotFace bot={bot} />} name={bot.name} title={bot.name}
           line={ownerOf(bot, team)?.name ?? t("teamHome.bots.noOwner")} end={isPausedHere(config, "bot", bot.id) ? t("pause.badge") : sharedWith(bot, members)} onPress={() => openTeamSheet({ kind: "share", botId: bot.id })} />}
       </Folded>
       <EveryBotRow />

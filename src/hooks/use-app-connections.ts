@@ -12,7 +12,6 @@ import {
 import { useSignIns, type ReservedPage } from "./use-sign-ins";
 import { useTeamConnections } from "./use-team-connections";
 
-/** One connection on the Apps page: the person's own sign-in, or the one all of the team's bots use. */
 export interface Connection { mine: boolean; kind: "app" | "mcp"; id: string; label: string }
 export interface RowNote { line: string; wrong: boolean }
 
@@ -20,7 +19,6 @@ export const connectionKey = ({ mine, kind, id }: Connection): string => `${mine
 const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const scopeOf = (of: Connection): ConnectionScope => (of.mine ? "person" : "team");
 
-/** Everything the Apps page can do to a connection, and how each one stands while it does. */
 export function useAppConnections(admin: boolean | null) {
   const { mine, team, failed, reload } = useTeamConnections(admin);
   const known = useRef(new Map<string, Connection>());

@@ -30,7 +30,6 @@ const COMPOSER_GLANCE = { x: 0, y: 0.36 } as const;
 const FACE = "flex shrink-0 rounded-full p-0.5";
 const NAVIGATION_KEYS = new Set(["Tab", "Enter", " ", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
 
-/** What a chat header's face does. */
 export type HeadAvatar = Pick<ComponentProps<typeof BotAvatar>, "state" | "motion" | "motionKey" | "animated">;
 
 export type ChatHeadPrivacy = { kind: "private" } | { kind: "ownHelper" } | { kind: "shared"; team: string; onlyPeopleAdded?: boolean; department?: string; plusPeople?: boolean; sharedWith?: string } | null;

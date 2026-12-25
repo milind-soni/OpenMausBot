@@ -11,7 +11,6 @@ export interface TeamUsage {
   setCaps: (caps: UsageCapView) => void;
 }
 
-/** What the team spent this month by person, and the limits on it, read as the page opens and when the person comes back to it. */
 export function useTeamUsage(): TeamUsage {
   const [usage, setUsage] = useState<UsageByPerson | null>(null);
   const [failed, setFailed] = useState(false);

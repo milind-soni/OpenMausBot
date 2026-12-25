@@ -13,7 +13,6 @@ import { CreateGroupDialog, ShareConversationSheet, ShareSheet } from "../lazy-v
 
 const close = () => openTeamSheet(null);
 
-/** The dialogs a team's screens open, and the corner notice that offers Undo; the app mounts it once. */
 export function TeamSheets() {
   const sheet = useTeamSheet();
   const dispatch = useStoreDispatch();

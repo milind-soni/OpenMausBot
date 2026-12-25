@@ -6,7 +6,6 @@ export type BotPage =
   | "instructions" | "memory" | "model" | "apps" | "automations" | "computer" | "files" | "approvals" | "conversations"
   | "more" | "skills" | "voice" | "vault" | "checks" | "connect";
 
-/** What one person may do with a bot: see it, chat with it, or change it; and whether they are an admin of the team. */
 export interface BotReach { level: "view" | "chat" | "edit"; admin: boolean }
 
 /** `admin` is null until the page knows; nothing an admin alone may read is asked for before then. */

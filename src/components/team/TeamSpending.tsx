@@ -14,7 +14,6 @@ import type { TeamUsage } from "./use-team-usage";
 
 const MOST = 5;
 
-/** What the team spent this month, the one limit on it, and who spent it. */
 export function TeamSpending({ usage, failed, reload, setCaps, people }: TeamUsage & { people: readonly TeamPerson[] }) {
   const [editing, setEditing] = useState(false);
   const caps = usage?.caps ?? null;

@@ -10,7 +10,6 @@ import type { Bot, Message, Task } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
 import { teamsBot } from "@/state/team-side";
 import { readAheadIntent } from "@/state/use-thread-prefetch";
-import { BotAvatar } from "../Avatar";
 import { canShare } from "../bot-access/access";
 import type { HeadAvatar } from "../ChatHeadPill";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -26,6 +25,7 @@ import { isWorking } from "../SidebarThreadRow";
 import { canRenameBotThread } from "../thread-rename";
 import { openTabId } from "../thread-tabs";
 import { renameMenuItem, useThreadRenameMenu } from "../ThreadContextMenu";
+import { BotFace } from "./BotFace";
 import { chatMenuPlaces, conversationName } from "./conversations";
 import { HEADER_PILL } from "./look";
 
@@ -60,8 +60,6 @@ const Gutter = ({ children }: { children?: ReactNode }) => <span aria-hidden="tr
 
 interface MenuAction { key: string; label: string; icon: ReactNode; onSelect: () => void }
 
-/** Who a bot's chat is with, in the middle of its header, and the menu behind it: the person's conversations with this
- * bot, the ones others shared, a new one, sharing the one on screen, and the bot itself. */
 export function ChatMenu({ bot, messages, avatar, readers }: {
   bot: Bot;
   messages: readonly Message[];
@@ -169,7 +167,7 @@ export function ChatMenu({ bot, messages, avatar, readers }: {
       <button ref={pill} type="button" data-chathead-pill="" data-tour="bot-pill" aria-label={label} aria-haspopup={onlyAction ? undefined : "menu"} aria-expanded={onlyAction ? undefined : open} aria-controls={open ? menuId : undefined}
         {...press.triggerProps} onKeyDown={(event) => { if (!onlyAction && !open && (event.key === "ArrowDown" || event.key === "ArrowUp")) { event.preventDefault(); press.last.current = "keyboard"; setOpen(true); } }}
         className={HEADER_PILL}>
-        <span className="-m-0.5 flex shrink-0"><BotAvatar bot={bot} size={28} {...avatar} /></span>
+        <BotFace bot={bot} size={24} {...avatar} />
         <span dir="auto" className="truncate">{bot.name}</span>
         {readers && <span dir="auto" className="min-w-0 shrink-[2] truncate text-ink-tertiary">{readers}</span>}
         {news && <span aria-hidden="true" data-pill-news="" className="size-2 shrink-0 rounded-full bg-accent" />}

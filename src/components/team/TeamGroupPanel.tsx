@@ -11,12 +11,12 @@ import { api, type Bot, type Group } from "@/state/store";
 import { sameItems, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { ROOM_NAME_MAX } from "../../../shared/new-room";
-import { BotAvatar } from "../Avatar";
 import { choiceItem, QuietMenu } from "../bot-access/ShareControls";
 import { sidePanelCls, useSidePanelLeave } from "../bot-panel/side-panel";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { SidebarPopoverMenu } from "../SidebarPopoverMenu";
 import { BotChoices, groupableBots, toggled } from "./BotChoices";
+import { BotFace } from "./BotFace";
 import { groupReaders } from "./group-intro";
 import { InlineText } from "./InlineText";
 import { GROUP_LABEL, ROUND_BUTTON } from "./look";
@@ -27,7 +27,6 @@ import { TeamHeader } from "./TeamHeader";
 /** The longest description the server takes. */
 const ABOUT_MAX = 120;
 const ROW = "flex min-h-11 w-full min-w-0 items-center gap-3 rounded-xl px-[9px] py-1 text-start text-[15px] leading-5 text-ink touch:min-h-12";
-const FACE = "flex size-9 shrink-0 items-center justify-center";
 
 function useSaveBots(group: Group) {
   const dispatch = useStoreDispatch();
@@ -83,7 +82,7 @@ function Bots({ group, members, edits }: { group: Group; members: Bot[]; edits: 
       <ul>
         {members.map((bot) => (
           <li key={bot.id} data-group-bot={bot.id} className={ROW}>
-            <span className={FACE}><BotAvatar bot={bot} size={38} label="" animated={false} /></span>
+            <BotFace bot={bot} label="" animated={false} />
             <span dir="auto" className="min-w-0 flex-1 truncate">{bot.name}</span>
             {edits && group.memberIds.length > 1 && (
               <button type="button" aria-label={t("room.bots.remove", { bot: bot.name })} title={t("room.bots.remove", { bot: bot.name })} onClick={() => void remove(bot)}
@@ -94,7 +93,7 @@ function Bots({ group, members, edits }: { group: Group; members: Bot[]; edits: 
       </ul>
       {edits && others.length > 0 && (
         <button type="button" data-group-add="" onClick={() => setAdding(true)} className={cn(ROW, "text-ink-secondary outline-none hover:bg-ink/[0.045] hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus")}>
-          <span aria-hidden="true" className={cn(FACE, "rounded-full bg-ink/[0.08]")}><Plus size={16} /></span>{t("room.bots.add")}
+          <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-ink/[0.08]"><Plus size={16} /></span>{t("room.bots.add")}
         </button>
       )}
       {problem && <p role="alert" className="px-[9px] pt-1 text-[13px] leading-5 text-danger">{problem}</p>}

@@ -6,7 +6,6 @@ import { GROUP_LABEL, LIST_ROW, ROW_LINE, ROW_NAME } from "./look";
 
 type Data = Record<`data-${string}`, string | undefined>;
 
-/** A group of the Team page: its label, what its numbers are about, its rows. */
 export function PageGroup({ label, end, children, ...data }: { label?: string; end?: string; children: ReactNode } & Data) {
   return (
     <section {...data} aria-label={label} className="flex scroll-mt-4 flex-col">
@@ -19,7 +18,6 @@ export function PageGroup({ label, end, children, ...data }: { label?: string; e
   );
 }
 
-/** A row of the Team page, a button once it opens something. Without a face it is a little lower. */
 export function PageRow({ face, name, title, line, end, warn = false, onPress, expanded, ...data }: {
   face?: ReactNode;
   name: string;

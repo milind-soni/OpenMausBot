@@ -31,7 +31,6 @@ export interface WaitingInput {
   needsYou: readonly NeedsYouItem[] | undefined;
   work: Iterable<BoardItem>;
   you: string | null;
-  /** The conversations that rest on a person right now. */
   resting: ReadonlySet<string>;
 }
 
@@ -78,7 +77,6 @@ const oneLine = (text: string) => plainPreviewText(text).replace(/\s+/g, " ").tr
 
 const WORK_LINE = { assigned: "teamList.waits.assigned", returned: "teamList.waits.returned", review: "teamList.waits.review", question: "teamList.waits.question" } as const;
 
-/** A thing to fix in a few words; `bot` is the first bot it stops. */
 export function fixLine(item: NeedsYouItem, bot: string, engine: (instanceId: string) => string | undefined): string {
   switch (item.kind) {
     case "signed-out": return t("inbox.fix.signedOut", { name: engine(item.instanceId) ?? bot });
@@ -89,7 +87,6 @@ export function fixLine(item: NeedsYouItem, bot: string, engine: (instanceId: st
   }
 }
 
-/** One waiting thing in its own words, on one line. */
 export function waitingLine(one: Waiting, names: { bot: (id: string) => string | undefined; engine: (instanceId: string) => string | undefined }): string {
   if (one.kind === "fix") return oneLine(fixLine(one.item, names.bot("botId" in one.item ? one.item.botId : one.item.botIds[0]!) ?? t("needsYou.aBot"), names.engine));
   if (one.kind === "work") return t(WORK_LINE[one.item.state === "needs_person" ? "question" : one.item.handoff?.phase === "review" ? "review" : one.item.handoff?.phase === "returned" ? "returned" : "assigned"], { title: one.item.title });

@@ -10,13 +10,11 @@ import { PersonFace } from "../TeamOwner";
 import { HEADER_PILL } from "./look";
 import { TeamHeader } from "./TeamHeader";
 
-/** A group's name over its chat; the team's own group is named after the team. */
 export function useGroupTitle(group: Pick<Group, "name" | "defaultKind">): string {
   const team = useStoreSelector((state) => state.config?.team?.name);
   return group.defaultKind === "team" && team ? t("teamSettings.everyone", { team }) : groupDisplayName(group);
 }
 
-/** Over a group chat: its name, which opens its panel. */
 export function GroupHeader({ group }: { group: Group }) {
   const open = useRoomPanel() === group.id, title = useGroupTitle(group), dispatch = useStoreDispatch();
   const show = (from: HTMLElement) => { dispatch({ type: "closeForkPanel" }); openRoomPanel(group.id, from); };
@@ -29,7 +27,6 @@ export function GroupHeader({ group }: { group: Group }) {
   </TeamHeader>;
 }
 
-/** Over a conversation with a teammate: who they are, and nothing to open. */
 export function PersonHeader({ person }: { person: TeamPerson }) {
   const name = person.name.trim() || person.email;
   return <TeamHeader>

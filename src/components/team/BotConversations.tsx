@@ -14,7 +14,6 @@ import { COLUMN_ROW, FIELD } from "./look";
 
 const SEARCH_FROM = 11;
 
-/** Every conversation with the bot this person can open: the ones its chat's menu lists, then the rest. */
 export function BotConversations({ bot }: { bot: Bot }) {
   const dispatch = useStoreDispatch();
   const now = useRelativeNow();

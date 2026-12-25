@@ -12,7 +12,6 @@ import { groupReaders } from "./group-intro";
 import { FIELD, FIELD_LABEL } from "./look";
 import { Sheet } from "./Sheet";
 
-/** A new group chat: its name and the bots in it. */
 export function CreateGroupDialog({ onClose }: { onClose: () => void }) {
   const all = useStoreSelector((state) => state.bots);
   const team = useStoreSelector((state) => state.config?.team?.name) ?? "";

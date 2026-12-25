@@ -3,7 +3,6 @@ import type { LucideIcon } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 
-/** One of the two answers to a dialog's question. */
 export function ChoiceCard({ group, Icon, title, line, chosen, onChoose }: { group: string; Icon: LucideIcon; title: string; line: string; chosen: boolean; onChoose: () => void }) {
   const lineId = useId();
   return (

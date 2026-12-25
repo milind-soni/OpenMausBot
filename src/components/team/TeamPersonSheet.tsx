@@ -8,12 +8,12 @@ import { t } from "@/lib/i18n";
 import { api, type Bot } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { ownerChanged, type TeamPeople, type TeamPerson } from "@/state/team-people";
-import { BotAvatar } from "../Avatar";
 import { accessOfBot, saveAccess, withPerson } from "../bot-access/access";
 import { choiceItem, SHEET_ROW } from "../bot-access/ShareControls";
 import { useBotSharing } from "../bot-access/use-bot-sharing";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
 import { PersonFace } from "../TeamOwner";
+import { BotFace } from "./BotFace";
 import { ROW_LINE, ROW_NAME } from "./look";
 import { Sheet } from "./Sheet";
 import { inOrder, ownedBy, reachOf, teamBots, type DepartmentMembers, type Reach } from "./team-page-data";
@@ -23,10 +23,6 @@ const LEVEL = { none: "share.level.none", view: "share.level.view", chat: "share
 const END = "h-8 shrink-0 items-center gap-1 rounded-full ps-3 text-[15px] leading-5 text-ink-secondary touch:h-10";
 const ACTION = `${SHEET_ROW} w-full rounded-xl pe-[9px] text-[15px] leading-5 text-ink outline-none hover:bg-ink/[0.045] focus-visible:outline-2 focus-visible:outline-focus`;
 
-/** Face and mascot weigh the same, and their texts start on one line. */
-const BotFace = ({ bot }: { bot: Bot }) => <span className="-m-[3px] flex shrink-0"><BotAvatar bot={bot} size={42} /></span>;
-
-/** One person of the team: the bots they can use, and what an admin can do about them here. */
 export function TeamPersonSheet({ person, team, onClose }: { person: TeamPerson; team: TeamPeople; onClose: () => void }) {
   const dispatch = useStoreDispatch();
   const place = useStoreSelector((state) => state.config?.team);

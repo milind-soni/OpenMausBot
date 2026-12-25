@@ -9,7 +9,6 @@ import type { TeamPerson } from "@/state/team-people";
 import { historyLines } from "./team-page-data";
 import { FailedLine, Folded, PageRow } from "./TeamPageRow";
 
-/** What people changed on the team, under its own row once it is asked for. */
 export function TeamHistory({ people }: { people: readonly TeamPerson[] }) {
   const [open, setOpen] = useState(false);
   const [entries, setEntries] = useState<ActivityEntry[] | null>(null);

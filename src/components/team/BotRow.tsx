@@ -6,7 +6,6 @@ import { COLUMN_ROW } from "./look";
 
 export const ROW_VALUE = "min-w-0 truncate text-ink-tertiary";
 
-/** One row of a bot's settings: what it is, what it is set to, and, when it opens a page, an arrow. */
 export function BotRow({ label, line, value, opens = true, danger = false, onClick, ...rest }: {
   label: string;
   line?: string;

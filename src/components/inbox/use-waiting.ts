@@ -16,7 +16,6 @@ export function useWaiting(): Waiting[] {
   return useMemo(() => waitingOn({ view, needsYou, work: work.byThread.values(), you: work.you, resting: new Set(resting) }).filter((one) => !answered.includes(one.id)), [view, needsYou, work, resting, answered]);
 }
 
-/** The words a waiting thing needs from the store. */
 export function useWaitingNames() {
   const bots = useStoreSelector((state) => state.bots), instances = useStoreSelector((state) => state.instances);
   return useMemo(() => ({

@@ -10,20 +10,18 @@ import type { Bot, Group, InstanceInfo } from "@/state/store";
 import type { TeamPerson } from "@/state/team-people";
 import { sideOfThread } from "@/state/team-side";
 import type { DirectChat } from "../../../shared/direct-messages";
-import { BotAvatar } from "../Avatar";
 import { withoutWorkNews } from "../inbox/waiting";
 import { groupPreview, lastLine, lastPreviewable, waitingPreview } from "../sidebar-preview";
 import { useVisibleMessages } from "../Sidebar";
 import { HereDot } from "../TeamPresence";
 import { PersonFace } from "../TeamOwner";
 import { useBotUnread } from "../unread-notice";
+import { BotFace } from "./BotFace";
 import { conversationName, sharedForPerson } from "./conversations";
 import type { RowChat } from "./list";
 import { LIST_ROW, ROW_LINE, ROW_NAME } from "./look";
 
 export const FACE = 36;
-/** A mascot is drawn inside its box, so its box is larger for it to weigh the same as a round face. */
-const MASCOT = FACE + 6;
 
 /** What a row does; one object for the whole list, so a row redraws only for its own news. */
 export interface RowActions {
@@ -33,7 +31,6 @@ export interface RowActions {
   menu: (target: { kind: "bot" | "group"; id: string }, x: number, y: number) => void;
 }
 
-/** A face with nothing of its own to show: a group chat. */
 export const GroupFace = () => (
   <span aria-hidden="true" className="flex shrink-0 items-center justify-center rounded-full bg-raised text-ink-secondary" style={{ width: FACE, height: FACE }}><Users size={16} /></span>
 );
@@ -101,7 +98,7 @@ export const BotRow = memo(function BotRow({ bot, chat, needsYou, paused, instan
         : (onHand && said()) || (chat.shared ? t("teamList.sharedNews") : elsewhere ? conversationName(elsewhere) : botIntro(bot));
   return <Row data-sidebar-bot-row={bot.id} data-look="sidebar-bot" compact={compact} selected={selected} name={bot.name} line={line}
     unread={!selected && (Boolean(needsYou) || chat.unread || chat.waiting)} attention={Boolean(needsYou) || chat.waiting}
-    face={<span className="-m-[3px] flex"><BotAvatar bot={bot} size={MASCOT} animated={chat.working || noticing} state={stateForBot({ ...bot, busy: chat.working, messages: onHand ? visible : [] })} /></span>}
+    face={<BotFace bot={bot} animated={chat.working || noticing} state={stateForBot({ ...bot, busy: chat.working, messages: onHand ? visible : [] })} />}
     onOpen={() => actions.bot(bot, chat)} onMenu={(x, y) => actions.menu({ kind: "bot", id: bot.id }, x, y)} />;
 });
 

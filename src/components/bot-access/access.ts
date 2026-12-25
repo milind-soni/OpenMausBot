@@ -56,18 +56,15 @@ type Team = Pick<TeamPeople, "people" | "me" | "admin">;
 const peopleOf = (members: DepartmentMembers, section: string) =>
   new Map((members[section] ?? []).flatMap((person) => (person.email ? [[person.email.trim().toLowerCase(), person] as const] : [])));
 
-/** How many of the team's people a department gives its bots to. */
 export function departmentSize(members: DepartmentMembers, section: string, team: Pick<TeamPeople, "people">): number {
   const listed = peopleOf(members, section);
   return team.people.filter((person) => listed.has(person.email)).length;
 }
 
-/** Whether this person may move a bot they can edit into and out of the department: an admin, or its Lead. */
 export function mayMoveDepartment(members: DepartmentMembers, section: string, team: Team): boolean {
   return team.admin || Boolean(team.me && peopleOf(members, section).get(team.me.email)?.lead);
 }
 
-/** The departments with people in them that this person may give the bot to. */
 export function addableDepartments(members: DepartmentMembers, team: Team): Array<{ name: string; count: number }> {
   return Object.keys(members)
     .filter((name) => name && mayMoveDepartment(members, name, team))
@@ -95,7 +92,6 @@ export function matchRank(name: string, email: string | null, query: string): nu
   return wanted.length > 1 && whole.includes(wanted) ? 3 : null;
 }
 
-/** Whoever answers what was typed, the best answer first. */
 export function bestMatches<T>(all: readonly T[], query: string, of: (one: T) => { name: string; email: string | null }): T[] {
   return all.flatMap((one) => { const { name, email } = of(one), rank = matchRank(name, email, query); return rank === null ? [] : [{ one, rank }]; })
     .sort((a, b) => a.rank - b.rank).map(({ one }) => one);

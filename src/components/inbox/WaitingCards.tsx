@@ -26,7 +26,6 @@ import { useInboxActions, useInboxAsker } from "./use-inbox-actions";
 import { fixLine, workAsk, type Waiting } from "./waiting";
 import { useWaitingNames } from "./use-waiting";
 
-/** How many waiting things a chat shows before "2 more". */
 const SHOWN = 3;
 
 function useOpenAt() {
@@ -51,7 +50,6 @@ function PlaceLink({ place }: { place: Place }) {
     className="-ms-1 min-w-0 shrink truncate rounded-md px-1 text-ink-tertiary outline-none hover:bg-ink/[0.06] hover:text-ink-secondary focus-visible:outline-2 focus-visible:outline-focus">· {place.label}</button>;
 }
 
-/** Anything but an ask: who it is from, what it is, and its one answer at the end of the line. */
 function Thing({ asker, line, place, title, subtitle, action, children }: {
   asker?: Bot;
   line?: string;
