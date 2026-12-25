@@ -307,7 +307,8 @@ test("a report My Cloud never got is sent again after any git work, and one abou
   git("init", "--quiet", "--initial-branch", "main");
   git("remote", "add", "origin", "https://github.com/ash/notes.git");
   const send = s.cloud.client.lent;
-  s.cloud.client.lent = async () => { throw new Error("offline"); };
+  s.cloud.client.lent = async () => { if (gitMoved) assert.equal(gitMoved(), true, "not known to have arrived yet"); throw new Error("offline"); };
+  await s.service.pass();
   await s.service.pass();
   assert.equal(gitMoved(), true, "it never arrived");
   s.cloud.client.lent = async (report) => { git("checkout", "--quiet", "-b", "later"); return send(report); };
@@ -318,9 +319,37 @@ test("a report My Cloud never got is sent again after any git work, and one abou
   await s.service.pass();
   assert.equal(s.cloud.lent.reports.at(-1).folders[0].git.branch, "later");
   assert.equal(gitMoved(), false);
+  const lending = s.lent.now;
+  s.lent.now = null;
+  await s.service.pass();
+  assert.equal(gitMoved(), false, "lending unknown for a moment: what was said still stands");
+  git("checkout", "--quiet", "-b", "latest");
+  assert.equal(gitMoved(), true);
+  s.lent.now = lending;
+  await s.service.pass();
+  assert.equal(gitMoved(), false);
   s.lent.now = { off: true };
   await s.service.pass();
   assert.equal(gitMoved(), false, "no longer lent: nothing to say");
+});
+
+test("a watched folder that becomes lent is still to be told of when the pass that lends it stops early", async (t) => {
+  let gitMoved;
+  const s = setup(t, { watch: (_root, _onChange, options) => { ({ gitMoved } = options); return () => {}; } });
+  const lending = s.lent.now;
+  s.lent.now = { off: true };
+  await s.service.share(s.notes);
+  assert.equal(gitMoved(), false, "shared, not lent");
+  s.lent.now = lending;
+  const { files } = s.cloud.client;
+  s.cloud.client.files = async () => { throw Object.assign(new Error("too slow"), { name: "TimeoutError" }); };
+  await s.service.pass();
+  assert.equal(s.service.state().phase, "offline");
+  assert.equal(s.service.state().shared[0].lent, true);
+  assert.equal(gitMoved(), true);
+  s.cloud.client.files = files;
+  await s.service.pass();
+  assert.equal(gitMoved(), false);
 });
 
 test("on Windows a folder is one folder whatever its slashes, trailing separator or case", () => {

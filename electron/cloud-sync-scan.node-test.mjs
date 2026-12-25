@@ -132,6 +132,10 @@ test("a flood of skipped changes starts one pass: the system may have dropped th
   const w = watched(t, folder(t));
   w.settle();
   assert.equal(w.passesFrom(() => { for (let i = 0; i < 16_384; i++) w.listener("rename", `node_modules/${i}.js`); }), 1);
+  w.settle();
+  for (const name of ["node_modules/a.js", ".git/index"]) {
+    for (let burst = 0; burst < 5; burst++) assert.equal(w.passesFrom(() => { for (let i = 0; i < 400; i++) w.listener("rename", name); }), 0, `${name}: small bursts apart are no flood`);
+  }
 });
 
 test("changes in the folder's own .git ask once, when they go quiet, whether what My Cloud was told of it moved", (t) => {

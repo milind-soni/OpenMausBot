@@ -106,7 +106,7 @@ const inOwnGit = (filename) => /^\.git(?:[\\/]|$)/.test(filename);
 export function watchFolder(root, onChange, { debounceMs = 1_000, watchImpl = watch, now = Date.now, gitMoved = () => false } = {}) {
   let timer = null;
   let watcher;
-  let seenAt = now(), settled = false, unseen = 0;
+  let seenAt = now(), settled = false, unseen = 0, eventAt = 0;
   const report = () => {
     settled = now() - seenAt >= QUIET_MS;
     unseen = 0;
@@ -114,6 +114,8 @@ export function watchFolder(root, onChange, { debounceMs = 1_000, watchImpl = wa
   };
   try {
     watcher = watchImpl(root, { recursive: true }, (eventType, filename) => {
+      if (now() - eventAt >= debounceMs) unseen = 0;
+      eventAt = now();
       if (!unseenByScans(root, eventType, filename) || ++unseen >= MAY_HAVE_DROPPED) {
         seenAt = now();
         settled = false;

@@ -74,7 +74,7 @@ export function createCloudFilesService({
   const watchers = new Map();
   /** Lent folders without a copy, as last counted: { at, path, check }. */
   const lentChecks = new Map();
-  /** What lentGit said of each copied lent folder when My Cloud was last told, as JSON; null when telling it failed. */
+  /** What lentGit said of each copied lent folder when My Cloud last confirmed it, as JSON; none while that is unknown. */
   const toldGit = new Map();
 
   const save = (next) => { settings = next; writeSettings(settingsFile, next); };
@@ -165,7 +165,7 @@ export function createCloudFilesService({
       if (watchers.has(folder.key) || !folder.id || !fs.existsSync(folder.pcPath)) continue;
       // By key: a folder shared again on My Cloud gets a new id.
       watchers.set(folder.key, watch(folder.pcPath, () => { const id = sharedBy(folder.key)?.id; void pass(id ? new Set([id]) : null); }, {
-        gitMoved: () => { const { lentId, pcPath } = sharedBy(folder.key) ?? {}; return toldGit.has(lentId) && toldGit.get(lentId) !== JSON.stringify(lentGit(pcPath)); },
+        gitMoved: () => { const { lentId, pcPath } = sharedBy(folder.key) ?? {}; return Boolean(lentId) && toldGit.get(lentId) !== JSON.stringify(lentGit(pcPath)); },
       }));
     }
   }
@@ -196,6 +196,7 @@ export function createCloudFilesService({
     if (settings.origin !== origin) {
       state.reset();
       results.clear();
+      toldGit.clear();
       save({ ...settings, origin, unregister: [], shared: settings.shared.map((folder) => ({ ...folder, id: null, deletes: null })) });
     }
     const cloud = createClient({ origin, fetch: fetchImpl, power });
@@ -270,7 +271,6 @@ export function createCloudFilesService({
           outputsProblem = String(error?.message ?? error);
         }
       }
-      toldGit.clear();
       if (lent) await tellLent(cloud, lent);
       watchShared();
       const disk = summary.disk;
@@ -289,11 +289,11 @@ export function createCloudFilesService({
   /** Says what is lent, with each repository's branch and commit as they are now: a pass can outlast a checkout. */
   async function tellLent(cloud, lent) {
     const git = copiedGit(lent.folders, lent.plan);
-    for (const [id, found] of git) toldGit.set(id, JSON.stringify(found));
+    toldGit.clear();
     try {
       await cloud.lent(lentReport({ computerId: settings.computerId, lendingId: lent.lendingId, name: hostname, platform, folders: lent.folders, plan: lent.plan, shared: settings.shared, git }));
+      for (const [id, found] of git) toldGit.set(id, JSON.stringify(found));
     } catch (error) {
-      for (const id of toldGit.keys()) toldGit.set(id, null);
       noted("saying what is lent")(error);
     }
   }
