@@ -6,16 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardItem } from "../../../shared/board";
 import type { AppState } from "@/state/store";
 
-const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; body: Record<string, unknown> | undefined }>, item: null as unknown, group: null as unknown }));
+const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; body: Record<string, unknown> | undefined }>, item: null as unknown, group: null as unknown, board: null as { items: unknown[]; you: string } | null }));
 vi.mock("@/state/api", async (original) => ({ ...await original<typeof import("@/state/api")>(), api: vi.fn(async (path: string, init?: RequestInit) => {
   sent.calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+  if (path === "/api/board") { if (sent.board) return sent.board; throw new Error("offline"); }
   return path.startsWith("/api/board/people") ? { people: [{ email: "bob@acme.test", name: "Bob" }] } : { item: sent.item, group: sent.group };
 }) }));
 
 const { initialState, StoreContext } = await import("@/state/store");
 const { closeInbox, currentInboxPanel, openInboxWork, setInboxView } = await import("@/state/inbox");
 const { setTeamPeople } = await import("@/state/team-people");
-const { setTeamWork } = await import("./work-store");
+const { readTeamWorkAgain } = await import("./work-store");
+const { publishMissedFrames } = await import("@/lib/live-events");
+const { WorkKeeper } = await import("@/testing/work-keeper");
 const { COLUMN_ROW } = await import("./look");
 const { WorkPanel } = await import("./WorkPanel");
 const { WorkText } = await import("../WorkText");
@@ -29,9 +32,9 @@ let root: Root, state: AppState;
 const draw = (over: Partial<AppState> = {}) => act(async () => {
   state = { ...initialState, bots: [{ id: "scout", name: "Scout", color: "blue", threadId: "s", tasks: [], messages: [] }], groups: [{ id: "g", name: "Launch week", threadId: "gt", memberIds: ["scout"], tasks: [], messages: [] }],
     config: { team: { id: "acme", name: "Acme", role: "member" }, features: { teamLayout: true } }, ...over } as unknown as AppState;
-  root.render(createElement(StoreContext.Provider, { value: { state, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, createElement(WorkPanel)));
+  root.render(createElement(StoreContext.Provider, { value: { state, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, createElement(WorkKeeper), currentInboxPanel().open ? createElement(WorkPanel) : null));
 });
-const show = (items: BoardItem[], you = "me") => act(async () => setTeamWork({ groupId: "*", byThread: new Map(items.map((one) => [one.threadId, one])), you }));
+const show = (items: BoardItem[], you = "me") => act(async () => { sent.board = { items, you }; readTeamWorkAgain(); });
 const open = (view: Parameters<typeof openInboxWork>[0] = {}) => act(async () => openInboxWork(view));
 const q = (selector: string) => document.querySelector<HTMLElement>(selector);
 const words = () => [...document.querySelectorAll("[data-work-panel] button")].map((button) => button.textContent).filter(Boolean);
@@ -44,14 +47,14 @@ const type = (selector: string, value: string) => act(async () => {
 
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  sent.calls = []; sent.item = null; dispatch.mockReset();
+  sent.calls = []; sent.item = null; sent.board = { items: [], you: "me" }; dispatch.mockReset();
   setInboxView({ botId: null, threadId: null, rows: [], anchor: null });
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await open();
   await draw();
 });
 afterEach(async () => {
-  await act(async () => { root.unmount(); setTeamPeople(null); setInboxView(null); setTeamWork(null); closeInbox(); });
+  await act(async () => { root.unmount(); setTeamPeople(null); setInboxView(null); closeInbox(); });
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
 });
@@ -116,6 +119,48 @@ describe("the Work column", () => {
     expect(sent.calls.at(-1)!.body).toMatchObject({ action: "cancel" });
   });
 
+  it("keeps the work and a half-written form when a later read of it fails", async () => {
+    vi.useFakeTimers();
+    try {
+      await show([base]);
+      await open({ text: "" });
+      await type("[data-work-form] textarea", "Write the long launch brief");
+      const typed = () => (q("[data-work-form] textarea") as HTMLTextAreaElement | null)?.value;
+      sent.board = null;
+      await act(async () => publishMissedFrames());
+      expect(typed()).toBe("Write the long launch brief");
+      expect(q('[role="alert"]')).toBeNull();
+      sent.board = { items: [base, { ...base, threadId: "new", title: "Came in meanwhile" }], you: "me" };
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(typed()).toBe("Write the long launch brief");
+      await open();
+      expect(document.body.textContent, "read again by itself").toContain("Came in meanwhile");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("says when the work could not be read at all, and reads it again", async () => {
+    sent.board = null;
+    await act(async () => readTeamWorkAgain());
+    expect(q('[role="alert"]')).not.toBeNull();
+    sent.board = { items: [base], you: "me" };
+    await press("Try again");
+    expect(q('[data-work-row="a"]')).not.toBeNull();
+  });
+
+  it("gives the focus back to where it was opened from", async () => {
+    await act(async () => closeInbox());
+    await draw();
+    const from = document.body.appendChild(document.createElement("button"));
+    from.focus();
+    await open();
+    await draw();
+    expect(document.activeElement).toBe(q("[data-work-panel]"));
+    await act(async () => { q("[data-work-panel]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    await draw();
+    expect(q("[data-work-panel]")).toBeNull();
+    expect(document.activeElement).toBe(from);
+  });
+
   it("leaves Escape to a dialog or a menu of its own", async () => {
     await show([inReview]);
     await open({ threadId: "r" });
@@ -160,7 +205,7 @@ describe("the Work column", () => {
     await open({ text: "Pick a date" });
     expect(document.body.textContent).toContain("Everyone in Acme will see this.");
     await type("[data-work-form] select", "p:bob@acme.test");
-    expect(sent.calls).toEqual([]);
+    expect(sent.calls.filter((call) => call.path !== "/api/board")).toEqual([]);
     sent.item = { ...base, threadId: "made" };
     sent.group = { id: "all", name: "Everyone", defaultKind: "team" };
     await act(async () => (q("[data-work-form]") as HTMLFormElement).requestSubmit());

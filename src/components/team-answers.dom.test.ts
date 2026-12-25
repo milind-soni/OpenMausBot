@@ -15,13 +15,13 @@ const bot = { id: "scout", name: "Scout", color: "teal" } as Bot;
 const pending = pendingApprovals([{ id: "a", at: 1, role: "bot", kind: "options", card: { title: "Approval needed", subtitle: "git push", options: ["Allow", "Deny"], tool: "Bash", requestId: "r",
   commandAllowlist: { command: "git push", cwd: "/work/project", providerInstanceId: "claude" } } } as Message])[0]!;
 
-const draw = (teamLayout: boolean, child: ReactElement) => {
-  const state = { ...initialState, config: { team: { id: "acme", name: "Acme", role: "member" }, features: { teamLayout } } } as unknown as AppState;
+const draw = (teamLayout: boolean, child: ReactElement, heldBots: string[] = []) => {
+  const state = { ...initialState, config: { team: { id: "acme", name: "Acme", role: "member" }, features: { teamLayout }, heldBots } } as unknown as AppState;
   const drawn = document.createElement("div");
   drawn.innerHTML = renderToStaticMarkup(createElement(StoreContext.Provider, { value: { state, dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, child));
   return drawn;
 };
-const approval = (teamLayout: boolean) => draw(teamLayout, createElement(PendingApprovalActions, { part: "primary", pending, bot, threadId: "t", onCancelTurn: () => {} }));
+const approval = (teamLayout: boolean, heldBots?: string[]) => draw(teamLayout, createElement(PendingApprovalActions, { part: "primary", pending, bot, threadId: "t", onCancelTurn: () => {} }), heldBots);
 const button = (drawn: HTMLElement, words: string) => [...drawn.querySelectorAll("button")].find((one) => one.textContent === words)!;
 
 describe("answers in a team's own layout", () => {
@@ -39,6 +39,12 @@ describe("answers in a team's own layout", () => {
     expect([...pair.children].map((one) => one.textContent)).toEqual(["Decline", "Approve"]);
     expect(pair.classList.contains("shrink-0")).toBe(true);
     expect(pair.contains(button(drawn, "Always allow"))).toBe(false);
+  });
+
+  it("are none while the bot that asks is paused", () => {
+    expect(approval(true, ["scout"]).querySelector("button")).toBeNull();
+    expect(approval(true, ["other"]).querySelectorAll("button")).toHaveLength(3);
+    expect(approval(false, ["scout"]).querySelectorAll("button"), "outside the layout it stays as it is").toHaveLength(3);
   });
 
   it("leave a path out of the tooltip of Always allow", () => {

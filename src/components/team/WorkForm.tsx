@@ -17,10 +17,11 @@ import type { useWorkChange } from "./work-actions";
 import { EVERYONE, workPlace, workPlaces } from "./work";
 
 export const WORK_BUTTON = "ui-button ui-button-primary h-9 min-w-[68px] rounded-full px-4 text-[15px] font-normal touch:h-11";
-export const WORK_TEXT = `${FIELD} h-auto min-h-[84px] resize-none py-2 [field-sizing:content] max-h-64`;
+const WORK_FIELD = `${FIELD} touch:text-[16px]`;
+export const WORK_TEXT = `${WORK_FIELD} h-auto min-h-[84px] resize-none py-2 [field-sizing:content] max-h-64`;
 
-const PICK = "w-full [&_[data-look=select]]:h-9 [&_[data-look=select]]:border-ink/10 [&_[data-look=select]]:bg-app [&_[data-look=select]]:py-0 [&_[data-look=select]]:ps-2.5 touch:[&_[data-look=select]]:h-11 [&_[data-select-native]]:h-9 [&_[data-select-native]]:py-0";
-const DATE = `${FIELD} [color-scheme:var(--code-color-scheme)]`;
+const PICK = "w-full [&_[data-look=select]]:h-9 [&_[data-look=select]]:border-ink/10 [&_[data-look=select]]:bg-app [&_[data-look=select]]:py-0 [&_[data-look=select]]:ps-2.5 touch:[&_[data-look=select]]:h-11 touch:[&_[data-look=select]]:text-[16px] touch:[&_[data-select-native]]:text-[16px] [&_[data-select-native]]:h-9 [&_[data-select-native]]:py-0";
+const DATE = `${WORK_FIELD} [color-scheme:var(--code-color-scheme)]`;
 
 const Labelled = ({ id, label, children }: { id?: string; label: string; children: ReactNode }) => (
   <div className="flex min-w-0 flex-col gap-1.5"><label htmlFor={id} className={FIELD_LABEL}>{label}</label>{children}</div>

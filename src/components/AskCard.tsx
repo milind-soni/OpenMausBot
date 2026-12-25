@@ -6,12 +6,14 @@ import { t } from "@/lib/i18n";
 import type { MausColor } from "@/lib/mascot";
 import { imeComposing } from "@/lib/send-key";
 import { useTeamShell } from "@/lib/team-shell";
+import { isBotHeld } from "@/lib/bot-pause";
 import type { Bot } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { BotAvatar } from "./Avatar";
 import { ELEVATED_CARD, ELEVATED_FLOAT } from "./elevated";
 
 /** The bot a card asks for: its face and name lead the card. */
-export type Asker = Pick<Bot, "name" | "color"> & Partial<Pick<Bot, "avatarUrl" | "avatarCrop" | "avatarZoom" | "avatarFocusX" | "avatarFocusY" | "mascotBody" | "mascotFaceColor" | "mascotBodyColor" | "mascotMaterial">>;
+export type Asker = Pick<Bot, "name" | "color"> & Partial<Pick<Bot, "avatarUrl" | "avatarCrop" | "avatarZoom" | "avatarFocusX" | "avatarFocusY" | "mascotBody" | "mascotFaceColor" | "mascotBodyColor" | "mascotMaterial" | "id">>;
 
 export function AskHeader({ asker, line, origin }: { asker: Asker; line: string; origin?: { label: string; hint: string; open(): void } }) {
   return (
@@ -217,7 +219,7 @@ export function AskReply({ label, placeholder, color, onSend, sending = false, v
     event?.preventDefault();
     if (ready) onSend(value.trim());
   };
-  const button = useAskPrimary(color, ASK_ICON_SHAPE);
+  const team = useTeamAnswers(), button = useAskPrimary(color, team ? `${ASK_ICON_SHAPE} touch:size-10` : ASK_ICON_SHAPE);
   return (
     <form onSubmit={send} className="flex items-end gap-2 rounded-[16px] bg-ink/[0.045] py-1 pe-1 ps-3 ring-[0.5px] ring-ink/[0.14] focus-within:ring-ink/30">
       <textarea
@@ -235,7 +237,7 @@ export function AskReply({ label, placeholder, color, onSend, sending = false, v
           send();
         }}
         className={cn("block min-h-8 flex-1 resize-none bg-transparent py-1.5 text-[14px] leading-5 text-ink outline-none placeholder:text-ink-tertiary [field-sizing:content] pointer-coarse:min-h-9",
-          multiline ? "max-h-40" : "max-h-28")}
+          multiline ? "max-h-40" : "max-h-28", team && "touch:min-h-10 touch:py-2.5 touch:text-[16px]")}
       />
       <button type="submit" disabled={!ready} aria-label={t("chat.send")} title={t("chat.send")} aria-busy={sending || undefined} {...button}>
         {sending ? <LoaderCircle size={16} aria-hidden="true" className="motion-safe:animate-spin" /> : <ArrowUp size={16} strokeWidth={2.4} aria-hidden="true" />}
@@ -329,6 +331,19 @@ export function useTeamAnswers(): boolean {
   }
 }
 
+/** Whether the bot that asks is paused in a team's own layout: its card then says what it asked and offers no answer. */
+export function useAskerPaused(threadId: string, asker: Asker | undefined): boolean {
+  const team = useTeamAnswers();
+  try {
+    return useStoreSelector((state) => {
+      const botId = asker?.id ?? state.bots.find((bot) => bot.threadId === threadId || bot.tasks?.some((task) => task.threadId === threadId))?.id;
+      return team && botId !== undefined && isBotHeld(state.config, botId);
+    });
+  } catch {
+    return false;
+  }
+}
+
 /** `askPrimary`, which in a team's own layout looks the same whichever bot asks. */
 export function useAskPrimary(color: MausColor | undefined, shape?: string): BotButton {
   return askPrimary(useTeamAnswers() ? undefined : color, shape);
@@ -356,6 +371,7 @@ export const ASK_FIELD =
 
 export function returnFocusToComposer(): void {
   if (typeof requestAnimationFrame !== "function") return;
+  if (document.activeElement?.closest("[data-waiting]")) return;
   requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea')?.focus());
 }
 

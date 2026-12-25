@@ -17,6 +17,7 @@ import { pendingApprovals, PendingApprovalActions } from "../PendingApproval";
 import { ASK_QUIET_ANSWER, ASK_QUIET_BUTTON, AskChoices, AskError } from "../AskCard";
 import { ELEVATED_CARD } from "../elevated";
 import { InboxRowItem } from "./InboxRow";
+import { useHomeReady } from "./home-ready";
 import { asMessage } from "./inbox-answer";
 import { askOf, CARD_ROWS, choiceResponse, choicesOf, rowsIn, tabCounts } from "./inbox-view";
 import { accessRequestWords } from "../bot-access/access-card";
@@ -57,13 +58,13 @@ function useInboxHere(bot: InboxBot): boolean {
 }
 
 export function SignInUnlessAsked({ bot, children }: { bot: InboxBot & Pick<Bot, "modelSelection">; children: ReactNode }) {
-  const here = useInboxHere(bot), waiting = useWaiting();
-  return here && waiting.some((one) => one.kind === "fix" && one.item.kind === "signed-out" && one.item.instanceId === bot.modelSelection?.instanceId) ? null : children;
+  const here = useInboxHere(bot), waiting = useWaiting(), ready = useHomeReady();
+  return here && (!ready || waiting.some((one) => one.kind === "fix" && one.item.kind === "signed-out" && one.item.instanceId === bot.modelSelection?.instanceId)) ? null : children;
 }
 
 function Foot({ threadId }: { threadId: string }) {
   useEffect(() => { stand(1); return () => stand(-1); }, []);
-  return <TeamInbox threadId={threadId} />;
+  return useHomeReady() ? <TeamInbox threadId={threadId} /> : null;
 }
 
 const NO_INBOX: InboxView = { botId: null, threadId: null, rows: [], anchor: null };

@@ -39,7 +39,7 @@ function WorkList({ lists, words, onOpen }: { lists: ReturnType<typeof workLists
   );
   return (
     <div className="flex flex-col gap-6">
-      {count >= SEARCH_FROM && <input type="search" dir="auto" className={cn(FIELD, "mx-[9px] w-auto")} value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t("home.search")} placeholder={t("home.search")} />}
+      {count >= SEARCH_FROM && <input type="search" dir="auto" className={cn(FIELD, "mx-[9px] w-auto touch:text-[16px]")} value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t("home.search")} placeholder={t("home.search")} />}
       {mine.length > 0 && <section aria-label={t("inbox.work.forYou")}><h3 className={cn(GROUP_LABEL, "pb-1")}>{t("inbox.work.forYou")}</h3>{rows(mine)}</section>}
       {open.length > 0 && <section aria-label={t("inbox.work.others")}>{mine.length > 0 && <h3 className={cn(GROUP_LABEL, "pb-1")}>{t("inbox.work.others")}</h3>}{rows(open)}</section>}
       {done.length > 0 && <section>
@@ -57,7 +57,7 @@ function WorkList({ lists, words, onOpen }: { lists: ReturnType<typeof workLists
 /** The team's work beside the chat: one list, one piece of it, or a new one. `overlay`: over the chat's edge, in a
  * window too narrow for both. */
 export function WorkPanel({ overlay = false }: { overlay?: boolean }) {
-  const aside = useRef<HTMLElement>(null), scroller = useRef<HTMLDivElement>(null), from = useRef<string | null>(null);
+  const aside = useRef<HTMLElement>(null), scroller = useRef<HTMLDivElement>(null), opener = useRef<Element | null>(null), from = useRef<string | null>(null);
   const view = useInboxPanel().teamWork, work = useTeamWork(), making = useWorkChange();
   const [moving, setMoving] = useState<BoardItem | null>(null);
   const store = useStoreRef(), dispatch = useStoreDispatch(), showThreads = useShowThreads(), now = useSharedClock(60_000);
@@ -71,6 +71,12 @@ export function WorkPanel({ overlay = false }: { overlay?: boolean }) {
   const place = `${view?.id ?? 0}:${moving ? "move" : ""}`;
 
   useEffect(() => { setMoving(null); making.clear(); }, [view?.id]);
+  useLayoutEffect(() => { if (!aside.current?.contains(document.activeElement)) opener.current = document.activeElement; }, []);
+  useEffect(() => () => {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const back = opener.current?.isConnected && opener.current !== document.body ? opener.current : document.querySelector("[data-sidebar-account]")?.closest("button");
+    if (back instanceof HTMLElement) back.focus({ preventScroll: true });
+  }, []);
   useLayoutEffect(() => {
     if (form) return;
     const row = !deep && from.current ? aside.current?.querySelector<HTMLElement>(`[data-work-row="${CSS.escape(from.current)}"]`) : null;

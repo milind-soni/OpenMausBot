@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
 import type { CardResponse } from "@/lib/card-answer";
-import { useAskPrimary, ASK_ICON_SHAPE, AskError, type Asker } from "../AskCard";
+import { askPrimary, ASK_ICON_SHAPE, AskError, type Asker } from "../AskCard";
 import { cardAnswerFor } from "../bot-access/access-card";
 import { recommendedOf } from "./inbox-answer";
 import { closeResponse } from "./inbox-view";
@@ -37,7 +37,6 @@ export function InboxQuestionAnswer({ row, question, asker, onAnswer }: {
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const primary = useAskPrimary(asker?.color, ASK_ICON_SHAPE);
   const multi = question.multiSelect === true;
   const freeText = question.custom !== false;
   const response = questionResponse(row, question, picked, note);
@@ -118,7 +117,7 @@ export function InboxQuestionAnswer({ row, question, asker, onAnswer }: {
             className="block max-h-32 min-h-9 flex-1 resize-none bg-transparent py-2 text-[13px] leading-5 text-ink outline-none placeholder:text-ink-tertiary [field-sizing:content]" />
         ) : <span className="flex-1" />}
         <button type="submit" data-inbox-send disabled={!response || sending} aria-label={t("chat.send")} title={t("chat.send")} aria-busy={sending || undefined}
-          {...primary}>
+          {...askPrimary(asker?.color, ASK_ICON_SHAPE)}>
           {sending ? <LoaderCircle size={16} aria-hidden="true" className="motion-safe:animate-spin" /> : <ArrowUp size={16} strokeWidth={2.4} aria-hidden="true" />}
         </button>
       </form>

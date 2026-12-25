@@ -14,7 +14,7 @@ const work = (over: Partial<BoardItem> = {}): BoardItem => ({
 });
 const notice: InboxRow = { id: "line-secret", kind: "notice", tab: "info", unread: true, at: INBOX_NOW - 5, from: { name: "Helpdesk", botId: "help" }, origin: { botId: "help", threadId: "launch", groupId: "g", title: "Launch week", messageId: "m" }, text: "To run the test charges." };
 const signedOut: NeedsYouItem = { kind: "signed-out", id: "out", at: 5, instanceId: "claude", botIds: ["help", "scout"] };
-const list = (over: Partial<WaitingInput> = {}) => waitingOn({ view: inboxView(), needsYou: [], work: [], you: "me", resting: new Set(), ...over });
+const list = (over: Partial<WaitingInput> = {}) => waitingOn({ view: inboxView(), needsYou: [], work: [], you: "me", resting: new Set(), held: new Set(), ...over });
 const line = (row: InboxRow): Message => ({ ...asMessage(row), inbox: { kind: row.kind, from: row.from } }) as Message;
 const said = { id: "said", role: "user", kind: "text", text: "thanks", at: 1 } as Message;
 const names = { bot: (id: string) => ({ help: "Helpdesk" } as Record<string, string>)[id], engine: () => "Claude" };
@@ -37,6 +37,16 @@ describe("what waits on the person", () => {
     const own: NeedsYouItem = { ...again, id: "own", threadId: "mine" };
     const asked = work({ threadId: "scout-main", state: "needs_person", question: { person: "me", text: "Which?" } as never });
     expect(list({ needsYou: [again, own, signedOut], work: [asked, work()] }).map((one) => one.id)).toEqual(["work", approvalRow.id, questionRow.id, "question:own", "signed-out:out"]);
+  });
+
+  it("leaves out what a paused bot asked, until it is resumed", () => {
+    const over = { needsYou: [signedOut], work: [work(), work({ threadId: "q", state: "needs_person", holder: { botId: "help", since: 1 }, question: { person: "me", text: "Which?" } as never })] };
+    const left = (...held: string[]) => list({ ...over, held: new Set(held) }).map((one) => one.id);
+    expect(left()).toEqual(expect.arrayContaining([questionRow.id, "q", "work", "signed-out:out"]));
+    expect(left("help"), "Scout is signed out too, and still runs").toEqual(expect.arrayContaining(["work", "signed-out:out"]));
+    expect(left("help")).not.toContain("q");
+    expect(left("help", "scout")).not.toContain("signed-out:out");
+    expect(left(questionRow.from.botId!)).not.toContain(questionRow.id);
   });
 
   it("counts work until they say yes to it, and work back for their approval", () => {

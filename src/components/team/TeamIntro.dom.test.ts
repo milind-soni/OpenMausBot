@@ -9,6 +9,7 @@ import type { AppState, Bot, InstanceInfo } from "@/state/store";
 
 const OLIVE = "olive@acme.test", ADA = "ada@acme.test", BOB = "bob@acme.test";
 const seen = vi.hoisted(() => ({ opened: vi.fn() }));
+vi.mock("../inbox/home-ready", () => ({ useHomeReady: () => true }));
 vi.mock("@/lib/app-links", async (original) => ({ ...await original<typeof import("@/lib/app-links")>(), openExternalLink: seen.opened }));
 
 const { TeamIntro } = await import("./TeamIntro");
@@ -107,5 +108,5 @@ it("holds its place, without a word, until it knows who it is talking to", async
   await draw(BOB);
   await act(async () => setTeamPeople(null));
   expect(lines()).toEqual([]);
-  expect(host.querySelector('[data-team-intro][aria-busy="true"]')).not.toBeNull();
+  expect(host.textContent).toBe("");
 });

@@ -8,11 +8,12 @@ import type { LocaleKey } from "@/locales";
 import { SkillRequestPreview } from "@/components/SkillRequestPreview";
 import { SkillBatchPreview } from "@/components/SkillBatchPreview";
 import { titledCard, titledCardAction, toolLabel } from "./ApprovalCard";
-import { ASK_DARK_PRIMARY, ASK_QUIET_ANSWER, ASK_QUIET_BUTTON, ASK_SECONDARY_BUTTON, AskDetail, AskHeader, AskKickerRow, useAskPrimary, useTeamAnswers, type Asker } from "./AskCard";
+import { ASK_DARK_PRIMARY, ASK_QUIET_ANSWER, ASK_QUIET_BUTTON, ASK_SECONDARY_BUTTON, AskDetail, AskHeader, AskKickerRow, returnFocusToComposer, useAskerPaused, useAskPrimary, useTeamAnswers, type Asker } from "./AskCard";
 import { approvalDetailText, outboundSummary } from "@/lib/approval-summary";
 import { reviewedSkillSha256 } from "../../shared/skill-request";
 import { awaitsScriptApproval } from "../../shared/routine-request";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { TOUCH_SCREEN } from "@/lib/use-media-query";
 import { useInboxOrigin } from "./InboxLine";
 import { yourComputerAsk } from "@/lib/your-computer";
 import { computerAskWords } from "@/lib/computer-ask";
@@ -287,6 +288,7 @@ export function PendingApprovalActions({
 }) {
   const dispatch = useStoreDispatch();
   const ownerOrAdmin = useOwnerOrAdmin();
+  const allow = useAskPrimary(bot?.color), shell = useTeamAnswers(), paused = useAskerPaused(threadId, bot);
   const isRoutineRequest = isRoutineApproval(pending);
   const isSkillRequest = isSkillApproval(pending);
   const isProfileRequest = isProfileApproval(pending);
@@ -307,6 +309,7 @@ export function PendingApprovalActions({
   const decide = (behavior: "allow" | "deny", always = false, rememberCommand = false, allowTurn = false) => {
     if (sending) return;
     setSent(pending.requestId);
+    if (shell && !window.matchMedia?.(TOUCH_SCREEN).matches) returnFocusToComposer();
     dispatch({
       type: "decideRequest",
       threadId,
@@ -326,7 +329,7 @@ export function PendingApprovalActions({
     });
   };
 
-  const allow = useAskPrimary(bot?.color), shell = useTeamAnswers();
+  if (paused) return null;
   const marked = (action: string) => (tag ? { [`data-${tag}-action`]: action } : {});
   const showPrimary = part !== "more";
   const showMore = part !== "primary";

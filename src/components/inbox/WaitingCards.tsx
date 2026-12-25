@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 import type { BoardItem, BoardItemPatchBody } from "../../../shared/board";
 import type { InboxRow, InboxView } from "../../../shared/inbox";
@@ -8,13 +8,14 @@ import { openEngineSettings } from "@/lib/engine-focus";
 import { t } from "@/lib/i18n";
 import { useSharedClock } from "@/lib/shared-clock";
 import { useShowThreads } from "@/lib/thread-preferences";
+import { TOUCH_SCREEN } from "@/lib/use-media-query";
 import { botLineText } from "@/lib/transcript-derivations";
 import { openInboxWork } from "@/state/inbox";
 import { openThread, type Bot } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { useStoreSelector } from "@/state/store-select";
 import { BotAvatar } from "../Avatar";
-import { AskError, ASK_DARK_PRIMARY, ASK_QUIET_ANSWER, ASK_SECONDARY_BUTTON } from "../AskCard";
+import { AskError, ASK_DARK_PRIMARY, ASK_QUIET_ANSWER, ASK_SECONDARY_BUTTON, returnFocusToComposer } from "../AskCard";
 import { ELEVATED_CARD } from "../elevated";
 import { QuestionCard } from "../QuestionCard";
 import { TeamDownload } from "../TeamDeliverable";
@@ -146,17 +147,27 @@ function WorkThing({ item, ask, you }: { item: BoardItem; ask: WorkAsk; you: str
 }
 
 /** What waits on the person: each thing on its own card, with its answer there. A card on screen stays where it is while
- * others come in over it. */
+ * others come in over it, and when the one with the focus is done the next takes it. */
 export function WaitingCards({ waiting, view, you }: { waiting: readonly Waiting[]; view: InboxView; you: string | null }) {
-  const [all, setAll] = useState(false), seen = useRef<ReadonlySet<string>>(new Set());
-  const keyOf = (one: Waiting) => `${one.kind}:${one.id}`;
-  const shown = waiting.filter((one, at) => all || at < SHOWN || seen.current.has(keyOf(one))), more = waiting.length - shown.length;
-  useEffect(() => { seen.current = new Set(shown.map(keyOf)); });
+  const [all, setAll] = useState(false), order = useRef<readonly string[]>([]), focused = useRef<string | null>(null), section = useRef<HTMLElement>(null);
+  const byKey = new Map(waiting.map((one) => [`${one.kind}:${one.id}`, one])), before = order.current.filter((key) => byKey.has(key));
+  const keys = [...[...byKey.keys()].filter((key, at) => (all || at < SHOWN) && !before.includes(key)), ...before], more = byKey.size - keys.length;
+  useLayoutEffect(() => {
+    const was = focused.current, at = was ? order.current.indexOf(was) : -1;
+    order.current = keys;
+    if (!was || keys.includes(was)) return;
+    focused.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const cards = section.current?.querySelectorAll<HTMLElement>("[data-waiting]");
+    if (cards?.length) cards[Math.min(Math.max(at, 0), cards.length - 1)]!.focus({ preventScroll: true });
+    else if (!window.matchMedia?.(TOUCH_SCREEN).matches) returnFocusToComposer();
+  });
   if (!waiting.length) return null;
   return (
-    <section data-inbox-card="open" aria-label={t(waiting.length === 1 ? "teamList.needYouOne" : "teamList.needYou", { count: waiting.length })} className="my-1 flex w-full max-w-[560px] flex-col items-start gap-3">
-      {shown.map((one) => (
-        <div key={keyOf(one)} data-waiting={one.kind} className="w-full">
+    <section ref={section} data-inbox-card="open" aria-label={t(waiting.length === 1 ? "teamList.needYouOne" : "teamList.needYou", { count: waiting.length })} className="my-1 flex w-full max-w-[560px] flex-col items-start gap-3">
+      {keys.map((key) => [key, byKey.get(key)!] as const).map(([key, one]) => (
+        <div key={key} data-waiting={one.kind} tabIndex={-1} onFocus={() => { focused.current = key; }} onBlur={() => { focused.current = null; }}
+          className="w-full rounded-[18px] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
           {one.kind === "request" ? <RequestThing row={one.row} view={view} />
             : one.kind === "fix" ? <FixThing item={one.item} />
               : one.kind === "work" ? <WorkThing item={one.item} ask={one.ask} you={you} />

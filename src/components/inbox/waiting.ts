@@ -33,11 +33,21 @@ export interface WaitingInput {
   work: Iterable<BoardItem>;
   you: string | null;
   resting: ReadonlySet<string>;
+  /** Paused bots: what they asked waits until they are resumed. */
+  held: ReadonlySet<string>;
 }
+
+function askedBy(one: Waiting): readonly string[] {
+  const botId = one.kind === "work" ? one.ask === "question" ? one.item.holder?.botId : undefined
+    : one.kind === "fix" ? "botId" in one.item ? one.item.botId : undefined : one.row.from.botId;
+  return botId !== undefined ? [botId] : one.kind === "fix" && "botIds" in one.item ? one.item.botIds : [];
+}
+
+const rests = (one: Waiting, held: ReadonlySet<string>) => { const bots = askedBy(one); return bots.length > 0 && bots.every((botId) => held.has(botId)); };
 
 /** Everything that waits on the person, the newest first, each thing once. MausBot's row counts these and its chat shows
  * these, so the two can't disagree. */
-export function waitingOn({ view, needsYou, work, you, resting }: WaitingInput): Waiting[] {
+export function waitingOn({ view, needsYou, work, you, resting, held }: WaitingInput): Waiting[] {
   const list: Waiting[] = rowsIn(view, "needs-you").map((row) => ({ kind: "ask", id: row.id, at: row.at, row }));
   const threads = new Set(list.flatMap((one) => (one.kind === "ask" && one.row.origin ? [one.row.origin.threadId] : [])));
   for (const row of [...rowsIn(view, "info")].sort((a, b) => b.at - a.at)) {
@@ -54,7 +64,7 @@ export function waitingOn({ view, needsYou, work, you, resting }: WaitingInput):
     const ask = workAsk(item, you);
     if (ask && !threads.has(item.threadId)) list.push({ kind: "work", id: item.threadId, at: item.updatedAt, item, ask });
   }
-  return list.sort((a, b) => b.at - a.at);
+  return list.filter((one) => !rests(one, held)).sort((a, b) => b.at - a.at);
 }
 
 /** An open ask that reached the person's inbox, but for an approval, which stands above the chat's composer. */
