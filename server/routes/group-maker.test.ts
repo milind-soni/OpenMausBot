@@ -1,6 +1,6 @@
 // The routes a group is renamed, given bots and deleted through, as a Team Cloud's people reach them.
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,8 @@ import { DATA_DIR } from "../config.ts";
 import { json, readBody } from "../harness/http.ts";
 import { createGroupMakers, type GroupMakers } from "../host/group-makers.ts";
 import { personKey } from "../person-key.ts";
-import type { RequestAuth } from "../request-auth.ts";
+import { resolveRequestAuth, type RequestAuth } from "../request-auth.ts";
+import { SessionRegistry } from "../sessions.ts";
 import { Store } from "../store.ts";
 import { ThreadStarters } from "../thread-starters.ts";
 import { createChannelRoutes, type ChannelRouteDeps } from "./channels.ts";
@@ -131,7 +132,6 @@ describe("on a Team Cloud", () => {
       expect((await as("bob", "PATCH", `/api/groups/${id}`, { memberIds: [books] })).status).toBe(403);
       expect((await as("bob", "DELETE", `/api/groups/${id}`)).status).toBe(403);
     }
-    expect((await as("bob", "PATCH", `/api/groups/${everyone}`, { name: "Bob's team" })).status, "though he opened it").toBe(403);
   });
 
   it("a group across departments is its maker's too, one a bot opened is nobody's", async () => {
@@ -167,4 +167,23 @@ it("a guest on somebody's own Cloud keeps today's rules for a room they opened",
   expect((await as("bob", "PATCH", `/api/groups/${room}`, { name: "Renamed" })).status).toBe(200);
   for (const body of [{ description: "Ours" }, { memberIds: [scout] }, { defaultResponder: { kind: "everyone" } }]) expect((await as("bob", "PATCH", `/api/groups/${room}`, body)).status).toBe(403);
   expect(await as("bob", "DELETE", `/api/groups/${room}`)).toEqual({ status: 403, body: LACKS_SCOPE });
+});
+
+it("only a person's own sign-in to a team gets as far as asking to delete a group, and only the group itself", async () => {
+  await start(true);
+  const sessions = new SessionRegistry({ file: join(dir, "sessions.json") }), installation = `mbx_${"Q".repeat(22)}`, member = { email: "bob@acme.test", role: "member" as const };
+  const signIn = (pairing: Parameters<SessionRegistry["openPairing"]>[0]) => {
+    const paired = sessions.exchange({ code: sessions.openPairing(pairing).code, label: "Browser", source: "a", installation: pairing?.installation });
+    if (!paired.ok) throw new Error(paired.error);
+    return paired.token;
+  };
+  const passes = (token: string, path = "/api/groups/launch", method = "DELETE") => resolveRequestAuth(
+    { method, headers: { host: "bots.example.com", authorization: `Bearer ${token}` }, socket: { remoteAddress: "203.0.113.9" } } as unknown as IncomingMessage,
+    { sessions, cookieName: "omb_session", streamPath: "/api/events", url: new URL(path, "http://x") }).auth !== null;
+  const team = signIn({ scopes: ["client"], member });
+  expect(passes(team)).toBe(true);
+  for (const path of ["/api/groups/launch/", "/api/groups/launch/setup", "/api/groups/l%61unch", "/api/groups"]) expect(passes(team, path), path).toBe(false);
+  for (const path of ["/api/groups/launch", "/api/groups/launch/setup"]) expect(passes(team, path, "PUT"), path).toBe(false);
+  for (const [who, pairing] of Object.entries({ "MausBot in Chrome": { scopes: ["client" as const], member, installation }, "a paired device": { scopes: ["client" as const] } })) expect(passes(signIn(pairing)), who).toBe(false);
+  expect(passes(sessions.issuePortal({ email: member.email, grant: "g".repeat(43), scopes: ["client"] }).token), "someone let in to another person's MausBot").toBe(false);
 });

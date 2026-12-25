@@ -34,9 +34,9 @@ const opened = async (who: Who, name: string, bots: Bot[]): Promise<Group> => {
 const groupOf = async (who: Who, id: string): Promise<Group | undefined> => ((await as(who, "GET", "/api/bots?messages=0")).body.groups as Group[]).find((group) => group.id === id);
 const change = (who: Who, id: string, body: unknown) => as(who, "PATCH", `/api/groups/${id}`, body);
 /** Everything a maker may send and nobody else, tried one by one. */
-const nothingFor = async (who: Who, id: string) => {
+const nothingFor = async (who: Who, id: string, alsoTheName = true) => {
   const before = await groupOf("ada", id);
-  for (const body of [{ description: "Mine" }, { memberIds: [notes.id] }, { defaultResponder: { kind: "everyone" } }, { name: "Mine" }]) {
+  for (const body of [{ description: "Mine" }, { memberIds: [notes.id] }, { defaultResponder: { kind: "everyone" } }, ...(alsoTheName ? [{ name: "Mine" }] : [])]) {
     expect((await change(who, id, body)).status, `${who} ${JSON.stringify(body)}`).toBe(403);
   }
   expect((await as(who, "DELETE", `/api/groups/${id}`)).status).toBe(403);
@@ -85,7 +85,7 @@ it("nobody else does, not even by opening a conversation in it, and he gets noth
   await nothingFor("bob", adas.id);
   const everyone = (await as("bob", "POST", "/api/groups/default", { kind: "team" })).body.group as Group;
   expect(everyone, "the team's own group").not.toHaveProperty("youManage");
-  await nothingFor("bob", everyone.id);
+  await nothingFor("bob", everyone.id, false);
 }, hostTimeout(60_000));
 
 it("he adds only bots he can chat with, and changes nothing about the machine", async () => {

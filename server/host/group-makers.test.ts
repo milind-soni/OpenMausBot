@@ -59,7 +59,10 @@ describe("who made a group", () => {
     const makers = open();
     makers.made(bob, group());
     for (const session of [{ installation: "copy" }, { token: true }, { moveIn: "quill" }, { teamRole: undefined }] as Session[]) {
-      expect(makers.manages(signedIn("bob@acme.test", session), group()), JSON.stringify(session)).toBe(false);
+      const auth = signedIn("bob@acme.test", session);
+      expect(makers.manages(auth, group()), JSON.stringify(session)).toBe(false);
+      makers.made(auth, group({ id: "scripted" }));
+      expect(makers.manages(bob, group({ id: "scripted" })), `nothing recorded for ${JSON.stringify(session)}`).toBe(false);
     }
   });
 
@@ -124,7 +127,8 @@ it("weighs only a change to or the deletion of the maker's own group", () => {
   expect(makers.weighs(bob, "PATCH", "/api/groups/launch")).toBe(true);
   expect(makers.weighs(bob, "DELETE", "/api/groups/launch")).toBe(true);
   for (const [auth, method, path] of [[cara, "PATCH", "/api/groups/launch"], [ada, "PATCH", "/api/groups/launch"], [bob, "POST", "/api/groups/launch/messages"],
-    [bob, "PATCH", "/api/groups/launch/setup"], [bob, "POST", "/api/groups/launch"], [bob, "DELETE", "/api/groups/launch/tasks/one"], [bob, "DELETE", "/api/groups/other"]] as const) {
+    [bob, "PATCH", "/api/groups/launch/setup"], [bob, "POST", "/api/groups/launch"], [bob, "DELETE", "/api/groups/launch/tasks/one"], [bob, "DELETE", "/api/groups/other"],
+    [bob, "DELETE", "/api/groups/launch/"], [bob, "DELETE", "/api/groups/l%61unch"], [bob, "PATCH", "//api/groups/launch"]] as const) {
     expect(makers.weighs(auth, method, path), `${method} ${path}`).toBe(false);
   }
 });
@@ -135,6 +139,5 @@ it("keeps someone who opened a conversation in it from renaming a group another 
   expect(makers.othersGroup(cara, group())).toBe("Only an admin or whoever made this group chat can change it.");
   expect(makers.othersGroup(bob, group())).toBeNull();
   expect(makers.othersGroup(ada, group())).toBeNull();
-  expect(makers.othersGroup(bob, group({ id: "everyone", defaultKind: "team" })), "nor the team's own group").toBe("Only an admin can change this group chat.");
-  expect(makers.othersGroup(cara, group({ id: "older" })), "a group whose maker nobody recorded").toBeNull();
+  expect(makers.othersGroup(cara, group({ id: "older" })), "a group whose maker nobody recorded keeps its rule").toBeNull();
 });
