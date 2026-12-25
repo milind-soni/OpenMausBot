@@ -38,6 +38,21 @@ export async function saveDepartmentCoordination(
   });
 }
 
+export type SkippedDepartmentReason = "has-bots" | "has-archived-bots" | "has-rooms" | "has-computer" | "error";
+
+export interface DeleteEmptyDepartmentsResult {
+  removed: string[];
+  skipped: Array<{ section: string; reason: SkippedDepartmentReason; error?: string }>;
+  sections: string[];
+}
+
+export async function deleteEmptyDepartments(sections?: readonly string[]): Promise<DeleteEmptyDepartmentsResult> {
+  return api("/api/sidebar-sections/empty", {
+    method: "DELETE",
+    ...(sections ? { body: JSON.stringify({ sections }) } : {}),
+  });
+}
+
 export async function ensureDefaultGroup(
   target: { kind: "team" } | { kind: "department"; section: string },
 ): Promise<{ group: Group; created: boolean }> {

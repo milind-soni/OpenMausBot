@@ -101,12 +101,12 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
       saveCollapsedSections(next);
     },
     /** A department's new name keeps its place and its collapsed state. */
-    renamed: (from: string, to: string) => {
+    renamed: (from: string, to: string, focus = true) => {
       const replace = (ids: string[]) => [...new Set(ids.map((id) => (id === userSectionId(from) ? userSectionId(to) : id)))];
       setCollapsedIds((current) => { const next = replace(current); saveCollapsedSections(next); return next; });
       setSavedOrder((current) => { const next = replace(current); saveSectionOrder(next); return next; });
       setSimpleOrder((current) => { const next = replace(current); saveSimpleSectionOrder(next); return next; });
-      focusHeader(to);
+      if (focus) focusHeader(to);
     },
     arrange(natural: string[]) {
       const orderedIds = shared(orderedSidebarSections(natural, savedOrder));

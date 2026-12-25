@@ -17,6 +17,10 @@ const STORE_REFUSALS: readonly UserErrorKey[] = ["serverError.department.notFoun
 
 const ORDER_INVALID = "sections must be a non-empty array of distinct department names";
 
+const deleteEmptySectionsBodySchema = z.object({
+  sections: z.array(z.string().trim().min(1).max(60)).max(200).optional(),
+}).strict();
+
 const personSchema = z.object({
   id: z.string().min(1).max(200).optional(),
   name: z.string().min(1).max(120),
@@ -168,6 +172,46 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
       const sections = store.reorderSections(parsed.data.sections, parsed.data.first);
       if (!sections) return json(res, 400, { error: ORDER_INVALID });
       return json(res, 200, { sections: visible.sections(sections) });
+    }
+    if (path === "/api/sidebar-sections/empty" && method === "DELETE") {
+      const parsed = deleteEmptySectionsBodySchema.safeParse(await readBody(req));
+      if (!parsed.success) return json(res, 400, { error: "sections must be a list of department names" });
+      const targetSet = parsed.data.sections ? new Set(parsed.data.sections) : null;
+      const computerSections = new Set(teamComputers.list().flatMap((entry) => entry.section ? [entry.section] : []));
+      const removed: string[] = [];
+      const skipped: Array<{ section: string; reason: "has-bots" | "has-archived-bots" | "has-rooms" | "has-computer" | "error"; error?: string }> = [];
+      try {
+        for (const section of store.sections.slice()) {
+          if (targetSet && !targetSet.has(section)) continue;
+          if (computerSections.has(section)) {
+            skipped.push({ section, reason: "has-computer" });
+            continue;
+          }
+          const members = store.bots.filter((bot) => departmentSectionKey(bot.section) === section);
+          if (members.some((bot) => !bot.hidden)) {
+            skipped.push({ section, reason: "has-bots" });
+            continue;
+          }
+          if (members.length > 0) {
+            skipped.push({ section, reason: "has-archived-bots" });
+            continue;
+          }
+          if (store.groups.some((group) => departmentSectionKey(group.section) === section)) {
+            skipped.push({ section, reason: "has-rooms" });
+            continue;
+          }
+          const error = store.changeEmptySection(section, null);
+          if (error) {
+            skipped.push({ section, reason: "error", error });
+            continue;
+          }
+          removed.push(section);
+          deps.renamed?.(section, null);
+        }
+      } finally {
+        if (removed.length > 0) deps.broadcastDepartmentMeta?.();
+      }
+      return json(res, 200, { removed, skipped, sections: store.sections });
     }
     if (path === "/api/sidebar-sections" && (method === "PATCH" || method === "DELETE")) {
       const section = url.searchParams.get("section")?.trim();

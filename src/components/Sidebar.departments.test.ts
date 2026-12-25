@@ -443,13 +443,22 @@ describe("a department's menu in Simple", () => {
     expect(dialog.props.body).toBe("Its bots and group chats stay, with their conversations, outside any department. The department and its shared instructions are deleted. This cannot be undone.");
   });
 
-  it("offers Move up and Move down only on the phone layout", () => {
-    const desk = openMenu("Work");
-    expect([desk.onMoveUp, desk.onMoveDown]).toEqual([undefined, undefined]);
+  it("offers boundary-aware Move up and Move down on both desktop and phone when interactive", () => {
+    fixture.state = { ...fixture.state, sections: ["Work", "Home"] };
+    const midDesk = openMenu("Work");
+    expect(midDesk.onMoveUp).toBeTypeOf("function");
+    expect(midDesk.onMoveDown).toBeTypeOf("function");
+    const lastDesk = openMenu("Home");
+    expect(lastDesk.onMoveUp).toBeTypeOf("function");
+    expect(lastDesk.onMoveDown).toBeUndefined();
     fixture.phone = true;
-    const phone = openMenu("Work");
-    expect(phone.onMoveUp).toBeTypeOf("function");
-    expect(phone.onMoveDown).toBeTypeOf("function");
+    const midPhone = openMenu("Work");
+    expect(midPhone.onMoveUp).toBeTypeOf("function");
+    expect(midPhone.onMoveDown).toBeTypeOf("function");
+    // Clicking Move up closes the menu so it never strands at stale coordinates.
+    midPhone.onMoveUp!();
+    const hostAfter = render().find((node) => node.type === TeamContextMenu)!;
+    expect(hostAfter.props.menu).toBeNull();
   });
 
   it("keeps Advanced's rename dialog", () => {

@@ -1,15 +1,26 @@
+import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
-import { beforeEach, describe, expect, it } from "vitest";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "../config.ts";
 import { closeMessageDb } from "../message-db.ts";
+import { requiredScope, serviceAllowed, type RequestAuth } from "../request-auth.ts";
+import { writeDepartmentColor, writeSectionContext } from "../section-context.ts";
 import { Store } from "../store.ts";
-import { storeRefusal } from "./sidebar-sections.ts";
+import { TeamComputers } from "../team-computers.ts";
+import { closeThreadRows } from "../registry-dual.ts";
+import { createSidebarSectionRoutes, storeRefusal } from "./sidebar-sections.ts";
 
-beforeEach(() => {
+const cleanup = () => {
   closeMessageDb();
+  closeThreadRows();
   rmSync(DATA_DIR, { recursive: true, force: true });
-});
+};
+
+beforeEach(cleanup);
+afterEach(cleanup);
 
 describe("a department refusal the store words", () => {
   it("carries its key, with the store's English unchanged", () => {
@@ -26,5 +37,159 @@ describe("a department refusal the store words", () => {
 
   it("stays plain English when the app has no words for it", () => {
     expect(storeRefusal("A team with that name already exists")).toEqual({ error: "A team with that name already exists" });
+  });
+});
+
+describe("DELETE /api/sidebar-sections/empty", () => {
+  const adminAuth: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
+
+  function harness() {
+    const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
+    const teamComputers = new TeamComputers(join(DATA_DIR, "team-computers.json"), randomUUID());
+    const renamed = vi.fn();
+    const broadcastDepartmentMeta = vi.fn();
+    const handler = createSidebarSectionRoutes({
+      store,
+      teamComputers,
+      maxBots: 100,
+      assertTeamComputerChangeIdle: () => {},
+      wireBot: (bot) => bot as never,
+      visibleFor: () => ({ sections: (list) => [...list], everything: true, member: false }),
+      renamed,
+      broadcastDepartmentMeta,
+      mayManage: () => true,
+      mayEditBot: () => true,
+    });
+    const call = async (method: string, path: string, body?: unknown) => {
+      let status = 0;
+      let payload: unknown;
+      const result = await handler({
+        req: {} as IncomingMessage,
+        res: {} as ServerResponse,
+        url: new URL(`http://127.0.0.1${path}`),
+        path: new URL(`http://127.0.0.1${path}`).pathname,
+        method,
+        auth: adminAuth,
+        json: (_res, code, data) => { status = code; payload = data; },
+        readBody: async () => body ?? {},
+      });
+      return { result, status, payload };
+    };
+    return { store, teamComputers, renamed, broadcastDepartmentMeta, call };
+  }
+
+  it("stays admin-scoped and denied to service-trust loopback", () => {
+    expect(requiredScope("DELETE", "/api/sidebar-sections/empty")).toBe("admin");
+    expect(requiredScope("DELETE", "/api/sidebar-sections/empty", { sharedComputers: true, perBotLocalVm: true }, true)).toBe("admin");
+    expect(serviceAllowed("DELETE", "/api/sidebar-sections/empty")).toBe(false);
+  });
+
+  it("removes only truly empty departments and skips active bots, archived bots, rooms, and assigned computers", async () => {
+    const { store, teamComputers, renamed, broadcastDepartmentMeta, call } = harness();
+
+    // Active department
+    store.createBot({ name: "Scout", section: "Delivery" });
+    // Archived-bot department
+    const archived = store.createBot({ name: "Legacy", section: "ArchivedDept" });
+    store.patchBot(archived.id, { hidden: true });
+    // Room-only department
+    const helper = store.createBot({ name: "Helper" });
+    const room = store.createGroup("Standup", [helper.id]);
+    store.patchGroup(room.id, { section: "RoomOnly" });
+    // Computer-bound empty department
+    store.setBotsSection([], "ComputerDept");
+    const computer = teamComputers.create("Shared Box");
+    teamComputers.assign(computer.id, "ComputerDept");
+    // Truly empty departments (one with stale instructions & color, plus a Chief grant to revoke)
+    store.setBotsSection([], "EmptyAlpha");
+    store.setBotsSection([], "EmptyBeta");
+    writeSectionContext("EmptyAlpha", "Old brief");
+    writeDepartmentColor("EmptyAlpha", "coral");
+    const chief = store.createBot({ name: "Chief" });
+    store.patchBot(chief.id, { chiefOfStaff: true, managedSections: ["EmptyAlpha", "Delivery"] });
+
+    const { status, payload } = await call("DELETE", "/api/sidebar-sections/empty");
+    expect(status).toBe(200);
+    expect(payload).toEqual({
+      removed: ["EmptyAlpha", "EmptyBeta"],
+      skipped: [
+        { section: "Delivery", reason: "has-bots" },
+        { section: "ArchivedDept", reason: "has-archived-bots" },
+        { section: "RoomOnly", reason: "has-rooms" },
+        { section: "ComputerDept", reason: "has-computer" },
+      ],
+      sections: ["Delivery", "ArchivedDept", "RoomOnly", "ComputerDept"],
+    });
+    expect(store.sections).toEqual(["Delivery", "ArchivedDept", "RoomOnly", "ComputerDept"]);
+    expect(store.bot(chief.id)?.managedSections).toEqual(["Delivery"]);
+    expect(renamed.mock.calls).toEqual([["EmptyAlpha", null], ["EmptyBeta", null]]);
+    expect(broadcastDepartmentMeta).toHaveBeenCalledTimes(1);
+  });
+
+  it("is an idempotent no-op when no empty departments exist", async () => {
+    const { store, renamed, broadcastDepartmentMeta, call } = harness();
+    store.createBot({ name: "Scout", section: "Delivery" });
+
+    const { status, payload } = await call("DELETE", "/api/sidebar-sections/empty");
+    expect(status).toBe(200);
+    expect(payload).toEqual({
+      removed: [],
+      skipped: [{ section: "Delivery", reason: "has-bots" }],
+      sections: ["Delivery"],
+    });
+    expect(renamed).not.toHaveBeenCalled();
+    expect(broadcastDepartmentMeta).not.toHaveBeenCalled();
+  });
+
+  it("scopes deletion to the requested sections when a target list is provided (TOCTOU guard) and rejects invalid bodies", async () => {
+    const { store, renamed, broadcastDepartmentMeta, call } = harness();
+    store.setBotsSection([], "PreviewedEmpty");
+    store.setBotsSection([], "CreatedLater");
+
+    const bad = await call("DELETE", "/api/sidebar-sections/empty", { sections: [""] });
+    expect(bad.status).toBe(400);
+
+    const { status, payload } = await call("DELETE", "/api/sidebar-sections/empty", { sections: ["PreviewedEmpty"] });
+    expect(status).toBe(200);
+    expect(payload).toEqual({
+      removed: ["PreviewedEmpty"],
+      skipped: [],
+      sections: ["CreatedLater"],
+    });
+    expect(store.sections).toEqual(["CreatedLater"]);
+    expect(renamed.mock.calls).toEqual([["PreviewedEmpty", null]]);
+    expect(broadcastDepartmentMeta).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed with 503 before removing anything when the team computer registry is corrupted", async () => {
+    const { store, renamed } = harness();
+    store.setBotsSection([], "EmptyAlpha");
+    // Corrupt team-computers.json and rebuild route against a broken registry
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(join(DATA_DIR, "team-computers.json"), "{not-json", "utf8");
+    const brokenComputers = new TeamComputers(join(DATA_DIR, "team-computers.json"), randomUUID());
+    const handler = createSidebarSectionRoutes({
+      store,
+      teamComputers: brokenComputers,
+      maxBots: 100,
+      assertTeamComputerChangeIdle: () => {},
+      wireBot: (bot) => bot as never,
+      visibleFor: () => ({ sections: (list) => [...list], everything: true, member: false }),
+      renamed,
+      mayManage: () => true,
+      mayEditBot: () => true,
+    });
+    await expect(handler({
+      req: {} as IncomingMessage,
+      res: {} as ServerResponse,
+      url: new URL("http://127.0.0.1/api/sidebar-sections/empty"),
+      path: "/api/sidebar-sections/empty",
+      method: "DELETE",
+      auth: adminAuth,
+      json: () => {},
+      readBody: async () => ({}),
+    })).rejects.toMatchObject({ status: 503 });
+    expect(store.sections).toEqual(["EmptyAlpha"]);
+    expect(renamed).not.toHaveBeenCalled();
   });
 });

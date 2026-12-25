@@ -130,7 +130,7 @@ export function TeamMenuItems({ onGroupChat, onAddBots, onManagePeople, onRename
   onShare?: () => void;
   onDelete?: () => void;
   onSetForAll?: () => void;
-  /** Only on the phone layout, which has no Alt+Up/Down and where a touch drag of a heading can't be relied on. */
+  /** Moves this department up or down in the sidebar order when the list is interactive. */
   onMoveUp?: () => void;
   onMoveDown?: () => void;
 }) {
