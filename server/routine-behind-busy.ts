@@ -1,4 +1,4 @@
-// Queued runs whose bot, room or conversation is busy: they start once it is free, not at the scheduler's next retry.
+// Queued runs whose bot, room or conversation is busy: they start once it is free.
 
 /** Holds what the scheduler's last pass left waiting. A look costs no pass while every one of them is still blocked. */
 export class BehindBusy {
