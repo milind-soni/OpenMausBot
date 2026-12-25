@@ -45,7 +45,7 @@ export class ThreadCache {
   private nextBudgetRetryAt = 0;
   private bytes = 0;
   /** Branches read for open cards of conversations that are not loaded: the least recently used first. */
-  private paths = new Map<string, OpenCardPath>();
+  private paths = new Map<string, { path: OpenCardPath; usedAt: number }>();
   private pathBytes = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly busyThreadIds: () => ReadonlySet<string>;
@@ -112,28 +112,35 @@ export class ThreadCache {
     const kept = this.paths.get(threadId);
     if (!kept) return undefined;
     this.paths.delete(threadId);
-    this.paths.set(threadId, kept);
-    return kept;
+    this.paths.set(threadId, { path: kept.path, usedAt: Date.now() });
+    return kept.path;
   }
 
-  /** What the kept branches may hold between them, so the most one may. */
-  get maxPathBytes(): number {
-    return this.maxBytes * KEPT_PATHS_SHARE;
+  /** The most a branch of this conversation may hold to be kept. Branches in use keep their room: were they dropped for
+   * each other, every look at all of them would read them all again. */
+  roomForPath(threadId: string): number {
+    const idleBefore = Date.now() - THREAD_IDLE_MS;
+    let room = this.maxBytes * KEPT_PATHS_SHARE;
+    for (const [id, { path, usedAt }] of this.paths) if (id !== threadId && usedAt > idleBefore) room -= path.bytes;
+    return room;
   }
 
-  /** Stays until the transcript is loaded, which every change to it does first, or deleted, or others need its room. */
-  keepPath(threadId: string, path: OpenCardPath): void {
+  /** Stays until the transcript is loaded, which every change to it does first, or deleted, or until it is idle and its
+   * room is needed. False when there is no room. */
+  keepPath(threadId: string, path: OpenCardPath): boolean {
+    if (path.bytes > this.roomForPath(threadId)) return false;
     this.dropPath(threadId);
-    this.paths.set(threadId, path);
-    this.pathBytes += path.bytes;
     for (const oldest of this.paths.keys()) {
-      if (this.pathBytes <= this.maxPathBytes) break;
+      if (this.pathBytes + path.bytes <= this.maxBytes * KEPT_PATHS_SHARE) break;
       this.dropPath(oldest);
     }
+    this.paths.set(threadId, { path, usedAt: Date.now() });
+    this.pathBytes += path.bytes;
+    return true;
   }
 
   private dropPath(threadId: string): void {
-    this.pathBytes -= this.paths.get(threadId)?.bytes ?? 0;
+    this.pathBytes -= this.paths.get(threadId)?.path.bytes ?? 0;
     this.paths.delete(threadId);
   }
 

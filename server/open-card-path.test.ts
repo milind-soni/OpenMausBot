@@ -7,10 +7,10 @@ import { DATA_DIR } from "./config.ts";
 import { createPersonWaits, restingRoutineAsk } from "./host/person-waits.ts";
 import { createPlaceInbox } from "./host/place-inbox.ts";
 import * as mdb from "./message-db.ts";
-import { cardRowsSince } from "./open-card-path.ts";
+import { cardRowsSince, openCardPath } from "./open-card-path.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { Store, type Message } from "./store.ts";
-import { ThreadCache } from "./thread-cache.ts";
+import { THREAD_IDLE_MS, ThreadCache } from "./thread-cache.ts";
 import { needsYouNow, type TodayViewer } from "./today.ts";
 
 const open = () => new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
@@ -24,7 +24,7 @@ function countRows() {
 }
 
 beforeEach(() => { mdb.closeMessageDb(); rmSync(DATA_DIR, { recursive: true, force: true }); });
-afterEach(() => { vi.restoreAllMocks(); mdb.closeMessageDb(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); mdb.closeMessageDb(); });
 
 /** `length` messages with a question `fromEnd` rows before the last, in a new bot's thread. */
 function chat(store: Store, length: number, fromEnd: number, line: (index: number) => Partial<Message> = () => ({})) {
@@ -109,12 +109,16 @@ describe("reading a conversation back to its open cards", () => {
     expect(listed()).toEqual([]);
   });
 
-  it("keeps no more than its share of the transcripts' memory", () => {
+  it("keeps no more than its share of the transcripts' memory, and gives room up only when it is idle", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
     const cache = new ThreadCache(() => new Set(), 160_000);
     const path = (id: string) => ({ whole: true, rows: [{ id, at: 1, role: "user" as const, kind: "text" as const, text: "x" }], bytes: 4_000 });
-    for (const id of ["a", "b"]) cache.keepPath(id, path(id));
+    for (const id of ["a", "b"]) expect(cache.keepPath(id, path(id))).toBe(true);
+    expect(cache.keepPath("c", path("c"))).toBe(false);
+    expect(cache.keepPath("b", path("b")), "its own room counts as free").toBe(true);
+    vi.setSystemTime(Date.now() + THREAD_IDLE_MS);
     expect(cache.keptPath("a")).toBeDefined();
-    cache.keepPath("c", path("c"));
+    expect(cache.keepPath("c", path("c"))).toBe(true);
     expect(["a", "b", "c"].filter((id) => cache.keptPath(id))).toEqual(["a", "c"]);
   });
 
@@ -123,7 +127,7 @@ describe("reading a conversation back to its open cards", () => {
     const { threadId: small, cardId: smallCard } = chat(open(), 60, 5);
     const store = open();
     const loads = vi.spyOn(ThreadCache.prototype, "load");
-    vi.spyOn(ThreadCache.prototype, "maxPathBytes", "get").mockReturnValue(5_000);
+    vi.spyOn(ThreadCache.prototype, "roomForPath").mockReturnValue(5_000);
     store.activePathBackTo(small, [smallCard]);
     const parsed = countRows();
     expect(store.activePathBackTo(threadId, [cardId]).at(-1)!.id).toBe(`${threadId}-2999`);
@@ -134,6 +138,22 @@ describe("reading a conversation back to its open cards", () => {
     store.activePathBackTo(small, [smallCard]);
     store.activePathBackTo(threadId, [cardId]);
     expect(loads).toHaveBeenCalledTimes(1);
+    expect(parsed()).toBe(afterFirst);
+  });
+
+  it("reads several branches that do not fit together once, not at every look at all of them", () => {
+    const chats = Array.from({ length: 4 }, () => chat(open(), 60, 50));
+    const threads = new ThreadCache(() => new Set(), 16 * 20_000);
+    const look = () => chats.map(({ threadId, cardId }) => {
+      const kept = openCardPath(threads, threadId, [cardId]);
+      if (!kept && !threads.get(threadId)) threads.load(threadId, mdb.readThread(threadId, ""));
+      return kept !== null;
+    });
+    const parsed = countRows();
+    const first = look();
+    expect(new Set(first)).toEqual(new Set([true, false]));
+    const afterFirst = parsed();
+    expect(look()).toEqual(first);
     expect(parsed()).toBe(afterFirst);
   });
 });

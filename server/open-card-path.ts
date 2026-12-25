@@ -53,16 +53,15 @@ function holdsAll(rows: readonly JudgedRow[], messageIds: readonly string[]): bo
 }
 
 /** The newest rows of a conversation's visible branch, back at least to each of `messageIds` that is on it. Null when the
- * transcript is loaded already, only the whole of it can say, or the branch is too large to keep: the transcript stays in
+ * transcript is loaded already, only the whole of it can say, or there is no room to keep the branch: the transcript stays in
  * memory where the branch would be read again on every look. */
 export function openCardPath(threads: ThreadCache, threadId: string, messageIds: readonly string[]): readonly JudgedRow[] | null {
   if (threads.get(threadId)) return null;
   if (!messageIds.length) return [];
   const kept = threads.keptPath(threadId);
   if (kept && (kept.whole || holdsAll(kept.rows, messageIds))) return kept.rows;
-  const path = readBackTo(threadId, messageIds, threads.maxPathBytes);
-  if (path) threads.keepPath(threadId, path);
-  return path && path.rows;
+  const path = readBackTo(threadId, messageIds, threads.roomForPath(threadId));
+  return path && threads.keepPath(threadId, path) ? path.rows : null;
 }
 
 /** The rows threadsWithCardsSince finds its conversations by, a settled secret, sign-in or connector card included. */
