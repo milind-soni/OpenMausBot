@@ -13234,5 +13234,14 @@
   "hindsightOffer.title": "让你的机器人拥有长期记忆",
   "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住每次聊天中的要点，让你的机器人从上次停下的地方继续。",
   "hindsightOffer.setUp": "设置",
-  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。"
+  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。",
+  "hindsightConnect.button": "使用 Hindsight 连接",
+  "hindsightConnect.expired": "连接在完成前超时了。请重试。",
+  "hindsightConnect.failed": "使用 Hindsight 连接未完成。请重试，或粘贴密钥。",
+  "hindsightConnect.openAgain": "重新打开页面",
+  "hindsightConnect.openFailed": "无法在浏览器中打开 Hindsight 页面。请重试，或粘贴密钥。",
+  "hindsightConnect.rejected": "Hindsight 不接受它发送的密钥。请重试，或粘贴密钥。",
+  "hindsightConnect.saving": "正在保存密钥…",
+  "hindsightConnect.unreachable": "无法连接 Hindsight 来检查密钥。请检查网络连接后重试。",
+  "hindsightConnect.waiting": "请在浏览器中完成连接…"
 }
