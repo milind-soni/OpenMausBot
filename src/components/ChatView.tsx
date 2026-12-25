@@ -160,12 +160,12 @@ const Bubble = memo(function Bubble({
   editing: boolean;
   pinned: boolean;
   versions?: readonly Message[];
-  onStartEdit: (messageId: string) => void;
+  onStartEdit?: (messageId: string) => void;
   onCancelEdit: () => void;
   onSubmitEdit: (messageId: string, text: string) => void;
   onRegenerate?: () => void;
   replyTarget?: Message;
-  onReply: (message: Message) => void;
+  onReply?: (message: Message) => void;
 }) {
   const { botId, threadId, botName, voiceId, tts, localVoice, playbackRate, bots, mentionPeers, mentionPerson, focus, dispatch, onBranch, bubbleStyle, conversational, simple, canReact, openedAt, speakerViewer, phone, team, shell } = useChatRows();
   const message = useLiveRow(threadId, row);
@@ -228,7 +228,7 @@ const Bubble = memo(function Bubble({
   const attachments = user && !webhookView ? splitTranscriptAttachments(cited?.display ?? shownText) : null;
   const visibleText = webhookView?.task ?? attachments?.display ?? shownText;
   const hasAttachments = Boolean(cited?.citations.length || (attachments && (attachments.images.length || attachments.files.length)));
-  const shareWork = shareWorkItems(Boolean(team), message.kind === "text" ? (user ? visibleText : text) : "");
+  const shareWork = shareWorkItems(Boolean(team), message.kind === "text" ? (user ? visibleText : text) : ""), quick = (words: string) => replyAndCopy(() => onReply?.(message), words).filter((item) => onReply || item.key !== "reply");
   const attachmentsOnly = !webhookView && !replyTarget && !visibleText.trim() &&
     (user ? hasAttachments : generatedPaths.length + linkedFiles.length > 0);
   const collapsible = user && !webhookView && !expanded && (visibleText.length > USER_COLLAPSE_CHARS || visibleText.split("\n").length > USER_COLLAPSE_LINES);
@@ -256,8 +256,8 @@ const Bubble = memo(function Bubble({
   const togglePin = () =>
     dispatch({ type: "updateTask", botId, threadId, patch: { pinnedMessageId: pinned ? "" : message.id } });
   const botActions = !user && (
-    <MessageActions side="bot" time={shell ? formatTime(message.at) : undefined} forceOpen={viewRaw || speaking} menu={simple ? [...replyAndCopy(() => onReply(message), text), ...botMenu, ...shareWork, ...forkAction] : [...botMenu, ...shareWork, ...forkAction]} contextItems={simple ? undefined : replyAndCopy(() => onReply(message), text)}>
-      {!simple && <ReplyAction onReply={() => onReply(message)} />}
+    <MessageActions side="bot" time={shell ? formatTime(message.at) : undefined} forceOpen={viewRaw || speaking} menu={simple ? [...quick(text), ...botMenu, ...shareWork, ...forkAction] : [...botMenu, ...shareWork, ...forkAction]} contextItems={simple ? undefined : quick(text)}>
+      {!simple && onReply && <ReplyAction onReply={() => onReply(message)} />}
       {canReact && !peer && <ReactAction threadId={threadId} message={message} />}
       {!simple && text && <CopyButton text={text} className={messageActionClass} />}
       {text && viewRaw && <RawToggleAction active onToggle={() => setViewRaw(false)} className={messageActionClass} />}
@@ -273,19 +273,19 @@ const Bubble = memo(function Bubble({
       <div className={cn("relative flex w-full items-center gap-1.5 has-[[data-force-open]]:max-md:pb-9 has-[[data-force-open]]:touch:pb-9", mine ? "justify-end" : "justify-start")}>
         {user && (
           <MessageActions
-            side={mine ? "user" : "bot"} className={mine ? undefined : "order-1"} time={shell ? formatTime(message.at) : undefined} contextItems={simple ? undefined : replyAndCopy(() => onReply(message), visibleText)}
+            side={mine ? "user" : "bot"} className={mine ? undefined : "order-1"} time={shell ? formatTime(message.at) : undefined} contextItems={simple ? undefined : quick(visibleText)}
             menu={[
-              ...(simple ? replyAndCopy(() => onReply(message), visibleText) : []),
+              ...(simple ? quick(visibleText) : []),
               ...userMessageMenu({
                 messageId: message.id, save: botMenu.filter((item) => item.key === TEAM_MEMORY_ITEM),
-                onEdit: !speaker && message.kind === "text" && !webhookView && !hasAttachments && !message.id.startsWith("optimistic-")
+                onEdit: onStartEdit && !speaker && message.kind === "text" && !webhookView && !hasAttachments && !message.id.startsWith("optimistic-")
                   ? () => onStartEdit(message.id) : undefined,
                 pin: pinnable ? { pinned, onToggle: togglePin } : undefined,
               }),
               ...shareWork, ...forkAction,
             ]}
           >
-            {!simple && <ReplyAction onReply={() => onReply(message)} />}
+            {!simple && onReply && <ReplyAction onReply={() => onReply(message)} />}
             {!simple && Boolean(visibleText.trim()) && <CopyButton text={visibleText} className={messageActionClass} />}
           </MessageActions>
         )}
@@ -456,11 +456,11 @@ const MessagesList = memo(function MessagesList({
   engine: InstanceInfo | undefined;
   unreadDividerId: string | null;
   unreadDividerFading: boolean;
-  onStartEdit: (id: string) => void;
+  onStartEdit?: (id: string) => void;
   onCancelEdit: () => void;
   onSubmitEdit: (id: string, text: string) => void;
   onRegenerate: () => void;
-  onReply: (message: Message) => void;
+  onReply?: (message: Message) => void;
 }) {
   const { botId, threadId, botName, botColor, bots, hasMore, focus, showToolCalls, locale, dispatch, canReact, simple = false, shell, speakerViewer = null } = useChatRows(), busy = use(ChatBusyContext);
   const messages = useLiveTranscriptLayout(threadId, saved, transcript), forked = useForkedMessages("bot", botId, threadId), subagentsFor = useSubagentsFor(transcript);
@@ -611,7 +611,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   const advanced = useAdvancedMode(), activity = useChatActivity(), skillBurger = useFeature("skillBurger");
   const phone = useMediaQuery(PHONE_LAYOUT);
   const phoneMenu = phone && !remoteClient;
-  const shell = useTeamShell() && !inForkPanel, limit = useTeamLimit(), simpleHead = !advanced && !remoteClient, headTabs = useThreadTabsShown() && !inForkPanel; useTabsFrameOnRoot(headTabs ? (simpleHead ? "simple" : "advanced") : undefined); const memoryAlert = useMemoryLimitLabel(shell ? "" : bot.id, Boolean(bot.busy), state.settingsOpen);
+  const shell = useTeamShell() && !inForkPanel, limit = useTeamLimit(), paused = shell && isBotHeld(state.config, bot.id), stopped = paused || limit !== null, simpleHead = !advanced && !remoteClient, headTabs = useThreadTabsShown() && !inForkPanel; useTabsFrameOnRoot(headTabs ? (simpleHead ? "simple" : "advanced") : undefined); const memoryAlert = useMemoryLimitLabel(shell ? "" : bot.id, Boolean(bot.busy), state.settingsOpen);
   const canWrite = useCanWriteIn(bot.threadId, bot.yourAccess), mayWrite = canWrite !== false;
 
   const computerStarting = computerStartLine(state.computerStart, bot.name); useScreensWhile(Boolean(computerStarting));
@@ -903,19 +903,19 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               place={place}
               pinnedMessageId={bot.pinnedMessageId}
               today={localDay(Date.now())}
-              editingId={editingId}
+              editingId={stopped ? null : editingId}
               lastBotTextId={lastBotTextId}
               emergingId={popping}
-              canRetryLast={!bot.busy && !limit && !(shell && isBotHeld(state.config, bot.id)) && Boolean(lastUserMessage) && sharedRun.mayAct(lastUserMessage?.sender)}
+              canRetryLast={!bot.busy && !stopped && Boolean(lastUserMessage) && sharedRun.mayAct(lastUserMessage?.sender)}
               redo={redo}
               engine={state.instances.find((i) => i.instanceId === bot.modelSelection.instanceId)}
               unreadDividerId={unreadDivider.messageId}
               unreadDividerFading={unreadDivider.fading}
-              onStartEdit={startEdit}
+              onStartEdit={stopped ? undefined : startEdit}
               onCancelEdit={cancelEdit}
               onSubmitEdit={submitEdit}
               onRegenerate={regenerate}
-              onReply={selectReply}
+              onReply={stopped ? undefined : selectReply}
             />
           </TranscriptImageQueueProvider></PagePaneContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider><InboxFoot bot={bot} />
           {stopNoticeDue(messages, stoppedAt, busy) && <CancelledTurnRow name={PERSON_STOPPED_TURN_NAME} />}
@@ -971,7 +971,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       <LiveCallBar bot={bot} /><CallOverlay bot={bot} />
       {canWrite === false ? (
         <NewConversationInstead bot={bot} onNew={() => dispatch({ type: "newTask", botId: bot.id })} />
-      ) : shell && isBotHeld(state.config, bot.id) ? <BotPaused bot={bot} /> : limit && !bot.busy ? <TeamLimit /> : (
+      ) : paused ? <BotPaused bot={bot} /> : limit && !bot.busy ? <TeamLimit /> : (
       <Composer
         key={bot.threadId}
         bot={profile} welcome={welcome}
@@ -984,7 +984,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
           : undefined}
       />
       )}
-      {canWrite !== false && (
+      {canWrite !== false && !stopped && (
       <CitationSelectionToolbar
         key={`${bot.id}:${bot.threadId}`}
         viewportRef={scrollRef}

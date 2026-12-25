@@ -85,6 +85,14 @@ describe("a bot's first words", () => {
   });
 });
 
+const offered = async (text: string) => {
+  const more = bubble(text).querySelector<HTMLButtonElement>('[aria-label="Message actions"][aria-haspopup=menu]')!;
+  await act(async () => more.click());
+  const names = [...bubble(text).querySelectorAll("[role=menuitem]")].map((one) => one.textContent);
+  await act(async () => more.click());
+  return names;
+};
+
 describe("a chat in the team layout", () => {
   it("opens with the bot's hello, which stays above the first message and gives way to a stored one", async () => {
     await draw(triage([]));
@@ -130,13 +138,6 @@ describe("a chat in the team layout", () => {
     expect(host.textContent).toContain("sent mid-turn");
   });
   it("offers a handful of things on a message, and a pin only where there is one to take off", async () => {
-    const offered = async (text: string) => {
-      const more = bubble(text).querySelector<HTMLButtonElement>('[aria-label="Message actions"][aria-haspopup=menu]')!;
-      await act(async () => more.click());
-      const names = [...bubble(text).querySelectorAll("[role=menuitem]")].map((one) => one.textContent);
-      await act(async () => more.click());
-      return names;
-    };
     const messages = [says("m1", "user", "any alerts?", from("Ada")), says("m2", "bot", "Two, both cleared.")];
     onTestFinished(setInboxHome(() => {}));
     await draw(triage(messages));
@@ -208,6 +209,27 @@ describe("a chat in the team layout", () => {
     await act(async () => { vi.advanceTimersByTime(60_000); });
     expect(q("[data-team-limit-line]")).toBeNull();
     expect(q('[data-look="composer"]')).not.toBeNull();
+  });
+  it.each([
+    ["the team's limit", { teamLimit: { resetsAt: Date.UTC(2099, 0, 1) } }],
+    ["a pause", { heldBots: ["triage"], pausedByPerson: { bots: ["triage"], departments: [] } }],
+  ])("offers nothing on a message that %s would refuse, and closes an edit under way", async (_what, stopped) => {
+    onTestFinished(setInboxHome(() => {}));
+    const failed = says("m3", "bot", "", { kind: "activity", tool: { name: "error: the connection dropped", ok: false } });
+    const messages = [says("m1", "user", "any alerts?", from("Ada")), says("m2", "bot", "Two, both cleared.")];
+    await draw(triage(messages));
+    await act(async () => bubble("any alerts?").querySelector<HTMLButtonElement>('[aria-label="Message actions"][aria-haspopup=menu]')!.click());
+    await act(async () => [...host.querySelectorAll<HTMLElement>("[role=menuitem]")].find((one) => one.textContent === "Edit message")!.click());
+    expect(q('textarea[aria-label="Edit message"]')).not.toBeNull();
+    await draw(triage(messages), true, stopped);
+    expect(q('textarea[aria-label="Edit message"]')).toBeNull();
+    expect(await offered("any alerts?")).toEqual(["Copy message", "Save to team memory", "Assign work"]);
+    expect(await offered("both cleared")).toEqual(["Copy message", "Save to team memory", "Assign work"]);
+    const retry = () => [...host.querySelectorAll("[data-error-row] button")].map((one) => one.textContent);
+    await draw(triage([messages[0]!, failed]));
+    expect(retry()).toEqual(["Retry"]);
+    await draw(triage([messages[0]!, failed]), true, stopped);
+    expect(retry()).toEqual([]);
   });
   it("says a refused message's limit once", async () => {
     const words = "The team's limit is reached. Bots start again on Jan 1.", config = { teamLimit: { resetsAt: Date.UTC(2099, 0, 1) } };

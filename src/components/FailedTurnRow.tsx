@@ -184,9 +184,9 @@ export function FailedTurnRow({ tool, engine, onRetry, botId, threadId, messageA
   const signedOut = signedOutEngine(tool, engine);
   return (
     <ErrorRow
-      message={notice ?? cause}
+      message={[notice ?? cause, fix.more].filter(Boolean).join(" ")}
       headline={signedOut ? t("chat.error.signedOut", { name: signedOut.displayName }) : notice ?? plainErrorLine(cause)}
-      onRetry={onRetry} quiet={quiet} calm={usageLimitRow(tool)}
+      onRetry={onRetry} quiet={quiet} calm={fix.calm || usageLimitRow(tool)}
       action={resume ?? fix.action} control={fix.control}
       setupInstance={tool.setup ? engine : undefined}
       claudeUpdateInstance={tool.claudeUpdate ? claudeUpdateTarget(engine) : undefined}
