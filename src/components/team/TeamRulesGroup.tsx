@@ -10,7 +10,7 @@ import { useEveryBotRules } from "../EveryBotRules";
 import { Switch } from "../SettingsPrimitives";
 import { FIELD } from "./look";
 import { Sheet } from "./Sheet";
-import { FailedLine, failureOf, OpensRow, PageRow, type Failure } from "./TeamPageRow";
+import { FailedLine, failureOf, Opened, OpensRow, PageRow, type Failure } from "./TeamPageRow";
 
 const RULES: ReadonlyArray<readonly [TeamRule, LocaleKey]> = [["makeBots", "teamHome.rules.makeBots"], ["shareWithEveryone", "teamHome.rules.shareWithEveryone"], ["connectApps", "teamHome.rules.connectApps"]];
 
@@ -32,13 +32,13 @@ export function MemberRules() {
   return (
     <div data-team-part="rules">
       <OpensRow name={t("teamHome.rules")} data-team-rules="" open={opened} onPress={() => setOpened(!opened)} />
-      {opened && <div className="mb-4">
+      {opened && <Opened>
         {RULES.map(([rule, name]) => {
           const open = (mine[rule] ?? rules[rule]) === "everyone";
           return <PageRow key={rule} name={t(name)} data-team-rule={rule}
             end={<Switch small checked={open} aria-label={t(name)} onClick={() => change(rule, open ? "admins" : "everyone")} />} />;
         })}
-      </div>}
+      </Opened>}
       <FailedLine failure={failure} className="my-2" />
     </div>
   );

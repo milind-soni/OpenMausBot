@@ -56,13 +56,15 @@ function Groups({ team }: { team: TeamPeople }) {
     <div ref={page} className="flex flex-col gap-8">
       <People team={team} bots={bots} members={members} usage={usage.usage} />
       <TeamSpending {...usage} />
-      {bots.length > 0 && <Bots team={team} bots={bots} members={members} />}
       <PageGroup>
+        {bots.length > 0 && <PauseAll />}
+        <TeamHistory people={team.people} />
         <MemberRules />
+        {bots.length > 0 && <EveryBotRow />}
         {website && <PageRow name={t("teamHome.website")} line={t("teamHome.website.line")} data-team-website="" onPress={() => void openExternalLink(website)}
           end={<ArrowUpRight size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary" />} />}
-        <TeamHistory people={team.people} />
       </PageGroup>
+      {bots.length > 0 && <Bots team={team} bots={bots} members={members} />}
     </div>
   );
 }
@@ -104,8 +106,6 @@ function Bots({ team, bots, members }: { team: TeamPeople; bots: readonly Bot[];
         {(bot) => <PageRow key={bot.id} data-team-bot={bot.id} face={<BotFace bot={bot} />} name={bot.name} title={bot.name}
           line={madeBy(bot)} end={isPausedHere(config, "bot", bot.id) ? t("pause.badge") : sharedWith(bot, members)} onPress={() => openTeamSheet({ kind: "share", botId: bot.id })} />}
       </Folded>
-      <EveryBotRow />
-      <PauseAll />
     </PageGroup>
   );
 }

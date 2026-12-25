@@ -1,9 +1,10 @@
-import { useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import { ChevronDown } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { reducedMotion } from "../MenuMotion";
 import { GROUP_LABEL, LIST_ROW, PAGE_SIDE, ROW_LINE, ROW_NAME } from "./look";
 
 type Data = Record<`data-${string}`, string | undefined>;
@@ -51,6 +52,13 @@ export function PageRow({ face, name, title, line, end, warn = false, onPress, e
 export function OpensRow({ name, open, onPress, ...data }: { name: string; open: boolean; onPress: () => void } & Data) {
   return <PageRow {...data} name={name} expanded={open} onPress={onPress}
     end={<ChevronDown size={16} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary transition-transform motion-reduce:transition-none", open && "rotate-180")} />} />;
+}
+
+/** What such a row opened. The page moves just far enough to show it, with the row still in view. */
+export function Opened({ children }: { children: ReactNode }) {
+  const part = useRef<HTMLDivElement>(null);
+  useEffect(() => { part.current?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" }); }, []);
+  return <div ref={part} className="mb-4 scroll-mb-4 scroll-mt-[60px]">{children}</div>;
 }
 
 /** Past `most` rows a list shows the first `shown` of them, and "N more", under the names or `flush` with the rows. */

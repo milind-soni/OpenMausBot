@@ -403,12 +403,17 @@ it("sends the limit alone when it is cleared, or when the server's own settings 
   expect(monthlyLimit({ env: { ...env, stops: true } }, 200)).toEqual({ server: { monthlyUsd: 200 } });
 });
 
-it("reads the history once it is opened", async () => {
-  server.answers["GET /api/admin-activity"] = { entries: [{ type: "admin", at: "2026-12-01T10:00:00Z", who: OLIVE.email, what: "bots", action: "bot.create", target: { kind: "bot", id: "inbox", name: "Inbox" } }] };
+it("reads the history once it is opened, and brings its lines into view when they are here", async () => {
+  let answer: (value: unknown) => void = () => {};
+  server.answers["GET /api/admin-activity"] = () => new Promise((resolve) => { answer = resolve; });
   await draw();
   expect(server.calls.some((call) => call.path === "/api/admin-activity")).toBe(false);
   await press("[data-team-history]");
+  expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+  await act(async () => answer({ entries: [{ type: "admin", at: "2026-12-01T10:00:00Z", who: OLIVE.email, what: "bots", action: "bot.create", target: { kind: "bot", id: "inbox", name: "Inbox" } }] }));
   expect(text("[data-team-history-line] span:first-child")).toEqual(["Olive made Inbox"]);
+  const [shown] = vi.mocked(Element.prototype.scrollIntoView).mock.contexts as Element[];
+  expect(shown!.contains(one("[data-team-history-line]"))).toBe(true);
 });
 
 it("goes to the part a link asked for once its numbers are in", async () => {
