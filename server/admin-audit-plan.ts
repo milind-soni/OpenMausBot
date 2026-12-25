@@ -38,6 +38,8 @@ export function adminAuditPlan(method: string, path: string, sharedComputers: bo
   let m = /^\/api\/bots\/([\w-]+)(?:\/(always-allow|model|profile))?$/.exec(path);
   if (m && method === (m[2] === "always-allow" ? "POST" : "PATCH")) plan.botId = m[1];
   if (m && !m[2] && method === "DELETE") plan.deletesBot = m[1];
+  m = /^\/api\/bots\/([\w-]+)\/tasks\/[\w-]+$/.exec(path);
+  if (m && method === "PATCH") plan.botId = m[1];
   m = /^\/api\/webhooks\/([\w-]+)(\/rotate)?$/.exec(path);
   if (m && ((m[2] && method === "POST") || (!m[2] && (method === "PATCH" || method === "DELETE")))) plan.webhookId = m[1];
   m = /^\/api\/auth\/sessions\/([\w-]+)$/.exec(path);

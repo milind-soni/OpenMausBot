@@ -812,15 +812,16 @@ Team](#just-me-and-team) is the earlier layout.
 An Owner's or Admin's list keeps to the bots that are for them: their own, the ones shared with them, the ones nobody
 owns and any they talk to. The **Team page** (account menu → *Team*) has everything:
 
-- *People*: each person's role or bots, and what they spent this month. Open one to give them a bot, write to them or
-  hand all their bots to somebody else, which leaves the person no right to them.
+- *People*, who spent most this month first: each person's role or bots, and what they spent. Open one to give them a
+  bot, write to them or hand all their bots to somebody else, which leaves the person no right to them.
 - *Spending*: *This month*, *Limit*, at which bots stop, and *Bots on their own* ([usage-caps.md](usage-caps.md)).
-- *Bots*: every bot but each person's own MausBot, with its owner and who can use it, then *Rules for every bot*, which
-  every bot follows, and *Pause all bots*.
+- *Pause all bots*.
+- *History*: who changed what, in plain sentences, a team app added or removed included.
 - *What members can do*: the three rules below.
+- *Rules for every bot*: a text every bot follows.
 - *More on the website*: billing, roles, removing a person, and the team's Slack and Microsoft Teams. *Invite people*
   opens the website too.
-- *History*: who changed what, in plain sentences, a team app added or removed included.
+- *Bots*: every bot but each person's own MausBot, with its owner and who can use it.
 
 ### The three rules for members
 

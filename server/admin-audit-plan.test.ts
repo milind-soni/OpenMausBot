@@ -8,6 +8,11 @@ it("records a deleted group chat, and not one whose title or people changed", ()
   expect(adminAuditPlan("DELETE", "/api/groups/launch/members", false)?.deletesRoom).toBeUndefined();
 });
 
+it("records a bot's model, which its settings save through a conversation", () => {
+  expect(adminAuditPlan("PATCH", "/api/bots/payroll/tasks/t-1", false)?.botId).toBe("payroll");
+  expect(adminAuditPlan("DELETE", "/api/bots/payroll/tasks/t-1", false)?.botId).toBeUndefined();
+});
+
 describe("a webhook an admin created", () => {
   it("is in the plan for both ways one is made", () => {
     expect(adminAuditPlan("POST", "/api/webhooks", false)?.createsWebhook).toBe(true);

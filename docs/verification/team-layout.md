@@ -112,8 +112,9 @@ answer with the synthetic Claude CLI's fixed words, so this shows the screens, n
 9. **Pausing.** As Rui put a *Teammate* in a group chat. As Ada open that bot's chat, click its name, and pause it
    in *Bot settings* → *More*. Rui's chat with it says so where the composer was, and so does the group chat when
    he calls the bot. *Resume* there brings it back.
-10. **Team page.** From the top: *People*, *Spending*, *Bots*, *What members can do*, *History*. As Ada open Rui and
-    hand all his bots to Marta: he can't edit them. *History* says who did it.
+10. **Team page.** From the top: *People*, who spent most first, *Spending*, *Pause all bots*, *History*, *What members
+    can do*, *Rules for every bot*, *More on the website*, *Bots*. As Ada open Rui and hand all his bots to Marta: he
+    can't edit them. *History* says who did it.
 11. **Automations and Team files.** Both are plain lists in the menu under your name, with no calendar or sizes.
 12. **Off and on.** Olive turns off *Simple team layout* in Settings → Features, and every open page changes. Turning
     on *Advanced mode* in Settings → General changes only the page it was turned on in.
