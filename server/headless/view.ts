@@ -85,7 +85,7 @@ export function columnsFor(rows: readonly (readonly Line[])[], width: number, sp
 const PROGRAMS = ["serve", "start", "setup", "pair", "devices", "service install", "browser install", "account login", "account logout", "account status"];
 const NAMES = [...COMMAND_NAMES, ...PROGRAMS].sort((a, b) => b.length - a.length).join("|");
 const VALUE = String.raw`(?:"[^"]*"|[^\s,;)"\x60]*[^\s,;.)"\x60])`;
-const COMMAND = new RegExp(String.raw`(\x60?)((?:npx )?openmausbot(?: help(?![\w-]))?(?: (?:${NAMES}|all)(?![\w-]))?(?: (?:--?[a-z][\w-]*(?:[ =](?!-)${VALUE})?|[A-Z][A-Z_]*…?|"[^"]*"))*)\1`, "g");
+const COMMAND = new RegExp(String.raw`(\x60?)((?:npx )?openmausbot(?: help(?![\w-]))?(?: (?:${NAMES}|all)(?![\w-]))?(?: (?:--?[a-z][\w-]*(?:[ =](?!-)${VALUE})?|[A-Z][A-Z_]*\u2026?|"[^"]*"))*)\1`, "g");
 
 /** A sentence, with the commands it names set apart so they are easy to find and copy. */
 export function prose(text: string, style?: Style): Line {
