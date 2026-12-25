@@ -1660,7 +1660,7 @@
 [data-reply-card] [data-table-card],
 [data-reply-card="tasks"] .chat-md > ul:has(> li.task-list-item),
 [data-reply-blocks] [data-files-card] {
-  border-radius: var(--radius-2xl);
+  border-radius: var(--chat-card-radius, var(--radius-2xl));
 }
 [data-reply-card="tasks"] .chat-md > ul:has(> li.task-list-item),
 [data-reply-blocks] [data-files-card] {
@@ -2786,6 +2786,10 @@ body {
 }
 [data-team-chat] {
   --chat-reply-pad: 8px 12px;
+  --chat-card-radius: 18px;
+}
+[data-team-chat] .chat-md li > :is(ul, ol) {
+  margin-top: 4px;
 }
 [data-team-chat] .glass-scroller-content.chat-column {
   min-height: 100%;
