@@ -13,6 +13,9 @@ const CONTEXT_REFUSALS: ReadonlySet<unknown> = new Set(["context_length_exceeded
 /** Strata's chat-completions refusal is a plain 400 whose counts live in the message text
  * ("request exceeds the context window: prompt (N tokens) leaves no room to answer in the context (M); …"). */
 const STRATA_CONTEXT_WINDOW = /request exceeds the context window/i;
+/** vLLM, OpenRouter and DeepSeek name the window only in the message of a generic 400. vLLM's "maximum context length is N
+ * tokens and your request has …" is about the max_tokens the person set instead. */
+const WINDOW_EXCEEDED = /\bmaximum context length is \d+ tokens\. However, (?:you requested|your prompt contains)\b/i;
 const STRATA_PROMPT_TOKENS = /prompt \((\d+) tokens\)/;
 const STRATA_CONTEXT_TOKENS = /in the context \((\d+)\)/;
 
@@ -36,6 +39,7 @@ export function refusesRequestSize(status: number, body: string): boolean {
   if (status !== 400) return false;
   const error = bodyError(body);
   if (error?.code === "context_length_exceeded" || CONTEXT_REFUSALS.has(error?.type)) return true;
+  if (WINDOW_EXCEEDED.test(bodyMessage(body))) return true;
   // Strata: same 400, but the type is the generic one and only the message names the window.
   return error?.type === "invalid_request_error" && STRATA_CONTEXT_WINDOW.test(bodyMessage(body));
 }
