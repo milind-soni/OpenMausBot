@@ -177,7 +177,7 @@ describe("slow e2e files on a pull request", () => {
 describe("a pull request's own Linux tests", () => {
   // test -> its module; the e2e test -> its module and the harness; the harness -> the server's entry -> everything.
   const edges: Record<string, string[]> = {
-    "server/feature.test.ts": ["server/feature.ts"],
+    "server/feature.test.ts": ["server/feature.ts", "server/testing/feature-fixture.ts"],
     "server/other.test.ts": ["server/other.ts"],
     "server/feature.ts": ["shared/wire.ts"],
     "server/flow.e2e.test.ts": ["server/flow-helper.ts", "scripts/control-omb.ts"],
@@ -216,13 +216,20 @@ describe("a pull request's own Linux tests", () => {
   });
 
   it("runs every file for what every e2e fixture or test setup loads, the server's entry included, but not for a language pack", () => {
-    for (const file of ["scripts/control-omb.ts", "server/config.ts", "server/index.ts", "src/testing/all-locales.ts"]) {
+    for (const file of ["scripts/control-omb.ts", "server/config.ts", "server/index.ts", "src/testing/all-locales.ts", "server/testing/build-server-bundle.ts"]) {
       expect(prAffectedTests([file], graph, tracked), file).toBeNull();
     }
     expect(affected(["src/locales/de.json"])).toEqual([]);
     expect(prAffectedChecks(["src/locales/de.json", "server/feature.ts"])).toEqual(["locale-tests"]);
     expect(prAffectedChecks(["src/locales/en.json"])).toEqual(["locale-tests", "web-tests"]);
     expect(prAffectedChecks(["server/feature.ts"])).toEqual([]);
+  });
+
+  it("runs every file for a test helper that no test imports, since a fixture names it in a string", () => {
+    expect(affected(["server/testing/feature-fixture.ts"])).toEqual(["server/feature.test.ts"]);
+    expect(affected(["server/testing/clock-hooks.mjs"])).toBeNull();
+    const real = importGraph(ROOT);
+    expect(real.closure(["server/testing/build-server-bundle.ts"])).toContain("scripts/bundle-server.mjs");
   });
 
   it("runs every file past its limit", () => {

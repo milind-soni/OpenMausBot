@@ -635,9 +635,10 @@ export const PR_DEFERRED_E2E = {
   "server/phone-shared-vm.e2e.test.ts": ["server/host/shared-vm-control.ts", "server/container-"],
 };
 
-/** What every e2e fixture loads to start servers and drive them, and every test's setup: a change there reaches every
- * e2e file alike, and the lighter ones a pull request still runs test it. */
-const E2E_HARNESS = ["scripts/control-omb.ts", "scripts/testing/cloud-send-fixture.ts", "scripts/testing/own-home-fixture.ts", ...TEST_SETUP];
+/** What every e2e fixture loads to start servers and drive them, what bundles the server they start, and every test's
+ * setup: a change there reaches every e2e file alike, and the lighter ones a pull request still runs test it. */
+const E2E_HARNESS = ["scripts/control-omb.ts", "scripts/testing/cloud-send-fixture.ts", "scripts/testing/own-home-fixture.ts",
+  "server/testing/build-server-bundle.ts", ...TEST_SETUP];
 
 /** The deferred e2e files a pull request leaves to main: each one whose own code `files` does not change. Its own code
  * is the test file itself; any file whose name starts with the test's (server/one-home.e2e.test.ts: electron/one-home-
@@ -687,6 +688,9 @@ export function prAffectedChecks(files) {
 /** Past this many files a pull request runs every Linux file: its own list would save little and fill the command line. */
 export const PR_AFFECTED_MAX_FILES = 400;
 
+/** Tests' own helpers. One that no test loads by an import is one a fixture names in a string (a clock hook, a fake CLI). */
+const TEST_HELPER = /^(?:server|src)\/testing\/.+\.[cm]?[jt]sx?$/;
+
 /** A test's own name without its test suffix and extension: `server/limit-reset.e2e.test.ts` is `limit-reset`. */
 const testStem = (test) => test.split("/").pop().replace(/(?:\.e2e)?\.test\.[cm]?[jt]sx?$/, "");
 const baseName = (file) => file.split("/").pop().replace(/\..*$/, "");
@@ -696,14 +700,19 @@ const baseName = (file) => file.split("/").pop().replace(/\..*$/, "");
  * its fixture starts not followed (server/index.ts loads nearly all of it); anything but code beside those; or a file
  * named for it (`limit-reset` for limit-reset.e2e.test.ts and limit-resets.ts, the name eight letters or more unless
  * it is the whole name). PR_CORE_TESTS run always, and EVAL_TESTS for the server they start too. Every file runs when
- * the change touches what every e2e fixture and every test's setup load (E2E_HARNESS) other than a language pack, or
- * when more than PR_AFFECTED_MAX_FILES would run. */
+ * the change touches what every e2e fixture and every test's setup load (E2E_HARNESS) other than a language pack, or a
+ * TEST_HELPER no test loads, or when more than PR_AFFECTED_MAX_FILES would run. */
 export function prAffectedTests(files, graph, trackedFiles) {
   const harness = new Set(graph.closure(E2E_HARNESS, { stop: SERVER_ENTRY }));
   const harnessFolders = new Set([...harness].map((file) => dirname(file)));
   const shared = (file) => !LOCALE_PACK.test(file) && (harness.has(file) || (!CODE.test(file) && harnessFolders.has(dirname(file))));
   if (files.some(shared)) return null;
   const tests = trackedFiles.filter((file) => VITEST_INCLUDE.test(file));
+  const helpers = files.filter((file) => TEST_HELPER.test(file) && !VITEST_INCLUDE.test(file));
+  if (helpers.length > 0) {
+    const loaded = new Set(graph.closure(tests, { stop: SERVER_ENTRY }));
+    if (helpers.some((file) => !loaded.has(file))) return null;
+  }
   const selected = tests.filter((test) => {
     if (PR_CORE_TESTS.includes(test)) return true;
     const stem = testStem(test);
