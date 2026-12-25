@@ -1,15 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { createBotFrames, takesFrame, WHOLE_KEPT_THREADS, type BotFrameForm } from "./bot-frames.ts";
+import { createBotFrames, WHOLE_KEPT_THREADS } from "./bot-frames.ts";
 
 interface Bot { id: string; mainThreadId?: string; tasks?: Array<{ threadId: string; title: string }> }
 
 function rig(wholeListeners: boolean) {
-  const sent: Array<{ payload: Record<string, unknown>; frames?: BotFrameForm }> = [];
+  /** One entry per number the stream hands out. `whole`: absent when every stream gets `payload`. */
+  const sent: Array<{ payload: Record<string, unknown>; whole?: Record<string, unknown> | null }> = [];
   const wired: Array<string[] | undefined> = [];
   const state = { wholeListeners, seq: 0 };
   const frames = createBotFrames<Bot>({
-    broadcast: (payload, options) => { state.seq += 1; sent.push({ payload, ...(options ? { frames: options.frames } : {}) }); },
+    broadcast: (payload, options) => { state.seq += 1; sent.push({ payload, ...options }); },
     wire: (bot, onlyThreadIds) => {
       wired.push(onlyThreadIds && [...onlyThreadIds]);
       return { id: bot.id, name: "Maus", ...(bot.mainThreadId ? { mainThreadId: bot.mainThreadId } : {}), tasks: (bot.tasks ?? []).filter((task) => onlyThreadIds === undefined || onlyThreadIds.has(task.threadId)) };
@@ -26,16 +27,16 @@ describe("bot frames", () => {
   it("sends one thread's change as the bot with that thread alone, and builds no whole bot when nobody takes one", () => {
     const { frames, sent, wired } = rig(false);
     frames.send(bot, "t2");
-    expect(sent).toEqual([{ frames: "thread", payload: { kind: "bot", tasksPartial: true, bot: { id: "b1", name: "Maus", tasks: [{ threadId: "t2", title: "Two" }] } } }]);
+    expect(sent).toEqual([{ whole: null, payload: { kind: "bot", tasksPartial: true, bot: { id: "b1", name: "Maus", tasks: [{ threadId: "t2", title: "Two" }] } } }]);
     expect(wired).toEqual([["t2"]]);
   });
 
   it("also sends the whole bot, unmarked, while a stream that takes only whole frames is open", () => {
     const { frames, sent } = rig(true);
     frames.send(bot, "t2", { messages: [] });
-    expect(sent.map((frame) => frame.frames)).toEqual(["thread", "whole"]);
+    expect(sent, "both under one number").toHaveLength(1);
     expect(sent[0]!.payload).toMatchObject({ tasksPartial: true, bot: { messages: [] } });
-    expect(sent[1]!.payload).toEqual({ kind: "bot", bot: { id: "b1", name: "Maus", tasks: bot.tasks, messages: [] } });
+    expect(sent[0]!.whole).toEqual({ kind: "bot", bot: { id: "b1", name: "Maus", tasks: bot.tasks, messages: [] } });
   });
 
   it("sends the whole bot to every stream when the change names no thread, or one the bot does not have", () => {
@@ -43,7 +44,7 @@ describe("bot frames", () => {
     frames.send(bot);
     frames.send(bot, "gone");
     frames.send({ id: "b2" }, "t1");
-    expect(sent.map((frame) => frame.frames)).toEqual([undefined, undefined, undefined]);
+    expect(sent.map((frame) => frame.whole)).toEqual([undefined, undefined, undefined]);
     expect(sent.every((frame) => !("tasksPartial" in frame.payload))).toBe(true);
     expect((sent[0]!.payload.bot as Bot).tasks).toHaveLength(3);
   });
@@ -52,8 +53,7 @@ describe("bot frames", () => {
     const { frames, sent } = rig(false);
     frames.send(bot, []);
     frames.send(bot, ["t3", "t1"]);
-    const partial = sent.filter((frame) => frame.frames === "thread").map((frame) => frame.payload);
-    expect(partial).toEqual([
+    expect(sent.map((frame) => frame.payload)).toEqual([
       { kind: "bot", tasksPartial: true, bot: { id: "b1", name: "Maus", tasks: [] } },
       { kind: "bot", tasksPartial: true, bot: { id: "b1", name: "Maus", tasks: [bot.tasks![0], bot.tasks![2]] } },
     ]);
@@ -67,7 +67,7 @@ describe("bot frames", () => {
 
   it("carries the main thread and the one before it when it moved, since each shows under another title", () => {
     const { frames, sent } = rig(false);
-    const carried = () => (sent.filter((frame) => frame.frames !== "whole").at(-1)!.payload.bot as Bot).tasks!.map((task) => task.threadId);
+    const carried = () => (sent.at(-1)!.payload.bot as Bot).tasks!.map((task) => task.threadId);
     frames.send({ ...bot, mainThreadId: "t1" });
     frames.send({ ...bot, mainThreadId: "t1" }, []);
     expect(carried()).toEqual([]);
@@ -80,24 +80,16 @@ describe("bot frames", () => {
   it("keeps a small bot's whole frame for a stream that comes back, and builds none for a large bot nobody takes whole", () => {
     const { frames, sent, state } = rig(false);
     frames.send(bot, ["t1"]);
-    expect(sent.map((frame) => frame.frames)).toEqual(["thread", "whole"]);
+    expect(sent.map((frame) => frame.whole)).toEqual([{ kind: "bot", bot: { id: "b1", name: "Maus", tasks: bot.tasks } }]);
     expect(frames.resumable(0, false)).toBe(true);
     const large: Bot = { id: "b2", tasks: Array.from({ length: WHOLE_KEPT_THREADS + 1 }, (_, n) => ({ threadId: `t${n}`, title: "One" })) };
     frames.send(large, ["t1"]);
-    expect(sent.map((frame) => frame.frames)).toEqual(["thread", "whole", "thread"]);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.whole).toBeNull();
     expect(frames.resumable(state.seq - 1, false)).toBe(false);
     state.wholeListeners = true;
     frames.send(large, ["t1"]);
-    expect(sent.at(-1)).toMatchObject({ frames: "whole", payload: { bot: { tasks: large.tasks } } });
-  });
-
-  it("gives each stream exactly one form of a thread's change", () => {
-    for (const form of ["thread", "whole"] as const) {
-      expect(takesFrame(true, form)).toBe(form === "thread");
-      expect(takesFrame(false, form)).toBe(form === "whole");
-    }
-    expect(takesFrame(true, undefined)).toBe(true);
-    expect(takesFrame(false, undefined)).toBe(true);
+    expect(sent.at(-1)).toMatchObject({ whole: { bot: { tasks: large.tasks } } });
   });
 
   it("does not let a whole-frame stream resume across a whole frame that was never built", () => {

@@ -1,15 +1,17 @@
-import type { BotFrameForm } from "./bot-frames.ts";
-
-export interface ReplayFrame {
-  seq: number;
-  kind: string;
+/** What a frame says, and how it is written for an admin's stream and for any other. */
+export interface FrameBody {
   json: string | null;
   clientJson: string | null;
   payload: Record<string, unknown> | null;
+}
+
+export interface ReplayFrame extends FrameBody {
+  seq: number;
+  kind: string;
   /** Only this person's streams get it (a Team Cloud's room as they read it). */
   person?: string;
-  /** Only streams that take this form of bot frame get it. */
-  frames?: BotFrameForm;
+  /** The same change for streams that take only whole bots, which are not sent the body above; null when it was not built. */
+  whole?: FrameBody | null;
 }
 
 export const REPLAY_MAX_FRAMES = 500;
@@ -17,10 +19,10 @@ export const REPLAY_MAX_FRAMES = 500;
 export const REPLAY_MAX_CHARS = 8_000_000;
 
 /** A frame's payload is kept beside its serialization and costs about as much again. */
-function retainedChars(entry: ReplayFrame): number {
+function retainedChars(entry: FrameBody & Pick<ReplayFrame, "whole">): number {
   const chars = entry.json?.length ?? 0;
   const clientChars = entry.clientJson !== entry.json ? entry.clientJson?.length ?? 0 : 0;
-  return chars + clientChars + (entry.payload ? chars : 0);
+  return chars + clientChars + (entry.payload ? chars : 0) + (entry.whole ? retainedChars(entry.whole) : 0);
 }
 
 /** Kinds that mean something only live: the buffer keeps their sequence slot, so resume-gap detection still works, and

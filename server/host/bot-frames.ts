@@ -1,13 +1,9 @@
-/** Which streams a bot frame goes to: those that said they take frames carrying only the changed threads, or the rest. */
-export type BotFrameForm = "thread" | "whole";
-
-export const takesFrame = (threadFrames: boolean, form: BotFrameForm | undefined): boolean =>
-  form === undefined || (form === "thread") === threadFrames;
-
 interface WiredBot { mainThreadId?: string | undefined }
 
 export interface BotFramesDeps<Bot> {
-  broadcast(payload: Record<string, unknown>, options?: { frames: BotFrameForm }): void;
+  /** One numbered event. With `whole`, streams that take thread frames get `payload` and the rest get `whole`, or
+   * nothing when it is null. */
+  broadcast(payload: Record<string, unknown>, options?: { whole: Record<string, unknown> | null }): void;
   /** The bot as clients see it; with `onlyThreadIds`, carrying those threads alone. */
   wire(bot: Bot, onlyThreadIds?: ReadonlySet<string>): WiredBot;
   /** Whether a stream is open that takes only whole frames. */
@@ -46,10 +42,12 @@ export function createBotFrames<Bot extends { id: string; tasks?: ReadonlyArray<
         deps.broadcast({ kind: "bot", bot: { ...wired, ...extra } });
         return;
       }
-      deps.broadcast({ kind: "bot", bot: { ...wirePartial(bot, threadIds), ...extra }, tasksPartial: true }, { frames: "thread" });
+      const partial = { kind: "bot", bot: { ...wirePartial(bot, threadIds), ...extra }, tasksPartial: true };
       const keepsWhole = typeof changed !== "string" && bot.tasks.length <= WHOLE_KEPT_THREADS;
-      if (keepsWhole || deps.wholeListeners()) deps.broadcast({ kind: "bot", bot: { ...deps.wire(bot), ...extra } }, { frames: "whole" });
-      else wholeSkippedAt = deps.lastSeq();
+      const whole = keepsWhole || deps.wholeListeners() ? { kind: "bot", bot: { ...deps.wire(bot), ...extra } } : null;
+      // Both forms under one number: a second would take another of the replay buffer's places for the same change.
+      deps.broadcast(partial, { whole });
+      if (!whole) wholeSkippedAt = deps.lastSeq();
     },
     /** A stream that takes only whole frames cannot resume across one that was never built: it loads everything again. */
     resumable: (since: number, threadFrames: boolean): boolean => threadFrames || wholeSkippedAt <= since,

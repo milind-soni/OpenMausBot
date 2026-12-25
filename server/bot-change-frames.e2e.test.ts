@@ -106,6 +106,22 @@ it("sends only the conversations a change touched, and every app ends with the b
         expect(shownBy(framesOf(back), before).tasks, `an app that comes back, ${query || "whole bots"}`).toEqual((await held()).tasks);
       } finally { back.close(); }
     }
+
+    // One number per change whichever form a stream takes, so neither form shortens how far back a stream can resume.
+    const numbers = (stream: { frames: any[] }) => stream.frames.flatMap((frame) => frame.seq === undefined ? [] : [frame.seq as number]);
+    expect(numbers(partial)).toEqual(numbers(whole));
+    const live = numbers(partial), [id, from] = cursor.split(":") as [string, string];
+    expect(live, "none used up without a frame").toEqual(live.map((_, at) => live[0]! + at));
+    const missed = live.filter((seq) => seq > Number(from));
+    expect(missed.length).toBeGreaterThan(3);
+    for (const query of ["?frames=thread", ""]) for (const seen of [Number(from), ...missed.slice(0, -1)]) {
+      const back = await openSse(`${url}/api/events${query}`, { origin: url, "last-event-id": `${id}:${seen}` });
+      try {
+        expect(await back.until((frame) => frame.kind === "hello")).toMatchObject({ resumed: true });
+        await back.until((frame) => frame.seq === live.at(-1));
+        expect(numbers(back), `after ${seen}, ${query || "whole bots"}`).toEqual(live.filter((seq) => seq > seen));
+      } finally { back.close(); }
+    }
   } finally {
     partial.close();
     whole.close();

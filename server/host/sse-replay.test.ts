@@ -30,6 +30,14 @@ describe("ReplayBuffer", () => {
     expect(seqs(buffer)).toEqual([4]);
   });
 
+  it("keeps a bot's two forms in one place, both counted in its size", () => {
+    const both = (seq: number): ReplayFrame => ({ ...frame(seq), whole: { ...frame(seq, 200) } });
+    const byCount = new ReplayBuffer(3, 1_000_000), bySize = new ReplayBuffer(500, 1_000);
+    for (let seq = 1; seq <= 5; seq++) { byCount.push(both(seq)); bySize.push(both(seq)); }
+    expect(seqs(byCount)).toEqual([3, 4, 5]);
+    expect(seqs(bySize)).toEqual([4, 5]);
+  });
+
   it("keeps the newest frame even when it alone is over the size", () => {
     const buffer = new ReplayBuffer(500, 1_000);
     buffer.push(frame(1));
