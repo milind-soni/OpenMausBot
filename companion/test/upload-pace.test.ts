@@ -53,7 +53,7 @@ const WAYS_IN: Record<string, () => Promise<Duplex>> = {
     await listen(server, endpoint.socketPath);
     const gateway = createCompanionOriginGateway({ target: endpoint, originPort: 0, uploadPace: PACE });
     closing.push(() => void gateway.close());
-    return connect(((await gateway.start()) as AddressInfo).port, "127.0.0.1");
+    return connect((await gateway.start()).port, "127.0.0.1");
   },
   "an encrypted stream": async () => {
     const origin = createE2EOrigin(await companion("lan"), () => {}, { headersMs: 30_000, requestMs: PACE.windowMs, requestBytes: PACE.bytes });
