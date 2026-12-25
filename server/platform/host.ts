@@ -73,9 +73,9 @@ export function createPlatformHost(deps: PlatformDeps) {
   let storage: Journal | undefined;
   let closed = false;
   const watcherCounts = new Map<string, number>();
-  const watchers = new Set<(installation?: string, run?: Run) => void>();
-  function notify(installation: string, run?: Run) {
-    for (const wake of watchers) wake(installation, run);
+  const watchers = new Set<(installation?: string, changed?: Scope) => void>();
+  function notify(installation: string, changed?: Scope) {
+    for (const wake of watchers) wake(installation, changed);
   }
   // A request still in flight when the host closes must not reopen the journal and hold the workspace's files.
   const journal = () => {
@@ -150,15 +150,30 @@ export function createPlatformHost(deps: PlatformDeps) {
         res.off("close", done);
         resolve();
       }
-      function wake(id?: string, run?: Run) {
+      function wake(id?: string, changed?: Scope) {
         if (id && installation !== id) return;
-        if (scope && run && (scope.subject !== run.subject || scope.resource !== run.resource)) return;
+        if (scope && changed && (scope.subject !== changed.subject || scope.resource !== changed.resource)) return;
         done();
       }
       const timer = setTimeout(done, ms);
       watchers.add(wake);
       res.once("close", done);
     });
+  }
+
+  /** Wakes only who follows this message's run, here or at the bot that handed it over. Its thread stays busy a moment after
+   * the turn, and the run reads as running until then: looks again until it doesn't. */
+  function wakeFollowers(bot: string, messageId: string, again = 20) {
+    const platform = manager.platform(bot);
+    if (closed || !platform) return;
+    try {
+      for (const id of [platform.id, ...journal().senders(platform.id)]) {
+        const entry = journal().active(id).find(entry => entry.messageId === messageId);
+        if (!entry) continue;
+        if (!dispatching.has(entry.run.id) && deps.inspect(bot, entry.thread!, messageId).status !== "running") notify(id, entry.run);
+        else setTimeout(wakeFollowers, again, bot, messageId, Math.min(again * 2, 1_000)).unref();
+      }
+    } catch { console.error("Could not tell who follows a platform message that it ended"); }
   }
 
   /** Keys, sessions and new work stop; the journal and the tenant's place stay, and the same keys work after `resume`. */
@@ -354,8 +369,8 @@ export function createPlatformHost(deps: PlatformDeps) {
         for (const [id, grant] of sessions) if (grant.installation === installation && grant.id === revoke[1]) {
           sessions.delete(id);
           waiting.endSession(grant.id);
+          notify(installation, grant);
         }
-        notify(installation);
         send({ revoked: true });
       } else if (!post && path === "/work") {
         permit();
@@ -510,13 +525,7 @@ export function createPlatformHost(deps: PlatformDeps) {
       if (!closed && (storage || existsSync(join(deps.home, "platform-v1", "runs.db")))) journal().remove(bot);
     },
     turnEnded: waiting.turnEnded,
-    changed(bot: string) {
-      const platform = manager.platform(bot);
-      if (platform) {
-        notify(platform.id);
-        if (watchers.size && storage) for (const id of storage.senders(platform.id)) notify(id);
-      }
-    },
+    messageEnded: (bot: string, messageId: string) => wakeFollowers(bot, messageId),
     close() {
       closed = true;
       waiting.close();
