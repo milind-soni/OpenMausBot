@@ -1,0 +1,150 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowUpRight, Check, ChevronDown, Plus } from "lucide-react";
+
+import { atLeast, type BotAccessLevel, type GrantedLevel } from "../../../shared/bot-access";
+import { openExternalLink, teamAdminPage } from "@/lib/app-links";
+import { cn } from "@/lib/cn";
+import { t } from "@/lib/i18n";
+import { api, type Bot } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { ownerChanged, type TeamPeople, type TeamPerson } from "@/state/team-people";
+import { BotAvatar } from "../Avatar";
+import { accessOfBot, saveAccess, withPerson } from "../bot-access/access";
+import { choiceItem, SHEET_ROW } from "../bot-access/ShareControls";
+import { useBotSharing } from "../bot-access/use-bot-sharing";
+import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
+import { PersonFace } from "../TeamOwner";
+import { ROW_LINE, ROW_NAME } from "./look";
+import { Sheet } from "./Sheet";
+import { inOrder, reachOf, sharedWith, teamBots, type DepartmentMembers, type Reach } from "./team-page-data";
+import { FailedLine, failureOf, type Failure } from "./TeamPageRow";
+
+const LEVEL = { none: "share.level.none", view: "share.level.view", chat: "share.level.chat", edit: "share.level.edit" } as const;
+const END = "h-8 shrink-0 items-center gap-1 rounded-full ps-3 text-[15px] leading-5 text-ink-secondary touch:h-10";
+const ACTION = `${SHEET_ROW} w-full rounded-xl pe-[9px] text-[15px] leading-5 text-ink outline-none hover:bg-ink/[0.045] focus-visible:outline-2 focus-visible:outline-focus`;
+
+/** Face and mascot weigh the same, and their texts start on one line. */
+const BotFace = ({ bot }: { bot: Bot }) => <span className="-m-[3px] flex shrink-0"><BotAvatar bot={bot} size={42} /></span>;
+
+/** One person of the team: the bots they can use, and what an admin can do about them here. */
+export function TeamPersonSheet({ person, team, onClose }: { person: TeamPerson; team: TeamPeople; onClose: () => void }) {
+  const dispatch = useStoreDispatch();
+  const place = useStoreSelector((state) => state.config?.team);
+  const allBots = useStoreSelector((state) => state.bots), members = useStoreSelector((state) => state.departmentMeta.members);
+  const [handing, setHanding] = useState(false);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const bots = teamBots(allBots), admin = person.role !== "member", you = person.email === team.me?.email;
+  const reached = bots.map((bot) => ({ bot, reach: reachOf(bot, person.email, members) }));
+  const owned = reached.filter(({ reach }) => reach.owner).map(({ bot }) => bot);
+  const shown = admin ? [] : [...reached.filter(({ reach }) => reach.owner), ...reached.filter(({ reach }) => !reach.owner && reach.level !== "none")];
+  const addable = admin ? [] : reached.filter(({ reach }) => reach.level === "none").map(({ bot }) => bot);
+
+  // What had the focus may have left with its row.
+  useEffect(() => { if (document.activeElement === document.body) body.current?.closest<HTMLElement>('[role="dialog"]')?.focus(); });
+
+  if (handing) return <HandOver person={person} bots={owned} team={team} onBack={() => setHanding(false)} onClose={onClose} />;
+
+  const add = (bot: Bot) => {
+    setFailure(null);
+    void saveAccess(bot.id, withPerson(accessOfBot(bot), person.email, "chat")).then((saved) => dispatch({ type: "botPatched", bot: saved }), (cause) => setFailure(failureOf(cause, t("share.failed"), () => add(bot))));
+  };
+  const website = teamAdminPage(place), owner = team.me?.role === "owner";
+  const remove = website && !you && (owner || !admin) ? `${website}/people` : null;
+  return (
+    <Sheet title={person.name} onClose={onClose} data={{ "data-team-person-sheet": person.email }}>
+      <div ref={body} className="flex flex-col">
+        <p className="-mt-4 mb-5 truncate text-center text-[14px] leading-5 text-ink-tertiary">{person.email}</p>
+        {admin && <p className="px-[9px] text-[15px] leading-[22px] text-ink-secondary">{t("teamHome.person.admin")}</p>}
+        {!admin && (
+          <ul aria-label={t("teamHome.bots")} className="flex flex-col">
+            {shown.map(({ bot }) => <PersonBot key={bot.id} bot={bot} person={person} members={members} teamName={place?.name ?? ""} />)}
+          </ul>
+        )}
+        {!admin && !shown.length && <p className="px-[9px] pb-2 text-[14px] leading-5 text-ink-tertiary">{t("teamHome.person.noBots")}</p>}
+        {addable.length > 0 && (
+          <SidebarPopoverMenu ariaLabel={t("teamHome.person.add")} align="end" triggerClassName={cn(ACTION, "aria-expanded:bg-ink/[0.045]")}
+            items={addable.map((bot) => ({ key: bot.id, label: bot.name, onSelect: () => add(bot) }))}
+            renderTrigger={() => <><span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-ink/[0.06] text-ink-secondary"><Plus size={16} /></span>{t("teamHome.person.add")}</>} />
+        )}
+        <FailedLine failure={failure} className="mt-2" />
+        {(!you || owned.length > 0) && <div className="mt-5 flex flex-col">
+          {!you && team.directMessages && <Action name={t("teamHome.person.message")} data-team-person-message="" onPress={() => { onClose(); dispatch({ type: "showDirect", peer: person.email }); }} />}
+          {owned.length > 0 && team.people.length > 1 && <Action name={t(owned.length === 1 ? "teamHome.person.handOverOne" : "teamHome.person.handOver", { count: owned.length })} data-team-person-hand="" onPress={() => setHanding(true)} />}
+          {remove && <Action name={t(owner ? "teamHome.person.role" : "teamHome.person.remove", { team: place?.name ?? "" })} data-team-person-website="" onPress={() => void openExternalLink(remove)}
+            end={<ArrowUpRight size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary" />} />}
+        </div>}
+      </div>
+    </Sheet>
+  );
+}
+
+function Action({ name, end, onPress, ...data }: { name: string; end?: ReactNode; onPress: () => void } & Record<`data-${string}`, string>) {
+  return <button type="button" {...data} onClick={onPress} className={cn(ACTION, "h-11")}><span className="min-w-0 flex-1 truncate">{name}</span>{end}</button>;
+}
+
+function PersonBot({ bot, person, members, teamName }: { bot: Bot; person: TeamPerson; members: DepartmentMembers; teamName: string }) {
+  const { access, failure, setPerson } = useBotSharing(bot, true);
+  const reach = reachOf({ ...bot, access }, person.email, members);
+  if (reach.level === "none" && !failure) return null;
+  return (
+    <li data-team-person-bot={bot.id} className="flex flex-col">
+      <div className={SHEET_ROW}>
+        <BotFace bot={bot} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span dir="auto" title={bot.name} className={ROW_NAME}>{bot.name}</span>
+          <span className={ROW_LINE}>{reach.owner ? sharedWith({ ...bot, access }, members) : reach.department ?? (reach.inherited !== "none" ? t("teamSettings.everyone", { team: teamName }) : t("teamHome.person.byName"))}</span>
+        </span>
+        <Level bot={bot} reach={reach} choose={(level) => setPerson(person.email, level)} />
+      </div>
+      <FailedLine failure={failure} className="pb-2" />
+    </li>
+  );
+}
+
+/** What they have by name can change; what everyone or a department gives them can only be added to. */
+function Level({ bot, reach: { level, inherited, owner }, choose }: { bot: Bot; reach: Reach; choose: (level: GrantedLevel | null) => void }) {
+  if (owner || inherited === "edit") return <span className={cn("flex pe-[27px]", END)}>{t(owner ? "lookedAfter.owner" : LEVEL.edit)}</span>;
+  const offered: BotAccessLevel[] = (["view", "chat", "edit"] as const).filter((one) => atLeast(one, inherited) && (one !== "view" || level === "view" || inherited === "view"));
+  const items: SidebarMenuItem[] = [
+    ...offered.map((one) => choiceItem(one, t(LEVEL[one]), one === level, () => { if (one !== level) choose(one === inherited ? null : one as GrantedLevel); })),
+    ...(inherited === "none" ? [choiceItem("remove", t("share.remove"), false, () => choose(null), { checked: undefined, separatorBefore: true })] : []),
+  ];
+  return (
+    <SidebarPopoverMenu items={items} ariaLabel={t("botAccess.personMenu", { name: bot.name })} triggerLabel={`${bot.name}, ${t(LEVEL[level])}`} align="end" width={200}
+      triggerClassName={cn("flex pe-[9px] hover:bg-ink/[0.06] hover:text-ink aria-expanded:bg-ink/[0.06] aria-expanded:text-ink", END)}
+      renderTrigger={() => <>{t(LEVEL[level])}<ChevronDown size={14} aria-hidden="true" className="shrink-0 text-ink-tertiary" /></>} />
+  );
+}
+
+function HandOver({ person, bots, team, onBack, onClose }: { person: TeamPerson; bots: Bot[]; team: TeamPeople; onBack: () => void; onClose: () => void }) {
+  const dispatch = useStoreDispatch();
+  const [to, setTo] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const give = () => {
+    if (!to || saving) return;
+    setSaving(true);
+    setFailure(null);
+    void api<{ bots: Bot[] }>("/api/team/reports-to", { method: "PUT", body: JSON.stringify({ botIds: bots.map((bot) => bot.id), email: to }) }).then((answer) => {
+      for (const bot of answer.bots) dispatch({ type: "botPatched", bot });
+      ownerChanged();
+      onClose();
+    }, (cause) => { setSaving(false); setFailure(failureOf(cause, t("share.failed"), give)); });
+  };
+  return (
+    <Sheet title={t("teamHome.handOver.title", { name: person.name })} onClose={onBack} action={{ label: t("teamHome.handOver.action"), onPress: give, disabled: !to || saving || !bots.length }} data={{ "data-team-hand-over": person.email }}>
+      <p dir="auto" className="mb-4 px-[9px] text-[14px] leading-5 text-ink-tertiary">{bots.map((bot) => bot.name).join(", ")}</p>
+      <div role="radiogroup" aria-label={t("teamHome.handOver.to")} className="settings-scroll flex max-h-[min(360px,48vh)] flex-col overflow-y-auto overscroll-contain">
+        {inOrder(team.people).filter((one) => one.email !== person.email).map((one) => (
+          <button key={one.email} type="button" role="radio" aria-checked={to === one.email} data-team-heir={one.email} onClick={() => setTo(one.email)} className={cn(ACTION, to === one.email && "bg-ink/[0.045]")}>
+            <PersonFace person={one} size={36} />
+            <span className="min-w-0 flex-1 truncate">{one.name}</span>
+            {to === one.email && <Check size={16} aria-hidden="true" className="shrink-0" />}
+          </button>
+        ))}
+      </div>
+      <FailedLine failure={failure} className="mt-3" />
+    </Sheet>
+  );
+}
