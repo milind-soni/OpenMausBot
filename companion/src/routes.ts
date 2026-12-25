@@ -133,6 +133,19 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/sidebar-sections$/ },
   // Display order only; the harness accepts just the departments the device can see.
   { method: "PUT", path: /^\/api\/sidebar-sections\/order$/ },
+  // A department's people, colour, defaults for new bots and the workspace's coordination, as the desktop's Team map sets
+  // them: each through the handler's own schema, and new bots still pass a paired device's bot guard.
+  { method: "GET", path: /^\/api\/sidebar-sections\/meta$/ },
+  { method: "PUT", path: /^\/api\/sidebar-sections\/(?:members|defaults|color|coordination)$/ },
+  // Deleting a department keeps its bots; the handler refuses it while a computer is assigned to it.
+  { method: "DELETE", path: /^\/api\/sidebar-sections$/ },
+  // The brief every bot of a department reads: text only, capped by the handler.
+  { method: "GET", path: /^\/api\/section-context$/ },
+  { method: "PUT", path: /^\/api\/section-context$/ },
+  // Whether bots' notes for the department wait for approval: one switch.
+  { method: "PUT", path: /^\/api\/team-memory\/review$/ },
+  // Opens (or makes) a department's room with that department's bots; the handler refuses a department the device cannot see.
+  { method: "POST", path: /^\/api\/groups\/default$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/messages$/ },
   // Next-message suggestions for a conversation the caller reads and may write in, and whether they are on
   // (routes/suggested-reply.ts).
