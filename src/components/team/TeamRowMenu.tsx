@@ -56,7 +56,7 @@ export function TeamRowMenu({ target, lastBot, onArchive, onDelete, onClose }: {
   ];
   const forGroup = (group: Group): Array<Item | false> => [
     { label: t("sidebar.menu.settings"), icon: <Settings size={16} />, onSelect: () => { dispatch({ type: "select", id: group.id }); openRoomPanel(group.id); } },
-    team?.admin === true && !group.defaultKind && { label: t("sidebar.room.deleteChannel"), icon: <Trash2 size={16} />, danger: true, onSelect: () => onDelete({ group }) },
+    (team?.admin === true || group.youManage === true) && !group.defaultKind && { label: t("sidebar.room.deleteChannel"), icon: <Trash2 size={16} />, danger: true, onSelect: () => onDelete({ group }) },
   ];
   const items = ("bot" in target ? forBot(target.bot) : forGroup(target.group)).filter((item): item is Item => item !== false);
   if (!items.length) return null;

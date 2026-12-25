@@ -125,12 +125,12 @@ function WhoAnswers({ group, members }: { group: Group; members: Bot[] }) {
 }
 
 /** A group chat's own panel: what it is called and for, the bots in it, who answers and who can read it. The server takes
- * changes to a group from admins only, so anybody else sees it as it is. */
+ * changes to a group from admins and from whoever made it, so anybody else sees it as it is. */
 export function TeamGroupPanel({ group, overlay = false }: { group: Group; overlay?: boolean }) {
   const dispatch = useStoreDispatch();
   const team = useStoreSelector((state) => state.config?.team?.name) ?? "";
   const members = useStoreSelector((state) => group.memberIds.flatMap((id) => state.bots.find((bot) => bot.id === id) ?? []), sameItems);
-  const title = useGroupTitle(group), admin = useTeamPeople()?.admin === true, given = Boolean(group.defaultKind), edits = admin && !given;
+  const title = useGroupTitle(group), manages = useTeamPeople()?.admin === true || group.youManage === true, edits = manages && !group.defaultKind;
   const [deleting, setDeleting] = useState(false);
   const panel = useRef<HTMLElement>(null);
   useSidePanelLeave(panel);
@@ -171,7 +171,7 @@ export function TeamGroupPanel({ group, overlay = false }: { group: Group; overl
         </div>
         <div className="mt-6 flex flex-col gap-6">
           {members.length > 0 && <Bots group={group} members={members} edits={edits} />}
-          {admin && members.length > 0 && <WhoAnswers group={group} members={members} />}
+          {manages && members.length > 0 && <WhoAnswers group={group} members={members} />}
           <p data-group-readers="" className="px-[9px] text-pretty text-[13px] leading-5 text-ink-tertiary">{readers}</p>
         </div>
       </div>
