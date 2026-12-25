@@ -1,4 +1,4 @@
-// With OMB_TEST_SERVER_BUNDLE=1 (CI's shards), a server a test starts is the bundle the app ships, not server/index.ts:
+// With OMB_TEST_SERVER_BUNDLE=1 (CI's shards), a server a test starts is bundled as the app's is, not server/index.ts:
 // loading about a thousand source files was half the processor time of every start, and of every helper process a turn
 // starts, on a runner with a test file on each core. Without it, a local run keeps the sources, so a stack trace names them.
 import childProcess, { type SpawnOptions } from "node:child_process";
@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 
 const REPOSITORY = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SOURCE = join(REPOSITORY, "server", "index.ts");
-const BUNDLE = join(REPOSITORY, "dist-server", "index.js");
+/** Built by build-server-bundle.ts, in a folder nothing packages. */
+export const TEST_BUNDLE = join(REPOSITORY, "dist-server-tests", "index.js");
 
 export const testServersFromBundle = () => process.env.OMB_TEST_SERVER_BUNDLE === "1";
 
@@ -39,7 +40,7 @@ export function bundledServerArgs(args: readonly string[], nodeOptions = ""): re
   const entry = args.indexOf(SOURCE);
   if (entry === -1) return args;
   const preludes = [...preludesOf(args.slice(0, entry)), ...preludesOf(nodeOptions.split(/\s+/))];
-  return preludes.some(needsSources) ? args : args.with(entry, BUNDLE);
+  return preludes.some(needsSources) ? args : args.with(entry, TEST_BUNDLE);
 }
 
 export function startTestServersFromBundle(): void {

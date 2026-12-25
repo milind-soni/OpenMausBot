@@ -7,11 +7,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { removeTempDir } from "./cleanup.ts";
-import { bundledServerArgs } from "./server-bundle.ts";
+import { bundledServerArgs, TEST_BUNDLE } from "./server-bundle.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SOURCE = join(ROOT, "server", "index.ts");
-const BUNDLE = join(ROOT, "dist-server", "index.js");
 
 describe("the server a test starts from the bundle", () => {
   const dir = mkdtempSync(join(tmpdir(), "omb-server-bundle-"));
@@ -24,7 +23,7 @@ describe("the server a test starts from the bundle", () => {
   it("replaces the entry point and leaves every other argument", () => {
     const quiet = prelude("quiet.mjs", "globalThis.ready = true;");
     expect(bundledServerArgs(["--experimental-strip-types", "--import", quiet, SOURCE, "--port", "0"]))
-      .toEqual(["--experimental-strip-types", "--import", quiet, BUNDLE, "--port", "0"]);
+      .toEqual(["--experimental-strip-types", "--import", quiet, TEST_BUNDLE, "--port", "0"]);
   });
 
   const clock = prelude("clock.mjs", 'import { registerHooks } from "node:module";');
@@ -40,7 +39,7 @@ describe("the server a test starts from the bundle", () => {
   it("reads the preludes in NODE_OPTIONS too", () => {
     expect(bundledServerArgs([SOURCE], `--max-old-space-size=900 --import=${inline}`)).toEqual([SOURCE]);
     expect(bundledServerArgs([SOURCE], `--import ${clock}`)).toEqual([SOURCE]);
-    expect(bundledServerArgs([SOURCE], "--max-old-space-size=900")).toEqual([BUNDLE]);
+    expect(bundledServerArgs([SOURCE], "--max-old-space-size=900")).toEqual([TEST_BUNDLE]);
   });
 
   it("leaves a process that is not the server alone", () => {

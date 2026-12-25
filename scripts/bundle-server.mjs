@@ -10,7 +10,8 @@ import { serverLocalePlugin } from "./server-locale-plugin.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const server = join(root, "server");
-const outdir = join(root, "dist-server");
+// The tests name a folder of their own (server/testing/build-server-bundle.ts): theirs is not a build to ship.
+const outdir = join(root, process.argv[2] ?? "dist-server");
 
 // Clear stale bundles and hashed chunks from earlier builds so Docker and
 // desktop packages only ship the current entry points and chunks.
