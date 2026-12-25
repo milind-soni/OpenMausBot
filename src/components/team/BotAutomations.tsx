@@ -1,10 +1,9 @@
 import { useState } from "react";
 
-import { plainWhen } from "@/lib/automations";
 import { t } from "@/lib/i18n";
 import { routineFinished, routineHeldNote, routineScheduleState } from "@/lib/routine-display";
 import type { Routine } from "@/lib/routines";
-import { automationHold } from "@/lib/team-automations";
+import { automationHold, rowWhen } from "@/lib/team-automations";
 import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import { openBotThread, type Bot } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -54,7 +53,7 @@ export function AutomationsPage({ bot, derived, reach }: BotPageContext) {
           const wrong = trouble(routine), finished = routineFinished(routine);
           const row = {
             label: routine.name, "data-bot-item": `routine:${routine.id}`, wrong: Boolean(wrong), onOpen: routine.readOnly ? undefined : () => setEditing(routine),
-            line: wrong ?? routineHeldNote(routine) ?? automationHold(routine, bot, config) ?? plainWhen(routine.schedule),
+            line: wrong ?? routineHeldNote(routine) ?? automationHold(routine, bot, config) ?? rowWhen(routine.schedule),
           };
           return finished || routine.readOnly
             ? <StillRow key={routine.id} {...row}><span className={ROW_VALUE}>{routineScheduleState(routine)}</span></StillRow>

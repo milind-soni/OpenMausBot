@@ -144,11 +144,11 @@ const atClock = (time: string) => {
 };
 const dayName = (day: number, style: "long" | "short") => new Date(2026, 0, 4 + day).toLocaleDateString(locale(), { weekday: style });
 
-/** "Every weekday at 9 AM", "Every Monday at 5 PM", "Every 30 minutes", "On Monday, October 19 at 9 AM". */
-export function plainWhen(schedule: RoutineSchedule): string {
+/** "Every weekday at 9 AM", "Every Monday at 5 PM", "Every 30 minutes", "On Monday, October 19 at 9 AM", or in the short style "On Mon, Oct 19 at 9 AM". */
+export function plainWhen(schedule: RoutineSchedule, style: "long" | "short" = "long"): string {
   if (schedule.type === "limit_reset") return limitResetWhen(schedule);
   if (schedule.type === "once") {
-    return t("automations.when.once", { date: new Date(schedule.at).toLocaleDateString(locale(), { weekday: "long", month: "long", day: "numeric" }), time: clock(schedule.at, true) });
+    return t("automations.when.once", { date: new Date(schedule.at).toLocaleDateString(locale(), { weekday: style, month: style, day: "numeric" }), time: clock(schedule.at, true) });
   }
   if (schedule.type === "event") return t("routines.eventSchedule");
   if (schedule.type === "cron") {

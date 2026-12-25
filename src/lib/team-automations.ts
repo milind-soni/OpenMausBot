@@ -10,9 +10,12 @@ import type { ConfigStatus } from "@/state/store";
 
 export const automationName = (automation: Pick<Automation, "name" | "instructions">): string => automation.name.trim() || capital(doesPhrase(automation.instructions));
 
+/** When a schedule runs, short enough that a phone's row still shows the time. */
+export const rowWhen = (schedule: RoutineSchedule): string => plainWhen(schedule, "short");
+
 export function automationWhen(automation: Pick<Automation, "kind" | "name" | "schedule" | "appTrigger">): string {
   if (automation.appTrigger) return appWhen(automation.appTrigger);
-  return automation.schedule ? plainWhen(automation.schedule) : t("teamAutomations.sends", { source: sourcePhrase(automation.name) });
+  return automation.schedule ? rowWhen(automation.schedule) : t("teamAutomations.sends", { source: sourcePhrase(automation.name) });
 }
 
 type Holds = Pick<ConfigStatus, "heldBots" | "teamLimit"> | null | undefined;
@@ -41,7 +44,7 @@ export function automationLine(automation: Automation, bot: { id: string; name: 
   return { line: when, act: false };
 }
 
-export const callLine = (call: Pick<CalendarCall, "schedule">): string => `${t("teamAutomations.call")} · ${plainWhen(call.schedule)}`;
+export const callLine = (call: Pick<CalendarCall, "schedule">): string => `${t("teamAutomations.call")} · ${rowWhen(call.schedule)}`;
 
 export type Repeat = "once" | "daily" | "weekdays" | "weekly" | "kept";
 /** What the When fields hold. `kept`: a rhythm they can't show, which stays as it is until another is chosen. */

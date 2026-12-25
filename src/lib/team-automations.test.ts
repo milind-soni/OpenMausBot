@@ -46,6 +46,7 @@ describe("the line under an automation", () => {
   it("names what sends to a webhook, and a call", () => {
     expect(line({ kind: "webhook", schedule: undefined, name: "Status page form" }).line).toBe("When your status page form sends something");
     expect(callLine({ schedule: { type: "daily", time: "09:00", weekdays: [1] } })).toBe("Call · Every Monday at 9 AM");
+    expect(callLine({ schedule: { type: "once", at: at(13, 20, 33) } })).toBe("Call · On Sun, Sep 13 at 8:33 PM");
   });
   it("is named by what it does when nobody named it", () => { expect(automationName({ name: " ", instructions: "send me a digest" })).toMatch(/digest/i); });
 });
