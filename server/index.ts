@@ -456,6 +456,7 @@ import { createScreenFrameSource, rememberTurnFrame, type ScreenCapture } from "
 import { screenFrameHash, screenPictureTool, screenSurfaceForTool, screenTouchingTool, settledFrameIsNews } from "./screen-frame-gate.ts";
 import { routineScriptChecks } from "./host/routine-script-host.ts";
 import { awaitsScriptApproval } from "../shared/routine-request.ts";
+import { reconcileGroupCards } from "./routine-group-undo.ts";
 import { asSchedule, RoutineRequestService } from "./routine-requests.ts"; import { sendRoutineResolution } from "./host/routine-resolution.ts"; import { ownerSpokeOnly } from "./cloud-routine-level.ts"; import { routineRunCard, routineRunFallbackText } from "./routine-run-card.ts"; import { isScheduledRun } from "./routine-occurrences.ts";
 import { activeRoutinesContext } from "./active-routines-context.ts";
 import { createRefusedHandoffs } from "./host/refused-handoffs.ts"; import { createRefusedLending } from "./host/refused-lending.ts"; import { automationContextText, createAutomationReports, newestAutomationLines, routineRunNeedsReview, routineRunPushLine } from "./automation-reports.ts"; import { createAutomationDestinations } from "./automation-destinations.ts"; import { createTeamRoutines } from "./host/team-routines.ts"; import { botOwner } from "../shared/bot-owner.ts"; import { forgetMember } from "./bot-owners.ts"; import { createProactive } from "./host/proactive.ts"; import { createFirstHourHooks, startFirstHour, welcomeDonePatch } from "./host/first-hour-host.ts"; import { greetingMessage } from "./host/first-hour.ts"; import { READ_AND_DRAFT_PARTS, READ_AND_DRAFT_REFUSAL, READ_AND_DRAFT_TOOLS, recordsAnswer } from "./read-and-draft.ts"; import { createPresenceRoutes } from "./routes/presence.ts"; import { needsYouNow } from "./today.ts"; import { createTeamPresenceHost } from "./host/team-presence-host.ts";
@@ -8719,21 +8720,7 @@ ROUTES.push(createCalendarCallRoutes({
   messages: (threadId) => store.messagesFor(threadId),
 }));
 const threadWaitHost = createThreadWaitHost({ store, directChat: directChatOf, readable: (source, target) => readableByThreadAudience(source, threadReadableFrom(source))(target), current: threadId => directRequestOwners.get(threadId)?.messageId, busy: (botId, threadId) => threadBusy(botId, threadId) || directRootPending(threadId) }); const checkBacks = createCheckBacks({ dataDir: DATA_DIR, alive: (botId, threadId) => directChatOf(botId, threadId), busy: (botId, threadId) => threadBusy(botId, threadId), line: (record, line, messageId) => writeCheckBackLine(store, record, line, messageId, threadLanguage(record.threadId)), start: async (record, prompt) => { await startTurn(record.botId, prompt, { threadId: record.threadId, cardContinuation: true, ownRoot: true, origin: record.origin, checkBack: record.ownerLine ? { id: record.id, ownerLine: record.ownerLine } : null }); }, guests: () => sessions.guestMaySignIn(), paused: (error) => [BOT_HELD_CODE, BOT_PAUSED_CODE].includes(String((error as { code?: unknown } | null)?.code)) }); const watchedThreads = createWatchedThreads({ store, coordinator, roomFeedsBot, threadBusy, roomThreadWorking: groupThreadIsWorking }); const botWaits = new WaitManager({ threadState: threadWaitHost.state, ...createWaitHost({ store, directChat: directChatOf, threadBusy, wrote: markTaskContextExternallyUpdated, notify, enqueueEvent: (id, event, botId) => { if (routines?.routineById(id)?.botId !== botId) throw new Error("The automation belongs to another bot"); routines!.enqueueEvent(id, event); }, enqueue: (input) => routines!.enqueueWebhook(input), cloudHome: Boolean(CLOUD_HOME) }), watchedThreadBusy: (watcher, id) => watchedThreads.busy(watcher, id, turnSeesThread(watcher.threadId, false)), ended: (wait) => handedClose.look(wait.botId) }); store.onChange((change) => { if (change.type === "bot" && store.bot(change.botId)?.busy) botWaits.noteBotBusy(change.botId); if ("threadId" in change && change.threadId) botWaits.noteThreadChanged(change.threadId); if (change.type === "bot.deleted") for (const wait of botWaits.all()) if (wait.condition.kind === "thread_settled" && (wait.condition.botId === change.botId || wait.condition.others?.some(other => other.botId === change.botId))) botWaits.noteThreadChanged(wait.condition.threadId); }); bus.subscribe(event => { if (event.type === "turn.completed" || event.type === "request.resolved") queueMicrotask(() => botWaits.noteThreadChanged(event.threadId)); });
-const recoveryOwners = routines.routineRequestReceiptOwners();
-if (recoveryOwners.length > 0) {
-  const recoveryThreads = [...new Set(recoveryOwners.map((owner) => owner.threadId))];
-  routines.reconcileRoutineRequestReceipts(
-    recoveryThreads.flatMap((threadId) =>
-      store.messagesFor(threadId).flatMap((message) => {
-        const request = message.card?.routineRequest;
-        const keepsUndo = message.card?.dismissed && !message.card.undone && (request?.undo?.groupBefore || (request && routines.routineRequestReceipt(request.requestId)?.groupSnapshot));
-        return request && (keepsUndo || (!message.card?.answered && !message.card?.dismissed))
-          ? [{ requestId: request.requestId, messageId: message.id, botId: request.botId, threadId: request.threadId }]
-          : [];
-      }),
-    ),
-  );
-}
+reconcileGroupCards(store, routines);
 
 async function cloudRoutineReadiness(botId: string, threadId?: string): Promise<{ ready: boolean; reason?: string }> {
   const projected = threadId ? store.projectBotForTask(botId, threadId) : store.bot(botId);
@@ -9156,7 +9143,7 @@ function undoSkillCard(botId: string, threadId: string, messageId: string): Undo
   return { claimed: true, state: "undone" };
 }
 
-async function undoAppliedChange(res: ServerResponse, threadId: string, requestId: string): Promise<void> {
+async function undoAppliedChange(auth: RequestAuth, res: ServerResponse, threadId: string, requestId: string): Promise<void> {
   const message = store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId);
   const card = message?.card;
   if (!message || !card) return json(res, 404, { error: "this change is no longer in the conversation" });
@@ -9167,6 +9154,12 @@ async function undoAppliedChange(res: ServerResponse, threadId: string, requestI
   if (card.routineRequest) {
     const undone = await routineRequests.undo({
       botId, threadId, requestId,
+      refusal: () => {
+        if (auth.kind === "session" && (!sessions.isLive(auth.session.id) || !visibleTo(viewerFor(auth)).thread(threadId))) {
+          return "That thread is no longer available";
+        }
+        return cardAnswerRefusal(auth, threadId, requestId, "allow");
+      },
       restoreGroupWriter(previousId, restoredId, ownersBefore, mode) {
         cloudRoutineAuthors?.restoreScheduleWriter(previousId, restoredId, routines?.routineById(restoredId),
           CLOUD_OWNER_KEY, ownersBefore, Boolean(CLOUD_TEAM), mode);
@@ -12023,7 +12016,7 @@ ROUTES.push(createThreadModelRoutes({
 }));
 ROUTES.push(createUndoRoutes({
   refusal: (auth, threadId, requestId) => cardAnswerRefusal(auth, threadId, requestId, "allow"),
-  undo: (auth, res, threadId, requestId) => withDecisionActor(decisionActorFor(auth), () => undoAppliedChange(res, threadId, requestId)),
+  undo: (auth, res, threadId, requestId) => withDecisionActor(decisionActorFor(auth), () => undoAppliedChange(auth, res, threadId, requestId)),
 }));
 ROUTES.push(createAntigravityLeftoverRoutes({
   hosted: Boolean(hostedModels),

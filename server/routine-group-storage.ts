@@ -15,12 +15,13 @@ function validated(rows: unknown): Rows {
   return saved;
 }
 
-function write(file: string, value: Rows | { stable: Rows; pending: Rows; staged?: string }) {
+function write(file: string, value: Rows | { stable: Rows; pending: Rows; staged?: string; unresolved?: Rows }, unresolved: Rows = []) {
+  if (unresolved.length) value = { ...(Array.isArray(value) ? { stable: value, pending: [] } : value), unresolved };
   writeFileAtomic(path(file), JSON.stringify(value), { mode: 0o600 });
 }
 
-function finalize(file: string, rows: Rows) {
-  try { write(file, rows); }
+function finalize(file: string, rows: Rows, unresolved: Rows) {
+  try { write(file, rows, unresolved); }
   catch { console.error("Group Undo finalization failed. Keep scheduler receipts until recovery."); }
 }
 
@@ -52,16 +53,18 @@ export function restoreGroupReceipts(file: string, receipts: Rows, unresolved: R
     const known = new Map(receipts.map(row => [row.requestId, row]));
     if (!Array.isArray(data)) {
       const pending = validated(data.pending);
+      const deferred = validated(data.unresolved ?? []).filter(row => !known.has(row.requestId));
+      unresolved.push(...deferred);
       const interrupted = interruptedRestore(file, data.staged, pending);
       if (interrupted && !known.has(interrupted.prior.requestId)) {
         const prior = saved.concat(interrupted.prior);
-        write(file, prior);
+        write(file, prior, unresolved);
         try { unlinkSync(interrupted.tmp); } catch { console.warn("Could not remove interrupted scheduler temp"); }
         return receipts.concat(prior.filter(row => !known.has(row.requestId)));
       }
       const confirmed = pending.filter(row => isDeepStrictEqual(known.get(row.requestId), row));
       unresolved.push(...pending.filter(row => !known.has(row.requestId)));
-      if (confirmed.length === pending.length) finalize(file, saved.concat(confirmed));
+      if (confirmed.length === pending.length) finalize(file, saved.concat(confirmed), deferred);
     }
     return receipts.concat(saved.filter(row => !known.has(row.requestId)));
   } catch (error) {
@@ -79,7 +82,7 @@ function primary(file: string) {
   }
 }
 
-export function saveGroupChange(file: string, before: Rows, after: Rows, save: (stage?: (tmp: string) => void) => void) {
+export function saveGroupChange(file: string, before: Rows, after: Rows, save: (stage?: (tmp: string) => void) => void, unresolved: Rows = []) {
   const prior = before.filter(group), next = after.filter(group);
   if (!prior.length && !next.length) return save();
   const previous = new Map(prior.map(row => [row.requestId, row]));
@@ -92,13 +95,13 @@ export function saveGroupChange(file: string, before: Rows, after: Rows, save: (
   const original = primary(file);
   // A changed restore receipt must never fall back to its earlier, replayable version.
   const restoring = pending.length === 1 && (pending[0]?.restoredId || pending[0]?.restoredRevision !== undefined);
-  if (!restoring) write(file, pending.length ? { stable, pending } : stable);
+  if (!restoring) write(file, pending.length ? { stable, pending } : stable, unresolved);
   try {
-    save(restoring ? tmp => write(file, { stable, pending, staged: tmp.slice(file.length) }) : undefined);
+    save(restoring ? tmp => write(file, { stable, pending, staged: tmp.slice(file.length) }, unresolved) : undefined);
   }
   catch (error) {
-    if (primary(file) === original) write(file, prior);
+    if (primary(file) === original) write(file, prior, unresolved);
     throw error;
   }
-  if (pending.length) finalize(file, next);
+  if (pending.length) finalize(file, next, unresolved);
 }

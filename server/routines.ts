@@ -427,7 +427,7 @@ export class RoutineManager {
     return run ? cloneRun(run) : null;
   }
 
-  recoverPendingGroups(confirmed: (row: RoutineRequestReceipt) => boolean): void {
+  recoverPendingGroups(confirmed: (row: RoutineRequestReceipt) => boolean | "unresolved"): void {
     if (!this.unreadable) recoverPendingReceipts(this.pendingGroupReceipts, this.routineRequestReceipts, this.routines, this.unloadedRoutines, confirmed);
   }
 
@@ -1480,7 +1480,7 @@ export class RoutineManager {
     };
     try {
       mutate();
-      saveGroupChange(this.file, before.receipts, this.routineRequestReceipts, stage => this.save(stage));
+      saveGroupChange(this.file, before.receipts, this.routineRequestReceipts, stage => this.save(stage), this.pendingGroupReceipts);
     } catch (error) {
       this.routines = before.routines;
       this.runs = before.runs;

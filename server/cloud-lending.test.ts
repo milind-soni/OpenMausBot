@@ -310,6 +310,16 @@ describe("the owner's routines", () => {
     expect(missing.authored("group", routine)).toBe(false);
   });
 
+  it("does not confirm non-owner Undo on retry while an owner record remains", () => {
+    dir = mkdtempSync(join(tmpdir(), "omb-cloud-lending-"));
+    const file = join(dir, "lending-routines.json");
+    const writer = "p_" + "a".repeat(22);
+    createCloudRoutineAuthors(file).restoreGroup("group", writer, routine);
+    const resumed = createCloudRoutineAuthors(file);
+    expect(() => resumed.restoreGroupUpdate("group", writer, undefined, "retry")).toThrow();
+    expect(resumed.writer("group")).toBe(writer);
+  });
+
   it("removes the owner writer fallback when Undo restores non-owner work", () => {
     dir = mkdtempSync(join(tmpdir(), "omb-cloud-lending-"));
     const file = join(dir, "lending-routines.json");

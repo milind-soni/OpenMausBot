@@ -34,11 +34,34 @@ export function groupCreateUndo({ operation }: RoutineRequestCardData, appliedAt
   return { name: redactSecretsInText(operation.routine.name), schedule: operation.routine.schedule, appliedUpdatedAt: appliedAt };
 }
 
+export function reconcileGroupCards(store: RoutineRequestStore, routines: RoutineManager): void {
+  const recoveryOwners = routines.routineRequestReceiptOwners();
+  if (recoveryOwners.length > 0) {
+    const recoveryThreads = [...new Set(recoveryOwners.map((owner) => owner.threadId))];
+    routines.reconcileRoutineRequestReceipts(
+      recoveryThreads.flatMap((threadId) =>
+        store.messagesFor(threadId).flatMap((message) => {
+          const request = message.card?.routineRequest;
+          const receipt = request && routines.routineRequestReceipt(request.requestId);
+          const interruptedCreate = receipt?.action === "create" && !message.card?.autoApplied &&
+            message.card?.answered !== "deny" && request && "privateMembers" in request;
+          const keepsUndo = message.card?.dismissed && !message.card.undone &&
+            (request?.undo?.groupBefore || receipt?.groupSnapshot || interruptedCreate);
+          return request && (keepsUndo || (!message.card?.answered && !message.card?.dismissed))
+            ? [{ requestId: request.requestId, messageId: message.id, botId: request.botId, threadId: request.threadId }]
+            : [];
+        }),
+      ),
+    );
+  }
+}
+
 export function recoverGroupCards(store: RoutineRequestStore, routines: RoutineManager): void {
   routines.recoverPendingGroups(row => {
     const card = store.messagesFor(row.threadId).find(message => message.id === row.messageId)?.card;
     if (!card?.dismissed || card.answered !== "allow" || card.undone || card.requestId !== row.requestId) return false;
     const payload = parseGroupProposal(routines.proposalStorageFile, card.routineRequest).data;
+    if (!payload && card.routineRequest && "privateMembers" in card.routineRequest) return "unresolved";
     if (!payload || (card.autoApplied ? !payload.undo?.groupBefore : payload.undo || row.restoredId)) return false;
     return payload.requestId === row.requestId && payload.botId === row.botId &&
       payload.threadId === row.threadId && payload.appliedAt === row.appliedAt && payload.resultId === row.resultId &&

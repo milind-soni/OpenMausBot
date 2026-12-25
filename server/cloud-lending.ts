@@ -264,7 +264,11 @@ export function createCloudRoutineAuthors(file: string) {
     restoreGroupUpdate(id: string, ownerKey: string | null, owned?: RoutineShape, mode: "outside" | "regular" | "retry" = "regular") {
       const current = Object.hasOwn(writers, id) ? writers[id] : undefined;
       if (mode === "retry") {
-        if (!owned || (current === ownerKey && routines[id] === routineFingerprint(owned))) return;
+        if (!owned) {
+          if (current === ownerKey || Object.hasOwn(routines, id)) throw new Error("Unverified schedule owner");
+          return;
+        }
+        if (current === ownerKey && routines[id] === routineFingerprint(owned)) return;
         if (current !== ownerKey) this.forget(id);
         throw new Error("Unverified schedule owner");
       }

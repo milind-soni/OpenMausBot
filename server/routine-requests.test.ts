@@ -1,3 +1,4 @@
+import { reconcileGroupCards } from "./routine-group-undo.ts";
 import { existsSync, mkdirSync, mkdtempSync, renameSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1926,6 +1927,12 @@ describe("cross-bot routine targeting", () => {
     expect(checked).toEqual(["bot-a", "bot-b"]);
     expect(routines.listRoutines().map(r => r.botIds)).toEqual(action === "delete" ? [] : [["bot-a", "bot-c"]]);
     ready = true;
+    checked.length = 0;
+    const refusal = () => checked.includes("bot-b") ? "Access revoked" : null;
+    expect(await resumed.undo({ ...chat, requestId, refusal })).toMatchObject({
+      state: "invalid", status: 403, error: "Access revoked",
+    });
+    expect(routines.listRoutines().map(r => r.botIds)).toEqual(action === "delete" ? [] : [["bot-a", "bot-c"]]);
     expect(await resumed.undo({ ...chat, requestId })).toMatchObject({ state: "undone" });
     expect(routines.listRoutines()[0]?.botIds).toEqual(["bot-a", "bot-b"]);
   });
@@ -2386,6 +2393,29 @@ describe("cross-bot routine targeting", () => {
     expect(host.cardRefusal(auth, chat.threadId, requestId, "deny")).toBeNull();
   });
 
+  it("preserves pending Undo while private proposal storage is unavailable across another group change", async () => {
+    const { routines, service, store, reload, file, pruneLikeOlderReader } = targetedHarness(() => null);
+    const chat = { botId: "bot-a", threadId: "thread-a" };
+    const make = () => routines.create({ botId: "bot-a", botIds: ["bot-a", "bot-b"], name: "Digest",
+      prompt: "Summarize operations.", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+    const first = make(), second = make();
+    const { requestId } = await service.submit({ ...chat, proposal: {
+      action: "update", routineId: first.id, changes: {}, botIds: ["bot-c"],
+    } });
+    pruneLikeOlderReader(true);
+    const path = join(proposalDirectory(file, chat.threadId), requestId);
+    renameSync(path, path + ".saved");
+    const manager = reload();
+    const resumed = new RoutineRequestService({ store, routines: manager, validateTarget: () => null });
+    expect(manager.routineRequestReceipt(requestId)).toBeNull();
+    await resumed.submit({ ...chat, proposal: { action: "delete", routineId: second.id } });
+    expect(reload().routineRequestReceipt(requestId)).toBeNull();
+    renameSync(path + ".saved", path);
+    const recovered = new RoutineRequestService({ store, routines: reload(), validateTarget: () => null });
+    expect(recovered.undo({ ...chat, requestId })).toMatchObject({ state: "undone" });
+    expect(reload().routineById(first.id)?.botIds).toEqual(first.botIds);
+  });
+
   it.each(["missing", "damaged", "intact"])("reopens a private pending proposal after restart with %s membership", async state => {
     const { service, store, reload, file } = targetedHarness(() => null);
     const chat = { botId: "bot-a", threadId: "thread-a" };
@@ -2454,6 +2484,7 @@ describe("cross-bot routine targeting", () => {
     patch.mockRestore();
     const restarted = reload();
     expect(restarted.listRoutines()).toHaveLength(1);
+    reconcileGroupCards(store, restarted);
     if (edited) restarted.update(restarted.listRoutines()[0]!.id, { name: "Changed after creation" });
     const resumed = new RoutineRequestService({ store, routines: restarted, validateTarget: () => null });
     expect(resumed.undo({ ...chat, requestId })).toMatchObject(edited ? { state: "invalid", stale: true } : { state: "undone" });
@@ -2504,6 +2535,19 @@ describe("cross-bot routine targeting", () => {
     expect(restarted.listRoutines()[0]?.botIds ?? ["bot-a"]).toEqual(before);
     expect(Boolean(restarted.listRoutines()[0]?.sameConversation)).toBe(before.length === 1);
     expect(restarted.routineRequestReceipt(requestId)).toBeNull();
+  });
+
+  it("rejects group limit resets before saving a card", async () => {
+    const { routines, service, store } = targetedHarness(() => null);
+    const chat = { botId: "bot-a", threadId: "thread-a" };
+    const schedule = { type: "limit_reset", engine: "claude", repeat: "once" } as const;
+    const proposal = createProposal({ schedule });
+    const { id } = routines.create({ botId: "bot-a", name: "Digest", prompt: "Summarize operations.", schedule });
+    await expect(service.submit({ ...chat, proposal: { ...proposal, botIds: ["bot-b"] } })).rejects.toThrow();
+    await expect(service.submit({ ...chat, proposal: {
+      action: "update", routineId: id, changes: {}, botIds: ["bot-b"],
+    } })).rejects.toThrow();
+    expect(store.messagesFor(chat.threadId)).toHaveLength(0);
   });
 
   it("rejects explicit shared conversations for groups before saving a card", async () => {

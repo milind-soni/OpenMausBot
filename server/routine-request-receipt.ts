@@ -76,10 +76,13 @@ export function restoredGroup<T extends { id: string; botId: string }>(
 export function recoverPendingReceipts(
   pending: RoutineRequestReceipt[], receipts: RoutineRequestReceipt[],
   routines: readonly { id: string; botId: string; updatedAt: number }[], unloaded: readonly { id: string }[],
-  confirmed: (row: RoutineRequestReceipt) => boolean,
+  confirmed: (row: RoutineRequestReceipt) => boolean | "unresolved",
 ): void {
   for (const row of pending.splice(0)) {
-    if (receipts.some(item => item.requestId === row.requestId) || !confirmed(row)) continue;
+    if (receipts.some(item => item.requestId === row.requestId)) continue;
+    const result = confirmed(row);
+    if (result === "unresolved") pending.push(row);
+    if (result !== true) continue;
     const current = routines.find(item => item.id === row.resultId);
     if (row.action === "delete") {
       if (current || unloaded.some(item => item.id === row.resultId)) continue;

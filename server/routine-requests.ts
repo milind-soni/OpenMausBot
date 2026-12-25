@@ -339,7 +339,7 @@ function normalizedOperation(
   if (validated.action === "create") {
     const group = botIds && botIds.length > 1;
     if (group && validated.routine.script) throw new RoutineRequestError(userError("serverError.routine.script").error);
-    if (group && validated.routine.sameConversation) throw new RoutineRequestError(userError("serverError.routine.severalBots").error);
+    if (group && (validated.routine.sameConversation || validated.routine.schedule.type === "limit_reset")) throw new RoutineRequestError(userError("serverError.routine.severalBots").error);
     return {
       action: "create", ...target,
       routine: normalizeDefinition(group ? { ...validated.routine, sameConversation: false } : validated.routine, now, ownEngine),
@@ -356,7 +356,7 @@ function normalizedOperation(
     const script = changes.script === undefined ? current.script : changes.script;
     if ((botIds ?? current.botIds ?? []).length > 1) {
       if (script) throw new RoutineRequestError(userError("serverError.routine.script").error);
-      if (changes.sameConversation) throw new RoutineRequestError(userError("serverError.routine.severalBots").error);
+      if (changes.sameConversation || (changes.schedule ?? current.schedule).type === "limit_reset") throw new RoutineRequestError(userError("serverError.routine.severalBots").error);
       if (current.sameConversation) changes.sameConversation = false;
     }
     const refusal = instructionsUpdateRefusal(current.prompt, changes.instructions);
@@ -984,6 +984,7 @@ export class RoutineRequestService {
 
   undo(args: {
     botId: string; threadId: string; requestId: string;
+    refusal?: () => string | null;
     restoreGroupWriter?: (previousId: string, restoredId: string, ownersBefore: boolean, mode?: "outside" | "regular" | "retry") => void;
   }): UndoRoutineRequestResult | Promise<UndoRoutineRequestResult> {
     return this.restoreRequest(args);
@@ -1040,6 +1041,8 @@ export class RoutineRequestService {
         );
       }
     }
+    const accessDenied = args.refusal?.();
+    if (accessDenied) return cannot(accessDenied, 403);
     const now = this.now();
     let routineId: string;
     let restoredId: string | undefined;
