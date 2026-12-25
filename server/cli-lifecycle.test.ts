@@ -69,10 +69,10 @@ function childProcess(): ChildProcess {
 
 // Invoke only the handler installed by runServe, never signal the test runner
 // or another process. The child is an EventEmitter, not a real subprocess.
-function interrupt(): void {
-  const handlers = process.listeners("SIGINT").filter((handler) => !signalListeners.get("SIGINT")?.has(handler));
+function interrupt(signal: NodeJS.Signals = "SIGINT"): void {
+  const handlers = process.listeners(signal).filter((handler) => !signalListeners.get(signal)?.has(handler));
   expect(handlers).toHaveLength(1);
-  handlers[0]!("SIGINT");
+  (handlers[0] as (signal: NodeJS.Signals) => void)(signal);
 }
 
 beforeEach(() => {
@@ -80,7 +80,7 @@ beforeEach(() => {
   mocks.denyLogOpen = false;
   dataDir = mkdtempSync(join(process.env.HOME!, "cli-lifecycle-"));
   options = { command: "serve", port: 18451, dataDir, tailscale: false, tunnel: false, client: false, pair: false, json: false, guided: true, open: false };
-  signalListeners = new Map(["SIGINT", "SIGTERM"].map((signal) => [signal as NodeJS.Signals, new Set(process.listeners(signal))]));
+  signalListeners = new Map(["SIGINT", "SIGTERM", "SIGHUP"].map((signal) => [signal as NodeJS.Signals, new Set(process.listeners(signal))]));
   mocks.spawn.mockImplementation(() => childProcess());
   mocks.tailscaleStatus.mockResolvedValue({ status: { cli: "/fixture/tailscale", dnsName: "fixture.tail.test", addresses: [], backendState: "Running" } });
   mocks.tailscaleServe.mockResolvedValue({ origin: "https://fixture.tail.test", stop: mocks.tailscaleStop });
@@ -293,6 +293,16 @@ describe("CLI startup lifecycle", () => {
     expect(output.includes(`http://127.0.0.1:${options.port}/pair#code=${code}`)).toBe(guided);
     expect(output.includes("MausBot is running")).toBe(guided);
     expect(output.includes("serve --lan                      this network only, not encrypted")).toBe(!guided);
+  });
+
+  it.each(process.platform === "win32" ? [true] : [true, false])("ends a guided start with its window; serve reads its settings again (guided: %s)", async (guided) => {
+    let healthRequests = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => String(url).endsWith("/api/health")
+      ? (++healthRequests === 1 ? Response.json({}, { status: 503 }) : Response.json({ app: "openmausbot", pid: childPid }))
+      : Response.json({ environmentId: workspaceId })));
+    const log = vi.fn((line: string) => { if (line.includes(guided ? "Keep this window open" : "Sign in from a browser on this machine")) interrupt("SIGHUP"); });
+    await runServe({ ...options, guided }, log);
+    expect(vi.mocked(children[0]!.kill).mock.calls).toEqual([[guided ? "SIGTERM" : "SIGHUP"]]);
   });
 
   it.each(["mismatched", "unreachable"])("never mints a phone code for a %s public endpoint", async (failure) => {

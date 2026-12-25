@@ -781,8 +781,10 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     return stopping;
   };
   let ready = false; const onSignal = () => { void stop(); }, onReload = () => { if (ready && exited === null && !stopping) try { child.kill("SIGHUP"); } catch {} };
+  // The guided server lives in this window and goes with it, even when a write to the closed window ends this process first.
+  const onHangUp = options.guided ? onSignal : onReload, onGone = () => { if (options.guided && exited === null) child.kill("SIGTERM"); };
   process.on("SIGINT", onSignal);
-  process.on("SIGTERM", onSignal); if (process.platform !== "win32") process.on("SIGHUP", onReload);
+  process.on("SIGTERM", onSignal); if (options.guided || process.platform !== "win32") process.on("SIGHUP", onHangUp); process.on("exit", onGone);
 
   const terminal = options.guided ? terminalOn(process.stdout) : undefined;
   const settle = options.guided ? starting(terminal, log) : () => undefined;
@@ -873,7 +875,7 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     setServeOwnerToken(undefined);
     await stop();
     process.removeListener("SIGINT", onSignal);
-    process.removeListener("SIGTERM", onSignal); if (process.platform !== "win32") process.removeListener("SIGHUP", onReload);
+    process.removeListener("SIGTERM", onSignal); process.removeListener("SIGHUP", onHangUp); process.removeListener("exit", onGone);
   }
 }
 
