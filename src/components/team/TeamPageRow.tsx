@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 
 import { ChevronDown } from "lucide-react";
 
@@ -61,9 +61,21 @@ export function Folded<T>({ all, most = 12, shown = 8, flush = false, children }
   return (
     <div className="flex flex-col gap-1">
       {rows.map(children)}
-      {more > 0 && <button type="button" data-team-more={more} onClick={() => setOpen(true)}
-        className={cn("flex h-9 items-center rounded-xl text-start text-[14px] leading-5 text-ink-tertiary outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:h-11", flush ? "ps-[9px]" : "ps-[57px]")}>{t("teamList.more", { count: more })}</button>}
+      {more > 0 && <MoreRow count={more} flush={flush} onPress={() => setOpen(true)} />}
     </div>
+  );
+}
+
+/** "N more", which goes once it is pressed. The focus stays on the row before it, so the next Tab reaches the first new one. */
+export function MoreRow({ count, flush = false, onPress }: { count: number; flush?: boolean; onPress: () => void }) {
+  const press = ({ currentTarget }: MouseEvent<HTMLElement>) => {
+    const before = currentTarget.previousElementSibling;
+    (before instanceof HTMLButtonElement ? before : [...before?.querySelectorAll("button") ?? []].at(-1))?.focus({ preventScroll: true });
+    onPress();
+  };
+  return (
+    <button type="button" data-team-more={count} onClick={press}
+      className={cn("flex h-9 items-center rounded-xl text-start text-[14px] leading-5 text-ink-tertiary outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:h-11", flush ? "ps-[9px]" : "ps-[57px]")}>{t("teamList.more", { count })}</button>
   );
 }
 

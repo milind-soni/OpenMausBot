@@ -177,6 +177,34 @@ it("says what a person has through everyone or a department, and offers no remov
   expect(choices()).toEqual(["chat", "edit"]);
 });
 
+const listed = () => [...document.querySelectorAll<HTMLElement>("[data-team-person-bot]")].map((row) => row.dataset.teamPersonBot);
+
+it("lists a person's own bots first, then those given to them by name, and folds the ones everyone has", async () => {
+  const all = ["alpha", "beta", "gamma", "delta", "epsilon", "omega"].map((id) => bot(id, ADA.email, { everyone: "chat", people: {} }));
+  const bots = [...all, bot("yard", ADA.email, { everyone: "none", people: { [BOB.email]: "view" } }), bot("zoo", BOB.email, { everyone: "none", people: {} })];
+  server.answers["PATCH /api/bots/yard/access"] = (change: BotAccessChange) => ({ bot: { ...bots[6], access: changedAccess({ everyone: "chat", people: { [BOB.email]: "view" } }, change) } });
+  await draw({}, bots);
+  await press(`[data-team-person="${BOB.email}"]`);
+  expect(listed()).toEqual(["zoo", "yard", "alpha", "beta", "delta"]);
+  expect(one("[data-team-person-sheet] [data-team-more]").textContent).toBe("3 more");
+  await press('[data-team-person-bot="yard"] button');
+  await press(item("remove")!);
+  expect(one('[data-team-person-bot="yard"]').textContent, "it is everyone's now").toContain("Everyone in Acme");
+  expect(listed(), "and stays where it was").toEqual(["zoo", "yard", "alpha", "beta", "delta"]);
+  const last = one('[data-team-person-bot="delta"] button:last-of-type');
+  await press("[data-team-person-sheet] [data-team-more]");
+  expect(listed()).toEqual(["zoo", "yard", "alpha", "beta", "delta", "epsilon", "gamma", "omega"]);
+  expect(document.activeElement!.closest("[data-team-person-bot]"), "the next Tab reaches the first new row").toBe(last.closest("[data-team-person-bot]"));
+});
+
+it("folds nothing for the sake of one row, and never a bot given by name", async () => {
+  const given = Array.from({ length: 7 }, (_, at) => bot(`g${at}`, ADA.email, { everyone: "none", people: { [BOB.email]: "chat" } }));
+  await draw({}, [...given, bot("helpdesk", ADA.email, { everyone: "chat", people: {} })]);
+  await press(`[data-team-person="${BOB.email}"]`);
+  expect(listed()).toHaveLength(8);
+  expect(document.querySelector("[data-team-person-sheet] [data-team-more]")).toBeNull();
+});
+
 it("names everyone only where the level comes from everyone, and opens that bot's sharing there", async () => {
   await draw({}, [bot("helpdesk", ADA.email, { everyone: "view", people: { [BOB.email]: "chat" } }), bot("payroll", ADA.email, { everyone: "chat", people: {} })]);
   await press(`[data-team-person="${BOB.email}"]`);
