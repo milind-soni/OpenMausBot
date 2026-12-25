@@ -143,10 +143,10 @@ describe("the store with a tailed snapshot", () => {
     vi.stubGlobal("fetch", (path: string) => {
       requests.push(path);
       if (path.startsWith("/api/bots?")) return json({ bots: [pageOf("a"), tailOf("b"), tailOf("c")], groups: [{ ...roomTail("r"), unread: true, lastReadMessageId: "r-t-450" }, roomTail("s"), roomTail("d")] });
-      const older = /^\/api\/threads\/([a-z])-t\/messages\?limit=200&before=(.+)$/.exec(path);
+      const older = /^\/api\/threads\/([a-z])-t\/messages\?limit=(\d+)&before=(.+)$/.exec(path);
       if (older) {
-        const rows = full[older[1] as keyof typeof full], at = rows.findIndex((message) => message.id === decodeURIComponent(older[2]!));
-        const page = () => json({ messages: rows.slice(Math.max(0, at - 200), at), hasMore: at > 200 });
+        const rows = full[older[1] as keyof typeof full], size = Number(older[2]), at = rows.findIndex((message) => message.id === decodeURIComponent(older[3]!));
+        const page = () => json({ messages: rows.slice(Math.max(0, at - size), at), hasMore: at > size });
         return holdOlder ? holdOlder(path).then(page) : page();
       }
       return json({});
@@ -169,7 +169,7 @@ describe("the store with a tailed snapshot", () => {
     vi.unstubAllGlobals();
   });
 
-  it("opens on a whole page, and pages a tailed conversation back in as soon as it opens", async () => {
+  it("opens on a whole page, and fills a tailed conversation up to the page a reconnect sends as soon as it opens", async () => {
     expect(requests.find((path) => path.startsWith("/api/bots?"))).toContain(`tail=${SNAPSHOT_TAIL}`);
     expect(seen.selectedId).toBe("a");
     expect(seen.bots.find((held) => held.id === "a")!.messages).toHaveLength(200);
@@ -177,9 +177,9 @@ describe("the store with a tailed snapshot", () => {
     expect(before.messages).toHaveLength(SNAPSHOT_TAIL);
 
     flushSync(() => dispatch({ type: "select", id: "b" }));
-    await vi.waitFor(() => expect(seen.bots.find((held) => held.id === "b")!.messages).toHaveLength(200 + SNAPSHOT_TAIL));
+    await vi.waitFor(() => expect(seen.bots.find((held) => held.id === "b")!.messages).toHaveLength(200));
     const after = seen.bots.find((held) => held.id === "b")!;
-    expect(after.messages).toEqual(full.b.slice(-(200 + SNAPSHOT_TAIL)));
+    expect(after.messages).toEqual(pageOf("b").messages);
     expect(after.hasMore).toBe(true);
     expect(requests.filter((path) => path.startsWith("/api/threads/b-t/messages"))).toHaveLength(1);
 
@@ -192,17 +192,17 @@ describe("the store with a tailed snapshot", () => {
   const held = (id: string) => [...seen.bots, ...seen.groups].find((owner) => owner.id === id)!;
   const pagesOf = (id: string) => requests.filter((path) => path.startsWith(`/api/threads/${id}-t/messages`));
 
-  it("pages a tailed room back in as soon as it opens, then further on scroll, and places its unread divider", async () => {
+  it("fills a tailed room up to the page a reconnect sends as soon as it opens, then pages further on scroll, and places its unread divider", async () => {
     expect(held("r").messages).toHaveLength(SNAPSHOT_TAIL);
     expect(pagesOf("r")).toEqual([]);
     flushSync(() => dispatch({ type: "select", id: "r" }));
-    await vi.waitFor(() => expect(held("r").messages).toHaveLength(200 + SNAPSHOT_TAIL));
-    expect(held("r").messages).toEqual(full.r.slice(-(200 + SNAPSHOT_TAIL)));
+    await vi.waitFor(() => expect(held("r").messages).toHaveLength(200));
+    expect(held("r").messages).toEqual(roomPage("r").messages);
     expect(pagesOf("r")).toHaveLength(1);
 
     flushSync(() => dispatch({ type: "loadOlderMessages", threadId: "r-t" }));
-    await vi.waitFor(() => expect(held("r").messages).toHaveLength(400 + SNAPSHOT_TAIL));
-    expect(held("r").messages).toEqual(full.r.slice(-(400 + SNAPSHOT_TAIL)));
+    await vi.waitFor(() => expect(held("r").messages).toHaveLength(400));
+    expect(held("r").messages).toEqual(full.r.slice(-400));
     expect(seen.unreadDivider).toMatchObject({ threadId: "r-t", messageId: "r-t-691" });
   });
 

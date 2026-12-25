@@ -114,6 +114,10 @@ export function olderThanHeld(state: AppState, action: Action): boolean {
   return !owner.messages.some((message) => message.id === action.message.id || message.id === parentId);
 }
 
+/** A short tail is filled up to one page, the page a snapshot sends for the open conversation: with more rows held, a
+ * reconnect that reads a new snapshot would drop the oldest ones and move the reader. */
+const olderPageSize = (owner: HeldOwner) => shortHeld(owner) ? MESSAGE_PAGE_SIZE - owner.messages.length : MESSAGE_PAGE_SIZE;
+
 export function loadOlderPage(action: LoadOlderMessages, current: AppState, inFlight: Set<string>,
   dispatch: (action: Action) => void, showError: (error: unknown) => void): void {
   if (inFlight.has(action.threadId)) return;
@@ -121,13 +125,13 @@ export function loadOlderPage(action: LoadOlderMessages, current: AppState, inFl
   const owner = [...current.bots, ...current.groups].find((candidate) => candidate.threadId === action.threadId);
   const before = owner?.messages[0]?.id;
   const generation = current.transcriptGeneration[action.threadId] ?? 0;
-  if (!before) {
+  if (!owner || !before) {
     inFlight.delete(action.threadId);
     dispatch({ type: "olderMessages", threadId: action.threadId, generation, messages: [], hasMore: false });
     return;
   }
   void api<{ messages: Message[]; hasMore?: boolean }>(
-    `/api/threads/${action.threadId}/messages?limit=${MESSAGE_PAGE_SIZE}&before=${encodeURIComponent(before)}`,
+    `/api/threads/${action.threadId}/messages?limit=${olderPageSize(owner)}&before=${encodeURIComponent(before)}`,
   ).finally(() => inFlight.delete(action.threadId)).then((page) => dispatch({
     type: "olderMessages", threadId: action.threadId, generation, before, messages: page.messages ?? [], hasMore: Boolean(page.hasMore),
   })).catch((error) => {
