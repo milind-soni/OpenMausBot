@@ -112,6 +112,19 @@ describe("the pages", () => {
     expect(ids(fullContext({ plan: false }))).not.toContain("plan");
   });
 
+  it("shows Customers only to an admin of a server that runs bots for customers, in the list and in search", () => {
+    const admin = fullContext({ desktop: false, here: false, admin: true, customers: true });
+    const found = (ctx: SettingsContext) => ["customers", "tenant", "sdk"].flatMap((query) => find(query, ctx)).some((hit) => hit.entry.page === "customers");
+    for (const ctx of [admin, { ...admin, advanced: false }]) {
+      expect(ids(ctx)).toContain("customers");
+      expect(first("tenant", ctx)?.page).toBe("customers");
+    }
+    for (const ctx of [...Object.values(PEOPLE), { ...admin, customers: false }, { ...admin, admin: false }, { ...admin, client: true }]) {
+      expect(ids(ctx)).not.toContain("customers");
+      expect(found(ctx)).toBe(false);
+    }
+  });
+
   it("offers a team's member none of the installation's admin pages, and a team's admin all of them", () => {
     for (const page of ["ai", "desktops", "usage", "transfer", "data"] as const) {
       expect(ids(PEOPLE["a team member"])).not.toContain(page);

@@ -27,6 +27,7 @@ export const SETTINGS_PLACES = [
   {"id":"page:storage","path":"Settings → Storage","words":["storage","disk","disk space","space","full","free space","volume","what uses space","cache","downloads"],"only":"a MausBot Cloud's Settings, for its owner or admins"},
   {"id":"page:data","path":"Settings → Data","words":["data","storage","attachments","activity","audit"],"advanced":true},
   {"id":"page:people","path":"Settings → People","words":["people","members","invite","roles","bot access","sharing","team"],"only":"a team's or a self-hosted server's Settings, for admins"},
+  {"id":"page:customers","path":"Settings → Customers","words":["customers","customer","tenants","tenant","sdk","keys","platform","stop access"],"only":"a server that runs bots for customers through the SDK, for its admins"},
   {"id":"page:installations","path":"Settings → Installations","words":["installations","fleet","clients","tenants"],"only":"a server that manages installations"},
   {"id":"page:features","path":"Settings → Features","words":["features","turn off","turn on","hide","skill burger","skill burgers","tabs","thread tabs"]},
   {"id":"page:account","path":"Settings → Your account","words":["account","sign in","log in","log out","sign out","email","organization","mausbot cloud"]},

@@ -125,6 +125,11 @@ it("runs room-destined work in the room's own conversation, opening no thread on
   expect((await f.messages(f.destination.activeTaskId)).some((m: any) => m.text?.includes("Please build CSV"))).toBe(true);
   expect((await f.messages(f.source.activeTaskId)).some((m: any) => m.text === "Reviewed downstream outcome")).toBe(true);
   expect(JSON.stringify(f.provider().find((turn: any) => turn.botId === f.target.id).prompt).match(/Please build CSV/g)).toHaveLength(1);
+  const usage = join(f.session.info.dataDir, "usage", `${new Date().toISOString().slice(0, 7)}.jsonl`);
+  const booked = () => readFileSync(usage, "utf8").trim().split("\n").map((line) => JSON.parse(line)).filter((row) => row.turnId);
+  await expect.poll(() => booked().length, { timeout: 15_000 }).toBe(3);
+  const asked = { threadId: f.source.activeTaskId, turnId: booked()[0].turnId };
+  expect(booked().map((row) => [row.botId, row.parent])).toEqual([[f.sender.id, undefined], [f.target.id, asked], [f.sender.id, asked]]);
 }), 45_000);
 
 it("frames room work it cannot trace as outside content, and defuses forged envelopes both ways", () => withRooms(async f => {
