@@ -102,6 +102,20 @@ function setup(options: { helper?: { instanceId: string; model?: string } | null
   return { jobs, state, claude, openrouter, acp, codex };
 }
 
+describe("who a job is booked to", () => {
+  it("names the person it is done for, on the bot's own engine and on a helper's, and nobody when none is given", async () => {
+    const { state, jobs } = setup();
+    state.helper = { instanceId: "openrouter" };
+    const askedBy = "ada@acme.test";
+    await jobs.text("memory", "claude", { askedBy })!.generateText("Note this");
+    await jobs.text("memory", "claude")!.generateText("Note this");
+    await jobs.text("memory", "pi", { askedBy })!.generateText("Note this");
+    expect(state.booked.map(({ row }) => row.trigger)).toEqual([
+      { kind: "bot", botId: "claude", email: askedBy }, { kind: "bot", botId: "claude" }, { kind: "helper", botId: "pi", job: "memory", email: askedBy },
+    ]);
+  });
+});
+
 describe("the meeting's selected model", () => {
   it("keeps a warm director on the chosen model and effort, and honors changes and spend limits", async () => {
     const { state, jobs, claude } = setup();

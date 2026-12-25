@@ -16,7 +16,7 @@ afterEach(() => setLocale("en"));
 function followUpLine(label: string, followUp: string, retried?: "restarted" | "stalled", said = false): string {
   let queued = "";
   const host = createWaitHost({
-    store: {} as never, directChat: () => true, threadBusy: () => false, wrote: () => {}, notify: () => {}, cloudHome: false,
+    store: {} as never, directChat: () => true, threadBusy: () => false, wrote: () => {}, notify: () => {}, staysInChat: () => true,
     enqueue: (input) => { queued = input.prompt ?? ""; return { id: "run" }; },
   });
   host.followUp!({ id: "wait-1", botId: "bot", threadId: "thread", label, followUp } as never);

@@ -11,6 +11,7 @@ import { formatTokens, type ContextTone } from "@/lib/usage";
 import { api } from "@/state/api";
 import { visibleMessages, type Bot, type Group, type Message } from "@/state/store";
 import type { ContextBreakdown } from "../../shared/context-breakdown";
+import { returnFocusToComposer } from "./AskCard";
 import { useContextAction } from "./ContextWarning";
 import { MENU_ICON, MENU_LABEL, MENU_NOTE, MENU_ROW, MENU_SEPARATOR, MENU_SHEET } from "./menu-recipe";
 import { ShortcutHint } from "./ShortcutHint";
@@ -199,13 +200,13 @@ function RoomContext({ group, members, detailed }: { group: Group; members: read
   );
 }
 
-export function ComposerContextMenu({ bot, group, members, className, handle }: { bot?: Bot; group?: Group; members?: readonly Bot[]; className?: string; handle?: Ref<{ open: () => void }> }) {
+export function ComposerContextMenu({ bot, group, members, className, hidden = false, handle }: { bot?: Bot; group?: Group; members?: readonly Bot[]; className?: string; /** No button: only /context opens it. */ hidden?: boolean; handle?: Ref<{ open: () => void }> }) {
   const [open, setOpen] = useState(false);
   useImperativeHandle(handle, () => ({ open: () => setOpen(true) }), []);
   const root = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const close = () => { setOpen(false); trigger.current?.focus(); };
+  const close = () => { setOpen(false); if (hidden) returnFocusToComposer(); else trigger.current?.focus(); };
   const advanced = useAdvancedMode();
   usePopoverDismiss(open, root, close);
   useEffect(() => {
@@ -219,12 +220,12 @@ export function ComposerContextMenu({ bot, group, members, className, handle }: 
     : contextReading(breakdown?.tokens, breakdown?.window) ?? contextReading(context?.tokens, context?.window);
   const name = fullest?.percent === undefined ? t("contextMenu.title") : t("contextMenu.button", { percent: fullest.percent });
   return (
-    <span ref={root} data-composer-context className="relative flex shrink-0">
-      <button ref={trigger} type="button" aria-label={name} title={name} aria-haspopup="dialog" aria-expanded={open}
+    <span ref={root} data-composer-context className={hidden ? "absolute inset-y-0 end-0" : "relative flex shrink-0"}>
+      {!hidden && <button ref={trigger} type="button" aria-label={name} title={name} aria-haspopup="dialog" aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
         className={cn("flex shrink-0 items-center justify-center rounded-full", className, fullest && TONE_INK[fullest.tone], open && "bg-ink/[0.09] text-ink")}>
         <ContextGauge percent={fullest?.percent} />
-      </button>
+      </button>}
       {open && (
         <div ref={panel} role="dialog" tabIndex={-1} aria-label={t("contextMenu.title")} data-context-panel
           className={cn("animate-menu-in absolute bottom-full end-0 z-50 mb-2 max-h-[min(28rem,calc(100dvh-8rem))] w-72 min-w-0 max-w-[calc(100vw-1.5rem)] outline-none", PANEL_WRAP, MENU_SHEET)}>

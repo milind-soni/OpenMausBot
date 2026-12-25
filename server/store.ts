@@ -219,10 +219,10 @@ export function roomResponders<T extends { id: string; name: string; section?: s
   text: string,
   members: T[],
   defaultResponder: GroupDefaultResponder,
-  picked: readonly string[] = [],
+  picked: readonly string[] = [], everyoneCalls = true,
 ): T[] {
   const available = members.filter((member) => !member.hidden);
-  if (tagsEveryone(text, [...available, ...taggableDepartments(available)].map((one) => one.name))) return available;
+  if (everyoneCalls && tagsEveryone(text, [...available, ...taggableDepartments(available)].map((one) => one.name))) return available;
   const { bots, ambiguous } = resolveMentions(text, available, picked);
   const named = bots.filter((bot) => !ambiguous.some((sharing) => sharing.includes(bot)));
   const mentioned = [...new Set([...named, ...departmentMentions(text, available)])];
@@ -811,7 +811,7 @@ export class Store {
     );
   }
 
-  patchGroup(id: string, patch: Partial<Pick<GroupRecord, "name" | "memberIds" | "defaultResponder" | "bulletin" | "description" | "unread" | "lastReadMessageId" | "busyBotId" | "cwd" | "pinnedMessageId" | "section" | "defaultKind" | "crossDepartment" | "setupCompletedAt" | "setupSkippedAt" | "audienceFloor" | "installedPackage" | "turnTimeoutMinutes" | "turnsPerMember" | "holds" | "heldMessages">>): GroupRecord | null {
+  patchGroup(id: string, patch: Partial<Pick<GroupRecord, "name" | "memberIds" | "defaultResponder" | "bulletin" | "description" | "unread" | "lastReadMessageId" | "busyBotId" | "cwd" | "pinnedMessageId" | "section" | "defaultKind" | "crossDepartment" | "setupCompletedAt" | "setupSkippedAt" | "audienceFloor" | "installedPackage" | "turnTimeoutMinutes" | "turnsPerMember" | "holds" | "heldMessages" | "peopleOnly">>): GroupRecord | null {
     const group = this.group(id);
     if (!group) return null;
     if (Object.prototype.hasOwnProperty.call(patch, "section")) {

@@ -193,10 +193,10 @@ export interface WireTask extends InboxTask, HandoffStatusField, TaskCreation {
   cacheKeepWarm?: CacheKeepWarmStatus;
   /** the folder this task's turns run in, pinned on its first turn; one in its own folder moves to its bot's working folder. */
   cwd?: string | null;
-  /** Set me up was pressed here (server/setup-request.ts): the person's next line in this conversation runs as a
-   * setup request. Server-owned; a client only shows it. `by`: who pressed, where several people share the place (their
-   * reactor key); only their next line takes it, and only they see its chip. */
-  setupRequest?: { at: number; by?: string };
+  /** Set me up was pressed here (server/setup-request.ts): the person's next line runs as a setup request. Server-owned; a
+   * client only shows it. `by`: who pressed, where several people share the place (their reactor key); only their next
+   * line takes it, and only they see its chip. `greeted`: the bot asked its maker what it is for; never sent. */
+  setupRequest?: { at: number; by?: string; greeted?: true };
 }
 
 /** One thread's keep-warm window as a client shows it. Times are epoch ms. */
@@ -855,7 +855,7 @@ export interface WireGroup {
   lastReadMessageId?: string;
   createdAt: number;
   /** true for auto-created bot-bot channels. */
-  dm?: boolean;
+  dm?: boolean; /** Transient, on each person's copy on a Team Cloud: the newest thing said in any of its threads. */ said?: import("./room-threads.ts").RoomSaid;
   /** transient: the member currently running a turn. */
   busyBotId?: string | null;
   /** transient: when the busy member's turn started; never persisted. */
@@ -865,7 +865,7 @@ export interface WireGroup {
   pinnedCwd?: string | null;
   pinnedMessageId?: string;
   /** A team-wide group created without bots. Losing a room's last bot does not set this. */
-  peopleOnly?: true;
+  peopleOnly?: true; /** Transient, on the copy of the person who made this group on a Team Cloud: they may manage it as an admin can. */ youManage?: true;
   /** sidebar section heading this room is filed under, plus optional default-group & cross-department markers. */
   section?: string; defaultKind?: DefaultGroupKind; crossDepartment?: boolean;
   /** New user-created rooms start with setup pending. */

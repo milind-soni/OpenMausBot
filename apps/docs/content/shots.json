@@ -263,19 +263,24 @@
     "h": 540,
     "kind": "piece"
   },
-  "team-people": {
-    "w": 634,
-    "h": 497,
+  "team-apps": {
+    "w": 800,
+    "h": 560,
     "kind": "piece"
   },
-  "team-usage": {
-    "w": 602,
-    "h": 271,
+  "team-home": {
+    "w": 1080,
+    "h": 720,
+    "kind": "window"
+  },
+  "team-people": {
+    "w": 800,
+    "h": 700,
     "kind": "piece"
   },
   "team-work": {
-    "w": 640,
-    "h": 620,
+    "w": 360,
+    "h": 520,
     "kind": "piece"
   },
   "theme-atelier": {
@@ -469,8 +474,8 @@
     "kind": "piece"
   },
   "who-can-see": {
-    "w": 468,
-    "h": 427,
+    "w": 488,
+    "h": 445,
     "kind": "piece"
   },
   "window": {

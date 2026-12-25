@@ -3,7 +3,7 @@ import { useState } from "react";
 
 import { appTriggerApi } from "@/lib/app-triggers";
 import type { Automation } from "@/lib/automations";
-import { useAutomationActions } from "./actions";
+import { useAutomationActions, useFailedWords } from "./actions";
 
 /** What `busy` is while "Pause all" / "Resume all" writes: every switch waits for it. */
 export const SET_ALL_BUSY = "toggle:all";
@@ -11,7 +11,7 @@ export const SET_ALL_BUSY = "toggle:all";
 export type AutomationActions = ReturnType<typeof useAllAutomationActions>;
 
 export function useAllAutomationActions() {
-  const base = useAutomationActions();
+  const base = useAutomationActions(), failedWords = useFailedWords();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const attempt = async (key: string, work: () => Promise<unknown>) => {
@@ -20,13 +20,20 @@ export function useAllAutomationActions() {
     setError("");
     base.clearError();
     try { await work(); return true; }
-    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); return false; }
+    catch (failure) { setError(failedWords(failure)); return false; }
     finally { setBusy(null); }
   };
   /** Runs a schedule's or another app's own action: an earlier "Pause all" refusal is no longer the latest word. */
   const handOn = <T>(action: () => T): T => {
     if (!base.busy) setError("");
     return action();
+  };
+  /** Deletes it once the person said yes to the question; false when it was refused. */
+  const removeConfirmed = async (automation: Automation): Promise<boolean> => {
+    if (automation.kind === "app") return attempt(`delete:${automation.id}`, () => appTriggerApi.remove(automation.id));
+    const removed = await handOn(() => base.removeConfirmed(automation));
+    if (removed) setError("");
+    return removed;
   };
   return {
     ...base,
@@ -54,14 +61,7 @@ export function useAllAutomationActions() {
       : handOn(() => base.runNow(automation)),
     copyAddress: (webhookId: string, replace?: boolean) => handOn(() => base.copyAddress(webhookId, replace)),
     cancelRun: (...args: Parameters<typeof base.cancelRun>) => handOn(() => base.cancelRun(...args)),
-    remove: async (automation: Automation, question: string): Promise<boolean> => {
-      if (!window.confirm(question)) return false;
-      if (automation.kind !== "app") {
-        const removed = await handOn(() => base.removeConfirmed(automation));
-        if (removed) setError("");
-        return removed;
-      }
-      return attempt(`delete:${automation.id}`, () => appTriggerApi.remove(automation.id));
-    },
+    removeConfirmed,
+    remove: async (automation: Automation, question: string): Promise<boolean> => window.confirm(question) && removeConfirmed(automation),
   };
 }

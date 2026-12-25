@@ -110,7 +110,7 @@ async function openApp(token: string, session = "r0") {
     olive = (await team.pair(OLIVE)).token!;
     firstReach = await reachNow();
     const onboarding = { completedAt: new Date().toISOString(), version: WELCOME_VERSION, hintsSeen: [...TOUR_STEPS.map((step) => step.id), ...SPOTLIGHTS, "cloud-welcome-done", "cloud-setup-hidden"] };
-    expect((await team.as(olive, "PATCH", "/api/config", { onboarding, language: "en" })).status).toBe(200);
+    expect((await team.as(olive, "PATCH", "/api/config", { onboarding, language: "en", features: { teamLayout: false } })).status).toBe(200);
     await team.as(olive, "PUT", "/api/me/welcome", { welcomed: true });
 
     // A department's Chief is one nobody owns, and every bot a member makes on a Team Cloud is that member's: the team's

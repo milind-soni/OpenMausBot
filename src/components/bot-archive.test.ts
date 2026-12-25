@@ -58,7 +58,7 @@ describe("archiving a bot", () => {
     await archiveBotWithNotice(nova, { bots: [scout, nova], selectedId: "scout", dispatch: fixture.dispatch, showThreads: true, notify });
     expect(fixture.dispatch.mock.calls.map(([action]) => action.type)).toEqual(["botPatched"]);
     await archiveBotWithNotice(nova, { bots: [scout, nova], selectedId: "scout", dispatch: fixture.dispatch, showThreads: true, notify });
-    expect(notify).toHaveBeenLastCalledWith({ error: true, text: "Server is offline" });
+    expect(notify).toHaveBeenLastCalledWith({ error: true, text: "Server is offline", cause: expect.objectContaining({ message: "Server is offline" }) });
   });
 
   it("archives a Chief of Staff, which stops being the Chief, instead of losing its chats to a delete", async () => {
