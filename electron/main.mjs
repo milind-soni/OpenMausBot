@@ -640,13 +640,13 @@ async function startDesktopCompanion({ waitForHosted = true, remember = true, re
   const refusal = managedRemoteAccessRefusal(); if (refusal) throw new Error(refusal);
   if (!recovery) companionRecovery.cancel();
   companionDesiredThisLaunch = true;
-  const generation = ++companionLaunchGeneration;
+  const generation = ++companionLaunchGeneration; const wasOn = companionSettings().routes;
   const localState = await startCompanion(companionLaunchOptions());
   if (!localState.enabled || localState.error) {
     if (generation === companionLaunchGeneration) companionDesiredThisLaunch = false; // else a newer start or stop decides
     return desktopCompanionState();
   }
-  if (remember) for (const route of routes.filter((name) => ["wifi", "relay"].includes(name))) await rememberCompanionRoute(route, true);
+  if (remember) for (const route of routes.filter((name) => ["wifi", "relay"].includes(name) && !(wasOn[name].on && !companionRouteOn(name)))) await rememberCompanionRoute(route, true);
   phoneLinkRoutes.touched();
   await startCheckedManagedConnection({ check: () => (companionRouteOn("https") && managedCompanionTunnelAccess(secureCredentials) ? companionAccountService?.checkStoredAddress() : null), start: startManagedCompanionConnection, wait: waitForHosted && routes.length > 0 && !companionRouteOn("relay"), desired: () => companionDesiredThisLaunch });
   return desktopCompanionState();
