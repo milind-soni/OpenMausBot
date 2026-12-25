@@ -1,3 +1,4 @@
+import { restoreGroupReceipts } from "./routine-group-storage.ts";
 import { readAutomationMain, withAutomationState } from "./automation-storage.ts";
 // routines.json as it is read at start, and again while it cannot be read. A file that is there but unreadable is never
 // taken for an empty one: the caller refuses every save while it stays so, a copy is set aside the first time each
@@ -36,6 +37,7 @@ export interface RoutineFileContents {
   spentArgs: RoutineRun[];
   malformedAttachments: boolean;
   routineRequestReceipts: RoutineRequestReceipt[];
+  pendingGroupReceipts: RoutineRequestReceipt[];
   webhookRunReceipts: EventRunReceipt[];
   frozenPending: boolean;
   ownerNotices: RoutineOwnerNotice[];
@@ -67,10 +69,12 @@ export function readRoutineFile(file: string, now: number): RoutineFileRead {
       return [];
     });
     const spentArgs: RoutineRun[] = [], runs = ((disk.runs ?? []) as RoutineRun[]).map((run) => loadRun(run, spentArgs));
+    const pendingGroupReceipts: RoutineRequestReceipt[] = [];
     return {
       state: "ok", text, routines, unloadedRoutines, runs, spentArgs,
       malformedAttachments: attachmentsMalformed([...saved, ...((disk.runs ?? []) as RoutineRun[])]),
-      routineRequestReceipts: loadRequestReceipts(disk.routineRequestReceipts),
+      routineRequestReceipts: restoreGroupReceipts(file, loadRequestReceipts(disk.routineRequestReceipts), pendingGroupReceipts),
+      pendingGroupReceipts,
       webhookRunReceipts: loadEventReceipts(disk.webhookRunReceipts, runs, now),
       frozenPending: disk.frozenResultsCleared !== true,
       ownerNotices: loadOwnerNotices(disk.ownerNotices),

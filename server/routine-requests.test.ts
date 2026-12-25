@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -1762,7 +1762,17 @@ describe("cross-bot routine targeting", () => {
       timeZone: () => "Asia/Kolkata",
       validateTarget,
     });
-    return { routines, service, store, reload };
+    function pruneLikeOlderReader(interrupted = false) {
+      const file = join(dir, "routines.json");
+      const data = JSON.parse(readFileSync(file, "utf8"));
+      if (interrupted) {
+        const path = file + ".group-undo";
+        writeFileSync(path, JSON.stringify({ stable: [], pending: JSON.parse(readFileSync(path, "utf8")) }));
+      }
+      data.routineRequestReceipts = [];
+      writeFileSync(file, JSON.stringify(data));
+    }
+    return { routines, service, store, reload, pruneLikeOlderReader, file: join(dir, "routines.json") };
   }
 
   const forOps = { forBot: { botId: "bot-b", name: "Ops" } };
@@ -1936,8 +1946,107 @@ describe("cross-bot routine targeting", () => {
     expect(routines.listRoutines()[0]?.enabled).toBe(false);
   });
 
+  it("never recreates a restored group removed by an older reader before retry", async () => {
+    const { routines, store, service, reload, pruneLikeOlderReader, file } = targetedHarness(() => null);
+    const group = routines.create({
+      botId: "bot-a", botIds: ["bot-a", "bot-b"], name: "Group digest", prompt: "Summarize operations.",
+      schedule: { type: "daily", time: "09:00", weekdays: [1] },
+    });
+    const chat = { botId: "bot-a", threadId: "thread-a" };
+    const { requestId } = await service.submit({ ...chat, proposal: { action: "delete", routineId: group.id } });
+    vi.spyOn(store, "patchMessage").mockImplementationOnce(() => { throw new Error("card write failed"); });
+    expect(() => service.undo({ ...chat, requestId })).toThrow("card write failed");
+    const restoredId = routines.listRoutines()[0]!.id;
+    pruneLikeOlderReader(true);
+    const disk = JSON.parse(readFileSync(file, "utf8"));
+    expect(disk.routines.map((item: { id: string }) => item.id)).toEqual([restoredId]);
+    disk.routines = [];
+    writeFileSync(file, JSON.stringify(disk));
+    const resumed = new RoutineRequestService({ store, routines: reload(), validateTarget: () => null });
+    resumed.undo({ ...chat, requestId });
+    expect(reload().listRoutines()).toHaveLength(0);
+  });
+
+  it("keeps Undo when interrupted before saving the restored routine and downgraded", async () => {
+    const { routines, store, service, reload, pruneLikeOlderReader, file } = targetedHarness(() => null);
+    const group = routines.create({
+      botId: "bot-a", botIds: ["bot-a", "bot-b"], name: "Group digest", prompt: "Summarize operations.",
+      schedule: { type: "daily", time: "09:00", weekdays: [1] },
+    });
+    const chat = { botId: "bot-a", threadId: "thread-a" };
+    const { requestId } = await service.submit({ ...chat, proposal: { action: "delete", routineId: group.id } });
+    const path = file + ".group-undo";
+    const [receipt] = JSON.parse(readFileSync(path, "utf8"));
+    const staged = ".123.4c9daa7e-e9a6-4324-bbeb-a3c7023273f7.tmp";
+    const pending = [{ ...receipt, restoredId: "not-saved" }];
+    writeFileSync(file + staged, JSON.stringify({ routineRequestReceipts: pending, routines: [{ id: "not-saved" }] }), { mode: 0o600 });
+    writeFileSync(path, JSON.stringify({ stable: [], pending, staged }));
+    pruneLikeOlderReader();
+    const resumed = new RoutineRequestService({ store, routines: reload(), validateTarget: () => null });
+    expect(resumed.undo({ ...chat, requestId })).toMatchObject({ state: "undone" });
+    expect(reload().listRoutines().map(item => item.botIds)).toEqual([group.botIds]);
+  });
+
+  it("rejects a pending delete when the settled card timestamp differs", async () => {
+    const { routines, store, service, reload, pruneLikeOlderReader } = targetedHarness(() => null);
+    const group = routines.create({
+      botId: "bot-a", botIds: ["bot-a", "bot-b"], name: "Group digest", prompt: "Summarize operations.",
+      schedule: { type: "daily", time: "09:00", weekdays: [1] },
+    });
+    const chat = { botId: "bot-a", threadId: "thread-a" };
+    const { requestId } = await service.submit({ ...chat, proposal: { action: "delete", routineId: group.id } });
+    const message = store.messagesFor(chat.threadId)[0]!;
+    const card = message.card!;
+    store.patchMessage(chat.threadId, message.id, { card: { ...card, routineRequest: { ...card.routineRequest!, appliedAt: 123 } } });
+    pruneLikeOlderReader(true);
+    const resumed = new RoutineRequestService({ store, routines: reload(), validateTarget: () => null });
+    expect(resumed.undo({ ...chat, requestId })).toMatchObject({ state: "invalid" });
+    expect(reload().listRoutines()).toHaveLength(0);
+  });
+
+  it.each([false, true])("preserves private group Undo across an older reader pruning answered receipts (interrupted: %s)", async (interrupted) => {
+    const { routines, store, service, reload, pruneLikeOlderReader } = targetedHarness(() => null);
+    const group = routines.create({
+      botId: "bot-a", botIds: ["bot-a", "private-member"], name: "Group digest", prompt: "Summarize operations.",
+      schedule: { type: "daily", time: "09:00", weekdays: [1] },
+    });
+    const chat = { botId: "bot-a", threadId: "thread-a" };
+    const { requestId } = await service.submit({ ...chat, proposal: { action: "delete", routineId: group.id } });
+    const card = store.messagesFor(chat.threadId)[0]?.card;
+    expect(card?.answered).toBe("allow");
+    expect(card?.routineRequest?.undo?.before).toBeUndefined();
+    expect(JSON.stringify(card)).not.toContain("private-member");
+    pruneLikeOlderReader(interrupted);
+    const resumed = new RoutineRequestService({ store, routines: reload(), validateTarget: () => null });
+    expect(resumed.undo({ ...chat, requestId })).toMatchObject({ state: "undone" });
+    expect(reload().listRoutines().map((routine) => routine.botIds)).toEqual([group.botIds]);
+  });
+
+  it.each(["throw", "null"])("recovers group Undo when writing the original auto-applied marker fails with %s", async (failure) => {
+    const { routines, store, service, reload, pruneLikeOlderReader } = targetedHarness(() => null);
+    const group = routines.create({
+      botId: "bot-a", botIds: ["bot-a", "bot-b"], name: "Group digest", prompt: "Summarize operations.",
+      schedule: { type: "daily", time: "09:00", weekdays: [1] },
+    });
+    const chat = { botId: "bot-a", threadId: "thread-a" };
+    const write = store.patchMessage.bind(store);
+    const patch = vi.spyOn(store, "patchMessage").mockImplementation((thread, message, change) =>
+      {
+        if (!change.card.autoApplied) return write(thread, message, change);
+        if (failure === "throw") throw new Error("Write failed");
+        return null;
+      });
+    const { requestId } = await service.submit({ ...chat, proposal: { action: "delete", routineId: group.id } });
+    patch.mockRestore();
+    pruneLikeOlderReader();
+    expect(routines.listRoutines()).toHaveLength(0);
+    const resumed = new RoutineRequestService({ store, routines: reload(), validateTarget: () => null });
+    expect(resumed.undo({ ...chat, requestId })).toMatchObject({ state: "undone" });
+    expect(reload().listRoutines().map((routine) => routine.botIds)).toEqual([group.botIds]);
+  });
+
   it.each(["throw", "null"])("settles the same group restoration after Undo card write returns %s and restart", async (failure) => {
-    const { routines, store, service, reload } = targetedHarness(() => null);
+    const { routines, store, service, reload, pruneLikeOlderReader } = targetedHarness(() => null);
     const group = routines.create({
       botId: "bot-a", botIds: ["bot-a", "bot-b"], name: "Group digest", prompt: "Summarize operations.",
       schedule: { type: "daily", time: "09:00", weekdays: [1] },
@@ -1953,6 +2062,7 @@ describe("cross-bot routine targeting", () => {
       expect(service.undo({ ...chat, requestId })).toMatchObject({ state: "undone" });
     }
     const restoredId = routines.listRoutines()[0]!.id;
+    pruneLikeOlderReader(failure === "throw");
     const restarted = reload();
     const resumed = new RoutineRequestService({ store, routines: restarted, validateTarget: () => null });
     expect(resumed.undo({ ...chat, requestId })).toMatchObject({ state: "undone", restoredId });
@@ -2075,7 +2185,7 @@ describe("cross-bot routine targeting", () => {
     { before: ["bot-a", "bot-b"], after: ["bot-a"] },
     { before: ["bot-a", "bot-b"], after: ["bot-a", "bot-c"] },
   ])("persists membership from $before to $after with the previous members for Undo", async ({ before, after }) => {
-    const { routines, service, store, reload } = targetedHarness(() => null);
+    const { routines, service, store, reload, pruneLikeOlderReader } = targetedHarness(() => null);
     const group = routines.create({
       botId: "bot-a", botIds: before, name: "Group digest", prompt: "Summarize operations.",
       schedule: { type: "daily", time: "09:00", weekdays: [1] },
@@ -2084,12 +2194,13 @@ describe("cross-bot routine targeting", () => {
     const { requestId } = await service.submit({
       ...chat, proposal: { action: "update", routineId: group.id, changes: {}, botIds: after },
     });
+    if (after.includes("bot-c")) pruneLikeOlderReader(true);
     const restarted = reload();
     expect(restarted.listRoutines()[0]?.botIds ?? ["bot-a"]).toEqual(after);
     expect(restarted.listRoutines()[0]?.sameConversation).toBeFalsy();
-    expect(restarted.routineRequestReceipt(requestId)?.previousBotIds).toEqual(before);
     let allowed = false;
     const resumed = new RoutineRequestService({ routines: restarted, store, validateTarget: () => allowed ? null : "Access revoked" });
+    expect(restarted.routineRequestReceipt(requestId)?.previousBotIds).toEqual(before);
     expect(resumed.undo({ ...chat, requestId })).toMatchObject({ state: "invalid", status: 403 });
     expect(restarted.listRoutines()[0]?.botIds ?? ["bot-a"]).toEqual(after);
     allowed = true;

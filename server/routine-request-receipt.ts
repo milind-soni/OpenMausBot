@@ -1,6 +1,6 @@
 // The receipt a routine change made through a chat card leaves, so the same card never applies twice
 // (RoutineManager's create, update, remove and runNow).
-import type { RoutineRequestOperation } from "../shared/routine-request.ts";
+import type { RoutineRequestOperation, RoutineRequestSnapshot } from "../shared/routine-request.ts";
 
 export interface RoutineRequestReceipt {
   requestId: string;
@@ -10,6 +10,8 @@ export interface RoutineRequestReceipt {
   action: RoutineRequestOperation["action"];
   fingerprintVersion: 1;
   fingerprint: string;
+  groupSnapshot?: RoutineRequestSnapshot;
+  groupRevision?: number;
   previousBotIds?: readonly string[];
   previousSourceThreadId?: string;
   restoredId?: string;
@@ -25,6 +27,8 @@ export interface RoutineRequestCommit {
   action: RoutineRequestOperation["action"];
   fingerprintVersion: 1;
   fingerprint: string;
+  groupSnapshot?: RoutineRequestSnapshot;
+  groupRevision?: number;
   previousBotIds?: readonly string[];
   previousSourceThreadId?: string;
 }

@@ -1,5 +1,6 @@
 import { enqueueAutomationEvent, eventReady, startEvent, dueTimeouts, validateEventRun, type EventOrigin, type EventRunFields } from "./routine-events.ts";
 import { randomUUID } from "node:crypto";
+import { saveGroupChange } from "./routine-group-storage.ts";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -271,6 +272,7 @@ export class RoutineManager {
   /** Written back unchanged on every save, so unrelated work never deletes a repairable row. */
   private unloadedRoutines: Routine[] = [];
   private runs: RoutineRun[] = [];
+  private pendingGroupReceipts: RoutineRequestReceipt[] = [];
   private routineRequestReceipts: RoutineRequestReceipt[] = [];
   private webhookRunReceipts: EventRunReceipt[] = [];
   private timer: DueTimer | null = null;
@@ -306,7 +308,7 @@ export class RoutineManager {
     if (read.state === "unreadable" && !before) console.error(`routines: ${this.file} cannot be read (${read.reason}), so no routine runs until it can; it is left as it is, with a copy at ${keepUnreadableAside(this.file) ?? "no path (the copy failed)"}`);
     if (read.state === "missing") this.oneConversationDefaulted = true; if (read.state !== "ok") return read.state === "missing";
     ({ routines: this.routines, unloadedRoutines: this.unloadedRoutines, runs: this.runs, malformedAttachments: this.malformedAttachments, routineRequestReceipts: this.routineRequestReceipts,
-      webhookRunReceipts: this.webhookRunReceipts, frozenPending: this.frozenPending, ownerNotices: this.ownerNotices, holds: this.holds,
+      pendingGroupReceipts: this.pendingGroupReceipts, webhookRunReceipts: this.webhookRunReceipts, frozenPending: this.frozenPending, ownerNotices: this.ownerNotices, holds: this.holds,
       startupLaunchId: this.startupLaunchId, noStartOffsChecked: this.noStartOffsChecked, oneConversationDefaulted: this.oneConversationDefaulted } = read);
     this.disk.loaded(read.text);
     const cut = settleRestored(this.routines, this.runs, this.ledger.restoredThrough, this.now(), (routine, past) => this.advancePastOccurrence(routine, past, past)).map(cloneRun); this.ledger.restoredThrough = null; for (const run of read.spentArgs) cut.push(cloneRun(run));
@@ -421,6 +423,19 @@ export class RoutineManager {
         ["running", "waiting"].includes(candidate.status),
     );
     return run ? cloneRun(run) : null;
+  }
+
+  recoverPendingGroups(confirmed: (row: RoutineRequestReceipt) => boolean): void {
+    if (this.unreadable) return;
+    for (const row of this.pendingGroupReceipts.splice(0)) {
+      if (this.routineRequestReceipt(row.requestId) || !confirmed(row)) continue;
+      const current = this.routines.find(item => item.id === row.resultId);
+      if (row.action === "delete") {
+        if (current || this.unloadedRoutines.some(item => item.id === row.resultId)) continue;
+        if (row.restoredId && !this.routines.some(item => item.id === row.restoredId && item.botId === row.previousBotIds?.[0])) continue;
+      } else if (!current || current.updatedAt !== row.groupRevision) continue;
+      this.routineRequestReceipts.push(row);
+    }
   }
 
   routineRequestReceipt(requestId: string): RoutineRequestReceipt | null {
@@ -600,7 +615,7 @@ export class RoutineManager {
       if (previousScript && previousScript !== scriptIdentity(routine)) delete routine.scriptRun;
       if (Object.hasOwn(patch, "timeoutMinutes") && patch.timeoutMinutes == null) delete routine.timeoutMinutes;
       if (patch.enabled === false) stopped = cancelUnfinishedRuns(this.runs, routine.id, this.now(), "paused");
-      if (request) this.rememberRoutineRequest(request, routine.id, now);
+      if (request) this.rememberRoutineRequest(request.groupSnapshot ? { ...request, groupRevision: routine.updatedAt } : request, routine.id, now);
     }, discardResults);
     for (const run of stopped?.cancelled ?? []) this.emitRun(run); for (const run of clearedLent) if (run.status === "queued") this.emitRun(run);
     interruptRunTurns(stopped?.waited ?? [], this.options);
@@ -1478,7 +1493,7 @@ export class RoutineManager {
     };
     try {
       mutate();
-      this.save();
+      saveGroupChange(this.file, before.receipts, this.routineRequestReceipts, stage => this.save(stage));
     } catch (error) {
       this.routines = before.routines;
       this.runs = before.runs;
@@ -1490,7 +1505,7 @@ export class RoutineManager {
   }
 
   /** Lands at the end of the running save batch (server/save-batch.ts); what a caller rolls back on failure uses save. */ private saveLater() { saveSoon(this, () => this.save()); }
-  private save() {
+  private save(stage?: (tmp: string) => void) {
     if (this.unreadable) { this.progress.written(); return; }
     evictRuns(this.runs, MAX_RUNS); const recordOccurrences = this.ledger.observe(this.routines, this.runs.map(occurrenceRow));
     mkdirSync(dirname(this.file), { recursive: true });
@@ -1504,7 +1519,7 @@ export class RoutineManager {
       ...(this.startupLaunchId === undefined ? {} : { startupLaunchId: this.startupLaunchId }), ...(this.noStartOffsChecked ? { noStartOffsChecked: true } : {}), ...(this.oneConversationDefaulted ? { oneConversationDefaulted: true } : {}),
       ...(this.ownerNotices.length ? { ownerNotices: this.ownerNotices } : {}),
       ...(this.holds.length ? { holds: this.holds } : {}),
-    } satisfies RoutineFile);
+    } satisfies RoutineFile, stage);
     this.progress.written(); recordOccurrences();
   }
 }

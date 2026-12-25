@@ -8732,7 +8732,7 @@ if (recoveryOwners.length > 0) {
     recoveryThreads.flatMap((threadId) =>
       store.messagesFor(threadId).flatMap((message) => {
         const request = message.card?.routineRequest;
-        const keepsUndo = request?.undo?.groupBefore && message.card?.autoApplied && !message.card.undone;
+        const keepsUndo = message.card?.dismissed && !message.card.undone && (request?.undo?.groupBefore || (request && routines.routineRequestReceipt(request.requestId)?.groupSnapshot));
         return request && (keepsUndo || (!message.card?.answered && !message.card?.dismissed))
           ? [{ requestId: request.requestId, messageId: message.id, botId: request.botId, threadId: request.threadId }]
           : [];

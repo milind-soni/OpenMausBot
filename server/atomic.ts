@@ -21,6 +21,7 @@ export type AtomicWriteOptions = {
   mode?: number;
   /** false skips the fsync. Default true. */
   durable?: boolean;
+  beforeRename?: (tmp: string) => void;
 };
 
 /** Windows refuses a rename onto a path while anything (a virus scanner, the indexer) holds a handle, as EPERM or EACCES
@@ -64,6 +65,7 @@ function writeWhole(path: string, data: string | Uint8Array, options: AtomicWrit
     if (options.durable !== false) fsyncSync(fd);
     closeSync(fd);
     fd = null;
+    options.beforeRename?.(tmp);
     renameWithRetry(tmp, path);
   } catch (e) {
     if (fd !== null) {
@@ -133,10 +135,10 @@ export class OwnedFile {
     this.last = text;
   }
 
-  write(text: string): boolean {
+  write(text: string, beforeRename?: AtomicWriteOptions["beforeRename"]): boolean {
     if (text === this.last) return false;
     try {
-      writeFileAtomic(this.path, text, this.options);
+      writeFileAtomic(this.path, text, beforeRename ? { ...this.options, beforeRename } : this.options);
     } catch (error) {
       // A write can fail after its rename took effect (a fault just after it): the disk may hold this text or the last,
       // and the caller puts memory back. Nothing is known now, so the next save writes whatever its text is.

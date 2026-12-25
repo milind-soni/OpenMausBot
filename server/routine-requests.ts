@@ -1,3 +1,4 @@
+import { recoverGroupCards, routineSnapshot } from "./routine-group-undo.ts";
 import { userError } from "./user-errors.ts";
 import { WEEKDAY_NUMBER, intervalWeekdays, intervalWindow, rfc3339Instant } from "./routine-request-time.ts";
 import { duration, timeout, RoutineRequestError } from "./routine-request-limits.ts";
@@ -773,28 +774,6 @@ function revalidateOperation(operation: RoutineRequestOperation, manager: Routin
   }
 }
 
-function routineSnapshot(routine: Routine, enabledOnly = false, deleting = false): RoutineRequestSnapshot | undefined {
-  const name = redactSecretsInText(routine.name), instructions = redactSecretsInText(routine.prompt);
-  if (!enabledOnly && (routine.attachments?.length || routine.script || name !== routine.name || instructions !== routine.prompt || (deleting && redactSecretsInText(routine.pushLine ?? "") !== (routine.pushLine ?? "")))) return undefined;
-  const snapshot: RoutineRequestSnapshot = {
-    name: enabledOnly ? name.slice(0, 80) : name,
-    instructions: enabledOnly ? instructions.slice(0, 20_000) : instructions,
-    schedule: enabledOnly && routine.schedule.type === "once" ? { type: "once", at: Math.max(0, Math.trunc(routine.schedule.at)) } : requestSchedule(routine.schedule),
-    runOn: routine.runOn,
-    durationMinutes: routine.durationMinutes,
-    ...(enabledOnly || routine.timeoutMinutes === undefined ? {} : { timeoutMinutes: routine.timeoutMinutes }),
-    ...(enabledOnly || routine.maxAiRunsPerDay === undefined ? {} : { maxAiRunsPerDay: routine.maxAiRunsPerDay }),
-    ...(!enabledOnly && routine.continuity ? { continuity: true } : {}), ...(!enabledOnly && routine.sameConversation ? { sameConversation: true } : {}),
-    ...(!enabledOnly && routine.overlap === "queue" ? { overlap: "queue" as const } : {}),
-    ...(!enabledOnly && routine.runOnStartup ? { runOnStartup: true } : {}), ...(deleting && routine.pushLine ? { pushLine: routine.pushLine } : {}),
-    enabled: routine.enabled,
-    ...(!enabledOnly && routine.target === "room-goal" ? { target: "room-goal" as const } : {}),
-    ...(!enabledOnly && routine.groupId ? { groupId: routine.groupId } : {}),
-    ...(!enabledOnly && routine.resultsThreadId ? { resultsThreadId: routine.resultsThreadId } : {}),
-  };
-  return storedSnapshotSchema.safeParse(snapshot).success ? snapshot : undefined;
-}
-
 export { asSchedule } from "./routine-request-restore.ts";
 
 export class RoutineRequestService {
@@ -850,6 +829,7 @@ export class RoutineRequestService {
     this.validateTarget = options.validateTarget;
     this.autoApply = options.autoApply;
     this.engines = options.engines; this.chatComputer = options.chatComputer;
+    recoverGroupCards(this.store, this.routines);
   }
 
   /** Writes the card without applying it, the first half of submit(); no production path stops here since Triggers v2. */
@@ -987,8 +967,7 @@ export class RoutineRequestService {
           ? { schedule: after ? requestSchedule(after.schedule) : structuredClone(definition?.schedule) }
           : {}),
         ...(after && (action === "create" || action === "update" || action === "pause" || action === "resume") ? { appliedUpdatedAt: after.updatedAt } : {}),
-        ...(before ? { before } : {}),
-        ...(this.routines.routineRequestReceipt(payload.requestId)?.previousBotIds ? { groupBefore: true as const } : {}),
+        ...(this.routines.routineRequestReceipt(payload.requestId)?.previousBotIds ? { groupBefore: true as const } : before ? { before } : {}),
       };
       if (!storedUndoSchema.safeParse(undo).success) delete undo.schedule;
       this.store.patchMessage(threadId, messageId, {
@@ -1017,7 +996,7 @@ export class RoutineRequestService {
     const owner = operation.forBot?.botId ?? payload.botId;
     const refusal = this.targetRefusal(payload.botId, operation, conversationLanguage(payload.threadId), payload.resultId);
     if (refusal) return cannot(refusal, 403);
-    const undo = payload.undo;
+    let undo = payload.undo;
     const stale: UndoRoutineRequestResult = { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };
     const receipt = this.routines.routineRequestReceipt(args.requestId);
     const members = receipt?.previousBotIds;
@@ -1025,6 +1004,9 @@ export class RoutineRequestService {
       if (!undo?.groupBefore || !receipt || !members || members[0] !== owner ||
           (operation.action !== "delete" && operation.action !== "update") ||
           receipt.resultId !== operation.routineId || receipt.fingerprint !== routineRequestFingerprint(payload, message.id)) return stale;
+      const snapshot = storedSnapshotSchema.safeParse(receipt.groupSnapshot);
+      if (!snapshot.success) return stale;
+      undo = { ...undo, before: snapshot.data, appliedUpdatedAt: receipt.groupRevision };
       if (operation.action === "delete" && receipt.previousSourceThreadId &&
           this.canRestoreSource?.(receipt.previousSourceThreadId, args.threadId) === false) {
         return cannot("This schedule can no longer be restored from this conversation.", 403);
@@ -1230,7 +1212,8 @@ export class RoutineRequestService {
       const refusal = this.targetRefusal(payload.botId, payload.operation, conversationLanguage(payload.threadId));
       if (refusal) throw new RoutineRequestError(refusal, 404, { terminal: true });
       const resultId = this.apply(payload, message.id, fingerprint);
-      return this.settleApplied(args.threadId, message.id, card, payload, resultId);
+      const applied = this.routines.routineRequestReceipt(payload.requestId);
+      return this.settleApplied(args.threadId, message.id, card, payload, resultId, applied?.groupSnapshot ? applied.appliedAt : undefined);
     } catch (error) {
       const status = error instanceof RoutineRequestError ? error.status : 400;
       const detail = error instanceof Error ? error.message : String(error);
@@ -1347,7 +1330,7 @@ export class RoutineRequestService {
             botId: payload.botId,
             threadId: payload.threadId,
             action: "update",
-            ...(current.botIds || operation.botIds ? { previousBotIds: [...(current.botIds ?? [current.botId])] } : {}),
+            ...(current.botIds || operation.botIds ? { previousBotIds: [...(current.botIds ?? [current.botId])], groupSnapshot: routineSnapshot(current) } : {}),
             fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
             fingerprint,
           },
@@ -1392,7 +1375,7 @@ export class RoutineRequestService {
           botId: payload.botId,
           threadId: payload.threadId,
           action: "delete",
-          ...(current.botIds ? { previousBotIds: [...current.botIds] } : {}),
+          ...(current.botIds ? { previousBotIds: [...current.botIds], groupSnapshot: routineSnapshot(current, false, true) } : {}),
           ...(current.botIds && current.sourceThreadId ? { previousSourceThreadId: current.sourceThreadId } : {}),
           fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
           fingerprint,

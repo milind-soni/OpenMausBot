@@ -1,0 +1,67 @@
+import type { RoutineRequestSnapshot } from "../shared/routine-request.ts";
+import type { Routine, RoutineManager } from "./routines.ts";
+import type { RoutineRequestStore } from "./routine-requests.ts";
+import { redactSecretsInText } from "./redact.ts";
+import { requestSchedule } from "./routine-request-restore.ts";
+import { routineRequestCardDataSchema, storedSnapshotSchema } from "./routine-request-schemas.ts";
+import { routineRequestFingerprint } from "./routine-request-fingerprint.ts";
+
+export function routineSnapshot(routine: Routine, enabledOnly = false, deleting = false): RoutineRequestSnapshot | undefined {
+  const name = redactSecretsInText(routine.name), instructions = redactSecretsInText(routine.prompt);
+  if (!enabledOnly && (routine.attachments?.length || routine.script || name !== routine.name || instructions !== routine.prompt || (deleting && redactSecretsInText(routine.pushLine ?? "") !== (routine.pushLine ?? "")))) return undefined;
+  const snapshot: RoutineRequestSnapshot = {
+    name: enabledOnly ? name.slice(0, 80) : name,
+    instructions: enabledOnly ? instructions.slice(0, 20_000) : instructions,
+    schedule: enabledOnly && routine.schedule.type === "once" ? { type: "once", at: Math.max(0, Math.trunc(routine.schedule.at)) } : requestSchedule(routine.schedule),
+    runOn: routine.runOn,
+    durationMinutes: routine.durationMinutes,
+    ...(enabledOnly || routine.timeoutMinutes === undefined ? {} : { timeoutMinutes: routine.timeoutMinutes }),
+    ...(enabledOnly || routine.maxAiRunsPerDay === undefined ? {} : { maxAiRunsPerDay: routine.maxAiRunsPerDay }),
+    ...(!enabledOnly && routine.continuity ? { continuity: true } : {}), ...(!enabledOnly && routine.sameConversation ? { sameConversation: true } : {}),
+    ...(!enabledOnly && routine.overlap === "queue" ? { overlap: "queue" as const } : {}),
+    ...(!enabledOnly && routine.runOnStartup ? { runOnStartup: true } : {}), ...(deleting && routine.pushLine ? { pushLine: routine.pushLine } : {}),
+    enabled: routine.enabled,
+    ...(!enabledOnly && routine.target === "room-goal" ? { target: "room-goal" as const } : {}),
+    ...(!enabledOnly && routine.groupId ? { groupId: routine.groupId } : {}),
+    ...(!enabledOnly && routine.resultsThreadId ? { resultsThreadId: routine.resultsThreadId } : {}),
+  };
+  return storedSnapshotSchema.safeParse(snapshot).success ? snapshot : undefined;
+}
+
+export function recoverGroupCards(store: RoutineRequestStore, routines: RoutineManager): void {
+  routines.recoverPendingGroups(row => {
+    const card = store.messagesFor(row.threadId).find(message => message.id === row.messageId)?.card;
+    if (!card?.autoApplied || card.answered !== "allow" || card.undone || card.requestId !== row.requestId) return false;
+    const payload = routineRequestCardDataSchema.safeParse(card.routineRequest).data;
+    return !!payload?.undo?.groupBefore && payload.requestId === row.requestId && payload.botId === row.botId &&
+      payload.threadId === row.threadId && payload.appliedAt === row.appliedAt && payload.resultId === row.resultId &&
+      (payload.operation.action === "delete" || payload.operation.action === "update") &&
+      payload.operation.action === row.action && payload.operation.routineId === row.resultId &&
+      routineRequestFingerprint(payload, row.messageId) === row.fingerprint;
+  });
+  for (const { requestId, threadId, messageId, botId } of routines.routineRequestReceiptOwners()) {
+    const receipt = routines.routineRequestReceipt(requestId);
+    if (!receipt?.previousBotIds || !receipt.groupSnapshot) continue;
+    const card = store.messagesFor(threadId).find(message => message.id === messageId)?.card;
+    if (!card?.dismissed || card.autoApplied || card.undone || card.answered === "deny" || card.requestId !== requestId) continue;
+    const payload = routineRequestCardDataSchema.safeParse(card.routineRequest).data;
+    if (!payload || payload.botId !== botId || payload.threadId !== threadId || payload.requestId !== requestId ||
+        (payload.operation.action !== "delete" && payload.operation.action !== "update") ||
+        payload.operation.action !== receipt.action || payload.operation.routineId !== receipt.resultId ||
+        routineRequestFingerprint(payload, messageId) !== receipt.fingerprint) continue;
+    const before = storedSnapshotSchema.safeParse(receipt.groupSnapshot).data;
+    if (!before) continue;
+    const undo = { name: before.name, groupBefore: true as const, appliedUpdatedAt: receipt.groupRevision };
+    try {
+      const saved = store.patchMessage(threadId, messageId, {
+        card: { ...card, answered: "allow", held: undefined, autoApplied: true,
+          routineRequest: { ...payload, resultId: receipt.resultId, appliedAt: receipt.appliedAt, undo } },
+      });
+      if (saved) continue;
+    } catch {
+      console.error("Could not recover a group automation card. Its scheduler receipt was retained.");
+      continue;
+    }
+    console.error("Group automation card unavailable. Its scheduler receipt was retained.");
+  }
+}
