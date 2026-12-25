@@ -86,8 +86,9 @@ it("confirming a restore forces no more to disk for many files than for few; the
 
   watchDisk();
   expect(start(many.target)).toMatchObject({ restored: true, id: many.id });
-  const inode = (name: string) => String(lstatSync(join(many.target, FOLDER, name), { bigint: true }).ino);
-  expect(names(60).filter((name) => !disk.beforeJournal?.has(inode(name)))).toEqual([]);
+  const inode = (path: string) => String(lstatSync(join(many.target, path), { bigint: true }).ino);
+  const installed = ["bots.json", ...names(60).map((name) => join(FOLDER, name))];
+  expect(installed.filter((path) => !disk.beforeJournal?.has(inode(path)))).toEqual([]);
 });
 
 it("the start never installs the confirmed trial copy: one a power loss emptied, or left with other files, changes nothing", async () => {
