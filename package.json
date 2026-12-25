@@ -135,6 +135,7 @@
     "imapflow": "2.10.0",
     "jmespath": "0.16.0",
     "jose": "6.2.10",
+    "jpeg-js": "0.4.4",
     "katex": "^0.16.47",
     "livekit-client": "2.23.0",
     "lucide-react": "^0.539.0",

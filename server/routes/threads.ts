@@ -7,8 +7,8 @@ import { NO_SUCH_BOT } from "../../shared/bot-read.ts";
 import { closeUnfinishedCodeFence } from "../../shared/markdown-code-fence.ts";
 import { KEPT_ORIGINALS_DIR, keptOriginal } from "../attachment-originals.ts";
 import {
-  ATTACHMENTS_DIR, attachmentStorageUsage, clearAttachments, deleteAttachment, extensionForMime, FILE_MAX_BYTES, IMAGE_MAX_BYTES,
-  openAttachment, parseAudioRange, saveFile, saveImageUpload, validateAttachmentUploadId, type SavedAttachment,
+  ATTACHMENTS_DIR, attachmentExists, attachmentStorageUsage, clearAttachments, deleteAttachment, extensionForMime, FILE_MAX_BYTES, IMAGE_MAX_BYTES,
+  openAttachment, parseAudioRange, readAttachmentAsync, saveFile, saveImageUpload, validateAttachmentUploadId, type SavedAttachment,
 } from "../attachments.ts";
 import { saveXmindUpload, XMIND_MIME } from "../xmind.ts";
 import { deliveredCopy } from "../bot-attachment.ts";
@@ -28,6 +28,8 @@ import {
   canOpenOutsideWorkspaceMessageFile, listMessageFolder, MESSAGE_FILE_DOWNLOAD_MAX_BYTES, MESSAGE_FILE_MAX_BYTES, messageAttachmentName, messageFileDisposition, messageFileDownloadName, messageFolderEntryName,
   messageImageTargetAt, messageReferencesFile, openMessageFile, openMessageFolderEntry, openOutsideWorkspaceMessageFile, referencedFileName,
 } from "../message-file.ts";
+import { smallPictures } from "../pictures/small-pictures.ts";
+import { smallPictureSide } from "../../shared/small-picture.ts";
 import { ownerOrAdmin, resolveRequestAuth, type RequestAuth, type ResolveOptions } from "../request-auth.ts";
 import type { queuedSteerSnapshot } from "../steer-queue.ts";
 import type { BotRecord, GroupRecord, Message, Store } from "../store.ts";
@@ -216,9 +218,13 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       }
       const message = readMessage(m[1], m[2]);
       if (!message?.png) return json(res, 404, { error: "no image on that message" });
-      const bytes = Buffer.from(message.png, "base64");
+      const stored = Buffer.from(message.png, "base64");
+      const side = smallPictureSide(url.searchParams.get("side"));
+      const small = side && await smallPictures.of(stored, side);
+      if (side && !visibleTo(viewerFor(auth)).thread(m[1]!)) return json(res, 404, { error: "no such conversation" });
+      const bytes = small || stored;
       res.writeHead(200, {
-        "content-type": message.mime ?? "image/png",
+        "content-type": small ? "image/jpeg" : message.mime ?? "image/png",
         "content-length": String(bytes.byteLength),
         "cache-control": "private, no-store",
       });
@@ -378,9 +384,12 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
           res.writeHead(416, { "content-range": `bytes */${file.bytes}`, "cache-control": "private, no-store", "x-content-type-options": "nosniff" });
           return res.end();
         }
-        const [start, end] = range.kind === "range" ? [range.start, range.end] : [0, file.bytes - 1];
+        const side = smallPictureSide(streamsMessageImage ? url.searchParams.get("side") : body?.side);
+        const small = side && file.mime.startsWith("image/") && file.bytes <= MESSAGE_FILE_MAX_BYTES ? await smallPictures.of(await file.handle.readFile(), side) : null;
+        if (side && !visibleTo(viewerFor(auth)).thread(threadId)) return json(res, 404, { error: "no such conversation" });
+        const [start, end] = range.kind === "range" ? [range.start, range.end] : [0, (small?.length ?? file.bytes) - 1];
         res.writeHead(range.kind === "range" ? 206 : 200, {
-          "content-type": file.mime,
+          "content-type": small ? "image/jpeg" : file.mime,
           "content-length": String(end - start + 1),
           ...(range.kind === "range" ? { "content-range": `bytes ${start}-${end}/${file.bytes}` } : {}),
           ...(mediaGrant ? { "accept-ranges": "bytes" } : {}),
@@ -400,7 +409,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
               }
             : {}),
         });
-        if (file.bytes === 0) return res.end();
+        if (small || file.bytes === 0) return res.end(small ?? undefined);
         try {
           await pipeline(file.handle.createReadStream({ start, end, autoClose: true }), res);
         } catch {
@@ -541,6 +550,16 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         "cache-control": "private, no-store",
         "x-content-type-options": "nosniff",
       };
+      const side = smallPictureSide(url.searchParams.get("side"));
+      if (side && attachment.mime.startsWith("image/")) {
+        const stored = await readAttachmentAsync(m[1]!);
+        if (!stored) return json(res, 404, { error: "no such attachment" });
+        const small = await smallPictures.of(stored.bytes, side);
+        if (!attachmentExists(m[1]!)) return json(res, 404, { error: "no such attachment" });
+        const bytes = small ?? stored.bytes;
+        res.writeHead(200, { ...headers, "content-type": small ? "image/jpeg" : attachment.mime, "content-length": String(bytes.length) });
+        return res.end(bytes);
+      }
       if (attachment.mime.startsWith("audio/")) {
         const rawRange = Array.isArray(req.headers.range) ? req.headers.range[0] : req.headers.range;
         const range = parseAudioRange(rawRange, size);

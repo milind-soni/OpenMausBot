@@ -1,0 +1,42 @@
+import { isPlaceId, placeKeyOfFile } from "../../shared/place-ids";
+import { isLoopbackHost } from "../../shared/private-host";
+import { SMALL_PICTURE_SIDES, type SmallPictureSide } from "../../shared/small-picture";
+
+const ATTACHMENT = /^\/api\/attachments\/([^/?#]+)$/;
+const MESSAGE_PICTURE = /^\/api\/threads\/([^/?#]+)\/messages\/[^/?#]+\/(?:image$|file\?preview=1&)/;
+
+const decoded = (value: string): string => { try { return decodeURIComponent(value); } catch { return value; } };
+
+/** Whether the picture's bytes cross a network to this page: not for the desktop app's own server, unless the file is
+ * one of a place it stands in for. */
+function comesFromAfar(src: string): boolean {
+  const file = ATTACHMENT.exec(src)?.[1], thread = MESSAGE_PICTURE.exec(src)?.[1];
+  if (file === undefined && thread === undefined) return false;
+  if (typeof location === "undefined") return false;
+  return !isLoopbackHost(location.hostname) || (file !== undefined ? placeKeyOfFile(decoded(file)) !== null : isPlaceId(decoded(thread!)));
+}
+
+const SHARP_ENOUGH_DOTS_PER_PIXEL = 2;
+
+/** The side to ask for when a picture's short side is drawn `cssPixels` long, or null for the picture itself. */
+export function smallSideFor(src: string, cssPixels: number): SmallPictureSide | null {
+  if (!comesFromAfar(src)) return null;
+  const needed = cssPixels * Math.min(SHARP_ENOUGH_DOTS_PER_PIXEL, Math.max(1, globalThis.devicePixelRatio || 1));
+  return SMALL_PICTURE_SIDES.find((side) => side >= needed) ?? null;
+}
+
+/** `src`, or its small copy when that is sharp on this screen with the short side drawn `cssPixels` long. */
+export function smallPictureSrc(src: string, cssPixels: number): string {
+  const side = smallSideFor(src, cssPixels);
+  return side === null ? src : `${src}${src.includes("?") ? "&" : "?"}side=${side}`;
+}
+
+/** The same for a file read through its message (requestMessageFile), which names no picture address. */
+export const smallMessageFileSide = (threadId: string, cssPixels: number): SmallPictureSide | null =>
+  smallSideFor(`/api/threads/${encodeURIComponent(threadId)}/messages/any/image`, cssPixels);
+
+/** The small copy a full view shows until the picture itself is here, or null when there is none. */
+export function smallPictureFirst(src: string): string | null {
+  const small = smallPictureSrc(src, 288);
+  return small === src ? null : small;
+}

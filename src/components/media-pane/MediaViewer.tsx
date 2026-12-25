@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { Film, ImageOff, LoaderCircle, Play, RotateCcw } from "lucide-react";
 
 import { cn } from "@/lib/cn";
+import { smallPictureFirst } from "@/lib/small-picture";
 import { t } from "@/lib/i18n";
 import { loadMessageVideo } from "../AttachmentGallery";
 import { PREVIEW_ZOOM_MAX, wheelPixels, zoomAtPoint, type PreviewZoom } from "../preview-zoom";
@@ -54,7 +55,8 @@ export function ImageStage({ src, name, full, onNavigate }: { src: string; name:
   const [zoom, setZoomRaw] = useState(FITTED);
   // A picture the chat already showed paints in the first frame; only a new one fades in.
   const [state, setState] = useState<"loading" | "ready" | "failed">(() => cached(src) ? "ready" : "loading");
-  const fades = useRef(state === "loading");
+  const small = smallPictureFirst(src);
+  const fades = useRef(state === "loading" && !small);
   const [attempt, setAttempt] = useState(0);
   const [moving, setMoving] = useState(false);
   const [swipe, setSwipe] = useState(0);
@@ -206,6 +208,7 @@ export function ImageStage({ src, name, full, onNavigate }: { src: string; name:
         zoom.scale > 1 ? "touch-none cursor-grab active:cursor-grabbing" : "touch-pan-y cursor-zoom-in",
       )}
     >
+      {state === "loading" && small && <img src={small} alt="" aria-hidden="true" draggable={false} className="pointer-events-none absolute inset-0 size-full object-contain" />}
       {state === "loading" && (
         <div role="status" className={cn("absolute inset-0 flex items-center justify-center gap-2 text-[13px]", full ? "text-white/75" : "text-ink-secondary")}>
           <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" /> {t("attach.imageLoading")}
