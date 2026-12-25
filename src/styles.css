@@ -2721,9 +2721,61 @@ body {
     height: 2.75rem;
     font-size: 16px;
   }
-  [data-team-steps] [data-device-sign-in] button {
+  [data-team-steps] [data-device-sign-in] > div button {
     min-width: 2.5rem;
     min-height: 2.5rem;
+  }
+}
+
+/* Forced colours drop fills and shadows, keep an icon's own grey, and paint the page's colour behind words that stand on
+   a fill. So in the team layout a switch, a dot, a button's edge and a chosen or highlighted row use system colours. */
+@media (forced-colors: active) {
+  :root[data-team-layout] svg {
+    color: inherit;
+  }
+  :root[data-team-layout] :is(button.rounded-full, [data-ask-choice], [data-ask-card] form, [data-look="composer"]) {
+    border-width: 1px;
+  }
+  :root[data-team-layout] span:is(.bg-accent, .bg-success):empty {
+    background: CanvasText;
+    outline: 2px solid Canvas;
+  }
+  :root[data-team-layout] [data-color] > span {
+    --color-ink: CanvasText;
+    --color-menu: Canvas;
+    forced-color-adjust: none;
+  }
+  :root[data-team-layout] [data-switch] {
+    forced-color-adjust: none;
+    background: Canvas;
+    box-shadow: inset 0 0 0 1px CanvasText;
+  }
+  :root[data-team-layout] [data-switch] > span {
+    background: CanvasText;
+  }
+  :root[data-team-layout] [data-switch][aria-checked="true"] {
+    background: Highlight;
+  }
+  :root[data-team-layout] [data-switch][aria-checked="true"] > span {
+    background: HighlightText;
+  }
+  :root[data-team-layout] :is(
+    :is([data-team-row], [data-settings-page])[aria-current],
+    [data-found][aria-selected="true"],
+    [data-select-menu] [data-active],
+    [role="menu"] :is(button, [role^="menuitem"]):is(:hover, :focus-visible):not(:disabled),
+    [data-cloud-choice][aria-expanded="true"],
+    label:has(> [type="radio"]:checked)
+  ) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    outline-color: Highlight;
+    outline-offset: 2px;
+    & :not(:empty) {
+      background-color: transparent;
+      color: inherit;
+    }
   }
 }
 
