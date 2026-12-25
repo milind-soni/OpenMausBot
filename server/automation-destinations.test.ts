@@ -50,6 +50,12 @@ describe("personal routine report destinations", () => {
     expect(destinations.routine(remembered, false)).toEqual({ threadId: "main", main: true });
     expect(destinations.routine(automatic, false)).toEqual({ threadId: "main", main: true });
   });
+  it("follows a pinned main thread even while it is closed, not archived", () => {
+    const remembered = { ...automatic, lastReportedThreadId: "person-chat" };
+    const { destinations, tasks } = world("owner", false, [{ routineId: "r", botId: "bot", report: { state: "posted", threadId: "person-chat", messageId: "message" } }], "main");
+    Object.assign(tasks.get("main")!, { closedBy: {} });
+    expect(destinations.routine(remembered, false)).toEqual({ threadId: "main", main: true });
+  });
 });
 
 describe("where an automation reports on a Cloud", () => {
