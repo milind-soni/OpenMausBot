@@ -332,6 +332,36 @@ function mayReplaceForSandbox(installation: InstallationRow) {
   return Date.now() >= (sandboxOffRetryAt.get(installation.id) ?? 0);
 }
 
+type ReplacedWhy = "none_yet" | "gone" | "user_absent" | "user_differs" | "multi_account_absent" | "auth_config_absent"
+  | "auth_config_differs" | "sandbox_on" | "sandbox_unrecorded";
+
+function whyReplaced(installation: InstallationRow, session: ComposioSession | null, user: string, authConfigs: AuthConfigMap): ReplacedWhy[] {
+  if (!installation.session_id) return ["none_yet"];
+  if (!session) return ["gone"];
+  const why: ReplacedWhy[] = [];
+  if (session.userId === undefined) why.push("user_absent");
+  else if (session.userId !== user) why.push("user_differs");
+  if (!session.multiAccountConfigured && !multiAccountUpgradeAttempted.has(session.sessionId)) why.push("multi_account_absent");
+  if (!authConfigUpgradeAttempted.has(authConfigsKey(session.sessionId, authConfigs))) {
+    const held = Object.entries(authConfigs).map(([slug, id]) => ({ wanted: id, has: session.authConfigs[slug] }));
+    if (held.some(({ has }) => has === undefined)) why.push("auth_config_absent");
+    if (held.some(({ wanted, has }) => has !== undefined && has !== wanted)) why.push("auth_config_differs");
+  }
+  if (!sandboxKnownOff(installation, session) && mayReplaceForSandbox(installation)) why.push(session.sandbox ? "sandbox_on" : "sandbox_unrecorded");
+  return why;
+}
+
+/** Security: fixed codes and booleans only. An id, token, URL, user or config value must never be added to this line. */
+function logReplaced(installation: InstallationRow, why: ReplacedWhy[]) {
+  const oldId = installation.session_id;
+  console.log(JSON.stringify({
+    message: "Session replaced",
+    why,
+    recorded: oldId ? installation.sandbox_off_session_id === oldId : false,
+    madeByThisIsolate: oldId ? sandboxOffSessions.has(oldId) : false,
+  }));
+}
+
 /** A Session's MCP URL and headers are fixed for its id, so the relay reuses a
  *  recent verification. Keyed by the session_id D1 returned, so a replaced
  *  Session never hits a stale entry. */
@@ -439,6 +469,8 @@ async function verifySession(installation: InstallationRow, env: Env, ctx: Execu
     const user = actingUser(installation);
     let session = installation.session_id ? await getSession(env, installation.session_id) : null;
     const usable = session && sessionReady(session, authConfigs) && session.userId === user ? session : null;
+    const why = whyReplaced(installation, session, user, authConfigs);
+    if (why.length) logReplaced(installation, why);
     // Security: a usable Session that may still have the sandbox is replaced by one made without it. If Composio
     // cannot make one now, the old Session serves this request and the replacement is tried again later.
     let replacement: ComposioSession | null = null;
