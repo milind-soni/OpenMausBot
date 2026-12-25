@@ -41,6 +41,8 @@ REPO="ghcr.io/milind-soni/openmausbot"
 PINNED="^ghcr\.io/milind-soni/openmausbot@sha256:[0-9a-f]{64}$"
 STABLE_URL=${OMB_STABLE_URL:-https://raw.githubusercontent.com/milind-soni/OpenMausBot/channels/stable.json}
 NEWEST_URL=${OMB_NEWEST_URL:-https://api.github.com/repos/milind-soni/OpenMausBot/releases/latest}
+# This repository's files, one folder per tag: where the installer takes the ones it places from.
+FILES_URL=${OMB_UPDATE_FILES_URL:-https://raw.githubusercontent.com/milind-soni/OpenMausBot}
 SERVICE=${OMB_UPDATE_SERVICE:-omb}
 # A healthy server answers within seconds of starting; two minutes leaves room for a slow first start after an update,
 # and is how long the server is down before a version that never answers is rolled back. OMB_UPDATE_WAIT_S for more.
@@ -272,7 +274,8 @@ file_owner() { stat -c %u "$1" 2>/dev/null || stat -f %u "$1" 2>/dev/null; }
 unsafe_path() {
   local path owner
   for path in "$STATE" "$JOURNAL" "$JOURNAL.tmp" "$LAST" "$LAST.tmp" "$LOCK" "$LOG" "$STATE/env.before" "$STATE/env.absent" \
-    "$STATE/compose.yaml.before" "$STATE/Caddyfile.before" .env .env.update.tmp compose.yaml compose.yaml.update.tmp Caddyfile Caddyfile.update.tmp; do
+    "$STATE/compose.yaml.before" "$STATE/Caddyfile.before" "$STATE/openmausbot.before" .env .env.update.tmp compose.yaml compose.yaml.update.tmp \
+    Caddyfile Caddyfile.update.tmp openmausbot.update.tmp; do
     if [ -L "$path" ]; then printf '%s is a link' "${path#"$DIR"/}"; return 0; fi
   done
   if [ -d "$STATE" ]; then
@@ -414,15 +417,15 @@ drop_sandbox_settings() {
   say "$(old_name) has no bots' sandbox, so its settings (compose.box.yaml) were taken out of .env: its bots run beside the server, as they did before. Run the install command again once you update to a version with the sandbox."
 }
 keep_env() {
-  rm -f "$STATE/env.before" "$STATE/env.absent" "$STATE/compose.yaml.before" "$STATE/Caddyfile.before"
+  rm -f "$STATE/env.before" "$STATE/env.absent" "$STATE/compose.yaml.before" "$STATE/Caddyfile.before" "$STATE/openmausbot.before"
   if [ -f .env ]; then cp -p .env "$STATE/env.before" && chmod 600 "$STATE/env.before"; else : >"$STATE/env.absent"; fi
 }
-# The settings go back with the data, and with them the installer's files when this update moved them.
+# The settings go back with the data, and with them the installer's files when this update moved or renewed them.
 restore_env() {
   if [ -f "$STATE/env.before" ]; then cp -p "$STATE/env.before" "$DIR/.env.update.tmp" && mv "$DIR/.env.update.tmp" .env
   elif [ -f "$STATE/env.absent" ]; then rm -f .env; fi
   local file
-  for file in compose.yaml Caddyfile; do
+  for file in compose.yaml Caddyfile openmausbot; do
     if [ -f "$STATE/$file.before" ]; then cp -p "$STATE/$file.before" "$DIR/$file.update.tmp" && mv "$DIR/$file.update.tmp" "$file"; fi
   done
 }
@@ -691,10 +694,34 @@ doctor_repaired() {
   compose up -d --no-build --force-recreate >>"$LOG" 2>&1
 }
 
+# The installer's `openmausbot` command beside the server becomes the new version's too, as another run of the installer
+# would make it. Its text is in the installer, taken here from the new version's tag in this repository. SECURITY: never
+# from the image: root runs this command on the machine itself, and an image decides only what runs in its container.
+renew_command() {
+  local tmp=openmausbot.update.tmp
+  is_version "$J_version" && fetch "$FILES_URL/v$J_version/deploy/install.sh" && cp -p openmausbot "$tmp" || return 1
+  # Whole or not at all: the text's last line is there, it is the installer's, and it is valid shell.
+  printf '%s\n' "$BODY" | LC_ALL=C awk -v start="<<'COMMAND'" '
+    inside && $0 == "COMMAND" { inside = 0; whole = 1 }
+    inside { print }
+    !whole && index($0, start) { inside = 1 }
+    END { exit !whole }
+  ' >"$tmp" && grep -qF "$INSTALLER_MARK" "$tmp" && sh -n "$tmp" 2>/dev/null || return 1
+  cmp -s "$tmp" openmausbot && return 0
+  cp -p openmausbot "$STATE/openmausbot.before" && mv "$tmp" openmausbot && say "The openmausbot command on this server was renewed too."
+}
+
 finish() {
   cp "$JOURNAL" "$LAST.tmp" && mv "$LAST.tmp" "$LAST"
   rm -f "$JOURNAL"
   say "Updated from $(old_name) to $(new_name)."
+  if [ -f openmausbot ] && [ ! -L openmausbot ] && grep -qF "$INSTALLER_MARK" openmausbot; then
+    # The update is done and stands, so Ctrl-C has nothing to undo here.
+    trap '' INT TERM
+    renew_command || say "Note: the openmausbot command on this server could not be renewed, so it stays the one from before. Running the install command again renews it."
+    rm -f openmausbot.update.tmp
+    trap interrupted INT TERM
+  fi
   if old_repository_layout; then
     say "Note: this docker-compose.yml runs Caddy in the server's network, so HTTPS goes down whenever the server restarts without Caddy (a crash, docker compose restart). git pull brings the current one, then: docker compose up -d"
   fi

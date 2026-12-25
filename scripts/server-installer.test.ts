@@ -1031,6 +1031,11 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     const heredoc = (text: string, mark: string) => text.slice(text.indexOf(`<<'${mark}'\n`) + `<<'${mark}'\n`.length, text.indexOf(`\n${mark}\n`));
     const updater = readFileSync(UPDATE, "utf8");
     for (const mark of ["COMPOSE", "CADDY"]) expect(heredoc(updater, mark), mark).toBe(heredoc(script, mark));
+    // The openmausbot command it reads out of this script, at the tag it updates to, by these same two lines: an
+    // update.sh already on a server looks for them in every later version.
+    expect(updater).toContain(`-v start="<<'COMMAND'"`);
+    const installed = run(["--domain", "maus.example.com"]);
+    expect(readFileSync(join(installed.install, "openmausbot"), "utf8")).toBe(`${heredoc(script, "COMMAND")}\n`);
   });
 
   it("writes the Caddyfile and the server's settings the manual Compose setup uses", () => {
