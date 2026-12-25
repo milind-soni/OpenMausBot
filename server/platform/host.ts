@@ -446,6 +446,11 @@ export function createPlatformHost(deps: PlatformDeps) {
             allowed: () => manager.platform(bot) === credential && !credential.paused && deps.available(bot) &&
               (!relay || (receiver(relay.target) === agent && !manager.platform(agent)?.paused)),
             start() {
+              // Someone may have written in the conversation while the message waited.
+              if (parent && !deps.current(bot, parent.thread!, parent.messageId!)) {
+                endUnstarted(installation, common.id, "cancelled");
+                return true;
+              }
               let release: (() => void) | undefined;
               try { release = deps.claim?.(); } catch { return false; }
               starting = launch(installation, common.id, agent, message, thread).finally(release);
