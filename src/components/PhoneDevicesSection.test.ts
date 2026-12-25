@@ -195,7 +195,7 @@ describe("Tailscale pairing onboarding", () => {
     expect(deriveTailscalePairingStatus({ enabled: true, tailscaleProblem: "custom-name" })).toMatchObject({
       kind: "magicdns",
       title: "Tailscale is connected, but phone pairing and sharing with your other computers need a Tailscale name ending in .ts.net.",
-      detail: "Your tailnet gives its own names (Headscale, say). Pair the device over Same Wi-Fi instead.",
+      detail: "Your tailnet gives its own names (Headscale, say). Pair the device over Same Wi-Fi instead. The phone app connects without HTTPS only to a .ts.net name or an address on your Wi-Fi, since iPhones block other connections without HTTPS. To reach this computer away from home, turn on Relay.",
     });
     expect(deriveTailscalePairingStatus({ enabled: false, routes: tailscale({ on: true, since: 1, name: "mac.tail1234.ts.net" }) })).toMatchObject({
       kind: "waiting",
