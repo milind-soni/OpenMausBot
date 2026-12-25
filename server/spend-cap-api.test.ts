@@ -283,11 +283,16 @@ describe("spend cap and prices through real turns", () => {
     expect(roomRes.status).toBe(201);
     const room = (await roomRes.json()) as { group: { id: string; threadId: string } };
 
-    const sent = await api(`/api/groups/${encodeURIComponent(room.group.id)}/messages`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: "hello team" }),
-    });
+    const post = async (body: unknown) => {
+      const response = await api(`/api/groups/${encodeURIComponent(room.group.id)}/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: (await response.json()) as any };
+    };
+    const line = { text: "hello team", sendId: "room-send-at-the-cap-1" };
+    const sent = await post(line);
     expect(sent.status).toBe(202);
 
     await control(["wait", "--channel", room.group.id, "--timeout", "30"]);
@@ -304,5 +309,8 @@ describe("spend cap and prices through real turns", () => {
     const usage = (await (await api("/api/usage")).json()) as any;
     expect(usage.budget).toMatchObject({ monthlyUsd: 0.01, exceeded: true, warn: true });
     expect(usage.total.turns).toBe(1);
+
+    expect(await post(line)).toMatchObject({ status: 202, body: { message: { id: sent.body.message.id } } });
+    expect(await post({ text: "hello again", sendId: "room-send-at-the-cap-2" })).toEqual({ status: 409, body: { code: "spend_cap", error: expect.stringContaining("$0.01") } });
   }, 150_000);
 });
