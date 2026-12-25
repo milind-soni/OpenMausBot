@@ -5,7 +5,7 @@ import { CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
 import type { Routine } from "./routines.ts";
 
 function world(writer: string, cloud = true, earlier: ReturnType<AutomationDestinationDeps["runs"]> = [], choice?: string) {
-  const tasks = new Map([["person-chat", { threadId: "person-chat", title: "Person" }], ["hook-chat", { threadId: "hook-chat", title: "Hook · Results" }], ["main", { threadId: "main", title: "Main" }], ["fallback", { threadId: "fallback", title: "Fallback" }]]);
+  const tasks = new Map<string, { threadId: string; title: string; archivedAt?: number }>([["person-chat", { threadId: "person-chat", title: "Person" }], ["hook-chat", { threadId: "hook-chat", title: "Hook · Results" }], ["main", { threadId: "main", title: "Main" }], ["fallback", { threadId: "fallback", title: "Fallback" }]]);
   const opened: Array<[string, string]> = [];
   let made = 0;
   const store = {
@@ -61,7 +61,8 @@ describe("personal routine report destinations", () => {
     const { destinations, tasks } = world("owner", false, [{ routineId: "r", botId: "bot", report: { state: "posted", threadId: "person-chat", messageId: "message" } }], "main");
     Object.assign(tasks.get("main")!, { archivedAt: 5 });
     expect(destinations.routine(remembered, false)).toEqual({ threadId: "person-chat", previous: true });
-    expect(destinations.routine(automatic, false)).toEqual({ threadId: "fallback", main: true });
+    expect(destinations.routine(automatic, false), "known from the run history").toEqual({ threadId: "person-chat", previous: true });
+    expect(destinations.routine({ ...automatic, id: "never-ran" }, false)).toEqual({ threadId: "fallback", main: true });
   });
 });
 

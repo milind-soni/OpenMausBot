@@ -7015,6 +7015,7 @@
   "routines.results.previous": "Same thread as last time",
   "routines.results.previousNamed": "Same thread as last time ({thread})",
   "routines.results.previousHelp": "Reports return to the last thread this automation posted in. For the first report or if that thread is unavailable, it uses the bot’s main thread.",
+  "routines.results.mainChosenHelp": "Reports go to the bot’s main thread. To keep them somewhere else, choose a thread here.",
   "routines.results.mainHelp": "Each run starts with fresh context. Dated results collect here, in the bot's main thread unless you choose another; full execution details stay in Run logs.",
   "routines.results.justMe": "Just me",
   "routines.results.teamHelp": "Just me: only you see what it reports. Shared chat: everyone who can use the bot sees it.",

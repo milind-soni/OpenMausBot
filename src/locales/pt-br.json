@@ -6535,6 +6535,7 @@
   "routines.results.previous": "A mesma conversa da última vez",
   "routines.results.previousNamed": "A mesma conversa da última vez ({thread})",
   "routines.results.previousHelp": "Os relatórios voltam para a última conversa em que esta automação publicou. No primeiro relatório, ou se essa conversa não estiver disponível, ela usa a conversa principal do bot.",
+  "routines.results.mainChosenHelp": "Os relatórios vão para a conversa principal do bot. Para mantê-los em outro lugar, escolha uma conversa aqui.",
   "routines.results.mainHelp": "Cada execução começa com contexto novo. Os resultados, com as datas, ficam aqui na conversa principal do bot, a menos que você escolha outra. Os detalhes completos da execução ficam em “Registros”.",
   "routines.results.justMe": "Só eu",
   "routines.results.teamHelp": "Só eu: só você vê o que ela relata. Conversa compartilhada: todos que podem usar o bot veem.",

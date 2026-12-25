@@ -278,7 +278,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" |
   waitingForTeammates?: boolean;
   id: string;
   threadId: string;
-  mainThreadId?: string;
+  mainThreadId?: string; mainThreadChosen?: boolean;
   tasks?: Task[];
   projects?: BotProject[];
   name: string;
