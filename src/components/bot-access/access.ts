@@ -1,4 +1,4 @@
-import { accessFromVisibility, atLeast, type BotAccess, type BotAccessLevel, type GrantedLevel } from "../../../shared/bot-access";
+import { accessFromVisibility, atLeast, changedAccess, type BotAccess, type BotAccessChange, type BotAccessLevel, type GrantedLevel } from "../../../shared/bot-access";
 import type { DepartmentPerson } from "../../../shared/departments";
 import { api, type Bot } from "@/state/store";
 import type { TeamPeople, TeamPerson } from "@/state/team-people";
@@ -24,10 +24,7 @@ export function addablePeople(team: Pick<TeamPeople, "people">, access: BotAcces
 }
 
 export function withPerson(access: BotAccess, email: string, level: GrantedLevel | null): BotAccess {
-  const people = { ...access.people };
-  if (level) people[email] = level;
-  else delete people[email];
-  return { everyone: access.everyone, people };
+  return changedAccess(access, { people: { [email]: level } });
 }
 
 export const personOf = (entry: string, team: Pick<TeamPeople, "people"> | null): TeamPerson | null => team?.people.find((person) => person.email === entry) ?? null;
@@ -40,6 +37,12 @@ export async function saveOwner(botId: string, email: string): Promise<Bot> {
 
 export async function saveAccess(botId: string, access: BotAccess): Promise<Bot> {
   const answer = await api<{ bot: Bot }>(`/api/bots/${botId}/access`, { method: "PUT", body: JSON.stringify(access) });
+  return answer.bot;
+}
+
+/** Only what this change names, so a teammate's change at the same moment stays. */
+export async function changeAccess(botId: string, change: BotAccessChange): Promise<Bot> {
+  const answer = await api<{ bot: Bot }>(`/api/bots/${botId}/access`, { method: "PATCH", body: JSON.stringify(change) });
   return answer.bot;
 }
 

@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import type { BotAccess } from "../../../shared/bot-access";
+import { changedAccess, type BotAccess, type BotAccessChange } from "../../../shared/bot-access";
 import { OPEN_TEAM_RULES } from "../../../shared/team-rules";
 import type { InboxView } from "../../../shared/inbox";
 import type { AppState, Bot } from "@/state/store";
@@ -23,7 +23,7 @@ vi.mock("@/state/store", async (original) => ({
     server.calls.push({ path, body });
     await server.hold;
     if (server.refuse) throw server.refuse;
-    if (path.endsWith("/access")) server.bot = { ...server.bot, access: body };
+    if (path.endsWith("/access")) server.bot = { ...server.bot, access: changedAccess(server.bot.access as BotAccess, body as BotAccessChange) };
     if (path.endsWith("/reports-to")) {
       const access = server.bot.access as BotAccess, before = server.bot.createdBy as string;
       const people: Record<string, string> = { ...access.people, [before]: "edit" };
@@ -99,7 +99,7 @@ const choose = async (who: string, key: string) => {
   await act(async () => item(key).click());
 };
 const button = (name: string) => [...document.querySelectorAll("button")].find((one) => one.textContent === name || one.getAttribute("aria-label") === name)!;
-const saved = () => server.calls.at(-1)?.body;
+const saved = () => server.bot.access;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -175,8 +175,8 @@ it("changes and removes a person, one save after another, each on top of the las
   expect(choices()).toEqual(["chat", "edit", "owner", "remove"]);
   await act(async () => item("remove").click());
   expect(server.calls.map((call) => call.body)).toEqual([
-    { everyone: "none", people: { [BOB.email]: "edit", [CARA.email]: "chat" } },
-    { everyone: "none", people: { [BOB.email]: "edit" } },
+    { people: { [BOB.email]: "edit" } },
+    { people: { [CARA.email]: null } },
   ]);
   expect(rows()).toEqual({ everyone: "No access", ada: "Owner", bob: "Can edit" });
 });

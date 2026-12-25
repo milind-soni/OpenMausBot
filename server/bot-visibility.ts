@@ -5,7 +5,7 @@
 // transcript or a delegation would otherwise carry a restricted bot's words to people who cannot see it.
 import { z } from "zod";
 
-import { accessFromVisibility, entryMatches, higherLevel, sharedLevel, type BotAccess, type BotAccessLevel } from "../shared/bot-access.ts";
+import { accessFromVisibility, entryMatches, higherLevel, sharedLevel, type BotAccess, type BotAccessChange, type BotAccessLevel } from "../shared/bot-access.ts";
 import { botOwner, type OwnedBot } from "../shared/bot-owner.ts";
 import { defaultBotPerson } from "../shared/default-bot.ts";
 import { filterDepartmentMeta, type DepartmentMetaSnapshot } from "../shared/departments.ts";
@@ -86,18 +86,35 @@ const accessSchema = z.object({
   people: z.record(z.string().max(320), z.enum(["view", "chat", "edit"])),
 }).strict();
 
+const accessChangeSchema = z.object({
+  everyone: accessSchema.shape.everyone.optional(),
+  people: z.record(z.string().max(320), z.enum(["view", "chat", "edit"]).nullable()).optional(),
+}).strict();
+
+function byAddress<T>(people: Record<string, T>): { ok: true; people: Record<string, T> } | { ok: false; error: string } {
+  const read: Record<string, T> = {};
+  for (const [raw, level] of Object.entries(people)) {
+    const entry = raw.trim().toLowerCase();
+    if (!ENTRY.test(entry)) return { ok: false, error: `"${raw.slice(0, 80)}" is not an email address` };
+    read[entry] = level;
+  }
+  return Object.keys(read).length > MAX_VISIBILITY_PEOPLE ? { ok: false, error: `at most ${MAX_VISIBILITY_PEOPLE} people` } : { ok: true, people: read };
+}
+
 /** A bot's sharing as a request sends it: every entry an address or @domain, at most MAX_VISIBILITY_PEOPLE of them. */
 export function parseBotAccess(value: unknown): { ok: true; access: BotAccess } | { ok: false; error: string } {
   const parsed = accessSchema.safeParse(value);
   if (!parsed.success) return { ok: false, error: 'access must be { "everyone": "none" | "view" | "chat" | "edit", "people": { email: "view" | "chat" | "edit" } }' };
-  const people: Record<string, "view" | "chat" | "edit"> = {};
-  for (const [raw, level] of Object.entries(parsed.data.people)) {
-    const entry = raw.trim().toLowerCase();
-    if (!ENTRY.test(entry)) return { ok: false, error: `"${raw.slice(0, 80)}" is not an email address` };
-    people[entry] = level;
-  }
-  if (Object.keys(people).length > MAX_VISIBILITY_PEOPLE) return { ok: false, error: `at most ${MAX_VISIBILITY_PEOPLE} people` };
-  return { ok: true, access: { everyone: parsed.data.everyone, people } };
+  const read = byAddress(parsed.data.people);
+  return read.ok ? { ok: true, access: { everyone: parsed.data.everyone, people: read.people } } : read;
+}
+
+/** One change to a bot's sharing as a request sends it; a person given null is taken out. */
+export function parseBotAccessChange(value: unknown): { ok: true; change: BotAccessChange } | { ok: false; error: string } {
+  const parsed = accessChangeSchema.safeParse(value);
+  if (!parsed.success) return { ok: false, error: 'a change is { "everyone"?: "none" | "view" | "chat" | "edit", "people"?: { email: "view" | "chat" | "edit" | null } }' };
+  const read = byAddress(parsed.data.people ?? {});
+  return read.ok ? { ok: true, change: { ...parsed.data, people: read.people } } : read;
 }
 
 export type AccessBot = OwnedBot & { visibility?: unknown; access?: unknown };
