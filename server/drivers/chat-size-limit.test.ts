@@ -27,6 +27,8 @@ const OPENROUTER_WINDOW = '{"error":{"message":"This endpoint’s maximum contex
 const DEEPSEEK_WINDOW = '{"error":{"message":"This model\'s maximum context length is 131072 tokens. However, you requested 140000 tokens (140000 in the messages, 0 in the completion). Please reduce the length of the messages or completion.","type":"invalid_request_error","param":null,"code":"invalid_request_error"}}';
 /** vLLM's answer to a max_tokens above the window. */
 const VLLM_MAX_TOKENS = '{"error":{"message":"\'max_tokens\' or \'max_completion_tokens\' is too large: 99999. This model\'s maximum context length is 32768 tokens and your request has 12 input tokens (99999 > 32768 - 12).","type":"BadRequestError","param":null,"code":400}}';
+/** vLLM stops counting a prompt once it is over, so this one says how long it is at least. */
+const VLLM_AT_LEAST = '{"error":{"message":"This model\'s maximum context length is 32768 tokens. However, you requested 1000 output tokens and your prompt contains at least 31769 input tokens, for a total of at least 32769 tokens. Please reduce the length of the input prompt or the number of requested output tokens.","type":"BadRequestError","param":null,"code":400}}';
 const SIZE_REFUSALS = [
   { name: "HTTP 413", status: 413, body: NGINX_413 },
   { name: "HTTP 400 error.code", status: 400, body: CONTEXT_CODE },
@@ -50,6 +52,7 @@ describe("refusesRequestSize", () => {
     [400, VLLM_WINDOW],
     [400, OPENROUTER_WINDOW],
     [400, DEEPSEEK_WINDOW],
+    [400, VLLM_AT_LEAST],
   ])("reads HTTP %i %j as a size refusal", (status, body) => {
     expect(refusesRequestSize(status, body)).toBe(true);
   });
@@ -98,8 +101,15 @@ describe("shareThatFits", () => {
     expect(shareThatFits(STRATA_SMALL_PROMPT)).toBeUndefined();
   });
 
+  it("reads the counts vLLM, OpenRouter and DeepSeek put in the sentence", () => {
+    expect([VLLM_WINDOW, OPENROUTER_WINDOW, DEEPSEEK_WINDOW].map(refusedWindow)).toEqual([32768, 262144, 131072]);
+    expect(shareThatFits(VLLM_WINDOW)).toBeCloseTo(32768 / 40210 * 0.8, 4);
+    expect(shareThatFits(OPENROUTER_WINDOW)).toBeCloseTo(262144 / 504212 * 0.8, 4);
+    expect(shareThatFits(DEEPSEEK_WINDOW)).toBeCloseTo(131072 / 140000 * 0.8, 4);
+  });
+
   it.each([
-    CONTEXT_CODE, CONTEXT_TYPE, NGINX_413, "", STRATA_GENERIC_400, STRATA_SMALL_PROMPT,
+    CONTEXT_CODE, CONTEXT_TYPE, NGINX_413, "", STRATA_GENERIC_400, STRATA_SMALL_PROMPT, VLLM_AT_LEAST, VLLM_MAX_TOKENS,
     '{"error":{"type":"exceed_context_size_error","n_prompt_tokens":99,"n_ctx":100}}',
     '{"error":{"type":"exceed_context_size_error","n_prompt_tokens":"98312","n_ctx":"98304"}}',
     '{"error":{"type":"exceed_context_size_error","n_prompt_tokens":98312,"n_ctx":0}}',
