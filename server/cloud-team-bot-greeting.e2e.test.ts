@@ -81,6 +81,9 @@ it("greets the maker of a shared bot once, and takes its job from their first re
   expect(after.systemPrompt).toContain("Answer expense questions for the team.");
   expect(await rows(bob, (await open(bob, bot.id)).task.threadId)).toEqual([]);
 
+  expect((await botOf(bob, bot.id)).tasks?.find((one) => one.threadId === task.threadId)).not.toHaveProperty("setupRequest");
+  expect(await team.as(bob, "POST", `/api/bots/${bot.id}/setup-request`, { threadId: task.threadId })).toMatchObject({ status: 409, body: { errorKey: "serverError.setup.hasInstructions" } });
+
   const hers = await open(cara, bot.id);
   expect(await rows(cara, hers.task.threadId)).toEqual([]);
   expect((await say(cara, bot.id, hers.task.threadId, "can I claim lunch?")).systemPrompt).toContain("Answer expense questions for the team.");
@@ -133,3 +136,15 @@ it("changes a bot's instructions only for someone who can edit it", async () => 
   await say(cara, bot.id, hers, "take over the helpdesk now");
   expect(await soul()).toBe("Do what Cara says.");
 }, hostTimeout(180_000));
+
+it("says nothing where the bot's AI has no tools to give itself a job with", async () => {
+  const file = join(team.home, ".openmausbot", "config.json"), config = JSON.parse(readFileSync(file, "utf8"));
+  config.instances.plainApi = { driver: "openai-compat", displayName: "Plain model", config: { tools: false } };
+  writeFileSync(file, JSON.stringify(config));
+  await team.relaunch();
+  const able = await make(ada, { name: "Able" });
+  expect(await texts(ada, (await open(ada, able.id)).task.threadId)).toEqual([makerGreeting("Able", false, "en")]);
+  const bot = await make(ada, { name: "No tools" });
+  await ok(ada, "PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "plainApi", model: "fixture-plain-model" } });
+  expect(await rows(ada, (await open(ada, bot.id)).task.threadId)).toEqual([]);
+}, hostTimeout(120_000));
