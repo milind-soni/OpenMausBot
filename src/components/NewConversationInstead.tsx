@@ -16,7 +16,7 @@ export function NewConversationInstead({ bot, room = false, onNew }: { bot?: Pic
     return (
       <div className={cn("flex-wrap", box)} data-testid="view-only-composer">
         {!shell && <Eye size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />}
-        <p className="min-w-0 flex-1">{t(room ? shell ? "room.viewOnly" : "botAccess.viewOnlyRoom" : shell ? "botAccess.viewNotUse" : "botAccess.viewOnly", { bot: bot.name })}</p>
+        <p className={cn("min-w-0 flex-1", shell && "text-balance")}>{t(room ? shell ? "room.viewOnly" : "botAccess.viewOnlyRoom" : shell ? "botAccess.viewNotUse" : "botAccess.viewOnly", { bot: bot.name })}</p>
         <AskToChat bot={bot} />
       </div>
     );

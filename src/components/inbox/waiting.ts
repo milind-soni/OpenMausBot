@@ -70,9 +70,10 @@ export function waitingOn({ view, needsYou, work, you, resting, held }: WaitingI
 /** An open ask that reached the person's inbox, but for an approval, which stands above the chat's composer. */
 const asksBelow = (message: Message) => message.inbox?.kind === "ask" && !pendingApprovals([message]).length && personWait({ ...message, inbox: undefined }) !== null;
 
-/** A chat's lines without what has a card of its own under them: news of the person's work, and every open ask. */
+/** A chat's lines without what is told by its cards: news of the person's work, every open ask, and who wants to use a
+ * bot, open or answered. */
 export function withoutWorkNews(messages: Message[]): Message[] {
-  const elsewhere = (message: Message) => Boolean(message.inbox?.work) || asksBelow(message);
+  const elsewhere = (message: Message) => Boolean(message.inbox?.work || message.card?.accessRequest) || asksBelow(message);
   return messages.some(elsewhere) ? messages.filter((message) => !elsewhere(message)) : messages;
 }
 

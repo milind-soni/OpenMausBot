@@ -98,6 +98,8 @@ describe("what has a card of its own under the chat", () => {
     expect(withoutWorkNews([said, open])).toEqual([said]);
     expect(withoutWorkNews([said, answered])).toEqual([said, answered]);
     expect(withoutWorkNews([line(approvalRow)]), "an approval stands above the composer").toHaveLength(1);
+    const access = { ...answered, card: { ...answered.card!, answered: "Allow", accessRequest: { name: "Bob Chen", botName: "Payroll", email: "b", botId: "p" } } } as Message;
+    expect(withoutWorkNews([said, access]), "\"You chose: Allow\" says nothing without its question").toEqual([said]);
     const own = { ...open, inbox: undefined } as Message;
     expect(withoutWorkNews([own]), "MausBot's own question").toEqual([own]);
   });
