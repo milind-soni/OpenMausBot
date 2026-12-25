@@ -15158,5 +15158,8 @@
   "teamList.needYou": "{count} things need you",
   "teamList.needYouOne": "1 thing needs you",
   "teamList.sharedNews": "New in the shared chat",
-  "teamList.more": "{count} more"
+  "teamList.more": "{count} more",
+  "teamSearch.label": "Search people, bots, conversations and messages",
+  "teamSearch.people": "People",
+  "teamSearch.with": "With {name}"
 }

@@ -11,13 +11,11 @@ import { openRoomRow } from "@/lib/last-room-thread";
 import { setSidebarDensity, useSidebarDensity } from "@/lib/sidebar-preferences";
 import { openTeamSheet } from "@/lib/team-sheets";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
-import { useDirectChats } from "@/state/direct-chats";
 import { openInbox, useInboxView } from "@/state/inbox";
 import { openThread, type Bot, type Group } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
-import { useTeamSide } from "@/state/team-side";
 import { openBotRow, openTaskRow } from "@/state/thread-navigation";
 import { botConfirmProps } from "../ArchivedBotsPanel";
 import { announceArchiveNotice, archiveBotWithNotice } from "../bot-archive";
@@ -35,36 +33,28 @@ import { SidebarPlaceStatus, useSimplePlace } from "../SidebarFooter";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
 import { StorageNotice } from "../StorageNotice";
 import { UpdateIndicator } from "../UpdateIndicator";
-import { teamList, type TeamRow } from "./list";
+import { AppsGlyph } from "./AppsGlyph";
+import type { TeamRow } from "./list";
 import { ROUND_BUTTON } from "./look";
 import { TeamAccount } from "./TeamAccount";
 import { BotRow, GroupFace, GroupRow, PersonRow, Row, type RowActions } from "./TeamRow";
 import { TeamRowMenu } from "./TeamRowMenu";
+import { useTeamRows } from "./use-team-rows";
 
 const DRAG = { WebkitAppRegion: "drag" } as React.CSSProperties, NO_DRAG = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
-
-/** Three tiles and a plus: the apps the team's bots can use. */
-const AppsGlyph = () => (
-  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-    <rect x="1.75" y="1.75" width="4.75" height="4.75" rx="1.25" /><rect x="9.5" y="1.75" width="4.75" height="4.75" rx="1.25" /><rect x="1.75" y="9.5" width="4.75" height="4.75" rx="1.25" />
-    <path d="M11.875 9.5v4.75M9.5 11.875h4.75" />
-  </svg>
-);
 
 /** A team's list: everyone and every bot this person talks to, the newest first, and nothing else. */
 export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseToIcons = false }: { open: boolean; onClose: () => void; collapseToIcons?: boolean }) {
   const store = useStoreRef(), { dispatch } = store;
   const state = useStoreSelector((s) => ({
     bots: s.bots, groups: s.groups, instances: s.instances, selectedId: s.selectedId, activeView: s.activeView, pluginsOpen: s.pluginsOpen,
-    directPeer: s.directPeer, departments: s.departmentMeta, teamName: s.config?.team?.name ?? "",
+    directPeer: s.directPeer, teamName: s.config?.team?.name ?? "",
   }), sameFields);
   const { capabilities } = useDesktopCapabilities();
   const phone = useMediaQuery(PHONE_LAYOUT, false);
   const compact = !phone && (useSidebarDensity() === "icons" || collapseToIcons);
   const viewer = useViewerEmail() ?? null;
-  const { team } = useTeamSide();
   const people = useTeamPeople();
-  const directs = useDirectChats();
   const inbox = useInboxView();
   const needsYou = forYouCount(inbox) + inboxFixes(people?.needsYou, inbox).length;
   const invite = useTeamInviteLink();
@@ -90,10 +80,7 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
   }, [open, menu, deleting, onClose]);
 
   const chat = state.activeView === "chat" && !state.pluginsOpen;
-  const { rows, more } = useMemo(() => (team ? teamList({
-    bots: state.bots, groups: state.groups, directs, team, viewer, admin: !team.member, members: state.departments.members,
-    selectedId: chat ? state.selectedId : null, everyone: (people?.people.length ?? 0) > 1 && state.departments.everyoneRemoved !== true,
-  }, everything) : { rows: [], more: 0 }), [state.bots, state.groups, state.departments, state.selectedId, chat, directs, team, viewer, people, everything]);
+  const { rows, more } = useTeamRows(everything);
 
   const leave = () => {
     if (store.state().pluginsOpen) dispatch({ type: "togglePlugins", open: false });

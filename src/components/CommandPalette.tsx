@@ -19,6 +19,8 @@ import { landOnSearchHit } from "@/lib/focus-message";
 import { imeComposing } from "@/lib/send-key";
 import { readColorScheme } from "@/lib/color-scheme";
 import { applySkinChoice, THEME_SKINS } from "@/lib/skins";
+import { useTeamShell } from "@/lib/team-shell";
+import { TeamSearch } from "./team/TeamSearch";
 
 type PaletteEntry =
   | { kind: "bot"; bot: BotApartFromTurns }
@@ -56,7 +58,9 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
     onOpenChange?.(open);
   }, [onOpenChange, open]);
 
-  return open ? <PaletteContents onClose={() => setOpen(false)} /> : null;
+  const shell = useTeamShell();
+  if (!open) return null;
+  return shell ? <TeamSearch onClose={() => setOpen(false)} /> : <PaletteContents onClose={() => setOpen(false)} />;
 });
 
 function PaletteContents({ onClose }: { onClose: () => void }) {
