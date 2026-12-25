@@ -7,7 +7,7 @@ import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testin
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 let fx: CloudSendFixture;
-beforeAll(async () => { fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-together-${randomBytes(8).toString("hex")}` }); }, hostTimeout(90_000));
+beforeAll(async () => { fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-together-${randomBytes(8).toString("hex")}`, env: { OMB_ENVIRONMENT_LABEL: "Desk" } }); }, hostTimeout(90_000));
 afterAll(async () => { await fx?.close(); });
 
 const folder = (side: "desktop" | "cloud", ...parts: string[]) => join(fx.root, side, ".openmausbot", ...parts);
@@ -15,21 +15,33 @@ const idle = async () => (await fx.local("GET", "/api/bots")).body.bots.every((e
 
 const under = (side: "desktop" | "cloud", ...parts: string[]) => readdirSync(folder(side, ...parts), { recursive: true }).map((name) => String(name).replaceAll("\\", "/"));
 
-/** Starts a move and kills the app at the first file upload `at` names: what was asked before it still reaches My Cloud,
- * nothing after it does, and the app comes back with the state file as it was at that moment. */
-async function killedAt(at: (path: string, offset: number) => boolean) {
-  const state = join(fx.root, "cloud-send.json"), atKill = join(fx.root, "cloud-send.at-kill.json"), asked: string[] = [];
+/** Starts a move and kills the app once `count` file uploads `cut` names are each half sent: their connections end there,
+ * nothing asked after that reaches My Cloud, and the app comes back with the state file as it was at that moment. */
+async function killedHalfWay(count: number, cut: (path: string, offset: number) => boolean) {
+  const state = join(fx.root, "cloud-send.json"), atKill = join(fx.root, "cloud-send.at-kill.json");
+  const asked: string[] = [], halfSent: Array<() => void> = [];
   let killed = false;
+  const kill = () => {
+    killed = true;
+    copyFileSync(state, atKill);
+    for (const end of halfSent) end();
+  };
+  const half = (bytes: Uint8Array) => {
+    let begun = false;
+    return new ReadableStream<Uint8Array>({ pull(stream) {
+      if (!begun) { begun = true; stream.enqueue(bytes.slice(0, Math.ceil(bytes.length / 2))); return; }
+      return new Promise<void>((resolve) => {
+        halfSent.push(() => { stream.error(new Error("the app was killed")); resolve(); });
+        if (halfSent.length === count) kill();
+      });
+    } });
+  };
   fx.intercept = (url, init) => {
     const { pathname, searchParams } = new URL(url), path = searchParams.get("path");
     if (killed) throw new TypeError("fetch failed");
     if (init.method !== "POST" || pathname !== "/api/cloud-send/files" || !path) return null;
-    if (at(path, Number(searchParams.get("offset")))) {
-      killed = true;
-      copyFileSync(state, atKill);
-      throw new TypeError("fetch failed");
-    }
     asked.push(path);
+    if (cut(path, Number(searchParams.get("offset")))) Object.assign(init, { body: half(init.body as Uint8Array), duplex: "half" });
     return null;
   };
   const ended = await fx.move().then((outcome) => JSON.stringify(outcome.result.failed), String);
@@ -88,7 +100,7 @@ it("files, same and empty ones among them, and pictures arrive byte for byte; af
   expect((await fx.check()).ok).toBe(true);
 }, hostTimeout(180_000));
 
-it("the app killed with several files under way, and again half way through a big one, goes on where My Cloud is: nothing stored goes twice", async () => {
+it("the app killed with four files half sent, and again with a big one's last part half sent, goes on where My Cloud is: nothing stored goes twice", async () => {
   const bot = (await fx.local("POST", "/api/bots", { name: "Oak" })).body.bot as { id: string };
   expect((await fx.local("PATCH", `/api/bots/${bot.id}`, { soul: "You are Oak." })).status).toBe(200);
   const files = new Map([["big.bin", randomBytes(9 * 1024 * 1024)], ...Array.from({ length: 40 }, (_, i): [string, Buffer] => [`small-${i}.bin`, randomBytes(500 + i)])]);
@@ -97,13 +109,14 @@ it("the app killed with several files under way, and again half way through a bi
   const stored = () => under("cloud", "workspaces", bot.id).filter((name) => files.has(name)).map((name) => `workspaces/${bot.id}/${name}`);
 
   let small = 0;
-  const first = await killedAt((path) => path.includes("/small-") && ++small === 20);
+  const first = await killedHalfWay(4, (path) => path.includes("/small-") && ++small > 16);
   const afterFirst = stored();
-  expect(afterFirst.filter((path) => path.includes("/small-")).length).toBe(19);
+  expect(small).toBe(20);
+  expect(afterFirst.filter((path) => path.includes("/small-")).length).toBe(16);
   expect(first).toEqual(expect.arrayContaining(afterFirst));
 
   writeFileSync(folder("desktop", "workspaces", bot.id, "big-2.bin"), files.set("big-2.bin", randomBytes(9 * 1024 * 1024)).get("big-2.bin")!);
-  const second = await killedAt((path, offset) => path.endsWith("/big-2.bin") && offset > 0);
+  const second = await killedHalfWay(1, (path, offset) => path.endsWith("/big-2.bin") && offset > 0);
   expect(second.filter((path) => afterFirst.includes(path))).toEqual([]);
   const parts = under("cloud").filter((name) => name.endsWith(".partial"));
   expect(parts.length, "a part waits on My Cloud").toBe(1);
@@ -127,3 +140,23 @@ it("the app killed with several files under way, and again half way through a bi
   expect(under("cloud", "workspaces", bot.id).filter((name) => name.includes("(")), "nothing is kept beside itself").toEqual([]);
   expect((await fx.check()).ok).toBe(true);
 }, hostTimeout(180_000));
+
+it("a file kept beside My Cloud's version, and another here that has that name as its own, both arrive in one pass", async () => {
+  const bot = (await fx.local("POST", "/api/bots", { name: "Elm" })).body.bot as { id: string };
+  expect((await fx.local("PATCH", `/api/bots/${bot.id}`, { soul: "You are Elm." })).status).toBe(200);
+  const write = (side: "desktop" | "cloud", name: string, text: string) => {
+    mkdirSync(folder(side, "workspaces", bot.id), { recursive: true });
+    writeFileSync(folder(side, "workspaces", bot.id, name), text);
+  };
+  for (const [name, beside] of [["plan", "plan (Desk)"], ["notes.md", "notes (Desk).md"]]) {
+    write("cloud", name, `My Cloud's ${name}`);
+    write("desktop", name, `this computer's ${name}`);
+    write("desktop", beside, `its own ${beside}`);
+  }
+  expect((await fx.move({ final: true })).result.failed).toEqual([]);
+  const there = Object.fromEntries(under("cloud", "workspaces", bot.id).filter((name) => /^(?:plan|notes)/u.test(name)).map((name) => [name, readFileSync(folder("cloud", "workspaces", bot.id, name), "utf8")]));
+  expect(there).toEqual({
+    plan: "My Cloud's plan", "plan (Desk)": "this computer's plan", "plan (Desk) (Desk)": "its own plan (Desk)",
+    "notes.md": "My Cloud's notes.md", "notes (Desk).md": "this computer's notes.md", "notes (Desk) (Desk).md": "its own notes (Desk).md",
+  });
+}, hostTimeout(120_000));
