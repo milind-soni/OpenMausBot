@@ -1,5 +1,6 @@
 import { userError } from "../user-errors.ts";
 import { basename, join } from "node:path";
+import { buffer as readWhole } from "node:stream/consumers";
 import { pipeline } from "node:stream/promises";
 
 import type { BotsResponse, SearchResponse, ThreadListGuards, WireBot, WireGroup } from "../../shared/wire.ts";
@@ -8,7 +9,7 @@ import { closeUnfinishedCodeFence } from "../../shared/markdown-code-fence.ts";
 import { KEPT_ORIGINALS_DIR, keptOriginal } from "../attachment-originals.ts";
 import {
   ATTACHMENTS_DIR, attachmentExists, attachmentStorageUsage, clearAttachments, deleteAttachment, extensionForMime, FILE_MAX_BYTES, IMAGE_MAX_BYTES,
-  openAttachment, parseAudioRange, readAttachmentAsync, saveFile, saveImageUpload, validateAttachmentUploadId, type SavedAttachment,
+  openAttachment, parseAudioRange, saveFile, saveImageUpload, validateAttachmentUploadId, type SavedAttachment,
 } from "../attachments.ts";
 import { saveXmindUpload, XMIND_MIME } from "../xmind.ts";
 import { deliveredCopy } from "../bot-attachment.ts";
@@ -227,13 +228,13 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       }
       const message = readMessage(m[1], m[2]);
       if (!message?.png) return json(res, 404, { error: "no image on that message" });
-      const stored = Buffer.from(message.png, "base64");
+      const png = message.png, stored = () => Buffer.from(png, "base64");
       const side = smallPictureSide(url.searchParams.get("side"));
-      const small = side && await smallPictures.of(stored.length, async () => stored, side);
+      const small = side && await smallPictures.of(Buffer.byteLength(png, "base64"), async () => stored(), side);
       const refused = side && await signedOut();
       if (refused) return json(res, refused.status, refused.body);
       if (side && !visibleTo(viewerFor(auth)).thread(m[1]!)) return json(res, 404, { error: "no such conversation" });
-      const bytes = small || stored;
+      const bytes = small || stored();
       res.writeHead(200, {
         "content-type": small ? "image/jpeg" : message.mime ?? "image/png",
         "content-length": String(bytes.byteLength),
@@ -396,8 +397,8 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
           return res.end();
         }
         const side = smallPictureSide(streamsMessageImage ? url.searchParams.get("side") : body?.side);
-        const { handle } = file;
-        const small = side && file.mime.startsWith("image/") && file.bytes <= MESSAGE_FILE_MAX_BYTES ? await smallPictures.of(file.bytes, () => handle.readFile(), side) : null;
+        const { handle, bytes: size } = file;
+        const small = side && file.mime.startsWith("image/") && file.bytes <= MESSAGE_FILE_MAX_BYTES ? await smallPictures.of(file.bytes, () => readWhole(handle.createReadStream({ start: 0, end: size - 1, autoClose: false })), side) : null;
         const refused = side && await signedOut();
         if (refused) return json(res, refused.status, refused.body);
         if (side && !visibleTo(viewerFor(auth)).thread(threadId)) return json(res, 404, { error: "no such conversation" });
@@ -566,12 +567,17 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         "x-content-type-options": "nosniff",
       };
       const side = smallPictureSide(url.searchParams.get("side"));
-      if (side && attachment.mime.startsWith("image/")) {
-        const name = m[1]!;
-        const small = await smallPictures.of(size, async () => (await readAttachmentAsync(name))?.bytes ?? null, side);
+      const name = m[1]!;
+      // Security invariant: what may be shown after the wait is decided by conversations and bots alone, so a file only a
+      // routine carries, whose audience this route cannot ask for again, never waits.
+      const shownByChatOrBot = (seen: VisibleSet) => seen.filtersThreads
+        ? seen.attachmentShownWithoutThreads(name) || threadsReferencing(name).some((threadId) => seen.thread(threadId))
+        : seen.attachment(name, threadsReferencing);
+      if (side && attachment.mime.startsWith("image/") && shownByChatOrBot(visible)) {
+        const small = await smallPictures.of(size, () => readWhole(attachment.stream(0, size - 1)), side);
         const refused = await signedOut();
         if (refused) return json(res, refused.status, refused.body);
-        if (!attachmentExists(name) || !visibleTo(viewerFor(auth)).attachment(name, threadsReferencing)) return json(res, 404, { error: "no such attachment" });
+        if (!attachmentExists(name) || !shownByChatOrBot(visibleTo(viewerFor(auth)))) return json(res, 404, { error: "no such attachment" });
         if (small) {
           res.writeHead(200, { ...headers, "content-type": "image/jpeg", "content-length": String(small.length) });
           return res.end(small);

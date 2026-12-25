@@ -18,9 +18,9 @@ import { createThreadRoutes, type ThreadRouteDeps } from "./threads.ts";
 const sonnet: ModelSelection = { instanceId: "claude", model: "claude-sonnet-5" };
 const PICTURE = testPng(900, 700, (x, y) => [noise(x, y) + 100, noise(y, x), 60]);
 const servers: Server[] = [];
-let allowed = true, signedIn = true;
+let allowed = true, signedIn = true, routineOnly = false;
 
-beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); mkdirSync(ATTACHMENTS_DIR, { recursive: true }); allowed = true; signedIn = true; });
+beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); mkdirSync(ATTACHMENTS_DIR, { recursive: true }); allowed = true; signedIn = true; routineOnly = false; });
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
   await smallPictures.close();
@@ -28,7 +28,7 @@ afterEach(async () => {
 
 async function serve() {
   const store = new Store(() => sonnet);
-  const deps = { store, viewerFor: () => ({}), visibleTo: () => ({ bot: () => true, group: () => true, thread: () => allowed, attachment: () => allowed }), workspaceAccess: () => null, desktopMutationToken: () => undefined, companionMutationToken: () => undefined, cliOwnerToken: () => undefined, userName: () => "Ada", sessions: { isLive: () => signedIn }, messageFileRootsForThread: () => [DATA_DIR] } as unknown as ThreadRouteDeps;
+  const deps = { store, viewerFor: () => ({}), visibleTo: () => ({ bot: () => true, group: () => true, thread: () => allowed, attachment: () => allowed, filtersThreads: routineOnly, attachmentShownWithoutThreads: () => allowed && !routineOnly }), workspaceAccess: () => null, desktopMutationToken: () => undefined, companionMutationToken: () => undefined, cliOwnerToken: () => undefined, userName: () => "Ada", sessions: { isLive: () => signedIn }, messageFileRootsForThread: () => [DATA_DIR] } as unknown as ThreadRouteDeps;
   const routes = [createThreadRoutes(deps)];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -68,6 +68,13 @@ it("a deleted picture's small copy is gone with it, although the server made one
   expect((await get(url)).status).toBe(200);
   deleteAttachment(path);
   expect((await get(url)).status).toBe(404);
+});
+
+it("on a Team Cloud, a picture no conversation or bot shows goes out whole without waiting for a copy", async () => {
+  const { get } = await serve();
+  const url = `/api/attachments/${saveImage(PICTURE, "image/png").path.split(/[\\/]/).at(-1)}?side=288`;
+  routineOnly = true;
+  expect(await get(url)).toMatchObject({ status: 200, type: "image/png", whole: true });
 });
 
 it.each([
