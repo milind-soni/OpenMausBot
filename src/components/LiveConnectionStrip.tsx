@@ -5,6 +5,7 @@ import { cloudWorkLine, useCloudWork, useNow } from "@/lib/cloud-work";
 import { t } from "@/lib/i18n";
 import { retryLiveEvents } from "@/lib/live-events";
 import { noteRefusedRequest } from "@/lib/session-ended";
+import { useOnline } from "@/lib/use-online";
 
 export const RECONNECTING_AFTER_MS = 4_000;
 export const CONNECTION_HELP_AFTER_MS = 20_000;
@@ -15,18 +16,9 @@ export const CONNECTION_HELP_AFTER_MS = 20_000;
 export function LiveConnectionStrip({ connected, hydrated }: { connected: boolean; hydrated: boolean }) {
   const [late, setLate] = useState(false);
   const [help, setHelp] = useState(false);
-  const [online, setOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine !== false);
+  const online = useOnline();
   const [asleep, setAsleep] = useState(cloudAsleep);
   useEffect(() => onCloudPower(setAsleep), []);
-  useEffect(() => {
-    const on = () => setOnline(true), off = () => setOnline(false);
-    window.addEventListener("online", on);
-    window.addEventListener("offline", off);
-    return () => {
-      window.removeEventListener("online", on);
-      window.removeEventListener("offline", off);
-    };
-  }, []);
   useEffect(() => {
     setLate(false);
     setHelp(false);

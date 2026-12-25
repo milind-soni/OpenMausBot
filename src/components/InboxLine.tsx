@@ -45,24 +45,25 @@ function headedByItsCard({ inbox, card }: Message): boolean {
 }
 
 /** Above an inbox line: from whom, through which bot, and the conversation it came from, which a press opens. In a team's
- * own layout a name that is the conversation's own is that link, so nothing is said twice. */
-export function InboxCaption({ message }: { message: Message }) {
+ * own layout a name that is the conversation's own is that link, and a line of the chat's own bot has no caption, so
+ * nothing is said twice. */
+export function InboxCaption({ message, botId }: { message: Message; botId: string }) {
   const origin = useInboxOrigin(message);
   const once = useTeamShell();
   const item = message.inbox;
-  if (!item || headedByItsCard(message) || (once && item.reason === "shared")) return null;
+  if (!item || headedByItsCard(message) || (once && (item.reason === "shared" || item.from.botId === botId))) return null;
   const who = item.assistant ? t("inbox.assistantOf", { name: item.from.name }) : t("inbox.from", { name: item.from.name });
   const title = once ? item.origin?.title : undefined;
   const link = (words: string, className: string) => origin && (
     <button type="button" onClick={origin.open} aria-label={origin.hint} title={origin.hint}
-      className={cn("min-w-0 truncate rounded px-1 hover:bg-inset hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent", className)}>
+      className={cn("min-w-0 truncate rounded px-1 hover:bg-inset hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent", once && "-mx-1", className)}>
       {words}
     </button>
   );
   return (
     <div data-inbox-line={item.kind} className="-mb-2 flex min-w-0 items-center gap-1.5 pl-0.5 text-[11px] text-ink-tertiary">
       <InboxSender from={item.from} />
-      {title === item.from.name ? link(who, "-mx-1 font-medium text-ink-secondary") : <span className="truncate font-medium text-ink-secondary">{who}</span>}
+      {title === item.from.name ? link(who, "font-medium text-ink-secondary") : <span className="truncate font-medium text-ink-secondary">{who}</span>}
       {item.via && (title === item.via.name ? link(`· ${t("inbox.via", { name: item.via.name })}`, "") : <span className="shrink-0">· {t("inbox.via", { name: item.via.name })}</span>)}
       {origin && title !== item.from.name && title !== item.via?.name && link(`· ${origin.label}`, "")}
     </div>

@@ -32,7 +32,7 @@ import { FailedTurnRow, MessageBoundary } from "./ChatView";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useCanReact } from "./Reactions";
 import { ClusterLabel } from "./RoomClusterLabel";
-import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
+import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query"; import { useOnline } from "@/lib/use-online";
 import { CancelledTurnRow } from "./CancelledTurnRow";
 import { isCancelledTranscriptRow } from "../../shared/client-cancel";
 import { roomRetryRequest } from "@/lib/room-retry";
@@ -430,7 +430,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
     lastGroupMessage?.kind,
     lastGroupMessage?.from?.botId,
   ]);
-  const presenceVisible = waiting || popping !== null;
+  const online = useOnline(), presenceVisible = (online || !shell) && (waiting || popping !== null);
   const announcement = useMemo((): TranscriptSnapshot => {
     const approval = pendingApprovals(group.messages)[0];
     return {
@@ -477,7 +477,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
         <ManageMembersPanel group={group} onClose={closeMembers} triggerRef={membersTriggerRef} />
       )}
       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
-      <GlassBar edge="top" fade={!advancedMode && !remoteClient} className="z-[25]">
+      <GlassBar edge="top" fade={!advancedMode && !remoteClient} data-chathead-float={shell ? "" : undefined} className="z-[25]">
       {bare ? null : shell ? <GroupHeader group={group} /> : <RoomHeader
         group={group}
         members={members}
@@ -491,7 +491,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
       />}
 
       {findOpen && <ChatFindBar threadId={group.threadId} inForkPanel={inForkPanel} onClose={() => setFindOpen(false)} />}
-      <ChatErrorBanner message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
+      <ChatErrorBanner message={state.error} team={shell} onDismiss={() => dispatch({ type: "error", message: null })} />
       <ChatNotice notice={state.notice} threadId={group.threadId} />
       <RoomContextWarnings group={group} members={members} />{!remoteClient && !bare && !simpleHeader && <RoomChiefAbsent group={group} />}
 
@@ -528,7 +528,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
 
       <div
         ref={scrollRef}
-        className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"
+        className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]" data-top-fade={shell ? "" : undefined}
         {...composerDock.cut({ scrollPaddingBottom: composerDock.pad })}
         {...scrollHandlers}
       >

@@ -2,6 +2,8 @@
 import { act, createElement as h, useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { KeyboardShortcutsModal } from "@/components/KeyboardShortcutsModal";
+import { TableDialog } from "@/components/RichTable";
 import { replaceUrl } from "@/lib/replace-url";
 import { useBackLayer } from "./use-back-layer";
 import { useModalDialog } from "./use-modal-dialog";
@@ -257,4 +259,20 @@ it("counts only the app's own steps where layers are not asked for", async () =>
   await pressBack();
   expect(back).toHaveBeenCalledTimes(1);
   expect(open()).toEqual(["dialog", "menu"]);
+});
+
+it.each([
+  ["a file or an enlarged table", (onClose: () => void) => h(TableDialog, { title: "notes.md", returnFocus: null, onClose, children: "One line." })],
+  ["the keyboard shortcuts", (onClose: () => void) => h(KeyboardShortcutsModal, { open: true, onClose })],
+])("closes %s first, and leaves the list under it closed", async (_name, dialog) => {
+  function Screen() {
+    const [shown, setShown] = useState(true);
+    return h("div", null, h(PhoneBack, { enabled: true, layered: true, steps: 0, onBack: back }), shown && dialog(() => setShown(false)));
+  }
+  await act(async () => root.render(h(Screen)));
+  expect(document.querySelector("dialog")).not.toBeNull();
+  await pressBack();
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(back).not.toHaveBeenCalled();
+  expect(above, "the next press leaves the app").toBe(0);
 });

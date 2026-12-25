@@ -19,9 +19,10 @@ export type FailedTurnAction = { label: string; onClick: () => void };
 const line = (text: string) => <p data-failed-turn-fix="line" className="mt-1.5 text-[13px] text-ink-secondary">{text}</p>;
 
 /** What the row offers besides Retry: `action` takes Retry's place (null: no Retry, nothing to tap), `control` sits
- * below. The model picker needs the bot's own conversation (`threadId`); a room's row and the phone layout, whose
- * header has no picker either, leave it out. */
-export function useFailedTurnFix(tool: NonNullable<Message["tool"]>, botId: string | undefined, threadId: string | undefined): { action?: FailedTurnAction | null; control?: ReactNode } {
+ * below, `more` goes on after the row's own words, and `calm` is a stop that is no alarm. The model picker needs the
+ * bot's own conversation (`threadId`); a room's row and the phone layout, whose header has no picker either, leave it
+ * out. */
+export function useFailedTurnFix(tool: NonNullable<Message["tool"]>, botId: string | undefined, threadId: string | undefined): { action?: FailedTurnAction | null; control?: ReactNode; more?: string; calm?: boolean } {
   const dispatch = useStoreDispatch();
   const bot = useStoreSelector((state) => (botId ? state.bots.find((candidate) => candidate.id === botId) : undefined));
   const phone = useMediaQuery(PHONE_LAYOUT), admin = useOwnerOrAdmin() !== false, advanced = useAdvancedMode(), shell = useTeamShell(), limit = useTeamLimit();
@@ -32,11 +33,15 @@ export function useFailedTurnFix(tool: NonNullable<Message["tool"]>, botId: stri
   // A My Cloud bot open in place: its spending and its model are My Cloud's, set on its own page.
   const fix = botId && isPlaceId(botId) ? null : settingFix(tool);
   if (fix === "spend-limit") {
-    const team = tool.nameCode === TEAM_LIMIT_ROW;
+    const team = tool.nameCode === TEAM_LIMIT_ROW, spending = () => dispatch({ type: "toggleAppSettings", open: true, section: "usage" });
+    if (team && shell) {
+      const offer = !limit ? {} : threadId ? { action: null } : admin ? { action: { label: t("teamChat.limitRaise"), onClick: spending } } : { action: null, more: t("teamChat.limitAdmin") };
+      return { ...offer, calm: true };
+    }
     if (limit && threadId) return { action: null };
     if (!admin) return { action: null, control: line(t(team ? "teamChat.limitAdmin" : "chat.error.askOwnerSpendLimit")) };
     if (!advanced && !shell) return { action: null, control: line(t("chat.error.raiseSpendLimitAdvanced")) };
-    return { action: { label: t(team && shell ? "teamChat.limitRaise" : "chat.error.openSpending"), onClick: () => dispatch({ type: "toggleAppSettings", open: true, section: "usage" }) } };
+    return { action: { label: t("chat.error.openSpending"), onClick: spending } };
   }
   if (fix === "model" && bot && threadId && !phone) {
     const followsBot = bot.tasks?.find((task) => task.threadId === threadId)?.followsBotModel !== false;

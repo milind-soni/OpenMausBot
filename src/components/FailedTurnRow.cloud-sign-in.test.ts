@@ -109,15 +109,16 @@ describe("a team's member, who can't connect the team's AI", () => {
     createElement(FailedTurnRow, { tool, engine, botId: "scout", threadId: "thread-scout", onRetry: vi.fn(), quiet })));
   const shown = (instance: InstanceInfo, more: Partial<InstanceInfo> = {}): InstanceInfo => ({ ...instance, readOnly: true, ...more });
 
-  it("reads who can, with no sign-in of its own, until it is connected", () => {
+  it.each([["current", false], ["past", true]] as const)("reads who can, with no sign-in of its own, until it is connected (%s row)", (row, quiet) => {
     for (const tool of [refused(), refused(true), failedTurnTool(TRIAL_CREDIT_REFUSED.used_up)]) {
-      const html = member(tool, shown(signedOut));
-      expect(html).toContain(">Scout&#x27;s AI isn&#x27;t connected. An admin can connect it.</span>");
-      expect(html).not.toContain("<button");
-      expect(html).toContain('data-error-row="current"');
+      for (const engine of [shown(signedOut), undefined]) {
+        const html = member(tool, engine, quiet);
+        expect(html).toContain(">Scout&#x27;s AI isn&#x27;t connected. An admin can connect it.</span>");
+        expect(html).not.toContain("<button");
+        expect(html).toContain(`data-error-row="${row}"`);
+      }
     }
-    expect(member(refused(), shown(signedIn))).toContain("Retry");
-    expect(member(refused(), shown(signedOut), true)).toContain(">Claude isn&#x27;t signed in on My Cloud yet.</span>");
+    expect(member(refused(), shown(signedIn), quiet)).toContain("Retry");
   });
 
   it("signs in with their own Claude account where the AI is each person's own", () => {

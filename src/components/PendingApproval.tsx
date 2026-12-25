@@ -8,7 +8,7 @@ import type { LocaleKey } from "@/locales";
 import { SkillRequestPreview } from "@/components/SkillRequestPreview";
 import { SkillBatchPreview } from "@/components/SkillBatchPreview";
 import { titledCard, titledCardAction, toolLabel } from "./ApprovalCard";
-import { ASK_DARK_PRIMARY, ASK_QUIET_ANSWER, ASK_QUIET_BUTTON, ASK_SECONDARY_BUTTON, AskDetail, AskHeader, AskKickerRow, returnFocusToComposer, useAskerPaused, useAskPrimary, useTeamAnswers, type Asker } from "./AskCard";
+import { ASK_DARK_PRIMARY, ASK_QUIET_ANSWER, ASK_QUIET_BUTTON, ASK_SECONDARY_BUTTON, AskDetail, AskError, AskHeader, AskKickerRow, returnFocusToComposer, useAnswerFailed, useAskerPaused, useAskPrimary, useTeamAnswers, type Asker } from "./AskCard";
 import { approvalDetailText, outboundSummary } from "@/lib/approval-summary";
 import { reviewedSkillSha256 } from "../../shared/skill-request";
 import { awaitsScriptApproval } from "../../shared/routine-request";
@@ -310,11 +310,12 @@ export function PendingApprovalActions({
     return sha256 ? [[item.stagedId, sha256]] : [];
   })) : undefined;
   // One answer per request: every answer is off from the click until the card settles, and back on if sending failed.
-  const [sent, setSent] = useState<string>();
+  const [sent, setSent] = useState<string>(), [failed, setFailed] = useState<{ requestId: string; why: string }>(), answerFailed = useAnswerFailed();
   const sending = sent === pending.requestId;
   const decide = (behavior: "allow" | "deny", always = false, rememberCommand = false, allowTurn = false) => {
     if (sending) return;
     setSent(pending.requestId);
+    setFailed(undefined);
     if (shell && !window.matchMedia?.(TOUCH_SCREEN).matches) returnFocusToComposer();
     dispatch({
       type: "decideRequest",
@@ -331,7 +332,10 @@ export function PendingApprovalActions({
       always: always && !pending.allowKey && pending.allowSession ? true : undefined,
       rememberCommand: rememberCommand || undefined,
       allowTurn: allowTurn && behavior === "allow" && pending.allowTurn ? true : undefined,
-      onError: () => setSent(undefined),
+      onError: (reason) => {
+        setSent(undefined);
+        if (shell) setFailed({ requestId: pending.requestId, why: answerFailed(reason) });
+      },
     });
   };
 
@@ -339,11 +343,13 @@ export function PendingApprovalActions({
   const marked = (action: string) => (tag ? { [`data-${tag}-action`]: action } : {});
   const showPrimary = part !== "more";
   const showMore = part !== "primary";
+  const why = failed?.requestId === pending.requestId && <AskError key="failed" className="me-auto mt-0">{failed.why}</AskError>;
   const turnOn = computerAskWords(pending.message.card, bot?.name ?? t("approval.someone"));
   if (turnOn) {
     if (!showPrimary) return null;
     return (
       <>
+        {why}
         {turnOn.getApp && (
           <a key="get" {...marked("get-app")} href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noreferrer" className={ASK_SECONDARY_BUTTON}>{turnOn.getApp}</a>
         )}
@@ -376,6 +382,7 @@ export function PendingApprovalActions({
     </button>,
   ] : [];
   const primary = showPrimary ? [
+    why,
     allowTurn && (
       <button
         key="allow-turn"

@@ -15,6 +15,7 @@ export function VersionSwitch({ versions, index, onSwitch }: { versions: readonl
         disabled={index <= 0 || busy}
         className="flex items-center justify-center rounded p-0.5 hover:bg-raised hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent"
         title={t("chat.previousVersion")}
+        aria-label={t("chat.previousVersion")}
       >
         <ChevronLeft size={14} />
       </button>
@@ -26,6 +27,7 @@ export function VersionSwitch({ versions, index, onSwitch }: { versions: readonl
         disabled={index >= versions.length - 1 || busy}
         className="flex items-center justify-center rounded p-0.5 hover:bg-raised hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent"
         title={t("chat.nextVersion")}
+        aria-label={t("chat.nextVersion")}
       >
         <ChevronRight size={14} />
       </button>

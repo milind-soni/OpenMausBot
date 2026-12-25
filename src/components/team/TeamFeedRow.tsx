@@ -1,4 +1,4 @@
-import { memo, useMemo, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { BellDot, Copy, Reply, Trash2 } from "lucide-react";
 
 import { splitTranscriptCitations, withoutCutCitationMarker } from "@/lib/citations";
@@ -7,6 +7,8 @@ import { splitTranscriptAttachments } from "@/lib/composer-attachments";
 import { copyText } from "@/lib/copy-text";
 import { activityPreview } from "@/lib/failed-turn";
 import { t } from "@/lib/i18n";
+import { memoInLocale } from "@/lib/locale-memo";
+import { useOnline } from "@/lib/use-online";
 import { formatTime, type Bot, type Message } from "@/state/store";
 import { ROOM_THREAD_SPOKEN_CHARS, type RoomThreadLine, type RoomThreadSpeaker } from "../../../shared/room-threads";
 import { stripLeakedSystemHarnessMessages } from "../../../shared/system-message-guard.ts";
@@ -87,9 +89,13 @@ export function feedLines(rows: readonly FeedRowData[], viewer: string | null, b
   return lines;
 }
 
+function Working({ bot }: { bot: Bot | undefined }) {
+  return <TurnPresence simple close reserve visible={useOnline()} avatar={<BotAvatar bot={bot ?? { color: "blue" }} label="" state="working" size={28} forward={false} lookAround={1} trackPointer={false} />} />;
+}
+
 const FADE = "[mask-image:linear-gradient(to_bottom,black_calc(100%-48px),transparent)]";
 
-export const TeamFeedRow = memo(function TeamFeedRow({ row, voice, opens, joinAbove, joinBelow, bots, viewer, now, open, onOpen, actions, mayDelete }: {
+export const TeamFeedRow = memoInLocale(function TeamFeedRow({ row, voice, opens, joinAbove, joinBelow, bots, viewer, now, open, onOpen, actions, mayDelete }: {
   row: FeedRowData;
   voice: FeedLine["voice"];
   opens: boolean;
@@ -142,9 +148,7 @@ export const TeamFeedRow = memo(function TeamFeedRow({ row, voice, opens, joinAb
             : answer.fromBot ? <ChatMarkdown text={answer.text} mentionPeers={bots} everyone /> : <div className="whitespace-pre-wrap"><ThreadRefText text={answer.text} peers={bots} everyone /></div>}</div>
         </TeamLine>
       ))}
-      {row.working && row.mark !== "waiting" ? (
-        <TurnPresence simple close visible avatar={<BotAvatar bot={worker ?? { color: "blue" }} label="" state="working" size={28} forward={false} lookAround={1} trackPointer={false} />} />
-      ) : showsCount(row, last) && (
+      {row.working && row.mark !== "waiting" ? <Working bot={worker} /> : showsCount(row, last) && (
         <button type="button" data-feed-replies="" aria-expanded={open} onClick={show}
           className={cn("-mt-2 flex min-h-7 items-center gap-2 rounded-md px-3 text-[13px] leading-5 text-ink-tertiary hover:text-ink focus-visible:outline-2 focus-visible:outline-focus aria-expanded:text-ink touch:min-h-10",
             mine && (!answer || answer.voice === "own") ? "self-end" : "ms-9 self-start", row.mark && "text-ink")}>
