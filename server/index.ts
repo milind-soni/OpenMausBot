@@ -7422,6 +7422,9 @@ async function beginTurn(
     || Boolean(opts?.unattended || opts?.cardContinuation || opts?.peerAsk || opts?.coordination || opts?.compactOnly || opts?.computerSelectionContinuation);
   const keepSelection = automated || turnSelection !== bot.modelSelection || opts?.meetingWork === true;
   let { model, effort, variant, quickModel } = checkedDirectRoute(turnSelection !== bot.modelSelection ? { ...bot, modelSelection: turnSelection } : bot, task, store.activePath(threadId), resolvedImages, instance, keepSelection, quickFallback.refused(instance.instanceId));
+  // What the turn runs on when this key may not use its small model: the bot's own model, or for a swarm part the model of the chat that asked.
+  const swarmChat = opts?.peerAsk && task.openedBy?.burstId ? task.openedBy.threadId : undefined, chatModel = swarmChat ? botForThread(bot.id, swarmChat)?.modelSelection : undefined;
+  const retryOn = quickModel ? bot.modelSelection : chatModel?.instanceId === instance.instanceId && chatModel.model !== model ? chatModel : undefined;
 
   let userMessage = opts?.userMessage;
   if (opts?.editedMessageId) {
@@ -8222,13 +8225,18 @@ async function beginTurn(
         ...skillsHost.turnSettings(bot, threadId, instance, managedPolicy.restrictsMcp(), cwd),
         cwd, ...(worksInWorkspace || guestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(bot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
         botSettingsFile: botSettingsFile(bot),
-      }), (input) => quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), quickModel ? { model, own: bot.modelSelection, onFallback: () => {
-        store.patchMessage(threadId, userMessage.id, { quickModel: undefined });
+      }), (input) => quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), retryOn ? { model, own: retryOn, onFallback: () => {
+        if (quickModel) store.patchMessage(threadId, userMessage.id, { quickModel: undefined });
+        else {
+          store.switchTaskModel(bot.id, threadId, retryOn, false, false);
+          const owner = directRequestOwners.get(threadId);
+          if (owner?.generation === dispatchClaimId) owner.dispatchedSelection = retryOn;
+        }
         if (strictResume && instance.driverKind === "codex") {
           handoffs.dispatching(threadId, dispatchClaimId, {
-            model: bot.modelSelection.model || null,
-            effort: bot.modelSelection.effort ?? null,
-            config: sessionConfigFor(bot, instance.driverKind, bot.modelSelection.model, bot.modelSelection.effort)(liveBot?.soul ?? bot.soul),
+            model: retryOn.model || null,
+            effort: retryOn.effort ?? null,
+            config: sessionConfigFor(bot, instance.driverKind, retryOn.model, retryOn.effort)(liveBot?.soul ?? bot.soul),
           });
         }
       } } : undefined))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
