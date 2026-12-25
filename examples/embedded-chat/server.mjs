@@ -113,10 +113,11 @@ async function logFailure({ tenant }, runId) {
   console.error(`The bot could not answer (run ${runId}): ${cause ?? "see the bot server's log"}`);
 }
 
-/** Says why a call failed, but never prints the error itself: it can carry the request, with the key in its headers. */
+/** Says why a call failed, with the stack when neither the bot's server nor the network was the cause. Never prints the
+ * error itself: it can carry the request, with the key in its headers. */
 function report(error) {
-  const why = error instanceof MausBotError ? error.message : error.cause?.code ?? (/bearer/i.test(error.message) ? "the key has a character that cannot be sent" : error.message);
-  console.error(`The bot's server did not take a call: ${why}`);
+  const why = error instanceof MausBotError ? error.message : error.cause?.code ?? error.cause?.message ?? error.stack;
+  console.error(`The bot's server did not take a call: ${/bearer/i.test(why) ? "the key has a character that cannot be sent" : why}`);
 }
 
 /** Sends a turn, or sends it again. As long as no run is known the key stays the same, so a question that did arrive
@@ -199,17 +200,21 @@ function sendPage(res) {
 const PROXY_HEADERS = ["forwarded", "via", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "cf-connecting-ip"];
 
 /** Refuses what most proxies and tunnels pass on, because the stand-in lets anyone in. One that adds nothing to a request
- * cannot be told from a browser on this computer, so put none in front of this server while the stand-in is here. */
-function fromThisComputer(req) {
-  // No browser speaks HTTP/1.0, but nginx does unless it is told otherwise.
-  if (req.httpVersion === "1.0" || PROXY_HEADERS.some((name) => name in req.headers)) return false;
-  return LOCAL.includes((req.headers.host ?? "").replace(/:\d+$/, ""));
+ * cannot always be told from this computer, so put none in front of this server while the stand-in is here. */
+function fromThisComputer({ httpVersion, headers }) {
+  // Older versions of nginx speak HTTP/1.0 to the server behind them. No browser does.
+  if (httpVersion === "1.0" || PROXY_HEADERS.some((name) => name in headers)) return false;
+  // Newer ones add nothing and replace the host, but what a browser sends still names the address its page came from.
+  const isHere = (address) => LOCAL.includes(address.replace(/^https?:\/\//, "").replace(/:\d+$/, ""));
+  return isHere(headers.host ?? "") && isHere(headers.origin ?? headers.host);
 }
 
 async function answer(req, res) {
   res.setHeader("cache-control", "no-store");
   res.setHeader("x-content-type-options", "nosniff");
-  if (product.standIn && !fromThisComputer(req)) return send(res, 403, { error: "stand_in_sign_in" });
+  if (product.standIn && !fromThisComputer(req)) {
+    throw refusal(403, "stand_in_sign_in", "Refused a request that came through a proxy or for another address. Until your own sign-in is in your-product.mjs, only a browser on this computer gets in.");
+  }
   const url = new URL(req.url, "http://localhost");
   const route = `${req.method} ${url.pathname}`;
 

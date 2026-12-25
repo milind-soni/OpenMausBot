@@ -264,7 +264,8 @@ if (user) {
   $("sign-out").hidden = false;
   $("record").replaceChildren(...user.records.map(({ id, title }) => new Option(title, id)));
   $("app").hidden = false;
-  open(location.hash.slice(1));
+  if (user.records.length) open(location.hash.slice(1));
+  else $("app").textContent = "There are no enquiries for you yet.";
 } else {
   $("sign-in").hidden = false;
   if (!people.length) {

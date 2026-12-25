@@ -364,16 +364,20 @@ it("keeps the stand-in sign-in on this computer", async () => {
     request(url, { headers }, (res) => { res.resume(); resolve(res.statusCode!); }).on("error", reject).end();
   });
   expect(await ask({})).toBe(200);
+  expect(await ask({ origin: url.origin })).toBe(200);
   expect(await ask({ host: "chat.example.test" })).toBe(403);
+  // What a browser elsewhere sends through a proxy that adds nothing and puts this server's address in `host`.
+  expect(await ask({ origin: "http://chat.example.test" })).toBe(403);
   for (const name of ["forwarded", "via", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "cf-connecting-ip"]) {
     expect(await ask({ [name]: "203.0.113.9" }), name).toBe(403);
   }
-  // As nginx passes a request on when it is given nothing but an address.
+  // As older versions of nginx pass a request on when they are given nothing but an address.
   const plain = connect(Number(url.port), url.hostname).setEncoding("utf8");
   plain.end(`GET / HTTP/1.0\r\nHost: ${url.host}\r\nConnection: close\r\n\r\n`);
   let answer = "";
   for await (const chunk of plain) answer += chunk;
   expect(answer).toContain(" 403 ");
+  expect(said.text).toContain("only a browser on this computer");
   await expect.poll(() => said.text, poll).toContain("did not take a call");
   expect(said.text).not.toContain("omp_example");
 }, hostTimeout(60_000));
