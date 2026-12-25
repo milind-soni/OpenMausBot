@@ -522,14 +522,19 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const document = { version: 1, ...(Object.keys(engines).length ? { engines } : {}), ...(teamEntries.length ? { teams: teamEntries } : {}),
     bots: botEntries, ...(roomEntries.length ? { rooms: roomEntries } : {}), ...(routineEntries.length ? { routines: routineEntries } : {}) };
   if (!botEntries.length) throw new HeadlessError("no bots to export", EXIT.failed);
+  const filePath = resolve(out);
+  const manifestPath = `${filePath}.manifest.json`;
+  const status = skipped.length ? "partial" : "complete";
   const serialized = /\.json$/i.test(out)
     ? `${JSON.stringify(document, null, 2)}\n`
     : `# Written by openmausbot team export on ${new Date().toISOString().slice(0, 10)}.\n# Engine keys are placeholders (SET_ME): set them before applying this elsewhere.\n${stringifyYaml(document, { lineWidth: 0 })}`;
-  writeFileSync(resolve(out), serialized);
+  writeFileSync(filePath, serialized);
+  writeFileSync(manifestPath, `${JSON.stringify({ version: 1, status, skipped }, null, 2)}\n`);
   return {
-    result: { ok: true, file: resolve(out), teams: teamEntries.length, bots: botEntries.length, rooms: roomEntries.length, routines: routineEntries.length, skills, engines: Object.keys(engines), skipped, redacted },
+    result: { ok: true, file: filePath, manifest: manifestPath, status, teams: teamEntries.length, bots: botEntries.length, rooms: roomEntries.length, routines: routineEntries.length, skills, engines: Object.keys(engines), skipped, redacted },
     exitCode: EXIT.done,
     human: [`Wrote ${out}: ${teamEntries.length} teams, ${botEntries.length} bots, ${roomEntries.length} rooms, ${skills} skills${routineEntries.length ? `, ${routineEntries.length} routines` : ""}.`,
+      `Manifest: ${manifestPath} (${status}).`,
       ...(Object.keys(engines).length ? ["Engine keys are placeholders (SET_ME): set them before applying it elsewhere."] : []),
       ...(redacted.length ? [`A secret was taken out of: ${redacted.join(", ")} (apply leaves those as they are).`] : []),
       ...skipped.map((line) => `not exported: ${line}`)],
