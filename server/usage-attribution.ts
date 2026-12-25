@@ -1,8 +1,9 @@
 // Who a usage row was spent for, in which department and for which SDK tenant. A routine's row names the person who wrote
 // the routine (on a Team Cloud), and work a teammate did for a delegating turn names the person whose turn started the
 // job, followed down the trace's parent links; the department is the bot's when the row is booked, so moving a bot later
-// never rewrites what was spent. The tenant is the one the bot was installed for when its turn started, so a customer
-// removed while it runs still pays for it; work such a bot hands to a bot of no tenant counts as the tenant's.
+// never rewrites what was spent. The tenant is settled when the turn starts: the one its bot is installed for, else the
+// one the turn that handed it the work ran for, else none. Whatever happens to the bot meanwhile changes nothing, and a
+// turn whose parent is no longer known counts for none: naming a tenant by guess could bill the wrong customer.
 import type { UsageRow } from "./usage-ledger.ts";
 
 const REMEMBERED_TURNS = 5_000;
@@ -16,30 +17,27 @@ export interface UsageAttributionDeps {
   threadTrigger?(threadId: string): UsageRow["trigger"] | undefined;
   /** The SDK tenant the bot is installed for now, as the server's own installation record has it. */
   tenant?(botId: string): string | undefined;
-  /** The bot whose conversation this is. */
-  threadBot?(threadId: string): string | undefined;
 }
 
 export function createUsageAttribution(deps: UsageAttributionDeps) {
   const turnPerson = new Map<string, string>();
-  const turnTenant = new Map<string, string>();
-  const remember = (turns: Map<string, string>, turnId: string | undefined, value: string | undefined) => {
-    if (!turnId || !value) return;
+  const turnTenant = new Map<string, string | null>();
+  const remember = <Value>(turns: Map<string, Value>, turnId: string | undefined, value: Value | undefined) => {
+    if (!turnId || value === undefined) return;
     turns.delete(turnId);
     turns.set(turnId, value);
     if (turns.size > REMEMBERED_TURNS) turns.delete(turns.keys().next().value!);
   };
-  const tenantOf = (botId: string | undefined) => botId === undefined ? undefined : deps.tenant?.(botId);
-  const handedOn = (parent: UsageRow["parent"]) => parent && (turnTenant.get(parent.turnId) ?? tenantOf(deps.threadBot?.(parent.threadId)));
+  const tenantNow = (botId: string, parent: UsageRow["parent"]) => deps.tenant?.(botId) ?? (parent && turnTenant.get(parent.turnId)) ?? null;
 
   function began(turn: { botId: string | undefined; turnId: string; parent?: UsageRow["parent"] }): void {
-    remember(turnTenant, turn.turnId, tenantOf(turn.botId) ?? handedOn(turn.parent));
+    if (turn.botId !== undefined) remember(turnTenant, turn.turnId, tenantNow(turn.botId, turn.parent));
   }
 
   function booked<Row extends Pick<UsageRow, "botId" | "trigger" | "turnId" | "parent">>(row: Row): Row & Pick<UsageRow, "section" | "tenant"> {
     const section = deps.section(row.botId)?.trim();
-    const tenant = (row.turnId ? turnTenant.get(row.turnId) : undefined) ?? tenantOf(row.botId) ?? handedOn(row.parent) ??
-      (row.trigger.kind === "bot" ? tenantOf(row.trigger.botId) : undefined);
+    const atStart = row.turnId ? turnTenant.get(row.turnId) : undefined;
+    const tenant = atStart === undefined ? tenantNow(row.botId, row.parent) : atStart;
     let trigger = row.trigger;
     if (trigger.kind === "routine" && !trigger.email && trigger.routineId) {
       const email = deps.routineWriter(trigger.routineId);

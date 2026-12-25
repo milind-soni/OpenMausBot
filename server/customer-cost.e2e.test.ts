@@ -5,9 +5,45 @@ import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.
 import { createAdminClient, createPlatformClient, createSessionClient } from "../packages/mausbot-sdk/src/index.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { launchRestartableServer, type RestartableServer } from "./testing/restartable-server.ts";
 import { tenantLicence } from "./testing/tenant-licence.ts";
 
 const layer = existsSync(join(import.meta.dirname, "..", "enterprise", "server", "index.ts"));
+const wait = { timeout: hostTimeout(40_000), interval: 120 };
+
+function owner(url: string) {
+  const call = async (method: string, path: string, body?: object) => {
+    const res = await fetch(url + path, { method, headers: { origin: url, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    expect(res.ok, await res.clone().text()).toBe(true);
+    return res.json() as Promise<any>;
+  };
+  return {
+    call,
+    pair: async (label: string, scopes: string[]) => (await call("POST", "/api/auth/pair", { label, code: (await call("POST", "/api/auth/pairing", { label, scopes })).code })).token as string,
+    newBot: async (name: string) => (await runControlOmb(["new-bot", "--name", name, "--url", url]) as { bot: { id: string } }).bot.id,
+    send: (bot: string, text: string) => runControlOmb(["send", "--bot", bot, "--text", text, "--url", url]),
+  };
+}
+
+/** Customer "north" with its bot, which may hand work to two of the owner's own bots. */
+async function northAndOwnBots(server: RestartableServer) {
+  const { call, pair, newBot, send } = owner(server.url);
+  const admin = createAdminClient({ endpoint: server.url, token: await pair("Billing job", ["admin", "client"]) });
+  const today = new Date().toISOString().slice(0, 10);
+  await admin.bots.provision({ id: "north001", name: "North help", tenant: "north", instructions: "Answer briefly." });
+  const stock = await newBot("Stock"), own = await newBot("Own work");
+  for (const bot of [stock, own]) await call("PATCH", `/api/bots/${bot}`, { visibility: "admins" });
+  return {
+    admin, stock, own, call, send,
+    file: (name: string) => join(server.dataDir, name),
+    plan: (bots: object) => writeFileSync(server.planPath, JSON.stringify(bots)),
+    handOnTo: (bot: string) => ({ arguments: { bot_ids: [bot], message: "NORTH: count the shelf.", reply: "none" } }),
+    /** Each customer's turns and tokens. */
+    used: async () => (await admin.usage.tenants({ from: today, to: today })).tenants.map(({ tenant, turns, inputTokens }) => [tenant, turns, inputTokens]),
+    chatNorthOpened: async () => (await call("GET", "/api/bots?messages=0")).bots.find((bot: any) => bot.id === stock)
+      .tasks.find((task: any) => task.openedBy?.botId === "north001")?.threadId as string | undefined,
+  };
+}
 
 it.skipIf(!layer)("adds up what each customer costs, keeps a removed one's spend under its name, and shows none of it to a customer", async () => {
   const licence = tenantLicence(2);
@@ -15,19 +51,13 @@ it.skipIf(!layer)("adds up what each customer costs, keeps a removed one's spend
   writeFileSync(answers, "");
   const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: answers }, undefined, undefined, undefined, licence);
   const { url } = fixture.info;
-  const post = async (path: string, body: object) => {
-    const res = await fetch(url + path, { method: "POST", headers: { origin: url, "content-type": "application/json" }, body: JSON.stringify(body) });
-    expect(res.ok, await res.clone().text()).toBe(true);
-    return res.json() as Promise<any>;
-  };
-  const pair = async (label: string, scopes: string[]) => (await post("/api/auth/pair", { label, code: (await post("/api/auth/pairing", { label, scopes })).code })).token as string;
+  const { pair, newBot, send } = owner(url);
   try {
     const admin = createAdminClient({ endpoint: url, token: await pair("Billing job", ["admin", "client"]) });
     const customer = async (id: string, tenant: string) => {
       const { installation } = await admin.bots.provision({ id, name: `${tenant} help`, tenant, instructions: "Answer briefly." });
       return { installation, api: createPlatformClient({ endpoint: installation.endpoint, tenant, token: installation.key }) };
     };
-    const wait = { timeout: hostTimeout(40_000), interval: 120 };
     const chat = async (api: ReturnType<typeof createPlatformClient>, key: string) => {
       const run = await api.send({ subject: "user-1", resource: "booking-1", message: "Can I still get a refund?" }, { idempotencyKey: key });
       await expect.poll(() => api.get(run.id), wait).toMatchObject({ status: "completed" });
@@ -42,8 +72,8 @@ it.skipIf(!layer)("adds up what each customer costs, keeps a removed one's spend
     await stock.api.setSenders([north.installation.id]);
     const handedOn = await north.api.delegate({ target: stock.installation.id, sourceRunId: asked.id, instruction: "Check the booking" }, { idempotencyKey: "handed-on" });
     await expect.poll(() => north.api.get(handedOn.id), wait).toMatchObject({ status: "completed" });
-    const own = (await runControlOmb(["new-bot", "--name", "Own work", "--url", url]) as { bot: { id: string } }).bot.id;
-    await runControlOmb(["send", "--bot", own, "--text", "Tidy my notes", "--url", url]);
+    const own = await newBot("Own work");
+    await send(own, "Tidy my notes");
     await runControlOmb(["wait", "--bot", own, "--timeout", "30", "--url", url]);
 
     const today = new Date().toISOString().slice(0, 10);
@@ -80,3 +110,50 @@ it.skipIf(!layer)("adds up what each customer costs, keeps a removed one's spend
     try { await fixture.close(); } finally { await removeTempDir(licence.dir); }
   }
 }, hostTimeout(150_000));
+
+it("counts work for whoever sent it: into a chat a customer's bot opened, across a restart, and from a bot given to a customer meanwhile", async () => {
+  const server = await launchRestartableServer({ scripted: true });
+  try {
+    const { admin, stock, own, send, file, plan, handOnTo, used, chatNorthOpened } = await northAndOwnBots(server);
+    plan({
+      north001: { script: [{ key: "ask", match: ["Is it in stock?"], steps: [handOnTo(stock)], reply: "Asked." }] },
+      [stock]: { script: [{ key: "count", match: ["NORTH:"], reply: "Counted." }] },
+    });
+    await send("north001", "Is it in stock?");
+    await expect.poll(used, wait).toEqual([["north", 2, 20]]);
+
+    const opened = await chatNorthOpened();
+    const postThere = (message: string) => ({ tool: "post_to_thread", arguments: { thread_id: opened, message, wake: true } });
+    plan({
+      [own]: { script: [
+        { key: "tidy", match: ["Have it tidied."], steps: [postThere("TIDY: the shelf.")], reply: "Posted." },
+        { key: "paint", match: ["Have it painted."], steps: [postThere("PAINT: the shelf.")], reply: "Posted." },
+        { key: "slow", match: ["Take your time."], readyFile: file("slow.ready"), gateFile: file("slow.gate"), reply: "Done." },
+        { key: "next", match: ["And once more."], reply: "Done." },
+      ] },
+      [stock]: { script: [
+        { key: "tidy", match: ["TIDY:"], reply: "Tidied." },
+        { key: "paint", match: ["PAINT:"], repeat: true, readyFile: file("paint.ready"), gateFile: file("paint.gate"), reply: "Painted." },
+      ] },
+    });
+    await send(own, "Have it tidied.");
+    await expect.poll(used, wait).toEqual([["north", 2, 20], [null, 2, 20]]);
+
+    await send(own, "Have it painted.");
+    await expect.poll(async () => existsSync(file("paint.ready")) && await used(), wait).toEqual([[null, 3, 30], ["north", 2, 20]]);
+    await server.stop();
+    writeFileSync(file("paint.gate"), "");
+    await server.start();
+    await expect.poll(used, wait).toEqual([[null, 4, 40], ["north", 2, 20]]);
+
+    await send(own, "Take your time.");
+    await expect.poll(() => existsSync(file("slow.ready")), wait).toBe(true);
+    await admin.bots.install(own, "north");
+    writeFileSync(file("slow.gate"), "");
+    await expect.poll(used, wait).toEqual([[null, 5, 50], ["north", 2, 20]]);
+    await send(own, "And once more.");
+    await expect.poll(used, wait).toEqual([[null, 5, 50], ["north", 3, 30]]);
+  } finally {
+    await server.close();
+  }
+}, hostTimeout(180_000));

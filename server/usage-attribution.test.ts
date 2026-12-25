@@ -14,8 +14,7 @@ const row = (botId: string, trigger: UsageTrigger, turnId?: string, parent?: str
 describe("which SDK tenant a usage row was spent for", () => {
   const north = () => {
     const installed: Record<string, string> = { helpdesk: "north" };
-    const { began, booked: attribute } = createUsageAttribution({ section: () => undefined, routineWriter: () => undefined,
-      tenant: (botId) => installed[botId], threadBot: (threadId) => (threadId === "t-helpdesk" ? "helpdesk" : undefined) });
+    const { began, booked: attribute } = createUsageAttribution({ section: () => undefined, routineWriter: () => undefined, tenant: (botId) => installed[botId] });
     return { attribute, began, installed };
   };
 
@@ -28,12 +27,12 @@ describe("which SDK tenant a usage row was spent for", () => {
   });
 
   it("counts work a tenant's bot hands on as the tenant's, through teammates of teammates and while its own turn still runs", () => {
-    const { attribute } = north();
+    const { attribute, began } = north();
     attribute(row("helpdesk", { kind: "owner" }, "turn-asked"));
     expect(attribute(row("payroll", { kind: "bot", botId: "helpdesk" }, "turn-helper", "turn-asked"))).toMatchObject({ tenant: "north" });
     expect(attribute(row("research", { kind: "bot", botId: "payroll" }, "turn-deeper", "turn-helper"))).toMatchObject({ tenant: "north" });
-    expect(attribute(row("payroll", { kind: "bot", botId: "helpdesk" }, "turn-early", "turn-running", "t-helpdesk"))).toMatchObject({ tenant: "north" });
-    expect(attribute(row("payroll", { kind: "bot" }, "turn-orphan", "turn-unknown"))).not.toHaveProperty("tenant");
+    began({ botId: "helpdesk", turnId: "turn-running" });
+    expect(attribute(row("payroll", { kind: "bot", botId: "helpdesk" }, "turn-early", "turn-running"))).toMatchObject({ tenant: "north" });
   });
 
   it("stops naming a tenant once the bot is no longer installed for it", () => {
@@ -50,18 +49,44 @@ describe("which SDK tenant a usage row was spent for", () => {
     expect(attribute(row("helpdesk", { kind: "owner" }, "turn-after"))).not.toHaveProperty("tenant");
   });
 
+  it("keeps a turn that started for no tenant so, with the work it hands on, when its bot is given to a customer meanwhile", () => {
+    const { attribute, began, installed } = north();
+    began({ botId: "payroll", turnId: "turn-own" });
+    installed.payroll = "north";
+    began({ botId: "research", turnId: "turn-handed", parent: { threadId: "t", turnId: "turn-own" } });
+    expect(attribute(row("research", { kind: "bot", botId: "payroll" }, "turn-handed", "turn-own"))).not.toHaveProperty("tenant");
+    expect(attribute(row("payroll", { kind: "owner" }, "turn-own"))).not.toHaveProperty("tenant");
+    expect(attribute(row("payroll", { kind: "owner" }, "turn-next"))).toMatchObject({ tenant: "north" });
+  });
+
+  it("goes by the tenant of whoever sent the work, never by the bot that opened the conversation it lands in", () => {
+    const { attribute, began, installed } = north();
+    installed.stock = "south";
+    const openedByNorth: UsageTrigger = { kind: "bot", botId: "helpdesk" };
+    began({ botId: "payroll", turnId: "turn-own" });
+    began({ botId: "stock", turnId: "turn-south" });
+    expect(attribute(row("research", openedByNorth, "turn-from-own", "turn-own"))).not.toHaveProperty("tenant");
+    expect(attribute(row("research", openedByNorth, "turn-from-south", "turn-south"))).toMatchObject({ tenant: "south" });
+  });
+
+  it("names no tenant when a restart lost the turn the work came from", () => {
+    const { attribute } = north();
+    expect(attribute(row("research", { kind: "bot", botId: "helpdesk" }, "turn-rerun"))).not.toHaveProperty("tenant");
+    expect(attribute(row("research", { kind: "bot", botId: "helpdesk" }, "turn-orphan", "turn-unknown"))).not.toHaveProperty("tenant");
+  });
+
+  it("settles a turn whose bot isn't known at its start when it is booked", () => {
+    const { attribute, began } = north();
+    began({ botId: undefined, turnId: "turn-room" });
+    expect(attribute(row("helpdesk", { kind: "owner" }, "turn-room"))).toMatchObject({ tenant: "north" });
+  });
+
   it("counts a teammate's teammate that finishes before both turns above it", () => {
     const { attribute, began } = north();
     began({ botId: "helpdesk", turnId: "turn-asked" });
     began({ botId: "payroll", turnId: "turn-helper", parent: { threadId: "t-helpdesk", turnId: "turn-asked" } });
     began({ botId: "research", turnId: "turn-deeper", parent: { threadId: "t-payroll", turnId: "turn-helper" } });
     expect(attribute(row("research", { kind: "bot", botId: "payroll" }, "turn-deeper", "turn-helper", "t-payroll"))).toMatchObject({ tenant: "north" });
-  });
-
-  it("goes by the bot that handed the work on when a restart lost the turn it came from", () => {
-    const { attribute } = north();
-    expect(attribute(row("payroll", { kind: "bot", botId: "helpdesk" }, "turn-resumed"))).toMatchObject({ tenant: "north" });
-    expect(attribute(row("payroll", { kind: "bot", botId: "research" }, "turn-of-no-tenant"))).not.toHaveProperty("tenant");
   });
 });
 

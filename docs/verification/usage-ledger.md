@@ -91,6 +91,11 @@ one turns. Its
 backend, worker and monitor keys, a session and a chat-only device must get 403
 on all three usage routes.
 
+The second test in that file has a tenant's bot hand work to the owner's own
+bots, and compares turns and tokens. What the owner's bot sends into a chat the
+tenant's bot opened counts for no tenant, also when a restart cuts it, and
+neither does a turn already running when its bot is installed for a tenant.
+
 The post-turn hook test in `server/usage-ledger-api.test.ts` starts a fixture
 whose `postTurnHook` names a loopback callback that acknowledges the first
 call, resets the second and never answers the third. Three turns settle, the
@@ -166,12 +171,12 @@ scope on both routes.
 ## Gotchas
 
 - `tenant` is on rows booked since the ledger kept it. Older rows have none and
-  show under "Not linked to a customer", like the owner's own bots. A row whose
-  parent turn is a tenant's gets that tenant from the parent, unless its own
-  bot has one. After a restart the parent is unknown: the row then goes by the
-  bot that handed the work on, and work handed on twice is linked to none.
-- A background job in another bot's chat, such as its title, has no turn, so it
-  is linked to none even when that chat is work for a tenant.
+  show under "Not linked to a customer", like the owner's own bots. A turn has
+  the tenant its bot is installed for when it starts, else its parent turn's.
+  After a restart the parent is unknown, so work one bot handed to another is
+  then linked to none: a guess could name the wrong tenant.
+- A background job in another bot's chat, such as its title or a compaction,
+  has no turn, so it is linked to none even when that chat is work for a tenant.
 - The summary MausBot writes itself when a conversation outgrows its model
   (the `compaction` side job) is not booked, so a customer's cost leaves it out.
   The engine's own compaction and a warm summary are booked.
