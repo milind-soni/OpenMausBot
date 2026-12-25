@@ -9,7 +9,7 @@ import { localizedRelativeTime } from "@/lib/relative-time";
 import { AddCustomerDialog } from "../../customers/AddCustomerDialog";
 import { AccessWord, CustomerBotIcon, CustomerDetail } from "../../customers/CustomerDetail";
 import { showNewKeys } from "../../customers/KeysDialog";
-import { useCustomers } from "../../customers/use-customers";
+import { focusNext, useCustomers } from "../../customers/use-customers";
 import { CommandLine, LearnMore, SettingRow, SettingsEmptyRow, SettingsGroup, SettingsLinkRow, SettingsRows } from "../../SettingsPrimitives";
 import { UndoToast, useUndoToast } from "../../UndoToast";
 import { SettingsSkeletonCard, SettingsUnreachable } from "../SettingsStates";
@@ -76,14 +76,12 @@ export function CustomersPage() {
     setSub?.({ title: currentId, back: t("customers.title"), onBack: back });
     return () => setSub?.(null);
   }, [setSub, currentId, back]);
-  // Back in the list, the keyboard goes on at the row it came from, or at the first thing there when that customer is gone.
+  // Back in the list, the keyboard goes on at the row it came from.
   const left = useRef<string | null>(null);
   useEffect(() => {
     const from = left.current, at = document.activeElement;
     left.current = currentId;
-    if (currentId || !from || at && at !== document.body && !at.matches("[data-settings-sub-back]")) return;
-    const list = document.querySelector("[data-settings-block=customers]");
-    (list?.querySelector<HTMLElement>(`[data-customer="${CSS.escape(from)}"]`) ?? list?.querySelector<HTMLElement>("button, a"))?.focus();
+    if (!currentId && from && (!at || at === document.body || at.matches("[data-settings-sub-back]"))) focusNext(from);
   }, [currentId]);
 
   // Coming back with the Back button closes the open step. The second begins when there is something to press.

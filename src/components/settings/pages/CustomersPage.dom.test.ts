@@ -336,6 +336,34 @@ describe("a list that stays true while the page is open", () => {
     expect($<HTMLInputElement>("[data-settings-block=customer-test] input")!.value).toBe("Where is my order?");
   });
 
+  it("leaves the bots alone that a test message can go to while someone writes it", async () => {
+    const two = (over: Partial<CustomerBot> = {}, more: Partial<Shown> = {}) => shown({ customers: [{ id: "north", bots: [bot("piper"), bot("alma", over)] }], ...more });
+    const form = "[data-settings-block=customer-test]";
+    const chosen = () => $(`${form} [data-select-trigger]`)?.textContent;
+    await open(two());
+    await click('[data-customer="north"]');
+    await pickOption(`${form} [data-select-trigger]`, "alma");
+    await type(`${form} input`, "Where is my");
+    const field = $<HTMLInputElement>(`${form} input`)!;
+    field.focus();
+    for (const next of [two({ state: "off", paused: true }), two({}, { locked: "confirm_on_server" }), shown({ customers: [{ id: "north", bots: [bot("piper", { state: "off", paused: true })] }] })]) {
+      view = next;
+      await comesBack();
+      expect(chosen()).toBe("Alma");
+      expect(document.activeElement).toBe(field);
+      expect(field.value).toBe("Where is my");
+    }
+    view = two({ answers: 7 });
+    await comesBack();
+    expect(text(), "numbers are no reason to wait").toContain("7 answered");
+    expect(document.activeElement).toBe(field);
+    view = two({ state: "off", paused: true });
+    $("[data-customer-stop]")!.focus();
+    await comesBack();
+    expect(chosen(), "one bot is left, so there is nothing to choose").toBeUndefined();
+    expect($<HTMLInputElement>(`${form} input`)!.value).toBe("Where is my");
+  });
+
   it("is never older than the last change", async () => {
     await open();
     await click('[data-customer="north"]');
@@ -952,6 +980,29 @@ describe("the keyboard, in the window of Settings itself", () => {
       await enter("[data-customer-remove]");
       await sure("north");
       at(left);
+    }
+  });
+
+  it("goes on where it can when a newer list no longer has what it was on, and stays where it is otherwise", async () => {
+    const reads = async (next: CustomersView) => { view = next; await act(async () => { window.dispatchEvent(new Event("focus")); }); await settle(); };
+    const off = { state: "off", paused: true } as const;
+    for (const [width, wayBack] of [[WIDE, "[data-settings-sub-back]"], [PHONE, "[data-settings-back]"]] as const) {
+      await openWindow(width, shown({ customers: [north(), harbour()] }));
+      $('[data-customer="harbour"]')!.focus();
+      await reads(shown({ customers: [north(), harbour({ answers: 9 })] }));
+      at('[data-customer="harbour"]');
+      expect(text()).toContain("9 answered");
+      await reads(shown());
+      at('[data-customer="north"]');
+      await reads(shown({ customers: [north(), harbour()] }));
+      at('[data-customer="north"]');
+      await enter('[data-customer="harbour"]');
+      $("[data-customer-stop]")!.focus();
+      await reads(shown({ customers: [north(), harbour({ answers: 10 })] }));
+      at("[data-customer-stop]");
+      await reads(shown({ customers: [north(), harbour(off)] }));
+      expect($("[data-customer-stop]")).toBeNull();
+      at(wayBack);
     }
   });
 
