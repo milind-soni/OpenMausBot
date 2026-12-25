@@ -8,6 +8,7 @@ import { Check, CornerUpLeft, Inbox } from "lucide-react";
 import type { InboxRow, InboxView } from "../../../shared/inbox";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { useTeamShell } from "@/lib/team-shell";
 import { openInbox, useInboxView } from "@/state/inbox";
 import { pendingApprovals, PendingApprovalActions } from "../PendingApproval";
 import { ASK_QUIET_ANSWER, ASK_QUIET_BUTTON, AskChoices, AskError } from "../AskCard";
@@ -66,6 +67,8 @@ export function InboxCard({ view }: { view: InboxView }) {
   const now = useSharedClock(60_000);
   const counts = tabCounts(view);
   const rows = rowsIn(view, "needs-you").slice(0, CARD_ROWS);
+  // In the team layout this conversation is the inbox: the card stands only for what waits outside the line above it.
+  if (useTeamShell() && rows.every((row) => row.id === view.anchor)) return null;
   const openRow = (row: InboxRow) => openInbox({ reading: row.id });
   const openAll = () => openInbox();
   const shell = cn("my-1 w-full max-w-[560px] rounded-[18px]", ELEVATED_CARD);

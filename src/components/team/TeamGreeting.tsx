@@ -1,13 +1,30 @@
+import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT } from "../chat-bubble";
-import { cn } from "@/lib/cn";
 
-/** What a bot says first to someone who has not written to it yet. Drawn from the bot as it is now, never stored. */
-export function TeamGreeting({ bot }: { bot: Bot }) {
-  return (
-    <div data-team-greeting="" className="flex flex-1 flex-col items-start justify-end">
-      <p dir="auto" className={cn(SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT)}>{bot.description.trim() || t("chat.emptyPrompt")}</p>
-    </div>
-  );
+const ABOUT_MAX = 200;
+
+/** What a bot does, in its own first line of description or its title, as a sentence. */
+function aboutOf(bot: Pick<Bot, "description" | "title">): string {
+  const line = (bot.description.trim() || bot.title.trim()).split("\n")[0]!.trim();
+  if (!line) return "";
+  const short = line.length > ABOUT_MAX ? `${line.slice(0, ABOUT_MAX).replace(/\s+\S*$/u, "")}…` : line;
+  const sentence = short[0]!.toLocaleUpperCase() + short.slice(1);
+  return /[.!?…。！？]$/u.test(sentence) ? sentence : `${sentence}.`;
+}
+
+export function teamGreeting(bot: Pick<Bot, "name" | "description" | "title" | "defaultBot">, canAsk: boolean): string {
+  const about = bot.defaultBot?.person ? "" : aboutOf(bot);
+  if (!canAsk) return [t("chat.greeting.hello", { name: bot.name }), about].filter(Boolean).join(" ");
+  return about ? t("chat.greeting.about", { name: bot.name, about }) : t("chat.greeting.plain", { name: bot.name });
+}
+
+/** What a bot says first to someone who has not written to it yet, and what their conversation then opens with. Drawn
+ * from the bot as it is now, never stored. */
+export function TeamGreeting({ botId, canAsk }: { botId: string; canAsk: boolean }) {
+  const bot = useStoreSelector((state) => state.bots.find((candidate) => candidate.id === botId));
+  if (!bot) return null;
+  return <p data-team-greeting="" dir="auto" className={cn("w-fit [overflow-wrap:anywhere]", SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT)}>{teamGreeting(bot, canAsk)}</p>;
 }
