@@ -1,12 +1,9 @@
 import { higherLevel, sharedLevel, type BotAccessLevel } from "../../../shared/bot-access";
 import { botOwner, nameFromEmail } from "../../../shared/bot-owner";
 import type { DepartmentPerson } from "../../../shared/departments";
-import { describeEntry, whoLabel, type ActivityEntry } from "@/lib/activity";
-import { clockOptions, namesLocale } from "@/lib/clock-time";
 import { activeLocale, intlLocale, t } from "@/lib/i18n";
 import { isPlaceId } from "@/lib/place-chat";
 import { hasFiniteCost, usdText } from "@/lib/usage";
-import { en, type LocaleKey } from "@/locales";
 import type { Bot } from "@/state/store";
 import type { TeamPerson } from "@/state/team-people";
 import { accessOfBot } from "../bot-access/access";
@@ -114,48 +111,4 @@ export function typedLimit(text: string): number | null {
   if (!bare) return 0;
   const usd = Number(bare);
   return Number.isFinite(usd) && usd >= 0 ? usd : null;
-}
-
-type AdminEntry = Extract<ActivityEntry, { type: "admin" }>;
-
-const DONE: Record<string, LocaleKey> = {
-  "bot.create": "teamHome.history.made", "bot.update": "teamHome.history.changed", "bot.delete": "teamHome.history.deleted",
-  "access.update": "teamHome.history.shared", "visibility.update": "teamHome.history.shared", "access.allow": "teamHome.history.allowed", "access.decline": "teamHome.history.declined",
-  "owner.update": "teamHome.history.owner", "bot.pause": "teamHome.history.paused", "bot.resume": "teamHome.history.resumed",
-  "all.pause": "teamHome.history.pausedAll", "all.resume": "teamHome.history.resumedAll", "budget.update": "teamHome.history.limit", "mcp.update": "teamHome.history.apps",
-};
-const RULE: Record<string, LocaleKey> = {
-  makeBots: "teamHome.history.rule.makeBots", shareWithEveryone: "teamHome.history.rule.shareWithEveryone", connectApps: "teamHome.history.rule.connectApps",
-};
-
-function said(entry: AdminEntry, nameOf: (who: string) => string): string {
-  const who = nameOf(entry.who), name = nameOf(entry.target?.name ?? "");
-  if (entry.action === "member.left") return t("teamHome.history.left", { name });
-  const owner = entry.action === "owner.update" ? entry.after?.owner : undefined;
-  if (typeof owner === "string") return t("teamHome.history.gave", { who, name, to: nameOf(owner) });
-  if (entry.action === "config.update" && entry.changed?.every((path) => path === "everyBotRules")) return t("teamHome.history.everyBot", { who });
-  const key = entry.action === "rules.update" ? RULE[entry.target?.id ?? ""] : DONE[entry.action];
-  if (key) return t(key, { who, name });
-  return Object.hasOwn(en, `activity.action.${entry.action}`) ? t("teamHome.history.other", { who, what: describeEntry(entry) }) : t("teamHome.history.settings", { who });
-}
-
-export interface HistoryLine { key: string; text: string; when: string }
-
-/** What people changed on the team, the newest first. The same change several times in a row is one line. */
-export function historyLines(entries: readonly ActivityEntry[], people: readonly TeamPerson[], now = new Date()): HistoryLine[] {
-  const names = new Map(people.map((person) => [person.email, person.name]));
-  const nameOf = (who: string) => names.get(who) ?? (/^\S+@\S+$/.test(who) ? nameFromEmail(who) : whoLabel(who));
-  const lines: HistoryLine[] = [];
-  entries.forEach((entry, index) => {
-    if (entry.type !== "admin") return;
-    const text = said(entry, nameOf);
-    if (lines.at(-1)?.text !== text) lines.push({ key: `${entry.at}-${index}`, text, when: shortTime(new Date(entry.at), now) });
-  });
-  return lines;
-}
-
-function shortTime(at: Date, now: Date): string {
-  if (Number.isNaN(at.getTime())) return "";
-  if (at.toDateString() === now.toDateString()) return at.toLocaleTimeString(intlLocale(), clockOptions(intlLocale()));
-  return at.toLocaleDateString(namesLocale(), { month: "short", day: "numeric", ...(at.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
 }

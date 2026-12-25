@@ -1,10 +1,9 @@
 import { beforeEach, expect, it } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
-import type { ActivityEntry } from "@/lib/activity";
 import type { Bot } from "@/state/store";
 import type { UsageCapView } from "../UsageCaps";
-import { historyLines, inOrder, limitText, money, ownedBy, reachOf, sharedWith, spenders, teamBots, thisMonth, typedLimit } from "./team-page-data";
+import { inOrder, limitText, money, ownedBy, reachOf, sharedWith, spenders, teamBots, thisMonth, typedLimit } from "./team-page-data";
 
 const person = (name: string, role = "member") => ({ email: `${name.toLowerCase()}@acme.test`, name, role });
 const ADA = person("Ada", "admin"), OLIVE = person("Olive", "owner"), BOB = person("Bob");
@@ -63,21 +62,4 @@ it("says the team's limits in words", () => {
   expect(limitText(caps({ monthlyUsd: 200, dailyUsd: 20 }))).toBe("$200 a month, $20 a day");
   expect(limitText(caps({}, { env: { stops: false, server: ["monthlyUsd"], values: { server: { monthlyUsd: 50 } } } }))).toBe("$50 a month");
   expect(limitText(caps({ dailyTokens: 5 }, { caps: [{}] }))).toBe("No team limit");
-});
-
-it("says each change in one plain line, and the same one in a row once", () => {
-  const change = (action: string, more: object = {}) => ({ type: "admin", at: "2026-12-24T09:00:00Z", who: ADA.email, what: "bots", action, ...more }) as unknown as ActivityEntry;
-  const payroll = { target: { kind: "bot", id: "p", name: "Payroll" } };
-  const lines = historyLines([
-    change("access.update", payroll), change("access.update", payroll),
-    change("owner.update", { ...payroll, after: { owner: BOB.email } }),
-    change("rules.update", { target: { kind: "team-rule", id: "makeBots" } }),
-    change("config.update", { changed: ["everyBotRules"] }), change("all.pause"), change("something.new"),
-    { type: "approval" } as unknown as ActivityEntry,
-  ], [ADA, BOB], new Date("2026-12-26T09:00:00Z"));
-  expect(lines.map((line) => line.text)).toEqual([
-    "Ada changed who can use Payroll", "Ada made Bob the owner of Payroll", "Ada changed who can make bots",
-    "Ada changed the rules for every bot", "Ada paused all bots", "Ada changed the settings",
-  ]);
-  expect(lines[0]!.when).toBe("Dec 24");
 });
