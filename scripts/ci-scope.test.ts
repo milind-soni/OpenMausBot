@@ -177,7 +177,7 @@ describe("slow e2e files on a pull request", () => {
 describe("a pull request's own Linux tests", () => {
   // test -> its module; the e2e test -> its module and the harness; the harness -> the server's entry -> everything.
   const edges: Record<string, string[]> = {
-    "server/feature.test.ts": ["server/feature.ts", "server/testing/feature-fixture.ts"],
+    "server/feature.test.ts": ["server/feature.ts", "server/testing/feature-fixture.ts", "server/testing/feature-hooks.mjs"],
     "server/other.test.ts": ["server/other.ts"],
     "server/feature.ts": ["shared/wire.ts"],
     "server/flow.e2e.test.ts": ["server/flow-helper.ts", "scripts/control-omb.ts"],
@@ -225,11 +225,11 @@ describe("a pull request's own Linux tests", () => {
     expect(prAffectedChecks(["server/feature.ts"])).toEqual([]);
   });
 
-  it("runs every file for a test helper that no test imports, since a fixture names it in a string", () => {
+  it("runs every file for a test helper that a fixture names in a string: a prelude, or one no test imports", () => {
     expect(affected(["server/testing/feature-fixture.ts"])).toEqual(["server/feature.test.ts"]);
-    expect(affected(["server/testing/clock-hooks.mjs"])).toBeNull();
-    const real = importGraph(ROOT);
-    expect(real.closure(["server/testing/build-server-bundle.ts"])).toContain("scripts/bundle-server.mjs");
+    for (const named of ["server/testing/fake-cli.ts", "server/testing/feature-hooks.mjs"]) expect(affected([named]), named).toBeNull();
+    // What the bundle's builder runs by its path is in the harness.
+    expect(importGraph(ROOT).closure(["server/testing/build-server-bundle.ts"])).toContain("scripts/bundle-server.mjs");
   });
 
   it("runs every file past its limit", () => {

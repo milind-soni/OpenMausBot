@@ -688,7 +688,7 @@ export function prAffectedChecks(files) {
 /** Past this many files a pull request runs every Linux file: its own list would save little and fill the command line. */
 export const PR_AFFECTED_MAX_FILES = 400;
 
-/** Tests' own helpers. One that no test loads by an import is one a fixture names in a string (a clock hook, a fake CLI). */
+/** Tests' own helpers. A fixture names its preludes (.mjs) in a string, and any other that no test loads by an import. */
 const TEST_HELPER = /^(?:server|src)\/testing\/.+\.[cm]?[jt]sx?$/;
 
 /** A test's own name without its test suffix and extension: `server/limit-reset.e2e.test.ts` is `limit-reset`. */
@@ -701,18 +701,15 @@ const baseName = (file) => file.split("/").pop().replace(/\..*$/, "");
  * named for it (`limit-reset` for limit-reset.e2e.test.ts and limit-resets.ts, the name eight letters or more unless
  * it is the whole name). PR_CORE_TESTS run always, and EVAL_TESTS for the server they start too. Every file runs when
  * the change touches what every e2e fixture and every test's setup load (E2E_HARNESS) other than a language pack, or a
- * TEST_HELPER no test loads, or when more than PR_AFFECTED_MAX_FILES would run. */
+ * TEST_HELPER named in a string, or when more than PR_AFFECTED_MAX_FILES would run. */
 export function prAffectedTests(files, graph, trackedFiles) {
   const harness = new Set(graph.closure(E2E_HARNESS, { stop: SERVER_ENTRY }));
   const harnessFolders = new Set([...harness].map((file) => dirname(file)));
   const shared = (file) => !LOCALE_PACK.test(file) && (harness.has(file) || (!CODE.test(file) && harnessFolders.has(dirname(file))));
   if (files.some(shared)) return null;
   const tests = trackedFiles.filter((file) => VITEST_INCLUDE.test(file));
-  const helpers = files.filter((file) => TEST_HELPER.test(file) && !VITEST_INCLUDE.test(file));
-  if (helpers.length > 0) {
-    const loaded = new Set(graph.closure(tests, { stop: SERVER_ENTRY }));
-    if (helpers.some((file) => !loaded.has(file))) return null;
-  }
+  const loaded = new Set(graph.closure(tests, { stop: SERVER_ENTRY }));
+  if (files.some((file) => TEST_HELPER.test(file) && (file.endsWith(".mjs") || !loaded.has(file)))) return null;
   const selected = tests.filter((test) => {
     if (PR_CORE_TESTS.includes(test)) return true;
     const stem = testStem(test);

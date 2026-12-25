@@ -363,12 +363,15 @@ the scope also selects (docs, renderer, locale) beside it.
 
 Every Linux file runs (eight shards, less the slow files below) when the change
 touches what every e2e fixture and every test's setup load (`E2E_HARNESS`:
-`scripts/control-omb.ts`, the Cloud-send and own-home fixtures,
-`server/testing/setup.ts`, `src/testing/all-locales.ts` and what they load, `server/index.ts`
-itself among them), when more than `PR_AFFECTED_MAX_FILES` (400) would run, for
-the `full-ci` label, when the change selects every check, or when the import
-graph cannot be read. A language pack, which every test's setup loads, instead
-adds the locale tests, and for English the renderer's tests too
+`scripts/control-omb.ts`, the Cloud-send and own-home fixtures, what bundles
+the tests' server, `server/testing/setup.ts`, `src/testing/all-locales.ts` and
+what they load, `server/index.ts` itself among them), when it touches a test
+helper that fixtures name in a string, which the import graph cannot see
+(`TEST_HELPER`: the preludes, `server/testing/*.mjs`, and any that no test
+imports), when more than `PR_AFFECTED_MAX_FILES` (400) would run, for the
+`full-ci` label, when the change selects every check, or when the import graph
+cannot be read. A language pack, which every test's setup loads, instead adds
+the locale tests, and for English the renderer's tests too
 (`prAffectedChecks`). Over the 336 merges of December 1-8 2026 that ran Linux
 tests, 125 would have run one shard of about 74 files and 211 every file.
 
