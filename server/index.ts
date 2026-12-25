@@ -17,6 +17,7 @@ import { authorizeExternalRuntime, externalRuntimeIsActive, type ExternalRuntime
 import { z } from "zod";
 import { DEFAULT_REBUILD_BYTES } from "./context-rebuild.ts";
 import { claudeCompactionDisabled, createConversationCompaction } from "./host/conversation-compaction.ts"; import { createResumeCheck, createSessionHandoffs, latestCompaction, codexSessionRoute } from "./host/resume-check.ts";
+import { createRefusedModelRetry } from "./host/refused-model-retry.ts";
 import { compactionReading, knownContextWindow } from "./context-budget.ts"; import { accountCompactWindow } from "./drivers/claude-account-window.ts";
 import { RoomContextTracker, roomCompactTokens, roomResetNote } from "./room-context.ts";
 import { createRoomTranscript, GROUP_CONTEXT_MESSAGES } from "./host/room-transcript.ts"; import { admitRoomThread, askedRoomThreadId, createRoomPostEligibility, roomPostThread, titlePostThread } from "./host/room-post-thread.ts"; import { createRoomPlanStore } from "./room-plan-store.ts"; import { createInternalRoomPlanRoutes } from "./routes/room-plan.ts";
@@ -6884,6 +6885,7 @@ const compactConversation = createConversationCompaction({
 });
 
 const handoffs = createSessionHandoffs(store);
+const refusedModel = createRefusedModelRetry({ store, botForThread, requestOwners: directRequestOwners, handoffs, sessionConfigFor });
 const roomSessions = createRoomSessions({ settings: () => cfg.context, messagesFor: (threadId) => store.messagesFor(threadId) });
 const nativeCompactTokens = (instance: { driverKind: string; instanceId: string }, model: string | null | undefined) => instance.driverKind === "claudeAgent" ? Number(accountCompactWindow(cfg.instances?.[instance.instanceId], model)) : undefined;
 
@@ -7421,9 +7423,7 @@ async function beginTurn(
     || Boolean(opts?.unattended || opts?.cardContinuation || opts?.peerAsk || opts?.coordination || opts?.compactOnly || opts?.computerSelectionContinuation);
   const keepSelection = automated || turnSelection !== bot.modelSelection || opts?.meetingWork === true;
   let { model, effort, variant, quickModel } = checkedDirectRoute(turnSelection !== bot.modelSelection ? { ...bot, modelSelection: turnSelection } : bot, task, store.activePath(threadId), resolvedImages, instance, keepSelection, quickFallback.refused(instance.instanceId));
-  // What the turn runs on when this key may not use its small model: the bot's own model, or for a swarm part the model of the chat that asked.
-  const swarmChat = opts?.peerAsk && task.openedBy?.burstId ? task.openedBy.threadId : undefined, chatModel = swarmChat ? botForThread(bot.id, swarmChat)?.modelSelection : undefined;
-  const retryOn = quickModel ? bot.modelSelection : chatModel?.instanceId === instance.instanceId && chatModel.model !== model ? chatModel : undefined;
+  const retryOn = refusedModel.retryOn(bot, task, instance.instanceId, { model, quickModel, peerAsk: Boolean(opts?.peerAsk) });
 
   let userMessage = opts?.userMessage;
   if (opts?.editedMessageId) {
@@ -8226,21 +8226,10 @@ async function beginTurn(
         ...skillsHost.turnSettings(bot, threadId, instance, managedPolicy.restrictsMcp(), cwd),
         cwd, ...(worksInWorkspace || guestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(bot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
         botSettingsFile: botSettingsFile(bot),
-      }), (input) => quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), retryOn ? { model, own: retryOn, onFallback: () => {
-        if (quickModel) store.patchMessage(threadId, userMessage.id, { quickModel: undefined });
-        else {
-          store.switchTaskModel(bot.id, threadId, retryOn, false, false);
-          const owner = directRequestOwners.get(threadId);
-          if (owner?.generation === dispatchClaimId) owner.dispatchedSelection = retryOn;
-        }
-        if (strictResume && instance.driverKind === "codex") {
-          handoffs.dispatching(threadId, dispatchClaimId, {
-            model: retryOn.model || null,
-            effort: retryOn.effort ?? null,
-            config: sessionConfigFor(bot, instance.driverKind, retryOn.model, retryOn.effort)(liveBot?.soul ?? bot.soul),
-          });
-        }
-      } } : undefined))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
+      }), (input) => quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), retryOn ? { model, own: retryOn, onFallback: () => refusedModel.runsAgain(bot, retryOn, {
+        threadId, generation: dispatchClaimId, quickMessageId: quickModel ? userMessage.id : undefined,
+        codexSoul: strictResume && instance.driverKind === "codex" ? { soul: liveBot?.soul ?? bot.soul } : undefined,
+      }) } : undefined))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
         await (runningTurnEngines.get(threadId) ?? instance).adapter.interruptTurn(threadId).catch(() => {});
       });
       if (dispatch.cancelled) {
