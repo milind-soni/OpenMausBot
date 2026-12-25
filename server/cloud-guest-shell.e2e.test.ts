@@ -129,7 +129,11 @@ syncBuiltinESMExports();
     const deadline = Date.now() + 20_000;
     for (;;) {
       if (child.exitCode !== null) throw new Error(`the Cloud home exited:\n${log}`);
-      try { if ((await fetch(`${base}/api/health`)).ok) break; } catch {}
+      try {
+        // The main port answers while the startup hooks still run; the Bot API door lives on the webhook
+        // receiver, which binds only once they finish — wait until port + 1 answers instead of refusing.
+        if ((await fetch(`${base}/api/health`)).ok && (await fetch(`http://127.0.0.1:${port + 1}/`)).status > 0) break;
+      } catch {}
       if (Date.now() > deadline) throw new Error(`the Cloud home did not start:\n${log}`);
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
