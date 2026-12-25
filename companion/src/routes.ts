@@ -404,6 +404,9 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "DELETE", path: /^\/api\/phones\/self$/ },
   { method: "GET", path: /^\/api\/phones\/self\/jobs$/ },
   { method: "POST", path: /^\/api\/phones\/self\/jobs\/[\w-]+\/(?:lease|result)$/ },
+  // The notifications an Android phone shares for its owner's bots to search, and wiping them; its own, never another phone's.
+  { method: "POST", path: /^\/api\/phones\/self\/notifications$/ },
+  { method: "DELETE", path: /^\/api\/phones\/self\/notifications$/ },
   // The phone's closed-app alert registration: its own device token, never another phone's.
   { method: "PUT", path: /^\/api\/push\/device$/ },
   { method: "GET", path: /^\/api\/push\/device$/ },

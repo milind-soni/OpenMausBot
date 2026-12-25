@@ -11,6 +11,7 @@ import { personKey } from "../person-key.ts";
 import type { PhoneBot, PhonePlace } from "../phones/access.ts";
 import { createPhoneHost } from "../phones/host.ts";
 import { PhoneJobs } from "../phones/jobs.ts";
+import { NotificationInbox } from "../phones/notifications.ts";
 import { adoptExistingRoutines, desktopLendingTurn, desktopPhonesOffered } from "../phones/owner.ts";
 import { PhoneRegistry } from "../phones/registry.ts";
 import { createPhoneSends } from "../phones/sends.ts";
@@ -65,9 +66,11 @@ export function createPhones(deps: PhonesDeps) {
   const registry = new PhoneRegistry(join(deps.dataDir, "phones.json"));
   const sends = createPhoneSends();
   const jobs = new PhoneJobs((phone, id) => deps.nudge({ kind: "device.job", phone, id }));
+  const inbox = new NotificationInbox(join(deps.dataDir, "phone-notifications.json"));
   const unsubscribe = deps.sessions.onSessionRevoked((id) => {
     const key = `session:${id}`;
     try { registry.remove(key); } catch {}
+    try { inbox.remove(key); } catch {}
     jobs.drop(key, PHONE_ACCESS_CHANGED);
   });
   const ownerRoutinesFile = join(deps.dataDir, "owner-routines.json");
@@ -157,7 +160,7 @@ export function createPhones(deps: PhonesDeps) {
 
   const host = createPhoneHost({
     desktopLocation: deps.shared || deps.cloudHome ? undefined : desktopLocation,
-    registry, jobs, dataDir: deps.dataDir, bot: (id) => store.bot(id), turnOwner, owner,
+    registry, jobs, inbox, dataDir: deps.dataDir, bot: (id) => store.bot(id), turnOwner, owner,
     inRoom: (threadId) => Boolean(store.groupByThread(threadId)),
     appendMessage: (threadId, message) => { store.appendMessage(threadId, message as Parameters<typeof store.appendMessage>[1]); },
     active: deps.active,
@@ -206,7 +209,7 @@ export function createPhones(deps: PhonesDeps) {
     },
     handle: host.handle,
     toolListing: host.toolListing,
-    routes: createPhoneRoutes({ registry, jobs, owner: ownerOf, isAdmin: deps.ownerOrAdmin, live: (auth) => auth.kind !== "session" || deps.sessions.isLive(auth.session.id) }),
+    routes: createPhoneRoutes({ registry, jobs, inbox, owner: ownerOf, isAdmin: deps.ownerOrAdmin, live: (auth) => auth.kind !== "session" || deps.sessions.isLive(auth.session.id) }),
     /** How many phones run the phone app here. */
     paired: (): number => registry.list(null, () => false).length,
     /** Routines written before records were kept are the owner's on a single-person desktop: record them once. */
