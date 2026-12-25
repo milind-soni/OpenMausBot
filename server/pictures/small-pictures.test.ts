@@ -1,28 +1,29 @@
+import { readFileSync } from "node:fs";
 import { decode } from "jpeg-js";
 import { afterEach, expect, it, vi } from "vitest";
 
-const starts = vi.hoisted(() => ({ count: 0 }));
-vi.mock("node:worker_threads", async (load) => {
-  const real = await load<typeof import("node:worker_threads")>();
-  return { ...real, Worker: class extends real.Worker { constructor(...args: ConstructorParameters<typeof real.Worker>) { super(...args); starts.count += 1; } } };
+const drawers = vi.hoisted(() => [] as import("node:child_process").ChildProcess[]);
+vi.mock("node:child_process", async (load) => {
+  const real = await load<typeof import("node:child_process")>();
+  return { ...real, spawn: (command: string, args: string[], options: import("node:child_process").SpawnOptions) => { const drawer = real.spawn(command, args, options); drawers.push(drawer); return drawer; } };
 });
 import { noise, testPng } from "../testing/test-pictures.ts";
 import { SmallPictures } from "./small-pictures.ts";
 
 const made: SmallPictures[] = [];
-const pictures = (sendOriginalAfterMs?: number) => { const one = new SmallPictures(sendOriginalAfterMs); made.push(one); return one; };
+const pictures = (sendOriginalAfterMs?: number, jobMaxMs?: number) => { const one = new SmallPictures(sendOriginalAfterMs, jobMaxMs); made.push(one); return one; };
 const copy = (from: SmallPictures, bytes: Buffer, side: 288 | 768 = 288) => from.of(bytes.length, async () => bytes, side);
 const photo = (tint: number) => testPng(700, 500, (x, y) => [noise(x, y) + tint, noise(y, x), 90]);
-afterEach(async () => { starts.count = 0; await Promise.all(made.splice(0).map((one) => one.close())); });
+afterEach(async () => { await Promise.all(made.splice(0).map((one) => one.close())); drawers.length = 0; });
 
-it("draws each size once, in one thread, however many ask and whenever", async () => {
+it("draws each size once, in one process, however many ask and whenever", async () => {
   const small = pictures(60_000), bytes = photo(10);
   const answers = await Promise.all([copy(small, bytes), copy(small, Buffer.from(bytes)), copy(small, photo(80))]);
   expect(answers.map((one) => { const { width, height } = decode(one!); return [width, height]; })).toEqual([[403, 288], [403, 288], [403, 288]]);
   expect(answers[1]).toBe(answers[0]);
   expect(answers[2]!.equals(answers[0]!)).toBe(false);
   expect(await copy(small, bytes)).toBe(answers[0]);
-  expect(starts.count).toBe(1);
+  expect(drawers.length).toBe(1);
 });
 
 it("a file changed under the same name never gets the old copy", async () => {
@@ -37,17 +38,42 @@ it("answers with the picture itself when a copy takes too long, and has the copy
   await vi.waitFor(async () => expect(await copy(small, bytes)).not.toBeNull(), { timeout: 20_000, interval: 50 });
 });
 
-it("starts no thread for what is light already or no picture it can shrink", async () => {
+it("starts no process for what is light already or no picture it can shrink", async () => {
   const small = pictures();
   expect(await copy(small, testPng(100, 100, () => [1, 2, 3]))).toBeNull();
   expect(await copy(small, Buffer.concat([Buffer.from("GIF89a"), Buffer.alloc(900_000)]))).toBeNull();
-  expect(starts.count).toBe(0);
+  expect(drawers.length).toBe(0);
+});
+
+it("a drawing process that dies costs only its own picture: the next is drawn in a new one", async () => {
+  const small = pictures(60_000);
+  const lost = copy(small, photo(10)), next = copy(small, photo(20));
+  await vi.waitFor(() => expect(drawers.length).toBe(1));
+  drawers[0]!.kill("SIGKILL");
+  expect(await lost).toBeNull();
+  expect(await next).not.toBeNull();
+  expect(drawers.length).toBe(2);
+});
+
+it("a picture that takes too long to draw is given up, and its process is gone", async () => {
+  const small = pictures(60_000, 1);
+  expect(await copy(small, photo(10))).toBeNull();
+  await vi.waitFor(() => expect(drawers[0]!.signalCode ?? drawers[0]!.exitCode).not.toBeNull());
+});
+
+it("the drawing process gets none of the server's environment", async () => {
+  vi.stubEnv("OMB_TEST_SECRET", "secret");
+  const small = pictures(60_000);
+  await copy(small, photo(10));
+  expect(drawers[0]!.spawnargs.join(" ")).not.toContain("secret");
+  if (process.platform === "linux") expect(readFileSync(`/proc/${drawers[0]!.pid}/environ`, "utf8")).not.toContain("secret");
+  vi.unstubAllEnvs();
 });
 
 it("closing answers whoever still waits", async () => {
   const small = pictures(60_000);
   const waiting = [copy(small, photo(10)), copy(small, photo(20))];
-  await vi.waitFor(() => expect(starts.count).toBe(1));
+  await vi.waitFor(() => expect(drawers.length).toBe(1));
   await small.close();
   expect(await Promise.all(waiting)).toEqual([null, null]);
 });

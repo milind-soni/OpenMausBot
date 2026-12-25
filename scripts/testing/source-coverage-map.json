@@ -70,7 +70,7 @@
   "server/message-search.worker.ts",
   "server/openmausbot.ts",
   "server/pair-cli.ts",
-  "server/pictures/small-picture.worker.ts",
+  "server/pictures/small-picture-process.ts",
   "server/platform-backup.ts",
   "server/room-folder.ts",
   "server/routes/antigravity-accounts.ts",

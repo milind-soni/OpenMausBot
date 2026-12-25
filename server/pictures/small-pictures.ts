@@ -1,9 +1,12 @@
+import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { Worker } from "node:worker_threads";
+import { fileURLToPath } from "node:url";
 
 import type { SmallPictureSide } from "../../shared/small-picture.ts";
 import { nativeRequire } from "../data/engine.ts";
+import { spawnBotWork } from "../oom-score.ts";
 import { isPngOrJpeg } from "./picture-facts.ts";
 
 const KEPT_MAX_BYTES = 32 * 1024 * 1024;
@@ -11,14 +14,16 @@ const KEPT_MAX = 2_000;
 const WAITING_MAX = 32;
 const HELD_MAX_BYTES = 64 * 1024 * 1024;
 const SEND_ORIGINAL_AFTER_MS = 4_000;
-const JOB_MAX_MS = 30_000;
-const IDLE_MS = 30_000;
+const JOB_MAX_MS = 15_000;
+const IDLE_MS = 10_000;
 const SMALL_ALREADY_BYTES: Record<SmallPictureSide, number> = { 288: 40 * 1024, 768: 200 * 1024 };
 
 interface Job { key: string; bytes: Buffer; side: SmallPictureSide; done: (small: Buffer | null) => void }
 
-/** Small copies of stored pictures, drawn one at a time in a thread and kept in memory only: nothing is written to disk,
- * and a copy is found by its picture's own bytes, so it can never answer for a picture that changed or is gone. */
+/** Small copies of stored pictures, drawn one at a time and kept in memory only: nothing is written to disk, and a copy is
+ * found by its picture's own bytes, so it can never answer for a picture that changed or is gone.
+ * Security invariant: people's pictures are decoded in a process of their own, never in a thread. Node cannot stop a
+ * thread inside native code, and a decoder that crashes or runs out of memory there ends the server. */
 export class SmallPictures {
   private readonly kept = new Map<string, Buffer | null>();
   private keptBytes = 0;
@@ -26,12 +31,14 @@ export class SmallPictures {
   private readonly making = new Map<string, Promise<Buffer | null>>();
   private readonly waiting: Job[] = [];
   private current: { job: Job; timer: ReturnType<typeof setTimeout> } | null = null;
-  private worker: Worker | null = null;
+  private drawer: ChildProcess | null = null;
   private idle: ReturnType<typeof setTimeout> | undefined;
   private readonly sendOriginalAfterMs: number;
+  private readonly jobMaxMs: number;
 
-  constructor(sendOriginalAfterMs = SEND_ORIGINAL_AFTER_MS) {
+  constructor(sendOriginalAfterMs = SEND_ORIGINAL_AFTER_MS, jobMaxMs = JOB_MAX_MS) {
     this.sendOriginalAfterMs = sendOriginalAfterMs;
+    this.jobMaxMs = jobMaxMs;
   }
 
   /** The JPEG to send in place of a picture of `size` bytes, or null to send the picture itself. With no room to hold
@@ -67,11 +74,11 @@ export class SmallPictures {
 
   async close(): Promise<void> {
     clearTimeout(this.idle);
-    const worker = this.worker;
-    this.worker = null;
+    const drawer = this.drawer;
+    this.drawer = null;
     this.finish(null, false);
     for (const job of this.waiting.splice(0)) job.done(null);
-    await worker?.terminate();
+    if (drawer?.kill("SIGKILL")) await once(drawer, "exit");
   }
 
   private next(): void {
@@ -83,37 +90,41 @@ export class SmallPictures {
       this.idle.unref();
       return;
     }
-    const timer = setTimeout(() => this.lost(this.worker), JOB_MAX_MS);
+    const timer = setTimeout(() => this.lost(this.drawer), this.jobMaxMs);
     timer.unref();
     this.current = { job, timer };
     try {
-      (this.worker ??= this.start()).postMessage({ bytes: job.bytes, side: job.side });
+      (this.drawer ??= this.start()).send({ bytes: job.bytes, side: job.side });
     } catch {
-      this.lost(this.worker);
+      this.lost(this.drawer);
     }
   }
 
-  private start(): Worker {
-    const source = new URL("./small-picture.worker.ts", import.meta.url);
-    const worker = new Worker(existsSync(source) ? source : new URL("./pictures/small-picture.worker.js", import.meta.url), {
-      workerData: { resvg: nativeRequire().resolve("@resvg/resvg-js") },
-      execArgv: [],
-    });
-    worker.unref();
-    worker.on("message", ({ small }: { small: Uint8Array | null }) => {
-      if (worker !== this.worker) return;
+  private start(): ChildProcess {
+    const source = new URL("./small-picture-process.ts", import.meta.url);
+    const file = existsSync(source) ? source : new URL("./pictures/small-picture-process.js", import.meta.url);
+    const drawer = spawnBotWork(() => spawn(process.execPath, ["--expose-gc", fileURLToPath(file), nativeRequire().resolve("@resvg/resvg-js")], {
+      env: { ELECTRON_RUN_AS_NODE: "1" },
+      serialization: "advanced",
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+      windowsHide: true,
+    }));
+    drawer.unref();
+    drawer.channel?.unref();
+    drawer.on("message", ({ small }: { small: Uint8Array | null }) => {
+      if (drawer !== this.drawer) return;
       this.finish(small && Buffer.from(small.buffer, small.byteOffset, small.byteLength), true);
       this.next();
     });
-    worker.on("error", () => this.lost(worker));
-    worker.on("exit", () => this.lost(worker));
-    return worker;
+    drawer.on("error", () => this.lost(drawer));
+    drawer.on("exit", () => this.lost(drawer));
+    return drawer;
   }
 
-  private lost(worker: Worker | null): void {
-    if (worker !== this.worker) return;
-    this.worker = null;
-    void worker?.terminate();
+  private lost(drawer: ChildProcess | null): void {
+    if (drawer !== this.drawer) return;
+    this.drawer = null;
+    drawer?.kill("SIGKILL");
     this.finish(null, true);
     this.next();
   }
