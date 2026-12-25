@@ -44,8 +44,8 @@ export const GIT_CREDENTIAL_HEADER = "x-omb-git-credential";
 export const GIT_CREDENTIAL_PATH = "/api/github/git-credential";
 
 /** The credential helper of an unboxed bot (This computer): for github.com only, asked after the person's own helpers,
- * so their own working credentials still win. It runs a script in the server's private folder (git-credential.ts) so
- * the spawn's environment and git's config listing carry only the script's path, never the secret. */
+ * so their own working credentials still win. It runs a private script, so the spawn's environment and git's config
+ * listing carry only the script's path, never the secret. */
 export function unboxedGitEnv(input: { port: number; secret: string; existing?: string; script: string }): Record<string, string> {
   if (!/^[A-Za-z0-9_-]{16,128}$/.test(input.secret) || !Number.isInteger(input.port) || input.port < 1 || input.port > 65_535) throw new Error("Not a git credential helper.");
   if (!input.script || /[\0\r\n]/.test(input.script)) throw new Error("Not a git credential helper.");
