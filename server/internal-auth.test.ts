@@ -1,28 +1,39 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { internalAuthRefusalReason } from "./internal-auth.ts";
+import { InternalCapabilities } from "./internal-auth.ts";
 
-describe("internalAuthRefusalReason", () => {
-  const token = "tok-123";
-  const capabilities = new Map([[token, { orphanExpiresAt: Date.now() + 60_000 }]]);
+afterEach(() => { vi.restoreAllMocks(); });
 
-  it("reports an unknown header without matching anything", () => {
-    expect(internalAuthRefusalReason("Bearer other", capabilities, () => true)).toBe("no matching internal capability");
-    expect(internalAuthRefusalReason(undefined, capabilities, () => true)).toBe("no matching internal capability");
-    expect(internalAuthRefusalReason(["Bearer a", "Bearer b"], capabilities, () => true)).toBe("no matching internal capability");
+describe("a refused internal call", () => {
+  const ended = /^unauthorized: this tool connection ended with its turn or was replaced/, unknown = /^unauthorized: this server did not give out/;
+  const call = "POST /api/internal/peers";
+
+  it("says when its bearer belonged to a turn that ended, and nothing of one never given out", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const held = new InternalCapabilities<{ threadId: string }>();
+    held.set("one", { threadId: "t1" }).set("two", { threadId: "t2" });
+    held.delete("one");
+    held.delete("never-held");
+    expect(held.refusal("Bearer one", call)).toMatch(ended);
+    for (const header of ["Bearer two-and-more", "Bearer never-held", "one", "", undefined, ["Bearer one", "Bearer one"]]) expect(held.refusal(header, call)).toMatch(unknown);
+    // The same bearer serves the conversation's next turn.
+    held.set("one", { threadId: "t1" });
+    expect([held.get("one"), held.size]).toEqual([{ threadId: "t1" }, 2]);
+    held.clear();
+    expect(held.size).toBe(0);
+    for (const token of ["one", "two"]) expect(held.refusal(`Bearer ${token}`, call)).toMatch(ended);
+    for (let i = 0; i < 500; i++) held.set(`later-${i}`, { threadId: "t3" }).delete(`later-${i}`);
+    expect(held.refusal("Bearer one", call)).toMatch(unknown);
   });
 
-  it("names expiry for a matched capability past its orphan deadline", () => {
-    const expired = new Map([[token, { orphanExpiresAt: Date.now() - 1 }]]);
-    expect(internalAuthRefusalReason(`Bearer ${token}`, expired, () => false)).toBe("internal capability expired");
-  });
-
-  it("names a superseded generation when the capability is stale but not expired", () => {
-    expect(internalAuthRefusalReason(`Bearer ${token}`, capabilities, () => false))
-      .toBe("internal capability is no longer the active generation for its thread");
-  });
-
-  it("keeps the bare reason when a matched capability is somehow still active", () => {
-    expect(internalAuthRefusalReason(`Bearer ${token}`, capabilities, () => true)).toBe("unauthorized");
+  it("is logged once a minute for the same call, without the bearer", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const held = new InternalCapabilities<object>();
+    held.set("secret-bearer", {}).delete("secret-bearer");
+    for (const at of [0, 1_000, 59_999, 60_000]) held.refusal("Bearer secret-bearer", call, at);
+    held.refusal("Bearer secret-bearer", "GET /api/internal/usage", 60_000);
+    expect(warn.mock.calls.map(([line]) => String(line).split(": ").slice(0, 2).join(": "))).toEqual([
+      `internal api: refused ${call}`, `internal api: refused ${call}`, "internal api: refused GET /api/internal/usage"]);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("secret-bearer");
   });
 });
