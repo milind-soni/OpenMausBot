@@ -146,7 +146,6 @@ export async function fetchOutputs({ client, state, folder, local, platform = pr
   });
   const room = client.fetchesTogether() && downloads.length > 1 ? freeBytes(local) - RESERVE_BYTES : 0;
   await inPool(groupTogether(downloads.sort(smallestFirst), room), CONCURRENCY, async ({ files }) => {
-    // A single file gains nothing from the shared request, and on its own a later pass resumes it.
     if (files.length === 1) return land(files[0]);
     const alone = new Set(files);
     if (files.reduce((bytes, { size }) => bytes + size, RESERVE_BYTES) < freeBytes(local)) {
