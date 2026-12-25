@@ -1,9 +1,9 @@
 // A team's own layout, in the real app on a real Team Cloud in headless Chrome, with real mouse clicks. Rui, a User, makes
 // a bot for everyone and talks to it. Marta finds it in her list and gets a conversation of her own that neither Rui nor
-// the Owner can read. Rui takes it back from everyone and her open page loses it. His Personal bot is never hers. The
-// Owner turns the layout off for the team and gets the earlier one. Run with OMB_UI_E2E=1; OMB_TEAM_LAYOUT_SHOTS=DIR keeps
+// the Owner can read. Rui takes it back from everyone and her open page loses it. His Personal bot is never hers. His list
+// outlives every size his window takes. The Owner turns the layout off for the team and gets the earlier one. Run with OMB_UI_E2E=1; OMB_TEAM_LAYOUT_SHOTS=DIR keeps
 // the screenshots.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -62,6 +62,7 @@ async function openAs(who: Who) {
   const type = async (selector: string, text: string) => { await shows(selector); await browser("fill", selector, text); };
   const app = {
     evaluate, until, shows, press, type,
+    size: (width: number, height: number) => browser("set", "viewport", String(width), String(height)),
     rows: () => evaluate<string[]>("[...document.querySelectorAll('[data-sidebar-bot-row]')].map((row) => row.dataset.sidebarBotRow)"),
     chat: () => evaluate<string>("document.querySelector('main')?.innerText ?? ''"),
     async open(bot: Bot) {
@@ -155,6 +156,20 @@ async function openAs(who: Who) {
     expect([await botNamed("marta", "Diary"), (await marta.rows()).includes(diary.id)]).toEqual([undefined, false]);
     expect((await team.as(tokens.marta, "POST", `/api/bots/${diary.id}/messages`, { text: "hello" })).status).toBe(404);
   }, hostTimeout(420_000));
+
+  it("the list outlives a turned phone and a narrowed window, and nothing but the list scrolls when it is long", async () => {
+    const rui = await openAs("rui");
+    for (const from of ["marta", "olive"] as const) expect((await team.as(tokens[from], "POST", "/api/team/direct", { peer: address("rui"), text: "Lunch?", nonce: randomUUID() })).status).toBeLessThan(300);
+    await rui.until("document.querySelectorAll('[data-team-row] .sr-only').length > 1");
+    const rows = await rui.evaluate<number>("document.querySelectorAll('[data-team-row]').length");
+    for (const [width, height] of [[390, 844], [844, 390], [390, 844], [1280, 800], [1280, 200]] as const) {
+      await rui.size(width, height);
+      await rui.until(`innerWidth === ${width} && document.querySelectorAll('[data-team-row]').length === ${rows}`);
+      expect(await rui.evaluate("document.scrollingElement.scrollHeight - innerHeight"), `at ${width} by ${height}`).toBe(0);
+    }
+    await rui.shot("rui-short-window");
+    expect(await rui.errors()).toEqual([]);
+  }, hostTimeout(180_000));
 
   it("only the team's Owner and Admins are offered the Team page, and turning the layout off brings the earlier one back", async () => {
     const olive = await openAs("olive"), marta = await openAs("marta");

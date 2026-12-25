@@ -169,7 +169,7 @@ export const TeamSidebar = memoInLocale(function TeamSidebar({ open, ready = tru
           </div>
           <OrganizationIdentity compact={compact} />
         </GlassBar>
-        <GlassScroller className="overscroll-y-none px-3 [scrollbar-width:none]">
+        <GlassScroller className="relative overscroll-y-none px-3 [scrollbar-width:none]">
           <nav aria-label={t("palette.bots")} data-team-list="" className="flex flex-col gap-1 pb-3">
             {ready && rows.flatMap((row, at) => (at === lastBot && more > 0 && !compact ? [draw(row), moreBots] : [draw(row)]))}
           </nav>
