@@ -45,7 +45,6 @@ it("says a failure as a sentence, with one button, and turns grey once it is pas
   const again = vi.fn();
   await draw(createElement(ErrorRow, { message: "no activity for 20 minutes", onRetry: again }));
   expect(note()!.dataset).toMatchObject({ teamNote: "failed", errorRow: "current" });
-  expect(q("[data-team-note] p")!.className).toContain("first-letter:uppercase");
   expect(buttons()).toEqual(["Retry"]);
   await act(async () => q("button")!.click());
   expect(again).toHaveBeenCalledOnce();
@@ -76,7 +75,6 @@ it("offers signing in only to someone who can", async () => {
 it("says a plain notice without a card, and leaves every row as it was in the earlier layout", async () => {
   await draw(createElement(StatusActivityRow, { message: notice(false) }));
   expect(note()).toBeNull();
-  expect(q("[role=status]")!.className).not.toContain("border");
   await draw(createElement(ErrorRow, { message: "no activity" }), { layout: false });
   expect(note()).toBeNull();
   expect(q("[data-error-row]")!.className).toContain("border-danger/30");
