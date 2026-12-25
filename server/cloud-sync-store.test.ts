@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -70,6 +70,86 @@ it("offers a bot's conversation folder only once it holds a file", () => {
   expect(store.botFolders()).toEqual([]);
   writeFileSync(join(dataDir, "task-workspaces", "bot1", "thread1", "report.md"), "# Report");
   expect(store.botFolders()).toEqual([{ id: "bot-bot1-thread1", kind: "bot", botId: "bot1", threadId: "thread1", cloudPath: join(dataDir, "task-workspaces", "bot1", "thread1"), newestMs: expect.any(Number) }]);
+});
+
+it("finds one folder by its id exactly as the whole list would", () => {
+  const { home, dataDir, store } = setup();
+  const base = join(dataDir, "task-workspaces");
+  const outside = join(home, "outside");
+  mkdirSync(join(outside, "a"), { recursive: true });
+  writeFileSync(join(outside, "secret.txt"), "x");
+  writeFileSync(join(outside, "a", "secret.txt"), "x");
+
+  // Every split of these on "-" is a bot and a conversation, so several pairs give the same id.
+  const names = ["a", "b", "a-b", "b-a", "a-a", "a-b-a", "-", "a-", "-a", "A", "é", "a.b", "a b", "x".repeat(129)];
+  const kinds = ["file", "empty", "nested", "skipped", "link inside", "is a link", "is a file"] as const;
+  names.forEach((botId, b) => {
+    if (existsSync(join(base, botId))) return;
+    mkdirSync(join(base, botId), { recursive: true });
+    names.forEach((threadId, t) => {
+      const dir = join(base, botId, threadId);
+      if (existsSync(dir)) return;
+      const kind = kinds[(b * 3 + t) % kinds.length]!;
+      if (kind === "is a link") { symlinkSync(outside, dir, "junction"); return; }
+      if (kind === "is a file") { writeFileSync(dir, "x"); return; }
+      mkdirSync(dir);
+      if (kind === "file") writeFileSync(join(dir, "report.md"), "x");
+      if (kind === "nested") { mkdirSync(join(dir, "sub")); writeFileSync(join(dir, "sub", "report.md"), "x"); }
+      if (kind === "skipped") { mkdirSync(join(dir, "node_modules")); writeFileSync(join(dir, "node_modules", "x.js"), "x"); writeFileSync(join(dir, "Thumbs.db"), "x"); }
+      if (kind === "link inside") symlinkSync(outside, join(dir, "link"), "junction");
+    });
+  });
+  symlinkSync(outside, join(base, "linked"), "junction");
+  writeFileSync(join(base, "file"), "x");
+  const pc = store.register({ computerId: PC, computerName: "Ash-PC", pcPath: "/Users/ash/PA", name: "PA" });
+  store.saveFolders([pc, { ...pc, id: "bot-a-a", pcPath: "/Users/ash/B" }]);
+
+  const listed = store.folders();
+  const ids = listed.map((folder) => folder.id);
+  expect(new Set(ids).size).toBeLessThan(ids.length);
+  const pairs = [...names, "linked", "file", "missing"].flatMap((botId) => [...names, "secret.txt"].map((threadId) => `bot-${botId}-${threadId}`));
+  const asked = [...ids, ...pairs, ...[...ids, ...pairs].map((id) => id.toUpperCase().replace("BOT-", "bot-")), ...ids.map((id) => id.replace("bot-", "BOT-")),
+    "", "bot", "bot-", "bot--", "bot-a", "bot-a-", "bot-a-.", "bot-a-..", "bot-..-task-workspaces", "bot-.-a", "bot-../a-b", "bot-a-../b/a", "bot-a-b/sub", "bot-a-b/", "bot-a-\0", "bot-linked-a", outside];
+  for (const id of asked) expect(store.folder(id), id).toEqual(listed.find((folder) => folder.id === id));
+});
+
+it("follows every change to the folders as the whole list does", () => {
+  const { home, dataDir, store } = setup();
+  const at = (...parts: string[]) => join(dataDir, "task-workspaces", ...parts);
+  const ids = ["bot-a-b-c", "bot-a-t", "bot-b-t", "bot-a-t2", "bot-A-t"];
+  let pc = "";
+  const found = () => [...ids, pc].map((id) => {
+    const folder = store.folder(id);
+    expect(folder, id).toEqual(store.folders().find((entry) => entry.id === id));
+    return folder ? `${folder.botId ?? "pc"}/${folder.threadId ?? ""}` : null;
+  });
+  const steps: Array<[string, () => void, Array<string | null>]> = [
+    ["nothing yet", () => {}, [null, null, null, null, null, null]],
+    ["empty folders", () => { mkdirSync(at("a", "t"), { recursive: true }); mkdirSync(at("a-b", "c"), { recursive: true }); mkdirSync(at("b"), { recursive: true }); }, [null, null, null, null, null, null]],
+    ["first files", () => { writeFileSync(at("a", "t", "x.md"), "x"); writeFileSync(at("a-b", "c", "x.md"), "x"); }, ["a-b/c", "a/t", null, null, null, null]],
+    ["another pair takes the same id", () => { mkdirSync(at("a", "b-c")); writeFileSync(at("a", "b-c", "x.md"), "x"); }, ["a/b-c", "a/t", null, null, null, null]],
+    ["the first pair is emptied", () => rmSync(at("a", "b-c", "x.md")), ["a-b/c", "a/t", null, null, null, null]],
+    ["renamed", () => renameSync(at("a", "t"), at("a", "t2")), ["a-b/c", null, null, "a/t2", null, null]],
+    ["moved to another bot", () => renameSync(at("a", "t2"), at("b", "t")), ["a-b/c", null, "b/t", null, null, null]],
+    ["replaced by a link", () => { renameSync(at("b", "t"), join(home, "away")); symlinkSync(join(home, "away"), at("b", "t"), "junction"); }, ["a-b/c", null, null, null, null, null]],
+    ["deleted", () => rmSync(at("a-b"), { recursive: true }), [null, null, null, null, null, null]],
+    ["shared from a computer", () => { pc = store.register({ computerId: PC, computerName: "PC", pcPath: "/p", name: "P" }).id; }, [null, null, null, null, null, "pc/"]],
+    ["no longer shared", () => { store.unregister(pc); }, [null, null, null, null, null, null]],
+  ];
+  for (const [name, change, expected] of steps) { change(); expect(found(), name).toEqual(expected); }
+});
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("finds folders it cannot read as the whole list would", () => {
+  const { dataDir, store } = setup();
+  const shut = [["hidden", "t"], ["bot", "hidden"], ["bot", "open"]].map(([botId, threadId]) => join(dataDir, "task-workspaces", botId!, threadId!));
+  for (const dir of shut) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "report.md"), "x"); }
+  const locked = [join(dataDir, "task-workspaces", "hidden"), shut[1]!];
+  chmodSync(locked[0]!, 0o300);
+  chmodSync(locked[1]!, 0o000);
+  try {
+    expect(store.folders().map((folder) => folder.id)).toEqual(["bot-bot-hidden", "bot-bot-open"]);
+    for (const id of ["bot-hidden-t", "bot-bot-hidden", "bot-bot-open"]) expect(store.folder(id), id).toEqual(store.folders().find((folder) => folder.id === id));
+  } finally { for (const dir of locked) chmodSync(dir, 0o700); }
 });
 
 it("resolves a path only inside its folder, never through a link", () => {

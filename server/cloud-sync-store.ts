@@ -74,6 +74,22 @@ export function* walk(root: string, prefix = ""): Generator<{ path: string; size
   }
 }
 
+/** One conversation's folder as Files offers it, or undefined when its names cannot be an id or it holds no file. */
+function botFolder(base: string, botId: string, threadId: string): SyncFolder | undefined {
+  if (!ID.test(botId) || !ID.test(threadId)) return undefined;
+  const cloudPath = join(base, botId, threadId);
+  let holdsFile = true;
+  try { holdsFile = !walk(cloudPath).next().done; } catch {}
+  if (!holdsFile) return undefined;
+  // When it last changed, cheaply: the folder and what sits directly in it (the desktop takes only recent work).
+  let newestMs = 0;
+  try {
+    newestMs = lstatSync(cloudPath).mtimeMs;
+    for (const name of readdirSync(cloudPath)) newestMs = Math.max(newestMs, lstatSync(join(cloudPath, name), { throwIfNoEntry: false })?.mtimeMs ?? 0);
+  } catch {}
+  return { id: `bot-${botId}-${threadId}`, kind: "bot", botId, threadId, cloudPath, newestMs };
+}
+
 export function readFolders(dataDir: string): SyncFolder[] {
   try {
     const value: unknown = JSON.parse(readFileSync(join(dataDir, "sync", "folders.json"), "utf8"));
@@ -110,34 +126,33 @@ export class CloudSyncStore {
 
   syncDir(): string { return join(this.dataDir, "sync"); }
   lentRoot(): string { return lentRoot(this.dataDir); }
+  botRoot(): string { return join(this.dataDir, "task-workspaces"); }
   close(): void { this.db.close(); }
 
   pcFolders(): SyncFolder[] { return readFolders(this.dataDir); }
 
   botFolders(): SyncFolder[] {
-    const base = join(this.dataDir, "task-workspaces");
-    const folders: SyncFolder[] = [];
-    for (const botId of directories(base)) {
-      for (const threadId of directories(join(base, botId))) {
-        const cloudPath = join(base, botId, threadId);
-        if (!ID.test(botId) || !ID.test(threadId)) continue;
-        let holdsFile = true;
-        try { holdsFile = !walk(cloudPath).next().done; } catch {}
-        if (!holdsFile) continue;
-        // When it last changed, cheaply: the folder and what sits directly in it (the desktop takes only recent work).
-        let newestMs = 0;
-        try {
-          newestMs = lstatSync(cloudPath).mtimeMs;
-          for (const name of readdirSync(cloudPath)) newestMs = Math.max(newestMs, lstatSync(join(cloudPath, name), { throwIfNoEntry: false })?.mtimeMs ?? 0);
-        } catch {}
-        folders.push({ id: `bot-${botId}-${threadId}`, kind: "bot", botId, threadId, cloudPath, newestMs });
-      }
-    }
-    return folders;
+    const base = this.botRoot();
+    return directories(base).flatMap((botId) => directories(join(base, botId)).flatMap((threadId) => botFolder(base, botId, threadId) ?? []));
   }
 
   folders(): SyncFolder[] { return [...this.pcFolders(), ...this.botFolders()]; }
-  folder(id: string): SyncFolder | undefined { return this.folders().find((folder) => folder.id === id); }
+
+  /** The first folder of `folders()` with this id, without reading any other conversation's folder. */
+  folder(id: string): SyncFolder | undefined {
+    const pc = this.pcFolders().find((folder) => folder.id === id);
+    if (pc) return pc;
+    const base = this.botRoot();
+    for (const botId of directories(base)) {
+      const prefix = `bot-${botId}-`;
+      if (!id.startsWith(prefix)) continue;
+      const threadId = id.slice(prefix.length);
+      // Security: a case-insensitive disk opens "THREAD1" as "thread1", and who may see a folder is decided on its exact id.
+      const folder = directories(join(base, botId)).includes(threadId) ? botFolder(base, botId, threadId) : undefined;
+      if (folder) return folder;
+    }
+    return undefined;
+  }
 
   register(input: { computerId: string; computerName: string; pcPath: string; name: string; lent?: boolean }): SyncFolder {
     let folders = this.pcFolders();

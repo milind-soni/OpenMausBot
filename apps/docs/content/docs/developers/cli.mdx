@@ -33,7 +33,7 @@ You need Node.js 24 or newer. `npx openmausbot …` works without installing.
 
 ```sh
 openmausbot serve --no-pair &
-openmausbot doctor --wait 2m
+openmausbot doctor --wait 2m --port 8799
 ```
 
 This starts MausBot on this computer and waits until it is ready. It uses the Claude Code or Codex you are signed in to here. For an API key instead, run `openmausbot engine set claude --key-env ANTHROPIC_API_KEY --install`. Commands on the same computer need no `login`.
@@ -265,7 +265,7 @@ jobs:
       - run: openmausbot serve --no-pair --data-dir "$RUNNER_TEMP/mausbot" &
         env:
           OMB_ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      - run: openmausbot doctor --wait 2m
+      - run: openmausbot doctor --wait 2m --port 8799
       - run: openmausbot team apply studio.yaml
       - run: |
           openmausbot run Vera "Check every date and price in $GITHUB_WORKSPACE/prices.md. Start your reply with OK or WRONG." \

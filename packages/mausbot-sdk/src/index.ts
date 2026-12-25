@@ -42,11 +42,19 @@ export type Connection = { tenant?: string; endpoint: string; token: string; fet
 export type Options = { signal?: AbortSignal };
 export type Submission = Options & { idempotencyKey: string };
 
+/** What to do about the refusals a first setup meets, one fixed sentence each. Nothing from the server's answer goes in. */
+const WHAT_TO_DO: Readonly<Record<string, string>> = {
+  unauthorized: "the key or session token is wrong, was replaced or has ended, or the bot was deleted or turned off. Check the endpoint and that the bot still exists, then use the current key or open a new session",
+  tenant_mismatch: "this key was issued for another tenant. Send the tenant that came with it",
+  unavailable: "the bot can't take calls now. Its AI must be Claude, Codex or one with an API key. If the server has just started, try again in a minute",
+};
+
 export class MausBotError extends Error {
   readonly status: number;
   readonly code: string;
   constructor(status: number, code: string, detail?: string) {
-    super("MausBot " + status + " (" + code + ")" + (detail ? ": " + detail : ""));
+    const words = detail ?? (Object.hasOwn(WHAT_TO_DO, code) ? WHAT_TO_DO[code] : undefined);
+    super("MausBot " + status + " (" + code + ")" + (words ? ": " + words : ""));
     this.name = "MausBotError";
     this.status = status;
     this.code = code;
