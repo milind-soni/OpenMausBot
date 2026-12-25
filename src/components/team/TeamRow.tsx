@@ -11,11 +11,13 @@ import type { TeamPerson } from "@/state/team-people";
 import { sideOfThread } from "@/state/team-side";
 import type { DirectChat } from "../../../shared/direct-messages";
 import { BotAvatar } from "../Avatar";
+import { withoutWorkNews } from "../inbox/waiting";
 import { groupPreview, lastLine, lastPreviewable, waitingPreview } from "../sidebar-preview";
 import { useVisibleMessages } from "../Sidebar";
 import { HereDot } from "../TeamPresence";
 import { PersonFace } from "../TeamOwner";
 import { useBotUnread } from "../unread-notice";
+import { conversationName, sharedForPerson } from "./conversations";
 import type { RowChat } from "./list";
 import { LIST_ROW, ROW_LINE, ROW_NAME } from "./look";
 
@@ -74,27 +76,31 @@ export function Row({ face, name, line, unread = false, attention = false, selec
 
 const botIntro = (bot: Bot) => bot.title.trim() || bot.description.trim();
 
-export const BotRow = memo(function BotRow({ bot, chat, needsYou, instances, selected, compact, actions }: {
+export const BotRow = memo(function BotRow({ bot, chat, needsYou, paused, instances, selected, compact, actions }: {
   bot: Bot;
   chat: RowChat;
-  /** Things waiting for the person, on their own MausBot's row. */
-  needsYou: number;
+  /** What waits for the person, in a few words, on their own MausBot's row. */
+  needsYou?: string;
+  paused: boolean;
   instances: InstanceInfo[];
   selected: boolean;
   compact: boolean;
   actions: RowActions;
 }) {
-  const visible = useVisibleMessages(bot);
+  const visible = withoutWorkNews(useVisibleMessages(bot));
   const { noticing } = useBotUnread(bot);
+  const named = (threadId: string | null) => bot.tasks?.find((task) => task.threadId === threadId);
   // Only the conversation on hand has its messages here: a row never quotes the shared chat as if it were the person's own.
-  const onHand = chat.threadId === bot.threadId || (selected && sideOfThread(bot, bot.threadId) === "me");
+  const onHand = chat.threadId === bot.threadId || (selected && (sideOfThread(bot, bot.threadId) === "me" || sharedForPerson(named(bot.threadId))));
+  const elsewhere = chat.unread && !chat.shared && !onHand ? named(chat.threadId) : undefined;
   const said = () => (lastPreviewable(visible)?.helperIntro ? t("teamHome.hiAnyone", { bot: bot.name }) : lastLine(bot, visible, instances, false));
-  const line = needsYou > 0 ? t(needsYou === 1 ? "teamList.needYouOne" : "teamList.needYou", { count: needsYou })
+  const line = needsYou ? needsYou
     : chat.waiting ? (onHand ? waitingPreview(visible) : t("sidebar.preview.waiting"))
+      : paused ? t("pause.badge")
       : chat.working ? t("sidebar.preview.working")
-        : (onHand && said()) || (chat.shared ? t("teamList.sharedNews") : botIntro(bot));
+        : (onHand && said()) || (chat.shared ? t("teamList.sharedNews") : elsewhere ? conversationName(elsewhere) : botIntro(bot));
   return <Row data-sidebar-bot-row={bot.id} data-look="sidebar-bot" compact={compact} selected={selected} name={bot.name} line={line}
-    unread={!selected && (needsYou > 0 || chat.unread || chat.waiting)} attention={needsYou > 0 || chat.waiting}
+    unread={!selected && (Boolean(needsYou) || chat.unread || chat.waiting)} attention={Boolean(needsYou) || chat.waiting}
     face={<span className="-m-[3px] flex"><BotAvatar bot={bot} size={MASCOT} animated={chat.working || noticing} state={stateForBot({ ...bot, busy: chat.working, messages: onHand ? visible : [] })} /></span>}
     onOpen={() => actions.bot(bot, chat)} onMenu={(x, y) => actions.menu({ kind: "bot", id: bot.id }, x, y)} />;
 });

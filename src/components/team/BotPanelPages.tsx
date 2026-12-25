@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 
+import { holdOf, setPaused } from "@/lib/bot-pause";
 import { t } from "@/lib/i18n";
 import { userBotMenu } from "@/lib/own-team-bot";
 import type { LocaleKey } from "@/locales";
@@ -26,17 +27,15 @@ import { DefaultBotHideNavRow } from "../DefaultBotControls";
 import { Layer } from "../Layer";
 import { usePublishItem } from "../publish-template";
 import { VaultSettings } from "../VaultSettings";
-import { BotConversationActions, useConversationActions } from "./BotConversationActions";
 import { BotConversations } from "./BotConversations";
 import type { BotPageContext } from "./BotPanelHome";
 import { moreRows, type BotPage } from "./BotPages";
 import { BotRow } from "./BotRow";
-import { GROUP_LABEL } from "./look";
 
 export const PAGE_TITLE: Record<BotPage, LocaleKey> = {
   instructions: "botSettings.simple.instructions", memory: "botPanel.page.memory", model: "model.simple.model", apps: "botPanel.page.apps",
   automations: "botPanel.page.automations", computer: "botPanel.tab.computer", files: "botPanel.library.files", approvals: "botPanel.page.approvals",
-  conversations: "botPanel.conversations.title", conversation: "botPanel.page.conversation", more: "botPanel.page.more", skills: "botSettings.simple.skills",
+  conversations: "botPanel.conversations.title", more: "botPanel.page.more", skills: "botSettings.simple.skills",
   voice: "botPanel.page.voice", vault: "botSettings.sections.vault", checks: "botSettings.checkWork.title", connect: "botPanel.connect.title",
 };
 
@@ -112,10 +111,12 @@ function MorePage({ bot, bodies, reach, onOpen }: BotPageContext & { onOpen: (pa
   const actions = useBotActions(bot);
   const publishItem = usePublishItem(bot), publish = reach.admin ? publishItem : null;
   const [publishing, setPublishing] = useState(false);
-  const inConversation = useConversationActions(bot).length > 0;
   const own = !bot.defaultBot;
   const archives = own && team?.admin === true && !actions.archiveBlocked;
   const deletes = own && (team?.admin === true || userBotMenu(bot, team?.me?.email).delete === "own");
+  const dispatch = useStoreDispatch();
+  const hold = holdOf(useStoreSelector((state) => state.config), bot);
+  const pause = () => void setPaused("bot", bot.id, !hold).catch((cause: unknown) => dispatch({ type: "error", message: cause instanceof Error ? cause.message : String(cause) }));
   const value: Partial<Record<BotPage, ReactNode>> = { voice: bodies.values.call, checks: t(bot.checkWork ? "botPanel.on" : "botPanel.off") };
   return (
     <div className="flex flex-col gap-6">
@@ -123,16 +124,11 @@ function MorePage({ bot, bodies, reach, onOpen }: BotPageContext & { onOpen: (pa
         <PackageProvenance bot={bot} />
         {moreRows(reach).map((page) => <BotRow key={page} data-bot-page={page} label={t(PAGE_TITLE[page])} value={value[page]} onClick={() => onOpen(page)} />)}
       </div>
-      {inConversation && (
-        <section className="flex flex-col">
-          <h4 className={`${GROUP_LABEL} mb-1`}>{t("botPanel.page.conversation")}</h4>
-          <BotConversationActions bot={bot} />
-        </section>
-      )}
       <div className="flex flex-col empty:hidden">
         {publish && <BotRow data-bot-action="publish" label={publish.label} aria-expanded={publishing} opens={!publishing} onClick={() => setPublishing(!publishing)} />}
         {publishing && publish?.submenu?.map((item) => <div key={item.key} className="ps-4"><BotRow data-bot-action={item.key} label={item.label} opens={false} onClick={item.onSelect} /></div>)}
         <DefaultBotHideNavRow bot={bot} />
+        {own && team?.admin === true && (!hold || hold.by === "bot") && <BotRow data-bot-action="pause" label={t(hold ? "pause.resumeBot" : "pause.pauseBot")} opens={false} onClick={pause} />}
         {archives && <BotRow data-bot-action="archive" label={t("sidebar.bot.archive")} opens={false} onClick={actions.requestArchive} />}
         {deletes && <BotRow data-bot-action="delete" label={t("common.delete")} danger opens={false} disabled={actions.deleting} onClick={actions.requestDelete} />}
       </div>
@@ -154,7 +150,6 @@ const BODIES: Record<BotPage, (context: BotPageContext & { onOpen: (page: BotPag
   files: FilesPage,
   approvals: ({ bodies }) => <>{bodies.access()}<Layer>{bodies.dialogs}</Layer></>,
   conversations: ({ bot }) => <div><BotConversations bot={bot} /></div>,
-  conversation: ({ bot }) => <div><BotConversationActions bot={bot} /></div>,
   more: MorePage,
   skills: SkillsPage,
   voice: ({ bodies }) => bodies.voice(),

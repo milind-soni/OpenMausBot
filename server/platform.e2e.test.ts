@@ -65,7 +65,7 @@ it("allows one tenant without a licence and tells the SDK what a second one need
     const refused = await sdk.bots.provision({ id: "south0001", name: "South", tenant: "south" }).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(TenantLimitError);
     expect(refused).toMatchObject({ status: 409, code: "tenant_licence_required", limit: 1, used: 1 });
-    expect((refused as Error).message).toBe("This server allows one tenant without a licence. To add another tenant, add a licence key that allows more.");
+    expect((refused as Error).message).toBe("This server allows one tenant without an SDK licence. For more, get the MausBot SDK plan (https://mausbot.com/enterprise). If you have it, its licence is missing or out of date on this server.");
     // The bot provision made for the refused tenant goes again.
     expect((await sdk.bots.list()).some(item => item.id === "south0001")).toBe(false);
     await expect(sdk.bots.provision({ id: "north0003", name: "North three", tenant: "north" })).resolves.toMatchObject({ bot: { id: "north0003" } });

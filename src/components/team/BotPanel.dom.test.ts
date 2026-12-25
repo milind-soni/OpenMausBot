@@ -32,7 +32,7 @@ const bot = (extra: Partial<Bot> = {}): Bot => ({
 } as unknown as Bot);
 
 const dispatch = vi.fn();
-let host: HTMLDivElement, root: Root, asked: Array<[string, string]>;
+let host: HTMLDivElement, root: Root, asked: Array<[string, string]>, wrote: Array<[string, unknown]>;
 const q = (selector: string) => host.querySelector<HTMLElement>(selector);
 const column = () => q("[data-bot-column]")!;
 const rows = () => [...host.querySelectorAll<HTMLElement>("[data-bot-page]")].map((row) => row.dataset.botPage);
@@ -52,9 +52,9 @@ const as = (me: typeof ADA, admin: boolean) => {
   setTeamPeople({ people: [ADA, BOB].map((each) => ({ ...each, ...(each === me ? { you: true as const } : {}) })), me, admin, needsYou: [] });
   setTeamChats({ teamId: "acme", member: !admin, opened: ["mine"], person: me.email, oneList: true });
 };
-const draw = async (value: Bot, section: BotSettingsSection | null = null, features = { teamLayout: true }) => {
+const draw = async (value: Bot, section: BotSettingsSection | null = null, features = { teamLayout: true }, config: Partial<AppState["config"]> = {}) => {
   const state = {
-    ...initialState, connected: true, hydrated: true, bots: [value, { ...value, id: "helpdesk", name: "Helpdesk" }], selectedId: value.id, settingsOpen: true, instances: [CLAUDE], config: { ...initialState.config, team: { id: "acme", name: "Acme" }, features },
+    ...initialState, connected: true, hydrated: true, bots: [value, { ...value, id: "helpdesk", name: "Helpdesk" }], selectedId: value.id, settingsOpen: true, instances: [CLAUDE], config: { ...initialState.config, team: { id: "acme", name: "Acme" }, features, ...config },
     ...(section ? { botSettingsSection: section, botSettingsExpandAccordion: true } : {}),
   } as unknown as AppState;
   await act(async () => root.render(createElement(BotEditorStore, {
@@ -71,9 +71,11 @@ beforeEach(() => {
   setLocale("en");
   dispatch.mockReset();
   asked = [];
+  wrote = [];
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://x");
     asked.push([init?.method ?? "GET", url.pathname]);
+    if (typeof init?.body === "string") wrote.push([url.pathname, JSON.parse(init.body)]);
     const body = url.pathname.endsWith("/library") ? { pages: [], apps: [], files: [] }
       : url.pathname.endsWith("/memory/team") ? { entries: [] }
       : url.pathname.endsWith("/memory/mine") ? { topics: [] }
@@ -129,7 +131,7 @@ describe("a bot's settings on a team", () => {
   it("show someone who may only chat what is theirs, with nothing to edit or share", async () => {
     as(BOB, false);
     await draw(bot({ yourAccess: "chat" }));
-    expect(rows()).toEqual(["memory", "model", "conversation"]);
+    expect(rows()).toEqual(["memory", "model"]);
     expect(host.querySelector("[data-bot-face], [data-bot-edit]")).toBeNull();
     expect(host.querySelector(":disabled")).toBeNull();
     expect(q("[data-bot-hero]")?.textContent).toContain("Made by Ada Reyes");
@@ -240,22 +242,35 @@ describe("the pages inside", () => {
     expect(sent("toggleSettings")).toEqual([{ type: "toggleSettings", open: false }]);
   });
 
-  it("keep sharing the conversation, publishing, archiving and deleting behind More", async () => {
+  it("keep publishing, pausing, archiving and deleting behind More", async () => {
     await draw(bot());
     await click(row("more"));
-    expect(doing()).toEqual(expect.arrayContaining(["copy", "download", "publish", "archive", "delete"]));
+    expect(doing()).toEqual(["publish", "pause", "archive", "delete"]);
     await act(async () => as(BOB, false));
     await draw(bot({ createdBy: ADA.email }));
-    expect(doing(), "someone else's bot is not a member's to delete").not.toContain("delete");
-    expect(doing()).not.toContain("archive");
+    expect(doing(), "someone else's bot is not a member's to pause, archive or delete").toEqual([]);
+  });
+
+  it("let an admin pause the bot and resume it, unless something else holds it", async () => {
+    await draw(bot());
+    await click(row("more"));
+    const pause = () => q("[data-bot-action=pause]");
+    expect(pause()?.textContent).toBe("Pause bot");
+    await click(pause());
+    await draw(bot(), null, undefined, { heldBots: ["triage"], pausedByPerson: { bots: ["triage"], departments: [] } });
+    expect(pause()?.textContent).toBe("Resume bot");
+    await click(pause());
+    expect(wrote).toEqual([true, false].map((paused) => ["/api/paused", { kind: "bot", id: "triage", paused }]));
+    await draw(bot(), null, undefined, { heldBots: ["triage"], pausedByPerson: { bots: [], departments: [], all: true } });
+    expect(pause()).toBeNull();
   });
 
   it("let a member delete a bot of their own while nobody else uses it, and never publish", async () => {
     as(BOB, false);
     await draw(bot({ createdBy: BOB.email, access: { everyone: "none", people: {} } }));
     await click(row("more"));
-    expect(doing()).toEqual(["share-team", "share-person", "copy", "download", "delete"]);
+    expect(doing()).toEqual(["delete"]);
     await draw(bot({ createdBy: BOB.email }));
-    expect(doing()).toEqual(["share-team", "share-person", "copy", "download"]);
+    expect(doing()).toEqual([]);
   });
 });

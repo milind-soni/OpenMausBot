@@ -73,6 +73,7 @@ export interface Delivery {
   from: { name: string; email?: string; botId?: string };
   via?: { botId: string; name: string };
   reason?: InboxItem["reason"];
+  work?: InboxItem["work"];
   to?: Item["to"];
   asker?: string;
   origin?: Origin;
@@ -317,7 +318,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
         // The message it points at: the newest one in the conversation it came from, so a client can put the person there.
         ? { origin: { ...origin, title: titleOf(origin), ...(origin.messageId ? {} : focusOf(origin.threadId)) } }
         : {}),
-      ...(delivery.to ? { replies: true as const } : {}), ...(delivery.reason ? { reason: delivery.reason } : {}),
+      ...(delivery.to ? { replies: true as const } : {}), ...(delivery.reason ? { reason: delivery.reason } : {}), ...(delivery.work ? { work: true as const } : {}),
       ...(delivery.assistant ? { assistant: true as const } : {}),
     };
     const posted = store.appendMessage(at.threadId, delivery.card
@@ -486,6 +487,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     home,
     personOf,
     isHomeOf,
+    touch,
     deliver,
     route,
     answeredIn,

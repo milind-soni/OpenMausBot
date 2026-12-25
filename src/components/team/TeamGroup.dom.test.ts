@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { AppState, Bot, Group, GroupTask, InstanceInfo, Message } from "@/state/store";
 import type { RoomThreadSummary } from "../../../shared/room-threads";
 
@@ -22,6 +22,7 @@ const { BotEditorStore, initialState } = await import("@/state/store");
 const { setAdvancedMode } = await import("@/lib/interface-mode");
 const { closeRoomPanel } = await import("@/lib/room-panel");
 const { setLocale } = await import("@/lib/i18n");
+const { setInboxHome } = await import("@/state/inbox");
 const { setTeamPeople } = await import("@/state/team-people");
 
 const bot = (id: string, name: string, extra: Partial<Bot> = {}) => ({ id, threadId: `t_${id}`, name, title: "", description: "", color: "teal", notifications: true, unread: false, busy: false, messages: [], tasks: [], modelSelection: { instanceId: "test", model: "m" }, ...extra }) as unknown as Bot;
@@ -71,6 +72,7 @@ describe("a group's one conversation", () => {
     expect(q("[data-bot-color]")).toBeNull();
   });
   it("offers a handful of things on a message", async () => {
+    onTestFinished(setInboxHome(() => {}));
     await chat({ messages: [says("1", "yes", { person: "Dan" }), says("3", "on it", { bot: "scout" })] });
     const offered = async (index: number) => {
       const more = all('[aria-label="Message actions"][aria-haspopup=menu]')[index]!;
@@ -79,8 +81,8 @@ describe("a group's one conversation", () => {
       await act(async () => more.click());
       return names;
     };
-    expect(await offered(0)).toEqual(["Reply", "Copy message", "Share with team…"]);
-    expect(await offered(1)).toEqual(["Reply", "Copy message", "Share with team…"]);
+    expect(await offered(0)).toEqual(["Reply", "Copy message", "Assign work"]);
+    expect(await offered(1)).toEqual(["Reply", "Copy message", "Assign work"]);
   });
   it("opens its panel from its name, and the team's own group carries the team's", async () => {
     await chat();

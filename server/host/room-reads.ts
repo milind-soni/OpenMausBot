@@ -127,6 +127,8 @@ export interface PersonRoomsDeps {
   /** The newest message on a conversation's path, the line a room is read up to. */
   newestMessageId(threadId: string): string | undefined;
   publicGroupState(room: GroupRecord): WireGroup;
+  /** Whether this person made the group and may manage it (group-makers.ts). */
+  managedBy?(person: string, group: WireGroup): boolean;
   broadcast(payload: Record<string, unknown>, options: { person: string }): void;
 }
 
@@ -134,9 +136,14 @@ export interface PersonRoomsDeps {
 export function createPersonRooms(deps: PersonRoomsDeps) {
   const { reads } = deps;
   const atOf = (threadId: string) => (id: string) => deps.store().messagesFor(threadId).find((message) => message.id === id)?.at;
-  /** A room's unread mark and read line as this person has read it, on a Team Cloud; the room as it is anywhere else. */
+  /** A room as this person has it on a Team Cloud: its unread mark, its read line and whether it is theirs to manage; the
+   * room as it is anywhere else. */
   function groupForPerson(group: WireGroup, person: string | null): WireGroup {
     if (!reads || !person) return group;
+    const read = groupAsRead(reads, group, person);
+    return deps.managedBy?.(person, group) ? { ...read, youManage: true } : read;
+  }
+  function groupAsRead(reads: RoomReads, group: WireGroup, person: string): WireGroup {
     const currentPath = deps.store().activePath(group.threadId);
     const legacyRead = reads.readUpTo(group.id, person);
     const currentRead = reads.readUpTo(group.id, person, group.threadId)

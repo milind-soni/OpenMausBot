@@ -22,9 +22,14 @@ export function teamGreeting(bot: Pick<Bot, "name" | "description" | "defaultBot
 }
 
 /** What a bot says first to someone who has not written to it yet, and what their conversation then opens with. Drawn
- * from the bot as it is now, never stored. */
-export function TeamGreeting({ botId, canAsk }: { botId: string; canAsk: boolean }) {
+ * from the bot as it is now, never stored. `onlyYou`: nobody else reads this conversation with a bot others use too. */
+export function TeamGreeting({ botId, canAsk, onlyYou = false }: { botId: string; canAsk: boolean; onlyYou?: boolean }) {
   const bot = useStoreSelector((state) => state.bots.find((candidate) => candidate.id === botId));
   if (!bot) return null;
-  return <p data-team-greeting="" dir="auto" className={cn("w-fit [overflow-wrap:anywhere]", SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT)}>{teamGreeting(bot, canAsk)}</p>;
+  return (
+    <>
+      <p data-team-greeting="" dir="auto" className={cn("w-fit [overflow-wrap:anywhere]", SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT)}>{teamGreeting(bot, canAsk)}</p>
+      {onlyYou && <p data-only-you="" className="-mt-3 ps-3 text-[13px] leading-5 text-ink-tertiary">{t("teamChat.onlyYou")}</p>}
+    </>
+  );
 }

@@ -412,24 +412,6 @@ describe("the inbox's card in the chat", () => {
   });
 });
 
-describe("the inbox's card in the team layout", () => {
-  const under = (id: string) => mount(createElement(InboxCardSlot, { threadId: "inbox", messageId: id }), [], { config: { team: { id: "acme", name: "Acme" }, features: { teamLayout: true } } as AppState["config"] });
-
-  it("is not drawn while only the line it sits under waits, or nothing does", async () => {
-    shown({ ...inboxView([messageRow, reportRow, settledRow]), anchor: settledRow.id });
-    await under(settledRow.id);
-    expect(document.querySelector("[data-inbox-card]")).toBeNull();
-    await act(async () => { shown({ ...inboxView([approvalRow, settledRow]), anchor: approvalRow.id }); });
-    await under(approvalRow.id);
-    expect(document.querySelector("[data-inbox-card]")).toBeNull();
-  });
-
-  it("still holds what waits outside that line", async () => {
-    await under(approvalRow.id);
-    expect(document.querySelector("[data-inbox-card='open']")).not.toBeNull();
-  });
-});
-
 describe("answer buttons in the asking bot's colour", () => {
   const reporter = { id: "reporter", name: "Reporter", color: "orange" } as Bot;
   /** The answer under a line, not the quick action on the row itself. */

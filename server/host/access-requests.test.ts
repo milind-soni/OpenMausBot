@@ -21,6 +21,7 @@ function fixture(bot: Partial<BotRecord>) {
   const levels: Record<string, BotAccessLevel> = { [OLIVE.email]: "edit", [ADA.email]: "edit", [BOB.email]: "view" };
   const writes: unknown[] = [];
   const audited: Array<{ row: { action: string; after?: unknown }; by: string }> = [];
+  const touched: string[] = [];
   const record = { id: "ledger", name: "Ledger", threadId: "t-ledger", createdBy: "gone@acme.test", access: { everyone: "none", people: { [BOB.email]: "view" } }, ...bot } as BotRecord;
   const requests = createAccessRequests({
     team: { id: "team-acme", name: "Acme" } as never,
@@ -42,6 +43,7 @@ function fixture(bot: Partial<BotRecord>) {
       },
       personOf: (threadId: string) => [...homes].find(([, home]) => home === threadId)?.[0] ?? null,
       home: (person: string) => (homes.has(person) ? { threadId: homes.get(person)! } : null),
+      touch: (threadId: string) => { touched.push(threadId); },
     }),
     visibleTo: (viewer) => ({ level: () => levels[viewer.email ?? ""] ?? "none" }) as unknown as VisibleSet,
     levelOf: (auth) => levels[auth.kind === "session" ? auth.session.email ?? "" : ""] ?? "none",
@@ -55,12 +57,12 @@ function fixture(bot: Partial<BotRecord>) {
     return answered!;
   };
   const cards = (email: string) => (threads.get(`inbox-${email}`) ?? []).filter((line) => line.card?.accessRequest);
-  return { requests, ask, cards, writes, threads, audited, record };
+  return { requests, ask, cards, writes, threads, audited, touched, record };
 }
 
 describe("asking to chat", () => {
   it("asks every admin when the bot's owner is no longer on the team, and one admin's Allow settles every copy", async () => {
-    const { requests, ask, cards, writes, audited } = fixture({});
+    const { requests, ask, cards, writes, audited, touched } = fixture({});
     expect(await ask(BOB.email)).toMatchObject({ status: 201, body: { asked: [{ email: OLIVE.email }, { email: ADA.email }] } });
     expect((await ask(BOB.email)).status, "asked once").toBe(200);
     expect(cards(OLIVE.email)).toHaveLength(1);
@@ -71,6 +73,7 @@ describe("asking to chat", () => {
     // Settings → Activity: who allowed whom, on which bot, and the access it now has.
     expect(audited).toEqual([{ by: ADA.email, row: expect.objectContaining({ category: "visibility", action: "access.allow", target: { kind: "bot", id: "ledger", name: "Ledger" }, after: { access: { everyone: "none", people: { [BOB.email]: "chat" } }, asked: BOB.email } }) }]);
     expect(cards(OLIVE.email)[0]!.card).toMatchObject({ answered: "answer", answeredText: "Allow" });
+    expect(touched, "both inboxes list it as answered").toEqual([`inbox-${ADA.email}`, `inbox-${OLIVE.email}`]);
     expect(requests.resolve(`inbox-${OLIVE.email}`, cards(OLIVE.email)[0]!.card!.requestId!, "answer", "Allow")?.status).toBe(409);
   });
 

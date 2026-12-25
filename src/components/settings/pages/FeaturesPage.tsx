@@ -59,7 +59,7 @@ export function FeaturesPage() {
           <FeatureRow name="teamLayout" />
           <FeatureRow name="suggestedReplies" />
           {ctx.advanced && <FeatureRow name="skillsLibrary" />}
-          <FeatureRow name="promotions" />
+          {!ctx.teamLayout && <FeatureRow name="promotions" />}
         </SettingsRows>
       </SettingsGroup>
       <ExternalMemorySettings />

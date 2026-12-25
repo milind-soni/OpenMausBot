@@ -4,8 +4,8 @@ import { hiddenFromSidebar } from "@/lib/default-bot";
 import { groupDisplayName } from "@/lib/group-name";
 import { isPlaceId } from "@/lib/place-chat";
 import { localizedTaskTitle } from "@/lib/task-title";
-import { sideOfThread } from "@/state/team-side";
 import { threadRecency } from "../SidebarThreadRow";
+import { conversationKind } from "./conversations";
 
 /** `action`: what going there is; the archived bots are a sheet, which has none. */
 export interface SearchPage { id: string; name: string; words?: readonly string[]; action?: Action }
@@ -31,17 +31,17 @@ export function nameFit(name: string, query: string): 0 | 1 | 2 | null {
   return 2;
 }
 
-/** Everyone, every bot, group chat, page and conversation of the person's own that can be opened by name. Pages come in
- * the order given. */
+/** Everyone, every bot, group chat, page and conversation, the person's own or shared with them, that can be opened by
+ * name. Pages come in the order given. */
 export function searchable({ bots, groups, people, pages, viewer }: {
   bots: readonly Bot[]; groups: readonly Group[]; people: readonly TeamPerson[]; pages: readonly SearchPage[]; viewer: string | null;
 }): Named[] {
   const found: Named[] = [];
   for (const bot of bots) {
     if (bot.hidden || isPlaceId(bot.id) || hiddenFromSidebar(bot, viewer)) continue;
-    const own = (bot.tasks ?? []).filter((task) => !task.routineRunId && sideOfThread(bot, task.threadId) === "me");
-    found.push({ kind: "bot", key: bot.id, name: bot.name, at: Math.max(0, ...own.map(threadRecency)), bot });
-    for (const task of own) if (task.title && task.title !== UNTITLED && task.threadId !== bot.mainThreadId)
+    const talks = (bot.tasks ?? []).flatMap((task) => { const kind = task.routineRunId ? null : conversationKind(bot, task); return kind === "own" || kind === "shared" ? [{ task, kind }] : []; });
+    found.push({ kind: "bot", key: bot.id, name: bot.name, at: Math.max(0, ...talks.map(({ task, kind }) => (kind === "own" ? threadRecency(task) : 0))), bot });
+    for (const { task } of talks) if (task.title && task.title !== UNTITLED && task.threadId !== bot.mainThreadId)
       found.push({ kind: "conversation", key: task.threadId, name: localizedTaskTitle(task.title), at: threadRecency(task), bot, threadId: task.threadId });
   }
   for (const group of groups) if (!group.dm) found.push({ kind: "group", key: group.id, name: groupDisplayName(group), at: group.messages.at(-1)?.at ?? group.createdAt, group });

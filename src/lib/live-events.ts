@@ -11,6 +11,10 @@ export const LIVE_EVENTS_PATH = "/api/events";
 export const LIVE_EVENTS_STALE_MS = 40_000;
 export const LIVE_EVENTS_RETRY_MIN_MS = 500;
 export const LIVE_EVENTS_RETRY_MAX_MS = 10_000;
+const HELLO_BUDGET_MS = 3_000;
+/** When a busy page is free again, browsers may run an overdue timer before the socket messages that came in meanwhile.
+ * Counted in slices, each stretch the page was busy costs a waiting hello one slice at most. */
+const HELLO_SLICE_MS = 250;
 const RETRY_LIVE_EVENTS = "omb:retry-live-events";
 
 /** What the page's live connection is doing, by a fixed word: the app's 30-second "still waiting" event names it. */
@@ -272,13 +276,14 @@ export function openLiveEvents(
     }
   };
   let helloReceived = false;
-  let helloBudget = 3_000;
+  let helloBudget = HELLO_BUDGET_MS;
   let stopped = false;
   let source: LiveEventSourceLike | null = null;
   let sourceScreens = screensWanted();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let helloTimer: ReturnType<typeof setTimeout> | undefined;
   let helloStartedAt = 0;
+  let helloSlice = 0;
   let retryAttempt = 0;
   let cursor: string | null = handlers.since ?? null;
   let lastHeardAt = platform.now();
@@ -398,17 +403,21 @@ export function openLiveEvents(
     if (!source || helloReceived || !sourceIsSocket) return;
     if (holdReason(platform)) {
       if (helloTimer !== undefined) {
-        helloBudget = Math.max(0, helloBudget - (platform.now() - helloStartedAt));
+        helloBudget -= Math.min(helloSlice, platform.now() - helloStartedAt);
         clearTimeout(helloTimer);
         helloTimer = undefined;
       }
     } else if (helloTimer === undefined) {
       const current = source;
       helloStartedAt = platform.now();
+      helloSlice = Math.min(HELLO_SLICE_MS, helloBudget);
       helloTimer = setTimeout(() => {
         helloTimer = undefined;
-        if (!holdReason(platform)) connectionLost(current);
-      }, helloBudget);
+        if (holdReason(platform)) return;
+        helloBudget -= helloSlice;
+        if (helloBudget > 0) updateHelloDeadline();
+        else connectionLost(current);
+      }, helloSlice);
     }
   };
 
@@ -419,7 +428,7 @@ export function openLiveEvents(
     try {
       sourceScreens = screensWanted();
       helloReceived = false;
-      helloBudget = 3_000;
+      helloBudget = HELLO_BUDGET_MS;
       sourceIsSocket = socketFeed;
       current = createSource(liveEventsUrl({ since: cursor, screens: sourceScreens }));
     } catch {

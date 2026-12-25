@@ -901,9 +901,10 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
     if (session.installation && !mausbotMayReach(method, path, options.features ?? {}, member)) {
       return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: "admin" }));
     }
-    const teamPhoneFolder = session.membershipAuthority === "team" && session.memberCheckedAt !== undefined &&
-      !session.installation && isFolderEdit(method, path);
-    const needed = session.installation || teamPhoneFolder ? "client" : requiredScope(method, path, options.features ?? {}, member);
+    // Which bot's folders and whose group chat a team member may change is the handler's to say.
+    const teamHandler = session.membershipAuthority === "team" && !session.installation &&
+      ((session.memberCheckedAt !== undefined && isFolderEdit(method, path)) || (method === "DELETE" && /^\/api\/groups\/[\w-]+$/.test(path)));
+    const needed = session.installation || teamHandler ? "client" : requiredScope(method, path, options.features ?? {}, member);
     if (!session.scopes.includes(needed) && !(session.installation && session.scopes.includes("admin"))) {
       return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: needed }));
     }

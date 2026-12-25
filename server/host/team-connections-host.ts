@@ -124,6 +124,17 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
   const claimNew = (kind: "app" | "mcp", id: string) => {
     if (scopes.claimNew(kind, id)) console.log(`[team connections] ${id} (${kind}) is new here: each person connects their own`);
   };
+  /** The named apps that nobody chose a scope for, that the team doesn't hold and that the catalog lists: each
+   * becomes each person's own as it is claimed. Security: the names come from a bot or a member, so nothing else is ever recorded. */
+  const unheld = async (slugs: readonly string[]): Promise<string[]> => {
+    const unrecorded = [...new Set(slugs.map(canonicalToolkitSlug))].filter((slug) => APP_SLUG.test(slug) && !scopes.recorded("app", slug));
+    if (!unrecorded.length) return [];
+    const [held, catalog] = await Promise.all([
+      deps.composio.verifiedConnectedServiceSlugs(deps.cfg()).then((slugs) => slugs.map(canonicalToolkitSlug), () => null),
+      deps.composio.listToolkits(deps.cfg()).then(({ cards }) => cards.map((card) => canonicalToolkitSlug(card.slug)), () => null),
+    ]);
+    return held && catalog ? unrecorded.filter((slug) => catalog.includes(slug) && !held.includes(slug)) : [];
+  };
   if (team) {
     scopes.keepExistingServers(Object.keys(deps.cfg().mcpServers ?? {}));
     deps.mcpOAuth.onFirstSignInNeed((name, url) => {
@@ -136,7 +147,8 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
    * waited for, at most a few seconds, and a failed first read is tried again soon; `primeApps` reads the team's at start. */
   const connectedApps = new Map<string, { at: number; apps: string[] | null; reading: Promise<void> | null }>();
   const appsKey = (as?: PersonAppsAccess) => isProjectAccess(as) ? `project\u0000${as.composio.userId}` : as ? createHash("sha256").update(as.url).update("\u0000").update(as.token).digest("hex") : "";
-  const appsConnected = async (as?: PersonAppsAccess): Promise<string[]> => {
+  /** `current`: waits for a read that is under way instead of answering with the apps of a minute ago. */
+  const appsConnected = async (as?: PersonAppsAccess, current = false): Promise<string[]> => {
     const key = appsKey(as);
     const entry = connectedApps.get(key) ?? { at: -Infinity, apps: null, reading: null };
     connectedApps.set(key, entry);
@@ -145,7 +157,7 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
         entry.apps = Object.entries(services).filter(([, state]) => state.connected).map(([slug]) => slug);
       }, () => {}).finally(() => { entry.at = Date.now(); entry.reading = null; });
     }
-    if (!entry.apps && entry.reading) {
+    if ((current || !entry.apps) && entry.reading) {
       await Promise.race([entry.reading, new Promise<void>((resolve) => { setTimeout(resolve, FIRST_APPS_WAIT_MS).unref?.(); })]);
     }
     return entry.apps ?? [];
@@ -302,6 +314,22 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
     via,
     ownAppsNeedKey,
     ownAppsPossible: () => Boolean(team) && ownAppsPossible(),
+    /** Whether an app is each person's own once this member asks to connect theirs: it was, or it is new to the team. */
+    async claimOwnApp(slug: string): Promise<boolean> {
+      if (!team || !ownAppsPossible()) return false;
+      for (const fresh of await unheld([slug])) claimNew("app", fresh);
+      return personApps().includes(slug);
+    },
+    /** What the team's own connections are called, for a member: never an account, an address or a key. */
+    async teamConnectionNames(): Promise<{ apps: Array<{ slug: string; name: string }>; mcp: string[] }> {
+      if (!team) return { apps: [], mcp: [] };
+      const apps = (await appsConnected(undefined, true)).filter((slug) => scopes.scope("app", canonicalToolkitSlug(slug)) === "team");
+      const mcp = Object.keys(deps.cfg().mcpServers ?? {}).filter((name) => {
+        const server = teamServer(name);
+        return server?.enabled === true && !server.bot && scopes.scope("mcp", name) === "team";
+      });
+      return { apps: apps.sort().map((slug) => ({ slug, name: appLabel(slug) })), mcp: mcp.sort() };
+    },
     tierRefusal,
     ruleRefusal,
     addRefusal,
@@ -446,15 +474,12 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
      * Security: the names come from a bot, so only an app the catalog lists is ever recorded, under its own slug. */
     async cardRefusal(capability: { threadId: string; generation: string; connectorsFor?: string }, slugs: readonly string[]): Promise<string | null> {
       const person = team && ownAppsPossible() ? capability.connectorsFor ?? actingFor(capability.threadId, capability.generation) : null;
-      const unrecorded = person ? [...new Set(slugs.map(canonicalToolkitSlug))].filter((slug) => APP_SLUG.test(slug) && !scopes.recorded("app", slug)) : [];
-      const [held, catalog] = unrecorded.length ? await Promise.all([
-        deps.composio.verifiedConnectedServiceSlugs(deps.cfg()).then((held) => held.map(canonicalToolkitSlug), () => null),
-        deps.composio.listToolkits(deps.cfg()).then(({ cards }) => cards.map((card) => canonicalToolkitSlug(card.slug)), () => null),
-      ]) : [null, null];
-      const fresh = held && catalog ? unrecorded.filter((slug) => catalog.includes(slug) && !held.includes(slug)) : [];
-      const ruled = tierRefusal(person, slugs) ? null : await addLine(person, [...fresh, ...slugs.filter((slug) => personApps().includes(canonicalToolkitSlug(slug)))]);
-      if (ruled) return ruled;
-      for (const slug of fresh) claimNew("app", slug);
+      if (person) {
+        const fresh = await unheld(slugs);
+        const ruled = tierRefusal(person, slugs) ? null : await addLine(person, [...fresh, ...slugs.filter((slug) => personApps().includes(canonicalToolkitSlug(slug)))]);
+        if (ruled) return ruled;
+        for (const slug of fresh) claimNew("app", slug);
+      }
       return this.connectRefusal(capability, slugs);
     },
 

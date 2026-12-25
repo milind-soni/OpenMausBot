@@ -477,7 +477,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     notifyWork(threadId: string, key: string, title: string) {
       const spot = spotOf(threadId), to = byKey(key);
       if (!spot?.group || !to || !postsIn(to, threadId) || deps.confined?.(threadId)) return;
-      inbox.deliver(key, { kind: "message", from: { name: spot.name }, origin: spot.origin(store.newestMessageId(threadId)), text: title, title, notify: "mention" });
+      inbox.deliver(key, { kind: "message", work: true, from: { name: spot.name }, origin: spot.origin(store.newestMessageId(threadId)), text: title, title, notify: "mention" });
     },
     threadChanged,
     /** A teammate by name or address who can see this room, for a piece of work that is theirs; or why not. */

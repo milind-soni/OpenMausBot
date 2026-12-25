@@ -22,7 +22,7 @@ const { setLocale } = await import("@/lib/i18n");
 const { setTeamPeople } = await import("@/state/team-people");
 
 const bot = (id: string, extra: Partial<Bot> = {}) => ({ id, name: id, threadId: `${id}-t`, messages: [], tasks: [], color: "teal", ...extra } as unknown as Bot);
-const bots = [bot("Scout"), bot("Payroll"), bot("Books")];
+const bots = [bot("Scout"), bot("Payroll"), bot("Books"), bot("Legal", { yourAccess: "view" })];
 const room = (extra: Partial<Group> = {}) => ({ id: "room", threadId: "main", name: "Launch week", memberIds: ["Scout", "Payroll"], defaultResponder: { kind: "mentions" }, bulletin: "", unread: false, createdAt: 1, messages: [], ...extra }) as Group;
 let host: HTMLDivElement, root: Root;
 const q = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -96,6 +96,17 @@ it("shows a member the group without anything they would be refused", async () =
   expect(q("#room-panel-title").textContent).toBe("Launch week");
   expect(q("[data-room-panel]").textContent).toContain("For the launch");
   expect([...q("[data-room-panel]").querySelectorAll("button")].map((one) => one.getAttribute("aria-label"))).toEqual(["Close settings"]);
+});
+it("gives whoever made the group everything an admin has, on the server's word", async () => {
+  await draw(room({ youManage: true }), false);
+  await edit("name", "Launch month", "Enter");
+  expect(store.dispatch).toHaveBeenCalledWith({ type: "patchGroup", groupId: "room", patch: { name: "Launch month" } });
+  expect(q("[data-edit=about], [data-group-more]")).not.toBeNull();
+  expect(q("[data-group-answers]")).not.toBeNull();
+  await press("[data-group-add]");
+  expect([...document.querySelectorAll<HTMLElement>("[data-bot-choice]")].map((one) => one.dataset.botChoice), "not a bot they may only look at").toEqual(["Books"]);
+  await draw(room({ youManage: true, name: "Everyone", defaultKind: "team" }), false);
+  expect(q("[data-edit], [data-group-add], [data-group-more], button[aria-label^='Remove']")).toBeNull();
 });
 it("keeps the team's own group as the server made it, even for an admin", async () => {
   await draw(room({ name: "Everyone", defaultKind: "team" }));

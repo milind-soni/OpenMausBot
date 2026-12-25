@@ -77,6 +77,24 @@ describe("who can use the bot", () => {
   });
 });
 
+describe("who else reads the conversation", () => {
+  const pill = () => q("[data-chathead-pill]")!.textContent;
+  const reading = (extra: Partial<Task>) => bot({ tasks: [{ threadId: "mine", title: "Mine", createdAt: 1, updatedAt: 2, ...extra } as Task] });
+
+  it("stands beside the name, and beside none that is the person's own or on a bot nobody shares", async () => {
+    await draw(reading({ private: true }));
+    expect(pill()).toBe("Prod triage");
+    await draw(reading({ sharedChat: true }), { own: false });
+    expect(pill()).toBe("Prod triageShared chat");
+    await draw(reading({ shared: true }), { own: false });
+    expect(pill()).toBe("Prod triageShared");
+    await draw(reading({ shared: true, sharedWith: { name: "Bob Chen", byYou: true } }), { own: false });
+    expect(pill()).toBe("Prod triageShared with Bob Chen");
+    await draw({ ...reading({ sharedChat: true }), ...NOBODY }, { own: false });
+    expect(pill()).toBe("Prod triage");
+  });
+});
+
 describe("the bot's screen", () => {
   it("can be watched only while a tool is using it and its panel is closed", async () => {
     await draw(bot());

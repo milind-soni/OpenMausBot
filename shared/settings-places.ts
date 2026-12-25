@@ -125,7 +125,7 @@ export const SETTINGS_PLACES = [
   {"id":"thread-tabs","path":"Settings → Features → Thread tabs","words":["tabs","threads"],"teamAdvanced":true},
   {"id":"team-layout","path":"Settings → Features → Simple team layout","words":["team layout","sidebar","earlier layout"],"only":"a team's or a self-hosted server's Settings, for admins"},
   {"id":"suggested-replies","path":"Settings → Features → Suggested replies","words":["suggestions","autocomplete","next reply","tab"]},
-  {"id":"promotions","path":"Settings → Features → Promotional messages","words":["ads","offers","upgrade messages","sponsor"]},
+  {"id":"promotions","path":"Settings → Features → Promotional messages","words":["ads","offers","upgrade messages","sponsor"],"teamAdvanced":true},
   {"id":"apps","path":"the Apps panel (Connect apps, at the bottom of the sidebar)","teamPath":"Apps (the round button beside the person's name, at the foot of the list)","words":["apps","gmail","slack","calendar","notion","connect app","integrations"]},
   {"id":"bot-settings","path":"a bot's own Settings (click the bot's name at the top of its chat)","teamPath":"a bot's own settings (click the bot's name at the top of its chat, then Bot settings)","words":["a bot's own settings","approvals","safety","routines","memory","bot's notifications"]},
   {"id":"shortcuts","path":"the keyboard shortcut list (the menu under the person's name → Keyboard shortcuts)","teamPath":"the keyboard shortcut list (the menu under the person's name → Help → Keyboard shortcuts)","words":["keyboard shortcuts","hotkeys","cheat sheet"]},

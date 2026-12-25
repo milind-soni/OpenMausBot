@@ -535,7 +535,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
         <div
           ref={transcriptRef}
           data-simple-rows={shell ? "" : undefined}
-          className={cn("glass-scroller-content chat-column relative flex w-full flex-col", shell ? "gap-5" : "gap-3")}
+          className="glass-scroller-content chat-column relative flex w-full flex-col gap-3 data-[simple-rows]:gap-5"
           style={{ paddingBottom: composerDock.pad }}
           role="log"
           aria-live="off"

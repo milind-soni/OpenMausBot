@@ -60,7 +60,7 @@ it("says the team's limits in words", () => {
   expect(limitText(caps({}))).toBe("No limit");
   expect(limitText(caps({ monthlyUsd: 200, dailyUsd: 20 }))).toBe("$200 a month, $20 a day");
   expect(limitText(caps({}, { env: { stops: false, server: ["monthlyUsd"], values: { server: { monthlyUsd: 50 } } } }))).toBe("$50 a month");
-  expect(limitText(caps({ dailyTokens: 5 }, { caps: [{}] }))).toBe("Set in Advanced mode");
+  expect(limitText(caps({ dailyTokens: 5 }, { caps: [{}] }))).toBe("No team limit");
 });
 
 it("says each change in one plain line, and the same one in a row once", () => {

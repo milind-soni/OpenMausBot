@@ -17,11 +17,10 @@ import { useMemoryDoc } from "../bot-panel/use-memory-doc";
 import { useModelSubject, type useSettingBodies } from "../bot-panel/use-setting-bodies";
 import { useBotApps } from "../bot-settings/useBotApps";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
-import { hasOlderConversations } from "./BotConversations";
-import { useConversationActions } from "./BotConversationActions";
 import { BotInlineText } from "./BotInlineText";
 import { homeRows, type BotPage, type BotReach } from "./BotPages";
 import { BotRow } from "./BotRow";
+import { hasOlderConversations } from "./conversations";
 
 export interface BotPageContext {
   bot: Bot;
@@ -64,10 +63,6 @@ function FilesRow({ bot, reach, onOpen }: RowProps) {
   return <BotRow data-bot-page="files" label={t("botPanel.library.files")} value={count || undefined} onClick={onOpen} />;
 }
 
-function ConversationRow({ bot, onOpen }: RowProps) {
-  return useConversationActions(bot).length > 0 ? <BotRow data-bot-page="conversation" label={t("botPanel.page.conversation")} onClick={onOpen} /> : null;
-}
-
 const ROWS: Partial<Record<BotPage, (props: RowProps) => ReactNode>> = {
   instructions: ({ bot, onOpen }) => <BotRow data-bot-page="instructions" label={t("botSettings.simple.instructions")} value={bot.soul?.trim() ? undefined : t("botPanel.appsNoneYet")} onClick={onOpen} />,
   memory: MemoryRow,
@@ -78,7 +73,6 @@ const ROWS: Partial<Record<BotPage, (props: RowProps) => ReactNode>> = {
   files: FilesRow,
   approvals: ({ bodies, onOpen }) => <BotRow data-bot-page="approvals" label={t("botPanel.page.approvals")} value={bodies.values.approval} onClick={onOpen} />,
   conversations: ({ bot, onOpen }) => (hasOlderConversations(bot) ? <BotRow data-bot-page="conversations" label={t("botPanel.conversations.title")} onClick={onOpen} /> : null),
-  conversation: ConversationRow,
   more: ({ onOpen }) => <BotRow data-bot-page="more" label={t("botPanel.page.more")} onClick={onOpen} />,
 };
 

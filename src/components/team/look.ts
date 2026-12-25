@@ -16,9 +16,15 @@ export const LIST_ROW = `flex h-[54px] w-full min-w-0 items-center gap-3 rounded
 export const ROW_NAME = "truncate text-[15px] leading-5 text-ink";
 export const ROW_LINE = "truncate text-[14px] leading-5 text-ink-tertiary";
 
+/** A row of a column beside the chat. */
+export const COLUMN_ROW = "flex min-h-11 w-full min-w-0 items-center gap-3 rounded-xl px-[9px] py-1.5 text-start text-[15px] leading-5 text-ink outline-none hover:bg-ink/[0.045] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus disabled:opacity-50";
+
 /** A page's column, and the quiet label over a group of its rows. */
 export const PAGE_COLUMN = "mx-auto w-full max-w-[640px] px-4";
 export const GROUP_LABEL = "px-[9px] text-[13px] leading-5 text-ink-secondary";
+
+/** A line where a chat's composer stands, for someone who can't write there now. */
+export const COMPOSER_LINE = "pointer-events-auto mx-4 mb-4 flex min-h-11 flex-wrap items-center gap-3 rounded-[22px] bg-card py-1 ps-4 pe-1 text-[15px] leading-5 text-ink-secondary";
 
 /** A text field, and the label over it. */
 export const FIELD = "h-9 w-full rounded-lg border border-ink/10 bg-app px-2.5 text-[15px] leading-5 text-ink placeholder:text-ink-tertiary focus:border-ink/30 focus:outline-none touch:h-11";

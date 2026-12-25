@@ -8,6 +8,7 @@ import type { AppState, Bot } from "@/state/store";
 const store = vi.hoisted(() => ({ api: vi.fn(), dispatch: vi.fn() }));
 vi.mock("../lazy-views", () => ({
   ShareSheet: ({ bot, onClose }: { bot: Bot; onClose: () => void }) => createElement("button", { "data-share": bot.id, onClick: onClose }),
+  ShareConversationSheet: ({ bot, threadId }: { bot: Bot; threadId: string }) => createElement("i", { "data-conversation": `${bot.id}/${threadId}` }),
   CreateGroupDialog: () => createElement("i", { "data-group": "" }),
 }));
 vi.mock("../ArchivedBotsPanel", () => ({ ArchivedBotsPanel: ({ bots }: { bots: Bot[] }) => createElement("i", { "data-archived": bots.map((bot) => bot.id).join() }) }));
@@ -46,6 +47,8 @@ it("shows the one dialog asked for, and none for a bot that is gone", async () =
   expect(host.innerHTML).toBe("");
   await act(async () => openTeamSheet({ kind: "share", botId: "gone" }));
   expect(host.innerHTML).toBe("");
+  await act(async () => openTeamSheet({ kind: "conversation", botId: "triage", threadId: "rollback" }));
+  expect(host.innerHTML).toBe('<i data-conversation="triage/rollback"></i>');
   await act(async () => openTeamSheet({ kind: "group" }));
   expect(host.querySelector("[data-group]")).not.toBeNull();
   await act(async () => openTeamSheet({ kind: "archived" }));

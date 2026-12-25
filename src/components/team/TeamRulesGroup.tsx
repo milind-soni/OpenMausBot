@@ -16,15 +16,13 @@ const RULES: ReadonlyArray<readonly [TeamRule, LocaleKey]> = [["makeBots", "team
 
 const SWITCH = "h-5 w-8 [&>span]:start-0.5 [&>span]:top-0.5 [&>span]:size-4 aria-checked:[&>span]:start-3.5 before:absolute before:-inset-x-2 before:-inset-y-3";
 
-/** What members may do, and what every bot of the team follows. */
-export function TeamRulesGroup() {
+/** What members may do on their own. */
+export function MemberRules() {
   const rules = useStoreSelector((state) => state.config?.teamRules, sameJson);
   const [mine, setMine] = useState<Partial<TeamRules>>({});
   const [failure, setFailure] = useState<Failure | null>(null);
-  const everyBot = useEveryBotRules();
-  const [writing, setWriting] = useState(false);
   useEffect(() => setMine({}), [rules]);
-  if (!rules && !everyBot) return null;
+  if (!rules) return null;
   const change = (rule: TeamRule, who: TeamRuleValue) => {
     setFailure(null);
     setMine((before) => ({ ...before, [rule]: who }));
@@ -33,18 +31,28 @@ export function TeamRulesGroup() {
       setFailure(failureOf(cause, t("share.failed"), () => change(rule, who)));
     });
   };
-  const firstLine = everyBot?.value.split("\n").find((line) => line.trim())?.trim();
   return (
     <PageGroup label={t("teamHome.rules")} data-team-part="rules">
-      {rules && RULES.map(([rule, name]) => {
+      {RULES.map(([rule, name]) => {
         const open = (mine[rule] ?? rules[rule]) === "everyone";
         return <PageRow key={rule} name={t(name)} data-team-rule={rule}
           end={<Switch checked={open} aria-label={t(name)} onClick={() => change(rule, open ? "admins" : "everyone")} className={SWITCH} />} />;
       })}
       <FailedLine failure={failure} className="my-2" />
-      {everyBot && <PageRow name={t("teamHome.everyBot")} line={firstLine} data-team-every-bot="" onPress={() => setWriting(true)} />}
-      {everyBot && writing && <EveryBotSheet rules={everyBot} onClose={() => setWriting(false)} />}
     </PageGroup>
+  );
+}
+
+/** What every bot of the team follows: its first line, and all of it to write. */
+export function EveryBotRow() {
+  const everyBot = useEveryBotRules();
+  const [writing, setWriting] = useState(false);
+  if (!everyBot) return null;
+  return (
+    <>
+      <PageRow name={t("teamHome.everyBot")} line={everyBot.value.split("\n").find((line) => line.trim())?.trim()} data-team-every-bot="" onPress={() => setWriting(true)} />
+      {writing && <EveryBotSheet rules={everyBot} onClose={() => setWriting(false)} />}
+    </>
   );
 }
 
