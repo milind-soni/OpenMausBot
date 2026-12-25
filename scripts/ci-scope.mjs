@@ -580,17 +580,17 @@ export function laneOf(event) {
   return "full";
 }
 
-// The slowest shard sets the run's length. Windows and macOS run only the e2e files that depend on their OS. A macOS
-// shard runs one file at a time: four took 24 minutes each on average in November 2026, and about one in eight hit
-// the 30-minute cap, so macOS runs five. The account runs five macOS jobs at a time; the full lane's other macOS jobs
-// (the smokes, browser identity and the browser driver) wait for a free one.
+// The slowest shard sets the run's length. Windows and macOS run only the e2e files that depend on their OS. The
+// account runs five macOS jobs at a time, so macOS runs five shards; the full lane's other macOS jobs (the smokes,
+// browser identity and the browser driver) wait for a free one.
 export const VITEST_SHARDS = { "macos-latest": 5, "ubuntu-latest": 8, "windows-latest": 8 };
 
 // Test files at once on each platform's runner (OMB_VITEST_WORKERS, vite.config.ts). A Linux shard mostly waits on real
 // servers and fake engines: its 4 vCPU sat 70% idle one file at a time, and four files take a third of the time. A
 // Windows shard one file at a time took 9 to 14 minutes (Nov 10 2026) and set the length of every run that has one;
-// its runner has 4 vCPU too, so it runs two files at once.
-export const VITEST_WORKERS = { "macos-latest": 1, "ubuntu-latest": 4, "windows-latest": 2 };
+// its runner has 4 vCPU too, so it runs two files at once. So does a macOS shard, on 3 vCPU: one at a time took 27
+// minutes, two take 19 (Dec 25 2026).
+export const VITEST_WORKERS = { "macos-latest": 2, "ubuntu-latest": 4, "windows-latest": 2 };
 const VITEST_WORKERS_LINUX = VITEST_WORKERS["ubuntu-latest"];
 
 // A pull request that runs Windows runs it on half the shards, four files at once like a Linux shard on the same
