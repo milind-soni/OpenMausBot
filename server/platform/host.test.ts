@@ -37,11 +37,14 @@ async function fixture(tenant?: string, keyMinter?: string) {
   manager.enable("bot", keyMinter);
   const installed = host.configure("bot", "enable", "admin", tenant);
   const token = installed.key!;
-  let started!: () => void;
+  let started!: () => void, waits = 0;
   const watching = new Promise<void>(resolve => { started = resolve; });
   const http = createServer((req, res) => {
     void host.door(req, res, new URL(req.url!, "http://localhost"));
-    if (req.url?.includes("wait=20")) started();
+    if (req.url?.includes("wait=20")) {
+      waits++;
+      started();
+    }
   });
   await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
   cleanup.push(async () => {
@@ -58,7 +61,7 @@ async function fixture(tenant?: string, keyMinter?: string) {
     const grant = await client.createSession({ ...scope, permissions, ttlSeconds: 30 });
     return { grant, user: createSessionClient({ endpoint, token: grant.token, tenant }) };
   }
-  return { endpoint, token, client, session, watching, get host() { return host; }, get manager() { return manager; }, dispatch, inspect,
+  return { endpoint, token, client, session, watching, waits: () => waits, get host() { return host; }, get manager() { return manager; }, dispatch, inspect,
     installed, worker, home, file,
     proposal: { ...scope, action, expiresAt: clock + 86_400_000 },
     async restore(key: string, archive: string) {
@@ -178,6 +181,19 @@ it("wakes a waiting subscriber on a committed change and rechecks revocation", a
   await second.watching;
   await second.client.revokeSession(grant.id);
   await expect(pending).rejects.toMatchObject({ status: 401 });
+});
+
+it("tells who waits that the server stops, not that their key is wrong", async () => {
+  const f = await fixture("north");
+  const { cursor } = await f.worker.work();
+  const { user } = await f.session();
+  const waiting = [f.client.events(0, { wait: 20 }), user.events(0, { wait: 20 }), f.worker.work({ after: cursor, wait: 20 })]
+    .map(request => request.catch((error: unknown) => error));
+  await vi.waitFor(() => expect(f.waits()).toBe(3), { interval: 5 });
+  f.host.close();
+  for (const answer of [...await Promise.all(waiting), await f.client.list().catch((error: unknown) => error)]) {
+    expect(answer).toMatchObject({ status: 503, code: "unavailable" });
+  }
 });
 
 it.each([
