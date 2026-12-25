@@ -1,0 +1,61 @@
+// A server's start takes longer than most tests that need one, so the tests of a file that change no setting of the
+// server take turns on one. Each makes its own bots and rooms, which are deleted when it ends: the next test finds the
+// team as a new server has it.
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll } from "vitest";
+
+import type { VerificationServer } from "../../scripts/control-omb.ts";
+import { request } from "../../scripts/mcp-server.ts";
+
+/** What a test gets of the server it runs on, whether shared or its own. */
+export interface ServerTurn {
+  session: VerificationServer;
+  /** A folder of the test's own, for its gate files. */
+  dir: string;
+  /** False for what an earlier test's bots left, or still write, in the server's stores and the fake engine's evidence. */
+  own(row: { botId: string }): boolean;
+}
+
+const turnOn = (session: VerificationServer, earlier: ReadonlySet<string>): ServerTurn =>
+  ({ session, dir: mkdtempSync(join(session.info.dataDir, "test-")), own: (row) => !earlier.has(row.botId) });
+
+/** For a test that needs an environment or a server setting of its own. */
+export async function onOwnServer(launch: () => Promise<VerificationServer>, test: (turn: ServerTurn) => Promise<void>): Promise<void> {
+  const session = await launch();
+  try { await test(turnOn(session, new Set())); } finally { await session.close(); }
+}
+
+/** Returns the function that runs one test on the file's shared server, started by the first of them. */
+export function sharedServer(launch: () => Promise<VerificationServer>): (test: (turn: ServerTurn) => Promise<void>) => Promise<void> {
+  const team = async (session: VerificationServer) => await request("/api/bots?messages=0", {}, session.info.url) as
+    { bots: Array<{ id: string }>; groups: Array<{ id: string }> };
+  const start = async () => {
+    const session = await launch();
+    return { session, starter: (await team(session)).bots.map((bot) => bot.id), earlier: new Set<string>() };
+  };
+  let server: ReturnType<typeof start> | undefined;
+  const close = async () => {
+    const last = server;
+    server = undefined;
+    await last?.then(({ session }) => session.close(), () => {});
+  };
+  afterAll(close);
+  return async (test) => {
+    try {
+      const { session, starter, earlier } = await (server ??= start());
+      await test(turnOn(session, earlier));
+      const { bots, groups } = await team(session);
+      const remove = (path: string) => request(path, { method: "DELETE" }, session.info.url);
+      for (const room of groups) await remove(`/api/groups/${room.id}`);
+      for (const bot of bots) {
+        earlier.add(bot.id);
+        if (!starter.includes(bot.id)) await remove(`/api/bots/${bot.id}`);
+      }
+    } catch (error) {
+      // What a failed test left behind must not fail the next one, nor its own retry.
+      await close();
+      throw error;
+    }
+  };
+}
