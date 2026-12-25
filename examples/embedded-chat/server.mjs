@@ -2,7 +2,7 @@
 //
 // The browser talks only to this server. The bot's keys and the short session made from them stay here, because a MausBot
 // server takes calls from backends, not from web pages, and a token that never leaves cannot leak from a page.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createSessionClient, createTenantRouter, MausBotError } from "@mausbot/sdk";
@@ -21,28 +21,52 @@ if (product.standIn && !LOCAL.includes(HOST)) {
   stop(`Not starting on ${HOST}: your-product.mjs still has the stand-in sign-in, which lets anyone in as anyone. Replace it first.`);
 }
 
-// The file `openmausbot platform provision` wrote. In production read these four values from your secret manager. The
-// file's workerKey and monitorKey have other jobs and are not needed here.
-let bot;
-try {
-  const { id, tenant, endpoint, key } = JSON.parse(readFileSync(process.argv[2] ?? "north-sales.json", "utf8"));
-  if (!id || !tenant || !endpoint || !key) throw new Error("it needs id, tenant, endpoint and key");
-  bot = { installation: id, tenant, endpoint, token: key };
-} catch (error) {
-  stop(`Could not read the keys file (${error.code ?? error.message}). Use: node server.mjs north-sales.json`);
+// One bot per customer, by the customer's tenant: each file is one that `openmausbot platform provision` wrote. In
+// production read these four values from your secret manager. The workerKey and monitorKey in it are not needed here.
+const directory = new Map();
+for (const file of process.argv.length > 2 ? process.argv.slice(2) : ["north-sales.json"]) {
+  try {
+    const { id, tenant, endpoint, key } = JSON.parse(readFileSync(file, "utf8"));
+    if (!id || !tenant || !endpoint || !key) throw new Error("it needs id, tenant, endpoint and key");
+    if (directory.has(tenant)) throw new Error(`another file is for the tenant ${tenant} too, and this example uses one bot for each`);
+    directory.set(tenant, { installation: id, tenant, endpoint, token: key });
+  } catch (error) {
+    // The words of a JSON error quote the file, and it holds keys.
+    stop(`Could not use the keys file ${file} (${error instanceof SyntaxError ? "it is not JSON" : error.code ?? error.message}). Use: node server.mjs north-sales.json`);
+  }
 }
-
-// One customer here. With more, look up each customer's bot by its tenant id, and take the tenant from the signed-in user.
-const directory = new Map([[bot.tenant, bot]]);
 const backendFor = createTenantRouter(async (tenant) => directory.get(tenant));
 
-// One conversation per user and record. KEEP THESE IN YOUR DATABASE: here they last until this server stops. The bot's
-// server gives you each reply again, but never the question your user typed.
+/** The signed-in user, or undefined. Whatever your product answers, only a user with an id and a tenant is let in. */
+async function signedIn(req) {
+  const user = await product.signedInUser(req);
+  if (text(user?.id) && text(user?.tenant)) return user;
+  if (user) console.error("signedInUser answered without `id` and `tenant` as text, so this request counts as signed out.");
+}
+
+/** Tells the page when someone else signed in. Two customers can each have a user 7, so the id alone does not. */
+const identity = (user) => `${user.tenant}/${user.id}`;
+
+// One conversation per customer, user and record. KEEP THESE IN YOUR DATABASE: here they last until this server stops.
+// The bot's server gives you each reply again, but never the question your user typed.
 const conversations = new Map();
 
+/** What the bot's server takes as the id of a user or a record. */
+const ID = /^[A-Za-z0-9_][A-Za-z0-9_.:@/-]{0,127}$/;
+
 function conversationFor(user, record) {
-  const key = JSON.stringify([user.id, record.id]);
-  if (!conversations.has(key)) conversations.set(key, { tenant: bot.tenant, subject: user.id, resource: record.id, turns: [], cursor: 0 });
+  const { tenant, id: subject } = user, { id: resource } = record;
+  if (!directory.has(tenant)) {
+    throw refusal(500, "not_set_up", `There is no keys file for the tenant "${tenant}", only for ${[...directory.keys()].join(", ")}. Correct the user's tenant, or start with that customer's keys file too.`);
+  }
+  for (const [whose, id] of [["user", subject], ["record", resource]]) {
+    if (typeof id !== "string" || !ID.test(id)) {
+      throw refusal(500, "not_set_up", `The bot's server does not take this ${whose}'s id. It has to be text of up to 128 letters, digits and _ . : @ / - and to start with a letter, a digit or _. Use the id from your database.`);
+    }
+  }
+  // Without the tenant, user 7 of one customer would read what user 7 of another one wrote.
+  const key = JSON.stringify([tenant, subject, resource]);
+  if (!conversations.has(key)) conversations.set(key, { tenant, subject, resource, turns: [], cursor: 0 });
   return conversations.get(key);
 }
 
@@ -77,9 +101,10 @@ const STATUS = { starting: "working", running: "working", operator_required: "wa
 function update(conversation, turn, run) {
   const wasOpen = isOpen(turn);
   turn.runId = run.id;
-  turn.status = STATUS[run.status] ?? "failed";
+  // "busy" is the one cause a session may read: the question waited for a free place, in vain, and never reached the bot.
+  turn.status = STATUS[run.status] ?? (run.failure === "busy" ? "busy" : "failed");
   if (run.kind === "message" && run.reply !== undefined) turn.reply = run.reply;
-  if (wasOpen && turn.status === "failed") void logFailure(conversation, run.id);
+  if (wasOpen && ["busy", "failed"].includes(turn.status)) void logFailure(conversation, run.id);
 }
 
 /** Your user sees that it failed; your team sees why. Only the bot's key may read the cause, a session may not. */
@@ -88,19 +113,22 @@ async function logFailure({ tenant }, runId) {
   console.error(`The bot could not answer (run ${runId}): ${cause ?? "see the bot server's log"}`);
 }
 
-/** Never print the error itself: a network error can carry the request. */
+/** Says why a call failed, but never prints the error itself: it can carry the request, with the key in its headers. */
 function report(error) {
-  console.error(`The bot's server did not take a call: ${error instanceof MausBotError ? error.message : error.cause?.code ?? error.name}`);
+  const why = error instanceof MausBotError ? error.message : error.cause?.code ?? (/bearer/i.test(error.message) ? "the key has a character that cannot be sent" : error.message);
+  console.error(`The bot's server did not take a call: ${why}`);
 }
 
-/** Sends a turn, or sends it again after an unclear answer. The key makes the second send return the first one's run. */
+/** Sends a turn, or sends it again. As long as no run is known the key stays the same, so a question that did arrive
+ * cannot run twice. A turn that has a run waited in vain: its key would only bring that run back, so it gets a new one. */
 async function deliver(conversation, turn) {
+  if (turn.runId) Object.assign(turn, { runId: undefined, key: randomUUID() });
   turn.status = "sending";
-  const send = () => asUser(conversation, (client) => client.send(turn.body, { idempotencyKey: turn.id }));
+  const send = () => asUser(conversation, (client) => client.send(turn.body, { idempotencyKey: turn.key }));
   try {
     const run = await send().catch((error) => {
-      // The conversation moved on without us, for example an admin deleted it: start a new one.
-      if (error.code !== "not_latest" || !turn.body.parentId) throw error;
+      // The last answer cannot be continued: a later question failed, or the conversation is gone. Start a new one.
+      if (!turn.body.parentId || (error.code !== "not_latest" && error.status !== 404)) throw error;
       delete turn.body.parentId;
       return send();
     });
@@ -126,9 +154,10 @@ async function waitForNews(conversation, turn, signal) {
 
 /** What the page may know. `fresh` marks where the bot started over and no longer knows what was said above. */
 function shown(user, { turns }) {
+  const startsOver = ({ body }, index) => !body.parentId && turns.slice(0, index).some(({ status }) => ["answered", "failed"].includes(status));
   return {
-    user: user.id,
-    turns: turns.map(({ id, question, status, reply, body }, index) => ({ id, question, status, reply, fresh: index > 0 && !body.parentId })),
+    user: identity(user),
+    turns: turns.map((turn, index) => ({ id: turn.id, question: turn.question, status: turn.status, reply: turn.reply, fresh: startsOver(turn, index) })),
   };
 }
 
@@ -149,7 +178,11 @@ async function readJson(req) {
   }
 }
 
-const refusal = (status, code) => Object.assign(new Error(code), { refusal: { status, code } });
+/** A browser can send anything. What is not text counts as empty, so no object from outside gets into your queries. */
+const text = (value) => (typeof value === "string" ? value.trim() : "");
+
+/** An answer other than 200. The page gets the code, and `why` goes to this server's output. */
+const refusal = (status, code, why) => Object.assign(new Error(code), { refusal: { status, code, why } });
 
 function send(res, status, body) {
   res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
@@ -163,9 +196,13 @@ function sendPage(res) {
   }).end(readFileSync(new URL("index.html", import.meta.url), "utf8").replaceAll("NONCE", nonce));
 }
 
-/** With the stand-in in place, a tunnel or a proxy must not open it to others either. */
+const PROXY_HEADERS = ["forwarded", "via", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "cf-connecting-ip"];
+
+/** Refuses what most proxies and tunnels pass on, because the stand-in lets anyone in. One that adds nothing to a request
+ * cannot be told from a browser on this computer, so put none in front of this server while the stand-in is here. */
 function fromThisComputer(req) {
-  if (req.headers.forwarded || req.headers["x-forwarded-for"] || req.headers["x-forwarded-host"]) return false;
+  // No browser speaks HTTP/1.0, but nginx does unless it is told otherwise.
+  if (req.httpVersion === "1.0" || PROXY_HEADERS.some((name) => name in req.headers)) return false;
   return LOCAL.includes((req.headers.host ?? "").replace(/:\d+$/, ""));
 }
 
@@ -179,22 +216,26 @@ async function answer(req, res) {
   // Only the page itself is ever served, never a file by its name: the keys file may be in this folder.
   if (route === "GET /") return sendPage(res);
   if (product.standIn && route === "POST /api/sign-in") {
-    if (!product.signIn(res, (await readJson(req)).person)) throw refusal(400, "unknown_person");
+    if (!await product.signIn(res, text((await readJson(req)).person))) throw refusal(400, "unknown_person");
     return send(res, 200, {});
   }
 
-  const user = product.signedInUser(req);
+  // `await` on everything your product answers: a promise that is not waited for looks like a user, and lets anyone in.
+  const user = await signedIn(req);
   if (route === "GET /api/me") {
-    return send(res, 200, { user: user && { id: user.id, name: user.name, records: product.recordsFor(user) }, people: product.standIn ? product.people : [] });
+    return send(res, 200, {
+      user: user && { id: identity(user), name: user.name, records: await product.recordsFor(user) },
+      people: product.standIn ? product.people : [], signInPage: product.signInPage,
+    });
   }
   if (!user) throw refusal(401, "signed_out");
 
   if (route === "POST /api/sign-out") {
     await readJson(req);
-    product.signOut(req, res);
+    await product.signOut(req, res);
     for (const conversation of conversations.values()) {
-      const { session, tenant } = conversation;
-      if (conversation.subject !== user.id || !session) continue;
+      const { session, tenant, subject } = conversation;
+      if (tenant !== user.tenant || subject !== user.id || !session) continue;
       conversation.session = undefined;
       void Promise.all([backendFor(tenant), session]).then(([backend, { id }]) => backend.revokeSession(id)).catch(report);
     }
@@ -202,7 +243,7 @@ async function answer(req, res) {
   }
 
   if (route === "GET /api/chat") {
-    const chosen = product.recordFor(user, url.searchParams.get("record"));
+    const chosen = await product.recordFor(user, text(url.searchParams.get("record")));
     if (!chosen) throw refusal(404, "no_such_record");
     const conversation = conversationFor(user, chosen);
     const open = conversation.turns.find(isOpen);
@@ -224,24 +265,23 @@ async function answer(req, res) {
 
   if (route === "POST /api/chat") {
     const input = await readJson(req);
-    const chosen = product.recordFor(user, input.record);
+    const chosen = await product.recordFor(user, text(input.record));
     if (!chosen) throw refusal(404, "no_such_record");
-    const question = typeof input.question === "string" ? input.question.trim() : "";
-    if (!question || question.length > 4000 || !/^[\w-]{8,64}$/.test(input.id)) throw refusal(400, "invalid_question");
+    const id = text(input.id), question = text(input.question);
+    if (!question || question.length > 4000 || !/^[\w-]{8,64}$/.test(id)) throw refusal(400, "invalid_question");
+    const message = await product.promptFor(user, chosen, question);
+    // No `await` from here until the turn is stored, or two questions sent at once would both start.
     const conversation = conversationFor(user, chosen);
-    let turn = conversation.turns.find((entry) => entry.id === input.id);
+    let turn = conversation.turns.find((entry) => entry.id === id);
     if (turn && turn.question !== question) throw refusal(409, "id_already_used");
-    // One question at a time: the bot continues from its last answer.
+    // One question at a time, because the bot continues from its last answer.
     if (conversation.turns.some((entry) => entry !== turn && isOpen(entry))) throw refusal(409, "still_answering");
     if (!turn) {
-      const last = conversation.turns.at(-1);
-      const body = { message: product.promptFor(user, chosen, question) };
-      // Only an answered turn can be continued. After a failure the bot starts over.
-      if (last?.status === "answered") body.parentId = last.runId;
-      turn = { id: input.id, question, body };
+      const parentId = conversation.turns.findLast(({ status }) => status === "answered")?.runId;
+      turn = { id, key: id, question, body: { message, parentId }, status: "not_sent" };
       conversation.turns.push(turn);
     }
-    if (!turn.runId && turn.status !== "sending") await deliver(conversation, turn);
+    if (["busy", "not_sent"].includes(turn.status)) await deliver(conversation, turn);
     return send(res, 200, shown(user, conversation));
   }
 
@@ -250,13 +290,15 @@ async function answer(req, res) {
 
 const server = createServer((req, res) => {
   answer(req, res).catch((error) => {
-    if (!error.refusal) console.error(error.name);
+    // The stack and not the error, which would also print all that hangs on it, such as a request with its headers.
+    const { status, code, why } = error?.refusal ?? { status: 500, code: "internal", why: error?.stack ?? String(error) };
+    if (why) console.error(why);
     if (res.headersSent) return res.destroy();
-    send(res, error.refusal?.status ?? 500, { error: error.refusal?.code ?? "internal" });
+    send(res, status, { error: code });
   });
 });
 server.on("error", (error) => stop(`Could not listen on ${HOST}:${PORT} (${error.code}). Set PORT to another one.`));
 server.listen(PORT, HOST, () => {
   console.log(`Open http://${HOST.includes(":") ? `[${HOST}]` : HOST}:${server.address().port}`);
-  backendFor(bot.tenant).then(() => console.log(`The bot of tenant ${bot.tenant} accepts these keys.`), report);
+  for (const tenant of directory.keys()) backendFor(tenant).then(() => console.log(`The bot of tenant ${tenant} accepts these keys.`), report);
 });

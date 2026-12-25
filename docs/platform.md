@@ -74,7 +74,7 @@ For a local build, run `npm pack ./packages/mausbot-sdk` from the checkout and i
 
 ## Add chat to a record
 
-The [chat example](../examples/embedded-chat/README.md) is a small server and one page. It handles sign-in, reloads, expired sessions and failures. The calls it makes are these:
+The [chat example](../examples/embedded-chat/README.md) is a small server and one page. It handles sign-in, reloads, expired sessions and failures. The calls it makes are these. Save them as `chat.mjs` beside the keys file and run `node chat.mjs`:
 
 ```ts
 import { randomUUID } from "node:crypto"

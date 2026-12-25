@@ -4,5 +4,5 @@
   "type": "module",
   "engines": { "node": ">=22" },
   "scripts": { "start": "node server.mjs north-sales.json" },
-  "dependencies": { "@mausbot/sdk": "^0.2.0-rc.3" }
+  "dependencies": { "@mausbot/sdk": "0.2.0-rc.3" }
 }

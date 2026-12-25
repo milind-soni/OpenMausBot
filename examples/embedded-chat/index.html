@@ -21,7 +21,8 @@
   button, select, textarea { font: inherit; color: inherit; }
   button { cursor: pointer; border: 1px solid var(--edge); border-radius: 8px; background: var(--card); padding: 7px 14px; }
   button.main { background: var(--main); border-color: var(--main); color: #fff; }
-  button:disabled { opacity: .5; cursor: default; }
+  button[aria-disabled="true"] { opacity: .5; cursor: default; }
+  a { color: var(--focus); }
   :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   #stand-in { margin: 0; padding: 8px 20px; background: var(--notice); color: var(--notice-text); font-size: 13px; }
   header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: var(--card); border-bottom: 1px solid var(--line); }
@@ -57,7 +58,7 @@
 </header>
 
 <section id="sign-in" hidden>
-  <h1>Who are you?</h1>
+  <h1 id="sign-in-title">Who are you?</h1>
   <div id="people"></div>
 </section>
 
@@ -80,16 +81,17 @@
 const $ = (id) => document.getElementById(id);
 const PROBLEMS = {
   failed: "The assistant could not answer.",
-  busy: "The assistant is busy. Wait a minute, then try again.",
-  not_sent: "The assistant could not be reached.",
+  busy: "The assistant is busy. Please try again in a moment.",
+  not_sent: "Your question could not be sent.",
 };
 const OPEN = ["sending", "working", "waiting_for_staff"];
 
 let me;
 let record;
 let turns = [];
-let reaching = true;
+let notice = "";
 let page = new AbortController();
+const drafts = new Map();
 
 async function call(path, body) {
   const { signal } = page;
@@ -101,47 +103,64 @@ async function call(path, body) {
   return answer.json();
 }
 
-function line(kind, text) {
-  const p = document.createElement("p");
-  p.className = kind;
-  // textContent, never innerHTML: a reply is text from a model.
-  p.textContent = text;
-  return p;
+const answering = () => OPEN.includes(turns.at(-1)?.status);
+
+const again = document.createElement("button");
+again.textContent = "Try again";
+again.onclick = () => {
+  const { id, question, status } = turns.at(-1);
+  // This button is about to go. The keyboard stays in the conversation instead of starting over at the top of the page.
+  $("turns").focus({ preventScroll: true });
+  // A question the bot failed on is asked anew. One it never got, or may not have got, keeps its place and its id.
+  ask(question, status === "failed" ? undefined : id);
+};
+
+/** What the conversation shows, a line each: whose turn, what kind of line and its text. */
+function lines() {
+  const out = turns.flatMap(({ id, question, status, reply, fresh }) => [
+    ...(fresh ? [[id, "fresh", "New conversation. The assistant no longer knows what was said above."]] : []),
+    [id, "question", question],
+    status === "answered" ? [id, "reply", reply || "The assistant finished without a written answer."]
+      : status === "waiting_for_staff" ? [id, "note", "Waiting for someone on our team."]
+      : OPEN.includes(status) ? [id, "note", "Thinking…"]
+      : [id, "problem", PROBLEMS[status] ?? PROBLEMS.failed],
+  ]);
+  if (notice) out.push(["", "note", notice]);
+  else if (!turns.length) out.push(["", "note", "Ask a question about this enquiry. Only you see this conversation."]);
+  return out;
 }
 
+/** Touches only the lines that changed: a screen reader then reads out what is new and nothing twice, and text that
+ * someone has selected stays selected. */
 function show() {
-  const last = turns.at(-1);
-  const lines = turns.flatMap((turn) => {
-    const out = [];
-    if (turn.fresh) out.push(line("fresh", "New conversation. The assistant no longer knows what was said above."));
-    out.push(line("question", turn.question));
-    if (turn.status === "answered") out.push(line("reply", turn.reply || "The assistant finished without a written answer."));
-    else if (turn.status === "waiting_for_staff") out.push(line("note", "Waiting for someone on our team."));
-    else if (OPEN.includes(turn.status)) out.push(line("note", "Thinking…"));
-    else {
-      const problem = line("problem", PROBLEMS[turn.status] ?? PROBLEMS.failed);
-      if (turn === last) {
-        const again = document.createElement("button");
-        again.textContent = "Try again";
-        // A question that failed is asked anew. One that may not have arrived keeps its id, so it cannot run twice.
-        again.onclick = () => ask(turn.question, turn.status === "failed" ? undefined : turn.id);
-        problem.append(again);
-      }
-      out.push(problem);
-    }
-    return out;
+  const box = $("turns"), wanted = lines();
+  wanted.forEach((line, index) => {
+    const key = line.join(" "), [, kind, text] = line, there = box.children[index];
+    if (there?.key === key) return;
+    const p = document.createElement("p");
+    // textContent, never innerHTML: a reply is text from a model.
+    Object.assign(p, { key, className: kind, textContent: text });
+    box.insertBefore(p, there ?? null);
   });
-  if (!turns.length) lines.push(line("note", "Ask a question about this enquiry. Only you see this conversation."));
-  if (!reaching) lines.push(line("note", "Connection lost. Trying again…"));
-  $("turns").replaceChildren(...lines);
-  $("turns").scrollTop = $("turns").scrollHeight;
-  $("send").disabled = !!last && OPEN.includes(last.status);
+  while (box.childElementCount > wanted.length) box.lastElementChild.remove();
+  const last = box.lastElementChild;
+  if (last.className !== "problem") again.remove();
+  else if (again.parentElement !== last) last.append(again);
+  $("send").setAttribute("aria-disabled", answering());
+  followEnd();
+}
+
+// Follows the conversation as it grows, but not while someone has scrolled up to read.
+let atEnd = true;
+$("turns").onscroll = () => { atEnd = $("turns").scrollHeight - $("turns").scrollTop - $("turns").clientHeight < 40; };
+function followEnd() {
+  if (atEnd) $("turns").scrollTop = $("turns").scrollHeight;
 }
 
 function take(answer) {
   // Someone else signed in from another tab.
   if (answer.user !== me.id) return location.reload();
-  reaching = true;
+  notice = "";
   turns = answer.turns;
   show();
 }
@@ -149,14 +168,14 @@ function take(answer) {
 /** Asks for news until the last turn is settled. Runs after a reload too, so an answer is never lost. */
 async function follow() {
   const mine = page;
-  while (!mine.signal.aborted && turns.length && OPEN.includes(turns.at(-1).status)) {
+  while (!mine.signal.aborted && answering()) {
     await new Promise((resolve) => setTimeout(resolve, 500));
     try {
       const answer = await call(`/api/chat?wait=1&record=${encodeURIComponent(record.id)}`);
       if (!mine.signal.aborted) take(answer);
     } catch {
       if (mine.signal.aborted) return;
-      reaching = false;
+      notice = "Connection lost. Trying again…";
       show();
       await new Promise((resolve) => setTimeout(resolve, 3000));
     }
@@ -167,6 +186,7 @@ async function ask(question, id = crypto.randomUUID()) {
   const mine = page;
   const others = turns.filter((turn) => turn.id !== id);
   turns = [...others, { id, question, status: "sending" }];
+  atEnd = true;
   show();
   try {
     const answer = await call("/api/chat", { record: record.id, id, question });
@@ -183,32 +203,43 @@ async function ask(question, id = crypto.randomUUID()) {
 async function open(id) {
   page.abort();
   const mine = page = new AbortController();
+  // A question someone has begun to write stays with its record.
+  if (record) drafts.set(record.id, $("question").value);
   record = me.records.find((entry) => entry.id === id) ?? me.records[0];
+  $("question").value = drafts.get(record.id) ?? "";
   history.replaceState(null, "", `#${record.id}`);
   $("record").value = record.id;
   $("facts").replaceChildren(...record.facts.map((fact) => Object.assign(document.createElement("li"), { textContent: fact })));
   turns = [];
+  notice = "";
+  atEnd = true;
+  $("turns").replaceChildren();
+  $("ask").hidden = false;
   while (!mine.signal.aborted) {
     try {
       const answer = await call(`/api/chat?record=${encodeURIComponent(record.id)}`);
       if (mine.signal.aborted) return;
       take(answer);
       return follow();
-    } catch {
+    } catch (error) {
       if (mine.signal.aborted) return;
-      reaching = false;
+      // The server's output says what to put right.
+      const notSetUp = error.message === "not_set_up";
+      notice = notSetUp ? "The assistant is not set up for you yet." : "Connection lost. Trying again…";
+      $("ask").hidden = notSetUp;
       show();
+      if (notSetUp) return;
       await new Promise((resolve) => setTimeout(resolve, 3000));
     }
   }
 }
 
 // Keeps the newest line in view when a phone turns or shows its keyboard.
-addEventListener("resize", () => { $("turns").scrollTop = $("turns").scrollHeight; });
+addEventListener("resize", followEnd);
 $("ask").onsubmit = (event) => {
   event.preventDefault();
   const question = $("question").value.trim();
-  if (!question || $("send").disabled) return;
+  if (!question || answering()) return;
   $("question").value = "";
   ask(question);
 };
@@ -225,7 +256,7 @@ $("sign-out").onclick = async () => {
   location.replace("/");
 };
 
-const { user, people } = await call("/api/me");
+const { user, people, signInPage } = await call("/api/me");
 $("stand-in").hidden = !people.length;
 if (user) {
   me = user;
@@ -236,7 +267,11 @@ if (user) {
   open(location.hash.slice(1));
 } else {
   $("sign-in").hidden = false;
-  $("people").replaceChildren(...people.map(({ id, name }) => {
+  if (!people.length) {
+    $("sign-in-title").textContent = "You are signed out";
+    $("people").append(Object.assign(document.createElement("a"), { href: signInPage, textContent: "Sign in" }));
+  }
+  $("people").append(...people.map(({ id, name }) => {
     const button = document.createElement("button");
     button.textContent = `Continue as ${name}`;
     button.onclick = async () => {

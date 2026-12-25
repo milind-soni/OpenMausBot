@@ -2,11 +2,11 @@
 // the page's. A relay between the two can lose an answer and shows which sessions the example opened.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { transformSync } from "esbuild";
 import { afterEach, expect, it } from "vitest";
 import { launchVerificationServer } from "../scripts/control-omb.ts";
@@ -36,14 +36,23 @@ function installExample(): string {
   return dir;
 }
 
-function start(dir: string, keysFile: string, env: Record<string, string> = {}) {
-  const child: ChildProcess = spawn(process.execPath, ["server.mjs", keysFile], {
-    cwd: dir, env: { ...process.env, HOST: "", PORT: "0", ...env }, stdio: ["ignore", "pipe", "pipe"],
-  });
+function listenTo(child: ChildProcess) {
   const said = { text: "" };
   for (const stream of [child.stdout!, child.stderr!]) stream.on("data", (chunk) => { said.text += chunk; });
+  return said;
+}
+
+function start(dir: string, keysFiles: string[], env: Record<string, string> = {}) {
+  const child: ChildProcess = spawn(process.execPath, ["server.mjs", ...keysFiles], {
+    cwd: dir, env: { ...process.env, HOST: "", PORT: "0", ...env }, stdio: ["ignore", "pipe", "pipe"],
+  });
+  const said = listenTo(child);
   cleanups.push(() => waitForExit(child, { signal: "SIGTERM" }));
-  return { child, said };
+  const address = async () => {
+    await expect.poll(() => said.text, poll).toContain("Open http");
+    return /http:\/\/127\.0\.0\.1:\d+/.exec(said.text)![0];
+  };
+  return { child, said, address };
 }
 
 /** The AI provider: repeats what it was asked, holds its answer while `hold` is set and refuses the key while `refuse` is. */
@@ -108,9 +117,9 @@ it("answers each user from their own session, survives expiry, a reload, a lost 
   const between = await relay(new URL(keys.endpoint).origin);
   writeFileSync(keysFile, JSON.stringify({ ...keys, endpoint: between.url + new URL(keys.endpoint).pathname }));
 
-  const { said } = start(dir, keysFile);
+  const { said, address } = start(dir, [keysFile]);
   await expect.poll(() => said.text, poll).toContain("accepts these keys");
-  const url = /http:\/\/127\.0\.0\.1:\d+/.exec(said.text)![0];
+  const url = await address();
 
   let received = "";
   const browser = () => {
@@ -166,7 +175,7 @@ it("answers each user from their own session, survives expiry, a reload, a lost 
   expect(runs.filter((run) => run.kind === "message" && run.parentId)).toHaveLength(1);
 
   // Ben may open the same record: he sees nothing of Asha's, whether through the example or with his own session.
-  expect((await ben(chat)).body).toEqual({ user: "user-ben", turns: [] });
+  expect((await ben(chat)).body).toMatchObject({ turns: [] });
   expect((await ben("/api/chat?record=enquiry-42")).status).toBe(404);
   await send(ben, "My own question", first);
   expect((await settled(ben)).reply).toContain("My own question");
@@ -208,25 +217,290 @@ it("downloads every file it needs", () => {
   expect(listed("README.md", /for f in ([^;]+); do/)).toEqual(needed);
 });
 
+/** A product of the buyer's own in place of your-product.mjs. The header `x-user` stands for its session cookie, and with
+ * `slow` it answers later, as one that asks a database does. */
+const ownProduct = (slow: boolean) => `
+const users = {
+  "north 7": { id: "7", tenant: "north", name: "Nora" }, "south 7": { id: "7", tenant: "south", name: "Sam" },
+  "west 7": { id: "7", tenant: "west", name: "Wim" }, "plus": { id: "asha+work@example.com", tenant: "north", name: "Asha" },
+  "null": null, "true": true, "text": "north 7", "nothing in it": {}, "no tenant": { id: "7" }, "number": { id: 7, tenant: "north" }, "blank": { id: " ", tenant: "north" },
+};
+const record = { id: "41", title: "Enquiry 41", facts: ["Budget: 18,000"] };
+const answer = (value) => ${slow} ? new Promise((done) => setTimeout(done, 10, value)) : value;
+export const signInPage = "https://product.example/sign-in";
+export const signedInUser = ({ headers }) => headers["x-user"] === "broken" ? answer().then(() => { throw new Error("the database is away"); }) : answer(users[headers["x-user"]]);
+export const signOut = async (req, res) => { await answer(); res.setHeader("set-cookie", "own=; Max-Age=0"); };
+export const recordFor = (user, id) => answer(id === record.id ? record : undefined);
+export const recordsFor = () => answer([record]);
+export const promptFor = (user, { facts }, question) => answer(facts.join() + " " + question);
+`;
+
+/** The bot's server as far as those tests need one, with a bot for every tenant. `run` is how a question goes, `refuse`
+ * turns questions away, and a call that waits for changes is answered when the test calls `wake`. */
+async function standInPlatform() {
+  const state = { calls: [] as Array<{ call: string; key: unknown; parentId?: string }>, run: { status: "running" } as Record<string, string>, refuse: false, wake() {} };
+  let runs = 0;
+  const url = await listen(createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const tenant = String(req.headers["x-omb-tenant"]), path = req.url!.replace("/hooks/platform/v1/bot", "").replace(/\?.*/, "");
+    state.calls.push({ call: `${tenant} ${path}`, key: req.headers["idempotency-key"], ...(raw && { parentId: JSON.parse(raw).parentId }) });
+    const answer = (body: object, status = 200) => void res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    if (path === "/installation") return answer({ id: tenant, tenant });
+    if (path === "/sessions") return answer({ id: `of-${tenant}`, token: `oms_${tenant}` });
+    if (path === "/events") return void (state.wake = () => answer({ events: [] }));
+    if (path === "/runs" && state.refuse) return answer({ error: "busy" }, 429);
+    answer({ id: path === "/runs" ? `run-${++runs}` : path.slice("/runs/".length), kind: "message", ...state.run });
+  }));
+  const called = () => state.calls.map(({ call }) => call);
+  return { state, called, url };
+}
+
+async function startOwn(slow: boolean) {
+  const dir = installExample(), { url, ...platform } = await standInPlatform();
+  writeFileSync(join(dir, "your-product.mjs"), ownProduct(slow));
+  const { said, address } = start(dir, ["north", "south"].map((tenant) => {
+    writeFileSync(join(dir, tenant + ".json"), JSON.stringify({ id: tenant, tenant, endpoint: url + "/hooks/platform/v1/bot", key: "omp_" + tenant }));
+    return tenant + ".json";
+  }));
+  const at = await address();
+  const as = (user: string) => async (path: string, body?: object) => {
+    const answer = await fetch(at + path, { method: body ? "POST" : "GET", body: body && JSON.stringify(body),
+      headers: { "x-user": user, ...(body && { "content-type": "application/json" }) } });
+    return { status: answer.status, cookies: answer.headers.getSetCookie(), body: await answer.json() as Record<string, any> };
+  };
+  return { ...platform, said, as };
+}
+
+it("keeps two customers apart whose users and records have the same ids", async () => {
+  const { called, as } = await startOwn(false);
+  const north = as("north 7"), south = as("south 7");
+  const send = { record: "41", id: randomUUID(), question: "What did North offer?" };
+  expect((await north("/api/chat", send)).body.turns).toMatchObject([{ question: send.question, status: "working" }]);
+  expect((await south("/api/chat?record=41")).body.turns).toEqual([]);
+  expect((await north("/api/me")).body.user.id).not.toBe((await south("/api/me")).body.user.id);
+
+  // Each question goes to that customer's own bot, and signing out ends no session of the other customer's user 7.
+  await south("/api/chat", { ...send, question: "And South?" });
+  expect(called().filter((call) => call.endsWith("/runs"))).toEqual(["north /runs", "south /runs"]);
+  await south("/api/sign-out", {});
+  await expect.poll(called, poll).toContain("south /sessions/of-south/revoke");
+  expect(called()).not.toContain("north /sessions/of-north/revoke");
+  expect((await north("/api/chat?record=41")).body.turns).toMatchObject([{ question: send.question }]);
+}, hostTimeout(60_000));
+
+it("lets in only a user with an id and a tenant, however long the product takes to say who it is", async () => {
+  const { called, said, as } = await startOwn(true);
+  const send = () => ({ record: "41", id: randomUUID(), question: "What is the budget?" });
+  for (const nobody of ["nobody", "null", "true", "text", "nothing in it", "no tenant", "number", "blank"]) {
+    expect((await as(nobody)("/api/chat?record=41")).status, nobody).toBe(401);
+    expect((await as(nobody)("/api/chat", send())).status, nobody).toBe(401);
+    expect((await as(nobody)("/api/me")).body, nobody).toEqual({ people: [], signInPage: "https://product.example/sign-in" });
+  }
+  expect(said.text).toContain("signedInUser");
+  expect(called()).not.toContain("north /sessions");
+  expect((await as("broken")("/api/chat?record=41")).status).toBe(500);
+  expect(said.text).toMatch(/Error: the database is away\n\s+at .*your-product\.mjs/);
+
+  // What the bot's server would refuse is said here, where it can be put right.
+  for (const [user, why] of [["plus", "up to 128 letters"], ["west 7", 'no keys file for the tenant "west"']] as const) {
+    expect(await as(user)("/api/chat?record=41"), user).toMatchObject({ status: 500, body: { error: "not_set_up" } });
+    expect(said.text).toContain(why);
+  }
+
+  // A user gets in, but not to a record the product does not give them, and starts one question at a time.
+  const north = as("north 7");
+  expect((await north("/api/me")).body.user).toMatchObject({ name: "Nora", records: [{ id: "41" }] });
+  expect((await north("/api/chat?record=41")).body.turns).toEqual([]);
+  expect((await north("/api/chat?record=42")).status).toBe(404);
+  expect((await north("/api/chat", { ...send(), record: "42" })).status).toBe(404);
+  expect((await Promise.all([send(), send()].map((body) => north("/api/chat", body)))).map(({ status }) => status).sort()).toEqual([200, 409]);
+  expect((await north("/api/sign-out", {})).cookies).toEqual(["own=; Max-Age=0"]);
+}, hostTimeout(60_000));
+
+it("says that the bot is busy and asks again under the right key, whether the question was refused or waited in vain", async () => {
+  const { state, called, said, as } = await startOwn(false);
+  const north = as("north 7"), first = randomUUID(), id = randomUUID();
+  const ask = async (question: string, id: string) => (await north("/api/chat", { record: "41", id, question })).body.turns.at(-1);
+  state.run = { status: "completed", reply: "18,000" };
+  expect(await ask("What is the budget?", first)).toMatchObject({ id: first, status: "answered" });
+
+  // Refused: there is no run, so the same key goes again.
+  state.refuse = true;
+  expect(await ask("Which car?", id)).toMatchObject({ id, status: "busy" });
+  state.refuse = false;
+  // Waiting for a place counts as being worked on, for as long as it takes.
+  state.run = { status: "starting" };
+  expect(await ask("Which car?", id)).toMatchObject({ id, status: "working" });
+  const news = north("/api/chat?record=41&wait=1");
+  await expect.poll(called, poll).toContain("north /events");
+  state.run = { status: "failed", failure: "busy" };
+  state.wake();
+  expect((await news).body.turns.at(-1)).toMatchObject({ id, status: "busy" });
+  await expect.poll(() => said.text, poll).toContain("could not answer (run run-2): busy");
+  // Waited in vain: the key now stands for a run that failed, so the question goes under a new one.
+  state.run = { status: "completed", reply: "An estate" };
+  expect(await ask("Which car?", id)).toMatchObject({ id, status: "answered", reply: "An estate", fresh: false });
+
+  const sent = state.calls.filter(({ call }) => call === "north /runs");
+  expect(sent.map(({ key }) => key)).toEqual([first, id, id, expect.not.stringMatching(id)]);
+  // The bot got none of the others, so each goes on from the first answer.
+  expect(sent.map(({ parentId }) => parentId)).toEqual([undefined, "run-1", "run-1", "run-1"]);
+}, hostTimeout(60_000));
+
 it("keeps the stand-in sign-in on this computer", async () => {
   const dir = installExample();
   // Nothing listens there: starting needs no bot server.
   writeFileSync(join(dir, "keys.json"), JSON.stringify({ id: randomUUID(), tenant: "north", endpoint: "http://127.0.0.1:9/hooks/platform/v1/north-sales", key: "omp_example" }));
   for (const HOST of ["0.0.0.0", "::", "192.0.2.10"]) {
-    const { child, said } = start(dir, "keys.json", { HOST });
+    const { child, said } = start(dir, ["keys.json"], { HOST });
     await expect.poll(() => child.exitCode, poll).toBe(1);
     expect(said.text).toContain("stand-in sign-in");
     expect(said.text).not.toContain("Open http");
   }
-  const { said } = start(dir, "keys.json");
-  await expect.poll(() => said.text, poll).toContain("Open http");
-  const url = new URL(/http:\/\/127\.0\.0\.1:\d+/.exec(said.text)![0]);
+  const { said, address } = start(dir, ["keys.json"]);
+  const url = new URL(await address());
   const ask = (headers: Record<string, string>) => new Promise<number>((resolve, reject) => {
     request(url, { headers }, (res) => { res.resume(); resolve(res.statusCode!); }).on("error", reject).end();
   });
   expect(await ask({})).toBe(200);
   expect(await ask({ host: "chat.example.test" })).toBe(403);
-  expect(await ask({ "x-forwarded-for": "203.0.113.9" })).toBe(403);
+  for (const name of ["forwarded", "via", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "cf-connecting-ip"]) {
+    expect(await ask({ [name]: "203.0.113.9" }), name).toBe(403);
+  }
+  // As nginx passes a request on when it is given nothing but an address.
+  const plain = connect(Number(url.port), url.hostname).setEncoding("utf8");
+  plain.end(`GET / HTTP/1.0\r\nHost: ${url.host}\r\nConnection: close\r\n\r\n`);
+  let answer = "";
+  for await (const chunk of plain) answer += chunk;
+  expect(answer).toContain(" 403 ");
   await expect.poll(() => said.text, poll).toContain("did not take a call");
   expect(said.text).not.toContain("omp_example");
 }, hostTimeout(60_000));
+
+/** try.mjs as a person runs it in a folder. The `npm` on its PATH installs this checkout's SDK and, in place of the MausBot
+ * server, a small program that notes how it was started. `cut` names the program that hangs half way, until it is stopped. */
+function demo() {
+  const example = installExample(), cwd = realpathSync(mkdtempSync(join(tmpdir(), "omb-try-")));
+  cleanups.push(() => removeTempDir(cwd));
+  const log = join(example, "log"), bin = join(example, "bin"), folder = join(cwd, "mausbot-chat-demo");
+  const cut = (program: string) => writeFileSync(join(example, "cut"), program);
+  cut("");
+  writeFileSync(log, "");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "npm"), `#!/bin/sh\nexec '${process.execPath}' '${join(example, "npm.cjs")}' "$@"\n`, { mode: 0o755 });
+  const shared = `
+const fs = require("node:fs"), args = process.argv.slice(2), after = (name) => args[args.indexOf(name) + 1];
+const cut = fs.readFileSync(${JSON.stringify(join(example, "cut"))}, "utf8"), wait = () => setTimeout(() => process.exit(), 120_000);
+const note = (program) => fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ program, args, env: process.env }) + "\\n");
+`;
+  writeFileSync(join(example, "npm.cjs"), `${shared}
+const server = "node_modules/openmausbot";
+// npm can leave a package alone whose folder is there, whole or not.
+if (!fs.existsSync(server)) {
+  fs.mkdirSync(server, { recursive: true });
+  fs.writeFileSync(server + "/cli.js", cut === "npm" ? "process.exit(1)" : fs.readFileSync(${JSON.stringify(join(example, "openmausbot.cjs"))}));
+}
+fs.cpSync(${JSON.stringify(join(example, "node_modules"))}, "node_modules", { recursive: true });
+note("npm");
+if (cut === "npm") wait();
+`);
+  writeFileSync(join(example, "openmausbot.cjs"), `${shared}
+note("openmausbot " + args[0]);
+const bot = process.env.OMB_DATA_DIR + "/north-sales";
+if (args[0] === "serve") {
+  // The real one reads its settings again.
+  process.on("SIGHUP", () => {});
+  require("node:http").createServer((req, res) => res.end("{}")).listen(Number(after("--port")), "127.0.0.1");
+  wait();
+} else if (args[0] === "platform" && args[1] === "provision" && fs.existsSync(bot)) {
+  console.error("a bot with the id north-sales already exists here");
+  process.exit(1);
+} else if (args[0] === "platform") {
+  fs.mkdirSync(bot, { recursive: true });
+  if (cut === "openmausbot") wait();
+  else fs.writeFileSync(after("--out"), JSON.stringify({ id: "north", tenant: "north", endpoint: "http://127.0.0.1:9/hooks/platform/v1/north-sales", key: "omp_example" }));
+}
+`);
+  /** Its own process group, as a terminal gives it, so a test can signal all of it as a terminal does. */
+  const run = (env: Record<string, string> = {}) => {
+    const child = spawn(process.execPath, [join(example, "try.mjs")], {
+      cwd, detached: true, env: { ...process.env, BROWSER: "none", ...env, PATH: bin + delimiter + process.env.PATH }, stdio: ["ignore", "pipe", "pipe"],
+    });
+    const said = listenTo(child);
+    const signal = (name: NodeJS.Signals | 0) => { try { return process.kill(-child.pid!, name); } catch { return false; } };
+    cleanups.push(() => { signal("SIGKILL"); return waitForExit(child); });
+    const gone = () => expect.poll(() => signal(0), poll).toBe(false);
+    const ready = async () => {
+      await expect.poll(() => said.text, poll).toMatch(/Ready: http|stopped|failed|could not/);
+      expect(said.text).toContain("Ready: http");
+      return /Ready: (\S+)/.exec(said.text)![1]!;
+    };
+    return { child, said, signal, gone, ready };
+  };
+  const started = () => readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { program: string; env: Record<string, string> });
+  return { folder, cut, run, started };
+}
+const onUnix = it.skipIf(process.platform === "win32");
+
+onUnix("gives the demo's server none of the person's programs, keys or settings", async () => {
+  const { folder, run, started } = demo();
+  const personal = Object.fromEntries(["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "OMB_PUBLIC_URL", "OPENMAUSBOT_TOKEN", "NODE_ENV"].map((name) => [name, "personal"]));
+  await run(personal).ready();
+  const servers = started().filter(({ program }) => program.startsWith("openmausbot"));
+  expect(servers.map(({ program }) => program)).toEqual(["openmausbot serve", "openmausbot engine", "openmausbot platform"]);
+  for (const { program, env } of servers) {
+    expect(Object.keys(env).filter((name) => env[name] === "personal"), program).toEqual([]);
+    expect(env.HOME!.startsWith(folder), program).toBe(true);
+    // One folder, inside the demo's, with no program in it.
+    expect(env.PATH!.startsWith(folder), program).toBe(true);
+    expect(readdirSync(env.PATH!), program).toEqual([]);
+  }
+}, hostTimeout(60_000));
+
+onUnix("starts over after a first start that was cut off", async () => {
+  const { cut, run, started } = demo();
+  // While npm installs, by a signal to the demo alone, and while the server makes the bot, by Ctrl+C.
+  cut("npm");
+  const first = run();
+  await expect.poll(() => started().at(-1)?.program, poll).toBe("npm");
+  first.child.kill();
+  await first.gone();
+  cut("openmausbot");
+  const second = run();
+  await expect.poll(() => started().at(-1)?.program, poll).toBe("openmausbot platform");
+  second.signal("SIGINT");
+  await second.gone();
+  cut("");
+  await run().ready();
+  expect(started().filter(({ program }) => program === "npm")).toHaveLength(2);
+}, hostTimeout(90_000));
+
+onUnix.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("leaves nothing running after %s", async (name) => {
+  const { signal, gone, ready } = demo().run();
+  await ready();
+  signal(name);
+  await gone();
+}, hostTimeout(90_000));
+
+onUnix("runs once at a time, and only in a folder it made", async () => {
+  const { folder, run, started } = demo();
+  mkdirSync(folder);
+  writeFileSync(join(folder, "notes.txt"), "mine");
+  const refused = run();
+  await expect.poll(() => refused.child.exitCode, poll).toBe(1);
+  expect(refused.said.text).toContain("not from this demo");
+  expect(readdirSync(folder)).toEqual(["notes.txt"]);
+  expect(started()).toEqual([]);
+
+  const other = demo();
+  const first = other.run();
+  const address = await first.ready();
+  const second = other.run();
+  await expect.poll(() => second.child.exitCode, poll).toBe(1);
+  expect(second.said.text).toContain(`already running: ${address}`);
+  expect((await fetch(address)).status).toBe(200);
+  first.signal("SIGINT");
+  await first.gone();
+  await other.run().ready();
+}, hostTimeout(120_000));
