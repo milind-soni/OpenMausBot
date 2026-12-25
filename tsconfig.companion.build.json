@@ -2,6 +2,7 @@
   "extends": "./tsconfig.server.json",
   "compilerOptions": {
     "noEmit": false,
+    "incremental": false,
     "outDir": "dist-companion",
     "rootDir": "companion/src",
     "rewriteRelativeImportExtensions": true,

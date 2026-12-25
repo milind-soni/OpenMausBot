@@ -49,7 +49,7 @@ export interface InsightBucket extends InsightTokens {
   modelCosts: Record<string, number>;
 }
 
-/** A series or a leaderboard entry: a bot, a model, an engine or a person. */
+/** A series or a leaderboard entry: a bot, a model, an engine, a person or a customer. */
 export interface InsightEntry extends InsightTokens {
   key: string;
   label: string;
@@ -63,6 +63,14 @@ export interface InsightEntry extends InsightTokens {
   timedTurns: number;
   /** Set on a model entry: the engine it ran on. */
   driverKind?: string;
+  /** The part of `billedCostUsd` the server estimated, because the AI reported no price; absent when none is. */
+  estimatedCostUsd?: number;
+  /** Turns with no known cost, which every dollar amount here leaves out; absent when there are none. */
+  unpriced?: number;
+  /** On a customer entry, on a server with prices of its own: what those charge for this work, in `currency`. */
+  billable?: number;
+  /** On a customer entry: turns those prices do not cover, or whose AI reported no use, which `billable` leaves out; absent when there are none. */
+  unbillable?: number;
 }
 
 /** `GET /api/usage/insights?from&to&tz`: one period read back for charts, in the viewer's time zone. */
@@ -83,4 +91,9 @@ export interface UsageInsights {
   people: InsightEntry[];
   routines: InsightEntry[];
   departments: InsightEntry[];
+  /** The tenants of a server that uses the SDK, with the work for none of them under `customer:`; absent on a server
+   * without tenants. */
+  customers?: InsightEntry[];
+  /** The currency of `billable`; absent without prices of the server's own. */
+  currency?: string;
 }

@@ -61,6 +61,8 @@ export interface WaitRecord {
   /** Security invariant: harness-set only. The turn that set it could use the person's lent computer on a server of
    * their own (index.ts checkBackLends), so its follow-up may too (routine-lending.ts). */
   lends?: true;
+  /** Harness-set only: the SDK tenant the turn that set it worked for, which its follow-up works for too. */
+  tenant?: string;
   createdAt: number; expiresAt: number; nextCheckAt: number; errors: number; cardMessageId?: string;
   /** Decided and saved first; posted once its chat is free. */
   ending?: WaitNotice;
@@ -76,6 +78,8 @@ export interface NewWait {
   setBy?: () => WaitSetBy | undefined;
   /** Read once, as the wait is stored: the turn could use the person's lent computer on a server of their own. */
   lends?: () => boolean;
+  /** The SDK tenant the turn that asks works for. */
+  tenant?: string;
 }
 export type CreateWaitResult =
   | { state: "created"; wait: WaitRecord; note?: string }
@@ -122,6 +126,7 @@ const recordSchema = z.object({
   assignmentId: z.string().optional(),
   setBy: z.enum(["owner", "person"]).optional().catch(undefined),
   lends: z.literal(true).optional().catch(undefined),
+  tenant: z.string().optional().catch(undefined),
   createdAt: z.number(),
   expiresAt: z.number(),
   nextCheckAt: z.number(),
@@ -266,6 +271,7 @@ export class WaitManager {
       ...(input.assignmentId ? { assignmentId: input.assignmentId } : {}),
       ...(setBy ? { setBy } : {}),
       ...(lends ? { lends: true as const } : {}),
+      ...(input.tenant ? { tenant: input.tenant } : {}),
       createdAt: now,
       expiresAt: now + (input.hours ?? WAIT_HOURS.default) * 3_600_000,
       nextCheckAt: condition.kind === "thread_settled" ? now + (input.hours ?? WAIT_HOURS.default) * 3_600_000 : now + interval(condition.kind, 0),

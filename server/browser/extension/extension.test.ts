@@ -4,13 +4,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LINK_LIMITS, REFUSAL_TEXT, type FillLoginResult, type OpCancel, type OpRequest, type OtpSupplied } from "../../../shared/browser-link.ts";
 import { loginMatchesHost, loginOriginCheck, loginPlace } from "../../../shared/logins.ts";
+import { ownAddressMatcher } from "../../platform/app-admin.ts";
 import { CODE_FROM_INBOX, CODE_MISS, FROM_MAILBOX, type EmailCodeAnswer, type FillCandidate, type FillLoginInput } from "../../login-fill.ts";
 import { BotTabs, executeExtensionTool, LINK_CANCELLED, LINK_LOST, LINK_TIMEOUT, outcomeText } from "./dispatch.ts";
 import { ExtensionEngine, extensionSpec, extensionTarget, LOGINS_NOT_SENT } from "./engine.ts";
 import { CODE_FROM_PERSON, fillLoginInChrome } from "./fill-login.ts";
 import type { Grant, LiveLink } from "./links.ts";
+import { keepOffOwnPages, OwnPageWatch, type OwnPages } from "./own-pages.ts";
 import { linkUrlRefusal } from "./url-check.ts";
-import { opBudget, OpClient } from "./ops.ts";
+import { opBudget, OpClient, type OpOutcome, type SentOp } from "./ops.ts";
 import { parseToolCall } from "../tools.ts";
 import { NOT_CONNECTED, pickChrome, WHICH_CHROME } from "./select.ts";
 
@@ -222,6 +224,62 @@ describe("what this place itself lets a bot open in the person's Chrome", () => 
     ]) expect(linkUrlRefusal(address, false), address).toBe("private-network");
     for (const address of ["http://[2001:4860:4860::8888]/", "https://8.8.8.8/", "https://example.com/", "https://sub.example.co.uk/x"]) expect(linkUrlRefusal(address, false), address).toBeNull();
     expect(linkUrlRefusal("http://router.lan/", true), "This computer's own network is the person's").toBeNull();
+  });
+});
+
+describe("this server's own pages in the person's Chrome", () => {
+  const own = ownAddressMatcher(() => ["https://maus.example.test"], 8799, () => "https://admin.example.test");
+  function guarded(at: { url: string }, moved?: string) {
+    const sent: string[] = [];
+    let ops!: OpClient;
+    ops = new OpClient((one) => {
+      if (one.t !== "op") return;
+      sent.push(one.op);
+      if (moved) at.url = moved;
+      queueMicrotask(() => ops.receive({ v: 1, t: "result", opId: one.opId, ok: true, value: { url: at.url, title: "", tree: "omp_secret" }, elapsedMs: 1 }));
+    });
+    const kept = keepOffOwnPages(ops, () => at.url, own);
+    const ask = (op: "snapshot" | "click" | "navigate" | "close", args: object = {}) =>
+      kept.request({ op, args: args as never, tab: { grant: "g1" }, botId: "b", threadId: "t", remainingMs: 30_000 });
+    return { ask, sent };
+  }
+
+  it("are never opened, read or pressed by a bot, which may only leave one", async () => {
+    const away = guarded({ url: "https://example.com/" });
+    expect(await away.ask("navigate", { url: "https://maus.example.test/?settings=customers" })).toMatchObject({ ok: false, refusal: "consent-page" });
+    expect(await away.ask("snapshot")).toMatchObject({ ok: true });
+    expect(away.sent).toEqual(["snapshot"]);
+    for (const url of ["https://maus.example.test/", "https://admin.example.test/", "http://127.0.0.1:8799/", "http://192.168.1.20:8799/"]) {
+      const there = guarded({ url });
+      for (const op of ["snapshot", "click"] as const) expect(await there.ask(op), url).toMatchObject({ ok: false, refusal: "consent-page" });
+      expect(there.sent).toEqual([]);
+      expect(await there.ask("close")).toMatchObject({ ok: true });
+    }
+    expect(await guarded({ url: "http://127.0.0.1:3000/" }).ask("click"), "another program's page").toMatchObject({ ok: true });
+  });
+
+  it("give nothing back when a page moved there while the step ran", async () => {
+    const { ask, sent } = guarded({ url: "https://example.com/" }, "https://maus.example.test/");
+    expect(await ask("click")).toEqual({ ok: false, refusal: "consent-page", message: "" });
+    expect(await ask("snapshot")).toMatchObject({ ok: false });
+    expect(sent).toEqual(["click"]);
+  });
+
+  it("are asked about after a step that failed, and only after one that may have pressed something there", async () => {
+    const own: OwnPages = { kept: () => true, has: (url) => url === "own" };
+    const fails: OpOutcome = { ok: false, driverError: "no such element" };
+    const follow = async (op: SentOp["op"], outcome: OpOutcome, answer: string | undefined, pages = own) => {
+      const watch = new OwnPageWatch(pages, () => 0), ask = vi.fn(async () => answer);
+      watch.follow({ op, tab: { grant: "g1" }, botId: "b", threadId: "t", deadlineAt: 0, outcome: Promise.resolve(outcome) }, ask);
+      return { doubted: await watch.mayHavePressed(() => []), asked: ask.mock.calls.length };
+    };
+    expect(await follow("click", fails, "elsewhere")).toEqual({ doubted: false, asked: 1 });
+    expect(await follow("click", fails, "own")).toEqual({ doubted: true, asked: 1 });
+    expect(await follow("click", fails, undefined), "nobody says where the tab is").toEqual({ doubted: true, asked: 1 });
+    expect(await follow("press", { ok: true, value: null }, "own"), "an answer without an address").toEqual({ doubted: true, asked: 1 });
+    expect(await follow("press", { ok: true, value: null, tab: { grant: "g1", url: "elsewhere", title: "" } }, "own")).toEqual({ doubted: false, asked: 0 });
+    for (const op of ["wait", "navigate", "close", "open", "snapshot"] as const) expect(await follow(op, fails, undefined), op).toEqual({ doubted: false, asked: 0 });
+    expect(await follow("click", fails, "own", { ...own, kept: () => false }), "a server without tenants").toEqual({ doubted: false, asked: 0 });
   });
 });
 

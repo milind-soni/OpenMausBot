@@ -24,7 +24,7 @@ too) into areas, and runs only the jobs some area can affect:
 | web | the rest of `src/`, `public/`, the root `*-preview.html` pages | the build, the renderer tests (every `src/`, `scripts/` and `electron/` test, the `*.ui.e2e` journeys, and the tests elsewhere that load or read a renderer file, `RENDERER_TESTS_ELSEWHERE`) in two Linux shards with the Electron node tests, the renderer smoke |
 | web shared | `src/locales/en.json`, `src/locales/index.ts`, `src/testing/all-locales.ts` | the build, the eight Linux shards, the renderer smoke |
 | script tests | `scripts/**/*.test.*` | the Linux tests (and Windows', see Windows), and a job that runs the changed test itself (`JOB_TESTS`: the renderer smoke, browser identity) |
-| CI selection | `scripts/ci-scope.mjs`, `scripts/ci-import-graph.mjs`, `scripts/ci-linux-lanes.mjs` | the Linux tests, and Windows only for a changed line of `ci-scope.mjs`'s code (Windows below); `static` runs their own tests |
+| CI selection | `scripts/ci-scope.mjs`, `scripts/ci-import-graph.mjs` | the Linux tests, and Windows only for a changed line of `ci-scope.mjs`'s code (Windows below); `static` runs their own tests |
 | server | `server/`, `shared/`, `enterprise/`, `companion/`, `evals/`, `skills/`, `deploy/`, the composio broker, the Dockerfile, and the renderer files the server or a smoke loads | the build, the Linux tests the change reaches (Affected tests below; Windows', see Windows), packaged server, open-source edition, the macOS smokes; behavior evals, browser identity and the browser driver only when the change touches a file their tests load (below) |
 | Windows computer control | the `electron/` modules that start computer control and lend a PC's screen: `cua`, `cua-failure`, `cua-connection`, `capabilities`, `screen-status`, `shared-cua-connection`, `shared-computer-access`, `lent-screen-tools`, `lent-screen-failures`, `paced-typing` | the same as desktop, and Windows CUA |
 | desktop | the rest of `electron/`, `build/`, `electron-builder.yml`, `index.html` | the same as server, and the Linux package and the renderer smoke |
@@ -219,9 +219,7 @@ To reproduce a failing Vitest job locally:
    and Linux shard 3 do not contain the same files.
 3. Copy the expanded command from **Run tests**, including any file filters
    and the complete `--shard=n/count` fraction. Copy its `OMB_VITEST_E2E`,
-   `OMB_VITEST_SUBSET` and `OMB_VITEST_WORKERS` environment values too. On Boat, the static job
-   contains each shard's output in a `vitest (ubuntu-latest, ...)` lane's
-   log group; the lane uses the same matrix values.
+   `OMB_VITEST_SUBSET` and `OMB_VITEST_WORKERS` environment values too.
 
 For example, a full Windows shard 3/8 uses PowerShell syntax:
 
@@ -522,6 +520,8 @@ once, so the other workflows keep to what their change needs:
 - **Server installer** (`server-installer.yml`) installs on Ubuntu 24.04 for a
   pull request, and on 24.04 and 22.04 every night on main and when run by hand.
   A break only 22.04 shows reaches the nightly run instead of the pull request.
+- Neither runs for a change to only test files, which `.dockerignore` keeps out
+  of the image. The installer still runs for its own test.
 - **contributors** (`contributors.yml`, the CLA for outside changes to
   `enterprise/`) takes no runner: its `pull_request_target` runs have ended in
   `startup_failure` with no job since December 2 2026, though the file has not
@@ -562,58 +562,42 @@ reserves failed with `listen EACCES 127.0.0.1:497xx`.
 
 ## Linux on Boat
 
-GitHub runs a limited number of jobs at once for the whole account, and each
-PR's run used to be about thirty of them, so with twenty agents opening PRs a
-run waited hours for runners. While the repository variable **`BOAT_CI`** is
-`on`, a run's Linux work goes to one [Boat](https://docs.boat.dev/ci) VM
-instead (Settings → Secrets and variables → Actions → Variables; anything but
-`on` switches it off, and CI runs as it always has).
+GitHub runs at most 40 jobs at once for the whole account, so with twenty
+agents opening PRs a run waits hours for runners. While the repository variable
+**`BOAT_CI`** is `on`, a run's required Linux jobs go to
+[Boat](https://docs.boat.dev/ci) VMs instead (Settings → Secrets and variables
+→ Actions → Variables; anything but `on` switches it off, and CI runs on
+GitHub's runners).
 
 - **Which runs.** A push to main, a merge group, and a PR whose branch is in
   this repository, when the repository owner authored the PR and both pushed
   and started the run (`github.actor`, `github.triggering_actor`). Boat runs a
   public repository's job only for the users on its allow-list
   (`boat ci public milind-soni on --users "milind-soni"`) and fails any
-  other job at once (a teammate's PR got nine failed Boat jobs that way), so
-  every other run stays on GitHub: forks, teammates, bots, re-runs by anyone
-  else, the nightly run and manual runs (the release lane needs every
-  platform's shards by name). To give a teammate Boat too, add them to Boat's
-  list and to the condition in `ci.yml`'s `static` job. To run Windows on a PR
-  as well, label it `windows` (Windows above).
-- **What changes.** `static` runs on `boat-xlarge` (16 vCPU, 32 GB) and is
-  named "preflight + Linux tests (Boat)". After its usual checks it
-  runs the Linux vitest shards, behavior evals and the Linux packaged server
-  smoke side by side as lanes of that VM (`scripts/ci-linux-lanes.mjs`, the
-  same commands as their GitHub jobs), and prints each lane's log in a group
-  when it ends. GitHub keeps only 10 error annotations per step, so when many
-  tests fail, the lane groups in the log are the full record. `ci-scope.mjs` leaves those jobs out of the selection, so the
-  `CI` gate reads them as skipped by design and `static`'s result covers
-  them. The Windows jobs, the macOS smokes, the advisory Linux jobs (open-source
-  edition, control plane, renderer smoke, browser identity and driver, Linux
-  package, ARM installer) and the `CI` gate stay on GitHub's runners.
+  other job at once, so every other run stays on GitHub: forks, teammates,
+  bots, re-runs by anyone else, the nightly run and manual runs (the release
+  lane among them). To give a teammate Boat too, add them to Boat's list and to
+  the conditions in `ci.yml`.
+- **Which jobs.** The static job, the build, every Linux vitest shard, behavior
+  evals, the Linux packaged server smoke, the open-source edition, the control
+  plane and the `CI` gate: the same jobs with the same names and commands, each
+  on a `boat` VM of its own (4 vCPU, 8 GB), and the build on a `boat-large` one
+  (8 vCPU, 16 GB), since Node's default heap on 8 GB is too small for it. The
+  Windows and macOS jobs, and the Linux jobs that need GitHub's image (renderer
+  smoke, browser identity and driver, Linux package, ARM installer), stay on
+  GitHub's runners, which they no longer share with the shards.
 - **The VM made like a GitHub runner.** Boat's runner gives its processes
-  `cap_dac_read_search`, and its image has a desktop (`DISPLAY`), the
-  coding agents (Claude, Codex, Hermes, …) and a working `bwrap`. The lanes run
-  under `setpriv` without the capability, with `DISPLAY` unset, `C.UTF-8` and
-  UTC, and the step before them deletes the agents, `bwrap` and `ffmpeg`.
-  Otherwise permission tests read files set to mode 000, the server starts
-  Boat's Hermes in every test home, Team Cloud turns run in boxes they never
-  get on GitHub, and the tests that skip without `ffmpeg` on GitHub run
-  against Boat's older one.
-- **One loopback for every lane.** On GitHub each shard has a machine; here
-  eight shards' workers are all numbered 1 to 4, so they picked the same test
-  ports, and servers of one shard answered another's tests (403 "came through
-  a proxy", pairing 401s, `EADDRINUSE`, a different suite each run).
-  `ci-linux-lanes.mjs` gives each lane `OMB_TEST_WORKER_BASE`, which numbers
-  its workers after the lanes before it, and `server/testing/worker-port.ts`
-  then splits ports among all of them. All those lanes' outgoing connections
-  also draw local ports from Linux's range (32768-60999), where the tests' own
-  ports sit, so the Boat step moves that range to 50000-65000, above every
-  port the tests pick.
-- **Cost.** One Boat start per run, and the account's daily start limit is
-  shared with customers' Cloud computers: keep it to one job. The job takes
-  about 25 minutes: 4 for setup and the checks, 21 for the lanes, whose
-  slowest shard sets the time.
+  `cap_dac_read_search`, and its image has a desktop (`DISPLAY`), the coding
+  agents (Claude, Codex, Hermes, …), a working `bwrap` and `ffmpeg`. The test
+  jobs' steps run under `setpriv` without the capability, with `DISPLAY` unset,
+  `C.UTF-8` and UTC (static's `linux_shell`), and `scripts/ci-boat-vm.sh`
+  deletes the programs. Otherwise permission tests read files set to mode 000,
+  the server starts Boat's Hermes in every test home, Team Cloud turns run in
+  boxes they never get on GitHub, and the tests that skip without `ffmpeg` on
+  GitHub run against Boat's older one.
+- **Cost.** $0.0035 a minute for a `boat` VM and $0.007 for `boat-large`, from the plan's included VM
+  time first. Boat counts a CI job against the plan's concurrent VMs, and not
+  against the start limits that customers' Cloud computers share.
 - **Where to look.** `boat ci` (setup, problems, the last jobs), `boat ci job
   <job id>` and `boat ci logs <job id> --follow`, or the CI on Boat VMs tab
   of the Boat dashboard. The job id is the GitHub job's id.

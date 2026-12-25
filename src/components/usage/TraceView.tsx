@@ -19,19 +19,20 @@ export function useTrace(id: string, at?: number): { detail: TraceDetail | null;
   const running = Boolean(detail?.root.running);
   const pageVisible = usePageVisible();
   const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const load = useRef<() => void>(() => {});
+  const load = useRef({ ask: () => {}, done: Promise.resolve() });
 
   useEffect(() => {
-    let current = true;
-    load.current = () => {
-      void fetchTrace(id, at)
-        .then((next) => { if (current) { setDetail(next); setError(null); setNow(Date.now()); } })
-        .catch((cause) => { if (current) setError(cause instanceof Error ? cause.message : String(cause)); });
+    const asked = new AbortController();
+    const { signal } = asked;
+    load.current.ask = () => {
+      load.current.done = fetchTrace(id, at, signal)
+        .then((next) => { if (!signal.aborted) { setDetail(next); setError(null); setNow(Date.now()); } })
+        .catch((cause) => { if (!signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); });
     };
     setDetail(null);
-    load.current();
+    load.current.ask();
     return () => {
-      current = false;
+      asked.abort();
       if (pending.current) clearTimeout(pending.current);
       pending.current = null;
     };
@@ -49,9 +50,11 @@ export function useTrace(id: string, at?: number): { detail: TraceDetail | null;
     return listenLiveFrames({
       onFrame: (frame) => {
         if (frame.kind !== "runtime" || pending.current) return;
-        pending.current = setTimeout(() => { pending.current = null; load.current(); }, LIVE_REFRESH_MS);
+        pending.current = setTimeout(() => {
+          void load.current.done.then(() => { pending.current = null; load.current.ask(); });
+        }, LIVE_REFRESH_MS);
       },
-      onMissedFrames: () => load.current(),
+      onMissedFrames: () => load.current.ask(),
     });
   }, [running]);
 

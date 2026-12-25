@@ -1,6 +1,6 @@
 import { isSettingsPage } from "./settings-pages";
 import {
-  Archive, ArrowLeftRight, AudioLines, Bot, Coins, CreditCard, HardDrive, LockKeyhole, Monitor, Network, Palette, Server, ShieldCheck, SlidersHorizontal, Sparkles, ToggleRight, Users,
+  Archive, ArrowLeftRight, AudioLines, Bot, Building2, Coins, CreditCard, HardDrive, LockKeyhole, Monitor, Network, Palette, Server, ShieldCheck, SlidersHorizontal, Sparkles, ToggleRight, Users,
   type LucideIcon,
 } from "lucide-react";
 import type { LocaleKey } from "@/locales";
@@ -31,6 +31,8 @@ export interface SettingsContext {
   organization: boolean;
   environments: boolean;
   installations: boolean;
+  /** this place's server serves customers (SDK tenants); only its admins hear of it */
+  customers?: boolean;
   skills: boolean;
   advanced: boolean;
   /** this place's server answers with a storage report (a Cloud home), read only by an owner or admin */
@@ -90,6 +92,8 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   { id: "people", owner: "place", labelKey: "settings.section.people", icon: Users,
     when: (ctx) => !ctx.client && ctx.admin && (ctx.team || (!ctx.desktop && !ctx.cloud)),
     synonyms: ["people", "members", "invite", "roles", "bot access", "sharing", "team"] },
+  { id: "customers", owner: "place", labelKey: "customers.title", icon: Building2, when: (ctx) => ctx.customers === true && !ctx.client && ctx.admin,
+    synonyms: ["customers", "customer", "tenants", "tenant", "sdk", "keys", "platform", "stop access"] },
   { id: "installations", owner: "place", labelKey: "settings.section.workspaces", icon: Server, when: (ctx) => !ctx.client && ctx.installations,
     synonyms: ["installations", "fleet", "clients", "tenants"] },
   { id: "features", owner: "place", labelKey: "settings.page.features", icon: ToggleRight, when: adminPage,
@@ -228,7 +232,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "backup-model", page: "ai", anchor: "backup-model", labelKey: "settings.recovery.title", sectionKey: "settings.ai.backupModel", advanced: true, synonyms: ["backup model", "fallback", "recovery"] },
   { id: "continue-after-limit", page: "ai", anchor: "backup-model", labelKey: "settings.continueAfterLimit.title", sectionKey: "settings.continueAfterLimit.group", advanced: true, synonyms: ["usage limit", "limit reset", "continue", "resume", "quota"] },
   { id: "routing", page: "ai", anchor: "routing", labelKey: "settings.ai.routing", advanced: true, synonyms: ["decision and extraction", "decision", "extraction", "routing", "who answers", "jev", "typesafe", "cloudflare", "workers ai"] },
-  { id: "meeting-decisions", page: "ai", anchor: "meeting-decisions", labelKey: "decider.meetings.title", sectionKey: "settings.ai.routing", advanced: true, when: (ctx) => !ctx.cloud && !ctx.team, synonyms: ["meeting", "voice meeting", "jev"] },
+  { id: "meeting-decisions", page: "ai", anchor: "meeting-decisions", labelKey: "decider.meetings.title", sectionKey: "settings.ai.routing", advanced: true, when: (ctx) => !ctx.team, synonyms: ["meeting", "voice meeting", "jev"] },
   { id: "images", page: "ai", anchor: "images", labelKey: "settings.ai.images", advanced: true, synonyms: ["image generation", "images", "generate", "picture"] },
   { id: "videos", page: "ai", anchor: "videos", labelKey: "settings.ai.videos", advanced: true, synonyms: ["video generation", "videos", "video", "clip", "clips"] },
   { id: "about-you", page: "bots", anchor: "about-you", labelKey: "settings.bots.aboutYou", topFor: ["name", "my name", "photo", "avatar", "picture", "profile", "profile picture", "about me"], synonyms: ["rules", "rules for every bot"] },

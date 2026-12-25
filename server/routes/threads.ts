@@ -14,8 +14,8 @@ import { saveXmindUpload, XMIND_MIME } from "../xmind.ts";
 import { deliveredCopy } from "../bot-attachment.ts";
 import { memberGroup, type Viewer, type VisibleSet } from "../bot-visibility.ts";
 import { readDepartmentMeta } from "../section-context.ts";
-import { pageBotTasks } from "../thread-paging.ts";
-import { asksForThreadPages, narrowedBot } from "./thread-pages.ts";
+import { pageBotTasks, withoutFinishedRuns } from "../thread-paging.ts";
+import { asksForActiveRuns, asksForThreadPages, narrowedBot } from "./thread-pages.ts";
 import type { ComputerControl } from "../computer-control.ts";
 import { speakerOf, type PersonName } from "../replies.ts";
 import type { Coordinator } from "../coordinator.ts";
@@ -77,7 +77,7 @@ export interface ThreadRouteDeps {
   visibleTo(viewer: Viewer): VisibleSet;
   /** A Team Cloud: gives a member their own MausBot once, before their first list of bots. */
   memberDefaultBot?(email: string): unknown;
-  /** `?threads=page`: what keeps an idle conversation of this bot in the first page, beyond what each one says of itself. */
+  /** `?threads=page` and `?runs=active`: what keeps an idle conversation of this bot in the first page, beyond what each one says of itself. */
   threadGuards?(botId: string): ThreadListGuards;
   /** The live events stream's cursor now: a stream opened with it as `since` carries every frame after this moment. */
   streamCursor?(): string;
@@ -98,6 +98,8 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo,
   } = deps;
   const mediaLinks = new MessageMediaLinks();
+  const snapshotPage = (threadId: string, limit: number | undefined, tail: number | undefined, cursor: string | undefined) =>
+    tail !== undefined && limit !== undefined && tail < limit ? heldTail((size) => messagePage(threadId, size), tail, limit, cursor) : messagePage(threadId, limit);
   // tasks stays explicit: clients expect [] where wireBot() would omit the key.
   const shownBot = (bot: BotRecord, visible: VisibleSet, limit: number | undefined, tail?: number) => {
     const wired = wireBot(bot);
@@ -106,7 +108,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     const threadId = shown.threadId;
     if (typeof threadId !== "string") return { ...shown, messages: [], hasMore: false, activeLeafId: null };
     const cursor = shown.tasks?.find((task) => task.threadId === threadId)?.lastReadMessageId;
-    return { ...shown, ...(tail !== undefined && limit !== undefined && tail < limit ? heldTail((size) => messagePage(threadId, size), tail, limit, cursor) : messagePage(threadId, limit)) };
+    return { ...shown, ...snapshotPage(threadId, limit, tail, cursor) };
   };
   const jobs = createJobRoutes({ store, coordinator: deps.coordinator, groupThreadIsWorking: deps.groupThreadIsWorking, viewerFor, visibleTo, sessions, ...(deps.stopRefusal ? { stopRefusal: deps.stopRefusal } : {}) });
   const handle = async ({ req, res, url, path, method, auth, json, readBody }: RouteContext): Promise<unknown> => {
@@ -126,7 +128,8 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const tail = pageSize(url.searchParams.get("tail"));
       if (tail === null) return json(res, 400, { error: "tail must be a non-negative whole number" });
       const open = new Set(url.searchParams.get("open")?.split(",") ?? []);
-      const pageThreads = asksForThreadPages(url);
+      const roomTail = url.searchParams.get("rooms") === "tail" ? tail : undefined;
+      const pageThreads = asksForThreadPages(url), activeRuns = asksForActiveRuns(url);
       const shownBots = (deps.botOrderFor?.(auth, store.bots) ?? store.bots).filter((bot) => visible.bot(bot.id));
       const queued = publicBotQueuedMessages();
       const cursor = deps.streamCursor?.();
@@ -134,16 +137,17 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         ...(cursor === undefined ? {} : { cursor }),
         bots: shownBots.map((bot) => {
           const shown = shownBot(bot, visible, limit, open.has(bot.id) ? undefined : tail);
-          if (!pageThreads || !shown.tasks) return shown;
-          const paged = pageBotTasks(shown.tasks, { keep: [shown.threadId, shown.mainThreadId], guards: deps.threadGuards?.(bot.id) });
-          return { ...shown, tasks: paged.tasks, threadCounts: paged.threadCounts };
+          if (!(pageThreads || activeRuns) || !shown.tasks) return shown;
+          const options = { keep: [shown.threadId, shown.mainThreadId], guards: deps.threadGuards?.(bot.id) };
+          return { ...shown, ...(pageThreads ? pageBotTasks(shown.tasks, options) : withoutFinishedRuns(shown.tasks, options)) };
         }),
         botQueuedMessages: visible.everything ? queued : Object.fromEntries(Object.entries(queued).filter(([threadId]) => visible.thread(threadId))),
         sections: visible.sections(store.sections),
         departmentMeta: visible.everything || !visible.member ? readDepartmentMeta() : readDepartmentMeta(visible.sections(store.sections)),
         groups: store.groups.filter((g) => visible.group(g.id)).map((g) => {
           const group = publicGroupState(g);
-          const room = { ...(deps.groupFor?.(auth, group) ?? group), ...messagePage(g.threadId, limit) };
+          const shown = deps.groupFor?.(auth, group) ?? group;
+          const room = { ...shown, ...snapshotPage(g.threadId, limit, open.has(g.id) ? undefined : roomTail, shown.lastReadMessageId) };
           return visible.everything || !visible.member ? room : memberGroup(room);
         }),
         computerControl: Object.fromEntries(

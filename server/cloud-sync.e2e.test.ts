@@ -1,7 +1,8 @@
 // Files end to end: the full server as a Cloud home over its real HTTP boundary, and the desktop's Files service
 // driving it, with the owner's pairing token standing in for the desktop window's Cloud cookie. No network.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
+import { request } from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -192,6 +193,25 @@ it("a bot's turn wakes the desktop, and its new work comes down to Documents/Mau
     rmSync(pcHome, { recursive: true, force: true });
   }
 }, 60_000);
+
+it("takes small files together over the window's cookie from its own origin, and from no other", async () => {
+  const code = (await api("POST", "/api/auth/pairing", { body: {} })).body.code as string;
+  const edge = { host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", ...FRESH_CONNECTION };
+  const paired = await fetch(`${base}/api/auth/pair`, { method: "POST", headers: { ...edge, origin: PC_ORIGIN, "content-type": "application/json" }, body: JSON.stringify({ code, cookie: true }) });
+  const cookie = paired.headers.get("set-cookie")?.split(";")[0] ?? "";
+  const { folder } = (await api("POST", "/api/sync/folders", { body: { computerId: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a94", computerName: "Cookie-PC", pcPath: "/p", name: "P" } })).body;
+  const file = { path: "a.md", size: 5, sha256: createHash("sha256").update("hello").digest("hex"), baseSha256: null };
+  // Node's fetch sets Host itself, and a cookie's request is compared with it.
+  const send = (origin: string) => new Promise<{ status?: number; body: string }>((resolve, reject) => {
+    request(`${base}/api/sync/folders/${folder.id}/together`, { method: "POST", headers: { ...edge, origin, cookie, "content-type": "application/octet-stream" } }, (response) => {
+      let body = "";
+      response.on("data", (chunk) => { body += chunk; }).on("end", () => resolve({ status: response.statusCode, body }));
+    }).on("error", reject).end(`${JSON.stringify([file])}\nhello`);
+  });
+  expect((await send("https://elsewhere.example.test")).status).toBe(403);
+  expect(await send(PC_ORIGIN)).toEqual({ status: 200, body: JSON.stringify({ results: [{ status: 200, body: { sha256: file.sha256 } }] }) });
+  expect(readFileSync(join(home, "Synced", "Cookie-PC", "P", "a.md"), "utf8")).toBe("hello");
+}, 30_000);
 
 it("a desktop's open long poll does not block a backup or a restore on My Cloud", async () => {
   const headers = ownerEdge();

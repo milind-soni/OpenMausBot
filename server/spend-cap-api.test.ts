@@ -54,7 +54,7 @@ describe("spend cap and prices through real turns", () => {
     const { bot } = await created.json() as any;
     const memory = `/api/bots/${bot.id}/memory`;
     const json = (method: string, body?: unknown): RequestInit => ({ method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-    const rows = () => readUsage(session.info.dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date() }).filter((row) => row.botId === bot.id);
+    const rows = async () => (await readUsage(session.info.dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date() })).filter((row) => row.botId === bot.id);
     const tidy = async () => {
       const response = await api(`${memory}/tidy`, json("POST"));
       expect(response.status).toBe(200);
@@ -77,7 +77,7 @@ describe("spend cap and prices through real turns", () => {
       notices.close();
     }
     await expect.poll(rows).toHaveLength(1);
-    expect(rows()[0]).toMatchObject({
+    expect((await rows())[0]).toMatchObject({
       botId: bot.id, botName: bot.name, driverKind: "claudeAgent", model: "claude-haiku-5-5",
       input: 15, output: 5, cachedInput: 2, costUsd: 0.01, costSource: "reported",
       trigger: { kind: "bot", botId: bot.id }, threadId: expect.stringMatching(/^memory-/),
@@ -87,12 +87,12 @@ describe("spend cap and prices through real turns", () => {
     expect(await text()).not.toContain("Expired appointment");
     expect(await tidy()).toMatchObject({ contradictionsChecked: false });
     expect(readFileSync(dump, "utf8")).toBe(atCap);
-    expect(rows()).toHaveLength(1);
+    expect(await rows()).toHaveLength(1);
 
     expect((await put({ budgets: { monthlyUsd: 0.03 } })).status).toBe(200);
     expect(await tidy()).toMatchObject({ contradictionsChecked: true });
     await expect.poll(rows).toHaveLength(2);
-    expect(new Set(rows().map((row) => row.threadId)).size).toBe(2);
+    expect(new Set((await rows()).map((row) => row.threadId)).size).toBe(2);
     const lastTidyCall = readFileSync(dump, "utf8");
     expect(JSON.parse(lastTidyCall).prompt).toContain(TIDY_MARKER);
 
@@ -112,7 +112,7 @@ describe("spend cap and prices through real turns", () => {
     const usage = await (await api("/api/usage")).json() as any;
     expect(usage.budget).toMatchObject({ exceeded: true });
     expect(usage.budget.spentUsd).toBeCloseTo(0.05);
-    expect(rows().filter((row) => row.threadId.startsWith("memory-"))).toHaveLength(3);
+    expect((await rows()).filter((row) => row.threadId.startsWith("memory-"))).toHaveLength(3);
   }, 120_000);
 
   it.each([
@@ -132,8 +132,8 @@ describe("spend cap and prices through real turns", () => {
     expect((await api(`/api/bots/${bot.id}/memory/tidy`, { method: "POST" })).status).toBe(200);
     const rows = () => readUsage(session.info.dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date() });
     await expect.poll(rows).toHaveLength(1);
-    expect(rows()[0]!.costUsd).toBe(costUsd);
-    expect(rows()[0]!.costSource).toBe(costSource);
+    expect((await rows())[0]!.costUsd).toBe(costUsd);
+    expect((await rows())[0]!.costSource).toBe(costSource);
   }, 60_000);
 
   it("refuses the next turn once the month reaches the cap, prices turns, and lets a raised cap through", async () => {
@@ -181,7 +181,7 @@ describe("spend cap and prices through real turns", () => {
     expect(usage.total.billableUsd).toBeCloseTo(perTurn * 2, 9);
     expect(usage.groups[0].billableUsd).toBeCloseTo(perTurn * 2, 9);
     const csv = await (await api("/api/usage.csv")).text();
-    expect(csv.split("\n")[0]).toContain("billable_usd");
+    expect(csv.split("\n")[0]).toMatch(/,billable_usd,.*,billable_currency$/);
 
     expect((await put({ budgets: { monthlyUsd: 1 } })).status).toBe(200);
     expect((await send(botId, "fourth")).status).toBeLessThan(300);
@@ -216,7 +216,7 @@ describe("spend cap and prices through real turns", () => {
 
     const list = listPriceFor("grok-4.7")!;
     const listCost = list.inputPerMillion + list.outputPerMillion / 10;
-    const rows = readUsage(session.info.dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date() }).filter((row) => row.trigger.kind === "owner");
+    const rows = (await readUsage(session.info.dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date() })).filter((row) => row.trigger.kind === "owner");
     expect(rows.map(({ model, costUsd, costSource }) => ({ model, costUsd, costSource }))).toEqual([
       { model: "grok-4.7", costUsd: expect.closeTo(listCost, 9), costSource: "estimated" },
       { model: "grok-4.7", costUsd: expect.closeTo(listCost, 9), costSource: "estimated" },
@@ -229,7 +229,10 @@ describe("spend cap and prices through real turns", () => {
     expect(group("house-model")).toMatchObject({ unpriced: withoutListPrice === null ? group("house-model").turns : 0 });
     expect(group("house-model").billableUsd).toBeCloseTo(group("house-model").turns * 702, 6);
     const spent = group("grok-4.7").turns * listCost + group("house-model").turns * (withoutListPrice ?? 0);
-    expect(usage.budget).toMatchObject({ monthlyUsd: 100, exceeded: spent > 100, spentUsd: expect.closeTo(spent, 6) });
+    expect(usage.budget).toMatchObject({ monthlyUsd: 100, exceeded: spent > 100, spentUsd: expect.closeTo(spent, 6), unpriced: usage.total.unpriced });
+    if (withoutListPrice === null) expect(usage.budget.unpriced).toBeGreaterThanOrEqual(group("house-model").turns);
+    const csv = (await (await api("/api/usage.csv")).text()).trim().split("\n").slice(1);
+    expect(new Set(csv.map((line) => line.split(",").at(-1)))).toEqual(new Set([currency]));
   }, 150_000);
 
   it.each([1, 2])("blocks a goal after %i paid turn(s) without retrying or spending another turn", async (allowedTurns) => {

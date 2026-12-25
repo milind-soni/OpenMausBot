@@ -44,15 +44,18 @@ it through `launchVerificationServer(..., { dir, licenseKey })`. It sets a
 $0.015 cap and a default price list, sends two turns that the fake engine
 books at $0.01 each, and checks the third is refused with 409 `spend_cap`,
 that `/api/usage` reports the cap exceeded, warned, and priced, that the CSV
-carries `billable_usd`, and that raising the cap lets the next turn through.
+carries `billable_usd` and `billable_currency`, and that raising the cap lets
+the next turn through.
 It also holds an admin and a chat-only event stream open across the two turns
 and checks the admin gets exactly one warning and one cap notice and the
 chat-only device gets neither.
 Another case writes sell prices to `config.json` for an engine that reports
 tokens and no price: as `USD`, as `INR`, and as `rupees`, which is no currency
 code. The sell price is above the list, so each time a listed model costs its
-list price and the billable column uses the sell price. A model without a list
-price costs the sell price in dollars, and has no known cost with the other two.
+list price, and the billable column uses the sell price and names its currency.
+A model without a list price costs the sell price in dollars. With the other
+two it is counted beside the cap as one with no known cost, and three turns
+stay far below a $100 cap.
 It prints the fixture's server log path and removes its temporary homes.
 The memory regression also proves that one helper reaching the cap blocks
 the next step in that same upkeep pass, and that raising the cap resumes it.

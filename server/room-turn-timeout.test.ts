@@ -150,6 +150,22 @@ describe("room turn timeout", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("runs on beside a question the engine does not wait for, whose answer ends no other wait", async () => {
+    vi.useFakeTimers();
+    const onTimeout = vi.fn();
+    const deadline = new RoomTurnDeadline(1, onTimeout);
+    deadline.start();
+    deadline.observe({ ...base, type: "request.opened", requestId: "q", requestType: "question", blocking: false, tool: "ask_user", summary: "Which?" });
+    deadline.observe(cardOpened);
+    deadline.observe({ ...base, type: "request.resolved", requestId: "q", blocking: false, behavior: "answer", source: "user" });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(onTimeout, "the approval still waits").not.toHaveBeenCalled();
+    deadline.observe(cardResolved);
+    deadline.observe({ ...base, type: "request.opened", requestId: "q2", requestType: "question", blocking: false, tool: "ask_user", summary: "Which?" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(onTimeout).toHaveBeenCalledOnce();
+  });
+
   it("counts the engine's work as progress, and not retries, session news or cards", () => {
     for (const type of ["content.delta", "item.started", "item.updated", "item.completed", "item.output", "turn.progress"] as const) {
       expect(ROOM_TURN_PROGRESS.has(type)).toBe(true);
