@@ -12,6 +12,7 @@ vi.mock("@/lib/connector-oauth", async (original) => ({ ...await original<typeof
 
 const { AppsPage } = await import("./AppsPage");
 const { ConnectHere } = await import("./ConnectHere");
+const { ChatRowsContext } = await import("../ChatRows");
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { forgetConnectedApps } = await import("@/lib/connected-apps");
 const { setLocale } = await import("@/lib/i18n");
@@ -207,7 +208,7 @@ describe("an admin", () => {
 });
 
 describe("Connect in a message", () => {
-  const say = (text: string) => draw(() => createElement("p", null, text, createElement(ConnectHere)));
+  const say = (text: string) => draw(() => createElement("p", null, text, createElement(ConnectHere, {})));
   const button = () => host.querySelector("button");
   beforeEach(() => { f.admin = false; });
   it("signs in to the app the sentence names, and says when it is connected", async () => {
@@ -220,6 +221,21 @@ describe("Connect in a message", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(2_600); });
     await settle();
     expect(host.querySelector('[data-connect-here="done"]')!.textContent).toBe("Connected");
+  });
+  it("lets the bot go on by itself, unless somebody wrote since", async () => {
+    const connected = mine({ apps: [{ slug: "linear", name: "Linear", connected: true, accounts: [{ id: "9", alias: null, status: "ACTIVE" }] }] });
+    const inChat = async (last: string) => {
+      dispatch.mockClear();
+      answers["GET /api/team/my-connections"] = connected;
+      const link = createElement("p", null, "Connect your Linear here: ", createElement(ConnectHere, { key: last, messageId: "ask" }));
+      const messages = [{ id: "ask" }, ...(last === "ask" ? [] : [{ id: last }])];
+      await draw(() => createElement(ChatRowsContext, { value: { botId: "b1", threadId: "t1" } as never }, link), { bots: [{ id: "b1", threadId: "t1", messages }] });
+      await press(button());
+      expect(host.textContent).toContain("Connected");
+      return dispatch.mock.calls.map(([action]) => action);
+    };
+    expect(await inChat("ask")).toEqual([{ type: "send", botId: "b1", threadId: "t1", text: "I connected Linear." }]);
+    expect(await inChat("later")).toEqual([]);
   });
   it("opens Apps when the sentence names none, or one that takes a key", async () => {
     for (const text of ["Connect it here: ", "Connect your inbox here: "]) {

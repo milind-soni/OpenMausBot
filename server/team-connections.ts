@@ -23,6 +23,7 @@ import { keepSessionWith } from "./composio-session.ts";
 import { McpOAuthManager, type McpRefreshOutcome, type McpSignInPhase } from "./mcp-oauth.ts";
 import { PLAIN_SIGN_INS } from "./mcp-oauth-sealed.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
+import { appMeta } from "../shared/skill-burger/apps.ts";
 
 export type ConnectionScope = "team" | "person";
 export type ConnectionKind = "app" | "mcp";
@@ -137,9 +138,13 @@ export function personAppOf(tool: string, personApps: readonly string[]): string
   return match;
 }
 
-/** An app's name from its slug, as people read it: "google_search_console" → "Google Search Console". */
-export const appLabel = (slug: string): string =>
-  slug.split(/[-_]+/).filter(Boolean).map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ") || slug;
+/** An app's name from its slug, as people read it: "google_search_console" → "Google Search Console", "googlecalendar" →
+ * "Google Calendar". */
+export const appLabel = (slug: string): string => {
+  const { label } = appMeta(slug);
+  if (label.replace(/ /g, "").toLowerCase() === slug.toLowerCase()) return label;
+  return slug.split(/[-_]+/).filter(Boolean).map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ") || slug;
+};
 
 const appsSchema = z.object({
   v: z.literal(1),

@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { Lock, Pencil, Users, type LucideIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Lock, Pencil, Users } from "lucide-react";
 
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { cn } from "@/lib/cn";
@@ -11,6 +11,7 @@ import { useTeamRule } from "@/lib/team-rules";
 import { useStoreSelector } from "@/state/store-select";
 import { BOT_PROFILE_LIMITS } from "../../../shared/bot-profile";
 import { BotAvatar } from "../Avatar";
+import { ChoiceCard } from "./ChoiceCard";
 import { Sheet } from "./Sheet";
 import { FIELD, FIELD_LABEL } from "./look";
 
@@ -62,20 +63,6 @@ function Face({ look, onColor }: { look: NewBotLook; onColor: (color: MausColor)
   );
 }
 
-/** One of the two answers to "How will you use it?". */
-function Card({ Icon, title, line, chosen, onChoose }: { Icon: LucideIcon; title: string; line: string; chosen: boolean; onChoose: () => void }) {
-  const lineId = useId();
-  return (
-    <label className={cn("relative flex cursor-pointer flex-col rounded-xl border-[1.25px] px-3 pb-2.5 pt-3 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus",
-      chosen ? "border-ink bg-panel" : "border-ink/10 hover:border-ink/25")}>
-      <input type="radio" name="new-bot-kind" checked={chosen} onChange={onChoose} aria-label={title} aria-describedby={lineId} className="sr-only" />
-      <Icon size={16} strokeWidth={1.75} aria-hidden="true" className={chosen ? "text-ink" : "text-ink-secondary"} />
-      <span className={cn("mt-2 text-[15px] leading-5", chosen ? "text-ink" : "text-ink-secondary")}>{title}</span>
-      <span id={lineId} className={cn("text-pretty break-words text-[13px] leading-4", chosen ? "text-ink-secondary" : "text-ink-tertiary")}>{line}</span>
-    </label>
-  );
-}
-
 /** Create a bot: its face, its name, and whether it is one person's or the team's. It stays open, busy, until the bot is
  * made, and a failure is said here. */
 export function CreateBotDialog({ department, look, onAnswer, onClose }: {
@@ -121,8 +108,8 @@ export function CreateBotDialog({ department, look, onAnswer, onClose }: {
       {opens && <div role="radiogroup" aria-labelledby="new-bot-kind" className="@container mt-4">
         <p id="new-bot-kind" className={FIELD_LABEL}>{t("newBot.kind.question")}</p>
         <div className="mt-1.5 grid gap-3 @min-[340px]:grid-cols-2">
-          <Card Icon={Lock} title={t("newBot.kind.personal")} line={t("newBot.kind.personalLine")} chosen={audience === "me"} onChoose={() => setAudience("me")} />
-          <Card Icon={Users} title={t("newBot.kind.teammate")} line={t("newBot.kind.teammateLine", { group: department ?? team ?? "" })} chosen={audience === teammate} onChoose={() => setAudience(teammate)} />
+          <ChoiceCard group="new-bot-kind" Icon={Lock} title={t("newBot.kind.personal")} line={t("newBot.kind.personalLine")} chosen={audience === "me"} onChoose={() => setAudience("me")} />
+          <ChoiceCard group="new-bot-kind" Icon={Users} title={t("newBot.kind.teammate")} line={t("newBot.kind.teammateLine", { group: department ?? team ?? "" })} chosen={audience === teammate} onChoose={() => setAudience(teammate)} />
         </div>
       </div>}
       {(problem || opens) && <p role={problem ? "alert" : undefined} className={cn("-mb-2.5 mt-3.5 break-words text-center text-[13px] leading-5", problem ? "text-danger" : "text-ink-tertiary")}>{problem ?? t("newBot.kind.later")}</p>}

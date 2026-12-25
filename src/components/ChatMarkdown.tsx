@@ -752,7 +752,7 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
         </a>
       )}</>; }}
     </LinkHoverCard>
-  ));
+  ), message?.messageId);
 }
 
 const MARKDOWN_COMPONENTS: Components = {

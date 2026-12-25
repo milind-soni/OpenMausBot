@@ -15363,6 +15363,7 @@
   "teamApps.teamsEmpty": "Nothing yet. Add an app for the whole team to use.",
   "teamApps.notConnected": "Not connected",
   "teamApps.connected": "Connected",
+  "teamApps.connectedLine": "I connected {app}.",
   "teamApps.signedOut": "Signed out",
   "teamApps.off": "Off",
   "teamApps.signIn": "Sign in",
