@@ -86,7 +86,7 @@ export function NewAutomationSheet({ onClose }: { onClose: () => void }) {
         {!bots.length && <Problem>{t("automations.newBox.noBots")}</Problem>}
         {byHand && bot && <RoutineAudience team={team} bot={bot} value={resultsThreadId} className={AUDIENCE} />}
         <Problem>{byHand && !schedule ? t("teamAutomations.past") : problem}</Problem>
-        {!byHand && <button type="button" onClick={() => setByHand(true)} className="-ms-1 self-start rounded px-1 text-[15px] leading-5 text-ink-secondary outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:min-h-10">{t("automations.newBox.yourself")}</button>}
+        {!byHand && <button type="button" onClick={() => setByHand(true)} className="ms-1 self-start rounded px-1 text-[15px] leading-5 text-ink-secondary outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:min-h-10">{t("automations.newBox.yourself")}</button>}
       </div>
     </Sheet>
   );
