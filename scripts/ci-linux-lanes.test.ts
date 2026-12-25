@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { EVALS_LANE, lanesFor, PACKAGED_SERVER_LANE, runLanes, vitestLane } from "./ci-linux-lanes.mjs";
+import { lanesFor, PACKAGED_SERVER_LANE, runLanes, vitestLane } from "./ci-linux-lanes.mjs";
 import { SOURCE_GUARD_SKIP, vitestMatrix } from "./ci-scope.mjs";
 
 const temporaryDirectories: string[] = [];
@@ -17,11 +17,11 @@ function scratch() {
 }
 
 describe("Linux lanes", () => {
-  it("gives every Linux shard its own lane, the node tests only on the first, then evals and the packaged server", () => {
+  it("gives every Linux shard its own lane, the node tests only on the first, then the packaged server", () => {
     const shards = vitestMatrix(["ubuntu-latest"]).include;
-    const lanes = lanesFor({ vitest: shards, evals: true, packaged_server: true }, "/t/retries.jsonl");
+    const lanes = lanesFor({ vitest: shards, packaged_server: true }, "/t/retries.jsonl");
     expect(lanes.map((lane) => lane.name)).toEqual([
-      ...shards.map((entry) => `vitest (ubuntu-latest, ${entry.part})`), EVALS_LANE.name, PACKAGED_SERVER_LANE.name,
+      ...shards.map((entry) => `vitest (ubuntu-latest, ${entry.part})`), PACKAGED_SERVER_LANE.name,
     ]);
     expect(lanes[0]).toEqual({
       name: "vitest (ubuntu-latest, shard 1/8)",
@@ -30,15 +30,15 @@ describe("Linux lanes", () => {
     });
     expect(lanes.slice(1, 8).every((lane) => lane.commands.length === 1)).toBe(true);
     // One loopback for every lane: each lane's workers come after the workers of the lanes before it.
-    expect(lanes.map((lane) => lane.env.OMB_TEST_WORKER_BASE)).toEqual(["0", "4", "8", "12", "16", "20", "24", "28", "32", "33"]);
+    expect(lanes.map((lane) => lane.env.OMB_TEST_WORKER_BASE)).toEqual(["0", "4", "8", "12", "16", "20", "24", "28", "32"]);
   });
 
   it("runs a subset's files and leaves out what the plan leaves out", () => {
     const entry = { os: "ubuntu-latest", part: "docs tests", shard: 1, shards: 1, files: "a.test.ts b.test.ts", e2e: "all", node_tests: false, workers: 4 };
     const base = (lane: { env: Record<string, unknown> }, at: string) => ({ ...lane, env: { ...lane.env, OMB_TEST_WORKER_BASE: at } });
-    expect(lanesFor({ vitest: [entry], evals: false, packaged_server: false }, "/r")).toEqual([base(vitestLane(entry, "/r"), "0")]);
+    expect(lanesFor({ vitest: [entry], packaged_server: false }, "/r")).toEqual([base(vitestLane(entry, "/r"), "0")]);
     expect(vitestLane(entry, "/r").commands).toEqual(["pnpm exec vitest run a.test.ts b.test.ts --shard=1/1 --reporter=default --reporter=github-actions"]);
-    expect(lanesFor({ vitest: [], evals: true, packaged_server: false }, "/r")).toEqual([base(EVALS_LANE, "0")]);
+    expect(lanesFor({ vitest: [], packaged_server: true }, "/r")).toEqual([base(PACKAGED_SERVER_LANE, "0")]);
   });
 
   // The lanes run on one Linux VM: a lane is a process group, stopped with kill(-pid), which Windows has no form of.

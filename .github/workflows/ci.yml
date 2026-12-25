@@ -1,7 +1,7 @@
 # Boat (https://docs.boat.dev/ci): while the repository variable BOAT_CI is "on", a run from this repository's own
 # branches (a push to main, a pull request, a merge group) that the repository owner both authored and started does its
 # Linux work on one 16 vCPU Boat VM, one Boat start per run: the static job runs on boat-xlarge and, after its checks,
-# runs the Linux vitest shards, behavior evals and the Linux packaged server smoke side by side
+# runs the Linux vitest shards and the Linux packaged server smoke side by side
 # (scripts/ci-linux-lanes.mjs) instead of as GitHub-hosted jobs. Boat runs a public repository's job only for the users
 # on its allow-list (`boat ci public`) and fails any other at once, so every other run, a fork's, the nightly and manual
 # runs (the release lane among them), and every run while BOAT_CI is anything else run on GitHub's runners exactly as
@@ -139,7 +139,7 @@ jobs:
       - name: Prepare Electron test runtime
         if: steps.scope.outputs.linux_lanes
         run: node --input-type=commonjs -e "require('electron')"
-      - name: Linux tests (vitest shards, behavior evals, packaged server), side by side
+      - name: Linux tests (vitest shards, packaged server), side by side
         if: steps.scope.outputs.linux_lanes
         env:
           OMB_CI_LINUX_LANES: ${{ steps.scope.outputs.linux_lanes }}
@@ -158,14 +158,6 @@ jobs:
         env:
           OMB_VITEST_RETRY_LOG: ${{ runner.temp }}/vitest-retries.jsonl
         run: node scripts/testing/ci-retry-summary.mjs
-      - name: Upload eval run reports on failure
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: failure() && steps.scope.outputs.linux_lanes
-        with:
-          name: behavior-evals-reports-${{ github.sha }}-${{ github.run_attempt }}
-          path: evals/reports/runs/
-          if-no-files-found: warn
-          retention-days: 7
 
   build:
     needs: static
@@ -294,49 +286,6 @@ jobs:
         timeout-minutes: 5
         run: pnpm broker:test && pnpm test:electron
 
-  behavior-evals:
-    needs: static
-    if: contains(needs.static.outputs.jobs, '"behavior-evals"')
-    # The offline behavior-eval tiers (#1503): the evals' own vitest gate
-    # (redaction, trace, golden replay), the tier-1 scenario runner, and the
-    # tier-2 golden replay through the same entrypoint developers use. Tier
-    # 3's live models stay opt-in: CI never sets OMB_EVAL_LIVE or any live
-    # env, and the last step proves the offline gate holds by asserting the
-    # skip line is what CI gets.
-    name: behavior evals (offline tiers 1-3)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Eval suite typecheck (standalone tsconfig)
-        # The root typecheck builds src and server only; evals carries its
-        # own tsconfig, so its type gate runs here with the rest of the
-        # eval surfaces.
-        run: pnpm exec tsc -p evals/tsconfig.json
-      - name: Tier 1 scenarios (scripted harness, no models)
-        run: pnpm eval
-      - name: Tier 2 golden replay against committed baselines
-        run: pnpm eval --golden
-      - name: Tier 3 stays offline in CI (the skip is the pass condition)
-        run: |
-          output="$(pnpm eval --live 2>&1)"
-          printf '%s\n' "$output"
-          printf '%s\n' "$output" | grep -q "live tier skipped"
-      - name: Upload eval run reports on failure
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: failure()
-        with:
-          name: behavior-evals-reports-${{ github.sha }}-${{ github.run_attempt }}
-          path: evals/reports/runs/
-          if-no-files-found: warn
-          retention-days: 7
-
   packaged-server:
     needs: static
     if: contains(needs.static.outputs.jobs, '"packaged-server"')
@@ -438,7 +387,7 @@ jobs:
   gate:
     # One aggregation, not three queued runners doing the same check.
     name: CI
-    needs: [static, build, vitest, behavior-evals, packaged-server, windows-cua, electron-smokes]
+    needs: [static, build, vitest, packaged-server, windows-cua, electron-smokes]
     # Still report failed/skipped dependencies, but don't keep a superseded
     # workflow alive just to schedule its summary jobs.
     if: ${{ !cancelled() }}
