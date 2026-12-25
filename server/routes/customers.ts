@@ -58,7 +58,7 @@ function codeOf(error: unknown): string {
 }
 
 export interface CustomersRouteDeps {
-  botApi: Pick<ReturnType<typeof createBotApiHost>, "installation" | "overview" | "sendTest" | "inspectTest">;
+  botApi: Pick<ReturnType<typeof createBotApiHost>, "installation" | "overview" | "sendTest">;
   botName(botId: string): string | undefined;
   /** The AIs of this server that run a turn with no shell and no tools. */
   engines(): string[];
@@ -80,7 +80,7 @@ export interface CustomersRouteDeps {
 export function createCustomersRoutes(deps: CustomersRouteDeps): RouteHandler {
   const now = deps.now ?? Date.now;
   const adding = new Set<string>();
-  const tests = new Map<string, { botId: string; thread: string; messageId: string; at: number }>();
+  const tests = new Map<string, { state: ReturnType<CustomersRouteDeps["botApi"]["sendTest"]>; at: number }>();
   const testedAt = new Map<string, number[]>();
 
   const installed = () => deps.botApi.overview(now() - WEEK_MS).installations;
@@ -217,16 +217,17 @@ export function createCustomersRoutes(deps: CustomersRouteDeps): RouteHandler {
     const lately = (testedAt.get(bot.bot) ?? []).filter(at => at > now() - 60_000);
     if (lately.length >= TESTS_A_MINUTE) refuse(429, "too_many_tests");
     testedAt.set(bot.bot, [...lately, now()]);
-    const sent = await deps.botApi.sendTest(ctx.auth, input.botId, input.message);
+    const state = deps.botApi.sendTest(ctx.auth, input.botId, input.message);
     for (const [id, kept] of tests) if (tests.size >= TESTS_KEPT || kept.at < now() - TEST_KEPT_MS) tests.delete(id);
     const id = randomUUID();
-    tests.set(id, { ...sent, botId: input.botId, at: now() });
+    tests.set(id, { state, at: now() });
     return { id };
   }
 
   function testState(id: string): CustomerTest {
-    const test = tests.get(id) ?? refuse(404, "no_such_test");
-    const { status, reply, failure } = deps.botApi.inspectTest(test.botId, test.thread, test.messageId);
+    const { status, reply, failure } = (tests.get(id) ?? refuse(404, "no_such_test")).state();
+    // Stopped while it waited for its turn.
+    if (status === "cancelled") refuse(409, "customer_off");
     if (status === "completed") return { status: "answered", reply: reply ?? "" };
     if (status === "operator_required") return { status: "needs_approval" };
     return status === "failed" ? { status: "failed", reason: failure ?? "internal" } : { status: "running" };

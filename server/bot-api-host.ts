@@ -647,26 +647,13 @@ export function createBotApiHost(deps: BotApiHostDeps) {
   }
 
   /** An admin's own message to a tenant's bot, answered the way the tenant's are: confined, as outside work, in a thread
-   * the app shows. It never enters the tenant's journal, so its backend does not see it and it is not counted, and it takes
-   * none of the tenant's calls a minute: its caller has a limit of its own. */
-  async function sendTest(auth: RequestAuth, botId: string, message: string): Promise<{ thread: string; messageId: string }> {
-    if (pendingFor(botId) >= BOT_API_MAX_PENDING) refuse(409, "busy");
-    let bound: { thread: string; messageId: string } | undefined;
+   * the app shows, once it is its turn. It takes none of the tenant's calls a minute: its caller has a limit of its own.
+   * The function it returns says how it stands. */
+  function sendTest(auth: RequestAuth, botId: string, message: string) {
+    const state = platform.test(botId, message);
     const bot = deps.store.bot(botId);
     if (bot) deps.record?.(auth, { category: "bot-api", action: "bot-api.platform.test", target: { kind: "bot", id: bot.id, name: bot.name } });
-    try {
-      const answer = await runCall(botId, { message, wait: 0 }, () => {}, false, (thread, messageId) => { bound = { thread, messageId }; });
-      if (answer.status === 409) refuse(409, "busy");
-    } catch (error) {
-      // A turn that started and failed leaves its own line in the thread, and `inspectTest` reads the reason from it. One
-      // that never started left no thread.
-      if (!bound || !deps.store.taskByThread(botId, bound.thread)) {
-        if (error instanceof PlatformError) throw error;
-        const status = statusOf(error);
-        refuse(status === 429 || status === 409 ? status : 502, status === 429 ? "spend_cap" : status === 409 ? "busy" : "not_started");
-      }
-    }
-    return bound ?? refuse(502, "not_started");
+    return state;
   }
 
   const routes: RouteHandler = async ({ req, res, path, method, auth, json: answer, readBody }) => {
@@ -739,5 +726,5 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
   };
 
-  return { manager, door, routes, installation, overview: platform.overview, sendTest, inspectTest: inspectPlatform, retry, working, rememberReply, close: platform.close };
+  return { manager, door, routes, installation, overview: platform.overview, sendTest, retry, working, rememberReply, close: platform.close };
 }

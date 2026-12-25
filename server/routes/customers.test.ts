@@ -23,10 +23,10 @@ function fixture(bots: Record<string, Bot>, broken?: string) {
     return { status: 200, body: { id: name, tenant: "north", ...(action === "recover" || action === "rotate" ? { key: "omp_" + action, ...(bot.paused && { paused: true }) } : {}) } };
   });
   const overview = () => ({ installations: Object.entries(bots).map(([bot, one]) => ({ bot, tenant: "north", answers: 0, failures: 0, waiting: 0, executing: false, ...one })) });
-  const sendTest = vi.fn(async () => ({ thread: "thread", messageId: "message" }));
+  const sendTest = vi.fn(() => (): { status: string; reply?: string; failure?: string } => ({ status: "running" }));
   let at = 1_000_000, live = true, botThere = false, sandboxed = true;
   const route = createCustomersRoutes({
-    botApi: { installation, overview, sendTest, inspectTest: vi.fn() } as never, botName: (bot) => "Bot " + bot, engines: () => ["claude"],
+    botApi: { installation, overview, sendTest } as never, botName: (bot) => "Bot " + bot, engines: () => ["claude"],
     routes: () => [async ({ res, path, json }) => { if (!path.endsWith("/bot-api")) throw Object.assign(new Error("name must fit on one line"), { status: 400 }); json(res, 200, {}); }],
     ownAddress: () => false, signedIn: () => live, botAtOwnPage: async () => botThere, signInCommand: () => "openmausbot pair", sandboxed: () => sandboxed, now: () => at,
   });
@@ -105,6 +105,22 @@ it("gives test messages a small limit of their own, for each bot", async () => {
   expect(await test("two")).toBe(202);
   f.wait(60_000);
   expect(await test("one")).toBe(202);
+});
+
+it("says how a test message stands, and that its bot was stopped while the message waited", async () => {
+  const f = fixture({ one: on() });
+  const stands = async (state: { status: string; reply?: string; failure?: string }) => {
+    f.sendTest.mockReturnValueOnce(() => state);
+    const { body } = await f.ask({ customer: "north", botId: "one", message: "Hello" }, "/api/customers/test");
+    f.wait(60_000);
+    return f.ask(undefined, "/api/customers/test/" + body.id, "GET");
+  };
+  expect(await stands({ status: "running" })).toEqual({ status: 200, body: { status: "running" } });
+  expect(await stands({ status: "operator_required" })).toEqual({ status: 200, body: { status: "needs_approval" } });
+  expect(await stands({ status: "completed", reply: "Hi" })).toEqual({ status: 200, body: { status: "answered", reply: "Hi" } });
+  expect(await stands({ status: "failed", failure: "busy" })).toEqual({ status: 200, body: { status: "failed", reason: "busy" } });
+  expect(await stands({ status: "failed" })).toEqual({ status: 200, body: { status: "failed", reason: "internal" } });
+  expect(await stands({ status: "cancelled" })).toEqual({ status: 409, body: { error: "customer_off" } });
 });
 
 it("answers a body it can't use with 400, or 413 when it is too long", async () => {

@@ -52,7 +52,7 @@ Reading needs an admin. Changes work only in a browser signed in with a link mad
 
 Open the page over https, or through an SSH tunnel with the server's own port at both ends; over plain http nothing can be changed. Where `OMB_PLATFORM_ADMIN_ORIGIN` is set, changes work only at that address, and `openmausbot pair` prints a second link to it, marked **SDK customers**. On a server with tenants, its bots cannot open, read or use this server's own pages in the Chrome you lent them. If one of their tabs there still ends up on such a page, no change is taken from anyone until it has left; take that tab back or close it, then try again in a minute.
 
-A test message runs the way the customer's messages do and shows in the bot's chats, but the customer's backend does not see it and it is not counted.
+A test message runs the way the customer's messages do and shows in the bot's chats, but the customer's backend does not see it and the list does not count it. What it costs is on the Spending page, with the customer's other turns. When the bot has no free place, it [waits its turn](platform-operations.md#when-a-bot-is-busy) as one more person's message.
 
 ### Keep bots away from your customers' keys
 

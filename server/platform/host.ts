@@ -57,6 +57,8 @@ function admit(window: Window, max: number, at: number) {
   if (++window.count > max) refuse(429, "request_limit");
 }
 const SETTLED_AT_ONCE = 25;
+/** Whose the admin's test messages are in the waiting line: no person of a tenant has an empty ID. */
+const TESTER = "";
 
 export interface InstallationView {
   bot: string;
@@ -265,16 +267,43 @@ export function createPlatformHost(deps: PlatformDeps) {
   /** Records the chat runs that ended while no backend asked, as its next read would, so they are counted. Answers how many
    * wait for an approval in the app. */
   function settleEnded(db: Journal, installation: string, bot: string) {
-    let waiting = 0;
+    let approvals = 0;
     for (const entry of db.active(installation).slice(-SETTLED_AT_ONCE)) {
       if (entry.run.kind !== "message" || entry.run.delegation || !entry.thread || !entry.messageId || dispatching.has(entry.run.id)) continue;
       const { status, failure } = deps.inspect(bot, entry.thread, entry.messageId);
-      if (status === "operator_required") waiting++;
+      if (status === "operator_required") approvals++;
       if (status !== "completed" && status !== "failed") continue;
       if (status === "failed") entry.failure = failure ?? "internal";
       db.update(installation, entry, status, now());
     }
-    return waiting;
+    return approvals;
+  }
+
+  /** An admin's test message: it waits in the same line as the tenant's people, as one more person's, and never enters the
+   * journal, so the tenant's backend neither sees nor counts it. The function it returns says how it stands: `cancelled`
+   * when the installation was stopped or removed before it began. */
+  function test(bot: string, message: string): () => AgentState {
+    const { id } = manager.platform(bot) ?? refuse(409, "not_installed");
+    let stands = (): AgentState => ({ status: "running" });
+    waiting.assertRoom(bot, TESTER);
+    waiting.add({ run: randomUUID(), bot, subject: TESTER, since: now(),
+      allowed() {
+        const platform = manager.platform(bot);
+        return platform?.id === id && !platform.paused && !platform.held && deps.available(bot);
+      },
+      start() {
+        let release: (() => void) | undefined;
+        try { release = deps.claim?.(); } catch { return false; }
+        let made: [thread: string, messageId: string] | undefined;
+        void deps.dispatch(bot, message, undefined, (...at) => { made = at; }).then(() => undefined, startFailure).then(failure => {
+          const at = made;
+          stands = () => failure || !at ? { status: "failed", failure } : deps.inspect(bot, ...at);
+        }).finally(release);
+        return true;
+      },
+      end: status => { stands = () => status === "failed" ? { status, failure: "busy" } : { status }; },
+    });
+    return () => stands();
   }
 
   /** Every installation here with its state and what it did since `since`, for the admin's list. Reading it never makes a
@@ -282,7 +311,7 @@ export function createPlatformHost(deps: PlatformDeps) {
   function overview(since: number): { installations: InstallationView[]; backupAt?: number } {
     const db = present();
     const known = manager.installations();
-    const waiting = new Map(known.map(({ botId, platform }) => [platform.id, db?.exists(botId, platform.id) ? settleEnded(db, platform.id, botId) : 0]));
+    const approvals = new Map(known.map(({ botId, platform }) => [platform.id, db?.exists(botId, platform.id) ? settleEnded(db, platform.id, botId) : 0]));
     const rows = db?.activity(since) ?? [];
     const did = (row: typeof rows[number] | undefined) => ({ answers: row?.answers ?? 0, failures: row?.failures ?? 0, executing: row?.executing === true,
       ...(row?.lastActivityAt === undefined ? {} : { lastActivityAt: row.lastActivityAt }), ...(row?.failures ? { lastFailure: db?.lastFailure(row.id) ?? "internal" } : {}) });
@@ -291,7 +320,7 @@ export function createPlatformHost(deps: PlatformDeps) {
       const blocked = detached ? "recovery_required" : journalBlock(db, botId, platform);
       return { bot: botId, ...(platform.tenant ? { tenant: platform.tenant } : {}), state: blocked ? "hold" : platform.paused ? "off" : "on",
         ...(platform.paused ? { paused: true as const } : {}), ...(blocked ? { blocked } : {}), ...(detached ? { detached: true as const } : {}), ...(deps.available(botId) ? {} : { unavailable: true as const }),
-        waiting: waiting.get(platform.id) ?? 0, ...did(rows.find(one => one.id === platform.id && one.bot === botId)) };
+        waiting: approvals.get(platform.id) ?? 0, ...did(rows.find(one => one.id === platform.id && one.bot === botId)) };
     });
     // The journal keeps a tenant's ID hashed, so one whose keys are gone is named only while another installation names it.
     const names = new Map(known.flatMap(({ platform }) => platform.tenant ? [[hash(platform.tenant), platform.tenant] as const] : []));
@@ -597,7 +626,7 @@ export function createPlatformHost(deps: PlatformDeps) {
     return true;
   };
   return {
-    door, configure, pause,
+    door, configure, pause, test,
     /** A deleted bot's installation goes with it, held or not; a server without a journal opens none for it. */
     forget(bot: string) {
       if (!closed && (storage || existsSync(join(deps.home, "platform-v1", "runs.db")))) journal().remove(bot);

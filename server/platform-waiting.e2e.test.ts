@@ -50,6 +50,15 @@ async function api(method: string, path: string, body?: object) {
   return value;
 }
 
+/** Sends an admin's test message, as the Customers page does, and answers how to read what became of it. */
+async function adminTest(botId: string, message: string) {
+  const { id } = await api("POST", "/api/customers/test", { customer: "north", botId, message });
+  return async () => {
+    const response = await fetch(server.url + "/api/customers/test/" + id, { headers: { origin: server.url, "x-openmausbot-desktop-owner": owner } });
+    return [response.status, await response.json()];
+  };
+}
+
 async function bot(name: string) {
   const id = `${name}-customer`;
   const { installation } = await admin.bots.provision({ id, name, tenant: "north", instructions: "Answer briefly.", modelSelection: { instanceId: "api", model: "stand-in" } });
@@ -166,6 +175,22 @@ it("ends a waiting message when the team writes in its conversation meanwhile, a
   while (ai.waiting()) ai.answer();
   expect(lane.asked()).toContain("Team");
   expect(lane.asked()).not.toContain("AnnAgain");
+}, hostTimeout(90_000));
+
+it("has an admin's test message wait its turn behind the customer's, and shows it to no backend", async () => {
+  const hall = await bot("hall");
+  const waiting = await hall.fill(), test = await adminTest(hall.id, "I am user hallAdmin");
+  expect(await test()).toEqual([200, { status: "running" }]);
+  ai.answer();
+  await expect.poll(() => hall.asked(), patient).toContain("Last");
+  expect(hall.asked()).not.toContain("Admin");
+  ai.answer();
+  await expect.poll(() => hall.asked(), patient).toContain("Admin");
+  expect(await test()).toEqual([200, { status: "running" }]);
+  while (ai.waiting()) ai.answer();
+  await expect.poll(test, patient).toEqual([200, { status: "answered", reply: "Hello" }]);
+  await hall.status(waiting).toBe("completed");
+  expect((await hall.client.list()).runs).toHaveLength(PLACES + 1);
 }, hostTimeout(90_000));
 
 it("says after a restart that a waiting message never started, and never sends it to the AI", async () => {

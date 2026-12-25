@@ -21,7 +21,7 @@ async function fixture(tenant?: string) {
   const started: string[] = [];
   const answering = new Map<string, string>();
   let clock = Date.now(), usable = true, frozen = false, claims = 0, threads = 0;
-  let refusal: Error | undefined;
+  let refusal: Error | undefined, setUp: Promise<void> | undefined;
   const create = () => createPlatformHost({
     home, manager, now: () => clock, available: () => usable, sameAudience: () => true,
     claim() {
@@ -34,6 +34,7 @@ async function fixture(tenant?: string) {
     async dispatch(bot, message, thread = `thread-${++threads}`, bind) {
       if (refusal) throw refusal;
       bind(thread, `message-${started.push(message)}`);
+      if (setUp) await setUp;
       answering.set(thread, bot);
     },
     current: () => true,
@@ -72,7 +73,7 @@ async function fixture(tenant?: string) {
     finish(bot = "bot") { for (const [thread, by] of answering) if (by === bot) answering.delete(thread); },
     work(bot: string, thread: string) { answering.set(thread, bot); },
     tick(ms: number) { clock += ms; }, usable(on: boolean) { usable = on; }, freeze(on: boolean) { frozen = on; },
-    refuse(error: Error) { refusal = error; },
+    refuse(error: Error) { refusal = error; }, setUpUntil(done: Promise<void>) { setUp = done; },
     restart() {
       host.close();
       answering.clear();
@@ -262,6 +263,73 @@ it.each<[string, (f: Fixture, session: string) => unknown]>([
   await looks();
   expect(await createPlatformClient({ endpoint: f.endpoint, tenant: f.tenant, token: key }).get(waiting.id)).toMatchObject({ status: "cancelled" });
   expect(f.started).toEqual(["bob 1"]);
+});
+
+it("has an admin's test message wait its turn as one more person's, outside the journal", async () => {
+  const f = await fixture("north");
+  for (const message of ["ann 1", "ann 2", "ann 3"]) await f.send("ann", message);
+  const test = f.host.test("bot", "test 1");
+  expect(test()).toEqual({ status: "running" });
+  for (const count of [2, 3, 4]) {
+    f.finish();
+    await started(f, count);
+  }
+  expect(f.started).toEqual(["ann 1", "ann 2", "test 1", "ann 3"]);
+  expect(test()).toEqual({ status: "completed", reply: "answer" });
+  expect((await f.client.list()).runs).toHaveLength(3);
+  expect(f.claims()).toBe(0);
+});
+
+it("lets no more test messages wait than one person's", async () => {
+  const f = await fixture("north");
+  await f.send("bob", "bob 1");
+  for (let at = 1; at <= WAITING_PER_USER; at++) f.host.test("bot", `test ${at}`);
+  expect(() => f.host.test("bot", "too many")).toThrow(busy);
+  expect(await f.send("ann", "ann 1")).toMatchObject({ status: "starting" });
+});
+
+it("calls a test message running while its turn is being set up", async () => {
+  const f = await fixture("north");
+  let ready = () => {};
+  f.setUpUntil(new Promise(resolve => { ready = resolve; }));
+  const test = f.host.test("bot", "test 1");
+  await looks();
+  expect([f.started, test()]).toEqual([["test 1"], { status: "running" }]);
+  ready();
+  await looks();
+  expect(test()).toEqual({ status: "running" });
+  f.finish();
+  expect(test()).toEqual({ status: "completed", reply: "answer" });
+});
+
+it.each<[string, (f: Fixture) => unknown, object]>([
+  ["its customer is stopped", f => f.host.pause("bot", true, f.tenant), { status: "cancelled" }],
+  ["the bot can no longer be used", f => f.usable(false), { status: "cancelled" }],
+  ["it has waited too long", f => f.tick(LONGEST_WAIT_MS), { status: "failed", failure: "busy" }],
+])("ends a waiting test message once %s", async (_, end, ended) => {
+  const f = await fixture("north");
+  await f.send("bob", "bob 1");
+  const test = f.host.test("bot", "test 1");
+  end(f);
+  await vi.waitFor(() => expect(test()).toEqual(ended), { interval: 25, timeout: 5_000 });
+  f.finish();
+  await looks();
+  expect(f.started).toEqual(["bob 1"]);
+});
+
+it("starts a waiting test message although the customer's keys were replaced meanwhile, and says why a start was refused", async () => {
+  const f = await fixture("north");
+  await f.send("bob", "bob 1");
+  const test = f.host.test("bot", "test 1");
+  f.host.configure("bot", "rotate", "admin", f.tenant);
+  f.finish();
+  await started(f, 2);
+  f.finish();
+  f.refuse(Object.assign(new Error("$100 a month reached"), { code: "spend_cap" }));
+  const refused = f.host.test("bot", "test 2");
+  await vi.waitFor(() => expect(refused()).toEqual({ status: "failed", failure: "spend_cap" }));
+  expect(test()).toEqual({ status: "completed", reply: "answer" });
+  expect(f.claims()).toBe(0);
 });
 
 it("still starts a message whose session has only run out, or after another session was revoked", async () => {
