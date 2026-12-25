@@ -33,8 +33,22 @@ export function inboxAttentionEntries(state: Pick<AppState, "bots" | "pendingQue
   // unread keeps the conversation here even when the chat's own flag says otherwise.
   const inProgress = (task: AttentionThread["task"]) => atWork(task) || task.activity === "waiting-on-you" || task.waitingForTeammates === true
     || (task.unread === true && !read.has(task.threadId)) || unreadNews.has(task.threadId);
-  return crossBotAttentionThreads(state.bots, state.pendingQueued, undefined, state.groups)
+  const entries = crossBotAttentionThreads(state.bots, state.pendingQueued, undefined, state.groups)
     .filter((entry) => !asked.has(entry.task.threadId) && inProgress(entry.task));
+  // The activity pipeline upstream only keeps tasks that are working, waiting or unread by their own flag, so a task
+  // whose news line is unread while the chat's own flag is not never reaches this list; add those back here.
+  if (unreadNews.size > 0) {
+    const seen = new Set(entries.map((entry) => entry.task.threadId));
+    for (const bot of state.bots) {
+      if (bot.hidden) continue;
+      for (const task of bot.tasks ?? []) {
+        if (task.routineRunId || seen.has(task.threadId) || asked.has(task.threadId) || !unreadNews.has(task.threadId)) continue;
+        seen.add(task.threadId);
+        entries.push({ kind: "bot", botId: bot.id, botName: bot.name, task: { ...task, queued: Boolean(state.pendingQueued[task.threadId]?.length) } });
+      }
+    }
+  }
+  return entries;
 }
 
 /** The conversation open beside the chat, or else the one the chat window shows: a bot's current thread, or the room's
