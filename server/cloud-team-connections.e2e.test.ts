@@ -28,6 +28,7 @@ const ENGINE = `process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_D
 process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/tool-calls.json";
 process.env.FAKE_CLAUDE_MARKER_REPLIES = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/marker-replies.json";`;
 const LINK = "https://cloud.example.test/cloud/team/team-acme-1";
+const startupProbeClock = new URL("./testing/startup-probe-clock-hooks.mjs", import.meta.url).href;
 
 let fx: CloudSendFixture, team: CloudTeamFixture, broker: BrokerFake, mail: FakeHttpMcp, notes: FakeHttpMcp, oauth: FakeOAuth;
 let owner = "", admin = "", ada = "", cleo = "";
@@ -39,7 +40,7 @@ beforeAll(async () => {
   mail = await startFakeHttpMcp({ tools: [{ name: "read_inbox" }] });
   oauth = await startFakeOAuth();
   notes = await startFakeHttpMcp({ tools: [{ name: "read_notes" }], acceptBearer: oauth.isValid, wwwAuthenticate: oauth.challenge });
-  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker, team: { id: "team-acme-1", name: "Acme", engine: ENGINE, env: { OMB_BOT_BOX: "0" } } });
+  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker, team: { id: "team-acme-1", name: "Acme", engine: ENGINE, env: { OMB_BOT_BOX: "0" }, execArgv: ["--import", startupProbeClock] } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
   admin = (await team.pair(ADMIN)).token!;
@@ -537,7 +538,7 @@ it("skips automatic personal MCP probes after setup and restart while still prob
 
     personal.seenHeaders.length = 0;
     rmSync(join(team.home, ".openmausbot", "mcp-app-catalog.json"));
-    await team.relaunch();
+    await team.relaunch({ OMB_TEST_STARTUP_PROBE_CLOCK: "1" });
     await expect.poll(teamHasApps, { timeout: 40_000 }).toBe(true);
     expect(shared.toolsLists).toBe(2);
     expect.soft(personal.seenHeaders, "after restart with a cold app catalog").toEqual([]);
