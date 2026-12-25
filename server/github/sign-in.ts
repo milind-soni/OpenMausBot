@@ -343,7 +343,16 @@ export function createGithubSignIn(deps: GithubSignInDeps): GithubSignIn {
     const audience = must(audienceIn);
     const live = current(audience);
     if (live) return live;
-    if (ownSignedIn(audience)) throw new GithubSignInError(409, "GitHub is already signed in here. Sign out first to use another account.");
+    if (ownSignedIn(audience)) {
+      // A saved sign-in GitHub no longer accepts may be replaced: the stale folder goes, as Sign out would remove it, and
+      // a fresh login starts. One GitHub still accepts stays, and Start is refused rather than replacing it.
+      const saved = of(audience);
+      const checked = saved.known?.source === "mausbot" && !saved.stale ? saved.known : await checkOwn(audience, false);
+      if (checked.state !== "invalid") throw new GithubSignInError(409, "GitHub is already signed in here. Sign out first to use another account.");
+      rmSync(githubFolders(deps.dataDir, audience).root, { recursive: true, force: true });
+      saved.known = undefined;
+      saved.stale = false;
+    }
     // Held from here, so a second Start while this one looks around joins it rather than starting another gh.
     const state = of(audience);
     const attempt: Attempt = { child: null, phase: "installing", startedAt: now(), output: "", cancelled: false };
