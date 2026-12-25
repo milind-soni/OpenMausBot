@@ -14,9 +14,10 @@ import { useStoreRef } from "@/state/store-ref";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import type { BoardItem } from "../../../shared/board";
 import { sidePanelCls, useSidePanelLeave } from "../bot-panel/side-panel";
-import { COLUMN_ROW, FIELD, GROUP_LABEL, ROUND_BUTTON } from "./look";
+import { COLUMN_ROW, FIELD, GROUP_LABEL, PRIMARY_BUTTON, ROUND_BUTTON, STOPPED_LINE } from "./look";
 import { TeamHeader } from "./TeamHeader";
-import { WORK_BUTTON, WorkForm, WorkReassign } from "./WorkForm";
+import { TeamLimit } from "./TeamLimit";
+import { WorkForm, WorkReassign } from "./WorkForm";
 import { WorkFacts, WorkItem } from "./WorkItem";
 import { WorkRow } from "./WorkRow";
 import { workHolder, workLists, type WorkWords } from "./work";
@@ -35,12 +36,13 @@ function WorkList({ lists, words, onOpen }: { lists: ReturnType<typeof workLists
     <div data-work-empty="" className="flex flex-col items-center px-6 pt-24 text-center">
       <p className="text-[17px] font-medium leading-6 text-ink">{t("home.empty")}</p>
       <p className="mt-1 text-pretty text-[14px] leading-5 text-ink-tertiary">{t("inbox.work.emptyLine")}</p>
-      <button type="button" className={cn(WORK_BUTTON, "mt-5")} onClick={() => openInboxWork({ text: "" })}>{t("home.new")}</button>
+      <button type="button" className={cn(PRIMARY_BUTTON, "mt-5")} onClick={() => openInboxWork({ text: "" })}>{t("home.new")}</button>
     </div>
   );
   return (
     <div className="flex flex-col gap-6">
       {count >= SEARCH_FROM && <input type="search" dir="auto" className={cn(FIELD, "mx-[9px] w-auto touch:text-[16px]")} value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t("home.search")} placeholder={t("home.search")} />}
+      {mine.length + open.length > 0 && <TeamLimit className={STOPPED_LINE} onRaise={closeInbox} />}
       {mine.length > 0 && <section aria-label={t("inbox.work.forYou")}><h3 className={cn(GROUP_LABEL, "pb-1")}>{t("inbox.work.forYou")}</h3>{rows(mine)}</section>}
       {open.length > 0 && <section aria-label={t("inbox.work.others")}>{mine.length > 0 && <h3 className={cn(GROUP_LABEL, "pb-1")}>{t("inbox.work.others")}</h3>}{rows(open)}</section>}
       {done.length > 0 && <section>
@@ -115,7 +117,7 @@ export function WorkPanel({ overlay = false }: { overlay?: boolean }) {
         <h2 className="truncate text-[15px] leading-5 text-ink">{title}</h2>
       </TeamHeader>
       <div ref={scroller} key={place} className="@container relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-6">
-        {work.failed ? <div role="alert" className="px-[9px] pt-2 text-[14px] leading-5 text-ink-secondary"><p>{t("home.failed")}</p><button type="button" onClick={readTeamWorkAgain} className={cn(WORK_BUTTON, "mt-3")}>{t("home.retry")}</button></div>
+        {work.failed ? <div role="alert" className="px-[9px] pt-2 text-[14px] leading-5 text-ink-secondary"><p>{t("home.failed")}</p><button type="button" onClick={readTeamWorkAgain} className={cn(PRIMARY_BUTTON, "mt-3")}>{t("home.retry")}</button></div>
           : !work.you ? <p role="status" className="px-[9px] pt-2 text-[14px] leading-5 text-ink-tertiary">{t("home.loading")}</p>
             : form ? <WorkForm text={view?.text} groupId={view?.groupId} change={making} onMade={(made) => open(made.threadId)} />
               : moving ? <WorkReassign item={work.byThread.get(moving.threadId) ?? moving} change={making} onDone={() => setMoving(null)} />

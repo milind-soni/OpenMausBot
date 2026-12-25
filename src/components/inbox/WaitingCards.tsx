@@ -15,7 +15,7 @@ import { openThread, type Bot } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { useStoreSelector } from "@/state/store-select";
 import { BotAvatar } from "../Avatar";
-import { AskError, ASK_DARK_PRIMARY, ASK_QUIET_ANSWER, ASK_SECONDARY_BUTTON, returnFocusToComposer } from "../AskCard";
+import { AskError, askPrimary, ASK_QUIET_ANSWER, ASK_SECONDARY_BUTTON, returnFocusToComposer } from "../AskCard";
 import { ELEVATED_CARD } from "../elevated";
 import { QuestionCard } from "../QuestionCard";
 import { TeamDownload } from "../TeamDeliverable";
@@ -102,7 +102,7 @@ function Thing({ asker, line, due, place, title, ours, subtitle, file, actions, 
   );
 }
 
-const Answer = (button: ComponentProps<"button">) => <button type="button" data-waiting-act="" className={ASK_DARK_PRIMARY} {...button} />;
+const Answer = (button: ComponentProps<"button">) => <button type="button" data-waiting-act="" {...askPrimary(undefined)} {...button} />;
 const Way = (button: ComponentProps<"button">) => <button type="button" data-waiting-act="" className={ASK_SECONDARY_BUTTON} {...button} />;
 
 function RequestThing({ row, view }: { row: InboxRow; view: InboxView }) {

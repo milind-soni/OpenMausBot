@@ -109,7 +109,7 @@ import { unreadMessageIds } from "@/lib/unread-divider"; import { UnreadContextO
 import { addCitationToDraft, useReplyDraft } from "@/lib/drafts";
 import { botLineText, localDay, transcriptLookups, type TranscriptLookups } from "@/lib/transcript-derivations"; import { DaySeparator } from "./DaySeparator"; import { MediaRow } from "./MediaCard"; import { workingFileStrips } from "@/lib/media-card"; import { TranscriptImageQueueProvider } from "./TranscriptImageQueue";
 import { splitTranscriptCitations, type CitationAttachment } from "@/lib/citations";
-import { useTeamShell } from "@/lib/team-shell"; import { TeamChatHeader } from "./team/TeamChatHeader"; import { TeamGreeting } from "./team/TeamGreeting"; import { BotPaused } from "./team/BotPaused"; import { isBotHeld } from "@/lib/bot-pause"; import { botSpeaker, Said, saidLines, voiceOf } from "./team/Said"; import { EmptyChat } from "./ChatEmptyState"; import { ChatWelcomeHead, ChatWelcomeStarters, NO_ROWS, useChatWelcome, WELCOME_DOCK } from "./ChatWelcome";
+import { useTeamShell } from "@/lib/team-shell"; import { TeamChatHeader } from "./team/TeamChatHeader"; import { TeamGreeting } from "./team/TeamGreeting"; import { BotPaused } from "./team/BotPaused"; import { TeamLimit } from "./team/TeamLimit"; import { useTeamLimit } from "@/lib/team-limit"; import { isBotHeld } from "@/lib/bot-pause"; import { botSpeaker, Said, saidLines, voiceOf } from "./team/Said"; import { EmptyChat } from "./ChatEmptyState"; import { ChatWelcomeHead, ChatWelcomeStarters, NO_ROWS, useChatWelcome, WELCOME_DOCK } from "./ChatWelcome";
 import { PinnedMessagesMenu, pinnedPreview } from "./PinnedMessagesMenu";
 import { highlightCitationSource } from "@/lib/citations-dom";
 import { useCanWriteIn, useSpeakerViewer } from "@/lib/cloud-guest";
@@ -611,7 +611,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   const advanced = useAdvancedMode(), activity = useChatActivity(), skillBurger = useFeature("skillBurger");
   const phone = useMediaQuery(PHONE_LAYOUT);
   const phoneMenu = phone && !remoteClient;
-  const shell = useTeamShell() && !inForkPanel, simpleHead = !advanced && !remoteClient, headTabs = useThreadTabsShown() && !inForkPanel; useTabsFrameOnRoot(headTabs ? (simpleHead ? "simple" : "advanced") : undefined); const memoryAlert = useMemoryLimitLabel(shell ? "" : bot.id, Boolean(bot.busy), state.settingsOpen);
+  const shell = useTeamShell() && !inForkPanel, limit = useTeamLimit(), simpleHead = !advanced && !remoteClient, headTabs = useThreadTabsShown() && !inForkPanel; useTabsFrameOnRoot(headTabs ? (simpleHead ? "simple" : "advanced") : undefined); const memoryAlert = useMemoryLimitLabel(shell ? "" : bot.id, Boolean(bot.busy), state.settingsOpen);
   const canWrite = useCanWriteIn(bot.threadId, bot.yourAccess), mayWrite = canWrite !== false;
 
   const computerStarting = computerStartLine(state.computerStart, bot.name); useScreensWhile(Boolean(computerStarting));
@@ -860,7 +860,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       <RoutineExecutionBanner bot={bot} />
       {findOpen && <ChatFindBar threadId={bot.threadId} inForkPanel={inForkPanel} onClose={() => setFindOpen(false)} />}
 
-      <ChatErrorBanner message={state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
+      <ChatErrorBanner message={state.error === limit ? null : state.error} onDismiss={() => dispatch({ type: "error", message: null })} />
       <ChatNotice notice={state.notice} threadId={bot.threadId} />
       {!shell && <UnreadContextOverlay messages={chatMessages} windowedMessages={windowedMessages} unreadMessageId={unreadDivider.messageId} scrollRef={scrollRef} visitKey={`${bot.id}:${bot.threadId}:${openedAt}`} onJump={(messageId) => dispatch({ type: "focusMessage", threadId: bot.threadId, messageId })} />}
       <PinnedSignInSlot cards={pinnedSignIns} />
@@ -906,7 +906,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               editingId={editingId}
               lastBotTextId={lastBotTextId}
               emergingId={popping}
-              canRetryLast={!bot.busy && !(shell && isBotHeld(state.config, bot.id)) && Boolean(lastUserMessage) && sharedRun.mayAct(lastUserMessage?.sender)}
+              canRetryLast={!bot.busy && !limit && !(shell && isBotHeld(state.config, bot.id)) && Boolean(lastUserMessage) && sharedRun.mayAct(lastUserMessage?.sender)}
               redo={redo}
               engine={state.instances.find((i) => i.instanceId === bot.modelSelection.instanceId)}
               unreadDividerId={unreadDivider.messageId}
@@ -971,7 +971,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       <LiveCallBar bot={bot} /><CallOverlay bot={bot} />
       {canWrite === false ? (
         <NewConversationInstead bot={bot} onNew={() => dispatch({ type: "newTask", botId: bot.id })} />
-      ) : shell && isBotHeld(state.config, bot.id) ? <BotPaused bot={bot} /> : (
+      ) : shell && isBotHeld(state.config, bot.id) ? <BotPaused bot={bot} /> : limit && !bot.busy ? <TeamLimit /> : (
       <Composer
         key={bot.threadId}
         bot={profile} welcome={welcome}

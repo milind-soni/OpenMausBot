@@ -93,8 +93,6 @@ export function EmptyList({ line, children }: { line: string; children?: ReactNo
   );
 }
 
-export const EMPTY_BUTTON = "ui-button ui-button-primary h-9 rounded-full px-4 text-[15px] font-normal touch:h-11";
-
 /** Keeps the keyboard in the list when the row it stood on goes: the row that took its place gets the focus, or what an
  * empty list offers. `leaving` names the row before it goes, and what it will be called if it only changes its name. */
 export function useRowFocus(ids: readonly string[]) {

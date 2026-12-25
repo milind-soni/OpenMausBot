@@ -69,6 +69,20 @@ describe("the Work column", () => {
     expect(rows()).toEqual(["a", "b", "c"]);
   });
 
+  it("says over open work that the team's limit holds it", async () => {
+    const config = { team: { id: "acme", name: "Acme" }, features: { teamLayout: true }, teamLimit: { resetsAt: Date.UTC(2099, 0, 1) } } as unknown as AppState["config"];
+    await show([{ ...base, state: "done" }]);
+    await draw({ config });
+    expect(q("[data-team-limit-line]")).toBeNull();
+    await show([base]);
+    expect(q("[data-team-limit-line]")!.textContent).toBe("The team's limit is reached. Bots start again on Jan 1. An admin can raise it.");
+    const me = { email: "me", name: "Ada", role: "admin", you: true as const };
+    await act(async () => setTeamPeople({ people: [me], me, admin: true, needsYou: [] }));
+    await press("Raise it");
+    expect(dispatch).toHaveBeenCalledWith({ type: "showTeam" });
+    expect(currentInboxPanel().open).toBe(false);
+  });
+
   it("opens a piece in place, goes back to its row, and closes from the list", async () => {
     await show([base]);
     await act(async () => q('[data-work-row="a"]')!.click());

@@ -12,12 +12,10 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { TeamDeliverable, TeamDownload } from "../TeamDeliverable";
 import { WorkText } from "../WorkText";
 import { workAsk } from "../inbox/waiting";
-import { COLUMN_ROW, PAGE_SIDE } from "./look";
-import { WORK_BUTTON, WORK_TEXT } from "./WorkForm";
+import { COLUMN_ROW, PAGE_SIDE, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./look";
+import { WORK_TEXT } from "./WorkForm";
 import { workDay, workFacts, type WorkWords } from "./work";
 import { useWorkChange } from "./work-actions";
-
-const QUIET = "ui-button h-9 rounded-full bg-ink/[0.07] px-4 text-[15px] font-normal text-ink hover:bg-ink/[0.11] disabled:opacity-40 touch:h-11";
 
 const FILE = "self-start bg-ink/[0.06] rounded-xl hover:bg-ink/[0.1] hover:no-underline";
 
@@ -63,23 +61,23 @@ export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: Bo
     <textarea autoFocus rows={3} dir="auto" className={WORK_TEXT} maxLength={2000} value={text} onChange={(event) => setText(event.target.value)} aria-label={t("home.feedback")} placeholder={t("home.feedback")}
       onKeyDown={(event) => { if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); setAsking(false); setText(""); requestAnimationFrame(() => again.current?.focus()); } }} />
     <div className="flex justify-end gap-2">
-      <button type="button" className={QUIET} onClick={() => { setAsking(false); setText(""); }}>{t("common.cancel")}</button>
-      <button type="button" className={WORK_BUTTON} disabled={!text.trim()} onClick={() => act("return", text.trim())}>{t("inbox.work.sendBack")}</button>
+      <button type="button" className={SECONDARY_BUTTON} onClick={() => { setAsking(false); setText(""); }}>{t("common.cancel")}</button>
+      <button type="button" className={PRIMARY_BUTTON} disabled={!text.trim()} onClick={() => act("return", text.trim())}>{t("inbox.work.sendBack")}</button>
     </div>
   </> : reviewing && manage ? (
     <div className="flex justify-end gap-2">
-      <button ref={again} type="button" className={QUIET} onClick={() => setAsking(true)}>{t("inbox.work.askChanges")}</button>
-      <button type="button" className={WORK_BUTTON} onClick={() => act("approve")}>{t("home.approve")}</button>
+      <button ref={again} type="button" className={SECONDARY_BUTTON} onClick={() => setAsking(true)}>{t("inbox.work.askChanges")}</button>
+      <button type="button" className={PRIMARY_BUTTON} onClick={() => act("approve")}>{t("home.approve")}</button>
     </div>
-  ) : mine && flow?.phase === "assigned" ? <button type="button" className={cn(WORK_BUTTON, "self-end")} onClick={() => act("accept")}>{t("home.accept")}</button>
+  ) : mine && flow?.phase === "assigned" ? <button type="button" className={cn(PRIMARY_BUTTON, "self-end")} onClick={() => act("accept")}>{t("home.accept")}</button>
     : mine && flow ? <>
     <textarea rows={3} dir="auto" className={WORK_TEXT} maxLength={2000} value={text} onChange={(event) => setText(event.target.value)} aria-label={t("inbox.work.handIn")} placeholder={t("inbox.work.handIn")} />
     <TeamDeliverable file={file} change={setFile} />
-    <button type="button" className={cn(WORK_BUTTON, "self-end")} disabled={!text.trim() && !file} onClick={() => act("submit", text.trim() || file?.path)}>{t(flow.review ? "inbox.work.sendForApproval" : "home.finish")}</button>
-  </> : mine ? <button type="button" className={cn(WORK_BUTTON, "self-end")} onClick={() => void send({ move: "done" })}>{t("inbox.work.done")}</button>
-    : ask === "question" ? <button type="button" className={cn(WORK_BUTTON, "self-end")} onClick={onTalk}>{t("inbox.waits.answer")}</button>
-      : movable && needsOwner(item) ? <button type="button" className={cn(WORK_BUTTON, "self-end")} onClick={onReassign}>{t("inbox.work.giveOut")}</button>
-        : manage && item.state === "failed" ? <button type="button" className={cn(WORK_BUTTON, "self-end")} onClick={() => act("reopen")}>{t("inbox.work.again")}</button> : null;
+    <button type="button" className={cn(PRIMARY_BUTTON, "self-end")} disabled={!text.trim() && !file} onClick={() => act("submit", text.trim() || file?.path)}>{t(flow.review ? "inbox.work.sendForApproval" : "home.finish")}</button>
+  </> : mine ? <button type="button" className={cn(PRIMARY_BUTTON, "self-end")} onClick={() => void send({ move: "done" })}>{t("inbox.work.done")}</button>
+    : ask === "question" ? <button type="button" className={cn(PRIMARY_BUTTON, "self-end")} onClick={onTalk}>{t("inbox.waits.answer")}</button>
+      : movable && needsOwner(item) ? <button type="button" className={cn(PRIMARY_BUTTON, "self-end")} onClick={onReassign}>{t("inbox.work.giveOut")}</button>
+        : manage && item.state === "failed" ? <button type="button" className={cn(PRIMARY_BUTTON, "self-end")} onClick={() => act("reopen")}>{t("inbox.work.again")}</button> : null;
 
   const rare: ReactNode[] = [
     movable && !needsOwner(item) && <Act key="move" label={t("inbox.work.giveTo")} opens onPress={onReassign} />,

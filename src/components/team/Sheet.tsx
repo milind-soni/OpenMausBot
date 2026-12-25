@@ -5,6 +5,7 @@ import { t } from "@/lib/i18n";
 import { useKeepFocus } from "@/hooks/use-keep-focus";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { Layer } from "../Layer";
+import { DIALOG_PRIMARY } from "./look";
 
 export interface SheetAction {
   label: string;
@@ -43,8 +44,8 @@ export function Sheet({ title, onClose, action, children, className, data }: {
           <div className="flex h-14 shrink-0 items-center justify-between pe-3 ps-[30px] max-md:ps-5">
             {action ? <>
               <button type="button" onClick={onClose} className="-ms-3 h-8 rounded-full px-3 text-[15px] leading-5 text-ink-secondary hover:text-ink touch:h-10">{t("common.cancel")}</button>
-              <button type="submit" disabled={action.disabled} className="ui-button ui-button-primary h-8 min-w-[68px] rounded-full px-4 text-[15px] font-normal touch:h-10">{action.label}</button>
-            </> : <button type="submit" className="ui-button ui-button-primary ms-auto h-8 min-w-[68px] rounded-full px-4 text-[15px] font-normal touch:h-10">{t("common.done")}</button>}
+              <button type="submit" disabled={action.disabled} className={DIALOG_PRIMARY}>{action.label}</button>
+            </> : <button type="submit" className={cn(DIALOG_PRIMARY, "ms-auto")}>{t("common.done")}</button>}
           </div>
         </form>
       </div>

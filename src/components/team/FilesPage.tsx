@@ -13,8 +13,8 @@ import type { TeamFileView } from "../../../shared/team-files";
 import { DeleteSheet } from "./DeleteSheet";
 import { FileChip } from "./FileChip";
 import { FolderPath, MoveSheet, NameSheet, PreviewSheet } from "./FileSheets";
-import { EMPTY_BUTTON, EmptyList, ListPage, ListRow, LoadingRows, useRowFocus } from "./ListPage";
-import { HEADER_BUTTON, LIST_ROW, ROW_LINE, ROW_NAME } from "./look";
+import { EmptyList, ListPage, ListRow, LoadingRows, useRowFocus } from "./ListPage";
+import { HEADER_BUTTON, LIST_ROW, PRIMARY_BUTTON, ROW_LINE, ROW_NAME } from "./look";
 import { RowMenu, under, type MenuPoint, type RowMenuItem } from "./RowMenu";
 import { FailedLine } from "./TeamPageRow";
 import { useTeamFiles, type Upload } from "./use-team-files";
@@ -84,7 +84,7 @@ export function FilesPage() {
         {folder && <div className="pb-3"><FolderPath path={folder} onGo={(path) => void files.open(path)} /></div>}
         <FailedLine failure={files.failed === null ? null : { text: t("teamFiles.loadFailed"), again: () => void files.open(files.failed!) }} className="pb-4" />
         {!listing && files.failed === null && <LoadingRows label={t("teamFiles.title")} />}
-        {empty && <EmptyList line={t("teamFiles.empty.title")}>{add(EMPTY_BUTTON)}</EmptyList>}
+        {empty && <EmptyList line={t("teamFiles.empty.title")}>{add(PRIMARY_BUTTON)}</EmptyList>}
         {listing && !empty && <ul aria-label={t("teamFiles.title")} className="flex flex-col gap-1">
           {uploads.map((one) => <UploadRow key={one.id} upload={one} onAgain={() => files.retry(one)} onDismiss={() => files.dismiss(one.id)} />)}
           {entries.map((entry) => <ListRow key={entry.path} data-team-file={entry.path} face={<FileChip icon={iconOf(entry)} />} name={entry.name}

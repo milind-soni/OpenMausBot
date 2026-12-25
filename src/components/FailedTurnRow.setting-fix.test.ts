@@ -83,17 +83,21 @@ describe("a failed turn one setting fixes", () => {
     expect(member).toContain("Ask the owner to raise the spend limit.");
   });
 
-  it("offers an admin the same way on from a team's own limit, and tells a member nothing twice", () => {
-    const words = "The team's limit is reached. Bots start again on Jan 1. An admin can raise it.";
-    const row = failedTurnTool(words, { text: { key: TEAM_LIMIT_ROW } });
-    Object.assign(fixture, { advanced: false, config: { team: { id: "team-1", name: "Acme" }, features: { teamLayout: true } } });
-    const admin = show(row, true);
-    expect(admin).toContain(words.replace("'", "&#x27;"));
-    expect(buttons(admin)).toEqual(["Open Spending"]);
+  it("offers an admin to raise a team's own limit, tells a member who can, and leaves both to the line that replaces the composer", () => {
+    const row = failedTurnTool("The team's limit is reached. Bots start again on Jan 1.", { text: { key: TEAM_LIMIT_ROW } });
+    const team = { team: { id: "team-1", name: "Acme" }, features: { teamLayout: true } };
+    Object.assign(fixture, { advanced: false, config: team });
+    expect(buttons(show(row, true))).toEqual(["Raise it"]);
     fixture.admin = false;
-    const member = show(row, true);
-    expect(buttons(member)).toEqual([]);
-    expect(member).not.toContain("data-failed-turn-fix");
+    expect(buttons(show(row, true))).toEqual([]);
+    expect(show(row, true)).toContain("An admin can raise it.");
+    fixture.config = { ...team, teamLimit: { resetsAt: Date.now() + 60_000 } };
+    expect(show(row, true)).toContain("An admin can raise it.");
+    expect(show(row)).not.toContain("data-failed-turn-fix");
+    fixture.admin = true;
+    expect(buttons(show(row))).toEqual([]);
+    Object.assign(fixture, { advanced: true });
+    expect(buttons(show(row))).toEqual(["Open Spending"]);
   });
 
   it.each([

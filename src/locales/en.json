@@ -15499,6 +15499,8 @@
   "teamChat.onlyYou": "Only you can see this conversation.",
   "teamChat.paused": "{bot} is paused.",
   "teamChat.pausedAsk": "{bot} is paused. An admin can resume it.",
+  "teamChat.limitAdmin": "An admin can raise it.",
+  "teamChat.limitRaise": "Raise it",
   "share.add": "Add people",
   "share.level.none": "No access",
   "share.level.view": "Can view",

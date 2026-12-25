@@ -38,9 +38,10 @@ const triage = (messages: Message[], extra: Partial<Bot> = {}, busy = false): Bo
 });
 
 let root: Root, host: HTMLDivElement;
-const draw = async (bot: Bot, teamLayout = true, config: object = {}) => {
-  const state: AppState = { ...initialState, connected: true, selectedId: bot.id, bots: [bot], instances, config: { team: { id: "acme", name: "Acme" }, features: { teamLayout }, ...config } as AppState["config"] };
-  const value = { state, dispatch: () => {}, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
+const dispatch = vi.fn();
+const draw = async (bot: Bot, teamLayout = true, config: object = {}, error: string | null = null) => {
+  const state: AppState = { ...initialState, error, connected: true, selectedId: bot.id, bots: [bot], instances, config: { team: { id: "acme", name: "Acme" }, features: { teamLayout }, ...config } as AppState["config"] };
+  const value = { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   await act(async () => { root.render(createElement(BotEditorStore, { value, children: createElement(ChatView, { bot }) })); });
 };
 const q = (selector: string) => host.querySelector<HTMLElement>(selector);
@@ -55,6 +56,7 @@ beforeEach(() => {
   setAdvancedMode(false);
   viewer.canWrite = viewer.admin = true;
   api.mockReset().mockReturnValue(new Promise(() => {}));
+  dispatch.mockReset();
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
 });
@@ -186,6 +188,33 @@ describe("a chat in the team layout", () => {
     expect(q("[data-bot-paused] button")?.textContent).toBe("Resume");
     await draw(triage([says("m1", "bot", "Done.")]));
     expect(q('[data-look="composer"]')).not.toBeNull();
+  });
+  it("puts the team's limit there until it starts over, with the way to raise it for an admin alone", async () => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 31, 23, 59, 30), toFake: ["Date", "setInterval", "clearInterval"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const words = "The team's limit is reached. Bots start again on Jan 1.", config = { teamLimit: { resetsAt: Date.UTC(2027, 0, 1) } };
+    const chat = (busy = false) => triage([{ ...says("m1", "user", "Check the pager"), ...from("Ada") }], {}, busy);
+    await draw(chat(true), true, config);
+    expect(q("[data-team-limit-line]")).toBeNull();
+    await draw(chat(), true, config);
+    expect(q('[data-look="composer"]')).toBeNull();
+    expect(q("[data-team-limit-line]")?.textContent).toBe(`${words} An admin can raise it.`);
+    const me = { email: "ada@acme.test", name: "Ada", role: "admin", you: true as const };
+    onTestFinished(() => setTeamPeople(null));
+    await act(async () => setTeamPeople({ people: [me], me, admin: true, needsYou: [] }));
+    expect(q("[data-team-limit-line]")?.textContent).toBe(`${words}Raise it`);
+    await act(async () => q("[data-team-limit-line] button")!.click());
+    expect(dispatch).toHaveBeenCalledWith({ type: "showTeam" });
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    expect(q("[data-team-limit-line]")).toBeNull();
+    expect(q('[data-look="composer"]')).not.toBeNull();
+  });
+  it("says a refused message's limit once", async () => {
+    const words = "The team's limit is reached. Bots start again on Jan 1.", config = { teamLimit: { resetsAt: Date.UTC(2099, 0, 1) } };
+    await draw(triage([says("m1", "bot", "Done.")]), true, config, words);
+    expect(host.textContent!.split(words)).toHaveLength(2);
+    await draw(triage([says("m1", "bot", "Done.")]), true, config, "Couldn't rename it.");
+    expect(q('[role="alert"]')?.textContent).toContain("Couldn't rename it.");
   });
   it("is not there in Advanced or with the layout off", async () => {
     await draw(triage([]), false);

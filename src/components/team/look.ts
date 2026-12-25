@@ -26,8 +26,21 @@ export const COLUMN_ROW = "flex min-h-11 w-full min-w-0 items-center gap-3 round
 export const PAGE_COLUMN = "mx-auto w-full max-w-[640px] px-4";
 export const GROUP_LABEL = "px-[9px] text-[13px] leading-5 text-ink-secondary";
 
-/** A line where a chat's composer stands, for someone who can't write there now. */
-export const COMPOSER_LINE = "pointer-events-auto mx-4 mb-4 flex min-h-11 flex-wrap items-center gap-3 rounded-[22px] bg-card py-1 ps-4 pe-1 text-[15px] leading-5 text-ink-secondary";
+/** What stands still now, and the way on. */
+export const STOPPED_LINE = "flex min-h-11 flex-wrap items-center gap-3 rounded-[22px] bg-card py-1 ps-4 pe-1 text-[15px] leading-5 text-ink-secondary";
+/** The same where a chat's composer stands, for someone who can't write there now. */
+export const COMPOSER_LINE = `${STOPPED_LINE} pointer-events-auto mx-4 mb-4`;
+
+const BUTTON = "ui-button shrink-0 rounded-full px-4 text-[15px] font-normal leading-5";
+const PRIMARY = `${BUTTON} ui-button-primary min-w-[68px]`;
+const SECONDARY = `${BUTTON} border-transparent bg-ink/[0.07] hover:bg-ink/[0.11]`;
+
+/** The one thing to do next, and the other way, on a page or in a column. */
+export const PRIMARY_BUTTON = `${PRIMARY} h-9 touch:h-11`;
+export const SECONDARY_BUTTON = `${SECONDARY} h-9 touch:h-11`;
+/** The same in a dialog. */
+export const DIALOG_PRIMARY = `${PRIMARY} h-8 touch:h-10`;
+export const DIALOG_SECONDARY = `${SECONDARY} h-8 touch:h-10`;
 
 /** A text field, and the label over it. */
 export const FIELD = "h-9 w-full rounded-lg border border-ink/10 bg-app px-2.5 text-[15px] leading-5 text-ink placeholder:text-ink-tertiary focus:border-ink/30 focus:outline-none touch:h-11 touch:text-[16px]";

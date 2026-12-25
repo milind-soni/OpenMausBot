@@ -13,8 +13,8 @@ import type { AutomationActions } from "../automations/app-actions";
 import { AutomationSheet } from "./AutomationSheet";
 import { BotFace } from "./BotFace";
 import { DeleteSheet } from "./DeleteSheet";
-import { EMPTY_BUTTON, EmptyList, ListPage, ListRow, LoadingRows, useRowFocus } from "./ListPage";
-import { HEADER_BUTTON } from "./look";
+import { EmptyList, ListPage, ListRow, LoadingRows, useRowFocus } from "./ListPage";
+import { HEADER_BUTTON, PRIMARY_BUTTON } from "./look";
 import { NewAutomationSheet } from "./NewAutomationSheet";
 import type { RowMenuItem } from "./RowMenu";
 import { FailedLine } from "./TeamPageRow";
@@ -74,7 +74,7 @@ export function AutomationsPage({ all, actions }: { all: readonly Automation[]; 
         <FailedLine failure={unreadable} className="pb-4" />
         {actions.error && !list.some((one) => actions.errorFor?.endsWith(`:${one.id}`)) && <FailedLine failure={{ text: actions.error }} className="pb-4" />}
         {waiting && <LoadingRows label={t("routines.loading")} />}
-        {empty && <EmptyList line={t("automations.empty.title")}><button type="button" data-automations-new="" onClick={() => setMaking(true)} className={EMPTY_BUTTON}>{t("automations.editor.new")}</button></EmptyList>}
+        {empty && <EmptyList line={t("automations.empty.title")}><button type="button" data-automations-new="" onClick={() => setMaking(true)} className={PRIMARY_BUTTON}>{t("automations.editor.new")}</button></EmptyList>}
         {rows > 0 && <ul aria-label={t("automations.title")} className="flex flex-col gap-1">
           {list.map((automation) => {
             const bot = botOf(automation.botId), { line, act } = automationLine(automation, bot, config);

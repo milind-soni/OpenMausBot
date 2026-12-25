@@ -12,11 +12,10 @@ import { BOARD_LIMITS } from "../../../shared/board";
 import { Select } from "../Select";
 import { Switch } from "../SettingsPrimitives";
 import { endOfDay, localDate, useCandidates } from "../TeamAssignment";
-import { FIELD, FIELD_LABEL, PAGE_SIDE } from "./look";
+import { FIELD, FIELD_LABEL, PAGE_SIDE, PRIMARY_BUTTON } from "./look";
 import type { useWorkChange } from "./work-actions";
 import { EVERYONE, workPlace, workPlaces } from "./work";
 
-export const WORK_BUTTON = "ui-button ui-button-primary h-9 min-w-[68px] rounded-full px-4 text-[15px] font-normal touch:h-11";
 const WORK_FIELD = `${FIELD} touch:text-[16px]`;
 export const WORK_TEXT = `${WORK_FIELD} h-auto min-h-[84px] resize-none py-2 [field-sizing:content] max-h-64`;
 
@@ -64,7 +63,7 @@ export function WorkReassign({ item, change: { busy, change }, onDone }: { item:
       <p dir="auto" className={cn("text-[17px] font-medium leading-6 text-ink [overflow-wrap:anywhere]", PAGE_SIDE)}>{item.title}</p>
       <Labelled id={`${ids}who`} label={t("inbox.work.who")}><Who id={`${ids}who`} groupId={item.groupId} value={who} onChange={setWho} /></Labelled>
       <Labelled id={`${ids}due`} label={t("inbox.work.when")}><input id={`${ids}due`} type="date" className={DATE} value={due} onChange={(event) => setDue(event.target.value)} /></Labelled>
-      <button type="submit" disabled={busy || !who} className={cn(WORK_BUTTON, "mt-2 self-end")}>{t("home.reassign")}</button>
+      <button type="submit" disabled={busy || !who} className={cn(PRIMARY_BUTTON, "mt-2 self-end")}>{t("home.reassign")}</button>
     </form>
   );
 }
@@ -117,7 +116,7 @@ export function WorkForm({ text: start, groupId: asked, change: { busy, change, 
       </label>
       <div className="mt-2 flex items-center justify-between gap-4">
         <p className="min-w-0 text-pretty ps-2 text-[13px] leading-5 text-ink-tertiary">{everyone ? t("inbox.work.seenByAll", { team }) : group ? t("inbox.work.seenBy", { group: name(group.id) }) : ""}</p>
-        <button type="submit" disabled={!ready || busy || starting} className={cn(WORK_BUTTON, "shrink-0")}>{t("inbox.work.create")}</button>
+        <button type="submit" disabled={!ready || busy || starting} className={PRIMARY_BUTTON}>{t("inbox.work.create")}</button>
       </div>
     </form>
   );
