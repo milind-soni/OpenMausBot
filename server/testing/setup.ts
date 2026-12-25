@@ -3,10 +3,11 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, inject } from "vitest";
+import { afterAll, afterEach, inject, vi } from "vitest";
 
 import { removeTempDir } from "./cleanup.ts";
 import { noHostContainerEnv } from "./container-env.ts";
+import { WAIT_TIMEOUT_MS } from "./host-timeout.ts";
 import { startTestServersFromBundle } from "./server-bundle.ts";
 
 // Every server and fake CLI a test starts compiles the same TypeScript again; a cache shared by all of a run's workers
@@ -47,6 +48,12 @@ if ("window" in globalThis) Reflect.deleteProperty(globalThis, "WebSocket");
 
 // The thread rows' test checks (registry-dual.ts, thread-rows/checks.ts) run in every test.
 process.env.OMB_THREAD_ROWS_CHECK ??= "1";
+
+// expect.poll's limit is a setting (vite.config.ts); these two have none.
+const { waitFor, waitUntil } = vi;
+const patient = (options?: Parameters<typeof waitFor>[1]) => ({ timeout: WAIT_TIMEOUT_MS, ...(typeof options === "number" ? { timeout: options } : options) });
+vi.waitFor = (callback, options) => waitFor(callback, patient(options));
+vi.waitUntil = (callback, options) => waitUntil(callback, patient(options));
 
 // Windows will not remove a directory holding an open SQLite database: close it before the reset. message-db.ts
 // registers its close once a test loads it: importing it here would load SQLite (about 0.25 s) in every file, most of
