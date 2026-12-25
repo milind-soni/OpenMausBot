@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement as h, useRef, useState } from "react";
+import { act, createElement as h, useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { replaceUrl } from "@/lib/replace-url";
@@ -203,8 +203,9 @@ function Menu({ onClose }: { onClose: () => void }) {
 
 function Dialog({ onClose, menu }: { onClose: () => void; menu: boolean }) {
   const dialog = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(menu);
+  const [open, setOpen] = useState(false);
   useModalDialog(dialog, onClose);
+  useEffect(() => setOpen(menu), [menu]);
   return h("div", { ref: dialog, tabIndex: -1, "data-open": "dialog" }, open && h(Menu, { onClose: () => setOpen(false) }));
 }
 

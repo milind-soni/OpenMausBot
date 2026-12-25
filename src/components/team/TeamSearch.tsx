@@ -14,6 +14,7 @@ import { openTeamSheet } from "@/lib/team-sheets";
 import type { Action } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreSelector } from "@/state/store-select";
+import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { useTeamPeople, type TeamPerson } from "@/state/team-people";
 import { openBotRow, openTaskRow } from "@/state/thread-navigation";
 import { Layer } from "../Layer";
@@ -88,6 +89,7 @@ export function TeamSearch({ onClose }: { onClose: () => void }) {
   const [cursor, setCursor] = useState(0);
   const dialog = useRef<HTMLDivElement>(null), field = useRef<HTMLInputElement>(null), chosen = useRef<HTMLButtonElement>(null);
   const listId = useId();
+  const phone = useMediaQuery(PHONE_LAYOUT);
   useModalDialog(dialog, onClose);
   useEffect(() => { field.current?.focus(); }, []);
 
@@ -168,17 +170,17 @@ export function TeamSearch({ onClose }: { onClose: () => void }) {
       <div className="ui-scrim ui-scrim-light fixed inset-0 z-50 flex items-start justify-center p-4 pt-[12dvh] max-md:p-0"
         onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }} onKeyDown={onKeyDown}>
         <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("sidebar.search")} data-look="dialog" data-team-search=""
-          className="ui-modal flex max-h-[min(560px,76dvh)] w-full max-w-[560px] flex-col overflow-hidden text-ink outline-none max-md:h-full max-md:max-h-none max-md:rounded-none max-md:border-0 max-md:bg-app">
+          className="ui-modal flex max-h-[min(560px,76dvh)] w-full max-w-[560px] flex-col overflow-hidden text-ink outline-none max-md:h-full max-md:max-h-none max-md:rounded-none max-md:border-0 max-md:bg-app max-md:pt-[env(safe-area-inset-top)]">
           <div className="flex h-14 shrink-0 items-center gap-3 px-5">
             <Search size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
             <input ref={field} role="combobox" dir="auto" autoComplete="off" spellCheck={false} aria-autocomplete="list" aria-expanded="true" aria-controls={listId}
               aria-activedescendant={items.length ? `${listId}-${at}` : undefined} aria-label={t("teamSearch.label")} placeholder={t("sidebar.search")}
               value={typed} onChange={(event) => { setTyped(event.target.value); setCursor(0); }}
               className="h-full min-w-0 flex-1 bg-transparent text-[15px] leading-5 text-ink outline-none placeholder:text-ink-tertiary touch:text-[16px]" />
-            <button type="button" onClick={onClose} className="-me-2 hidden h-10 shrink-0 items-center rounded-full px-2 text-[15px] leading-5 text-ink-secondary hover:text-ink max-md:flex">{t("common.cancel")}</button>
+            {phone && <button type="button" onClick={onClose} className="-me-2 flex h-10 shrink-0 items-center rounded-full px-2 text-[15px] leading-5 text-ink-secondary hover:text-ink">{t("common.cancel")}</button>}
           </div>
           <div className="ui-modal-divider shrink-0" />
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2 max-md:pb-[max(8px,env(safe-area-inset-bottom))]">
             <div id={listId} role="listbox" aria-label={t("teamSearch.label")} aria-busy={loading}>
               {groupsShown.map((group) => group.items.length > 0 && (
                 <div key={group.label ?? "first"} role="presentation" className={cn(group.label && "pt-2")}>

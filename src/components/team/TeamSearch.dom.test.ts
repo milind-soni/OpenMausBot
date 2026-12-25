@@ -194,3 +194,18 @@ describe("searching a team", () => {
     expect(found.retry).toHaveBeenCalledOnce();
   });
 });
+
+it("draws Cancel only on a phone, so Tab stays in the field elsewhere", async () => {
+  await draw();
+  const buttons = () => [...document.querySelectorAll<HTMLElement>("[data-team-search] button")].filter((one) => one.tabIndex >= 0).map((one) => one.textContent);
+  expect(buttons()).toEqual([]);
+  const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+  await act(async () => { field().dispatchEvent(tab); });
+  expect(tab.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(field());
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width: 767"), addEventListener() {}, removeEventListener() {} }));
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await draw();
+  expect(buttons()).toEqual(["Cancel"]);
+});

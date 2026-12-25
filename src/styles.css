@@ -267,6 +267,20 @@
   --menu-row-line: 20px;
   --menu-row-radius: var(--radius-lg);
 }
+/* Under a finger every row of those menus is 44 high, and so is the reach of the buttons under a message. */
+@media (hover: none), (pointer: coarse) {
+  :root[data-team-layout] [role="menu"] [role^="menuitem"] { min-height: 44px; }
+  :root[data-team-layout] [data-message-actions] > :is(button, span[aria-hidden]),
+  :root[data-team-layout] [data-message-actions] > div:not([role]) > button {
+    position: relative;
+    min-width: 44px;
+    &::after {
+      content: "";
+      position: absolute;
+      inset: -8px 0;
+    }
+  }
+}
 :root[data-chat-width="wide"] {
   --chat-bubble-max: 64rem;
   --chat-bubble-pct: 92%;
@@ -3781,7 +3795,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   *::before,
   *::after {
     animation: none !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
     transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }

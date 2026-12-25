@@ -2,6 +2,7 @@ import { useId, useRef, type FormEvent, type ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { useKeepFocus } from "@/hooks/use-keep-focus";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { Layer } from "../Layer";
 
@@ -24,6 +25,7 @@ export function Sheet({ title, onClose, action, children, className, data }: {
   const dialog = useRef<HTMLFormElement>(null);
   const titleId = useId();
   useModalDialog(dialog, onClose);
+  useKeepFocus(dialog);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!action) onClose();

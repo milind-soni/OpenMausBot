@@ -338,7 +338,7 @@ export function MessageActions({
 
 export function ReplyAction({ onReply }: { onReply: () => void }) {
   return (
-    <button type="button" onClick={onReply} aria-label={t("chat.replyToMessage")} title={t("chat.reply")} className={messageActionClass}>
+    <button type="button" onClick={onReply} aria-label={t("chat.replyToMessage")} title={t("chat.reply")} className={cn(messageActionClass, "in-data-team-layout:touch:hidden")}>
       <Reply {...ACTION_ICON} aria-hidden="true" />
     </button>
   );

@@ -27,5 +27,5 @@ export const GROUP_LABEL = "px-[9px] text-[13px] leading-5 text-ink-secondary";
 export const COMPOSER_LINE = "pointer-events-auto mx-4 mb-4 flex min-h-11 flex-wrap items-center gap-3 rounded-[22px] bg-card py-1 ps-4 pe-1 text-[15px] leading-5 text-ink-secondary";
 
 /** A text field, and the label over it. */
-export const FIELD = "h-9 w-full rounded-lg border border-ink/10 bg-app px-2.5 text-[15px] leading-5 text-ink placeholder:text-ink-tertiary focus:border-ink/30 focus:outline-none touch:h-11";
+export const FIELD = "h-9 w-full rounded-lg border border-ink/10 bg-app px-2.5 text-[15px] leading-5 text-ink placeholder:text-ink-tertiary focus:border-ink/30 focus:outline-none touch:h-11 touch:text-[16px]";
 export const FIELD_LABEL = "ps-2 text-[13px] leading-5 text-ink-secondary";

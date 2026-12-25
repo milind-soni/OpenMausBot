@@ -194,7 +194,7 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
   return (
     <SettingsLook.Provider value={true}>
       <SettingsShellContext.Provider value={shell}>
-        <div className={paged ? "absolute inset-0 z-40 flex flex-col bg-app" : "glass-popup-frame"} data-settings-sheet data-settings-paged={paged ? "" : undefined} data-settings-look="simple" style={{ ...glassPopupFrameStyle(), ["--settings-narrow-top" as string]: `${glassPopupTopInset() === GLASS_POPUP_GUTTER ? 12 : glassPopupTopInset()}px` }} onMouseDown={(event) => event.target === event.currentTarget && close()}>
+        <div className={paged ? "absolute inset-0 z-40 flex flex-col bg-app" : "glass-popup-frame"} data-settings-sheet data-settings-paged={paged ? "" : undefined} data-settings-look="simple" style={{ ...glassPopupFrameStyle(), ["--settings-narrow-top" as string]: `calc(${glassPopupTopInset() === GLASS_POPUP_GUTTER ? 12 : glassPopupTopInset()}px + env(safe-area-inset-top, 0px))` }} onMouseDown={(event) => event.target === event.currentTarget && close()}>
           {!paged && <div aria-hidden="true" className="glass-scrim pointer-events-none absolute inset-0" />}
           <div ref={dialogRef} role="dialog" data-look="settings" aria-modal="true" aria-labelledby="app-settings-title" tabIndex={-1} style={{ outline: "none" }}
             data-settings-page-open={target.page} data-settings-advanced={ctx.advanced ? "" : undefined}

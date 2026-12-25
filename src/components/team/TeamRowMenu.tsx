@@ -72,7 +72,7 @@ export function TeamRowMenu({ target, lastBot, onArchive, onDelete, onClose }: {
       {items.map((item, at) => (
         <div key={item.label} className="contents">
           {item.danger && at > 0 && <div role="separator" className={MENU_ITEM_SEPARATOR} />}
-          <button type="button" role="menuitem" onClick={() => { onClose(); item.onSelect(); }} className={cn(MENU_ITEM, "outline-none hover:bg-menu-hover touch:min-h-10", item.danger ? "text-danger" : "text-ink")}>
+          <button type="button" role="menuitem" onClick={() => { onClose(); item.onSelect(); }} className={cn(MENU_ITEM, "outline-none hover:bg-menu-hover", item.danger ? "text-danger" : "text-ink")}>
             <span className={cn("flex", !item.danger && "text-ink-secondary")}>{item.icon}</span>{item.label}
           </button>
         </div>

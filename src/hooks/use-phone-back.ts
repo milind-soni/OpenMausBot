@@ -55,13 +55,13 @@ export function usePhoneBack(enabled: boolean, steps: number, back: () => void):
         }
         return;
       }
-      if (added.current === 0) return;
       const entry = entryOf(event.state);
-      if (entry !== undefined && entry >= added.current) {
+      if (entry !== undefined && entry > 0 && entry >= added.current) {
         added.current = entry;
         redraw();
         return;
       }
+      if (added.current === 0) return;
       // An entry whose state the app replaced since lost its place; count it as one step back, as before.
       added.current = entry ?? added.current - 1;
       stepBack();

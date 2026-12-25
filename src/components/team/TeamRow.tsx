@@ -1,10 +1,11 @@
-import { memo, type MouseEvent, type ReactNode } from "react";
+import { type MouseEvent, type ReactNode } from "react";
 import { Users } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { useSpeakerViewer } from "@/lib/cloud-guest";
 import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
+import { memoInLocale } from "@/lib/locale-memo";
 import { stateForBot } from "@/lib/mascot";
 import type { Bot, Group, InstanceInfo } from "@/state/store";
 import type { TeamPerson } from "@/state/team-people";
@@ -55,16 +56,16 @@ export function Row({ face, name, line, unread = false, attention = false, selec
     onMenu(keyed ? box.left + 48 : event.clientX, keyed ? box.top + box.height / 2 : event.clientY);
   };
   return (
-    <button type="button" data-team-row="" {...data} aria-current={selected ? "page" : undefined} title={compact ? name : undefined} aria-label={compact ? name : undefined}
+    <button type="button" data-team-row="" {...data} aria-current={selected ? "page" : undefined}
       onClick={onOpen} onContextMenu={menu} className={cn(LIST_ROW, compact && "justify-center px-0", selected ? "bg-raised" : "hover:bg-ink/[0.045]")}>
-      <span className="relative flex shrink-0">
+      <span aria-hidden="true" title={compact ? name : undefined} className="relative flex shrink-0">
         {face}
-        {compact && unread && <span aria-hidden="true" className="absolute -end-0.5 -top-0.5 size-2.5 rounded-full border-2 border-panel bg-accent" />}
+        {compact && unread && <span className="absolute -end-0.5 -top-0.5 size-2.5 rounded-full border-2 border-panel bg-accent" />}
       </span>
-      {!compact && <span className="flex min-w-0 flex-1 flex-col">
+      <span className={cn("flex min-w-0 flex-1 flex-col", compact && "sr-only")}>
         <span className={ROW_NAME}>{name}</span>
         {line && <span dir="auto" className={cn(ROW_LINE, attention && "text-ink")}>{line}</span>}
-      </span>}
+      </span>
       {!compact && unread && <span className="flex size-4 shrink-0 items-center justify-center"><span aria-hidden="true" className="size-2 rounded-full bg-accent" /></span>}
       {unread && <span className="sr-only">{t("task.unread")}</span>}
     </button>
@@ -73,7 +74,7 @@ export function Row({ face, name, line, unread = false, attention = false, selec
 
 const botIntro = (bot: Bot) => bot.title.trim() || bot.description.trim();
 
-export const BotRow = memo(function BotRow({ bot, chat, needsYou, paused, instances, selected, compact, actions }: {
+export const BotRow = memoInLocale(function BotRow({ bot, chat, needsYou, paused, instances, selected, compact, actions }: {
   bot: Bot;
   chat: RowChat;
   /** What waits for the person, in a few words, on their own MausBot's row. */
@@ -102,7 +103,7 @@ export const BotRow = memo(function BotRow({ bot, chat, needsYou, paused, instan
     onOpen={() => actions.bot(bot, chat)} onMenu={(x, y) => actions.menu({ kind: "bot", id: bot.id }, x, y)} />;
 });
 
-export const GroupRow = memo(function GroupRow({ group, bots, instances, selected, compact, actions }: {
+export const GroupRow = memoInLocale(function GroupRow({ group, bots, instances, selected, compact, actions }: {
   group: Group;
   bots: Bot[];
   instances: InstanceInfo[];
