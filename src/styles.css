@@ -2646,6 +2646,14 @@ body {
   font-weight: inherit;
   line-height: 20px;
 }
+[data-team-chat] [data-inbox-line] {
+  margin-bottom: -16px;
+  padding-inline-start: 12px;
+}
+[data-team-chat] :is([data-inbox-line], [data-relay] > span) {
+  font-size: 13px;
+  line-height: 20px;
+}
 [data-team-chat] [data-day-line] {
   color: var(--color-ink-tertiary);
 }

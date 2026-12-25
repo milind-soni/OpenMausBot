@@ -403,8 +403,8 @@ const Bubble = memo(function Bubble({
         {!tabled && botActions}
         {!timeBelow && <span
           className={cn(
-            "select-none self-end pb-1 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden", shell ? "text-[13px] leading-5 group-has-[:focus-visible]:opacity-100" : "text-[12px] font-medium leading-4",
-            user ? "order-first me-2" : "ms-2",
+            "select-none self-end pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden",
+            shell && "text-[13px] font-normal leading-5 group-has-[:focus-visible]:opacity-100", user ? "order-first me-2" : "ms-2",
           )}
         >
           {formatTime(message.at)}
