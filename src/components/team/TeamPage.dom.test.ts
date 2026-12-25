@@ -365,6 +365,19 @@ it("sets one monthly limit that stops everything, and keeps every other limit", 
   expect(document.querySelector("[data-team-limit-sheet]")).toBeNull();
 });
 
+it("says on the limit's own row that it is reached and when bots start again, and no more once it is raised", async () => {
+  const cap = (reached: boolean) => ({ scope: "server", period: "month", reached, resetsAt: Date.UTC(2027, 0, 1) });
+  server.answers["GET /api/usage"] = usage(caps({ monthlyUsd: 150 }, { stops: "everything", caps: [cap(true)] }));
+  server.answers["PATCH /api/usage/caps"] = caps({ monthlyUsd: 300 }, { stops: "everything", caps: [cap(false)] });
+  await draw();
+  expect(one("[data-team-spent]").textContent).toBe("This monthAbout $154");
+  expect(one("[data-team-limit]").textContent).toBe("LimitLimit reached. Bots start again on Jan 1.$150 a month");
+  await press("[data-team-limit]");
+  await type("[data-team-limit-sheet] input", "300");
+  await press(button("Save"));
+  expect(one("[data-team-limit]").textContent).toBe("LimitBots stop when it is reached.$300 a month");
+});
+
 it("keeps what was typed when the limit is not saved, and says why", async () => {
   await draw();
   await press("[data-team-limit]");
@@ -376,6 +389,12 @@ it("keeps what was typed when the limit is not saved, and says why", async () =>
   server.refuse = null;
   await press(button("Try again"));
   expect(writes().at(-1)!.body).toMatchObject({ server: { monthlyUsd: 200 }, stops: "everything" });
+  await press("[data-team-limit]");
+  await type("[data-team-limit-sheet] input", "250");
+  server.refuse = new Error("offline");
+  await press(button("Save"));
+  await type("[data-team-limit-sheet] input", "300");
+  expect(button("Try again"), "it would save the amount from before").toBeUndefined();
 });
 
 it("sends the limit alone when it is cleared, or when the server's own settings say what a limit stops", () => {
