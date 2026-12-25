@@ -124,7 +124,7 @@ const next = await chat.send(
 
 Read the answer the same way as before, with `chat.watch()` and `chat.get(next.id)`.
 
-- **A session sees nothing else**, and ends after 5 minutes. `ttlSeconds` can make that 15.
+- **A session sees nothing else**, and ends after 5 minutes. `ttlSeconds` can make that 15. Open it when the visitor opens the chat, not with every web page.
 - **`parentId`** continues a conversation from its last finished message.
 - **`idempotencyKey`** is your own ID for the request. Send the same one again with the same request after a lost connection, and the bot isn’t asked twice.
 - **Browsers can’t call MausBot directly.** Pass the requests through your backend.

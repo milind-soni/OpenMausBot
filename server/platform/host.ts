@@ -13,6 +13,7 @@ import { openJournal, type Entry, type Journal } from "./journal.ts";
 import { createPace } from "./pace.ts";
 import { journalPresent, refuseNewTenant, tenantsHeld } from "./tenants.ts";
 import { createWaitingLine } from "./waiting.ts";
+import { createWatchers, hasRoom } from "./watchers.ts";
 
 const sessionSchema = z.strictObject({
   ...scopeFields,
@@ -33,6 +34,9 @@ const pathPattern = /^\/hooks\/platform\/v1\/([\w-]{1,128})(\/.*)$/;
 const runPath = /^\/runs\/([\w-]+)(?:\/(decision|cancel|claim|finish))?$/;
 const sessionPath = /^\/sessions\/([\w-]+)\/revoke$/;
 const LONGEST_POLL_S = 20;
+/** A session outlives its page by up to 15 minutes, so a bot needs more of them than pages can wait. */
+export const SESSIONS_PER_BOT = 4_096;
+const SESSIONS_PER_SERVER = 16_384;
 type Window = { start: number; count: number };
 type Grant = Session & { installation: string; generation: string; limit: Window };
 type Credential = NonNullable<ReturnType<BotApiManager["platform"]>>;
@@ -116,10 +120,10 @@ export function createPlatformHost(deps: PlatformDeps) {
   const { manager } = deps;
   let storage: Journal | undefined;
   let closed = false;
-  const watcherCounts = new Map<string, number>();
-  const watchers = new Set<(installation?: string, changed?: Scope) => void>();
+  const pages = createWatchers(), backends = createWatchers();
   function notify(installation: string, changed?: Scope) {
-    for (const wake of watchers) wake(installation, changed);
+    pages.notify(installation, changed);
+    backends.notify(installation, changed);
   }
   // A request still in flight when the host closes must not reopen the journal and hold the workspace's files.
   const journal = () => {
@@ -182,31 +186,6 @@ export function createPlatformHost(deps: PlatformDeps) {
     try { journal().hold(installation); }
     catch { console.error("Could not hold platform journal"); }
   };
-
-  function waitForChange(installation: string, scope: Scope | undefined, ms: number, res: import("node:http").ServerResponse) {
-    const count = watcherCounts.get(installation) ?? 0;
-    if (count >= 64 || watchers.size >= 512) refuse(429, "watch_limit");
-    watcherCounts.set(installation, count + 1);
-    return new Promise<void>(resolve => {
-      function done() {
-        if (!watchers.delete(wake)) return;
-        const left = (watcherCounts.get(installation) ?? 1) - 1;
-        if (left) watcherCounts.set(installation, left);
-        else watcherCounts.delete(installation);
-        clearTimeout(timer);
-        res.off("close", done);
-        resolve();
-      }
-      function wake(id?: string, changed?: Scope) {
-        if (id && installation !== id) return;
-        if (scope && changed && (scope.subject !== changed.subject || scope.resource !== changed.resource)) return;
-        done();
-      }
-      const timer = setTimeout(done, ms);
-      watchers.add(wake);
-      res.once("close", done);
-    });
-  }
 
   /** The open run of a message this bot was given, at its own installation or the one that handed it over. A message has one run. */
   function openRun(bot: string, messageId: string) {
@@ -497,7 +476,7 @@ export function createPlatformHost(deps: PlatformDeps) {
         for (const [id, grant] of sessions) if (grant.expiresAt <= at) sessions.delete(id);
         let used = 0;
         for (const grant of sessions.values()) if (grant.installation === installation) used++;
-        if (used >= 1024 || sessions.size >= 16384) refuse(429, "session_limit");
+        if (!hasRoom(used, sessions.size, SESSIONS_PER_BOT, SESSIONS_PER_SERVER)) refuse(429, "session_limit");
         const secret = "oms_" + randomBytes(32).toString("base64url");
         const grant = { ...input, id: randomUUID(), expiresAt: at + ttlSeconds * 1000 };
         sessions.set(hash(secret), { ...grant, installation, generation: credential.keyHash, limit: budget() });
@@ -521,7 +500,7 @@ export function createPlatformHost(deps: PlatformDeps) {
         if (wait && after === db.cursor(installation)) {
           release?.();
           release = undefined;
-          await waitForChange(installation, undefined, wait * 1000, res);
+          await backends.wait(installation, undefined, wait * 1000, res);
           if (res.destroyed) return true;
           check();
           release = deps.claim?.();
@@ -546,7 +525,7 @@ export function createPlatformHost(deps: PlatformDeps) {
             }
             release?.();
             release = undefined;
-            await waitForChange(installation, scope, deadline - at, res);
+            await (session ? pages : backends).wait(installation, scope, deadline - at, res);
             if (res.destroyed) return true;
             check();
             release = deps.claim?.();
@@ -668,7 +647,8 @@ export function createPlatformHost(deps: PlatformDeps) {
     close() {
       closed = true;
       waiting.close();
-      for (const wake of watchers) wake();
+      pages.close();
+      backends.close();
       manager.onPlatformRemoved = undefined;
       manager.onPlatformHeld = undefined;
       storage?.close();
