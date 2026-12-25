@@ -29,6 +29,7 @@ import { prepareVpsSsh } from "./vps-ssh.ts";
 import { loadEnvironmentId } from "./environment.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { dockerCliMissing, dockerCliMissingProblem } from "./vps-hints.ts";
+import { assertHealthyDesktop, DESKTOP_CHECK_TIMEOUT_MS, desktopCheckArgs } from "./vps-desktop-check.ts";
 
 export const VPS_IMAGE = CUA_IMAGE;
 export const VPS_MANAGED_LABEL = "com.openmausbot.vps";
@@ -379,9 +380,13 @@ async function computeVpsComputerStatus(
     }
   };
 
+  const imageInspection = inspect(["image", "inspect", VPS_IMAGE]);
+  const containerInspection = inspect(["inspect", status.container_name]);
+  containerInspection.catch(() => {});
+
   let inspectedImageId: string | null = null;
   try {
-    const inspected = JSON.parse((await inspect(["image", "inspect", VPS_IMAGE])).stdout) as Array<{
+    const inspected = JSON.parse((await imageInspection).stdout) as Array<{
       Id?: string;
       id?: string;
       Config?: { Labels?: Record<string, string> };
@@ -405,7 +410,7 @@ async function computeVpsComputerStatus(
   }
 
   try {
-    const inspected = JSON.parse((await inspect(["inspect", status.container_name])).stdout) as Array<{
+    const inspected = JSON.parse((await containerInspection).stdout) as Array<{
       Config?: { Image?: string; Labels?: Record<string, string>; Env?: string[] };
       HostConfig?: DockerHardeningConfig & {
         Binds?: string[] | null;
@@ -466,29 +471,7 @@ async function computeVpsComputerStatus(
       status.security === "hardened";
     if (canProbe && containerRef) {
       try {
-        const version = await run(cuaExecArgs(["--version"], { container: containerRef }));
-        if (version.stdout.trim() !== `cua-driver ${CUA_DRIVER_VERSION}`) throw new Error("unexpected Cua Driver version");
-        await run(cuaExecArgs(["status", "--socket", CUA_SOCKET], { container: containerRef }));
-        const health = await run(
-          cuaExecArgs(["call", "health_report", "{}", "--socket", CUA_SOCKET], { container: containerRef }),
-          15_000,
-        );
-        const report = JSON.parse(health.stdout) as {
-          schema_version?: string;
-          overall?: string;
-          checks?: unknown[];
-        };
-        if (
-          report.schema_version !== "1" ||
-          !Array.isArray(report.checks) ||
-          (report.overall !== "ok" && report.overall !== "degraded")
-        ) {
-          throw new Error(`Cua health report is ${report.overall ?? "invalid"}`);
-        }
-        await run(
-          cuaExecArgs(["call", "get_desktop_state", "{}", "--socket", CUA_SOCKET], { container: containerRef }),
-          20_000,
-        );
+        assertHealthyDesktop((await run(desktopCheckArgs(containerRef), DESKTOP_CHECK_TIMEOUT_MS)).stdout);
         status.desktopReady = true;
       } catch (error) {
         status.desktopReady = false;
