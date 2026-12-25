@@ -785,7 +785,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // A strict MCP configuration makes these the CLI's only MCP servers, so the bot project's servers merge last,
       // never shadowing a harness mount. Never for a guest: its folder could declare a command.
       if (isolated && turn.cwd && !shellOff(turn)) {
-        for (const [name, server] of Object.entries(projectMcpServers(turn.cwd))) {
+        for (const [name, server] of Object.entries(await projectMcpServers(turn.cwd))) {
           if (Object.hasOwn(mcpServers, name) || name === ASK_SERVER) continue;
           mcpServers[name] = server;
           botOwned.add(name);
@@ -829,11 +829,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // Approvals and browser credentials expire at the turn boundary; native background workers and cron jobs must not outlive it.
       env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = env.CLAUDE_CODE_DISABLE_CRON = "1";
       // Never for a guest: restricted mode leaves project settings out, and a hook is a command. The MCP output limit comes after, so one the bot set there is kept.
-      const botSettings = shellOff(turn) ? {} : botSettingsFor(turn.botSettingsFile, cwd, env); limitUngatedOutput(env, mcpServers, botOwned, turn.integrations?.customResultBudgets, (botSettings.env as Record<string, unknown> | undefined)?.MAX_MCP_OUTPUT_TOKENS ?? (shellOff(turn) ? undefined : folderSettingsEnv(cwd, "MAX_MCP_OUTPUT_TOKENS", projectSettingsOnly)));
+      const botSettings = shellOff(turn) ? {} : await botSettingsFor(turn.botSettingsFile, cwd, env); limitUngatedOutput(env, mcpServers, botOwned, turn.integrations?.customResultBudgets, (botSettings.env as Record<string, unknown> | undefined)?.MAX_MCP_OUTPUT_TOKENS ?? (shellOff(turn) ? undefined : await folderSettingsEnv(cwd, "MAX_MCP_OUTPUT_TOKENS", projectSettingsOnly)));
       const settings = withBotSettings(botSettings, own);
       let endpoint = env.ANTHROPIC_BASE_URL || (settings.env as Record<string, string> | undefined)?.ANTHROPIC_BASE_URL;
       if (injected.model?.toLowerCase() === "claude-opus-5-6" && !endpoint) {
-        if (!shellOff(turn)) endpoint = folderSettingsEnv(cwd, "ANTHROPIC_BASE_URL", projectSettingsOnly);
+        if (!shellOff(turn)) endpoint = await folderSettingsEnv(cwd, "ANTHROPIC_BASE_URL", projectSettingsOnly);
         if (!isolated && !endpoint) endpoint = readClaudeAuthSettings(env).env?.ANTHROPIC_BASE_URL;
       }
       const compactWindow = autoCompactWindow({ ...env, ANTHROPIC_BASE_URL: endpoint }, injected.model);
