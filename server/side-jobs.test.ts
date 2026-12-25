@@ -226,10 +226,10 @@ describe("background model settings", () => {
 
 describe("the setup card's answers", () => {
   const catalog: SideJobInstance["models"] = { default: "x-large", options: [{ id: "x-large", label: "X large" }, { id: "x-mini", label: "X mini" }] };
-  function card(options: { quickModelsUsable?: boolean; modelAllowed?: SideJobsDeps["modelAllowed"]; reply?: () => string } = {}) {
+  function card(options: { quickModelsUsable?: boolean; modelAllowed?: SideJobsDeps["modelAllowed"]; reply?: () => string; models?: SideJobInstance["models"] } = {}) {
     const remembered: string[] = [];
     const booked: Booked[] = [];
-    const api = textEngine("api", "openai-compat", options.reply, catalog);
+    const api = textEngine("api", "openai-compat", options.reply, options.models ?? catalog);
     const claude = textEngine("claude", "claudeAgent", undefined, catalog);
     const own: SideJobInstance = options.quickModelsUsable === undefined ? api.instance : { ...api.instance, quickModelsUsable: () => options.quickModelsUsable! };
     const instances = new Map<string, SideJobInstance>([["api", own], ["claude", claude.instance], ["pi", turnsOnly("pi", "piAgent")]]);
@@ -252,6 +252,13 @@ describe("the setup card's answers", () => {
     expect(api.calls[0]!.options?.model).toBe("x-mini");
     await jobs.text("setup-suggestions", "claude")!.generateText("p");
     expect(claude.calls[0]!.options?.model).toBeUndefined();
+  });
+
+  it("run at the level the fast model names for quick work", async () => {
+    const { jobs, api } = card({ models: { default: "x-large", options: [{ id: "x-large", label: "X large" }, { id: "x-moon", label: "X moon", quick: { variant: "none" } }] } });
+    await jobs.text("setup-suggestions", "api")!.generateText("p");
+    await jobs.text("quick-actions", "api")!.generateText("p");
+    expect(api.calls.map((call) => [call.options?.model, call.options?.variant])).toEqual([["x-moon", "none"], ["x-moon", "none"]]);
   });
 
   it("name no model where the sign-in refuses small ones or the workspace has not assigned it", async () => {

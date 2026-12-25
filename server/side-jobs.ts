@@ -165,11 +165,12 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
 
   /** The engine's fastest model by the quick-turn rule. Not for Claude: its one-off call already runs its own small model,
    * without thinking. */
-  const quickModel = (bot: SideJobBot, own: SideJobInstance): { model?: string } => {
+  const quickModel = (bot: SideJobBot, own: SideJobInstance): { model?: string; variant?: string } => {
     if (own.driverKind === "claudeAgent" || own.quickModelsUsable?.() === false) return {};
     const current = bot.modelSelection.instanceId === own.instanceId && bot.modelSelection.model ? bot.modelSelection.model : own.models.default;
     const model = fastModelFor(own.models, current, deps.smallModels.refused(own.instanceId));
-    return model && (!deps.modelAllowed || deps.modelAllowed({ instanceId: own.instanceId, model })) ? { model } : {};
+    if (!model || deps.modelAllowed?.({ instanceId: own.instanceId, model }) === false) return {};
+    return { model, ...own.models.options.find((option) => option.id === model)?.quick };
   };
 
   /** A refused quick model is remembered, so the next card skips it; there is no time left to retry this one. */
