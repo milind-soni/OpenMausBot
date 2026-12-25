@@ -54,15 +54,14 @@ export function OpensRow({ name, open, onPress, ...data }: { name: string; open:
     end={<ChevronDown size={16} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary transition-transform motion-reduce:transition-none", open && "rotate-180")} />} />;
 }
 
-const EDGE = 16, OPENING_ROW = 44;
+const EDGE = 16, UNDER_ITS_ROW = 44 + 12;
 
 /** Moves the page's own box, never the window: `scrollIntoView` moves that too when anything on it reaches below.
  * The part comes to the top, or what a row `opened` just far enough up to be seen whole, under its row. */
 export function showPart(part: HTMLElement, opened = false) {
   const page = part.closest(".settings-scroll")!, view = page.getBoundingClientRect(), at = part.getBoundingClientRect();
-  const up = at.top - view.top - EDGE;
-  if (!opened) page.scrollBy({ top: up });
-  else page.scrollBy({ top: Math.max(0, Math.min(up - OPENING_ROW, at.bottom + EDGE - view.bottom)), behavior: reducedMotion() ? "auto" : "smooth" });
+  if (!opened) page.scrollBy({ top: at.top - view.top - EDGE });
+  else page.scrollBy({ top: Math.max(0, Math.min(at.top - view.top - UNDER_ITS_ROW, at.bottom + EDGE - view.bottom)), behavior: reducedMotion() ? "auto" : "smooth" });
 }
 
 /** What such a row opened. */

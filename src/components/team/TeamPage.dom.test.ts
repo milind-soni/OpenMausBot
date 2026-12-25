@@ -422,7 +422,7 @@ it("reads the history once it is opened, and brings its lines into view when the
   standing({ ".settings-scroll": [60, 800], "[data-team-history] + div": [760, 1500] });
   await act(async () => answer({ entries: [{ type: "admin", at: "2026-12-01T10:00:00Z", who: OLIVE.email, what: "bots", action: "bot.create", target: { kind: "bot", id: "inbox", name: "Inbox" } }] }));
   expect(text("[data-team-history-line] span:first-child")).toEqual(["Olive made Inbox"]);
-  expect(moved().calls, "to the top, under the row that was pressed").toEqual([[{ top: 640, behavior: "smooth" }]]);
+  expect(moved().calls, "to the top, under the row that was pressed").toEqual([[{ top: 644, behavior: "smooth" }]]);
 });
 
 it("goes to the part a link asked for once its numbers are in, and moves nothing but the page's own box", async () => {
