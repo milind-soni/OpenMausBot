@@ -38,6 +38,8 @@ it("sends only the conversations a change touched, and every app ends with the b
 
   const known = await held();
   const [partial, whole] = [await openSse(`${url}/api/events?frames=thread`, { origin: url }), await openSse(`${url}/api/events`, { origin: url })];
+  // Pages its conversations, so it is sent every kind of frame these changes make.
+  const every = await openSse(`${url}/api/events?frames=thread&window=1`, { origin: url });
   const framesOf = (stream: { frames: any[] }) => stream.frames.filter((frame) => frame.kind === "bot" && frame.bot.id === bot.id);
   const shownBy = (frames: any[], from = known) => frames.reduce((state, frame) =>
     reducer(state, { type: "botPatched", bot: frame.bot, ...(frame.tasksPartial ? { tasksPartial: true } : {}) }),
@@ -109,9 +111,14 @@ it("sends only the conversations a change touched, and every app ends with the b
 
     // One number per change whichever form a stream takes, so neither form shortens how far back a stream can resume.
     const numbers = (stream: { frames: any[] }) => stream.frames.flatMap((frame) => frame.seq === undefined ? [] : [frame.seq as number]);
-    expect(numbers(partial)).toEqual(numbers(whole));
-    const live = numbers(partial), [id, from] = cursor.split(":") as [string, string];
-    expect(live, "none used up without a frame").toEqual(live.map((_, at) => live[0]! + at));
+    await every.until((frame) => frame.kind === "bot" && frame.bot.description === `step ${steps}`);
+    const all = numbers(every);
+    expect(all, "none used up without a frame").toEqual(all.map((_, at) => all[0]! + at));
+    const live = every.frames.filter((frame) => frame.seq !== undefined && frame.kind !== "thread.deleted").map((frame) => frame.seq as number);
+    expect(live.length).toBe(all.length - 1);
+    expect(numbers(partial)).toEqual(live);
+    expect(numbers(whole)).toEqual(live);
+    const [id, from] = cursor.split(":") as [string, string];
     const missed = live.filter((seq) => seq > Number(from));
     expect(missed.length).toBeGreaterThan(3);
     for (const query of ["?frames=thread", ""]) for (const seen of [Number(from), ...missed.slice(0, -1)]) {
@@ -123,8 +130,7 @@ it("sends only the conversations a change touched, and every app ends with the b
       } finally { back.close(); }
     }
   } finally {
-    partial.close();
-    whole.close();
+    for (const stream of [partial, whole, every]) stream.close();
     await fixture.close();
   }
 }, 120_000);
