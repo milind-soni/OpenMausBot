@@ -117,7 +117,7 @@ export function AppsPage() {
   const asked = page.botsAsked ? { kind: "app" as const, id: page.botsAsked, label: appName({ slug: page.botsAsked }) } : null;
 
   return (
-    <ListPage data-apps-page="" title={t("sidebar.nav.apps")} scroll={list} body={{ tabIndex: -1, className: "outline-none" }}
+    <ListPage data-apps-page="" title={t("sidebar.nav.apps")} scroll={list} body={{ tabIndex: -1, className: "outline-none!" }}
       end={loaded && (admin || mine.canAddApps) && <button type="button" data-apps-add="" onClick={() => setAdding(true)} className={HEADER_BUTTON}><Plus size={16} aria-hidden="true" />{t("teamApps.add")}</button>}>
       {page.failed && <Failed onAgain={() => void page.reload(true)} />}
       {!loaded && !page.failed && <LoadingRows label={t("sidebar.nav.apps")} />}
