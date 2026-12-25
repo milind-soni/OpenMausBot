@@ -193,6 +193,7 @@ describe("what the app may do", () => {
     ["GET", "/api/live/call"],
     ["PATCH", "/api/live/settings"],
     ["POST", "/api/live/relay"],
+    ["POST", "/api/live/ring/ring_1"],
     ["GET", "/api/routines"],
     ["POST", "/api/routines"],
     ["PATCH", "/api/routines/routine_1"],
@@ -883,6 +884,18 @@ describe("what it may not", () => {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }
     expect(ask("PATCH", "/api/config")?.error).toBe("this setting is changed on your computer");
+  });
+
+  it("allows a rung phone's answer and nothing else under /api/live/ring", () => {
+    expect(allowed("POST", "/api/live/ring/ring_abc-123")).toBe(true);
+    expect(allowed("GET", "/api/live/ring/ring_1")).toBe(false);
+    expect(allowed("PUT", "/api/live/ring/ring_1")).toBe(false);
+    expect(allowed("DELETE", "/api/live/ring/ring_1")).toBe(false);
+    expect(allowed("POST", "/api/live/ring")).toBe(false);
+    expect(allowed("POST", "/api/live/ring/")).toBe(false);
+    expect(allowed("POST", "/api/live/ring/ring_1/answer")).toBe(false);
+    expect(allowed("POST", "/api/live/ring/../session")).toBe(false);
+    expect(allowed("POST", "/api/live/rings/ring_1")).toBe(false);
   });
 
   it("allows only the five Live call routes, never the key", () => {
