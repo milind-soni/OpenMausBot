@@ -126,7 +126,7 @@ export const VITEST_SUBSETS = {
       "server/cloud-send-move.e2e.test.ts",
       "server/cloud-send-rooms.e2e.test.ts",
       "server/cloud-send-routine-merge.e2e.test.ts",
-      "server/cloud-send-store.e2e.test.ts",
+      "server/cloud-send-store.e2e.test.ts", "server/cloud-send-together.e2e.test.ts",
       "server/cloud-send.e2e.test.ts",
       "server/cloud-sync.e2e.test.ts",
       "server/cloud-team-asker-owns.e2e.test.ts",
