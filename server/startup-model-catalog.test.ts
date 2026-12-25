@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
 import type { ModelCatalog, ProviderDriver, ProviderInstance, SendTurnInput } from "./contracts.ts";
@@ -1281,7 +1281,9 @@ describe("startup model catalogs", () => {
 });
 
 describe("refreshing saved lists at start on a small box", () => {
-  const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
+  afterEach(() => { vi.useRealTimers(); });
+  const tick = () => vi.advanceTimersByTimeAsync(5);
   const refreshes = (count: number, small: boolean, wait = 30_000) => {
     const started: number[] = [], finish: Array<() => void> = [];
     const turns = Array.from({ length: count }, (_, index) => startupRefreshTurn(() => new Promise<void>((resolve) => {
@@ -1314,7 +1316,7 @@ describe("refreshing saved lists at start on a small box", () => {
     firstRead();
     await tick();
     expect(started).toEqual([]);
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await vi.advanceTimersByTimeAsync(15);
     expect(started).toEqual([0]);
     finish[0]!();
     await Promise.all(turns);
@@ -1326,7 +1328,7 @@ describe("refreshing saved lists at start on a small box", () => {
     const { started, finish, turns } = refreshes(2, true, 20);
     await tick();
     expect(started).toEqual([0]);
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await vi.advanceTimersByTimeAsync(15);
     expect(started).toEqual([0, 1]);
     for (const done of finish) done();
     await Promise.all(turns);
@@ -1337,7 +1339,7 @@ describe("refreshing saved lists at start on a small box", () => {
     holdUntilStartupRead();
     const { started, finish, turns } = refreshes(3, true, 30);
     firstRead();
-    await new Promise((resolve) => setTimeout(resolve, 45));
+    await vi.advanceTimersByTimeAsync(30);
     expect(started).toEqual([0]);
     finish[0]!();
     await tick();
