@@ -30,6 +30,8 @@ export interface ClaudeAccountRead {
   /** Undefined when the read could not finish: it says nothing about the sign-in. */
   authenticated?: boolean;
   account?: ProviderSnapshot["account"];
+  /** Why a login `auth status` still reports reads signed out (claudeRefusedLogin). */
+  reason?: string;
 }
 
 interface InitializeAccount {
@@ -242,6 +244,8 @@ export function claudeSignIn(input: {
   cli: string;
   configDir: () => string;
   environment: () => NodeJS.ProcessEnv;
+  /** A login Anthropic refused that `auth status` still reports: Terminal's sign-in is not done until another replaces it. */
+  refused?: (status: Awaited<ReturnType<typeof claudeAuthStatus>>, env: NodeJS.ProcessEnv) => boolean;
   onAuthenticated: () => Promise<void>;
 }): { calls: SignInCalls; dispose(): Promise<void> } {
   const login = new ClaudeLoginController({ cli: input.cli, environment: input.environment, onAuthenticated: input.onAuthenticated });
@@ -253,7 +257,10 @@ export function claudeSignIn(input: {
       cancelAuthentication: () => login.cancel(),
       signOut: () => login.signOut(),
       openSignInTerminal: () => openClaudeLoginTerminal(input.cli, input.configDir()),
-      readTerminalSignIn: async () => (await claudeAuthStatus(input.cli, input.environment())).authenticated === true,
+      readTerminalSignIn: async () => {
+        const env = input.environment(), status = await claudeAuthStatus(input.cli, env);
+        return status.authenticated === true && !input.refused?.(status, env);
+      },
     },
     dispose: () => login.dispose(),
   };

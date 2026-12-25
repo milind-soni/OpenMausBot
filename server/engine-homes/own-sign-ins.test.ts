@@ -13,6 +13,7 @@ import { requiredScope } from "../request-auth.ts";
 import { startFailureText } from "../start-failure-text.ts";
 import { EngineHomes } from "./engine-homes.ts";
 import { ENGINE_FOLDERS, audienceHome } from "./layout.ts";
+import { claudeLogins, personalLogin } from "../drivers/claude-auth-status.ts";
 import { claudeSubscriptionAccount, ownClaudeAccount, withOwnSignIns, type OwnSignInsInput } from "./own-claude.ts";
 import { HELD_SUFFIX, moveTeamSignIn, signedInBy } from "./own-sign-ins.ts";
 
@@ -154,6 +155,26 @@ describe("a Claude subscription sign-in on a Team Cloud is each person's own", (
     expect(await wrapped.adapter.prestart!.start({ threadId: "t-ada", text: "" } as never)).toBe(true);
     expect(sent).toEqual(["t-ada"]);
     expect((await ownClaudeAccount("claude")!.status(bob)).authenticated).toBe(false);
+  });
+
+  it("invalidates only the refused member's cached sign-in", async () => {
+    const homes = new EngineHomes();
+    homes.start(setup());
+    const logins = claudeLogins();
+    const instance = Object.assign(fakeClaude().instance, { [personalLogin]: logins });
+    const wrapped = wrap(instance, homes, { driver: "claudeAgent" }, { cli: signedInAs(ADA) });
+    await ready();
+    put(own(ada), credentials("ada-own"), 1_000);
+    put(own(bob), credentials("bob-own"), 1_000);
+    const account = ownClaudeAccount("claude")!;
+    expect((await account.status(ada)).authenticated).toBe(true);
+    const refused = homes.within("t-ada", () => logins(homes.scope()!));
+    refused.refuse();
+    expect((await account.status(ada)).authenticated).toBe(false);
+    expect((await account.status(bob)).authenticated).toBe(true);
+    refused.renewed();
+    expect((await account.status(ada)).authenticated).toBe(true);
+    await wrapped.dispose();
   });
 
   it("never holds the account for everyone when one person's own sign-in runs out", async () => {
