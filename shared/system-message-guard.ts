@@ -25,7 +25,7 @@ function stripDigests(text: string): string {
     // The subject is compared as a whole so names like "I.T." (a bot profile name) stay digests:
     // \b would match inside them (between "I" and ".").
     if (digest.startsWith("this run did: ")) return false;
-    const subject = /([^:\n]*?) did (?:in an earlier turn|in this turn|this run|in this run|in earlier turns): /.exec(digest)?.[1];
+    const subject = /^([^:\n]*?) did (?:in an earlier turn|in this turn|this run|in this run|in earlier turns): /.exec(digest)?.[1];
     if (subject === undefined) return true;
     // Only an exact first-person subject is ordinary prose; anything else (names
     // like "Scout" or "I.T.") is an echoed harness digest and goes.
