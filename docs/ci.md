@@ -74,7 +74,9 @@ run the union of their jobs. Why the mapping is what it is:
   runs them. The packaged Linux app and the renderer smoke run on a pull request
   for a desktop or renderer change (or a change to the renderer smoke's own
   tests); a server change leaves them to main's push run (the renderer smoke) and
-  the nightly run and release lane (both).
+  the nightly run and release lane (both). The Linux package job compresses its
+  .deb and .rpm with gzip, since it installs them once and throws them away;
+  a release's are xz (`release.yml`).
 - A renderer change runs the renderer's tests on two shards instead of the
   whole suite on eight. Every test loads `src/testing/all-locales.ts` and
   `src/locales/index.ts` (vite.config.ts's setup), and tests across the server

@@ -758,7 +758,9 @@ jobs:
       - name: Prove overlay-free X11 input routing
         run: dbus-run-session -- xvfb-run -a pnpm smoke:cua-x11-input
       - name: Package from the verified offline CUA stage
-        run: pnpm package:linux:offline
+        # gzip, not the xz of a release: these packages are installed here once and thrown away, and xz took six of this
+        # job's twelve minutes in December 2026. release.yml builds, verifies and smokes the xz packages people download.
+        run: pnpm package:linux:offline -c.deb.compression=gz -c.rpm.compression=gzip
       - run: node scripts/verify-linux-package.mjs
       - name: Match a normal Ubuntu package parent on the ephemeral runner
         run: |
