@@ -1,6 +1,7 @@
 // welcome.json: the server operator's own words for MausBot's first messages, on a chat nobody has opened yet.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { HelperFollowupFacts } from "../shared/helper-followup.ts";
@@ -66,23 +67,36 @@ describe("welcome.json", () => {
     expect(start(null).chat()).toEqual([own]);
   });
 
-  it("never rewrites a conversation that has started: opened, written in, or followed up", () => {
-    const started: Record<string, (store: Store, maus: BotRecord) => void> = {
-      opened: (store, maus) => store.patchBot(maus.id, { welcomed: true }),
-      "written in": (store, maus) => store.appendMessage(maus.threadId, { role: "user", kind: "text", text: "Hello" }),
-      "followed up": (store, maus) => store.appendMessage(maus.threadId, { role: "bot", kind: "text", text: "I looked around.", helperFollowup: NOTHING_FOUND }),
-    };
-    for (const [how, begin] of Object.entries(started)) {
-      for (const first of [undefined, ACME]) {
-        rmSync(DATA_DIR, { recursive: true, force: true });
-        mkdirSync(DATA_DIR, { recursive: true });
-        const { store, maus, chat } = start(first);
-        begin(store, maus);
-        const before = chat();
-        expect(start(LATER).chat(), `${how}, then changed`).toEqual(before);
-        expect(start(null).chat(), `${how}, then removed`).toEqual(before);
-      }
+  const started: Record<string, (store: Store, maus: BotRecord) => void> = {
+    opened: (store, maus) => store.patchBot(maus.id, { welcomed: true }),
+    "written in": (store, maus) => store.appendMessage(maus.threadId, { role: "user", kind: "text", text: "Hello" }),
+    "followed up": (store, maus) => store.appendMessage(maus.threadId, { role: "bot", kind: "text", text: "I looked around.", helperFollowup: NOTHING_FOUND }),
+  };
+  for (const [how, begin] of Object.entries(started)) {
+    it.each([["MausBot's own words", undefined], ["the file's words", ACME]])(`never rewrites a conversation in %s once it is ${how}`, (_words, first) => {
+      const { store, maus, chat } = start(first);
+      begin(store, maus);
+      const before = chat();
+      expect(start(LATER).chat(), "then the file changed").toEqual(before);
+      expect(start(null).chat(), "then it was removed").toEqual(before);
+    });
+  }
+
+  it("starts with the words the chat has when new ones can't be saved, or old ones taken off", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const own = start().chat();
+    const kept = start(ACME).chat();
+    const db = new DatabaseSync(join(DATA_DIR, "messages.db"));
+    db.exec("CREATE TRIGGER full BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
+    try {
+      expect(start(LATER).chat(), "a changed file").toEqual(kept);
+      expect(start(null).chat(), "a removed one").toEqual(kept);
+      expect(vi.mocked(console.warn).mock.calls).toEqual(Array(2).fill([expect.stringMatching(/^welcome: could not [^\n]+: database or disk is full$/)]));
+    } finally {
+      db.exec("DROP TRIGGER full");
+      db.close();
     }
+    expect(start().chat(), "the next start takes them off").toEqual(own);
   });
 
   it("follows up in the words the conversation began with, and in MausBot's own for what they leave out", () => {
@@ -105,6 +119,8 @@ describe("welcome.json", () => {
     const own = start().chat()[0]!;
     const broken: Array<[unknown, RegExp]> = [
       ["{not json", /JSON/],
+      ['{\n  "en": {\n    "intro": ["Hi",\n    ]\n  }\n}', /JSON/],
+      [{ "e\nn\u001b[31m": {} }, /: e n \[31m: a language is its lowercase tag/],
       [[], /expected record/],
       [{ "pt-BR": {} }, /pt-BR: a language is its lowercase tag, such as en, id or pt-br/],
       [{ en: { intro: Array(INTRO_MESSAGES_MAX + 1).fill("Hi") } }, /en\.intro: the intro is 3 messages at most/],
@@ -116,7 +132,7 @@ describe("welcome.json", () => {
     for (const [welcome, why] of broken) {
       expect(start(welcome).chat(), String(why)).toEqual([own]);
       expect(console.log, String(why)).toHaveBeenLastCalledWith(expect.stringMatching(why));
-      expect(console.log).toHaveBeenLastCalledWith(expect.stringMatching(/MausBot keeps its own words$/));
+      expect(console.log, `${why} on one line`).toHaveBeenLastCalledWith(expect.stringMatching(/^[^\p{Cc}\p{Zl}\p{Zp}]+; MausBot keeps its own words$/u));
     }
     expect(start({ en: { intro: Array(INTRO_MESSAGES_MAX).fill(long) } }).chat()[0]!.helperWords!.en!.intro).toHaveLength(INTRO_MESSAGES_MAX);
   });

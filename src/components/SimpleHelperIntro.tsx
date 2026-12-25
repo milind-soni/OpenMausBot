@@ -188,7 +188,7 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
           data-chat-bubble="simple"
           data-helper-line={index}
           {...(index === lines.length ? { "data-helper-followup": "" } : {})}
-          className={cn("w-fit", SIMPLE_BUBBLE_MAX, SIMPLE_BOT_BUBBLE, joinedCorners("start", { above: index > 0, below: index < bubbles.length - 1 }),
+          className={cn("w-fit [overflow-wrap:anywhere]", SIMPLE_BUBBLE_MAX, SIMPLE_BOT_BUBBLE, joinedCorners("start", { above: index > 0, below: index < bubbles.length - 1 }),
             staged && "animate-msg-in")}
         >
           <bdi>{text}</bdi>

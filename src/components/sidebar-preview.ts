@@ -6,6 +6,7 @@ import { peerLine } from "@/lib/peer-message";
 import { isReceipt } from "@/lib/receipts";
 import { activityPreview, botEngine, failedTurnCause, STATUS_MARKER } from "@/lib/failed-turn";
 import { newestWaitingHandoff } from "@/lib/handoff";
+import { englishFollowup } from "../../shared/helper-followup";
 import { restingOnPerson } from "../../shared/person-wait";
 import { NEEDS_YOU_WINDOW_MS } from "../../shared/today";
 import { shownHelperWords } from "@/lib/default-bot";
@@ -75,6 +76,10 @@ export function lastLine(bot: Bot, visible: Message[], instances: InstanceInfo[]
   if (!newest) return "";
   const last = quotedLine(visible, newest, advanced);
   if (last.kind === "options" && last.card) return optionCardPreview(last, bot.name, Boolean(bot.chiefOfStaff), advanced);
+  if (last.helperFollowup) {
+    const intro = visible.find((message) => message.helperIntro);
+    if (intro?.helperWords) return shownHelperWords(intro)?.followup?.[last.helperFollowup.ai] ?? englishFollowup(last.helperFollowup);
+  }
   if (last.kind === "activity" && last.tool) return activityPreview(last.tool, botEngine(bot, instances), last.dataResult, advanced);
   if (last.kind === "connector" && last.connector) return sidebarConnectorPreview(last.connector, t);
   if (last.kind === "routine.run" && last.routineRun) return automationRunPreview(last.routineRun);

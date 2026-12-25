@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Bot, Group, Message } from "@/state/store";
 import { botPreview, groupPreview, lastLine, lastPreviewable, serverCardText, waitingHandoffPreview, waitingPreview } from "./sidebar-preview";
+import { FOLLOWUP_ENGLISH } from "../../shared/helper-followup";
 import { NEEDS_YOU_WINDOW_MS } from "../../shared/today";
 import { setLocale } from "@/lib/i18n";
 import { WAIT_MESSAGES, waitSourceRefusal } from "../../server/routes/waits";
@@ -108,6 +109,22 @@ describe("sidebar previews", () => {
     expect(botPreview(bot, [intro], [], false)).toBe("Hi! I'm Ada, your helper for everything here.");
     expect(botPreview({ ...bot, chiefOfStaff: true } as Bot, [intro], [], true), "Advanced mode's one-bubble intro").toBe("Hi, I'm Ada, your helper for everything here.");
     expect(botPreview(bot, [{ ...intro, helperWords: { en: { intro: ["Hi from Acme.", "Pick a model."] } } }], [], false), "the operator's words").toBe("Hi from Acme.");
+  });
+
+  it("says MausBot's follow-up as the chat does where the operator has words for it, and else in English", () => {
+    const followup = message({ text: "Stored.", helperFollowup: { ai: "none", apps: [], bots: 0, routines: 0 } });
+    const preview = (helperWords?: Message["helperWords"]) => botPreview(bot, [message({ kind: "options", helperIntro: true, helperWords }), followup], [], false);
+    const words = { en: { followup: { none: "Choose Connect." } }, id: { followup: { none: "Pilih Hubungkan." } } };
+    try {
+      setLocale("id");
+      expect(preview(words)).toBe("Pilih Hubungkan.");
+      expect(preview(), "without a file, as it was stored").toBe("Stored.");
+      setLocale("ja");
+      expect(preview(words), "a language they left out reads their English").toBe("Choose Connect.");
+    } finally {
+      setLocale("en");
+    }
+    expect(preview({ id: words.id }), "never the words of a language the reader's chat does not show").toBe(FOLLOWUP_ENGLISH["helperIntro.followup.noAi"]);
   });
 
   it("quotes the bot in a Simple group chat too", () => {

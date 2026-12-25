@@ -15,9 +15,11 @@ type WordsByLanguage = NonNullable<HelperIntroField["helperWords"]>;
 export const INTRO_MESSAGES_MAX = 3;
 export const MESSAGE_CHARS_MAX = 600;
 
+const oneLine = (text: string): string => text.replace(/[\p{Cc}\s]+/gu, " ").trim();
+
 /** Always one line: a model may read the transcript as "User: …" and "Assistant: …" lines, and a line break here could
  * put words in the person's mouth. */
-const message = z.string().transform((text) => text.replace(/[\p{Cc}\s]+/gu, " ").trim())
+const message = z.string().transform(oneLine)
   .pipe(z.string().min(1, "a message must not be empty").max(MESSAGE_CHARS_MAX, `a message is ${MESSAGE_CHARS_MAX} characters at most`));
 
 const welcomeSchema = z.record(
@@ -33,7 +35,7 @@ const welcomeSchema = z.record(
 export function loadHelperWords(env: NodeJS.ProcessEnv = process.env): { words: WordsByLanguage | null; notice: string | null } {
   const file = env.OMB_WELCOME_FILE || join(DATA_DIR, "welcome.json");
   if (!env.OMB_WELCOME_FILE && !existsSync(file)) return { words: null, notice: null };
-  const refused = (why: string) => ({ words: null, notice: `welcome: ${file}: ${why}; MausBot keeps its own words` });
+  const refused = (why: string) => ({ words: null, notice: `welcome: ${file}: ${oneLine(why)}; MausBot keeps its own words` });
   try {
     const parsed = welcomeSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
     if (parsed.success) return { words: parsed.data, notice: `welcome: ${Object.keys(parsed.data).join(", ")} (from ${file})` };
@@ -50,13 +52,17 @@ export function storedWords(words: WordsByLanguage | null | undefined): HelperWo
 }
 
 /** Puts the file's words on MausBot's intro, or takes them off again, while nobody has opened its chat. A conversation
- * that has started keeps the words it began with. */
-export function introduceInHelperWords(store: Pick<Store, "messagesFor" | "patchMessage">, maus: BotRecord, { words, notice } = loadHelperWords()): void {
+ * that has started keeps the words it began with. Never throws: a server that can't save them starts all the same. */
+export function introduceInHelperWords(store: Pick<Store, "messagesTail" | "patchMessage">, maus: BotRecord, { words, notice } = loadHelperWords()): void {
   if (notice) console.log(notice);
-  const [intro, ...since] = store.messagesFor(maus.threadId);
-  if (!intro?.helperIntro || since.length || maus.welcomed || (!words && !intro.helperWords)) return;
-  const own = helperIntroMessage(maus).card!;
-  const [title = own.title, ...rest] = storedWords(words)?.intro ?? [own.title, own.subtitle];
-  const subtitle = rest.join(" ");
-  store.patchMessage(maus.threadId, intro.id, { helperWords: words ?? undefined, text: `${title} ${subtitle}`.trim(), card: { ...intro.card!, title, subtitle } });
+  try {
+    const [intro, ...since] = store.messagesTail(maus.threadId, 2).messages;
+    if (!intro?.helperIntro || since.length || maus.welcomed || (!words && !intro.helperWords)) return;
+    const own = helperIntroMessage(maus).card!;
+    const [title = own.title, ...rest] = storedWords(words)?.intro ?? [own.title, own.subtitle];
+    const subtitle = rest.join(" ");
+    store.patchMessage(maus.threadId, intro.id, { helperWords: words ?? undefined, text: `${title} ${subtitle}`.trim(), card: { ...intro.card!, title, subtitle } });
+  } catch (error) {
+    console.warn(`welcome: could not update MausBot's first messages, so they stay as they were: ${oneLine(error instanceof Error ? error.message : String(error))}`);
+  }
 }

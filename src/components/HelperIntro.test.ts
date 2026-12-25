@@ -246,6 +246,7 @@ describe("in the operator's words (helperWords)", () => {
     await show(false, followup, acme);
     expect(lines()).toEqual(["Hi from <b>Acme</b>.", "[Pick](https://acme.test) a model.", "Choose Connect above."]);
     expect(host.querySelector("[data-helper-line] b, [data-helper-line] a"), "markup is only text").toBeNull();
+    expect(host.querySelector('[data-helper-line="0"]')!.className, "a long link wraps inside its bubble").toContain("[overflow-wrap:anywhere]");
     expect(host.querySelector("[data-helper-followup]")?.textContent).toBe("Choose Connect above.");
     await show(false, saved({ ...followup.helperFollowup!, ai: "backup" }), acme);
     expect(lines()[2]).toBe(t("helperIntro.followup.backup"));
@@ -281,6 +282,7 @@ describe("in the operator's words (helperWords)", () => {
     f.advanced = true;
     await show(false, undefined, acme);
     expect([...host.querySelectorAll("p")].map((line) => line.textContent)).toEqual(["Hi from <b>Acme</b>.", "[Pick](https://acme.test) a model.", t("helperIntro.try")]);
+    expect(host.querySelector("p")!.parentElement!.className, "a long link wraps inside the bubble").toContain("[overflow-wrap:anywhere]");
     expect(host.querySelectorAll("[data-helper-ask]")).toHaveLength(4);
   });
 });

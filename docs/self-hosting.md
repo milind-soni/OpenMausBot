@@ -940,8 +940,9 @@ Advanced mode shows the intro alone, as it does with MausBot's own words.
 The server reads the file when it starts and logs one line: the languages it
 found, or what is wrong. With a mistake anywhere in the file, MausBot keeps its
 own words. You can add, change or remove the file until an owner or admin first
-opens the chat, or anyone writes in it. After that, the conversation keeps the
-words it began with.
+opens the chat, someone answers the **Meet MausBot** popup (**Not now** and
+Escape count too), or anyone writes in the chat. After that, the conversation
+keeps the words it began with.
 
 ## From source
 

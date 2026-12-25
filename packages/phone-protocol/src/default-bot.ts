@@ -33,7 +33,7 @@ export interface HelperIntroField extends HelperFollowupField {
    * English fallback the model and older clients read. */
   helperIntro?: true;
   /** On an intro: the operator's words by lowercase language tag, as they were when the conversation began. A viewer
-   * whose language is not there reads "en". */
+   * whose language is not there reads "en". `text` then has the "en" words too, or the first language's without "en". */
   helperWords?: Record<string, HelperWords>;
 }
 
