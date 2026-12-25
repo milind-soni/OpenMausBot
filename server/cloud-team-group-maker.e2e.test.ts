@@ -46,7 +46,7 @@ const nothingFor = async (who: Who, id: string, alsoTheName = true) => {
 let scout: Bot, notes: Bot, carasOwn: Bot, bobsOwn: Bot, launch: Group;
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ team: { id: "team-acme-groups", name: "Acme" } });
+  fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-team-groups", team: { id: "team-acme-groups", name: "Acme" } });
   team = fx.team!;
   for (const who of ["olive", "ada", "bob", "cara"] as const) await signIn(who);
   [scout, notes] = [await made("ada", "Scout", { everyone: "chat" }), await made("ada", "Notes", { everyone: "chat" })];
