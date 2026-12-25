@@ -482,6 +482,27 @@ it("rejects unsafe transport, credentials in URLs and invalid SDK paths", async 
   expect(mock).toHaveBeenCalledTimes(1);
 });
 
+it("says what to do about a refusal in the error's message, and keeps status and code as they are", async () => {
+  const f = await fixture("north");
+  const refusal = (connection: Partial<Parameters<typeof createPlatformClient>[0]>) =>
+    createPlatformClient({ endpoint: f.endpoint, token: f.token, tenant: "north", ...connection }).list().then(() => null, (error: unknown) => error);
+  expect(await refusal({ token: "omp_wrong" })).toMatchObject({ status: 401, code: "unauthorized",
+    message: "MausBot 401 (unauthorized): the key or session token is wrong, was replaced or has ended, or the bot was deleted or turned off. Check the endpoint and that the bot still exists, then use the current key or open a new session" });
+  expect(await refusal({ tenant: "south" })).toMatchObject({ status: 403, code: "tenant_mismatch",
+    message: "MausBot 403 (tenant_mismatch): this key was issued for another tenant. Send the tenant that came with it" });
+  const answered = (code: string, status: number) => refusal({ fetch: async () => Response.json({ error: code, message: "private words" }, { status }) });
+  for (const status of [403, 503]) {
+    expect(await answered("unavailable", status)).toMatchObject({ status, code: "unavailable", message: expect.stringMatching(/^MausBot \d+ \(unavailable\): the bot can't take calls now\. Its AI must be Claude, Codex or one with an API key\. If the server has just started/) });
+  }
+  // A wrong bot id and an installation that was turned off have no key to compare with: the same answer as a wrong key.
+  expect(await refusal({ endpoint: f.endpoint + "-gone" })).toMatchObject({ status: 401, code: "unauthorized", message: expect.stringContaining("Check the endpoint and that the bot still exists") });
+  f.host.configure("bot", "disable", "admin", "north");
+  expect(await refusal({})).toMatchObject({ status: 401, code: "unauthorized" });
+  // A code without a sentence, even one that is a name every object has, stays the bare code.
+  expect(await answered("not_latest", 409)).toMatchObject({ message: "MausBot 409 (not_latest)" });
+  expect(await answered("constructor", 400)).toMatchObject({ message: "MausBot 400 (constructor)" });
+});
+
 async function approved(steps = 1, keyMinter?: string) {
   const f = await fixture("north", keyMinter);
   const job = await f.client.propose({ ...f.proposal,

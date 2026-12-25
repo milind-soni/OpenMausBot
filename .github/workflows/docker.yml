@@ -15,6 +15,7 @@ on:
       - src/**
       - shared/escape-attribute.ts
       - enterprise/**
+      - scripts/bundle-ascii.mjs
       - scripts/bundle-server.mjs
       - package.json
       - pnpm-lock.yaml

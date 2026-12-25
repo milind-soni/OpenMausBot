@@ -101,7 +101,7 @@ const VERBS: Record<string, { options: ParseArgsOptionsConfig; positionals: numb
   doctor: { options: { bot: TARGET.bot, thread: TARGET.thread, wait: { type: "string" }, host: { type: "boolean" }, data: { type: "boolean" }, fix: { type: "boolean" }, recover: { type: "string" }, "data-dir": { type: "string" }, domain: { type: "string" } }, positionals: 0 },
   bots: { options: {}, positionals: 0 },
   channels: { options: {}, positionals: 0 },
-  models: { options: {}, positionals: 0 },
+  models: { options: {}, positionals: 1 },
   messages: { options: { ...TARGET, limit: { type: "string" } }, positionals: 1 },
   send: { options: { ...TARGET, ...TEXT, title: { type: "string" }, "send-id": { type: "string" }, "dry-run": { type: "boolean" } }, positionals: 2 },
   "send-channel": { options: { ...TARGET, ...TEXT, title: { type: "string" }, "send-id": { type: "string" }, "dry-run": { type: "boolean" } }, positionals: 2 },
@@ -140,7 +140,7 @@ const VERBS: Record<string, { options: ParseArgsOptionsConfig; positionals: numb
   "team export": { options: { team: { type: "string", multiple: true }, out: { type: "string" } }, positionals: 0 },
   "engine set": {
     options: { "key-env": { type: "string" }, "key-file": { type: "string" }, "base-url": { type: "string" },
-      "only-claude-api": { type: "boolean" }, install: { type: "boolean" }, rotate: { type: "boolean" }, "dry-run": { type: "boolean" } },
+      "only-claude-api": { type: "boolean" }, install: { type: "boolean" }, rotate: { type: "boolean" }, "no-check": { type: "boolean" }, "dry-run": { type: "boolean" } },
     positionals: 1,
   },
   "engine list": { options: {}, positionals: 0 },
@@ -152,7 +152,7 @@ const VERBS: Record<string, { options: ParseArgsOptionsConfig; positionals: numb
   "token create": { options: { out: { type: "string" }, scope: { type: "string" }, expires: { type: "string" }, force: { type: "boolean" } }, positionals: 1 },
   "platform provision": {
     options: { tenant: { type: "string" }, out: { type: "string" }, force: { type: "boolean" }, name: { type: "string" }, title: { type: "string" },
-      instructions: { type: "string" }, model: { type: "string" } },
+      instructions: { type: "string" }, model: { type: "string" }, "no-test": { type: "boolean" } },
     positionals: 1,
   },
   "platform install": { options: { tenant: { type: "string" }, out: { type: "string" }, force: { type: "boolean" } }, positionals: 1 },

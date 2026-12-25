@@ -568,4 +568,11 @@ describe("a Team Cloud's audiences", () => {
     expect(pathSubject("/api/bots/order")).toBeNull();
     expect(pathSubject("/api/bots/order-1/tasks")).toEqual({ kind: "bot", id: "order-1" });
   });
+
+  it("copying app access to several bots is no bot's route, and nothing else under that word goes unchecked", () => {
+    expect(pathSubject("/api/bots/access/bulk-apply")).toBeNull();
+    expect(pathSubject("/api/bots/access/bulk-undo")).toBeNull();
+    for (const path of ["/api/bots/access", "/api/bots/access/messages", "/api/bots/access/bulk-apply/x"]) expect(pathSubject(path), path).toEqual({ kind: "bot", id: "access" });
+    expect(pathSubject("/api/bots/order/messages")).toEqual({ kind: "bot", id: "order" });
+  });
 });
