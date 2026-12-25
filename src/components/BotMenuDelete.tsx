@@ -4,7 +4,7 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { isTickable } from "@/lib/bulk-select";
 import { currentTaskBot, type Action, type Bot } from "@/state/store";
-import { leavesRunsOut, loadEveryThread } from "@/state/left-out-runs";
+import { leavesRunsOut } from "@/state/held-runs"; import { loadEveryThread } from "@/state/left-out-runs";
 import { useStoreRef } from "@/state/store-ref";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { bulkDeleteBody, bulkDeleteOutcome, deleteThreadsInBulk } from "./BulkSelectBar";

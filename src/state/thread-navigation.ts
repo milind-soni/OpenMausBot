@@ -2,7 +2,7 @@ import { notificationTrayPinned } from "@/lib/notification-preferences";
 import { newestWaitingHandoff } from "@/lib/handoff";
 import { openPersonWait, overtakenQuestions, restingOnPerson } from "../../shared/person-wait";
 import { visibleMessages } from "./snapshot-navigation";
-import { leavesRunsOut } from "./left-out-runs";
+import { leavesRunsOut } from "./held-runs";
 import type { Action, AppState, Bot } from "./store";
 import { openOwnTeamChat, teamChats } from "./team-chats";
 import { teamThreadToOpen } from "./team-side";

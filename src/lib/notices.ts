@@ -1,5 +1,5 @@
 import { hintSeen, hintSeenPatch, type OnboardingStatus } from "@/lib/onboarding";
-import { lacksRuns } from "@/state/left-out-runs";
+import { lacksRuns } from "@/state/held-runs";
 
 /** "MausBot is better with your team": once per person whom What's new has nothing for (a Team Cloud's members), on every
  * surface but a branded build or an organization's desktop. On a Team Cloud its record is each person's (TEAM_PERSONAL_HINTS). */

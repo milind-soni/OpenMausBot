@@ -6,23 +6,13 @@
 // Only a server that left something out says so (`threadCounts` on the bot). An older one ignores the question and
 // sends every conversation, and then nothing here does anything.
 import { api, ApiError } from "./api";
+import { everyRunHeld, leavesRunsOut, listArrived } from "./held-runs";
 import type { Action, AppState, Bot, Task } from "./store";
 
 type Dispatch = (action: Action) => void;
 type Listed = Pick<Bot, "tasks" | "threadCounts">;
 /** A conversation as something names it: without `botId`, whichever bot has it. */
 export interface NamedThread { botId?: string; threadId: string }
-
-export const leavesRunsOut = (bot: { threadCounts?: { runs: number } } | undefined): boolean => (bot?.threadCounts?.runs ?? 0) > 0;
-
-type Counted = { tasks?: ReadonlyArray<{ routineRunId?: string }>; threadCounts?: { runs: number } };
-/** How many runs were not held once a list had arrived, by that list's counts. A run that starts later is held, and
- * must not stand in for one that is missing. */
-const unheld = new WeakMap<object, number>();
-const unheldNow = ({ tasks = [], threadCounts }: Counted) => (threadCounts?.runs ?? 0) - tasks.filter((task) => task.routineRunId).length;
-
-/** Whether the bot has finished runs that are not held here. */
-export const lacksRuns = (bot: Counted): boolean => leavesRunsOut(bot) && (unheld.get(bot.threadCounts!) ?? unheldNow(bot)) > 0;
 
 /** A run the list no longer carries has finished: the server sends every run that is working, waiting, pinned or unread. */
 function finished(run: Task): Task {
@@ -36,7 +26,7 @@ function finished(run: Task): Task {
 export function withKnownRuns<T extends Listed>(known: Pick<Bot, "tasks"> | undefined, bot: T): T {
   if (!leavesRunsOut(bot) || !bot.tasks) return bot;
   const whole = withRuns(known, bot, bot.tasks);
-  if (!unheld.has(bot.threadCounts!)) unheld.set(bot.threadCounts!, unheldNow(whole));
+  listArrived(whole);
   return whole;
 }
 
@@ -132,6 +122,6 @@ export function onceLoaded(dispatch: Dispatch, state: Pick<AppState, "bots" | "g
 export async function loadEveryThread(dispatch: Dispatch, bot: Pick<Bot, "id" | "threadCounts"> | undefined): Promise<void> {
   if (!bot || !leavesRunsOut(bot)) return;
   const { bot: whole } = await api<{ bot: Bot }>(`/api/bots/${encodeURIComponent(bot.id)}?messages=0`);
-  unheld.set(bot.threadCounts!, 0);
+  everyRunHeld(bot.threadCounts!);
   dispatch({ type: "threadsLoaded", botId: bot.id, threads: (whole.tasks ?? []).filter((task) => asked.get(`${bot.id}/${task.threadId}`) !== "none") });
 }

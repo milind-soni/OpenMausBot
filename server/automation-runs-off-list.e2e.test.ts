@@ -90,6 +90,13 @@ it("leaves the finished runs out of the list only for a client that asked, says 
   expect(fence).not.toHaveProperty("threadCounts");
 }, 60_000);
 
+it("sends every conversation of a bot in the answer to filing it in a department, which carries no such mark", async () => {
+  const filed = await api("POST", "/api/sidebar-sections", { name: "Mornings", botIds: [fenceBot, botId] });
+  expect(idsOf(filed.bots.find((bot: any) => bot.id === botId))).toEqual(idsOf(await listed()));
+  const moved = await api("PUT", "/api/sidebar-sections/bots?section=Mornings", { addBotIds: [], removeBotIds: [botId] });
+  expect(idsOf(moved.bots.find((bot: any) => bot.id === botId))).toEqual(idsOf(await listed()));
+}, 60_000);
+
 it("sends a pinned run and the open one, and leaves them out again after", async () => {
   await api("PATCH", `/api/bots/${botId}/tasks/${runs[1]}`, { pinned: true });
   expect(idsOf(await listed("&runs=active")).filter((id) => runs.includes(id))).toEqual([runs[1]]);

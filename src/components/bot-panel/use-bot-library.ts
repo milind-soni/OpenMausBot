@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { BotLibrary } from "../../../shared/bot-library";
 import { api } from "@/state/api";
 import type { Bot } from "@/state/store";
-import { leavesRunsOut } from "@/state/left-out-runs";
+import { leavesRunsOut } from "@/state/held-runs";
 import { knownThreads } from "./library-items";
 
 /** What the bot made in all of its conversations (GET /api/bots/:id/library), read when the Library tab opens and again

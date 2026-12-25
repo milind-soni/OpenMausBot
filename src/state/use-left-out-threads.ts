@@ -1,6 +1,7 @@
 // The hooks of left-out-runs.ts, apart from it: the store itself imports that file, and these read the store.
 import { useEffect, useState } from "react";
-import { botsToAsk, lacksRuns, loadEveryThread, loadThread, mayBeLeftOut, onceLoaded, type NamedThread } from "./left-out-runs";
+import { lacksRuns } from "./held-runs";
+import { botsToAsk, loadEveryThread, loadThread, mayBeLeftOut, onceLoaded, type NamedThread } from "./left-out-runs";
 import type { Bot } from "./store";
 import { useOptionalStoreRef } from "./store-ref";
 import { useStoreDispatch, useStoreSelector } from "./store-select";
@@ -30,12 +31,17 @@ export function useLeftOutOf(bot: Pick<Bot, "id" | "threadId" | "tasks" | "threa
   useEffect(() => { if (missing) for (const threadId of missing.split("\n")) void loadThread(dispatch, id, threadId); }, [missing, id, dispatch]);
 }
 
-/** The same for a link in markdown, which is also drawn where there is no store: nothing is asked there. */
-export function useLinkedThread(address: NamedThread | null): void {
-  const store = useOptionalStoreRef(), botId = address?.botId, threadId = address?.threadId;
+/** The same for the links in a text, which is also drawn where there is no store: nothing is asked there. */
+export function useLinkedThreads(addresses: ReadonlyArray<NamedThread | null>): void {
+  const store = useOptionalStoreRef();
+  const named = addresses.flatMap((address) => (address ? `${address.botId ?? ""}/${address.threadId}` : [])).join("\n");
   useEffect(() => {
-    if (store && threadId) onceLoaded(store.dispatch, store.state(), { botId, threadId }, () => {});
-  }, [store, botId, threadId]);
+    if (!store || !named) return;
+    for (const key of new Set(named.split("\n"))) {
+      const slash = key.indexOf("/");
+      onceLoaded(store.dispatch, store.state(), { botId: key.slice(0, slash) || undefined, threadId: key.slice(slash + 1) }, () => {});
+    }
+  }, [store, named]);
 }
 
 /** For a view that adds up all of a bot's conversations: reads the bot whole when finished runs are missing here. False

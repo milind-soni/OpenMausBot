@@ -1,7 +1,7 @@
 import { emailGateDone } from "@/lib/analytics";
 import { hintSeen, MET_CHIEF_HINT, welcomeDue, type WelcomeViewer } from "@/lib/onboarding";
 import type { UpdaterState } from "@/lib/updater";
-import { lacksRuns } from "@/state/left-out-runs";
+import { lacksRuns } from "@/state/held-runs";
 import type { AppState } from "@/state/store";
 
 export function cornerPopupWaits(state: AppState, updater: UpdaterState | null,
