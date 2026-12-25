@@ -251,6 +251,7 @@ jobs:
           $folder = New-Item -ItemType Directory "$env:RUNNER_TEMP\omb-test-temp"
           $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($folder.FullName).ShortPath
           if ($short -match '~') { "TEMP=$short", "TMP=$short" >> $env:GITHUB_ENV } else { "::warning::No short name for $folder" }
+          exit 0 # fsutil's own failure is the warning above
       - name: Run tests
         # The github-actions reporter turns each failure into an annotation
         # on the PR, so the failing test and its assertion are readable
