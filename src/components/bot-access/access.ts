@@ -68,10 +68,9 @@ export function mayMoveDepartment(members: DepartmentMembers, section: string, t
 }
 
 /** The departments with people in them that this person may give the bot to. */
-export function addableDepartments(members: DepartmentMembers, team: Team, query: string): Array<{ name: string; count: number }> {
-  const wanted = query.trim().toLowerCase();
+export function addableDepartments(members: DepartmentMembers, team: Team): Array<{ name: string; count: number }> {
   return Object.keys(members)
-    .filter((name) => name && name.toLowerCase().includes(wanted) && mayMoveDepartment(members, name, team))
+    .filter((name) => name && mayMoveDepartment(members, name, team))
     .map((name) => ({ name, count: departmentSize(members, name, team) }))
     .filter((department) => department.count > 0)
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -84,4 +83,20 @@ export function listedEntries(access: BotAccess, owner: string | null, team: Pic
   return Object.keys(access.people)
     .filter((entry) => entry !== owner && (added.includes(entry) || kept.includes(entry) || !atLeast(access.everyone, access.people[entry]!)))
     .sort((a, b) => place(a) - place(b) || nameOf(a, team).localeCompare(nameOf(b, team)));
+}
+
+/** How well a name or address answers what was typed, 0 the best and null not at all. The part of an address after the @
+ * is the same for a whole team, so it counts only once an @ is typed. */
+export function matchRank(name: string, email: string | null, query: string): number | null {
+  const wanted = query.trim().toLowerCase(), whole = name.toLowerCase();
+  if (whole.startsWith(wanted)) return 0;
+  if (whole.split(/[\s-]+/).some((word) => word.startsWith(wanted))) return 1;
+  if (email && (wanted.includes("@") ? email.includes(wanted) : email.startsWith(wanted))) return 2;
+  return wanted.length > 1 && whole.includes(wanted) ? 3 : null;
+}
+
+/** Whoever answers what was typed, the best answer first. */
+export function bestMatches<T>(all: readonly T[], query: string, of: (one: T) => { name: string; email: string | null }): T[] {
+  return all.flatMap((one) => { const { name, email } = of(one), rank = matchRank(name, email, query); return rank === null ? [] : [{ one, rank }]; })
+    .sort((a, b) => a.rank - b.rank).map(({ one }) => one);
 }

@@ -9,17 +9,16 @@ import { TOUCH_SCREEN, useMediaQuery } from "@/lib/use-media-query";
 import type { Bot } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
 import { mayChangeOwner, ownerOf, retryTeamPeople, useTeamPeople, useTeamPeopleStatus, type TeamPeople, type TeamPerson } from "@/state/team-people";
-import { addableDepartments, addablePeople, canShare, departmentSize, levelWhenAdded, listedEntries, mayMoveDepartment, nameOf, personOf } from "../bot-access/access";
+import { addableDepartments, addablePeople, bestMatches, canShare, departmentSize, levelWhenAdded, listedEntries, mayMoveDepartment, nameOf, personOf } from "../bot-access/access";
 import { AccessAsks } from "../bot-access/AccessAsks";
 import { AddPeopleField, peopleCount, type Suggestion } from "../bot-access/AddPeopleField";
 import { useTeamName } from "../bot-access/ShareBotButton";
-import { choiceItem, EntryFace } from "../bot-access/ShareControls";
+import { choiceItem, EntryFace, PeopleFace, SHEET_ROW } from "../bot-access/ShareControls";
 import { useBotSharing, type SharingFailure } from "../bot-access/use-bot-sharing";
 import { useTeamInviteLink } from "../InvitePeople";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
-import { LIST_ROW, ROW_LINE, ROW_NAME } from "./look";
+import { ROW_LINE, ROW_NAME } from "./look";
 import { Sheet } from "./Sheet";
-import { GroupFace } from "./TeamRow";
 
 const LEVEL = { none: "share.level.none", view: "share.level.view", chat: "share.level.chat", edit: "share.level.edit" } as const;
 
@@ -76,17 +75,16 @@ function Sharing({ bot, team, onClose }: { bot: Bot; team: TeamPeople; onClose: 
     );
   }
 
-  const departments = (query: string) => (department || atLeast(access.everyone, "chat") || bot.defaultBot ? [] : addableDepartments(members, team, query));
-  const suggest = (query: string): Suggestion[] => [
-    ...departments(query).map((one) => ({ kind: "department" as const, key: `department:${one.name}`, ...one })),
-    ...addablePeople(team, access, owner, query).map((person) => ({ kind: "person" as const, key: person.email, person })),
-  ];
+  const addable = addableDepartments(members, team);
+  const suggest = (query: string): Suggestion[] => bestMatches<Suggestion>([
+    ...addablePeople(team, access, owner, "").map((person) => ({ kind: "person" as const, key: person.email, person })),
+    ...(department || atLeast(access.everyone, "chat") || bot.defaultBot ? [] : addable.map((one) => ({ kind: "department" as const, key: `department:${one.name}`, ...one }))),
+  ], query, (one) => (one.kind === "person" ? one.person : { name: one.name, email: null }));
   const say = (query: string) => {
-    const wanted = query.trim().toLowerCase();
-    if (!wanted) return { text: t("share.alreadyEveryone", { team: teamName }), invite: true };
-    const known = team.people.find((person) => person.name.toLowerCase().includes(wanted) || person.email.includes(wanted));
+    if (!query.trim()) return { text: t("share.alreadyEveryone", { team: teamName }), invite: true };
+    const known = bestMatches(team.people, query, (person) => person)[0];
     if (known) return { text: t("share.already", { name: known.name }), invite: false };
-    const other = department && addableDepartments(members, team, query).find((one) => one.name !== department);
+    const other = department && bestMatches(addable, query, ({ name }) => ({ name, email: null })).find((one) => one.name !== department);
     if (other) return { text: t("share.oneGroup", { current: department, name: other.name }), invite: false };
     return { text: t("share.notHere", { team: teamName }), invite: true };
   };
@@ -117,13 +115,13 @@ function Sharing({ bot, team, onClose }: { bot: Bot; team: TeamPeople; onClose: 
       <div ref={body} className="flex flex-col">
         {newLevel && <div className="mb-4"><AddPeopleField ref={field} suggest={suggest} say={say} onAdd={add} onInvite={invite ? () => void openExternalLink(invite) : undefined} /></div>}
         <AccessAsks botId={bot.id} access={access} />
-        <ul ref={list} aria-label={t("botAccess.people")} className="flex max-h-[min(378px,48vh)] flex-col overflow-y-auto overscroll-contain">
-          <AccessRow name={t("teamSettings.everyone", { team: teamName })} face={<GroupFace />} data-share-row="everyone"
+        <ul ref={list} aria-label={t("botAccess.people")} className="flex max-h-[min(360px,48vh)] flex-col overflow-y-auto overscroll-contain">
+          <AccessRow name={t("teamSettings.everyone", { team: teamName })} face={<PeopleFace />} data-share-row="everyone"
             end={<LevelMenu of={t("teamSettings.everyone", { team: teamName })} shown={t(LEVEL[access.everyone])}
               items={levels(access.everyone, access.everyone === "view" ? ["none", "view", "chat", "edit"] as const : ["none", "chat", "edit"] as const, setEveryone)} />} />
           {looksAfter && <AccessRow name={looksAfter.name} you={looksAfter.email === team.me?.email} line={twins(looksAfter) ? looksAfter.email : undefined}
             face={<EntryFace person={looksAfter} size={36} />} data-share-row={looksAfter.email} end={<Fixed>{t("lookedAfter.owner")}</Fixed>} />}
-          {shownDepartment && <AccessRow name={shownDepartment} line={peopleCount(departmentSize(members, shownDepartment, team))} face={<GroupFace />} data-share-row={`department:${shownDepartment}`}
+          {shownDepartment && <AccessRow name={shownDepartment} line={peopleCount(departmentSize(members, shownDepartment, team))} face={<PeopleFace />} data-share-row={`department:${shownDepartment}`}
             end={mayMoveDepartment(members, shownDepartment, team)
               ? <LevelMenu of={shownDepartment} shown={t("share.level.chat")} items={[choiceItem("remove", t("share.remove"), false, () => setDepartment(shownDepartment, false), { checked: undefined })]} />
               : <Fixed>{t("share.level.chat")}</Fixed>} />}
@@ -143,7 +141,7 @@ function Sharing({ bot, team, onClose }: { bot: Bot; team: TeamPeople; onClose: 
 
 function AccessRow({ face, name, line, you = false, end, ...data }: { face: ReactNode; name: string; line?: string; you?: boolean; end: ReactNode; "data-share-row": string }) {
   return (
-    <li {...data} className={cn(LIST_ROW, "shrink-0 pe-0")}>
+    <li {...data} className={SHEET_ROW}>
       {face}
       <span className="flex min-w-0 flex-1 flex-col">
         <span dir="auto" className={ROW_NAME} title={name}>{you ? t("botAccess.you", { name }) : name}</span>

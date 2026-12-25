@@ -7,8 +7,7 @@ import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
 import { MENU_SHEET } from "../menu-recipe";
 import { FIELD, ROW_LINE, ROW_NAME } from "../team/look";
-import { GroupFace } from "../team/TeamRow";
-import { EntryFace } from "./ShareControls";
+import { EntryFace, PeopleFace } from "./ShareControls";
 import type { TeamPerson } from "@/state/team-people";
 
 export type Suggestion =
@@ -90,12 +89,12 @@ export function AddPeopleField({ ref, suggest, say, onAdd, onInvite }: {
           {answer && <p role="status" className="px-2 py-1.5 text-[14px] leading-5 text-ink-tertiary">{answer.text}</p>}
           <div id={listId} role="listbox" aria-label={t("share.add")} className="flex flex-col empty:hidden">
             {invites && <div {...option(0)} data-share-invite="">
-              <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-raised text-ink-secondary"><UserPlus size={16} /></span>
+              <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-ink/[0.08] text-ink-secondary"><UserPlus size={16} /></span>
               <span className={ROW_NAME}>{t("sidebar.invitePeople")}</span>
             </div>}
             {found.map((one, index) => (
               <div key={one.key} {...option(index)} data-share-suggestion={one.key}>
-                {one.kind === "person" ? <EntryFace person={one.person} size={36} /> : <GroupFace />}
+                {one.kind === "person" ? <EntryFace person={one.person} size={36} /> : <PeopleFace />}
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span dir="auto" className={ROW_NAME}>{one.kind === "person" ? one.person.name : one.name}</span>
                   <span className={ROW_LINE}>{one.kind === "person" ? one.person.email : peopleCount(one.count)}</span>

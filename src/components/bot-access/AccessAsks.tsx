@@ -8,9 +8,9 @@ import { settleInboxRow, useInboxView } from "@/state/inbox";
 import { useTeamPeople } from "@/state/team-people";
 import { askOf, choiceResponse } from "../inbox/inbox-view";
 import { useInboxActions } from "../inbox/use-inbox-actions";
-import { LIST_ROW, ROW_NAME } from "../team/look";
+import { ROW_NAME } from "../team/look";
 import { personOf } from "./access";
-import { EntryFace } from "./ShareControls";
+import { EntryFace, SHEET_ROW } from "./ShareControls";
 
 const asksFor = (row: InboxRow, botId: string, access: BotAccess) => {
   const ask = row.card?.accessRequest;
@@ -30,7 +30,7 @@ export function AccessAsks({ botId, access }: { botId: string; access: BotAccess
   return (
     <ul className="mb-4 flex flex-col">
       {asks.map(({ row, ask }) => (
-        <li key={row.id} data-access-ask={ask.email} className={cn(LIST_ROW, "pe-0")}>
+        <li key={row.id} data-access-ask={ask.email} className={SHEET_ROW}>
           <EntryFace person={personOf(ask.email, team) ?? { email: ask.email, name: ask.name, role: "member" }} size={36} />
           <span className={cn(ROW_NAME, "flex-1")}>{t("share.wants", { name: ask.name })}</span>
           <button type="button" onClick={() => settle(row, t("botAccess.request.allow"))} className="ui-button h-8 rounded-full px-4 text-[15px] font-normal touch:h-10">{t("botAccess.request.allow")}</button>

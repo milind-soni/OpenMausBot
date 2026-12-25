@@ -1,4 +1,4 @@
-import { AtSign, Check, ChevronDown } from "lucide-react";
+import { AtSign, Check, ChevronDown, Users } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -40,3 +40,11 @@ export function EntryFace({ person, size }: { person: TeamPerson | null; size: n
     </span>
   );
 }
+
+/** Several people at once: everyone on the team, or a department. */
+export const PeopleFace = () => (
+  <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-ink/[0.08] text-ink-secondary"><Users size={16} /></span>
+);
+
+/** A row of the share sheet; its face starts where a field's text does. */
+export const SHEET_ROW = "flex h-12 min-w-0 shrink-0 items-center gap-3 ps-[9px] text-start";
