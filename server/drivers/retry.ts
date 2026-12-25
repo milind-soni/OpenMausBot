@@ -131,7 +131,12 @@ const messageOf = (err: FailureInput): string => {
  * stays nested. */
 const HTTP_STATUS = /\(status (\d{3})\b[^)]*\)|\bHTTP (\d{3})\b|\bAPI Error:? (\d{3})\b/i;
 
-function terminalPatternText(text: string): string {
+/** A link in a provider's message is where to read more, not what failed: Groq's per-minute limit ends with
+ * "Upgrade to Dev Tier today at https://console.groq.com/settings/billing". */
+const LINK = /\bhttps?:\/\/[^\s"'`<>)\]]+/gi;
+
+function terminalPatternText(message: string): string {
+  const text = message.replace(LINK, "");
   const statusOffsets = new Set<number>();
   for (const match of text.matchAll(/\(status (\d{3})\b|\bHTTP (\d{3})\b|\bAPI Error:? (\d{3})\b/gi)) {
     statusOffsets.add(match.index + match[0].search(/\d{3}/));
