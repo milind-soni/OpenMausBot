@@ -135,7 +135,9 @@ export function CustomerDetail({ customer, twin, locked, settled, load, onChange
   const access = customerAccess(bots);
   const nameOf = (botId: string) => bots.find((bot) => bot.botId === botId)?.name ?? botId;
   const serverOnly = bots.every((bot) => bot.detached);
-  const canStop = access !== "off" && !serverOnly, canStart = access !== "on" && !serverOnly;
+  /** The bots Turn on changes: one stopped keeps its keys, one on hold gets new ones. */
+  const toStart = bots.filter((bot) => bot.state !== "on" && !bot.detached), newKeys = toStart.some((bot) => bot.state === "hold");
+  const canStop = access !== "off" && !serverOnly;
   const run = async (request: ChangeCustomerRequest) => {
     if (!settled()) return;
     setBusy(true);
@@ -149,8 +151,7 @@ export function CustomerDetail({ customer, twin, locked, settled, load, onChange
       }
       onChanged(changed);
     } catch (failure) {
-      const newKeys = request.action === "keys" || request.action === "resume" && bots.some((bot) => bot.state === "hold");
-      setError(refusalWords(failure, newKeys ? t("customers.error.lostKeys") : undefined));
+      setError(refusalWords(failure, request.action === "keys" || request.action === "resume" && newKeys ? t("customers.error.lostKeys") : undefined));
       load();
     } finally {
       setBusy(false);
@@ -185,7 +186,7 @@ export function CustomerDetail({ customer, twin, locked, settled, load, onChange
           message={error && !asking ? <span role="alert" className="text-danger">{error}</span> : undefined}>
           {!locked && <>
             {canStop && <button type="button" data-customer-stop="" className="ui-button ui-button-sm" disabled={busy} onClick={() => ask({ kind: "stop" })}>{t("customers.stop.action")}</button>}
-            {canStart && <button type="button" data-customer-start="" className="ui-button ui-button-sm" disabled={busy} onClick={() => ask({ kind: "start" })}>{t("customers.start.action")}</button>}
+            {toStart.length > 0 && <button type="button" data-customer-start="" className="ui-button ui-button-sm" disabled={busy} onClick={() => ask({ kind: "start" })}>{t("customers.start.action")}</button>}
           </>}
         </SettingRow>
         {!locked && <SettingRow title={t("customers.remove.action")} subtitle={t("customers.remove.line")}>
@@ -197,8 +198,8 @@ export function CustomerDetail({ customer, twin, locked, settled, load, onChange
       <p>{t("customers.stop.effect")}</p><p>{t("customers.stop.keeps")}</p><p>{t("customers.stop.own")}</p>
     </Ask>}
     {asking?.kind === "start" && <Ask {...dialog} title={t("customers.start.title", { customer: id })} action={t("customers.start.action")} onConfirm={() => void run({ action: "resume", customer: id })}>
-      {bots.some((bot) => bot.state !== "hold") && <p>{t("customers.start.effect")}</p>}
-      {bots.some((bot) => bot.state === "hold" && !bot.detached) && <p>{t("customers.start.newKeys")}</p>}
+      {toStart.some((bot) => bot.state === "off") && <p>{t(newKeys ? "customers.start.same" : "customers.start.effect")}</p>}
+      {newKeys && <p>{t("customers.start.newKeys")}</p>}
     </Ask>}
     {asking?.kind === "keys" && <Ask {...dialog} title={t("customers.keys.replaceTitle", { bot: asking.bot.name })} action={t("customers.keys.replace")} onConfirm={() => void run({ action: "keys", customer: id, botId: asking.bot.botId })}>
       <p>{t(asking.bot.paused || access === "off" ? "customers.keys.replaceStopped" : asking.bot.state === "hold" ? "customers.keys.replaceHold" : "customers.keys.replaceEffect")}</p>

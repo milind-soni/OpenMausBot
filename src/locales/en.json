@@ -1818,6 +1818,7 @@
   "customers.start.action": "Turn on",
   "customers.start.title": "Turn on {customer}?",
   "customers.start.effect": "Its people can chat again at once, and its keys stay the same.",
+  "customers.start.same": "The stopped bots answer again at once, with the same keys.",
   "customers.start.newKeys": "A bot on hold gets new keys, which are shown once. Your product needs them before anyone can chat with that bot.",
   "customers.start.partly": "Some bots are still off. Try again. {list}",
   "customers.remove.action": "Remove customer",

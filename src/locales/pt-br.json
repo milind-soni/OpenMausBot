@@ -1650,6 +1650,7 @@
   "customers.start.action": "Ativar",
   "customers.start.title": "Ativar {customer}?",
   "customers.start.effect": "As pessoas dele podem conversar de novo na hora, e as chaves continuam as mesmas.",
+  "customers.start.same": "Os bots parados voltam a responder na hora, com as mesmas chaves.",
   "customers.start.newKeys": "Um bot em espera recebe chaves novas, mostradas uma única vez. Seu produto precisa delas antes que alguém converse com esse bot.",
   "customers.start.partly": "Alguns bots ainda estão parados. Tente de novo. {list}",
   "customers.remove.action": "Remover cliente",

@@ -366,6 +366,23 @@ describe("one customer", () => {
     expect($("[data-customer-keys] pre")!.textContent).toContain("omp_SECRETONE");
   });
 
+  it("says of each of its bots what turning on does to the keys, and offers it only where it can do something", async () => {
+    const off = bot("piper", { state: "off", paused: true }), held = bot("alma", { state: "hold", blocked: "recovery_required" });
+    const start = async (...bots: CustomerBot[]) => {
+      await open(shown({ customers: [{ id: "north", bots }] }));
+      await click('[data-customer="north"]');
+      if (!$("[data-customer-start]")) return null;
+      await click("[data-customer-start]");
+      return [...dialog()!.querySelectorAll("p")].map((one) => one.textContent);
+    };
+    const newKeys = "A bot on hold gets new keys, which are shown once. Your product needs them before anyone can chat with that bot.";
+    expect(await start(off, held)).toEqual(["The stopped bots answer again at once, with the same keys.", newKeys]);
+    expect(await start(bot("otto"), held)).toEqual([newKeys]);
+    expect(await start(bot("otto"), off)).toEqual(["Its people can chat again at once, and its keys stay the same."]);
+    expect(await start(bot("otto"), { ...held, detached: true }), "that one needs a command on the server").toBeNull();
+    expect($("[data-customer-stop]")).not.toBeNull();
+  });
+
   it("replaces one bot's keys, and says what happens to the old ones in each state", async () => {
     const effect = async (customer: Customer) => {
       await open(shown({ customers: [customer] }));
