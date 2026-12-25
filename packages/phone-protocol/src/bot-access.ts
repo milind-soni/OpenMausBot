@@ -29,6 +29,9 @@ export interface BotAccessFields {
   /** Team Cloud only, on everyone's copy: besides the bot's department, individual people outside that department were
    * also added to the bot. */
   departmentPlusPeople?: true;
+  /** Team Cloud only, on the copy of someone who may only view the bot: the names of who they asked to let them use it,
+   * while nobody answered. */
+  accessAsked?: readonly string[];
 }
 
 export const levelRank = (level: BotAccessLevel | undefined): number => BOT_ACCESS_LEVELS.indexOf(level ?? "none");

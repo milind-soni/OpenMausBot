@@ -25,6 +25,8 @@ export interface ThreadAudiences {
   routineHome?(routine: RoutineRef): string | null;
   /** The two people a conversation shared with one person is read by (host/conversation-shares.ts), else null. */
   readers?(threadId: string): readonly string[] | null;
+  /** The names of who this person asked to let them use the bot, while nobody answered (host/access-requests.ts). */
+  accessAsked?(botId: string): readonly string[];
 }
 
 export type RoutineRef = { botId?: unknown; groupId?: unknown; name?: unknown; sourceThreadId?: unknown; resultsThreadId?: unknown };
@@ -301,6 +303,11 @@ export class VisibleSet {
     return viewerSees(this.viewer, group.audienceFloor) || (group.defaultKind === "department" && this.department?.member(this.viewer.email, group.section) === true);
   }
 
+  /** Who this viewer asked to let them use a bot they can only view, while nobody answered. */
+  accessAsked(id: string): readonly string[] {
+    return this.audiences?.accessAsked?.(id) ?? [];
+  }
+
   /** A conversation's unread mark and read line as this viewer read it; the task as it is where everyone reads alike. */
   ownTask<T extends { threadId: string; unread?: boolean; lastReadMessageId?: string }>(task: T): T {
     return this.audiences?.ownTask ? this.audiences.ownTask(task) : task;
@@ -493,7 +500,9 @@ function withLevel<T extends object>(bot: T, visible: VisibleSet): T {
   const yourAccess = visible.level(record.id);
   const { access: _access, ...rest } = record;
   const audience = { ...(isRestricted(record.visibility) ? { onlyPeopleAdded: true as const } : {}), ...(visible.departmentShared(record.id) ? { departmentShared: true as const } : {}), ...(visible.departmentPlusPeople(record.id) ? { departmentPlusPeople: true as const } : {}) };
-  return (yourAccess === "edit" ? { ...rest, access: accessOf(record), yourAccess, ...audience } : { ...rest, yourAccess, ...audience }) as T;
+  if (yourAccess === "edit") return { ...rest, access: accessOf(record), yourAccess, ...audience } as T;
+  const asked = yourAccess === "view" ? visible.accessAsked(record.id) : [];
+  return { ...rest, yourAccess, ...audience, ...(asked.length ? { accessAsked: asked } : {}) } as T;
 }
 
 /** What only the bot's selected conversation carries, dropped when that conversation is someone else's. */

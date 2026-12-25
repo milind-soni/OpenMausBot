@@ -69,6 +69,15 @@ describe("what waits, at the foot of MausBot's chat", () => {
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "decideRequest", threadId: "inbox", requestId: "req-question", behavior: "answer", message: "Pricing" }));
   });
 
+  it("asks once whether someone may use a bot, and says who and which", async () => {
+    setInboxView(inboxView([{ ...questionRow, text: "Bob can view Payroll.", card: { ...questionRow.card!, options: ["Allow", "Not now"], accessRequest: { botId: "payroll", botName: "Payroll", email: "bob@acme.test", name: "Bob Chen" } } as never }]));
+    await draw(maus());
+    expect(document.querySelector("[data-waiting=ask]")!.textContent).toBe("Bob Chen wants to use PayrollNot nowAllow");
+    await press("Allow");
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "decideRequest", threadId: "inbox", requestId: "req-question", behavior: "answer", message: "Allow" }));
+    expect([...document.querySelectorAll<HTMLButtonElement>("[data-waiting=ask] button")].every((button) => button.disabled)).toBe(true);
+  });
+
   it("holds what has to be fixed before anything ever arrived, with its one action", async () => {
     setInboxView({ botId: null, threadId: null, rows: [], anchor: null });
     needs([{ kind: "signed-out", id: "s", at: 1, instanceId: "claude", botIds: ["scout", "maus"] }]);
