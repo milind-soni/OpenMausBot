@@ -16,7 +16,7 @@ import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu"
 import { PersonFace } from "../TeamOwner";
 import { ROW_LINE, ROW_NAME } from "./look";
 import { Sheet } from "./Sheet";
-import { inOrder, reachOf, teamBots, type DepartmentMembers, type Reach } from "./team-page-data";
+import { inOrder, ownedBy, reachOf, teamBots, type DepartmentMembers, type Reach } from "./team-page-data";
 import { FailedLine, failureOf, type Failure } from "./TeamPageRow";
 
 const LEVEL = { none: "share.level.none", view: "share.level.view", chat: "share.level.chat", edit: "share.level.edit" } as const;
@@ -36,7 +36,7 @@ export function TeamPersonSheet({ person, team, onClose }: { person: TeamPerson;
   const body = useRef<HTMLDivElement>(null);
   const bots = teamBots(allBots), admin = person.role !== "member", you = person.email === team.me?.email;
   const reached = bots.map((bot) => ({ bot, reach: reachOf(bot, person.email, members) }));
-  const owned = reached.filter(({ reach }) => reach.owner).map(({ bot }) => bot);
+  const owned = ownedBy(allBots, person.email);
   const shown = admin ? [] : [...reached.filter(({ reach }) => reach.owner), ...reached.filter(({ reach }) => !reach.owner && reach.level !== "none")];
   const addable = admin ? [] : reached.filter(({ reach }) => reach.level === "none").map(({ bot }) => bot);
 
@@ -70,7 +70,7 @@ export function TeamPersonSheet({ person, team, onClose }: { person: TeamPerson;
         <FailedLine failure={failure} className="mt-2" />
         {(!you || owned.length > 0) && <div className="mt-5 flex flex-col">
           {!you && team.directMessages && <Action name={t("teamHome.person.message")} data-team-person-message="" onPress={() => { onClose(); dispatch({ type: "showDirect", peer: person.email }); }} />}
-          {owned.length > 0 && team.people.length > 1 && <Action name={t(owned.length === 1 ? "teamHome.person.handOverOne" : "teamHome.person.handOver", { count: owned.length })} data-team-person-hand="" onPress={() => setHanding(true)} />}
+          {owned.length > 0 && team.people.length > 1 && <Action name={you ? t("teamHome.person.handOverYours") : t(owned.length === 1 ? "teamHome.person.handOverOne" : "teamHome.person.handOver", { count: owned.length })} data-team-person-hand="" onPress={() => setHanding(true)} />}
           {remove && <Action name={t(owner ? "teamHome.person.role" : "teamHome.person.remove", { team: place?.name ?? "" })} data-team-person-website="" onPress={() => void openExternalLink(remove)}
             end={<ArrowUpRight size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary" />} />}
         </div>}
@@ -134,7 +134,7 @@ function HandOver({ person, bots, team, onBack, onClose }: { person: TeamPerson;
     }, (cause) => { setSaving(false); setFailure(failureOf(cause, t("share.failed"), give)); });
   };
   return (
-    <Sheet title={t("teamHome.handOver.title", { name: person.name })} onClose={onBack} action={{ label: t("teamHome.handOver.action"), onPress: give, disabled: !to || saving || !bots.length }} data={{ "data-team-hand-over": person.email }}>
+    <Sheet title={person.email === team.me?.email ? t("teamHome.person.handOverYours") : t("teamHome.handOver.title", { name: person.name })} onClose={onBack} action={{ label: t("teamHome.handOver.action"), onPress: give, disabled: !to || saving || !bots.length }} data={{ "data-team-hand-over": person.email }}>
       <p dir="auto" className="mb-4 px-[9px] text-[14px] leading-5 text-ink-tertiary">{bots.map((bot) => bot.name).join(", ")}</p>
       <div role="radiogroup" aria-label={t("teamHome.handOver.to")} className="settings-scroll flex max-h-[min(360px,48vh)] flex-col overflow-y-auto overscroll-contain">
         {inOrder(team.people).filter((one) => one.email !== person.email).map((one) => (

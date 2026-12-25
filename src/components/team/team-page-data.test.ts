@@ -4,7 +4,7 @@ import { setLocale } from "@/lib/i18n";
 import type { ActivityEntry } from "@/lib/activity";
 import type { Bot } from "@/state/store";
 import type { UsageCapView } from "../UsageCaps";
-import { historyLines, inOrder, limitText, money, reachOf, sharedWith, spenders, teamBots, thisMonth, typedLimit } from "./team-page-data";
+import { historyLines, inOrder, limitText, money, ownedBy, reachOf, sharedWith, spenders, teamBots, thisMonth, typedLimit } from "./team-page-data";
 
 const person = (name: string, role = "member") => ({ email: `${name.toLowerCase()}@acme.test`, name, role });
 const ADA = person("Ada", "admin"), OLIVE = person("Olive", "owner"), BOB = person("Bob");
@@ -31,6 +31,11 @@ it("counts each person a bot is shared with once, and never its owner", () => {
 it("leaves out hidden bots and each person's own MausBot", () => {
   expect(teamBots([bot({ id: "b", name: "B" }), bot({ id: "a", name: "A" }), bot({ id: "h", hidden: true }), bot({ id: "m", defaultBot: { person: BOB.email } })]).map((one) => one.id)).toEqual(["a", "b"]);
   expect(inOrder([BOB, ADA, OLIVE]).map((one) => one.name)).toEqual(["Olive", "Ada", "Bob"]);
+});
+
+it("counts an archived bot among what a person leaves behind, not one that moved away", () => {
+  const bots = [bot({ id: "a", name: "A" }), bot({ id: "old", name: "Old", hidden: true }), bot({ id: "gone", name: "Gone", hidden: true, movedTo: { state: "moved" } }), bot({ id: "bobs", createdBy: BOB.email }), bot({ id: "given", name: "Given", createdBy: BOB.email, reportsTo: ADA.email }), bot({ id: "m", defaultBot: { person: ADA.email } })];
+  expect(ownedBy(bots, ADA.email).map((one) => one.id)).toEqual(["a", "given", "old"]);
 });
 
 it("writes dollars with cents until a hundred", () => {
