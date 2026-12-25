@@ -46,9 +46,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup?.(); cleanup = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-function focus(text: string) {
+function focus(text: string, onStayed?: () => void) {
   fixture.text = text;
-  useFocusMessage("thread", true);
+  useFocusMessage("thread", true, undefined, onStayed);
   cleanup = fixture.effect!() as () => void;
 }
 
@@ -71,6 +71,29 @@ describe("search match highlighting", () => {
     focus("");
     expect(target.classList.add).not.toHaveBeenCalled();
     expect(scroller.scrollTo).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports a message it reached without scrolling, a found word's own scroll included", () => {
+    const stayed = vi.fn();
+    focus("", stayed);
+    expect(stayed).not.toHaveBeenCalled();
+    cleanup?.();
+    scroller.scrollHeight = scroller.clientHeight;
+    focus("", stayed);
+    expect(stayed).toHaveBeenCalledOnce();
+    cleanup?.();
+    stayed.mockClear();
+    focus("a.b", stayed);
+    expect(stayed).not.toHaveBeenCalled();
+    const box = { top: 480, height: 40 };
+    Object.assign(target, { closest: () => ({ scrollTop: 0, getBoundingClientRect: () => ({ top: 100, height: 800 }) }) });
+    Object.assign(ranges[0]!, { getBoundingClientRect: () => box });
+    const settle = vi.mocked(requestAnimationFrame).mock.calls.at(-1)![0];
+    settle(0);
+    expect(stayed).toHaveBeenCalledOnce();
+    box.top = 900;
+    settle(0);
+    expect(stayed).toHaveBeenCalledOnce();
   });
 
   it.each(["", " ", "\t\r\n"])("does not create an empty range for %j", (text) => {
