@@ -120,8 +120,13 @@ export class ThreadCache {
    * each other, every look at all of them would read them all again. */
   roomForPath(threadId: string): number {
     const idleBefore = Date.now() - THREAD_IDLE_MS;
-    let room = this.maxBytes * KEPT_PATHS_SHARE;
-    for (const [id, { path, usedAt }] of this.paths) if (id !== threadId && usedAt > idleBefore) room -= path.bytes;
+    let room = this.maxBytes * KEPT_PATHS_SHARE - this.pathBytes;
+    const own = this.paths.get(threadId);
+    if (own && own.usedAt > idleBefore) room += own.path.bytes;
+    for (const { path, usedAt } of this.paths.values()) {
+      if (usedAt > idleBefore) break;
+      room += path.bytes;
+    }
     return room;
   }
 
