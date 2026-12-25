@@ -1,0 +1,65 @@
+---
+title: Automations
+description: "Work that starts by itself: every morning, every Friday, or once."
+---
+
+Tell a bot what you want and when. It does the work on time, without you, and leaves the result in the chat.
+
+## Set one up
+
+Ask for it in the bot’s chat.
+
+<Prompts>
+<Prompt>Every weekday at 8, tell me which emails need me. Five lines at most.</Prompt>
+<Prompt>Every Friday at 4, chart this week’s sign-ups and say what changed.</Prompt>
+<Prompt>Check the glaze price every three hours. Tell me only if it changed.</Prompt>
+<Prompt>Tomorrow at 9, see if Tom has replied. If he hasn’t, remind me to call him.</Prompt>
+</Prompts>
+
+It is on straight away. A card says what was set up and when it runs next. **Undo** takes it back.
+
+<Shot name="automation-card" alt="A card in Postie’s chat: Set up, every weekday at 8 AM, with the next run and Edit, Pause and Undo" />
+
+Try it before the first real run: say “run it now”.
+
+## Use the Automations page
+
+Click your picture at the bottom left, open **Automations**, and press **New**. Write what should happen, choose who does it, and press **Set it up**. To fill in a form instead, press **Set it up yourself**.
+
+<Shot name="automations" alt="The Automations page with the morning brief open: its last runs, and buttons to run, pause, edit or delete it" />
+
+## Where results go
+
+Each result is a message in the bot’s main chat, under the automation’s name. When there is nothing new, the bot says nothing. When it needs you, it asks in the chat, and the request waits in your [Inbox](/docs/automations/inbox).
+
+To send results to another conversation, click the automation, then **Edit** → **More options** → **Post results to**.
+
+## Change, pause or stop it
+
+Say it in the chat, such as “move the morning brief to 7:30”, or click the automation on the **Automations** page. There you can **Run now**, **Pause**, **Edit** and **Delete** it, and **Recent runs** shows what it did each time.
+
+**Pause all** stops every automation at once, for example while you are on vacation.
+
+## When your computer is off
+
+Automations run while MausBot is open and your computer is awake. If you miss a run by less than 12 hours, it happens when you are back.
+
+- For a computer that stays on, turn on **Keep this computer awake for scheduled automations** at the bottom of the page, and plug it in.
+- For work at night, or with the laptop closed, run your bots on [MausBot Cloud](/docs/cloud).
+
+## Compare with last time
+
+A repeating automation carries on where the last run stopped, so the bot can say what changed. To start fresh each time, open **Edit** and switch off **Keep one conversation per routine**. **Remember the last run** then passes on only the last report.
+
+<Accordions>
+<Accordion title="Other ways to repeat">
+
+**Repeat** also has every few minutes (from 5), days you pick, monthly, yearly, and **When my AI limit resets**, which uses what is left of your plan.
+
+</Accordion>
+<Accordion title="When a run goes wrong">
+
+If the AI doesn’t answer for a moment, the run starts once more. When a run can’t finish, the chat says so once, with what to fix. If you reach your AI plan’s limit, the run starts again after the limit resets. A run stops after three hours of work, unless you set another limit.
+
+</Accordion>
+</Accordions>

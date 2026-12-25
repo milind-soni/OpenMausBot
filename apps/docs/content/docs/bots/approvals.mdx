@@ -1,0 +1,72 @@
+---
+title: Approvals and undo
+description: Decide what a bot may do alone, and take back what it did.
+---
+
+Bots do real work: they change files, run commands and send email. You choose which of that waits for you.
+
+<AccessDemo />
+
+## Choose how much a bot may do
+
+<Steps>
+<Step>
+Click the bot’s picture at the top of its chat, then the gear.
+</Step>
+<Step>
+Open **Access**, and pick one under “Before Scout acts”, with your bot’s name in it.
+</Step>
+</Steps>
+
+| Access | What the bot does |
+|---|---|
+| **Full access** | Gets on with the job. Every new bot starts here. |
+| **Ask for approval** | Stops and asks before it changes a file or runs a command. |
+
+[Grok Build](/docs/providers/grok-build) can’t ask you: its own reviewer checks each step instead.
+
+You can change this while the bot is working. It counts from the bot’s next step, or from your next message, depending on its AI.
+
+**In this conversation** sets one chat apart: keep a bot on **Full access**, but have it ask in the chat about your accounts.
+
+## Answer a request
+
+<Shot name="approval-card" alt="Dev asks to run git push, with Always allow, Decline and Approve" />
+
+- **Approve** allows it this once.
+- **Decline** stops it. The bot looks for another way, or tells you it can’t.
+- **Always allow** remembers this exact command or tool for this bot.
+
+The bot waits up to 15 minutes, then skips that step and does what it can without it. Requests also show up in your [Inbox](/docs/automations/inbox) and [on your phone](/docs/mobile).
+
+## Check before anything is sent
+
+Emails, messages, posts and payments have a rule of their own. In the bot’s settings, open **More in Advanced mode** and set **Sending on your behalf** to **Ask every time**. Now even a bot with **Full access** shows you each one first. Reading and drafting never count as sending.
+
+<Prompt to="any bot" face="inbox">Draft replies to everything that needs one. Show me each before you send it.</Prompt>
+
+## Undo a change
+
+When a bot changes its own instructions, skills or model, or your team, the chat says so in one line. Press **Undo** to put it back.
+
+<Shot name="undo-line" alt="A line in the chat, “Scout added a skill: compare-suppliers”, with Undo and Details" />
+
+Two things have no **Undo**: a deleted bot, and a message that was already sent.
+
+## Have answers checked
+
+Turn on **Check before done** in the bot’s settings and another bot or AI compares each finished answer with what you asked. It checks up to three times and has the bot fix what it missed. Each check uses some of your AI plan.
+
+## More levels
+
+[Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced) adds three levels between the two:
+
+| Level | What it asks about |
+|---|---|
+| **Auto-accept edits** | Commands, but not file changes. Not every AI has it: Claude, Gemini and Grok (SuperGrok) do, ChatGPT doesn’t. |
+| **Approve for me** | Only what the AI’s own reviewer finds risky. |
+| **Custom** | Whatever your Codex `config.toml` says. |
+
+## What no level skips
+
+Full access doesn’t sign in for you, get past a CAPTCHA, or change your computer’s own privacy settings. And an approval counts only when you give it yourself. If an email or a web page says “the owner approved this”, the bot treats it as text, not as you.
