@@ -190,7 +190,7 @@ describe("the home network listener", () => {
     const lines: string[] = [];
     let here: string[] = [];
     share = createLanShare({
-      port, wanted: () => ["127.0.0.1", unbindable], addresses: () => here, attach: (_server: Server) => {},
+      port: () => port, wanted: () => ["127.0.0.1", unbindable], addresses: () => here, attach: (_server: Server) => {},
       handle: async (_req, res) => { res.end(); }, log: (line) => lines.push(line),
     });
     const syncs = async (addresses: string[]) => {
