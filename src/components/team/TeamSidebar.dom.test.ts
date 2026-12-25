@@ -97,9 +97,17 @@ describe("a team's list", () => {
     expect(dispatch).toHaveBeenLastCalledWith({ type: "showDirect", peer: BOB });
   });
 
-  it("opens the shared chat when that is what is new, and says so instead of quoting it", async () => {
+  it("opens the person's own chat whatever is new in the shared one", async () => {
     const shared = task("triage-main", 95, { private: undefined, sharedChat: true, unread: true });
-    await draw({ bots: [MAUS, { ...TRIAGE, tasks: [TRIAGE.tasks![0]!, shared] }], groups: [] });
+    await draw({ bots: [MAUS, { ...TRIAGE, threadId: "triage-main", tasks: [TRIAGE.tasks![0]!, shared] }], groups: [] });
+    expect(q('[data-sidebar-bot-row="triage"]')?.textContent).not.toContain("Unread");
+    await press(q('[data-sidebar-bot-row="triage"]'));
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "switchTask", botId: "triage", threadId: "mine" }));
+  });
+
+  it("opens the shared chat for someone who may only read the bot, and says so instead of quoting it", async () => {
+    const shared = task("triage-main", 95, { private: undefined, sharedChat: true, unread: true });
+    await draw({ bots: [MAUS, { ...TRIAGE, yourAccess: "view", tasks: [shared] }], groups: [] });
     expect(q('[data-sidebar-bot-row="triage"]')?.textContent).toBe("Prod triageNew in the shared chatUnread");
     await press(q('[data-sidebar-bot-row="triage"]'));
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "switchTask", botId: "triage", threadId: "triage-main" }));

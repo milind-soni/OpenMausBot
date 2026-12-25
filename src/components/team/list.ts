@@ -11,7 +11,7 @@ import { departmentRoomShown } from "../DefaultGroupRow";
 import { isArchived, threadRecency } from "../SidebarThreadRow";
 
 /** The conversation a bot's row stands for: `threadId` is null until the person has one, which a click makes. `shared`:
- * the bot's shared chat, which others read too. */
+ * the bot's shared chat, for someone who may only read it. */
 export interface RowChat { threadId: string | null; shared: boolean; unread: boolean; waiting: boolean; working: boolean; at: number }
 
 export type TeamRow =
@@ -23,14 +23,15 @@ export type TeamRow =
 const wants = (task: Task) => task.activity === "waiting-on-you" || Boolean(task.unread);
 const newestFirst = (a: Task, b: Task) => threadRecency(b) - threadRecency(a);
 
-/** What is new to the person comes first, their own conversations before the shared chat; else their own chat. */
+/** A row is the person's own conversation, the one with something new first. Someone who may only read a bot has none, so
+ * their row is its shared chat once that has something new. */
 export function rowChat(bot: Bot, team: TeamChats): RowChat {
   const open = (bot.tasks ?? []).filter((task) => !task.routineRunId && !isArchived(task));
   const own = open.filter((task) => sideOfThread(bot, task.threadId) === "me").sort(newestFirst);
   const home = own.find((task) => task.threadId === ownChatOf(bot, team));
   const news = home && wants(home) ? home : own.find(wants);
-  const shared = teamsBot(bot) ? open.find((task) => task.threadId === teamThreadOf(bot)) : undefined;
-  const chat = news ?? (shared && wants(shared) ? shared : home);
+  const shared = bot.yourAccess === "view" && teamsBot(bot) ? open.find((task) => task.threadId === teamThreadOf(bot)) : undefined;
+  const chat = news ?? home ?? (shared && wants(shared) ? shared : undefined);
   return {
     threadId: chat?.threadId ?? null, shared: chat !== undefined && chat === shared,
     unread: chat !== undefined && Boolean(chat.unread), waiting: chat?.activity === "waiting-on-you",

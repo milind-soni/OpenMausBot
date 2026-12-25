@@ -78,10 +78,17 @@ describe("the conversation a row stands for", () => {
     expect(rowChat(bot("b", [main("b", 99), own("old", 5), own("new", 8)]), TEAM)).toMatchObject({ threadId: "new", shared: false, at: 8 });
   });
 
-  it("is what is new: their own first, else the shared chat", () => {
+  it("is the one of their own with something new, never the shared chat", () => {
     const read = own("mine", 8), news = main("b", 20, { unread: true });
-    expect(rowChat(bot("b", [news, read]), TEAM)).toMatchObject({ threadId: "b-main", shared: true, unread: true, at: 20 });
+    expect(rowChat(bot("b", [news, read]), TEAM)).toMatchObject({ threadId: "mine", shared: false, unread: false, at: 8 });
+    expect(rowChat(bot("b", [news]), TEAM)).toMatchObject({ threadId: null, shared: false, unread: false });
     expect(rowChat(bot("b", [news, read, own("asks", 3, { activity: "waiting-on-you" })]), TEAM)).toMatchObject({ threadId: "asks", shared: false, waiting: true });
+  });
+
+  it("is the shared chat's news for someone who may only read the bot", () => {
+    const reader = (tasks: Task[]) => rowChat(bot("b", tasks, { yourAccess: "view" }), TEAM);
+    expect(reader([main("b", 20, { unread: true })])).toMatchObject({ threadId: "b-main", shared: true, unread: true, at: 20 });
+    expect(reader([main("b", 20)])).toMatchObject({ threadId: null, shared: false });
   });
 
   it("never stands for a routine's report or an archived conversation, and works only for the person's own", () => {
