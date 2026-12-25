@@ -13234,5 +13234,21 @@
   "hindsightOffer.title": "让你的机器人拥有长期记忆",
   "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住每次聊天中的要点，让你的机器人从上次停下的地方继续。",
   "hindsightOffer.setUp": "设置",
-  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。"
+  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。",
+  "videoGen.dailyUsd.help": "机器人每天最多可花在视频片段上的金额（美元），午夜重置。",
+  "videoGen.dailyUsd.label": "每日花费上限",
+  "videoGen.intro": "当你在聊天中请求视频片段时，机器人会使用此功能。每个片段都从你在提供商处的账号付费。",
+  "videoGen.maxPerTurn.help": "机器人在一条回复中最多可制作的视频片段数。",
+  "videoGen.maxPerTurn.label": "每条回复的片段数",
+  "videoGen.model.help": "价格按 720p 下每秒计算。",
+  "videoGen.model.price": "720p 下每秒约 {price}。",
+  "videoGen.model.priced": "{name} · {price}/秒",
+  "videoGen.provider.help": "负责制作每个片段。",
+  "videoGen.provider.label": "提供商",
+  "videoGen.status.auto": "已就绪 · 每个片段使用已连接的最佳模型",
+  "videoGen.status.ready": "已就绪 · 片段由 {provider} 制作",
+  "videoGen.test.modelMissing": "{provider} 没有模型 {model}。请从列表中选择一个。",
+  "videoGen.test.noCredit": "密钥有效，但此 OpenRouter 账号没有额度，而视频模型需要付费。",
+  "videoGen.test.ok": "可用：密钥有效，且 {provider} 提供所选模型。未制作任何片段。",
+  "videoGen.test.protocolMissing": "ModelGo 提供 {model}，但不在 {app} 可用于制作视频片段的 API 上（需要 ModelGo 的任务 API）。请选择其他模型。"
 }
