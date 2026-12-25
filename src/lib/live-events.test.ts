@@ -1175,6 +1175,15 @@ describe("browser transport selection", () => {
     stop();
   });
 
+  it("keeps SSE for a page on this computer", () => {
+    const h = browser();
+    Object.assign(window, { location: new URL("http://127.0.0.1:8799/") });
+    const stop = h.open();
+    expect(h.sockets).toHaveLength(0);
+    expect(h.streams).toHaveLength(1);
+    stop();
+  });
+
   it("keeps the relay link ahead of direct browser transports", () => {
     const h = browser();
     const fetch = vi.fn(async () => new Response("", { headers: { "content-type": "text/event-stream" } }));
@@ -1183,6 +1192,31 @@ describe("browser transport selection", () => {
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/api/events?"), expect.any(Object));
     expect(h.sockets).toHaveLength(0);
     expect(h.streams).toHaveLength(0);
+    stop();
+  });
+});
+
+describe("a computer without a network", () => {
+  it.each([["http://127.0.0.1:8799/", 1], ["http://localhost:5199/", 1], ["http://[::1]:8799/", 1], ["https://office.example/", 0]])("%s opens %i streams", (href, count) => {
+    const opened: string[] = [];
+    class Native { onopen = null; onerror = null; onmessage = null; close() {} constructor(url: string) { opened.push(url); } }
+    vi.stubGlobal("EventSource", Native);
+    vi.stubGlobal("navigator", { onLine: false });
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { location: new URL(href), ogb: { platform: "darwin" } }));
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, { isVisible: () => true });
+    vi.advanceTimersByTime(60_000);
+    expect(opened.length > 0 ? 1 : 0).toBe(count);
+    stop();
+  });
+
+  it("a page that reaches its home through the relay waits for the network, whatever its own address", () => {
+    const fetch = vi.fn(async () => new Response("", { headers: { "content-type": "text/event-stream" } }));
+    setRelayLink({ fetch, close: vi.fn() });
+    vi.stubGlobal("navigator", { onLine: false });
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { location: new URL("http://localhost:5199/") }));
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, { isVisible: () => true });
+    vi.advanceTimersByTime(60_000);
+    expect(fetch).not.toHaveBeenCalled();
     stop();
   });
 });
