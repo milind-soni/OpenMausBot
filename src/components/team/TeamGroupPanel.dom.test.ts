@@ -91,7 +91,7 @@ it("lets a group of people take a bot everyone can see", async () => {
   bots.push(bot("Private", { onlyPeopleAdded: true }));
   await draw(room({ memberIds: [] }));
   await press("[data-group-add]");
-  expect([...document.querySelectorAll<HTMLElement>("[data-bot-choice]")].map((one) => one.dataset.botChoice)).toEqual(["Scout", "Payroll", "Books"]);
+  expect([...document.querySelectorAll<HTMLElement>("[data-bot-choice]")].map((one) => one.dataset.botChoice)).toEqual(["Books", "Payroll", "Scout"]);
   bots.pop();
 });
 it("keeps the last bot", async () => {

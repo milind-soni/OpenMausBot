@@ -45,9 +45,9 @@ beforeEach(async () => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
-it("starts in the name and offers the bots this person can use", () => {
+it("starts in the name and offers the bots this person can use, by name", () => {
   expect(document.activeElement).toBe(q(NAME));
-  expect(listed()).toEqual(["Scout", "Payroll", "Books"]);
+  expect(listed()).toEqual(["Books", "Payroll", "Scout"]);
   expect(groupableBots(bots).map((one) => one.id)).toEqual(listed());
   expect(q<HTMLButtonElement>('[data-create-group] button[type="submit"]').disabled).toBe(true);
 });
@@ -56,7 +56,7 @@ it("says who will be able to read it as bots are picked", async () => {
   await pick("Payroll");
   expect(q("[data-group-readers]").textContent).toBe("Anyone Payroll is shared with can read this, and so can admins.");
   await pick("Books");
-  expect(q("[data-group-readers]").textContent).toBe("Anyone Payroll or Books is shared with can read this, and so can admins.");
+  expect(q("[data-group-readers]").textContent).toBe("Anyone Books or Payroll is shared with can read this, and so can admins.");
   await pick("Scout");
   expect(q("[data-group-readers]").textContent).toBe("Everyone in Acme can read this group chat.");
 });
