@@ -40,7 +40,7 @@ export function TeamIntro({ botId, messageId, answered }: { botId: string; messa
   const { rows } = teamList({ bots: state.bots, groups: [], directs: [], team: chats, viewer: me, admin: !chats.member, members: state.members, selectedId: null, everyone: false }, true);
   const named = (email: string) => greetingName(people?.people.find((person) => person.email === email)?.name) || nameFromEmail(email);
   const owner = people?.people.find((person) => person.role === "owner");
-  const invitedHere = invitedToTeam(viewer);
+  const invitedHere = people?.me ? people.me.role !== "owner" : Boolean(chats.member) || invitedToTeam(viewer);
   const lines = firstChatLines({
     bot: bot.name, team: state.team.name, person: greetingName(state.name), invited: invitedHere,
     inviter: record?.invitedBy && record.invitedBy !== me ? named(record.invitedBy) : "",
