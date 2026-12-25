@@ -3,6 +3,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// The card loads this on demand: loaded here, a slow first load cannot outlast the wait after a render.
+import "../../shared/app-sites";
 import type { SignInRequestCardData } from "../../shared/wire";
 import { initialState, StoreContext, type AppState, type Bot, type Message } from "@/state/store";
 import { HandoffSuggestion } from "./HandoffSuggestion";
