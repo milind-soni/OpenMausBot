@@ -7,6 +7,7 @@
 // opened (`openedThreads` on /api/auth/session), and an Admin's own chat is still picked from those: a server from before
 // private chats were theirs alone sent an Admin every member's.
 import { useEffect } from "react";
+import { ownChatIn, type OwnChatTask } from "../../shared/own-chat";
 import { api } from "./api";
 import type { Action, Bot } from "./store";
 import { readSessionState } from "@/lib/session";
@@ -15,8 +16,7 @@ import { readSessionState } from "@/lib/session";
  * and the address they signed in with: null anywhere but a team's Cloud. */
 export type TeamChats = { teamId: string; member: boolean; opened?: readonly string[]; person?: string };
 
-type TaskLike = { threadId: string; createdAt?: number; updatedAt?: number; private?: unknown; inbox?: unknown; routineRunId?: unknown; openedBy?: unknown; archivedAt?: unknown; closedBy?: unknown };
-type BotLike = { id: string; tasks?: TaskLike[]; yourAccess?: string };
+type BotLike = { id: string; tasks?: OwnChatTask[]; yourAccess?: string };
 
 let current: TeamChats | null = null;
 const watchers = new Set<() => void>();
@@ -41,18 +41,11 @@ export function rememberOwnChat(teamId: string, threadId: string) {
  * theirs alone, so it is never shown as the shared chat. */
 export const ownChatStarted = (threadId: string | undefined) => Boolean(threadId && current?.opened?.includes(threadId));
 
-/** A person's own conversation: private, open, and opened by a person (not a routine's report or a bot's thread). */
-const ownKind = (task: TaskLike) => task.private === true && !task.routineRunId && !task.openedBy && !task.archivedAt && !task.closedBy;
-const newest = (tasks: TaskLike[]) => [...tasks].sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))[0];
-
 /** The conversation clicking this team bot opens: the person's inbox when this bot is where it lives (the server marks it
  * for its person alone), else their newest own (for an Admin, of those the server says they opened); null when there is
  * none yet (one is made). Never the main chat, and for an Admin never a chat only marked private. */
 export function ownChatOf(bot: BotLike, team: TeamChats): string | null {
-  const own = (bot.tasks ?? []).filter(ownKind);
-  const opened = new Set(team.opened ?? []);
-  const mine = team.member ? own : own.filter((task) => opened.has(task.threadId));
-  return (own.find((task) => task.inbox === true) ?? newest(mine))?.threadId ?? null;
+  return ownChatIn(bot.tasks, team.member ? undefined : new Set(team.opened ?? []))?.threadId ?? null;
 }
 
 const making = new Set<string>();

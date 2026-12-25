@@ -119,6 +119,7 @@ export const SETTINGS_PLACES = [
   {"id":"layout","path":"Settings → Appearance → Layout","words":["show your computers","rail","window frame","title bar","threads","tools layout","pinned","circles","universal pins","pinned panels"],"advanced":true},
   {"id":"skill-burger-switch","path":"Settings → Features → Skill Burger","words":["skill burger","skill burgers","burger","saved runs","workflows"]},
   {"id":"thread-tabs","path":"Settings → Features → Thread tabs","words":["tabs","threads"]},
+  {"id":"team-layout","path":"Settings → Features → Simple team layout","words":["team layout","sidebar","earlier layout"],"only":"a team's or a self-hosted server's Settings, for admins"},
   {"id":"suggested-replies","path":"Settings → Features → Suggested replies","words":["suggestions","autocomplete","next reply","tab"]},
   {"id":"promotions","path":"Settings → Features → Promotional messages","words":["ads","offers","upgrade messages","sponsor"]},
   {"id":"apps","path":"the Apps panel (Connect apps, at the bottom of the sidebar)","words":["apps","gmail","slack","calendar","notion","connect app","integrations"]},

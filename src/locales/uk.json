@@ -4661,6 +4661,7 @@
   "settings.features.suggestedReplies": "Запропоновані відповіді",
   "settings.features.suggestedRepliesLine": "Після відповіді бота пропонує, що ви можете написати далі. Її пише ШІ самого бота найменшою моделлю, це трохи витрачає ваш тариф або кредит API.",
   "settings.features.error": "Не вдалося зберегти. Перевірте з'єднання і спробуйте ще раз.",
+  "settings.features.teamLayout": "Простий вигляд для команди",
   "settings.externalMemory.group": "Зовнішня пам'ять",
   "settings.externalMemory.hindsight.line": "Довготривала пам'ять для кожного бота. Боти зазирають у неї перед відповіддю й додають до неї кожну розмову.",
   "settings.externalMemory.hindsight.switch": "Використовувати пам'ять Hindsight",

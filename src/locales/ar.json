@@ -13745,6 +13745,7 @@
   "room.thread.resize": "تغيير حجم المحادثة",
   "room.thread.closedBy": "أغلقها {name} · {when}",
   "settings.features.error": "تعذّر حفظ ذلك. تحقق من اتصالك وحاول مرة أخرى.",
+  "settings.features.teamLayout": "تخطيط الفريق البسيط",
   "skillBurger.pill.cooking": "جارٍ التحضير… {count}",
   "skillBurger.pill.add": "حفظ كمهارة",
   "skillBurger.pill.running": "جارٍ التشغيل… {count}",

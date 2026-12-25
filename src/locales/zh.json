@@ -12606,6 +12606,7 @@
   "room.thread.resize": "调整对话大小",
   "room.thread.closedBy": "由 {name} 关闭 · {when}",
   "settings.features.error": "无法保存。请检查网络连接后重试。",
+  "settings.features.teamLayout": "简洁团队布局",
   "settings.externalMemory.group": "外部记忆",
   "settings.externalMemory.hindsight.line": "为每个机器人提供长期记忆。机器人在回复前会查阅它，并把每次对话加进去。",
   "settings.externalMemory.hindsight.switch": "使用 Hindsight 记忆",

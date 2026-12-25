@@ -13397,6 +13397,7 @@
   "room.thread.resize": "Redimensionar conversa",
   "room.thread.closedBy": "Encerrada por {name} · {when}",
   "settings.features.error": "Não foi possível salvar. Verifique sua conexão e tente de novo.",
+  "settings.features.teamLayout": "Layout simples da equipe",
   "settings.externalMemory.group": "Memória externa",
   "settings.externalMemory.hindsight.line": "Memória de longo prazo para cada bot. Os bots consultam antes de responder e adicionam cada conversa a ela.",
   "settings.externalMemory.hindsight.switch": "Usar a memória do Hindsight",

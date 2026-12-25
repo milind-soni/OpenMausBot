@@ -13738,6 +13738,7 @@
   "room.thread.resize": "Wijzig grootte van gesprek",
   "room.thread.closedBy": "Gesloten door {name} · {when}",
   "settings.features.error": "Kan dat niet bewaren. Controleer je verbinding en probeer het opnieuw.",
+  "settings.features.teamLayout": "Eenvoudige teamindeling",
   "skillBurger.pill.cooking": "Bezig met bereiden… {count}",
   "skillBurger.pill.add": "Bewaar als skill",
   "skillBurger.pill.running": "Bezig… {count}",

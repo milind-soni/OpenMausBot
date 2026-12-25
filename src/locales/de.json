@@ -4937,6 +4937,7 @@
   "room.thread.resize": "Thread-Breite ändern",
   "room.thread.closedBy": "Abgeschlossen von {name} · {when}",
   "settings.features.error": "Das konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.",
+  "settings.features.teamLayout": "Einfache Teamansicht",
   "settings.externalMemory.group": "Externes Gedächtnis",
   "settings.externalMemory.hindsight.line": "Langzeitgedächtnis für jeden Bot. Bots schauen vor jeder Antwort hinein und fügen jedes Gespräch hinzu.",
   "settings.externalMemory.hindsight.switch": "Hindsight-Gedächtnis verwenden",

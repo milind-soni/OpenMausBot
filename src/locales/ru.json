@@ -7722,6 +7722,7 @@
   "settings.features.suggestedReplies": "Предложенные ответы",
   "settings.features.suggestedRepliesLine": "После ответа бота предлагает, что вы можете написать дальше. Его пишет ИИ самого бота на самой маленькой модели, это немного расходует ваш тариф или кредит API.",
   "settings.features.error": "Не удалось сохранить. Проверьте подключение и попробуйте ещё раз.",
+  "settings.features.teamLayout": "Простой вид для команды",
   "settings.externalMemory.group": "Внешняя память",
   "settings.externalMemory.hindsight.line": "Долговременная память для каждого бота. Боты заглядывают в неё перед ответом и добавляют в неё каждый разговор.",
   "settings.externalMemory.hindsight.switch": "Использовать память Hindsight",

@@ -91,4 +91,30 @@ if (!teamFixture) console.info("skipping the team own-chat e2e: the cloud fixtur
     const adas = (await team.as(tokens.ada!, "GET", "/api/auth/session")).body.openedThreads as string[];
     expect(adas, "never Ben's").not.toContain(mine[0]);
   }, hostTimeout(60_000));
+
+  it("sends each person the bot on their own chat when the page asks, and nobody else's words", async () => {
+    type Sent = { id: string; threadId: string; messages: Array<{ text?: string }>; tasks: Array<{ threadId: string }> };
+    const listed = async (who: string, ask = "&own=1") => ((await team.as(tokens[who]!, "GET", `/api/bots?messages=20&tail=20${ask}`)).body.bots as Sent[]).find((bot) => bot.id === scout)!;
+    const hers = ownChatOf(await scoutAs("ada"), await chatsOf("ada"))!;
+    const words = "Kumquat triage plan";
+    expect((await team.as(tokens.ada!, "POST", `/api/bots/${scout}/messages`, { text: words, threadId: hers })).status).toBeLessThan(300);
+    await expect.poll(async () => JSON.stringify((await listed("ada")).messages), { timeout: 20_000 }).toContain(words);
+
+    expect((await listed("ada")).threadId).toBe(hers);
+    expect((await listed("ada", "")).threadId, "a page that doesn't ask is sent the server's choice").not.toBe(hers);
+    const bens = await listed("ben");
+    expect(bens.threadId, "an Admin's own").toBe(ownChatOf(await scoutAs("ben"), await chatsOf("ben")));
+    const cleos = await listed("cleo");
+    expect(cleos.threadId, "someone with no chat of their own gets the team's").toBe(main);
+    for (const [who, sent] of [["ben", bens], ["cleo", cleos]] as const) {
+      expect(JSON.stringify(sent), who).not.toContain(words);
+      expect(JSON.stringify(sent), who).not.toContain(hers);
+    }
+
+    expect((await team.as(tokens.olive!, "PATCH", "/api/config", { features: { teamLayout: false } })).status).toBe(200);
+    expect((await listed("ada")).threadId, "the earlier layout, switched back on for the team").not.toBe(hers);
+    const back = await team.as(tokens.olive!, "PATCH", "/api/config", { features: { teamLayout: true } });
+    expect(back.body.features.teamLayout).toBe(true);
+    expect((await team.as(tokens.ada!, "GET", "/api/config")).body.features.teamLayout, "a Member's page knows the layout too").toBe(true);
+  }, hostTimeout(60_000));
 });

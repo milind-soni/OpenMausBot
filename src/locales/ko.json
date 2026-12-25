@@ -13256,6 +13256,7 @@
   "skillBurger.run.go": "지금 실행",
   "settings.features.skillsLibrary": "스킬 라이브러리",
   "settings.features.skillsLibraryLine": "설정에 스킬 섹션을 표시해요. 여기서 스킬을 둘러보고, 가져오고, 봇에 할당할 수 있어요",
+  "settings.features.teamLayout": "간단한 팀 레이아웃",
   "composer.placeholder.quietThread": "스레드 시작 · @로 봇 부르기",
   "composer.placeholder.newThread": "{name}에서 스레드 시작",
   "room.feed.aria": "{name}의 스레드",

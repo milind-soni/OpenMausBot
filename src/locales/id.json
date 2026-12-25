@@ -13794,6 +13794,7 @@
   "room.thread.resize": "Ubah ukuran panel percakapan",
   "room.thread.closedBy": "Ditutup oleh {name} · {when}",
   "settings.features.error": "Tidak dapat menyimpan. Periksa koneksi Anda lalu coba lagi.",
+  "settings.features.teamLayout": "Tata letak tim yang sederhana",
   "settings.externalMemory.group": "Memori eksternal",
   "settings.externalMemory.hindsight.line": "Memori jangka panjang untuk setiap bot. Bot melihatnya sebelum membalas dan menambahkan setiap percakapan ke dalamnya.",
   "settings.externalMemory.hindsight.switch": "Gunakan memori Hindsight",

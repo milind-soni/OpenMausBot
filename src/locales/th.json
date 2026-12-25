@@ -12646,6 +12646,7 @@
   "room.thread.resize": "ปรับขนาดเธรด",
   "room.thread.closedBy": "ปิดโดย {name} · {when}",
   "settings.features.error": "บันทึกไม่สำเร็จ ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง",
+  "settings.features.teamLayout": "เลย์เอาต์ทีมแบบเรียบง่าย",
   "settings.externalMemory.group": "หน่วยความจำภายนอก",
   "settings.externalMemory.hindsight.line": "หน่วยความจำระยะยาวสำหรับบอททุกตัว บอทจะดูก่อนตอบ และเพิ่มทุกบทสนทนาเข้าไป",
   "settings.externalMemory.hindsight.switch": "ใช้หน่วยความจำ Hindsight",

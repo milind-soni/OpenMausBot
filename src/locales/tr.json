@@ -11983,6 +11983,7 @@
   "room.thread.resize": "Konuyu yeniden boyutlandır",
   "room.thread.closedBy": "Kapatan: {name} · {when}",
   "settings.features.error": "Kaydedilemedi. Bağlantını kontrol edip tekrar dene.",
+  "settings.features.teamLayout": "Sade ekip düzeni",
   "settings.externalMemory.group": "Harici bellek",
   "settings.externalMemory.hindsight.line": "Her bot için uzun süreli bellek. Botlar yanıt vermeden önce ona bakar ve her konuşmayı ona ekler.",
   "settings.externalMemory.hindsight.switch": "Hindsight belleğini kullan",

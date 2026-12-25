@@ -12978,6 +12978,7 @@
   "room.thread.resize": "スレッドのサイズを変更",
   "room.thread.closedBy": "{name} が閉じました · {when}",
   "settings.features.error": "保存できませんでした。接続を確認して、もう一度お試しください。",
+  "settings.features.teamLayout": "シンプルなチームレイアウト",
   "settings.externalMemory.group": "外部メモリ",
   "settings.externalMemory.hindsight.line": "すべてのボットのための長期メモリ。ボットは返信の前にここを確認し、会話ごとに内容を追加します。",
   "settings.externalMemory.hindsight.switch": "Hindsight メモリを使う",

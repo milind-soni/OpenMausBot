@@ -7003,6 +7003,7 @@
   "settings.features.suggestedReplies": "Respuestas sugeridas",
   "settings.features.suggestedRepliesLine": "Cuando un bot responde, sugiere lo que podrías decir después. La propia IA del bot la escribe con su modelo más pequeño, que consume un poco de tu plan o crédito de API.",
   "settings.features.error": "No se pudo guardar. Revisa tu conexión e inténtalo de nuevo.",
+  "settings.features.teamLayout": "Vista de equipo sencilla",
   "settings.externalMemory.group": "Memoria externa",
   "settings.externalMemory.hindsight.line": "Memoria a largo plazo para cada bot. Los bots la consultan antes de responder y añaden cada conversación.",
   "settings.externalMemory.hindsight.switch": "Usar la memoria de Hindsight",

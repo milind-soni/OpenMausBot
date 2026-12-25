@@ -13681,6 +13681,7 @@
   "officeNetwork.install.once": "代碼只能使用一次，且須在 30 分鐘內使用。之後程式會自行保持連線；請將它設為服務，讓它隨電腦一起啟動。",
   "settings.features.skillsLibrary": "技能庫",
   "settings.features.skillsLibraryLine": "在「設定」中顯示「技能」區塊，你可以在那裡瀏覽、匯入技能，並將技能指派給機器人",
+  "settings.features.teamLayout": "簡潔團隊版面",
   "boatSignIn.button": "使用 Boat 登入",
   "boatSignIn.orPaste": "或貼上 API 金鑰",
   "boatSignIn.waiting": "請在瀏覽器中完成登入…",

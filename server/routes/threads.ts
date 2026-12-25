@@ -5,6 +5,7 @@ import { pipeline } from "node:stream/promises";
 import type { BotsResponse, SearchResponse, ThreadListGuards, WireBot, WireGroup } from "../../shared/wire.ts";
 import { NO_SUCH_BOT } from "../../shared/bot-read.ts";
 import { closeUnfinishedCodeFence } from "../../shared/markdown-code-fence.ts";
+import { ownChatIn } from "../../shared/own-chat.ts";
 import { KEPT_ORIGINALS_DIR, keptOriginal } from "../attachment-originals.ts";
 import {
   ATTACHMENTS_DIR, attachmentStorageUsage, clearAttachments, deleteAttachment, extensionForMime, FILE_MAX_BYTES, IMAGE_MAX_BYTES,
@@ -75,6 +76,8 @@ export interface ThreadRouteDeps {
   /** The bots in this person's own order (a Team Cloud's User); the team's order anywhere else. */
   botOrderFor?(auth: RequestAuth, bots: readonly BotRecord[]): readonly BotRecord[];
   visibleTo(viewer: Viewer): VisibleSet;
+  /** Whether a Team Cloud's page may ask for each bot on the person's own chat (`?own=1`). */
+  opensOwnChats?(): boolean;
   /** A Team Cloud: gives a member their own MausBot once, before their first list of bots. */
   memberDefaultBot?(email: string): unknown;
   /** `?threads=page`: what keeps an idle conversation of this bot in the first page, beyond what each one says of itself. */
@@ -90,6 +93,11 @@ export interface ThreadRouteDeps {
   ownerOutsideFileRefuse?: readonly string[];
 }
 
+/** The same bot on another of its conversations: what only the selected one carries comes from that conversation. */
+function openedOn(bot: WireBot, task: NonNullable<WireBot["tasks"]>[number]): WireBot {
+  return { ...bot, threadId: task.threadId, pinnedMessageId: task.pinnedMessageId, rewound: task.rewound, waitingForTeammates: task.waitingForTeammates === true };
+}
+
 export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
   const {
     store, userName: userNameFor, sessions, groupUsageReader, lendingEnabled,
@@ -99,10 +107,11 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
   } = deps;
   const mediaLinks = new MessageMediaLinks();
   // tasks stays explicit: clients expect [] where wireBot() would omit the key.
-  const shownBot = (bot: BotRecord, visible: VisibleSet, limit: number | undefined, tail?: number) => {
-    const wired = wireBot(bot);
+  const shownBot = (bot: BotRecord, visible: VisibleSet, limit: number | undefined, tail?: number, onOwnChat = false) => {
     // Narrowed first: on a Team Cloud the selected conversation may be someone else's, and its words never go out.
-    const shown = narrowedBot(wired, visible);
+    const narrowed = narrowedBot(wireBot(bot), visible);
+    const own = onOwnChat ? ownChatIn(narrowed.tasks) : undefined;
+    const shown = own && own.threadId !== narrowed.threadId ? openedOn(narrowed, own) : narrowed;
     const threadId = shown.threadId;
     if (typeof threadId !== "string") return { ...shown, messages: [], hasMore: false, activeLeafId: null };
     const cursor = shown.tasks?.find((task) => task.threadId === threadId)?.lastReadMessageId;
@@ -127,13 +136,14 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       if (tail === null) return json(res, 400, { error: "tail must be a non-negative whole number" });
       const open = new Set(url.searchParams.get("open")?.split(",") ?? []);
       const pageThreads = asksForThreadPages(url);
+      const onOwnChat = url.searchParams.get("own") === "1" && visible.filtersThreads && deps.opensOwnChats?.() === true;
       const shownBots = (deps.botOrderFor?.(auth, store.bots) ?? store.bots).filter((bot) => visible.bot(bot.id));
       const queued = publicBotQueuedMessages();
       const cursor = deps.streamCursor?.();
       return json(res, 200, {
         ...(cursor === undefined ? {} : { cursor }),
         bots: shownBots.map((bot) => {
-          const shown = shownBot(bot, visible, limit, open.has(bot.id) ? undefined : tail);
+          const shown = shownBot(bot, visible, limit, open.has(bot.id) ? undefined : tail, onOwnChat);
           if (!pageThreads || !shown.tasks) return shown;
           const paged = pageBotTasks(shown.tasks, { keep: [shown.threadId, shown.mainThreadId], guards: deps.threadGuards?.(bot.id) });
           return { ...shown, tasks: paged.tasks, threadCounts: paged.threadCounts };

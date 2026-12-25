@@ -12916,6 +12916,7 @@
   "skillBurger.computer.stopped": "Fermato all'azione {index}: {why}",
   "settings.features.skillsLibrary": "Libreria delle skill",
   "settings.features.skillsLibraryLine": "Mostra la sezione Skills in Impostazioni, dove puoi sfogliare, importare e assegnare skill ai bot",
+  "settings.features.teamLayout": "Layout semplice del team",
   "boatSignIn.button": "Accedi con Boat",
   "boatSignIn.orPaste": "oppure incolla una chiave API",
   "boatSignIn.waiting": "Completa l'accesso nel browser…",
