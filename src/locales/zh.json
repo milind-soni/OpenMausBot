@@ -13234,5 +13234,17 @@
   "hindsightOffer.title": "让你的机器人拥有长期记忆",
   "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住每次聊天中的要点，让你的机器人从上次停下的地方继续。",
   "hindsightOffer.setUp": "设置",
-  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。"
+  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。",
+  "decider.jobs.turnEffortWait": "对于思考强度设为「自动」的机器人，会为每条消息选择 AI 思考的深入程度。使用你自己的密钥，并可能延迟回复开始的时间。在 Claude 上，更改级别会重启其会话。",
+  "decider.meetings.byKey": "使用你的 Jev 密钥。",
+  "decider.meetings.byPlan": "包含在你的 Cloud 方案中，无需密钥。",
+  "decider.meetings.connecting": "正在连接你的 Cloud 方案…",
+  "decider.meetings.detail": "当会议自带的 AI 无法回答时，由 Jev 挑选谁来回答。它会以文本形式收到群组聊天的名称、机器人的名称和角色，以及最后几行内容。",
+  "decider.meetings.masterOff": "请先开启上方的快速决策，才能使用你的 Jev 密钥。",
+  "decider.meetings.otherPlan": "随付费的 Pro 和 Max 方案提供。在你当前的方案中，请使用你自己的 Jev 密钥。",
+  "decider.meetings.own": "使用你自己的 Jev 密钥。不使用它会议也能正常工作。",
+  "decider.meetings.ownOrPlan": "使用你自己的 Jev 密钥，或获取 MausBot Cloud Pro 或 Max。不使用它会议也能正常工作。",
+  "decider.meetings.tip": "当会议自带的 AI 无法回答时，Jev 可以挑选谁来回答。",
+  "decider.meetings.unavailable": "你的 Cloud 方案目前无法提供此功能。你可以使用你自己的 Jev 密钥。",
+  "decider.test.overRoutingBudget": "这比群组聊天路由的 {ms} 毫秒超时还慢，因此群组聊天会回退到由主导机器人处理。请尝试更快的模型。"
 }
