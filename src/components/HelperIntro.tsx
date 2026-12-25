@@ -2,11 +2,13 @@ import { X } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
+import { useTeamShell } from "@/lib/team-shell";
 import type { LocaleKey } from "@/locales";
 import type { Message } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { HelperSetup } from "./HelperSetup";
 import { SimpleHelperIntro } from "./SimpleHelperIntro";
+import { TeamIntro } from "./team/TeamIntro";
 
 export const HELPER_ASK_KEYS: readonly LocaleKey[] = [
   "helperIntro.ask.overview", "helperIntro.ask.inbox", "helperIntro.ask.routine", "helperIntro.ask.howto",
@@ -24,6 +26,7 @@ interface IntroProps {
 
 /** MausBot's first message: Simple mode's few short bubbles and follow-up, or Advanced mode's one bubble with asks. */
 export function HelperIntro(props: IntroProps) {
+  if (useTeamShell()) return <TeamIntro botId={props.botId} messageId={props.message.id} answered={props.answered} />;
   return useAdvancedMode() ? <AdvancedHelperIntro {...props} /> : <SimpleHelperIntro {...props} />;
 }
 
