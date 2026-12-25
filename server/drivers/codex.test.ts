@@ -84,7 +84,3 @@ describe("Codex native diagnostic sanitization", () => {
   });
 });
 
-// The fake must report what codex-cli 0.160.1's config/read does, or a test pins a policy the driver never meets.
-describe("fake app-server shell policy", () => {
-});
-

@@ -7,9 +7,9 @@ import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const SOURCE = join(ROOT, "server", "index.ts");
-const BUNDLE = join(ROOT, "dist-server", "index.js");
+const REPOSITORY = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const SOURCE = join(REPOSITORY, "server", "index.ts");
+const BUNDLE = join(REPOSITORY, "dist-server", "index.js");
 
 export const testServersFromBundle = () => process.env.OMB_TEST_SERVER_BUNDLE === "1";
 
