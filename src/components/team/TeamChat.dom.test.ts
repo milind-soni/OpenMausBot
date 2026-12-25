@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { AppState, Bot, InstanceInfo, Message } from "@/state/store";
 
 const viewer = vi.hoisted(() => ({ canWrite: true }));
@@ -21,6 +21,7 @@ const { teamGreeting } = await import("./TeamGreeting");
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { setAdvancedMode } = await import("@/lib/interface-mode");
 const { setLocale } = await import("@/lib/i18n");
+const { setInboxHome } = await import("@/state/inbox");
 
 const instances = [{ instanceId: "test", driverKind: "codex", displayName: "Test", snapshot: { state: "available" }, capabilities: { agentsMcp: true } } as InstanceInfo];
 const says = (id: string, role: "user" | "bot", text: string, extra: Partial<Message> = {}): Message => ({ id, role, kind: "text", at: 1_000 + Number(id.slice(1)), text, ...extra });
@@ -122,9 +123,10 @@ describe("a chat in the team layout", () => {
       return names;
     };
     const messages = [says("m1", "user", "any alerts?", from("Ada")), says("m2", "bot", "Two, both cleared.")];
+    onTestFinished(setInboxHome(() => {}));
     await draw(triage(messages));
-    expect(await offered("any alerts?")).toEqual(["Reply", "Copy message", "Edit message", "Save to team memory", "Share with team…"]);
-    expect(await offered("both cleared")).toEqual(["Reply", "Copy message", "Regenerate response", "Save to team memory", "Share with team…"]);
+    expect(await offered("any alerts?")).toEqual(["Reply", "Copy message", "Edit message", "Save to team memory", "Assign work"]);
+    expect(await offered("both cleared")).toEqual(["Reply", "Copy message", "Regenerate response", "Save to team memory", "Assign work"]);
     const pinned = triage(messages);
     await draw({ ...pinned, tasks: pinned.tasks!.map((task) => ({ ...task, pinnedMessageId: "m2" })) });
     expect(await offered("both cleared")).toContain("Unpin message");
