@@ -1,11 +1,11 @@
 import { redactSecretsInText } from "../../../shared/redact.ts";
 import { copyText } from "../../terminal/clipboard.ts";
+import { FACE_MS } from "../../terminal/faces.ts";
 import { FullScreen } from "../../terminal/full-screen.ts";
 import { EXIT, HeadlessError, usageError } from "../args.ts";
 import { BOT_SHELL_HINT } from "../bot-shell.ts";
 import type { HeadlessClient } from "../client.ts";
 import { resolveTarget, type VerbContext, type VerbOutcome } from "../context.ts";
-import { FACE_MS } from "../job-watch.ts";
 import { desktopApp, loginVerb } from "../login.ts";
 import { startOfId } from "../view.ts";
 import { Workspace } from "../workspace.ts";

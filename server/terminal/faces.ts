@@ -16,6 +16,8 @@ const EYES: Record<Mood, readonly string[]> = {
 };
 
 export const FACE_WIDTH = 4;
+/** How long one frame of a working face lasts. */
+export const FACE_MS = 420;
 
 const inkOn = (colour: number): number => (luminance(colour) > 0.36 ? 0x1e2833 : 0xffffff);
 const eyesOf = (mood: Mood, tick: number): string => EYES[mood][tick % EYES[mood].length]!;

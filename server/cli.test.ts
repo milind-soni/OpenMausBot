@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { applyStartupPreferences, parseArgs, runAccess, runLogin, runOnboardingCommand, serverEntry, type CliOptions, verifyPhoneEndpoint } from "./cli.ts";
 import { serveReadyTimeoutMs, uiDirectory } from "./headless/args.ts";
-import { browserSignInLines, formatSessions, pairingBlock, qrToString, untilText } from "./cli-pairing.ts";
+import { formatSessions, pairingBlock, qrToString, untilText } from "./cli-pairing.ts";
 import { reachableAddresses } from "./lan-address.ts";
 import { readAdminActivityRange } from "./admin-activity.ts";
 import { SetupCancelled } from "./cli-prompts.ts";
@@ -143,14 +143,6 @@ describe("openmausbot command line", () => {
     it("says until when as a clock time, and tomorrow when a code outlives today", () => {
       expect(untilText(now + 10 * 60_000, now)).not.toMatch(/tomorrow|minutes/);
       expect(untilText(now + 24 * 3_600_000, now)).toMatch(/^tomorrow /);
-    });
-
-    it("signs a browser on this computer in during the guided start", () => {
-      const local = "http://127.0.0.1:8799/pair#code=ABCD-EFGH-JKLM";
-      const guided = browserSignInLines(local, "ABCD-EFGH-JKLM", Date.now() + 60_000);
-      expect(guided).toContain(local);
-      expect(guided).toContain("ABCD-EFGH-JKLM");
-      expect(guided).toContain("openmausbot pair");
     });
   });
 

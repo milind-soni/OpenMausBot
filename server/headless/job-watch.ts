@@ -1,5 +1,5 @@
 import { redactSecretsInText } from "../../shared/redact.ts";
-import { face, FACE_WIDTH } from "../terminal/faces.ts";
+import { face, FACE_MS, FACE_WIDTH } from "../terminal/faces.ts";
 import { markdown } from "../terminal/markdown.ts";
 import { clip, fit, hang, lineWidth, span, type Line, type Style } from "../terminal/style.ts";
 import { LiveLines, type Terminal } from "../terminal/terminal.ts";
@@ -15,8 +15,6 @@ type Rec = Record<string, any>;
 
 const MOST_TEAMMATES = 8;
 const DRAW_MS = 80;
-/** How long one frame of a working face lasts. */
-export const FACE_MS = 420;
 
 interface Row { depth: number; botId?: string | undefined; name: string; threadId: string; status: string; startedAt: number | null; finishedAt?: number | null; question?: string | undefined }
 
