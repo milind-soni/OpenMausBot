@@ -1630,7 +1630,9 @@ memory.
   - **The app** (`src/state/left-out-runs.ts`) keeps a run it knows when a marked list lacks it, now finished, and drops
     it on `thread.deleted`. What names a run that is not held (its automation, the line it posted, a link, a notice)
     asks for it by id; opening one asks the server for it, and a 404 or 410 says it is gone. An action on every
-    conversation of a bot reads the bot whole first.
+    conversation of a bot reads the bot whole first. A list that is read again after a gap keeps only the run the chat
+    stays on. That one is asked for again whenever a list lacks it, because its bot may have changed or it may be gone;
+    when it is, the chat moves to the one the server has open.
   - With `threads=page` as well, the snapshot is the page.
 - **Size.** About 100 files under `src/` read a bot's threads. Most render what they are given and keep working on a
   partial list. Server M, clients L. It does not depend on the flip.

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Loader2, Trash2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -80,7 +80,14 @@ export function useDeleteAllThreads(simple = false) {
     setPending(true);
     void deleteAllThreads(bot, dispatch, scope).finally(() => { setPending(false); setAsked(null); });
   };
-  const dialog = <ConfirmDialog open={bot !== undefined} {...deleteAllThreadsCopy(bot ? allThreadRows(bot) : [], simple, scope)} icon={<Trash2 size={18} />}
+  // Offered without knowing (the finished runs were not held), and once they are, none is closed: the outcome says so.
+  const none = bot !== undefined && scope === "closed" && !pending && closedThreadRows(allThreadRows(bot)).length === 0;
+  useEffect(() => {
+    if (!none) return;
+    setAsked(null);
+    dispatch({ type: "notice", notice: { kind: "note", botName: null, text: bulkDeleteOutcome({ responses: [] }) } });
+  }, [none, dispatch]);
+  const dialog = <ConfirmDialog open={bot !== undefined && !none} {...deleteAllThreadsCopy(bot ? allThreadRows(bot) : [], simple, scope)} icon={<Trash2 size={18} />}
     pending={pending} onCancel={() => { if (!pending) setAsked(null); }} onConfirm={run} />;
   // The question counts what goes, and what goes is what is known here: finished automation runs the list left out first.
   const ask = (botId: string, askedScope: DeleteScope = "all") => {

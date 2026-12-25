@@ -35,6 +35,8 @@ const { StoreProvider, useStore } = await import("./store");
 const { listenLiveFrames } = await import("@/lib/live-events");
 
 let renders = 0;
+/** The bot as the list has it. */
+let listed: BotAnnouncement = bot;
 /** Paths the server answers 404 for. */
 const gone = new Set<string>();
 const act = {} as Pick<ReturnType<typeof useStore>, "dispatch">;
@@ -57,7 +59,7 @@ const send = async (frame: ServerFrame) => {
 
 beforeAll(async () => {
   vi.stubGlobal("EventSource", FixtureEventSource);
-  vi.stubGlobal("fetch", (path: string) => gone.has(path.split("?")[0]!) ? Promise.resolve(new Response(JSON.stringify({ error: "no such thread" }), { status: 404 })) : path.startsWith("/api/bots?") ? json({ bots: [bot], groups: [] }) : json(answers[path.replace(/\?since=[^&]*$/, "")] ?? {}));
+  vi.stubGlobal("fetch", (path: string) => gone.has(path.split("?")[0]!) ? Promise.resolve(new Response(JSON.stringify({ error: "no such thread" }), { status: 404 })) : path.startsWith("/api/bots?") ? json({ bots: [listed], groups: [] }) : json(answers[path.replace(/\?since=[^&]*$/, "")] ?? {}));
   const container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -140,6 +142,32 @@ describe("live frames the store does not keep", () => {
     await settle();
     expect(seen.notice).toMatchObject({ kind: "thread-gone", botName: "Fixture" });
     expect(seen.bots[0]!.threadId).toBe("thread");
+    await send({ kind: "bot", bot } as ServerFrame);
+  });
+
+  it("an open run a list left out is asked for again, after a frame and after the list is read again, and one that is gone closes", async () => {
+    const threadCounts = { open: 1, settled: 0, archived: 0, runs: 1, settledMore: 0 }, cut = { ...bot, threadCounts };
+    const run = { threadId: "open-run", title: "Before", createdAt: 2, approvalMode: "ask", routineRunId: "r1", openedBy: { botId: "chief" } };
+    const open = () => ({ on: seen.bots[0]!.threadId, title: seen.bots[0]!.tasks!.find((task) => task.threadId === "open-run")?.title });
+    act.dispatch({ type: "taskSwitched", bot: { ...bot, threadId: "open-run", tasks: [...bot.tasks!, run], messages: [] } } as never);
+    await settle();
+    expect(open()).toEqual({ on: "open-run", title: "Before" });
+    answers["/api/bots/bot/threads/open-run"] = { thread: { ...run, title: "After a frame" } };
+    await send({ kind: "bot", bot: cut } as unknown as ServerFrame);
+    expect(open()).toEqual({ on: "open-run", title: "After a frame" });
+
+    listed = cut;
+    answers["/api/bots/bot/threads/open-run"] = { thread: { ...run, title: "After a list" } };
+    stream().send({ kind: "hello", resumed: false, cursor: "run:50" });
+    await settle();
+    expect(open()).toEqual({ on: "open-run", title: "After a list" });
+
+    gone.add("/api/bots/bot/threads/open-run");
+    answers["/api/bots/bot?messages=80"] = { bot: { ...bot, messages: [] } };
+    stream().send({ kind: "hello", resumed: false, cursor: "run:60" });
+    await settle();
+    expect(open()).toEqual({ on: "thread", title: undefined });
+    listed = bot;
     await send({ kind: "bot", bot } as ServerFrame);
   });
 

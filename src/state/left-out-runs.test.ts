@@ -12,7 +12,7 @@ import { ChatMarkdown } from "@/components/ChatMarkdown";
 import { ThreadRefsProvider, ThreadRefText } from "@/components/ThreadRefs";
 import { ApiError } from "./api";
 import { lacksRuns } from "./held-runs";
-import { botsToAsk, loadEveryThread, noteDeleted, onceLoaded, withKnownRuns } from "./left-out-runs";
+import { botsToAsk, loadEveryThread, noteDeleted, onceLoaded, recheckOpenRuns, withKnownRuns } from "./left-out-runs";
 import { switchedBot } from "./snapshot-navigation";
 import { initialState, reducer, StoreContext, type Action, type AppState, type Bot, type BotAnnouncement, type Message, type Task } from "./store";
 import { openThread } from "./thread-navigation";
@@ -37,17 +37,32 @@ beforeEach(() => { server.api.mockReset(); });
 describe("a list that left finished runs out", () => {
   const working = run("seen", { busy: true, activity: "working", turnStartedAt: 5, pinned: true, unread: true, waitingForTeammates: true, askedBy: { name: "Ada" } as Task["askedBy"] });
 
-  it("keeps a run known here, now finished, whether the list comes on a frame, a reload or a switch", () => {
-    const start = app([task("main"), working]);
-    const list = [task("main", { title: "Renamed" })];
-    const hydrate = { type: "hydrate", bots: [{ ...sent(list, { threadCounts: COUNTS }), messages: [] }], groups: [] } as unknown as Action;
-    for (const next of [reducer(start, { type: "botPatched", bot: sent(list, { threadCounts: COUNTS }) }), reducer(start, hydrate)]) {
-      expect(ids(next)).toEqual(["main", "seen"]);
-      expect(known(next, "main")!.title).toBe("Renamed");
-      expect(known(next, "seen")).toEqual(run("seen"));
-      expect(next.bots[0]!.threadCounts).toEqual(COUNTS);
-    }
+  const list = [task("main", { title: "Renamed" })];
+  const hydrate = (extra: object = {}) => ({ type: "hydrate", bots: [{ ...sent(list, { threadCounts: COUNTS }), messages: [] }], groups: [], ...extra }) as unknown as Action;
+
+  it("keeps a run known here, now finished, when the list comes on a frame", () => {
+    const next = reducer(app([task("main"), working]), { type: "botPatched", bot: sent(list, { threadCounts: COUNTS }) });
+    expect(ids(next)).toEqual(["main", "seen"]);
+    expect(known(next, "main")!.title).toBe("Renamed");
+    expect(known(next, "seen")).toEqual(run("seen"));
+    expect(next.bots[0]!.threadCounts).toEqual(COUNTS);
     expect(switchedBot({ ...announced, messages: [], threadCounts: COUNTS } as Bot, { ...announced, messages: [], tasks: list } as Bot).threadCounts).toBeUndefined();
+  });
+
+  it("a list that is read again keeps no run known before, which may have changed or gone meanwhile", () => {
+    const next = reducer(app([task("main"), working, run("other")], { threadId: "other" }), hydrate());
+    expect(ids(next)).toEqual(["main"]);
+    expect(next.bots[0]).toMatchObject({ threadId: "main", threadCounts: COUNTS });
+    expect(lacksRuns(next.bots[0]!)).toBe(true);
+  });
+
+  it("a list that is read again keeps the open run while the chat stays on it, and no other", () => {
+    const opened = app([task("main"), working, run("other")], { threadId: "other", switchingTo: "main" });
+    expect(ids(reducer(opened, hydrate({ preserveNavigation: true })))).toEqual(["main", "other"]);
+    const handedOver = app([task("main"), working, run("other", { openedBy: { botId: "chief" } as Task["openedBy"] })], { threadId: "other" });
+    const next = reducer(handedOver, hydrate());
+    expect(ids(next)).toEqual(["main", "other"]);
+    expect(next.bots[0]!.threadId).toBe("other");
   });
 
   it("still drops an ordinary conversation it lacks", () => {
@@ -177,6 +192,84 @@ describe("a run the list left out, asked for by id", () => {
   });
 });
 
+describe("the open run, once a list has left it out", () => {
+  const cut = (extra: Partial<BotAnnouncement> = {}) => sent([task("main")], { threadCounts: COUNTS, ...extra });
+  const setup = (id: string) => {
+    let state = app([task("main"), run(id, { approvalMode: "ask" })], { threadId: id, threadCounts: COUNTS });
+    const dispatch = (action: Action) => { state = reducer(state, action); };
+    const arrives = (bot: BotAnnouncement, tasksPartial = false) => {
+      dispatch({ type: "botPatched", bot, ...(tasksPartial ? { tasksPartial: true as const } : {}) });
+      recheckOpenRuns(dispatch, () => state, [bot]);
+    };
+    return { arrives, dispatch, state: () => state };
+  };
+  const paths = () => server.api.mock.calls.map(([path]) => path);
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("is asked for again and takes the model and approval level the whole bot was given", async () => {
+    const id = fresh(), { arrives, state } = setup(id), changed = { approvalMode: "full" as const, modelSelection: { instanceId: "other", model: "new" } };
+    server.api.mockResolvedValue({ thread: run(id, changed) });
+    arrives(cut(changed));
+    await vi.waitFor(() => expect(known(state(), id)).toMatchObject(changed));
+    expect(paths()).toEqual([`/api/bots/bot/threads/${id}`]);
+    expect(state().bots[0]).toMatchObject({ threadId: id, threadCounts: COUNTS });
+    arrives(sent([task("main"), run(id)], { threadCounts: COUNTS }));
+    expect(server.api, "a list that carries it says it all").toHaveBeenCalledTimes(1);
+  });
+
+  it("goes when the server no longer has it or no longer shows it, and the chat moves to the one the server has open", async () => {
+    const id = fresh(), { arrives, state } = setup(id);
+    server.api.mockImplementation(async (path: string) => {
+      if (path.includes("/threads/")) throw new ApiError("no such thread", 404);
+      return { bot: { ...sent([task("main")]), messages: [{ id: "m", at: 1, role: "bot", kind: "text", text: "Hi" }] } };
+    });
+    arrives(cut());
+    await vi.waitFor(() => expect(state().bots[0]!.threadId).toBe("main"));
+    expect(ids(state())).toEqual(["main"]);
+    expect(state().bots[0]!.messages.map((message) => message.id)).toEqual(["m"]);
+    expect(paths()).toEqual([`/api/bots/bot/threads/${id}`, "/api/bots/bot?messages=80"]);
+  });
+
+  it("keeps what a frame said of it while it was asked for", async () => {
+    const id = fresh(), { arrives, state } = setup(id);
+    let answer!: (value: unknown) => void;
+    server.api.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    arrives(cut());
+    arrives(sent([run(id, { title: "Newest" })]), true);
+    answer({ thread: run(id, { title: "Older" }) });
+    await settled();
+    expect(known(state(), id)!.title).toBe("Newest");
+  });
+
+  it("is asked for once more when the bot changed again meanwhile, and not after a failure", async () => {
+    const id = fresh(), { arrives, state } = setup(id);
+    let answer!: (value: unknown) => void;
+    server.api.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; })).mockResolvedValueOnce({ thread: run(id, { title: "Second" }) }).mockRejectedValueOnce(new ApiError("busy", 503));
+    arrives(cut());
+    arrives(cut());
+    arrives(cut());
+    expect(server.api).toHaveBeenCalledTimes(1);
+    answer({ thread: run(id, { title: "First" }) });
+    await vi.waitFor(() => expect(known(state(), id)!.title).toBe("Second"));
+    expect(server.api).toHaveBeenCalledTimes(2);
+    arrives(cut());
+    await settled();
+    expect(server.api).toHaveBeenCalledTimes(3);
+    expect(known(state(), id)!.title).toBe("Second");
+  });
+
+  it("is not asked for when it was deleted, is an ordinary chat, or the server leaves nothing out", async () => {
+    const id = fresh(), { arrives } = setup(id);
+    noteDeleted("bot", [id]);
+    arrives(cut());
+    const ordinary = app([task("main"), task("chat")], { threadId: "chat" });
+    recheckOpenRuns(vi.fn(), () => ordinary, [cut()]);
+    recheckOpenRuns(vi.fn(), () => app([run("open")], { threadId: "open" }), [sent([task("main")])]);
+    await settled();
+    expect(server.api).not.toHaveBeenCalled();
+  });
+});
+
 describe("what draws a run", () => {
   let container: HTMLDivElement, root: Root, current: AppState;
   let actions: Action[];
@@ -228,5 +321,17 @@ describe("what draws a run", () => {
     await act(async () => { confirm.click(); });
     const body = server.api.mock.calls.find(([path]) => path === "/api/bots/bot/tasks/delete")?.[1]?.body;
     expect(JSON.parse(body).threadIds.sort()).toEqual(["main", id].sort());
+  });
+
+  it("deleting the closed ones when none of the finished runs is closed says that nothing went, and asks nothing", async () => {
+    const id = fresh();
+    server.api.mockResolvedValue({ bot: { ...announced, tasks: [task("main"), run(id)] } });
+    let ask!: (botId: string, scope: "closed") => void;
+    function Menu() { const all = useDeleteAllThreads(); ask = all.ask; return all.dialog; }
+    await draw(app([task("main")], { threadCounts: COUNTS }), createElement(Menu));
+    await act(async () => { ask("bot", "closed"); });
+    expect(actions.filter((action) => action.type === "notice")).toEqual([{ type: "notice", notice: { kind: "note", botName: null, text: "Deleted: 0." } }]);
+    expect(document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')).toBeNull();
+    expect(server.api.mock.calls.map(([path]) => path)).toEqual(["/api/bots/bot?messages=0"]);
   });
 });

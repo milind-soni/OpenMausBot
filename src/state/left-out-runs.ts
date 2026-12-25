@@ -7,7 +7,7 @@
 // sends every conversation, and then nothing here does anything.
 import { api, ApiError } from "./api";
 import { everyRunHeld, leavesRunsOut, listArrived } from "./held-runs";
-import type { Action, AppState, Bot, Task } from "./store";
+import type { Action, AppState, Bot, BotAnnouncement, Task } from "./store";
 
 type Dispatch = (action: Action) => void;
 type Listed = Pick<Bot, "tasks" | "threadCounts">;
@@ -35,6 +35,12 @@ function withRuns<T extends Listed>(known: Pick<Bot, "tasks"> | undefined, bot: 
   const sent = new Set(tasks.map((task) => task.threadId));
   const kept = known.tasks.filter((task) => task.routineRunId && !sent.has(task.threadId));
   return kept.length ? { ...bot, tasks: [...tasks, ...kept.map(finished)] } : bot;
+}
+
+/** What a list that is read again keeps of the runs known here: only the open one, when the chat stays on it. The others
+ * may have changed or gone while nothing was heard, and are asked for again where something names them. */
+export function openRunOf(known: Bot | undefined, stays: boolean): Pick<Bot, "tasks"> | undefined {
+  return known && { tasks: known.tasks?.filter((task) => task.threadId === known.threadId && (stays || task.openedBy?.botId)) };
 }
 
 /** Conversations the server deleted. The bot's own frame follows and moves the chat off one that was open. */
@@ -108,6 +114,47 @@ export function loadThread(dispatch: Dispatch, botId: string, threadId: string):
 /** The server said these are gone: they are not asked for again. */
 export function noteDeleted(botId: string, threadIds: readonly string[]): void {
   for (const threadId of threadIds) asked.set(`${botId}/${threadId}`, "none");
+}
+
+/** The open runs being asked for again. `sent`: a frame carried it meanwhile, which is newer than the answer. */
+const rechecks = new Map<string, { sent: boolean; again: boolean }>();
+const OPENED_MESSAGES = 80;
+
+/** Call with the bots of a list or a frame, once it is applied. A finished run that is open here is kept though the
+ * list leaves it out, and the bot may have changed for all its conversations, or this one may have gone: it is asked
+ * for again, and one that is gone is left for the chat the server has open. */
+export function recheckOpenRuns(dispatch: Dispatch, state: () => AppState, sent: readonly BotAnnouncement[]): void {
+  for (const bot of sent) {
+    const listed = new Set(bot.tasks?.map((task) => task.threadId));
+    for (const [key, check] of rechecks) if (key.startsWith(`${bot.id}/`) && listed.has(key.slice(bot.id.length + 1))) check.sent = true;
+    const known = state().bots.find((candidate) => candidate.id === bot.id);
+    if (!bot.tasks || !leavesRunsOut(bot) || !known || listed.has(known.threadId) || !holdsOpenRun(known)) continue;
+    const key = `${bot.id}/${known.threadId}`, open = rechecks.get(key);
+    if (asked.get(key) === "none") continue;
+    if (open) open.again = true; else void recheck(dispatch, state, bot.id, known.threadId);
+  }
+}
+
+const holdsOpenRun = (bot: Bot): boolean => bot.tasks?.some((task) => task.threadId === bot.threadId && task.routineRunId) === true;
+
+async function recheck(dispatch: Dispatch, state: () => AppState, botId: string, threadId: string): Promise<void> {
+  const key = `${botId}/${threadId}`, path = `/api/bots/${encodeURIComponent(botId)}`, check = { sent: false, again: false };
+  const known = () => state().bots.find((bot) => bot.id === botId);
+  rechecks.set(key, check);
+  try {
+    const { thread } = await api<{ thread: Task }>(`${path}/threads/${encodeURIComponent(threadId)}`);
+    const bot = known();
+    if (bot && holds(bot, threadId) && !check.sent) dispatch({ type: "botPatched", bot: { ...bot, tasks: [thread] }, tasksPartial: true });
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 410)) return;
+    noteDeleted(botId, [threadId]);
+    dispatch({ type: "threadsDeleted", botId, threadIds: [threadId] });
+    if (known()?.threadId !== threadId) return;
+    await api<{ bot: BotAnnouncement }>(`${path}?messages=${OPENED_MESSAGES}`).then(({ bot }) => dispatch({ type: "botPatched", bot }), () => {});
+  } finally {
+    rechecks.delete(key);
+    if (check.again && known()?.threadId === threadId && asked.get(key) !== "none") void recheck(dispatch, state, botId, threadId);
+  }
 }
 
 /** Runs `then` once this conversation is held, or known not to be there: at once when there is nothing to ask. For a
