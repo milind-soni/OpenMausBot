@@ -3,6 +3,7 @@
   "pages": [
     "model-providers",
     "grok-build",
+    "github-copilot",
     "antigravity",
     "usage"
   ]

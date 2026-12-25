@@ -139,6 +139,9 @@ This switch covers MausBot's own analytics. An engine you connect may send telem
 runs Cursor's `@cursor/sdk`, which sends basic usage events to Cursor with your Grok Build key: a run started and finished, how long it took to answer, the engine's start, errors, and a pull request
 opened from a run, with the SDK version and your operating system. It also checks Cursor's feature flags (Statsig).
 
+The GitHub Copilot engine runs GitHub's Copilot CLI, which sends usage events to GitHub under your account and your
+company's rules. MausBot tells GitHub its name and version, with those events and with each request to Copilot.
+
 Claude Code's own telemetry and error reporting are governed by Claude Code's settings, not by MausBot's switch: Claude
 Code's variable for them also turns off its feature flags, which some of its features need, MCP ones among them.
 Codex has no variable for its analytics; its own configuration turns them off.
