@@ -1,6 +1,6 @@
 // Not atomic: a refused step stops the run, says what was already done, and exits 1; running it again carries on.
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, resolve } from "node:path";
 
 import { stringify as stringifyYaml } from "yaml";
@@ -480,15 +480,23 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
     if (bot.browser === false || bot.browserProfile) entry.browser = { enabled: bot.browser !== false, ...(bot.browserProfile ? { profile: bot.browserProfile } : {}) };
     if (!everyTool(bot.toolScope)) entry.tools = bot.toolScope;
     const listing: Rec[] = (await client.json<Rec>(`/api/bots/${enc(bot.id)}/skills`)).skills ?? [];
-    if (listing.length) entry.skills = [];
+    const exportedSkills: Rec[] = [];
     for (const skill of listing) {
-      const text = clean(String((await client.json<Rec>(`/api/bots/${enc(bot.id)}/skills/${enc(skill.name)}`)).text ?? ""), `bot "${bot.name}" skill ${skill.name}`);
+      let text: string;
+      try {
+        text = clean(String((await client.json<Rec>(`/api/bots/${enc(bot.id)}/skills/${enc(skill.name)}`)).text ?? ""), `bot "${bot.name}" skill ${skill.name}`);
+      } catch (error) {
+        if ((error as { status?: unknown } | null)?.status !== 404) throw error;
+        skipped.push(`skill "${skill.name}" for "${bot.name}": its details returned 404, so it is not exported in a team file`);
+        continue;
+      }
       const relativePath = skillFilePath(skillDirs[index]!, skill.name);
       mkdirSync(dirname(join(dir, relativePath)), { recursive: true });
       writeFileSync(join(dir, relativePath), text);
-      entry.skills.push({ file: relativePath, ...(skill.enabled ? {} : { enabled: false }) });
+      exportedSkills.push({ file: relativePath, ...(skill.enabled ? {} : { enabled: false }) });
       skills += 1;
     }
+    if (exportedSkills.length) entry.skills = exportedSkills;
     botEntries.push(entry);
   }
   const byId = new Map((fleet.bots ?? []).map((bot: Rec) => [bot.id, bot.name]));
@@ -514,14 +522,39 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const document = { version: 1, ...(Object.keys(engines).length ? { engines } : {}), ...(teamEntries.length ? { teams: teamEntries } : {}),
     bots: botEntries, ...(roomEntries.length ? { rooms: roomEntries } : {}), ...(routineEntries.length ? { routines: routineEntries } : {}) };
   if (!botEntries.length) throw new HeadlessError("no bots to export", EXIT.failed);
+  const filePath = resolve(out);
+  const manifestPath = `${filePath}.manifest.json`;
+  const status = skipped.length ? "partial" : "complete";
   const serialized = /\.json$/i.test(out)
     ? `${JSON.stringify(document, null, 2)}\n`
     : `# Written by openmausbot team export on ${new Date().toISOString().slice(0, 10)}.\n# Engine keys are placeholders (SET_ME): set them before applying this elsewhere.\n${stringifyYaml(document, { lineWidth: 0 })}`;
-  writeFileSync(resolve(out), serialized);
+  const manifestBody = `${JSON.stringify({ version: 1, status, skipped }, null, 2)}\n`;
+  const tmpSuffix = `.tmp-${process.pid}-${Date.now()}`;
+  const teamTmp = `${filePath}${tmpSuffix}`;
+  const manifestTmp = `${manifestPath}${tmpSuffix}`;
+  for (const target of [filePath, manifestPath]) {
+    try {
+      accessSync(target, constants.W_OK);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  try {
+    writeFileSync(teamTmp, serialized);
+    writeFileSync(manifestTmp, manifestBody);
+    // Replace the manifest first so an old "complete" status never survives a failed backup update.
+    renameSync(manifestTmp, manifestPath);
+    renameSync(teamTmp, filePath);
+  } catch (error) {
+    rmSync(teamTmp, { force: true });
+    rmSync(manifestTmp, { force: true });
+    throw error;
+  }
   return {
-    result: { ok: true, file: resolve(out), teams: teamEntries.length, bots: botEntries.length, rooms: roomEntries.length, routines: routineEntries.length, skills, engines: Object.keys(engines), skipped, redacted },
+    result: { ok: true, file: filePath, manifest: manifestPath, status, teams: teamEntries.length, bots: botEntries.length, rooms: roomEntries.length, routines: routineEntries.length, skills, engines: Object.keys(engines), skipped, redacted },
     exitCode: EXIT.done,
     human: [`Wrote ${out}: ${teamEntries.length} teams, ${botEntries.length} bots, ${roomEntries.length} rooms, ${skills} skills${routineEntries.length ? `, ${routineEntries.length} routines` : ""}.`,
+      `Manifest: ${manifestPath} (${status}).`,
       ...(Object.keys(engines).length ? ["Engine keys are placeholders (SET_ME): set them before applying it elsewhere."] : []),
       ...(redacted.length ? [`A secret was taken out of: ${redacted.join(", ")} (apply leaves those as they are).`] : []),
       ...skipped.map((line) => `not exported: ${line}`)],
