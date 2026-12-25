@@ -11,7 +11,7 @@ import { optionCardsForTools } from "./message-db.ts";
 import { buildNotification, type Notification } from "./notify.ts";
 import type { BotRecord, Store } from "./store.ts";
 import type { CardAnswerer } from "../shared/wire.ts";
-import { turnWaitedOnPerson } from "./waiting-on-person.ts";
+import { turnRequestSettled, turnWaitsOnPerson, type TurnWaitStore } from "./waiting-on-person.ts";
 import {
   ASK_FOR_COMPUTER_TOOL, cleanAskWhy, COMPUTER_ASK_TOOL, computerAskHeadline, computerAskReasonLine, computerAskText, needsTheApp, turnsOnFromHere,
   type ComputerAskCard, type ComputerAskReason, type ComputerAskState, type ComputerDevice, type ComputerNeed,
@@ -58,7 +58,7 @@ export interface OnlineComputer { id: string; name: string; platform?: LentPlatf
 export type Answerer = CardAnswerer;
 
 export interface ComputerAsksDeps {
-  store: Pick<Store, "appendMessage" | "patchMessage" | "messagesFor" | "projectBotForTask" | "setTaskActivity" | "groupByThread">;
+  store: TurnWaitStore & Pick<Store, "appendMessage" | "patchMessage" | "groupByThread">;
   notify?: (notification: Notification | null) => void;
   online(): OnlineComputer[];
   /** Computers lent before, newest first. */
@@ -94,7 +94,8 @@ interface Ask {
   id: string; threadId: string; botId: string; botName: string; messageId: string; requestMessageId?: string;
   need: ComputerNeed; why?: string; reason: ComputerAskReason; device: ComputerDevice; state: ComputerAskState;
   turnOn: number; createdAt: number; settledAt?: number; deadline?: ReturnType<typeof setTimeout>;
-  waiters: Set<(outcome: Outcome) => void>;
+  /** Each call that waits, and the bot that made it. */
+  waiters: Map<(outcome: Outcome) => void, string>;
 }
 
 export type AskReply =
@@ -151,7 +152,7 @@ export class ComputerAsks {
     if (met) return { state: "ready", computerId: met.id, device: this.device() };
     const open = [...this.asks.values()].find((ask) => ask.threadId === input.threadId && ask.need === input.need && OPEN.has(ask.state));
     if (open?.state === "failed") return { state: "failed", device: open.device, reason: open.reason };
-    if (open) return this.waitFor(open, waitMs);
+    if (open) return this.waitFor(open, input.bot.id, waitMs);
     const refused = [...this.asks.values()].find((ask) => ask.threadId === input.threadId && ask.need === input.need && ask.botId === input.bot.id &&
       ask.state === "declined" && this.now() - (ask.settledAt ?? 0) < NOT_NOW_MS);
     if (refused) return { state: "declined", device: refused.device, reason: refused.reason };
@@ -166,7 +167,7 @@ export class ComputerAsks {
     if (!turnsOnFromHere(reason) && !needsTheApp(reason)) return { state: reason === "starting" ? "waiting" : "unavailable", device: this.device(), reason };
     if ([...this.asks.values()].filter((ask) => OPEN.has(ask.state)).length >= OPEN_LIMIT) return { state: "unavailable", device: this.device(), reason };
     const ask = this.raise(input, reason);
-    return this.waitFor(ask, Math.max(1_000, waitMs - (this.now() - started)));
+    return this.waitFor(ask, input.bot.id, Math.max(1_000, waitMs - (this.now() - started)));
   }
 
   /** A tap on the card. True when it was one of these. */
@@ -243,12 +244,10 @@ export class ComputerAsks {
     const ask: Ask = {
       id, threadId: input.threadId, botId: input.bot.id, botName: input.bot.name, messageId: message.id,
       ...(input.requestMessageId && !room ? { requestMessageId: input.requestMessageId } : {}),
-      need: input.need, ...(why ? { why } : {}), reason, device, state: "asking", turnOn: 0, createdAt: this.now(), waiters: new Set(),
+      need: input.need, ...(why ? { why } : {}), reason, device, state: "asking", turnOn: 0, createdAt: this.now(), waiters: new Map(),
     };
     this.asks.set(id, ask);
     this.tick();
-    const task = store.projectBotForTask(input.bot.id, input.threadId);
-    if (task?.busy) store.setTaskActivity(input.bot.id, input.threadId, "waiting-on-you");
     this.deps.notify?.(buildNotification("approval", input.bot, input.threadId, cardWords(view, input.bot.name).title, {
       avatarUrl: input.bot.avatarUrl, ...(room && !room.dm ? { group: { id: room.id, name: room.name } } : {}),
     }));
@@ -256,7 +255,8 @@ export class ComputerAsks {
     return ask;
   }
 
-  private waitFor(ask: Ask, waitMs: number): Promise<AskReply> {
+  /** The bot's turn waits on the person for as long as its call does: once that ends, answered or not, it goes on. */
+  private waitFor(ask: Ask, botId: string, waitMs: number): Promise<AskReply> {
     const reply = (outcome: Outcome | "waiting"): AskReply => {
       if (outcome === "ready") {
         const met = this.met(ask.need);
@@ -268,9 +268,15 @@ export class ComputerAsks {
     };
     if (ask.state === "on") return Promise.resolve(reply("ready"));
     return new Promise((resolve) => {
-      const done = (outcome: Outcome | "waiting") => { this.clearTimer(timer); ask.waiters.delete(done); resolve(reply(outcome)); };
+      const done = (outcome: Outcome | "waiting") => {
+        this.clearTimer(timer);
+        ask.waiters.delete(done);
+        if (![...ask.waiters.values()].includes(botId)) turnRequestSettled(this.deps.store, botId, ask.threadId, ask.id);
+        resolve(reply(outcome));
+      };
       const timer = this.setTimer(() => done("waiting"), waitMs);
-      ask.waiters.add(done);
+      ask.waiters.set(done, botId);
+      turnWaitsOnPerson(this.deps.store, botId, ask.threadId, ask.id);
     });
   }
 
@@ -306,7 +312,7 @@ export class ComputerAsks {
     if (ask.deadline) { this.clearTimer(ask.deadline); ask.deadline = undefined; }
     ask.state = "failed";
     this.patch(ask, { answered: undefined, answeredBy: undefined });
-    for (const waiter of ask.waiters) waiter("failed");
+    for (const waiter of ask.waiters.keys()) waiter("failed");
     this.bump();
   }
 
@@ -335,8 +341,7 @@ export class ComputerAsks {
     ask.settledAt = this.now();
     // Nobody tapped when the app there came back by itself: the harness settled it, in nobody's words.
     this.patch(ask, tapped ? { answered: "allow" } : { answered: "allow", dismissed: true });
-    this.idle(ask);
-    const waiting = [...ask.waiters];
+    const waiting = [...ask.waiters.keys()];
     for (const waiter of waiting) waiter("ready");
     if (!waiting.length && ask.requestMessageId) this.carryOn(ask, this.now());
   }
@@ -356,14 +361,8 @@ export class ComputerAsks {
     ask.state = state;
     ask.settledAt = this.now();
     this.patch(ask, state === "ended" ? { answered: "deny", dismissed: true } : { answered: "deny", ...(answerer ? { answeredBy: answerer } : {}) });
-    this.idle(ask);
-    for (const waiter of ask.waiters) waiter(state);
+    for (const waiter of ask.waiters.keys()) waiter(state);
     this.bump();
-  }
-
-  private idle(ask: Ask): void {
-    const task = this.deps.store.projectBotForTask(ask.botId, ask.threadId);
-    if (turnWaitedOnPerson(task)) this.deps.store.setTaskActivity(task.id, ask.threadId, "working");
   }
 
   private patch(ask: Ask, fields: { answered?: string; answeredBy?: Answerer; dismissed?: boolean }): void {

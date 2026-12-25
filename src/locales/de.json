@@ -4241,7 +4241,7 @@
   "settings.search.otherPlaces": "An deinen anderen Orten",
   "settings.search.showHelper": "Den Helfer in der Seitenleiste zeigen",
   "settings.search.talk": "Sprechkürzel",
-  "settings.search.wakeAutomations": "Diesen Computer für geplante Automatisierungen wach halten",
+  "settings.search.wakeAutomations": "Diesen Computer wach halten, während Bots arbeiten, und für geplante Automatisierungen",
   "settings.vault.intro": "Passwörter und Anmeldungen, die deine Bots nutzen können.",
   "sidebar.menu.helpShort": "Hilfe",
   "sidebar.menu.phoneDevices.notSetUp": "Nicht eingerichtet · {place}",

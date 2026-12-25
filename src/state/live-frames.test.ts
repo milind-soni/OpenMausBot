@@ -69,7 +69,7 @@ afterAll(() => {
 describe("live frames the store does not keep", () => {
   it("come from the app's one stream", () => {
     expect(seen.bots.map((candidate) => candidate.id)).toEqual(["bot"]);
-    expect(FixtureEventSource.opened.map((source) => source.url)).toEqual(["/api/events?screens=off&window=1&frames=thread"]);
+    expect(FixtureEventSource.opened.map((source) => source.url)).toEqual(["/api/events?screens=off&window=1&frames=thread&replay=merged"]);
   });
 
   it("hand a screen frame to its listener without touching app state", async () => {
@@ -157,5 +157,16 @@ describe("live frames the store does not keep", () => {
     await send({ kind: "bot", bot } as ServerFrame);
     onRuntimeEvent.mockRestore();
     completeBotText.mockRestore();
+  });
+
+  // Another device deleted the open conversation while the bot's own open one was another: the frame has no messages.
+  it("read the messages of the conversation the open chat moves to when its own was deleted elsewhere", async () => {
+    answers["/api/threads/kept/messages?limit=80"] = { messages: [{ id: "m", at: 1, role: "bot", kind: "text", text: "Hi", parentId: null }], hasMore: false, activeLeafId: "m" };
+    await send({ kind: "bot", bot: { ...bot, threadId: "kept", tasks: [{ ...bot.tasks![0]!, threadId: "kept" }] } } as ServerFrame);
+    expect(seen.bots[0]).toMatchObject({ threadId: "kept", messages: [], awaitingThreadSnapshot: true });
+    await vi.waitFor(() => expect(seen.bots[0]!.messages.map((message) => message.id)).toEqual(["m"]));
+    expect(seen.bots[0]!.awaitingThreadSnapshot).toBe(false);
+    await send({ kind: "bot", bot: { ...bot, messages: [] } } as unknown as ServerFrame);
+    expect(seen.bots[0]!.threadId).toBe("thread");
   });
 });

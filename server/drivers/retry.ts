@@ -59,7 +59,7 @@ export const USAGE_LIMIT = /\busage limit\b|\breached your (?:specified )?(?:API
  * data: {service: "session", errorName: "provider.no-route"}}`. */
 export const MODEL_NO_ROUTE = /\bunsupported package for\b|\bprovider\.no-route\b/i;
 /** The same failure in the plain words a person is shown, which stay as final as the raw ones. */
-const MODEL_NO_ROUTE_PLAIN = /\bcan't use (?:the|this bot's) model\b/i;
+const MODEL_NO_ROUTE_PLAIN = /\bcan't use (?:the|this bot's) model\b|\bhas shut down the model\b/i;
 
 const STATUS_404 = /\b404\b/;
 const TRANSIENT_ENTITY_NOT_FOUND_PHRASE = /\brequested entity was not found\b/i;
@@ -92,6 +92,7 @@ const TERMINAL_PATTERNS: Array<{ pattern: RegExp; followedBy?: RegExp; reason: T
   { pattern: MODEL_NO_ROUTE, reason: "unknown_model" },
   { pattern: MODEL_NO_ROUTE_PLAIN, reason: "unknown_model" },
   { pattern: /\bHTTP 400\b/i, followedBy: /\bno models? loaded\b/i, reason: "unknown_model" },
+  { pattern: /\bHTTP 40[04]\b/i, followedBy: /\bmodel_not_found\b/i, reason: "unknown_model" },
   { pattern: INVALID_ENCRYPTED_CONTENT, reason: "invalid_request" },
   { pattern: /\b400\b|\b422\b|\binvalid request\b|\binvalid_request_error\b|\bmalformed\b/i, reason: "invalid_request" },
   { pattern: STATUS_404, reason: "not_found" },
