@@ -183,6 +183,28 @@ it("shows a stored Claude login the chat refused as signed out, and Sign in repl
   expect(await server.control("wait", "--bot", bot.id, "--timeout", "30")).toMatchObject({ status: "settled" });
 }, 90_000);
 
+it("shows a refused Claude login as signed in once `claude auth login` outside the app replaces it, for the same address", async () => {
+  const home = freshHome();
+  const folder = join(home, ".claude"), refused = join(home, "refused");
+  mkdirSync(folder, { recursive: true });
+  const store = (accessToken: string) => writeFileSync(join(folder, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken } }));
+  store("fixture-stale");
+  writeFileSync(join(folder, "fake-auth.json"), JSON.stringify({ email: "same@example.test" }));
+  writeFileSync(refused, "");
+  const server = await boot(home, { FAKE_CLAUDE_AUTH: "file", FAKE_CLAUDE_SIGNED_OUT_FILE: refused });
+  const status = async () => claudeStatus(await server.call("GET", "/api/instances?fresh=1"));
+  expect(await status()).toMatchObject({ authenticated: true });
+  const { bot } = await server.control("new-bot", "--name", "Outside login fixture");
+  await server.control("send", "--bot", bot.id, "--text", "hello");
+  await server.control("wait", "--bot", bot.id, "--timeout", "30");
+  await expect.poll(status, { timeout: 10_000 }).toMatchObject({ authenticated: false });
+  expect(await status(), "the refused login stays signed out").toMatchObject({ authenticated: false });
+
+  rmSync(refused);
+  store("fixture-fresh");
+  expect(await status()).toMatchObject({ authenticated: true, account: { email: "same@example.test" } });
+}, 90_000);
+
 it("hides and shows a provider without reloading its engine, and a read after a global invalidation still probes each engine once", async () => {
   const home = freshHome({ claude2: { driver: "claudeAgent", displayName: "Second fixture", config: { cli: FAKE_CLI } } });
   const probes = join(home, "probes.log");

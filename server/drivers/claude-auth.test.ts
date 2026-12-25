@@ -1,4 +1,7 @@
 // These tests inject the CLI runner, so they never read or change the developer's real credentials.
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { claudeAuthStatus, claudeLogins, claudeRefusedLogin, claudeSignedIn } from "./claude-auth-status.ts";
@@ -60,6 +63,41 @@ describe("claudeRefusedLogin", () => {
     expect(forHome("a").stands(signedIn, undefined, env, true)).toBe(true);
     expect(login.standsAfterTerminal({ ...signedIn, signInEndsAt: "2027-01-01" }, env, true)).toBe(true);
     expect(login.standsAfterTerminal({ authenticated: true, account: { email: "new@example.com" } }, env, true)).toBe(false);
+  });
+
+  it("reads the first login after a sign-out as new, though a turn was refused in between", () => {
+    const login = claudeRefusedLogin();
+    login.stands(signedIn, undefined, env, true);
+    login.stands({ authenticated: false }, undefined, env, true);
+    login.refuse();
+    expect(login.stands(signedIn, undefined, env, true)).toBe(false);
+    login.refuse();
+    expect(login.stands(signedIn, undefined, env, true), "this login was refused itself").toBe(true);
+  });
+
+  it("knows a new or refreshed login by the CLI's stored one, with the same address and no end date", () => {
+    const folder = mkdtempSync(join(tmpdir(), "omb-refused-login-"));
+    const home = { CLAUDE_CONFIG_DIR: folder }, file = join(folder, ".credentials.json");
+    const store = (accessToken: string, expiresAt = 1) => writeFileSync(file, JSON.stringify({ claudeAiOauth: { accessToken, refreshToken: "fixture-refresh", expiresAt } }));
+    try {
+      const login = claudeRefusedLogin();
+      store("fixture-old");
+      expect(login.stands(signedIn, undefined, home, true)).toBe(false);
+      login.refuse();
+      store("fixture-old", 2);
+      expect(login.stands(signedIn, undefined, home, true), "the refused login, written again").toBe(true);
+      store("fixture-new");
+      expect(login.stands(signedIn, undefined, home, true)).toBe(false);
+      store("fixture-refreshed-before-the-refusal");
+      login.refuse();
+      expect(login.stands(signedIn, undefined, home, true), "refreshed since the last read, then refused").toBe(true);
+      rmSync(file);
+      login.refuse();
+      store("fixture-newest");
+      expect(login.stands(signedIn, undefined, home, true), "signed out and in again with no status read between").toBe(false);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it("never marks a login that signing in again cannot fix", () => {
