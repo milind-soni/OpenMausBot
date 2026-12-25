@@ -27,6 +27,9 @@ const press = (button: Element | null | undefined) => act(async () => (button as
 const named = (within: ParentNode | null) => [...within?.querySelectorAll("button") ?? []].map((button) => button.getAttribute("aria-label") ?? button.textContent);
 const sheet = () => document.querySelector("[data-archived-bots]");
 const question = () => document.querySelector('[role="alertdialog"]');
+const show = (...bots: Bot[]) => act(async () => root.render(createElement(BotEditorStore, {
+  value: { state: { ...initialState, bots } as AppState, dispatch: store.dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} }, children: createElement(TeamSheets),
+})));
 const openArchived = async (admin: boolean) => {
   await act(async () => setTeamPeople({ admin, people: [], me: { email: "bob@acme.test", name: "Bob", role: admin ? "admin" : "member" }, needsYou: [] }));
   await act(async () => { openTeamSheet({ kind: "archived" }); await vi.dynamicImportSettled(); });
@@ -38,13 +41,10 @@ beforeEach(async () => {
   store.dispatch.mockReset();
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  const state = { ...initialState, bots: [
+  await show(
     bot("triage"), bot("old", { hidden: true, title: "Screens applicants", yourAccess: "edit", createdBy: "ada@acme.test" }),
     bot("desk", { hidden: true, yourAccess: "chat", createdBy: "ada@acme.test" }), bot("moved", { hidden: true, movedTo: "cloud" as never }),
-  ] } as AppState;
-  await act(async () => root.render(createElement(BotEditorStore, {
-    value: { state, dispatch: store.dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} }, children: createElement(TeamSheets),
-  })));
+  );
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -77,6 +77,8 @@ it("lists the archived bots with Restore on the row and Delete in its menu, for 
   await press(sheet()!.querySelector('[aria-label="Restore: old"]'));
   expect(store.api.mock.calls).toEqual([["/api/bots/old", { method: "PATCH", body: JSON.stringify({ hidden: false }) }]]);
   expect(sheet()).not.toBeNull();
+  await show(bot("triage"), bot("old"));
+  expect(sheet(), "nothing is left to bring back").toBeNull();
 });
 
 it("asks before an archived bot goes for good, and keeps the question with what went wrong", async () => {
@@ -107,4 +109,11 @@ it("offers to undo an archive, and puts the bot back", async () => {
   await act(async () => notice.querySelector("button")!.click());
   expect(store.api).toHaveBeenCalledWith("/api/bots/old", { method: "PATCH", body: JSON.stringify({ hidden: false }) });
   expect(document.querySelector('[role="status"]')?.textContent).toContain("old");
+});
+
+it("says in the note that a bot did not come back, and never the browser's words", async () => {
+  store.api.mockRejectedValue(new TypeError("Failed to fetch"));
+  await act(async () => announceArchiveNotice({ error: false, text: "old archived", restoreBot: { id: "old", name: "old" } }));
+  await press(document.querySelector('[role="status"] button'));
+  expect(document.querySelector('[role="status"]')!.textContent).toBe("That didn't work. Try again.");
 });
