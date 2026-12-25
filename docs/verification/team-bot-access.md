@@ -137,7 +137,5 @@ first test and through the real move in `server/team-move.e2e.test.ts`.
 
 - No real Admin, phone, Slack worker or model was involved: the Admin's pairing is signed by the fixture, a relayed
   message is the guarded route called on loopback, and the engine is the synthetic CLI.
-- A routine a member wrote keeps its schedule when their level drops; its runs are the bot's (team-cloud.md "What a bot
-  keeps per bot").
 - A reply to a line in a person's inbox goes back to the bot that asked even if they can only view it: the bot asked
   them.

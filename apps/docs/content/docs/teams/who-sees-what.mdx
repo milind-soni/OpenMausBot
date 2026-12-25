@@ -14,7 +14,7 @@ What you say to a bot in your own conversation is private, from admins and the O
 | Conversations you start with a bot | No | No |
 | Your own MausBot | No | No |
 | A message to a teammate | Only that person | No |
-| A bot’s **Shared chat** | Everyone who can use the bot | Yes |
+| A bot’s **Shared chat** | Everyone the bot is shared with, also people who can only view it | Yes |
 | A group chat | Everyone, or [the people its bots are shared with](/docs/teams/work#start-a-group-chat) | Yes |
 | A bot you haven’t shared | No | They see that it exists, and can change it and read its **Main conversation**, if it has one |
 
@@ -44,7 +44,7 @@ Private conversations count toward the team’s [spending](/docs/teams/admin#wat
 
 ## Share a private conversation
 
-Click the bot’s name and choose **Share conversation**. Pick one teammate, or everyone who can use the bot. They can then read all of it, files included, and write in it. Only you can share it. Beside the bot’s name it says who else reads it, such as “Shared with Priya”.
+Click the bot’s name and choose **Share conversation**. Pick one teammate, or everyone the bot is shared with. They can then read all of it, files included. Whoever can use the bot can also write in it. Only you can share it. Beside the bot’s name it says who else reads it, such as “Shared with Priya”.
 
 <Callout type="warn">A shared conversation can’t be made private again.</Callout>
 
@@ -54,6 +54,7 @@ Their private conversations, their own MausBot, the notes about them and their k
 
 ## Limits
 
+- If you ask a bot in its shared chat to tell you when something happens, the answer opens a conversation that everyone the bot is shared with can read. Asked in a conversation only you can read, or one you shared with a single teammate, it stays there.
 - Skills a bot saves and tables it loads in **Data** belong to the bot. Everyone who can use it gets them, even if you asked in a private conversation.
 - Messages between two people are private in the app, but not end-to-end encrypted.
 - The AI a bot runs on reads what you write to that bot. [Privacy and security](/docs/security) says who else can.

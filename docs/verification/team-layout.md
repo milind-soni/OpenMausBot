@@ -31,7 +31,8 @@ pnpm exec vitest run scripts/testing/new-bot-audience.e2e.test.ts scripts/testin
   server/cloud-team-bot-greeting.e2e.test.ts server/cloud-team-member-rules.e2e.test.ts \
   server/cloud-team-new-chat-private.e2e.test.ts server/cloud-team-bot-access.e2e.test.ts \
   server/cloud-team-inbox.e2e.test.ts server/cloud-team-connections.e2e.test.ts \
-  server/cloud-team-own-servers.e2e.test.ts server/cloud-team-group-maker.e2e.test.ts
+  server/cloud-team-own-servers.e2e.test.ts server/cloud-team-group-maker.e2e.test.ts \
+  server/cloud-team-asking-rights.e2e.test.ts
 ```
 
 | Test | What it holds |
@@ -46,6 +47,7 @@ pnpm exec vitest run scripts/testing/new-bot-audience.e2e.test.ts scripts/testin
 | `cloud-team-connections` | whose account an app uses: the team's or each person's |
 | `cloud-team-own-servers` | the same for an MCP server somebody signs in to |
 | `cloud-team-group-maker` | what the person who made a group chat may change, and that nobody else but an Admin can |
+| `cloud-team-asking-rights` | asking a bot changes no more than doing it yourself, and access taken away stops what they automated |
 
 For a change to the server, `pnpm exec vitest run server/cloud-team-` runs every Team Cloud test. It is slow.
 
@@ -98,15 +100,24 @@ answer with the synthetic Claude CLI's fixed words, so this shows the screens, n
    appears on her page. Take her out: it leaves her list.
 4. **Private.** Make a *Personal assistant* as Rui. The control says *Private*. Olive's Team page lists it; Olive's
    and Marta's lists don't.
-5. **The bot's name.** Start two more conversations. Both are in the menu; right-click renames and deletes them. *Share conversation* there shares the one on screen, with one person or everybody who can use the bot. *Bot
+5. **The bot's name.** Start two more conversations. Both are in the menu; right-click renames and deletes them.
+   *Share conversation* there shares the one on screen, with one person or everybody the bot is shared with. *Bot
    settings* shows Rui no *Apps*, *Computer* or *Approvals*, and shows them to Ada.
 6. **Rules.** As Olive turn off each rule on the Team page. Marta's *New bot*, the *Everyone* row in Rui's Share sheet
    and *Add* on Marta's Apps page follow. Olive keeps all three.
-7. **People.** Marta finds Rui with *Search* and writes to him. He gets a row. A group chat's bot stays quiet until
-   somebody calls it with @.
-8. **Off and on.** Olive turns off *Simple team layout*, and every open page changes. Turning on *Advanced mode*
-   changes only the page it was turned on in.
-9. At 390 px, in light and dark, nothing is cut off and every control can be reached.
+7. **People.** Marta finds Rui with *Search* and writes to him. He gets a row with a blue dot, and it moves up. In a
+   group chat a bot stays quiet until somebody calls it with @, and its answer comes under the message.
+8. **Work.** As Marta give Rui work. A card waits in his MausBot's chat. *Accept* opens the field to hand it in, and
+   the work stays under *Waiting for you* until he does.
+9. **Pausing.** As Rui put a *Teammate* in a group chat. As Ada open that bot's chat, click its name, and pause it
+   in *Bot settings* → *More*. Rui's chat with it says so where the composer was, and so does the group chat when
+   he calls the bot. *Resume* there brings it back.
+10. **Team page.** From the top: *People*, *Spending*, *Bots*, *What members can do*, *History*. As Ada open Rui and
+    hand all his bots to Marta: he can't edit them. *History* says who did it.
+11. **Automations and Team files.** Both are plain lists in the menu under your name, with no calendar or sizes.
+12. **Off and on.** Olive turns off *Simple team layout* in Settings → Features, and every open page changes. Turning
+    on *Advanced mode* in Settings → General changes only the page it was turned on in.
+13. At 390 px, in light and dark, nothing is cut off and every control can be reached.
 
 ## Not proven here
 

@@ -10,8 +10,8 @@ An older `config.json` that still has `features.teamBoard` loads as before, and 
 ## In the team layout
 
 Open **Work** in the account menu. *Waiting for you* comes first, then *Everything else*, then *Finished*. Open a
-piece of work to answer it, hand it in or give it to somebody else. What waits for you is also in the chat with your
-MausBot.
+piece of work to answer it or give it to somebody else. *Accept* opens the field to hand it in, and accepted work stays
+under *Waiting for you* until you do. What waits for you is also in the chat with your MausBot.
 
 To give out work, press **＋**, or choose **Assign work** in a message's menu. Say what needs doing, who does it and,
 if you like, by when. *Check the result with me first* sends the result back to you for approval. Everyone in the
