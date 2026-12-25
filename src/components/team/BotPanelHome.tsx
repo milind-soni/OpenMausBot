@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Pencil } from "lucide-react";
 
+import { useBackLayer } from "@/hooks/use-back-layer";
 import { t } from "@/lib/i18n";
 import { mcpServersForBot, useMcpServers } from "@/lib/mcp-servers";
 import type { Bot } from "@/state/store";
@@ -89,6 +90,7 @@ function Hero({ bot, derived, reach }: BotPageContext) {
   const field = !bot.description.trim() && bot.title.trim() ? "title" : "description";
   const line = bot[field].trim();
   const close = () => { setLooks(false); face.current?.focus(); };
+  useBackLayer(looks ? 1 : 0, close);
   const avatar = <BotAvatar bot={bot} size={72} state={derived.activeState} label="" />;
   return (
     <div data-bot-hero="" className="relative flex flex-col items-center px-2 text-center">

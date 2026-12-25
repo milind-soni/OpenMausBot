@@ -18,6 +18,7 @@ const { setLocale } = await import("@/lib/i18n");
 const { setTeamPeople } = await import("@/state/team-people");
 const { setTeamChats } = await import("@/state/team-chats");
 const { forgetConnectedApps } = await import("@/lib/connected-apps");
+const { backLayerSteps, stepBackLayer } = await import("@/lib/phone-back");
 
 const ADA = { email: "ada@acme.test", name: "Ada Reyes", role: "owner" }, BOB = { email: "bob@acme.test", name: "Bob Chen", role: "member" };
 const SONNET = { instanceId: "claude", model: "claude-sonnet-5-5" }, OPUS = { instanceId: "claude", model: "claude-opus-5-6" };
@@ -379,6 +380,15 @@ describe("the pages inside", () => {
     await key("Escape");
     expect(open()).toBeNull();
     expect(sent("toggleSettings")).toEqual([]);
+  });
+
+  it("stay open when a phone's back closes the face editor", async () => {
+    await draw(bot());
+    await click(q("[data-bot-face]"));
+    expect(q("[data-panel-avatar-editor]")).not.toBeNull();
+    await act(async () => { stepBackLayer(); });
+    expect(q("[data-panel-avatar-editor]")).toBeNull();
+    expect([backLayerSteps(), document.activeElement, sent("toggleSettings")]).toEqual([0, q("[data-bot-face]"), []]);
   });
 
   it("open at the page a link names", async () => {
