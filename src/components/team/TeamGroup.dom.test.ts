@@ -36,7 +36,7 @@ const says = (id: string, text: string, who: { bot: string } | { person: string 
 const room = (extra: Partial<Group> = {}): Group => ({ id: "room", threadId: "main", name: "Launch week", memberIds: ["scout", "payroll"], defaultResponder: { kind: "mentions" }, bulletin: "", unread: false, createdAt: 1, messages: [], tasks: [{ threadId: "main", title: "Main", createdAt: 1 }], ...extra }) as Group;
 const summary = (threadId: string, extra: Partial<RoomThreadSummary> = {}): RoomThreadSummary => ({ threadId, first: { text: `about ${threadId}`, at: NOW, speaker: { person: { id: "p_dan", name: "Dan" } } }, replies: 0, lastReplyAt: null, repliers: [], ...extra });
 
-let root: Root, host: HTMLDivElement, summaries: RoomThreadSummary[] | null;
+let root: Root, host: HTMLDivElement, summaries: RoomThreadSummary[] | null, work: object[] = [];
 const dispatch = vi.fn();
 const show = async (view: ReactNode, extra: Record<string, unknown> = {}) => {
   const state = { ...initialState, connected: true, selectedId: "room", activeView: "chat", bots, groups: [], instances: [{ instanceId: "test", driverKind: "codex", displayName: "Test", snapshot: { state: "available" }, capabilities: {} } as unknown as InstanceInfo], config: { team: { id: "acme", name: "Acme" }, features: { teamLayout: true } }, ...extra } as unknown as AppState;
@@ -55,7 +55,8 @@ const names = () => all("[data-said-name]").map((one) => one.textContent);
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("fetch", (input: RequestInfo | URL) => String(input).includes("/threads/summary")
+  work = [];
+  vi.stubGlobal("fetch", (input: RequestInfo | URL) => String(input).includes("/api/board") ? Promise.resolve(new Response(JSON.stringify({ items: work, you: "p_ada" }), { headers: { "content-type": "application/json" } })) : String(input).includes("/threads/summary")
     ? Promise.resolve(new Response(JSON.stringify(summaries ? { threads: summaries } : { error: "no" }), { status: summaries ? 200 : 500, headers: { "content-type": "application/json" } }))
     : new Promise(() => {}));
   localStorage.clear();
@@ -167,6 +168,12 @@ describe("a group's feed", () => {
     expect(q("[data-feed-thread=a] [data-feed-answer]")!.textContent).toBe("The limit is reached.");
     expect(q("[data-feed-thread=b]")!.textContent).toBe("Waiting for you…");
     expect(q("[data-feed-thread=b] [data-chat-bubble]")).toBeNull();
+  });
+  it("says whom work is for under the words that gave it, until it is called off", async () => {
+    const given = (threadId: string, key: string, name: string, state = "ready") => ({ threadId, groupId: "room", title: threadId, state, needs: [], labels: {}, attempts: 0, createdBy: { kind: "person", id: "p_dan", name: "Dan" }, createdAt: 1, updatedAt: 1, forPerson: { key, name } });
+    work = [given("a", "p_bob", "Bob Chen"), given("b", "p_ada", "Ada Reyes"), given("c", "p_bob", "Bob Chen", "cancelled")];
+    await feed([summary("a"), summary("b"), summary("c"), summary("d")]);
+    expect(["a", "b", "c", "d"].map((id) => q(`[data-feed-thread=${id}] [data-feed-work-for]`)?.textContent)).toEqual(["For Bob Chen", "For you", undefined, undefined]);
   });
   it("says what arrives to a screen reader, not what was there", async () => {
     await feed([summary("a")]);
