@@ -71,6 +71,25 @@ it("another person's private conversation is in no list, search, count or fetch,
   expect((await get("owner", `/api/bots/${scout.id}/threads/${ownerPrivate}`)).body.thread?.title).toBe("Owner budget notes");
 }, hostTimeout(60_000));
 
+it("the answer to filing a bot in a department shows each person their own conversations: an admin, and a Lead who is a member", async () => {
+  const notes = (await team.as(tokens.owner, "POST", "/api/bots", { name: "Notes", visibility: "everyone" })).body.bot;
+  expect((await team.as(tokens.owner, "PATCH", `/api/bots/${notes.id}`, { access: { everyone: "chat", people: { [ADA.email]: "edit" } } })).status).toBe(200);
+  const own = {} as Record<"owner" | "ada" | "ben", string>;
+  for (const who of ["owner", "ada", "ben"] as const) own[who] = (await team.as(tokens[who], "POST", `/api/bots/${notes.id}/tasks`, { title: `Only ${who}` })).body.task.threadId;
+  const listedBy = async (who: keyof typeof own) => idsOf(((await get(who, "/api/bots?messages=0")).body.bots as any[]).find((bot) => bot.id === notes.id).tasks);
+  const check = async (who: keyof typeof own, method: string, path: string, body: unknown) => {
+    const answer = await team.as(tokens[who], method, path, body);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect(idsOf(answer.body.bots[0].tasks), who).toEqual(await listedBy(who));
+    expect(idsOf(answer.body.bots[0].tasks), who).toContain(own[who]);
+    for (const other of Object.keys(own) as (keyof typeof own)[]) if (other !== who) expect(JSON.stringify(answer.body), `${who} is not shown ${other}'s`).not.toContain(own[other]);
+  };
+  await check("ben", "POST", "/api/sidebar-sections", { name: "Ops", botIds: [notes.id] });
+  const led = await team.as(tokens.owner, "PUT", "/api/sidebar-sections/members?section=Ops", { people: [{ name: "Ada", email: ADA.email, lead: true }] });
+  expect(led.status, JSON.stringify(led.body)).toBe(200);
+  await check("ada", "PUT", "/api/sidebar-sections/bots?section=Ops", { addBotIds: [], removeBotIds: [notes.id] });
+}, hostTimeout(60_000));
+
 it("the snapshot's first page is each person's own conversations, a member's too", async () => {
   for (const who of PEOPLE) {
     const whole = await scoutOf(who);
