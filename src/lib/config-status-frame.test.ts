@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { OPEN_TEAM_RULES } from "../../shared/team-rules";
 import { configStatusFromFrame, type ConfigStatusFrame } from "./config-status-frame";
 
 const baseFrame: ConfigStatusFrame = {
@@ -27,6 +28,12 @@ it("carries a member's own-profile mark, so a live frame does not send their sav
   expect(configStatusFromFrame({ ...baseFrame, ownProfile: true, profile: { name: "Jo", email: "jo@example.invalid", aboutMe: "Jo keeps bees." } }))
     .toMatchObject({ ownProfile: true, profile: { name: "Jo", email: "jo@example.invalid", aboutMe: "Jo keeps bees." } });
   expect(configStatusFromFrame(baseFrame), "the owner's own server, and every older server").not.toHaveProperty("ownProfile");
+});
+
+it("takes a team's rules from a config broadcast, so an open page follows an admin's change", () => {
+  const teamRules = { ...OPEN_TEAM_RULES, makeBots: "admins" as const };
+  expect(configStatusFromFrame({ ...baseFrame, teamRules }, configStatusFromFrame({ ...baseFrame, teamRules: OPEN_TEAM_RULES })).teamRules).toEqual(teamRules);
+  expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("teamRules");
 });
 
 it("keeps Cloud Home and hosted-workspace flags from a config broadcast", () => {
