@@ -75,7 +75,7 @@ import {
   type RoutineScheduleInput,
   type RoutineTarget,
 } from "@/lib/routines"; import { ROUTINE_GOAL_RUN_LIMIT_MINUTES, ROUTINE_RUN_LIMIT_MAX_MINUTES, ROUTINE_RUN_LIMIT_MINUTES } from "@/lib/routines";
-import { api, openBotThread, openThread, type Bot } from "@/state/store"; import { useStoreRef } from "@/state/store-ref";
+import { api, openBotThread, openThread, type Bot } from "@/state/store"; import { useStoreRef } from "@/state/store-ref"; import { useLeftOutThread } from "@/state/use-left-out-threads";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { RoutineScheduleNote } from "./RoutineScheduleNote";
 import { statusState } from "./routines/CalendarEventCard";
@@ -1183,7 +1183,7 @@ export function EventDetails({
   const isRoomTarget = !isCall && (run?.target ?? routine?.target) !== "bot", isRoomMessage = !isCall && (run?.target ?? routine?.target) === "room-message";
   const goalGroupId = isRoomTarget ? (run ? run.groupId : routine?.groupId) : undefined;
   const goalGroup = state.groups.find((group) => group.id === goalGroupId);
-  const executionThreadId = run?.executionThreadId ?? run?.threadId;
+  const executionThreadId = run?.executionThreadId ?? run?.threadId; useLeftOutThread(isRoomTarget ? undefined : run?.botId, isRoomTarget ? undefined : executionThreadId);
   const botIds = call?.botIds ?? [run?.botId ?? routine?.botId ?? ""];
   const invited = botIds.flatMap((id) => bots.find((bot) => bot.id === id) ?? []);
   const primary = invited[0];

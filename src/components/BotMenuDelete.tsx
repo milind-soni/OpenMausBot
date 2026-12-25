@@ -4,6 +4,8 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { isTickable } from "@/lib/bulk-select";
 import { currentTaskBot, type Action, type Bot } from "@/state/store";
+import { leavesRunsOut, loadEveryThread } from "@/state/left-out-runs";
+import { useStoreRef } from "@/state/store-ref";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { bulkDeleteBody, bulkDeleteOutcome, deleteThreadsInBulk } from "./BulkSelectBar";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -68,7 +70,7 @@ export function deleteAllThreadsCopy(rows: ThreadRows, simple = false, scope: De
 }
 
 export function useDeleteAllThreads(simple = false) {
-  const dispatch = useStoreDispatch();
+  const dispatch = useStoreDispatch(), store = useStoreRef();
   const [asked, setAsked] = useState<{ botId: string; scope: DeleteScope } | null>(null);
   const [pending, setPending] = useState(false);
   const bot = useStoreSelector((state) => (asked === null ? undefined : state.bots.find((candidate) => candidate.id === asked.botId)));
@@ -80,5 +82,12 @@ export function useDeleteAllThreads(simple = false) {
   };
   const dialog = <ConfirmDialog open={bot !== undefined} {...deleteAllThreadsCopy(bot ? allThreadRows(bot) : [], simple, scope)} icon={<Trash2 size={18} />}
     pending={pending} onCancel={() => { if (!pending) setAsked(null); }} onConfirm={run} />;
-  return { ask: (botId: string, askedScope: DeleteScope = "all") => setAsked({ botId, scope: askedScope }), dialog };
+  // The question counts what goes, and what goes is what is known here: finished automation runs the list left out first.
+  const ask = (botId: string, askedScope: DeleteScope = "all") => {
+    const show = () => setAsked({ botId, scope: askedScope });
+    const known = store.state().bots.find((candidate) => candidate.id === botId);
+    if (!leavesRunsOut(known)) return show();
+    void loadEveryThread(dispatch, known).then(show, (error: unknown) => dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) }));
+  };
+  return { ask, dialog };
 }

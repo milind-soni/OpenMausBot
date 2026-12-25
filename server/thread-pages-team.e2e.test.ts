@@ -1,7 +1,8 @@
-// Paged conversation lists on a Team Cloud: every list is cut from what that person's own snapshot shows, the new
-// routes are an owner's or an admin's only, and a delete is told only to those who could read the conversation.
+// Paged conversation lists on a Team Cloud: every list is cut from what that person's own snapshot shows, the list
+// routes are an owner's or an admin's only, a member fetches by id only what they can read, and a delete is told only to
+// those who could read the conversation.
 import { randomBytes } from "node:crypto";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { openSse, type SseRecorder } from "./testing/sse.ts";
@@ -42,12 +43,15 @@ beforeAll(async () => {
 
 afterAll(async () => { await fx?.close(); });
 
-it("the new routes are an owner's or an admin's only: a member is refused", async () => {
+it("the lists, the search and the unread total are an owner's or an admin's only; a member fetches by id what they can read", async () => {
   for (const who of ["ada", "cleo"] as const) {
-    for (const path of [`/threads?state=open`, `/threads?q=payroll`, `/threads/unread`, `/threads/${adaPrivate}`]) {
+    for (const path of [`/threads?state=open`, `/threads?q=payroll`, `/threads/unread`]) {
       expect((await get(who, `/api/bots/${scout.id}${path}`)).status, `${who} ${path}`).toBe(403);
     }
   }
+  expect((await get("ada", `/api/bots/${scout.id}/threads/${adaPrivate}`)).body.thread).toEqual((await scoutOf("ada")).tasks.find((task: any) => task.threadId === adaPrivate));
+  expect(await get("cleo", `/api/bots/${scout.id}/threads/${adaPrivate}`)).toMatchObject({ status: 404, body: { error: "no such thread" } });
+  expect((await get("ada", `/api/bots/${scout.id}/threads/${ownerPrivate}`)).status).toBe(404);
   for (const who of ["owner", "ben"] as const) expect((await get(who, `/api/bots/${scout.id}/threads?state=open`)).status, who).toBe(200);
 }, hostTimeout(60_000));
 
@@ -104,6 +108,71 @@ it("the lists, the unread total and a fetch by id say what that person's snapsho
     expect(unread.threadIds.includes(shared), `${who}: only the admin marked the Shared chat unread`).toBe(who === "ben");
   }
 }, hostTimeout(60_000));
+
+it("finished automation runs: each person's list leaves out only theirs, and only who could see one can fetch it", async () => {
+  const LATER = { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 };
+  const streams: Record<string, SseRecorder> = {};
+  for (const who of PEOPLE) streams[who] = await listen(who, "?frames=thread&runs=active");
+  const run = async (name: string, resultsThreadId: string | null): Promise<string> => {
+    const made = await team.as(tokens.ada, "POST", "/api/routines", { name, prompt: "Look at the list", botId: scout.id, schedule: LATER, resultsThreadId, sameConversation: false });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const ran = await team.as(tokens.ada, "POST", `/api/routines/${made.body.routine.id}/run`);
+    expect(ran.status, JSON.stringify(ran.body)).toBe(201);
+    let threadId = "";
+    await vi.waitFor(async () => {
+      const now = ((await get("ada", "/api/routines")).body.runs as any[]).find((candidate) => candidate.id === ran.body.run.id);
+      expect(["completed", "failed"]).toContain(now?.status);
+      threadId = now.threadId;
+      expect((await scoutOf("ada")).tasks.find((task: any) => task.threadId === threadId)?.busy).toBe(false);
+    }, { timeout: hostTimeout(60_000), interval: 100 });
+    return threadId;
+  };
+  try {
+    await Promise.all(Object.values(streams).map((stream) => stream.until((frame) => frame.kind === "hello")));
+    const [shared, mine] = [await run("Standup look", null), await run("Quiet look", "just-me")];
+    // Everyone's own selected conversation, so nobody's list keeps a run for being that.
+    expect((await team.as(tokens.owner, "POST", `/api/bots/${scout.id}/tasks/${(await scoutOf("owner")).mainThreadId}`)).status).toBe(200);
+    const reads: Record<string, string[]> = { owner: [shared], ada: [shared, mine], cleo: [shared], ben: [shared] };
+    for (const who of PEOPLE) {
+      const whole = await scoutOf(who), cut = await scoutOf(who, "&runs=active");
+      const runs = idsOf(whole.tasks.filter((task: any) => task.routineRunId));
+      expect(runs.sort(), who).toEqual([...reads[who]!].sort());
+      // Whose selected conversation is private to another person gets a team one they read in its place, and it is sent.
+      expect(idsOf(cut.tasks), who).toEqual(idsOf(whole.tasks).filter((id) => !runs.includes(id) || id === whole.threadId));
+      expect([cut.threadId, cut.mainThreadId], who).toEqual([whole.threadId, whole.mainThreadId]);
+      expect(cut.threadCounts.runs, `${who} is told only of runs they can see`).toBe(runs.length);
+      for (const id of [shared, mine]) {
+        const one = await get(who, `/api/bots/${scout.id}/threads/${id}`);
+        if (runs.includes(id)) expect(one.body.thread, who).toEqual(whole.tasks.find((task: any) => task.threadId === id));
+        else expect(one, who).toMatchObject({ status: 404, body: { error: "no such thread" } });
+      }
+    }
+    // The last whole frame each stream got, and the last word on the run each saw work: finished.
+    expect((await team.as(tokens.owner, "PATCH", `/api/bots/${scout.id}`, { description: "Looks at the list" })).status).toBe(200);
+    for (const who of PEOPLE) {
+      const frame = await streams[who]!.until((candidate) => candidate.kind === "bot" && candidate.bot?.id === scout.id && !candidate.tasksPartial && candidate.bot.description === "Looks at the list");
+      expect(frame.bot.threadCounts?.runs, who).toBe(reads[who]!.length);
+      expect(idsOf(frame.bot.tasks).filter((id) => (id === shared || id === mine) && id !== frame.bot.threadId), who).toEqual([]);
+      for (const id of reads[who]!) {
+        const seen = streams[who]!.frames.filter((candidate) => candidate.kind === "bot" && candidate.bot?.id === scout.id).flatMap((candidate) => (candidate.bot.tasks as any[]).filter((task) => task.threadId === id));
+        expect(seen.some((task) => task.busy === true), `${who} saw it work`).toBe(true);
+        expect(seen.at(-1)?.busy, `${who} heard it finish`).toBe(false);
+      }
+      expect(JSON.stringify(streams[who]!.frames).includes(mine), who).toBe(who === "ada");
+    }
+    // A delete is told to whoever could read the run, on this stream too.
+    expect((await team.as(tokens.ada, "DELETE", `/api/bots/${scout.id}/tasks/${mine}`)).status).toBe(200);
+    expect((await team.as(tokens.owner, "PATCH", `/api/bots/${scout.id}`, { description: "Done" })).status).toBe(200);
+    for (const who of PEOPLE) {
+      await streams[who]!.until((candidate) => candidate.kind === "bot" && candidate.bot?.id === scout.id && candidate.bot.description === "Done");
+      expect(streams[who]!.frames.filter((candidate) => candidate.kind === "thread.deleted").flatMap((candidate) => candidate.threadIds), who).toEqual(who === "ada" ? [mine] : []);
+    }
+    expect((await get("ada", `/api/bots/${scout.id}/threads/${mine}`)).status).toBe(410);
+    expect((await get("cleo", `/api/bots/${scout.id}/threads/${mine}`)).status).toBe(404);
+  } finally {
+    for (const stream of Object.values(streams)) stream.close();
+  }
+}, hostTimeout(180_000));
 
 it("a delete is told only to the streams that page and could read the conversation, and only they can learn it was deleted", async () => {
   const streams: Record<string, SseRecorder> = {};

@@ -100,10 +100,10 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); setRelayLink(null);
 
 describe("live events URL", () => {
   it("builds cold and resumable stream URLs", () => {
-    expect(liveEventsUrl()).toBe("/api/events?window=1&frames=thread");
-    expect(liveEventsUrl({ since: "ab12cd34:9" })).toBe("/api/events?since=ab12cd34%3A9&window=1&frames=thread");
-    expect(liveEventsUrl({ since: "ab12cd34:9", screens: false })).toBe("/api/events?since=ab12cd34%3A9&screens=off&window=1&frames=thread");
-    expect(liveEventsUrl({ screens: true })).toBe("/api/events?window=1&frames=thread");
+    expect(liveEventsUrl()).toBe("/api/events?window=1&frames=thread&runs=active");
+    expect(liveEventsUrl({ since: "ab12cd34:9" })).toBe("/api/events?since=ab12cd34%3A9&window=1&frames=thread&runs=active");
+    expect(liveEventsUrl({ since: "ab12cd34:9", screens: false })).toBe("/api/events?since=ab12cd34%3A9&screens=off&window=1&frames=thread&runs=active");
+    expect(liveEventsUrl({ screens: true })).toBe("/api/events?window=1&frames=thread&runs=active");
   });
 });
 
@@ -161,7 +161,7 @@ describe("live events supervisor", () => {
       test.sources[0].error();
       retryLiveEvents();
       expect(test.sources).toHaveLength(2);
-      expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread");
+      expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread&runs=active");
       test.sources[1].open();
       test.sources[1].message({ kind: "ping" });
       vi.advanceTimersByTime(500);
@@ -520,7 +520,7 @@ describe("live events supervisor", () => {
     test.setNow(1_900);
     vi.advanceTimersByTime(500);
     expect(test.sources).toHaveLength(2);
-    expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread");
+    expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread&runs=active");
     expect(test.sources[0].close).toHaveBeenCalledOnce();
     stop();
   });
@@ -562,19 +562,19 @@ describe("live events supervisor", () => {
     test.sources[0].message({ kind: "message" }, "oldrun00:10");
     test.sources[0].error();
     vi.advanceTimersByTime(100);
-    expect(test.sources[1].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread");
+    expect(test.sources[1].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread&runs=active");
 
     test.sources[1].message({ kind: "hello", resumed: true, cursor: "oldrun00:13" });
     test.sources[1].error();
     vi.advanceTimersByTime(100);
-    expect(test.sources[2].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread");
+    expect(test.sources[2].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread&runs=active");
 
     test.sources[2].message({ kind: "hello", resumed: false, cursor: "newrun00:7" });
     test.sources[2].message({ kind: "message", value: "behind failed snapshot" }, "newrun00:8");
     snapshotResolutions.shift()?.(false);
     await Promise.resolve();
     vi.advanceTimersByTime(100);
-    expect(test.sources[3].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread");
+    expect(test.sources[3].url).toBe("/api/events?since=oldrun00%3A10&screens=off&window=1&frames=thread&runs=active");
 
     test.sources[3].message({ kind: "hello", resumed: false, cursor: "newrun00:8" });
     test.sources[3].message({ kind: "message", value: "after snapshot" }, "newrun00:9");
@@ -582,7 +582,7 @@ describe("live events supervisor", () => {
     await Promise.resolve();
     test.sources[3].error();
     vi.advanceTimersByTime(100);
-    expect(test.sources[4].url).toBe("/api/events?since=newrun00%3A9&screens=off&window=1&frames=thread");
+    expect(test.sources[4].url).toBe("/api/events?since=newrun00%3A9&screens=off&window=1&frames=thread&runs=active");
     expect(frames).toEqual([
       { kind: "message" },
       { kind: "message", value: "behind failed snapshot" },
@@ -796,7 +796,7 @@ describe("a Cloud home that goes to sleep", () => {
     expect(test.sources).toHaveLength(1);
     markCloudAwake();
     expect(test.sources).toHaveLength(2);
-    expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread");
+    expect(test.sources[1].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread&runs=active");
     stop();
   });
 
@@ -838,7 +838,7 @@ describe("a Cloud home that goes to sleep", () => {
     loading.sources[0].message(sleeping, "run00000:5");
     expect(cloudAsleep()).toBe(true);
     markCloudAwake();
-    expect(loading.sources[1].url).toBe("/api/events?screens=off&window=1&frames=thread");
+    expect(loading.sources[1].url).toBe("/api/events?screens=off&window=1&frames=thread&runs=active");
     stopLoading();
   });
 
@@ -856,7 +856,7 @@ describe("live screens", () => {
   it("leave screens out until a view that draws them listens, then reopen from the cursor both ways", async () => {
     const test = harness();
     const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, test.platform);
-    expect(test.sources[0].url).toBe("/api/events?screens=off&window=1&frames=thread");
+    expect(test.sources[0].url).toBe("/api/events?screens=off&window=1&frames=thread&runs=active");
     test.sources[0].open();
     test.sources[0].message({ kind: "hello", resumed: true, cursor: "run00000:3" });
     test.sources[0].message({ kind: "message" }, "run00000:4");
@@ -867,7 +867,7 @@ describe("live screens", () => {
     const viewer = listenLiveFrames({ screens: true, onFrame: () => {} });
     const second = listenLiveFrames({ screens: true, onFrame: () => {} });
     await Promise.resolve();
-    expect(test.sources.map((source) => source.url)).toEqual(["/api/events?screens=off&window=1&frames=thread", "/api/events?since=run00000%3A4&window=1&frames=thread"]);
+    expect(test.sources.map((source) => source.url)).toEqual(["/api/events?screens=off&window=1&frames=thread&runs=active", "/api/events?since=run00000%3A4&window=1&frames=thread&runs=active"]);
     expect(test.sources[0].close).toHaveBeenCalledOnce();
 
     viewer();
@@ -875,7 +875,7 @@ describe("live screens", () => {
     expect(test.sources).toHaveLength(2);
     second();
     await Promise.resolve();
-    expect(test.sources[2].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread");
+    expect(test.sources[2].url).toBe("/api/events?since=run00000%3A4&screens=off&window=1&frames=thread&runs=active");
     quiet();
     stop();
   });

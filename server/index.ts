@@ -4465,7 +4465,7 @@ function pageIfThreadChanged(id: string, threadId: string) {
 }
 // Paged conversation lists. Made before the store's first change is heard; what it asks of later wiring is asked per request.
 const threadPages = createThreadPagesHost({
-  store, broadcast, wireBot: (bot) => wireBot(bot), visibleFor: (auth) => visibleTo(viewerFor(auth)),
+  store, broadcast, wireBot: (bot, onlyThreadId) => wireBot(bot, onlyThreadId), visibleFor: (auth) => visibleTo(viewerFor(auth)),
   unlisted: (threadId) => preparedThreads.unlisted(threadId),
   claimed: (threadId) => directTurnDispatchClaims.has(threadId),
   awaitingAnswer: () => coordinator.active().filter((node) => node.status === "waiting").map((node) => node.threadId),
@@ -4505,7 +4505,7 @@ const roomPlans = createRoomPlanStore({ dataDir: DATA_DIR, redact: redactSecrets
       broadcast({ kind: "bot.queued", queues: publicBotQueuedMessages() });
       break;
     case "bot": {
-      const bot = store.bot(change.botId);
+      const bot = store.bot(change.botId); if (change.threadId === undefined) threadPages.tellDeletions();
       if (bot) botFrames.send(bot, change.threadId, pageIfThreadChanged(bot.id, bot.threadId));
       if (bot && audienceOf(bot) !== "everyone" && store.groups.some((group) => group.defaultKind === "team" && group.memberIds.includes(bot.id))) ensureTeamDefaultGroup({ store, roomAudienceConflict }); if (bot) for (const group of store.groups.filter((candidate) => candidate.memberIds.includes(bot.id))) settleRoomFloor(group);
       break;
@@ -4667,7 +4667,7 @@ function streamJson(client: SseClient, event: ReplayFrame, ownGroups?: OwnGroupF
   if (base === null || !payload || !wants(client, kind, event.frames) || !teamOwners.reaches(client.ask, payload) || !streamFor(client, event.person)) return null;
   const selected = (CLOUD_TEAM || SELF_HOSTED) && kind === "config" && event.clientJson !== null
     ? configForAccess(payload as ReturnType<typeof configStatus>, client.admin, CLOUD_TEAM ? client.person : client.profileSession) : memberPayload(client, payload, ownGroups);
-  if (!selected) return null;
+  if (!selected) return null; const cut = threadPages.cut(client, selected === payload && !client.admin ? memberFramePayload(payload) : selected); if (cut) return numberedJson(cut, seq);
   if (selected === payload) return base;
   const cached = projected?.get(selected);
   if (cached !== undefined) return cached;

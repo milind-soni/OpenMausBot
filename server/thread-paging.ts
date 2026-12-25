@@ -3,7 +3,7 @@
 // conversation is in, the order and the cursor come from the shared rule (packages/phone-protocol/src/thread-list.ts);
 // nothing here decides them again. The lists are built from memory: every conversation is still held there.
 import {
-  afterThreadCursor, formatThreadCursor, isGuarded, listedThreads, sortedForPaging, threadListCursor,
+  afterThreadCursor, formatThreadCursor, isGuarded, listedThreads, sortedForPaging, threadListCursor, threadState,
   type ThreadListCandidate, type ThreadListCursor, type ThreadListGuards,
 } from "../shared/wire.ts";
 
@@ -18,6 +18,8 @@ export type PagedThreadState = "open" | "settled" | "archived";
 export interface PageableTask extends ThreadListCandidate {
   title?: string;
   unread?: boolean;
+  /** Set while the person's own "mark as unread" on it holds. */
+  heldUnread?: string;
   busy?: boolean;
   waitingForTeammates?: boolean;
   /** "waiting-on-you": a card in it rests on the person. */
@@ -100,6 +102,30 @@ export function pageBotTasks<T extends PageableTask>(tasks: readonly T[], option
       settledMore: listed.settled.filter((task) => !sent.has(task.threadId)).length,
     },
   };
+}
+
+/**
+ * A bot's conversations for a client that asked for no finished automation runs (`?runs=active`), in the order given:
+ * every conversation that is not a run's, and the runs still running, waiting on a person or on teammates, with armed
+ * work, marked unread by the person or pinned, and those in `keep`. A run nobody has opened is not one to keep: on a
+ * Team Cloud that is nearly every run, for every person, and no list or count shows a run as unread (`countsAsUnread`). `threadCounts` comes only with a list that lacks something, and says so:
+ * a list without it is whole, and a run it does not name is gone. No ordinary conversation is left out here, so
+ * `settledMore` is 0.
+ */
+export function withoutFinishedRuns<T extends PageableTask>(tasks: readonly T[], options: FirstPageOptions = {}): { tasks: T[]; threadCounts: BotThreadCounts } | null {
+  const guards = guardsWith(tasks, options.guards);
+  const keep = new Set(options.keep);
+  const sent = tasks.filter((task) => !task.routineRunId || task.heldUnread !== undefined || task.pinned === true || keep.has(task.threadId)
+    // Any activity but idle: a run parked until a computer frees up is neither busy nor waiting on the person.
+    || (task.activity !== undefined && task.activity !== "idle") || isGuarded(task.threadId, guards));
+  if (sent.length === tasks.length) return null;
+  const now = options.now ?? Date.now();
+  const threadCounts: BotThreadCounts = { open: 0, settled: 0, archived: 0, runs: 0, settledMore: 0 };
+  for (const task of tasks) {
+    const state = task.routineRunId ? "runs" : threadState(task, now, guards);
+    if (state !== "deleted") threadCounts[state] += 1;
+  }
+  return { tasks: sent, threadCounts };
 }
 
 export interface ThreadPageOptions {

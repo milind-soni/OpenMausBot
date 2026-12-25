@@ -22,7 +22,7 @@ describe("reading the first snapshot", () => {
   it("asks for one page of the conversation that may open and a tail of the rest", async () => {
     const read = vi.fn(async (path: string) => path.startsWith("/api/bots?") ? { bots: [tailOf("a"), pageOf("b")], groups: [] } : {});
     const snapshot = await readChatSnapshot(() => ({ selectedId: "" }), "b", read as never);
-    expect(read.mock.calls.map(([path]) => path)).toEqual([`/api/bots?messages=200&tail=${SNAPSHOT_TAIL}&open=b`]);
+    expect(read.mock.calls.map(([path]) => path)).toEqual([`/api/bots?messages=200&tail=${SNAPSHOT_TAIL}&runs=active&open=b`]);
     expect(snapshot.bots.map((sent) => sent.messages?.length)).toEqual([SNAPSHOT_TAIL, 200]);
   });
 
@@ -30,7 +30,7 @@ describe("reading the first snapshot", () => {
     const read = vi.fn(async (path: string) => path.startsWith("/api/bots?") ? { bots: [tailOf("a"), tailOf("b")], groups: [] }
       : { messages: full.a.slice(-200), hasMore: true, activeLeafId: "a-t-399" });
     const snapshot = await readChatSnapshot(() => ({ selectedId: "" }), "gone", read as never);
-    expect(read.mock.calls.map(([path]) => path)).toEqual([`/api/bots?messages=200&tail=${SNAPSHOT_TAIL}&open=gone`, "/api/threads/a-t/messages?limit=200"]);
+    expect(read.mock.calls.map(([path]) => path)).toEqual([`/api/bots?messages=200&tail=${SNAPSHOT_TAIL}&runs=active&open=gone`, "/api/threads/a-t/messages?limit=200"]);
     expect(snapshot.bots[0]!.messages).toEqual(full.a.slice(-200));
     expect(snapshot.bots[1]!.messages).toHaveLength(SNAPSHOT_TAIL);
   });
