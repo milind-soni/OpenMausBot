@@ -43,6 +43,8 @@ export function createPhoneLinkPolicy({ policy, stop, resume, share = async () =
   }
 
   return {
+    /** The policy stopped it and has not allowed it since, so nothing but the person may start it. */
+    get held() { return held; },
     /** The policy may have changed. Never rejects. */
     async recheck() {
       try {

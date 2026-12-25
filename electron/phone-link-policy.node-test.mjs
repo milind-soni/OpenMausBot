@@ -339,6 +339,30 @@ test("a phone link still coming up when remote access goes off does not stay up"
   assert.deepEqual([alive(), seen.awake, seen.hosted, app.companionDesiredThisLaunch], [0, false, false, false]);
 });
 
+test("a start the policy interrupted is not tried again once the policy is only gone", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { app, check } = await launch(t);
+  await app.stopDesktopCompanion({ remember: false });
+  let up;
+  ready = new Promise((resolve) => (up = resolve));
+  app.launched();
+  await settle();
+  const started = children.length;
+  await check(policy(false, 2));
+  up();
+  await settle();
+  assert.equal(alive(), 0);
+  await check(null);
+  // Past every delay the start at launch waits before it tries again.
+  for (let i = 0; i < 4; i++) {
+    t.mock.timers.tick(30_000);
+    await settle();
+  }
+  assert.deepEqual([children.length, alive()], [started, 0]);
+  await app.startDesktopCompanion();
+  assert.equal(alive(), 1, "the person still can");
+});
+
 test("allowed again while no server is ready, it comes back on a later check; quitting, it does not", async (t) => {
   const { app, check } = await launch(t);
   await check(policy(false, 2));
