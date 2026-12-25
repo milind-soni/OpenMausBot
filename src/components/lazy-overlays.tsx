@@ -9,6 +9,7 @@ export const LazyCliUpdateCorner = lazyScreen("CliUpdateCorner", async () => (aw
 export const LazyWelcomeGate = lazyScreen("WelcomeGate", async () => (await import("./onboarding/WelcomeGate")).WelcomeGate);
 export const LazyMausBotWelcome = lazyScreen("MausBotWelcome", async () => (await import("./MausBotWelcome")).MausBotWelcome);
 export const LazyTeamFirstRun = lazyScreen("TeamFirstRun", async () => (await import("./team/TeamFirstRun")).TeamFirstRun);
+export const LazyTeamSearch = lazyScreen("TeamSearch", async () => (await import("./team/TeamSearch")).TeamSearch);
 export const LazyGuidedTour = lazyScreen("GuidedTour", async () => (await import("./onboarding/GuidedTour")).GuidedTour);
 export const LazyFirstConversationTour = lazyScreen("FirstConversationTour", async () => (await import("./onboarding/FirstConversationTour")).FirstConversationTour);
 export const LazyPublishTemplateHost = lazyScreen("PublishTemplateHost", async () => (await import("./publish-template")).PublishTemplateHost);

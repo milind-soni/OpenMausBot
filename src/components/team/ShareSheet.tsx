@@ -5,6 +5,7 @@ import { atLeast, type BotAccessLevel, type GrantedLevel } from "../../../shared
 import { cn } from "@/lib/cn";
 import { openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
+import { useTeamRule } from "@/lib/team-rules";
 import { TOUCH_SCREEN, useMediaQuery } from "@/lib/use-media-query";
 import type { Bot } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
@@ -21,6 +22,7 @@ import { ROW_LINE, ROW_NAME } from "./look";
 import { Sheet } from "./Sheet";
 
 const LEVEL = { none: "share.level.none", view: "share.level.view", chat: "share.level.chat", edit: "share.level.edit" } as const;
+const EVERYONE = ["none", "view", "chat", "edit"] as const satisfies readonly BotAccessLevel[];
 
 /** Who may use a bot, and who may change it. Every choice is saved as it is made. */
 export function ShareSheet({ bot, onClose }: { bot: Bot; onClose: () => void }) {
@@ -48,6 +50,7 @@ function Failed({ failure }: { failure: SharingFailure }) {
 function Sharing({ bot, team, onClose }: { bot: Bot; team: TeamPeople; onClose: () => void }) {
   const teamName = useTeamName() ?? "", invite = useTeamInviteLink();
   const members = useStoreSelector((state) => state.departmentMeta.members);
+  const opens = useTeamRule("shareWithEveryone");
   const { access, owner, department, failure, setPerson, setEveryone, setDepartment, setOwner } = useBotSharing(bot, team.admin);
   const [added, setAdded] = useState<readonly string[]>([]);
   const [kept, setKept] = useState<readonly string[]>([]);
@@ -75,7 +78,7 @@ function Sharing({ bot, team, onClose }: { bot: Bot; team: TeamPeople; onClose: 
     );
   }
 
-  const addable = addableDepartments(members, team);
+  const addable = opens ? addableDepartments(members, team) : [];
   const suggest = (query: string): Suggestion[] => bestMatches<Suggestion>([
     ...addablePeople(team, access, owner, "").map((person) => ({ kind: "person" as const, key: person.email, person })),
     ...(department || atLeast(access.everyone, "chat") || bot.defaultBot ? [] : addable.map((one) => ({ kind: "department" as const, key: `department:${one.name}`, ...one }))),
@@ -116,9 +119,9 @@ function Sharing({ bot, team, onClose }: { bot: Bot; team: TeamPeople; onClose: 
         {newLevel && <div className="mb-4"><AddPeopleField ref={field} suggest={suggest} say={say} onAdd={add} onInvite={invite ? () => void openExternalLink(invite) : undefined} /></div>}
         <AccessAsks botId={bot.id} access={access} />
         <ul ref={list} aria-label={t("botAccess.people")} className="settings-scroll flex max-h-[min(360px,48vh)] flex-col overflow-y-auto overscroll-contain">
-          <AccessRow name={t("teamSettings.everyone", { team: teamName })} face={<PeopleFace />} data-share-row="everyone"
+          {(opens || access.everyone !== "none") && <AccessRow name={t("teamSettings.everyone", { team: teamName })} face={<PeopleFace />} data-share-row="everyone"
             end={<LevelMenu of={t("teamSettings.everyone", { team: teamName })} shown={t(LEVEL[access.everyone])}
-              items={levels(access.everyone, access.everyone === "view" ? ["none", "view", "chat", "edit"] as const : ["none", "chat", "edit"] as const, setEveryone)} />} />
+              items={levels(access.everyone, EVERYONE.filter((level) => (level !== "view" || access.everyone === "view") && (opens || atLeast(access.everyone, level))), setEveryone)} />} />}
           {looksAfter && <AccessRow name={looksAfter.name} you={looksAfter.email === team.me?.email} line={twins(looksAfter) ? looksAfter.email : undefined}
             face={<EntryFace person={looksAfter} size={36} />} data-share-row={looksAfter.email} end={<Fixed>{t("lookedAfter.owner")}</Fixed>} />}
           {shownDepartment && <AccessRow name={shownDepartment} line={peopleCount(departmentSize(members, shownDepartment, team))} face={<PeopleFace />} data-share-row={`department:${shownDepartment}`}

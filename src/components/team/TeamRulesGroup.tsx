@@ -3,40 +3,32 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { api } from "@/state/store";
+import { sameJson } from "@/state/same-json";
 import { useStoreSelector } from "@/state/store-select";
+import { TEAM_RULES_PATH, type TeamRule, type TeamRules, type TeamRuleValue } from "../../../shared/team-rules";
 import { useEveryBotRules } from "../EveryBotRules";
 import { Switch } from "../SettingsPrimitives";
 import { FIELD } from "./look";
 import { Sheet } from "./Sheet";
 import { FailedLine, failureOf, PageGroup, PageRow, type Failure } from "./TeamPageRow";
 
-const RULES = [["makeBots", "teamHome.rules.makeBots"], ["shareWithEveryone", "teamHome.rules.shareWithEveryone"], ["connectApps", "teamHome.rules.connectApps"]] as const satisfies ReadonlyArray<readonly [string, LocaleKey]>;
-type Rule = (typeof RULES)[number][0];
-type Who = "everyone" | "admins";
-type Rules = Record<Rule, Who>;
-
-/** The team's rules as the page's config carries them; null from a server that has none. */
-function rulesOf(config: unknown): Rules | null {
-  const rules = (config as { teamRules?: Partial<Record<Rule, unknown>> } | null)?.teamRules;
-  if (!rules || typeof rules !== "object") return null;
-  return Object.fromEntries(RULES.map(([rule]) => [rule, rules[rule] === "admins" ? "admins" : "everyone"])) as Rules;
-}
+const RULES: ReadonlyArray<readonly [TeamRule, LocaleKey]> = [["makeBots", "teamHome.rules.makeBots"], ["shareWithEveryone", "teamHome.rules.shareWithEveryone"], ["connectApps", "teamHome.rules.connectApps"]];
 
 const SWITCH = "h-5 w-8 [&>span]:start-0.5 [&>span]:top-0.5 [&>span]:size-4 aria-checked:[&>span]:start-3.5 before:absolute before:-inset-x-2 before:-inset-y-3";
 
 /** What members may do, and what every bot of the team follows. */
 export function TeamRulesGroup() {
-  const rules = useStoreSelector((state) => rulesOf(state.config), (a, b) => JSON.stringify(a) === JSON.stringify(b));
-  const [mine, setMine] = useState<Partial<Rules>>({});
+  const rules = useStoreSelector((state) => state.config?.teamRules, sameJson);
+  const [mine, setMine] = useState<Partial<TeamRules>>({});
   const [failure, setFailure] = useState<Failure | null>(null);
   const everyBot = useEveryBotRules();
   const [writing, setWriting] = useState(false);
   useEffect(() => setMine({}), [rules]);
   if (!rules && !everyBot) return null;
-  const change = (rule: Rule, who: Who) => {
+  const change = (rule: TeamRule, who: TeamRuleValue) => {
     setFailure(null);
     setMine((before) => ({ ...before, [rule]: who }));
-    void api("/api/team/rules", { method: "PUT", body: JSON.stringify({ [rule]: who }) }).catch((cause) => {
+    void api(TEAM_RULES_PATH, { method: "PUT", body: JSON.stringify({ [rule]: who }) }).catch((cause) => {
       setMine(({ [rule]: _refused, ...rest }) => rest);
       setFailure(failureOf(cause, t("share.failed"), () => change(rule, who)));
     });

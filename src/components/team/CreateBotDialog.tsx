@@ -7,6 +7,7 @@ import { t } from "@/lib/i18n";
 import { colorSwatch, MAUS_COLOR_LABEL, MAUS_COLOR_NAMES, type MausColor } from "@/lib/mascot";
 import { inColor, suggestedColor, type NewBotAnswer, type NewBotAudience, type NewBotLook } from "@/lib/new-bot";
 import { imeComposing } from "@/lib/send-key";
+import { useTeamRule } from "@/lib/team-rules";
 import { useStoreSelector } from "@/state/store-select";
 import { BOT_PROFILE_LIMITS } from "../../../shared/bot-profile";
 import { BotAvatar } from "../Avatar";
@@ -85,9 +86,10 @@ export function CreateBotDialog({ department, look, onAnswer, onClose }: {
 }) {
   const bots = useStoreSelector((state) => state.bots);
   const team = useStoreSelector((state) => state.config?.team?.name);
+  const opens = useTeamRule("shareWithEveryone");
   const [name, setName] = useState("");
   const [color, setColor] = useState<MausColor | undefined>(() => (look?.color || look?.avatarUrl || look?.mascotBodyColor ? undefined : suggestedColor(bots)));
-  const [audience, setAudience] = useState<NewBotAudience>(department ? "department" : "me");
+  const [audience, setAudience] = useState<NewBotAudience>(department && opens ? "department" : "me");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null), open = useRef(true), answer = useRef(onAnswer);
@@ -116,14 +118,14 @@ export function CreateBotDialog({ department, look, onAnswer, onClose }: {
         <input ref={input} value={name} maxLength={BOT_PROFILE_LIMITS.name} placeholder={t("newBot.kind.namePlaceholder")} autoComplete="off"
           onChange={(event) => setName(event.target.value)} className={cn(FIELD, "mt-1")} />
       </label>
-      <div role="radiogroup" aria-labelledby="new-bot-kind" className="@container mt-4">
+      {opens && <div role="radiogroup" aria-labelledby="new-bot-kind" className="@container mt-4">
         <p id="new-bot-kind" className={FIELD_LABEL}>{t("newBot.kind.question")}</p>
         <div className="mt-1.5 grid gap-3 @min-[340px]:grid-cols-2">
           <Card Icon={Lock} title={t("newBot.kind.personal")} line={t("newBot.kind.personalLine")} chosen={audience === "me"} onChoose={() => setAudience("me")} />
           <Card Icon={Users} title={t("newBot.kind.teammate")} line={t("newBot.kind.teammateLine", { group: department ?? team ?? "" })} chosen={audience === teammate} onChoose={() => setAudience(teammate)} />
         </div>
-      </div>
-      <p role={problem ? "alert" : undefined} className={cn("-mb-2.5 mt-3.5 break-words text-center text-[13px] leading-5", problem ? "text-danger" : "text-ink-tertiary")}>{problem ?? t("newBot.kind.later")}</p>
+      </div>}
+      {(problem || opens) && <p role={problem ? "alert" : undefined} className={cn("-mb-2.5 mt-3.5 break-words text-center text-[13px] leading-5", problem ? "text-danger" : "text-ink-tertiary")}>{problem ?? t("newBot.kind.later")}</p>}
     </Sheet>
   );
 }

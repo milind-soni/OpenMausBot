@@ -62,7 +62,7 @@ import { CloudSendStrip } from "@/components/CloudSendStrip";
 import { HomeLine } from "@/components/HomeLine";
 import { useTeamChats } from "@/state/team-chats";
 import { useDirectChats, useDirectChatsLoader } from "@/state/direct-chats";
-import { useTeamShell } from "@/lib/team-shell";
+import { useTeamShell } from "@/lib/team-shell"; import { useTeamRule } from "@/lib/team-rules";
 import { needsYouVersion, useTeamPeopleLoader } from "@/state/team-people";
 import { newChatBot } from "@/state/new-chat";
 import { useTeamPresence } from "@/state/team-presence";
@@ -299,6 +299,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const invited = invitedToTeam(viewer);
   const teamWelcomeRecord = useTeamWelcomeRecord(team && invited ? team.id : null);
   const teamWelcomeOn = !shell && teamWelcomeDue({ team, invited, record: teamWelcomeRecord }) && activeView === "chat";
+  const makesBots = useTeamRule("makeBots");
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -349,7 +350,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         if (e.shiftKey || newThreadKey) {
           const selected = bots.find((candidate) => candidate.id === selectedId && !candidate.hidden);
           if (!e.repeat && selected && selected.yourAccess !== "view") dispatch({ type: "newTask", botId: selected.id });
-        } else {
+        } else if (makesBots) {
           dispatch({ type: "newBot" });
         }
       } else if (/^[1-9]$/.test(e.key)) {
@@ -368,7 +369,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [bots, selectedId, activeView, shortcutsOpen, chatBot, showThreads, dispatch]);
+  }, [bots, selectedId, activeView, shortcutsOpen, chatBot, showThreads, makesBots, dispatch]);
 
   useThreadCycleKeys();
   usePanelKeys({ notifications: notificationTray, uncover: drawerOpen ? closeDrawer : hideDrawer });

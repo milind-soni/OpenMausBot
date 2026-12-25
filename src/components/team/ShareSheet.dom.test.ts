@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { BotAccess } from "../../../shared/bot-access";
+import { OPEN_TEAM_RULES } from "../../../shared/team-rules";
 import type { InboxView } from "../../../shared/inbox";
 import type { AppState, Bot } from "@/state/store";
 
@@ -67,10 +68,10 @@ const tree = () => createElement(BotEditorStore, {
   children: createElement(ShareSheet, { bot: state.bots[0]!, onClose }),
 });
 /** Opens the sheet on what the server has, as a page just loaded does. */
-const open = async (fields: Record<string, unknown> = {}, members: AppState["departmentMeta"]["members"] = {}) => {
+const open = async (fields: Record<string, unknown> = {}, members: AppState["departmentMeta"]["members"] = {}, teamRules = OPEN_TEAM_RULES) => {
   server.bot = { id: "payroll", name: "Payroll", threadId: "t", messages: [], tasks: [], createdBy: ADA.email, yourAccess: "edit", access: { everyone: "none", people: {} }, ...server.bot, ...fields };
   state = { ...initialState, bots: [server.bot as unknown as Bot], departmentMeta: { ...initialState.departmentMeta, members },
-    config: { team: { id: "team-1", name: "Acme", cloudPage: "https://cloud.test" } } as unknown as AppState["config"] };
+    config: { team: { id: "team-1", name: "Acme", cloudPage: "https://cloud.test" }, teamRules } as unknown as AppState["config"] };
   await draw();
 };
 const reload = async () => {
@@ -267,6 +268,27 @@ it("shows the department a bot is with, moved only by an admin or its Lead", asy
   await choose("department:Support", "remove");
   expect(server.calls.at(-1)).toEqual({ path: "/api/sidebar-sections/bots?section=Support", body: { addBotIds: [], removeBotIds: ["payroll"] } });
   expect(rows()).toEqual({ everyone: "No access", ada: "Owner" });
+});
+
+it("where only admins open a bot to everyone, a member shares with people and can only take away", async () => {
+  const held = { ...OPEN_TEAM_RULES, shareWithEveryone: "admins" as const }, members = { Support: [{ id: "1", name: "Bob", email: BOB.email }] };
+  viewAs(BOB);
+  await open({ createdBy: BOB.email }, members, held);
+  expect(rows()).toEqual({ bob: "Owner" });
+  await type("s");
+  expect(offered()).toEqual([]);
+  await type("eve");
+  await press("Enter");
+  expect(rows()).toEqual({ bob: "Owner", eve: "Can use" });
+  await open({ access: { everyone: "chat", people: {} } }, members, held);
+  await openMenu("everyone");
+  expect(choices()).toEqual(["none", "chat"]);
+  await act(async () => item("none").click());
+  expect(rows(), "gone for good once it is closed").toEqual({ bob: "Owner" });
+  await act(async () => viewAs(ADA));
+  await open({}, members, held);
+  await openMenu("everyone");
+  expect(choices()).toEqual(["none", "chat", "edit"]);
 });
 
 it("answers the people asking for this bot, and only them", async () => {

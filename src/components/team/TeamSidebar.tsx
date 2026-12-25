@@ -9,6 +9,7 @@ import { t } from "@/lib/i18n";
 import { isSidebarToggle } from "@/lib/keyboard-shortcuts";
 import { openRoomRow } from "@/lib/last-room-thread";
 import { setSidebarDensity, useSidebarDensity } from "@/lib/sidebar-preferences";
+import { useTeamRule } from "@/lib/team-rules";
 import { openTeamSheet } from "@/lib/team-sheets";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { openInbox, useInboxView } from "@/state/inbox";
@@ -58,6 +59,7 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
   const inbox = useInboxView();
   const needsYou = forYouCount(inbox) + inboxFixes(people?.needsYou, inbox).length;
   const invite = useTeamInviteLink();
+  const makesBots = useTeamRule("makeBots");
   const place = useSimplePlace();
   const [everything, setEverything] = useState(false);
   const [menu, setMenu] = useState<{ kind: "bot" | "group"; id: string; x: number; y: number } | null>(null);
@@ -125,7 +127,7 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
   const framed = windowFramed(capabilities), draggable = capabilities.windowChrome !== "native";
   const lights = capabilities.windowChrome === "mac-inset" && !framed;
   const plus: SidebarMenuItem[] = [
-    { key: "bot", label: t("sidebar.newBotSimple"), icon: <Plus size={16} />, onSelect: () => dispatch({ type: "newBot" }) },
+    ...(makesBots ? [{ key: "bot", label: t("sidebar.newBotSimple"), icon: <Plus size={16} />, onSelect: () => dispatch({ type: "newBot" }) }] : []),
     { key: "group", label: t("sidebar.newChannel.title"), icon: <Users size={16} />, onSelect: () => openTeamSheet({ kind: "group" }) },
     ...(invite ? [{ key: "invite", label: t("sidebar.invitePeople"), icon: <UserPlus size={16} />, separatorBefore: true, onSelect: () => void openExternalLink(invite) }] : []),
   ];

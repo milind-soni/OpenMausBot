@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { NewBotAnswer, NewBotLook } from "@/lib/new-bot";
 import type { AppState, Bot } from "@/state/store";
+import { OPEN_TEAM_RULES } from "../../../shared/team-rules";
 
 type Ask = (department: string | undefined, look?: NewBotLook) => Promise<NewBotAnswer | null>;
 const asker = vi.hoisted(() => ({ ask: null as Ask | null }));
@@ -16,8 +17,8 @@ const { BotEditorStore, initialState } = await import("@/state/store");
 const { setLocale } = await import("@/lib/i18n");
 
 let host: HTMLDivElement, root: Root;
-const draw = (teamLayout: boolean) => act(async () => {
-  const state = { ...initialState, bots: [{ id: "a", color: "green" } as Bot], config: { team: { id: "acme", name: "Acme" }, features: { teamLayout } } } as unknown as AppState;
+const draw = (teamLayout: boolean, teamRules = OPEN_TEAM_RULES) => act(async () => {
+  const state = { ...initialState, bots: [{ id: "a", color: "green" } as Bot], config: { team: { id: "acme", name: "Acme" }, features: { teamLayout }, teamRules } } as unknown as AppState;
   root.render(createElement(BotEditorStore, {
     value: { state, dispatch: vi.fn(), flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} }, children: createElement(NewBotNameHost),
   }));
@@ -85,6 +86,16 @@ it("in a department is for that department's people first, and Personal is still
   await type("Echo");
   await act(async () => submit().click());
   expect(answers[0]).toMatchObject({ audience: "department" });
+});
+
+it("asks for a name alone where only admins open a bot to others, a department's included", async () => {
+  await draw(true, { ...OPEN_TEAM_RULES, shareWithEveryone: "admins" });
+  const answers = await ask("Marketing");
+  expect(kinds()).toEqual([]);
+  expect(dialog()!.textContent).not.toContain("You can always change this later.");
+  await type("Echo");
+  await act(async () => submit().click());
+  expect(answers[0]).toMatchObject({ name: "Echo", audience: "me" });
 });
 
 it("changes the colour from the face, by arrow keys or a press, and Escape closes only the colours", async () => {

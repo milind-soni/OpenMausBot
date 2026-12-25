@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { TeamSetupRequest } from "../../shared/team-setup.ts";
 import type { DecisionRow } from "../decision-log.ts";
 import type { BotRecord } from "../store.ts";
 import type { TeamSetupRequestService } from "../team-setup-requests.ts";

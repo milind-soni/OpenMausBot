@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppState, Bot, Group, Message, Task } from "@/state/store";
+import { OPEN_TEAM_RULES } from "../../../shared/team-rules";
 
 const ADA = "ada@acme.test", BOB = "bob@acme.test";
 const seen = vi.hoisted(() => ({ palette: vi.fn(), opened: vi.fn() }));
@@ -159,6 +160,16 @@ describe("its menus", () => {
     expect(dispatch).toHaveBeenCalledWith({ type: "newBot" });
     await press(q("[data-sidebar-search]"));
     expect(seen.palette).toHaveBeenCalled();
+  });
+
+  it("leaves New bot out for a member where only admins make bots, and keeps it for an admin", async () => {
+    const config = { team: { id: "acme", name: "Acme" }, features: { teamLayout: true }, teamRules: { ...OPEN_TEAM_RULES, makeBots: "admins" } } as unknown as AppState["config"];
+    people(false);
+    await draw({ config });
+    await press(q("[data-sidebar-top-buttons] button[aria-haspopup=menu]"));
+    expect(items()).toEqual(["New group chat"]);
+    await act(async () => people(true));
+    expect(items().slice(0, 2)).toEqual(["New bot", "New group chat"]);
   });
 
   it("puts a row's actions on its right click: all of them for an admin, only what they may do for a member", async () => {
