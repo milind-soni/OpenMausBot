@@ -12,7 +12,7 @@ import type { TeamPerson } from "@/state/team-people";
 import { sideOfThread } from "@/state/team-side";
 import type { DirectChat } from "../../../shared/direct-messages";
 import { withoutWorkNews } from "../inbox/waiting";
-import { groupPreview, lastLine, lastPreviewable, waitingPreview } from "../sidebar-preview";
+import { groupPreview, groupWaits, lastLine, lastPreviewable, waitingPreview } from "../sidebar-preview";
 import { useVisibleMessages } from "../Sidebar";
 import { HereDot } from "../TeamPresence";
 import { PersonFace } from "../TeamOwner";
@@ -112,7 +112,8 @@ export const GroupRow = memoInLocale(function GroupRow({ group, bots, instances,
   actions: RowActions;
 }) {
   const viewer = useSpeakerViewer();
-  return <Row data-sidebar-group-row={group.id} compact={compact} selected={selected} name={groupDisplayName(group)} unread={!selected && group.unread}
+  return <Row data-sidebar-group-row={group.id} compact={compact} selected={selected} name={groupDisplayName(group)}
+    unread={!selected && (group.unread || groupWaits(group))} attention={groupWaits(group)}
     line={groupPreview(group, bots, instances, false, viewer) || group.description} face={<GroupFace />}
     onOpen={() => actions.group(group)} onMenu={(x, y) => actions.menu({ kind: "group", id: group.id }, x, y)} />;
 });

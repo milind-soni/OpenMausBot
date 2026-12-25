@@ -119,7 +119,7 @@ export function groupPreview(group: Group, bots: Bot[], instances: InstanceInfo[
   if (viewer !== null && groupWaits(group)) return t("sidebar.preview.waiting");
   const working = roomWorkingPreview(group, (botId) => bots.find((b) => b.id === botId)?.name);
   if (working) return working;
-  if (group.working) return t("sidebar.preview.teamWorking");
+  if (group.working) return t(viewer !== null ? "sidebar.preview.working" : "sidebar.preview.teamWorking");
   if (viewer !== null) return saidPreview(group.said, bots, viewer);
   const newest = lastPreviewable(group.messages);
   // An empty room says nothing under its name: a list of departments read "No messages yet" once per folder.

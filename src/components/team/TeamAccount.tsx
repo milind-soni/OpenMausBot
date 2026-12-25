@@ -76,7 +76,7 @@ export function TeamAccount({ compact, onNavigate }: { compact: boolean; onNavig
         triggerClassName={cn("rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus", compact ? "shrink-0" : "w-full min-w-0")}
         triggerTour={place.switchable ? "server-switcher" : undefined}
         renderTrigger={() => (
-          <span ref={trigger} data-sidebar-account="" className="flex min-w-0 items-center gap-[11px]">
+          <span ref={trigger} data-sidebar-account="" className="flex min-w-0 items-center gap-[11px] touch:min-h-11">
             <span className="relative flex shrink-0">
               {face(FACE)}
               {dot && <span aria-hidden="true" data-account-dot={dot} className={cn("absolute -end-0.5 -top-0.5 size-2.5 rounded-full border-2 border-panel", DOT[dot])} />}

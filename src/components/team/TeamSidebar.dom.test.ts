@@ -94,6 +94,12 @@ describe("a team's list", () => {
     expect(rows()).toContain("HelpdeskIT questions");
   });
 
+  it("keeps the dot on a group while a bot in it waits for an answer, read or not", async () => {
+    const task = { threadId: "w", title: "w", createdAt: 1, activity: "waiting-on-you", working: true, busyBotId: "triage" };
+    await draw({ groups: [{ ...LAUNCH, unread: false, tasks: [task] } as unknown as Group] });
+    expect(q('[data-sidebar-group-row="launch"]')!.textContent).toMatch(/Unread$/);
+  });
+
   it("quotes MausBot's first words as its chat says them", async () => {
     await draw({ bots: [{ ...MAUS, messages: [{ ...say("intro"), kind: "options", helperIntro: true, card: { title: "Set up", options: [] } } as unknown as Message] }], groups: [] });
     expect(rows()[0]).toBe("MausBotHi! I'm MausBot.");

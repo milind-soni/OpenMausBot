@@ -164,8 +164,10 @@ describe("a group's feed", () => {
   });
   it("shows what a bot left in place of an answer, and where one waits before anyone spoke", async () => {
     await feed([summary("a", { excuse: { speaker: { botId: "scout" }, at: NOW, tool: { name: "The limit is reached.", ok: false } } }),
-      summary("b", { first: null })], { tasks: [{ threadId: "a", title: "a", createdAt: 1 }, { threadId: "b", title: "b", createdAt: 1, activity: "waiting-on-you" }] as GroupTask[] });
+      summary("b", { first: null }), summary("c", { excuse: { speaker: { botId: "scout" }, at: NOW, tool: { name: "error: Not logged in · Please run /login", ok: false, setup: true } } })],
+    { tasks: [{ threadId: "a", title: "a", createdAt: 1 }, { threadId: "b", title: "b", createdAt: 1, activity: "waiting-on-you" }, { threadId: "c", title: "c", createdAt: 1 }] as GroupTask[] });
     expect(q("[data-feed-thread=a] [data-feed-answer]")!.textContent).toBe("The limit is reached.");
+    expect(q("[data-feed-thread=c] [data-feed-answer]")!.textContent).toBe("Scout's AI isn't connected. An admin can connect it.");
     expect(q("[data-feed-thread=b]")!.textContent).toBe("Waiting for you…");
     expect(q("[data-feed-thread=b] [data-chat-bubble]")).toBeNull();
   });

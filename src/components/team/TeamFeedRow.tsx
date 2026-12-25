@@ -38,6 +38,13 @@ function wordsOf(line: { text: string; clipped?: boolean }, bot: boolean): strin
   return text && line.clipped ? `${text}…` : text;
 }
 
+/** What a bot left in place of an answer, in words for everybody who reads the group. */
+export function excuseText({ tool, speaker }: NonNullable<FeedRowData["excuse"]>, bots: readonly Bot[]): string {
+  if (!tool.setup) return activityPreview(tool, undefined);
+  const botId = speaker && "botId" in speaker ? speaker.botId : null;
+  return t("room.feed.aiSignedOut", { bot: bots.find((bot) => bot.id === botId)?.name ?? t("room.aBot") });
+}
+
 interface Answer { voice: Voice; text: string; at: number; fromBot: boolean; cut: boolean; quiet?: true }
 
 /** What stands under a message: the answer being written, what a bot left in place of one, or the last reply. An answer is
@@ -47,7 +54,7 @@ function answerOf(live: Message | null, excuse: FeedRowData["excuse"], last: Roo
     const text = stripLeakedSystemHarnessMessages(live.text ?? "").trim(), cut = text.length > ROOM_THREAD_SPOKEN_CHARS;
     return { voice: live.from ? feedVoice({ botId: live.from.botId }, viewer, bots) : null, text: cut ? text.slice(0, ROOM_THREAD_SPOKEN_CHARS) : text, at: live.at, fromBot: true, cut };
   }
-  if (excuse) return { voice: excuse.speaker ? feedVoice(excuse.speaker, viewer, bots) : null, text: activityPreview(excuse.tool, undefined), at: excuse.at, fromBot: true, cut: false, quiet: true };
+  if (excuse) return { voice: excuse.speaker ? feedVoice(excuse.speaker, viewer, bots) : null, text: excuseText(excuse, bots), at: excuse.at, fromBot: true, cut: false, quiet: true };
   if (!last) return null;
   const fromBot = "botId" in last.speaker;
   return { voice: feedVoice(last.speaker, viewer, bots), text: wordsOf(last, fromBot), at: last.at, fromBot, cut: last.clipped === true };
@@ -110,7 +117,7 @@ export const TeamFeedRow = memo(function TeamFeedRow({ row, voice, opens, joinAb
   const menu = [
     { key: "reply", icon: <Reply {...ICON} />, label: t("chat.reply"), onSelect: show },
     ...(words ? [{ key: "copy", icon: <Copy {...ICON} />, label: t("chat.copyMessage"), onSelect: () => copyText(words) }] : []),
-    ...(row.mark === "unread" ? [] : [{ key: "unread", icon: <BellDot {...ICON} />, label: t("sidebar.bot.markUnread"), onSelect: () => actions.onMarkUnread(row.threadId) }]),
+    ...(row.mark === "unread" ? [] : [{ key: "unread", icon: <BellDot {...ICON} />, label: t("sidebar.bot.simple.markUnread"), onSelect: () => actions.onMarkUnread(row.threadId) }]),
     ...((mine || mayDelete) && !row.working ? [{ key: "delete", icon: <Trash2 {...ICON} />, label: t("common.delete"), onSelect: () => actions.onDelete({ threadId: row.threadId }) }] : []),
   ];
   const first = (

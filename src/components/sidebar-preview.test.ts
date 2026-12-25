@@ -97,6 +97,8 @@ describe("sidebar previews", () => {
     expect(line({ working: true, busyBotId: bot.id })).toBe("Waiting for you…");
     expect(line({ working: false, busyBotId: null })).toBe("Ann: Go");
     expect(line({ working: true, busyBotId: bot.id }, null)).not.toBe("Waiting for you…");
+    const working = (viewer: string | null) => groupPreview({ id: "g", threadId: "g1", name: "Launch", memberIds: [], messages: [], working: true } as unknown as Group, [bot], [], false, viewer);
+    expect([working("p_bob"), working(null)]).toEqual(["Working…", "The team is working…"]);
   });
 
   it("says nothing under a room nobody has written in", () => {

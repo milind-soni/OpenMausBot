@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 
-import { activityPreview } from "@/lib/failed-turn";
 import { t } from "@/lib/i18n";
 import { plainPreviewText } from "@/lib/plain-preview";
 import type { Bot } from "@/state/store";
 import type { FeedRowData } from "../room-feed/RoomFeedRow";
-import { feedVoice } from "./TeamFeedRow";
+import { excuseText, feedVoice } from "./TeamFeedRow";
 
 interface News { at: number; said: string | null }
 
@@ -14,7 +13,7 @@ export function newestLine(rows: readonly FeedRowData[], viewer: string | null, 
   let newest: News | null = null;
   for (const row of rows) {
     const last = row.latest?.at(-1), excuse = row.excuse;
-    const line = excuse ? { at: excuse.at, speaker: excuse.speaker, text: activityPreview(excuse.tool, undefined) } : last ?? (row.unsaid ? null : row);
+    const line = excuse ? { at: excuse.at, speaker: excuse.speaker, text: excuseText(excuse, bots) } : last ?? (row.unsaid ? null : row);
     if (!line || line.at <= (newest?.at ?? 0)) continue;
     const voice = line.speaker ? feedVoice(line.speaker, viewer, bots) : null;
     const words = plainPreviewText(line.text) || t("room.feed.attachment");
