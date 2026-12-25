@@ -60,7 +60,12 @@ it("omits unavailable Files and hidden bots without an empty active section", as
 it("scrolls to the focused run once, not on every live refresh", async () => {
   const row = { at: new Date().toISOString(), threadId: "main", turnId: "t1", tool: "shell", app: null, label: "Run", outcome: "ran" };
   let served = 0;
-  const fetchImpl = async () => Response.json({ rows: [{ ...row, at: new Date(Date.now() + served++).toISOString() }] });
+  const activityFetches = () => served;
+  const fetchImpl = async (input: RequestInfo | URL) => {
+    if (!String(input).includes("/activity")) return Response.json({});
+    served += 1;
+    return Response.json({ rows: [{ ...row, at: new Date(Date.now() + served).toISOString() }] });
+  };
   const scrolls: string[] = [];
   for (const proto of [Element.prototype, HTMLElement.prototype]) {
     (proto as unknown as { scrollIntoView?: (options?: { block?: string }) => void }).scrollIntoView = function (options?: { block?: string }) { scrolls.push(options?.block ?? ""); };
@@ -73,8 +78,9 @@ it("scrolls to the focused run once, not on every live refresh", async () => {
     const handler = liveHandlers.at(-1);
     expect(handler).toBeDefined();
     handler!.onFrame({ kind: "runtime", event: { threadId: "main", type: "item.completed" } });
+    const before = activityFetches();
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 500)); });
-    expect(served).toBeGreaterThan(1);
+    expect(activityFetches()).toBeGreaterThan(before);
     expect(scrolls).toEqual(["nearest"]);
   } finally {
     delete (Element.prototype as unknown as { scrollIntoView?: unknown }).scrollIntoView;
