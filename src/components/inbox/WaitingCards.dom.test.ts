@@ -7,8 +7,8 @@ import type { BoardItem } from "../../../shared/board";
 import type { InboxRow } from "../../../shared/inbox";
 import type { AppState, Bot, Message } from "@/state/store";
 
-const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; body: unknown }>, fail: null as Error | null, board: [] as unknown[] }));
-vi.mock("./home-ready", () => ({ useHomeReady: () => true }));
+const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; body: unknown }>, fail: null as Error | null, board: [] as unknown[], known: true }));
+vi.mock("./home-ready", () => ({ useHomeReady: () => true, useWaitingKnown: () => sent.known }));
 vi.mock("@/lib/default-bot", async (original) => ({ ...await original<typeof import("@/lib/default-bot")>(), useViewerEmail: () => "ada@acme.test" }));
 vi.mock("@/state/api", async (original) => ({ ...await original<typeof import("@/state/api")>(), api: vi.fn(async (path: string, init?: RequestInit) => {
   sent.calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
@@ -42,7 +42,7 @@ const needs = (items: unknown[]) => setTeamPeople({ people: [], me: null, admin:
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  sent.calls = []; sent.fail = null; sent.board = [];
+  sent.calls = []; sent.fail = null; sent.board = []; sent.known = true;
   dispatch.mockReset();
   root = createRoot(document.body.appendChild(document.createElement("div")));
 });
@@ -137,6 +137,23 @@ describe("what waits, at the foot of MausBot's chat", () => {
     expect(shown()).toEqual(three);
     await press("1 more");
     expect(shown().slice(1)).toEqual(three);
+  });
+
+  it("shows the newest, whichever read answered first, until all that waits is known", async () => {
+    const ask = (at: number) => ({ kind: "question", id: `q${at}`, at, botId: "scout", threadId: `t${at}`, text: `Question ${at}` });
+    const shown = () => [...document.querySelectorAll<HTMLElement>("[data-waiting]")].map((one) => Number(/Question (\d)/.exec(one.textContent!)![1]));
+    sent.known = false;
+    needs([1, 2, 3].map(ask));
+    await draw(maus());
+    expect(shown()).toEqual([3, 2, 1]);
+    await act(async () => needs([1, 2, 3, 4, 5].map(ask)));
+    expect(shown()).toEqual([5, 4, 3]);
+    [...document.querySelectorAll<HTMLElement>("[data-waiting]")][2]!.querySelector("button")!.focus();
+    sent.known = true;
+    await act(async () => needs([1, 2, 3, 4, 5, 6].map(ask)));
+    expect(shown(), "a card being answered is not taken away").toEqual([6, 5, 3]);
+    await act(async () => needs([1, 2, 3, 4, 5, 6, 7].map(ask)));
+    expect(shown()).toEqual([6, 5, 3]);
   });
 
   it("takes work given to the person, and it is done waiting", async () => {
