@@ -5788,7 +5788,35 @@
       "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a",
       "inbox.waitingOnly": "ea9f4455a9398956fefc8ca5115c4bb6ecbd1ad18da717ee81704a6a8fadf682",
       "inbox.waitingOnly.empty": "966f3dee73a2e757af698bb05587dd8d9e223a645b9f14aa8a3da03e60468d12",
-      "inbox.waitingOnly.showAll": "9a7ce4e462e17005579dcd9071e0eee74aadf9853ea894bf153bbc4aecb1c27a"
+      "inbox.waitingOnly.showAll": "9a7ce4e462e17005579dcd9071e0eee74aadf9853ea894bf153bbc4aecb1c27a",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6",
+      "server.routines.card.aiRunsPerDay": "fdfcdc708f9c6d449541641387c9170ea609e164a45cde1d45b1cd7cdac93998",
+      "call.turns.answerOnScreen": "3ce08f5f4ae7f1daee70cb0aa0f26b14cbeeeb4bfc52b632321b3bae2687868e",
+      "call.turns.restartAfterAnswer": "50a89b9000d5614a443ac70e5a7d875254d66b2d62a61b42e338b7a0c3a54d1c",
+      "native.roomSpeech.paired": "4f15075250c9dcc7586a498236b95c7b7790aebfb92735e3d483d2b4f1e0f15c",
+      "native.roomSpeech.ask": "b145238f48abc7f9f62cc93baf30c0e84adeda02c5cf3c0ae295c14c3c4e7e2a",
+      "native.roomSpeech.destination": "fb26ea241f5a34a7a672a6fcf5abc7258e4a9865195113bd21257512c77185f8",
+      "native.roomSpeech.allow": "7c62fc0e46b39eb058050e0a6db9fecf53e77e7476b2030f6d228eb6b0018cda",
+      "call.group.repeatBusy": "81621c8d61726d637e0365c9a8bd74f901f9ecce0437fc3d8b5eb1ba1019a98e",
+      "native.pointConsent.ask": "72618b275a03b866aa54555fb52146461aefe82b8177a00c32cd1806466b0f17",
+      "native.pointConsent.destination": "6a706b13d979ec7a5bec485f70a7478318d096e52863c5c89b4b356578ba1d09",
+      "native.pointConsent.signedInDestination": "bc57ba5d0f915335be20250609f2f063110d0b0580c7177d2c2f222e802524ab",
+      "native.pointConsent.allow": "477fa53d9ae5f016c3be2900496eaa6f70b7fd767d9ac3bdfd9ad451759ea6bd",
+      "native.quickAsk.send": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
+      "native.quickAsk.release": "0e3f2be4f706ac8045d2d7bcedc83cb88db59571f1dc8b833873d323205de384",
+      "native.quickAsk.review": "ea5feec7dbdfefcfa3415d107a60f6ad3980c91fa691b0f3ddf0258432e69c5e",
+      "native.trustMac.title": "568ab903452ef4d3aea24b9d61fecfb36fc0f2c4a2f41cdb35840d0f4b660abc",
+      "native.trustMac.instructions": "37e3d89f60262c0fd76025b8a50abe6ada7a902ccf81f598ff43e20300655ab6",
+      "native.trustMac.approve": "80e433cbc5a2aba5e17312d1cc88250117042a51104c63e8de5deb17ba231630",
+      "native.quickAsk.confirm": "d36565f9b9d69603b50a4e6590e3e905ec8460f398a74040fc4ab04f67bbc371",
+      "native.quickAsk.transcript": "721164f0dc7096a8c09be2069c5c689a56df933fc5798822e8134bd3e76771eb",
+      "native.directSpeech.ask": "9561f49753fb37907ec05a55027bc79a3164105c56d777047528e00e548025c4",
+      "native.directSpeech.readersUnknown": "4ddb314ffd44b6f68e952371078e4189d78a6b41e6821e7a057311d584d24587",
+      "native.directSpeech.destination": "57769528a28cd0cb165a55999b78d1dcfb6cad6a10ab89e61d0a78f6e8d533e2",
+      "call.turns.repeatBusy": "ceb75d7caf1d4331144bce49400820773dbc9e5e34bab0be0634705e841fab79"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -13501,9 +13529,6 @@
       "chat.welcome.automateHint": "69a4b24d7da63e2ac446c5dc41853f77cb8965bb514e0b8b7ff3dd5357d68e6c",
       "chat.welcome.automateStart": "4bd9ff76482dc424fbfc4cbb7124e0370ab179fffdd44a8434cde507e58c7d25",
       "composer.placeholder.ask": "d9a84370b6723574d534ef96e681dcac6e4342a23b1a52eda7d6b1c318808b3a",
-      "attach.openInApp": "9e0b4d6b797b382046a669828dfc57809e4ea51acc412be0b702767f7d3ac1e1",
-      "attach.openBlocked": "2a862f7c9b7022d110162ed1c389a70a1249d737d85856c2eaf2d6b87b3c4d9c",
-      "attach.openFailed": "e9958518b88cc76fa9594d865d1b6931070eab3abe1b6fe607b2e64755cd3a9f",
       "settings.vault.masked.title": "f50f7cca696ef6bf7b7ccb88b7a61ef8d26fa9405bebc4d056cbdbf490cec296",
       "settings.vault.masked.name.customWord": "7142df864dbeed7da758bb2983f56e5e86e3b0979461d7b3f583a8b1a2883fba",
       "settings.vault.masked.name.githubToken": "05005ae408de07cdd98cc86c1f2ffdf8e40880affa5b934e304274ca37cc199d",
@@ -13517,7 +13542,11 @@
       "room.topics": "e22820fcf5cd90e3fdd99a7569e0ee2f30eb7ebadfb2fe4d159b30c166ff81b7",
       "voice.microphone.lost": "d4e32cc9138c89471d12620606124a7d274f1c1e35c7e7df79ebbee7d0660da6",
       "botAccess.phone.cap.alarms": "f700e2fb472853e1d840e6680aa40c0321f3b8facb0b29aeb2f8bbb81c1bcef9",
-      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a"
+      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6"
     },
     "fr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -18648,7 +18677,11 @@
       "room.topics": "e22820fcf5cd90e3fdd99a7569e0ee2f30eb7ebadfb2fe4d159b30c166ff81b7",
       "voice.microphone.lost": "d4e32cc9138c89471d12620606124a7d274f1c1e35c7e7df79ebbee7d0660da6",
       "botAccess.phone.cap.alarms": "f700e2fb472853e1d840e6680aa40c0321f3b8facb0b29aeb2f8bbb81c1bcef9",
-      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a"
+      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6"
     },
     "hi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -23637,7 +23670,11 @@
       "room.topics": "e22820fcf5cd90e3fdd99a7569e0ee2f30eb7ebadfb2fe4d159b30c166ff81b7",
       "voice.microphone.lost": "d4e32cc9138c89471d12620606124a7d274f1c1e35c7e7df79ebbee7d0660da6",
       "botAccess.phone.cap.alarms": "f700e2fb472853e1d840e6680aa40c0321f3b8facb0b29aeb2f8bbb81c1bcef9",
-      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a"
+      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6"
     },
     "ja": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -37326,9 +37363,6 @@
       "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
       "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
       "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c",
-      "attach.openInApp": "9e0b4d6b797b382046a669828dfc57809e4ea51acc412be0b702767f7d3ac1e1",
-      "attach.openBlocked": "2a862f7c9b7022d110162ed1c389a70a1249d737d85856c2eaf2d6b87b3c4d9c",
-      "attach.openFailed": "e9958518b88cc76fa9594d865d1b6931070eab3abe1b6fe607b2e64755cd3a9f",
       "settings.vault.masked.title": "f50f7cca696ef6bf7b7ccb88b7a61ef8d26fa9405bebc4d056cbdbf490cec296",
       "settings.vault.masked.name.customWord": "7142df864dbeed7da758bb2983f56e5e86e3b0979461d7b3f583a8b1a2883fba",
       "settings.vault.masked.name.githubToken": "05005ae408de07cdd98cc86c1f2ffdf8e40880affa5b934e304274ca37cc199d",
@@ -37347,7 +37381,12 @@
       "chat.notice.phone.denied.shortcuts": "a05b724433a7b6c6015c5929ba3c2385b7d09cc1a984fbdf8e2cf19a8e14d118",
       "chat.notice.phone.write.PHONE_CREATE_ALARM": "d555bcfa5facf6e20080184b5ceab0f8dd272635882203246f978dd8d65dd317",
       "chat.notice.phone.write.PHONE_DELETE_ALARM": "e353e358b16b86e902f8518edcb43d68106a4173a62ce1e8d9405d443507a29e",
-      "chat.notice.phone.write.PHONE_RUN_SHORTCUT": "2ce6d78576e3e8dfe2c258c8a093f84079141b62a548949942bc5c0c53265231"
+      "chat.notice.phone.write.PHONE_RUN_SHORTCUT": "2ce6d78576e3e8dfe2c258c8a093f84079141b62a548949942bc5c0c53265231",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "settings.licence.source.renewed": "726c78e50c8f88f33f48e12ff1d5c7ce101442845758bc8a0e236c71423f1853",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6"
     },
     "pt-br": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -51720,9 +51759,6 @@
       "composer.chatContext.noRecentText": "f1f75cb3d4941726420928d015ee9758575aa5d4667ef5505a2abc25f17d8b4e",
       "composer.chatContext.failed": "1e0f0c7f654511398cf4ae01729b7ab53ded8c55b76e610257bdf48da0c4be0f",
       "composer.chatContext.sideQuestion": "4ca97703069c0c59b906a5e66bf8df2f39497b466d8abb6b13c5b80e51035459",
-      "attach.openInApp": "9e0b4d6b797b382046a669828dfc57809e4ea51acc412be0b702767f7d3ac1e1",
-      "attach.openBlocked": "2a862f7c9b7022d110162ed1c389a70a1249d737d85856c2eaf2d6b87b3c4d9c",
-      "attach.openFailed": "e9958518b88cc76fa9594d865d1b6931070eab3abe1b6fe607b2e64755cd3a9f",
       "settings.vault.masked.title": "f50f7cca696ef6bf7b7ccb88b7a61ef8d26fa9405bebc4d056cbdbf490cec296",
       "settings.vault.masked.name.customWord": "7142df864dbeed7da758bb2983f56e5e86e3b0979461d7b3f583a8b1a2883fba",
       "settings.vault.masked.name.githubToken": "05005ae408de07cdd98cc86c1f2ffdf8e40880affa5b934e304274ca37cc199d",
@@ -51762,7 +51798,45 @@
       "chat.notice.phone.denied.shortcuts": "a05b724433a7b6c6015c5929ba3c2385b7d09cc1a984fbdf8e2cf19a8e14d118",
       "chat.notice.phone.write.PHONE_CREATE_ALARM": "d555bcfa5facf6e20080184b5ceab0f8dd272635882203246f978dd8d65dd317",
       "chat.notice.phone.write.PHONE_DELETE_ALARM": "e353e358b16b86e902f8518edcb43d68106a4173a62ce1e8d9405d443507a29e",
-      "chat.notice.phone.write.PHONE_RUN_SHORTCUT": "2ce6d78576e3e8dfe2c258c8a093f84079141b62a548949942bc5c0c53265231"
+      "chat.notice.phone.write.PHONE_RUN_SHORTCUT": "2ce6d78576e3e8dfe2c258c8a093f84079141b62a548949942bc5c0c53265231",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "settings.licence.source.renewed": "726c78e50c8f88f33f48e12ff1d5c7ce101442845758bc8a0e236c71423f1853",
+      "inbox.waitingOnly": "ea9f4455a9398956fefc8ca5115c4bb6ecbd1ad18da717ee81704a6a8fadf682",
+      "inbox.waitingOnly.empty": "966f3dee73a2e757af698bb05587dd8d9e223a645b9f14aa8a3da03e60468d12",
+      "inbox.waitingOnly.showAll": "9a7ce4e462e17005579dcd9071e0eee74aadf9853ea894bf153bbc4aecb1c27a",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6",
+      "call.turns.answerOnScreen": "3ce08f5f4ae7f1daee70cb0aa0f26b14cbeeeb4bfc52b632321b3bae2687868e",
+      "call.turns.restartAfterAnswer": "50a89b9000d5614a443ac70e5a7d875254d66b2d62a61b42e338b7a0c3a54d1c",
+      "native.roomSpeech.paired": "4f15075250c9dcc7586a498236b95c7b7790aebfb92735e3d483d2b4f1e0f15c",
+      "native.roomSpeech.ask": "b145238f48abc7f9f62cc93baf30c0e84adeda02c5cf3c0ae295c14c3c4e7e2a",
+      "native.roomSpeech.destination": "fb26ea241f5a34a7a672a6fcf5abc7258e4a9865195113bd21257512c77185f8",
+      "native.roomSpeech.allow": "7c62fc0e46b39eb058050e0a6db9fecf53e77e7476b2030f6d228eb6b0018cda",
+      "call.group.sayName": "5b71c8d4dc91c56b82451710d7a89c980522fbae26e9b0209a732d815b09cec1",
+      "call.group.repeatBusy": "81621c8d61726d637e0365c9a8bd74f901f9ecce0437fc3d8b5eb1ba1019a98e",
+      "native.pointConsent.ask": "72618b275a03b866aa54555fb52146461aefe82b8177a00c32cd1806466b0f17",
+      "native.pointConsent.destination": "6a706b13d979ec7a5bec485f70a7478318d096e52863c5c89b4b356578ba1d09",
+      "native.pointConsent.signedInDestination": "bc57ba5d0f915335be20250609f2f063110d0b0580c7177d2c2f222e802524ab",
+      "native.pointConsent.allow": "477fa53d9ae5f016c3be2900496eaa6f70b7fd767d9ac3bdfd9ad451759ea6bd",
+      "native.quickAsk.send": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
+      "native.quickAsk.release": "0e3f2be4f706ac8045d2d7bcedc83cb88db59571f1dc8b833873d323205de384",
+      "native.quickAsk.review": "ea5feec7dbdfefcfa3415d107a60f6ad3980c91fa691b0f3ddf0258432e69c5e",
+      "native.trustMac.title": "568ab903452ef4d3aea24b9d61fecfb36fc0f2c4a2f41cdb35840d0f4b660abc",
+      "native.trustMac.instructions": "37e3d89f60262c0fd76025b8a50abe6ada7a902ccf81f598ff43e20300655ab6",
+      "native.trustMac.approve": "80e433cbc5a2aba5e17312d1cc88250117042a51104c63e8de5deb17ba231630",
+      "native.quickAsk.confirm": "d36565f9b9d69603b50a4e6590e3e905ec8460f398a74040fc4ab04f67bbc371",
+      "native.quickAsk.transcript": "721164f0dc7096a8c09be2069c5c689a56df933fc5798822e8134bd3e76771eb",
+      "native.directSpeech.ask": "9561f49753fb37907ec05a55027bc79a3164105c56d777047528e00e548025c4",
+      "native.directSpeech.readersUnknown": "4ddb314ffd44b6f68e952371078e4189d78a6b41e6821e7a057311d584d24587",
+      "native.directSpeech.destination": "57769528a28cd0cb165a55999b78d1dcfb6cad6a10ab89e61d0a78f6e8d533e2",
+      "call.turns.repeatBusy": "ceb75d7caf1d4331144bce49400820773dbc9e5e34bab0be0634705e841fab79",
+      "sidebar.unreadFilter.bots": "f17c0acbd8e50c780760bb7c6493264736305603acae6f076b1eecb0e26f5118",
+      "sidebar.unreadFilter.close": "2150d8df37e489573fb8f0f19ef89d2eda2ba4b49b3beb36333e5096a99a6dc0",
+      "sidebar.unreadFilter.count": "c2db8f88a0dceba4815887a004b617c962aab3e84f92bbec1174f81ae54b6742",
+      "sidebar.unreadFilter.empty": "1fc38c92a3d94b18ae35c3512fe178ca4693258d70fc0eac92fefa7584d6979f",
+      "sidebar.unreadFilter.label": "1b9f384c1436f607447ff66db22dcfe569141506b7499589a9b4857580075b26",
+      "sidebar.unreadFilter.rooms": "bd32f6cedb5fb7ae9ca306b5655720b565a5c63c43353e1e18e4df8ca6c972ea"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -64971,9 +65045,6 @@
       "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
       "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
       "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c",
-      "attach.openInApp": "9e0b4d6b797b382046a669828dfc57809e4ea51acc412be0b702767f7d3ac1e1",
-      "attach.openBlocked": "2a862f7c9b7022d110162ed1c389a70a1249d737d85856c2eaf2d6b87b3c4d9c",
-      "attach.openFailed": "e9958518b88cc76fa9594d865d1b6931070eab3abe1b6fe607b2e64755cd3a9f",
       "settings.vault.masked.title": "f50f7cca696ef6bf7b7ccb88b7a61ef8d26fa9405bebc4d056cbdbf490cec296",
       "settings.vault.masked.name.customWord": "7142df864dbeed7da758bb2983f56e5e86e3b0979461d7b3f583a8b1a2883fba",
       "settings.vault.masked.name.githubToken": "05005ae408de07cdd98cc86c1f2ffdf8e40880affa5b934e304274ca37cc199d",
@@ -64999,7 +65070,11 @@
       "routines.misfireMaxDelayLabel": "53477454c26fa979fbe5911660c91f9faa1af3d8e72af101dc6c851618c75b1b",
       "routines.misfireSkip": "adac578abae137d6b12910704564fead4f6150063024e26e74538e591f615db3",
       "routines.misfireSkipHelp": "989fdd03988cc41b27d610f24d084fbb433a98c4b941ebf93af5a2f1cf52f8cb",
-      "routines.server.missedTooLateMinutes": "bac6e77e6eb39a885c6d3f8a7d472ee5a716b60da39f968fda36015254b13c64"
+      "routines.server.missedTooLateMinutes": "bac6e77e6eb39a885c6d3f8a7d472ee5a716b60da39f968fda36015254b13c64",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6"
     },
     "zh-tw": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -79474,9 +79549,6 @@
       "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
       "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
       "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c",
-      "attach.openInApp": "9e0b4d6b797b382046a669828dfc57809e4ea51acc412be0b702767f7d3ac1e1",
-      "attach.openBlocked": "2a862f7c9b7022d110162ed1c389a70a1249d737d85856c2eaf2d6b87b3c4d9c",
-      "attach.openFailed": "e9958518b88cc76fa9594d865d1b6931070eab3abe1b6fe607b2e64755cd3a9f",
       "settings.vault.masked.title": "f50f7cca696ef6bf7b7ccb88b7a61ef8d26fa9405bebc4d056cbdbf490cec296",
       "settings.vault.masked.name.customWord": "7142df864dbeed7da758bb2983f56e5e86e3b0979461d7b3f583a8b1a2883fba",
       "settings.vault.masked.name.githubToken": "05005ae408de07cdd98cc86c1f2ffdf8e40880affa5b934e304274ca37cc199d",
@@ -79502,7 +79574,12 @@
       "routines.misfireMaxDelayLabel": "53477454c26fa979fbe5911660c91f9faa1af3d8e72af101dc6c851618c75b1b",
       "routines.misfireSkip": "adac578abae137d6b12910704564fead4f6150063024e26e74538e591f615db3",
       "routines.misfireSkipHelp": "989fdd03988cc41b27d610f24d084fbb433a98c4b941ebf93af5a2f1cf52f8cb",
-      "routines.server.missedTooLateMinutes": "bac6e77e6eb39a885c6d3f8a7d472ee5a716b60da39f968fda36015254b13c64"
+      "routines.server.missedTooLateMinutes": "bac6e77e6eb39a885c6d3f8a7d472ee5a716b60da39f968fda36015254b13c64",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "settings.licence.source.renewed": "726c78e50c8f88f33f48e12ff1d5c7ce101442845758bc8a0e236c71423f1853",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6"
     },
     "uk": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -84904,7 +84981,11 @@
       "room.topics": "e22820fcf5cd90e3fdd99a7569e0ee2f30eb7ebadfb2fe4d159b30c166ff81b7",
       "voice.microphone.lost": "d4e32cc9138c89471d12620606124a7d274f1c1e35c7e7df79ebbee7d0660da6",
       "botAccess.phone.cap.alarms": "f700e2fb472853e1d840e6680aa40c0321f3b8facb0b29aeb2f8bbb81c1bcef9",
-      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a"
+      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6"
     },
     "vi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -92274,9 +92355,6 @@
       "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
       "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
       "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d",
-      "attach.openInApp": "9e0b4d6b797b382046a669828dfc57809e4ea51acc412be0b702767f7d3ac1e1",
-      "attach.openBlocked": "2a862f7c9b7022d110162ed1c389a70a1249d737d85856c2eaf2d6b87b3c4d9c",
-      "attach.openFailed": "e9958518b88cc76fa9594d865d1b6931070eab3abe1b6fe607b2e64755cd3a9f",
       "settings.vault.masked.title": "f50f7cca696ef6bf7b7ccb88b7a61ef8d26fa9405bebc4d056cbdbf490cec296",
       "settings.vault.masked.name.customWord": "7142df864dbeed7da758bb2983f56e5e86e3b0979461d7b3f583a8b1a2883fba",
       "settings.vault.masked.name.githubToken": "05005ae408de07cdd98cc86c1f2ffdf8e40880affa5b934e304274ca37cc199d",
@@ -92289,7 +92367,11 @@
       "room.topics": "e22820fcf5cd90e3fdd99a7569e0ee2f30eb7ebadfb2fe4d159b30c166ff81b7",
       "voice.microphone.lost": "d4e32cc9138c89471d12620606124a7d274f1c1e35c7e7df79ebbee7d0660da6",
       "botAccess.phone.cap.alarms": "f700e2fb472853e1d840e6680aa40c0321f3b8facb0b29aeb2f8bbb81c1bcef9",
-      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a"
+      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6"
     },
     "tr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -106362,9 +106444,6 @@
       "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
       "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
       "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c",
-      "attach.openInApp": "9e0b4d6b797b382046a669828dfc57809e4ea51acc412be0b702767f7d3ac1e1",
-      "attach.openBlocked": "2a862f7c9b7022d110162ed1c389a70a1249d737d85856c2eaf2d6b87b3c4d9c",
-      "attach.openFailed": "e9958518b88cc76fa9594d865d1b6931070eab3abe1b6fe607b2e64755cd3a9f",
       "settings.vault.masked.title": "f50f7cca696ef6bf7b7ccb88b7a61ef8d26fa9405bebc4d056cbdbf490cec296",
       "settings.vault.masked.name.customWord": "7142df864dbeed7da758bb2983f56e5e86e3b0979461d7b3f583a8b1a2883fba",
       "settings.vault.masked.name.githubToken": "05005ae408de07cdd98cc86c1f2ffdf8e40880affa5b934e304274ca37cc199d",
@@ -106383,7 +106462,12 @@
       "chat.notice.phone.denied.shortcuts": "a05b724433a7b6c6015c5929ba3c2385b7d09cc1a984fbdf8e2cf19a8e14d118",
       "chat.notice.phone.write.PHONE_CREATE_ALARM": "d555bcfa5facf6e20080184b5ceab0f8dd272635882203246f978dd8d65dd317",
       "chat.notice.phone.write.PHONE_DELETE_ALARM": "e353e358b16b86e902f8518edcb43d68106a4173a62ce1e8d9405d443507a29e",
-      "chat.notice.phone.write.PHONE_RUN_SHORTCUT": "2ce6d78576e3e8dfe2c258c8a093f84079141b62a548949942bc5c0c53265231"
+      "chat.notice.phone.write.PHONE_RUN_SHORTCUT": "2ce6d78576e3e8dfe2c258c8a093f84079141b62a548949942bc5c0c53265231",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "settings.licence.source.renewed": "726c78e50c8f88f33f48e12ff1d5c7ce101442845758bc8a0e236c71423f1853",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6"
     },
     "pl": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -114765,9 +114849,6 @@
       "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
       "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
       "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d",
-      "attach.openInApp": "9e0b4d6b797b382046a669828dfc57809e4ea51acc412be0b702767f7d3ac1e1",
-      "attach.openBlocked": "2a862f7c9b7022d110162ed1c389a70a1249d737d85856c2eaf2d6b87b3c4d9c",
-      "attach.openFailed": "e9958518b88cc76fa9594d865d1b6931070eab3abe1b6fe607b2e64755cd3a9f",
       "settings.vault.masked.title": "f50f7cca696ef6bf7b7ccb88b7a61ef8d26fa9405bebc4d056cbdbf490cec296",
       "settings.vault.masked.name.customWord": "7142df864dbeed7da758bb2983f56e5e86e3b0979461d7b3f583a8b1a2883fba",
       "settings.vault.masked.name.githubToken": "05005ae408de07cdd98cc86c1f2ffdf8e40880affa5b934e304274ca37cc199d",
@@ -114780,7 +114861,11 @@
       "room.topics": "e22820fcf5cd90e3fdd99a7569e0ee2f30eb7ebadfb2fe4d159b30c166ff81b7",
       "voice.microphone.lost": "d4e32cc9138c89471d12620606124a7d274f1c1e35c7e7df79ebbee7d0660da6",
       "botAccess.phone.cap.alarms": "f700e2fb472853e1d840e6680aa40c0321f3b8facb0b29aeb2f8bbb81c1bcef9",
-      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a"
+      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6"
     },
     "ru": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -123213,9 +123298,6 @@
       "settings.externalMemory.hindsight.shared": "88813a5a854c54daa827270f7744274176d279457e019353c6dbfb14b3a9b894",
       "settings.externalMemory.hindsight.sharedHint": "54be3cd0dad86575549f99f72047d70cb124117acc576cad9d2fd1dfd62bb3f7",
       "settings.externalMemory.hindsight.sharedOn": "5c0de05f457a7495ebbaf538216bb50d8e72c3f2eceb59b3d23426bc7c88850d",
-      "attach.openInApp": "9e0b4d6b797b382046a669828dfc57809e4ea51acc412be0b702767f7d3ac1e1",
-      "attach.openBlocked": "2a862f7c9b7022d110162ed1c389a70a1249d737d85856c2eaf2d6b87b3c4d9c",
-      "attach.openFailed": "e9958518b88cc76fa9594d865d1b6931070eab3abe1b6fe607b2e64755cd3a9f",
       "settings.vault.masked.title": "f50f7cca696ef6bf7b7ccb88b7a61ef8d26fa9405bebc4d056cbdbf490cec296",
       "settings.vault.masked.name.customWord": "7142df864dbeed7da758bb2983f56e5e86e3b0979461d7b3f583a8b1a2883fba",
       "settings.vault.masked.name.githubToken": "05005ae408de07cdd98cc86c1f2ffdf8e40880affa5b934e304274ca37cc199d",
@@ -123228,7 +123310,11 @@
       "room.topics": "e22820fcf5cd90e3fdd99a7569e0ee2f30eb7ebadfb2fe4d159b30c166ff81b7",
       "voice.microphone.lost": "d4e32cc9138c89471d12620606124a7d274f1c1e35c7e7df79ebbee7d0660da6",
       "botAccess.phone.cap.alarms": "f700e2fb472853e1d840e6680aa40c0321f3b8facb0b29aeb2f8bbb81c1bcef9",
-      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a"
+      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6"
     },
     "it": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -137095,9 +137181,6 @@
       "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
       "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
       "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c",
-      "attach.openInApp": "9e0b4d6b797b382046a669828dfc57809e4ea51acc412be0b702767f7d3ac1e1",
-      "attach.openBlocked": "2a862f7c9b7022d110162ed1c389a70a1249d737d85856c2eaf2d6b87b3c4d9c",
-      "attach.openFailed": "e9958518b88cc76fa9594d865d1b6931070eab3abe1b6fe607b2e64755cd3a9f",
       "settings.vault.masked.title": "f50f7cca696ef6bf7b7ccb88b7a61ef8d26fa9405bebc4d056cbdbf490cec296",
       "settings.vault.masked.name.customWord": "7142df864dbeed7da758bb2983f56e5e86e3b0979461d7b3f583a8b1a2883fba",
       "settings.vault.masked.name.githubToken": "05005ae408de07cdd98cc86c1f2ffdf8e40880affa5b934e304274ca37cc199d",
@@ -137116,7 +137199,12 @@
       "chat.notice.phone.denied.shortcuts": "a05b724433a7b6c6015c5929ba3c2385b7d09cc1a984fbdf8e2cf19a8e14d118",
       "chat.notice.phone.write.PHONE_CREATE_ALARM": "d555bcfa5facf6e20080184b5ceab0f8dd272635882203246f978dd8d65dd317",
       "chat.notice.phone.write.PHONE_DELETE_ALARM": "e353e358b16b86e902f8518edcb43d68106a4173a62ce1e8d9405d443507a29e",
-      "chat.notice.phone.write.PHONE_RUN_SHORTCUT": "2ce6d78576e3e8dfe2c258c8a093f84079141b62a548949942bc5c0c53265231"
+      "chat.notice.phone.write.PHONE_RUN_SHORTCUT": "2ce6d78576e3e8dfe2c258c8a093f84079141b62a548949942bc5c0c53265231",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "settings.licence.source.renewed": "726c78e50c8f88f33f48e12ff1d5c7ce101442845758bc8a0e236c71423f1853",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6"
     },
     "ko": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -147184,9 +147272,6 @@
       "attach.originalMissing": "615daf8ade5b27ba9de31bd87a39fb0c70d4da9dde201c063bbce6644a2cd307",
       "attach.openOutsideFile": "25460aea9e28a850ecaeab0ed5c25b6687065248befedbc952facf1a93291b66",
       "attach.saveOutsideFile": "6c399e4b79bb14f3e1a516cb5f8c471c0fce06fcbd2e368dc09300ca095014a8",
-      "attach.openInApp": "9e0b4d6b797b382046a669828dfc57809e4ea51acc412be0b702767f7d3ac1e1",
-      "attach.openBlocked": "2a862f7c9b7022d110162ed1c389a70a1249d737d85856c2eaf2d6b87b3c4d9c",
-      "attach.openFailed": "e9958518b88cc76fa9594d865d1b6931070eab3abe1b6fe607b2e64755cd3a9f",
       "model.effort.ultra": "ac364e1afdd79d8df7004bcf37e54097efac65ae763dff941dc65febfdcb1cec",
       "model.effort.persistent": "f067b731a9eb7fda659d8a6f16dcfd2233516f5f87281c196925d26d4b65f9eb",
       "model.simple.ai": "11fb682be0a0233d5fb899721ecfc1827d20f0d2ff2e093310efa61efca8af1c",
@@ -151942,7 +152027,12 @@
       "native.cloud.copy.otherCloud": "4b1a0f02bc271a38f15a61f7879f4e6a5ac12d459086735ec90de2de9d1579ab",
       "voice.microphone.lost": "d4e32cc9138c89471d12620606124a7d274f1c1e35c7e7df79ebbee7d0660da6",
       "botAccess.phone.cap.alarms": "f700e2fb472853e1d840e6680aa40c0321f3b8facb0b29aeb2f8bbb81c1bcef9",
-      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a"
+      "botAccess.phone.cap.shortcuts": "46e978d0c19397c7d0318f6440950c15e046f5841a0feb03c35fdc68e1dfc68a",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "settings.licence.source.renewed": "726c78e50c8f88f33f48e12ff1d5c7ce101442845758bc8a0e236c71423f1853",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6"
     },
     "th": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -165165,9 +165255,6 @@
       "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
       "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
       "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c",
-      "attach.openInApp": "9e0b4d6b797b382046a669828dfc57809e4ea51acc412be0b702767f7d3ac1e1",
-      "attach.openBlocked": "2a862f7c9b7022d110162ed1c389a70a1249d737d85856c2eaf2d6b87b3c4d9c",
-      "attach.openFailed": "e9958518b88cc76fa9594d865d1b6931070eab3abe1b6fe607b2e64755cd3a9f",
       "settings.vault.masked.title": "f50f7cca696ef6bf7b7ccb88b7a61ef8d26fa9405bebc4d056cbdbf490cec296",
       "settings.vault.masked.name.customWord": "7142df864dbeed7da758bb2983f56e5e86e3b0979461d7b3f583a8b1a2883fba",
       "settings.vault.masked.name.githubToken": "05005ae408de07cdd98cc86c1f2ffdf8e40880affa5b934e304274ca37cc199d",
@@ -165186,7 +165273,12 @@
       "chat.notice.phone.denied.shortcuts": "a05b724433a7b6c6015c5929ba3c2385b7d09cc1a984fbdf8e2cf19a8e14d118",
       "chat.notice.phone.write.PHONE_CREATE_ALARM": "d555bcfa5facf6e20080184b5ceab0f8dd272635882203246f978dd8d65dd317",
       "chat.notice.phone.write.PHONE_DELETE_ALARM": "e353e358b16b86e902f8518edcb43d68106a4173a62ce1e8d9405d443507a29e",
-      "chat.notice.phone.write.PHONE_RUN_SHORTCUT": "2ce6d78576e3e8dfe2c258c8a093f84079141b62a548949942bc5c0c53265231"
+      "chat.notice.phone.write.PHONE_RUN_SHORTCUT": "2ce6d78576e3e8dfe2c258c8a093f84079141b62a548949942bc5c0c53265231",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "settings.licence.source.renewed": "726c78e50c8f88f33f48e12ff1d5c7ce101442845758bc8a0e236c71423f1853",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6"
     },
     "fa": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -168058,7 +168150,11 @@
       "settings.vault.masked.name.bitwardenSecretsToken": "6201be93ea89b1aa9b256d69a282da9e396b1e14638bf9f31ed991dce172218f",
       "decider.meetings.title": "90af65436f2172cac19c5c47a568e4f6c0d968539863c8ec30c77d7433ae0327",
       "routines.event.botsOwnRuns": "f52ecbda4d4f1998ad4b234e7d8ca6c79c6d2591640797d533ab1b8f21f21e43",
-      "voice.microphone.lost": "d4e32cc9138c89471d12620606124a7d274f1c1e35c7e7df79ebbee7d0660da6"
+      "voice.microphone.lost": "d4e32cc9138c89471d12620606124a7d274f1c1e35c7e7df79ebbee7d0660da6",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6"
     },
     "id": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -182660,9 +182756,6 @@
       "composer.queued.roomSteerPointed": "d9cdbbabe278d08fd8f5392a4b280427fa54c4b5b6537fd86db785946efdda76",
       "composer.queued.roomSteerUnconfirmed": "4c17c859f4875ace2e1aa1602f419c72283d8aa1b8ac18a0bfd33adfc6ac5787",
       "composer.queued.roomSteerJoined": "0602b8788166095ba2c43eb8d6012d3aaaa1c5faeae6050ef81545592de9173f",
-      "attach.openInApp": "9e0b4d6b797b382046a669828dfc57809e4ea51acc412be0b702767f7d3ac1e1",
-      "attach.openBlocked": "2a862f7c9b7022d110162ed1c389a70a1249d737d85856c2eaf2d6b87b3c4d9c",
-      "attach.openFailed": "e9958518b88cc76fa9594d865d1b6931070eab3abe1b6fe607b2e64755cd3a9f",
       "model.effort.persistent": "f067b731a9eb7fda659d8a6f16dcfd2233516f5f87281c196925d26d4b65f9eb",
       "model.simple.effortHint.persistent": "be20fcbfe1d8cc562bb6fbd5843e34efd197ff09a6daf888a3c81222b4015bde",
       "settings.vault.masked.title": "f50f7cca696ef6bf7b7ccb88b7a61ef8d26fa9405bebc4d056cbdbf490cec296",
@@ -182816,7 +182909,12 @@
       "chat.notice.phone.denied.shortcuts": "a05b724433a7b6c6015c5929ba3c2385b7d09cc1a984fbdf8e2cf19a8e14d118",
       "chat.notice.phone.write.PHONE_CREATE_ALARM": "d555bcfa5facf6e20080184b5ceab0f8dd272635882203246f978dd8d65dd317",
       "chat.notice.phone.write.PHONE_DELETE_ALARM": "e353e358b16b86e902f8518edcb43d68106a4173a62ce1e8d9405d443507a29e",
-      "chat.notice.phone.write.PHONE_RUN_SHORTCUT": "2ce6d78576e3e8dfe2c258c8a093f84079141b62a548949942bc5c0c53265231"
+      "chat.notice.phone.write.PHONE_RUN_SHORTCUT": "2ce6d78576e3e8dfe2c258c8a093f84079141b62a548949942bc5c0c53265231",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "settings.licence.source.renewed": "726c78e50c8f88f33f48e12ff1d5c7ce101442845758bc8a0e236c71423f1853",
+      "browser.extensions.pin": "f2dddb4631a152affd22f91512e6ecb6dff31b3bb5bd34624ad6feae5ded7ec8",
+      "browser.extensions.unpin": "1a5ee63e28c0488e687418aac89d3e5c21dd22b10743136d1cf74d1ee932a232",
+      "browser.extensions.pinned": "89103124fefa9c0b11cc760a9dee3d6582cd08b7920283f576df02ce2314d6a6"
     },
     "nl": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -197415,9 +197513,6 @@
       "botPanel.avatar.christmas": "a09948e8f60826341f088092969bdc3cef5820892945890434f80d3a92f8da4b",
       "skins.tagline.christmas": "8d7e00718823a7a592e379d3360629ac9451dff345e181bef8e046e78fc18250",
       "skins.tagline.christmas-day": "d76c8922165284d4784caf196ed9b32a5936c6d932ae696f96fba008f82f134c",
-      "attach.openInApp": "9e0b4d6b797b382046a669828dfc57809e4ea51acc412be0b702767f7d3ac1e1",
-      "attach.openBlocked": "2a862f7c9b7022d110162ed1c389a70a1249d737d85856c2eaf2d6b87b3c4d9c",
-      "attach.openFailed": "e9958518b88cc76fa9594d865d1b6931070eab3abe1b6fe607b2e64755cd3a9f",
       "settings.vault.masked.title": "f50f7cca696ef6bf7b7ccb88b7a61ef8d26fa9405bebc4d056cbdbf490cec296",
       "settings.vault.masked.name.customWord": "7142df864dbeed7da758bb2983f56e5e86e3b0979461d7b3f583a8b1a2883fba",
       "settings.vault.masked.name.githubToken": "05005ae408de07cdd98cc86c1f2ffdf8e40880affa5b934e304274ca37cc199d",
@@ -197426,7 +197521,9 @@
       "settings.vault.masked.name.bitwardenPassword": "aeb896f9d65a36337914329edcab33e9e282d7d71aaf1c69b0fb5f657ac60c6a",
       "settings.vault.masked.name.bitwardenSecretsToken": "6201be93ea89b1aa9b256d69a282da9e396b1e14638bf9f31ed991dce172218f",
       "decider.meetings.title": "90af65436f2172cac19c5c47a568e4f6c0d968539863c8ec30c77d7433ae0327",
-      "botPanel.avatar.winkfold": "2b6357375e5104b6416d492850be1aae324047e14b2816f9bc82928a76f9cb92"
+      "botPanel.avatar.winkfold": "2b6357375e5104b6416d492850be1aae324047e14b2816f9bc82928a76f9cb92",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "settings.licence.source.renewed": "726c78e50c8f88f33f48e12ff1d5c7ce101442845758bc8a0e236c71423f1853"
     },
     "ar": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -212033,7 +212130,9 @@
       "native.cloud.copy.unavailable": "d8271b070f6bc7a27298127b0d47359098fdbe8337402f3a57dfc5b03fc810c3",
       "native.cloud.copy.failed": "47a92b7e5e89e87a0e57c6cc668286cbe977bf9f05e9991b73195680214d7f32",
       "native.cloud.copy.cutShort": "4c715a5893a30ebe46df61803e18b11ab25ba1347af3ac44702c7be97bb9aefa",
-      "native.cloud.copy.otherCloud": "4b1a0f02bc271a38f15a61f7879f4e6a5ac12d459086735ec90de2de9d1579ab"
+      "native.cloud.copy.otherCloud": "4b1a0f02bc271a38f15a61f7879f4e6a5ac12d459086735ec90de2de9d1579ab",
+      "native.update.restartDeferred": "d8621a4d6907a636cb68b98e0397f3d9950c4da797cb0aca02f5c454fe6d9d0f",
+      "settings.licence.source.renewed": "726c78e50c8f88f33f48e12ff1d5c7ce101442845758bc8a0e236c71423f1853"
     }
   }
 }
