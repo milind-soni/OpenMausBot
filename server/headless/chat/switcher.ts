@@ -83,7 +83,7 @@ export class Switcher {
     });
     const field = this.typed.empty ? [span("a bot, a group chat or a conversation", theme.muted)] : [span(this.typed.text)];
     return {
-      lines: panel([[span(lead, theme.muted), ...field], [], ...(lines.length ? lines : [[span(" Nothing by that name", theme.muted)]])], width, theme),
+      lines: panel([[span(lead, theme.muted), ...field], [], ...(lines.length ? lines : [[span(this.typed.empty ? " No other conversations yet" : " Nothing by that name", theme.muted)]])], width, theme),
       width, cursor: { row: 1, column: 2 + lead.length + this.typed.cursor(1_000).column },
     };
   }

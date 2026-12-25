@@ -128,6 +128,19 @@ export function said(speaker: Speaker, body: Line[], look: TranscriptLook, lead 
 
 export const measure = (look: TranscriptLook): number => Math.max(20, Math.min(READABLE, look.columns - GUTTER - 1));
 
+/** A card nobody has to answer: its options are things to say, and saying one is sending a message like any other. */
+const suggests = (message: Rec): boolean => message.kind === "options" && message.card !== undefined && !message.card.requestId;
+
+/** Whether a bot's next words go on from this line. */
+export const speaks = (message: Rec | undefined): boolean => message?.role === "bot" && (message.kind === "text" || suggests(message));
+
+function suggestion({ title, subtitle, options = [] }: OptionCardData, look: TranscriptLook, open: boolean): Line[] {
+  const { theme } = look;
+  const columns = measure(look);
+  const things = open ? options.flatMap((option) => hang([span("· ", theme.muted)], [span("  ")], [span(option, theme.muted)], columns)) : [];
+  return [...(title ? hang([], [], [span(title, theme.strong)], columns) : []), ...(subtitle ? markdown(subtitle, columns, theme) : []), ...(things.length ? [[], ...things] : [])];
+}
+
 /** What a card asks, or how it was settled. */
 function card(data: OptionCardData, look: TranscriptLook, name: string): Line[] {
   const { theme, elsewhere } = look;
@@ -166,9 +179,10 @@ function connect(message: Rec, look: TranscriptLook): Line[] {
   return aside(what, look, connector?.status === "connected" ? look.theme.muted : look.theme.warn);
 }
 
-function messageLines(message: Rec, look: TranscriptLook, before: Rec | undefined): Line[] {
+function messageLines(message: Rec, look: TranscriptLook, before: Rec | undefined, passed: boolean): Line[] {
   const { theme } = look;
   const name = message.tool?.name as string | undefined;
+  const lead = !speaks(before) || before!.from?.botId !== message.from?.botId;
   switch (message.kind) {
     case "text":
     case "widget":
@@ -179,8 +193,7 @@ function messageLines(message: Rec, look: TranscriptLook, before: Rec | undefine
         return message.automated ? aside(oneLineOf(String(message.text ?? "")), look).slice(0, 2) : own(message, look);
       }
       const body = [...(message.text?.trim() ? markdown(String(message.text), measure(look), theme) : []), ...files(attached(message), theme.muted)];
-      const follows = before?.role === "bot" && before.kind === "text" && before.from?.botId === message.from?.botId;
-      return body.length ? said(look.bot(message.from?.botId), body, look, !follows) : [];
+      return body.length ? said(look.bot(message.from?.botId), body, look, lead) : [];
     }
     case "activity": {
       if (!name) return [];
@@ -189,7 +202,11 @@ function messageLines(message: Rec, look: TranscriptLook, before: Rec | undefine
       if (cause !== null) return hang([...MARGIN, span("✗ ", theme.bad)], [...MARGIN, span("  ")], [span(cause)], Math.min(READABLE, look.columns - 1));
       return aside(name.replace(/^(?:notice|recovery|stopped):\s*/, ""), look);
     }
-    case "options": return message.card ? card(message.card, look, look.bot(message.from?.botId).name) : [];
+    case "options": {
+      const speaker = look.bot(message.from?.botId);
+      if (suggests(message)) return said(speaker, suggestion(message.card, look, !passed && !message.card.answered && !message.card.dismissed), look, lead);
+      return message.card ? card(message.card, look, speaker.name) : [];
+    }
     case "connector": case "secret": case "signin": return connect(message, look);
     case "compaction": return aside("Earlier context summarized", look);
     case "screen": return aside("▣ Screen", look);
@@ -216,9 +233,10 @@ function stamp(at: number, before: number | undefined, look: TranscriptLook): Bl
 export function blocksOf(messages: readonly Rec[], look: TranscriptLook): Block[] {
   let before: Rec | undefined;
   let at: number | undefined;
+  const passed = new Set(messages.slice(0, messages.findLastIndex((message) => message.role === "user" && message.kind === "text") + 1));
   return itemsOf(messages).flatMap((item) => {
     const message = item.kind === "steps" ? item.steps[0]! : item.message;
-    const lines = item.kind === "steps" ? stepLines(item, look) : messageLines(message, look, before);
+    const lines = item.kind === "steps" ? stepLines(item, look) : messageLines(message, look, before, passed.has(message));
     before = item.kind === "steps" ? undefined : message;
     if (!lines.length) return [];
     const when = stamp(message.at, at, look);
