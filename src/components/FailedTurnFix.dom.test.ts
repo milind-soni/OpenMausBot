@@ -62,8 +62,8 @@ const settle = async () => {
   for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
-async function pickFromRow(tool: ReturnType<typeof failedTurnTool>) {
-  flushSync(() => root.render(createElement(FailedTurnRow, { tool, engine: fixture.instances[0], botId: "scout", threadId: "thread-scout" })));
+async function pickFromRow(tool: ReturnType<typeof failedTurnTool>, threadId = "thread-scout") {
+  flushSync(() => root.render(createElement(FailedTurnRow, { tool, engine: fixture.instances[0], botId: "scout", threadId })));
   flushSync(() => host.querySelector<HTMLButtonElement>('[data-failed-turn-fix="model"] button')!.click());
   await settle();
   const option = [...document.querySelectorAll<HTMLElement>("button, [role=option], [role=menuitemradio]")]
@@ -74,6 +74,20 @@ async function pickFromRow(tool: ReturnType<typeof failedTurnTool>) {
 
 it.each([["shut down", RETIRED], ["unknown to the provider", NO_SUCH_MODEL]])("gives the bot itself another model when its own is %s", async (_what, tool) => {
   expect(await pickFromRow(tool)).toMatchObject({ botId: "scout", threadId: "thread-scout", updateBotDefault: true, selection: { instanceId: "openai", model: "gpt-6.2-sol" } });
+});
+
+const onModel = (model: string) => ({ instanceId: "openai", model });
+const task = (threadId: string, model: string, followsBotModel: boolean) => ({ threadId, title: threadId, createdAt: 1, modelSelection: onModel(model), followsBotModel });
+
+it.each([
+  ["a conversation on a model of its own, beside a bot whose model works", RETIRED, "gpt-6.1-terra", task("side", "gpt-5", false)],
+  ["the same, in the provider's words", NO_SUCH_MODEL, "gpt-6.1-terra", task("side", "gpt-5", false)],
+  ["a conversation that chose the bot's own dead model for itself", RETIRED, "gpt-5", task("side", "gpt-5", false)],
+  ["an old row, after the bot moved to a model that works", RETIRED, "gpt-6.1-terra", task("side", "gpt-6.1-terra", true)],
+  ["the same, in the provider's words", NO_SUCH_MODEL, "gpt-6.1-terra", task("side", "gpt-6.1-terra", true)],
+])("changes only the conversation for %s", async (_what, tool, botModel, side) => {
+  fixture.bots = [{ ...fixture.bots[0]!, modelSelection: onModel(botModel), tasks: [side] }];
+  expect(await pickFromRow(tool, "side")).toMatchObject({ threadId: "side", updateBotDefault: false, selection: onModel("gpt-6.2-sol") });
 });
 
 it("changes only the conversation for a limit that passes, and for someone who may not change the bot", async () => {

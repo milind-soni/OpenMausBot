@@ -122,6 +122,25 @@ describe("OpenAICompatDriver", () => {
     }
   });
 
+  it.each([
+    ["OpenAI's own address", "https://api.openai.com/v1", "gpt-6.2-sol"],
+    ["another provider's address, which may serve it still", "https://llm.example.test/v1", "gpt-5"],
+  ])("offers a connection's saved model, or its replacement once OpenAI shut it down, at %s", async (_what, url, offered) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 403 })));
+    const inst = await OpenAICompatDriver.create({
+      instanceId: "api-1", displayName: "api", enabled: true, environment: {},
+      config: OpenAICompatDriver.decodeConfig({ url, key: "synthetic-fixture-key", model: "gpt-5", provider: "" }),
+    });
+    try {
+      await inst.refreshModels?.();
+      expect(inst.models.default).toBe(offered);
+      expect(inst.models.options.map((option) => option.id)).toContain(offered);
+      expect(inst.models.options.some((option) => option.id === "gpt-5")).toBe(offered === "gpt-5");
+    } finally {
+      await inst.dispose();
+    }
+  });
+
   it("keeps an added server at its own address off the workspace model and provider", () => {
     process.env.OPENAI_COMPAT_URL = "https://first.example.test/v1";
     const saved = { model: process.env.OPENAI_COMPAT_MODEL, provider: process.env.OPENAI_COMPAT_PROVIDER };

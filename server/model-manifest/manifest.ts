@@ -274,6 +274,6 @@ export function currentPrices(): { prices: Readonly<Record<string, ManifestPrice
 /** The model a vendor names in place of one it has shut down, or null for any other model. */
 export function replacementForRetired(model: string, at: Date = new Date(), source: ModelManifestStore = modelManifest()): string | null {
   const id = model.trim().toLowerCase();
-  const row = source.current().retired?.find((entry) => entry.models.includes(id));
+  const row = (source.current().retired ?? BUNDLED_MODEL_MANIFEST.retired!).find((entry) => entry.models.includes(id));
   return row && row.on <= at.toISOString().slice(0, 10) ? row.replacement : null;
 }

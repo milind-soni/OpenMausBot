@@ -93,7 +93,11 @@ describe("a failed turn one setting fixes", () => {
   });
 
   it("adds nothing to a failure no setting fixes, or for a bot it does not know", () => {
-    expect(show(failedTurnTool("the process running this turn's AI ended — the turn was stopped"))).not.toContain("data-failed-turn-fix");
+    for (const cause of [
+      "the process running this turn's AI ended — the turn was stopped",
+      "upstream HTTP 503: No available channel for model gpt-5.6-sol under group default (model_not_found)",
+      "upstream HTTP 429: The upstream load for gpt-5.6-sol is saturated (model_not_found)",
+    ]) expect(show(failedTurnTool(cause)), cause).not.toContain("data-failed-turn-fix");
     fixture.bots = [];
     expect(show(failedTurnTool(CREDITS))).not.toContain("data-failed-turn-fix");
   });

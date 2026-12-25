@@ -108,6 +108,26 @@ describe("new bot default model selection", () => {
       .toEqual({ instanceId: "", model: "" });
   });
 
+  describe("a saved model its vendor shut down", () => {
+    const openai = (...ids: string[]) => ({ ...codex, instanceId: "openai", driverKind: "openai-compat",
+      models: { default: ids[0]!, options: ids.map((id) => ({ id, label: id })) } });
+    const context = { replacement: (model: string) => model === "gpt-5" ? "gpt-6.2-sol" : null };
+    const saved = { instanceId: "openai", model: "gpt-5", effort: "high" as const };
+
+    it("gives new bots the replacement the vendor names, on the same provider", () => {
+      expect(selectDefaultModelSelection([claude, openai("gpt-6.1-terra", "gpt-6.2-sol")], saved, context)).toEqual({ ...saved, model: "gpt-6.2-sol" });
+      expect(saved.model).toBe("gpt-5");
+    });
+
+    it("stays the default where the provider still has it", () => {
+      expect(selectDefaultModelSelection([openai("gpt-6.2-sol", "gpt-5")], saved, context)).toEqual(saved);
+    });
+
+    it("sends new bots to setup where the provider doesn't have the replacement either", () => {
+      expect(selectDefaultModelSelection([claude, openai("gpt-6.1-terra")], saved, context)).toEqual({ instanceId: "", model: "" });
+    });
+  });
+
   it("keeps the existing Claude preference when no default was saved", () => {
     expect(selectDefaultModelSelection([codex, claude])).toEqual({ instanceId: "claude", model: "claude-default" });
     expect(selectDefaultModelSelection([codex])).toEqual({ instanceId: "codex", model: "codex-default" });
@@ -293,10 +313,10 @@ describe("new bot default model selection wiring in index.ts", () => {
     const managedDesktop = { owns: (instanceId: string) => enrolled && instanceId.startsWith("company.") };
     const cloudCredit = credit ? { owns: (instanceId: string) => instanceId === credit } : null;
     const describe = vi.fn(async () => instances);
-    const defaultSelection = new Function("hostedModels", "cfg", "registry", "managedDesktop", "managedPolicy", "BUILT_IN_DRIVERS", "selectDefaultModelSelection", "cloudCredit", "providerConfigs", "heldKeys", "withInstanceConfig", "testedAi",
+    const defaultSelection = new Function("hostedModels", "cfg", "registry", "managedDesktop", "managedPolicy", "BUILT_IN_DRIVERS", "selectDefaultModelSelection", "cloudCredit", "providerConfigs", "heldKeys", "withInstanceConfig", "testedAi", "replacementForRetired",
       `${code}; return defaultSelection;`)(undefined, { defaultModelSelection: saved }, { describe }, managedDesktop, managedPolicy,
       [{ driverKind: "claudeAgent", metadata: { displayName: "Claude" } }], selectDefaultModelSelection, cloudCredit, () => configs, null, withInstanceConfig,
-      { answered: answered ?? (() => undefined) }) as (saved?: ModelSelection | null, instances?: readonly SelectableInstance[]) => Promise<ModelSelection>;
+      { answered: answered ?? (() => undefined) }, (model: string) => model === "gpt-5" ? "gpt-6.2-sol" : null) as (saved?: ModelSelection | null, instances?: readonly SelectableInstance[]) => Promise<ModelSelection>;
     return { defaultSelection, describe, close: () => managedPolicy.close() };
   }
 
@@ -351,6 +371,11 @@ describe("new bot default model selection wiring in index.ts", () => {
     await expect(server([claude, codex], { answered: claudeSilent }).defaultSelection()).resolves.toEqual({ instanceId: "codex", model: "codex-default" });
     await expect(server([claude, codex], { answered: claudeSilent, saved: { instanceId: "claude", model: "claude-default" } }).defaultSelection())
       .resolves.toEqual({ instanceId: "claude", model: "claude-default" });
+  });
+
+  it("passes the vendors' shutdown table into the choice, for a saved default that is gone", async () => {
+    const openai = { ...codex, instanceId: "openai", driverKind: "openai-compat", models: { default: "gpt-6.1-terra", options: ["gpt-6.1-terra", "gpt-6.2-sol"].map((id) => ({ id, label: id })) } };
+    await expect(server([claude, openai], { saved: { instanceId: "openai", model: "gpt-5" } }).defaultSelection()).resolves.toEqual({ instanceId: "openai", model: "gpt-6.2-sol" });
   });
 
   it("passes the organisation's policy into the choice", async () => {

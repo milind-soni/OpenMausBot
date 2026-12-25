@@ -19,15 +19,22 @@ const RETIRED = "OpenAI has shut down the model gpt-5, so this bot can't answer 
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
-async function failedTurn({ model = "gpt-5", message = UNKNOWN, code = "model_not_found" as string | null, status = 404, url = OPENAI, listed = ["gpt-6.2-sol", "gpt-6.1-terra"] } = {}) {
+const ANSWER = () => new Response(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "hello" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+  { headers: { "content-type": "text/event-stream" } });
+
+/** `listed` is null for a key that may not list models; `refusals` of the first requests are refused, the rest answered. */
+async function turn({ model = "gpt-5", message = UNKNOWN, code = "model_not_found" as string | null, status = 404, url = OPENAI, listed = ["gpt-6.2-sol", "gpt-6.1-terra"] as string[] | null, refusals = Infinity } = {}) {
   vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.stubEnv("FAKE_OPENAI_COMPAT_RETRY_SCALE", "0.001");
+  let left = refusals;
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => String(input).endsWith("/models")
-    ? Response.json({ data: listed.map((id, index) => ({ id, created: listed.length - index })) })
-    : Response.json({ error: { message, type: "invalid_request_error", param: null, code } }, { status })));
+    ? listed ? Response.json({ data: listed.map((id, index) => ({ id, created: listed.length - index })) }) : new Response(null, { status: 403 })
+    : left-- > 0 ? Response.json({ error: { message, type: "invalid_request_error", param: null, code } }, { status }) : ANSWER()));
   const own = url === OPENAI;
   const instance = await OpenAICompatDriver.create({
     instanceId: "fixture", displayName: own ? "OpenAI" : "Office gateway", enabled: true,
@@ -38,13 +45,16 @@ async function failedTurn({ model = "gpt-5", message = UNKNOWN, code = "model_no
   try {
     await instance.refreshModels?.();
     await instance.adapter.sendTurn({ threadId: "thread", text: "hi", model });
-    await recorder.until((event) => event.type === "turn.completed");
-    return recorder.events.find((event) => event.type === "runtime.error") as Extract<RuntimeEvent, { type: "runtime.error" }>;
+    const completed = await recorder.until((event) => event.type === "turn.completed") as Extract<RuntimeEvent, { type: "turn.completed" }>;
+    const error = recorder.events.find((event) => event.type === "runtime.error") as Extract<RuntimeEvent, { type: "runtime.error" }>;
+    return { ok: completed.ok, error };
   } finally {
     recorder.stop();
     await instance.dispose();
   }
 }
+
+const failedTurn = async (at?: Parameters<typeof turn>[0]) => (await turn(at)).error;
 
 const runFailureOf = (error: Awaited<ReturnType<typeof failedTurn>>) =>
   runFailure([{ id: "m", at: 1, role: "bot", kind: "activity", tool: failedTurnTool(error.message, error) } as Message]);
@@ -67,6 +77,15 @@ it("stays a refused model for the SDK, the retry policy, the server log and a qu
   expect(classifyError({ text: error.message })).toEqual({ transient: false, reason: "unknown_model" });
   expect(httpStatusOf(error.message)).toBe(404);
   expect(refusesModel(error.message, "gpt-5")).toBe(true);
+});
+
+it("names the replacement for a key that may not list models too", async () => {
+  expect((await failedTurn({ listed: null })).text).toMatchObject({ key: "chat.notice.modelRetired", params: { model: "gpt-5", replacement: "gpt-6.2-sol" } });
+});
+
+it.each([503, 429])("waits out a gateway that answers HTTP %i with the same code while its model is only busy", async (status) => {
+  const busy = { url: "https://llm.example.test/v1", model: "gpt-5.6-sol", message: "No available channel for model gpt-5.6-sol", status };
+  expect(await turn({ ...busy, refusals: 1 })).toEqual({ ok: true, error: undefined });
 });
 
 it.each([

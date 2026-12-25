@@ -8,7 +8,7 @@ import { isOpenAIAddress } from "./openai-responses.ts";
 
 const NOT_FOUND = " (model_not_found)";
 
-/** The failure of a turn on a model OpenAI shut down, when this key can use the replacement OpenAI names. `said` is the
+/** The failure of a turn on a model OpenAI shut down, when this connection offers the replacement OpenAI names. `said` is the
  * error's line with its secrets masked. OpenAI answers `model_not_found` also for a model that never existed and for one
  * the key may not use, so its own table of shutdowns decides which it is. */
 export function retiredModelFailure(error: unknown, said: string, at: { apiUrl: string; model: string; catalog: ModelCatalog }): { message: string; text: ServerText } | undefined {

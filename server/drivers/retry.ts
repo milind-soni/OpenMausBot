@@ -88,10 +88,11 @@ const TERMINAL_PATTERNS: Array<{ pattern: RegExp; followedBy?: RegExp; reason: T
   // every terminal pattern is read before the transient 429 one
   { pattern: USAGE_LIMIT, reason: "quota" },
   { pattern: /\b402\b|\bquota\b|\bbilling\b|\bsubscription\b/i, reason: "quota" },
-  { pattern: /\bmodel_not_found\b|\bmodel not found\b|\bunknown model\b|\bdoes not exist for model\b|\bunsupported model\b/i, reason: "unknown_model" },
+  { pattern: /\bmodel not found\b|\bunknown model\b|\bdoes not exist for model\b|\bunsupported model\b/i, reason: "unknown_model" },
   { pattern: MODEL_NO_ROUTE, reason: "unknown_model" },
   { pattern: MODEL_NO_ROUTE_PLAIN, reason: "unknown_model" },
   { pattern: /\bHTTP 400\b/i, followedBy: /\bno models? loaded\b/i, reason: "unknown_model" },
+  { pattern: /\bHTTP 40[04]\b/i, followedBy: /\bmodel_not_found\b/i, reason: "unknown_model" },
   { pattern: INVALID_ENCRYPTED_CONTENT, reason: "invalid_request" },
   { pattern: /\b400\b|\b422\b|\binvalid request\b|\binvalid_request_error\b|\bmalformed\b/i, reason: "invalid_request" },
   { pattern: STATUS_404, reason: "not_found" },

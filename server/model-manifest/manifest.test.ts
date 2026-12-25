@@ -294,9 +294,18 @@ describe("models a vendor shut down", () => {
     expect(on("new-model", "2027-01-01")).toBeNull();
   });
 
-  it("the bundled list has each model once", () => {
-    const models = BUNDLED_MODEL_MANIFEST.retired!.flatMap((entry) => entry.models);
+  it("reads the bundled table while the saved list, kept by an earlier release, has none", () => {
+    const { dir, manifest: subject } = store();
+    writeCache(dir, manifest("2026-11-09T00:00:00Z"));
+    expect(subject.current().retired).toBeUndefined();
+    expect(replacementForRetired("gpt-5", new Date("2026-12-25T00:00:00Z"), subject)).toBe("gpt-6.2-sol");
+  });
+
+  it("the bundled table has each model once and names no replacement that is itself shut down", () => {
+    const { retired } = BUNDLED_MODEL_MANIFEST;
+    const models = retired!.flatMap((entry) => entry.models);
     expect(new Set(models).size).toBe(models.length);
+    expect(retired!.filter((entry) => models.includes(entry.replacement))).toEqual([]);
   });
 });
 

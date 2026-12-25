@@ -51836,7 +51836,8 @@
       "sidebar.unreadFilter.count": "c2db8f88a0dceba4815887a004b617c962aab3e84f92bbec1174f81ae54b6742",
       "sidebar.unreadFilter.empty": "1fc38c92a3d94b18ae35c3512fe178ca4693258d70fc0eac92fefa7584d6979f",
       "sidebar.unreadFilter.label": "1b9f384c1436f607447ff66db22dcfe569141506b7499589a9b4857580075b26",
-      "sidebar.unreadFilter.rooms": "bd32f6cedb5fb7ae9ca306b5655720b565a5c63c43353e1e18e4df8ca6c972ea"
+      "sidebar.unreadFilter.rooms": "bd32f6cedb5fb7ae9ca306b5655720b565a5c63c43353e1e18e4df8ca6c972ea",
+      "chat.notice.modelRetired": "91b426a0c38c9deea545dc66d2d5bd18fc587ec4f02919c37eabd47a4e50a085"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",

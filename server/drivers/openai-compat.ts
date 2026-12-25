@@ -4,6 +4,7 @@ import { isIP } from "node:net";
 // other endpoints that speak the OpenAI chat-completions contract.
 import { titleCaseModelId, type ModelCatalog, type ProviderDriver } from "../contracts.ts";
 import { onWorkspaceServer, operatorEnvKey } from "../credential-env.ts";
+import { replacementForRetired } from "../model-manifest/manifest.ts";
 import { isLoopback } from "../provider-key-check.ts";
 import { isGlmOrigin } from "../../shared/glm-provider.ts";
 import { lmStudioV1Catalog } from "./local-inject.ts";
@@ -12,6 +13,7 @@ import { isOllamaServer, OLLAMA_PLACEHOLDER_KEY, ollamaOrigin, ollamaUnavailable
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
 import { readBoundedJson, JSON_BODY_LIMIT_BYTES } from "./openai-chat-fetch.ts";
 import { decodeCustomHeaders, type OpenAICompatCustomHeadersConfig } from "./openai-compat-headers.ts";
+import { isOpenAIAddress } from "./openai-responses.ts";
 import { decodeReasoningEfforts, reasoningBody, reasoningCatalog, reasoningChoices, rememberReasoning, waitForCatalog, type ReasoningChoices } from "./compat-reasoning.ts";
 import {
   freeDefault, freeFallbackCatalog, freeLabel, freeToolModels, freeToolsFirst, isOpenRouterOrigin, openRouterFreeTier,
@@ -238,6 +240,12 @@ function decodeConfig(raw: unknown): OpenAICompatConfig {
   };
 }
 
+/** `openmausbot setup` saves the model a connection was made on: once OpenAI shuts it down, its replacement stands in. */
+function withLiveModel(config: OpenAICompatConfig): OpenAICompatConfig {
+  const replacement = config.model && isOpenAIAddress(config.url) ? replacementForRetired(config.model) : null;
+  return replacement ? { ...config, model: replacement } : config;
+}
+
 export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
   driverKind: DRIVER_KIND,
   metadata: {
@@ -255,7 +263,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
   defaultConfig: () => decodeConfig({}),
 
   async create(input) {
-    const { config } = input;
+    const config = withLiveModel(input.config);
     // An instance naming its own key variable reads only that one: the workspace key must not reach its host.
     const ownKeyVariable = config.apiKeyEnv !== DEFAULT_KEY_ENV;
     const savedKey =
