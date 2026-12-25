@@ -122,7 +122,7 @@ const next = await chat.send(
 );
 ```
 
-Read the answer the same way as before, with `chat.watch()` and `chat.get(next.id)`.
+Read the answer the same way as before, with `chat.watch()` and `chat.get(next.id)`. When your server restarts, for example to update, `chat.watch()` ends with `401`: open a new session, and call `watch` with the last `cursor` you saw.
 
 - **A session sees nothing else**, and ends after 5 minutes. `ttlSeconds` can make that 15. Open it when the visitor opens the chat, not with every web page.
 - **`parentId`** continues a conversation from its last finished message.

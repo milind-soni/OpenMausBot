@@ -64,6 +64,22 @@ it("counts the two minutes from the last answer, however often the server was aw
   expect(page.told).toEqual(["running", "running", "running", "completed"]);
 });
 
+it("gives an outage two minutes of its own after a time in which the server only had no place", async () => {
+  const full = refused(429, "watch_limit", "5");
+  const { client } = server(news(change(1, "running")), unreachable, ...Array.from({ length: 30 }, () => full), unreachable, news(change(2, "completed")), refused(403, "paused"));
+  const page = follow(client);
+  await vi.advanceTimersByTimeAsync(160_000);
+  expect(page.told).toEqual(["running", "completed"]);
+  const late = server(full, unreachable, news(change(1, "running")), full), newcomer = follow(late.client);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect([newcomer.told, newcomer.end()]).toEqual([["running"], "open"]);
+});
+
+it("says in words that a customer is paused", async () => {
+  const { client } = server(refused(403, "paused"));
+  await expect(client.list()).rejects.toThrow("MausBot 403 (paused): ");
+});
+
 it("never asks in a tight loop, even when a proxy says to come back in no time", async () => {
   const { client, asked } = server(news(change(1, "running")), refused(503, "busy", "0"));
   follow(client);
