@@ -1,0 +1,111 @@
+---
+title: Bring your own agent
+description: Run any agent that speaks ACP as a bot’s AI.
+---
+
+An agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) can be a bot’s AI. Its answers and its requests for approval show up in the chat like those of any other bot.
+
+Add it to [`config.json`](/docs/developers/configuration#edit-the-file) and restart MausBot:
+
+```json title="config.json"
+{
+  "instances": {
+    "claude": { "driver": "claudeAgent" },
+    "codex": { "driver": "codex" },
+    "studio-agent": {
+      "driver": "customAcp",
+      "displayName": "Studio agent",
+      "config": { "cli": "node /Users/ada/studio-agent.mjs" }
+    }
+  }
+}
+```
+
+`cli` is the whole command, with its arguments. Write full paths, because MausBot may not find a program that your terminal finds. If your agent needs a sign-in, do that once in a terminal.
+
+Then pick **Studio agent** as [a bot’s model](/docs/providers#pick-a-model), or use the command line:
+
+```sh
+openmausbot new-bot Dev --team Studio --model studio-agent/agent-default
+openmausbot run Dev "Which files changed today?"
+```
+
+## Keep the other AIs
+
+Your `instances` replace part of the built-in list. With `claude` and `codex` in it, only these four must be added by hand, if you use them:
+
+```json
+"kimi": { "driver": "kimiAgent" },
+"droid": { "driver": "droidAgent" },
+"antigravity": { "driver": "antigravityAgent" },
+"opencodeGo": { "driver": "opencodeGo" }
+```
+
+## Write a tiny agent
+
+ACP is one JSON message per line, on standard input and output. This is a whole agent:
+
+```js title="studio-agent.mjs"
+import { randomUUID } from "node:crypto";
+import { createInterface } from "node:readline";
+
+// Your agent goes here: call a model, run a program, look something up.
+async function answer(prompt) {
+  return `I read ${prompt.length} characters.`;
+}
+
+if (process.argv.includes("--version")) {
+  console.log("studio-agent 1.0.0");
+  process.exit();
+}
+
+const send = (message) => console.log(JSON.stringify({ jsonrpc: "2.0", ...message }));
+
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line);
+  if (method === "initialize") {
+    send({ id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (method === "session/new") {
+    send({ id, result: { sessionId: randomUUID() } });
+  } else if (method === "session/prompt") {
+    const prompt = params.prompt.map((part) => part.text ?? "").join("\n");
+    const content = { type: "text", text: await answer(prompt) };
+    const update = { sessionUpdate: "agent_message_chunk", content };
+    send({ method: "session/update", params: { sessionId: params.sessionId, update } });
+    send({ id, result: { stopReason: "end_turn" } });
+  } else if (method && id !== undefined) {
+    send({ id, error: { code: -32601, message: `Unknown method: ${method}` } });
+  }
+}
+```
+
+The first prompt of a conversation begins with the instructions from MausBot and the bot. Later prompts hold only the new message, so your agent must remember each conversation by its `sessionId`.
+
+## Support more of the chat
+
+| To | Your agent |
+|---|---|
+| Ask before it acts | Sends `session/request_permission` with an option to allow and one to reject. No answer in 15 minutes means no. |
+| Show what it is doing | Sends `session/update` with `tool_call`, `tool_call_update`, `plan` or `agent_thought_chunk` |
+| Stop when someone presses Stop | Accepts `session/cancel` |
+| Use the bot’s own tools | Connects to the `mcpServers` it gets in `session/new` |
+| Go on after a break | Accepts `session/load`. Without it, MausBot starts a new session and sends the conversation again. |
+| Offer several models | Lists them in `models.availableModels` when it answers `session/new`, and accepts `session/set_model`. **Refresh models** reads the list again. |
+| Take pictures | Answers `initialize` with `promptCapabilities: { image: true }` in `agentCapabilities` |
+
+MausBot can’t add approvals to an agent that never asks.
+
+## More settings
+
+| Setting | What it does |
+|---|---|
+| `config.versionCommand` | The command that shows the version. The default is `cli` with `--version` added. |
+| `environment` | Variables for the agent, except `PATH`. MausBot’s own keys never reach it. For a second account of the same agent, give it a `HOME` of its own. |
+| `enabled`, `hidden` | `false` turns it off; `true` hides it from the list |
+
+## If it doesn’t work
+
+- **It isn’t in the list:** `openmausbot models` shows each AI and why one isn’t available.
+- **It gives no answer:** read `native/CONVERSATION-ID.ndjson` in the data folder. It has every message in both directions.
+- **It stops after five minutes:** send something while it works. An agent that shows no sign of life is stopped.
+- **It only has an OpenAI-style API:** add it as [an OpenAI-compatible server](/docs/providers/model-providers#openai-compatible-servers).
