@@ -1,3 +1,4 @@
+import { useBulkModels } from "@/components/useBulkModels";
 import { EffortRow, ModelPicker } from "../ModelPicker";
 import { PlacedModelPill } from "../PlacedModelPill";
 import { isPlaceId } from "@/lib/place-chat";
@@ -19,6 +20,7 @@ import { allowsImageInput } from "../../../shared/image-input";
 
 export function ModelSection({ bot, defaultsMode = false }: { bot: Bot; defaultsMode?: boolean }) {
   const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances }), sameFields), dispatch = useStoreDispatch();
+  const bulk = useBulkModels(bot.id);
   const { draft } = useBotEditor();
   const modelVariants = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId)?.capabilities?.modelVariants;
   return (
@@ -37,6 +39,7 @@ export function ModelSection({ bot, defaultsMode = false }: { bot: Bot; defaults
             </div>
           }
         />}
+        {!draft && !defaultsMode && <div className="mt-3">{bulk.entry()}{bulk.dialog}</div>}
         {!draft && <ThreadModelsLine bot={bot} className="mt-3" />}
         {!draft && bot.newThreadModel && (
           <div data-new-thread-model className="mt-3 text-[13px] text-ink-secondary">

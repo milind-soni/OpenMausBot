@@ -184,7 +184,10 @@ describe("choosing a model with the keyboard", () => {
     press("ArrowUp");
     expect(focused()?.hasAttribute("data-simple-back")).toBe(true);
     press("ArrowUp");
+    expect(focused()?.textContent).toBe("Change models for multiple bots");
+    press("ArrowUp");
     expect(focused()?.textContent).toBe("Haiku 5.5");
+    press("ArrowDown");
     press("ArrowDown");
     press("ArrowDown");
     expect(focused()?.hasAttribute("data-current-model")).toBe(true);
@@ -193,7 +196,7 @@ describe("choosing a model with the keyboard", () => {
     press("Home");
     expect(focused()?.hasAttribute("data-simple-back")).toBe(true);
     press("End");
-    expect(focused()?.textContent).toBe("Haiku 5.5");
+    expect(focused()?.textContent).toBe("Change models for multiple bots");
   });
 
   it("opens on the AI row, opens a page with the right arrow, and Escape steps back to the row it came from before closing", async () => {
@@ -316,6 +319,10 @@ describe("choosing a model with the keyboard", () => {
     await openMain("click");
     flushSync(() => document.querySelector<HTMLElement>('[data-simple-go="ai"]')!.click());
     document.querySelector<HTMLElement>("[data-simple-manage]")!.focus();
+    expect(press("Tab").defaultPrevented).toBe(false);
+    const bulk = Array.from(menu()!.querySelectorAll("button")).find((button) => button.textContent === "Change models for multiple bots")!;
+    expect(bulk.tabIndex).toBe(0);
+    bulk.focus();
     expect(press("Tab").defaultPrevented).toBe(true);
     await settle();
     expect(menu()).toBeNull();
