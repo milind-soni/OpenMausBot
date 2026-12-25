@@ -5,10 +5,10 @@ import { splitTranscriptCitations, withoutCutCitationMarker } from "@/lib/citati
 import { cn } from "@/lib/cn";
 import { splitTranscriptAttachments } from "@/lib/composer-attachments";
 import { copyText } from "@/lib/copy-text";
+import { activityPreview } from "@/lib/failed-turn";
 import { t } from "@/lib/i18n";
-import { plainPreviewText } from "@/lib/plain-preview";
 import { formatTime, type Bot, type Message } from "@/state/store";
-import type { RoomThreadSpeaker } from "../../../shared/room-threads";
+import { ROOM_THREAD_SPOKEN_CHARS, type RoomThreadLine, type RoomThreadSpeaker } from "../../../shared/room-threads";
 import { stripLeakedSystemHarnessMessages } from "../../../shared/system-message-guard.ts";
 import { BotAvatar } from "../Avatar";
 import { needsStamp, type BubbleJoin } from "../chat-bubble";
@@ -18,6 +18,7 @@ import type { FeedRowActions, FeedRowData } from "../room-feed/RoomFeedRow";
 import { threadUpdatedLabel } from "../SidebarThreadRow";
 import { ThreadRefText } from "../ThreadRefs";
 import { TurnPresence } from "../TurnPresence";
+import { useLiveAnswer } from "./live-answer";
 import { botSpeaker, personSpeaker, runOpener, Said, type Voice } from "./Said";
 import { TeamLine } from "./TeamLine";
 
@@ -37,11 +38,31 @@ function wordsOf(line: { text: string; clipped?: boolean }, bot: boolean): strin
   return text && line.clipped ? `${text}…` : text;
 }
 
-const placed = (voice: Exclude<Voice, null>, opens: boolean, line: ReactNode) => voice === "own" ? line : <Said who={voice} opens={opens}>{line}</Said>;
+interface Answer { voice: Voice; text: string; at: number; fromBot: boolean; cut: boolean; quiet?: true }
+
+/** What stands under a message: the answer being written, what a bot left in place of one, or the last reply. An answer is
+ * cut at one length while it is written and after, so it never shrinks. */
+function answerOf(live: Message | null, excuse: FeedRowData["excuse"], last: RoomThreadLine | undefined, viewer: string | null, bots: readonly Bot[]): Answer | null {
+  if (live) {
+    const text = stripLeakedSystemHarnessMessages(live.text ?? "").trim(), cut = text.length > ROOM_THREAD_SPOKEN_CHARS;
+    return { voice: live.from ? feedVoice({ botId: live.from.botId }, viewer, bots) : null, text: cut ? text.slice(0, ROOM_THREAD_SPOKEN_CHARS) : text, at: live.at, fromBot: true, cut };
+  }
+  if (excuse) return { voice: excuse.speaker ? feedVoice(excuse.speaker, viewer, bots) : null, text: activityPreview(excuse.tool, undefined), at: excuse.at, fromBot: true, cut: false, quiet: true };
+  if (!last) return null;
+  const fromBot = "botId" in last.speaker;
+  return { voice: feedVoice(last.speaker, viewer, bots), text: wordsOf(last, fromBot), at: last.at, fromBot, cut: last.clipped === true };
+}
+
+const placed = (voice: Voice, opens: boolean, line: ReactNode) => voice === "own" || voice === null ? line : <Said who={voice} opens={opens}>{line}</Said>;
 
 export interface FeedLine { voice: Exclude<Voice, null>; opens: boolean; stamped: boolean; join: BubbleJoin }
 
-const hasReplies = (row: FeedRowData) => row.replies > 0 || row.working || row.mark !== null;
+const hasReplies = (row: FeedRowData) => row.replies > 0 || row.working || row.mark === "waiting" || row.held === true || row.excuse !== undefined;
+
+/** Whether something in the row's thread is not in the feed itself: more than the one reply it draws, the rest of that
+ * reply, or something that waits. */
+const showsCount = (row: FeedRowData, last: RoomThreadLine | undefined) =>
+  row.mark === "waiting" || (row.held === true && row.mark === "unread") || row.replies > 1 || (row.replies === 1 && (!last || last.clipped === true || last.attached === true || row.excuse !== undefined));
 
 /** How the feed's messages stand together: whose each is, where a run starts, and which bubbles touch. A message with
  * replies under it ends its run. */
@@ -58,6 +79,8 @@ export function feedLines(rows: readonly FeedRowData[], viewer: string | null, b
   });
   return lines;
 }
+
+const FADE = "[mask-image:linear-gradient(to_bottom,black_calc(100%-48px),transparent)]";
 
 export const TeamFeedRow = memo(function TeamFeedRow({ row, voice, opens, joinAbove, joinBelow, bots, viewer, now, open, onOpen, actions, mayDelete }: {
   row: FeedRowData;
@@ -77,10 +100,9 @@ export const TeamFeedRow = memo(function TeamFeedRow({ row, voice, opens, joinAb
   const mine = voice === "own", fromBot = "botId" in row.speaker;
   const words = useMemo(() => wordsOf(row, fromBot), [row, fromBot]);
   const long = words.length > LONG_CHARS || words.split("\n").length > LONG_LINES;
-  const last = row.latest?.at(-1), lastBot = Boolean(last && "botId" in last.speaker);
-  const answer = last && { voice: feedVoice(last.speaker, viewer, bots), text: wordsOf(last, lastBot) };
-  // Cut short, its markdown may have lost an end, so it reads as plain words.
-  const formatted = lastBot && !last?.clipped;
+  const last = row.latest?.at(-1), excuse = row.working ? undefined : row.excuse;
+  const live = useLiveAnswer(row.threadId, { latest: row.latest, working: row.working, ended: excuse !== undefined }, bots);
+  const answer = answerOf(live, excuse, last, viewer, bots);
   const saved = row.threadId !== "";
   const show = () => onOpen(row.threadId);
   const worker = row.workingBotId ? bots.find((bot) => bot.id === row.workingBotId) : undefined;
@@ -100,22 +122,25 @@ export const TeamFeedRow = memo(function TeamFeedRow({ row, voice, opens, joinAb
     </TeamLine>
   );
   return (
-    <li data-feed-thread={row.threadId} aria-current={open ? "true" : undefined} className={cn("flex flex-col gap-3", hasReplies(row) && "mb-3 last:mb-0")}>
-      {placed(voice, opens, first)}
+    <li data-feed-thread={row.threadId} data-feed-mark={row.mark ?? undefined} aria-current={open ? "true" : undefined} className={cn("flex flex-col gap-3", hasReplies(row) && "mb-3 last:mb-0")}>
+      {!row.unsaid && placed(voice, opens, first)}
       {answer && placed(answer.voice, true, (
-        <TeamLine mine={answer.voice === "own"} at={last!.at ?? row.lastReplyAt ?? row.at} actions={null}>
-          <div data-feed-answer="" className={cn(!formatted && "line-clamp-4")}>{!answer.text ? t("room.feed.attachment") : formatted ? <ChatMarkdown text={answer.text} mentionPeers={bots} everyone /> : lastBot ? plainPreviewText(answer.text) : <ThreadRefText text={answer.text} peers={bots} everyone />}</div>
+        <TeamLine mine={answer.voice === "own"} at={answer.at} className={cn("chat-text", answer.quiet && "text-ink-secondary")}
+          actions={live ? null : <MessageActions side={answer.voice === "own" ? "user" : "bot"} time={formatTime(answer.at)}
+            menu={[{ key: "reply", icon: <Reply {...ICON} />, label: t("chat.reply"), onSelect: show }, { key: "copy", icon: <Copy {...ICON} />, label: t("chat.copyMessage"), onSelect: () => copyText(answer.text) }]}><ReplyAction onReply={show} /></MessageActions>}>
+          <div data-feed-answer="" className={cn(answer.cut && FADE)}>{!answer.text ? t("room.feed.attachment") : answer.quiet ? answer.text
+            : answer.fromBot ? <ChatMarkdown text={answer.text} mentionPeers={bots} everyone /> : <div className="whitespace-pre-wrap"><ThreadRefText text={answer.text} peers={bots} everyone /></div>}</div>
         </TeamLine>
       ))}
-      {row.working ? (
+      {row.working && row.mark !== "waiting" ? (
         <TurnPresence simple close visible avatar={<BotAvatar bot={worker ?? { color: "blue" }} label="" state="working" size={28} forward={false} lookAround={1} trackPointer={false} />} />
-      ) : (row.replies > 0 || row.mark) && (
+      ) : showsCount(row, last) && (
         <button type="button" data-feed-replies="" aria-expanded={open} onClick={show}
           className={cn("-mt-2 flex min-h-7 items-center gap-2 rounded-md px-3 text-[13px] leading-5 text-ink-tertiary hover:text-ink focus-visible:outline-2 focus-visible:outline-focus aria-expanded:text-ink touch:min-h-10",
             mine && (!answer || answer.voice === "own") ? "self-end" : "ms-9 self-start", row.mark && "text-ink")}>
-          {row.mark && <span data-feed-mark={row.mark} role="img" aria-label={t("task.unread")} className={cn("size-2 shrink-0 rounded-full bg-accent", row.mark === "waiting" && "hidden")} />}
           {row.mark === "waiting" ? t("sidebar.preview.waiting") : row.replies > 0 ? count : t("task.unread")}
           {row.lastReplyAt !== null && row.mark !== "waiting" && <span className="text-ink-tertiary">{threadUpdatedLabel(row.lastReplyAt, now)}</span>}
+          {row.mark === "unread" && <span role="img" aria-label={t("task.unread")} className="size-2 shrink-0 rounded-full bg-accent" />}
         </button>
       )}
     </li>

@@ -223,7 +223,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const archived = url.searchParams.get("archived") === "1";
       const threadIds = (group.tasks ?? [{ threadId: group.threadId, archivedAt: undefined }]).filter((task) => (archived || task.archivedAt === undefined) && (deps.threadShown?.(auth, task.threadId) ?? true))
         .map((task) => task.threadId);
-      return json(res, 200, { threads: roomThreadSummaries(threadIds) } satisfies RoomThreadSummariesResponse);
+      return json(res, 200, { threads: roomThreadSummaries(threadIds, url.searchParams.get("spoken") === "1") } satisfies RoomThreadSummariesResponse);
     }
 
     m = path.match(/^\/api\/groups\/([\w-]+)\/tasks\/delete$/);

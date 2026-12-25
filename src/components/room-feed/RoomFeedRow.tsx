@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { BellDot, MoreHorizontal, Pin } from "lucide-react";
-import type { RoomThreadLine, RoomThreadSpeaker } from "../../../shared/room-threads";
+import type { RoomThreadLine, RoomThreadSpeaker, RoomThreadSummary } from "../../../shared/room-threads";
 import { splitTranscriptCitations, withoutCutCitationMarker } from "@/lib/citations";
 import { cn } from "@/lib/cn";
 import { splitTranscriptAttachments } from "@/lib/composer-attachments";
@@ -25,6 +25,8 @@ export interface FeedRowData {
   speaker: RoomThreadSpeaker;
   text: string;
   clipped?: boolean;
+  /** Nobody has said anything in it yet, so it has no first line to draw. */
+  unsaid?: true;
   at: number;
   replies: number;
   lastReplyAt: number | null;
@@ -33,6 +35,10 @@ export interface FeedRowData {
   latest?: RoomThreadLine[];
   /** Waiting for the person wins over unread. */
   mark: "waiting" | "unread" | null;
+  /** The person marked it unread themselves. */
+  held?: boolean;
+  /** What stands at its end in place of an answer. */
+  excuse?: RoomThreadSummary["excuse"];
   /** The bot answering in it now. */
   workingBotId: string | null;
   working: boolean;

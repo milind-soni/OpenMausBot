@@ -22,6 +22,7 @@ import { isArchived, useRelativeNow } from "../SidebarThreadRow";
 import { JumpToLatestButton } from "../JumpToLatestButton";
 import { FeedComposer } from "./FeedComposer";
 import { useHiddenMark } from "./unread-offscreen";
+import { useSeenRows } from "./use-seen-rows";
 import { RoomFeedRow, type FeedRowActions, type FeedRowData } from "./RoomFeedRow";
 import { feedRow, foldsAway, sameFeedBots } from "./feed-rows";
 import { useFeedWindow } from "./use-feed-window";
@@ -34,6 +35,7 @@ import { useTeamPeople } from "@/state/team-people";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { DaySeparator } from "../DaySeparator";
 import { groupIntro } from "../team/group-intro";
+import { GroupNews } from "../team/GroupNews";
 import { GroupHeader } from "../team/PeopleHeader";
 import { feedLines, TeamFeedRow } from "../team/TeamFeedRow";
 import { TEAM_REST_PX } from "../team/TeamLine";
@@ -70,7 +72,7 @@ export function RoomFeedView({ group }: { group: Group }) {
   const hasArchived = (group.tasks ?? []).some(isArchived);
   const deletable = (group.tasks?.length ?? 1) > 1;
   const [showArchived, setShowArchived] = useState(false);
-  const { threads, failed, retry } = useRoomThreads(group, showArchived && hasArchived);
+  const { threads, failed, retry } = useRoomThreads(group, showArchived && hasArchived, shell);
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const hasPinned = threads?.some(({ task }) => task.pinned === true);
   const showPinned = pinnedOnly && hasPinned;
@@ -141,6 +143,9 @@ export function RoomFeedView({ group }: { group: Group }) {
   const leaveFoot = useCallback(() => { atFoot.current = false; }, []);
   const { items, extend, markedEarlier, drawMarked } = useFeedWindow(feed, showPinned ? "pinned" : "all", scrollRef);
   const hidden = useHiddenMark(scrollRef, { changed: rows, bottomInset: composerDock.height, beforeJump: leaveFoot, drawEarlier: markedEarlier ? drawMarked : undefined });
+  const unopened = useMemo(() => rows?.filter((row) => row.threadId !== openThread) ?? null, [rows, openThread]);
+  const patched = useCallback((read: Partial<Group> & { id: string }) => dispatch({ type: "groupPatched", group: read }), [dispatch]);
+  const look = useSeenRows(scrollRef, { groupId: group.id, rows: unopened, bottomInset: composerDock.height, enabled: shell, onGroup: patched });
   useLayoutEffect(() => {
     const scroller = scrollRef.current, content = contentRef.current;
     if (!scroller || !content) return;
@@ -188,6 +193,7 @@ export function RoomFeedView({ group }: { group: Group }) {
             if (foot || Date.now() - scrolledAt.current < INTENT_MS) atFoot.current = foot;
             extend();
             hidden.measure();
+            look();
           }}>
           <div ref={contentRef} className="glass-scroller-content chat-column flex min-h-full w-full flex-col" style={{ paddingBottom: shell ? `calc(${composerDock.pad} + ${TEAM_REST_PX}px)` : composerDock.pad }}>
             {!shell && hasArchived && rows !== null && <button type="button" data-feed-archived-toggle="" aria-pressed={showArchived} onClick={() => setShowArchived((shown) => !shown)}
@@ -239,6 +245,7 @@ export function RoomFeedView({ group }: { group: Group }) {
         </div>
         {hidden.dir && <JumpToLatestButton up={hidden.dir === "above"} label={t(hidden.dir === "above" ? (shell ? "room.feed.newAbove" : "room.feed.unreadAbove") : shell ? "room.feed.newBelow" : "room.feed.unreadBelow")}
           onClick={hidden.jump} style={{ bottom: composerDock.height + (shell ? 8 : 0) }} />}
+        {shell && <GroupNews rows={rows} viewer={viewer} bots={bots} />}
         <div ref={composerDockRef} className="absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
           <FeedComposer group={group} members={members} onPending={waiting} onStarted={started} />
         </div>

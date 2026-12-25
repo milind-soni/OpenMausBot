@@ -4474,7 +4474,7 @@ const threadPages = createThreadPagesHost({
 });
 const roomPlans = createRoomPlanStore({ dataDir: DATA_DIR, redact: redactSecretsInText }); const internalRoomPlanRoutes = createInternalRoomPlanRoutes({ group: (threadId) => store.groupByThread(threadId), plans: roomPlans, handoffWritten: (threadId, botId) => roomMemberContexts.planHandoffWritten(threadId, botId) }); store.onChange((change) => {
   if (change.type !== "message" && change.type !== "message.patch" && change.type !== "thread" && change.type !== "sections") forgetVisibility();
-  personRooms.forgetDeleted(change); if (change.type === "group.deleted") groupMakers?.forgetGroup(change.groupId);
+  personRooms.forgetDeleted(change); personRooms.personWrote(change); if (change.type === "group.deleted") groupMakers?.forgetGroup(change.groupId);
   switch (change.type) {
     case "sections":
       broadcast({ kind: "sections", sections: store.sections });
