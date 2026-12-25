@@ -13234,5 +13234,21 @@
   "hindsightOffer.title": "让你的机器人拥有长期记忆",
   "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住每次聊天中的要点，让你的机器人从上次停下的地方继续。",
   "hindsightOffer.setUp": "设置",
-  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。"
+  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。",
+  "teamNews.departments.body": "机器人通过自己的幕僚长把工作交给其他部门。管理员可以在团队地图的「协作」中设置各部门如何协同合作。",
+  "teamNews.departments.picture": "团队地图：两个部门通过各自的幕僚长相连",
+  "teamNews.departments.title": "各部门通过幕僚长协同合作",
+  "teamNews.done": "知道了",
+  "teamNews.eyebrow": "Team 模式新功能",
+  "teamNews.officeNetwork.body": "在「设置 → 设备 → 办公网络」中添加连接器，并在办公室的一台电脑上运行一条命令。之后机器人只能访问你列出的站点。",
+  "teamNews.officeNetwork.picture": "「办公网络」区域，连接器在线",
+  "teamNews.officeNetwork.title": "访问办公室内的工具",
+  "teamNews.ownApps.body": "连接应用时，选择「只有我」或「所有人」。「只有我」会把你账号的使用范围限制在你自己的私人聊天中。",
+  "teamNews.ownApps.picture": "连接 Linear 时，可选择「只有我」或「所有人」",
+  "teamNews.ownApps.title": "你连接的应用归你所有",
+  "teamNews.ownClaude.body": "在「设置 → AI」中使用你自己的 Claude 方案登录。它只运行你的私人聊天，达到用量上限也绝不会暂停其他人的工作。",
+  "teamNews.ownClaude.picture": "以你的身份登录 Claude，仅用于你的私人聊天",
+  "teamNews.ownClaude.private": "仅限你的私人聊天",
+  "teamNews.ownClaude.signedIn": "已以你的身份登录",
+  "teamNews.ownClaude.title": "你的 Claude 方案，你的用量上限"
 }
