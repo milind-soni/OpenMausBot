@@ -165,17 +165,21 @@ meet another file's. Files share the runner's CPU, so test and hook
 timeouts double there, as on Windows (`server/testing/host-timeout.ts`).
 
 **One server bundle.** More than 500 test files start a real server, and
-loading its thousand source files was half the processor time of each start,
-on runners whose processor is the limit. The shards set
+loading its thousand source files was half the processor time of each start, on
+runners whose processor is the limit. The shards set
 `OMB_TEST_SERVER_BUNDLE=1`: `server/testing/build-server-bundle.ts` bundles the
 server once per run, as the app's is bundled, and
 `server/testing/server-bundle.ts` starts that bundle wherever a test starts
-`server/index.ts`. The bundle still answers that it runs from its sources, so
-it is a development server as before, and it lives in a folder nothing
-packages. A server started with a hook that rewrites one of its modules, or
-with a prelude that imports one, runs from the sources. So does every server
-of a run without the variable, which is what a local run wants: its stack
-traces name the source files.
+`server/index.ts`. The bundle lives in a folder nothing packages, and where the
+server asks whether it runs from its sources
+(`import.meta.url.endsWith(".ts")`, the one way to ask),
+`scripts/bundle-server.mjs` answers yes in it: a built server counts itself as
+an install and registers with live services.
+`server/testing/test-server-contacts.e2e.test.ts` fails when a test's server
+asks for anything but two public files. A server started with a hook that
+rewrites one of its modules, or with a prelude that imports one, runs from the
+sources. So does every server of a run without the variable, which is what a
+local run wants: its stack traces name the source files.
 
 **Temp folder on Windows.** Tests write many small files and flush databases.
 A flush takes about 3 ms on a Windows runner's `C:`, where its temp folder is,
@@ -191,9 +195,11 @@ them: the Windows and macOS shards set `OMB_VITEST_E2E=host`, and
 it has a test that never runs on Linux (Auto on the person's own desktop, the
 built-in Mac voices) or depends on the OS (PowerShell and Windows process
 trees, junctions, a running process's folder, Windows paths, Chrome behind the
-egress gate). Every unit and API test file runs on every host. A new e2e file
-with a test Linux skips fails `scripts/testing/host-e2e.test.ts` until it is
-listed. The packaged-server, Windows CUA host, browser identity and browser
+egress gate). A new e2e file with a test Linux skips fails
+`scripts/testing/host-e2e.test.ts` until it is listed. Every unit and API test
+file runs on every host too, but for the renderer's, the evals' and the
+mascots' (`WINDOWS_FULL_LANE_TESTS`), which Windows runs in the full lane
+only. The packaged-server, Windows CUA host, browser identity and browser
 driver jobs are separate and unchanged.
 
 **Balance.** Vitest's own `--shard` deals out equal numbers of files, and in
@@ -215,9 +221,10 @@ timeouts.
 Every file still runs exactly once, and each shard job logs a
 `duration-sequencer:` line with its share.
 
-Refresh the times when shards drift apart, from about three recent runs of the
-same kind: pushes to main (Linux and Windows), or nightly or manual runs (all
-three platforms). A PR leaves some files out:
+Refresh the times when shards drift apart, from about three recent nightly or
+manual runs. They run every file on all three platforms; a push to main leaves
+some out on Windows, and a PR on Linux too, and a file no given run has loses
+its time:
 
 ```sh
 node scripts/testing/update-shard-weights.mjs --run <run id> --run <run id> --run <run id>
