@@ -87,6 +87,11 @@ describe("a team's list", () => {
     expect(host.querySelectorAll("h2, h3, [data-section]")).toHaveLength(0);
   });
 
+  it("quotes MausBot's first words as its chat says them", async () => {
+    await draw({ bots: [{ ...MAUS, messages: [{ ...say("intro"), kind: "options", helperIntro: true, card: { title: "Set up", options: [] } } as unknown as Message] }], groups: [] });
+    expect(rows()[0]).toBe("MausBotHi! I'm MausBot.");
+  });
+
   it("opens a bot, a group chat and a person", async () => {
     await draw();
     await press(q('[data-sidebar-bot-row="triage"]'));

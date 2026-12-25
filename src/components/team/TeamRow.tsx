@@ -10,7 +10,7 @@ import type { TeamPerson } from "@/state/team-people";
 import { sideOfThread } from "@/state/team-side";
 import type { DirectChat } from "../../../shared/direct-messages";
 import { BotAvatar } from "../Avatar";
-import { groupPreview, lastLine, waitingPreview } from "../sidebar-preview";
+import { groupPreview, lastLine, lastPreviewable, waitingPreview } from "../sidebar-preview";
 import { useVisibleMessages } from "../Sidebar";
 import { HereDot } from "../TeamPresence";
 import { PersonFace } from "../TeamOwner";
@@ -87,10 +87,11 @@ export const BotRow = memo(function BotRow({ bot, chat, needsYou, instances, sel
   const { noticing } = useBotUnread(bot);
   // Only the conversation on hand has its messages here: a row never quotes the shared chat as if it were the person's own.
   const onHand = chat.threadId === bot.threadId || (selected && sideOfThread(bot, bot.threadId) === "me");
+  const said = () => (lastPreviewable(visible)?.helperIntro ? t("teamHome.hiAnyone", { bot: bot.name }) : lastLine(bot, visible, instances, false));
   const line = needsYou > 0 ? t(needsYou === 1 ? "teamList.needYouOne" : "teamList.needYou", { count: needsYou })
     : chat.waiting ? (onHand ? waitingPreview(visible) : t("sidebar.preview.waiting"))
       : chat.working ? t("sidebar.preview.working")
-        : (onHand && lastLine(bot, visible, instances, false)) || (chat.shared ? t("teamList.sharedNews") : botIntro(bot));
+        : (onHand && said()) || (chat.shared ? t("teamList.sharedNews") : botIntro(bot));
   return <Row data-sidebar-bot-row={bot.id} data-look="sidebar-bot" compact={compact} selected={selected} name={bot.name} line={line}
     unread={!selected && (needsYou > 0 || chat.unread || chat.waiting)} attention={needsYou > 0 || chat.waiting}
     face={<span className="-m-[3px] flex"><BotAvatar bot={bot} size={MASCOT} animated={chat.working || noticing} state={stateForBot({ ...bot, busy: chat.working, messages: onHand ? visible : [] })} /></span>}
