@@ -7372,7 +7372,6 @@
   "room.answers.mentions": "Chỉ bot bạn @",
   "room.answers.everyone": "Mọi bot",
   "room.answers.auto": "Bot phù hợp",
-  "room.delete.title": "Xóa {name}?",
   "room.delete.body": "Mọi tin nhắn sẽ mất với tất cả mọi người, và các tự động hóa đăng ở đây sẽ dừng.",
   "room.replies.close": "Đóng phần trả lời",
   "inbox.fix.signedOut": "{name} đã đăng xuất",

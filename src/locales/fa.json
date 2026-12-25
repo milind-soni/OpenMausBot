@@ -2740,7 +2740,6 @@
   "room.answers.mentions": "فقط رباتی که @ کنید",
   "room.answers.everyone": "همهٔ ربات‌ها",
   "room.answers.auto": "ربات مناسب",
-  "room.delete.title": "{name} حذف شود؟",
   "room.delete.body": "پیام‌هایش برای همه از بین می‌رود و خودکارسازی‌هایی که اینجا پیام می‌گذارند متوقف می‌شوند.",
   "room.replies.close": "بستن پاسخ‌ها",
   "inbox.fix.signedOut": "{name} از حساب خارج شده است",

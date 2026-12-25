@@ -615,7 +615,7 @@ export type Action =
       groupId: string;
       patch: Partial<Pick<Group, "name" | "bulletin" | "description" | "memberIds" | "defaultResponder" | "turnsPerMember" | "pinnedMessageId" | "section">>;
     }
-  | { type: "deleteGroup"; groupId: string }
+  | { type: "deleteGroup"; groupId: string; onError?: (cause: unknown) => void }
   | { type: "newGroupTask"; groupId: string }
   | ForkPanelAction | NewChatAction
   | { type: "switchGroupTask"; groupId: string; threadId: string; selectOnSuccess?: boolean; onError?: () => void }
@@ -686,7 +686,7 @@ export type Action =
   | { type: "deleteProject"; botId: string; projectId: string; onDeleted?: () => void; onError?: (message: string) => void }
   | { type: "reorderProjects"; botId: string; projectIds: string[]; onSaved?: () => void; onError?: (message: string) => void }
   | { type: "botAdded"; bot: Bot; preserveSelection?: boolean }
-  | { type: "deleteBot"; botId: string }
+  | { type: "deleteBot"; botId: string; onError?: (cause: unknown) => void }
   | { type: "botDeletionPending"; botId: string; on: boolean }
   | { type: "duplicateBot"; botId: string }
   | { type: "markUnread"; botId: string }
@@ -2480,7 +2480,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               if (answer?.notice) wrapped({ type: "notice", notice: { kind: "note", botName: null, text: answer.notice } });
             },
           )
-            .catch(showError)
+            .catch(action.onError ?? showError)
             .finally(() => rawDispatch({ type: "botDeletionPending", botId: action.botId, on: false }));
           break;
         case "markUnread":
@@ -2575,7 +2575,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }).catch(showSavedState({ groupId: action.groupId }));
           break;
         case "deleteGroup":
-          api(`/api/groups/${action.groupId}`, { method: "DELETE" }).catch(showError);
+          api(`/api/groups/${action.groupId}`, { method: "DELETE" }).then(() => rawDispatch({ type: "groupDeleted", groupId: action.groupId }), action.onError ?? showError);
           break;
         case "setModel":
           if (action.threadId) {

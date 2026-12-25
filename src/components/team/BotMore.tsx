@@ -5,12 +5,12 @@ import { holdOf, setPaused } from "@/lib/bot-pause";
 import { t } from "@/lib/i18n";
 import { requestNotificationPermission } from "@/lib/notify";
 import { userBotMenu } from "@/lib/own-team-bot";
+import { openTeamSheet } from "@/lib/team-sheets";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { useBotActions } from "../bot-panel/bot-actions";
 import { PackageProvenance } from "../bot-settings/PackageProvenance";
 import { useSlackManagementUrl } from "../bot-settings/useSlackManagement";
-import { ConfirmDialog } from "../ConfirmDialog";
 import { showDefaultBot } from "../DefaultBotControls";
 import { usePublishItem } from "../publish-template";
 import type { BotPageContext } from "./BotPanelHome";
@@ -45,10 +45,9 @@ export function MorePage({ bot, derived, reach, connected, onOpen }: BotPageCont
         {bot.defaultBot && !bot.sidebarHidden && <PanelRow data-bot-action="hide" label={t("defaultBot.hide")} opens={false} onClick={() => showDefaultBot(dispatch, bot, false)} />}
         {own && team?.admin === true && (!hold || hold.by === "bot") && <PanelRow data-bot-action="pause" label={t(hold ? "pause.resumeBot" : "pause.pauseBot")} opens={false} onClick={pause} />}
         {archives && <PanelRow data-bot-action="archive" label={t("sidebar.bot.archive")} opens={false} onClick={actions.requestArchive} />}
-        {deletes && <PanelRow data-bot-action="delete" label={t("common.delete")} danger opens={false} disabled={actions.deleting} onClick={actions.requestDelete} />}
+        {deletes && <PanelRow data-bot-action="delete" label={t("common.delete")} danger opens={false} onClick={() => openTeamSheet({ kind: "delete", id: bot.id })} />}
       </div>
       <PackageProvenance bot={bot} className="px-[9px] text-[13px] leading-5 text-ink-secondary" />
-      {actions.confirm && <ConfirmDialog open title={t("room.delete.title", { name: bot.name })} body={t("teamList.deleteBot")} confirmLabel={t("common.delete")} onCancel={actions.cancelConfirm} onConfirm={actions.confirmed} />}
     </>
   );
 }

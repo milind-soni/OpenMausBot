@@ -5494,7 +5494,6 @@
   "room.answers.mentions": "Лише позначені @",
   "room.answers.everyone": "Усі боти",
   "room.answers.auto": "Потрібний бот",
-  "room.delete.title": "Видалити {name}?",
   "room.delete.body": "Повідомлення зникнуть для всіх, а автоматизації, що пишуть сюди, зупиняться.",
   "room.replies.close": "Закрити відповіді",
   "inbox.fix.signedOut": "{name}: вихід виконано",

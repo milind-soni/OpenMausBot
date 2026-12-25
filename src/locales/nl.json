@@ -14105,7 +14105,6 @@
   "room.answers.mentions": "Alleen bots met @",
   "room.answers.everyone": "Elke bot",
   "room.answers.auto": "De juiste bot",
-  "room.delete.title": "{name} verwijderen?",
   "room.delete.body": "De berichten verdwijnen voor iedereen, en automatiseringen die hier iets plaatsen, stoppen.",
   "room.replies.close": "Antwoorden sluiten",
   "team.defaults.menu": "Standaarden voor nieuwe bots",

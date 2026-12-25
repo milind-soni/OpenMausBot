@@ -6,7 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AppState, Bot, Group } from "@/state/store";
 import { ApiError } from "@/state/api";
 
-const store = vi.hoisted(() => ({ api: vi.fn(), dispatch: vi.fn() }));
+const store = vi.hoisted(() => ({ api: vi.fn(), dispatch: vi.fn(), sheet: vi.fn() }));
+vi.mock("@/lib/team-sheets", async (original) => ({ ...await original<typeof import("@/lib/team-sheets")>(), openTeamSheet: store.sheet }));
 vi.mock("@/state/store", async (original) => ({ ...await original<typeof import("@/state/store")>(), api: store.api }));
 vi.mock("../DesktopCapabilities", async (original) => ({
   ...await original<typeof import("../DesktopCapabilities")>(),
@@ -98,13 +99,12 @@ it("keeps the last bot", async () => {
   await draw(room({ memberIds: ["Scout"] }));
   expect(q('button[aria-label="Remove Scout"]')).toBeNull();
 });
-it("asks before it deletes the group", async () => {
+it("hands deleting to the dialog that asks first", async () => {
   await draw();
   await press("button:has([data-group-more])");
   await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) => one.textContent === "Delete group chat")!.click(); });
   expect(store.dispatch).not.toHaveBeenCalled();
-  await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="alertdialog"] button')].at(-1)!.click(); });
-  expect(store.dispatch).toHaveBeenCalledWith({ type: "deleteGroup", groupId: "room" });
+  expect(store.sheet).toHaveBeenLastCalledWith({ kind: "delete", id: "room" });
 });
 it("shows a member the group without anything they would be refused", async () => {
   await draw(room({ description: "For the launch" }), false);

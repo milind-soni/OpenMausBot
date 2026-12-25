@@ -14112,7 +14112,6 @@
   "room.answers.mentions": "من تشير إليه بـ @ فقط",
   "room.answers.everyone": "كل البوتات",
   "room.answers.auto": "البوت المناسب",
-  "room.delete.title": "حذف {name}؟",
   "room.delete.body": "ستختفي رسائلها لدى الجميع، وستتوقف عمليات الأتمتة التي تنشر هنا.",
   "room.replies.close": "إغلاق الردود",
   "team.defaults.menu": "الإعدادات الافتراضية للبوتات الجديدة",

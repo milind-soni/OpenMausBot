@@ -8397,7 +8397,6 @@
   "room.answers.mentions": "Только отмеченные @",
   "room.answers.everyone": "Все боты",
   "room.answers.auto": "Подходящий бот",
-  "room.delete.title": "Удалить {name}?",
   "room.delete.body": "Сообщения исчезнут для всех, а автоматизации, которые пишут сюда, остановятся.",
   "room.replies.close": "Закрыть ответы",
   "inbox.fix.signedOut": "{name}: выполнен выход",

@@ -13958,7 +13958,6 @@
   "room.answers.mentions": "僅你 @ 的機器人",
   "room.answers.everyone": "所有機器人",
   "room.answers.auto": "合適的機器人",
-  "room.delete.title": "要刪除 {name} 嗎？",
   "room.delete.body": "所有人都將看不到其中的訊息，發布到這裡的自動化也會停止。",
   "room.replies.close": "關閉回覆",
   "team.defaults.menu": "新機器人預設值",

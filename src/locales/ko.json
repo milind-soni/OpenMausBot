@@ -14264,7 +14264,6 @@
   "room.answers.mentions": "@로 부른 봇만",
   "room.answers.everyone": "모든 봇",
   "room.answers.auto": "알맞은 봇",
-  "room.delete.title": "{name}을(를) 삭제할까요?",
   "room.delete.body": "메시지가 모두에게서 사라지고, 여기에 글을 올리는 자동화도 멈춰요.",
   "room.replies.close": "답글 닫기",
   "team.defaults.menu": "새 봇 기본값",

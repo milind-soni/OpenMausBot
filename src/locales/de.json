@@ -5446,7 +5446,6 @@
   "room.answers.mentions": "Nur Bots mit @",
   "room.answers.everyone": "Jeder Bot",
   "room.answers.auto": "Der passende Bot",
-  "room.delete.title": "{name} löschen?",
   "room.delete.body": "Die Nachrichten verschwinden für alle, und Automatisierungen, die hier schreiben, werden gestoppt.",
   "room.replies.close": "Antworten schließen",
   "inbox.fix.signedOut": "{name} ist abgemeldet",

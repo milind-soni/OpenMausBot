@@ -30,15 +30,20 @@ export function automationHold(automation: Pick<Automation, "enabled" | "schedul
 
 const UNDER_WAY: ReadonlySet<RoutineRun["status"]> = new Set(["queued", "running", "waiting"]);
 
+/** A run still going, a one-time automation's too once its time has passed, or what keeps the next one from starting. */
+export function automationNow(automation: Automation, bot: { id: string; name: string } | undefined, config: Holds): string | null {
+  const { state } = automationStatus(automation), newest = automation.runs[0];
+  if (state === "done") return newest && UNDER_WAY.has(newest.status) ? capital(runLine(newest).text) : null;
+  if (state !== "working") return null;
+  return latestRun(automation)?.status === "running" ? capital(t("automations.runningNow")) : automationHold(automation, bot, config);
+}
+
 /** The line under an automation: what is wrong first, else when it runs. `act`: the line is something to act on. */
 export function automationLine(automation: Automation, bot: { id: string; name: string } | undefined, config: Holds): { line: string; act: boolean } {
-  const status = automationStatus(automation), when = automationWhen(automation), last = latestRun(automation), newest = automation.runs[0];
+  const status = automationStatus(automation), when = automationWhen(automation), last = latestRun(automation), now = automationNow(automation, bot, config);
   if (status.state === "needs-you") return { line: status.reason ?? statusWord(status), act: true };
-  if (status.state === "done" && newest && UNDER_WAY.has(newest.status)) return { line: capital(runLine(newest).text), act: runAwaitingAnswer(automation.runs) !== undefined };
-  if (status.state !== "working") return { line: statusWord(status), act: status.unfinished === true };
-  if (last?.status === "running") return { line: `${capital(t("automations.runningNow"))} · ${when}`, act: false };
-  const hold = automationHold(automation, bot, config);
-  if (hold) return { line: hold, act: false };
+  if (status.state !== "working") return { line: now ?? statusWord(status), act: now ? runAwaitingAnswer(automation.runs) !== undefined : status.unfinished === true };
+  if (now) return { line: last?.status === "running" ? `${now} · ${when}` : now, act: false };
   if (last?.status === "failed" || last?.status === "missed") return { line: `${t(last.status === "failed" ? "teamAutomations.failed" : "teamAutomations.missed")} · ${when}`, act: true };
   if (automation.runs.some((run) => isRoutineProblemRun(run) && !run.seenAt)) return { line: `${t("teamAutomations.someFailed")} · ${when}`, act: true };
   return { line: when, act: false };

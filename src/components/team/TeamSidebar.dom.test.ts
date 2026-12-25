@@ -32,6 +32,7 @@ const { setDirectChats } = await import("@/state/direct-chats");
 const { currentInboxPanel, openInbox, setInboxView, closeInbox } = await import("@/state/inbox");
 const { setTeamChats } = await import("@/state/team-chats");
 const { setTeamPeople } = await import("@/state/team-people");
+const { openTeamSheet } = await import("@/lib/team-sheets");
 const { PHONE_LAYOUT } = await import("@/lib/use-media-query");
 
 const say = (text: string, role: "user" | "bot" = "bot"): Message => ({ id: text, at: 1, role, kind: "text", text } as Message);
@@ -282,18 +283,16 @@ describe("its menus", () => {
     expect(items()).toEqual([]);
   });
 
-  it("says plainly what deleting takes with it, for a bot and for a group chat", async () => {
+  it("leaves Escape to a dialog a row opened", async () => {
     await draw();
-    const asks = async (row: string, action: string) => {
-      await press(q(row), "contextmenu");
-      await press([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === action)!);
-      const dialog = document.querySelector<HTMLElement>('[role="alertdialog"], [role="dialog"]')!, words = dialog.textContent;
-      await press([...dialog.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!);
-      return words;
-    };
-    expect(await asks('[data-sidebar-bot-row="triage"]', "Delete bot")).toBe("Delete Prod triage?Its conversations, files, memory and automations will be gone for good.CancelDelete bot");
-    expect(await asks('[data-sidebar-group-row="launch"]', "Delete group chat")).toContain("Delete Launch week?");
-    expect(dispatch.mock.calls.flat().filter((action) => action.type.startsWith("delete"))).toEqual([]);
+    const escape = () => act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    await press(q('[data-sidebar-bot-row="triage"]'), "contextmenu");
+    await press([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Delete bot"));
+    await escape();
+    expect(seen.closed).not.toHaveBeenCalled();
+    await act(async () => openTeamSheet(null));
+    await escape();
+    expect(seen.closed).toHaveBeenCalledOnce();
   });
 
   it("holds everything else under the person's name", async () => {

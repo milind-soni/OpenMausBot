@@ -147,7 +147,7 @@ describe("searching a team", () => {
     expect(found.landed).toHaveBeenCalledWith(HIT, expect.anything(), dispatch, false);
   });
 
-  it("offers the Team page to an admin only, and the archived bots only when there are some", async () => {
+  it("offers the Team page to an admin only, and the archived bots only when there are some to bring back", async () => {
     await draw();
     for (const said of ["team", "budget", "roles"]) {
       await type(said);
@@ -159,7 +159,10 @@ describe("searching a team", () => {
     expect(words()).not.toContain("Team");
     await type("archived");
     expect(words()).toEqual([]);
-    await draw({ bots: [TRIAGE, MAUS, bot("old", "Old bot", [task("old-t", 1)], { hidden: true })] });
+    const archived = (yourAccess: Bot["yourAccess"]) => draw({ bots: [TRIAGE, MAUS, bot("old", "Old bot", [task("old-t", 1)], { hidden: true, yourAccess })] });
+    await archived("chat");
+    expect(words()).toEqual([]);
+    await archived("edit");
     expect(words()).toEqual(["Archived bots"]);
     await key("Enter");
     expect(sheet).toEqual({ kind: "archived" });

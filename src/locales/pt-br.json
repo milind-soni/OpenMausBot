@@ -14096,7 +14096,6 @@
   "room.answers.mentions": "Só bots com @",
   "room.answers.everyone": "Todos os bots",
   "room.answers.auto": "O bot certo",
-  "room.delete.title": "Excluir {name}?",
   "room.delete.body": "As mensagens vão sumir para todos, e as automações que publicam aqui vão parar.",
   "room.replies.close": "Fechar respostas",
   "team.defaults.menu": "Padrões para novos bots",

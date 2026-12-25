@@ -12934,7 +12934,6 @@
   "room.answers.mentions": "仅你 @ 的机器人",
   "room.answers.everyone": "所有机器人",
   "room.answers.auto": "合适的机器人",
-  "room.delete.title": "要删除 {name} 吗？",
   "room.delete.body": "所有人都将看不到其中的消息，发布到这里的自动化也会停止。",
   "room.replies.close": "关闭回复",
   "inbox.fix.signedOut": "{name} 已退出登录",

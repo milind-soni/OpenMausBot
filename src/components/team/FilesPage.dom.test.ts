@@ -84,7 +84,7 @@ it("walks into a folder and back by its path, and takes the keyboard along", asy
   expect(document.activeElement).toBe(row("Brand").querySelector("button"));
 });
 it("says who changed a folder a file arrived in, not who uploaded it", async () => {
-  shelf[""] = [folder("Brand"), { ...folder("Plans"), last: LAST } as TeamFileView];
+  shelf[""] = [folder("Brand"), { ...folder("Plans"), last: { ...LAST, inside: true } } as TeamFileView];
   await draw();
   expect([row("Brand").textContent, row("Plans").textContent]).toEqual([expect.stringContaining("Made by Bob Chen"), expect.stringContaining("Changed by Bob Chen")]);
 });

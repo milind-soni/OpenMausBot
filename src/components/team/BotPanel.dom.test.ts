@@ -9,7 +9,8 @@ vi.mock("../DesktopCapabilities", async (importOriginal) => ({
   ...await importOriginal<typeof import("../DesktopCapabilities")>(),
   useCaptionChrome: () => ({ dragProps: {}, padClass: "" }),
 }));
-const who = vi.hoisted(() => ({ admin: true }));
+const who = vi.hoisted(() => ({ admin: true, sheet: vi.fn() }));
+vi.mock("@/lib/team-sheets", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/team-sheets")>(), openTeamSheet: who.sheet }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => who.admin }));
 
 const { BotSettingsDialog } = await import("../BotSettingsDialog");
@@ -419,15 +420,11 @@ describe("the pages inside", () => {
     expect(pause()).toBeNull();
   });
 
-  it("ask before a bot is deleted, with what goes and one way out", async () => {
+  it("hand deleting to the dialog that asks first", async () => {
     await page("more");
     await click(q("[data-bot-action=delete]"));
-    const dialog = document.querySelector<HTMLElement>('[role="alertdialog"], [aria-modal="true"]')!;
-    expect(dialog.textContent).toContain("Delete Prod triage?");
-    expect(dialog.textContent).toContain("Its conversations, files, memory and automations will be gone for good.");
-    expect([...dialog.querySelectorAll("button")].map((each) => each.textContent)).toEqual(["Cancel", "Delete"]);
-    await click(button("Delete", dialog));
-    expect(sent("deleteBot")).toEqual([{ type: "deleteBot", botId: "triage" }]);
+    expect(who.sheet).toHaveBeenLastCalledWith({ kind: "delete", id: "triage" });
+    expect(sent("deleteBot")).toEqual([]);
   });
 
   it("let a member delete a bot of their own while nobody else uses it, and never publish", async () => {

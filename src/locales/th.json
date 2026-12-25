@@ -13220,7 +13220,6 @@
   "room.answers.mentions": "เฉพาะบอทที่คุณ @",
   "room.answers.everyone": "บอททุกตัว",
   "room.answers.auto": "บอทที่เหมาะสม",
-  "room.delete.title": "ลบ {name} ไหม",
   "room.delete.body": "ข้อความจะหายไปสำหรับทุกคน และระบบอัตโนมัติที่โพสต์ที่นี่จะหยุด",
   "room.replies.close": "ปิดการตอบกลับ",
   "inbox.fix.signedOut": "{name} ออกจากระบบแล้ว",

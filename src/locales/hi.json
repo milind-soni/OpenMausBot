@@ -5101,7 +5101,6 @@
   "room.answers.mentions": "सिर्फ़ @ किए गए बॉट",
   "room.answers.everyone": "हर बॉट",
   "room.answers.auto": "सही बॉट",
-  "room.delete.title": "{name} को हटाएँ?",
   "room.delete.body": "इसके संदेश सभी के लिए हट जाएँगे, और यहाँ पोस्ट करने वाले ऑटोमेशन बंद हो जाएँगे।",
   "room.replies.close": "जवाब बंद करें",
   "inbox.fix.signedOut": "{name} साइन आउट है",

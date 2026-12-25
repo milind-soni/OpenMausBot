@@ -8,24 +8,22 @@ import { useSpeakerViewer } from "@/lib/cloud-guest";
 import { cn } from "@/lib/cn";
 import { myDefaultBot, useViewerEmail } from "@/lib/default-bot";
 import { ensureDefaultGroup } from "@/lib/department-api";
-import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
 import { isSidebarToggle } from "@/lib/keyboard-shortcuts";
 import { openRoomRow } from "@/lib/last-room-thread";
 import { memoInLocale } from "@/lib/locale-memo";
 import { setSidebarDensity, useSidebarDensity } from "@/lib/sidebar-preferences";
 import { useTeamRule } from "@/lib/team-rules";
-import { openTeamSheet } from "@/lib/team-sheets";
+import { openTeamSheet, useTeamSheet } from "@/lib/team-sheets";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { currentInbox, setInboxHome } from "@/state/inbox";
-import { openThread, type Bot, type Group } from "@/state/store";
+import { openThread, type Bot } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { openBotRow, openTaskRow } from "@/state/thread-navigation";
 import { announceArchiveNotice, archiveBotWithNotice } from "../bot-archive";
 import { openCommandPalette } from "../CommandPalette";
-import { ConfirmDialog } from "../ConfirmDialog";
 import { useDesktopCapabilities, windowFramed } from "../DesktopCapabilities";
 import { GlassBar, GlassScrollFrame, GlassScroller } from "../GlassScrollFrame";
 import { useWaiting, useWaitingNames } from "../inbox/use-waiting";
@@ -69,7 +67,7 @@ export const TeamSidebar = memoInLocale(function TeamSidebar({ open, ready = tru
   const place = useSimplePlace();
   const [everything, setEverything] = useState(false);
   const [menu, setMenu] = useState<{ kind: "bot" | "group"; id: string; x: number; y: number } | null>(null);
-  const [deleting, setDeleting] = useState<{ bot: Bot } | { group: Group } | null>(null);
+  const dialog = useTeamSheet() !== null;
   const root = useRef<HTMLElement>(null);
   const latest = useRef({ onLeave });
   latest.current = { onLeave };
@@ -82,11 +80,11 @@ export const TeamSidebar = memoInLocale(function TeamSidebar({ open, ready = tru
     return () => window.removeEventListener("keydown", onKey);
   }, [phone, collapseToIcons, compact]);
   useEffect(() => {
-    if (!open || menu || deleting) return;
+    if (!open || menu || dialog) return;
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [open, menu, deleting, onClose]);
+  }, [open, menu, dialog, onClose]);
 
   const chat = state.activeView === "chat" && !state.pluginsOpen;
   const { rows, more } = useTeamRows(everything);
@@ -140,9 +138,6 @@ export const TeamSidebar = memoInLocale(function TeamSidebar({ open, ready = tru
 
   const target = menu?.kind === "bot" ? state.bots.find((bot) => bot.id === menu.id) : undefined;
   const room = menu?.kind === "group" ? state.groups.find((group) => group.id === menu.id) : undefined;
-  const asked = deleting && ("bot" in deleting
-    ? { name: deleting.bot.name, body: t("teamList.deleteBot"), label: t("sidebar.bot.delete"), action: { type: "deleteBot", botId: deleting.bot.id } as const }
-    : { name: groupDisplayName(deleting.group), body: t("room.delete.body"), label: t("sidebar.room.deleteChannel"), action: { type: "deleteGroup", groupId: deleting.group.id } as const });
   const archive = (bot: Bot) => void archiveBotWithNotice(bot, { bots: state.bots, selectedId: state.selectedId, dispatch, showThreads: false, notify: announceArchiveNotice });
 
   const framed = windowFramed(capabilities), draggable = capabilities.windowChrome !== "native";
@@ -188,9 +183,7 @@ export const TeamSidebar = memoInLocale(function TeamSidebar({ open, ready = tru
         </GlassBar>
       </GlassScrollFrame>
       {menu && (target || room) && <TeamRowMenu key={`${menu.kind}:${menu.id}`} target={target ? { x: menu.x, y: menu.y, bot: target } : { x: menu.x, y: menu.y, group: room! }}
-        lastBot={state.bots.filter((bot) => !bot.hidden).length <= 1} onArchive={archive} onDelete={setDeleting} onClose={() => setMenu(null)} />}
-      <ConfirmDialog open={asked !== null} title={t("room.delete.title", { name: asked?.name ?? "" })} body={asked?.body} confirmLabel={asked?.label ?? ""} returnFocusRef={root}
-        onCancel={() => setDeleting(null)} onConfirm={() => { setDeleting(null); if (asked) dispatch(asked.action); }} />
+        lastBot={state.bots.filter((bot) => !bot.hidden).length <= 1} onArchive={archive} onClose={() => setMenu(null)} />}
     </aside>
   );
 });

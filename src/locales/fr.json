@@ -5241,7 +5241,6 @@
   "room.answers.mentions": "Seulement avec @",
   "room.answers.everyone": "Tous les bots",
   "room.answers.auto": "Le bot adapté",
-  "room.delete.title": "Supprimer {name} ?",
   "room.delete.body": "Ses messages disparaîtront pour tout le monde, et les automatisations qui publient ici s'arrêteront.",
   "room.replies.close": "Fermer les réponses",
   "inbox.fix.signedOut": "{name} demande une reconnexion",

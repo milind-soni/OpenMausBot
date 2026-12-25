@@ -14437,7 +14437,6 @@
   "room.answers.mentions": "Only bots you @",
   "room.answers.everyone": "Every bot",
   "room.answers.auto": "The right bot",
-  "room.delete.title": "Delete {name}?",
   "room.delete.body": "Its messages will be gone for everyone, and automations that post here will stop.",
   "room.replies.close": "Close replies",
   "team.defaults.menu": "New bot defaults",

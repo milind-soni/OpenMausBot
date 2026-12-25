@@ -8347,7 +8347,6 @@
   "room.answers.mentions": "Tylko boty oznaczone @",
   "room.answers.everyone": "Każdy bot",
   "room.answers.auto": "Właściwy bot",
-  "room.delete.title": "Usunąć: {name}?",
   "room.delete.body": "Wiadomości znikną dla wszystkich, a automatyzacje, które tu piszą, się zatrzymają.",
   "room.replies.close": "Zamknij odpowiedzi",
   "inbox.fix.signedOut": "{name}: wylogowano",

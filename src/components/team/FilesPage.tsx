@@ -23,8 +23,7 @@ type Asked = { what: "folder" } | { what: "rename" | "move" | "delete" | "previe
 
 const iconOf = (entry: Pick<TeamFileView, "kind" | "name">) => (entry.kind === "folder" ? Folder : previewKind(entry.name) === "picture" ? Image : FileText);
 
-const lineOf = ({ kind, last, modifiedAt }: TeamFileView) =>
-  changedLine({ last: kind === "folder" && last?.action === "uploaded" ? { ...last, action: "changed" } : last }) ?? capital(relativeTime(modifiedAt));
+const lineOf = ({ last, modifiedAt }: TeamFileView) => changedLine({ last: last?.inside ? { ...last, action: "changed" } : last }) ?? capital(relativeTime(modifiedAt));
 
 function download(entry: TeamFileView) {
   const link = document.createElement("a");

@@ -13488,7 +13488,6 @@
   "room.answers.mentions": "Solo i bot menzionati",
   "room.answers.everyone": "Tutti i bot",
   "room.answers.auto": "Il più adatto",
-  "room.delete.title": "Eliminare {name}?",
   "room.delete.body": "I messaggi spariranno per tutti e le automazioni che scrivono qui si fermeranno.",
   "room.replies.close": "Chiudi risposte",
   "team.defaults.menu": "Valori predefiniti dei nuovi bot",

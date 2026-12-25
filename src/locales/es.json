@@ -7712,7 +7712,6 @@
   "room.answers.mentions": "Solo los @mencionados",
   "room.answers.everyone": "Todos los bots",
   "room.answers.auto": "El más adecuado",
-  "room.delete.title": "¿Eliminar {name}?",
   "room.delete.body": "Sus mensajes desaparecerán para todos y las automatizaciones que publican aquí se detendrán.",
   "room.replies.close": "Cerrar respuestas",
   "inbox.fix.signedOut": "Sesión de {name} cerrada",

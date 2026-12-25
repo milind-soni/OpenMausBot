@@ -17,6 +17,7 @@ import { sameFields, useStoreSelector } from "@/state/store-select";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { useTeamPeople, type TeamPerson } from "@/state/team-people";
 import { openBotRow, openTaskRow } from "@/state/thread-navigation";
+import { canShare } from "../bot-access/access";
 import { Layer } from "../Layer";
 import { useSettingsContext, useSettingsPlace } from "../settings/settings-context";
 import { searchSettings } from "../settings/settings-index";
@@ -51,7 +52,7 @@ const Person = ({ person }: { person: TeamPerson }) => (
 
 function usePages(): SearchPage[] {
   const admin = useTeamPeople()?.admin === true;
-  const archived = useStoreSelector((state) => state.bots.some((bot) => bot.hidden && !bot.movedTo));
+  const archived = useStoreSelector((state) => state.bots.some((bot) => bot.hidden && !bot.movedTo && canShare(bot)));
   return useMemo(() => {
     const pages: SearchPage[] = [{ id: "apps", name: t("sidebar.nav.apps"), words: ["mcp", "connect"], action: { type: "togglePlugins", open: true } }];
     if (admin) pages.push({ id: "team", name: t("teamHome.title"), words: ["people", "members", "invite", "roles", "admins", "spending", "usage", "cost", "money", "price", "billing", "budget", "limits", "history"], action: { type: "showTeam" } });

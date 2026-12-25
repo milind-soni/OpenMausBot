@@ -7,6 +7,7 @@ import { jevRoomRoutingOn, effectiveDefaultResponder } from "@/lib/group-routing
 import { t } from "@/lib/i18n";
 import { closeRoomPanel } from "@/lib/room-panel";
 import { chosenResponder, responderChoice, type ResponderChoice } from "@/lib/room-responder";
+import { openTeamSheet } from "@/lib/team-sheets";
 import { ApiError } from "@/state/api";
 import { api, type Bot, type Group } from "@/state/store";
 import { sameItems, useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -14,7 +15,6 @@ import { useTeamPeople } from "@/state/team-people";
 import { ROOM_NAME_MAX } from "../../../shared/new-room";
 import { choiceItem, QuietMenu } from "../bot-access/ShareControls";
 import { sidePanelCls, useSidePanelLeave } from "../bot-panel/side-panel";
-import { ConfirmDialog } from "../ConfirmDialog";
 import { SidebarPopoverMenu } from "../SidebarPopoverMenu";
 import { BotChoices, groupableBots, toggled } from "./BotChoices";
 import { BotFace } from "./BotFace";
@@ -131,7 +131,6 @@ export function TeamGroupPanel({ group, overlay = false }: { group: Group; overl
   const team = useStoreSelector((state) => state.config?.team?.name) ?? "";
   const members = useStoreSelector((state) => group.memberIds.flatMap((id) => state.bots.find((bot) => bot.id === id) ?? []), sameItems);
   const title = groupDisplayName(group), manages = useTeamPeople()?.admin === true || group.youManage === true, edits = manages && !group.defaultKind;
-  const [deleting, setDeleting] = useState(false);
   const panel = useRef<HTMLElement>(null);
   useSidePanelLeave(panel);
   useEffect(() => {
@@ -154,7 +153,7 @@ export function TeamGroupPanel({ group, overlay = false }: { group: Group; overl
       <TeamHeader end={<>
         {edits && <SidebarPopoverMenu ariaLabel={t("chat.more")} triggerTitle={t("chat.more")} triggerClassName="rounded-full" align="end"
           renderTrigger={() => <span data-group-more="" className={ROUND_BUTTON}><MoreHorizontal size={16} aria-hidden="true" /></span>}
-          items={[{ key: "delete", label: t("sidebar.room.deleteChannel"), icon: <Trash2 size={16} />, onSelect: () => setDeleting(true) }]} />}
+          items={[{ key: "delete", label: t("sidebar.room.deleteChannel"), icon: <Trash2 size={16} />, onSelect: () => openTeamSheet({ kind: "delete", id: group.id }) }]} />}
         <button type="button" data-panel-close="" aria-label={t("botSettings.simple.close")} title={t("botSettings.simple.close")} onClick={() => closeRoomPanel({ refocus: true })} className={ROUND_BUTTON}><X size={16} aria-hidden="true" /></button>
       </>} />
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-6">
@@ -175,8 +174,6 @@ export function TeamGroupPanel({ group, overlay = false }: { group: Group; overl
           <p data-group-readers="" className="px-[9px] text-pretty text-[13px] leading-5 text-ink-tertiary">{readers}</p>
         </div>
       </div>
-      <ConfirmDialog open={deleting} title={t("room.delete.title", { name: group.name })} body={t("room.delete.body")} confirmLabel={t("sidebar.room.deleteChannel")}
-        onCancel={() => setDeleting(false)} onConfirm={() => { setDeleting(false); closeRoomPanel(); dispatch({ type: "deleteGroup", groupId: group.id }); }} />
     </aside>
   );
 }

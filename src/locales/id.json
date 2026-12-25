@@ -14427,7 +14427,6 @@
   "room.answers.mentions": "Hanya bot yang di-@",
   "room.answers.everyone": "Semua bot",
   "room.answers.auto": "Bot yang tepat",
-  "room.delete.title": "Hapus {name}?",
   "room.delete.body": "Pesannya akan hilang bagi semua orang, dan otomatisasi yang mengirim ke sini akan berhenti.",
   "room.replies.close": "Tutup balasan",
   "team.defaults.menu": "Pengaturan bawaan bot baru",

@@ -13088,7 +13088,6 @@
   "room.answers.mentions": "Yalnızca @ ile etiketlenenler",
   "room.answers.everyone": "Her bot",
   "room.answers.auto": "Uygun bot",
-  "room.delete.title": "{name} silinsin mi?",
   "room.delete.body": "Mesajları herkes için silinir ve buraya yazan otomasyonlar durur.",
   "room.replies.close": "Yanıtları kapat",
   "team.defaults.menu": "Yeni bot varsayılanları",

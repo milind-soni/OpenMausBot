@@ -13629,7 +13629,6 @@
   "room.answers.mentions": "@ で呼んだボットだけ",
   "room.answers.everyone": "すべてのボット",
   "room.answers.auto": "最適なボット",
-  "room.delete.title": "{name} を削除しますか？",
   "room.delete.body": "全員の画面からメッセージが消え、ここに投稿する自動化は停止します。",
   "room.replies.close": "返信を閉じる",
   "team.defaults.menu": "新しいボットの既定値",
