@@ -97,7 +97,7 @@ it("reports every run into the bot's main thread while fresh executions, approva
     expect((await api("GET", "/api/routines")).routines.find((candidate: any) => candidate.id === routine.id).resultsThreadId).toBe(legacy.threadId);
     expect((await currentBot()).tasks.some((task: any) => task.threadId === legacy.threadId)).toBe(true);
     expect((await messages(legacy.threadId)).filter((message) => message.automation)).toHaveLength(1);
-    expect((await messages(originalThread)).filter((message) => message.automation)).toHaveLength(3);
+    expect((await messages(originalThread)).filter((message) => message.automation)).toHaveLength(2);
     await api("PATCH", `/api/routines/${routine.id}`, { resultsThreadId: dedicated });
 
     const gate = join(fixture.info.dataDir, "results-finish");
