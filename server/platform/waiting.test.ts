@@ -87,6 +87,17 @@ const started = (f: Pick<Fixture, "started">, count: number) => vi.waitFor(() =>
 /** Long enough for the line to be looked at several times. */
 const looks = () => new Promise(resolve => setTimeout(resolve, 700));
 
+/** The line at a bot that has three places, none of them free. */
+function fullBot() {
+  const line = createWaitingLine({ placeFree: () => false, places: () => 3, now: Date.now });
+  let runs = 0;
+  return { ...line, send(subject: string) {
+    line.assertRoom("bot", subject);
+    line.add({ run: `run-${++runs}`, bot: "bot", subject, since: Date.now(), allowed: () => true, start: () => false, end() {} });
+  } };
+}
+const busy = expect.objectContaining({ status: 429, message: "busy" });
+
 it("starts a message when a place comes free, and one user's many never hold up the others", async () => {
   const f = await fixture();
   expect(await f.send("ann", "ann 1")).toMatchObject({ status: "running" });
@@ -158,15 +169,21 @@ it.each<[string, number[], number]>([
   ["its answers take minutes", [300], 12],
   ["it got quicker twenty answers ago", [...Array(5).fill(300), ...Array(20).fill(10)], 36],
 ])("lets as many messages wait for three places as can start in time, when %s", (_, seconds, most) => {
-  const line = createWaitingLine({ placeFree: () => false, places: () => 3, now: Date.now });
+  const line = fullBot();
   for (const took of seconds) line.turnEnded("bot", took * 1000);
   line.turnEnded("other", 1);
-  const add = (at: number) => {
-    line.assertRoom("bot", `user-${at}`);
-    line.add({ run: `run-${at}`, bot: "bot", subject: `user-${at}`, since: Date.now(), allowed: () => true, start: () => false, end() {} });
-  };
-  for (let at = 0; at < most; at++) add(at);
-  expect(() => add(most)).toThrow(expect.objectContaining({ status: 429, message: "busy" }));
+  for (let at = 0; at < most; at++) line.send(`user-${at}`);
+  expect(() => line.send(`user-${most}`)).toThrow(busy);
+  line.close();
+});
+
+it("keeps room for someone new when a few people have filled the line", () => {
+  const line = fullBot(), writers = ["ann", "bob", "cy"];
+  for (const writer of writers) for (let at = 0; at < 4; at++) line.send(writer);
+  for (const writer of writers) expect(() => line.send(writer)).toThrow(busy);
+  for (let person = 4; person <= 12; person++) line.send(`person-${person}`);
+  expect(() => line.send("person-4")).toThrow(busy);
+  expect(() => line.send("person-13")).toThrow(busy);
   line.close();
 });
 
