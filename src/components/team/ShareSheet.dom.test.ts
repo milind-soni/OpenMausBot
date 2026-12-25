@@ -218,6 +218,7 @@ it("asks once before it makes someone the owner, and keeps the last one as Can e
   await open({ access: { everyone: "none", people: { [BOB.email]: "chat" } } });
   await choose("bob", "owner");
   expect(document.querySelector("h2")?.textContent).toBe("Make Bob the owner?");
+  expect(document.querySelector("[data-share-sheet]")?.textContent).toContain("questions, approvals and automation reports will go to Bob.");
   await act(async () => button("Cancel").click());
   expect(server.calls).toEqual([]);
   expect(onClose).not.toHaveBeenCalled();

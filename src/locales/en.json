@@ -15517,6 +15517,7 @@
   "share.oneGroup": "Remove {current} first to add {name}.",
   "share.failed": "That did not save.",
   "share.loadFailed": "Could not load your team.",
+  "share.makeOwnerLine": "{bot}'s questions, approvals and automation reports will go to {name}.",
   "teamApps.actions": "More for {app}",
   "teamApps.notFinished": "The sign-in wasn't finished.",
   "teamApps.starting": "Connecting…",

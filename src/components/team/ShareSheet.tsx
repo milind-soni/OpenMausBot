@@ -67,7 +67,7 @@ function Sharing({ bot, team, onClose }: { bot: Bot; team: TeamPeople; onClose: 
     return (
       <Sheet title={t("share.makeOwnerTitle", { name: heir.name })} onClose={() => setHeir(null)} data={{ "data-share-sheet": bot.id }}
         action={{ label: t("share.makeOwner"), onPress: () => { setOwner(heir.email); setHeir(null); } }}>
-        <div className="text-center text-[15px] leading-[22px] text-ink-secondary">{t("lookedAfter.makeBody", { name: heir.name, bot: bot.name })}</div>
+        <div className="text-center text-[15px] leading-[22px] text-ink-secondary">{t("share.makeOwnerLine", { name: heir.name, bot: bot.name })}</div>
       </Sheet>
     );
   }
