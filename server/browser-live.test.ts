@@ -696,15 +696,17 @@ describe("authenticated browser viewer relay", () => {
   });
 
   it("counts a person's input through the view as use, and never closes a browser they hold", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000);
     runtime = new BrowserRuntime({ closeBrowser: async () => true }); live = new BrowserLive({ runtime });
     const a = await open();
     await a.action({ type: "take" });
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    vi.setSystemTime(1_010);
     expect(await runtime.closeIfIdle("profile-a", 10)).toBe(false);
     await a.action({ type: "input_mouse", eventType: "mouseMoved", x: 5, y: 5 });
     await a.action({ type: "release" });
     expect(await runtime.closeIfIdle("profile-a", 10)).toBe(false);
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    vi.setSystemTime(1_020);
     expect(await runtime.closeIfIdle("profile-a", 10)).toBe(true);
     expect(a.res.writableEnded).toBe(true);
   });

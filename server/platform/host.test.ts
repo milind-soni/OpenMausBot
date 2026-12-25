@@ -16,11 +16,23 @@ import { backupPlatform, readPlatformBackup } from "./snapshot.ts";
 import { createPlatformHost } from "./host.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 
+// A flushed commit waits for the disk, and on a busy Windows runner that wait is most of a test that makes hundreds.
+const journals = vi.hoisted(() => ({ flush: true }));
+vi.mock("node:sqlite", async (importOriginal) => {
+  const sqlite = await importOriginal<typeof import("node:sqlite")>();
+  return { ...sqlite, DatabaseSync: class extends sqlite.DatabaseSync {
+    constructor(...args: ConstructorParameters<typeof sqlite.DatabaseSync>) {
+      super(...args);
+      if (!journals.flush) this.exec("PRAGMA synchronous=OFF");
+    }
+  } };
+});
+
 const scope = { subject: "u42", resource: "order-77" };
 const action = { name: "order.note", version: "rev3", input: { note: "ready", count: 2 } };
 const key = (idempotencyKey: string) => ({ idempotencyKey });
 const cleanup: (() => Promise<void>)[] = [];
-afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
+afterEach(async () => { journals.flush = true; for (const close of cleanup.splice(0)) await close(); });
 
 async function fixture(tenant?: string, keyMinter?: string) {
   const home = mkdtempSync(join(tmpdir(), "omb-platform-"));
@@ -365,6 +377,7 @@ it("recovers an installation whose workspace moved without its journal", async (
 });
 
 it("replays 100 unique jobs without an AI turn and resumes from a change cursor", async () => {
+  journals.flush = false;
   const f = await fixture();
   const { client } = f;
   const ids = new Set<string>();

@@ -27,7 +27,7 @@ let ownerToken = "";
 const FRESH_CONNECTION = { connection: "close" } as const;
 const ownerEdge = () => ({ host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", authorization: `Bearer ${ownerToken}`, ...FRESH_CONNECTION });
 
-async function api(method: string, path: string, options: { body?: unknown; remote?: boolean; headers?: Record<string, string> } = {}) {
+async function api(method: string, path: string, options: { body?: unknown; remote?: boolean; headers?: Record<string, string>; signal?: AbortSignal } = {}) {
   const asOwner = !options.remote && ownerToken !== "";
   const response = await fetch(`${base}${path}`, {
     method,
@@ -39,6 +39,7 @@ async function api(method: string, path: string, options: { body?: unknown; remo
       ...options.headers,
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    signal: options.signal,
   });
   return { status: response.status, body: await response.json().catch(() => null) as any };
 }
@@ -198,7 +199,14 @@ it("a desktop's open long poll does not block a backup or a restore on My Cloud"
   const { cursor } = await (await fetch(`${base}/api/sync/changes?cursor=0&waitMs=0`, { headers })).json() as { cursor: number };
   const poll = fetch(`${base}/api/sync/changes?cursor=${cursor}&waitMs=5000`, { headers }).then((response) => response.json());
   await new Promise((resolve) => setTimeout(resolve, 200));
-  const backup = await api("POST", "/api/workspace-backup/export", { body: { password: "correct horse battery staple" } });
-  expect(backup.status, JSON.stringify(backup.body)).not.toBe(409);
+  // A backup is refused or let in at once; making it takes as long as this machine's disk does, and is not waited for.
+  let backup: Awaited<ReturnType<typeof api>> | undefined;
+  const hangUp = new AbortController();
+  const made = api("POST", "/api/workspace-backup/export", { body: { password: "correct horse battery staple" }, signal: hangUp.signal })
+    .then((answer) => { backup = answer; }, () => undefined);
+  while (!backup && !(await api("GET", "/api/workspace-backup/status")).body.busy) await new Promise((resolve) => setTimeout(resolve, 50));
   await poll;
+  expect(backup?.status, JSON.stringify(backup?.body)).not.toBe(409);
+  hangUp.abort();
+  await made;
 }, 30_000);
