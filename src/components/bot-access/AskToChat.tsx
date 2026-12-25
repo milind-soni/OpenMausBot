@@ -31,7 +31,7 @@ export function AskToChat({ bot }: { bot: Pick<Bot, "id" | "createdBy" | "report
       const answer = await api<{ asked?: Asked }>(`/api/bots/${bot.id}/access-request`, { method: "POST", body: "{}" });
       setAnswered((answer.asked ?? []).map((person) => person.name));
     } catch (cause) {
-      setError(shell ? failureOf(cause, t("handoff.error"), () => void ask()).text : cause instanceof Error ? cause.message : String(cause));
+      setError(shell ? failureOf(cause, t("teamFiles.error.failed"), () => void ask()).text : cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBusy(false);
     }

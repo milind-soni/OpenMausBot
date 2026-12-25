@@ -19,7 +19,7 @@ export function BotPaused({ bot }: { bot: Pick<Bot, "id" | "name" | "section"> }
   const resume = () => {
     setBusy(true);
     setProblem(null);
-    void hold.resume().catch((cause: unknown) => setProblem(failureOf(cause, t("handoff.error"), resume).text)).finally(() => setBusy(false));
+    void hold.resume().catch((cause: unknown) => setProblem(failureOf(cause, t("teamFiles.error.failed"), resume).text)).finally(() => setBusy(false));
   };
   return (
     <div data-bot-paused={hold.by} className={COMPOSER_LINE}>
