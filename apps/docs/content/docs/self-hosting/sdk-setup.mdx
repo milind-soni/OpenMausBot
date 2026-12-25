@@ -59,7 +59,7 @@ Then look at your provider’s line:
 sudo /opt/openmausbot/openmausbot models
 ```
 
-It shows a name and a default model, such as `openai · available · default gpt-5`. Step 3 needs them written as `openai/gpt-5`; for Anthropic the name is `claudeApi`. It says "available" even for a key the provider refuses; step 4 is the real test.
+It shows a name and a default model, such as `openai · available · default gpt-6.2-sol`. Step 3 needs them written as `openai/gpt-6.2-sol`; for Anthropic the name is `claudeApi`. It says "available" even for a key the provider refuses; step 4 is the real test.
 
 ## 3. Create your first customer and its bot [#6-create-your-first-customer-and-its-bot]
 
@@ -70,7 +70,7 @@ Anyone who can write to a bot may learn its instructions and memory. All bots on
 </Callout>
 
 ```sh
-cd ~ && sudo /opt/openmausbot/openmausbot platform provision north-sales --tenant north --name Piper --instructions "Answer questions about enquiries, briefly." --model openai/gpt-5 --out north-sales.json
+cd ~ && sudo /opt/openmausbot/openmausbot platform provision north-sales --tenant north --name Piper --instructions "Answer questions about enquiries, briefly." --model openai/gpt-6.2-sol --out north-sales.json
 ```
 
 A `warning` that the engine isn’t ready means the bot exists but can’t answer yet: go back to step 2. The model’s name isn’t checked here either.
@@ -143,7 +143,7 @@ The word after it says why:
 |---|---|
 | `engine_auth` | The AI provider refused the key, or there is none. Run the command from step 2 again, with `--rotate` after the provider’s name. |
 | `engine_missing` | The AI’s program isn’t on the server. For Anthropic, run the command from step 2 again with `--install`. |
-| `model_unknown` | The model’s name is wrong, or your AI account can’t use it. Give the bot another: `sudo /opt/openmausbot/openmausbot set-model north-sales --model openai/gpt-5` |
+| `model_unknown` | The model’s name is wrong, or your AI account can’t use it. Give the bot another: `sudo /opt/openmausbot/openmausbot set-model north-sales --model openai/gpt-6.2-sol` |
 | `provider_limit` | You reached a limit at the AI provider, or your credit there ran out. Check your account with them. |
 | `timeout` | The AI took too long. Send the message again. |
 | `internal`, or nothing | Something else. The server’s log has the cause. |
