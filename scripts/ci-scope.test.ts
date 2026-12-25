@@ -546,7 +546,7 @@ describe("CI outputs", () => {
       "server/cloud-team-bot-access.e2e.test.ts",
       "server/room-thread-summaries.e2e.test.ts",
       "server/room-thread-close.e2e.test.ts",
-      "server/cloud-team-one-answer.e2e.test.ts", "server/cloud-team-member-rules.e2e.test.ts", "server/cloud-team-bot-greeting.e2e.test.ts",
+      "server/cloud-team-one-answer.e2e.test.ts", "server/cloud-team-member-rules.e2e.test.ts", "server/cloud-team-bot-greeting.e2e.test.ts", "server/cloud-team-own-servers.e2e.test.ts",
       "server/cloud-team-preference.e2e.test.ts",
       "server/cloud-team-rules.e2e.test.ts",
       "server/cloud-team-rules-running-turn.e2e.test.ts",

@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OPEN_TEAM_RULES } from "../../../shared/team-rules";
 
 const f = vi.hoisted(() => ({ api: vi.fn(), admin: true as boolean | null, open: vi.fn(async () => true), cancel: vi.fn() }));
 vi.mock("@/state/api", async (original) => ({ ...await original<typeof import("@/state/api")>(), api: f.api }));
@@ -104,6 +105,14 @@ describe("a member", () => {
     expect(f.api.mock.calls.find(([path]) => path.endsWith("/asana/connect"))![1]).toMatchObject({ body: '{"add":true}' });
     expect(line("own:app:asana")).toBe("Finish signing in on the page that opened.");
     expect(calls().some((call) => call.includes("/api/connectors") || call.includes("/api/mcp/"))).toBe(false);
+  });
+  it("loses Add while the page is open, as soon as the team keeps connecting apps to its admins", async () => {
+    const config = { team: { id: "acme", name: "Acme" }, composio: { mode: "self-hosted" } };
+    await page({ config: { ...config, teamRules: OPEN_TEAM_RULES } });
+    expect(host.querySelector("[data-apps-add]")).toBeTruthy();
+    answers["GET /api/team/my-connections?shared=1"] = mine({ canAddApps: false });
+    await page({ config: { ...config, teamRules: { ...OPEN_TEAM_RULES, connectApps: "admins" } } });
+    expect(host.querySelector("[data-apps-add]")).toBeNull();
   });
   it("has no Add where no app can be their own", async () => {
     answers["GET /api/team/my-connections?shared=1"] = mine({ canAddApps: false });

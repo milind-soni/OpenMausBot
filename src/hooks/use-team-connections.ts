@@ -7,6 +7,7 @@ import { preloadConnectedApps } from "@/lib/connected-apps";
 import type { ConnectorStatus } from "@/lib/connector-status";
 import { updateMcpServers } from "@/lib/mcp-servers";
 import { readMemberConnections, readMyConnections, readOwnCatalog, type MyConnections } from "@/lib/team-apps";
+import { useTeamRule } from "@/lib/team-rules";
 import { api } from "@/state/store";
 
 /** What only an owner or admin is told: the team's own connections as they stand. */
@@ -18,12 +19,13 @@ export interface TeamConnections {
 }
 
 /** The connections on the Apps page: a person's own for everyone, the team's for its admins alone (`admin` null: not
- * known yet). Read again when the person comes back, as a sign-in ends in another tab. */
+ * known yet). Read again when the person comes back, as a sign-in ends in another tab, and when the team's rule changes. */
 export function useTeamConnections(admin: boolean | null) {
   const [mine, setMine] = useState<MyConnections | null>(null);
   const [team, setTeam] = useState<TeamConnections | null>(null);
   const [failed, setFailed] = useState(false);
   const reads = useRef(0);
+  const mayConnect = useTeamRule("connectApps");
 
   const reload = useCallback(async (fresh = false) => {
     const read = ++reads.current;
@@ -47,7 +49,7 @@ export function useTeamConnections(admin: boolean | null) {
     const back = () => { void reload(); };
     window.addEventListener("focus", back);
     return () => { reads.current += 1; window.removeEventListener("focus", back); };
-  }, [admin, reload]);
+  }, [admin, mayConnect, reload]);
 
   return { mine, team, failed, reload };
 }
