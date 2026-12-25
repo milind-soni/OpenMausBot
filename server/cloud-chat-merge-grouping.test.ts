@@ -11,10 +11,7 @@ it("keeps each owner's incoming order and registers every task before importing 
   const original = JSON.stringify(plan), imported: string[] = [], patched: string[] = [];
   const store = {
     bots, groups,
-    patchBot(id: string, patch: { tasks?: Array<{ threadId: string }> }, touched?: string[]) {
-      if (patch.tasks) bots.find((bot) => bot.id === id)!.tasks = patch.tasks;
-      patched.push(touched ? `bot:${id} ${touched.join()}` : `bot:${id}`);
-    },
+    patchBot(id: string, patch: { tasks: Array<{ threadId: string }> }) { bots.find((bot) => bot.id === id)!.tasks = patch.tasks; patched.push(`bot:${id}`); },
     patchGroup(id: string) { patched.push(`group:${id}`); },
     importTranscript(threadId: string) {
       expect(patched).toEqual(["bot:a", "bot:b", "group:a"]);
@@ -27,7 +24,5 @@ it("keeps each owner's incoming order and registers every task before importing 
   expect(bots[1]!.tasks.map((task) => task.threadId)).toEqual(["thread-2", "thread-5", "thread-8", "thread-11"]);
   expect(groups[0]!.tasks.map((task) => task.threadId)).toEqual(["old-room", "thread-1", "thread-4", "thread-7", "thread-10"]);
   expect(imported).toEqual(plan.threads.map((thread) => thread.threadId));
-  expect(patched.slice(3), "each owner once more, its bots with the conversations that got rows").toEqual([
-    "bot:a thread-0,thread-3,thread-6,thread-9", "group:a", "bot:b thread-2,thread-5,thread-8,thread-11"]);
   expect(JSON.stringify(plan)).toBe(original);
 });

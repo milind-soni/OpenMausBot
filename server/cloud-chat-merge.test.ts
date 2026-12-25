@@ -165,7 +165,11 @@ describe("applied to a live store", () => {
         line("n2", 3001, "n1", "bot", { attachments: [{ kind: "image", path: `${source}/attachments/${image}`, mime: "image/png" }] })],
     }, { [image]: "picture bytes" });
 
+    const named: Array<readonly string[] | undefined> = [];
+    const stop = store.onChange((change) => { if (change.type === "bot") named.push(change.threadIds); });
     const result = mergeStagedChats(store, DATA_DIR, { data, sourceDataDir: source });
+    stop();
+    expect(named, "the new entry with the whole bot, then every conversation that got rows").toEqual([undefined, [bot.threadId, "desk-new"]]);
     expect(result).toEqual({ conversations: 1, messages: 4, intoExisting: 2, skippedBots: 0, skippedRooms: 0, deleted: 0 });
     expect(order(store.messagesFor(bot.threadId), store.activeLeaf(bot.threadId))).toEqual([first.id, "d1", "d2", cloudLine.id]);
     expect(store.messagesFor(bot.threadId).find((row) => row.id === cloudLine.id)).toEqual({ ...cloudLine, parentId: "d2" });

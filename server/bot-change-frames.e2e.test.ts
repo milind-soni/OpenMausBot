@@ -83,7 +83,7 @@ it("sends only the conversations a change touched, and every app ends with the b
     expect(await carried(() => api("DELETE", `${at}/tasks/${fork}`))).toBeNull();
     expect((await held()).tasks.map((task: any) => task.threadId)).toEqual([third, second, first, main]);
 
-    // A computer sends its chats: more of one held here, then one that is new here.
+    // A computer sends its chats: one that is new here, then more of one held here.
     const before = await held();
     const opened = await openSse(`${url}/api/events?frames=thread`, { origin: url });
     const { cursor } = await opened.until((frame) => frame.kind === "hello");
@@ -95,9 +95,9 @@ it("sends only the conversations a change touched, and every app ends with the b
       expect(answer).toMatchObject({ accepted: [threadId], messages: 1 });
       expect((await held()).tasks.find((task: any) => task.threadId === threadId).updatedAt).toBe(at);
     };
+    expect(await carried(() => sent("sent-thread", [], { threadId: "sent-thread", title: "Sent", createdAt: Date.now() }))).toBeNull();
     const page = await api("GET", `/api/cloud-send/chats/rows?thread=${second}&after=0`);
     expect(await carried(() => sent(second, page.rows, page.task))).toEqual([second]);
-    expect(await carried(() => sent("sent-thread", [], { threadId: "sent-thread", title: "Sent", createdAt: Date.now() }))).toBeNull();
     for (const query of ["?frames=thread", ""]) {
       const back = await openSse(`${url}/api/events${query}`, { origin: url, "last-event-id": cursor });
       try {
