@@ -152,6 +152,9 @@ it("finished automation runs: each person's list leaves out only theirs, and onl
     }
     // The last whole frame each stream got, and the last word on the runs each saw work: finished.
     expect((await team.as(tokens.owner, "PATCH", `/api/bots/${scout.id}`, { description: "Looks at the list" })).status).toBe(200);
+    // A conversation that goes is a change everyone is sent as a whole bot.
+    const scratch = await team.as(tokens.owner, "POST", `/api/bots/${scout.id}/tasks`, { title: "Scratch" });
+    expect((await team.as(tokens.owner, "DELETE", `/api/bots/${scout.id}/tasks/${scratch.body.task.threadId}`)).status).toBe(200);
     for (const who of PEOPLE) {
       const frame = await streams[who]!.until((candidate) => candidate.kind === "bot" && candidate.bot?.id === scout.id && !candidate.tasksPartial && candidate.bot.description === "Looks at the list");
       expect(frame.bot.threadCounts?.runs, who).toBe(reads[who]!.length);

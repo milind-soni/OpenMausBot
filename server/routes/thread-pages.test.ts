@@ -23,14 +23,15 @@ function viewer(hidden: ReadonlySet<string> = new Set()): VisibleSet {
   } as unknown as VisibleSet;
 }
 
-function harness(tasks: WireTask[], options: { hidden?: ReadonlySet<string>; deleted?: Record<string, number>; guards?: { waiting?: Set<string> }; wired?: Array<string | undefined> } = {}) {
+function harness(tasks: WireTask[], options: { hidden?: ReadonlySet<string>; deleted?: Record<string, number>; guards?: { waiting?: Set<string> }; wired?: string[][] } = {}) {
   const bot = { id: "b1", name: "Nova", threadId: tasks[0]?.threadId } as unknown as BotRecord;
   const handler = createThreadPageRoutes({
     store: { bot: (id) => (id === bot.id ? bot : null), taskByThread: (_botId, threadId) => tasks.find((task) => task.threadId === threadId) as TaskRecord | undefined },
     visibleFor: () => viewer(options.hidden),
-    wireBot: (_bot, onlyThreadId) => {
-      options.wired?.push(onlyThreadId);
-      return { id: "b1", name: "Nova", threadId: tasks[0]?.threadId, tasks: tasks.filter((task) => onlyThreadId === undefined || task.threadId === onlyThreadId) } as unknown as WireBot;
+    wireBot: (asked) => {
+      const wired = asked.tasks?.map((task) => tasks.find((one) => one.threadId === task.threadId)!) ?? tasks;
+      options.wired?.push(wired.map((task) => task.threadId));
+      return { id: "b1", name: "Nova", threadId: tasks[0]?.threadId, tasks: wired } as unknown as WireBot;
     },
     guardsFor: () => options.guards ?? {},
     deletedAt: (botId, threadId) => (botId === "b1" ? options.deleted?.[threadId] : undefined),
@@ -86,9 +87,9 @@ describe("thread page routes", () => {
   });
 
   it("fetches a run without building the bot's other conversations, and only for who may read it", async () => {
-    const wired: Array<string | undefined> = [];
+    const wired: string[][] = [];
     expect((await harness(tasks, { wired })("/api/bots/b1/threads/run")).body.thread).toEqual(tasks.find((t) => t.threadId === "run"));
-    expect(wired).toEqual(["run"]);
+    expect(wired).toEqual([["run"]]);
     expect(await harness(tasks, { hidden: new Set(["run"]), deleted: { run: 5 } })("/api/bots/b1/threads/run")).toMatchObject({ status: 404, body: { error: "no such thread" } });
   });
 

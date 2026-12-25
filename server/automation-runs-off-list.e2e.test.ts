@@ -49,6 +49,8 @@ async function framesDuring(act: () => Promise<unknown>): Promise<{ plain: any[]
   const ours = (frame: any) => frame.botId === botId || frame.bot?.id === botId;
   return { plain: plain.frames.slice(from[0]).filter(ours), cut: cut.frames.slice(from[1]).filter(ours) };
 }
+/** A change every client is sent as a whole bot: a conversation that goes. */
+const deleteOne = async () => { await api("DELETE", `/api/bots/${botId}/tasks/${(await api("POST", `/api/bots/${botId}/tasks`, { title: "Scratch" })).task.threadId}`); };
 const whole = (frames: any[]) => frames.filter((frame) => frame.kind === "bot" && !frame.tasksPartial);
 
 beforeAll(async () => {
@@ -103,7 +105,7 @@ it("sends a pinned run and the open one, and leaves them out again after", async
 
 it("cuts whole bot frames the same way, on that stream alone, and never a frame of one changed thread", async () => {
   const frames = await framesDuring(async () => {
-    await api("PATCH", `/api/bots/${botId}`, { description: "Reads the list every morning" });
+    await deleteOne();
     await api("PATCH", `/api/bots/${botId}/tasks/${runs[0]}`, { title: "The first look" });
   });
   expect(whole(frames.plain).length).toBeGreaterThan(0);
@@ -135,7 +137,7 @@ it("the app keeps a run it saw work after the run finishes, and drops it only wh
   let fresh = "";
   apply((await framesDuring(async () => { fresh = await runOnce(); })).cut);
   expect(held(fresh)).toMatchObject({ routineRunId: expect.any(String), busy: false });
-  apply((await framesDuring(() => api("PATCH", `/api/bots/${botId}`, { description: "Again" }))).cut);
+  apply((await framesDuring(deleteOne)).cut);
   expect(held(fresh), "a list without it does not delete it").toMatchObject({ busy: false });
 
   // Opened here, then deleted somewhere else: the deletion comes before the bot's own frame, which moves the chat.
