@@ -36,6 +36,8 @@ export interface TeamConnectionRouteDeps {
   publicOrigin: string | null;
   /** The team's rules: an app or server they don't allow can't be connected by anyone. */
   policy?: { appRefusal(slug: string): string | undefined; mcpRefusal(name: string, url?: string): string | undefined };
+  /** Whether this app was already connected for the whole team, so choosing who connects it adds nothing. */
+  brought?(slug: string): boolean;
   /** An admin's change, for the team's admin activity. */
   record?(auth: RequestAuth, row: Omit<AdminActionRow, "at" | "actor">): void;
 }
@@ -97,10 +99,10 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
         if (!found) return json(res, 404, { error: mcpServerNotFound(id) });
         if (scope === "person" && !isRemoteMcpServer(found)) return json(res, 409, { error: "Only a server reached by its address can be connected by each person." });
       }
-      const before = deps.host.scopes.scope(kind, id);
+      const before = deps.host.scopes.scope(kind, id), added = kind === "app" && scope === "person" && !deps.host.scopes.chosen(id) && !deps.brought?.(id);
       if (before !== scope || !(kind === "app" ? deps.host.scopes.chosen(id) : deps.host.scopes.recorded(kind, id))) deps.host.scopes.set(kind, id, scope);
       if (before !== scope) {
-        deps.record?.(auth, { category: kind === "mcp" ? "mcp" : "config", action: `${kind}.update`, target: { kind, id },
+        deps.record?.(auth, { category: kind === "mcp" ? "mcp" : "config", action: added ? "app.add" : `${kind}.update`, target: { kind, id },
           changed: [scope === "person" ? "each person connects their own" : "connected for the whole team"] });
       }
       return json(res, 200, { scopes: { apps: deps.host.scopes.person("app"), mcp: deps.host.scopes.person("mcp") } });

@@ -1,15 +1,15 @@
 import { useEffect, useState } from "react";
-import { ChevronDown } from "lucide-react";
 
 import type { ActivityEntry } from "@/lib/activity";
-import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { api } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import type { TeamPerson } from "@/state/team-people";
-import { historyLines } from "./team-page-data";
-import { FailedLine, Folded, PageRow } from "./TeamPageRow";
+import { historyLines } from "./history-lines";
+import { FailedLine, Folded, OpensRow } from "./TeamPageRow";
 
 export function TeamHistory({ people }: { people: readonly TeamPerson[] }) {
+  const bots = useStoreSelector((state) => state.bots);
   const [open, setOpen] = useState(false);
   const [entries, setEntries] = useState<ActivityEntry[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -22,13 +22,12 @@ export function TeamHistory({ people }: { people: readonly TeamPerson[] }) {
       .then((answer) => { if (current) setEntries(answer.entries ?? []); }, () => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [open, asked]);
-  const lines = entries ? historyLines(entries, people) : null;
+  const lines = entries ? historyLines(entries, people, bots) : null;
   return (
     <>
-      <PageRow name={t("teamHome.history")} data-team-history="" expanded={open} onPress={() => setOpen(!open)}
-        end={<ChevronDown size={16} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary transition-transform motion-reduce:transition-none", open && "rotate-180")} />} />
+      <OpensRow name={t("teamHome.history")} data-team-history="" open={open} onPress={() => setOpen(!open)} />
       {open && <div className="min-h-9">
-        {lines && <Folded all={lines} most={30} shown={24}>
+        {lines && <Folded all={lines} most={30} shown={24} flush>
           {(line) => (
             <div key={line.key} data-team-history-line="" className="flex items-baseline gap-3 px-[9px] py-1.5">
               <span dir="auto" className="min-w-0 flex-1 break-words text-[14px] leading-5 text-ink-secondary">{line.text}</span>

@@ -183,7 +183,7 @@ export interface SetupSuggestionsDeps {
   canSetUp(bot: BotRecord): boolean;
   withinBudget(): boolean;
   /** sideJobs.text("setup-suggestions", botId). */
-  writer(botId: string): SideJobText | null;
+  writer(botId: string, askedBy?: string): SideJobText | null;
   facts(bot: BotRecord): SuggestionBasis;
   apps(bot: BotRecord): SuggestionApps;
   log?(line: string): void;
@@ -348,7 +348,7 @@ export function createSetupSuggestions(deps: SetupSuggestionsDeps) {
         const bot = deps.store.bot(botId);
         const greeting = bot && deps.enabled() ? openSetupOffer(deps.store, bot.id, bot.threadId) : null;
         if (!bot || !greeting || jobs.has(bot.id) || greeting.setupChoicesPending || !deps.canSetUp(bot) || !deps.withinBudget()) return;
-        const writer = deps.writer(bot.id);
+        const writer = deps.writer(bot.id, bot.createdBy);
         if (!writer) return;
         const basis = deps.facts(bot);
         const apps = deps.apps(bot);

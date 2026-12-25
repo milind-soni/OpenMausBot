@@ -67,7 +67,7 @@ export function describeEntry(entry: ActivityEntry): string {
     const line = entry.tool ? t("activity.approvalLine", { decision, tool: entry.tool }) : decision;
     return entry.bot ? `${line} ${t("activity.approvalIn", { bot: entry.bot })}` : line;
   }
-  const actionKey = `activity.action.${entry.action}`;
+  const actionKey = entry.action === "rules.connect-apps" ? "activity.action.rules.addNewApps" : `activity.action.${entry.action}`;
   const action = known(actionKey) ? t(actionKey) : entry.action;
   const target = entry.target?.name ?? entry.target?.id;
   return target ? `${action}: ${target}` : action;
