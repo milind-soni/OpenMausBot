@@ -28,7 +28,7 @@ The installer ([`deploy/install.sh`](https://github.com/milind-soni/OpenMausBot/
 |---|---|
 | Operating system | Ubuntu 22.04 or 24.04 |
 | Processor | x86-64, 2 cores or more |
-| Memory | 4 GB or more (8 GB suggested) |
+| Memory | a 4 GB server or larger (8 GB suggested); it passes from 3.5 GB, as a 4 GB server shows about 3.7 GB |
 | Free disk | 20 GB or more, where the install and Docker keep their files |
 | Docker | Docker 24 or newer with the Compose plugin, running, not rootless |
 | Ports | 80 and 443 are free |
@@ -89,7 +89,8 @@ Open the link it prints, or paste it into the desktop app under **＋ → Connec
 
 - **Update:** `sudo /opt/openmausbot/update.sh`, which backs the data up, checks the new version's health and puts the old one back if it fails. The installer places it and prints the command when it finishes. `update.sh` pins the version by digest in `.env`, and a later run of the installer keeps that pin.
 - **Repair:** run the install command again. It checks the server, rewrites its own files and leaves `.env` and `data/` alone. That also moves an install made before Caddy got its own container: Caddy then shared the server's network, and HTTPS went down whenever the server restarted without it.
-- **Stop:** `--uninstall` stops the server and removes its containers. It deletes nothing: your data stays in `/opt/openmausbot/data`.
+- **Stop:** `--uninstall` stops the server and removes its containers and the in-memory volume of its sockets. It deletes nothing else: your data stays in `/opt/openmausbot/data`, and the images stay in Docker for a later install.
+- **The `openmausbot` command:** `sudo /opt/openmausbot/openmausbot …` runs it in the server's container, for example `help`, `pair` or the embedded platform's `platform provision` (from the next release). An install made before the installer placed it gets it when the install command runs again.
 - **Every other command in this guide** that starts `docker compose` for path B works from `/opt/openmausbot`.
 - **What the installer contacts:** the registries and Let's Encrypt from the table, GitHub's release list, this repository's files on `raw.githubusercontent.com`, and `cloudflare.com/cdn-cgi/trace` to learn the server's public address for the DNS check. It sends no telemetry.
 - **Behind a load balancer or NAT** that forwards ports 80 and 443 to the server, set `OMB_INSTALL_SKIP_DNS=1` to skip the DNS check.

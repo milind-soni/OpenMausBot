@@ -158,6 +158,7 @@ one of its conversations.
 | `engine set KIND`, `engine list` | Gives the workspace an engine key without a screen (below). |
 | `connect [URL]` | Gets a token for a workspace elsewhere. |
 | `token create NAME`, `token list`, `token revoke ID` | Access tokens for CI that end on their date (above). |
+| `platform provision BOT`, `platform install`, `rotate`, `recover`, `disable BOT` | The embedded platform's tenant installations, run on the server itself ([details](platform-operators.md#on-the-server-itself)). The keys go to the file `--out FILE` names, which is required (`--out -` sends them to a standard output that is not a terminal). |
 | `new-bot`, `new-channel`, `set-model`, `edit` | Make a bot or a room, change a bot's model, rewrite an earlier message. |
 | `mcp` | The OpenMausBot MCP server on stdin and stdout ([docs/mcp-server.md](mcp-server.md)). |
 
@@ -332,7 +333,11 @@ files directly in it. Limits: `--max-files 200`, `--max-screens 100`,
 `--max-bytes 500MB` (counted on what is written, so a file that runs past it
 is skipped). A folder with files in it is refused unless `--force`, which
 replaces what an earlier export wrote there: the files its `manifest.json`
-lists are removed first, and nothing else in the folder is touched.
+lists are removed first, and nothing else in the folder is touched. Each
+transcript's `.json` keeps at most the latest 2,000 messages (reporting any
+dropped older count in `truncated`), trims message text past 50,000 characters
+with `…`, and redacts secrets from strings before writing; each kept message
+includes its stored server-assigned `origin` described under [events](#events).
 
 ## events
 
@@ -352,6 +357,14 @@ expired token, a missing scope) ends it with exit 5 instead. The output is
 always JSON lines; `--jsonl` is accepted and changes nothing. A tool step's
 output longer than 1,000 characters arrives as its first 1,000 with
 `"clipped": true` on the tool, as conversation pages carry it.
+
+A user message carries `origin`, which the server assigned when it accepted
+the line: `client` (a submission from a user-facing client — it names that
+entry point, not the person at the keyboard, and UI automation can share it),
+`bot` (another bot handed or coordinated it), `routine`, `integration` (a
+webhook, app event, app message or external interface), or `api` (the Bot
+API). A stored line without one reads `unknown`; records from older releases
+have none. Bot lines carry no origin.
 
 ## engine
 

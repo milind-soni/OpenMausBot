@@ -7,6 +7,8 @@
 #   ... | sudo sh -s -- --uninstall                          stops the server; keeps your data
 #   ... | sudo sh -s -- --domain maus.example.com <code>     also connects the server to MausBot with a one-time code
 #   ... | sudo OMB_LICENSE_KEY="$(cat licence.txt)" sh -s -- --domain maus.example.com   also gives it its licence (kept in .env)
+#   ... | sudo OMB_PLATFORM_ADMIN_ORIGIN=http://127.0.0.1:8798 sh -s -- --domain maus.example.com   also answers the
+#         embedded platform's admin calls on this server's loopback port 8798 (kept in .env; see docs/platform-operators.md)
 #
 # A licence can also be put in later: the server reads license.key in its data folder (and OMB_LICENSE_KEY), checks the
 # file once a minute and takes a newer licence without a restart. From a file, so the licence stays out of your history:
@@ -50,6 +52,8 @@ settings() {
   EMAIL=""
   CODE=""
   LICENSE_KEY="${OMB_LICENSE_KEY:-}"
+  ADMIN_ORIGIN="${OMB_PLATFORM_ADMIN_ORIGIN:-}"
+  ADMIN_PORT=""
   INSTALL_DOCKER="${OMB_INSTALL_DOCKER:-}"
   SANDBOX=yes
   FAILED=0
@@ -243,7 +247,7 @@ check_memory() {
   case "$memory_mb" in '' | *[!0-9]*) memory_mb=0 ;; esac
   memory_gb=$(awk -v m="$memory_mb" 'BEGIN { printf "%.1f", m / 1024 }')
   if [ "$memory_mb" -lt "$MIN_MEMORY_MB" ]; then
-    fix "This server has $memory_gb GB of memory. MausBot needs at least 4 GB: pick a bigger server."
+    fix "This server has $memory_gb GB of memory. MausBot needs a 4 GB server, which shows at least 3.5 GB here: pick a bigger server."
     return
   fi
   ok "memory: $memory_gb GB"
@@ -809,6 +813,13 @@ unset_env() { # name
   fi
 }
 
+# COMPOSE_FILE as .env names it: these files (none: compose.yaml alone), with the private admin origin's when it is on.
+set_compose_files() { # files
+  files=$1
+  if [ -n "$ADMIN_PORT" ]; then files="${files:-compose.yaml}:compose.admin.yaml"; fi
+  if [ -n "$files" ]; then set_env COMPOSE_FILE "$files"; else unset_env COMPOSE_FILE; fi
+}
+
 write_settings() {
   if [ ! -f "$INSTALL_DIR/.env" ]; then
     write_file "$INSTALL_DIR/.env" 600 <<'ENV'
@@ -819,6 +830,7 @@ ENV
   set_env DOMAIN "$DOMAIN"
   set_env OMB_IMAGE "$IMAGE"
   if [ -n "$LICENSE_KEY" ]; then set_env OMB_LICENSE_KEY "$LICENSE_KEY"; fi
+  if [ -n "$ADMIN_PORT" ]; then set_env OMB_PLATFORM_ADMIN_ORIGIN "$ADMIN_ORIGIN"; fi
   if [ -n "$EMAIL" ]; then
     current=$(env_value OMB_SIGNIN_EMAILS)
     case ",$(printf '%s' "$current" | tr -d ' ')," in
@@ -936,7 +948,7 @@ NOBOX
 prepare_sandbox() {
   if [ "$SANDBOX" != yes ]; then
     write_nobox
-    set_env COMPOSE_FILE compose.yaml:compose.nobox.yaml
+    set_compose_files compose.yaml:compose.nobox.yaml
     note "Bots will run without the sandbox, as asked; Settings shows it as switched off."
     return
   fi
@@ -952,7 +964,7 @@ prepare_sandbox() {
       if [ -n "$kept" ]; then set_env OMB_IMAGE "$kept"; fi
       fail "This install runs its bots in the sandbox, and $IMAGE has none, so it would run them without it. The server was not restarted. Name a version that has the sandbox with OMB_INSTALL_IMAGE, or run this again with --no-sandbox, on a server you alone sign in to."
     fi
-    unset_env COMPOSE_FILE
+    set_compose_files ""
     rm -f "$INSTALL_DIR/compose.nobox.yaml"
     SANDBOX=absent
     note "This MausBot version has no bots' sandbox yet. Run this command again after updating to a version that has it."
@@ -965,7 +977,7 @@ prepare_sandbox() {
   note "The sandbox's files are $SOURCE_NAME."
   MAUSBOT_OWN_PROJECT="$PROJECT" MAUSBOT_PROFILES_DIR="$INSTALL_DIR/box/profiles" sh "$INSTALL_DIR/box/prepare-host.sh" >/dev/null ||
     fail "This server could not be prepared for the bots' sandbox (the reason is above). Fix that and run this again; or add --no-sandbox to install without the sandbox, on a server you alone sign in to."
-  set_env COMPOSE_FILE compose.yaml:compose.box.yaml
+  set_compose_files compose.yaml:compose.box.yaml
   rm -f "$INSTALL_DIR/compose.nobox.yaml"
   SANDBOX=on
 }
@@ -1082,6 +1094,144 @@ make_folders() { # folder...
   done
 }
 
+# The embedded platform's private admin origin, when .env sets OMB_PLATFORM_ADMIN_ORIGIN: the server takes its tenant
+# installation calls there, and Caddy answers it on this server's loopback only, never on the public site (a request
+# there naming the admin origin's Host matches no site). From another machine it is reached through an SSH tunnel. Off,
+# neither file is left and COMPOSE_FILE does not name it.
+admin_port() { # origin: its port when it is http://127.0.0.1:PORT, a port from 1024 to 65535; else nothing
+  case "$1" in http://127.0.0.1:*) ;; *) return 0 ;; esac
+  port=${1#http://127.0.0.1:}
+  port=${port%/}
+  case "$port" in [1-9][0-9][0-9][0-9] | [1-9][0-9][0-9][0-9][0-9]) ;; *) return 0 ;; esac
+  if [ "$port" -ge 1024 ] && [ "$port" -le 65535 ]; then printf '%s' "$port"; fi
+}
+
+# The admin origin's port must be free on this server, or Caddy, and so the public site, could not start. Held by this
+# install's own Caddy is fine.
+check_admin_port() {
+  [ -n "$ADMIN_PORT" ] && command -v ss >/dev/null 2>&1 || return 0
+  [ -n "$(listener_on "$ADMIN_PORT")" ] || return 0
+  if [ "$DOCKER_STATE" = ready ] && [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "publish=$ADMIN_PORT" 2>/dev/null)" ]; then return 0; fi
+  fail "Port $ADMIN_PORT, which OMB_PLATFORM_ADMIN_ORIGIN names, is already in use on this server. Pick another port for it, or stop what uses this one, then run this again. Nothing was changed."
+}
+
+write_admin_edge() {
+  if [ -z "$ADMIN_PORT" ]; then
+    set_compose_files "$(env_value COMPOSE_FILE | sed 's/:compose\.admin\.yaml//g')"
+    rm -f "$INSTALL_DIR/compose.admin.yaml" "$INSTALL_DIR/admin.caddy"
+    return
+  fi
+  write_file "$INSTALL_DIR/admin.caddy" <<CADDY
+# Written by MausBot's installer (deploy/install.sh) because .env sets OMB_PLATFORM_ADMIN_ORIGIN, and removed when it
+# does not. Caddy reads this file instead of the Caddyfile, which it takes in whole, so the public site is as before.
+# The admin origin is answered on port $ADMIN_PORT, which compose.admin.yaml publishes on this server's loopback only.
+import /etc/caddy/Caddyfile
+
+http://:$ADMIN_PORT {
+	reverse_proxy unix//run/openmausbot/http.sock {
+		flush_interval -1
+		header_up -Accept-Encoding
+	}
+}
+CADDY
+  write_file "$INSTALL_DIR/compose.admin.yaml" <<COMPOSE
+# Written by MausBot's installer (deploy/install.sh) because .env sets OMB_PLATFORM_ADMIN_ORIGIN, and removed when it
+# does not: the embedded platform's private admin origin, on this server's loopback only (docs/platform-operators.md).
+services:
+  omb:
+    environment:
+      OMB_PLATFORM_ADMIN_ORIGIN: $ADMIN_ORIGIN
+  caddy:
+    command: ["caddy", "run", "--config", "/etc/caddy/admin.caddy", "--adapter", "caddyfile"]
+    ports:
+      - "127.0.0.1:$ADMIN_PORT:$ADMIN_PORT"
+    volumes:
+      - ./admin.caddy:/etc/caddy/admin.caddy:ro
+COMPOSE
+  set_compose_files "$(env_value COMPOSE_FILE | sed 's/:compose\.admin\.yaml//g')"
+}
+
+# The openmausbot command, run in the server's container, where the platform's tenant installation calls are answered:
+#   sudo /opt/openmausbot/openmausbot platform provision BOT --tenant T --name NAME --out keys.json
+# For a platform command that issues keys, --out FILE is required and is a file here: the keys come out of the container
+# on its standard output into that file, never to a terminal.
+COMMAND_PLACED=""
+write_command() {
+  # Never over something of someone else's: a folder, or a file this installer did not write.
+  if [ -d "$INSTALL_DIR/openmausbot" ] || { [ -e "$INSTALL_DIR/openmausbot" ] && ! grep -qF "Written by MausBot's installer" "$INSTALL_DIR/openmausbot" 2>/dev/null; }; then
+    note "$INSTALL_DIR/openmausbot is something else of yours, so the openmausbot command was not placed there."
+    return
+  fi
+  COMMAND_PLACED=yes
+  write_file "$INSTALL_DIR/openmausbot" 755 <<'COMMAND'
+#!/bin/sh
+# Written by MausBot's installer (deploy/install.sh), and written again each time it runs: the openmausbot command, run
+# in this server's container. A platform command that issues keys needs --out FILE, a file on this machine that only
+# its owner can read: through this command the keys never go to standard output, so never to a terminal or a log.
+set -eu
+here=$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")
+out=""
+force=""
+keys=""
+bot=""
+tenant=TENANT
+if [ "${1:-}" = platform ]; then
+  position=0
+  case "${2:-}" in provision | install | rotate | recover) keys=yes ;; esac
+  next=""
+  for arg do
+    shift
+    position=$((position + 1))
+    if [ "$position" -le 2 ]; then set -- "$@" "$arg"; continue; fi
+    if [ "$next" = value ]; then next=""; set -- "$@" "$arg"; continue; fi
+    if [ "$next" = out ]; then out=$arg; next=""; set -- "$@" -; continue; fi
+    if [ "$next" = tenant ]; then tenant=$arg; next=""; set -- "$@" "$arg"; continue; fi
+    case "$arg" in
+      --out) next=out ;;
+      --out=*) out=${arg#--out=}; set -- "$@" --out=-; continue ;;
+      --tenant) next=tenant ;;
+      --tenant=*) tenant=${arg#--tenant=} ;;
+      --force) force=yes ;;
+      --help | -h) keys="" ;;
+      --name | --model | --title | --instructions | --url | --token | --timeout | --config) next=value ;;
+      -*) ;;
+      *) if [ -z "$bot" ]; then bot=$arg; fi ;;
+    esac
+    set -- "$@" "$arg"
+  done
+  bot=${bot:-BOT}
+fi
+refuse() { echo "error: $1" >&2; echo "hint: $2" >&2; exit 2; }
+if [ -n "$keys" ]; then
+  case "$out" in "" | -) refuse "the new keys go to a file here, never to standard output" "pass --out FILE" ;; esac
+  case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
+  [ ! -d "$out" ] || refuse "$out is a folder" "name a file for the keys"
+  # A device or a pipe is never a place for keys, --force or not: moving the keys there would replace it.
+  case "$out" in /dev/*) refuse "$out is not a file" "name a file for the keys" ;; esac
+  if [ -e "$out" ] && [ ! -f "$out" ]; then refuse "$out is not a file" "name a file for the keys"; fi
+  if { [ -e "$out" ] || [ -L "$out" ]; } && [ -z "$force" ]; then refuse "$out already exists" "pass --force to replace it"; fi
+  umask 077
+  partial=$(mktemp "$out.XXXXXX")
+  trap 'rm -f "$partial"' EXIT
+  trap 'rm -f "$partial"; exit 130' HUP INT TERM
+  cd "$here"
+  docker compose exec -T omb openmausbot "$@" >"$partial"
+  if [ ! -s "$partial" ]; then
+    echo "error: the new keys could not be saved to $out: none came out of the server's container" >&2
+    echo "hint: issue new ones with: sudo $here/openmausbot platform rotate $bot --tenant $tenant --out FILE" >&2
+    exit 1
+  fi
+  mv -f "$partial" "$out"
+  trap - EXIT HUP INT TERM
+  echo "The new keys are in $out, which only its owner can read." >&2
+  exit 0
+fi
+cd "$here"
+if [ -t 0 ] && [ -t 1 ]; then exec docker compose exec omb openmausbot "$@"; fi
+exec docker compose exec -T omb openmausbot "$@"
+COMMAND
+}
+
 install_server() {
   say ""
   say "Installing MausBot in $INSTALL_DIR..."
@@ -1091,6 +1241,8 @@ install_server() {
   write_compose
   write_caddyfile
   write_settings
+  write_admin_edge
+  write_command
   say "Downloading MausBot..."
   compose_quietly pull -q || fail "MausBot could not be downloaded (Docker's message is above). Check this server's outbound HTTPS, then run this again."
   place_update
@@ -1170,6 +1322,8 @@ finish() {
   else
     say "To update later, run this command again."
   fi
+  if [ -n "$COMMAND_PLACED" ]; then say "The openmausbot command on this server, in its container: sudo $INSTALL_DIR/openmausbot help"; fi
+  if [ -n "$ADMIN_PORT" ]; then say "The platform's admin origin answers on this server only: $ADMIN_ORIGIN"; fi
   say ""
   say "Settings: $INSTALL_DIR/.env    Your data: $INSTALL_DIR/data    Run this command again to repair."
 }
@@ -1178,11 +1332,27 @@ run_install() {
   need_root "--domain ${DOMAIN:-maus.example.com}"
   if [ -z "$DOMAIN" ]; then DOMAIN=$(env_value DOMAIN); fi
   [ -n "$DOMAIN" ] || fail "Say which name people will open, like this: $(command_line '--domain maus.example.com')"
+  # Given on the command line, a value this installer cannot serve stops it; one already in .env (an earlier page gave
+  # other examples) is left there, unused, and the run goes on.
+  admin_from_env=""
+  if [ -z "$ADMIN_ORIGIN" ]; then ADMIN_ORIGIN=$(env_value OMB_PLATFORM_ADMIN_ORIGIN); admin_from_env=yes; fi
+  if [ -n "$ADMIN_ORIGIN" ]; then
+    ADMIN_PORT=$(admin_port "$ADMIN_ORIGIN")
+    if [ -n "$ADMIN_PORT" ]; then
+      ADMIN_ORIGIN="http://127.0.0.1:$ADMIN_PORT"
+    elif [ -n "$admin_from_env" ]; then
+      note "OMB_PLATFORM_ADMIN_ORIGIN in $INSTALL_DIR/.env is not http://127.0.0.1:PORT, the only admin origin this installer serves, so the server does not get it. Change it to that form, or delete the line."
+      ADMIN_ORIGIN=""
+    else
+      fail "OMB_PLATFORM_ADMIN_ORIGIN must be http://127.0.0.1:PORT here, with a port from 1024 to 65535: this server answers its admin origin on its own loopback only. Fix it on the command line, then run this again."
+    fi
+  fi
   preflight
   if [ "$FAILED" != 0 ]; then
     report_docker_missing
     fail "This server is not ready: fix the $FAILED line(s) marked FIX above, then run this again. Nothing was changed."
   fi
+  check_admin_port
   if [ "$DOCKER_STATE" = missing ]; then offer_docker; fi
   install_server
   report_licence
@@ -1223,6 +1393,8 @@ run_uninstall() {
   command -v docker >/dev/null 2>&1 || fail "Docker isn't installed here, so MausBot isn't running. Your data is in $INSTALL_DIR/data."
   say "Stopping MausBot..."
   compose_quietly down --remove-orphans || fail "MausBot could not be stopped (Docker's message is above)."
+  # The sockets' volume is in memory and holds nothing to keep; Compose leaves named volumes behind.
+  docker volume rm "${PROJECT}_edge" >/dev/null 2>&1 || true
   if [ -f "$INSTALL_DIR/update-runner.sh" ]; then sh "$INSTALL_DIR/update-runner.sh" --remove --dir "$INSTALL_DIR" >/dev/null 2>&1 || true; fi
   say "MausBot is stopped and its containers are removed."
   say "Your data is kept in $INSTALL_DIR/data, your settings in $INSTALL_DIR/.env and the HTTPS certificates in $INSTALL_DIR/caddy."

@@ -27,7 +27,7 @@ import { executeTool, personUrl, readsDuringHold, toolFailure, type ToolContext 
 import type { DesktopTarget } from "./desktop/views.ts";
 import { PERSON_HOLDS_TAB } from "./pane/endpoint.ts";
 import { fillDisplay, resizeDisplay } from "./desktop/window.ts";
-import { installedExtensions } from "./extensions.ts";
+import { type ExtensionsOptions, installedExtensions, pinExtension } from "./extensions.ts";
 import { HealthShown, pageHealthLine } from "./health.ts";
 import type { HoldLimits } from "./hold.ts";
 import { loginFrames } from "./login-frames.ts";
@@ -132,6 +132,9 @@ export class ProfileState {
     return (page && this.tabs.byPage(page)) ?? this.tabs.list().at(-1) ?? null;
   }
 }
+
+/** OMB reads and pins extensions only in profiles it keeps; My Chrome and CDP profiles are not ours to read. */
+const ownExtensions = (key: string) => !["mychrome", "cdp"].includes(profileKind(key));
 
 function toolNameOf(params: unknown): string | undefined {
   const name = (params as { name?: unknown } | null)?.name;
@@ -927,7 +930,8 @@ export class BrowserService {
         profile.hub.tabsChanged();
       },
       download: (id: string): Download | undefined => profile.run?.browser.downloads?.list().find((download) => download.id === id),
-      extensions: () => (["mychrome", "cdp"].includes(profileKind(profile.key)) ? [] : installedExtensions(profileDir(this.#options.dataDir, profile.key))),
+      extensions: async (options?: ExtensionsOptions) => (ownExtensions(profile.key) ? installedExtensions(profileDir(this.#options.dataDir, profile.key), options) : []),
+      pinExtension: async (id: string, pinned: boolean, allowed?: () => boolean) => { if (ownExtensions(profile.key)) await pinExtension(profileDir(this.#options.dataDir, profile.key), id, pinned, allowed); },
     };
   }
 }

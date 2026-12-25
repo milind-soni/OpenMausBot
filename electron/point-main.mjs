@@ -96,7 +96,7 @@ export function pointerHelperPath({ packaged, resourcesPath, build }) {
  * `openAccessibility()` and `openScreenRecording()`: their panes in System Settings. `openExternal(url)`: a web link from a
  * reply, in the person's browser.
  */
-export function createPointAndAsk({ BrowserWindow, screen, request, origin, available, cloudPage = null, helperPath, isTrusted, openAccessibility, openScreenRecording = () => false, openExternal = () => {}, openLink = () => {}, spawn = spawnProcess, ownerPid = process.pid,
+export function createPointAndAsk({ BrowserWindow, screen, request, origin, available, cloudPage = null, paired = null, helperPath, isTrusted, openAccessibility, openScreenRecording = () => false, openExternal = () => {}, openLink = () => {}, spawn = spawnProcess, ownerPid = process.pid,
   t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir(), localVoice = null, speech = null, voiceInUse = () => false, changed = () => {} }) {
   let flag = false, known = false, runs = false, accessibility = false, screenRecording = false, askedScreen = false, flagTimer = null, flagTries = 0, accessWatch = null, closed = false;
   let look = { accent: "#1084fe", dark: false, bot: "" }, pictures = null, swept = false, captures = 0, cardWindow = null;
@@ -116,7 +116,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
 
   const active = () => !closed && available();
   const card = createPointCard({
-    cloud: cloudPage !== null, active,
+    cloud: cloudPage !== null || !!paired, paired, active,
     BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => { helper.send("clear"); stopCardMic(); }, takesFocus: !devArgs.includes("--dev-simulated"), log, openExternal, setTimer, clearTimer, now,
     onWindow: id => { cardWindow = id; helper.send("exclude", { windows: [id] }); },
     onMessage: (channel, value) => {
@@ -142,7 +142,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     },
   });
   const route = createPointRoute({
-    BrowserWindow, origin, active, cloudPage, setTimer, clearTimer, log, cardOpen: () => card.isOpen(), onMain: () => helper.send("clear"),
+    BrowserWindow, origin, active, cloudPage, paired: !!paired, setTimer, clearTimer, log, cardOpen: () => card.isOpen(), onMain: () => helper.send("clear"),
     toCard: { capture: (event, view, kind) => card.add(event, view, kind), picture: view => card.send("point-card:picture", view), words: view => card.send("point-card:words", view) },
   });
   const voice = localVoice && speech
@@ -311,6 +311,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
 
   return {
     start(initial) {
+      if (paired) { known = true; return; }
       if (!cloudPage || typeof initial !== "boolean") return reread();
       flag = initial;
       known = true;
@@ -320,6 +321,12 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     state: () => (available() ? { available: true, enabled: known && flag, accessibility: accessibility || isTrusted() } : POINT_AND_ASK_UNAVAILABLE),
     async set(enabled) {
       if (!available() || typeof enabled !== "boolean") return this.state();
+      if (paired) {
+        flag = enabled;
+        known = true;
+        apply();
+        return this.state();
+      }
       const response = await request("/api/config", {
         method: "PATCH",
         headers: { "content-type": "application/json", accept: "application/json" },

@@ -484,6 +484,20 @@ describe("only Start downloads, and overlapping asks share one answer", () => {
     expect(fake.installs()).toBe(0);
   });
 
+  it("a status check never installs a pinned gh that is on disk but not ready", async () => {
+    const fake = setup();
+    const child = await showCode(fake);
+    child.approve();
+    await settle();
+    // The pinned copy's folder names the pinned version but it is not this run's installed gh (a restart left it unready).
+    fake.set.pinned = null;
+    fake.set.onDisk = true;
+    const fresh = createGithubSignIn({ dataDir, team: false, tools: fake.tools, vault: fakeVault(), now: () => clock });
+    expect(await fresh.status("owner", { check: true })).toMatchObject({ state: "signed-in", source: "mausbot", checkedAt: null });
+    expect(await fresh.token()).toBe(TOKEN);
+    expect(fake.installs()).toBe(0);
+  });
+
   it("parallel checks start gh once", async () => {
     const fake = setup();
     const child = await showCode(fake);

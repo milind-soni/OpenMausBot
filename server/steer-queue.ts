@@ -8,6 +8,7 @@ import { spokenLineFields } from "./live-call-record.ts";
 import { workOriginSchema, type WorkOrigin } from "./peer-provenance.ts";
 import type { BotQueuedMessages, ResolvedSender, SteerQueueReason } from "../shared/wire.ts";
 import type { BotRecord, Message } from "./store.ts";
+import { isTurnCommand } from "./turn-commands.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
 
 export interface SteerStore {
@@ -290,9 +291,12 @@ function coalesceIdentity(item: QueueEntry["items"][number]): string {
   if (item.peerAsk?.incident) return "incident";
   if (item.peerAsk) return `peer:${item.peerAsk.botId}:${item.unattended === true ? "unattended" : "attended"}:${JSON.stringify(item.origin ?? null)}`;
   if (item.unattended === true) return "unattended";
+  // Joined to other lines, a command is no longer one.
+  if (isTurnCommand(item.text)) return `command:${item.messageId}`;
   const mode = item.tagAnswers ? "tags:" : "";
   const person = item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local";
-  return mode + (item.via === "call" ? `call:${item.callId ?? ""}|${person}` : person);
+  const source = mode + (item.via === "call" ? `call:${item.callId ?? ""}|${person}` : person);
+  return item.fromApp ? JSON.stringify(["app", item.fromApp.messageId, source]) : source;
 }
 
 export function queuedSteeredMessage(

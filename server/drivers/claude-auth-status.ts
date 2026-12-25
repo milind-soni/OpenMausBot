@@ -1,6 +1,45 @@
 // What `claude auth status --json` says about the account a Claude instance runs on.
 import type { ProviderSnapshot } from "../contracts.ts";
 import { execCli } from "../procs.ts";
+import { claudeBilling } from "./claude-billing.ts";
+
+export const CLAUDE_LOGIN_REFUSED = "Claude's sign-in has expired. Sign in again in Settings → AI.";
+
+export const personalLogin = Symbol("claude-personal-login");
+
+export function claudeRefusedLogin() {
+  let last: { ends?: string; email?: string } | undefined;
+  let refused = false;
+  return {
+    refuse: () => { refused = true; },
+    renewed: () => { refused = false; last = undefined; },
+    pending: () => refused,
+    stands(read: { authenticated?: boolean; account?: ProviderSnapshot["account"] }, ends: string | undefined, env: NodeJS.ProcessEnv, ownLogin: boolean): boolean {
+      if (!ownLogin || claudeBilling(env, read.account).billing !== "subscription") return false;
+      if (read.authenticated === false) this.renewed();
+      if (read.authenticated !== true) return false;
+      const email = read.account?.email?.trim().toLowerCase();
+      if ((ends && last?.ends && last.ends !== ends) || (email && last?.email && last.email !== email)) this.renewed();
+      last = { ends: ends ?? last?.ends, email: email || last?.email };
+      return refused;
+    },
+    standsAfterTerminal(status: { authenticated?: boolean; account?: ProviderSnapshot["account"]; signInEndsAt?: string }, env: NodeJS.ProcessEnv, ownLogin: boolean): boolean {
+      return this.stands(status, status.signInEndsAt, env, ownLogin);
+    },
+  };
+}
+
+export function claudeLogins() {
+  const logins = new Map<string, ReturnType<typeof claudeRefusedLogin>>();
+  return (scope: string) => {
+    let login = logins.get(scope);
+    if (!login) {
+      login = claudeRefusedLogin();
+      logins.set(scope, login);
+    }
+    return login;
+  };
+}
 
 /** Whether `claude` is signed in, per the CLI's own `auth status`: credential storage varies by
  * platform (Keychain, a JSON file) and presence checks accept stale credentials. Only `loggedIn: false`

@@ -1,6 +1,6 @@
 import "../testing/scrub-ambient-omb-env.ts";
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -19,6 +19,7 @@ import { runHeadless } from "./main.ts";
 const dir = mkdtempSync(join(tmpdir(), "omb-export-"));
 let server: Server;
 let origin: string;
+let beforeTranscriptResponse: ((threadId: string) => void) | undefined;
 
 const LEAD = "lead-thread-0001";
 const PRIYA = "priya-thread-0002";
@@ -53,7 +54,10 @@ function answer(req: IncomingMessage, res: ServerResponse, raw: string) {
     ] });
   }
   const exported = /^\/api\/threads\/([\w-]+)\/export$/.exec(url.pathname);
-  if (exported && url.searchParams.get("format") === "json") return send(200, { name: "Rehearsal", threadId: exported[1], messages: messages[exported[1]!] ?? [] });
+  if (exported && url.searchParams.get("format") === "json") {
+    beforeTranscriptResponse?.(exported[1]!);
+    return send(200, { name: "Rehearsal", threadId: exported[1], messages: messages[exported[1]!] ?? [] });
+  }
   const image = /^\/api\/threads\/([\w-]+)\/messages\/(s\d)\/image$/.exec(url.pathname);
   if (image) {
     // s2's pixels are gone: the server no longer keeps them
@@ -307,6 +311,58 @@ describe("export", () => {
     expect(forced.code).toBe(0);
     expect(readdirSync(join(out, "files/conversation-lead-thr")).sort()).toEqual(["big.bin", "report.md", "shots"]);
     expect(existsSync(join(out, "files/conversation-lead-thr/report (2).md"))).toBe(false);
+  });
+
+  it("preserves unrelated JSON and Markdown transcripts across forced exports", async () => {
+    const out = join(dir, "transcript-collision");
+    const folder = join(out, "transcripts");
+    mkdirSync(folder, { recursive: true });
+    const existingJson = join(folder, "conversation-lead-thr.json");
+    const existingMarkdown = join(folder, "conversation-lead-thr (2).md");
+    writeFileSync(existingJson, '{"mine":true}');
+    writeFileSync(existingMarkdown, "My notes");
+
+    for (let n = 0; n < 2; n++) {
+      const { code, result } = await run(["export", "--thread", LEAD, "--out", out, "--force", "--json"]);
+      expect(code).toBe(0);
+      expect(readFileSync(existingJson, "utf8")).toBe('{"mine":true}');
+      expect(readFileSync(existingMarkdown, "utf8")).toBe("My notes");
+      const transcript = result.transcripts.find((entry: { threadId: string }) => entry.threadId === LEAD);
+      expect(transcript.file).toBe("transcripts/conversation-lead-thr (3).json");
+      expect(JSON.parse(readFileSync(join(out, transcript.file), "utf8")).threadId).toBe(LEAD);
+      expect(readFileSync(join(out, transcript.file.replace(/\.json$/, ".md")), "utf8")).toContain("# Rehearsal");
+      expect(JSON.parse(readFileSync(join(out, "manifest.json"), "utf8")).transcripts).toEqual(result.transcripts);
+    }
+  });
+
+  it("keeps a transcript file created while the network read is pending", async () => {
+    const out = join(dir, "transcript-fetch-collision");
+    const existing = join(out, "transcripts/conversation-lead-thr.md");
+    beforeTranscriptResponse = (threadId) => {
+      if (threadId === LEAD) writeFileSync(existing, "My new notes");
+    };
+    try {
+      const { code, result } = await run(["export", "--thread", LEAD, "--out", out, "--json"]);
+      expect(code).toBe(0);
+      expect(readFileSync(existing, "utf8")).toBe("My new notes");
+      expect(result.transcripts[0].file).toBe("transcripts/conversation-lead-thr (2).json");
+    } finally {
+      beforeTranscriptResponse = undefined;
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("leaves an existing dangling transcript symlink untouched", async () => {
+    const out = join(dir, "transcript-link");
+    const folder = join(out, "transcripts");
+    mkdirSync(folder, { recursive: true });
+    const target = join(out, "not-a-file.json");
+    const link = join(folder, "conversation-lead-thr.json");
+    symlinkSync(target, link);
+    const { code, result } = await run(["export", "--thread", LEAD, "--out", out, "--force", "--json"]);
+    expect(code).toBe(0);
+    expect(existsSync(target)).toBe(false);
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(result.transcripts[0].file).toBe("transcripts/conversation-lead-thr (2).json");
   });
 
   it("leaves nothing of an earlier job beside the new one under --force, and nothing it did not write is touched", async () => {

@@ -101,7 +101,7 @@ jobs:
         run: node scripts/ci-scope.mjs
       - run: pnpm install --frozen-lockfile
       - name: Verify CI selection and documentation references
-        run: pnpm exec vitest run scripts/ci-scope.test.ts scripts/ci-linux-lanes.test.ts scripts/ci-workflow.test.ts scripts/testing/verification-docs.test.ts
+        run: pnpm exec vitest run scripts/ci-scope.test.ts scripts/ci-linux-lanes.test.ts scripts/ci-workflow.test.ts scripts/testing/verification-docs.test.ts scripts/testing/no-shell-spawn.test.ts
       - name: Validate locale catalogs
         run: pnpm i18n:check
       - name: Validate the model manifest
@@ -120,7 +120,7 @@ jobs:
         # The tests that only read the source, here only: the vitest shards leave them out (SOURCE_GUARDS in
         # scripts/ci-scope.mjs). On Nov 3-4 2026 one of them was red on main for 11 hours, and each PR heard about it after
         # about 70 minutes, once its shards had found a runner.
-        run: pnpm exec vitest run src/locales/ scripts/testing/file-size-ratchet.test.ts scripts/testing/index-route-ratchet.test.ts scripts/testing/store-read-ratchet.test.ts scripts/testing/tighten-ratchets.test.ts scripts/testing/comment-history.test.ts scripts/testing/lazy-server-modules.test.ts scripts/testing/duration-sequencer.test.ts scripts/testing/host-e2e.test.ts scripts/testing/ci-retry-list.test.ts scripts/testing/workflow-permissions.test.ts scripts/testing/source-coverage-map.test.ts src/lib/copy-text.guard.test.ts src/components/Select.guard.test.ts --reporter=default --reporter=github-actions
+        run: pnpm exec vitest run src/locales/ scripts/testing/file-size-ratchet.test.ts scripts/testing/index-route-ratchet.test.ts scripts/testing/store-read-ratchet.test.ts scripts/testing/tighten-ratchets.test.ts scripts/testing/comment-history.test.ts scripts/testing/lazy-server-modules.test.ts scripts/testing/duration-sequencer.test.ts scripts/testing/host-e2e.test.ts scripts/testing/ci-retry-list.test.ts scripts/testing/workflow-permissions.test.ts scripts/testing/source-coverage-map.test.ts scripts/testing/dependency-advisories.test.ts src/lib/copy-text.guard.test.ts src/components/Select.guard.test.ts --reporter=default --reporter=github-actions
       # The rest runs only on a Boat VM, where ci-scope moved the Linux jobs' work into this job.
       - name: Remove what Boat installs and GitHub's runners lack
         if: steps.scope.outputs.linux_lanes
@@ -143,6 +143,8 @@ jobs:
         if: steps.scope.outputs.linux_lanes
         env:
           OMB_CI_LINUX_LANES: ${{ steps.scope.outputs.linux_lanes }}
+          # How many lanes run at once on the one VM (repository variable BOAT_LANES_AT_ONCE; unset runs them all).
+          OMB_CI_LANES_AT_ONCE: ${{ vars.BOAT_LANES_AT_ONCE }}
           # Boat's image sets en_US.UTF-8, whose collation is Intl's default; GitHub's runners use C.UTF-8 and UTC.
           LANG: C.UTF-8
           LC_ALL: C.UTF-8
@@ -498,7 +500,7 @@ jobs:
       - name: Delete the enterprise folder
         run: rm -rf enterprise
       - run: pnpm typecheck
-      - run: pnpm exec vitest run server/enterprise.test.ts server/brand.test.ts server/license-tenants.test.ts
+      - run: pnpm exec vitest run server/enterprise.test.ts server/brand.test.ts server/license-tenants.test.ts server/license-renewal.test.ts
       # One tenant on a real server with no enterprise layer. Only that test: the file's others need more than this
       # bare runner sets up (its Team Cloud test is refused the install here, with or without this change).
       - run: pnpm exec vitest run server/platform.e2e.test.ts -t "allows one tenant without a licence"
