@@ -264,6 +264,20 @@ describe("a store opened with a started snapshot", () => {
     } finally { store.unmount(); }
   });
 
+  it("shows a message sent after the snapshot was read and before the live events opened", async () => {
+    answer = (path) => path.startsWith("/api/bots?") ? { bots: [bot("a")], groups: [], cursor: "run:7" } : {};
+    startFirstSnapshot();
+    const store = await mount();
+    try {
+      const [stream] = FixtureEventSource.opened;
+      expect(new URL(stream!.url, "http://page").searchParams.get("since")).toBe("run:7");
+      stream!.send({ kind: "hello", resumed: true, cursor: "run:8" });
+      stream!.send({ kind: "message", seq: 8, threadId: "a-t", message: { id: "a-2", at: 2, role: "bot", kind: "text", text: "meanwhile", parentId: "a-1" } }, "run:8");
+      await vi.waitFor(() => expect(store.seen().bots[0]!.messages.map((message) => message.id)).toEqual(["a-1", "a-2"]));
+      expect(snapshotReads()).toBe(1);
+    } finally { store.unmount(); }
+  });
+
   it("reads the snapshot again after hello when the server can't resume from its cursor", async () => {
     answer = (path) => path.startsWith("/api/bots?") ? { bots: [bot("a")], groups: [], cursor: "run:7" } : {};
     startFirstSnapshot();

@@ -18,6 +18,7 @@ it("gives the snapshot's cursor, and a stream opened from it carries what change
     const snapshot = await api("GET", "/api/bots?messages=200&tail=20");
     expect(snapshot.cursor).toMatch(/^[\w-]+:\d+$/);
     await api("POST", `/api/bots/${bot.id}/tasks`, { title: "After the snapshot" });
+    await api("POST", `/api/bots/${bot.id}/messages`, { text: "Sent before the stream opened" });
 
     const resumed = await openSse(`${url}/api/events?frames=thread&since=${encodeURIComponent(snapshot.cursor)}`, { origin: url });
     try {
@@ -25,6 +26,8 @@ it("gives the snapshot's cursor, and a stream opened from it carries what change
       const replayed = await resumed.until((frame) => frame.kind === "bot" && frame.bot.id === bot.id
         && frame.bot.tasks?.some((task: any) => task.title === "After the snapshot"));
       expect(replayed).toBeTruthy();
+      const sent = await resumed.until((frame) => frame.kind === "message" && frame.message.text === "Sent before the stream opened");
+      expect(sent.message.role).toBe("user");
     } finally { resumed.close(); }
 
     const fresh = await api("GET", "/api/bots?messages=0");
