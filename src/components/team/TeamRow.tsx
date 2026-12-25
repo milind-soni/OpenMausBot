@@ -87,13 +87,12 @@ export const BotRow = memo(function BotRow({ bot, chat, needsYou, instances, sel
   const { noticing } = useBotUnread(bot);
   // Only the conversation on hand has its messages here: a row never quotes the shared chat as if it were the person's own.
   const onHand = chat.threadId === bot.threadId || (selected && sideOfThread(bot, bot.threadId) === "me");
-  const onScreen = selected && chat.threadId === bot.threadId;
   const line = needsYou > 0 ? t(needsYou === 1 ? "teamList.needYouOne" : "teamList.needYou", { count: needsYou })
     : chat.waiting ? (onHand ? waitingPreview(visible) : t("sidebar.preview.waiting"))
       : chat.working ? t("sidebar.preview.working")
         : (onHand && lastLine(bot, visible, instances, false)) || (chat.shared ? t("teamList.sharedNews") : botIntro(bot));
   return <Row data-sidebar-bot-row={bot.id} data-look="sidebar-bot" compact={compact} selected={selected} name={bot.name} line={line}
-    unread={needsYou > 0 || (!onScreen && (chat.unread || chat.waiting))} attention={needsYou > 0 || chat.waiting}
+    unread={!selected && (needsYou > 0 || chat.unread || chat.waiting)} attention={needsYou > 0 || chat.waiting}
     face={<span className="-m-[3px] flex"><BotAvatar bot={bot} size={MASCOT} animated={chat.working || noticing} state={stateForBot({ ...bot, busy: chat.working, messages: onHand ? visible : [] })} /></span>}
     onOpen={() => actions.bot(bot, chat)} onMenu={(x, y) => actions.menu({ kind: "bot", id: bot.id }, x, y)} />;
 });
@@ -106,13 +105,13 @@ export const GroupRow = memo(function GroupRow({ group, bots, instances, selecte
   compact: boolean;
   actions: RowActions;
 }) {
-  return <Row data-sidebar-group-row={group.id} compact={compact} selected={selected} name={groupDisplayName(group)} unread={group.unread}
+  return <Row data-sidebar-group-row={group.id} compact={compact} selected={selected} name={groupDisplayName(group)} unread={!selected && group.unread}
     line={groupPreview(group, bots, instances, false) || group.description} face={<GroupFace />}
     onOpen={() => actions.group(group)} onMenu={(x, y) => actions.menu({ kind: "group", id: group.id }, x, y)} />;
 });
 
 export function PersonRow({ person, direct, selected, compact, actions }: { person: TeamPerson; direct: DirectChat; selected: boolean; compact: boolean; actions: RowActions }) {
   const line = direct.last && (direct.last.mine ? t("sidebar.preview.you", { text: direct.last.text }) : direct.last.text);
-  return <Row data-direct-email={person.email} compact={compact} selected={selected} name={person.name} line={line} unread={direct.unread} onOpen={() => actions.person(person.email)}
+  return <Row data-direct-email={person.email} compact={compact} selected={selected} name={person.name} line={line} unread={!selected && direct.unread} onOpen={() => actions.person(person.email)}
     face={<span className="relative inline-flex"><PersonFace person={person} size={FACE} />{person.here && <HereDot size={FACE} />}</span>} />;
 }

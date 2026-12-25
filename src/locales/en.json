@@ -15076,6 +15076,7 @@
   "chat.notice.phone.write.PHONE_CREATE_ALARM": "Set alarm on {phone}",
   "chat.notice.phone.write.PHONE_DELETE_ALARM": "Delete alarm on {phone}",
   "chat.notice.phone.write.PHONE_RUN_SHORTCUT": "Run shortcut on {phone}",
+  "chat.kind.private": "Private",
   "cliUpdateNotice.body": "Update so your bots get the newest models and fixes.",
   "cliUpdateNotice.title": "Update {name}",
   "routines.misfireCatchUp": "Run once when back online",
