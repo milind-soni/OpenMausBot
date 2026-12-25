@@ -31,10 +31,11 @@ export function SettingsDialog({ title, onClose, children, footer, label, busy =
   useEffect(() => () => {
     if (returnTo && focusLost()) document.querySelector<HTMLElement>(returnTo)?.focus();
   }, [returnTo]);
+  // The second press of a double click on the button that opened this lands beside the dialog: it is not a press to close it.
   return (
     <Layer modal>
       <div ref={root} role="dialog" tabIndex={-1} aria-modal="true" aria-label={label ?? title} data-settings-look="simple" data-settings-dialog=""
-        className="ui-scrim ui-scrim-light fixed inset-0 z-50 flex items-center justify-center p-4" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+        className="ui-scrim ui-scrim-light fixed inset-0 z-50 flex items-center justify-center p-4" onMouseDown={(event) => event.target === event.currentTarget && event.detail < 2 && onClose()}>
         <div className="relative flex max-h-full w-full max-w-[440px] flex-col gap-4 overflow-y-auto rounded-2xl border-[0.5px] border-(--settings-edge) bg-app p-4 text-ink shadow-xl sm:p-6">
           <DialogTitle title={title} onClose={onClose} />
           {children}
