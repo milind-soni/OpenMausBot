@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import type { HeadlessClient } from "./client.ts";
-import { chmodSync, existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parse as parseYaml } from "yaml";
 
 import { approvalModeFor } from "../../shared/approval-mode.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -651,7 +652,7 @@ describe("team export", () => {
     }
   });
 
-  it.each(["yaml", "json"])("writes the rest of the %s export, names a listed skill whose details return 404 under skipped, and persists the partial manifest", async (extension) => {
+  it.each(["yaml", "json"])("writes the rest of the %s export, names a listed skill whose details return 404, and says so in the file", async (extension) => {
     const { client, state } = workspace();
     await reconcile(client, file(), options());
     state.skills["bot-1"]!["missing-notes"] = { text: "---\nname: missing-notes\ndescription: Gone.\n---\nBody\n", enabled: true };
@@ -668,11 +669,10 @@ describe("team export", () => {
       expect(existsSync(join(dir, "skills/room-lead/launch-report/SKILL.md"))).toBe(true);
       expect(existsSync(join(dir, "skills/room-lead/handbook/SKILL.md"))).toBe(true);
       expect(existsSync(join(dir, "skills/room-lead/missing-notes/SKILL.md"))).toBe(false);
-      const skipped = ['skill "missing-notes" for "Room Lead": its details returned 404, so it is not exported in a team file'];
-      expect(exported.result).toMatchObject({ skills: 2, status: "partial", manifest: `${out}.manifest.json`, skipped });
-      expect(JSON.parse(readFileSync(`${out}.manifest.json`, "utf8"))).toEqual({ version: 1, status: "partial", skipped });
-      expect(exported.human).toContain(`Manifest: ${out}.manifest.json (partial).`);
-      expect(exported.human).toContain('not exported: skill "missing-notes" for "Room Lead": its details returned 404, so it is not exported in a team file');
+      const skipped = [`skill "missing-notes" for "Room Lead": the server can't read its text (changed after review, or gone)`];
+      expect(exported.result).toMatchObject({ skills: 2, skipped });
+      expect(parseYaml(readFileSync(out, "utf8")).notExported).toEqual(skipped);
+      expect(exported.human).toContain(`not exported: skill "missing-notes" for "Room Lead": the server can't read its text (changed after review, or gone)`);
     } finally {
       await removeTempDir(dir);
     }
@@ -690,12 +690,12 @@ describe("team export", () => {
       const out = join(dir, "team.yaml");
       const exported = await teamExportVerb(exportContext(broken, out));
       const skipped = [
-        'skill "launch-report" for "Room Lead": its details returned 404, so it is not exported in a team file',
-        'skill "ghost-a" for "Room Lead": its details returned 404, so it is not exported in a team file',
-        'skill "ghost-b" for "Room Lead": its details returned 404, so it is not exported in a team file',
+        `skill "launch-report" for "Room Lead": the server can't read its text (changed after review, or gone)`,
+        `skill "ghost-a" for "Room Lead": the server can't read its text (changed after review, or gone)`,
+        `skill "ghost-b" for "Room Lead": the server can't read its text (changed after review, or gone)`,
       ];
-      expect(exported.result).toMatchObject({ skills: 0, status: "partial", manifest: `${out}.manifest.json`, skipped });
-      expect(JSON.parse(readFileSync(`${out}.manifest.json`, "utf8"))).toEqual({ version: 1, status: "partial", skipped });
+      expect(exported.result).toMatchObject({ skills: 0, skipped });
+      expect(parseYaml(readFileSync(out, "utf8")).notExported).toEqual(skipped);
       const back = loadTeamFile(out);
       const leadBack = back.bots.find((bot) => bot.name === "Room Lead")!;
       expect(leadBack.skills).toEqual([]);
@@ -707,16 +707,15 @@ describe("team export", () => {
     }
   });
 
-  it.each(["yaml", "json"])("labels a complete %s export and writes an empty skipped manifest", async (extension) => {
+  it.each(["yaml", "json"])("lists nothing as left out of a complete %s export", async (extension) => {
     const { client } = workspace();
     await reconcile(client, file(), options());
     const dir = mkdtempSync(join(tmpdir(), "omb-team-export-complete-"));
     try {
       const out = join(dir, `team.${extension}`);
       const exported = await teamExportVerb(exportContext(client, out));
-      expect(exported.result).toMatchObject({ status: "complete", manifest: `${out}.manifest.json`, skipped: [] });
-      expect(JSON.parse(readFileSync(`${out}.manifest.json`, "utf8"))).toEqual({ version: 1, status: "complete", skipped: [] });
-      expect(exported.human).toContain(`Manifest: ${out}.manifest.json (complete).`);
+      expect(exported.result).toMatchObject({ skipped: [] });
+      expect(parseYaml(readFileSync(out, "utf8"))).not.toHaveProperty("notExported");
       expect(exported.human.some((line) => line.startsWith("not exported:"))).toBe(false);
       expect(loadTeamFile(out).bots.find((bot) => bot.name === "Room Lead")!.skills.map((skill) => skill.name)).toEqual(["launch-report"]);
     } finally {
@@ -733,34 +732,8 @@ describe("team export", () => {
       const out = join(dir, "team.yaml");
       await expect(teamExportVerb(exportContext(broken, out))).rejects.toThrow(/500/);
       expect(existsSync(out)).toBe(false);
-      expect(existsSync(`${out}.manifest.json`)).toBe(false);
       expect(existsSync(join(dir, "skills", "room-lead"))).toBe(false);
     } finally {
-      await removeTempDir(dir);
-    }
-  });
-
-  it.skipIf(process.platform === "win32")("keeps the previous backup and manifest when the manifest cannot be replaced", async () => {
-    const { client, state } = workspace();
-    await reconcile(client, file(), options());
-    state.skills["bot-1"]!["missing-notes"] = { text: "---\nname: missing-notes\ndescription: Gone.\n---\nBody\n", enabled: true };
-    const broken = failingSkillDetail(client, { "missing-notes": 404 });
-    const dir = mkdtempSync(join(tmpdir(), "omb-team-export-readonly-manifest-"));
-    const out = join(dir, "team.yaml");
-    const manifestPath = `${out}.manifest.json`;
-    try {
-      await teamExportVerb(exportContext(client, out));
-      const beforeContent = readFileSync(out, "utf8");
-      const beforeManifest = readFileSync(manifestPath, "utf8");
-      chmodSync(manifestPath, 0o444);
-
-      await expect(teamExportVerb(exportContext(broken, out))).rejects.toThrow();
-
-      expect(readFileSync(out, "utf8")).toBe(beforeContent);
-      expect(readFileSync(manifestPath, "utf8")).toBe(beforeManifest);
-      expect(JSON.parse(beforeManifest)).toEqual({ version: 1, status: "complete", skipped: [] });
-    } finally {
-      if (existsSync(manifestPath)) chmodSync(manifestPath, 0o644);
       await removeTempDir(dir);
     }
   });

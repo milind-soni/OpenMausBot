@@ -531,12 +531,10 @@ beside it, bot cron routines under `routines:`, and engine keys as
 prints `No changes.`. A key written into a soul, a brief, a skill or a routine
 prompt is taken out (`«redacted N chars»`), as the app's own team export takes
 it out, and the export says where; apply leaves a field with that
-mark as it is, so the secret stays only on the server. A skill the bot lists
-whose details can no longer be read (404) is left out and named under
-`not exported:`; the rest of the team is still written. Beside the file, a
-`<FILE>.manifest.json` records `"status": "complete"` or `"partial"` and the
-`skipped` items and reasons, so a partial backup stays distinguishable even
-when every skill is missing; `team apply` reads only the team file.
+mark as it is, so the secret stays only on the server. What an export has to
+leave out, such as a skill whose text the server can't read, is printed as
+`not exported:` and listed under `notExported:` in the file with the reason,
+so a file without that list is complete; apply does nothing with it.
 
 ### Example: Launch Room
 
