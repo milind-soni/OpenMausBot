@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, InstanceInfo, Message } from "@/state/store";
 import { failedTurnTool } from "../../shared/failed-turn";
-import { SPEND_LIMIT_REFUSAL } from "../../shared/setting-fixes";
+import { SPEND_LIMIT_REFUSAL, TEAM_LIMIT_ROW } from "../../shared/setting-fixes";
 import { setLocale } from "@/lib/i18n";
 
 const fixture = vi.hoisted(() => {
@@ -71,6 +71,19 @@ describe("a failed turn one setting fixes", () => {
     const member = show(failedTurnTool(SPEND));
     expect(buttons(member)).toEqual([]);
     expect(member).toContain("Ask the owner to raise the spend limit.");
+  });
+
+  it("offers an admin the same way on from a team's own limit, and tells a member nothing twice", () => {
+    const words = "The team's limit is reached. Bots start again on Jan 1. An admin can raise it.";
+    const row = failedTurnTool(words, { text: { key: TEAM_LIMIT_ROW } });
+    Object.assign(fixture, { advanced: false, config: { team: { id: "team-1", name: "Acme" }, features: { teamLayout: true } } });
+    const admin = show(row, true);
+    expect(admin).toContain(words.replace("'", "&#x27;"));
+    expect(buttons(admin)).toEqual(["Open Spending"]);
+    fixture.admin = false;
+    const member = show(row, true);
+    expect(buttons(member)).toEqual([]);
+    expect(member).not.toContain("data-failed-turn-fix");
   });
 
   it.each([
