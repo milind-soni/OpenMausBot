@@ -393,6 +393,17 @@ describe("one customer", () => {
     expect([...document.querySelectorAll<HTMLElement>("[data-customer]")].map((row) => row.dataset.customer)).toEqual(["south"]);
   });
 
+  it("says how to add the next customer once the only one without a licence is gone, which this page can't", async () => {
+    await open(shown({ limit: 1, licensed: false }));
+    answers["/api/customers/change"] = () => ({ body: { view: { shown: false }, keys: [], failed: [] } });
+    await click('[data-customer="north"]');
+    await click("[data-customer-remove]");
+    await sure("north");
+    expect($("[data-customers-none]")!.textContent).toBe("There are no customers here now. Add the next one with a command on the server. Learn more");
+    expect($<HTMLAnchorElement>("[data-customers-none] a")!.href).toMatch(/platform-operators\.md#on-the-server-itself$/);
+    expect(text()).not.toContain("Add one to get its keys.");
+  });
+
   it("sends a test message that a person typed, and shows the answer or why there is none", async () => {
     const results: unknown[] = [{ status: "running" }, { status: "answered", reply: "<i>Hello</i>\nHow can I help?" }];
     const plain = vi.mocked(fetch).getMockImplementation()!;

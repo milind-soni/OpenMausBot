@@ -1725,6 +1725,7 @@
   "customers.title": "Customers",
   "customers.count": "{used} of {limit} customers",
   "customers.empty": "A customer is a company that uses your bots inside your own product. Add one to get its keys.",
+  "customers.none": "There are no customers here now. Add the next one with a command on the server.",
   "customers.add": "Add customer",
   "customers.bots": "{count} bots",
   "customers.twin": "Not the same as {other}",

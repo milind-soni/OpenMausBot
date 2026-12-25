@@ -15,6 +15,7 @@ import { SettingsSkeletonCard, SettingsUnreachable } from "../SettingsStates";
 import { useSettingsShell } from "../settings-shell";
 
 const GUIDE_URL = `${DOCS_URL}/platform-operators.md#from-the-app`;
+const COMMAND_URL = `${DOCS_URL}/platform-operators.md#on-the-server-itself`;
 const SANDBOX_URL = `${DOCS_URL}/platform-operators.md#keep-bots-away-from-your-customers-keys`;
 const NOTE = "rounded-xl border border-hairline/40 bg-card px-4 py-3 text-[13px] leading-[18px] text-ink";
 
@@ -102,7 +103,9 @@ export function CustomersPage() {
       : <SettingsGroup label={shown?.licensed ? t("customers.count", { used: shown.used, limit: shown.limit }) : undefined} block="customers" footnote={shown ? <Places view={shown} /> : undefined}>
         <SettingsRows icons={listed}>
           {listed ? shown!.customers.map((customer) => <CustomerRow key={customer.id ?? (customer.nameLost ? "lost" : "unlinked")} customer={customer} twin={customer.id === null ? null : twinOf(customer.id, shown!.customers)} onOpen={setOpen} />)
-            : <SettingsEmptyRow><span className="flex flex-1 flex-wrap items-center justify-between gap-3"><span className="min-w-[min(100%,14rem)] flex-1">{t("customers.empty")}</span>{canAdd && add}</span></SettingsEmptyRow>}
+            : shown ? <SettingsEmptyRow><span className="flex flex-1 flex-wrap items-center justify-between gap-3"><span className="min-w-[min(100%,14rem)] flex-1">{t("customers.empty")}</span>{canAdd && add}</span></SettingsEmptyRow>
+              // Without a licence the server takes no customer from here once its only one is gone.
+              : <SettingsEmptyRow><span data-customers-none="">{t("customers.none")} <LearnMore href={COMMAND_URL} /></span></SettingsEmptyRow>}
         </SettingsRows>
       </SettingsGroup>}
     {adding && shown && <AddCustomerDialog view={shown} settled={settled} load={load} onClose={() => setAdding(false)} onSetUpAi={() => { setAdding(false); go("ai"); }}

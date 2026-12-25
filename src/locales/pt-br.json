@@ -1557,6 +1557,7 @@
   "customers.title": "Clientes",
   "customers.count": "{used} de {limit} clientes",
   "customers.empty": "Um cliente é uma empresa que usa seus bots dentro do seu próprio produto. Adicione um para receber as chaves.",
+  "customers.none": "Não há clientes aqui agora. Adicione o próximo com um comando no servidor.",
   "customers.add": "Adicionar cliente",
   "customers.bots": "{count} bots",
   "customers.twin": "Não é o mesmo que {other}",
