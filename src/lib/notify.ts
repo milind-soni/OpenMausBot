@@ -1,5 +1,6 @@
 import type { Notification } from "../../shared/notification";
 import { plainPreviewText } from "../../shared/plain-preview";
+import { b64u, fromB64u, utf8 } from "./e2e/bytes";
 import { t } from "./i18n";
 import { finishedNotificationsEnabled, notificationSoundsEnabled, reportNotificationsEnabled } from "./notification-preferences";
 
@@ -35,17 +36,37 @@ export function buildNotificationOptions(bot: NotificationBotIdentity): Notifica
 const placed = (title: string) => (placeName ? `${placeName} · ${title}` : title);
 const quietly = (): NotificationOptions => (notificationSoundsEnabled() ? {} : { silent: true });
 
-function showOnPage(title: string, options: NotificationOptions, onOpen: () => void): void {
-  new Notification(title, options).onclick = () => {
-    window.focus();
-    onOpen();
+type Denial = NonNullable<NotifyFrame["denial"]> & { label: string };
+
+/** The desktop app shows it where it can, and hands `target` back with a click; elsewhere, and where it shows nothing, the
+ * page shows its own. */
+function show(title: string, options: NotificationOptions & { body: string }, target: NotificationTarget, onOpen: () => void, denial?: Denial): void {
+  const shownByPage = () => {
+    new Notification(title, options).onclick = () => {
+      window.focus();
+      onOpen();
+    };
   };
+  const desktop = window.ogb?.desktopNotifications;
+  if (!desktop) return shownByPage();
+  void desktop.show({ title, body: options.body, tag: options.tag, silent: options.silent === true, picture: options.icon, ...target, ...(denial ? { denial } : {}) })
+    .then((shown) => { if (!shown) shownByPage(); }, shownByPage);
+}
+
+/** Installed desktop apps take a notice's target only as two ids of word characters, so a person stands in it as this word
+ * and their address in base64url. */
+const PERSON = "person";
+
+/** The colleague whose message a clicked notice told; null when a bot sent it. */
+export function personOfNotice({ botId, threadId }: NotificationTarget): string | null {
+  const email = botId === PERSON ? fromB64u(threadId) : null;
+  return email && new TextDecoder().decode(email);
 }
 
 /** What a colleague wrote, one notice per person. `inView`: their chat is the one on screen. */
 export function showDirectNotification(from: { email: string; name: string; pictureUrl?: string }, words: string, inView: boolean, onOpen: () => void): void {
   if (typeof Notification === "undefined" || (inView && document.hasFocus()) || Notification.permission !== "granted") return;
-  showOnPage(placed(from.name), { body: words, tag: `openmausbot:direct:${from.email}`, icon: from.pictureUrl, ...quietly() }, onOpen);
+  show(placed(from.name), { body: words, tag: `openmausbot:direct:${from.email}`, icon: from.pictureUrl, ...quietly() }, { botId: PERSON, threadId: b64u(utf8(from.email)) }, onOpen);
 }
 
 export function showNotification(
@@ -63,19 +84,13 @@ export function showNotification(
   const title = placed(frame.title);
   // Entries saved before the harness spoke plain text still carry Markdown.
   const body = plainPreviewText(frame.body);
-  const options: NotificationOptions = {
+  const options = {
     body,
     ...buildNotificationOptions({ id: frame.botId, avatarUrl }),
     ...(spend ? { tag: "openmausbot:spend", icon: undefined } : {}),
     ...quietly(),
   };
-  const shownByPage = () => showOnPage(title, options, () => onOpen({ botId: frame.botId, threadId: frame.threadId }));
-  const desktop = window.ogb?.desktopNotifications;
-  if (!desktop) return shownByPage();
-  void desktop.show({
-    title, body, tag: options.tag, silent: options.silent === true, picture: options.icon, botId: frame.botId, threadId: frame.threadId,
-    ...(frame.kind === "approval" && frame.denial?.threadId === frame.threadId && desktop.onDeny
-      ? { denial: { ...frame.denial, label: t("approval.action.deny") } }
-      : {}),
-  }).then((shown) => { if (!shown) shownByPage(); }, shownByPage);
+  const target = { botId: frame.botId, threadId: frame.threadId };
+  const denial = frame.kind === "approval" && frame.denial?.threadId === frame.threadId && window.ogb?.desktopNotifications?.onDeny ? { ...frame.denial, label: t("approval.action.deny") } : undefined;
+  show(title, options, target, () => onOpen(target), denial);
 }
