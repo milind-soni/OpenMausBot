@@ -113,6 +113,22 @@ describe("a chat in the team layout", () => {
     await draw(triage(messages), false);
     expect(host.textContent).toContain("sent mid-turn");
   });
+  it("offers a handful of things on a message, and a pin only where there is one to take off", async () => {
+    const offered = async (text: string) => {
+      const more = bubble(text).querySelector<HTMLButtonElement>('[aria-label="Message actions"][aria-haspopup=menu]')!;
+      await act(async () => more.click());
+      const names = [...bubble(text).querySelectorAll("[role=menuitem]")].map((one) => one.textContent);
+      await act(async () => more.click());
+      return names;
+    };
+    const messages = [says("m1", "user", "any alerts?", from("Ada")), says("m2", "bot", "Two, both cleared.")];
+    await draw(triage(messages));
+    expect(await offered("any alerts?")).toEqual(["Reply", "Copy message", "Edit message", "Save to team memory", "Share with team…"]);
+    expect(await offered("both cleared")).toEqual(["Reply", "Copy message", "Regenerate response", "Save to team memory", "Share with team…"]);
+    const pinned = triage(messages);
+    await draw({ ...pinned, tasks: pinned.tasks!.map((task) => ({ ...task, pinnedMessageId: "m2" })) });
+    expect(await offered("both cleared")).toContain("Unpin message");
+  });
   it("keeps the note when it is not sure the line arrived", async () => {
     await draw(triage([says("m1", "user", "and this", { ...from("Ada"), steered: true, steerUnconfirmed: true })]));
     expect(bubble("and this").textContent!.length).toBeGreaterThan("and this".length);

@@ -70,6 +70,18 @@ describe("a group's one conversation", () => {
     expect(all("[data-chat-bubble]").map((one) => one.dataset.look)).toEqual(["user-bubble", "bot-bubble", "bot-bubble", "bot-bubble"]);
     expect(q("[data-bot-color]")).toBeNull();
   });
+  it("offers a handful of things on a message", async () => {
+    await chat({ messages: [says("1", "yes", { person: "Dan" }), says("3", "on it", { bot: "scout" })] });
+    const offered = async (index: number) => {
+      const more = all('[aria-label="Message actions"][aria-haspopup=menu]')[index]!;
+      await act(async () => more.click());
+      const names = all("[role=menuitem]").map((one) => one.textContent);
+      await act(async () => more.click());
+      return names;
+    };
+    expect(await offered(0)).toEqual(["Reply", "Copy message", "Share with team…"]);
+    expect(await offered(1)).toEqual(["Reply", "Copy message", "Share with team…"]);
+  });
   it("opens its panel from its name, and the team's own group carries the team's", async () => {
     await chat();
     const pill = q<HTMLButtonElement>("[data-group-pill]")!;

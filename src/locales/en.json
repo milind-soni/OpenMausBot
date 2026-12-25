@@ -1497,6 +1497,7 @@
   "approval.applied.skill.teammates": "{name} changed skills on the team: {title}",
   "approval.applied.appSetting": "{name} changed {title}",
   "approval.applied.profileOwn": "{name} updated its profile: {title}",
+  "approval.applied.firstJob": "{name} is set up: {title}",
   "approval.applied.profileOther": "{name} updated {target}'s profile: {title}",
   "approval.applied.modelOwn": "{name} changed its default model: {title}",
   "approval.applied.modelOther": "{name} changed {target}'s default model: {title}",

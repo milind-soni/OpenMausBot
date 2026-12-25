@@ -23,7 +23,7 @@ import type { BubbleJoin } from "../chat-bubble";
 import { ChatMarkdown } from "../ChatMarkdown";
 import { MessageBoundary } from "../ChatView";
 import { SentCitations } from "../CitationUI";
-import { forkMessageItem, ForkLinks } from "../ForkMessage";
+import { ForkLinks } from "../ForkMessage";
 import { MessageActions, messageActionClass } from "../MessageActions";
 import { replyAndCopy, roomPin, useBotMessageMenu, userMessageMenu, useShareWork } from "../message-menu";
 import { RawMarkdownView, RawToggleAction } from "../RawMarkdownToggle";
@@ -44,8 +44,6 @@ interface Props {
   groupId: string;
   threadId: string;
   pinned: boolean;
-  /** The conversation is working. */
-  working: boolean;
   message: Message;
   members: Bot[];
   replyTarget?: Message;
@@ -70,13 +68,12 @@ export const TeamRoomMessage = memo(function TeamRoomMessage(props: Props) {
   return message.role === "user" ? <PersonMessage {...props} message={message} /> : <BotMessage {...props} message={message} />;
 }, sameRow);
 
-function useMessage({ groupId, threadId, pinned, working, message, members, phone, joinAbove, joinBelow }: Props, words: string) {
+function useMessage({ groupId, threadId, pinned, message, members, joinAbove, joinBelow }: Props, words: string) {
   const dispatch = useStoreDispatch(), teammates = useTeammates();
   const peers = useMemo(() => [...members, ...departmentChoices(members), ...teammates.peers], [members, teammates]);
   const share = useShareWork(words, groupId);
-  const fork = !phone && !message.id.startsWith("optimistic-") ? [forkMessageItem({ kind: "group", ownerId: groupId, threadId, messageId: message.id }, dispatch, working)] : [];
   const join: BubbleJoin = { above: joinAbove, below: joinBelow };
-  return { dispatch, peers, join, pin: roomPin({ id: groupId, threadId, pinnedMessageId: pinned ? message.id : undefined }, message, dispatch), rest: [...share, ...fork] };
+  return { dispatch, peers, join, pin: pinned ? roomPin({ id: groupId, threadId, pinnedMessageId: message.id }, message, dispatch) : undefined, share };
 }
 
 function Below({ groupId, threadId, message, members, canReact, phone, end }: Props & { end: boolean }) {
@@ -99,14 +96,14 @@ function PersonMessage(props: Props) {
   const cited = useMemo(() => splitTranscriptCitations(message.text ?? ""), [message.text]);
   const attached = useMemo(() => splitTranscriptAttachments(cited.display), [cited]);
   const words = attached.display;
-  const { dispatch, peers, join, pin, rest } = useMessage(props, words);
+  const { dispatch, peers, join, pin, share } = useMessage(props, words);
   const found = useStoreSelector((state) => (state.focusMessage?.messageId === message.id && state.focusMessage.matchText && state.focusMessage.threadId === threadId ? state.focusMessage.nonce : null));
   const [whole, setWhole] = useState(false);
   const long = words.length > COLLAPSE_CHARS || words.split("\n").length > COLLAPSE_LINES;
   useEffect(() => { if (found !== null) setWhole(true); }, [found]);
   return (
     <TeamLine mine={mine} at={message.at} join={join} className="chat-text whitespace-pre-wrap" below={<Below {...props} end={mine} />}
-      menu={[...replyAndCopy(() => onReply(message), words), ...userMessageMenu({ messageId: message.id, pin }), ...rest]}>
+      menu={[...replyAndCopy(() => onReply(message), words), ...userMessageMenu({ messageId: message.id, pin }), ...share]}>
       <Quoted threadId={threadId} replyTarget={props.replyTarget} />
       {attached.images.length + attached.files.length > 0 && <AttachmentGallery images={attached.images} files={attached.files} message={{ threadId, messageId: message.id }} eager={eager} className={words ? undefined : "mb-0"} />}
       <div className={cn(long && !whole && "max-h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]")}
@@ -128,15 +125,14 @@ function PersonMessage(props: Props) {
 function BotMessage(props: Props) {
   const { groupId, threadId, message, members, emerging, eager, onReply, canReact, localVoice } = props;
   const text = stripLeakedSystemHarnessMessages(message.text ?? "");
-  const { peers, join, pin, rest } = useMessage(props, text);
+  const { peers, join, pin, share } = useMessage(props, text);
   const tts = useStoreSelector((state) => state.config?.tts), profileName = useStoreSelector((state) => state.config?.profile?.name);
   const mentionPerson = useMemo(() => ({ profileName }), [profileName]);
   const speech = useSpeech(), speaking = speech.messageId === message.id && speech.status !== "idle";
   const [raw, setRaw] = useState(false);
   const bot = members.find((member) => member.id === message.from?.botId), playbackRate = bot?.voicePlaybackRate ?? tts?.playbackRate ?? 1;
   const menu = useBotMessageMenu({
-    text, botId: bot?.id, messageId: message.id, voiceId: bot?.voice, playbackRate, tts, localVoice, canSpeak: true, viewRaw: raw, onToggleRaw: () => setRaw((shown) => !shown), pin,
-    reply: { author: message.from?.name || bot?.name || t("room.fallbackBot"), at: message.at },
+    text, botId: bot?.id, messageId: message.id, voiceId: bot?.voice, playbackRate, tts, localVoice, canSpeak: false, viewRaw: raw, onToggleRaw: () => setRaw((shown) => !shown), pin,
   });
   const live = isLiveReply(message), written = Boolean(text.trim());
   const files = useMemo(() => (!live && written ? replyAttachmentGroup(text, message.attachments) : null), [live, written, text, message.attachments]);
@@ -147,7 +143,7 @@ function BotMessage(props: Props) {
   const voiceNotes = (message.attachments ?? []).filter((attachment): attachment is VoiceNoteAttachment => attachment.kind === "audio");
   const citation = { messageId: message.id, ownerType: "group" as const, ownerId: groupId, threadId };
   const actions = (
-    <MessageActions side="bot" time={formatTime(message.at)} forceOpen={raw || speaking} menu={[...replyAndCopy(() => onReply(message), text), ...menu, ...rest]}>
+    <MessageActions side="bot" time={formatTime(message.at)} forceOpen={raw || speaking} menu={[...replyAndCopy(() => onReply(message), text), ...menu, ...share]}>
       {canReact && message.from && <ReactAction threadId={threadId} message={message} />}
       {written && raw && <RawToggleAction active onToggle={() => setRaw(false)} className={messageActionClass} />}
       {written && (speaking || speakReady(tts, bot?.voice, localVoice)) && <SpeakButton text={text} botId={bot?.id} messageId={message.id} voiceId={bot?.voice} playbackRate={playbackRate} tts={tts} localVoice={localVoice} className={cn(messageActionClass, speaking && "text-accent")} />}

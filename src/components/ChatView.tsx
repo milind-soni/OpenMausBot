@@ -169,9 +169,9 @@ const Bubble = memo(function Bubble({
 }) {
   const { botId, threadId, botName, voiceId, tts, localVoice, playbackRate, bots, mentionPeers, mentionPerson, focus, dispatch, onBranch, bubbleStyle, conversational, simple, canReact, openedAt, speakerViewer, phone, team, shell } = useChatRows();
   const message = useLiveRow(threadId, row);
-  const forkAction = !phone && message.kind === "text" && !message.id.startsWith("optimistic-")
+  const forkAction = !phone && !shell && message.kind === "text" && !message.id.startsWith("optimistic-")
     ? [{ ...forkMessageItem({ kind: "bot", ownerId: botId, threadId, messageId: message.id }, dispatch, false), disabledWhileBusy: true }] : [];
-  const remoteClient = window.ogb?.remoteClient?.active === true;
+  const pinnable = window.ogb?.remoteClient?.active !== true && (pinned || !shell);
   const peer = peerLine(message) ?? peerRequest(message, botId);
   const user = message.role === "user" && !peer;
   const speaker = user ? otherSpeaker(message, speakerViewer ?? null) : null, mine = user && !(shell && speaker);
@@ -191,11 +191,11 @@ const Bubble = memo(function Bubble({
     voiceId, playbackRate,
     tts,
     localVoice,
-    canSpeak: message.kind === "text" && !peer,
+    canSpeak: message.kind === "text" && !peer && !shell,
     viewRaw,
     onToggleRaw: () => setViewRaw((raw) => !raw),
-    onRegenerate, reply: user ? undefined : { author: peer?.name ?? message.from?.name ?? botName, at: message.at },
-    pin: remoteClient ? undefined : {
+    onRegenerate, reply: user || shell ? undefined : { author: peer?.name ?? message.from?.name ?? botName, at: message.at },
+    pin: !pinnable ? undefined : {
       pinned,
       onToggle: () => dispatch({ type: "updateTask", botId, threadId, patch: { pinnedMessageId: pinned ? "" : message.id } }),
     },
@@ -280,7 +280,7 @@ const Bubble = memo(function Bubble({
                 messageId: message.id, save: botMenu.filter((item) => item.key === TEAM_MEMORY_ITEM),
                 onEdit: !speaker && message.kind === "text" && !webhookView && !hasAttachments && !message.id.startsWith("optimistic-")
                   ? () => onStartEdit(message.id) : undefined,
-                pin: remoteClient ? undefined : { pinned, onToggle: togglePin },
+                pin: pinnable ? { pinned, onToggle: togglePin } : undefined,
               }),
               ...shareWork, ...forkAction,
             ]}

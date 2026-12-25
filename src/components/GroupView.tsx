@@ -204,7 +204,7 @@ export const Transcript = memo(function Transcript({
   const byId = useMemo(() => new Map(transcript.map((message) => [message.id, message])), [transcript]);
   const shell = useTeamShell() && !group.dm, viewer = useSpeakerViewer();
   const textRow = (message: Message, emerging: boolean, eager: boolean, join = { above: false, below: false }) => shell ? (
-    <TeamRoomMessage groupId={group.id} threadId={group.threadId} pinned={group.pinnedMessageId === message.id} working={roomBusy}
+    <TeamRoomMessage groupId={group.id} threadId={group.threadId} pinned={group.pinnedMessageId === message.id}
       message={message} members={members} replyTarget={message.replyToId ? byId.get(message.replyToId) : undefined} joinAbove={join.above} joinBelow={join.below}
       emerging={emerging} eager={eager} onReply={onReply} canReact={canReact} phone={phone} locale={locale} localVoice={localVoice} />
   ) : (

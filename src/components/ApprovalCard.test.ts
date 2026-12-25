@@ -747,6 +747,16 @@ describe("ApprovalCard for a change that applied on its own", () => {
       },
     }));
     expect(profile).toContain("Scout updated its profile: title, standing instructions");
+    const job = { title: "Invoice triage", description: "Sorts invoice changes", soul: "Propose what to do." };
+    const given = (before: typeof job) => render(applied({
+      tool: "update_profile",
+      profileRequest: {
+        version: 1, requestId: "j", botId: "bot-1", threadId: "thread-1", targetBotId: "bot-1", targetName: "Scout",
+        createdAt: 1, reason: "asked", changes: job, before, expectedRevision: "r", undo: { appliedRevision: "r2" },
+      },
+    }));
+    expect(given({ title: "", description: "", soul: "" })).toContain("Scout is set up: Invoice triage");
+    expect(given({ title: "Notes", description: "", soul: "" })).toContain("Scout updated its profile: title, description, standing instructions");
     expect(profile).toContain(">Undo<");
     const model = render(applied({
       tool: "update_model",

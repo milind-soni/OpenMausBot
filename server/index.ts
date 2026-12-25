@@ -555,7 +555,7 @@ import {
   type AdminActor,
 } from "./admin-activity.ts";
 import {
-  frameForMember,
+  frameForMember, isTeamsBot,
   memberBody, memberBot, memberFramePayload,
   noteSeen,
   notFoundFor,
@@ -2891,7 +2891,7 @@ const wireTrustedApprovalBot = (bot: NonNullable<ReturnType<typeof store.bot>>) 
 };
 
 function previewSystemPrompt(bot: BotRecord) {
-  const persona = botPersona(bot);
+  const persona = botPersona(bot, CLOUD_TEAM !== null && isTeamsBot(bot));
   const instance = registry.get(bot.modelSelection.instanceId);
   const caps = instance?.adapter.capabilities;
   const teamComputer = inheritedTeamComputer(bot);
@@ -7649,7 +7649,7 @@ async function beginTurn(
       };
       let dispatchContext = decideContext(plannedConfig);
 
-      const persona = botPersona(bot);
+      const persona = botPersona(bot, CLOUD_TEAM !== null && isTeamsBot(bot));
 
       {
         const drift = checkSoulDrift(bot.id, bot.soul ?? "", bot.soulHash ?? "");
