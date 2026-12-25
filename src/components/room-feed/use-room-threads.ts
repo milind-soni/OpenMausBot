@@ -7,17 +7,17 @@ const SETTLE_MS = 400;
 
 export interface FeedThread {
   task: GroupTask;
-  summary: RoomThreadSummary & { first: NonNullable<RoomThreadSummary["first"]> };
+  summary: RoomThreadSummary;
 }
 
-/** The room's threads that have a first line, oldest first, so the newest sits at the foot of the feed and a thread
+/** Threads with a first line or an unread mark, oldest first, so the newest sits at the foot of the feed and a thread
  * stays in its place when a reply comes in. Archived ones only when asked for. */
 export function feedThreads(tasks: readonly GroupTask[], summaries: readonly RoomThreadSummary[], archived = false): FeedThread[] {
   const byThread = new Map(tasks.filter((task) => archived || task.archivedAt === undefined).map((task) => [task.threadId, task]));
   return summaries.flatMap((summary) => {
     const task = byThread.get(summary.threadId);
-    return task && summary.first ? [{ task, summary: summary as FeedThread["summary"] }] : [];
-  }).sort((a, b) => a.summary.first.at - b.summary.first.at || a.task.createdAt - b.task.createdAt);
+    return task && (summary.first || task.unread) ? [{ task, summary }] : [];
+  }).sort((a, b) => (a.summary.first?.at ?? a.task.createdAt) - (b.summary.first?.at ?? b.task.createdAt) || a.task.createdAt - b.task.createdAt);
 }
 
 const stamps = (tasks: readonly GroupTask[] | undefined) =>

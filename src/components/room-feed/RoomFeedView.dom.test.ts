@@ -6,10 +6,10 @@ import type { Group, GroupTask } from "@/state/store";
 import type { FeedThread } from "./use-room-threads";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const fixture = vi.hoisted(() => ({ threads: null as FeedThread[] | null }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), threads: null as FeedThread[] | null }));
 const state = { bots: [], config: {}, groups: [], error: null, notice: null, forkPanel: null };
 vi.mock("@/state/api", async (original) => ({ ...(await original<typeof import("@/state/api")>()), api: vi.fn(() => new Promise(() => {})) }));
-vi.mock("@/state/store-select", () => ({ useStoreDispatch: () => vi.fn(), useStoreSelector: (select: (value: typeof state) => unknown) => select(state) }));
+vi.mock("@/state/store-select", () => ({ useStoreDispatch: () => fixture.dispatch, useStoreSelector: (select: (value: typeof state) => unknown) => select(state) }));
 vi.mock("@/state/store-ref", () => ({ useStoreRef: () => ({ state: () => state }) }));
 vi.mock("./use-room-threads", () => ({ useRoomThreads: () => ({ threads: fixture.threads, failed: false, retry: () => {} }) }));
 vi.mock("./use-room-work", () => ({ useRoomWorkStatuses: () => new Map() }));
@@ -42,6 +42,19 @@ const column = () => document.querySelector<HTMLElement>("[data-room-feed] .glas
 afterEach(() => { act(() => root?.unmount()); root = null; fixture.threads = null; document.body.innerHTML = ""; });
 
 describe("a room's feed with few threads", () => {
+  it("opens a title-only unread thread without inventing a speaker or attachment", () => {
+    const empty = thread("draft", { title: "Work plan", unread: true, manualUnread: true });
+    render([{ task: empty.task, summary: { threadId: "draft", first: null, replies: 0, lastReplyAt: null, repliers: [] } }]);
+    const row = document.querySelector('[data-feed-thread="draft"]')!;
+    expect(row.querySelector("[data-feed-title]")?.textContent).toBe("Work plan");
+    expect(row.querySelector("[data-feed-mark=unread]")).toBeTruthy();
+    expect(row.querySelector(".chat-text")).toBeNull();
+    const button = row.querySelector("button")!;
+    expect(button.getAttribute("aria-label")).toMatch(/^Work plan,/);
+    act(() => button.click());
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "openForkPanel", ownerId: "room", threadId: "draft" }));
+  });
+
   it("filters in feed order and returns to all threads when the last pin goes away", () => {
     const threads = [thread("z", { pinned: true }), thread("middle"), thread("a", { pinned: true })];
     const visible = () => Array.from(document.querySelectorAll("[data-feed-thread]"), (el) => el.getAttribute("data-feed-thread"));

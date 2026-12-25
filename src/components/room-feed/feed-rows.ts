@@ -20,10 +20,10 @@ export function feedRow(group: Group, { task, summary }: FeedThread, bots: reado
   const { waiting, unread } = roomThreadAttention(group, task, bots);
   return {
     threadId: task.threadId,
-    speaker: summary.first.speaker,
-    text: summary.first.text,
-    clipped: summary.first.clipped,
-    at: summary.first.at,
+    speaker: summary.first?.speaker ?? null,
+    text: summary.first?.text ?? "",
+    clipped: summary.first?.clipped,
+    at: summary.first?.at ?? task.createdAt,
     replies: summary.replies,
     lastReplyAt: summary.lastReplyAt,
     repliers: summary.repliers,
