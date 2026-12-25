@@ -63,6 +63,9 @@ export const PHONE_BOT_FIELDS = Object.freeze({
   computer: oneOf("cloud", "vm", "browser", "off"),
   cloudBackend: oneOf("box", "vps"),
   visibility: any, checkWork: any, memoryModel: any, cacheKeepWarm: any, maxThreads: any, mainThreadChoice: any,
+  // Chief of Staff and the other departments it is in charge of (the Team map's lines): the bot route checks the names and
+  // asks for acknowledgePeerScope before a Chief takes on a new department.
+  chiefOfStaff: bool, managedSections: any, acknowledgePeerScope: any,
 });
 
 const KEYS_BY_SECTION = {};

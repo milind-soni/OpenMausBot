@@ -1,5 +1,5 @@
 paired-phone client client-own-mausbot client-team client-team-own member-view member-chat member-edit member-chat-team-own member-edit-team
-254 bodies; each one not listed: none
+258 bodies; each one not listed: none
 "body" "body" "body" "body" "body" "body" "body" "body" "body" "body"	null
 "body" "body" "body" "body" "body" "body" "body" "body" "body" "body"	"x"
 "body" "body" "body" "body" "body" "body" "body" "body" "body" "body"	5
@@ -150,6 +150,10 @@ paired-phone client client-own-mausbot client-team client-team-own member-view m
 "outbound" "outbound" "outbound" "outbound" "outbound" "outbound" "outbound" "outbound" "outbound" "outbound"	{"outbound":null}
 "chiefOfStaff" "chiefOfStaff" "chiefOfStaff" "chiefOfStaff" "chiefOfStaff" "chiefOfStaff" "chiefOfStaff" "chiefOfStaff" "chiefOfStaff" "chiefOfStaff"	{"chiefOfStaff":"x"}
 "chiefOfStaff" "chiefOfStaff" "chiefOfStaff" "chiefOfStaff" "chiefOfStaff" "chiefOfStaff" "chiefOfStaff" "chiefOfStaff" "chiefOfStaff" "chiefOfStaff"	{"chiefOfStaff":null}
+- "managedSections" "managedSections" "managedSections" "managedSections" "managedSections" "managedSections" "managedSections" "managedSections" "managedSections"	{"managedSections":"x"}
+- "managedSections" "managedSections" "managedSections" "managedSections" "managedSections" "managedSections" "managedSections" "managedSections" "managedSections"	{"managedSections":null}
+- "acknowledgePeerScope" "acknowledgePeerScope" "acknowledgePeerScope" "acknowledgePeerScope" "acknowledgePeerScope" "acknowledgePeerScope" "acknowledgePeerScope" "acknowledgePeerScope" "acknowledgePeerScope"	{"acknowledgePeerScope":"x"}
+- "acknowledgePeerScope" "acknowledgePeerScope" "acknowledgePeerScope" "acknowledgePeerScope" "acknowledgePeerScope" "acknowledgePeerScope" "acknowledgePeerScope" "acknowledgePeerScope" "acknowledgePeerScope"	{"acknowledgePeerScope":null}
 "reportsTo" "reportsTo" "reportsTo" "reportsTo" "reportsTo" "reportsTo" "reportsTo" "reportsTo" "reportsTo" "reportsTo"	{"reportsTo":"x"}
 "reportsTo" "reportsTo" "reportsTo" "reportsTo" "reportsTo" "reportsTo" "reportsTo" "reportsTo" "reportsTo" "reportsTo"	{"reportsTo":null}
 "imageModelSelection" "imageModelSelection" "imageModelSelection" "imageModelSelection" "imageModelSelection" "imageModelSelection" "imageModelSelection" "imageModelSelection" "imageModelSelection" "imageModelSelection"	{"imageModelSelection":"x"}
