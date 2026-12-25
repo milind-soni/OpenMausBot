@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Search, Trash2, UserPlus, Users } from "lucide-react";
 
 import { openExternalLink } from "@/lib/app-links";
+import { isBotHeld } from "@/lib/bot-pause";
 import { cn } from "@/lib/cn";
 import { myDefaultBot, useViewerEmail } from "@/lib/default-bot";
 import { ensureDefaultGroup } from "@/lib/department-api";
@@ -51,7 +52,7 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
   const store = useStoreRef(), { dispatch } = store;
   const state = useStoreSelector((s) => ({
     bots: s.bots, groups: s.groups, instances: s.instances, selectedId: s.selectedId, activeView: s.activeView, pluginsOpen: s.pluginsOpen,
-    directPeer: s.directPeer, teamName: s.config?.team?.name ?? "",
+    directPeer: s.directPeer, teamName: s.config?.team?.name ?? "", heldBots: s.config?.heldBots,
   }), sameFields);
   const { capabilities } = useDesktopCapabilities();
   const phone = useMediaQuery(PHONE_LAYOUT, false);
@@ -121,7 +122,7 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
   };
 
   const draw = (row: TeamRow) => {
-    if (row.kind === "bot") return <BotRow key={row.key} bot={row.bot} chat={row.chat} needsYou={row.bot.defaultBot ? needsYou : undefined} instances={state.instances}
+    if (row.kind === "bot") return <BotRow key={row.key} bot={row.bot} chat={row.chat} needsYou={row.bot.defaultBot ? needsYou : undefined} paused={isBotHeld(state, row.bot.id)} instances={state.instances}
       selected={chat && state.selectedId === row.bot.id} compact={compact} actions={actions} />;
     if (row.kind === "group") return <GroupRow key={row.key} group={row.group} bots={state.bots} instances={state.instances} selected={chat && state.selectedId === row.group.id} compact={compact} actions={actions} />;
     if (row.kind === "everyone") return <Row key={row.key} data-default-group="team" face={<GroupFace />} name={t("team.defaultGroup.teamHub")} compact={compact} onOpen={() => void openEveryone()} />;

@@ -62,7 +62,7 @@ export function TeamAccount({ compact, onNavigate }: { compact: boolean; onNavig
     ...(people?.admin ? [{ key: "team", label: t("teamHome.title"), icon: <UsersRound size={16} />, active: activeView === "team", separatorBefore: true, onSelect: go(() => dispatch({ type: "showTeam" })) }] : []),
     { key: "automations", label: t("sidebar.nav.automations"), icon: <Zap size={16} />, active: activeView === "routines", attention: automationsNeedYou, separatorBefore: !people?.admin, onSelect: go(() => dispatch({ type: "showRoutines", view: "list" })) },
     { key: "work", label: t("inbox.work.title"), icon: <CircleCheck size={16} />, active: workOpen, onSelect: go(() => openInboxWork()) },
-    { key: "team-files", label: t("sidebar.nav.files"), icon: <FolderOpen size={16} />, active: activeView === "team-files", onSelect: go(() => dispatch({ type: "showTeamFiles" })) },
+    { key: "team-files", label: t("teamFiles.title"), icon: <FolderOpen size={16} />, active: activeView === "team-files", onSelect: go(() => dispatch({ type: "showTeamFiles" })) },
     { key: "settings", label: t("sidebar.menu.settings"), icon: <Settings size={16} />, onSelect: go(() => dispatch({ type: "toggleAppSettings", open: true, section: "overview" })) },
     { key: "support", label: t("sidebar.menu.helpShort"), icon: <LifeBuoy size={16} />, submenu: helpMenuItems({ update: raised ? null : update?.item ?? null, ...help.actions }), onSelect: () => {} },
     ...last.map((item, at) => (at === 0 ? { ...item, separatorBefore: true } : item)),

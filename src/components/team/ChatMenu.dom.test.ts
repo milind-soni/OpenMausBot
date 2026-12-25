@@ -5,13 +5,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppState, Bot, Message, Task } from "@/state/store";
 
-const { ChatMenu, chatMenuPlaces, conversationName } = await import("./ChatMenu");
+const sheets = vi.hoisted(() => ({ open: vi.fn() }));
+vi.mock("@/lib/team-sheets", async (original) => ({ ...await original<typeof import("@/lib/team-sheets")>(), openTeamSheet: sheets.open }));
+
+const { ChatMenu } = await import("./ChatMenu");
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { setLocale } = await import("@/lib/i18n");
 const { setTeamChats } = await import("@/state/team-chats");
 
 const ADA = "ada@acme.test";
 const task = (threadId: string, at: number, extra: Partial<Task> = {}): Task => ({ threadId, title: threadId, createdAt: 1, updatedAt: at, private: true, ...extra } as Task);
+const given = (threadId: string, at: number, extra: Partial<Task> = {}) => task(threadId, at, { private: undefined, shared: true, ...extra });
 const main = (extra: Partial<Task> = {}) => task("main", 50, { private: undefined, sharedChat: true, title: "Shared chat", ...extra });
 const bot = (tasks: Task[], extra: Partial<Bot> = {}): Bot => ({
   id: "triage", name: "Prod triage", threadId: tasks[0]!.threadId, mainThreadId: "main", title: "", description: "", color: "green", unread: false, notifications: true, messages: [],
@@ -32,11 +36,11 @@ const fire = (target: Element | null, event: Event) => act(async () => { target!
 const click = (target: Element | null | undefined, detail = 1) => fire(target ?? null, new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
 const rightClick = (target: Element | null | undefined) => fire(target ?? null, new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }));
 const key = (name: string, shiftKey = false) => fire(document.activeElement, new KeyboardEvent("keydown", { key: name, shiftKey, bubbles: true, cancelable: true }));
-const draw = async (value: Bot, messages: Message[] = [], shared = false) => {
+const draw = async (value: Bot, messages: Message[] = [], readers: string | null = null) => {
   const state = { ...initialState, connected: true, hydrated: true, bots: [value], selectedId: value.id } as unknown as AppState;
   await act(async () => root.render(createElement(BotEditorStore, {
     value: { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} },
-    children: createElement(ChatMenu, { bot: value, messages, avatar: {} as never, shared }),
+    children: createElement(ChatMenu, { bot: value, messages, avatar: {} as never, readers }),
   })));
 };
 const sent = (type: string) => dispatch.mock.calls.map(([action]) => action).filter((action) => action.type === type);
@@ -46,6 +50,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", () => new Promise(() => {}));
   setLocale("en");
   dispatch.mockReset();
+  sheets.open.mockReset();
   setTeamChats({ teamId: "acme", member: false, opened: [], person: ADA, oneList: true });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -56,50 +61,6 @@ afterEach(async () => {
   setTeamChats(null);
   vi.useRealTimers();
   vi.unstubAllGlobals();
-});
-
-describe("where the menu leads", () => {
-  const ids = (value: Bot) => { const { own, shared } = chatMenuPlaces(value); return { own: own.map((each) => each.threadId), shared: shared?.threadId ?? null }; };
-
-  it("lists the person's own conversations, the newest first, then the shared chat of a team bot", () => {
-    expect(ids(bot([task("old", 10), task("new", 90), main()]))).toEqual({ own: ["new", "old"], shared: "main" });
-  });
-
-  it("stops at five, and keeps the one on screen however old it is", () => {
-    const many = [1, 2, 3, 4, 5, 6, 7].map((n) => task(`c${n}`, n * 10));
-    expect(ids(bot(many, { threadId: "c7" })).own).toEqual(["c7", "c6", "c5", "c4", "c3"]);
-    expect(ids(bot(many, { threadId: "c1" })).own).toEqual(["c7", "c6", "c5", "c4", "c1"]);
-  });
-
-  it("lists nothing when the conversation on screen is the only one", () => {
-    expect(ids(bot([task("only", 10)], ALONE))).toEqual({ own: [], shared: null });
-    expect(ids(bot([main()]))).toEqual({ own: [], shared: null });
-  });
-
-  it("puts the main chat of a bot nobody shares among the person's own, never as shared", () => {
-    expect(ids(bot([task("mine", 90), main()], ALONE))).toEqual({ own: ["mine", "main"], shared: null });
-    expect(ids(bot([task("mine", 90), main({ updatedAt: 1 })], ALONE))).toEqual({ own: [], shared: null });
-  });
-
-  it("leaves out runs, archived ones, blank ones and other people's", () => {
-    const out = [task("run", 80, { routineRunId: "r1" }), task("archived", 81, { archivedAt: 5 }), task("blank", 1), task("theirs", 82, { private: undefined }), task("burst", 83, { openedBy: { burstId: "b" } as never })];
-    expect(ids(bot([task("mine", 90), ...out, task("second", 70)], ALONE)).own).toEqual(["mine", "second"]);
-  });
-
-  it("leads back from a new chat that is still blank", () => {
-    expect(ids(bot([task("mine", 90)], { ...ALONE, threadId: "new-chat-triage" })).own).toEqual(["mine"]);
-  });
-
-  it("lists every conversation with the person's own MausBot", () => {
-    expect(ids(bot([task("first", 1), task("later", 9)], { defaultBot: { person: ADA }, access: undefined }))).toEqual({ own: ["later", "first"], shared: null });
-  });
-});
-
-describe("what a conversation is called", () => {
-  it("never says thread, shared or private for one without a title of its own", () => {
-    expect(["New thread", "", "Shared chat", "Main thread", "Rollback plan"].map((title) => conversationName({ title })))
-      .toEqual(["Untitled conversation", "Untitled conversation", "Main conversation", expect.any(String), "Rollback plan"]);
-  });
 });
 
 describe("the menu", () => {
@@ -115,12 +76,24 @@ describe("the menu", () => {
     expect(pill().getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("marks the name while another conversation has something new, the shared one included", async () => {
+  it("marks the name while another conversation that is for this person has something new, and not for one the whole team was given", async () => {
     await draw(bot([task("Rollback", 90, { unread: true }), main()]));
     expect(q("[data-pill-news]")).toBeNull();
-    await draw(bot([task("Rollback", 90), main({ unread: true })]));
-    expect(q("[data-pill-news]")).not.toBeNull();
-    expect(pill().getAttribute("aria-label")).toContain("Unread");
+    await draw(bot([task("Rollback", 90), given("Slack #ops", 95, { unread: true }), main()]));
+    expect(q("[data-pill-news]")).toBeNull();
+    for (const elsewhere of [main({ unread: true }), given("Budget", 95, { unread: true, sharedWith: { name: "Bob Chen" } })]) {
+      await draw(bot([task("Rollback", 90), elsewhere]));
+      expect(q("[data-pill-news]")).not.toBeNull();
+      expect(pill().getAttribute("aria-label")).toContain("Unread");
+    }
+  });
+
+  it("marks with people the conversations others read, and says beside the name who reads the one on screen", async () => {
+    setTeamChats({ teamId: "acme", member: false, opened: ["Rollback"], person: ADA, oneList: true });
+    await draw(bot([given("Rollback", 90), task("Alerts", 80), given("Release notes", 95), main()]), [], "Shared");
+    expect(pill().textContent).toBe("Prod triageShared");
+    await click(pill());
+    expect(conversations().map((row) => [row.textContent, row.querySelector(".lucide-users") !== null])).toEqual([["Rollback", true], ["Alerts", false], ["Release notes", true], ["Shared chat", true]]);
   });
 
   it("opens a conversation, and does nothing for the one already open", async () => {
@@ -144,6 +117,21 @@ describe("the menu", () => {
     expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "newTask", botId: "triage" }, { type: "toggleSettings", open: true }]);
   });
 
+  it("shares the conversation on screen once something was said, for the person it is of", async () => {
+    const said = { id: "m1", at: 1, role: "bot", kind: "text", text: "Dan is on call" } as Message;
+    await draw(TWO, [said]);
+    await click(pill());
+    expect(actions()).toEqual(["New conversation", "Share conversation", "Bot settings"]);
+    await click(q('[data-menu-key="share"]'));
+    expect(sheets.open).toHaveBeenCalledWith({ kind: "conversation", botId: "triage", threadId: "Rollback" });
+    for (const other of [{ ...TWO, threadId: "main" }, bot([given("Rollback", 90), main()]), bot([task("Rollback", 90), main()], ALONE)]) {
+      await draw(other, [said]);
+      await click(pill());
+      expect(actions()).not.toContain("Share conversation");
+      await click(pill());
+    }
+  });
+
   it("says About to someone who may only use the bot", async () => {
     await draw({ ...TWO, yourAccess: "chat", access: undefined });
     await click(pill());
@@ -154,13 +142,13 @@ describe("the menu", () => {
     const said = { id: "m1", at: 1, role: "bot", kind: "text", text: "Dan is on call" } as Message;
     await draw({ ...TWO, pinnedMessageId: "m1" } as Bot, [said]);
     await click(pill());
-    expect(actions()).toEqual(["Pinned message", "New conversation", "Bot settings"]);
+    expect(actions()).toEqual(["Pinned message", "New conversation", "Share conversation", "Bot settings"]);
     await click(q('[data-menu-key="pin"]'));
     expect(sent("focusMessage")).toEqual([{ type: "focusMessage", threadId: "Rollback", messageId: "m1" }]);
   });
 
   it("is a plain button for someone who may only look at the bot and has one chat with it", async () => {
-    await draw(bot([main()], { yourAccess: "view", access: undefined }), [], true);
+    await draw(bot([main()], { yourAccess: "view", access: undefined }), [], "Shared chat");
     expect(pill().hasAttribute("aria-haspopup")).toBe(false);
     expect(pill().getAttribute("aria-label")).toBe("About Prod triage, Shared chat");
     await click(pill());

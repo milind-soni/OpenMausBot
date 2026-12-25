@@ -5,8 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { AppState, Bot, Task } from "@/state/store";
 
-const { BotConversations, hasOlderConversations, ownConversations } = await import("./BotConversations");
-const { chatMenuPlaces } = await import("./ChatMenu");
+const { BotConversations } = await import("./BotConversations");
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { setLocale } = await import("@/lib/i18n");
 const { setTeamChats } = await import("@/state/team-chats");
@@ -19,7 +18,6 @@ const bot = (tasks: Task[], extra: Partial<Bot> = {}): Bot => ({
   modelSelection: { instanceId: "test", model: "test" }, access: { everyone: "chat", people: {} }, yourAccess: "edit", tasks, ...extra,
 } as Bot);
 const ALONE = { access: { everyone: "none", people: {} } } as Partial<Bot>;
-const ids = (tasks: Task[]) => tasks.map((each) => each.threadId);
 
 const dispatch = vi.fn();
 let host: HTMLDivElement, root: Root;
@@ -46,27 +44,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("starts with the conversations the chat's menu lists, then the older ones", () => {
-  const value = bot([...many(7), main()], { threadId: "c7" });
-  expect(ids(ownConversations(value))).toEqual(["c7", "c6", "c5", "c4", "c3", "c2", "c1"]);
-  expect(ids(ownConversations(value)).slice(0, 5)).toEqual(ids(chatMenuPlaces(value).own));
-  expect(hasOlderConversations(value)).toBe(true);
-  expect(hasOlderConversations(bot([...many(5), main()], { threadId: "c5" }))).toBe(false);
-});
-
-it("lists closed ones, and never a run, a blank one or somebody else's", () => {
-  const value = bot([task("mine", 90), task("closed", 40, { archivedAt: 5 }), task("run", 80, { routineRunId: "r" }), task("blank", 1), task("theirs", 82, { private: undefined })], ALONE);
-  expect(ids(ownConversations(value))).toEqual(["mine", "closed"]);
-  expect(hasOlderConversations(value)).toBe(true);
-});
-
-it("calls the main chat of a bot nobody shares the main conversation, and says who a shared one is with", async () => {
+it("calls the main chat of a bot nobody shares the main conversation, and marks the ones others read", async () => {
   await draw(bot([task("mine", 90), main()], ALONE));
   expect(listed().map((row) => row.title)).toEqual(["mine", "Main conversation"]);
   expect(host.querySelector(".lucide-users")).toBeNull();
-  await draw(bot([task("mine", 90), main()]));
-  expect(listed().map((row) => row.title)).toEqual(["mine", "Shared chat"]);
-  expect(listed()[1]!.querySelector(".lucide-users")).not.toBeNull();
+  await draw(bot([task("mine", 90), task("theirs", 80, { private: undefined, shared: true }), main()]));
+  expect(listed().map((row) => [row.title, row.querySelector(".lucide-users") !== null])).toEqual([["mine", false], ["theirs", true], ["Shared chat", true]]);
   expect(host.textContent).not.toMatch(/thread/i);
 });
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 
 import { openExternalLink, teamAdminPage } from "@/lib/app-links";
-import { isEveryBotPaused, setEveryBotPaused } from "@/lib/bot-pause";
+import { isEveryBotPaused, isPausedHere, setEveryBotPaused } from "@/lib/bot-pause";
 import { t } from "@/lib/i18n";
 import { useTeamPagePart } from "@/lib/team-page";
 import { openTeamSheet } from "@/lib/team-sheets";
@@ -19,7 +19,7 @@ import { TeamHeader } from "./TeamHeader";
 import { TeamHistory } from "./TeamHistory";
 import { FailedLine, failureOf, Folded, PageGroup, PageRow, type Failure } from "./TeamPageRow";
 import { TeamPersonSheet } from "./TeamPersonSheet";
-import { TeamRulesGroup } from "./TeamRulesGroup";
+import { EveryBotRow, MemberRules } from "./TeamRulesGroup";
 import { TeamSpending } from "./TeamSpending";
 import { useTeamUsage, type TeamUsage } from "./use-team-usage";
 
@@ -56,10 +56,10 @@ function Groups({ team }: { team: TeamPeople }) {
       <div className={`${PAGE_COLUMN} flex flex-col gap-8 pb-16 pt-4`}>
         <People team={team} bots={bots} members={members} usage={usage} />
         {bots.length > 0 && <Bots team={team} bots={bots} members={members} />}
-        <TeamRulesGroup />
+        <MemberRules />
         <TeamSpending {...usage} people={team.people} />
         <PageGroup>
-          {website && <PageRow name={t(team.me?.role === "owner" ? "teamHome.website.owner" : "teamHome.website")} data-team-website="" onPress={() => void openExternalLink(website)}
+          {website && <PageRow name={t("teamHome.website")} line={t("teamHome.website.line")} data-team-website="" onPress={() => void openExternalLink(website)}
             end={<ArrowUpRight size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary" />} />}
           <TeamHistory people={team.people} />
         </PageGroup>
@@ -92,12 +92,14 @@ function People({ team, bots, members, usage: { usage } }: { team: TeamPeople; b
 }
 
 function Bots({ team, bots, members }: { team: TeamPeople; bots: readonly Bot[]; members: DepartmentMembers }) {
+  const config = useStoreSelector((state) => state.config);
   return (
     <PageGroup label={t("teamHome.bots")} data-team-part="bots">
       <Folded all={bots}>
         {(bot) => <PageRow key={bot.id} data-team-bot={bot.id} face={<span className="-m-[3px] flex shrink-0"><BotAvatar bot={bot} size={42} /></span>} name={bot.name} title={bot.name}
-          line={ownerOf(bot, team)?.name ?? t("teamHome.bots.noOwner")} end={sharedWith(bot, members)} onPress={() => openTeamSheet({ kind: "share", botId: bot.id })} />}
+          line={ownerOf(bot, team)?.name ?? t("teamHome.bots.noOwner")} end={isPausedHere(config, "bot", bot.id) ? t("pause.badge") : sharedWith(bot, members)} onPress={() => openTeamSheet({ kind: "share", botId: bot.id })} />}
       </Folded>
+      <EveryBotRow />
       <PauseAll />
     </PageGroup>
   );

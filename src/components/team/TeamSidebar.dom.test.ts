@@ -88,6 +88,12 @@ describe("a team's list", () => {
     expect(host.querySelectorAll("h2, h3, [data-section]")).toHaveLength(0);
   });
 
+  it("says a bot is paused in place of its last line", async () => {
+    await draw({ config: { team: { id: "acme", name: "Acme", role: "admin" }, features: { teamLayout: true }, heldBots: ["triage"] } as unknown as AppState["config"], groups: [] });
+    expect(rows()).toContain("Prod triagePaused");
+    expect(rows()).toContain("HelpdeskIT questions");
+  });
+
   it("quotes MausBot's first words as its chat says them", async () => {
     await draw({ bots: [{ ...MAUS, messages: [{ ...say("intro"), kind: "options", helperIntro: true, card: { title: "Set up", options: [] } } as unknown as Message] }], groups: [] });
     expect(rows()[0]).toBe("MausBotHi! I'm MausBot.");
@@ -212,7 +218,7 @@ describe("its menus", () => {
     await draw();
     await press(q("[data-sidebar-account]")!.closest("button"));
     const labels = items().join("|");
-    for (const label of ["Team", "Automations", "Files", "Settings", "Help"]) expect(labels).toContain(label);
+    for (const label of ["Team", "Automations", "Team files", "Settings", "Help"]) expect(labels).toContain(label);
     people(false);
     await draw();
     expect(items().some((label) => label === "Team")).toBe(false);

@@ -176,11 +176,17 @@ it("offers changing a role to the Owner alone", async () => {
   await press(`[data-team-person="${OLIVE.email}"]`);
   expect(document.querySelector("[data-team-person-website]")).toBeNull();
   await press(button("Done"));
-  expect(one("[data-team-website]").textContent).toBe("More on the website");
   await act(async () => viewAs(OLIVE));
   await press(`[data-team-person="${ADA.email}"]`);
   expect(one("[data-team-person-website]").textContent).toBe("Change role or remove");
-  expect(one("[data-team-website]").textContent).toBe("Billing and roles");
+});
+
+it("says which bot is paused, and leaves what holds every bot to its own row", async () => {
+  await draw({ heldBots: ["inbox"], pausedByPerson: { bots: ["inbox"], departments: [] } });
+  expect(one('[data-team-bot="inbox"]').lastElementChild!.textContent).toBe("Paused");
+  await draw({ heldBots: BOTS.map((each) => each.id), pausedByPerson: { bots: [], departments: [], all: true } });
+  expect(one('[data-team-bot="helpdesk"]').lastElementChild!.textContent).toBe("Everyone");
+  expect(one("[data-team-pause]").textContent).toBe("All bots are pausedResume");
 });
 
 it("pauses every bot only once it is confirmed, and resumes at once", async () => {

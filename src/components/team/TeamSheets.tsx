@@ -9,7 +9,7 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { ArchivedBotsPanel } from "../ArchivedBotsPanel";
 import { onArchiveNotice, type ArchiveNotice } from "../bot-archive";
 import { ImportDialog } from "../lazy-screens";
-import { CreateGroupDialog, ShareSheet } from "../lazy-views";
+import { CreateGroupDialog, ShareConversationSheet, ShareSheet } from "../lazy-views";
 
 const close = () => openTeamSheet(null);
 
@@ -39,10 +39,11 @@ export function TeamSheets() {
     }
   };
   const restoreBot = notice?.restoreBot, undo = notice?.undo ?? (restoreBot ? () => void restore(restoreBot) : undefined);
-  const shared = sheet?.kind === "share" ? bots.find((bot) => bot.id === sheet.botId) : undefined;
+  const about = sheet && "botId" in sheet ? bots.find((bot) => bot.id === sheet.botId) : undefined;
   return (
     <>
-      {shared && <ShareSheet key={shared.id} bot={shared} onClose={close} />}
+      {about && sheet?.kind === "share" && <ShareSheet key={about.id} bot={about} onClose={close} />}
+      {about && sheet?.kind === "conversation" && <ShareConversationSheet key={sheet.threadId} bot={about} threadId={sheet.threadId} onClose={close} />}
       {sheet?.kind === "group" && <CreateGroupDialog onClose={close} />}
       {sheet?.kind === "archived" && <ArchivedBotsPanel bots={bots.filter((bot) => bot.hidden && !bot.movedTo)} onClose={close} onRestored={(text) => setNotice({ error: false, text })} />}
       {importUrl !== null && <ImportDialog initialUrl={importUrl || undefined} onClose={() => setImportUrl(null)} onAdded={(text) => { setImportUrl(null); setNotice({ error: false, text }); }} />}

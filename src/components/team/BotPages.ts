@@ -3,7 +3,7 @@ import { linkTarget, type PanelLink } from "../bot-panel/panel-link";
 import type { SettingPopupId, SimplePageId } from "../bot-panel/page-registry";
 
 export type BotPage =
-  | "instructions" | "memory" | "model" | "apps" | "automations" | "computer" | "files" | "approvals" | "conversations" | "conversation"
+  | "instructions" | "memory" | "model" | "apps" | "automations" | "computer" | "files" | "approvals" | "conversations"
   | "more" | "skills" | "voice" | "vault" | "checks" | "connect";
 
 /** What one person may do with a bot: see it, chat with it, or change it; and whether they are an admin of the team. */
@@ -16,7 +16,7 @@ export const botReach = (bot: Pick<Bot, "yourAccess">, admin: boolean | null): B
 /** Who the server answers each page for. "admin": someone who may change the bot and is an admin of the team. */
 const FOR: Record<BotPage, BotReach["level"] | "admin"> = {
   files: "view", conversations: "view",
-  memory: "chat", model: "chat", conversation: "chat",
+  memory: "chat", model: "chat",
   instructions: "edit", automations: "edit", more: "edit", voice: "edit", vault: "edit", connect: "edit",
   apps: "admin", computer: "admin", approvals: "admin", skills: "admin", checks: "admin",
 };
@@ -33,7 +33,7 @@ const EDITOR_ROWS: BotPage[][] = [
   ["approvals", "conversations"],
   ["more"],
 ];
-const USER_ROWS: BotPage[][] = [["memory", "model", "files", "conversations", "conversation"]];
+const USER_ROWS: BotPage[][] = [["memory", "model", "files", "conversations"]];
 
 /** The rows of the column, in groups. A row whose page turns out to hold nothing leaves itself out. */
 export const homeRows = (reach: BotReach): BotPage[][] =>

@@ -23,6 +23,7 @@ export const AppsPage = lazyScreen("AppsPage", async () => (await import("./team
 export const TeamPage = lazyScreen("TeamPage", async () => (await import("./team/TeamPage")).TeamPage);
 export const WorkPanel = lazyScreen("WorkPanel", async () => (await import("./team/WorkPanel")).WorkPanel);
 export const ShareSheet = lazyScreen("ShareSheet", async () => (await import("./team/ShareSheet")).ShareSheet);
+export const ShareConversationSheet = lazyScreen("ShareConversationSheet", async () => (await import("./team/ShareConversationSheet")).ShareConversationSheet);
 export const CreateBotDialog = lazyScreen("CreateBotDialog", async () => (await import("./team/CreateBotDialog")).CreateBotDialog);
 export const CreateGroupDialog = lazyScreen("CreateGroupDialog", async () => (await import("./team/CreateGroupDialog")).CreateGroupDialog);
 export const SignOutConfirm = lazyScreen("SignOutConfirm", async () => (await import("./settings/SignOutConfirm")).SignOutConfirm);

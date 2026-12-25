@@ -12,6 +12,7 @@ import type { HeadAvatar } from "../ChatHeadPill";
 import { LiveCallChip } from "../LiveCallPill";
 import { useWatchScreen } from "../WatchScreenButton";
 import { ChatMenu } from "./ChatMenu";
+import { readersOf } from "./conversations";
 import { HEADER_BUTTON, ROUND_BUTTON } from "./look";
 import { TeamHeader } from "./TeamHeader";
 
@@ -60,5 +61,5 @@ export function TeamChatHeader({ bot, messages, own, avatar }: {
       <BotReach bot={bot} own={own} />
     </div>
   );
-  return <TeamHeader end={end}><ChatMenu key={bot.id} bot={bot} messages={messages} avatar={avatar} shared={!own && teamsBot(bot)} /></TeamHeader>;
+  return <TeamHeader end={end}><ChatMenu key={bot.id} bot={bot} messages={messages} avatar={avatar} readers={!own && teamsBot(bot) ? readersOf(bot.tasks?.find((task) => task.threadId === bot.threadId)) : null} /></TeamHeader>;
 }

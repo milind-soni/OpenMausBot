@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { AppState, Bot, InstanceInfo, Message } from "@/state/store";
 
 const viewer = vi.hoisted(() => ({ canWrite: true }));
+const api = vi.hoisted(() => vi.fn());
+vi.mock("@/state/api", async (original) => ({ ...await original<typeof import("@/state/api")>(), api }));
 vi.mock("../DesktopCapabilities", async (original) => ({
   ...await original<typeof import("../DesktopCapabilities")>(),
   useDesktopCapabilities: () => ({ capabilities: { dictation: { available: false }, host: { packaged: true, platform: "other" }, localComputer: { available: false } }, ready: true }),
@@ -22,6 +24,7 @@ const { BotEditorStore, initialState } = await import("@/state/store");
 const { setAdvancedMode } = await import("@/lib/interface-mode");
 const { setLocale } = await import("@/lib/i18n");
 const { setInboxHome } = await import("@/state/inbox");
+const { setTeamPeople } = await import("@/state/team-people");
 
 const instances = [{ instanceId: "test", driverKind: "codex", displayName: "Test", snapshot: { state: "available" }, capabilities: { agentsMcp: true } } as InstanceInfo];
 const says = (id: string, role: "user" | "bot", text: string, extra: Partial<Message> = {}): Message => ({ id, role, kind: "text", at: 1_000 + Number(id.slice(1)), text, ...extra });
@@ -34,8 +37,8 @@ const triage = (messages: Message[], extra: Partial<Bot> = {}, busy = false): Bo
 });
 
 let root: Root, host: HTMLDivElement;
-const draw = async (bot: Bot, teamLayout = true) => {
-  const state: AppState = { ...initialState, connected: true, selectedId: bot.id, bots: [bot], instances, config: { team: { id: "acme", name: "Acme" }, features: { teamLayout } } as AppState["config"] };
+const draw = async (bot: Bot, teamLayout = true, config: object = {}) => {
+  const state: AppState = { ...initialState, connected: true, selectedId: bot.id, bots: [bot], instances, config: { team: { id: "acme", name: "Acme" }, features: { teamLayout }, ...config } as AppState["config"] };
   const value = { state, dispatch: () => {}, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   await act(async () => { root.render(createElement(BotEditorStore, { value, children: createElement(ChatView, { bot }) })); });
 };
@@ -50,6 +53,7 @@ beforeEach(() => {
   setLocale("en");
   setAdvancedMode(false);
   viewer.canWrite = true;
+  api.mockReset().mockReturnValue(new Promise(() => {}));
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
 });
@@ -87,6 +91,16 @@ describe("a chat in the team layout", () => {
     expect(greeting()).toContain("Hi, I'm Prod triage.");
     await draw(triage([says("m1", "bot", "Hi, I'm new here."), says("m2", "user", "any alerts?", from("Ada"))]));
     expect(greeting()).toBeUndefined();
+  });
+  it("says under the hello that only this person reads it, on a bot others use too", async () => {
+    const blank = (task: object, everyone = "chat") => triage([], { access: { everyone, people: {} } as Bot["access"], tasks: triage([]).tasks!.map((one) => ({ ...one, ...task })) });
+    await draw(blank({ private: true }));
+    expect(q("[data-only-you]")?.textContent).toBe("Only you can see this conversation.");
+    for (const other of [blank({ sharedChat: true }), blank({ shared: true }), blank({ private: true }, "none")]) {
+      await draw(other);
+      expect(greeting()).toContain("Hi, I'm Prod triage.");
+      expect(q("[data-only-you]")).toBeNull();
+    }
   });
   it("waits for the conversation before it greets", async () => {
     await draw(triage([], { awaitingThreadSnapshot: true }));
@@ -153,6 +167,24 @@ describe("a chat in the team layout", () => {
     expect(greeting()).toBe("Hi, I'm Prod triage. I look after production.");
     expect(q('[data-look="composer"]')).toBeNull();
     expect(q('[data-testid="view-only-composer"]')!.className).toContain("rounded-[22px]");
+  });
+  it("puts a paused bot's state where the composer stands, with Resume for an admin alone", async () => {
+    const paused = (more: object) => draw(triage([says("m1", "bot", "Done.")]), true, { heldBots: ["triage"], pausedByPerson: { bots: ["triage"], departments: [], ...more } });
+    await paused({});
+    expect(q('[data-look="composer"]')).toBeNull();
+    expect(q("[data-bot-paused]")?.textContent).toBe("Prod triage is paused. An admin can resume it.");
+    const me = { email: "ada@acme.test", name: "Ada", role: "admin", you: true as const };
+    onTestFinished(() => setTeamPeople(null));
+    await act(async () => setTeamPeople({ people: [me], me, admin: true, needsYou: [] }));
+    expect(q("[data-bot-paused]")?.textContent).toBe("Prod triage is paused.Resume");
+    api.mockRejectedValueOnce(new Error("The server is restarting."));
+    await act(async () => q("[data-bot-paused] button")!.click());
+    expect(api).toHaveBeenCalledWith("/api/paused", expect.objectContaining({ body: JSON.stringify({ kind: "bot", id: "triage", paused: false }) }));
+    expect(q('[data-bot-paused] [role="alert"]')?.textContent).toBe("The server is restarting.");
+    await paused({ all: true });
+    expect(q("[data-bot-paused] button")?.textContent).toBe("Resume");
+    await draw(triage([says("m1", "bot", "Done.")]));
+    expect(q('[data-look="composer"]')).not.toBeNull();
   });
   it("is not there in Advanced or with the layout off", async () => {
     await draw(triage([]), false);

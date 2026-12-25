@@ -23,6 +23,9 @@ export const COLUMN_ROW = "flex min-h-11 w-full min-w-0 items-center gap-3 round
 export const PAGE_COLUMN = "mx-auto w-full max-w-[640px] px-4";
 export const GROUP_LABEL = "px-[9px] text-[13px] leading-5 text-ink-secondary";
 
+/** A line where a chat's composer stands, for someone who can't write there now. */
+export const COMPOSER_LINE = "pointer-events-auto mx-4 mb-4 flex min-h-11 flex-wrap items-center gap-3 rounded-[22px] bg-raised py-1 ps-4 pe-1 text-[15px] leading-5 text-ink-secondary";
+
 /** A text field, and the label over it. */
 export const FIELD = "h-9 w-full rounded-lg border border-ink/10 bg-app px-2.5 text-[15px] leading-5 text-ink placeholder:text-ink-tertiary focus:border-ink/30 focus:outline-none touch:h-11";
 export const FIELD_LABEL = "ps-2 text-[13px] leading-5 text-ink-secondary";

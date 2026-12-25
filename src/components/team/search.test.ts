@@ -31,16 +31,18 @@ describe("finding by name", () => {
     expect(names("ada", { people })).toEqual([]);
   });
 
-  it("finds the person's own conversations by title, not a colleague's, the shared chat, a routine's or an untitled one", () => {
+  it("finds by title the person's own conversations and the ones others shared, not a colleague's, the shared chat, a routine's or an untitled one", () => {
     const tasks = [
       { threadId: "t-main", title: "Shared chat", createdAt: 1, sharedChat: true },
       { threadId: "own", title: "Rollback plan", createdAt: 3, private: true },
-      { threadId: "team", title: "Rollback for everyone", createdAt: 2 },
+      { threadId: "theirs", title: "Rollback of Bob's", createdAt: 2 },
+      { threadId: "given", title: "Rollback for everyone", createdAt: 9, shared: true },
       { threadId: "run", title: "Rollback report", createdAt: 5, private: true, routineRunId: "r" },
       { threadId: "blank", title: "New thread", createdAt: 6, private: true },
     ] as Bot["tasks"];
     const bots = [bot("t", "Triage", { threadId: "t-main", mainThreadId: "t-main", tasks })];
-    expect(names("roll", { bots })).toEqual(["conversation:Rollback plan"]);
+    expect(names("roll", { bots })).toEqual(["conversation:Rollback for everyone", "conversation:Rollback plan"]);
+    expect(searchable({ bots, groups: [], people: [], pages: [], viewer: null })[0]).toMatchObject({ kind: "bot", at: 6 });
     expect(names("new", { bots })).toEqual([]);
   });
 

@@ -27,7 +27,7 @@ describe("the rows of the column", () => {
   });
 
   it("are a few for someone who may only chat, and only what the bot made and said for someone who may only look", () => {
-    expect(homeRows(CHAT)).toEqual([["memory", "model", "files", "conversations", "conversation"]]);
+    expect(homeRows(CHAT)).toEqual([["memory", "model", "files", "conversations"]]);
     expect(homeRows(VIEW)).toEqual([["files", "conversations"]]);
     expect(moreRows(CHAT)).toEqual([]);
   });

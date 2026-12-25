@@ -75,11 +75,12 @@ export function Row({ face, name, line, unread = false, attention = false, selec
 
 const botIntro = (bot: Bot) => bot.title.trim() || bot.description.trim();
 
-export const BotRow = memo(function BotRow({ bot, chat, needsYou, instances, selected, compact, actions }: {
+export const BotRow = memo(function BotRow({ bot, chat, needsYou, paused, instances, selected, compact, actions }: {
   bot: Bot;
   chat: RowChat;
   /** What waits for the person, in a few words, on their own MausBot's row. */
   needsYou?: string;
+  paused: boolean;
   instances: InstanceInfo[];
   selected: boolean;
   compact: boolean;
@@ -92,6 +93,7 @@ export const BotRow = memo(function BotRow({ bot, chat, needsYou, instances, sel
   const said = () => (lastPreviewable(visible)?.helperIntro ? t("teamHome.hiAnyone", { bot: bot.name }) : lastLine(bot, visible, instances, false));
   const line = needsYou ? needsYou
     : chat.waiting ? (onHand ? waitingPreview(visible) : t("sidebar.preview.waiting"))
+      : paused ? t("pause.badge")
       : chat.working ? t("sidebar.preview.working")
         : (onHand && said()) || (chat.shared ? t("teamList.sharedNews") : botIntro(bot));
   return <Row data-sidebar-bot-row={bot.id} data-look="sidebar-bot" compact={compact} selected={selected} name={bot.name} line={line}

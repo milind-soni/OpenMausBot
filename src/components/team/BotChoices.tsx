@@ -14,6 +14,11 @@ import { FIELD, ROW_NAME } from "./look";
 export const groupableBots = (bots: readonly Bot[]): Bot[] =>
   bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id) && !bot.defaultBot?.person && bot.yourAccess !== "view");
 
+/** The mark at the end of a row that can be picked. */
+export const RoundCheck = ({ checked }: { checked: boolean }) => (
+  <span aria-hidden="true" className={cn("flex size-5 shrink-0 items-center justify-center rounded-full", checked ? "bg-ink text-app" : "border-[1.5px] border-ink/20")}>{checked && <Check size={14} strokeWidth={2.5} />}</span>
+);
+
 /** Bots to pick from: a search field, and a row each with a round check. */
 export function BotChoices({ bots, picked, onToggle, search }: { bots: readonly Bot[]; picked: ReadonlySet<string>; onToggle: (id: string) => void; search?: Ref<HTMLInputElement> }) {
   const [query, setQuery] = useState("");
@@ -38,7 +43,7 @@ export function BotChoices({ bots, picked, onToggle, search }: { bots: readonly 
               className={cn(SHEET_ROW, "w-full rounded-xl pe-[9px] outline-none hover:bg-ink/[0.045] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus")}>
               <BotAvatar bot={bot} size={38} label="" animated={false} />
               <span dir="auto" className={cn(ROW_NAME, "flex-1")}>{bot.name}</span>
-              <span aria-hidden="true" className={cn("flex size-5 shrink-0 items-center justify-center rounded-full", chosen ? "bg-ink text-app" : "border-[1.5px] border-ink/20")}>{chosen && <Check size={14} strokeWidth={2.5} />}</span>
+              <RoundCheck checked={chosen} />
             </button>
           );
         })}
