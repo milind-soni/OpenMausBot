@@ -101,11 +101,21 @@ export function automationRunPreview(run: Pick<RoutineRunCardData, "routineName"
   return t(RUN_PREVIEW[run.status], { name: run.routineName });
 }
 
-/** `viewer`: whose list this is, so a teammate's line carries their name. */
+/** The newest thing said in a group in any of its conversations, with the speaker's first name before it. */
+function saidPreview(said: Group["said"], bots: readonly Bot[], viewer: string): string {
+  if (!said) return "";
+  const text = plainPreviewText(citationPreviewText(said.text)) || t("room.feed.attachment");
+  if (!said.botId && (said.id === viewer || !said.name)) return t("sidebar.preview.you", { text });
+  const name = said.botId ? bots.find((bot) => bot.id === said.botId)?.name ?? said.name ?? t("room.aBot") : said.name!.trim().split(/\s+/)[0]!;
+  return `${name}: ${text}`;
+}
+
+/** `viewer`: whose list this is on a team, where a group is one line of news. */
 export function groupPreview(group: Group, bots: Bot[], instances: InstanceInfo[], advanced: boolean, viewer: string | null = null): string {
   const working = roomWorkingPreview(group, (botId) => bots.find((b) => b.id === botId)?.name);
   if (working) return working;
   if (group.working) return t("sidebar.preview.teamWorking");
+  if (viewer !== null) return saidPreview(group.said, bots, viewer);
   const newest = lastPreviewable(group.messages);
   // An empty room says nothing under its name: a list of departments read "No messages yet" once per folder.
   if (!newest) return "";
@@ -124,6 +134,6 @@ export function groupPreview(group: Group, bots: Bot[], instances: InstanceInfo[
           ? optionCardPreview(last, last.from?.name ?? "", false, advanced)
           : botLineText(last);
   const readable = plainPreviewText(citationPreviewText(text));
-  if (last.role === "user") return viewer && last.sender?.name && last.sender.id !== viewer ? `${last.sender.name}: ${readable}` : t("sidebar.preview.you", { text: readable });
+  if (last.role === "user") return t("sidebar.preview.you", { text: readable });
   return last.from ? `${last.from.name}: ${readable}` : readable;
 }

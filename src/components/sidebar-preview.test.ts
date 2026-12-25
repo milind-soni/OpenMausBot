@@ -81,6 +81,16 @@ describe("sidebar previews", () => {
     expect(botPreview(bot, [bracketed, step("Read")], [], false)).toBe("Following up on a wait");
   });
 
+  it("shows a teammate's list the newest thing said in a group, by first name", () => {
+    const group = (said?: Group["said"]) => ({ id: "g", name: "Launch", memberIds: ["ada"], messages: [message({ role: "user", text: "Old line" })], said }) as unknown as Group;
+    const line = (said?: Group["said"]) => groupPreview(group(said), [bot], [], false, "p_bob");
+    expect(line({ text: "Dates are **fixed**", at: 1, id: "p_ann", name: "Ann Reyes" })).toBe("Ann: Dates are fixed");
+    expect(line({ text: "Thanks", at: 1, id: "p_bob", name: "Bob Chen" })).toBe("You: Thanks");
+    expect(line({ text: "Here is the plan", at: 1, botId: bot.id, name: "Old name" })).toBe(`${bot.name}: Here is the plan`);
+    expect(line({ text: "", at: 1, id: "p_ann", name: "Ann Reyes" })).toBe("Ann: An attachment");
+    expect(line()).toBe("");
+  });
+
   it("says nothing under a room nobody has written in", () => {
     expect(groupPreview({ id: "g", name: "Corporate", memberIds: ["ada"], messages: [] } as unknown as Group, [bot], [], false)).toBe("");
   });

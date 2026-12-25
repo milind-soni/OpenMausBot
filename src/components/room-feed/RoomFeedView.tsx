@@ -27,7 +27,7 @@ import { RoomFeedRow, type FeedRowActions, type FeedRowData } from "./RoomFeedRo
 import { feedRow, foldsAway, sameFeedBots } from "./feed-rows";
 import { useFeedWindow } from "./use-feed-window";
 import { useRoomThreads } from "./use-room-threads";
-import { useRoomWorkStatuses } from "./use-room-work";
+import { useRoomWork, useWorkStatuses } from "./use-room-work";
 import { useSpeakerViewer } from "@/lib/cloud-guest";
 import { useTeamShell } from "@/lib/team-shell";
 import { localDay } from "@/lib/transcript-derivations";
@@ -36,9 +36,11 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { DaySeparator } from "../DaySeparator";
 import { groupIntro } from "../team/group-intro";
 import { GroupNews } from "../team/GroupNews";
+import { untouchedChief } from "../team/list";
 import { GroupHeader } from "../team/PeopleHeader";
 import { feedLines, TeamFeedRow } from "../team/TeamFeedRow";
 import { TEAM_REST_PX } from "../team/TeamLine";
+import { workHolder } from "../team/work";
 
 /** How near the foot the feed counts as being read there, so a new thread keeps it at the foot. */
 const FOOT_PX = 48;
@@ -79,7 +81,7 @@ export function RoomFeedView({ group }: { group: Group }) {
   useEffect(() => {
     if (hasPinned === false) setPinnedOnly(false);
   }, [hasPinned]);
-  const work = useRoomWorkStatuses(group.id, bots);
+  const roomWork = useRoomWork(group.id), work = useWorkStatuses(roomWork, bots);
   const teamName = useStoreSelector((state) => state.config?.team?.name), team = teamName !== undefined;
   const actions = useMemo<FeedRowActions>(() => {
     const room = roomThreadRowActions(group.id, dispatch);
@@ -110,11 +112,14 @@ export function RoomFeedView({ group }: { group: Group }) {
   const rows = useMemo(() => {
     if (!threads) return null;
     const visible = showPinned ? threads.filter(({ task }) => task.pinned === true) : threads;
-    const listed = visible.map((thread) => feedRow(group, thread, bots, work.get(thread.task.threadId)));
+    const listed = visible.map((thread) => {
+      const row = feedRow(group, thread, bots, work.get(thread.task.threadId)), item = shell ? roomWork.byThread.get(row.threadId) : undefined;
+      return item ? { ...row, workFor: workHolder(item, { you: roomWork.you, bot: (id) => bots.find((bot) => bot.id === id)?.name }) } : row;
+    });
     if (showPinned || !pending || (pending.threadId && listed.some((row) => row.threadId === pending.threadId))) return listed;
     return [...listed, { threadId: pending.threadId ?? "", speaker: { person: {} }, text: pending.text, at: pending.at, replies: 0, lastReplyAt: null,
       repliers: [], mark: null, working: false, workingBotId: null } satisfies FeedRowData];
-  }, [threads, showPinned, pending, group, bots, work]);
+  }, [threads, showPinned, pending, group, bots, work, roomWork, shell]);
   const lines = useMemo(() => (shell && rows ? feedLines(rows, viewer, bots) : []), [shell, rows, viewer, bots]);
   const calmActions = useMemo(() => ({ onMarkUnread: actions.onMarkUnread, onDelete: (task: { threadId: string }) => setDeleting(task.threadId) }), [actions]);
   const feed = useMemo(() => rows && foldClosedRuns(rows, (row) => !shell && foldsAway(row, openThread), unfolded), [shell, rows, openThread, unfolded]);
@@ -203,7 +208,7 @@ export function RoomFeedView({ group }: { group: Group }) {
             {shell && failed ? (
               <p role="alert" className="px-3 text-[14px] leading-5 text-ink-tertiary">{t("room.feed.notLoaded")} <button type="button" className="rounded-md text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus" onClick={retry}>{t("common.tryAgain")}</button></p>
             ) : shell && rows ? (rows.length === 0
-              ? <p data-group-intro="" className="px-3 text-[14px] leading-5 text-ink-tertiary">{groupIntro(group, members, teamName ?? "")}</p>
+              ? <p data-group-intro="" className="px-3 text-[14px] leading-5 text-ink-tertiary">{groupIntro(group, members.filter((bot) => !untouchedChief(bot) || (group.defaultResponder.kind === "member" && group.defaultResponder.botId === bot.id)), teamName ?? "")}</p>
               : <ol aria-label={t("room.aria", { name: groupDisplayName(group) })} className="flex flex-col gap-5">
                 {rows.slice(undrawn).map((row, at) => {
                   const { voice, opens, stamped, join } = lines[undrawn + at]!;
@@ -244,7 +249,7 @@ export function RoomFeedView({ group }: { group: Group }) {
           </div>
         </div>
         {hidden.dir && <JumpToLatestButton up={hidden.dir === "above"} label={t(hidden.dir === "above" ? (shell ? "room.feed.newAbove" : "room.feed.unreadAbove") : shell ? "room.feed.newBelow" : "room.feed.unreadBelow")}
-          onClick={hidden.jump} style={{ bottom: composerDock.height + (shell ? 8 : 0) }} />}
+          onClick={hidden.jump} className={shell ? "[[data-room-feed]:has(li_[role=menu])_&]:invisible" : undefined} style={{ bottom: composerDock.height + (shell ? 8 : 0) }} />}
         {shell && <GroupNews rows={rows} viewer={viewer} bots={bots} />}
         <div ref={composerDockRef} className="absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
           <FeedComposer group={group} members={members} onPending={waiting} onStarted={started} />

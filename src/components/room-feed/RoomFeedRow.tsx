@@ -54,6 +54,8 @@ export interface FeedRowData {
   owner?: RoomThreadOwner;
   /** Where its piece of work stands, when a bot split it off as one. */
   work?: WorkStatus | null;
+  /** Whom that work was given to. */
+  workFor?: string;
 }
 
 /** What a thread row's menu does, the same as the sidebar's room thread rows. */

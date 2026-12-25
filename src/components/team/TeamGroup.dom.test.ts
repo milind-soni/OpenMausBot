@@ -23,6 +23,9 @@ const { setAdvancedMode } = await import("@/lib/interface-mode");
 const { closeRoomPanel } = await import("@/lib/room-panel");
 const { setLocale } = await import("@/lib/i18n");
 const { setInboxHome } = await import("@/state/inbox");
+const { liveReplies, noteLiveReplyEvent, noteLiveReplyMessage, resetLiveReplies } = await import("@/state/live-reply");
+const { newestLine } = await import("./GroupNews");
+const { heldBy } = await import("./live-answer");
 const { setTeamPeople } = await import("@/state/team-people");
 
 const bot = (id: string, name: string, extra: Partial<Bot> = {}) => ({ id, threadId: `t_${id}`, name, title: "", description: "", color: "teal", notifications: true, unread: false, busy: false, messages: [], tasks: [], modelSelection: { instanceId: "test", model: "m" }, ...extra }) as unknown as Bot;
@@ -62,7 +65,7 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
 });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); closeRoomPanel(); setTeamPeople(null); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); closeRoomPanel(); setTeamPeople(null); resetLiveReplies(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("a group's one conversation", () => {
   it("puts everybody but the reader at the start, named once per run", async () => {
@@ -92,6 +95,11 @@ describe("a group's one conversation", () => {
     expect(q("[data-group-pill]")!.getAttribute("aria-expanded")).toBe("true");
     await chat({ name: "Everyone", defaultKind: "team" });
     expect(q("[data-group-pill]")!.textContent).toBe("Everyone in Acme");
+  });
+  it("leaves out what the server wrote in a person's place", async () => {
+    await chat({ messages: [{ ...says("1", "Give a clear result", { person: "x" }), sender: { name: "Handoff" } } as Message, says("2", "Done", { bot: "scout" })] });
+    expect(all("[data-chat-bubble]").map((one) => one.textContent)).toEqual(["Done"]);
+    expect(names()).toEqual(["Scout"]);
   });
   it("says one sentence while it is empty", async () => {
     await chat();
@@ -132,10 +140,46 @@ describe("a group's feed", () => {
     await act(async () => q("[data-feed-replies]")!.click());
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "openForkPanel", threadId: "a" }));
   });
-  it("reads an answer that was cut short as plain words", async () => {
+  it("leaves the count out where the feed shows the one reply whole", async () => {
+    const reply = { text: "Friday works", at: NOW, speaker: { botId: "scout" } };
+    await feed([summary("a", { replies: 1, lastReplyAt: NOW, latest: [reply] })]);
+    expect(q("[data-feed-answer]")!.textContent).toBe("Friday works");
+    expect(q("[data-feed-replies]")).toBeNull();
+    await feed([summary("a"), summary("b", { replies: 1, lastReplyAt: NOW, latest: [{ ...reply, attached: true }] })]);
+    await act(async () => { await new Promise((done) => setTimeout(done, 450)); });
+    expect(q("[data-feed-replies]")!.textContent, "a file came with it").toContain("1 reply");
+  });
+  it("draws an answer as it is written, and once when it is saved", async () => {
+    const tasks = (working: boolean) => ({ tasks: [{ threadId: "a", title: "a", createdAt: 1, working, busyBotId: working ? "scout" : null, updatedAt: working ? 1 : 2 }] as GroupTask[] });
+    await feed([summary("a")], tasks(true));
+    await act(async () => noteLiveReplyEvent({ type: "content.delta", streamKind: "assistant_text", eventId: "e1", threadId: "a", turnId: "t1", itemId: "i1", botId: "scout", delta: "Friday works " } as never));
+    expect(q("[data-feed-answer]")!.textContent).toContain("Friday");
+    expect(names()).toEqual(["Dan", "Scout"]);
+    await act(async () => noteLiveReplyMessage("a", { id: "m9", role: "bot", kind: "text", itemId: "i1" }));
+    await feed([summary("a", { replies: 1, lastReplyAt: NOW, latest: [{ id: "m9", text: "Friday works", at: NOW, speaker: { botId: "scout" } }] })], tasks(false));
+    await act(async () => { await new Promise((done) => setTimeout(done, 450)); });
+    expect(all("[data-feed-answer]").map((one) => one.textContent)).toEqual(["Friday works"]);
+    expect(liveReplies("a")).toEqual([]);
+  });
+  it("shows what a bot left in place of an answer, and where one waits before anyone spoke", async () => {
+    await feed([summary("a", { excuse: { speaker: { botId: "scout" }, at: NOW, tool: { name: "The limit is reached.", ok: false } } }),
+      summary("b", { first: null })], { tasks: [{ threadId: "a", title: "a", createdAt: 1 }, { threadId: "b", title: "b", createdAt: 1, activity: "waiting-on-you" }] as GroupTask[] });
+    expect(q("[data-feed-thread=a] [data-feed-answer]")!.textContent).toBe("The limit is reached.");
+    expect(q("[data-feed-thread=b]")!.textContent).toBe("Waiting for you…");
+    expect(q("[data-feed-thread=b] [data-chat-bubble]")).toBeNull();
+  });
+  it("says what arrives to a screen reader, not what was there", async () => {
+    await feed([summary("a")]);
+    expect(q("[data-group-news]")!.textContent).toBe("");
+    const tasks = ["a", "b"].map((threadId) => ({ threadId, title: threadId, createdAt: 1, updatedAt: 5 }) as GroupTask);
+    await feed([summary("a"), summary("b", { first: { text: "Lunch is at **one**", at: NOW + 5, speaker: { person: { id: "p_dan", name: "Dan" } } } })], { tasks });
+    await act(async () => { await new Promise((done) => setTimeout(done, 450)); });
+    expect(q("[data-group-news]")!.textContent).toBe("Dan: Lunch is at one");
+  });
+  it("reads a cut answer's start, and offers the rest", async () => {
     await feed([summary("a", { replies: 1, lastReplyAt: NOW, latest: [{ text: "See **the rep", clipped: true, at: NOW, speaker: { botId: "scout" } }] })]);
-    expect(q("[data-feed-answer] strong")).toBeNull();
     expect(q("[data-feed-answer]")!.textContent).toMatch(/…$/);
+    expect(q("[data-feed-replies]")!.textContent).toContain("1 reply");
   });
   it("says nothing under a message nobody answered", async () => {
     await feed([summary("a")]);
@@ -143,9 +187,12 @@ describe("a group's feed", () => {
     expect(host.textContent).not.toMatch(/thread/i);
   });
   it("marks what is new and what waits for the person", async () => {
-    const tasks = [{ threadId: "a", title: "a", createdAt: 1, unread: true }, { threadId: "spare", title: "", createdAt: 1 }] as GroupTask[];
-    await feed([summary("a", { replies: 1, lastReplyAt: NOW })], { tasks });
-    expect(q("[data-feed-mark=unread]")!.getAttribute("aria-label")).toBe("Unread");
+    const task = { threadId: "a", title: "a", createdAt: 1, unread: true } as GroupTask;
+    await feed([summary("a", { replies: 1, lastReplyAt: NOW, latest: [{ text: "Yes", at: NOW, speaker: { botId: "scout" } }] })], { tasks: [task] });
+    expect(q("[data-feed-mark=unread]")!.dataset.feedThread).toBe("a");
+    expect(q("[data-feed-replies]")).toBeNull();
+    await feed(summaries, { tasks: [{ ...task, manualUnread: true }] });
+    expect(q("[data-feed-replies] [role=img]")!.getAttribute("aria-label"), "marked by hand").toBe("Unread");
   });
   it("opens a long feed on its newest messages, each named as it stands in the whole", async () => {
     vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(9_000);
@@ -180,6 +227,11 @@ describe("a group's feed", () => {
   });
 });
 
+it("says nothing aloud for the reader's own line, and drops the streamed words a saved answer replaced", () => {
+  const row = { threadId: "a", speaker: { person: { id: "p_ada", name: "Ada" } }, text: "Hi", at: 5, replies: 0, lastReplyAt: null, repliers: [], mark: null, working: false, workingBotId: null } as const;
+  expect(newestLine([{ ...row, repliers: [] }], "p_ada", bots)).toEqual({ at: 5, said: null });
+  expect(heldBy([{ id: "m2" }], [{ key: "one", savedAs: "m1" }, { key: "two", savedAs: "m2" }, { key: "three" }])).toEqual(["one", "two"]);
+});
 it("knows the reader's own line by their key, and an unnamed one as theirs", () => {
   expect(feedVoice({ person: { id: "p_ada", name: "Ada" } }, "p_ada", bots)).toBe("own");
   expect(feedVoice({ person: {} }, "p_ada", bots)).toBe("own");

@@ -57,7 +57,7 @@ const placed = (voice: Voice, opens: boolean, line: ReactNode) => voice === "own
 
 export interface FeedLine { voice: Exclude<Voice, null>; opens: boolean; stamped: boolean; join: BubbleJoin }
 
-const hasReplies = (row: FeedRowData) => row.replies > 0 || row.working || row.mark === "waiting" || row.held === true || row.excuse !== undefined;
+const hasReplies = (row: FeedRowData) => row.replies > 0 || row.working || row.mark === "waiting" || row.held === true || row.excuse !== undefined || row.workFor !== undefined;
 
 /** Whether something in the row's thread is not in the feed itself: more than the one reply it draws, the rest of that
  * reply, or something that waits. */
@@ -124,6 +124,9 @@ export const TeamFeedRow = memo(function TeamFeedRow({ row, voice, opens, joinAb
   return (
     <li data-feed-thread={row.threadId} data-feed-mark={row.mark ?? undefined} aria-current={open ? "true" : undefined} className={cn("flex flex-col gap-3", hasReplies(row) && "mb-3 last:mb-0")}>
       {!row.unsaid && placed(voice, opens, first)}
+      {row.workFor && !row.unsaid && <p data-feed-work-for="" dir="auto" className={cn("-mt-2 px-3 text-[13px] leading-5 text-ink-tertiary", mine ? "self-end" : "ms-9 self-start")}>
+        {row.workFor === t("inbox.work.you") ? t("room.feed.workForYou") : t("room.feed.workFor", { name: row.workFor })}
+      </p>}
       {answer && placed(answer.voice, true, (
         <TeamLine mine={answer.voice === "own"} at={answer.at} className={cn("chat-text", answer.quiet && "text-ink-secondary")}
           actions={live ? null : <MessageActions side={answer.voice === "own" ? "user" : "bot"} time={formatTime(answer.at)}

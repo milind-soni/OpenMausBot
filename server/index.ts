@@ -3607,7 +3607,6 @@ function updateChannel(groupId: string, value: unknown): GroupRecord {
     patch.unread = body.unread;
   }
   if (body.memberIds !== undefined) {
-    if (existing.peopleOnly) throw Object.assign(new Error("Bots cannot join a people-only group."), { status: 400 });
     if (existing.dm) throw Object.assign(new Error("direct-message channels cannot change members"), { status: 400 });
     const roster = checkedMemberIds(body.memberIds);
     if (!roster.ok) throw Object.assign(new Error(roster.error.replace("channel", "room")), { status: 400 });
@@ -3629,7 +3628,8 @@ function updateChannel(groupId: string, value: unknown): GroupRecord {
     if (removedGoalLead) {
       throw Object.assign(new Error("pause or reassign this room's team-goal routine or scheduled message before removing its lead or responder"), { status: 409 });
     }
-    patch.memberIds = roster.memberIds;
+    if (existing.peopleOnly && roster.memberIds.some((id) => audienceOf(store.bot(id)!) !== "everyone")) throw Object.assign(new Error("Everyone reads this group, so only bots everyone can see can join it."), { status: 400 });
+    patch.memberIds = roster.memberIds; if (existing.peopleOnly) patch.peopleOnly = undefined;
   }
   if (body.defaultResponder !== undefined) {
     const memberIds = (patch.memberIds as string[] | undefined) ?? existing.memberIds;

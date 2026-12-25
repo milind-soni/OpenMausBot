@@ -14087,6 +14087,8 @@
   "room.feed.deleteTitle": "Delete this message?",
   "room.feed.deleteBody": "It and its replies will be gone for everyone here.",
   "room.feed.replies": "Replies",
+  "room.feed.workFor": "For {name}",
+  "room.feed.workForYou": "For you",
   "room.thread.panel": "Thread",
   "room.thread.close": "Close thread",
   "room.topics": "Topics",

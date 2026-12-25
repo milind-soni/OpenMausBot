@@ -14,7 +14,10 @@ vi.mock("@/state/api", async (original) => ({ ...(await original<typeof import("
 vi.mock("@/state/store-select", () => ({ useStoreDispatch: () => vi.fn(), useStoreSelector: (select: (value: typeof state) => unknown) => select(state) }));
 vi.mock("@/state/store-ref", () => ({ useStoreRef: () => ({ state: () => state }) }));
 vi.mock("./use-room-threads", () => ({ useRoomThreads: () => ({ threads: fixture.threads, failed: false, retry: () => {} }) }));
-vi.mock("./use-room-work", () => ({ useRoomWorkStatuses: () => new Map() }));
+vi.mock("./use-room-work", () => {
+  const none = new Map(), work = { groupId: null, byThread: none, you: null };
+  return { useRoomWork: () => work, useWorkStatuses: () => none };
+});
 vi.mock("./FeedComposer", () => ({ FeedComposer: () => null }));
 vi.mock("../RoomHeader", () => ({ RoomHeader: () => null }));
 vi.mock("../RoomBulletin", () => ({ RoomBulletin: () => null }));
