@@ -399,9 +399,13 @@ export type PathSubject =
   | { kind: "routine-run"; id: string }
   | { kind: "attachment"; name: string };
 
+/** Routes under `/api/bots/` that name no bot in their path: each checks the bots its body names itself. Whole paths, so
+ * nothing else under the same word goes unchecked. */
+const NO_BOT_IN_PATH: ReadonlySet<string> = new Set(["/api/bots/order", "/api/bots/access/bulk-apply", "/api/bots/access/bulk-undo"]);
+
 export function pathSubject(path: string): PathSubject | null {
   let m = /^\/api\/bots\/([\w-]+)(?:\/|$)/.exec(path);
-  if (m && m[1] !== "order") return { kind: "bot", id: m[1]! };
+  if (m && !NO_BOT_IN_PATH.has(path)) return { kind: "bot", id: m[1]! };
   m = /^\/api\/threads\/([\w-]+)(?:\/|$)/.exec(path);
   if (m) return { kind: "thread", id: m[1]! };
   m = /^\/api\/groups\/([\w-]+)(?:\/|$)/.exec(path);

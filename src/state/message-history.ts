@@ -3,6 +3,7 @@ import { latestWebPanels } from "@/lib/web-panel-preferences";
 import { placeUnreadDivider } from "@/lib/unread-divider";
 import { api } from "./api";
 import { MESSAGE_PAGE_SIZE } from "./first-snapshot";
+import { reconcileSnapshotQueues } from "./queue-receipts";
 import { visibleMessages } from "./snapshot-navigation";
 import type { Action, AppState, Message } from "./store";
 
@@ -12,25 +13,29 @@ type LoadOlderMessages = Extract<Action, { type: "loadOlderMessages" }>;
 type TrimHeldMessages = Extract<Action, { type: "trimHeldMessages" }>;
 type HeldOwner = { id: string; messages: Message[]; threadId: string; hasMore?: boolean; activeLeafId?: string | null; pinnedMessageId?: string };
 
+const rowsBefore = (page: Message[], id: string | undefined) => page.slice(0, Math.max(0, page.findIndex((message) => message.id === id)));
+
 export function reduceOlderMessages(state: AppState, action: OlderMessages): AppState {
   const { [action.threadId]: _done, ...loadingOlder } = state.loadingOlder;
   if ((state.transcriptGeneration[action.threadId] ?? 0) !== action.generation) return { ...state, loadingOlder };
   const prepend = <T extends HeldOwner>(owner: T): T => {
-    // A page asked for before rows that have since been let go would leave a gap: the reader pages again instead.
-    if (action.before !== undefined && owner.messages[0]?.id !== action.before) return owner;
-    const page = new Set(action.messages.map((message) => message.id));
+    const firstHeld = owner.messages[0]?.id;
+    const anotherPageLandedFirst = action.before !== undefined && firstHeld !== action.before;
+    const older = anotherPageLandedFirst ? rowsBefore(action.messages, firstHeld) : action.messages;
+    if (anotherPageLandedFirst && !older.length) return owner;
+    const page = new Set(older.map((message) => message.id));
     const held = new Set(owner.messages.filter((message) => page.has(message.id)).map((message) => message.id));
     return {
       ...owner,
-      messages: [...action.messages.filter((message) => !held.has(message.id)), ...owner.messages],
+      messages: [...older.filter((message) => !held.has(message.id)), ...owner.messages],
       hasMore: action.hasMore,
     };
   };
   const bots = state.bots.map((bot) => (bot.threadId === action.threadId ? prepend(bot) : bot));
   const groups = state.groups.map((group) => (group.threadId === action.threadId ? prepend(group) : group));
   const owner = [...bots, ...groups].find((candidate) => candidate.threadId === action.threadId);
-  const unreadDivider = placeUnreadDivider(state.unreadDivider, action.threadId, owner ? visibleMessages(owner) : [], action.hasMore);
-  return { ...state, loadingOlder, bots, groups, unreadDivider };
+  const unreadDivider = placeUnreadDivider(state.unreadDivider, action.threadId, owner ? visibleMessages(owner) : [], Boolean((owner ?? action).hasMore));
+  return reconcileSnapshotQueues({ ...state, loadingOlder, bots, groups, unreadDivider }, [action]);
 }
 
 /** Rows a conversation keeps once the reader has left it, and the most it keeps to put a reader's place back. */
@@ -109,6 +114,10 @@ export function olderThanHeld(state: AppState, action: Action): boolean {
   return !owner.messages.some((message) => message.id === action.message.id || message.id === parentId);
 }
 
+/** A short tail is filled up to one page, the page a snapshot sends for the open conversation: with more rows held, a
+ * reconnect that reads a new snapshot would drop the oldest ones and move the reader. */
+const olderPageSize = (owner: HeldOwner) => shortHeld(owner) ? MESSAGE_PAGE_SIZE - owner.messages.length : MESSAGE_PAGE_SIZE;
+
 export function loadOlderPage(action: LoadOlderMessages, current: AppState, inFlight: Set<string>,
   dispatch: (action: Action) => void, showError: (error: unknown) => void): void {
   if (inFlight.has(action.threadId)) return;
@@ -116,13 +125,13 @@ export function loadOlderPage(action: LoadOlderMessages, current: AppState, inFl
   const owner = [...current.bots, ...current.groups].find((candidate) => candidate.threadId === action.threadId);
   const before = owner?.messages[0]?.id;
   const generation = current.transcriptGeneration[action.threadId] ?? 0;
-  if (!before) {
+  if (!owner || !before) {
     inFlight.delete(action.threadId);
     dispatch({ type: "olderMessages", threadId: action.threadId, generation, messages: [], hasMore: false });
     return;
   }
   void api<{ messages: Message[]; hasMore?: boolean }>(
-    `/api/threads/${action.threadId}/messages?limit=${MESSAGE_PAGE_SIZE}&before=${encodeURIComponent(before)}`,
+    `/api/threads/${action.threadId}/messages?limit=${olderPageSize(owner)}&before=${encodeURIComponent(before)}`,
   ).finally(() => inFlight.delete(action.threadId)).then((page) => dispatch({
     type: "olderMessages", threadId: action.threadId, generation, before, messages: page.messages ?? [], hasMore: Boolean(page.hasMore),
   })).catch((error) => {
