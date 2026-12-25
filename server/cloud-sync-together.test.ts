@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -104,6 +104,35 @@ it("refuses a body that is malformed or past its bounds before any file lands", 
   mkdirSync(folder.cloudPath);
   expect(await sync.files(folder.id)).toEqual([]);
   expect(openUploads("bounds")).toEqual([]);
+});
+
+it("stops reading a body once it is past what a request may hold", async () => {
+  const { sync, folder } = service("endless");
+  const piece = Buffer.alloc(64 * 1024, 32);
+  let given = 0, stopped = false;
+  const endless = async function* () {
+    try { for (;;) { given += piece.length; yield piece; } } finally { stopped = true; }
+  };
+  await expect(sync.uploadTogether(folder.id, endless())).rejects.toMatchObject({ status: 413 });
+  expect(stopped).toBe(true);
+  expect(given).toBeLessThan(5 * TOGETHER_BYTES);
+});
+
+it.each([
+  { how: "sharing stops", status: 404, end: ({ sync, folder }: ReturnType<typeof service>) => sync.unregister(folder.id, false) },
+  { how: "the folder is removed", status: 410, end: ({ folder }: ReturnType<typeof service>) => rmSync(folder.cloudPath, { recursive: true }) },
+])("lands no further file once $how while the request is worked through", async ({ how, status, end }) => {
+  let begun = 0, ending: unknown;
+  const c = service(how, () => {
+    if (++begun === 2) ending = end(c);
+    return 9 * GB;
+  });
+  const answers = await together(c.sync, c.folder, ["a.md", "b.md", "c.md", "d.md"].map((path) => ({ path, text: path })));
+  await ending;
+  expect(answers[0]?.status).toBe(200);
+  expect(answers.slice(2).map((answer) => answer?.status)).toEqual([status, status]);
+  expect(begun).toBe(2);
+  expect(existsSync(c.folder.cloudPath) ? readdirSync(c.folder.cloudPath) : []).toEqual([]);
 });
 
 it("leaves a file the disk failed on to its own calls, which resume it, and lands the rest", async () => {
@@ -218,7 +247,7 @@ it("uses today's calls with a Cloud that does not offer it", async () => {
   expect(counted(c.calls)).toMatchObject({ "POST commit": 5, "POST uploads": 5 });
 });
 
-it("falls back to today's calls when the request itself is refused, not understood or timed out, trying it no more that pass", async () => {
+it("falls back to today's calls when the request itself is refused, not understood or timed out, trying it again only in the next pass", async () => {
   const c = await cloud();
   const refusals: Array<() => Promise<Response>> = [
     async () => new Response("too big for this proxy", { status: 413 }),
@@ -233,6 +262,10 @@ it("falls back to today's calls when the request itself is refused, not understo
     expect(c.calls.filter((call) => call === "POST together").length).toBeLessThanOrEqual(2);
     expect(c.calls.filter((call) => call === "POST commit")).toHaveLength(70);
   }
+  c.intercept(fetch);
+  for (let n = 0; n < 5; n++) c.write(`later/${n}.md`, `later file ${n}`);
+  expect(await c.pass()).toMatchObject({ status: "synced", done: 285, problem: null });
+  expect(counted(c.calls)).toEqual({ "GET files": 1, "GET sync": 1, "POST together": 1 });
 });
 
 it("a connection lost mid-request leaves nothing half written, and the next pass sends only what is missing", async () => {
