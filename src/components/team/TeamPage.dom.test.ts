@@ -77,11 +77,18 @@ const type = (selector: string, text: string) => act(async () => {
   field.dispatchEvent(new Event("input", { bubbles: true }));
 });
 const text = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].map((each) => each.textContent);
+const heir = ({ email }: typeof BOB) => `[data-team-heir="${email}"] input`;
 const writes = () => server.calls.filter((call) => call.method !== "GET");
+/** Where things stand in the window, from their upper to their lower edge. */
+const standing = (places: Record<string, readonly [number, number]>) => vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+  const [top, bottom] = Object.entries(places).find(([selector]) => this.matches(selector))?.[1] ?? [0, 0];
+  return new DOMRect(0, top, 0, bottom - top);
+});
+const moved = () => vi.mocked(Element.prototype.scrollBy).mock;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  Element.prototype.scrollIntoView = vi.fn();
+  Element.prototype.scrollBy = vi.fn();
   setLocale("en");
   Object.assign(server, { calls: [], refuse: null, answers: {
     "GET /api/usage": usage(),
@@ -100,6 +107,8 @@ afterEach(async () => {
   host.remove();
   setTeamPeople(null);
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 it("draws nothing for a member and asks the server for nothing", async () => {
@@ -111,22 +120,46 @@ it("draws nothing for a member and asks the server for nothing", async () => {
 
 it("lists the people with what they use and spent, and every bot of the team with who made it and who has it", async () => {
   await draw();
-  expect(text("[data-team-person]")).toEqual(["OOliveOwner", "AAda (you)Admin$86.40", "BBob4 bots$52.18", "CCara3 bots", "DDan2 bots"]);
+  expect(text("[data-team-person]")).toEqual(["AAda (you)Admin$86.40", "BBob4 bots$52.18", "OOliveOwner", "CCara3 bots", "DDan2 bots"]);
   expect([...document.querySelectorAll<HTMLElement>("[data-team-bot]")].map((row) => [row.dataset.teamBot, row.lastElementChild!.textContent])).toEqual([
     ["helpdesk", "Everyone"], ["inbox", "Not shared"], ["payroll", "2 people"], ["recruiting", "2 people"],
   ]);
   expect(one('[data-team-bot="inbox"]').textContent).toContain("Bob");
 });
 
-it("shows the people at once, and the rest whole when the amounts are here", async () => {
+const names = () => [...document.querySelectorAll<HTMLElement>("[data-team-person]")].map((row) => row.dataset.teamPerson!.split("@")[0]);
+
+it("draws the page whole once the amounts are here, and nobody changes places after that", async () => {
   let answer: (value: unknown) => void = () => {};
   server.answers["GET /api/usage"] = () => new Promise((resolve) => { answer = resolve; });
   await draw();
-  expect(text("[data-team-person]")).toHaveLength(5);
-  expect(document.querySelector('[data-team-part="spending"], [data-team-bot]')).toBeNull();
+  expect(document.querySelector("[data-team-person], [data-team-part]")).toBeNull();
   await act(async () => answer(usage()));
+  expect(names()).toEqual(["ada", "bob", "olive", "cara", "dan"]);
   expect(text("[data-team-alone]")).toEqual(["Bots on their own$15"]);
-  expect(document.querySelectorAll("[data-team-bot]")).toHaveLength(4);
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  await act(async () => answer({ ...usage(), groups: [{ key: `user:${DAN.email}`, label: DAN.email, costUsd: 400 }] }));
+  expect(names()).toEqual(["ada", "bob", "olive", "cara", "dan"]);
+  expect(one(`[data-team-person="${DAN.email}"]`).textContent).toContain("$400");
+});
+
+it("goes on without the amounts when they take too long or can't be read, and keeps the order it then has", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let answer: (value: unknown) => void = () => {};
+  server.answers["GET /api/usage"] = () => new Promise((resolve) => { answer = resolve; });
+  await draw();
+  await act(async () => vi.advanceTimersByTime(2_000));
+  expect(names()).toEqual(["olive", "ada", "bob", "cara", "dan"]);
+  expect(one("[data-team-pause]")).not.toBeNull();
+  await act(async () => answer(usage()));
+  expect(names()).toEqual(["olive", "ada", "bob", "cara", "dan"]);
+  expect(one(`[data-team-person="${BOB.email}"]`).textContent).toContain("$52.18");
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  server.answers["GET /api/usage"] = () => { throw new Error("offline"); };
+  await draw();
+  expect(names()).toEqual(["olive", "ada", "bob", "cara", "dan"]);
+  expect(one('[data-team-part="spending"] [role=alert]').textContent).toContain("Could not load what your team spent.");
 });
 
 it("changes one person's level on a bot and names nobody else", async () => {
@@ -149,6 +182,34 @@ it("says what a person has through everyone or a department, and offers no remov
   expect(one('[data-team-person-bot="inbox"]').querySelector("button")).toBeNull();
   await press(button("Helpdesk, Can use"));
   expect(choices()).toEqual(["chat", "edit"]);
+});
+
+const listed = () => [...document.querySelectorAll<HTMLElement>("[data-team-person-bot]")].map((row) => row.dataset.teamPersonBot);
+
+it("lists a person's own bots first, then those given to them by name, and folds the ones everyone has", async () => {
+  const all = ["alpha", "beta", "gamma", "delta", "epsilon", "omega"].map((id) => bot(id, ADA.email, { everyone: "chat", people: {} }));
+  const bots = [...all, bot("yard", ADA.email, { everyone: "none", people: { [BOB.email]: "view" } }), bot("zoo", BOB.email, { everyone: "none", people: {} })];
+  server.answers["PATCH /api/bots/yard/access"] = (change: BotAccessChange) => ({ bot: { ...bots[6], access: changedAccess({ everyone: "chat", people: { [BOB.email]: "view" } }, change) } });
+  await draw({}, bots);
+  await press(`[data-team-person="${BOB.email}"]`);
+  expect(listed()).toEqual(["zoo", "yard", "alpha", "beta", "delta"]);
+  expect(one("[data-team-person-sheet] [data-team-more]").textContent).toBe("3 more");
+  await press('[data-team-person-bot="yard"] button');
+  await press(item("remove")!);
+  expect(one('[data-team-person-bot="yard"]').textContent, "it is everyone's now").toContain("Everyone in Acme");
+  expect(listed(), "and stays where it was").toEqual(["zoo", "yard", "alpha", "beta", "delta"]);
+  const last = one('[data-team-person-bot="delta"] button:last-of-type');
+  await press("[data-team-person-sheet] [data-team-more]");
+  expect(listed()).toEqual(["zoo", "yard", "alpha", "beta", "delta", "epsilon", "gamma", "omega"]);
+  expect(document.activeElement!.closest("[data-team-person-bot]"), "the next Tab reaches the first new row").toBe(last.closest("[data-team-person-bot]"));
+});
+
+it("folds nothing for the sake of one row, and never a bot given by name", async () => {
+  const given = Array.from({ length: 7 }, (_, at) => bot(`g${at}`, ADA.email, { everyone: "none", people: { [BOB.email]: "chat" } }));
+  await draw({}, [...given, bot("helpdesk", ADA.email, { everyone: "chat", people: {} })]);
+  await press(`[data-team-person="${BOB.email}"]`);
+  expect(listed()).toHaveLength(8);
+  expect(document.querySelector("[data-team-person-sheet] [data-team-more]")).toBeNull();
 });
 
 it("names everyone only where the level comes from everyone, and opens that bot's sharing there", async () => {
@@ -192,11 +253,40 @@ it("hands a person's bots to the one chosen, all at once", async () => {
   await press("[data-team-person-hand]");
   expect((button("Hand over") as HTMLButtonElement).disabled).toBe(true);
   expect(document.querySelector(`[data-team-heir="${BOB.email}"]`)).toBeNull();
-  await press(`[data-team-heir="${DAN.email}"]`);
+  await press(heir(CARA));
+  server.refuse = new Error("offline");
   await press(button("Hand over"));
-  expect(writes()).toEqual([{ method: "PUT", path: "/api/team/reports-to", body: { botIds: ["inbox"], email: DAN.email } }]);
+  expect(one("[data-team-hand-over] [role=alert]").textContent).toContain("Try again");
+  server.refuse = null;
+  await press(heir(DAN));
+  expect(document.querySelector("[data-team-hand-over] [role=alert]"), "trying again would hand them to Cara").toBeNull();
+  await press(button("Hand over"));
+  expect(writes().at(-1)).toEqual({ method: "PUT", path: "/api/team/reports-to", body: { botIds: ["inbox"], email: DAN.email } });
   expect(one('[data-team-bot="inbox"]').textContent).toContain("Dan");
   expect(document.querySelector("[data-team-hand-over]")).toBeNull();
+});
+
+it("offers the people to hand over to as one choice for the keyboard", async () => {
+  await draw();
+  await press(`[data-team-person="${BOB.email}"]`);
+  await press("[data-team-person-hand]");
+  const radios = [...document.querySelectorAll<HTMLInputElement>("[data-team-hand-over] [role=radiogroup] input[type=radio]")];
+  expect(radios.map((radio) => radio.labels![0]!.dataset.teamHeir)).toEqual([OLIVE.email, ADA.email, CARA.email, DAN.email]);
+  expect(new Set(radios.map((radio) => radio.name)).size).toBe(1);
+  await press(heir(ADA));
+  expect(radios.map((radio) => radio.checked)).toEqual([false, true, false, false]);
+});
+
+it("tells two people with one name apart by their address, and nobody else", async () => {
+  const other = { ...DAN, email: "dan.o@acme.test" };
+  viewAs(ADA, [OLIVE, ADA, BOB, DAN, other]);
+  await draw({}, [bot("inbox", other.email, { everyone: "none", people: {} }), BOTS[0]!]);
+  expect(one(`[data-team-person="${DAN.email}"]`).textContent).toContain("1 bot · dan@acme.test");
+  expect(one('[data-team-bot="inbox"]').textContent).toContain("Dan · dan.o@acme.test");
+  expect(text("[data-team-page] [data-team-bot], [data-team-page] [data-team-person]").filter((row) => row!.includes("@"))).toHaveLength(3);
+  await press(`[data-team-person="${ADA.email}"]`);
+  await press("[data-team-person-hand]");
+  expect(text("[data-team-heir]")).toEqual(["OOlive", "BBob", "DDandan@acme.test", "DDandan.o@acme.test"]);
 });
 
 it("opens a chat with the person, and the website for what only it can do", async () => {
@@ -243,7 +333,9 @@ it("hides the switches from a server without them, and writes the one that was c
   expect(document.querySelector("[data-team-rules]")).toBeNull();
   await draw({ teamRules: { makeBots: "everyone", shareWithEveryone: "admins", connectApps: "everyone" } });
   expect(one("[data-team-rules]").getAttribute("aria-expanded")).toBe("false");
+  standing({ ".settings-scroll": [60, 800], "[data-team-rules] + div": [760, 892] });
   await press("[data-team-rules]");
+  expect(moved().calls, "just far enough for the last one").toEqual([[{ top: 108, behavior: "smooth" }]]);
   const on = () => [...document.querySelectorAll("[data-team-rule] [role=switch]")].map((each) => each.getAttribute("aria-checked"));
   expect(on()).toEqual(["true", "false", "true"]);
   await press('[data-team-rule="makeBots"] [role=switch]');
@@ -282,6 +374,19 @@ it("sets one monthly limit that stops everything, and keeps every other limit", 
   expect(document.querySelector("[data-team-limit-sheet]")).toBeNull();
 });
 
+it("says on the limit's own row that it is reached and when bots start again, and no more once it is raised", async () => {
+  const cap = (reached: boolean) => ({ scope: "server", period: "month", reached, resetsAt: Date.UTC(2027, 0, 1) });
+  server.answers["GET /api/usage"] = usage(caps({ monthlyUsd: 150 }, { stops: "everything", caps: [cap(true)] }));
+  server.answers["PATCH /api/usage/caps"] = caps({ monthlyUsd: 300 }, { stops: "everything", caps: [cap(false)] });
+  await draw();
+  expect(one("[data-team-spent]").textContent).toBe("This monthAbout $154");
+  expect(one("[data-team-limit]").textContent).toBe("LimitLimit reached. Bots start again on Jan 1.$150 a month");
+  await press("[data-team-limit]");
+  await type("[data-team-limit-sheet] input", "300");
+  await press(button("Save"));
+  expect(one("[data-team-limit]").textContent).toBe("LimitBots stop when it is reached.$300 a month");
+});
+
 it("keeps what was typed when the limit is not saved, and says why", async () => {
   await draw();
   await press("[data-team-limit]");
@@ -293,6 +398,12 @@ it("keeps what was typed when the limit is not saved, and says why", async () =>
   server.refuse = null;
   await press(button("Try again"));
   expect(writes().at(-1)!.body).toMatchObject({ server: { monthlyUsd: 200 }, stops: "everything" });
+  await press("[data-team-limit]");
+  await type("[data-team-limit-sheet] input", "250");
+  server.refuse = new Error("offline");
+  await press(button("Save"));
+  await type("[data-team-limit-sheet] input", "300");
+  expect(button("Try again"), "it would save the amount from before").toBeUndefined();
 });
 
 it("sends the limit alone when it is cleared, or when the server's own settings say what a limit stops", () => {
@@ -301,18 +412,25 @@ it("sends the limit alone when it is cleared, or when the server's own settings 
   expect(monthlyLimit({ env: { ...env, stops: true } }, 200)).toEqual({ server: { monthlyUsd: 200 } });
 });
 
-it("reads the history once it is opened", async () => {
-  server.answers["GET /api/admin-activity"] = { entries: [{ type: "admin", at: "2026-12-01T10:00:00Z", who: OLIVE.email, what: "bots", action: "bot.create", target: { kind: "bot", id: "inbox", name: "Inbox" } }] };
+it("reads the history once it is opened, and brings its lines into view when they are here", async () => {
+  let answer: (value: unknown) => void = () => {};
+  server.answers["GET /api/admin-activity"] = () => new Promise((resolve) => { answer = resolve; });
   await draw();
   expect(server.calls.some((call) => call.path === "/api/admin-activity")).toBe(false);
   await press("[data-team-history]");
+  expect(moved().calls).toEqual([]);
+  standing({ ".settings-scroll": [60, 800], "[data-team-history] + div": [760, 1500] });
+  await act(async () => answer({ entries: [{ type: "admin", at: "2026-12-01T10:00:00Z", who: OLIVE.email, what: "bots", action: "bot.create", target: { kind: "bot", id: "inbox", name: "Inbox" } }] }));
   expect(text("[data-team-history-line] span:first-child")).toEqual(["Olive made Inbox"]);
+  expect(moved().calls, "to the top, under the row that was pressed").toEqual([[{ top: 644, behavior: "smooth" }]]);
 });
 
-it("goes to the part a link asked for once its numbers are in", async () => {
+it("goes to the part a link asked for once its numbers are in, and moves nothing but the page's own box", async () => {
+  standing({ ".settings-scroll": [60, 800], '[data-team-part="spending"]': [636, 796] });
   await draw();
   await act(async () => openTeamPage(dispatch, "spending"));
-  expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts.map((part) => (part as HTMLElement).dataset.teamPart)).toEqual(["spending"]);
+  expect(moved().contexts).toEqual([one(".settings-scroll")]);
+  expect(moved().calls).toEqual([[{ top: 560 }]]);
 });
 
 it("shows an owner alone one person and no bots", async () => {

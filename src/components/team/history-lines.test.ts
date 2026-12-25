@@ -2,11 +2,12 @@ import { beforeEach, expect, it } from "vitest";
 
 import type { ActivityEntry } from "@/lib/activity";
 import { setLocale } from "@/lib/i18n";
+import type { Bot } from "@/state/store";
 import { historyLines } from "./history-lines";
 
 const person = (name: string, email: string) => ({ email, name, role: "member" });
 const PEOPLE = [person("Ada Reyes", "ada@acme.test"), person("Bob Chen", "bob@acme.test"), person("Eve Novak", "eve@acme.test")];
-const BOTS = [{ id: "p", name: "Payroll" }];
+const BOTS = [{ id: "p", name: "Payroll" }] as Bot[];
 const NOW = new Date("2026-12-26T09:00:00Z");
 const PAYROLL = { kind: "bot", id: "p", name: "Payroll" };
 type Fields = { action: string; [field: string]: unknown };
@@ -29,6 +30,15 @@ it("says who a bot was given to, at which level, and who lost it", () => {
 it("names who asked, whether they were let in or not", () => {
   expect(texts(access({ everyone: "none", people: {} }, { everyone: "none", people: { "bob@acme.test": "chat" } }, "access.allow"))).toEqual(["Ada Reyes let Bob Chen use Payroll"]);
   expect(texts(change({ action: "access.decline", target: PAYROLL, after: { asked: "eve@acme.test" } }))).toEqual(["Ada Reyes said no to Eve Novak, who asked for Payroll"]);
+});
+
+it("tells two people with one name apart by their address, on the team or gone from it", () => {
+  const twins = [...PEOPLE, person("Ada Reyes", "ada.r@acme.test")];
+  const lines = historyLines([
+    access({ everyone: "none", people: {} }, { everyone: "none", people: { "bob@acme.test": "chat", "ada.r@acme.test": "chat" } }),
+    change({ action: "bot.pause", target: PAYROLL, who: "bob.chen@acme.test" }),
+  ], twins, BOTS, NOW).map((line) => line.text);
+  expect(lines).toEqual(["Ada Reyes (ada@acme.test) let Bob Chen and Ada Reyes (ada.r@acme.test) use Payroll", "Bob Chen (bob.chen@acme.test) paused Payroll"]);
 });
 
 it("says the limit that was set, and nothing of how it is saved", () => {
@@ -58,6 +68,24 @@ it("says what a rule is now, in the words of its switch", () => {
   const rule = (action: string, after: object) => change({ action, target: { kind: "team-rule" }, changed: Object.keys(after), after });
   expect(texts(rule("rules.make-bots", { makeBots: "admins" }), rule("rules.connect-apps", { connectApps: "everyone" }), rule("rules.share-with-everyone", { shareWithEveryone: "admins" })))
     .toEqual(["Ada Reyes let only admins make bots", "Ada Reyes let members add new apps", "Ada Reyes let only admins share a bot with everyone"]);
+});
+
+it("says what was changed about a bot where it was one thing, and only that it changed where it was more", () => {
+  const update = (changed: string[], after: object = {}) => change({ action: "bot.update", target: PAYROLL, changed, before: {}, after });
+  expect(texts(update(["hidden"], { hidden: true }))).toEqual(["Ada Reyes archived Payroll"]);
+  expect([texts(update(["hidden"], { hidden: false })), texts(update(["hidden"], { hidden: null }))].flat()).toEqual(["Ada Reyes restored Payroll", "Ada Reyes restored Payroll"]);
+  expect(texts(update(["connectorScopes"]), update(["mcpServers"]), update(["composio", "connectorTools"]))).toEqual(["Ada Reyes changed the apps of Payroll"]);
+  expect(texts(update(["soul"]), update(["modelSelection"]), update(["approvalMode", "autoApprove"]))).toEqual(["Ada Reyes changed the instructions of Payroll", "Ada Reyes changed the model of Payroll", "Ada Reyes changed when Payroll asks first"]);
+  expect(texts(update(["soul", "hidden"], { hidden: true })), "not only archived").toEqual(["Ada Reyes changed Payroll"]);
+  expect(texts(update(["title"]))).toEqual(["Ada Reyes changed Payroll"]);
+  expect(texts(change({ action: "room.delete", target: { kind: "room", id: "r", name: "Partners" } }))).toEqual(["Ada Reyes deleted Partners"]);
+});
+
+it("leaves out the Chief nobody has used, until somebody does", () => {
+  const chief = (at: number) => ({ id: "c", name: "Seedling", chiefOfStaff: true, tasks: [{ threadId: "t", title: "", createdAt: 1, updatedAt: at }] }) as unknown as Bot;
+  const renamed = change({ action: "bot.update", target: { kind: "bot", id: "c", name: "Seedling" }, changed: ["name"], before: { name: "Momo" }, after: { name: "Seedling" } });
+  const lines = (bot: Bot) => historyLines([renamed], PEOPLE, [...BOTS, bot], NOW).map((line) => line.text);
+  expect([lines(chief(1)), lines(chief(9))]).toEqual([[], ["Ada Reyes renamed Momo to Seedling"]]);
 });
 
 it("leaves out what the app saves for itself, and says other settings one way", () => {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUpRight, Check, Plus } from "lucide-react";
+import { ArrowUpRight, Plus } from "lucide-react";
 
 import { atLeast, type BotAccessLevel, type GrantedLevel } from "../../../shared/bot-access";
 import { openExternalLink, teamAdminPage } from "@/lib/app-links";
@@ -14,26 +14,41 @@ import { choiceItem, FixedLevel, LEVEL, LevelMenu, SHEET_ROW } from "../bot-acce
 import { useBotSharing } from "../bot-access/use-bot-sharing";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
 import { PersonFace } from "../TeamOwner";
+import { RoundCheck } from "./BotChoices";
 import { BotFace } from "./BotFace";
 import { PAGE_SIDE, ROW_LINE, ROW_NAME } from "./look";
 import { Sheet } from "./Sheet";
-import { inOrder, ownedBy, reachOf, teamBots, type DepartmentMembers, type Reach } from "./team-page-data";
-import { FailedLine, failureOf, type Failure } from "./TeamPageRow";
+import { inOrder, ownedBy, reachOf, teamBots, twinAddress, type DepartmentMembers, type Reach } from "./team-page-data";
+import { FailedLine, failureOf, MoreRow, type Failure } from "./TeamPageRow";
 
+const FIRST = 5;
 const ACTION = `${SHEET_ROW} w-full rounded-xl pe-[9px] text-[15px] leading-5 text-ink outline-none hover:bg-ink/[0.045] focus-visible:outline-2 focus-visible:outline-focus`;
+
+const placeOf = ({ owner, level, inherited }: Reach) => (owner ? 0 : level === "none" || level !== inherited ? 1 : 2);
+
+/** Their own bots, then those given to them by name, then the ones others have too. A row keeps its place while the sheet
+ * is open, whatever is changed in it. */
+function useBotsOf(person: TeamPerson, bots: readonly Bot[], members: DepartmentMembers) {
+  const every = bots.map((bot) => ({ bot, reach: reachOf(bot, person.email, members) }));
+  const [places] = useState(() => new Map(every.map(({ bot, reach }) => [bot.id, placeOf(reach)])));
+  const place = ({ id }: Bot) => places.get(id) ?? 1;
+  const those = (used: boolean) => every.filter(({ reach }) => (reach.level !== "none") === used).map(({ bot }) => bot);
+  const has = those(true).sort((a, b) => place(a) - place(b));
+  return { has, theirs: has.filter((bot) => place(bot) < 2).length, addable: those(false) };
+}
 
 export function TeamPersonSheet({ person, team, onClose }: { person: TeamPerson; team: TeamPeople; onClose: () => void }) {
   const dispatch = useStoreDispatch();
   const place = useStoreSelector((state) => state.config?.team);
   const allBots = useStoreSelector((state) => state.bots), members = useStoreSelector((state) => state.departmentMeta.members);
   const [handing, setHanding] = useState(false);
+  const [open, setOpen] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const body = useRef<HTMLDivElement>(null);
-  const bots = teamBots(allBots), admin = person.role !== "member", you = person.email === team.me?.email;
-  const reached = bots.map((bot) => ({ bot, reach: reachOf(bot, person.email, members) }));
+  const admin = person.role !== "member", you = person.email === team.me?.email;
+  const { has, theirs, addable } = useBotsOf(person, admin ? [] : teamBots(allBots), members);
   const owned = ownedBy(allBots, person.email);
-  const shown = admin ? [] : [...reached.filter(({ reach }) => reach.owner), ...reached.filter(({ reach }) => !reach.owner && reach.level !== "none")];
-  const addable = admin ? [] : reached.filter(({ reach }) => reach.level === "none").map(({ bot }) => bot);
+  const room = Math.max(FIRST, theirs), shown = open || has.length <= room + 1 ? has : has.slice(0, room);
 
   // What had the focus may have left with its row.
   useEffect(() => { if (document.activeElement === document.body) body.current?.closest<HTMLElement>('[role="dialog"]')?.focus(); });
@@ -53,10 +68,11 @@ export function TeamPersonSheet({ person, team, onClose }: { person: TeamPerson;
         {admin && <p className="px-[9px] text-[15px] leading-[22px] text-ink-secondary">{t("teamHome.person.admin")}</p>}
         {!admin && (
           <ul aria-label={t("teamHome.bots")} className="flex flex-col">
-            {shown.map(({ bot }) => <PersonBot key={bot.id} bot={bot} person={person} members={members} teamName={place?.name ?? ""} onEveryone={() => { onClose(); openTeamSheet({ kind: "share", botId: bot.id }); }} />)}
+            {shown.map((bot) => <PersonBot key={bot.id} bot={bot} person={person} members={members} teamName={place?.name ?? ""} onEveryone={() => { onClose(); openTeamSheet({ kind: "share", botId: bot.id }); }} />)}
           </ul>
         )}
-        {!admin && !shown.length && <p className="px-[9px] pb-2 text-[14px] leading-5 text-ink-tertiary">{t("teamHome.person.noBots")}</p>}
+        {has.length > shown.length && <MoreRow count={has.length - shown.length} onPress={() => setOpen(true)} />}
+        {!admin && !has.length && <p className="px-[9px] pb-2 text-[14px] leading-5 text-ink-tertiary">{t("teamHome.person.noBots")}</p>}
         {addable.length > 0 && (
           <SidebarPopoverMenu ariaLabel={t("teamHome.person.add")} align="end" triggerClassName={cn(ACTION, "aria-expanded:bg-ink/[0.045]")}
             items={addable.map((bot) => ({ key: bot.id, label: bot.name, onSelect: () => add(bot) }))}
@@ -129,13 +145,20 @@ function HandOver({ person, bots, team, onBack, onClose }: { person: TeamPerson;
     <Sheet title={person.email === team.me?.email ? t("teamHome.person.handOverYours") : t("teamHome.handOver.title", { name: person.name })} onClose={onBack} action={{ label: t("teamHome.handOver.action"), onPress: give, disabled: !to || saving || !bots.length }} data={{ "data-team-hand-over": person.email }}>
       <p dir="auto" className={cn("mb-4 px-[9px] text-[14px] leading-5 text-ink-tertiary", PAGE_SIDE)}>{bots.map((bot) => bot.name).join(", ")}</p>
       <div role="radiogroup" aria-label={t("teamHome.handOver.to")} className="settings-scroll flex max-h-[min(360px,48vh)] flex-col overflow-y-auto overscroll-contain">
-        {inOrder(team.people).filter((one) => one.email !== person.email).map((one) => (
-          <button key={one.email} type="button" role="radio" aria-checked={to === one.email} data-team-heir={one.email} onClick={() => setTo(one.email)} className={cn(ACTION, to === one.email && "bg-ink/[0.045]")}>
-            <PersonFace person={one} size={36} />
-            <span className="min-w-0 flex-1 truncate">{one.name}</span>
-            {to === one.email && <Check size={16} aria-hidden="true" className="shrink-0" />}
-          </button>
-        ))}
+        {inOrder(team.people).filter((one) => one.email !== person.email).map((one) => {
+          const address = twinAddress(one, team.people);
+          return (
+            <label key={one.email} data-team-heir={one.email} className={cn(SHEET_ROW, "relative w-full cursor-pointer rounded-xl pe-[9px] hover:bg-ink/[0.045] has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-focus")}>
+              <input type="radio" name="team-heir" value={one.email} checked={to === one.email} onChange={() => { setFailure(null); setTo(one.email); }} className="sr-only scroll-my-6" />
+              <PersonFace person={one} size={36} />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span dir="auto" title={one.name} className={ROW_NAME}>{one.name}</span>
+                {address && <span className={ROW_LINE}>{address}</span>}
+              </span>
+              <RoundCheck checked={to === one.email} />
+            </label>
+          );
+        })}
       </div>
       <FailedLine failure={failure} className="mt-3" />
     </Sheet>

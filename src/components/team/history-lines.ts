@@ -7,7 +7,8 @@ import { appName, serverLabel } from "@/lib/team-apps";
 import { en, type LocaleKey } from "@/locales";
 import type { Bot } from "@/state/store";
 import type { TeamPerson } from "@/state/team-people";
-import { money } from "./team-page-data";
+import { untouchedChief } from "./list";
+import { money, twinAddress } from "./team-page-data";
 
 type AdminEntry = Extract<ActivityEntry, { type: "admin" }>;
 interface Names { person(who: string): string; bot(id: string): string | undefined }
@@ -24,6 +25,11 @@ const RULES: Record<string, Record<string, LocaleKey>> = {
   "rules.make-bots": { everyone: "teamHome.history.makeBots.members", admins: "teamHome.history.makeBots.admins" },
   "rules.share-with-everyone": { everyone: "teamHome.history.shareWithEveryone.members", admins: "teamHome.history.shareWithEveryone.admins" },
   "rules.connect-apps": { everyone: "teamHome.history.addApps.members", admins: "teamHome.history.addApps.admins" },
+};
+const ASKS = "teamHome.history.asks", APPS = "teamHome.history.botApps", MODEL = "teamHome.history.model";
+const BOT_PARTS: Record<string, LocaleKey> = {
+  approvalMode: ASKS, autoApprove: ASKS, alwaysAllow: ASKS, composio: APPS, connectorScopes: APPS, connectorTools: APPS, mcpServers: APPS,
+  modelSelection: MODEL, helperModel: MODEL, soul: "teamHome.history.instructions",
 };
 const LIMITS = [
   ["usageCaps.server.monthlyUsd", "teamHome.history.limitMonth", "teamHome.history.limitMonthOff"],
@@ -99,6 +105,12 @@ function accessLines(entry: AdminEntry, who: string, names: Names): string[] {
   return lines;
 }
 
+/** The one thing a change to a bot was about; nothing when it was about several, or about something without a line. */
+function botPart(changed: readonly string[], hidden: unknown): LocaleKey | undefined {
+  const parts = new Set(changed.map((field) => (field === "hidden" ? hidden === true ? "teamHome.history.archived" : "teamHome.history.restored" : BOT_PARTS[field])));
+  return parts.size === 1 ? [...parts][0] : undefined;
+}
+
 function limitLines({ changed = [], after = {} }: AdminEntry, who: string, names: Names): string[] {
   const lines = LIMITS.flatMap(([path, set, off]) => changed.includes(path) ? [typeof after[path] === "number" ? t(set, { who, amount: money(after[path]) }) : t(off, { who })] : []);
   const bots = new Set(changed.filter((path) => path.startsWith(BOT_LIMIT)).map((path) => path.slice(BOT_LIMIT.length).split(".")[0]!));
@@ -115,7 +127,8 @@ function said(entry: AdminEntry, older: readonly ActivityEntry[], names: Names):
   if (action === "access.update" || action === "access.allow") { const lines = accessLines(entry, who, names); if (lines.length) return lines; }
   if (action === "budget.update") { const lines = limitLines(entry, who, names); if (lines.length) return lines; }
   if (action === "bot.update" && typeof before.name === "string" && typeof after.name === "string") return [t("teamHome.history.renamed", { who, from: before.name, to: after.name })];
-  if (action === "bot.update" && changed.length && changed.every((path) => path === "approvalMode" || path === "autoApprove")) return [t("teamHome.history.asks", { who, name })];
+  const part = action === "bot.update" && botPart(changed, after.hidden);
+  if (part) return [t(part, { who, name })];
   if (action === "config.update" && changed.length) {
     if (changed.every((path) => BY_ITSELF.test(path))) return [];
     if (changed.every((path) => path === "everyBotRules")) return [t("teamHome.history.everyBot", { who })];
@@ -131,16 +144,22 @@ function said(entry: AdminEntry, older: readonly ActivityEntry[], names: Names):
 
 export interface HistoryLine { key: string; text: string; when: string }
 
-/** What people changed on the team, the newest first. The same change several times in a row is one line. */
-export function historyLines(entries: readonly ActivityEntry[], people: readonly TeamPerson[], bots: readonly Pick<Bot, "id" | "name">[], now = new Date()): HistoryLine[] {
+/** What people changed on the team, the newest first. The same change several times in a row is one line, and the Chief
+ * nobody has used has none: nobody can find that bot. */
+export function historyLines(entries: readonly ActivityEntry[], people: readonly TeamPerson[], bots: readonly Bot[], now = new Date()): HistoryLine[] {
+  const unused = new Set(bots.filter(untouchedChief).map(({ id }) => id));
   const known = new Map(people.map((person) => [person.email, person.name]));
   const names: Names = {
-    person: (who) => known.get(who) ?? (/^\S+@\S+$/.test(who) ? nameFromEmail(who) : whoLabel(who)),
+    person: (who) => {
+      if (!/^\S+@\S+$/.test(who)) return whoLabel(who);
+      const name = known.get(who) ?? nameFromEmail(who);
+      return twinAddress({ email: who, name }, people) ? `${name} (${who})` : name;
+    },
     bot: (id) => bots.find((bot) => bot.id === id)?.name,
   };
   const lines: HistoryLine[] = [];
   entries.forEach((entry, index) => {
-    if (entry.type !== "admin") return;
+    if (entry.type !== "admin" || (entry.target?.kind === "bot" && unused.has(entry.target.id ?? ""))) return;
     said(entry, entries.slice(index + 1), names).forEach((text, part) => {
       if (lines.at(-1)?.text !== text) lines.push({ key: `${entry.at}-${index}-${part}`, text, when: shortTime(new Date(entry.at), now) });
     });

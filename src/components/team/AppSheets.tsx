@@ -15,6 +15,8 @@ import { Switch } from "../SettingsPrimitives";
 import { BotFace } from "./BotFace";
 import { FIELD, FIELD_LABEL, ROW_NAME } from "./look";
 import { Sheet } from "./Sheet";
+import { teamBots } from "./team-page-data";
+import { FailedLine, failureOf, type Failure } from "./TeamPageRow";
 
 const NOTE = "text-pretty text-[14px] leading-5 text-ink-tertiary";
 
@@ -48,7 +50,7 @@ export type BotsTarget = { kind: "app"; id: string; label: string } | { kind: "m
 export function AppBotsSheet({ target, connected, servers, onClose }: { target: BotsTarget; connected: readonly string[]; servers: McpServerSummary[]; onClose: () => void }) {
   const dispatch = useStoreDispatch();
   const everyBot = useStoreSelector((state) => state.bots), instances = useStoreSelector((state) => state.instances);
-  const bots = target.kind === "app" ? botsForApps(everyBot, instances) : everyBot.filter((bot) => !bot.hidden && !bot.defaultBot?.person);
+  const bots = teamBots(target.kind === "app" ? botsForApps(everyBot, instances) : everyBot);
   const usable = servers.filter((server) => server.enabled);
   const uses = (bot: Bot) => (target.kind === "app" ? botAppScope(bot, target.id) !== null : !bot.mcpServers || bot.mcpServers.includes(target.id));
   const flip = (bot: Bot) => {
@@ -58,9 +60,9 @@ export function AppBotsSheet({ target, connected, servers, onClose }: { target: 
   return (
     <Sheet title={t("teamApps.bots.title", { app: target.label })} onClose={onClose} data={{ "data-app-bots": target.id }}>
       {bots.length ? (
-        <ul className="-mx-[9px] flex max-h-[min(378px,52vh)] flex-col overflow-y-auto overscroll-contain">
+        <ul className="settings-scroll flex max-h-[min(351px,52vh)] flex-col overflow-y-auto overscroll-contain">
           {bots.map((bot) => (
-            <li key={bot.id} className="flex h-[54px] shrink-0 items-center gap-3 px-[9px]">
+            <li key={bot.id} className="flex h-[54px] shrink-0 items-center gap-3 ps-[9px]">
               <BotFace bot={bot} animated={false} label="" />
               <span dir="auto" className={cn(ROW_NAME, "min-w-0 flex-1")} title={bot.name}>{bot.name}</span>
               <Switch small checked={uses(bot)} aria-label={t("botSettings.simple.appToggle", { name: bot.name, app: target.label })} onClick={() => flip(bot)} />
@@ -74,14 +76,16 @@ export function AppBotsSheet({ target, connected, servers, onClose }: { target: 
 
 export function RemoveAppSheet({ app, title, action, line, onConfirm, onClose }: { app: string; title: string; action: string; line: string; onConfirm: () => Promise<unknown>; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [failure, setFailure] = useState<Failure | null>(null);
   const confirm = () => {
     setBusy(true);
-    void onConfirm().then(onClose, (error: unknown) => { setBusy(false); setProblem(error instanceof Error ? error.message : String(error)); });
+    setFailure(null);
+    void onConfirm().then(onClose, (cause: unknown) => { setBusy(false); setFailure(failureOf(cause, t("teamApps.removeFailed"), confirm)); });
   };
   return (
     <Sheet title={title} onClose={onClose} data={{ "data-app-remove": app }} action={{ label: action, disabled: busy, onPress: confirm }}>
-      <p role={problem ? "alert" : undefined} className="text-pretty text-center text-[15px] leading-[22px] text-ink-secondary">{problem ?? line}</p>
+      <p className="text-pretty text-center text-[15px] leading-[22px] text-ink-secondary">{line}</p>
+      <FailedLine failure={failure} className="mt-3 text-center" />
     </Sheet>
   );
 }

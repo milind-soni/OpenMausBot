@@ -6,7 +6,7 @@ import { api } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
 import type { TeamPerson } from "@/state/team-people";
 import { historyLines } from "./history-lines";
-import { FailedLine, Folded, OpensRow } from "./TeamPageRow";
+import { FailedLine, Folded, Opened, OpensRow } from "./TeamPageRow";
 
 export function TeamHistory({ people }: { people: readonly TeamPerson[] }) {
   const bots = useStoreSelector((state) => state.bots);
@@ -26,7 +26,7 @@ export function TeamHistory({ people }: { people: readonly TeamPerson[] }) {
   return (
     <>
       <OpensRow name={t("teamHome.history")} data-team-history="" open={open} onPress={() => setOpen(!open)} />
-      {open && <div className="min-h-9">
+      {open && (lines || failed) && <Opened>
         {lines && <Folded all={lines} most={30} shown={24} flush>
           {(line) => (
             <div key={line.key} data-team-history-line="" className="flex items-baseline gap-3 px-[9px] py-1.5">
@@ -36,8 +36,8 @@ export function TeamHistory({ people }: { people: readonly TeamPerson[] }) {
           )}
         </Folded>}
         {lines?.length === 0 && <p className="px-[9px] text-[14px] leading-9 text-ink-tertiary">{t("teamHome.history.none")}</p>}
-        <FailedLine failure={failed && !entries ? { text: t("teamHome.history.failed"), again: () => setAsked((count) => count + 1) } : null} />
-      </div>}
+        <FailedLine failure={lines ? null : { text: t("teamHome.history.failed"), again: () => setAsked((count) => count + 1) }} className="py-2" />
+      </Opened>}
     </>
   );
 }

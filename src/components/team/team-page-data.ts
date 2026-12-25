@@ -25,6 +25,10 @@ const RANK: Record<string, number> = { owner: 0, admin: 1 };
 export const inOrder = (people: readonly TeamPerson[]): TeamPerson[] =>
   [...people].sort((a, b) => (RANK[a.role] ?? 2) - (RANK[b.role] ?? 2) || a.name.localeCompare(b.name));
 
+/** Someone's address where another person here has the same name: it tells the two apart. */
+export const twinAddress = ({ email, name }: Pick<TeamPerson, "email" | "name">, people: readonly TeamPerson[]): string | undefined =>
+  people.some((other) => other.email !== email && other.name === name) ? email : undefined;
+
 const departmentOf = (bot: Bot, members: DepartmentMembers) => members[bot.section?.trim() ?? ""] ?? [];
 
 export interface Reach {
@@ -79,6 +83,12 @@ export const spentBy = (usage: UsageByPerson | null, email: string): number | nu
   const usd = usage?.groups.find((group) => group.key === `user:${email}`)?.costUsd;
   return hasFiniteCost(usd) && usd > 0 ? usd : null;
 };
+
+/** Who spent most comes first, then everyone who spent nothing, as `inOrder` has them. */
+export function bySpending(people: readonly TeamPerson[], usage: UsageByPerson | null): TeamPerson[] {
+  const spent = new Map(people.map(({ email }) => [email, spentBy(usage, email) ?? 0]));
+  return inOrder(people).sort((a, b) => spent.get(b.email)! - spent.get(a.email)!);
+}
 
 /** This month in UTC, which is how the limit counts it. */
 export function thisMonth(now = new Date()): { from: string; to: string } {
