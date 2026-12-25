@@ -7,6 +7,7 @@ node apps/docs/scripts/studio/chrome.mjs         # headless Chrome that can reac
 apps/docs/scripts/studio/restart.sh              # the app with the story in it; run it again for a clean start
 node apps/docs/scripts/studio/shots.mjs          # every picture, light and dark; or name a few: shots.mjs inbox approval-card
 node apps/docs/scripts/studio/clips.mjs          # every clip, or name a few (needs ffmpeg)
+node apps/docs/scripts/studio/terminal.mjs       # every picture of the terminal, or name a few (needs vhs, no Chrome)
 kill -INT <pid from .omb-scratch/studio/handle.json>    # stop it
 ```
 

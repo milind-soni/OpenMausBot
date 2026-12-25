@@ -129,6 +129,47 @@ in to for the names, and offers none when that takes too long.
 Colours follow your terminal's own; `NO_COLOR=1` turns them off, and
 `TERM=dumb` turns the drawing off altogether.
 
+## Chat
+
+```sh
+openmausbot chat                      # where someone wrote last
+openmausbot chat Scout                # a bot or a room by name
+openmausbot chat --thread 9725008f    # one conversation
+```
+
+`chat` holds the whole window: your bots, rooms and conversations at the side,
+the open conversation with its live replies, and a box to write in. It needs a
+terminal, and it refuses inside a bot's shell, where the command would act as
+that bot.
+
+| Key | What it does |
+|---|---|
+| Enter | Send. While a bot works, the words go into the turn that runs, if its AI takes them. |
+| Tab | Answer what a bot asks; with words in the box, send them once the turn is over. |
+| Ctrl+J, Shift+Enter, Alt+Enter, `\` then Enter | A new line |
+| Ctrl+P, Ctrl+N | What you sent before; a queued line comes back into the box |
+| Esc | Back to the end of the conversation; twice stops the turn |
+| `/`, `@` | Commands and the bot's skills; your bots |
+| Ctrl+K, Alt+↑, Alt+↓ | Go to any conversation, or to the next one in the list |
+| Ctrl+T | A new conversation |
+| Ctrl+\ , Ctrl+O | Show or hide the list; show or fold the steps a bot took |
+| F1 | Every key |
+| Ctrl+C twice | Leave. The bots keep working. |
+
+**When a bot asks.** The request stands above the box, and keys reach it only
+after you press Tab, twice while the box holds words, so nothing you were typing
+can answer it. For an approval,
+`y` approves once and `n` declines. A yes counts only when all of the request
+was on the screen: scroll a long one to its end first. Hidden characters are
+written out (`\u202e`), and when the server kept only the beginning of what a
+tool is given, the card says so. A question takes a number, or your own words.
+A pasted text never answers anything.
+
+What the terminal cannot show whole is reviewed in the app, and the
+conversation says so: skills, automations, profile and model changes, MCP
+servers, sign-ins, and any kind of request this version does not know. The
+app's wider answers, such as "Always allow", are there too.
+
 ## Output and exit codes
 
 An output that is a pipe or a file gets the plain form below, and so does
