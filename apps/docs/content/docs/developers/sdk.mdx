@@ -43,6 +43,8 @@ openmausbot platform provision studio-help --tenant studio --name "Studio help" 
 npm install @mausbot/sdk
 ```
 
+The bot needs Claude, Codex or an AI you have an API key for. If the first command says **can’t take platform calls**, MausBot picked another one. Run `openmausbot models` to see yours and name it in the command, such as `--model openai/gpt-5`. If you have none yet, [add an AI key](/docs/self-hosting/sdk-setup#4-add-an-ai-key) first.
+
 ```js title="ask.mjs"
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
