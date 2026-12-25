@@ -46,4 +46,3 @@ export function createShareGithubAccess(deps: ShareGithubAccessDeps) {
     };
   };
 }
-export type ShareGithubAccess = ReturnType<typeof createShareGithubAccess>;

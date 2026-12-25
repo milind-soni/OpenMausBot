@@ -83,7 +83,9 @@ Downtime is nobody's budget: every window but the wait on the person restarts at
 
 A requester waiting on a cut turn hears what the restart did in its next turn (`restart: "teammates"`). Every reconciliation writes an event.
 
-What a cut turn did outward is the host's knowledge, read through the optional port `outward(a)` (§8): the labels of the outward actions the turn completed since it began (`"GMAIL_SEND_EMAIL"`, `"git push"`), from the thread's own activity rows, never from model text. The runtime asks once, at open, only for a running node with no children since its turn began. Absent, empty, or throwing ("not now") means nothing known, and the turn reruns once.
+When the watchdog confirms that an engine exited on the first direct assignment turn, the host can continue the same assignment once. This requires an empty activity record with no tool calls, replies, files, approval or child work. Silence alone does not qualify. The hand-off shows recovery until the engine reports progress or the assignment settles.
+
+What a cut turn did outward is the host's knowledge, read through the optional port `outward(a)` (§8): the labels of the outward actions the turn completed since it began (`"GMAIL_SEND_EMAIL"`, `"git push"`), from the thread's own activity rows, never from model text. The runtime asks once, at open, only for a running node with no children since its turn began. An absent port or an empty list allows one rerun. If reading the activity fails, a delegated assignment stops for review to avoid repeating an action. A root keeps its existing one-rerun policy.
 
 ## 6. Budgets and clocks
 

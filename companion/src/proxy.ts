@@ -20,6 +20,7 @@ import {
   isBrowserControlAccess,
   isCloudDesktopAccess,
   isMessageFileDownload,
+  isNativeConsentRoute,
 } from "./routes.ts";
 import { createJsonScrubber } from "./json-scrub.ts";
 import { acceptsGzip, gzipCandidate, sendTunnelJson, varyOnEncoding } from "./tunnel-gzip.ts";
@@ -31,6 +32,7 @@ export interface ProxyOptions {
   harnessPort: number;
   /** null: bootstrap is not ready yet; undefined: a plain Node harness. */
   mutationToken?: () => string | null;
+  speechPaired?: (id: string, route: E2EContext["route"]) => boolean;
   authenticate: (
     token: string | undefined,
   ) => { id?: string; cloudDesktopAccess: boolean; browserControlAccess: boolean; e2eAt?: number } | null;
@@ -446,7 +448,24 @@ export function createProxyHandler(options: ProxyOptions) {
     const device = options.authenticate(token);
     const e2e = e2eContextOf(req.socket);
     const webPeer = webSessionPeer(e2e, req);
-    if (webPeer) return forwardWebSession(webSessionTarget(req), webPeer, req, res);
+    const speech = isNativeConsentRoute(method, path);
+    if (webPeer) {
+      if (!speech) return forwardWebSession(webSessionTarget(req), webPeer, req, res);
+      const paired = () => e2e && options.speechPaired?.(webPeer, e2e.route);
+      if (!paired()) return sendJson(res, 401, { error: "pairing_ended" });
+      const forward = (body?: string) => {
+        if (res.destroyed) return;
+        const proof = options.mutationToken?.();
+        if (!proof) return sendJson(res, 403, { error: "paired desktop required" });
+        forwardWebSession({ ...webSessionTarget(req), speechProof: proof, speechBody: body }, webPeer, req, res);
+      };
+      if (method === "GET") return forward();
+      void readJson(req, 128 * 1024).then(body => {
+        if (!paired()) return sendJson(res, 401, { error: "pairing_ended" });
+        forward(JSON.stringify(body));
+      }, () => sendJson(res, 400, { error: "invalid speech" }));
+      return;
+    }
     if (!e2e && listener === "lan" && device?.e2eAt && path !== "/api/health") return sendJson(res, 426, UPDATE_APP);
     const e2eDenial = e2e ? e2eRefusal(e2e, method, path, device?.id) : null;
     if (e2eDenial) return sendJson(res, 401, { error: e2eDenial });
@@ -552,7 +571,10 @@ export function createProxyHandler(options: ProxyOptions) {
       readJson(req, 2 * 1024 * 1024).then(
         async (body) => {
           const fields = Object.keys(body), payload = JSON.stringify(body);
-          if (fields.length && fields.every(field => ["profile", "privacy", "features", "imageGen", "videoGen"].includes(field))) {
+          const memory = body.hindsight;
+          const switchOnly = memory && typeof memory === "object" && Object.keys(memory).length === 1 &&
+            "enabled" in memory && typeof memory.enabled === "boolean";
+          if (fields.length && fields.every(field => ["profile", "privacy", "features", "imageGen", "videoGen"].includes(field) || (field === "hindsight" && switchOnly))) {
             return handle(req, res, listener, payload);
           }
           if (Buffer.byteLength(payload) > 8 * 1024) return sendJson(res, 400, { error: "body too large" });
@@ -565,14 +587,17 @@ export function createProxyHandler(options: ProxyOptions) {
     }
 
     const mutationToken = device ? options.mutationToken?.() : undefined;
+    if (speech && (!mutationToken || !e2e || e2e.peer.kind !== "device" || e2e.peer.id !== device?.id)) {
+      return sendJson(res, 403, { error: "encrypted desktop pairing required" });
+    }
     if (device && options.mutationToken && !mutationToken) {
       return sendJson(res, 503, { error: "The desktop connection is starting. Please try again shortly." });
     }
-    const memo = method === "POST" && path === "/api/tts/voice-memo";
+    const recheckPairing = method === "POST" && (speech || path === "/api/tts/voice-memo");
     const headers = forwardHeaders(req, device?.id, mutationToken ?? undefined);
     if (settings !== undefined) headers["content-length"] = String(Buffer.byteLength(settings));
     // Without a fixed length the server cannot finish reading until pairing is rechecked.
-    if (memo) delete headers["content-length"];
+    if (recheckPairing) delete headers["content-length"];
     const upstream = httpRequest(
       {
         hostname: "127.0.0.1",
@@ -863,7 +888,7 @@ export function createProxyHandler(options: ProxyOptions) {
     });
     if (settings !== undefined) {
       upstream.end(settings);
-    } else if (memo) {
+    } else if (recheckPairing) {
       req.once("end", () => {
         if (!device || options.authenticate(token)?.id !== device.id) {
           upstream.destroy();

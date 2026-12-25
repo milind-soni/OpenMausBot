@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { skillCalls, skillCommandTurnText } from "../../shared/skill-command.ts";
 import { isSkillSwitchAction, type SkillRequestCardData, type SkillShareRecord } from "../../shared/skill-request.ts";
@@ -37,7 +37,7 @@ import { modelInvocableSkills } from "../skill-model-invocation.ts";
 import { enabledSkillFiles, listSkills, readSkillFile, resolveBotSkills, type SkillListing } from "../skills.ts";
 import { skillsSystemPrompt } from "../skills-index.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
-import { claudeUserSkillsEnabled, settingsTurnFields } from "../turn-settings.ts";
+import { claudeUserSkillsEnabled, codexUserSkillsEnabled, settingsTurnFields } from "../turn-settings.ts";
 import { typedWords } from "../typed-sends.ts";
 import {
   readWorkspaceSkillForBot, toggleWorkspaceSkillForBot, workspaceSkillListingsForBot, workspaceSkillsForBot, workspaceSkillsPrompt,
@@ -192,6 +192,15 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       ...importsFor(bot, assigned, instance).map((skill) => skill.file)])];
   };
 
+  /** The folders of the bot's enabled library skills: what turnSkillFiles offers, less its own and imported ones. */
+  const skillReadRoots = (bot: BotRecord): { skillReadRoots?: string[] } => {
+    if (!skillsLibraryEnabled(cfg)) return {};
+    const assigned = liveAssigned(bot), library = join(skillsLibraryRoot(), "skills");
+    const names = resolveBotSkills(liveBot(bot), assigned).filter((skill) => skill.enabled).map((skill) => skill.name);
+    const roots = [...enabledSkillFiles(liveBot(bot), names, assigned).values()].map(dirname).filter((folder) => dirname(folder) === library).sort();
+    return roots.length ? { skillReadRoots: roots } : {};
+  };
+
   const engineOf = (instance: TurnInstance | undefined): SkillTurnEngine | undefined => {
     if (!instance) return undefined;
     const saved = deps.engineConfig?.(instance.instanceId);
@@ -205,7 +214,10 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
    * engine already loads from the same folder. */
   const importsFor = (bot: BotRecord, assigned: readonly string[] | undefined, instance: TurnInstance | undefined): ImportedSkillView[] =>
     importedSkillsFor(bot.id, new Set(resolveBotSkills(liveBot(bot), assigned).map((skill) => skill.name)),
-      nativeSkillFolders(engineOf(instance), { claudeUserSkills: claudeUserSkillsEnabled(cfg) }));
+      nativeSkillFolders(engineOf(instance), {
+        claudeUserSkills: claudeUserSkillsEnabled(cfg),
+        codexUserSkills: codexUserSkillsEnabled(cfg),
+      }));
   /** The ones of those the turn's prompt lists and links into its task folder; it searches for the rest. */
   const listedImports = (bot: BotRecord, available: readonly ImportedSkillView[]) => listedImportedSkills(bot.id, available, aboutBot(bot));
 
@@ -224,7 +236,11 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   /** Outside a turn, what the bot's main conversation would load. */
   const nativesFor = (bot: BotRecord, threadId = bot.threadId, instance = deps.instanceOf?.(bot.modelSelection.instanceId), cwd?: string | null) => {
     const engine = engineOf(instance);
-    return engine ? nativeSkills(engine, { claudeUserSkills: claudeUserSkillsEnabled(cfg), cwd: cwd === undefined ? threadFolder(bot, threadId) : cwd }) : [];
+    return engine ? nativeSkills(engine, {
+      claudeUserSkills: claudeUserSkillsEnabled(cfg),
+      codexUserSkills: codexUserSkillsEnabled(cfg),
+      cwd: cwd === undefined ? threadFolder(bot, threadId) : cwd,
+    }) : [];
   };
 
   /** What the project a turn works in ships for any agent; none for an engine that cannot read files. `cwd` undefined:
@@ -447,7 +463,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     turnSettings(bot: BotRecord, threadId: string, instance: TurnInstance, restrictsMcp: boolean, cwd?: string) {
       return {
         ...settingsTurnFields(cfg, DATA_DIR, restrictsMcp, undefined, cwd),
-        ...(instance.driverKind === "antigravityAgent" ? { skillFiles: turnSkillFiles(bot, threadId, instance) } : {}),
+        ...(instance.driverKind === "antigravityAgent" ? { skillFiles: turnSkillFiles(bot, threadId, instance) } : skillReadRoots(bot)),
       };
     },
 

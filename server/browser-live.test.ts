@@ -677,13 +677,15 @@ describe("authenticated browser viewer relay", () => {
     expect(runtime.abandonHumanInput).not.toHaveBeenCalled();
   });
   it("closes the browser a view only watches once it sat unused, first telling the view it closed for good so it does not reconnect", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000);
     const heard: unknown[] = [];
     const closeBrowser = vi.fn(async () => { heard.push(...a.res.events("error")); a.socket.close(); return true; });
     runtime = new BrowserRuntime({ closeBrowser }); live = new BrowserLive({ runtime });
     const a = await open();
     const b = await open({ session: "profile-b" });
     expect(await runtime.closeIfIdle("profile-a", 10)).toBe(false);
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    vi.setSystemTime(1_010);
     expect(await runtime.closeIfIdle("profile-a", 10)).toBe(true);
     expect(closeBrowser).toHaveBeenCalledWith("profile-a", expect.objectContaining({ command: "/trusted/agent-browser" }));
     expect(heard).toEqual([{ retryable: false, asleep: true, message: expect.stringContaining("sat unused") }]);
@@ -865,6 +867,7 @@ describe("authenticated browser viewer relay", () => {
       await live.open({ botId: "bot-a", session: "mine", owner: "admin-a", isCurrent: () => true, res: res as unknown as ServerResponse,
         spec: { command: "/trusted/agent-browser", env: { AGENT_BROWSER_SESSION: "mine", AGENT_BROWSER_AUTO_CONNECT: "1" } } });
       expect(mine.url).not.toHaveBeenCalled();
+      res.destroy();
       const tools = devTools();
       live = new BrowserLive({ runtime, devTools: { url: tools.url, connect: tools.connect } });
       const a = await open(); const b = await open({ botId: "bot-b" });
@@ -1313,7 +1316,7 @@ describe("opening a view while the bot holds the browser", () => {
     await vi.advanceTimersByTimeAsync(2_000);
     await opening;
     expect(res.id).toBeTruthy();
-    expect(types(res).slice(0, 3)).toEqual(["waiting", "waiting", "ready"]);
+    expect(types(res).slice(0, 4)).toEqual(["heartbeat", "waiting", "waiting", "ready"]);
     expect(execute).toHaveBeenCalledTimes(3);
     expect(execute.mock.calls[0]?.[2]).toMatchObject({ timeout: 10_000, killSignal: "SIGKILL" });
   });
@@ -1412,13 +1415,30 @@ describe("opening a view while the bot holds the browser", () => {
     await vi.advanceTimersByTimeAsync(10_000);
   });
 
+  it("keeps a waiting stream alive until ready and stops on close", async () => {
+    vi.useFakeTimers();
+    execute.mockRejectedValue(busy());
+    const { res, opening } = start();
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect(res.events("heartbeat")).toHaveLength(3);
+    expect(res.events("control")).toHaveLength(0);
+    execute.mockResolvedValue(output(ready));
+    await vi.advanceTimersByTimeAsync(5_000);
+    await opening;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(res.events("heartbeat")).toHaveLength(4);
+    res.destroy();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(res.events("heartbeat")).toHaveLength(4);
+  });
+
   it("keeps waiting, and resets nothing, while a bot call still works in the browser", async () => {
     vi.useFakeTimers();
     execute.mockRejectedValueOnce(busy()).mockResolvedValue(output(ready));
     const { res, opening } = start();
     await vi.advanceTimersByTimeAsync(1_000);
     await opening;
-    expect(types(res).slice(0, 2)).toEqual(["waiting", "ready"]);
+    expect(types(res).slice(0, 3)).toEqual(["heartbeat", "waiting", "ready"]);
     expect(nativeClose).not.toHaveBeenCalled();
   });
 

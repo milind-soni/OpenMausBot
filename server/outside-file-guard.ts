@@ -20,6 +20,12 @@ const here = (): OutsideFilePlace => ({ home: resolvedHome(), platform: process.
 /** Names that hold keys or credentials wherever they sit. */
 const SECRET_NAME = /^(?:id_(?:rsa|ed25519|ecdsa|dsa)|credentials)|\.(?:pem|key|p12|pfx|p8|kdbx|kdb|ppk|jks|keystore|asc|gpg|env)$/i;
 
+/** True when the path's own name is a key or credential, wherever it sits. Unlike `outsideFileRefused` this says nothing
+ * about the folders above it, so a caller whose own root is a dot-folder (the app's data directory) can still use it. */
+export function secretNamed(path: string): boolean {
+  return SECRET_NAME.test(segments(path).at(-1) ?? "");
+}
+
 /** Browser profile folders under macOS's Application Support; each holds cookies, saved passwords and session tokens. */
 const MAC_BROWSERS = [
   "Google/Chrome", "Google/Chrome Beta", "Google/Chrome Canary", "Chromium", "BraveSoftware", "Microsoft Edge", "Firefox",
@@ -57,8 +63,7 @@ function secretStores({ home, platform, env }: OutsideFilePlace): string[] {
 export function outsideFileRefused(path: string, place: OutsideFilePlace = here()): boolean {
   const parts = segments(path);
   if (parts.some((part) => part.startsWith("."))) return true;
-  const name = parts.at(-1) ?? "";
-  if (SECRET_NAME.test(name)) return true;
+  if (secretNamed(path)) return true;
   const folds = place.platform === "darwin" || place.platform === "win32";
   // Chromium-family browsers on Windows keep every profile under a "User Data" folder.
   if (place.platform === "win32" && parts.some((part) => part.toLowerCase() === "user data")) return true;

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TraceGroup, TraceStep, TraceTool, TraceTurn } from "../../shared/usage-trace.ts";
 import { monthKey, type UsageRow } from "../usage-ledger.ts";
+import { HeldSecrets } from "../vault-store.ts";
 import { groupRuns, linkTurns, summarizeRoot, traceTurn } from "./build.ts";
 import { ledgerRows } from "./ledger.ts";
 import { createTraceService } from "./service.ts";
@@ -228,5 +229,25 @@ describe("trace service", () => {
     const title = page.roots[0]!.title;
     expect(title).not.toContain(password.slice(0, 40));
     expect(title.length).toBeLessThanOrEqual(140);
+  });
+
+  it("masks a held value the sample cuts even when a custom word overlaps the part that is shown", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-trace-title-word-"));
+    dirs.push(dataDir);
+    mkdirSync(join(dataDir, "usage"), { recursive: true });
+    appendFileSync(join(dataDir, "usage", `${monthKey(new Date(T0))}.jsonl`), JSON.stringify(timed("bot", "bot", "t1", 0, 5_000)) + "\n");
+    // The sample ends 40 characters into the password, and a custom word sits inside those 40.
+    const password = "AbCdEf0123456789".repeat(4);
+    const word = password.slice(8, 28);
+    const removeWord = new HeldSecrets({ version: 0, secretValuesFor: () => [], wordValuesFor: () => [word] }).attach();
+    try {
+      const service = createTraceService({
+        dataDir, recorder: { liveTurns: () => [] }, liveBot: () => null, now: () => T0 + 10_000,
+        messages: () => [{ id: "m1", role: "user", kind: "text", text: `Check ${" ".repeat(514)}${password}`, at: T0 - 100 }],
+        heldValues: () => [password],
+      });
+      const page = await service.list({ from: new Date(T0), to: new Date(T0 + 10_000) }, { offset: 0, limit: 10 }, () => true);
+      expect(page.roots[0]!.title).not.toContain(password.slice(0, 8));
+    } finally { removeWord(); }
   });
 });

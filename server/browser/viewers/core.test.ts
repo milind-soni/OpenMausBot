@@ -9,7 +9,7 @@ import type { DesktopDisplay } from "../desktop/displays.ts";
 import type { HoldLimits } from "../hold.ts";
 import { FakeBackend, FakeChrome, type FakeDocument } from "../testing/fake-chrome.ts";
 import { personUrl } from "../dispatch.ts";
-import { profileDir } from "../chrome/profile.ts";
+import { mergePreferences, profileDir } from "../chrome/profile.ts";
 import { ACK_PACE_MS, SETTLE_MS, type ViewerOutput } from "./core.ts";
 import { fillPage, MIN_WINDOW_WIDTH, requestedSize, UNATTACHED_VIEWPORT, viewportFor } from "./viewport.ts";
 
@@ -294,11 +294,33 @@ describe("a viewer's screencast", () => {
     expect(page().screencasts.size).toBe(1);
   });
 
+  it("sends a held-away viewer no more live frames, still acknowledging what its session already streamed", async () => {
+    const { watch, chrome, page } = await setup();
+    const held = await watch({ size: { width: 1400, height: 900 } });
+    const away = await watch({ owner: "other-person", size: { width: 1000, height: 700 } });
+    const awaySessionId = chrome().sent.filter((sent) => sent.method === "Page.startScreencast").at(-1)!.sessionId!;
+    await held.viewer.input({ type: "takeControl" });
+    await until(() => chrome().sentTo(page()), (sent) => sent.filter((each) => each.method === "Page.stopScreencast").length >= 2);
+    const framesBefore = away.outputs.filter((output) => output.type === "frame").length;
+    const acksBefore = chrome().sent.filter((sent) => sent.method === "Page.screencastFrameAck").length;
+    // Chromium may keep streaming frames the stop did not yet cover: put a cast back on the held-away session.
+    page().screencasts.set(awaySessionId, { params: {}, acked: 0, sent: 0 });
+    chrome().paint(page());
+    await sleep(50);
+    expect(away.outputs.filter((output) => output.type === "frame").length).toBe(framesBefore);
+    expect(chrome().sent.filter((sent) => sent.method === "Page.screencastFrameAck").length).toBeGreaterThan(acksBefore);
+    await held.viewer.input({ type: "releaseControl" });
+    await until(() => away.outputs.filter((output) => output.type === "frame").length, (seen) => seen > framesBefore);
+  });
+
   it("drops to half size at quality 50 while the person scrolls, then sends a sharp still once it settles", async () => {
     const { watch, chrome, page } = await setup();
     const { viewer, outputs } = await watch();
     await viewer.input({ type: "takeControl" });
     const stillsBefore = outputs.filter((output) => output.type === "frame" && output.still).length;
+    // watch() already started the screencast (and its first start sends an explicit stop while #casting is false):
+    // only the commands added by the scroll itself count for the tier-change assertions.
+    const sentBeforeScroll = chrome().sent.length;
     await viewer.input({ type: "wheel", x: 100, y: 100, deltaX: 0, deltaY: 300 });
     for (let i = 0; i < 4; i++) {
       chrome().paint(page());
@@ -306,6 +328,8 @@ describe("a viewer's screencast", () => {
     }
     const restarts = chrome().sent.filter((sent) => sent.method === "Page.startScreencast").map((sent) => sent.params);
     expect(restarts).toContainEqual(expect.objectContaining({ quality: 50, maxWidth: 1600, maxHeight: 1000 }));
+    // The tier change reconfigures the running screencast in place: no stop leaves a gap the person sees as a jerk.
+    expect(chrome().sent.slice(sentBeforeScroll).filter((sent) => sent.method === "Page.stopScreencast").length).toBe(0);
     await sleep(SETTLE_MS + 100);
     expect(chrome().sent.filter((sent) => sent.method === "Page.startScreencast").at(-1)?.params).toMatchObject({ quality: 70, maxWidth: 3200 });
     expect(outputs.filter((output) => output.type === "frame" && output.still).length).toBe(stillsBefore + 1);
@@ -344,7 +368,11 @@ describe("the Extensions menu", () => {
     mkdirSync(join(dir, "_locales", "en"), { recursive: true });
     writeFileSync(join(dir, "manifest.json"), JSON.stringify({ name: "__MSG_extName__", default_locale: "en", options_ui: { page: "options.html" } }));
     writeFileSync(join(dir, "_locales", "en", "messages.json"), JSON.stringify({ extName: { message: "Vault" } }));
+    registered(dataDir, key);
   };
+  /** Chrome's own record that it installed and enabled the extension, which the menu lists from. */
+  const registered = (dataDir: string, key: string, disableReasons: number[] = []) =>
+    mergePreferences(profileDir(dataDir, key), { extensions: { settings: { [ID]: { location: 1, path: `${ID}/1.0_0`, disable_reasons: disableReasons } } } });
   const navigations = (chrome: { sent: Array<{ method: string; params?: unknown }> }) =>
     chrome.sent.filter((sent) => sent.method === "Page.navigate").map((sent) => (sent.params as { url?: string }).url);
 
@@ -367,6 +395,66 @@ describe("the Extensions menu", () => {
     await holder.viewer.input({ type: "openExtension", id: ID });
     expect(navigations(chrome()).at(-1)).toBe(page);
     expect(navigations(chrome()).some((url) => url?.startsWith("chrome:"))).toBe(false);
+  });
+
+  it("pins an extension for the person holding the browser and opens its popup in a new tab from its icon", async () => {
+    const { watch, chrome, page, dataDir, target } = await setup();
+    const dir = join(profileDir(dataDir, target.key), "Default", "Extensions", ID, "1.0_0");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ name: "Vault", options_page: "options.html", action: { default_popup: "popup.html" } }));
+    registered(dataDir, target.key);
+    const popup = `chrome-extension://${ID}/popup.html`;
+    const latest = (outputs: ViewerOutput[]) => outputs.filter((output) => output.type === "extensions").at(-1);
+    const other = await watch({ owner: "phone-session" });
+    const holder = await watch();
+    await holder.viewer.input({ type: "takeControl" });
+    await other.viewer.input({ type: "pinExtension", id: ID, pinned: true });
+    await other.viewer.input({ type: "openExtension", id: ID, popup: true });
+    await holder.viewer.input({ type: "extensions" });
+    expect(latest(holder.outputs)).toMatchObject({ extensions: [{ id: ID, popup }] });
+    expect(latest(holder.outputs)).not.toMatchObject({ extensions: [{ pinned: true }] });
+    await holder.viewer.input({ type: "pinExtension", id: ID, pinned: true });
+    expect(latest(holder.outputs)).toMatchObject({ extensions: [{ id: ID, pinned: true }] });
+    const first = page();
+    await holder.viewer.input({ type: "openExtension", id: ID, popup: true });
+    expect(page()).not.toBe(first);
+    expect(navigations(chrome()).at(-1)).toBe(popup);
+    await holder.viewer.input({ type: "pinExtension", id: ID, pinned: false });
+    expect(latest(holder.outputs)).not.toMatchObject({ extensions: [{ pinned: true }] });
+  });
+
+  it("opens a pinned popup while the viewer is still attaching to a new tab", async () => {
+    const { watch, chrome, page, dataDir, target } = await setup();
+    const dir = join(profileDir(dataDir, target.key), "Default", "Extensions", ID, "1.0_0");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ name: "Vault", action: { default_popup: "popup.html" } }));
+    registered(dataDir, target.key);
+    const holder = await watch();
+    await holder.viewer.input({ type: "takeControl" });
+    chrome().delay = (method) => method === "Target.attachToTarget" ? 200 : 0;
+    await holder.viewer.input({ type: "tabNew" });
+    const switched = page();
+    await holder.viewer.input({ type: "openExtension", id: ID, popup: true });
+    expect(page()).not.toBe(switched);
+    expect(navigations(chrome()).at(-1)).toBe(`chrome-extension://${ID}/popup.html`);
+  });
+
+  it("neither lists, pins nor opens a folder Chrome does not run", async () => {
+    const { watch, chrome, dataDir, target } = await setup();
+    install(dataDir, target.key);
+    registered(dataDir, target.key, [1]);
+    const holder = await watch();
+    await holder.viewer.input({ type: "takeControl" });
+    await holder.viewer.input({ type: "extensions" });
+    expect(holder.outputs.filter((output) => output.type === "extensions").at(-1)).toEqual({ type: "extensions", extensions: [] });
+    await holder.viewer.input({ type: "pinExtension", id: ID, pinned: true });
+    await holder.viewer.input({ type: "openExtension", id: ID, popup: true });
+    await holder.viewer.input({ type: "openExtension", id: ID });
+    expect(navigations(chrome()).some((url) => url?.startsWith("chrome-extension:"))).toBe(false);
+    registered(dataDir, target.key);
+    await holder.viewer.input({ type: "extensions" });
+    expect(holder.outputs.filter((output) => output.type === "extensions").at(-1)).toMatchObject({ extensions: [{ id: ID }] });
+    expect(holder.outputs.filter((output) => output.type === "extensions").at(-1)).not.toMatchObject({ extensions: [{ pinned: true }] });
   });
 
   it("keeps extension and chrome:// pages closed to the bot", async () => {

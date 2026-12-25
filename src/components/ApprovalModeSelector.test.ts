@@ -60,29 +60,28 @@ describe("approval mode selector", () => {
     expect(approvalModeOptionsFor(kind, false).map((option) => option.mode)).toEqual(["ask", "auto", "full"]);
   });
 
-  it("offers Antigravity Auto as the explicit full-access grant, not native review", () => {
+  it("offers Antigravity all four levels with native Auto review and standard Full access labels", () => {
     const options = approvalModeOptionsFor("antigravityAgent");
     expect(options.map(({ mode, label }) => ({ mode, label }))).toEqual([
       { mode: "ask", label: "Ask for approval" },
       { mode: "edits", label: "Auto-accept edits" },
-      { mode: "full", label: "Auto (full access)" },
+      { mode: "auto", label: "Approve for me" },
+      { mode: "full", label: "Full access" },
     ]);
-    expect(options[2].chip).toBe("Auto");
-    expect(options[2].description).toContain("Automatically approve tool requests");
-    expect(approvalModeOptionsFor("antigravityAgent", false).map((option) => option.mode)).toEqual(["ask", "edits", "full"]);
+    expect(options[2].description).toContain("automatic review to approve routine actions");
+    expect(approvalModeOptionsFor("antigravityAgent", false).map((option) => option.mode)).toEqual(["ask", "edits", "auto", "full"]);
   });
 
-  it("shows the effective Antigravity mode without upgrading saved Auto settings", () => {
+  it("shows Antigravity saved modes directly, including native Auto and Full access", () => {
     const render = (mode: "ask" | "auto" | "full" | undefined, autoApprove = false, trustedModesAvailable = true) => renderToStaticMarkup(createElement(ApprovalModeSelector, {
       approvalMode: mode, autoApprove, trustedModesAvailable,
       providerName: "Antigravity", driverKind: "antigravityAgent", onSelect: () => {},
     }));
-    for (const html of [render("ask"), render("auto"), render(undefined, true)]) {
-      expect(html).toContain('aria-label="Ask for approval for Antigravity"');
-      expect(html).not.toContain('aria-label="Auto (full access)');
-    }
-    expect(render("full")).toContain('aria-label="Auto (full access) for Antigravity"');
-    expect(render("full", false, false)).toContain('aria-label="Auto (full access) for Antigravity"');
+    expect(render("ask")).toContain('aria-label="Ask for approval for Antigravity"');
+    expect(render("auto")).toContain('aria-label="Approve for me for Antigravity"');
+    expect(render(undefined, true)).toContain('aria-label="Approve for me for Antigravity"');
+    expect(render("full")).toContain('aria-label="Full access for Antigravity"');
+    expect(render("full", false, false)).toContain('aria-label="Full access for Antigravity"');
   });
 
   it("explains Auto fallbacks and offers Full, the default level, on every provider", () => {

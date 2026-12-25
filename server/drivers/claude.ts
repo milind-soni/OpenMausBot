@@ -11,18 +11,19 @@ import { writeFileAtomicIfChanged } from "../atomic.ts";
 import { augmentedPath, findCliCandidates } from "../env-path.ts"; import { BASH_MAX_TIMEOUT_MS } from "../system-prompt.ts";
 import { boxAudienceKey, describeSpawnFailure, killCliTree } from "../procs.ts"; import { stopEngineTree, stopEngineTrees } from "../engine-stop.ts";
 import { execCliProbe } from "../cli-probe-cache.ts"; import { cliToLaunch, cliVersionProbe } from "../cli-version-probe.ts";
-import { claudeSignIn, readClaudeAccount, readClaudePlanUsage, withClaudeAccountModels, type ClaudeAccountRead } from "./claude-sign-in.ts";
+import { claudeSignIn, readClaudeAccount, readClaudePlanUsage, withClaudeAccountModels, type ClaudeAccountRead } from "./claude-sign-in.ts"; import { CLAUDE_LOGIN_REFUSED, claudeRefusedLogin, claudeLogins, personalLogin } from "./claude-auth-status.ts";
 import { CLAUDE_SESSION_TITLE, ClaudeInput, claudeSpawner, loadClaudeSdk, runClaudeOnce, withoutCanUseToolShadowedWarning, type ClaudeChild, type ClaudeQuery, type ClaudeQueryOptions, type SDKUserMessage } from "./claude-sdk.ts";
 import { ASK_SERVER, ASK_TOOL, claudeAskServer, claudeAsks, claudeCanUseTool, type Ask, type ClaudeAsks } from "./claude-asks.ts";
 import { projectMcpServers } from "./claude-project-mcp.ts";
 import { botSettingsFor, folderSettingsEnv, withBotSettings } from "./claude-bot-settings.ts"; import { withoutSessionNaming } from "./claude-session-naming.ts"; import { claudeHookSettings, resolveClaudeConfigDir, withUserClaudeHooks } from "./claude-hooks.ts";
 import { claudeBilling, claudeCallUsage } from "./claude-billing.ts";
 import { claudeAuthFailure, claudeAuthRecovery, claudeOAuthExpired, readRefusalFrame, refusedSignedOut, type RefusalRead } from "./claude-auth-recovery.ts"; import { sumNativeTurnResults, type NativeTurnResult } from "./claude-turn-result.ts"; import { AWS_CREDENTIAL_ENV_KEYS, bedrockResultError, withBedrockCredentialError } from "./claude-bedrock-aws.ts";
-import { CLAUDE_MODEL_ID, STATIC_CLAUDE_MODELS, claudeModelExtras, currentEngineCatalog, endpointContextWindowsField, endpointModelCatalog, withCliVersionGate } from "./claude-model-extras.ts";
+import { knownContextWindow } from "../context-budget.ts";
+import { CLAUDE_MODEL_ID, STATIC_CLAUDE_MODELS, claudeModelExtras, isolatesClaudeAccount, autoCompactWindow, currentEngineCatalog, endpointContextWindowsField, endpointModelCatalog, withCliVersionGate } from "./claude-model-extras.ts";
 import { withLoopbackNoProxy } from "./own-mcp-http.ts"; import { claudeAgentsMount, claudeToolSearchOn, claudeToolSearchSetting } from "./claude-tool-search.ts"; import { claudeDisabledNativeSkillRules, unusableBuiltIns } from "./claude-unusable-tools.ts"; import { claudeNativeDenies, configureClaudeMcp } from "./claude-tool-scope.ts"; import { shellOff } from "./shell-off.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts"; import { ICLOUD_CALENDAR_READ_TOOL_NAMES } from "../../shared/icloud-calendar.ts";
 import { claudeElicitations } from "./claude-elicitation.ts"; import { claudePrestartTools, type ClaudePrestartTools } from "./claude-prestart.ts"; import { claudeStartup, withMcpClock } from "./claude-startup.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { liveContextBreakdown } from "./claude-context-usage.ts";
 import { claudeCostSnapshot, noteCostState, recordCostState, settleTurnCost, type ClaudeCostRun } from "./claude-cost-history.ts";
-export { claudeCostSnapshot, restoredCostBase, turnCostFromRunningTotal, type ClaudeCostSnapshot } from "./claude-cost-history.ts";
+export { claudeCostSnapshot, restoredCostBase, turnCostFromRunningTotal } from "./claude-cost-history.ts";
 import { classifyResumeFailure, mayReplay, rebuiltSessionNotice, recoveryPromptFor } from "../resume-recovery.ts"; import { CLAUDE_REPLAY_FLOOR, type ClaudeCliVersion, claudeCliSupports, claudeCliUpdate, parseClaudeCliVersion } from "./claude-cli-version.ts";
 
 import type {
@@ -58,7 +59,7 @@ import {
 } from "./local-inject.ts";
 import { appendNative } from "./native.ts";
 import type { KeepWarmContract } from "./claude-keepwarm.ts"; import { claudeForks } from "./claude-warm-summary.ts";
-import { BACKGROUND_CALL_TIMEOUT_MS, backgroundCallOptions, backgroundIsolated } from "./claude-background.ts"; import { CLAUDE_BUNDLED_SKILL_LISTING } from "./claude-bundled-skills.ts"; import { botBox } from "../bot-box/box.ts"; import { withEndpointFolder } from "./claude-endpoint-folder.ts";
+import { BACKGROUND_CALL_TIMEOUT_MS, backgroundCallOptions, backgroundIsolated, backgroundTextResult } from "./claude-background.ts"; import { openClaudeTextSession } from "./claude-text-session.ts"; import type { TextSession, TextSessionOptions } from "../contracts.ts"; import { CLAUDE_BUNDLED_SKILL_LISTING } from "./claude-bundled-skills.ts"; import { botBox } from "../bot-box/box.ts"; import { withEndpointFolder } from "./claude-endpoint-folder.ts";
 import { permissionLaunchCwd, shellRequest } from "./permission-command.ts"; import { readToolPaths } from "../own-file-reads.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts"; import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 import { isOwnScreenToolName, ownScreenMounts } from "../mcp-tool-images.ts"; import { claudeToolDraft } from "./tool-progress.ts"; import { redactSecretsInText } from "../../shared/redact.ts"; import { foldTranscriptImages, imageFoldTarget, transcriptImagesOver } from "./claude-transcript-images.ts"; import { claudeSubagentFrame, createClaudeSubagents, handleClaudeUserFrame } from "./claude-subagents.ts";
@@ -111,7 +112,7 @@ export function claudeEnvironment(
   const env: NodeJS.ProcessEnv = { BASH_MAX_TIMEOUT_MS: String(BASH_MAX_TIMEOUT_MS), ...source, PATH: augmentedPath(), NPM_CONFIG_LOGLEVEL: "error" };
   if (configDir?.trim()) env.CLAUDE_CONFIG_DIR = resolveClaudeConfigDir(configDir, env);
   else if (env.CLAUDE_CONFIG_DIR) env.CLAUDE_CONFIG_DIR = resolveClaudeConfigDir(undefined, env);
-  if (configDir?.trim() || endpoint || bedrock) {
+  if (isolatesClaudeAccount(configDir, endpoint, bedrock)) {
     for (const key of bedrock ? [...CLAUDE_ACCOUNT_ENV_KEYS, ...AWS_CREDENTIAL_ENV_KEYS] : CLAUDE_ACCOUNT_ENV_KEYS) {
       // Subscription OAuth always comes from this account's own login, never the parent's.
       if (key.startsWith("CLAUDE_CODE_OAUTH_") || key.endsWith("_FILE_DESCRIPTOR") || !Object.hasOwn(instanceEnvironment, key)) {
@@ -133,7 +134,7 @@ export function claudeEnvironment(
 
 /** Escape hatch: the bot inherits this machine's Claude Code setup (MCP servers, connectors,
  * skills, agents, hooks, personal CLAUDE.md). */
-function inheritsUserConfig(env: NodeJS.ProcessEnv): boolean {
+export function inheritsUserConfig(env: NodeJS.ProcessEnv): boolean {
   return env.OMB_CLAUDE_INHERIT_USER_CONFIG === "1";
 }
 
@@ -176,18 +177,7 @@ export function readClaudeAuthSettings(
   }
 }
 
-/** OMB_CLAUDE_AUTOCOMPACT: a token count, "auto" (the CLI's own window) or "off"; unset, 1M for the "Claude Opus 5.5 (1M)" pick
- * (also as a gateway names it, after a slash or provider dot) and the bare "Claude Sonnet 5.5 (1M)" pick, else 200K. The CLI rejects a window outside 100k-1M as an argument error, so a configured value is clamped. */
-export function autoCompactWindow(env: NodeJS.ProcessEnv, model?: string | null): string | null {
-  const raw = (env.OMB_CLAUDE_AUTOCOMPACT ?? "").trim().toLowerCase();
-  if (raw === "off") return null;
-  if (raw === "auto") return "auto";
-  const fallback = model && ONE_M_PICK.test(model.toLowerCase()) ? 1_000_000 : DEFAULT_AUTOCOMPACT_TOKENS, parsed = raw ? Number(raw) : fallback;
-  if (!Number.isFinite(parsed) || parsed <= 0) return String(fallback);
-  return String(Math.min(1_000_000, Math.max(100_000, Math.floor(parsed))));
-}
-
-const DEFAULT_AUTOCOMPACT_TOKENS = 200_000, ONE_M_PICK = /^claude-sonnet-5-5\[1m\]$|(?:^|[/.])claude-opus-5-5\[1m\]$/;
+export { autoCompactWindow } from "./claude-model-extras.ts";
 
 const withWhy = (refusal: string, why: string | undefined) => why ? `${refusal} ${why}` : refusal;
 
@@ -428,7 +418,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     if (inheritsUserConfig(catalogEnv)) {
       console.error(`claude (${instanceId}): OMB_CLAUDE_INHERIT_USER_CONFIG=1 — bots inherit this machine's Claude Code MCP servers, skills, hooks and CLAUDE.md on every turn; remove it unless a bot needs a user-scope server`);
     }
-    let cliVersion: ClaudeCliVersion | null = null, cliVersionChecked = false;
+    let cliVersion: ClaudeCliVersion | null = null, cliVersionChecked = false; const refusedLogin = claudeRefusedLogin(), ownLogin = !config.managed && !config.endpointModels && !config.requireApiKey, byHome = claudeLogins();
     let models = config.managedModels ? { default: config.managedModels[0], options: config.managedModels.map(id => ({ id, label: id })) }
       : endpointModelCatalog(config.endpointModels, config.endpointContextWindows) ?? currentEngineCatalog("claude");
     const orgBlocks = createOrgModelBlocks(() => engineHomes.everyHome(catalogEnv), (blocked) => { models = withOrgBlocks(models, blocked); });
@@ -719,8 +709,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // Without these every turn gets this machine's MCP servers, connectors, skills, hooks and CLAUDE.md (one desktop: 407 tools, ~10k tokens).
       const strictMcpConfig = isolated && !turn.mcpFromUserConfig && claudeCliSupports(turnCliVersion, "--strict-mcp-config");
       const additionalDirectories = isolated && turn.userSkillsDir && !shellOff(turn) ? [turn.userSkillsDir] : [];
-      const compactWindow = autoCompactWindow(turnEnvironment, injected.model);
-      const passedAutocompact = Boolean(compactWindow) && ownCli && cliHasAutocompact === true; if (compactWindow && passedAutocompact) extraArgs.autocompact = compactWindow;
       // A resumed session keeps the recorded system prompt unless the CLI renders it fresh, so every turn refreshes it.
       const refreshesRecordedPrompt = ownCli && cliVersionChecked && claudeCliSupports(cliVersion, "--system-prompt-snapshot");
       const knowsRecordedPrompt = refreshesRecordedPrompt && cliVersion !== null;
@@ -809,7 +797,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       allowed.push(`mcp__${ASK_SERVER}`, ...gateQueryTools(mcpServers));
       // A guest pre-allows only harness tools; anything else (the browser can open file:) asks.
       if (shellOff(turn)) allowed.splice(0, allowed.length, ...allowed.filter((name) => name === `mcp__${ASK_SERVER}` || name === "mcp__agents"));
-      const env = withEndpointFolder(environment(config.endpointModels ? undefined : turnModel), config, () => retryState.delete(threadId)); if (ownHttp) withLoopbackNoProxy(env); env.PATH = turnEnvironment.PATH; // launch the copy this turn checked, not one a newer PATH finds
+      const loginScope = engineHomes.scope(), turnLogin = loginScope ? byHome(loginScope) : refusedLogin; const env = withEndpointFolder(environment(config.endpointModels ? undefined : turnModel), config, () => retryState.delete(threadId)); if (ownHttp) withLoopbackNoProxy(env); env.PATH = turnEnvironment.PATH; // launch the copy this turn checked, not one a newer PATH finds
 
       const authSettings = isolated && !injected.injected
         ? readClaudeAuthSettings(env, input.environment) : {};
@@ -843,6 +831,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // Never for a guest: restricted mode leaves project settings out, and a hook is a command. The MCP output limit comes after, so one the bot set there is kept.
       const botSettings = shellOff(turn) ? {} : botSettingsFor(turn.botSettingsFile, cwd, env); limitUngatedOutput(env, mcpServers, botOwned, turn.integrations?.customResultBudgets, (botSettings.env as Record<string, unknown> | undefined)?.MAX_MCP_OUTPUT_TOKENS ?? (shellOff(turn) ? undefined : folderSettingsEnv(cwd, "MAX_MCP_OUTPUT_TOKENS", projectSettingsOnly)));
       const settings = withBotSettings(botSettings, own);
+      let endpoint = env.ANTHROPIC_BASE_URL || (settings.env as Record<string, string> | undefined)?.ANTHROPIC_BASE_URL;
+      if (injected.model?.toLowerCase() === "claude-opus-5-6" && !endpoint) {
+        if (!shellOff(turn)) endpoint = folderSettingsEnv(cwd, "ANTHROPIC_BASE_URL", projectSettingsOnly);
+        if (!isolated && !endpoint) endpoint = readClaudeAuthSettings(env).env?.ANTHROPIC_BASE_URL;
+      }
+      const compactWindow = autoCompactWindow({ ...env, ANTHROPIC_BASE_URL: endpoint }, injected.model);
+      const contextWindow = endpoint && !env.ANTHROPIC_BASE_URL && compactWindow !== autoCompactWindow(env, injected.model)
+        ? Math.min(Number(compactWindow), knownContextWindow(injected.model ?? undefined, models) ?? Infinity)
+        : undefined;
+      const passedAutocompact = Boolean(compactWindow) && ownCli && cliHasAutocompact === true; if (compactWindow && passedAutocompact) extraArgs.autocompact = compactWindow;
       const commandCwd = permissionLaunchCwd(cwd);
       const executable = launchCli ?? executableFor(turnEnvironment);
       // The query's options that the process is started with; callbacks, session and private files are added at launch.
@@ -869,6 +867,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         mcpServers,
         cwd,
         model: injected.model ?? null,
+        contextWindow,
         base: env.ANTHROPIC_BASE_URL ?? null,
         configDir: env.CLAUDE_CONFIG_DIR ?? null,
         hooks: Boolean(hooks), box: boxAudienceKey(cwd),
@@ -1110,7 +1109,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         }
         active.delete(threadId);
         session.turn = null;
-        retryState.delete(threadId);
+        retryState.delete(threadId); if (ownLogin && !injected.injected && claudeBilling(env, loginScope ? undefined : lastAuth.account).billing === "subscription") { if (stopReason === "auth_required") turnLogin.refuse(); else if (ok) turnLogin.renewed(); }
         // `claude update` cannot change code this child already loaded, and a signed-out child can keep holding the shared OAuth refresh lock: retire both before completing.
         if (stopReason === "update_required" || stopReason === "auth_required") closeSession(threadId, stopReason === "auth_required" ? "authentication required" : "update required");
         else if (session.teamToolsFailed || session.customMcpFailed) closeSession(threadId, session.teamToolsFailed ? "team tools did not connect" : "an MCP server did not connect");
@@ -1262,6 +1261,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                   ? { cachedInput: msg.usage.cache_read_input_tokens }
                   : {}),
                 // One assistant message is one model call; its prompt is fresh + cache-read + cache-write.
+                ...(contextWindow ? { contextWindow } : {}),
                 contextTokens: (msg.usage.input_tokens || 0) + (msg.usage.cache_read_input_tokens || 0) + (msg.usage.cache_creation_input_tokens || 0),
               });
             }
@@ -1599,8 +1599,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       return "steered";
     };
 
-    const signIn = claudeSignIn({ cli: config.cli, configDir: () => config.configDir ? resolveClaudeConfigDir(config.configDir, catalogEnv) : "", environment, onAuthenticated: async () => { await refreshModels(); } });
-    let lastAuth: ClaudeAccountRead = {};
+    const signIn = claudeSignIn({ cli: config.cli, configDir: () => config.configDir ? resolveClaudeConfigDir(config.configDir, catalogEnv) : "", environment, refused: (status, env) => refusedLogin.standsAfterTerminal(status, env, ownLogin), onAuthenticated: async () => { refusedLogin.renewed(); await refreshModels(); } });
+    const authentication = { ...signIn.calls, [personalLogin]: byHome }; let lastAuth: ClaudeAccountRead = {};
     let accountRead: Promise<ClaudeAccountRead> | null = null;
 
     const snapshot = async (): Promise<ProviderSnapshot> => {
@@ -1618,50 +1618,44 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const read: ClaudeAccountRead = config.requireApiKey ? { authenticated: true } : await (accountRead ??= readClaudeAccount({
         cli: cliToLaunch(config.cli, cliProbedAt), executable: cliProbedAt ?? config.cli, env, hardened: botBox.hardensServerReads(),
       }).finally(() => { accountRead = null; }));
-      const auth = read.authenticated === undefined ? lastAuth : (lastAuth = read);
+      const auth = read.authenticated === undefined ? lastAuth : (lastAuth = refusedLogin.stands(read, read.account?.signInEndsAt, env, ownLogin) ? { authenticated: false, reason: CLAUDE_LOGIN_REFUSED } : read);
       return { state: "available", version, ...auth, ...claudeBilling(env, auth.account), ...(update ? { update } : {}), ...(warning ? { warning } : {}) };
     };
 
-    /** One-shot call, prompt on its input (approval summaries can hold secrets), no tools or MCP servers. */
-    const generateReview = async (prompt: string, signal?: AbortSignal, onUsage?: TextGenerationOptions["onUsage"], timeoutMs?: number, named?: string, maxOutputTokens?: number): Promise<string> => {
+    const backgroundModel = (fallback: string) => config.managedModels?.[0] ?? config.endpointModels?.[0] ?? fallback;
+    const backgroundLaunch = async (model: string, session?: TextSessionOptions, maxOutputTokens?: number, effort?: TextGenerationOptions["effort"]) => {
       await ensureCliVersion(environment());
       if (config.requireApiKey && !input.environment.ANTHROPIC_API_KEY) throw new Error(NO_ANTHROPIC_KEY);
-      const model = named ?? config.managedModels?.[0] ?? config.endpointModels?.[0] ?? "claude-haiku-5-5";
-      const env: NodeJS.ProcessEnv = { ...environment(config.endpointModels ? undefined : model), ...(maxOutputTokens === undefined ? {} : { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(maxOutputTokens) }) };
-      // Runs in an empty temp folder so no project settings or files leak in.
-      const cwd = mkdtempSync(join(tmpdir(), "omb-claude-background-"));
+      const env: NodeJS.ProcessEnv = { ...environment(config.endpointModels ? undefined : model) };
+      if (maxOutputTokens !== undefined) env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(maxOutputTokens);
+      const options = backgroundCallOptions({
+        model, effort: session ? session.effort ?? null : effort, supports: (flag) => cliVersion !== null && claudeCliSupports(cliVersion, flag),
+        isolated: backgroundIsolated(inheritsUserConfig(env), botBox.hardensServerReads()),
+      });
+      const executable = executableFor(env), cli = cliToLaunch(config.cli, findCliCandidates(config.cli, env.PATH ?? "")[0]);
+      const cwd = mkdtempSync(join(tmpdir(), session ? "omb-claude-text-session-" : "omb-claude-background-"));
+      return {
+        cli, executable, spawn: { botWork: true },
+        options: { ...options, ...(session ? { systemPrompt: session.system } : {}), cwd, env },
+        dispose: () => { try { rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {} },
+      };
+    };
+
+    const generateReview = async (prompt: string, signal?: AbortSignal, onUsage?: TextGenerationOptions["onUsage"], timeoutMs?: number, named?: string, maxOutputTokens?: number, effort?: TextGenerationOptions["effort"]): Promise<string> => {
+      const model = named ?? backgroundModel("claude-haiku-5-5");
+      const { dispose, ...launch } = await backgroundLaunch(model, undefined, maxOutputTokens, effort);
       try {
-        const executable = executableFor(env);
         const ran = await runClaudeOnce({
-          cli: cliToLaunch(config.cli, findCliCandidates(config.cli, env.PATH ?? "")[0]), executable, prompt,
-          options: { ...backgroundCallOptions({ model, supports: (flag) => cliVersion !== null && claudeCliSupports(cliVersion, flag), isolated: backgroundIsolated(inheritsUserConfig(env), botBox.hardensServerReads()) }), cwd, env },
-          spawn: { botWork: true }, timeoutMs: timeoutMs ?? BACKGROUND_CALL_TIMEOUT_MS, signal, maxOutputBytes: 1_000_000,
+          ...launch, prompt, timeoutMs: timeoutMs ?? BACKGROUND_CALL_TIMEOUT_MS, signal, maxOutputBytes: 1_000_000,
           timedOut: "Claude review timed out", aborted: "Claude review aborted",
         });
         if (signal?.aborted) throw new Error("Claude review aborted");
-        const result = ran.result as { is_error?: unknown; result?: unknown; usage?: Record<string, unknown>; total_cost_usd?: unknown; modelUsage?: unknown } | null;
-        if (!result) throw new Error(ran.error === "output exceeded the limit" ? "Claude review output exceeded 1 MB" : ran.error === "Claude review timed out" || ran.error === "Claude review aborted" ? ran.error : ran.stderr.trim() || ran.error || `Claude review exited ${ran.code}`);
-        if (onUsage) {
-          const count = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-          const cachedInput = count(result.usage?.cache_read_input_tokens);
-          const inputs = [count(result.usage?.input_tokens), cachedInput, count(result.usage?.cache_creation_input_tokens)]
-            .filter((value): value is number => value !== undefined);
-          const usedModels = result.modelUsage && typeof result.modelUsage === "object" && !Array.isArray(result.modelUsage)
-            ? Object.keys(result.modelUsage) : [];
-          onUsage({
-            model: usedModels.length === 1 ? usedModels[0]! : usedModels.find(candidate => candidate === model || candidate.startsWith(`${model}-`)) ?? model,
-            input: inputs.length ? inputs.reduce((sum, value) => sum + value, 0) : undefined,
-            output: count(result.usage?.output_tokens),
-            cachedInput,
-            costUsd: count(result.total_cost_usd),
-          });
-        }
-        if (result.is_error === true) throw new Error(typeof result.result === "string" && result.result.trim() ? result.result : ran.stderr.trim() || "Claude text generation failed");
-        if (typeof result.result !== "string") throw new Error("Claude text generation returned no text");
-        return result.result.trim();
-      } finally {
-        try { rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
-      }
+        return backgroundTextResult(ran, model, onUsage);
+      } finally { dispose(); }
+    };
+    const openTextSession = (options: TextSessionOptions): TextSession => {
+      const model = options.model ?? models.default;
+      return openClaudeTextSession({ model, onUsage: options.onUsage, launch: () => backgroundLaunch(model, options) });
     };
 
     return {
@@ -1675,7 +1669,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       refreshModels,
       ...(startupModelRefresh ? { startupModelRefresh } : {}),
       snapshot,
-      ...signIn.calls,
+      ...authentication,
       forgetAuthentication: () => { lastAuth = {}; }, readPlanUsage: () => config.requireApiKey || config.managed || config.endpointModels ? Promise.resolve(null) : readClaudePlanUsage({ cli: config.cli, env: environment(), hardened: botBox.hardensServerReads() }),
       adapter: {
         provider: DRIVER_KIND,
@@ -1741,7 +1735,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           return () => listeners.delete(listener);
         },
       },
-      generateText: (prompt, options) => generateReview(prompt, options?.signal, options?.onUsage, options?.timeoutMs, options?.model, options?.maxOutputTokens),
+      generateText: (prompt, options) => generateReview(prompt, options?.signal, options?.onUsage, options?.timeoutMs, options?.model, options?.maxOutputTokens, options?.effort),
+      openTextSession,
       reviewPermission: generateReview,
       dispose: async () => {
         try {

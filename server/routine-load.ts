@@ -7,13 +7,14 @@ import { ROUTINE_CHECK_APPS, ROUTINE_CHECKS, type RoutineCheck, type RoutineChec
 import { isEffortLevel, type ModelSelection } from "../shared/wire.ts";
 import { isModelVariant } from "./contracts.ts";
 import { ROUTINE_PARTS, type PartPair, type RoutinePart } from "./package-parts.ts";
-import { loadAttachments, loadTimeoutMinutes } from "./routine-attachments.ts";
+import { loadCheckRunTimes } from "./routine-check-pacing.ts"; import { loadAttachments, loadMaxAiRunsPerDay, loadTimeoutMinutes } from "./routine-attachments.ts";
 import { routineComputer } from "./routine-computer.ts";
 import { cleanRoutineBots } from "./routine-lanes.ts";
 import { isRoutineHoldCause } from "./routine-holds.ts";
 import { routinePushLine } from "./routine-push-line.ts";
 import { MAX_DATE_MS } from "./routine-intervals.ts";
 import { loadSchedule } from "./routine-schedules.ts";
+import { clearScriptArgs, loadScriptArgs, spentScriptArgsLine } from "./routine-run-args.ts";
 import { savedResume, SCRIPT_USES_MAX } from "./routine-script.ts";
 import { loadSkips } from "./routine-skips.ts";
 import { loadWakeRetries } from "./routine-wake-retry.ts";
@@ -131,11 +132,15 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
     runOn: routine.runOn ?? "maus",
     useLentComputer: routine.useLentComputer === true ? true : undefined,
     timeoutMinutes: loadTimeoutMinutes(routine.timeoutMinutes),
+    maxAiRunsPerDay: loadMaxAiRunsPerDay(routine.maxAiRunsPerDay),
+    checkRunTimes: loadCheckRunTimes(routine.checkRunTimes, now),
     attachments: loadAttachments(routine.attachments),
     sourceThreadId: persistedSourceThreadId.parse(routine.sourceThreadId),
     resultsThreadId: persistedSourceThreadId.parse(routine.resultsThreadId),
     lastReportedThreadId: persistedSourceThreadId.parse(routine.lastReportedThreadId),
     overlap: routine.overlap === "queue" ? "queue" : undefined,
+    misfire: routine.misfire === "skip" || routine.misfire === "catch_up" ? routine.misfire : undefined,
+    catchUpMaxMinutes: routine.misfire !== "skip" && Number.isSafeInteger(routine.catchUpMaxMinutes) && routine.catchUpMaxMinutes! >= 5 && routine.catchUpMaxMinutes! <= 10_080 ? routine.catchUpMaxMinutes : undefined,
     runOnStartup: routine.runOnStartup === true ? true : undefined,
     pushLine: routinePushLine(routine.pushLine),
     modelSelection: target === "bot" ? loadModelSelection(routine.modelSelection) : undefined,
@@ -153,7 +158,7 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
   };
   delete loaded.failureStreak;
   delete loaded.noStartStreak;
-  return withCheckFields(withoutUndefined(loaded, ["botIds", "timeoutMinutes", "runOnStartup", "pushLine", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt", "heldFor", "computer", "useLentComputer", "script", "scriptRun"]));
+  return withCheckFields(withoutUndefined(loaded, ["botIds", "maxAiRunsPerDay", "timeoutMinutes", "misfire", "catchUpMaxMinutes", "runOnStartup", "pushLine", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt", "heldFor", "computer", "useLentComputer", "script", "scriptRun"]));
 }
 
 const SCRIPT_OUTCOMES = new Set<RoutineScriptRun["outcome"]>(["quiet", "sent", "held", "failed", "done"]);
@@ -180,7 +185,7 @@ function loadScriptRun(value: unknown): RoutineScriptRun | undefined {
   return { ...(run.resume ? { resume: run.resume } : {}), ...(run.state === undefined ? {} : { state: run.state }), runs: count(run.runs), failures: count(run.failures), outcome: run.outcome!, ...(typeof run.output === "string" ? { output: run.output } : {}), at };
 }
 
-export function loadRun(run: RoutineRun): RoutineRun {
+export function loadRun(run: RoutineRun, spent: RoutineRun[] = []): RoutineRun {
   const target = loadTarget(run.target);
   const loaded: RoutineRun = {
     ...run,
@@ -206,6 +211,9 @@ export function loadRun(run: RoutineRun): RoutineRun {
     wakeRetryUntil: instant(run.wakeRetryUntil),
   };
   if (loaded.event && loaded.eventStarted && loaded.status === "queued" && !loaded.checkKey) Object.assign(loaded, { status: "failed", finishedAt: Date.now(), error: "Event script was interrupted; its side effects may have happened. Inspect before sending a new event id." });
+  const args = loadScriptArgs(run);
+  if (args.scriptArgsProvided && loaded.status === "queued") { Object.assign(loaded, { status: "failed", finishedAt: Date.now(), error: spentScriptArgsLine(args.scriptArgsStarted === true) }); spent.push(loaded); }
+  clearScriptArgs(loaded);
   return withoutUndefined(loaded, ["laneId", "timeoutMinutes", "access", "deliver", "pushLine", "computer", "checkKey", "busyMs", "workedMs", "skipped", "wakeRetries", "wakeRetryUntil", "useLentComputer"]);
 }
 

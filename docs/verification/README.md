@@ -91,6 +91,7 @@ Use only mapped, tested commands:
 - [Channels](channels.md)
 - [Automatic thread titles](thread-titles.md)
 - [In-chat team coordination](room-coordination.md)
+- [Room meetings](room-meetings.md)
 - [Scheduled room messages](room-message-routines.md)
 - [Question cards: a teammate's question, in its chat and the person's inbox](question-cards.md)
 - [Chief authority over additional departments](team-access.md)

@@ -14,8 +14,8 @@ import type { SignInOutcome } from "../shared/sign-in-outcome.ts";
 
 export type { CloudBackend, EffortLevel, ModelSelection } from "../shared/wire.ts";
 export type {
-  DriverKind, InstanceId, ModelVariantOption, ModelVariantState, RuntimeEvent,
-  RuntimeEventBase, RuntimeEventListener, ThreadId, TurnId,
+  DriverKind, InstanceId, ModelVariantOption, RuntimeEvent,
+  RuntimeEventListener, ThreadId, TurnId,
 } from "../shared/runtime-events.ts";
 
 
@@ -28,16 +28,6 @@ export type ProviderErrorCode =
   | "quota_or_region_restriction"
   | "upstream_outage"
   | "model_catalog_outage";
-
-export class ProviderError extends Error {
-  readonly code: ProviderErrorCode;
-
-  constructor(code: ProviderErrorCode, message: string, options?: { cause?: unknown }) {
-    super(message, options);
-    this.name = "ProviderError";
-    this.code = code;
-  }
-}
 
 /** The attempt never reached a prompt or client-side action and its process stopped, so the harness may recover it. */
 export class TurnNotStartedError extends Error {
@@ -235,8 +225,12 @@ export interface SendTurnInput {
   mcpFromUserConfig?: boolean;
   /** Claude Code loads the person's own `~/.claude/skills` from this folder's `.claude/skills` (`--add-dir`). */
   userSkillsDir?: string;
+  /** When false, Codex must not load personal `$CODEX_HOME/skills` or `~/.agents/skills` for this turn. Absent means on. */
+  codexUserSkills?: boolean;
   /** Harness-selected SKILL.md files available to this turn; a driver may stage their folders for native file access. */
   skillFiles?: readonly string[];
+  /** The shared library skill folders this bot may read, for an engine in the bot box, which hides the rest of the data folder. */
+  skillReadRoots?: readonly string[];
   /** The bot's own Claude Code settings: `.claude/settings.json` in its working folder, else in its own folder. A Claude
    * turn in any other folder takes their hooks, plugins, permission rules and env. */
   botSettingsFile?: string;
@@ -588,6 +582,7 @@ export interface ModelCatalog {
     needsCliUpdate?: string;
     /** A newer model of the same line exists: the picker leaves it out of its suggested models. */
     older?: true;
+    imageInput?: false;
     local?: LocalModelFacts;
   }>;
 }
@@ -642,6 +637,11 @@ export interface TextGenerationOptions {
   /** One of this instance's models instead of the driver's quick-call choice: the helper model setting, and the setup
    * card's quick model (side-jobs.ts). */
   model?: string;
+  /** Explicit reasoning for one-off calls. Null requests the engine's normal default. */
+  effort?: EffortLevel | null;
+  variant?: string;
+  /** Decline if a requested model cannot be applied instead of using the session default. */
+  requireModel?: boolean;
   /** A one-shot call can reject the resolved model before sending the prompt. */
   checkModel?: (model: string) => void;
   /** How long the caller will wait; drivers with their own process timer use it instead of their default. */
@@ -652,6 +652,30 @@ export interface TextGenerationOptions {
   finalTextOnly?: boolean;
   /** For a bot's own engine whose driver picks a small model of its own. */
   fallback?: SmallModelFallback;
+}
+
+/** A tool-free conversation kept warm on one engine process: each `ask` continues it, so a caller that needs an answer
+ * within a second (a live meeting) pays the engine's start-up once. */
+export interface TextSessionOptions {
+  system: string;
+  model?: string;
+  effort?: EffortLevel;
+  onUsage?: (usage: TextGenerationUsage) => void;
+}
+
+export interface TextSessionAsk {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  /** Called with each piece of the answer as the engine writes it. */
+  onDelta?: (text: string) => void;
+}
+
+export interface TextSession {
+  /** One at a time. Rejects when stopped by `signal`, on `timeoutMs`, or when the engine fails; a session whose engine
+   * process is gone says so with `closed`. */
+  ask(prompt: string, options?: TextSessionAsk): Promise<string>;
+  readonly closed: boolean;
+  close(): void;
 }
 
 export interface SmallModelFallback {
@@ -678,6 +702,10 @@ export interface ProviderInstance {
   readonly quickModelsUsable?: () => boolean;
   /** Refresh a live catalog without recreating the provider instance. */
   readonly refreshModels?: () => Promise<void>;
+  /** Awaited before this instance's model list is sent, so a catalog it refreshes is the one the caller reads. */
+  prepareModelList?(): Promise<void>;
+  /** Reads one model's variant choices and merges them into the live catalog; false means none were confirmed. */
+  readonly discoverModelVariants?: (model: string) => Promise<boolean>;
   /** Set while the last run's catalog is still refreshing; a turn awaits it, listen does not. */
   readonly startupModelRefresh?: Promise<void>;
   /** Optional first-party runtime installation and account setup. */
@@ -705,6 +733,8 @@ export interface ProviderInstance {
   snapshot(): Promise<ProviderSnapshot>;
   /** Cheap one-shot text call (titles, summaries); the signal is a best-effort cap. */
   generateText?(prompt: string, options?: TextGenerationOptions): Promise<string>;
+  /** A warm tool-free conversation, where the engine can keep one. */
+  openTextSession?(options: TextSessionOptions): TextSession;
   /** One-shot text for background steps only, on engines whose turns are whole agent processes; never for titles or compaction. */
   generateMemoryText?(prompt: string, options?: TextGenerationOptions): Promise<string>;
   /** Isolated, tool-free permission review; separate from generateText so no security capability is inferred from a generic helper. */

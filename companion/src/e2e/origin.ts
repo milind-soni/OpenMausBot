@@ -115,6 +115,9 @@ export function createE2EOrigin(
       const [near, far] = duplexPair();
       const serverSide = socketLike(far);
       contexts.set(serverSide, context);
+      // A destroyed side only ends the other one, which then waits for reads that never come: a phone that cancelled
+      // would keep its response, and the harness request behind it, open.
+      near.once("close", () => serverSide.destroy());
       guard(serverSide);
       server.emit("connection", serverSide);
       return Promise.resolve(near);

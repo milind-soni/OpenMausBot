@@ -269,6 +269,27 @@ describe("createGateInterceptor", () => {
   });
 
   // Codex gives one tool call 60 s, so a call forwarded after a long wait could act twice on the model's retry.
+  it("credits only the initiating check and keeps the overall deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const forwarded: string[] = [];
+      const refused: string[] = [];
+      const intercept = createGateInterceptor({
+        check: async () => {
+          vi.advanceTimersByTime(8_000);
+          return { ...free, startupMs: 8_000 };
+        },
+        forward: (line) => { forwarded.push(line); },
+        refuse: (line) => refused.push(line),
+      });
+      await Promise.all([intercept(frame("tools/call", 1)), intercept(frame("tools/call", 2))]);
+      expect(forwarded).toEqual([frame("tools/call", 1)]);
+      expect(refused.map((line) => JSON.parse(line).id)).toEqual([2]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("never forwards a call answered free late, whether the harness held its check or it queued behind another", async () => {
     vi.useFakeTimers();
     try {
