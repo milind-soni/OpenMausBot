@@ -24,6 +24,9 @@ export function conversationKind(bot: Bot, task: Task): "own" | "shared" | "ever
   return task.shared === true ? "shared" : null;
 }
 
+/** Whether a conversation others read too is still for this person: one they started, or one shared with them by name. */
+export const sharedForPerson = (task: Task | undefined): boolean => task?.shared === true && (Boolean(task.sharedWith) || ownChatStarted(task.threadId));
+
 /** Who else reads a conversation that is not the person's alone, in a word or two beside the bot's name. */
 export function readersOf(task: Pick<Task, "shared" | "sharedWith" | "sharedChat"> | undefined): string {
   if (task?.sharedWith) return t("teamChat.sharedWith", { name: task.sharedWith.name });

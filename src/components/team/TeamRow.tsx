@@ -17,6 +17,7 @@ import { useVisibleMessages } from "../Sidebar";
 import { HereDot } from "../TeamPresence";
 import { PersonFace } from "../TeamOwner";
 import { useBotUnread } from "../unread-notice";
+import { conversationName, sharedForPerson } from "./conversations";
 import type { RowChat } from "./list";
 import { LIST_ROW, ROW_LINE, ROW_NAME } from "./look";
 
@@ -88,14 +89,16 @@ export const BotRow = memo(function BotRow({ bot, chat, needsYou, paused, instan
 }) {
   const visible = withoutWorkNews(useVisibleMessages(bot));
   const { noticing } = useBotUnread(bot);
+  const named = (threadId: string | null) => bot.tasks?.find((task) => task.threadId === threadId);
   // Only the conversation on hand has its messages here: a row never quotes the shared chat as if it were the person's own.
-  const onHand = chat.threadId === bot.threadId || (selected && sideOfThread(bot, bot.threadId) === "me");
+  const onHand = chat.threadId === bot.threadId || (selected && (sideOfThread(bot, bot.threadId) === "me" || sharedForPerson(named(bot.threadId))));
+  const elsewhere = chat.unread && !chat.shared && !onHand ? named(chat.threadId) : undefined;
   const said = () => (lastPreviewable(visible)?.helperIntro ? t("teamHome.hiAnyone", { bot: bot.name }) : lastLine(bot, visible, instances, false));
   const line = needsYou ? needsYou
     : chat.waiting ? (onHand ? waitingPreview(visible) : t("sidebar.preview.waiting"))
       : paused ? t("pause.badge")
       : chat.working ? t("sidebar.preview.working")
-        : (onHand && said()) || (chat.shared ? t("teamList.sharedNews") : botIntro(bot));
+        : (onHand && said()) || (chat.shared ? t("teamList.sharedNews") : elsewhere ? conversationName(elsewhere) : botIntro(bot));
   return <Row data-sidebar-bot-row={bot.id} data-look="sidebar-bot" compact={compact} selected={selected} name={bot.name} line={line}
     unread={!selected && (Boolean(needsYou) || chat.unread || chat.waiting)} attention={Boolean(needsYou) || chat.waiting}
     face={<span className="-m-[3px] flex"><BotAvatar bot={bot} size={MASCOT} animated={chat.working || noticing} state={stateForBot({ ...bot, busy: chat.working, messages: onHand ? visible : [] })} /></span>}

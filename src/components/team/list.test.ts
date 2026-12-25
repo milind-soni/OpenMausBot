@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import type { Bot, Group, Task } from "@/state/store";
+import { setTeamChats } from "@/state/team-chats";
 import { rowChat, teamList, type TeamListInput } from "./list";
 
 const ADA = "ada@acme.test", BOB = "bob@acme.test";
@@ -83,6 +84,17 @@ describe("the conversation a row stands for", () => {
     expect(rowChat(bot("b", [news, read]), TEAM)).toMatchObject({ threadId: "mine", shared: false, unread: false, at: 8 });
     expect(rowChat(bot("b", [news]), TEAM)).toMatchObject({ threadId: null, shared: false, unread: false });
     expect(rowChat(bot("b", [news, read, own("asks", 3, { activity: "waiting-on-you" })]), TEAM)).toMatchObject({ threadId: "asks", shared: false, waiting: true });
+  });
+
+  it("is a conversation others read too while it has news, when it was shared with this person by name or began as theirs", () => {
+    setTeamChats({ ...TEAM, opened: ["began"] });
+    onTestFinished(() => setTeamChats(null));
+    const read = own("mine", 8), given = (id: string, extra: Partial<Task> = {}) => task(id, 30, { shared: true, unread: true, ...extra });
+    expect(rowChat(bot("b", [read, given("bobs", { sharedWith: { name: "Bob" } })]), TEAM)).toMatchObject({ threadId: "bobs", shared: false, unread: true, at: 30 });
+    expect(rowChat(bot("b", [read, given("began")]), TEAM)).toMatchObject({ threadId: "began", unread: true });
+    expect(rowChat(bot("b", [read, given("slack")]), TEAM)).toMatchObject({ threadId: "mine", unread: false, at: 8 });
+    expect(rowChat(bot("b", [read, given("bobs", { sharedWith: { name: "Bob" }, unread: false })]), TEAM)).toMatchObject({ threadId: "mine", unread: false, at: 30 });
+    expect(rowChat(bot("b", [{ ...read, unread: true }, given("began")]), TEAM)).toMatchObject({ threadId: "mine" });
   });
 
   it("is the shared chat's news for someone who may only read the bot", () => {
