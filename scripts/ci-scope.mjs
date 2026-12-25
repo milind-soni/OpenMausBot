@@ -606,8 +606,7 @@ export const SOURCE_GUARDS = [
   "scripts/testing/tighten-ratchets.test.ts", "scripts/testing/comment-history.test.ts", "scripts/testing/lazy-server-modules.test.ts",
   "scripts/testing/duration-sequencer.test.ts", "scripts/testing/host-e2e.test.ts", "scripts/testing/ci-retry-list.test.ts",
   "scripts/testing/workflow-permissions.test.ts", "scripts/testing/source-coverage-map.test.ts", "scripts/testing/dependency-advisories.test.ts", "src/lib/copy-text.guard.test.ts", "src/components/Select.guard.test.ts",
-  "scripts/testing/phone-route-coverage.test.ts",
-];
+  "scripts/testing/phone-route-coverage.test.ts"];
 /** SOURCE_GUARDS as vite.config.ts's exclude reads them (OMB_VITEST_SKIP): a folder as a glob. */
 export const SOURCE_GUARD_SKIP = [...SOURCE_GUARDS, "scripts/testing/no-shell-spawn.test.ts"].map((filter) => (filter.endsWith("/") ? `${filter}**` : filter));
 
