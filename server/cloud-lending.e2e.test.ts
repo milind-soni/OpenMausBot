@@ -160,6 +160,9 @@ let port = 0;
 async function boot() {
   log = "";
   const dataDir = join(home, ".openmausbot");
+  // A server ended outright, as every one is on Windows, leaves its lease on the folder. The next one refuses to start
+  // where a busy machine cannot tell it in time that the owner is gone.
+  rmSync(join(dataDir, "openmausbot-server.lease"), { force: true });
   const offlinePrelude = `data:text/javascript,${encodeURIComponent('const real = globalThis.fetch; globalThis.fetch = async (url, init) => String(url).startsWith("http://127.0.0.1:") ? real(url, init) : new Response("offline fixture", { status: 503 });')}`;
   // The memory gate's seam (testing/memory-gate-hooks.mjs): this machine's memory is host-memory.json's, on every OS.
   const memoryGate = pathToFileURL(join(SERVER_DIR, "testing", "memory-gate-hooks.mjs")).href;
