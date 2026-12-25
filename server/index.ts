@@ -3970,7 +3970,6 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
         });
       }
       markInternalTurn(node.threadId);
-      usageTrace.expect(node.threadId, { node: node.id, ...(resumed ? { resumed } : {}) });
       if (resumed && !group) {
         const asking = coordinator.children(node.id).filter(child => child.question !== undefined);
         const settledFrom = [...new Set((asking.length ? asking : coordinator.children(node.id)).map(child => ownThreads.name(node, child) ?? store.bot(child.botId)?.name ?? "Teammate"))];
@@ -8193,6 +8192,7 @@ async function beginTurn(
       if (strictResume && !(opts?.cardContinuation && continuingRoutine) && dispatchedConfig !== plannedConfig) dispatchContext = decideContext(dispatchedConfig);
       // Before sendTurn: an adapter may emit the whole turn before it resolves.
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
+      usageTrace.dispatching(threadId, opts?.coordination && { node: opts.coordination.id, resumed: opts.coordination.resumed });
       const clock = takesTurnClock(userTurnText) ? turnClockLine(Date.now(), hostTimeZone()) + nearLimitNote(runsOnOwnSubscription(instanceId) ? undefined : limitClock.limit(instanceId), engineName(instanceId), hostTimeZone()) : "";
       const shareNote = skillsHost.shareNote(bot, threadId, Boolean(privateWorkspace)), opensNoFiles = !worksInWorkspace || guestConfined || linkLimited;
       const startupRecovery = (opts?.automaticRecoveryIndex ?? 0) < startupBackups(liveBot ?? bot, cfg.automaticRecovery).length; const posted = unreadThreadPosts(store.activePath(threadId)); // post_to_thread messages left here since its last run
@@ -10070,6 +10070,7 @@ async function runClaimedGroupMemberTurn(
         window: roomWindow, tail: roomTail, wrap: (body) => withTurnClock(clock, withRecalled(roomRecalled, roomPick + attachmentsForBox(withAttachmentContents(body, !worksInWorkspace || roomGuestConfined || roomLinkLimited), cwd, { botId: readyBot.id, threadId }) + roomShareNote.text + devsReports.note(threadId, Boolean(integrations.agents)))),
       });
       if (allowlistOversized && appServersInScope(roomToolScope, integrations)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: noticeTool("chat.notice.appAllowlistOversized", { name: readyBot.name }, { ok: true }) });
+      usageTrace.dispatching(threadId, orchestration?.roomHandoffId ? { node: orchestration.roomHandoffId, resumed: orchestration.resumed } : triggerReply?.turnId ? { parent: { threadId, turnId: triggerReply.turnId } } : undefined);
       guardTurnDispatch(roomShareNote.after(instance.adapter.sendTurn(linkLimits.input(roomLinkSays, instance, {
         ...roomSession.send,
         threadId,
@@ -10192,7 +10193,7 @@ async function runClaimedGroupMemberTurn(
     return false;
   }
   const resent = orchestration || cardContinuation || oneTimeInputTaken || outcome !== "settled" || isCancelled?.() ? undefined : await roomLimits.resendOnce(threadId, bot, preparedApprovalMode, turnCompleted, roomSpeaker?.since ?? 0,
-    () => runGroupMemberTurn(groupId, threadId, bot.id, hop, spoken, undefined, onDispatchError, isCancelled, onProviderHandshakeStarted, onProviderHandshakeSettled, skillAuthoringClaim, undefined, operation)); if (resent !== undefined) return resent;
+    () => runGroupMemberTurn(groupId, threadId, bot.id, hop, spoken, undefined, onDispatchError, isCancelled, onProviderHandshakeStarted, onProviderHandshakeSettled, skillAuthoringClaim, undefined, operation, 0, triggerReply)); if (resent !== undefined) return resent;
 
   if (
     !orchestration &&
@@ -10226,7 +10227,7 @@ async function runClaimedGroupMemberTurn(
         onProviderHandshakeSettled,
         skillAuthoringClaim,
         undefined,
-        operation,
+        operation, 0, triggerReply,
       );
     } finally {
       summaryReasks.delete(reaskKey);
@@ -10274,7 +10275,6 @@ async function runClaimedGroupMemberTurn(
         if (verdict === "skip") { noteGroupTurn(spoken, next.id); continue; }
       }
       if (!reserveRoomReply(operation ?? spoken)) { roomMemberLock.release(next.id, threadId); break; }
-      if (providerTurnId) usageTrace.expect(threadId, { parent: { threadId, turnId: providerTurnId } });
       if (!(await runGroupMemberTurn(
         groupId, threadId, next.id, hop + 1,
         spoken,

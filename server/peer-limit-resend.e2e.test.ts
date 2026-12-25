@@ -105,6 +105,11 @@ it("resends a hand-off that met the usage limit before anything ran once to the 
     expect(turns().filter((turn) => turn.botId === specialist.id)).toHaveLength(1);
     expect(codexTurns()).toHaveLength(1);
     expect(JSON.stringify(codexTurns()[0])).toContain(brief);
+    const usage = () => jsonLines(join(dataDir, "usage", `${new Date().toISOString().slice(0, 7)}.jsonl`));
+    const attempts = () => usage().filter((row) => row.botId === specialist.id);
+    await expect.poll(() => attempts().length, { timeout: 30_000 }).toBe(2);
+    const parent = { threadId: chief.activeTaskId, turnId: usage().find((row) => row.botId === chief.id).turnId };
+    expect(attempts().map((row) => [row.instanceId, row.parent])).toEqual([["helper", parent], ["codex", parent]]);
     expect(child).toMatchObject({ status: "completed", result: BACKUP_REPLY });
     const messages = (await api("GET", `/api/threads/${child.threadId}/messages?limit=100`)).messages as any[];
     evidence.push({ messages });

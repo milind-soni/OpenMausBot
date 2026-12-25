@@ -157,3 +157,30 @@ it("counts work for whoever sent it: into a chat a customer's bot opened, across
     await server.close();
   }
 }, hostTimeout(180_000));
+
+it("leaves out what the owner asks in a customer's chat after stopping the work there before it started", async () => {
+  const server = await launchRestartableServer({ scripted: true, env: { ...process.env, OMB_TEST_MEMORY_GATE: "1" } });
+  try {
+    const { stock, own, call, send, file, plan, handOnTo, used, chatNorthOpened } = await northAndOwnBots(server);
+    const roomForOneTurn = { totalBytes: 2 * 1024 ** 3, availableBytes: 900 * 1024 ** 2, swapFreeBytes: 0, oomKills: 0, fullStall10: 0 };
+    writeFileSync(file("host-memory.json"), JSON.stringify(roomForOneTurn));
+    plan({
+      north001: { script: [{ key: "ask", match: ["Is it in stock?"], steps: [handOnTo(own), handOnTo(stock)], reply: "Asked." }] },
+      [own]: { script: [{ key: "count", match: ["NORTH:"], readyFile: file("own.ready"), gateFile: file("own.gate"), reply: "Counted." }] },
+      [stock]: { script: [{ key: "mine", match: ["My own question."], reply: "Yours." }] },
+    });
+    await send("north001", "Is it in stock?");
+    await expect.poll(() => existsSync(file("own.ready")), wait).toBe(true);
+    await expect.poll(chatNorthOpened, wait).toBeTruthy();
+    const threadId = await chatNorthOpened();
+    const chat = async () => JSON.stringify((await call("GET", `/api/threads/${threadId}/messages?limit=50`)).messages);
+    await expect.poll(chat, wait).toContain("Waiting for memory");
+    await call("POST", `/api/bots/${stock}/interrupt`, { threadId });
+    await expect.poll(chat, wait).toContain("Stopped by user");
+    writeFileSync(file("own.gate"), "");
+    await call("POST", `/api/bots/${stock}/messages`, { text: "My own question.", threadId });
+    await expect.poll(used, wait).toEqual([["north", 2, 20], [null, 1, 10]]);
+  } finally {
+    await server.close();
+  }
+}, hostTimeout(120_000));

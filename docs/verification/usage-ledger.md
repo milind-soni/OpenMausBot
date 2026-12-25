@@ -91,10 +91,13 @@ one turns. Its
 backend, worker and monitor keys, a session and a chat-only device must get 403
 on all three usage routes.
 
-The second test in that file has a tenant's bot hand work to the owner's own
-bots, and compares turns and tokens. What the owner's bot sends into a chat the
-tenant's bot opened counts for no tenant, also when a restart cuts it, and
-neither does a turn already running when its bot is installed for a tenant.
+The other two tests in that file have a tenant's bot hand work to the owner's
+own bots, and compare turns and tokens. What the owner's bot sends into a chat
+the tenant's bot opened counts for no tenant, also when a restart cuts it, and
+neither does a turn already running when its bot is installed for a tenant. In
+the last one the owner stops handed-on work that waits for memory
+(`OMB_TEST_MEMORY_GATE`), then asks something in that chat, which counts for no
+tenant either.
 
 The post-turn hook test in `server/usage-ledger-api.test.ts` starts a fixture
 whose `postTurnHook` names a loopback callback that acknowledges the first

@@ -72,7 +72,7 @@ describe("trace recorder", () => {
     const recorder = createTraceRecorder({ dataDir: dataDir(), began: ({ threadId, turnId, parent }) => began.push({ threadId, turnId, parent }) });
     recorder.observe(started("chief", "c1", 0));
     recorder.observe(tool("chief", "c1", 10, "toolu_1", "Read"));
-    recorder.expect("helper", { parent: { threadId: "chief", turnId: "c1" } });
+    recorder.dispatching("helper", { parent: { threadId: "chief", turnId: "c1" } });
     recorder.observe(started("helper", "h1", 20));
     recorder.observe(completed("helper", "h1", 30));
     recorder.observe(completed("chief", "c1", 40));
@@ -85,15 +85,15 @@ describe("trace recorder", () => {
     recorder.link("node-b", "node-a", { threadId: "chief", turnId: "c1" });
     recorder.observe(completed("chief", "c1", 1_000));
     recorder.settle("chief");
-    recorder.expect("writer", { node: "node-b" });
+    recorder.dispatching("writer", { node: "node-b" });
     recorder.observe(started("writer", "w1", 1_500));
     recorder.observe(completed("writer", "w1", 4_000));
     expect(recorder.settle("writer")).toMatchObject({ turnId: "w1", parent: { threadId: "chief", turnId: "c1" } });
-    recorder.expect("chief", { node: "node-a", resumed: true });
+    recorder.dispatching("chief", { node: "node-a", resumed: true });
     recorder.observe(started("chief", "c2", 4_200));
     recorder.observe(completed("chief", "c2", 5_000));
     expect(recorder.settle("chief")).toMatchObject({ turnId: "c2", parent: { threadId: "chief", turnId: "c1" } });
-    recorder.expect("room", { parent: { threadId: "room", turnId: "r1" } });
+    recorder.dispatching("room", { parent: { threadId: "room", turnId: "r1" } });
     recorder.observe(started("room", "r2", 6_000));
     recorder.observe(completed("room", "r2", 7_000));
     expect(recorder.settle("room")).toMatchObject({ parent: { threadId: "room", turnId: "r1" } });
@@ -106,6 +106,28 @@ describe("trace recorder", () => {
     expect(unlinked).toMatchObject({ turnId: "w2", tools: 0 });
     expect(unlinked).not.toHaveProperty("parent");
     expect(recorder.settle("writer")).toEqual({});
+  });
+
+  it("links a turn to the work its own send named: after a long wait, when sent again, and never the next send's", () => {
+    let clock = T0;
+    const recorder = createTraceRecorder({ dataDir: dataDir(), now: () => clock });
+    const parent = { threadId: "chief", turnId: "c1" };
+    const run = (turnId: string) => {
+      recorder.observe(started("writer", turnId, clock - T0));
+      recorder.observe(completed("writer", turnId, clock - T0 + 10));
+      return recorder.settle("writer");
+    };
+    recorder.link("node-b", "node-a", parent);
+    recorder.dispatching("writer", { node: "node-b" });
+    clock += 10 * 60_000;
+    expect(run("w1-out-of-usage")).toMatchObject({ parent });
+    recorder.dispatching("writer", { node: "node-b" });
+    expect(run("w2-on-the-backup")).toMatchObject({ parent });
+    recorder.dispatching("writer", { node: "node-b", resumed: true });
+    expect(run("w3")).toMatchObject({ parent: { threadId: "writer", turnId: "w2-on-the-backup" } });
+    recorder.dispatching("writer", { node: "node-b" });
+    recorder.dispatching("writer");
+    expect(run("w4-after-a-send-that-never-started")).not.toHaveProperty("parent");
   });
 
   it("closes a tool still open at the turn's end, keeps one span per engine id, and says why a turn failed", async () => {
@@ -168,7 +190,7 @@ describe("trace recorder", () => {
     expect(tools.every((tool) => tool.endedAt! - tool.startedAt >= 25)).toBe(true);
   });
 
-  it("closes a turn its engine abandoned, forgets a stale expected start, and ignores a receipt from outside the turn", async () => {
+  it("closes a turn its engine abandoned and ignores a receipt from outside the turn", async () => {
     let clock = T0;
     const dir = dataDir();
     const recorder = createTraceRecorder({ dataDir: dir, now: () => clock });
@@ -182,11 +204,6 @@ describe("trace recorder", () => {
     expect(recorder.liveTurns()[0]!.spans.filter((span) => span.kind === "tool")).toEqual([]);
     clock = T0 + 31 * 60_000;
     expect(recorder.liveTurns()).toEqual([]);
-    recorder.expect("writer", { parent: { threadId: "chief", turnId: "c1" } });
-    clock += 61_000;
-    recorder.observe(event("writer", "w1", clock - T0, { type: "turn.started" }));
-    recorder.observe(event("writer", "w1", clock - T0 + 10, { type: "turn.completed", ok: true }));
-    expect(recorder.settle("writer")).not.toHaveProperty("parent");
     await flushSpans(dir);
     const t1 = (await readSpans(dir, daysBetween(T0, T0), new Set(["bot:t1"]))).get("bot:t1")!;
     expect(t1.find((span) => span.kind === "tool")).toMatchObject({ status: "ended", endedAt: T0 + 500 });
