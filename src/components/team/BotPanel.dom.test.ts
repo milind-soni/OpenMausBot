@@ -17,11 +17,12 @@ const { BotEditorStore, initialState } = await import("@/state/store");
 const { setLocale } = await import("@/lib/i18n");
 const { setTeamPeople } = await import("@/state/team-people");
 const { setTeamChats } = await import("@/state/team-chats");
+const { forgetConnectedApps } = await import("@/lib/connected-apps");
 
 const ADA = { email: "ada@acme.test", name: "Ada Reyes", role: "owner" }, BOB = { email: "bob@acme.test", name: "Bob Chen", role: "member" };
 const SONNET = { instanceId: "claude", model: "claude-sonnet-5-5" }, OPUS = { instanceId: "claude", model: "claude-opus-5-6" };
 const CLAUDE = {
-  instanceId: "claude", driverKind: "claudeAgent", snapshot: { state: "available", authenticated: true }, capabilities: { effortLevels: ["low", "medium", "high"] },
+  instanceId: "claude", driverKind: "claudeAgent", snapshot: { state: "available", authenticated: true }, capabilities: { effortLevels: ["low", "medium", "high"], composioMcp: true },
   models: { default: SONNET.model, options: [{ id: SONNET.model, label: "Sonnet" }, { id: OPUS.model, label: "Opus" }] },
 };
 const said = { id: "m1", role: "user", text: "How is it going?", at: 5 } as unknown as Message;
@@ -32,6 +33,8 @@ const bot = (extra: Partial<Bot> = {}): Bot => ({
 } as unknown as Bot);
 
 const dispatch = vi.fn();
+/** Answers by path, before the empty ones a bot with nothing gets. */
+let answers: Record<string, unknown> = {};
 let host: HTMLDivElement, root: Root, asked: Array<[string, string]>, wrote: Array<[string, unknown]>;
 const q = (selector: string) => host.querySelector<HTMLElement>(selector);
 const column = () => q("[data-bot-column]")!;
@@ -53,10 +56,10 @@ const as = (me: typeof ADA, admin: boolean) => {
   setTeamPeople({ people: [ADA, BOB].map((each) => ({ ...each, ...(each === me ? { you: true as const } : {}) })), me, admin, needsYou: [] });
   setTeamChats({ teamId: "acme", member: !admin, opened: ["mine"], person: me.email, oneList: true });
 };
-const draw = async (value: Bot, section: BotSettingsSection | null = null, features = { teamLayout: true }, config: Partial<AppState["config"]> = {}) => {
+const draw = async (value: Bot, section: BotSettingsSection | null = null, features = { teamLayout: true }, config: Partial<AppState["config"]> = {}, more: Partial<AppState> = {}) => {
   const state = {
     ...initialState, connected: true, hydrated: true, bots: [value, { ...value, id: "helpdesk", name: "Helpdesk" }], selectedId: value.id, settingsOpen: true, instances: [CLAUDE], config: { ...initialState.config, team: { id: "acme", name: "Acme" }, features, ...config },
-    ...(section ? { botSettingsSection: section, botSettingsExpandAccordion: true } : {}),
+    ...more, ...(section ? { botSettingsSection: section, botSettingsExpandAccordion: true } : {}),
   } as unknown as AppState;
   await act(async () => root.render(createElement(BotEditorStore, {
     value: { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} },
@@ -64,6 +67,11 @@ const draw = async (value: Bot, section: BotSettingsSection | null = null, featu
   })));
   await settle();
 };
+const page = async (name: string, value = bot(), config: Partial<AppState["config"]> = {}) => { await draw(value, null, undefined, config); for (const each of name.split(".")) await click(row(each)); };
+const choice = (value: string) => q(`[data-bot-choice="${value}"]`);
+const items = () => [...host.querySelectorAll<HTMLElement>("[data-bot-item]")];
+const button = (name: string, within: ParentNode = document) => [...within.querySelectorAll("button")].find((each) => (each.getAttribute("aria-label") ?? each.textContent) === name) ?? null;
+const patched = () => sent("updateBot").map((action) => action.patch);
 const sent = (name: string) => dispatch.mock.calls.map(([action]) => action).filter((action) => action.type === name);
 
 beforeEach(() => {
@@ -72,12 +80,15 @@ beforeEach(() => {
   setLocale("en");
   dispatch.mockReset();
   asked = [];
+  answers = {};
+  forgetConnectedApps();
   wrote = [];
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://x");
     asked.push([init?.method ?? "GET", url.pathname]);
     if (typeof init?.body === "string") wrote.push([url.pathname, JSON.parse(init.body)]);
-    const body = url.pathname.endsWith("/library") ? { pages: [], apps: [], files: [] }
+    const body = url.pathname in answers ? answers[url.pathname]
+      : url.pathname.endsWith("/library") ? { pages: [], apps: [], files: [] }
       : url.pathname.endsWith("/memory/team") ? { entries: [] }
       : url.pathname.endsWith("/memory/mine") ? { topics: [] }
       : url.pathname.endsWith("/file") ? { path: "MEMORY.md", text: "", hash: "h", exists: false } : {};
@@ -108,7 +119,7 @@ describe("a bot's settings on a team", () => {
     expect(row("files"), "nothing made yet").toBeNull();
     expect(row("conversations"), "the menu lists them all").toBeNull();
     expect(q("[data-bot-made-by]")?.textContent).toBe("Made by you");
-    expect(column().getAttribute("aria-labelledby")).toBe("bot-settings-title");
+    expect(document.getElementById(column().getAttribute("aria-labelledby")!)?.textContent, "called by its name alone").toBe("Prod triage");
   });
 
   it("stay as they were while the team keeps the earlier layout", async () => {
@@ -177,6 +188,129 @@ describe("the model a member picks", () => {
     await click(row("model"));
     expect(q('[data-bot-action="model-everywhere"]')).toBeNull();
     expect(q('[data-bot-group="backups"]')).toBeNull();
+  });
+});
+
+describe("the model of a bot in a chat others started", () => {
+  const shared = (yourAccess: Bot["yourAccess"]) => bot({ yourAccess, createdBy: ADA.email, threadId: "main", tasks: [{ threadId: "main", title: "Main", createdAt: 1, updatedAt: 9, modelSelection: OPUS } as unknown as Task] });
+  it("is not offered to someone who may only chat, not even by a link", async () => {
+    as(BOB, false);
+    await draw(shared("chat"));
+    expect(rows()).toEqual(["memory"]);
+    await draw(shared("chat"), "model");
+    expect(open()).toBeNull();
+  });
+  it("is the bot's own for a member who may edit it, never that chat's", async () => {
+    as(BOB, false);
+    await page("model", shared("edit"));
+    expect(q("[data-bot-page-view]")!.textContent).not.toContain("In this conversation");
+    await click(button("Model: Sonnet"));
+    await click([...document.querySelectorAll('[role^="menuitem"], [role="option"]')].find((each) => each.textContent?.includes("Opus")) ?? button("Opus"));
+    expect(sent("setModel")).toEqual([{ type: "setModel", botId: "triage", selection: OPUS }]);
+  });
+});
+
+describe("the Model page", () => {
+  it("says in the page why another model can't be chosen now, and never in a tooltip", async () => {
+    await page("model", bot({ busy: true }));
+    expect(q("[data-bot-page-view]")!.textContent).toContain("Another model can be chosen once Prod triage has finished.");
+    expect(host.querySelector("[data-bot-page-view] [title]")).toBeNull();
+  });
+  it("offers a backup only where there is another AI, or one is set", async () => {
+    await page("model");
+    expect(q('[data-bot-group="backups"]')).toBeNull();
+    await draw(bot({ fallback: [OPUS] } as Partial<Bot>));
+    const backups = q('[data-bot-group="backups"]')!;
+    expect(backups.textContent).toContain("Used when its AI reaches a limit.");
+    await click(backups.querySelector('[aria-label^="Remove"]'));
+    expect(patched()).toEqual([{ fallback: [] }]);
+  });
+});
+
+describe("Approvals", () => {
+  it("are two choices, called the same on the row and on the page", async () => {
+    await draw(bot({ approvalMode: "ask" }));
+    expect(row("approvals")!.textContent).toBe("ApprovalsAsks first");
+    await click(row("approvals"));
+    expect([...host.querySelectorAll('[role="radio"]')].map((each) => each.textContent)).toEqual(["Asks first", "Never asks"]);
+    await click(choice("full"));
+    expect(patched()).toEqual([{ approvalMode: "full", applyToAllThreads: true }]);
+    await draw(bot({ approvalMode: "full" }));
+    expect(choice("full")!.getAttribute("aria-checked")).toBe("true");
+    await click(q("[data-panel-back]"));
+    expect(row("approvals")!.textContent).toBe("ApprovalsNever asks");
+  });
+  it("leave out what a hosted team refuses, and keep a level that only Advanced sets", async () => {
+    await page("approvals", bot({ approvalMode: "ask" }), { hostedWorkspace: true });
+    expect(choice("full")).toBeNull();
+    await draw(bot({ approvalMode: "custom" } as Partial<Bot>));
+    expect([...host.querySelectorAll('[role="radio"]')].map((each) => each.getAttribute("data-bot-choice"))).toEqual(["custom"]);
+  });
+  it("take back what the bot was always allowed", async () => {
+    await page("approvals", bot({ alwaysAllow: ["Bash(git push:*)", "WebFetch"] } as Partial<Bot>));
+    const group = q('[data-bot-group="always"]')!;
+    expect(group.querySelectorAll("button")).toHaveLength(2);
+    await click(group.querySelector("button"));
+    expect(patched()).toEqual([{ alwaysAllow: ["WebFetch"] }]);
+  });
+});
+
+describe("Apps", () => {
+  const server = (name: string, extra = {}) => ({ name, type: "http", url: `https://${name}.test/mcp`, enabled: true, ...extra });
+  it("are one list by name, with what doesn't start first, named as on the Apps page", async () => {
+    answers = {
+      "/api/connectors/connected": { services: { slack: { connected: true, accounts: [] }, notion: { connected: true, accounts: [] } } },
+      "/api/mcp/servers": { servers: [server("support-inbox"), server("wiki", { offFor: ["triage"] }), server("drafts", { enabled: false })] },
+    };
+    await page("apps", bot({ composio: true } as Partial<Bot>));
+    expect(items().map((item) => [...item.querySelectorAll("span[dir=auto]")].map((each) => each.textContent))).toEqual([["Wiki", "Didn't start for this bot"], ["Drafts"], ["Notion"], ["Slack"], ["Support inbox"]]);
+    expect(host.querySelectorAll("[role=switch]"), "one that is off for the team can't be switched here").toHaveLength(4);
+    await click(button("Prod triage can use Support inbox"));
+    expect(patched()).toEqual([{ mcpServers: expect.not.arrayContaining(["support-inbox"]) }]);
+  });
+  it("say only Connect an app while there are none", async () => {
+    answers = { "/api/connectors/connected": { services: {} }, "/api/mcp/servers": { servers: [] } };
+    await page("apps");
+    expect(q("[data-bot-page-view]")!.textContent).toBe("Connect an app");
+    await click(q('[data-bot-action="connect-app"]'));
+    expect(sent("togglePlugins")).toEqual([{ type: "togglePlugins", open: true, surface: "apps" }]);
+  });
+});
+
+describe("what a team sets in Advanced", () => {
+  it("has a row under More once the bot does it", async () => {
+    await page("more");
+    expect(rows()).toEqual(["skills", "voice", "vault"]);
+    answers = { "/api/bots/triage/bot-api": { enabled: true, url: "https://x.test", canManage: true, calls: [] } };
+    await act(async () => root.render(null));
+    await page("more", bot({ checkWork: {} } as Partial<Bot>));
+    expect(rows()).toEqual(["skills", "voice", "vault", "checks", "connect"]);
+    await click(row("checks"));
+    await click(q('[data-bot-item="checks"] [role="switch"]'));
+    expect(patched()).toEqual([{ checkWork: null }]);
+  });
+});
+
+describe("the other pages", () => {
+  it("save how the bot replies", async () => {
+    await page("more.voice");
+    await click(choice("conversational"));
+    expect(patched()).toEqual([{ replyStyle: "conversational" }]);
+  });
+  it("name what the bot may sign in with, and lead to the Vault for the rest", async () => {
+    answers = { "/api/vault": { logins: [{ id: "l1", site: "github.com", username: "bot@acme.test", bots: "all" }], secrets: [] } };
+    await page("more.vault");
+    expect(items().map((item) => item.textContent)).toEqual(["github.combot@acme.test"]);
+    await click(q('[data-bot-action="vault"]'));
+    expect(sent("toggleAppSettings")).toEqual([{ type: "toggleAppSettings", open: true, section: "vault" }]);
+  });
+  it("switch an automation where it is listed, and say when it didn't work", async () => {
+    const routine = { id: "r1", botId: "triage", name: "Morning summary", prompt: "Sum up", enabled: true, failureStreak: 3, schedule: { kind: "daily", time: "08:00" }, nextRunAt: 9 };
+    const state = { routines: [routine] };
+    await draw(bot(), null, undefined, {}, state as never);
+    await click(row("automations"));
+    expect(items()[0]!.textContent).toContain("Didn't work the last 3 times");
+    expect(items()[0]!.querySelector("[role=switch]")!.getAttribute("aria-checked")).toBe("true");
   });
 });
 
@@ -265,6 +399,17 @@ describe("the pages inside", () => {
     expect(wrote).toEqual([true, false].map((paused) => ["/api/paused", { kind: "bot", id: "triage", paused }]));
     await draw(bot(), null, undefined, { heldBots: ["triage"], pausedByPerson: { bots: [], departments: [], all: true } });
     expect(pause()).toBeNull();
+  });
+
+  it("ask before a bot is deleted, with what goes and one way out", async () => {
+    await page("more");
+    await click(q("[data-bot-action=delete]"));
+    const dialog = document.querySelector<HTMLElement>('[role="alertdialog"], [aria-modal="true"]')!;
+    expect(dialog.textContent).toContain("Delete Prod triage?");
+    expect(dialog.textContent).toContain("Its conversations, files, memory and automations will be gone for good.");
+    expect([...dialog.querySelectorAll("button")].map((each) => each.textContent)).toEqual(["Cancel", "Delete"]);
+    await click(button("Delete", dialog));
+    expect(sent("deleteBot")).toEqual([{ type: "deleteBot", botId: "triage" }]);
   });
 
   it("let a member delete a bot of their own while nobody else uses it, and never publish", async () => {
