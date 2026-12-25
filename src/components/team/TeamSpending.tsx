@@ -5,7 +5,7 @@ import { t } from "@/lib/i18n";
 import { hasFiniteCost } from "@/lib/usage";
 import { api } from "@/state/store";
 import type { TeamPerson } from "@/state/team-people";
-import { capsToSave, type UsageCapView } from "../UsageCaps";
+import type { UsageCapView } from "../UsageCaps";
 import { FIELD } from "./look";
 import { Sheet } from "./Sheet";
 import { limitText, money, spenders, typedLimit, type UsageByPerson } from "./team-page-data";
@@ -50,10 +50,9 @@ function spentText({ total }: UsageByPerson): string {
   return t(total.turns ? "teamHome.spending.unknown" : "teamHome.spending.nothing");
 }
 
-/** A limit set here stops everything, a person's own messages too; every other limit the team has is sent back as read. */
-export function withMonthlyLimit(caps: UsageCapView, usd: number) {
-  const { monthlyUsd: _before, ...server } = caps.server;
-  return capsToSave(caps, usd ? "everything" : caps.stops, usd ? { ...server, monthlyUsd: usd } : server, caps.bots);
+/** A limit set here stops everything, a person's own messages too. Only what changes is sent. */
+export function monthlyLimit({ env }: Pick<UsageCapView, "env">, monthlyUsd: number) {
+  return { ...(monthlyUsd && !env.stops ? { stops: "everything" as const } : {}), server: { monthlyUsd } };
 }
 
 function LimitSheet({ caps, onSaved, onClose }: { caps: UsageCapView; onSaved: (caps: UsageCapView) => void; onClose: () => void }) {
@@ -67,7 +66,7 @@ function LimitSheet({ caps, onSaved, onClose }: { caps: UsageCapView; onSaved: (
     if (usd === null || saving) return;
     setSaving(true);
     setFailure(null);
-    void api<UsageCapView>("/api/usage/caps", { method: "PUT", body: JSON.stringify(withMonthlyLimit(caps, usd)) })
+    void api<UsageCapView>("/api/usage/caps", { method: "PATCH", body: JSON.stringify(monthlyLimit(caps, usd)) })
       .then((next) => { onSaved(next); onClose(); }, (cause) => { setSaving(false); setFailure(failureOf(cause, t("share.failed"), save)); });
   };
   return (

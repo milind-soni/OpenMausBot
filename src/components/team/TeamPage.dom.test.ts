@@ -24,7 +24,7 @@ vi.mock("@/state/api", async (original) => ({
 }));
 
 const { TeamPage } = await import("./TeamPage");
-const { withMonthlyLimit } = await import("./TeamSpending");
+const { monthlyLimit } = await import("./TeamSpending");
 const { ApiError } = await import("@/state/api");
 const { BotEditorStore, initialState, reducer } = await import("@/state/store");
 const { setTeamPeople } = await import("@/state/team-people");
@@ -83,7 +83,7 @@ beforeEach(() => {
   setLocale("en");
   Object.assign(server, { calls: [], refuse: null, answers: {
     "GET /api/usage": usage(),
-    "PUT /api/usage/caps": (body: object) => ({ ...caps(), ...body }),
+    "PATCH /api/usage/caps": (body: { server?: object }) => ({ ...caps(), ...body, server: { ...caps().server, ...body.server } }),
     "GET /api/admin-activity": { entries: [] },
     ...Object.fromEntries(BOTS.map((each) => [`PUT /api/bots/${each.id}/access`, (access: unknown) => ({ bot: { ...each, access } })])),
     "PUT /api/team/reports-to": { bots: [{ ...BOTS[1], reportsTo: DAN.email }] },
@@ -237,7 +237,7 @@ it("sets one monthly limit that stops everything, and keeps every other limit", 
   expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
   await type("[data-team-limit-sheet] input", "$1,200");
   await press(button("Save"));
-  expect(writes()).toEqual([{ method: "PUT", path: "/api/usage/caps", body: { stops: "everything", server: { dailyTokens: 900, monthlyUsd: 1200 }, bots: { payroll: { dailyUsd: 3 } } } }]);
+  expect(writes()).toEqual([{ method: "PATCH", path: "/api/usage/caps", body: { stops: "everything", server: { monthlyUsd: 1200 } } }]);
   expect(one("[data-team-limit]").textContent).toContain("$1,200 a month");
   expect(document.querySelector("[data-team-limit-sheet]")).toBeNull();
 });
@@ -255,8 +255,10 @@ it("keeps what was typed when the limit is not saved, and says why", async () =>
   expect(writes().at(-1)!.body).toMatchObject({ server: { monthlyUsd: 200 }, stops: "everything" });
 });
 
-it("clears the limit without changing what the others stop", () => {
-  expect(withMonthlyLimit(caps({ monthlyUsd: 200, dailyUsd: 20 }) as never, 0)).toEqual({ stops: "unattended", server: { dailyUsd: 20 }, bots: { payroll: { dailyUsd: 3 } } });
+it("sends the limit alone when it is cleared, or when the server's own settings say what a limit stops", () => {
+  const env = { stops: false, server: [], values: { server: {} } };
+  expect(monthlyLimit({ env }, 0)).toEqual({ server: { monthlyUsd: 0 } });
+  expect(monthlyLimit({ env: { ...env, stops: true } }, 200)).toEqual({ server: { monthlyUsd: 200 } });
 });
 
 it("reads the history once it is opened", async () => {
