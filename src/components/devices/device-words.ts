@@ -81,7 +81,7 @@ export function networkLine(network: PrivateNetwork): string {
     case "needs-approval": return t("devicesPage.network.line.needsApproval");
     case "needs-permission": return t("remote.tailscale.needsPermission", { app: productName() });
     case "magicdns": return t("devicesPage.network.line.magicdns");
-    case "custom-name": return `${t("remote.tailscale.customName")} ${t("remote.tailscale.customNameDetail")}`;
+    case "custom-name": return `${t("remote.tailscale.customName")} ${t("remote.tailscale.customNameDetail")} ${t("remote.tailscale.customNameWhy")}`;
     case "ready": return t(network.shared ? "devicesPage.network.line.readyAs" : "devicesPage.network.line.onFor", { name: shortName(network.name) });
   }
 }
