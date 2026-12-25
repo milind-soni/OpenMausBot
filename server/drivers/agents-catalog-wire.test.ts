@@ -75,6 +75,8 @@ function profiles(): Record<string, Profile> {
   all["default+video"] = { env: { ...all.default!.env, OMB_VIDEO_GENERATION: "1" } };
   // The three Hindsight tools are mounted only in a one-to-one chat whose bot has Hindsight memory here.
   all["default+hindsight"] = { env: { ...all.default!.env, OMB_HINDSIGHT: "1" } };
+  // call_phone is mounted only in a one-to-one chat while the owner has a phone bots may ring and Live calls are set up.
+  all["default+call-phone"] = { env: { ...all.default!.env, OMB_CALL_PHONE: "1" } };
   // Every Team Cloud bot has the three board tools, in a chat and in a room. The Team profiles without them, the fullest
   // one among them, still pin the rest of the list but no longer ship as they are: see the Gemini check below.
   all["skills+shared+voice+x+team+board"] = { env: { ...all["skills+shared+voice+x+team"]!.env, OMB_TEAM_BOARD: "1" } };
@@ -348,6 +350,14 @@ describe("agents proxy tools/list golden", () => {
     expect(names(wires["default+hindsight"]!)).toEqual(expect.arrayContaining(HINDSIGHT));
     for (const [name, profile] of Object.entries(PROFILES)) {
       expect(names(wires[name]!).includes("hindsight_recall"), name).toBe(profile.env.OMB_HINDSIGHT === "1");
+    }
+  });
+
+  it("mounts call_phone only where the owner's phone can be rung, and adds nothing else", () => {
+    const names = (wire: string) => toolsOf(wire).map((tool) => tool.name);
+    expect(names(wires["default+call-phone"]!).filter((tool) => tool !== "call_phone")).toEqual(names(wires.default!));
+    for (const [name, profile] of Object.entries(PROFILES)) {
+      expect(names(wires[name]!).includes("call_phone"), name).toBe(profile.env.OMB_CALL_PHONE === "1");
     }
   });
 
