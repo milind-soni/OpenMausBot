@@ -77,6 +77,7 @@ export function MessageActions({
   className,
   menu: everyItem = [],
   contextItems = [],
+  time,
   children,
 }: {
   side: "user" | "bot";
@@ -85,6 +86,8 @@ export function MessageActions({
   menu?: MessageMenuItem[];
   /** Added before `menu` when a right-click on the bubble opens it, for the actions that are inline buttons otherwise. */
   contextItems?: MessageMenuItem[];
+  /** When the message was sent, for touch screens: they have no hover to show it beside the bubble. */
+  time?: string;
   children?: ReactNode;
 }) {
   const advanced = useAdvancedMode();
@@ -273,6 +276,7 @@ export function MessageActions({
         (document.activeElement as HTMLElement | null)?.blur();
       }}
     >
+      {time && <span className="hidden select-none whitespace-nowrap px-2 text-[13px] leading-5 tabular-nums text-ink-tertiary touch:inline">{time}</span>}
       {drawn ? children : Children.toArray(children).map((_, index) => <span key={index} aria-hidden="true" className="size-7 shrink-0" />)}
       {items.length > 0 && (
         <button

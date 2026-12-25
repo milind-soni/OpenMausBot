@@ -15,7 +15,7 @@ export function NewMessagesDivider({ fading }: { fading: boolean }) {
       style={{ transitionDuration: `${UNREAD_DIVIDER_FADE_MS}ms` }}
     >
       <div className="min-h-0 overflow-hidden">
-        <div aria-hidden="true" className="animate-msg-in flex items-center gap-3 py-0.5">
+        <div aria-hidden="true" data-unread-line="" className="animate-msg-in flex items-center gap-3 py-0.5">
           <span className="h-px flex-1 bg-accent/40" />
           <span className="text-[12px] font-medium leading-4 text-accent-text">
             {t("chat.newMessages")}

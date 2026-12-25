@@ -79,3 +79,13 @@ describe("the time under a run's last bubble", () => {
     expect(layout.timeBelow).toEqual([false, true]);
   });
 });
+
+describe("a run of bubbles in a chat of several people", () => {
+  it("ends where the speaker changes, only when speakers are told apart", () => {
+    const line = (id: string, sender: string): TranscriptItem => ({ kind: "message", message: { id, role: "user", kind: "text", text: id, at: 1, sender: { name: sender, id: sender } } });
+    const items = [line("a", "dan"), line("b", "dan"), line("c", "ada")];
+    const layout = (speaker?: (message: Message) => string | null) => simpleRowLayout(items, { botId: "pepper", showToolCalls: false, unreadIds: null, speaker }).joins;
+    expect(layout((message) => message.sender?.name ?? null)).toEqual([{ above: false, below: true }, { above: true, below: false }, { above: false, below: false }]);
+    expect(layout()[1]).toEqual({ above: true, below: true });
+  });
+});
