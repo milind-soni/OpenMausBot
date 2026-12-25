@@ -17,10 +17,14 @@ export type Proposal = {
 };
 export type Status = "starting" | "running" | "operator_required" | "waiting" | "review" |
   "approved" | "executing" | "completed" | "failed" | "rejected" | "expired" | "cancelled";
+/** Why a chat run failed. A newer server may send a code this version does not name: treat it as `internal`. */
+export type RunFailure = "engine_auth" | "engine_missing" | "model_unknown" | "provider_limit" | "timeout" | "internal" | (string & {});
 export type Run = Scope & {
   id: string; createdAt: number; updatedAt: number; status: Status;
   decisionAt?: number; receipt?: string; receipts?: string[];
-} & ({ kind: "message"; parentId?: string; reply?: string; delegation?: { target: string; sourceRunId: string } } | ({ kind: "action" } & Proposal));
+} & ({ kind: "message"; parentId?: string; reply?: string; delegation?: { target: string; sourceRunId: string };
+  /** With `status` `failed`, for the backend key only. Absent in a session, on an older server and on runs that failed there. */
+  failure?: RunFailure } | ({ kind: "action" } & Proposal));
 export type PlatformHealth = {
   status: "ok" | "degraded";
   alerts: string[];

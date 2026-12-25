@@ -694,6 +694,8 @@ export function frameForMember(payload: Record<string, unknown>, ctx: FrameConte
     case "routine.deleted":
     case "webhook.deleted":
       return payload;
+    case "mcp.changed":
+      return visible.member ? undefined : payload;
     default:
       // A frame kind added later is sent only when it names nothing hidden.
       if (typeof payload.threadId === "string" && !visible.thread(payload.threadId)) return undefined;

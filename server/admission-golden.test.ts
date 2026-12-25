@@ -15,6 +15,10 @@ describe("admission golden tables", () => {
     expect(admit("direct-busy", { ...plain, followUp: "steer" })).toEqual({ action: "steer" });
     expect(admit("direct-busy", { ...plain, followUp: "queue" })).toEqual({ action: "queue", chose: "queue" });
     expect(admit("direct-busy", { ...plain, followUp: "restart" })).toEqual({ action: "queue", chose: "restart" });
+    // A command rewrites the text of the turn it starts, so it never joins a running one.
+    expect(admit("direct-busy", { ...plain, ownTurn: true })).toEqual({ action: "queue" });
+    expect(admit("direct-busy", { ...plain, ownTurn: true, followUp: "steer" })).toEqual({ action: "queue" });
+    expect(admit("direct-busy", { ...plain, ownTurn: true, followUp: "restart" })).toEqual({ action: "queue", chose: "restart" });
     // A turn that cannot be steered queues whatever was asked; only restart still ends it.
     expect(admit("direct-busy", { ...plain, engineCanSteer: false, followUp: "steer" })).toEqual({ action: "queue" });
     expect(admit("direct-busy", { ...plain, engineCanSteer: false, followUp: "queue" })).toEqual({ action: "queue" });

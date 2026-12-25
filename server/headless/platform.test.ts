@@ -20,6 +20,8 @@ let calls: string[];
 /** What the platform route answers instead of issuing keys. */
 let refuse: { status: number; body: Record<string, unknown> } | null;
 let engineReady: boolean;
+/** The Grok engine's state here; null when this server does not have it. */
+let grok: Record<string, unknown> | null;
 /** The Bot API cannot be switched off (a tenant installation holds it). */
 let stuckOn: boolean;
 const KEYS = { key: "omp_backend-test", workerKey: "omw_worker-test", monitorKey: "ommon_monitor-test" };
@@ -41,7 +43,8 @@ beforeAll(async () => {
       return send(200, { bots: [...bots.values()].map((bot) => ({ id: bot.id, modelSelection: { instanceId: bot.instanceId, model: "m" } })) });
     }
     if (req.method === "GET" && req.url === "/api/instances") {
-      return send(200, { instances: [{ instanceId: "claude", snapshot: engineReady ? { state: "available", authenticated: true } : { state: "unavailable", reason: "`claude` isn't installed" } }] });
+      return send(200, { instances: [{ instanceId: "claude", snapshot: engineReady ? { state: "available", authenticated: true } : { state: "unavailable", reason: "`claude` isn't installed" } },
+        ...(grok ? [{ instanceId: "grokBuild", snapshot: grok }] : [])] });
     }
     const match = /^\/api\/bots\/([\w-]+)(\/bot-api(\/platform)?)?$/.exec(req.url ?? "");
     const bot = match ? bots.get(match[1]!) : undefined;
@@ -68,6 +71,7 @@ beforeEach(() => {
   calls = [];
   refuse = null;
   engineReady = true;
+  grok = null;
   stuckOn = false;
 });
 afterAll(async () => {
@@ -129,6 +133,16 @@ describe("platform", () => {
     expect(made.all).not.toContain("set-model");
     expect(bots.size).toBe(0);
     expect(calls.some((call) => call.includes('"enabled":true'))).toBe(false);
+  });
+
+  it("never gives a missing sign-in or install as the reason for an engine that can't take platform calls anyway", async () => {
+    for (const state of [{ state: "available", authenticated: false }, { state: "unavailable", reason: "`grok` isn't installed" }, { state: "available", authenticated: true }]) {
+      grok = state;
+      const made = await run(["platform", "provision", "grok-sales", "--tenant", "north", "--name", "Gina", "--model", "grokBuild/grok-build", "--out", keysFile("k.json")]);
+      expect(made.code).toBe(5);
+      expect(made.all).toContain("grok-sales cannot be installed: its engine, grokBuild, can't take platform calls");
+      expect(made.all).not.toMatch(/not signed in|isn't installed|not ready/);
+    }
   });
 
   it("warns when the bot's engine is not set up, since its calls fail until it is", async () => {
@@ -244,6 +258,11 @@ describe("platform keys and refusals", () => {
     expect(json.code, json.all).toBe(0);
     expect(json.out).toEqual([]);
     expect(JSON.parse(json.err.join("\n"))).toMatchObject({ ok: true, keys: "stdout" });
+    // It cannot know where its standard output ends up, so it does not say.
+    const words = await run(["platform", "rotate", "north-sales", "--tenant", "north", "--out", "-"]);
+    expect(words.out).toEqual([]);
+    expect(words.err).toEqual(["New keys for north-sales, tenant north: the old ones no longer work.",
+      "Installation inst-1 at https://maus.example.test/hooks/platform/v1/north-sales"]);
     const quiet = await run(["platform", "rotate", "north-sales", "--tenant", "north", "--out", "-", "--quiet"]);
     expect(quiet.code).toBe(0);
     expect(quiet.err).toEqual([]);

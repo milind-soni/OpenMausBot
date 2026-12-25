@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -618,7 +618,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     const bin = join(installed.dir, "wrapper-bin");
     mkdirSync(bin);
     const log = join(installed.dir, "wrapper.log");
-    writeFileSync(join(bin, "docker"), `#!/bin/sh\necho "$PWD | docker $*" >> "${log}"\n[ -z "\${FAKE_FAIL:-}" ] || exit 6\ncase "$*" in *"--out -"*|*"--out=-"*) echo '{"key":"omp_k"}' ;; esac\n`);
+    writeFileSync(join(bin, "docker"), `#!/bin/sh\necho "$PWD | docker $*" >> "${log}"\n[ -z "\${FAKE_FAIL:-}" ] || exit 6\n[ -z "\${FAKE_NO_KEYS:-}" ] || exit 0\ncase "$*" in *"--out -"*|*"--out=-"*) echo '{"key":"omp_k"}' ;; esac\n`);
     chmodSync(join(bin, "docker"), 0o755);
     for (const tool of ["dirname", "mv", "rm", "sh", "mktemp", "readlink"]) {
       const found = ["/usr/bin", "/bin"].map((folder) => join(folder, tool)).find((path) => existsSync(path));
@@ -655,7 +655,7 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     const made = wrapper(["platform", "provision", "north-sales", "--tenant", "north", "--name", "Piper", "--out", "north.json"]);
     expect(made.status, made.stderr).toBe(0);
     expect(made.stdout).toBe("");
-    expect(made.stderr).toBe(`They are now in ${join(realpathSync(work), "north.json")}, which only its owner can read.\n`);
+    expect(made.stderr).toBe(`The new keys are in ${join(realpathSync(work), "north.json")}, which only its owner can read.\n`);
     expect(calls().at(-1)).toBe(`${home} | docker compose exec -T omb openmausbot platform provision north-sales --tenant north --name Piper --out -`);
     expect(readFileSync(join(work, "north.json"), "utf8")).toBe('{"key":"omp_k"}\n');
     expect(statSync(join(work, "north.json")).mode & 0o777).toBe(0o600);
@@ -678,6 +678,31 @@ describe.skipIf(!posix)("deploy/install.sh", () => {
     expect(failed.status).toBe(6);
     expect(existsSync(join(work, "lost.json"))).toBe(false);
     expect(readdirSync(work).filter((name) => name.startsWith("lost.json"))).toEqual([]);
+
+    // A device or a pipe is refused, --force or not, before Docker is called: moving the keys there would replace it.
+    const asked = calls().length;
+    expect(spawnSync("mkfifo", [join(work, "pipe")]).status).toBe(0);
+    symlinkSync("/dev/null", join(work, "null.json"));
+    for (const out of ["/dev/stdout", "/dev/omb-no-such-device", "pipe", "null.json"]) {
+      for (const force of [[], ["--force"]]) {
+        const refused = wrapper(["platform", "rotate", "north-sales", "--tenant", "north", "--out", out, ...force]);
+        expect(refused.status, out).toBe(2);
+        expect(refused.stderr).toBe(`error: ${out.startsWith("/") ? out : join(realpathSync(work), out)} is not a file\nhint: name a file for the keys\n`);
+      }
+    }
+    expect(calls().length).toBe(asked);
+    expect(lstatSync(join(work, "pipe")).isFIFO()).toBe(true);
+    expect(lstatSync(join(work, "null.json")).isSymbolicLink()).toBe(true);
+
+    // No keys came out: an older keys file stays as it was, and it says how to issue new ones.
+    for (const args of [["north-sales", "--tenant", "north"], ["north-sales", "--tenant=north"], ["--tenant", "north", "north-sales"], ["--name", "My bot", "--tenant=north", "north-sales"]]) {
+      const none = wrapper(["platform", "rotate", ...args, "--out", "north.json", "--force"], { FAKE_NO_KEYS: "1" });
+      expect(none.status).toBe(1);
+      expect(none.stderr).toBe(`error: the new keys could not be saved to ${join(realpathSync(work), "north.json")}: none came out of the server's container\n`
+        + `hint: issue new ones with: sudo ${home}/openmausbot platform rotate north-sales --tenant north --out FILE\n`);
+    }
+    expect(readFileSync(join(work, "north.json"), "utf8")).toBe('{"key":"omp_k"}\n');
+    expect(readdirSync(work).filter((name) => name.startsWith("north.json"))).toEqual(["north.json"]);
   });
 
   it("gives what it makes fixed modes whatever the umask it is started with, and closes a folder others could change", () => {

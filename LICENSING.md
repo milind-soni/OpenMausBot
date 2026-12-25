@@ -10,7 +10,7 @@ Everything under `enterprise/` is source-available under the
 read, build, and evaluate it, and run it freely in development and test.
 Running its features in production needs a license key issued for your
 organisation. Hosting it for third parties or white-labelling the product needs
-a partner agreement.
+a partner agreement. Buyers of the MausBot SDK plan accept one when they buy.
 
 Delete the folder and what remains is the open-source edition: the server
 reports `{"edition":"oss"}` and ordinary standalone operation is unchanged.
