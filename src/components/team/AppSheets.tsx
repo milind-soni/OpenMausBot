@@ -63,7 +63,7 @@ export function AppBotsSheet({ target, connected, servers, onClose }: { target: 
             <li key={bot.id} className="flex h-[54px] shrink-0 items-center gap-3 px-[9px]">
               <BotFace bot={bot} animated={false} label="" />
               <span dir="auto" className={cn(ROW_NAME, "min-w-0 flex-1")} title={bot.name}>{bot.name}</span>
-              <Switch checked={uses(bot)} aria-label={t("botSettings.simple.appToggle", { name: bot.name, app: target.label })} onClick={() => flip(bot)} />
+              <Switch small checked={uses(bot)} aria-label={t("botSettings.simple.appToggle", { name: bot.name, app: target.label })} onClick={() => flip(bot)} />
             </li>
           ))}
         </ul>

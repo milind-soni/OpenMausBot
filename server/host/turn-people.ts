@@ -1,5 +1,5 @@
 // Whose words are behind a bot's turn, read only from the harness's records, never from model text. What the turn may
-// change for people is held to every one of them (server/profile-edit-right.ts, server/host/group-makers.ts).
+// change for people is held to every one of them.
 // Security invariants: an empty answer is a turn no known person is behind, and allows nothing. A routine's run is its
 // author's, unless an outside event started it or gave it its input. Work handed on is that of whoever was behind the
 // turn that handed it on, never of whoever last wrote where it lands.

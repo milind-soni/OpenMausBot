@@ -8,6 +8,7 @@ import { useStoreDispatch } from "@/state/store-select";
 import { connectAppFromBot } from "../AppGrantPrompt";
 import { useBotApps } from "../bot-settings/useBotApps";
 import { ServiceIcon, type IconCard } from "../ServiceIcon";
+import { serverCard } from "./AppRow";
 import type { BotPageContext } from "./BotPanelHome";
 import { PanelRow, RowNote, SwitchRow } from "./PanelRows";
 
@@ -25,7 +26,7 @@ export function AppsPage({ bot, derived }: BotPageContext) {
       toggle: () => patch(appSwitchPatch(bot, apps.connectedSlugs, app.slug, app.scope === null)),
     })),
     ...servers.map((server): Item => ({
-      key: `mcp:${server.name}`, label: serverLabel(server.name), icon: { label: serverLabel(server.name), domain: null, logo: null }, on: mounted.has(server.name),
+      key: `mcp:${server.name}`, label: serverLabel(server.name), icon: serverCard(server.name, server.host ?? null), on: mounted.has(server.name),
       ...(server.offFor?.includes(bot.id) ? { line: t("botPanel.apps.notStarting") } : {}),
       toggle: () => patch({ mcpServers: mcpSwitch(servers, bot.mcpServers, server.name) }),
     })),

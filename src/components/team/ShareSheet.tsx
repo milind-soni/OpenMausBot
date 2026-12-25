@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
 
 import { atLeast, type BotAccessLevel, type GrantedLevel } from "../../../shared/bot-access";
-import { cn } from "@/lib/cn";
 import { openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
 import { useTeamRule } from "@/lib/team-rules";
@@ -14,14 +12,13 @@ import { addableDepartments, addablePeople, bestMatches, canShare, departmentSiz
 import { AccessAsks } from "../bot-access/AccessAsks";
 import { AddPeopleField, peopleCount, type Suggestion } from "../bot-access/AddPeopleField";
 import { useTeamName } from "../bot-access/ShareBotButton";
-import { choiceItem, EntryFace, PeopleFace, SHEET_ROW } from "../bot-access/ShareControls";
+import { choiceItem, EntryFace, FixedLevel, LEVEL, LevelMenu, PeopleFace, SHEET_ROW } from "../bot-access/ShareControls";
 import { useBotSharing, type SharingFailure } from "../bot-access/use-bot-sharing";
 import { useTeamInviteLink } from "../InvitePeople";
-import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
+import type { SidebarMenuItem } from "../SidebarPopoverMenu";
 import { ROW_LINE, ROW_NAME } from "./look";
 import { Sheet } from "./Sheet";
 
-const LEVEL = { none: "share.level.none", view: "share.level.view", chat: "share.level.chat", edit: "share.level.edit" } as const;
 const EVERYONE = ["none", "view", "chat", "edit"] as const satisfies readonly BotAccessLevel[];
 
 export function ShareSheet({ bot, onClose }: { bot: Bot; onClose: () => void }) {
@@ -121,11 +118,11 @@ function Sharing({ bot, team, onClose }: { bot: Bot; team: TeamPeople; onClose: 
             end={<LevelMenu of={everyone} shown={t(LEVEL[access.everyone])}
               items={levels(access.everyone, EVERYONE.filter((level) => (level !== "view" || access.everyone === "view") && (opens || atLeast(access.everyone, level))), (level) => { setEveryone(level); tell(everyone, level); })} />} />}
           {looksAfter && <AccessRow name={looksAfter.name} you={looksAfter.email === team.me?.email} line={twins(looksAfter) ? looksAfter.email : undefined}
-            face={<EntryFace person={looksAfter} size={36} />} data-share-row={looksAfter.email} end={<Fixed>{t("lookedAfter.owner")}</Fixed>} />}
+            face={<EntryFace person={looksAfter} size={36} />} data-share-row={looksAfter.email} end={<FixedLevel>{t("lookedAfter.owner")}</FixedLevel>} />}
           {shownDepartment && <AccessRow name={shownDepartment} line={peopleCount(departmentSize(members, shownDepartment, team))} face={<PeopleFace />} data-share-row={`department:${shownDepartment}`}
             end={mayMoveDepartment(members, shownDepartment, team)
               ? <LevelMenu of={shownDepartment} shown={t("share.level.chat")} items={[choiceItem("remove", t("share.remove"), false, () => { setDepartment(shownDepartment, false); tell(shownDepartment, "none"); }, { checked: undefined })]} />
-              : <Fixed>{t("share.level.chat")}</Fixed>} />}
+              : <FixedLevel>{t("share.level.chat")}</FixedLevel>} />}
           {entries.map((entry) => {
             const person = personOf(entry, team), level = access.people[entry]!;
             return <AccessRow key={entry} name={nameOf(entry, team)} you={entry === team.me?.email} line={twins(person) ? entry : undefined}
@@ -150,18 +147,5 @@ function AccessRow({ face, name, line, you = false, end, ...data }: { face: Reac
       </span>
       {end}
     </li>
-  );
-}
-
-const END = "h-8 shrink-0 items-center gap-1 rounded-full ps-3 text-[15px] leading-5 text-ink-secondary touch:h-10";
-
-/** A level that cannot be changed here, its last letter in line with the ones that can. */
-const Fixed = ({ children }: { children: ReactNode }) => <span className={cn("flex pe-[27px]", END)}>{children}</span>;
-
-function LevelMenu({ of, shown, items }: { of: string; shown: string; items: SidebarMenuItem[] }) {
-  return (
-    <SidebarPopoverMenu items={items} ariaLabel={t("botAccess.personMenu", { name: of })} triggerLabel={`${of}, ${shown}`} align="end" width={200}
-      triggerClassName={cn("flex pe-[9px] hover:bg-ink/[0.06] hover:text-ink aria-expanded:bg-ink/[0.06] aria-expanded:text-ink", END)}
-      renderTrigger={() => <>{shown}<ChevronDown size={14} aria-hidden="true" className="shrink-0 text-ink-tertiary" /></>} />
   );
 }

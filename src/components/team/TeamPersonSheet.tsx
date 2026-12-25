@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUpRight, Check, ChevronDown, Plus } from "lucide-react";
+import { ArrowUpRight, Check, Plus } from "lucide-react";
 
 import { atLeast, type BotAccessLevel, type GrantedLevel } from "../../../shared/bot-access";
 import { openExternalLink, teamAdminPage } from "@/lib/app-links";
@@ -10,7 +10,7 @@ import { openTeamSheet } from "@/lib/team-sheets";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { ownerChanged, type TeamPeople, type TeamPerson } from "@/state/team-people";
 import { accessOfBot, saveAccess, withPerson } from "../bot-access/access";
-import { choiceItem, SHEET_ROW } from "../bot-access/ShareControls";
+import { choiceItem, FixedLevel, LEVEL, LevelMenu, SHEET_ROW } from "../bot-access/ShareControls";
 import { useBotSharing } from "../bot-access/use-bot-sharing";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
 import { PersonFace } from "../TeamOwner";
@@ -20,8 +20,6 @@ import { Sheet } from "./Sheet";
 import { inOrder, ownedBy, reachOf, teamBots, type DepartmentMembers, type Reach } from "./team-page-data";
 import { FailedLine, failureOf, type Failure } from "./TeamPageRow";
 
-const LEVEL = { none: "share.level.none", view: "share.level.view", chat: "share.level.chat", edit: "share.level.edit" } as const;
-const END = "h-8 shrink-0 items-center gap-1 rounded-full ps-3 text-[15px] leading-5 text-ink-secondary touch:h-10";
 const ACTION = `${SHEET_ROW} w-full rounded-xl pe-[9px] text-[15px] leading-5 text-ink outline-none hover:bg-ink/[0.045] focus-visible:outline-2 focus-visible:outline-focus`;
 
 export function TeamPersonSheet({ person, team, onClose }: { person: TeamPerson; team: TeamPeople; onClose: () => void }) {
@@ -103,17 +101,13 @@ function PersonBot({ bot, person, members, teamName, onEveryone }: { bot: Bot; p
 
 /** What they have by name can change; what everyone or a department gives them can only be added to. */
 function Level({ bot, reach: { level, inherited, owner }, choose }: { bot: Bot; reach: Reach; choose: (level: GrantedLevel | null) => void }) {
-  if (owner || inherited === "edit") return <span className={cn("flex pe-[27px]", END)}>{t(owner ? "lookedAfter.owner" : LEVEL.edit)}</span>;
+  if (owner || inherited === "edit") return <FixedLevel>{t(owner ? "lookedAfter.owner" : LEVEL.edit)}</FixedLevel>;
   const offered: BotAccessLevel[] = (["view", "chat", "edit"] as const).filter((one) => atLeast(one, inherited) && (one !== "view" || level === "view" || inherited === "view"));
   const items: SidebarMenuItem[] = [
     ...offered.map((one) => choiceItem(one, t(LEVEL[one]), one === level, () => { if (one !== level) choose(one === inherited ? null : one as GrantedLevel); })),
     ...(inherited === "none" ? [choiceItem("remove", t("share.remove"), false, () => choose(null), { checked: undefined, separatorBefore: true })] : []),
   ];
-  return (
-    <SidebarPopoverMenu items={items} ariaLabel={t("botAccess.personMenu", { name: bot.name })} triggerLabel={`${bot.name}, ${t(LEVEL[level])}`} align="end" width={200}
-      triggerClassName={cn("flex pe-[9px] hover:bg-ink/[0.06] hover:text-ink aria-expanded:bg-ink/[0.06] aria-expanded:text-ink", END)}
-      renderTrigger={() => <>{t(LEVEL[level])}<ChevronDown size={14} aria-hidden="true" className="shrink-0 text-ink-tertiary" /></>} />
-  );
+  return <LevelMenu of={bot.name} shown={t(LEVEL[level])} items={items} />;
 }
 
 function HandOver({ person, bots, team, onBack, onClose }: { person: TeamPerson; bots: Bot[]; team: TeamPeople; onBack: () => void; onClose: () => void }) {

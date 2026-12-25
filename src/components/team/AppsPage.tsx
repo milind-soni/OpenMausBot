@@ -4,7 +4,7 @@ import { Bot as BotIcon, Plus, Trash2, Unplug, Zap } from "lucide-react";
 import { connectionKey, useAppConnections, type Connection } from "@/hooks/use-app-connections";
 import { accountToReconnect, hasActiveConnection } from "@/lib/connector-status";
 import { t } from "@/lib/i18n";
-import { useMcpServers } from "@/lib/mcp-servers";
+import { serverHost, useMcpServers } from "@/lib/mcp-servers";
 import { appName, byNeed, disconnectTeamApp, needsSignInAgain, removeServer, serverLabel, takeWantedRow, type OwnApp, type OwnServer } from "@/lib/team-apps";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useStoreSelector } from "@/state/store-select";
@@ -16,8 +16,6 @@ import { AppBotsSheet, AppKeySheet, RemoveAppSheet, type BotsTarget } from "./Ap
 import { ListPage } from "./ListPage";
 import { GROUP_LABEL, HEADER_BUTTON } from "./look";
 import { GithubRow, TelegramRow } from "./OwnExtras";
-
-const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).host : url);
 
 export function AppsPage() {
   const admin = useOwnerOrAdmin();
@@ -82,7 +80,7 @@ export function AppsPage() {
   };
   const teamServer = (server: McpServerListing) => {
     const of: Connection = { mine: false, kind: "mcp", id: server.name, label: serverLabel(server.name) };
-    const remote = isRemoteMcpListing(server) ? server : null, out = remote?.auth === "needs-sign-in", host = remote && hostOf(remote.url);
+    const remote = isRemoteMcpListing(server) ? server : null, out = remote?.auth === "needs-sign-in", host = remote && serverHost(remote.url);
     return row(of, {
       host, line: out ? t("teamApps.signedOut") : server.enabled ? host ?? t("teamApps.connected") : t("teamApps.off"),
       action: out ? connectIt(of, t("teamApps.signIn")) : server.enabled ? undefined : connectIt(of, t("teamApps.turnOn")),

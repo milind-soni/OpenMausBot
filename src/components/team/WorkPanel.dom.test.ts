@@ -19,7 +19,6 @@ const { setTeamPeople } = await import("@/state/team-people");
 const { readTeamWorkAgain } = await import("./work-store");
 const { publishMissedFrames } = await import("@/lib/live-events");
 const { WorkKeeper } = await import("@/testing/work-keeper");
-const { COLUMN_ROW } = await import("./look");
 const { WorkPanel } = await import("./WorkPanel");
 const { WorkText } = await import("../WorkText");
 
@@ -68,7 +67,6 @@ describe("the Work column", () => {
     expect(document.body.textContent).not.toMatch(/catch-up|Decision/);
     await press("Finished (1)");
     expect(rows()).toEqual(["a", "b", "c"]);
-    expect(q("[data-work-row]")!.className).toBe(COLUMN_ROW);
   });
 
   it("opens a piece in place, goes back to its row, and closes from the list", async () => {

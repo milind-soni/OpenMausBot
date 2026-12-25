@@ -80,7 +80,7 @@ export function createUsageCapGate(deps: {
   /** One notice to the owner, in the notifications list: never a card. `aboutBotId` is the bot whose work met the cap. */
   notice(aboutBotId: string | undefined, title: string, body: string): void;
   log(line: string): void;
-  /** The team's layout is on: a reached limit is said in its words (limit-lines.ts). */
+  /** The team's layout is on: a reached limit is said in its words. */
   teamLayout?(): boolean;
   /** The language the owner's notice is written in. */
   language?(): string | undefined;

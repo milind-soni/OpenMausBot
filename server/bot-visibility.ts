@@ -27,7 +27,7 @@ export interface ThreadAudiences {
   routineWriter?(id: string): string | undefined;
   /** The two people a conversation shared with one person is read by (host/conversation-shares.ts), else null. */
   readers?(threadId: string): readonly string[] | null;
-  /** The names of who this person asked to let them use the bot, while nobody answered (host/access-requests.ts). */
+  /** The names of who this person asked to let them use the bot, while nobody answered. */
   accessAsked?(botId: string): readonly string[];
 }
 

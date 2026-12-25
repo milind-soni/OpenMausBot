@@ -24,7 +24,7 @@ export interface ProfileEditRightDeps {
   bot(id: string): (AccessBot & { id: string; name: string }) | null | undefined;
   people(): readonly TeamMember[];
   level(person: TeamMember, botId: string): BotAccessLevel;
-  /** Everyone whose words the turn works on (server/host/turn-people.ts); null: a line that names nobody. */
+  /** Everyone whose words the turn works on; null: a line that names nobody. */
   behind(turn: Turn): ReadonlyArray<string | null>;
   /** The person a schedule is the work of, and the bots it runs. */
   routine(id: string): { author: string | null; botIds: readonly string[] } | undefined;

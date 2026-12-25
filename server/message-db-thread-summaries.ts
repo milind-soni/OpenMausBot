@@ -12,7 +12,7 @@ const LINES = `${LINE_ROWS} AND (role = 'bot' OR (kind = 'text' AND json_extract
 const BOT = "json_extract(json, '$.from.botId')";
 const SENDER_ID = "json_extract(json, '$.sender.id')";
 const SENDER_NAME = "json_extract(json, '$.sender.name')";
-/** `serverPrompt` (shared/room-threads.ts) as SQL. */
+/** `serverPrompt` as SQL. */
 const PROMPT = `(role = 'user' AND ${SENDER_ID} IS NULL AND json_extract(json, '$.via') IS NULL AND json_extract(json, '$.relayed') IS NULL ` +
   `AND (${SENDER_NAME} IS NOT NULL OR COALESCE(json_extract(json, '$.origin'), '') = 'routine'))`;
 const SPOKEN_LINES = `${LINES} AND NOT ${PROMPT}`;

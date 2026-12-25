@@ -14,8 +14,6 @@ import { FailedLine, failureOf, OpensRow, PageRow, type Failure } from "./TeamPa
 
 const RULES: ReadonlyArray<readonly [TeamRule, LocaleKey]> = [["makeBots", "teamHome.rules.makeBots"], ["shareWithEveryone", "teamHome.rules.shareWithEveryone"], ["connectApps", "teamHome.rules.connectApps"]];
 
-const SWITCH = "h-5 w-8 [&>span]:start-0.5 [&>span]:top-0.5 [&>span]:size-4 aria-checked:[&>span]:start-3.5 before:absolute before:-inset-x-2 before:-inset-y-3";
-
 export function MemberRules() {
   const rules = useStoreSelector((state) => state.config?.teamRules, sameJson);
   const [mine, setMine] = useState<Partial<TeamRules>>({});
@@ -38,7 +36,7 @@ export function MemberRules() {
         {RULES.map(([rule, name]) => {
           const open = (mine[rule] ?? rules[rule]) === "everyone";
           return <PageRow key={rule} name={t(name)} data-team-rule={rule}
-            end={<Switch checked={open} aria-label={t(name)} onClick={() => change(rule, open ? "admins" : "everyone")} className={SWITCH} />} />;
+            end={<Switch small checked={open} aria-label={t(name)} onClick={() => change(rule, open ? "admins" : "everyone")} />} />;
         })}
       </div>}
       <FailedLine failure={failure} className="my-2" />

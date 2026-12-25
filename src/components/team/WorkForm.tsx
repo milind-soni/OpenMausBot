@@ -113,7 +113,7 @@ export function WorkForm({ text: start, groupId: asked, change: { busy, change, 
         </Select>
       </Labelled>}
       <label className="flex min-h-9 cursor-pointer items-center justify-between gap-4 ps-2 text-[15px] leading-5 text-ink touch:min-h-11">{t("inbox.work.check")}
-        <Switch checked={check} onClick={() => setCheck(!check)} aria-label={t("inbox.work.check")} />
+        <Switch small checked={check} onClick={() => setCheck(!check)} aria-label={t("inbox.work.check")} />
       </label>
       <div className="mt-2 flex items-center justify-between gap-4">
         <p className="min-w-0 text-pretty ps-2 text-[13px] leading-5 text-ink-tertiary">{everyone ? t("inbox.work.seenByAll", { team }) : group ? t("inbox.work.seenBy", { group: name(group.id) }) : ""}</p>

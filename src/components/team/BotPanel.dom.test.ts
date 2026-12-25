@@ -150,11 +150,11 @@ describe("a bot's settings on a team", () => {
     expect(asked.map(([, path]) => path).filter((path) => REFUSED.test(path))).toEqual([]);
   });
 
-  it("let someone who may only look ask to chat", async () => {
+  it("let someone who may only look ask to use it", async () => {
     as(BOB, false);
     await draw(bot({ yourAccess: "view", messages: [], tasks: [] }));
     expect(rows()).toEqual([]);
-    expect([...host.querySelectorAll("button")].map((button) => button.textContent || button.getAttribute("aria-label"))).toEqual(["Close settings", "Ask Ada Reyes to chat"]);
+    expect([...host.querySelectorAll("button")].map((button) => button.textContent || button.getAttribute("aria-label"))).toEqual(["Close settings", "Ask to use it"]);
   });
 
   it("are the same for a person's own MausBot, less what it cannot lose", async () => {

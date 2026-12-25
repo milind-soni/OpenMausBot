@@ -1,4 +1,4 @@
-// Who can use a bot made with New bot (src/lib/new-bot.ts), on a real Team Cloud: a Personal one is its maker's, a
+// Who can use a bot made with New bot, on a real Team Cloud: a Personal one is its maker's, a
 // Teammate one everyone's, whoever makes it. An Admin and a Member create through different requests.
 import { randomBytes } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";

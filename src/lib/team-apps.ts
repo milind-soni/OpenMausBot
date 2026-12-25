@@ -40,7 +40,7 @@ export interface MyConnections {
   shared?: { apps: Array<{ slug: string; name: string }>; mcp: string[] };
 }
 
-export const MY_CONNECTIONS = "/api/team/my-connections";
+const MY_CONNECTIONS = "/api/team/my-connections";
 const own = (kind: "apps" | "mcp", id: string, action = "") => `${MY_CONNECTIONS}/${kind}/${encodeURIComponent(id)}${action}`;
 const shared = (name: string, action = "") => `/api/mcp/servers/${encodeURIComponent(name)}${action}`;
 const sent = (method: string, body: unknown = {}) => ({ method, body: JSON.stringify(body) });
