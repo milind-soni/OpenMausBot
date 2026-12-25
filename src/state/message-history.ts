@@ -16,13 +16,20 @@ export function reduceOlderMessages(state: AppState, action: OlderMessages): App
   const { [action.threadId]: _done, ...loadingOlder } = state.loadingOlder;
   if ((state.transcriptGeneration[action.threadId] ?? 0) !== action.generation) return { ...state, loadingOlder };
   const prepend = <T extends HeldOwner>(owner: T): T => {
-    // A page asked for before rows that have since been let go would leave a gap: the reader pages again instead.
-    if (action.before !== undefined && owner.messages[0]?.id !== action.before) return owner;
-    const page = new Set(action.messages.map((message) => message.id));
+    const first = owner.messages[0]?.id;
+    let older = action.messages;
+    if (action.before !== undefined && first !== action.before) {
+      // Another page landed first: only the rows before the oldest one held are new. A page that does not reach it would
+      // leave a gap, so the reader pages again instead.
+      const reached = older.findIndex((message) => message.id === first);
+      if (reached < 1) return owner;
+      older = older.slice(0, reached);
+    }
+    const page = new Set(older.map((message) => message.id));
     const held = new Set(owner.messages.filter((message) => page.has(message.id)).map((message) => message.id));
     return {
       ...owner,
-      messages: [...action.messages.filter((message) => !held.has(message.id)), ...owner.messages],
+      messages: [...older.filter((message) => !held.has(message.id)), ...owner.messages],
       hasMore: action.hasMore,
     };
   };

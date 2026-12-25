@@ -3,9 +3,10 @@ import { createElement, type Dispatch } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { forgetTranscriptPositions, rememberTranscriptPosition } from "@/lib/transcript-follow";
 import { ApiError } from "./api";
 import { readChatSnapshot, SNAPSHOT_TAIL } from "./chat-snapshot";
-import type { Action, AppState, BotAnnouncement, Message } from "./store";
+import type { Action, AppState, BotAnnouncement, Group, Message } from "./store";
 
 const row = (thread: string, index: number): Message => ({ id: `${thread}-${index}`, at: index, role: index % 10 ? "bot" : "user", kind: "text", text: `${thread} ${index}`, parentId: index ? `${thread}-${index - 1}` : null } as Message);
 const thread = (id: string, count: number) => Array.from({ length: count }, (_, index) => row(id, index));
@@ -14,15 +15,21 @@ const bot = (id: string, messages: Message[], hasMore: boolean): BotAnnouncement
   modelSelection: { instanceId: "fake", model: "m" }, tasks: [{ threadId: `${id}-t`, title: "Thread", createdAt: 1 }],
   messages, hasMore, activeLeafId: messages.at(-1)?.id ?? null,
 } as BotAnnouncement);
-const full = { a: thread("a-t", 400), b: thread("b-t", 400), c: thread("c-t", 400) };
+const room = (id: string, messages: Message[], hasMore: boolean): Group => ({
+  id, threadId: `${id}-t`, name: id, memberIds: ["a", "b"], createdAt: 1, defaultResponder: { kind: "everyone" }, bulletin: "", unread: false,
+  messages, hasMore,
+});
+const full = { r: thread("r-t", 700), s: thread("s-t", 700), d: thread("d-t", 700), a: thread("a-t", 400), b: thread("b-t", 400), c: thread("c-t", 400) };
 const tailOf = (id: keyof typeof full) => bot(id, full[id].slice(-SNAPSHOT_TAIL), true);
 const pageOf = (id: keyof typeof full) => bot(id, full[id].slice(-200), true);
+const roomTail = (id: "r" | "s" | "d") => room(id, full[id].slice(-SNAPSHOT_TAIL), true);
+const roomPage = (id: "r" | "s" | "d") => room(id, full[id].slice(-200), true);
 
 describe("reading the first snapshot", () => {
   it("asks for one page of the conversation that may open and a tail of the rest", async () => {
     const read = vi.fn(async (path: string) => path.startsWith("/api/bots?") ? { bots: [tailOf("a"), pageOf("b")], groups: [] } : {});
     const snapshot = await readChatSnapshot(() => ({ selectedId: "" }), "b", read as never);
-    expect(read.mock.calls.map(([path]) => path)).toEqual([`/api/bots?messages=200&tail=${SNAPSHOT_TAIL}&open=b`]);
+    expect(read.mock.calls.map(([path]) => path)).toEqual([`/api/bots?messages=200&tail=${SNAPSHOT_TAIL}&rooms=tail&open=b`]);
     expect(snapshot.bots.map((sent) => sent.messages?.length)).toEqual([SNAPSHOT_TAIL, 200]);
   });
 
@@ -30,7 +37,7 @@ describe("reading the first snapshot", () => {
     const read = vi.fn(async (path: string) => path.startsWith("/api/bots?") ? { bots: [tailOf("a"), tailOf("b")], groups: [] }
       : { messages: full.a.slice(-200), hasMore: true, activeLeafId: "a-t-399" });
     const snapshot = await readChatSnapshot(() => ({ selectedId: "" }), "gone", read as never);
-    expect(read.mock.calls.map(([path]) => path)).toEqual([`/api/bots?messages=200&tail=${SNAPSHOT_TAIL}&open=gone`, "/api/threads/a-t/messages?limit=200"]);
+    expect(read.mock.calls.map(([path]) => path)).toEqual([`/api/bots?messages=200&tail=${SNAPSHOT_TAIL}&rooms=tail&open=gone`, "/api/threads/a-t/messages?limit=200"]);
     expect(snapshot.bots[0]!.messages).toEqual(full.a.slice(-200));
     expect(snapshot.bots[1]!.messages).toHaveLength(SNAPSHOT_TAIL);
   });
@@ -63,6 +70,41 @@ describe("reading the first snapshot", () => {
   });
 });
 
+describe("reading the first snapshot's rooms", () => {
+  const page = (id: "r" | "s") => ({ messages: full[id].slice(-200), hasMore: true, activeLeafId: `${id}-t-699` });
+
+  it("fills only the room it will open on", async () => {
+    const read = vi.fn(async (path: string) => path.startsWith("/api/bots?") ? { bots: [tailOf("a")], groups: [roomTail("r"), roomTail("s")] } : page("s"));
+    const snapshot = await readChatSnapshot(() => ({ selectedId: "" }), "s", read as never);
+    expect(read.mock.calls.map(([path]) => path)).toEqual([`/api/bots?messages=200&tail=${SNAPSHOT_TAIL}&rooms=tail&open=s`, "/api/threads/s-t/messages?limit=200"]);
+    expect(snapshot.groups!.map((held) => held.messages.length)).toEqual([SNAPSHOT_TAIL, 200]);
+    expect(snapshot.groups![1]!.messages).toEqual(full.s.slice(-200));
+  });
+
+  it("asks once of a server that sends whole rooms", async () => {
+    const old = vi.fn(async () => ({ bots: [pageOf("a")], groups: [roomPage("r"), roomPage("s")] }));
+    const snapshot = await readChatSnapshot(() => ({ selectedId: "r" }), undefined, old as never);
+    expect(snapshot.groups).toEqual([roomPage("r"), roomPage("s")]);
+    expect(old).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for a whole page of a room the reader left partway up, so it reopens there", async () => {
+    const read = vi.fn(async () => ({ bots: [pageOf("a")], groups: [roomPage("r"), roomTail("s")] }));
+    rememberTranscriptPosition("r:r-t", { atEnd: false, rowId: "r-t-600" });
+    rememberTranscriptPosition("s:s-t", { atEnd: true });
+    await readChatSnapshot(() => ({ selectedId: "a", groups: [roomPage("r"), roomPage("s")], pendingQueued: {} }), undefined, read as never);
+    forgetTranscriptPositions();
+    expect(read.mock.calls).toEqual([[`/api/bots?messages=200&tail=${SNAPSHOT_TAIL}&rooms=tail&open=a,r`]]);
+  });
+
+  it("asks for a whole page of a room that shows a queued message, whose landed row clears it", async () => {
+    const read = vi.fn(async () => ({ bots: [pageOf("a")], groups: [roomTail("r"), roomPage("s")] }));
+    const pendingQueued = { "s-t": [{ queueId: "q", text: "later" }], "b-t": [{ queueId: "q2", text: "bots send their own queue" }] };
+    await readChatSnapshot(() => ({ selectedId: "a", groups: [roomPage("r"), roomPage("s")], pendingQueued }), undefined, read as never);
+    expect(read.mock.calls).toEqual([[`/api/bots?messages=200&tail=${SNAPSHOT_TAIL}&rooms=tail&open=a,s`]]);
+  });
+});
+
 class FixtureEventSource {
   static opened: FixtureEventSource[] = [];
   onopen: (() => void) | null = null;
@@ -75,6 +117,7 @@ class FixtureEventSource {
 
 describe("the store with a tailed snapshot", () => {
   const requests: string[] = [];
+  let holdOlder: ((path: string) => Promise<void>) | undefined;
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
   let seen!: AppState;
   let dispatch!: Dispatch<Action>;
@@ -85,11 +128,12 @@ describe("the store with a tailed snapshot", () => {
     vi.stubGlobal("EventSource", FixtureEventSource);
     vi.stubGlobal("fetch", (path: string) => {
       requests.push(path);
-      if (path.startsWith("/api/bots?")) return json({ bots: [pageOf("a"), tailOf("b")], groups: [] });
-      const older = /^\/api\/threads\/b-t\/messages\?limit=200&before=(.+)$/.exec(path);
+      if (path.startsWith("/api/bots?")) return json({ bots: [pageOf("a"), tailOf("b"), tailOf("c")], groups: [{ ...roomTail("r"), unread: true, lastReadMessageId: "r-t-450" }, roomTail("s"), roomTail("d")] });
+      const older = /^\/api\/threads\/([a-z])-t\/messages\?limit=200&before=(.+)$/.exec(path);
       if (older) {
-        const at = full.b.findIndex((message) => message.id === decodeURIComponent(older[1]!));
-        return json({ messages: full.b.slice(Math.max(0, at - 200), at), hasMore: at > 200 });
+        const rows = full[older[1] as keyof typeof full], at = rows.findIndex((message) => message.id === decodeURIComponent(older[2]!));
+        const page = () => json({ messages: rows.slice(Math.max(0, at - 200), at), hasMore: at > 200 });
+        return holdOlder ? holdOlder(path).then(page) : page();
       }
       return json({});
     });
@@ -129,5 +173,42 @@ describe("the store with a tailed snapshot", () => {
     flushSync(() => dispatch({ type: "select", id: "b" }));
     await settle();
     expect(requests.filter((path) => path.startsWith("/api/threads/b-t/messages"))).toHaveLength(1);
+  });
+
+  const held = (id: string) => [...seen.bots, ...seen.groups].find((owner) => owner.id === id)!;
+  const pagesOf = (id: string) => requests.filter((path) => path.startsWith(`/api/threads/${id}-t/messages`));
+
+  it("pages a tailed room back in as soon as it opens, then further on scroll, and places its unread divider", async () => {
+    expect(held("r").messages).toHaveLength(SNAPSHOT_TAIL);
+    expect(pagesOf("r")).toEqual([]);
+    flushSync(() => dispatch({ type: "select", id: "r" }));
+    await vi.waitFor(() => expect(held("r").messages).toHaveLength(200 + SNAPSHOT_TAIL));
+    expect(held("r").messages).toEqual(full.r.slice(-(200 + SNAPSHOT_TAIL)));
+    expect(pagesOf("r")).toHaveLength(1);
+
+    flushSync(() => dispatch({ type: "loadOlderMessages", threadId: "r-t" }));
+    await vi.waitFor(() => expect(held("r").messages).toHaveLength(400 + SNAPSHOT_TAIL));
+    expect(held("r").messages).toEqual(full.r.slice(-(400 + SNAPSHOT_TAIL)));
+    expect(seen.unreadDivider).toMatchObject({ threadId: "r-t", messageId: "r-t-691" });
+  });
+
+  // Opening the conversation and the jump both ask for the page before the tail; either answer may come last.
+  it.each([["s", 1], ["c", 1], ["d", 2]] as const)("lands on a search hit older than the page opening %s loads, when request %i for that page answers last", async (id, last) => {
+    const { landOnSearchHit } = await import("@/lib/focus-message");
+    const rows = full[id], first = held(id).messages[0]!.id, hitId = `${id}-t-15`;
+    let asked = 0, release!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    holdOlder = (path) => path.endsWith(`before=${first}`) && ++asked === last ? released : Promise.resolve();
+    const jump = landOnSearchHit({ name: id, role: "bot", kind: "text", at: 15, snippet: "x", matchStart: 0, matchLength: 1, onActivePath: true,
+      ...(id === "c" ? { botId: id } : { groupId: id }), threadId: `${id}-t`, messageId: hitId }, seen, dispatch, true);
+    await vi.waitFor(() => expect(held(id).messages.length).toBeGreaterThan(SNAPSHOT_TAIL));
+    expect(asked).toBe(2);
+    release();
+    await jump;
+    await settle();
+    holdOlder = undefined;
+    expect(held(id).messages).toEqual(rows);
+    expect(held(id).hasMore).toBe(false);
+    expect(seen.focusMessage).toMatchObject({ threadId: `${id}-t`, messageId: hitId });
   });
 });

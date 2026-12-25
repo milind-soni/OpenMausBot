@@ -54,4 +54,15 @@ describe("letting go of paged rows when a conversation is left", () => {
     expect(ids(fresh.bots[0]!)[0]).toBe("m2600");
     expect(fresh.bots[0]!.messages).toHaveLength(400);
   });
+
+  it("adds what a longer page reaches past one that landed first, and nothing from a page already held", () => {
+    const rows = thread(1_000);
+    const page = (state: typeof initialState, from: number) => reducer(state, { type: "olderMessages", threadId: "thread-1", generation: 0, before: "m980", messages: rows.slice(from, 980), hasMore: from > 0 });
+    const tailed = away(bot({ messages: rows.slice(980), hasMore: true }));
+    const shortFirst = page(page(tailed, 780), 380);
+    expect(shortFirst.bots[0]!.messages).toEqual(rows.slice(380));
+    expect(page(shortFirst, 0).bots[0]).toMatchObject({ messages: rows, hasMore: false });
+    const longFirst = page(tailed, 0);
+    expect(page(longFirst, 780).bots[0]).toBe(longFirst.bots[0]);
+  });
 });

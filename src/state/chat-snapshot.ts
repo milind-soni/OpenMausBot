@@ -1,3 +1,4 @@
+import { readTranscriptPosition } from "@/lib/transcript-follow";
 import { api, snapshotArrays } from "./api";
 import { chatSnapshotPath, MESSAGE_PAGE_SIZE, takeFirstSnapshot } from "./first-snapshot";
 import { noteSnapshotTails } from "./held-tails";
@@ -12,29 +13,38 @@ type ThreadPage = { messages: Message[]; hasMore?: boolean; activeLeafId?: strin
 type Hydrate = Extract<Action, { type: "hydrate" }>;
 export type ChatSnapshot = { bots: Bot[]; groups?: Group[]; sections?: string[]; departmentMeta?: DepartmentMetaSnapshot; computerControl?: Hydrate["computerControl"]; botQueuedMessages?: Hydrate["botQueuedMessages"] };
 type Read = <T>(path: string) => Promise<T>;
+type Open = Pick<AppState, "selectedId"> & Partial<Pick<AppState, "groups" | "pendingQueued">>;
+
+/** The rooms a tail is too short for: one showing a queued message, which only its landed row in the snapshot clears, and
+ * one the reader left partway up, which reopens at the row it was left at. */
+const roomsHeldWhole = ({ groups = [], pendingQueued = {} }: Open) => groups
+  .filter((group) => pendingQueued[group.threadId]?.length || readTranscriptPosition(`${group.id}:${group.threadId}`)?.atEnd === false)
+  .map((group) => group.id);
 
 /**
  * Every bot and room, with one page of the conversations that may open and a tail of the others. The conversation the
  * snapshot will open on (or the one open by the time it lands) gets its whole page before it is applied; when that page
  * cannot be read, the tail is applied and paged back once the snapshot lands.
  */
-export async function readChatSnapshot(current: () => Pick<AppState, "selectedId">, resumeId: string | undefined, read: Read = api): Promise<ChatSnapshot> {
-  const path = chatSnapshotPath([current().selectedId, resumeId]);
+export async function readChatSnapshot(current: () => Open, resumeId: string | undefined, read: Read = api): Promise<ChatSnapshot> {
+  const path = chatSnapshotPath([current().selectedId, resumeId, ...roomsHeldWhole(current())]);
   const started = await takeFirstSnapshot(path);
   const snapshot = snapshotArrays(started ? started as ChatSnapshot : await read<ChatSnapshot>(path), "bots");
   const filled = new Set<string>();
   for (;;) {
     const id = hydratedSelectedId(current().selectedId, snapshot.bots, snapshot.groups ?? [], resumeId);
-    const owner = snapshot.bots.find((bot) => bot.id === id);
+    const owner = [...snapshot.bots, ...(snapshot.groups ?? [])].find((candidate) => candidate.id === id);
     if (!shortHeld(owner) || filled.has(owner.threadId)) break;
     filled.add(owner.threadId);
     const page = await read<ThreadPage>(`/api/threads/${encodeURIComponent(owner.threadId)}/messages?limit=${MESSAGE_PAGE_SIZE}`).catch(() => null);
     if (!page) break;
-    snapshot.bots = snapshot.bots.map((bot) => bot.id === owner.id && bot.threadId === owner.threadId
-      ? { ...bot, messages: page.messages, hasMore: Boolean(page.hasMore), ...(page.activeLeafId !== undefined ? { activeLeafId: page.activeLeafId } : {}) }
-      : bot);
+    const fill = <T extends Bot | Group>(held: T): T => held === owner
+      ? { ...held, messages: page.messages, hasMore: Boolean(page.hasMore), ...(page.activeLeafId !== undefined ? { activeLeafId: page.activeLeafId } : {}) }
+      : held;
+    snapshot.bots = snapshot.bots.map(fill);
+    snapshot.groups = snapshot.groups?.map(fill);
   }
-  noteSnapshotTails(snapshot.bots.filter((bot) => shortHeld(bot)));
+  noteSnapshotTails([...snapshot.bots, ...(snapshot.groups ?? [])].filter((held) => shortHeld(held)));
   return snapshot;
 }
 

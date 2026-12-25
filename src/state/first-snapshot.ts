@@ -10,7 +10,7 @@ export const SNAPSHOT_TAIL = 20;
 /** Every bot and room, with one page of each conversation in `open` and a tail of the others. */
 export function chatSnapshotPath(open: ReadonlyArray<string | null | undefined>): string {
   const ids = [...new Set(open.filter(Boolean))].map((id) => encodeURIComponent(id!)).join(",");
-  return `/api/bots?messages=${MESSAGE_PAGE_SIZE}&tail=${SNAPSHOT_TAIL}${ids ? `&open=${ids}` : ""}`;
+  return `/api/bots?messages=${MESSAGE_PAGE_SIZE}&tail=${SNAPSHOT_TAIL}&rooms=tail${ids ? `&open=${ids}` : ""}`;
 }
 
 /** The snapshot a fresh store asks for first: nothing selected yet, the last conversation to resume. */
