@@ -40,7 +40,7 @@ const menuOf = async (id: string) => {
   return items().map((item) => item.textContent);
 };
 const choose = async (id: string, label: string) => { await menuOf(id); await press(items().find((item) => item.textContent === label)); };
-const sheet = () => document.querySelector<HTMLElement>('[role="dialog"]');
+const sheet = () => document.querySelector<HTMLElement>('[aria-modal="true"]');
 const button = (label: string, within: ParentNode = document) => [...within.querySelectorAll("button")].find((each) => each.textContent === label);
 const submit = async () => { await act(async () => { sheet()!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await settle(); };
 const type = (field: Element | null, text: string) => act(async () => {
@@ -97,7 +97,7 @@ describe("the list", () => {
     await choose("mine", "Delete");
     expect(sheet()!.textContent).toContain("Delete mine?");
     expect(actions.removeConfirmed).not.toHaveBeenCalled();
-    await submit();
+    await press(button("Delete", sheet()!));
     expect(actions.removeConfirmed).toHaveBeenCalledWith(expect.objectContaining({ id: "mine" }));
     expect(sheet()).toBeNull();
   });

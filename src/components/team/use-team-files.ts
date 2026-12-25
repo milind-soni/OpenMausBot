@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { DEFAULT_CAP, DEFAULT_UPLOAD_MAX, refusalText, TEAM_FILES, uploadFile } from "@/lib/team-files";
+import { t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import type { TeamFilesListing } from "../../../shared/team-files";
 
@@ -46,7 +47,7 @@ export function useTeamFiles() {
         if (shown.current === one.folder) await open(one.folder);
         setUploads((now) => now.filter((each) => each.id !== one.id));
       } catch (error) {
-        mark({ state: "failed", problem: refusalText(error, limits.current) });
+        mark({ state: "failed", problem: refusalText(error, limits.current, t("teamFiles.uploadFailed")) });
       }
     });
   }, [open]);

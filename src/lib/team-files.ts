@@ -39,13 +39,14 @@ export function changedLine(entry: Pick<TeamFileView, "last">, now = Date.now())
   return t("teamFiles.changedBy", { person, when });
 }
 
-/** The words for a refusal the routes answered with, in the person's language. */
-export function refusalText(error: unknown, limits: { uploadMax: number; cap: number }): string {
+/** The words for a refusal the routes answered with, in the person's language; `otherwise` where they gave no reason. */
+export function refusalText(error: unknown, limits: { uploadMax: number; cap: number }, otherwise = t("teamFiles.error.failed")): string {
   const body = error instanceof ApiError ? error.body : (error as { body?: Record<string, unknown> } | null)?.body;
   const code = typeof body?.code === "string" ? body.code as TeamFilesRefusal : null;
   if (code === "too_large") return t("teamFiles.error.tooLarge", { mb: Math.round(limits.uploadMax / 1024 ** 2) });
   if (code === "full") return t("teamFiles.error.full", { gb: Math.round(limits.cap / 1024 ** 3) });
-  return t((code && REFUSALS[code]) || "teamFiles.error.failed");
+  const reason = code && REFUSALS[code];
+  return reason ? t(reason) : otherwise;
 }
 
 /** One file up, the bytes as the request body. One over `uploadMax` is refused here, as the server would refuse it: over

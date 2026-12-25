@@ -14477,6 +14477,7 @@
   "teamFiles.moveTitle": "Move {name}",
   "teamFiles.waiting": "Waiting to upload",
   "teamFiles.uploadingLine": "Uploading…",
+  "teamFiles.uploadFailed": "Upload failed",
   "automations.departmentEmpty": "No automations for {department} yet.",
   "automations.filterEmpty": "No automations match this filter.",
   "settings.notificationStatus.on": "Notifications are on",

@@ -30,7 +30,7 @@ const row = (path: string) => host.querySelector(`[data-team-file="${path}"]`)!;
 const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
 const menuOf = async (path: string) => { const more = row(path).querySelector<HTMLElement>('[aria-haspopup="menu"]')!; more.focus(); await press(more); return items().map((item) => item.textContent); };
 const choose = async (path: string, label: string) => { await menuOf(path); await press(items().find((item) => item.textContent === label)); };
-const sheet = () => document.querySelector<HTMLElement>('[role="dialog"]');
+const sheet = () => document.querySelector<HTMLElement>('[aria-modal="true"]');
 const submit = async () => { await act(async () => { sheet()!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await settle(); };
 const type = (text: string) => act(async () => {
   const field = sheet()!.querySelector("input")!;
@@ -116,7 +116,8 @@ it("asks before it deletes, says that a folder takes everything with it, and kee
   expect(sheet()!.textContent).toContain("Everything in it goes too");
   expect(posts()).toEqual([]);
   shelf[""] = (shelf[""] as TeamFileView[]).filter((one) => one.path !== "Plans");
-  await submit();
+  await press(button("Delete", sheet()!));
+  expect(sheet()).toBeNull();
   expect(posts()).toEqual([["delete", { path: "Plans" }]]);
   expect(document.activeElement?.closest<HTMLElement>("[data-team-file]")?.dataset.teamFile).toBe("logo.png");
 });
@@ -133,6 +134,12 @@ it("shows an upload in its own row until it has arrived, and lets a refused one 
   await press(button("Try again"));
   expect(uploads()).toEqual([]);
   expect(f.serverFetch).toHaveBeenCalledTimes(3);
+});
+it("offers to try again once where an upload failed without a reason", async () => {
+  f.serverFetch.mockRejectedValueOnce(new TypeError("offline"));
+  await draw();
+  await picked("one.txt");
+  expect(uploads()).toEqual([expect.stringMatching(/one\.txtUpload failedTry again$/)]);
 });
 it("is one line and one button when nothing is there", async () => {
   shelf[""] = [];
