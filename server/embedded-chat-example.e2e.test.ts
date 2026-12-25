@@ -204,7 +204,7 @@ it("downloads every file it needs", () => {
   const needed = readdirSync(folder).filter((name) => !["README.md", "try.mjs"].includes(name)).sort();
   const listed = (file: string, list: RegExp) => list.exec(readFileSync(join(folder, file), "utf8"))![1]!.match(/[\w-]+\.\w+/g)!.sort();
   expect(listed("try.mjs", /FILES = \[(.+)\]/)).toEqual(needed);
-  expect(listed("README.md", /for f in (.+); do/)).toEqual(needed);
+  expect(listed("README.md", /for f in ([^;]+); do/)).toEqual(needed);
 });
 
 it("keeps the stand-in sign-in on this computer", async () => {
