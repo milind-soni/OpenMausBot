@@ -17,7 +17,7 @@ vi.mock("@/lib/cloud-guest", async (original) => ({
 
 const { GroupView } = await import("../GroupView");
 const { RoomFeedView } = await import("../room-feed/RoomFeedView");
-const { feedVoice } = await import("./TeamFeedRow");
+const { feedLines, feedVoice } = await import("./TeamFeedRow");
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { setAdvancedMode } = await import("@/lib/interface-mode");
 const { closeRoomPanel } = await import("@/lib/room-panel");
@@ -93,6 +93,12 @@ describe("a group's one conversation", () => {
 });
 
 describe("a group's feed", () => {
+  it("names a run once, and starts over after replies", () => {
+    const row = (name: string, extra = {}) => ({ threadId: name, speaker: { person: { id: name, name } }, text: "", at: NOW, replies: 0, lastReplyAt: null, repliers: [], mark: null, working: false, workingBotId: null, ...extra }) as never;
+    const lines = feedLines([row("Dan"), row("Dan", { replies: 1 }), row("Dan"), row("Ada"), row("p_me", { speaker: { person: { id: "p_me", name: "Me" } } })], "p_me", bots);
+    expect(lines.map((line) => line.opens)).toEqual([true, false, true, true, false]);
+    expect(lines.map((line) => line.join)).toEqual([{ above: false, below: true }, { above: true, below: false }, ...Array(3).fill({ above: false, below: false })]);
+  });
   it("draws a message, the last answer to it and how many there are, and opens them", async () => {
     await feed([summary("a", { replies: 2, lastReplyAt: NOW, latest: [{ text: "first", at: NOW, speaker: { botId: "payroll" } }, { text: "It is **ready**", at: NOW, speaker: { botId: "scout" } }] })]);
     expect(names()).toEqual(["Dan", "Scout"]);

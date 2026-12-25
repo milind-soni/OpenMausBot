@@ -116,10 +116,10 @@ function WhoAnswers({ group, members }: { group: Group; members: Bot[] }) {
   return (
     <div data-group-answers="" className={cn(ROW, "justify-between")}>
       <span className="shrink-0">{t("room.answers")}</span>
-      <QuietMenu label={t("room.answers")} shown={choices.find(([choice]) => choice === current)?.[1] ?? ""} className="-me-2 text-[15px] leading-5 text-ink-tertiary hover:text-ink touch:min-h-10"
+      <span className="-me-2 flex min-w-0"><QuietMenu label={t("room.answers")} shown={choices.find(([choice]) => choice === current)?.[1] ?? ""} className="text-[15px] leading-5 text-ink-tertiary hover:text-ink touch:min-h-10"
         items={choices.map(([choice, name]) => choiceItem(choice, name, choice === current, () => {
           if (choice !== current) dispatch({ type: "patchGroup", groupId: group.id, patch: { defaultResponder: chosenResponder(choice, responder) } });
-        }))} />
+        }))} /></span>
     </div>
   );
 }

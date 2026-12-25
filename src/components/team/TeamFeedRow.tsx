@@ -7,17 +7,18 @@ import { splitTranscriptAttachments } from "@/lib/composer-attachments";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { plainPreviewText } from "@/lib/plain-preview";
-import { formatTime, type Bot } from "@/state/store";
+import { formatTime, type Bot, type Message } from "@/state/store";
 import type { RoomThreadSpeaker } from "../../../shared/room-threads";
 import { stripLeakedSystemHarnessMessages } from "../../../shared/system-message-guard.ts";
 import { BotAvatar } from "../Avatar";
+import { needsStamp, type BubbleJoin } from "../chat-bubble";
 import { ChatMarkdown } from "../ChatMarkdown";
 import { MessageActions, ReplyAction } from "../MessageActions";
 import type { FeedRowActions, FeedRowData } from "../room-feed/RoomFeedRow";
 import { threadUpdatedLabel } from "../SidebarThreadRow";
 import { ThreadRefText } from "../ThreadRefs";
 import { TurnPresence } from "../TurnPresence";
-import { botSpeaker, personSpeaker, Said, type Voice } from "./Said";
+import { botSpeaker, personSpeaker, runOpener, Said, type Voice } from "./Said";
 import { TeamLine } from "./TeamLine";
 
 const LONG_CHARS = 280;
@@ -36,11 +37,35 @@ function wordsOf(line: { text: string; clipped?: boolean }, bot: boolean): strin
   return text && line.clipped ? `${text}…` : text;
 }
 
-const placed = (voice: Exclude<Voice, null>, line: ReactNode) => voice === "own" ? line : <Said who={voice} opens>{line}</Said>;
+const placed = (voice: Exclude<Voice, null>, opens: boolean, line: ReactNode) => voice === "own" ? line : <Said who={voice} opens={opens}>{line}</Said>;
+
+export interface FeedLine { voice: Exclude<Voice, null>; opens: boolean; stamped: boolean; join: BubbleJoin }
+
+const hasReplies = (row: FeedRowData) => row.replies > 0 || row.working || row.mark !== null;
+
+/** How the feed's messages stand together: whose each is, where a run starts, and which bubbles touch. A message with
+ * replies under it ends its run. */
+export function feedLines(rows: readonly FeedRowData[], viewer: string | null, bots: readonly Bot[]): FeedLine[] {
+  const opener = runOpener();
+  const lines: FeedLine[] = [];
+  rows.forEach((row, at) => {
+    const above = rows[at - 1], voice = feedVoice(row.speaker, viewer, bots);
+    const stamped = needsStamp(above && ({ at: above.at } as Message), { at: row.at } as Message, true);
+    const apart = stamped || Boolean(above && hasReplies(above));
+    const opens = opener(voice, apart), join = { above: false, below: false };
+    if (above && !apart && !opens && (voice === "own") === (lines[at - 1]!.voice === "own")) { join.above = true; lines[at - 1]!.join.below = true; }
+    lines.push({ voice, opens, stamped, join });
+  });
+  return lines;
+}
 
 /** A message in a group chat's feed, the last reply to it, and how many there are. The replies open beside the feed. */
-export const TeamFeedRow = memo(function TeamFeedRow({ row, bots, viewer, now, open, onOpen, actions, mayDelete }: {
+export const TeamFeedRow = memo(function TeamFeedRow({ row, voice, opens, joinAbove, joinBelow, bots, viewer, now, open, onOpen, actions, mayDelete }: {
   row: FeedRowData;
+  voice: FeedLine["voice"];
+  opens: boolean;
+  joinAbove: boolean;
+  joinBelow: boolean;
   bots: readonly Bot[];
   viewer: string | null;
   now: number;
@@ -50,7 +75,7 @@ export const TeamFeedRow = memo(function TeamFeedRow({ row, bots, viewer, now, o
   /** The person may delete anybody's message; their own they always may. */
   mayDelete: boolean;
 }) {
-  const voice = feedVoice(row.speaker, viewer, bots), mine = voice === "own", fromBot = "botId" in row.speaker;
+  const mine = voice === "own", fromBot = "botId" in row.speaker;
   const words = useMemo(() => wordsOf(row, fromBot), [row, fromBot]);
   const long = words.length > LONG_CHARS || words.split("\n").length > LONG_LINES;
   const last = row.latest?.at(-1), lastBot = Boolean(last && "botId" in last.speaker);
@@ -68,7 +93,7 @@ export const TeamFeedRow = memo(function TeamFeedRow({ row, bots, viewer, now, o
     ...((mine || mayDelete) && !row.working ? [{ key: "delete", icon: <Trash2 {...ICON} />, label: t("common.delete"), onSelect: () => actions.onDelete({ threadId: row.threadId }) }] : []),
   ];
   const first = (
-    <TeamLine mine={mine} at={row.at} className="chat-text"
+    <TeamLine mine={mine} at={row.at} join={{ above: joinAbove, below: joinBelow }} className="chat-text"
       actions={saved ? <MessageActions side={mine ? "user" : "bot"} time={formatTime(row.at)} menu={menu}><ReplyAction onReply={show} /></MessageActions> : null}>
       <div className={cn(long && "max-h-[calc(5*var(--chat-text-line-height,22px))] overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]")}>
         {!words ? t("room.feed.attachment") : fromBot ? <ChatMarkdown text={words} mentionPeers={bots} everyone /> : <div className="whitespace-pre-wrap"><ThreadRefText text={words} peers={bots} everyone /></div>}
@@ -76,9 +101,9 @@ export const TeamFeedRow = memo(function TeamFeedRow({ row, bots, viewer, now, o
     </TeamLine>
   );
   return (
-    <li data-feed-thread={row.threadId} aria-current={open ? "true" : undefined} className="flex flex-col gap-3">
-      {placed(voice, first)}
-      {answer && placed(answer.voice, (
+    <li data-feed-thread={row.threadId} aria-current={open ? "true" : undefined} className={cn("flex flex-col gap-3", hasReplies(row) && "mb-3 last:mb-0")}>
+      {placed(voice, opens, first)}
+      {answer && placed(answer.voice, true, (
         <TeamLine mine={answer.voice === "own"} at={last!.at ?? row.lastReplyAt ?? row.at} actions={null}>
           <div data-feed-answer="" className={cn(!formatted && "line-clamp-4")}>{!answer.text ? t("room.feed.attachment") : formatted ? <ChatMarkdown text={answer.text} mentionPeers={bots} everyone /> : lastBot ? plainPreviewText(answer.text) : <ThreadRefText text={answer.text} peers={bots} everyone />}</div>
         </TeamLine>

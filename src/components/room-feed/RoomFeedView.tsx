@@ -29,14 +29,12 @@ import { useRoomWorkStatuses } from "./use-room-work";
 import { useSpeakerViewer } from "@/lib/cloud-guest";
 import { useTeamShell } from "@/lib/team-shell";
 import { localDay } from "@/lib/transcript-derivations";
-import type { Message } from "@/state/store";
 import { useTeamPeople } from "@/state/team-people";
-import { needsStamp } from "../chat-bubble";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { DaySeparator } from "../DaySeparator";
 import { groupIntro } from "../team/group-intro";
 import { GroupHeader } from "../team/PeopleHeader";
-import { TeamFeedRow } from "../team/TeamFeedRow";
+import { feedLines, TeamFeedRow } from "../team/TeamFeedRow";
 import { TEAM_REST_PX } from "../team/TeamLine";
 
 /** How near the foot the feed counts as being read there, so a new thread keeps it at the foot. */
@@ -113,6 +111,7 @@ export function RoomFeedView({ group }: { group: Group }) {
     return [...listed, { threadId: pending.threadId ?? "", speaker: { person: {} }, text: pending.text, at: pending.at, replies: 0, lastReplyAt: null,
       repliers: [], mark: null, working: false, workingBotId: null } satisfies FeedRowData];
   }, [threads, showPinned, pending, group, bots, work]);
+  const lines = useMemo(() => (shell && rows ? feedLines(rows, viewer, bots) : []), [shell, rows, viewer, bots]);
   const calmActions = useMemo(() => ({ onMarkUnread: actions.onMarkUnread, onDelete: (task: { threadId: string }) => setDeleting(task.threadId) }), [actions]);
   const items = useMemo(() => rows && foldClosedRuns(rows, (row) => foldsAway(row, openThread), unfolded), [rows, openThread, unfolded]);
   const unfold = useCallback((threadIds: readonly string[]) => {
@@ -189,12 +188,12 @@ export function RoomFeedView({ group }: { group: Group }) {
               <p role="alert" className="px-3 text-[14px] leading-5 text-ink-tertiary">{t("room.feed.notLoaded")} <button type="button" className="rounded-md text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus" onClick={retry}>{t("common.tryAgain")}</button></p>
             ) : shell && rows ? (rows.length === 0
               ? <p data-group-intro="" className="px-3 text-[14px] leading-5 text-ink-tertiary">{groupIntro(group, members, teamName ?? "")}</p>
-              : <ol aria-label={t("room.aria", { name: groupDisplayName(group) })} className="flex flex-col gap-9">
+              : <ol aria-label={t("room.aria", { name: groupDisplayName(group) })} className="flex flex-col gap-5">
                 {rows.map((row, at) => {
-                  const above = rows[at - 1];
+                  const { voice, opens, stamped, join } = lines[at]!;
                   return <Fragment key={row.threadId || "pending"}>
-                    {needsStamp(above && ({ at: above.at } as Message), { at: row.at } as Message, true) && <li className="-mb-4"><DaySeparator at={row.at} today={localDay(now)} simple /></li>}
-                    <TeamFeedRow row={row} bots={bots} viewer={viewer} now={now} open={row.threadId !== "" && row.threadId === openThread} onOpen={open} actions={calmActions} mayDelete={admin} />
+                    {stamped && <li><DaySeparator at={row.at} today={localDay(now)} simple /></li>}
+                    <TeamFeedRow row={row} voice={voice} opens={opens} joinAbove={join.above} joinBelow={join.below} bots={bots} viewer={viewer} now={now} open={row.threadId !== "" && row.threadId === openThread} onOpen={open} actions={calmActions} mayDelete={admin} />
                   </Fragment>;
                 })}
               </ol>
