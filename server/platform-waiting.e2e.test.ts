@@ -98,6 +98,19 @@ it("answers twelve users who write at the same moment, never more at once than t
   expect(shop.asked().sort()).toEqual(users);
 }, hostTimeout(90_000));
 
+it("lets twelve messages wait for three places, and more once the bot has shown that it answers quickly", async () => {
+  const dock = await bot("dock");
+  const crowd = (first: number, count: number) => Promise.all(Array.from({ length: count }, (_, at) => dock.send(`Ann${first + at}`)));
+  const allAnswered = (runs: Run[]) => expect.poll(async () => {
+    ai.answer();
+    return (await Promise.all(runs.map(run => dock.client.get(run.id)))).every(run => run.status === "completed");
+  }, patient).toBe(true);
+  const runs = await crowd(0, PLACES + 12);
+  await expect(dock.send("Zoe")).rejects.toMatchObject({ status: 429, code: "busy" });
+  await allAnswered(runs);
+  await allAnswered([...await crowd(20, PLACES + 12), await dock.send("Zoe")]);
+}, hostTimeout(120_000));
+
 it("keeps a message waiting while the server is held for an update, and starts it once the update is called off", async () => {
   const yard = await bot("yard");
   await expect.poll(() => api("POST", "/api/updates/hold", { by: "update-all" }), patient).toMatchObject({ held: true });

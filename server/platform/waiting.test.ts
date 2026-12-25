@@ -8,7 +8,7 @@ import { BotApiManager } from "../bot-api.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { createPlatformHost } from "./host.ts";
 import { MESSAGES_PER_USER } from "./pace.ts";
-import { LONGEST_WAIT_MS, WAITING_PER_BOT, WAITING_PER_USER } from "./waiting.ts";
+import { createWaitingLine, LONGEST_WAIT_MS, WAITING_PER_BOT, WAITING_PER_USER } from "./waiting.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
@@ -30,6 +30,7 @@ async function fixture(tenant?: string) {
       return () => { claims--; };
     },
     placeFree: (bot, thread) => ![...answering].some(([busy, by]) => by === bot || busy === thread),
+    places: () => WAITING_PER_BOT,
     async dispatch(bot, message, thread = `thread-${++threads}`, bind) {
       if (refusal) throw refusal;
       bind(thread, `message-${started.push(message)}`);
@@ -147,6 +148,26 @@ it("refuses a message at once when too many wait, creates no run for it and take
   f.finish();
   await started(f, 2);
   expect(await f.send("zoe", "zoe 1")).toMatchObject({ status: "starting" });
+});
+
+it.each<[string, number[], number]>([
+  ["nothing is known of its answers", [], 12],
+  ["its answers take ten seconds", [10], 36],
+  ["its answers take ten seconds on average", [2, 18], 36],
+  ["its answers take a second", [1], WAITING_PER_BOT],
+  ["its answers take minutes", [300], 12],
+  ["it got quicker twenty answers ago", [...Array(5).fill(300), ...Array(20).fill(10)], 36],
+])("lets as many messages wait for three places as can start in time, when %s", (_, seconds, most) => {
+  const line = createWaitingLine({ placeFree: () => false, places: () => 3, now: Date.now });
+  for (const took of seconds) line.turnEnded("bot", took * 1000);
+  line.turnEnded("other", 1);
+  const add = (at: number) => {
+    line.assertRoom("bot", `user-${at}`);
+    line.add({ run: `run-${at}`, bot: "bot", subject: `user-${at}`, since: Date.now(), allowed: () => true, start: () => false, end() {} });
+  };
+  for (let at = 0; at < most; at++) add(at);
+  expect(() => add(most)).toThrow(expect.objectContaining({ status: 429, message: "busy" }));
+  line.close();
 });
 
 it("cancels a waiting message at once, gives its place in the line back and lets the conversation go on", async () => {

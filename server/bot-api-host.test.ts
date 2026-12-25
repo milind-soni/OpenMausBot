@@ -122,7 +122,7 @@ async function harness(script: Script, options: { rootStatus?: (id: string) => s
       script(fake, botId, prompt, opts);
     },
     threadBusy: (botId, threadId) => fake.bots.get(botId)?.tasks.find((task) => task.threadId === threadId)?.busy === true,
-    canStart: () => !options.full,
+    canStart: () => !options.full, places: () => 3,
     canConfine: () => !options.noConfine,
     settling: options.settling,
     platformHome: dir,
@@ -569,7 +569,7 @@ describe("the Bot API door on the webhook receiver", () => {
     const host = createBotApiHost({
       store: fake.store, manager: new BotApiManager({ file: join(dir, "bot-api.json") }), waitMs: 5_000,
       startTurn: async (_botId, _prompt, opts) => { held = release.count; setTimeout(() => { expect(release.count).toBe(1); opts.onSettled({ ok: true, text: "" }); }, 60); },
-      threadBusy: () => false, canStart: () => true, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
+      threadBusy: () => false, canStart: () => true, places: () => 3, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
       claimRequest: () => { if (refuse) throw Object.assign(new Error("This Cloud moved"), { status: 409 }); return () => { release.count += 1; }; },
     });
     const key = host.manager.enable("b1").key;
@@ -596,7 +596,7 @@ describe("the Bot API door on the webhook receiver", () => {
     const host = createBotApiHost({
       store: fake.store, manager: new BotApiManager({ file: join(dir, "bot-api.json") }), waitMs: 5_000,
       startTurn: async () => assertWithinBudget({ budgets: { monthlyUsd: 1 } }, dir, new Date(), () => true),
-      threadBusy: () => false, canStart: () => true, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
+      threadBusy: () => false, canStart: () => true, places: () => 3, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
     });
     const key = host.manager.enable("b1").key;
     const server = createServer((req, res) => { void createWebhookIngressHandler({} as WebhookManager, undefined, host.door)(req, res); });
@@ -693,7 +693,7 @@ describe("the Bot API door on the webhook receiver", () => {
     const removed: string[] = [];
     let thrown: Error = Object.assign(new Error("/home/me/.secrets/token.json: EACCES"), { status: 500 });
     const host = createBotApiHost({
-      store: fake.store, manager, waitMs: 5_000, threadBusy: () => false, canStart: () => true, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
+      store: fake.store, manager, waitMs: 5_000, threadBusy: () => false, canStart: () => true, places: () => 3, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
       startTurn: async () => { throw thrown; }, discard: (_botId, threadId) => { removed.push(threadId); },
     });
     const key = manager.enable("b1").key;
@@ -1031,7 +1031,7 @@ describe("Retry in the app on a line a caller sent", () => {
     const sent = h.fake.messages.get(threadId)!.find((line) => line.role === "user")!;
     const leaf = h.fake.store.activeLeaf(threadId);
     const refused = Object.assign(new Error("over the cap"), { status: 429 });
-    const refusing = createBotApiHost({ store: h.fake.store, manager: h.manager, startTurn: async () => { throw refused; }, threadBusy: () => false, canStart: () => true, canConfine: () => true,
+    const refusing = createBotApiHost({ store: h.fake.store, manager: h.manager, startTurn: async () => { throw refused; }, threadBusy: () => false, canStart: () => true, places: () => 3, canConfine: () => true,
       hooksBaseUrl: () => "https://bots.example.test", manageRefusal: () => null });
     await expect(refusing.retry("b1", threadId, sent)).rejects.toBe(refused);
     expect(h.fake.store.activeLeaf(threadId)).toBe(leaf);
