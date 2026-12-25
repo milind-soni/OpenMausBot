@@ -83,3 +83,32 @@ function hiddenPage() {
   };
   return page;
 }
+
+describe("api() write responses", () => {
+  it("preserves the timeout when the body aborts after successful headers", async () => {
+    const controller = new AbortController();
+    const timeout = new DOMException("Expired", "TimeoutError");
+    const response = new Response();
+    vi.spyOn(response, "json").mockImplementation(async () => {
+      controller.abort(timeout);
+      throw new DOMException("Body aborted", "AbortError");
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => response));
+    await expect(api("/api/bots/a/bulk-model", {
+      method: "POST", signal: controller.signal, timeoutMs: 30000,
+    })).rejects.toBe(timeout);
+  });
+
+  it("propagates a timeout reported directly by the body reader", async () => {
+    const timeout = new DOMException("Expired", "TimeoutError");
+    const response = new Response();
+    vi.spyOn(response, "json").mockRejectedValue(timeout);
+    vi.stubGlobal("fetch", vi.fn(async () => response));
+    await expect(api("/api/bots/a/bulk-model", { method: "POST" })).rejects.toBe(timeout);
+  });
+
+  it("keeps the empty fallback for a non-JSON success", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("")));
+    await expect(api("/api/bots/a/bulk-model", { method: "POST" })).resolves.toEqual({});
+  });
+});

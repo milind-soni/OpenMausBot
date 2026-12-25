@@ -40,18 +40,25 @@ export async function api<T = any>(path: string, init?: ApiInit): Promise<T> {
   // answer from before it is served again.
   const writes = (rest.method ?? "GET").toUpperCase() !== "GET";
   if (writes) forgetSharedSession();
+  const requestSignal = timeoutMs === undefined
+    ? signal
+    : signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+      : AbortSignal.timeout(timeoutMs);
   const res = await serverFetch(path, {
     ...rest,
     headers: sent,
-    signal: timeoutMs === undefined
-      ? signal
-      : signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
-        : AbortSignal.timeout(timeoutMs),
+    signal: requestSignal,
   }).finally(() => { if (writes) forgetSharedSession(); });
   if (res.status === 401 || res.status === 403) forgetSharedSession();
   if (asleepAnswer(res)) markCloudAsleep();
-  const body = await res.json().catch(() => ({}));
+  const body = await res.json().catch((error: unknown) => {
+    if (writes && res.ok) {
+      if (requestSignal?.reason?.name === "TimeoutError") throw requestSignal.reason;
+      if (error instanceof Error && error.name === "TimeoutError") throw error;
+    }
+    return {};
+  });
   if (!res.ok) {
     const error = body?.error;
     const message = typeof error === "string" ? error : typeof error?.message === "string" ? error.message : `${res.status} ${res.statusText}`;
