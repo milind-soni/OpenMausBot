@@ -26,7 +26,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
-const draw = (connected: boolean, hydrated = true) => act(() => root.render(createElement(LiveConnectionStrip, { connected, hydrated })));
+const draw = (connected: boolean, hydrated = true, brief = false) => act(() => root.render(createElement(LiveConnectionStrip, { connected, hydrated, brief })));
 
 it("says the app is reconnecting once the live stream has been down for a moment, and goes when it is back", async () => {
   draw(false);
@@ -60,6 +60,17 @@ it.each([true, false])("offers help and a retry after a prolonged connection fai
   expect(container.textContent).toBe("");
   draw(false, hydrated);
   expect(container.querySelector("button")).toBeNull();
+});
+
+it("says each of them in a few words where the strip is one line high", async () => {
+  draw(false, true, true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(RECONNECTING_AFTER_MS); });
+  expect(container.textContent).toBe("Reconnecting…");
+  await act(async () => { await vi.advanceTimersByTimeAsync(CONNECTION_HELP_AFTER_MS); });
+  expect(container.textContent).toBe("Still can't connect.Try again");
+  act(() => { window.dispatchEvent(new Event("offline")); });
+  expect(container.textContent).toBe("You're offline.");
+  act(() => { window.dispatchEvent(new Event("online")); });
 });
 
 it("does not offer a network retry while offline or while a Cloud is asleep", async () => {

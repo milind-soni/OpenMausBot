@@ -99,10 +99,12 @@ export function TeamSideSwitch({ compact, listOnly = false }: { compact: boolean
 
 let known = new Set<string>();
 let lastChat: string | null = null;
+let followed: string | null = null;
 /** Tests only. */
 export function forgetShownConversations(): void {
   known = new Set();
   lastChat = null;
+  followed = null;
   openedAtStart = null;
 }
 
@@ -114,6 +116,7 @@ export function forgetShownConversations(): void {
  * name, one they just made), and that is kept as their choice. A conversation of the other side that came on screen
  * unasked (the first one a page shows, one the app opened as it started, or the bot's own pick changing under them) is
  * never kept: the page goes back to the side they chose, to their own conversation with this bot when it is listed there.
+ * One that changes sides while it is on screen, as when the person shares it, stays there and the switch shows its side.
  */
 export function FollowConversationSide({ bot, group }: { bot?: Bot; group?: Group }) {
   const { teamName, revealThread } = useStoreSelector(
@@ -133,17 +136,21 @@ export function FollowConversationSide({ bot, group }: { bot?: Bot; group?: Grou
   const person = team?.person;
   useEffect(() => {
     const chat = group?.id ?? bot?.id;
-    if (!team || !person || !side || !shown || !chat) return;
+    if (!team || team.oneList || !person || !side || !shown || !chat) return;
     const state = latest.current.state();
     const justMade = known.size > 0 && !known.has(shown);
     known = new Set([...state.bots.flatMap((each) => (each.tasks ?? []).map((task) => task.threadId)), ...state.groups.map((each) => each.threadId)]);
     if (state.activeView !== "chat" || state.selectedId !== chat) return;
     const movedHere = lastChat !== null && lastChat !== chat;
     lastChat = chat;
-    const showing = teamSide(team);
-    if (showing === side || bot?.switchingTo) return;
+    if (bot?.switchingTo) return;
+    const showing = teamSide(team), stays = followed === shown;
+    followed = shown;
+    if (showing === side) return;
     const askedFor = state.revealThread?.threadId === shown && state.revealThread.nonce !== openedAtStart;
     if (group || movedHere || askedFor || (justMade && side === "me")) { setTeamSide(side, team); return; }
+    if (stays) { showTeamSide(side, team); return; }
+    followed = null;
     const lists = teamSideView(state.bots, state.groups, team, showing);
     const there = lists.switchable ? lists.bots : [];
     const target = there.find((candidate) => candidate.id === chat) ?? there.find((candidate) => !hiddenFromSidebar(candidate, person));

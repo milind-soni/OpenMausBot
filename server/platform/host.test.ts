@@ -157,6 +157,17 @@ it("keeps so many sessions of a bot, and opens another once one is revoked", asy
   expect(await open()).toMatchObject({ ...scope, permissions: ["read"] });
 }, 30_000);
 
+it("opens sessions at a quiet bot while four busy ones hold as many as they get", async () => {
+  const f = await fixture("north");
+  const open = (client: typeof f.client) => client.createSession({ ...scope, permissions: ["read"] });
+  for (const bot of ["busy-1", "busy-2", "busy-3", "busy-4"]) {
+    f.manager.enable(bot);
+    const client = createPlatformClient({ endpoint: f.endpoint.replace(/bot$/, bot), tenant: "north", token: f.host.configure(bot, "enable", "admin", "north").key! });
+    for (let refused = false; !refused;) refused = (await Promise.allSettled(Array.from({ length: 64 }, () => open(client)))).some(made => made.status === "rejected");
+  }
+  expect(await open(f.client)).toMatchObject(scope);
+}, 60_000);
+
 it("advances scheduled reviews, expires unused approvals and enforces the live session and entitlement", async () => {
   const f = await fixture();
   const { client } = f;
@@ -967,12 +978,127 @@ it("keeps a paused tenant paused through new keys, and refuses to pause what it 
   const rotated = f.host.configure("bot", "rotate", "admin", "north");
   const client = createPlatformClient({ endpoint: f.endpoint, token: rotated.key!, tenant: "north" });
   await expect(client.list()).rejects.toMatchObject({ code: "paused" });
+  expect(rotated).toMatchObject({ paused: true });
   f.manager.revokeMintedBy("admin");
   expect(() => f.host.pause("bot", false, "north")).toThrow("recovery_required");
-  f.host.configure("bot", "recover", "admin", "north");
+  expect(f.host.configure("bot", "recover", "admin", "north")).toMatchObject({ paused: true, key: expect.stringMatching(/^omp_/) });
   f.host.pause("bot", false, "north");
   f.restart(true);
   expect(() => f.host.pause("bot", true, "north")).toThrow("missing_journal");
+});
+
+it("starts a bot added for a paused tenant paused, so it does not give access back", async () => {
+  const f = await fixture("north");
+  const add = (bot: string, tenant: string) => { f.manager.enable(bot); return f.host.configure(bot, "enable", "admin", tenant); };
+  expect(add("second", "north")).not.toHaveProperty("paused");
+  f.host.pause("bot", true, "north");
+  expect(add("third", "north"), "one of its bots is still on").not.toHaveProperty("paused");
+  for (const bot of ["second", "third"]) f.host.pause(bot, true, "north");
+  expect(add("fourth", "north")).toMatchObject({ paused: true, key: expect.stringMatching(/^omp_/) });
+  expect(f.manager.platform("fourth")?.paused).toBe(true);
+  for (const bot of ["bot", "second", "third", "fourth"]) f.host.pause(bot, false, "north");
+  expect(add("fifth", "north")).not.toHaveProperty("paused");
+});
+
+it("pauses an installation on hold, so its new keys do not give access back", async () => {
+  const f = await fixture("north");
+  const recovered = () => f.host.configure("bot", "recover", "admin", "north");
+  const listed = () => f.host.overview(0).installations.find(one => one.bot === "bot");
+  f.manager.revokeMintedBy("admin");
+  expect(f.host.pause("bot", true, "north")).toMatchObject({ paused: true });
+  expect(listed()).toMatchObject({ state: "hold", blocked: "recovery_required", paused: true });
+  const issued = recovered();
+  expect(issued).toMatchObject({ paused: true });
+  expect(listed()).toMatchObject({ state: "off", paused: true });
+  await expect(createPlatformClient({ endpoint: f.endpoint, token: issued.key!, tenant: "north" }).list()).rejects.toMatchObject({ code: "paused" });
+
+  // Held after its tenant's other bot was paused, and never paused itself.
+  f.host.pause("bot", false, "north");
+  expect(recovered).toThrow("not_restored");
+  f.manager.enable("other");
+  f.host.configure("other", "enable", "someone", "north");
+  f.host.pause("other", true, "north");
+  f.manager.revokeMintedBy("admin");
+  expect(listed()).not.toHaveProperty("paused");
+  expect(recovered()).toMatchObject({ paused: true });
+  f.host.pause("other", false, "north");
+  f.host.pause("bot", false, "north");
+  f.manager.revokeMintedBy("admin");
+  expect(recovered(), "its tenant was on").not.toHaveProperty("paused");
+});
+
+it("ends an installation on hold only when asked to, and never one with a step under way", async () => {
+  const f = await fixture("north");
+  const { id } = await f.client.propose(f.proposal, key("step"));
+  const { user } = await f.session();
+  await user.decide(id, "approve", "rev3");
+  await f.worker.claim(id, "rev3", key("worker1"));
+  f.manager.revokeMintedBy("admin");
+  expect(() => f.host.configure("bot", "disable", "admin", "north")).toThrow("recovery_required");
+  expect(() => f.host.configure("bot", "disable", "admin", "north", true)).toThrow("reconcile_before_disable");
+  const other = await fixture("north");
+  other.manager.revokeMintedBy("admin");
+  other.host.configure("bot", "disable", "admin", "north", true);
+  expect(other.host.overview(0).installations).toEqual([]);
+  expect(other.host.tenants().size).toBe(0);
+});
+
+it("indexes an existing history when the server starts, and none is made for a server without one", async () => {
+  const f = await fixture("north");
+  const file = join(f.home, "platform-v1", "runs.db");
+  const read = (sql: string) => { const db = new DatabaseSync(file); try { return db.prepare(sql).all(); } finally { db.close(); } };
+  const indexed = () => read("SELECT name FROM sqlite_master WHERE type='index' AND name='answered'").length;
+  const db = new DatabaseSync(file);
+  try { db.exec("DROP INDEX answered"); } finally { db.close(); }
+  expect(indexed()).toBe(0);
+  f.restart();
+  expect(indexed(), "before any request").toBe(1);
+  f.restart(true);
+  expect(existsSync(file)).toBe(false);
+});
+
+it("lists what each installation is doing without making a journal", async () => {
+  const f = await fixture("north");
+  const since = Date.now() - 7 * 86_400_000;
+  const listed = () => f.host.overview(since).installations;
+  expect(listed()).toEqual([{ bot: "bot", tenant: "north", state: "on", answers: 0, failures: 0, executing: false, waiting: 0 }]);
+  f.dispatch.mockImplementation(async (_bot, _message, _thread, bind) => bind("thread", "message"));
+  f.inspect.mockReturnValue({ status: "running" });
+  for (const [index, name] of ["a", "b", "c"].entries()) await f.client.send({ ...scope, resource: "order-" + index, message: "Hello" }, key(name));
+  expect(listed()[0]).toMatchObject({ answers: 0, failures: 0, lastActivityAt: expect.any(Number) });
+  // Nobody asked for these again: the list settles them as the backend's next read would.
+  f.inspect.mockReturnValueOnce({ status: "completed", reply: "Hi" }).mockReturnValueOnce({ status: "failed", failure: "engine_auth" }).mockReturnValueOnce({ status: "operator_required" });
+  expect(listed()[0]).toMatchObject({ answers: 1, failures: 1, lastFailure: "engine_auth", waiting: 1 });
+  await f.client.propose(f.proposal, key("step"));
+  expect(listed()[0], "a step is not a chat").toMatchObject({ answers: 1, failures: 1 });
+  expect(f.host.overview(Date.now() + 60_000).installations[0]).toMatchObject({ answers: 0, failures: 0 });
+
+  f.host.pause("bot", true, "north");
+  expect(listed()[0]).toMatchObject({ state: "off", paused: true });
+  f.host.pause("bot", false, "north");
+  expect((await f.client.list()).runs).toHaveLength(4);
+  f.manager.setActsAsOwner("bot", true);
+  expect(listed()[0]).toMatchObject({ state: "hold", blocked: "recovery_required", detached: true });
+  f.manager.setActsAsOwner("bot", false);
+  expect(listed()[0]).toMatchObject({ state: "hold", blocked: "recovery_required" });
+  expect(f.host.configure("bot", "recover", "admin", "north")).toMatchObject({ id: f.installed.id, key: expect.stringMatching(/^omp_/) });
+  expect(listed()[0]).toMatchObject({ state: "on", answers: 1 });
+  f.restart(true);
+  expect(listed()[0]).toMatchObject({ state: "hold", blocked: "missing_journal", answers: 0 });
+  expect(existsSync(join(f.home, "platform-v1", "runs.db"))).toBe(false);
+  f.manager.disable("bot");
+});
+
+it("names an installation whose keys are gone only while another one names its tenant", async () => {
+  const f = await fixture("north");
+  f.manager.enable("other");
+  f.host.configure("other", "enable", "admin", "north");
+  f.manager.disable("bot");
+  const gone = () => f.host.overview(0).installations.find(one => one.bot === "bot");
+  expect(gone()).toMatchObject({ tenant: "north", state: "hold", detached: true });
+  f.manager.disable("other");
+  expect(gone()).toMatchObject({ nameLost: true, state: "hold", detached: true });
+  expect(gone()).not.toHaveProperty("tenant");
 });
 
 it("refuses to pause an installation without a tenant, whose ordinary Bot API key would go on starting turns", async () => {

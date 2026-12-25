@@ -81,10 +81,12 @@ export function createWaitingLine({ placeFree, places, now }: {
   }
 
   return {
-    /** Refuses a message that would wait behind too many others. */
+    /** Refuses a message that would wait behind too many others. Someone new waits behind one message of each person here,
+     * however many those have sent. */
     assertRoom(bot: string, subject: string) {
-      const line = lineOf(bot);
-      if (line.length >= roomAt(bot) || line.filter(message => message.subject === subject).length >= WAITING_PER_USER) refuse(429, "busy", { retryAfter: 10 });
+      const line = lineOf(bot), own = line.filter(message => message.subject === subject).length;
+      const ahead = own ? line.length : new Set(line.map(message => message.subject)).size;
+      if (own >= WAITING_PER_USER || line.length >= WAITING_PER_BOT || ahead >= roomAt(bot)) refuse(429, "busy", { retryAfter: 10 });
     },
     /** Starts the message at once when a place is free and it is next; else it waits here for one. */
     add(message: WaitingMessage) {
@@ -97,6 +99,8 @@ export function createWaitingLine({ placeFree, places, now }: {
       lastTurns.set(bot, [...(lastTurns.get(bot) ?? []), ms].slice(-TURNS_COUNTED));
     },
     has: (run: string) => waiting.has(run),
+    /** Looks now instead of at the next turn: what may no longer start ends at once. */
+    look: lookAtAll,
     /** Takes a message out of the line; false when it isn't in it. */
     take,
     endSession(session: string) {

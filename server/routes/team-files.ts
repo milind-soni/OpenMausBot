@@ -52,6 +52,7 @@ export function createTeamFilesRoutes(deps: TeamFilesRouteDeps): RouteHandler {
       ...(last.person ? { person: deps.personName(last.person) ?? "" } : {}),
       ...(last.bot ? { bot: deps.botName(last.bot) ?? "" } : {}),
       ...(last.from ? { from: last.from } : {}),
+      ...(last.path !== entry.path ? { inside: true as const } : {}),
     };
     return { ...rest, ...(named ? { last: named } : {}), canDelete: files.mayRemove(entry.path, actor), mine: owner === actor.person };
   };

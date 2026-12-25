@@ -748,6 +748,23 @@ describe("a run waiting on an approval nobody is there to give", () => {
     expect(JSON.parse(readFileSync(h.options.file!, "utf8")).runs[0]).toMatchObject({ status: "failed", error: stopped });
   });
 
+  it("uses its run limit beside a question its engine does not wait for, whose answer ends no other wait", async () => {
+    const h = harness();
+    const at = await started(h);
+    h.manager.handleRuntimeEvent({ ...opened("thread-1", "q1", "ask_user", "Which?", "question"), blocking: false });
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "running" });
+    expect(h.manager.listRuns()[0]).not.toHaveProperty("asked");
+    h.manager.handleRuntimeEvent(opened("thread-1", "r1", "Bash"));
+    h.manager.handleRuntimeEvent({ ...resolved("thread-1", "q1", "user", "answer"), blocking: false });
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "waiting" });
+    h.manager.handleRuntimeEvent(resolved("thread-1", "r1", "user"));
+    h.manager.handleRuntimeEvent({ ...opened("thread-1", "q2", "ask_user", "Which?", "question"), blocking: false });
+
+    h.setNow(at + minutes(12)); await h.manager.tick();
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "failed" });
+    await vi.waitFor(() => expect(h.interruptedTurns).toEqual([{ botId: "maus-1", threadId: "thread-1" }]));
+  });
+
   it("counts only the time it worked toward the limit once the person answers", async () => {
     const h = harness();
     const at = await started(h);
@@ -4401,7 +4418,7 @@ describe("turning a schedule back on, and a deleted bot's schedules", () => {
     const paused = "Ada is paused, so it takes no new work.";
     h.options.pausedText = (botId) => (botId === "maus-1" ? paused : null);
     h.options.held = (botId) => botId === "maus-1";
-    const routine = h.manager.create(once(start + 60_000));
+    const routine = h.manager.create({ ...once(start), schedule: { type: "interval", everyMinutes: 60, anchorAt: start + 60_000 } });
     h.setNow(start + 60_000);
     await h.manager.tick();
     h.manager.enqueueWebhook({ webhookId: "hook", webhookName: "New lead", prompt: "Handle it", botId: "maus-1", runOn: "maus", deliveryId: "d1", receivedAt: start });

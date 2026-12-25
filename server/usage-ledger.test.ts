@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -321,6 +321,14 @@ describe("usage ledger reads", () => {
     rmSync(file());
     expect(await botsIn(september)).toEqual([]);
     expect(await botsIn(both)).toEqual(["b3"]);
+  });
+
+  it("never takes something that is no file for a month without use", async () => {
+    mkdirSync(join(dataDir, "usage"));
+    // Both can be opened and say they are empty: a folder on Windows, a device elsewhere.
+    if (process.platform === "win32") mkdirSync(file()); else symlinkSync("/dev/null", file());
+    await expect(readUsage(dataDir, september, { requireReadable: true })).rejects.toThrow("not a file");
+    expect(await botsIn(september)).toEqual([]);
   });
 
   it("lets other work run while it reads a long ledger", async () => {

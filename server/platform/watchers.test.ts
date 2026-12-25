@@ -23,10 +23,9 @@ it("holds so many pages of one bot and of the server, and gives the place of one
   const f = fixture();
   const full = expect.objectContaining({ status: 429, message: "watch_limit", detail: { retryAfter: WATCH_RETRY_S } });
   const first = f.page("bot-0");
-  for (let index = 1; index < WATCHERS_PER_SERVER; index++) {
-    if (index === WATCHERS_PER_BOT) expect(() => f.page("bot-0")).toThrow(full);
-    f.page(`bot-${Math.floor(index / WATCHERS_PER_BOT)}`);
-  }
+  for (let index = 1; index < WATCHERS_PER_BOT; index++) f.page("bot-0");
+  expect(() => f.page("bot-0")).toThrow(full);
+  for (let index = WATCHERS_PER_BOT; index < WATCHERS_PER_SERVER; index++) f.page(`bot-${1 + index % 48}`);
   expect(() => f.page("another")).toThrow(full);
   first.leave();
   first.leave();
@@ -34,11 +33,22 @@ it("holds so many pages of one bot and of the server, and gives the place of one
   const next = f.page("another");
   expect(() => f.page("bot-0")).toThrow(full);
   f.notify("bot-1");
-  for (let index = 0; index < WATCHERS_PER_BOT; index++) f.page("bot-1");
-  expect(() => f.page("bot-0")).toThrow(full);
+  for (let index = 0; index < 64; index++) f.page("bot-1");
+  expect(() => f.page("another")).toThrow(full);
   f.close();
   await next.over;
   expect(first.listeners() + next.listeners()).toBe(0);
+});
+
+it("keeps the server's last places for bots that use few, however busy the others are", () => {
+  const f = fixture();
+  const fill = (bot: string) => {
+    let pages = 0;
+    try { for (;; pages++) f.page(bot); } catch { return pages; }
+  };
+  expect(["a", "b", "c", "d"].map(fill)).toEqual([1024, 1024, 1024, 512]);
+  expect(["a small shop", "its neighbour"].map(fill)).toEqual([64, 64]);
+  f.close();
 });
 
 it("wakes who follows what changed, once, and everyone else when their time is up", async () => {

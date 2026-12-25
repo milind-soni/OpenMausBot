@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { productName } from "@/lib/brand";
+import { setAdvancedMode } from "@/lib/interface-mode";
 import { FEEDBACK_URL, HELP_CENTER_URL, desktopAppVersion, openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
 import { useStoreDispatch } from "@/state/store-select";
@@ -27,6 +28,7 @@ import { SkinPicker } from "../../SkinPicker";
 import { TalkShortcutRow } from "../../TalkShortcutRow";
 import { skinName, useSkinChoice, ThemeRow } from "../../ThemeRow";
 import { WindowFrameRow } from "../../WindowFrameRow";
+import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { resolveSkin } from "@/lib/skins";
 import { versionLine } from "../settings-context";
 import { useSettingsShell } from "../settings-shell";
@@ -62,7 +64,7 @@ export function AppPage() {
     )}
     {/* Simple keeps language and notifications here, since General is an Advanced page. */}
     {!ctx.advanced && (
-      <SettingsGroup label={t("settings.app.languageNotifications")} block="typing">
+      <SettingsGroup label={ctx.teamLayout ? undefined : t("settings.app.languageNotifications")} block="typing">
         <SettingsRows selectWidth={208}>
           <LanguageRow simple />
           <NotificationRows simple />
@@ -89,6 +91,15 @@ export function AppPage() {
         </div>
       </SettingsRows>
     </SettingsGroup>
+    {ctx.teamLayout && !SIMPLE_ONLY && (
+      <SettingsGroup block="advanced-mode">
+        <SettingsRows>
+          <SettingRow title={t("settings.advancedMode.title")} subtitle={t("settings.advancedMode.tooltip")}>
+            <Switch checked={false} aria-label={t("settings.advancedMode.title")} data-settings-advanced-switch="" onClick={() => setAdvancedMode(true)} />
+          </SettingRow>
+        </SettingsRows>
+      </SettingsGroup>
+    )}
     <AboutDialog open={about} onClose={() => setAbout(false)} />
   </>;
 }
@@ -157,8 +168,9 @@ export function GeneralPage() {
 }
 
 export function PrivacyPage() {
-  return <SettingsGroup label={t("settings.general.privacy")} block="privacy">
-    <SettingsRows><OffTheGridRow /><UsageDataRow /><DailyCheckinRow /></SettingsRows>
+  const { ctx } = useSettingsShell();
+  return <SettingsGroup label={ctx.teamLayout ? undefined : t("settings.general.privacy")} block="privacy">
+    <SettingsRows>{(ctx.admin || !ctx.teamLayout) && <OffTheGridRow />}<UsageDataRow /><DailyCheckinRow /></SettingsRows>
   </SettingsGroup>;
 }
 
@@ -176,16 +188,16 @@ export function AppearancePage() {
   const { ctx, place, go, anchor } = useSettingsShell();
   const [themes, setThemes] = useState(anchor === "themes");
   return <>
-    <SettingsGroup label={t("settings.appearance.look")} block="look">
+    <SettingsGroup label={ctx.teamLayout ? undefined : t("settings.appearance.look")} block="look">
       <SettingsRows>
         <ThemeRow simple />
         <ThemePickerRow open={themes} onToggle={() => setThemes((open) => !open)} />
         {themes && <div data-settings-block="themes" className="p-4"><SkinPicker /></div>}
         <ColorUserBubblesRow simple />
-        {!ctx.client && <SettingsLinkRow title={t("placeLook.sidebarColor")} value={place.name} badge={<PlaceBadge place={place} size={14} />} onClick={() => go("overview", "sidebar")} data={{ "data-settings-door": "sidebar-color" }} />}
+        {!ctx.client && !ctx.teamLayout && <SettingsLinkRow title={t("placeLook.sidebarColor")} value={place.name} badge={<PlaceBadge place={place} size={14} />} onClick={() => go("overview", "sidebar")} data={{ "data-settings-door": "sidebar-color" }} />}
       </SettingsRows>
     </SettingsGroup>
-    <CustomThemesSettings />
+    {!ctx.teamLayout && <CustomThemesSettings />}
     <SettingsGroup label={t("settings.appearance.chat")} block="chat">
       <SettingsRows>
         {!ctx.client && <ToolCallsRow />}

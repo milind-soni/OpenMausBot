@@ -38,7 +38,12 @@ export function patient(signal?: AbortSignal) {
       } catch (error) {
         const refusal = error as Partial<MausBotError>;
         let pause = NO_PLACE_PAUSE_S;
-        if (refusal.code !== "watch_limit") {
+        if (refusal.code === "watch_limit") {
+          // The server is there and knows the key, so an outage that follows is a new one.
+          worked = true;
+          tries = 0;
+          failingSince = undefined;
+        } else {
           failingSince ??= Date.now();
           pause = Math.max(refusal.retryAfter ?? Math.min(2 ** tries++, LONGEST_PAUSE_S), 1);
           if (!worked || !canPass(refusal) || Date.now() + pause * 1000 - failingSince > LONGEST_OUTAGE_MS) throw error;

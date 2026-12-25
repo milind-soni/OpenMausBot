@@ -51,6 +51,15 @@ async function api(method: string, path: string, body?: object) {
   return value;
 }
 
+/** Sends an admin's test message, as the Customers page does, and answers how to read what became of it. */
+async function adminTest(botId: string, message: string) {
+  const { id } = await api("POST", "/api/customers/test", { customer: "north", botId, message });
+  return async () => {
+    const response = await fetch(server.url + "/api/customers/test/" + id, { headers: { origin: server.url, "x-openmausbot-desktop-owner": owner } });
+    return [response.status, await response.json()];
+  };
+}
+
 async function bot(name: string) {
   const id = `${name}-customer`;
   const { installation } = await admin.bots.provision({ id, name, tenant: "north", instructions: "Answer briefly.", modelSelection: { instanceId: "api", model: "stand-in" } });
@@ -195,6 +204,39 @@ it("ends a waiting message when the team writes in its conversation meanwhile, a
   while (ai.waiting()) ai.answer();
   expect(lane.asked()).toContain("Team");
   expect(lane.asked()).not.toContain("AnnAgain");
+}, hostTimeout(90_000));
+
+it("has an admin's test message wait its turn behind the customer's, and shows it to no backend", async () => {
+  const wing = await bot("wing");
+  const waiting = await wing.fill(), test = await adminTest(wing.id, "I am user wingAdmin");
+  expect(await test()).toEqual([200, { status: "running" }]);
+  ai.answer();
+  await expect.poll(() => wing.asked(), patient).toContain("Last");
+  expect(wing.asked()).not.toContain("Admin");
+  ai.answer();
+  await expect.poll(() => wing.asked(), patient).toContain("Admin");
+  expect(await test()).toEqual([200, { status: "running" }]);
+  while (ai.waiting()) ai.answer();
+  await expect.poll(test, patient).toEqual([200, { status: "answered", reply: "Hello" }]);
+  await wing.status(waiting).toBe("completed");
+  expect((await wing.client.list()).runs).toHaveLength(PLACES + 1);
+}, hostTimeout(90_000));
+
+it("ends a customer's waiting messages when an admin stops it, and starts none of them once it is turned on again", async () => {
+  const pier = await bot("pier");
+  const waiting = await pier.fill(), test = await adminTest(pier.id, "I am user pierAdmin");
+  const change = (action: string) => api("POST", "/api/customers/change", { action, customer: "north" });
+  await change("pause");
+  expect(await test()).toEqual([409, { error: "customer_off" }]);
+  await expect(pier.client.get(waiting.id)).rejects.toMatchObject({ status: 403, code: "paused" });
+  await expect.poll(() => { ai.answer(); return ai.waiting(); }, patient).toBe(0);
+  await change("resume");
+  expect(await pier.client.get(waiting.id)).toMatchObject({ status: "cancelled" });
+  const next = await pier.send("Next");
+  await expect.poll(() => ai.waiting(), patient).toBe(1);
+  ai.answer();
+  await pier.status(next).toBe("completed");
+  expect(pier.asked().sort()).toEqual(["Busy1", "Busy2", "Busy3", "Next"]);
 }, hostTimeout(90_000));
 
 it("keeps a backend's watch and a worker going when the server restarts", async () => {
