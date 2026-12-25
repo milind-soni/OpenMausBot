@@ -56,7 +56,7 @@ const draw = async (view: () => unknown, state = {}) => {
 };
 const page = (state = {}) => draw(() => createElement(AppsPage), state);
 const row = (id: string) => host.querySelector<HTMLElement>(`[data-app-row="${id}"]`);
-const line = (id: string) => row(id)?.querySelectorAll<HTMLElement>("span[dir=auto]")[1]?.textContent;
+const line = (id: string) => row(id)?.querySelector<HTMLElement>("[role=status], [role=alert]")?.textContent;
 const buttons = (within: ParentNode | null) => [...within?.querySelectorAll("button, a[href]") ?? []].map((each) => each.getAttribute("aria-label") ?? each.textContent);
 const press = async (target: Element | null | undefined) => { await act(async () => { target!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); }); await settle(); };
 const pressIn = (id: string, label: string) => press([...row(id)!.querySelectorAll("button")].find((each) => each.getAttribute("aria-label")?.startsWith(label)));

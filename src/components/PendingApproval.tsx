@@ -210,7 +210,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
           {plain ? (
             <>
               {asker && !line.includes(asker.name) && <div className="mb-1.5"><AskHeader asker={asker} line={asker.name} /></div>}
-              <h3 data-approval-title dir="auto" className="break-words text-[15px] font-medium leading-[22px] text-ink">{line}</h3>
+              <h3 data-approval-title className="break-words text-[15px] font-medium leading-[22px] text-ink">{line}</h3>
             </>
           ) : !placeCard && <h3 data-approval-title className="mb-1 text-[14px] font-medium leading-5 text-ink">{t("approval.required")}</h3>}
           {placeCard ? <AskKickerRow kicker={{ icon: <Monitor />, label: line }} /> : plain ? null : asker ? pending.message.inbox?.origin ? <CopyHeader message={pending.message} asker={asker} line={line} /> : <AskHeader asker={asker} line={line} /> : (

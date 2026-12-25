@@ -28,7 +28,7 @@ export function TeamGreeting({ botId, canAsk, onlyYou = false }: { botId: string
   if (!bot) return null;
   return (
     <>
-      <p data-team-greeting="" dir="auto" className={cn("w-fit [overflow-wrap:anywhere]", SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT)}>{teamGreeting(bot, canAsk)}</p>
+      <p data-team-greeting="" className={cn("w-fit [overflow-wrap:anywhere]", SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT)}>{teamGreeting(bot, canAsk)}</p>
       {onlyYou && <p data-only-you="" className="-mt-3 ps-3 text-[13px] leading-5 text-ink-tertiary">{t("teamChat.onlyYou")}</p>}
     </>
   );

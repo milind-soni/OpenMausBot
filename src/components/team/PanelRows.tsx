@@ -5,7 +5,7 @@ import { cn } from "@/lib/cn";
 import { choiceItem } from "../bot-access/ShareControls";
 import { Switch } from "../SettingsPrimitives";
 import { SidebarPopoverMenu } from "../SidebarPopoverMenu";
-import { COLUMN_ROW, FIELD, GROUP_LABEL } from "./look";
+import { COLUMN_ROW, FIELD, GROUP_LABEL, PAGE_SIDE } from "./look";
 
 export const ROW_VALUE = "min-w-0 truncate text-ink-tertiary";
 /** A field as wide as the rows, so that its words stand under theirs. */
@@ -30,8 +30,8 @@ function RowWords({ label, line, wrong, whole, icon }: Words) {
     <>
       {icon && <span className="flex w-7 shrink-0 justify-center">{icon}</span>}
       <span className="min-w-24 flex-1">
-        <span dir="auto" className={cn("block", whole ? "text-pretty [overflow-wrap:anywhere]" : "truncate")}>{label}</span>
-        {line && <span dir="auto" className={cn("block text-[14px]", wrong || whole ? "text-pretty" : "truncate", wrong ? "text-danger" : "text-ink-tertiary")}>{line}</span>}
+        <span dir="auto" className={cn("block", PAGE_SIDE, whole ? "text-pretty [overflow-wrap:anywhere]" : "truncate")}>{label}</span>
+        {line && <span dir="auto" className={cn("block text-[14px]", PAGE_SIDE, wrong || whole ? "text-pretty" : "truncate", wrong ? "text-danger" : "text-ink-tertiary")}>{line}</span>}
       </span>
     </>
   );

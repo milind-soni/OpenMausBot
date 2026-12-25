@@ -131,7 +131,7 @@ export const TeamFeedRow = memo(function TeamFeedRow({ row, voice, opens, joinAb
   return (
     <li data-feed-thread={row.threadId} data-feed-mark={row.mark ?? undefined} aria-current={open ? "true" : undefined} className={cn("flex flex-col gap-3", hasReplies(row) && "mb-3 last:mb-0")}>
       {!row.unsaid && placed(voice, opens, first)}
-      {row.workFor && !row.unsaid && <p data-feed-work-for="" dir="auto" className={cn("-mt-2 px-3 text-[13px] leading-5 text-ink-tertiary", mine ? "self-end" : "ms-9 self-start")}>
+      {row.workFor && !row.unsaid && <p data-feed-work-for="" className={cn("-mt-2 px-3 text-[13px] leading-5 text-ink-tertiary", mine ? "self-end" : "ms-9 self-start")}>
         {row.workFor === t("inbox.work.you") ? t("room.feed.workForYou") : t("room.feed.workFor", { name: row.workFor })}
       </p>}
       {answer && placed(answer.voice, true, (

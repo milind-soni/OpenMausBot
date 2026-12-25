@@ -115,7 +115,7 @@ describe("a bot's settings on a team", () => {
     expect(host.querySelector('[role="tab"]')).toBeNull();
     expect(rows()).toEqual(expect.arrayContaining(["instructions", "memory", "model", "apps", "automations", "approvals", "more"]));
     expect(row("model")?.textContent).toContain("Sonnet");
-    expect(row("instructions")?.textContent).toContain("None yet");
+    expect(row("instructions")?.textContent).toContain("Nothing yet");
     expect(row("files"), "nothing made yet").toBeNull();
     expect(row("conversations"), "the menu lists them all").toBeNull();
     expect(q("[data-bot-made-by]")?.textContent).toBe("Made by you");

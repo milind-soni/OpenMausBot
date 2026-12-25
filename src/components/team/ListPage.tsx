@@ -56,7 +56,7 @@ export function ListRow({ face, name, line, warn = false, menu = [], onOpen, chi
           {face}
           <span className="flex min-w-0 flex-1 flex-col">
             <span dir="auto" title={name} className={ROW_NAME}>{name}</span>
-            {line && <span dir="auto" title={line} className={cn(ROW_LINE, warn && "text-ink")}>{line}</span>}
+            {line && <span title={line} className={cn(ROW_LINE, warn && "text-ink")}>{line}</span>}
           </span>
         </button>
         {menu.length > 0 && <button type="button" aria-haspopup="menu" aria-expanded={at !== null} aria-label={t("sidebar.bot.actions", { name })} className={MORE}

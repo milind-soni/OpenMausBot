@@ -56,7 +56,7 @@ export function TeamIntro({ botId, messageId, answered }: { botId: string; messa
   return (
     <div data-team-intro={messageId} className="flex w-full flex-col items-start gap-1">
       {lines.map((line, index) => (
-        <p key={index} dir="auto" data-helper-line={index}
+        <p key={index} data-helper-line={index}
           className={cn("w-fit [overflow-wrap:anywhere] [text-wrap:pretty]", SIMPLE_BUBBLE_MAX, SIMPLE_BOT_BUBBLE, joinedCorners("start", { above: index > 0, below: index < lines.length - 1 }))}>{line}</p>
       ))}
       {offers.length > 0 && (

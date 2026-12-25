@@ -4278,6 +4278,10 @@ button:disabled.bg-danger {
   :where(code, pre, kbd, samp, .font-mono) {
     letter-spacing: 0;
   }
+  /* To a browser an empty field with dir="auto" reads left to right on any page, its placeholder and caret included. */
+  :root[dir="rtl"] :is(input, textarea)[dir="auto"]:placeholder-shown {
+    direction: rtl;
+  }
 }
 
 ::highlight(omb-citation-source) {

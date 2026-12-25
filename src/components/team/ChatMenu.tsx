@@ -27,7 +27,7 @@ import { openTabId } from "../thread-tabs";
 import { renameMenuItem, useThreadRenameMenu } from "../ThreadContextMenu";
 import { BotFace } from "./BotFace";
 import { chatMenuPlaces, conversationKind, conversationName, spokenIn } from "./conversations";
-import { HEADER_PILL } from "./look";
+import { HEADER_PILL, PAGE_SIDE } from "./look";
 
 const EDGE = 8, GAP = 6, LONG_PRESS_MS = 500;
 
@@ -154,7 +154,7 @@ export function ChatMenu({ bot, messages, avatar, readers }: {
       <button key={task.threadId} {...props} {...readAheadIntent(bot.id, task.threadId)} type="button" role="menuitemradio" aria-checked={current} data-conversation={task.threadId} title={label}
         onClick={() => pick(() => { if (!current) dispatch({ type: "switchTask", botId: bot.id, threadId: task.threadId }); })} className={cn(ROW, "select-none [-webkit-touch-callout:none]")}>
         <Gutter>{others && <Users size={16} />}</Gutter>
-        <span dir="auto" className="min-w-0 flex-1 truncate">{label}</span>
+        <span dir="auto" className={cn("min-w-0 flex-1 truncate", PAGE_SIDE)}>{label}</span>
         {current ? <Check size={16} aria-hidden="true" className="shrink-0" /> : news && <span className="flex size-4 shrink-0 items-center justify-center"><span role="img" aria-label={t("task.unread")} className="size-2 rounded-full bg-accent" /></span>}
       </button>
     );

@@ -63,7 +63,7 @@ function FilesRow({ bot, reach, onOpen }: RowProps) {
 }
 
 const ROWS: Partial<Record<BotPage, (props: RowProps) => ReactNode>> = {
-  instructions: ({ bot, onOpen }) => <PanelRow data-bot-page="instructions" label={t("botSettings.simple.instructions")} value={bot.soul?.trim() ? undefined : t("botPanel.appsNoneYet")} onClick={onOpen} />,
+  instructions: ({ bot, onOpen }) => <PanelRow data-bot-page="instructions" label={t("botSettings.simple.instructions")} value={bot.soul?.trim() ? undefined : t("botPanel.memory.nothingYet")} onClick={onOpen} />,
   memory: MemoryRow,
   model: ModelRow,
   apps: AppsRow,

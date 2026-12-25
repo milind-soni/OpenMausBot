@@ -4,7 +4,7 @@ import { ChevronDown } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { GROUP_LABEL, LIST_ROW, ROW_LINE, ROW_NAME } from "./look";
+import { GROUP_LABEL, LIST_ROW, PAGE_SIDE, ROW_LINE, ROW_NAME } from "./look";
 
 type Data = Record<`data-${string}`, string | undefined>;
 
@@ -36,7 +36,7 @@ export function PageRow({ face, name, title, line, end, warn = false, onPress, e
       {face}
       <span className="flex min-w-0 flex-1 flex-col">
         <span dir="auto" title={title} className={ROW_NAME}>{name}</span>
-        {line && <span dir="auto" className={warn ? "text-[14px] leading-5 text-ink" : ROW_LINE}>{line}</span>}
+        {line && <span dir="auto" className={warn ? cn("text-[14px] leading-5 text-ink", PAGE_SIDE) : ROW_LINE}>{line}</span>}
       </span>
       {typeof end === "string" ? <span className="max-w-[45%] shrink-0 truncate text-[14px] leading-5 tabular-nums text-ink-tertiary">{end}</span> : end}
     </>

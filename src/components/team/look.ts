@@ -11,10 +11,13 @@ export const HEADER_BUTTON = `flex h-9 shrink-0 items-center gap-2 rounded-full 
 /** Who a screen is with, in the middle of its header: a 24px face, then the name. */
 export const HEADER_PILL = `flex h-10 min-w-0 max-w-full items-center gap-2 rounded-full ps-2 pe-3.5 text-[15px] leading-5 text-ink ${ELEVATED_CONTROL} ${ELEVATED_HOVER} ${FOCUS}`;
 
+/** Words keep their own direction and stand at the side the page reads from: an Arabic name beside its face in English. */
+export const PAGE_SIDE = "ltr:text-left rtl:text-right";
+
 /** A row of a list: a 36px face, a name and a line under it. */
 export const LIST_ROW = `flex h-[54px] w-full min-w-0 items-center gap-3 rounded-xl px-[9px] text-start ${FOCUS}`;
-export const ROW_NAME = "truncate text-[15px] leading-5 text-ink";
-export const ROW_LINE = "truncate text-[14px] leading-5 text-ink-tertiary";
+export const ROW_NAME = `truncate text-[15px] leading-5 text-ink ${PAGE_SIDE}`;
+export const ROW_LINE = `truncate text-[14px] leading-5 text-ink-tertiary ${PAGE_SIDE}`;
 
 /** A row of a column beside the chat. */
 export const COLUMN_ROW = "flex min-h-11 w-full min-w-0 items-center gap-3 rounded-xl px-[9px] py-1.5 text-start text-[15px] leading-5 text-ink outline-none hover:bg-ink/[0.045] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus disabled:opacity-50";

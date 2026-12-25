@@ -15,7 +15,7 @@ import { useBotSharing } from "../bot-access/use-bot-sharing";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
 import { PersonFace } from "../TeamOwner";
 import { BotFace } from "./BotFace";
-import { ROW_LINE, ROW_NAME } from "./look";
+import { PAGE_SIDE, ROW_LINE, ROW_NAME } from "./look";
 import { Sheet } from "./Sheet";
 import { inOrder, ownedBy, reachOf, teamBots, type DepartmentMembers, type Reach } from "./team-page-data";
 import { FailedLine, failureOf, type Failure } from "./TeamPageRow";
@@ -127,7 +127,7 @@ function HandOver({ person, bots, team, onBack, onClose }: { person: TeamPerson;
   };
   return (
     <Sheet title={person.email === team.me?.email ? t("teamHome.person.handOverYours") : t("teamHome.handOver.title", { name: person.name })} onClose={onBack} action={{ label: t("teamHome.handOver.action"), onPress: give, disabled: !to || saving || !bots.length }} data={{ "data-team-hand-over": person.email }}>
-      <p dir="auto" className="mb-4 px-[9px] text-[14px] leading-5 text-ink-tertiary">{bots.map((bot) => bot.name).join(", ")}</p>
+      <p dir="auto" className={cn("mb-4 px-[9px] text-[14px] leading-5 text-ink-tertiary", PAGE_SIDE)}>{bots.map((bot) => bot.name).join(", ")}</p>
       <div role="radiogroup" aria-label={t("teamHome.handOver.to")} className="settings-scroll flex max-h-[min(360px,48vh)] flex-col overflow-y-auto overscroll-contain">
         {inOrder(team.people).filter((one) => one.email !== person.email).map((one) => (
           <button key={one.email} type="button" role="radio" aria-checked={to === one.email} data-team-heir={one.email} onClick={() => setTo(one.email)} className={cn(ACTION, to === one.email && "bg-ink/[0.045]")}>

@@ -20,7 +20,7 @@ import { BotChoices, groupableBots, toggled } from "./BotChoices";
 import { BotFace } from "./BotFace";
 import { groupReaders } from "./group-intro";
 import { InlineText } from "./InlineText";
-import { GROUP_LABEL, ROUND_BUTTON } from "./look";
+import { GROUP_LABEL, PAGE_SIDE, ROUND_BUTTON } from "./look";
 import { Sheet } from "./Sheet";
 import { TeamHeader } from "./TeamHeader";
 
@@ -83,7 +83,7 @@ function Bots({ group, members, edits, onRemoved }: { group: Group; members: Bot
         {members.map((bot) => (
           <li key={bot.id} data-group-bot={bot.id} className={ROW}>
             <BotFace bot={bot} label="" animated={false} />
-            <span dir="auto" className="min-w-0 flex-1 truncate">{bot.name}</span>
+            <span dir="auto" className={cn("min-w-0 flex-1 truncate", PAGE_SIDE)}>{bot.name}</span>
             {edits && group.memberIds.length > 1 && (
               <button type="button" aria-label={t("room.bots.remove", { bot: bot.name })} title={t("room.bots.remove", { bot: bot.name })} onClick={() => void remove(bot)}
                 className="-me-1.5 flex size-8 shrink-0 items-center justify-center rounded-full text-ink-tertiary outline-none hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:size-10"><X size={16} aria-hidden="true" /></button>

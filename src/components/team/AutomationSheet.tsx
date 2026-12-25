@@ -77,7 +77,7 @@ export function AutomationSheet({ automation, bot, mayChange, mayRun, actions, o
           <BotFace bot={bot} animated={false} label="" />
           <span className="flex min-w-0 flex-1 flex-col">
             <span dir="auto" title={bot.name} className={ROW_NAME}>{bot.name}</span>
-            {!(mayChange && automation.schedule) && <span dir="auto" className={cn(ROW_LINE, "whitespace-normal")}>{automationWhen(automation)}</span>}
+            {!(mayChange && automation.schedule) && <span className={cn(ROW_LINE, "whitespace-normal")}>{automationWhen(automation)}</span>}
           </span>
         </div>}
         {status.reason && <p data-automation-reason="" className="text-pretty text-[15px] leading-[22px] text-ink">{status.reason}{fixable && <>{" "}
@@ -103,7 +103,7 @@ export function AutomationSheet({ automation, bot, mayChange, mayRun, actions, o
 function Run({ run, onOpen }: { run: RoutineRun; onOpen?: () => void }) {
   const { when, text } = runLine(run);
   const inside = <>
-    <span dir="auto" title={text} className="min-w-0 flex-1 truncate text-[15px] leading-5 text-ink">{text}</span>
+    <span dir="auto" title={text} className={cn(ROW_NAME, "min-w-0 flex-1")}>{text}</span>
     <span className="shrink-0 text-[13px] leading-5 text-ink-tertiary">{when}</span>
   </>;
   const look = "-mx-[9px] flex h-9 w-[calc(100%+18px)] items-center gap-3 rounded-xl px-[9px] text-start outline-none touch:h-11";

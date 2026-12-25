@@ -12,7 +12,7 @@ import { BOARD_LIMITS } from "../../../shared/board";
 import { Select } from "../Select";
 import { Switch } from "../SettingsPrimitives";
 import { endOfDay, localDate, useCandidates } from "../TeamAssignment";
-import { FIELD, FIELD_LABEL } from "./look";
+import { FIELD, FIELD_LABEL, PAGE_SIDE } from "./look";
 import type { useWorkChange } from "./work-actions";
 import { EVERYONE, workPlace, workPlaces } from "./work";
 
@@ -61,7 +61,7 @@ export function WorkReassign({ item, change: { busy, change }, onDone }: { item:
   };
   return (
     <form data-work-form="reassign" onSubmit={(event) => void submit(event)} className="flex flex-col gap-4 px-[9px] pt-2">
-      <p dir="auto" className="text-[17px] font-medium leading-6 text-ink [overflow-wrap:anywhere]">{item.title}</p>
+      <p dir="auto" className={cn("text-[17px] font-medium leading-6 text-ink [overflow-wrap:anywhere]", PAGE_SIDE)}>{item.title}</p>
       <Labelled id={`${ids}who`} label={t("inbox.work.who")}><Who id={`${ids}who`} groupId={item.groupId} value={who} onChange={setWho} /></Labelled>
       <Labelled id={`${ids}due`} label={t("inbox.work.when")}><input id={`${ids}due`} type="date" className={DATE} value={due} onChange={(event) => setDue(event.target.value)} /></Labelled>
       <button type="submit" disabled={busy || !who} className={cn(WORK_BUTTON, "mt-2 self-end")}>{t("home.reassign")}</button>

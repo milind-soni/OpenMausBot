@@ -10,7 +10,7 @@ import { formatUpdatedAt, stampClock, threadRecency, threadUpdatedLabel, useRela
 import { openTabId } from "../thread-tabs";
 import { ROW_VALUE } from "./PanelRows";
 import { botConversations, conversationKind, conversationName } from "./conversations";
-import { COLUMN_ROW, FIELD } from "./look";
+import { COLUMN_ROW, FIELD, PAGE_SIDE } from "./look";
 
 const SEARCH_FROM = 11;
 
@@ -43,7 +43,7 @@ export function BotConversations({ bot }: { bot: Bot }) {
             <li key={task.threadId}>
               <button type="button" data-conversation={task.threadId} aria-current={current || undefined} title={label} onClick={() => go(task)} className={COLUMN_ROW}>
                 {others && <Users size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />}
-                <span dir="auto" className="min-w-0 flex-1 truncate">{label}</span>
+                <span dir="auto" className={cn("min-w-0 flex-1 truncate", PAGE_SIDE)}>{label}</span>
                 {current ? <Check size={16} aria-hidden="true" className="shrink-0" />
                   : at > 0 && <time dateTime={new Date(at).toISOString()} className={cn(ROW_VALUE, "text-[13px]")}>{stamp === undefined ? formatUpdatedAt(at) : threadUpdatedLabel(at, stamp)}</time>}
               </button>

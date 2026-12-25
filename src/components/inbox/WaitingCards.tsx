@@ -19,6 +19,7 @@ import { AskError, ASK_DARK_PRIMARY, ASK_QUIET_ANSWER, ASK_SECONDARY_BUTTON, ret
 import { ELEVATED_CARD } from "../elevated";
 import { QuestionCard } from "../QuestionCard";
 import { TeamDownload } from "../TeamDeliverable";
+import { PAGE_SIDE } from "../team/look";
 import { dueFact } from "../team/work";
 import { useWorkChange } from "../team/work-actions";
 import { asMessage, answerKindOf } from "./inbox-answer";
@@ -67,12 +68,14 @@ function PlaceLink({ place }: { place: Place }) {
     className="-ms-1 min-w-0 shrink truncate rounded-md px-1 text-ink-tertiary outline-none hover:bg-ink/[0.06] hover:text-ink-secondary focus-visible:outline-2 focus-visible:outline-focus">· {place.label}</button>;
 }
 
-function Thing({ asker, line, due, place, title, subtitle, file, actions, children }: {
+function Thing({ asker, line, due, place, title, ours, subtitle, file, actions, children }: {
   asker?: Bot;
   line?: string;
   due?: ReactNode;
   place?: Place;
   title: string;
+  /** The title is the app's own sentence, not somebody's words. */
+  ours?: boolean;
   subtitle?: ReactNode;
   file?: ReactNode;
   actions?: ReactNode;
@@ -84,12 +87,12 @@ function Thing({ asker, line, due, place, title, subtitle, file, actions, childr
         <div className="min-w-[min(100%,13rem)] flex-1">
           {line && <div className="mb-1 flex min-w-0 items-center gap-1.5 text-[13px] leading-[18px] text-ink-secondary">
             {asker && <span aria-hidden="true" className="flex shrink-0"><BotAvatar bot={asker} state="happy" size={16} animated={false} motion="none" motionKey={0} label="" /></span>}
-            <span dir="auto" className="min-w-0 truncate">{line}</span>
+            <span className="min-w-0 truncate">{line}</span>
             {due}
             {place && <PlaceLink place={place} />}
           </div>}
-          <div dir="auto" className="text-[15px] font-medium leading-[22px] text-ink [overflow-wrap:anywhere]">{title}</div>
-          {subtitle && <div dir="auto" className="mt-0.5 text-[14px] leading-5 text-ink-secondary [overflow-wrap:anywhere]">{subtitle}</div>}
+          <div dir={ours ? undefined : "auto"} className={cn("text-[15px] font-medium leading-[22px] text-ink [overflow-wrap:anywhere]", PAGE_SIDE)}>{title}</div>
+          {subtitle && <div dir="auto" className={cn("mt-0.5 text-[14px] leading-5 text-ink-secondary [overflow-wrap:anywhere]", PAGE_SIDE)}>{subtitle}</div>}
           {file && <div className="mt-2">{file}</div>}
         </div>
         {actions && <div data-ask-actions="" className="ms-auto flex shrink-0 items-center gap-2">{actions}</div>}
@@ -118,7 +121,7 @@ function FixThing({ item }: { item: NeedsYouItem }) {
   const action = item.kind === "signed-out" ? { label: t("chat.notice.signIn"), run: () => dispatch(openEngineSettings(item.instanceId)) }
     : item.kind === "connection" ? { label: t("inbox.waits.reconnect"), run: () => dispatch({ type: "togglePlugins", open: true }) } : show;
   const stops = t(others > 1 ? "inbox.fix.stops" : others === 1 ? "inbox.fix.stopsTwo" : "inbox.fix.stopsOne", { bot: name, count: others });
-  return <Thing asker={asks ? bot : undefined} line={asks ? t("ask.header.asks", { name }) : undefined} title={fixLine(item, name, names.engine)}
+  return <Thing asker={asks ? bot : undefined} line={asks ? t("ask.header.asks", { name }) : undefined} title={fixLine(item, name, names.engine)} ours={!asks}
     subtitle={asks ? undefined : item.kind === "usage-limit" ? botLineText(item) : stops}
     actions={action && <Way onClick={action.run}>{action.label}</Way>} />;
 }

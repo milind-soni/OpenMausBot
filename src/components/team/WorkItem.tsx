@@ -12,7 +12,7 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { TeamDeliverable, TeamDownload } from "../TeamDeliverable";
 import { WorkText } from "../WorkText";
 import { workAsk } from "../inbox/waiting";
-import { COLUMN_ROW } from "./look";
+import { COLUMN_ROW, PAGE_SIDE } from "./look";
 import { WORK_BUTTON, WORK_TEXT } from "./WorkForm";
 import { workDay, workFacts, type WorkWords } from "./work";
 import { useWorkChange } from "./work-actions";
@@ -24,7 +24,7 @@ const FILE = "self-start bg-ink/[0.06] rounded-xl hover:bg-ink/[0.1] hover:no-un
 const Act = ({ label, value, danger = false, opens = false, onPress }: { label: string; value?: string; danger?: boolean; opens?: boolean; onPress: () => void }) => (
   <button type="button" onClick={onPress} className={cn(COLUMN_ROW, danger && "text-danger")}>
     <span className={cn("truncate", value ? "shrink-0" : "min-w-0 flex-1")}>{label}</span>
-    {value && <span dir="auto" className="min-w-0 flex-1 truncate text-end text-ink-tertiary">{value}</span>}
+    {value && <span dir="auto" className="min-w-0 flex-1 truncate text-ink-tertiary ltr:text-right rtl:text-left">{value}</span>}
     {opens && <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary rtl:-scale-x-100" />}
   </button>
 );
@@ -96,7 +96,7 @@ export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: Bo
   return (
     <div ref={whole} tabIndex={-1} data-work-item={item.threadId} className="flex flex-col gap-6 pt-2 outline-none">
       <div className="px-[9px]">
-        <h3 dir="auto" className="text-[17px] font-medium leading-6 text-ink [overflow-wrap:anywhere]">{item.title}</h3>
+        <h3 dir="auto" className={cn("text-[17px] font-medium leading-6 text-ink [overflow-wrap:anywhere]", PAGE_SIDE)}>{item.title}</h3>
         <p className="mt-0.5 text-[14px] leading-5 text-ink-tertiary [overflow-wrap:anywhere]"><WorkFacts item={item} words={words} /></p>
       </div>
       {item.question && <div className="px-[9px]"><WorkText text={item.question.text} /></div>}
