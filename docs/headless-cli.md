@@ -3,9 +3,9 @@
 The `openmausbot` command can drive a running workspace without a screen: set
 up a team from a file, give a bot a job, wait until it and every teammate it
 asked are done, and keep what they made. It works against the server on this
-computer or one somewhere else, and it is built for scripts, CI and other
-agents: every command can print one JSON document, and the exit code says how
-things went.
+computer or one somewhere else. For scripts, CI and other agents every command
+can print one JSON document, and the exit code says how things went. For a
+person at a terminal it [draws its answers](#at-a-terminal).
 
 ```sh
 npm install -g openmausbot            # or use npx openmausbot …
@@ -15,8 +15,8 @@ openmausbot team apply launch-room.yaml
 openmausbot run "Room Lead" "Rehearse the launch of https://example.com" --export ./rehearsal
 ```
 
-`run` prints progress as it goes, then the Room Lead's final reply and the
-files it links, and writes everything to `./rehearsal`.
+`run` shows its progress, then the Room Lead's final reply and the files it
+links, and writes everything to `./rehearsal`.
 
 ## Sign in once
 
@@ -105,13 +105,43 @@ session limit (180 days unless `OMB_SESSION_MAX_DAYS` says otherwise), and
 settings. Tokens are listed and revoked like any session (`openmausbot
 sessions`, and Settings), and the token itself is written only to `--out`.
 
+## At a terminal
+
+When a person is at the terminal the same commands draw their answers: bots
+with their faces and colours, replies with their tables and code laid out, and
+what to do next.
+
+- `run` and `wait` show each bot on the job and what it is doing right now,
+  then the reply. Ctrl-C stops watching; the work goes on, and the command says
+  how to watch it again.
+- `status --watch` keeps the whole workspace on screen, up to date, until Ctrl-C.
+- Names work wherever an id does, and so does the start of a conversation's id,
+  as the lists show it: `openmausbot run --thread 9725008f "And Cedar?"`.
+- A word it does not know gets the closest one it does: "Did you mean Scout?"
+- `openmausbot help` is one screen, `openmausbot help run` explains one
+  command, and `openmausbot help all` lists everything.
+
+**Tab** finishes commands, options and the names of your bots, rooms,
+conversations and models. `openmausbot completion` says which line turns it on
+in your shell: zsh, bash, fish or PowerShell. It asks the server you are signed
+in to for the names, and offers none when that takes too long.
+
+Colours follow your terminal's own; `NO_COLOR=1` turns them off, and
+`TERM=dumb` turns the drawing off altogether.
+
 ## Output and exit codes
+
+An output that is a pipe or a file gets the plain form below, and so does
+everything in CI (`CI` is set) and with `TERM=dumb`. That form stays as it is
+when the drawing above changes. With only stdout piped you still see the
+progress drawn.
 
 Without `--json` you get plain lines. With `--json` you get exactly one JSON
 document on stdout, a failure included (`{ "ok": false, "error", "hint",
-"exitCode" }`). Progress goes to stderr as one JSON object per line; `--quiet`
-drops it. Everything printed, either way, has secrets removed (the same
-redaction the transcript uses). Durations are written `90`, `90s`, `5m`, `2h` or `30d`.
+"exitCode" }`), at a terminal too. Progress goes to stderr as one JSON object
+per line; `--quiet` drops it. Everything printed, either way, has secrets
+removed (the same redaction the transcript uses). Durations are written `90`,
+`90s`, `5m`, `2h` or `30d`.
 
 | Exit code | Meaning |
 |---|---|
@@ -128,9 +158,9 @@ redaction the transcript uses). Durations are written `90`, `90s`, `5m`, `2h` or
 
 ## Commands
 
-Run `openmausbot help VERB` for any of these. A TARGET is a bot or room by
-name or id, or `--bot ID`, `--channel ID` or `--thread ID`; `--task ID` picks
-one of its conversations.
+Run `openmausbot help COMMAND` for any of these. A TARGET is a bot or room by
+name or id (or `--bot`, `--channel`), or a conversation by `--thread ID`;
+`--task ID` picks one of its conversations.
 
 | Command | What it does |
 |---|---|
@@ -138,7 +168,7 @@ one of its conversations.
 | `doctor --bot ID [--thread ID]` | Checks the bot's engine (or a conversation's override) against its saved tool selection, and lists its MCP switches. Exit 1 means the engine is missing, unavailable or incompatible with the selection. |
 | `doctor --host` | Checks this Linux machine can run the server and the bots' sandbox (below). |
 | `doctor --data [--fix] [--recover CHOICE] [--data-dir DIR]` | Checks this computer's data folder without the server; `--fix` applies the repairs that cannot lose data, while no server uses it; `--recover` applies the one recovery choice you name for a start that stopped ([self-hosting](self-hosting.md#the-doctor-checking-and-repairing-the-data)). |
-| `status` | Every bot at a glance: working, waiting on you, waiting on teammates, paused, failed or idle, with its computer and team. |
+| `status [--watch]` | Every bot at a glance: working, waiting on you, waiting on teammates, paused, failed or idle, with its computer and team. `--watch` keeps it up to date at a terminal, with what each bot is doing now. |
 | `bots`, `channels`, `models` | Your bots and what each is doing, your rooms, the engines and the models each offers. |
 | `bots get BOT` | One bot: its team, state, computer, model, approvals and conversations. |
 | `bots delete BOTS` | Deletes bots with their conversations (below). The MausBot bot and a busy bot are refused. |
@@ -161,6 +191,7 @@ one of its conversations.
 | `platform provision BOT`, `platform install`, `rotate`, `recover`, `disable BOT` | The embedded platform's tenant installations, run on the server itself ([details](platform-operators.md#on-the-server-itself)). The keys go to the file `--out FILE` names, which is required (`--out -` sends them to a standard output that is not a terminal). From 0.1.218, `provision` then sends the bot one test message, a normal message on your AI account, and prints the reply or what to fix; `--no-test` leaves it out. A failed test keeps the bot, its keys and exit code 0; `--json` has it in `test`. With `--out -` it is sent only when `OMB_KEYS_KEPT=1` says the caller keeps the keys as they arrive, as the command of a server made by the installer does. |
 | `new-bot`, `new-channel`, `set-model`, `edit` | Make a bot or a room, change a bot's model, rewrite an earlier message. |
 | `mcp` | The OpenMausBot MCP server on stdin and stdout ([docs/mcp-server.md](mcp-server.md)). |
+| `completion [SHELL]` | The Tab completion script for `zsh`, `bash`, `fish` or `powershell`; without one, how to turn it on ([above](#at-a-terminal)). |
 
 The message for `send` and `run` can be the next word, `--text TEXT`,
 `--message-file FILE`, or `-` to read it from stdin.
@@ -258,9 +289,9 @@ openmausbot run "Room Lead" --message-file brief.md --timeout 45m --on-input exi
 `run` starts a new conversation (titled by `--title` or the message's first
 line) unless `--task current` or `--task ID` says otherwise, sends the message
 once, and waits for the whole job: the bot's own turn and every piece of work
-it handed to a teammate, and theirs in turn. Its first progress line names the
-conversation and when the job began (`since`), so a later `openmausbot wait
---thread ID --since MS` can pick the same job up again.
+it handed to a teammate, and theirs in turn. In a script its first progress line
+names the conversation and when the job began (`since`), so a later `openmausbot
+wait --thread ID --since MS` can pick the same job up again.
 
 - `--wait job` (the default) waits for the bot and every teammate; `--wait turn`
   only for the bot's own turn; `--wait none` sends and returns.

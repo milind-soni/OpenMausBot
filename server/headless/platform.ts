@@ -298,7 +298,8 @@ async function disable(client: HeadlessClient, botId: string, tenant: string): P
 async function sendTest(ctx: VerbContext, client: HeadlessClient, issued: Issued, keys: Keys): Promise<TryResult> {
   if (keys.stdout && ctx.env.OMB_KEYS_KEPT !== "1") return { status: "skipped" };
   if (ctx.flags.quiet !== true && ctx.flags.json !== true) {
-    ctx.io.err(`Sending the bot one test message. This can take a minute; ${keys.stdout ? "if you stop it, the keys are still saved" : `the keys are already saved in ${keys.path}`}.`);
+    ctx.output.say(`Sending the bot one test message. This can take a minute; ${keys.stdout ? "if you stop it, the keys are still saved" : `the keys are already saved in ${keys.path}`}.`);
+    ctx.output.working("Waiting for its reply…");
   }
   return (ctx.tryBot ?? tryBot)(issued, client.baseUrl, { env: ctx.env }).catch((): TryResult => ({ status: "unreachable" }));
 }

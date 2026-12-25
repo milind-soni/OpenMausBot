@@ -1,11 +1,9 @@
-// Resumes from its cursor after a drop: the server's hello line says whether it could (resumed: false means "read the
-// state again"). --until-settled ends when the job does, with the job's exit code.
+// --until-settled ends when the job does, with the job's exit code.
 import { EXIT, flag, usageError } from "./args.ts";
 import { readJob } from "./client.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
+import { follow, type Frame } from "./follow.ts";
 import { redactDeep } from "./output.ts";
-
-type Frame = Record<string, any>;
 
 export const DEFAULT_EVENT_KINDS = ["message", "message.patch", "thread", "bot", "group"];
 const FINAL = new Set(["needs-input", "completed", "failed", "stalled", "idle"]);
@@ -25,25 +23,6 @@ export function wantFrame(frame: Frame, kinds: ReadonlySet<string>, threads: Rea
   if (frame.kind === "hello") return true;
   if (frame.kind === "ping" || !kinds.has(frame.kind)) return false;
   return !threads || frameThreads(frame).some((thread) => typeof thread === "string" && threads.has(thread));
-}
-
-export async function* sseFrames(body: AsyncIterable<Uint8Array>): AsyncGenerator<{ id?: string; data: string }> {
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for await (const chunk of body) {
-    buffer = (buffer + decoder.decode(chunk, { stream: true })).replace(/\r\n/g, "\n");
-    for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
-      const block = buffer.slice(0, end);
-      buffer = buffer.slice(end + 2);
-      let id: string | undefined;
-      const data: string[] = [];
-      for (const line of block.split("\n")) {
-        if (line.startsWith("id:")) id = line.slice(3).trim();
-        else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
-      }
-      if (data.length) yield { ...(id ? { id } : {}), data: data.join("\n") };
-    }
-  }
 }
 
 const jobExit = (state: string) => state === "needs-input" ? EXIT.needsInput : state === "failed" || state === "stalled" ? EXIT.failed : EXIT.done;
@@ -86,39 +65,12 @@ export async function eventsVerb(ctx: VerbContext): Promise<VerbOutcome> {
     });
   };
 
-  for (let attempt = 0; !signal.aborted; attempt++) {
-    let response: Response;
-    try {
-      const query = new URLSearchParams({ screens: screens ? "on" : "off", ...(cursor ? { since: cursor } : {}) });
-      response = await client.raw(`/api/events?${query.toString()}`, { stream: true, headers: { accept: "text/event-stream" }, signal });
-      // A refusal (an expired token, a missing scope) does not go away by asking again.
-      if (response.status >= 400 && response.status < 500) {
-        const said = ((await response.json().catch(() => ({}))) as Frame).error;
-        throw Object.assign(new Error(`the event stream was refused${typeof said === "string" ? `: ${said}` : ` (${response.status})`}`), { status: response.status });
-      }
-      if (!response.ok || !response.body) throw new Error(`the event stream answered ${response.status}`);
-      attempt = 0;
-      for await (const { id, data } of sseFrames(response.body as unknown as AsyncIterable<Uint8Array>)) {
-        if (id) cursor = id;
-        let frame: Frame;
-        try { frame = JSON.parse(data); } catch { continue; }
-        if (wantFrame(frame, kinds, threads)) ctx.io.out(JSON.stringify(redactDeep(frame)));
-        if (job && ["bot", "group", "message", "hello", "ping"].includes(frame.kind)) schedule();
-      }
-    } catch (error) {
-      if (signal.aborted) break;
-      const status = (error as { status?: number }).status;
-      if (status !== undefined && status >= 400 && status < 500) throw error;
-    }
-    if (signal.aborted) break;
-    const delay = Math.min(10_000, 1_000 * 2 ** Math.min(attempt, 4));
-    ctx.output.progress({ event: "reconnecting", inMs: delay, ...(cursor ? { cursor } : {}) });
-    await new Promise<void>((resolve) => {
-      const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
-      const timer = setTimeout(done, delay);
-      signal.addEventListener("abort", done, { once: true });
-      if (signal.aborted) done();
-    });
+  const frames = follow(client, { query: { screens: screens ? "on" : "off" }, since: cursor, signal,
+    onDrop: (inMs, at) => ctx.output.progress({ event: "reconnecting", inMs, ...(at ? { cursor: at } : {}) }) });
+  for await (const { frame, cursor: at } of frames) {
+    cursor = at;
+    if (wantFrame(frame, kinds, threads)) ctx.io.out(JSON.stringify(redactDeep(frame)));
+    if (job && ["bot", "group", "message", "hello", "ping"].includes(frame.kind)) schedule();
   }
   await refreshing;
   if (!settled && ctx.signal.aborted) return { result: { ok: true, cursor }, exitCode: EXIT.interrupted, human: [], printed: true };

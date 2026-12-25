@@ -11,10 +11,13 @@ const UNSAFE_ALL = new RegExp(UNSAFE.source, "gu");
 export const visible = (text: string): string => (UNSAFE.test(text) ? text.replace(UNSAFE_ALL, "") : text);
 
 const TAB = 4;
+// stripVTControlCharacters leaves the address of some OSC 8 links behind as text (nodejs/node#64313).
+const [ESC, BEL, OSC_START, ST] = ["\u001b", "\u0007", "\u009d", "\u009c"];
+const OSC = new RegExp(`(?:${ESC}\\]|${OSC_START})[^${BEL}${ESC}${ST}]*(?:${BEL}|${ESC}\\\\|${ST})?`, "g");
 
 /** Someone else's text as lines: whole escape sequences gone, tabs as spaces. */
 export function plainLines(text: string): string[] {
-  return stripVTControlCharacters(text).replace(/\r\n?/g, "\n").split("\n").map((line) => {
+  return stripVTControlCharacters(text.replace(OSC, "")).replace(/\r\n?/g, "\n").split("\n").map((line) => {
     if (!line.includes("\t")) return line;
     let out = "";
     for (const part of line.split(/(\t)/)) out += part === "\t" ? " ".repeat(TAB - (textWidth(out) % TAB)) : part;

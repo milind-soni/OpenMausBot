@@ -65,6 +65,10 @@ The examples below assume a global install; prefix them with `npx` otherwise.
 | `openmausbot devices` | List paired devices; `openmausbot devices revoke ID` signs one out. |
 | `openmausbot serve` | Start without onboarding prompts or automatic browser opening; specify remote-access flags explicitly for a service. |
 | `openmausbot account login` | Sign in to an OpenMausBot account for `--tunnel`; this does not sign in to an AI provider or start the tunnel. |
+| `openmausbot help` | The commands on one screen; `openmausbot help COMMAND` explains one. |
+| `openmausbot completion` | How to finish commands and names with Tab in your shell. |
+
+Once it runs, give bots work from another terminal with `openmausbot run`, and see them all with `openmausbot status --watch`: [the command line](headless-cli.md).
 
 `start` accepts the same server options as `serve`, including `--port`, `--data-dir`, `--tailscale`, `--tunnel`, and `--public-url`. Keep using your custom data directory and port when starting or pairing:
 

@@ -3,11 +3,13 @@ import { EXIT, HeadlessError, MUTATING_VERBS, parseCommand } from "./args.ts";
 import { inBotShell } from "./bot-shell.ts";
 import { explain, loadMcp, openClient, type ClientDeps, type HeadlessClient } from "./client.ts";
 import { doctor, edit, interrupt, list, messages, newBot, newChannel, send, setModel } from "./commands.ts";
+import { completionVerb } from "./completion.ts";
 import { connectVerb } from "./connect.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
 import { engineVerb } from "./engine.ts";
 import { eventsVerb } from "./events.ts";
 import { exportVerb } from "./export.ts";
+import { helpOn, helpView } from "./help.ts";
 import { Output, processIo, type HeadlessIo } from "./output.ts";
 import { runVerb, waitVerb } from "./run.ts";
 import { botsVerb, computersVerb, statusVerb, stopVerb, threadsVerb } from "./fleet.ts";
@@ -19,7 +21,7 @@ import type { tryBot } from "./platform-try.ts";
 import { platformVerb } from "./platform.ts";
 import { tokenVerb } from "./token.ts";
 
-const T = "TARGET is a bot or room by name or id, or --bot ID, --channel ID, --thread ID; --task ID picks one of its conversations.";
+const T = "TARGET is a bot or room by name or id (or --bot, --channel), or a conversation by --thread ID; --task ID picks one of its conversations.";
 
 /** Each verb's help, in plain words. `openmausbot help VERB` or `VERB --help`. */
 export const VERB_HELP: Record<string, string> = {
@@ -53,8 +55,9 @@ openmausbot doctor --data [--fix] [--recover CHOICE] [--data-dir DIR]
   whoami: "openmausbot whoami\n  Which server the commands go to, and who you are to it.",
   use: "openmausbot use NAME\n  Send every command to another saved server (openmausbot servers lists them).",
   servers: "openmausbot servers\n  The servers you signed in to; * marks the one commands go to.",
-  status: `openmausbot status
-  Every bot at a glance: working, waiting on you, waiting on teammates, paused, failed or idle, with its computer and team.`,
+  status: `openmausbot status [--watch]
+  Every bot at a glance: working, waiting on you, waiting on teammates, paused, failed or idle, with its computer and team.
+  --watch keeps it up to date, with what each bot is doing right now, until Ctrl-C (it needs a terminal).`,
   bots: `openmausbot bots [list]                    your bots and what each is doing
 openmausbot bots get BOT
 openmausbot bots delete (BOT… | --team NAME | --all) [--dry-run] [--yes]
@@ -97,10 +100,10 @@ openmausbot computers sleep BOT            put it to sleep; it wakes when the bo
   the default), to a new one (--task new, titled by --title or the message's first line), or to --task ID.
   It says which conversation it went to. The same --send-id never sends twice.
   ${T}`,
-  "send-channel": "openmausbot send-channel --channel ID (TEXT | --text TEXT) [--task new|current|ID] [--title T] [--dry-run]\n  The same as send, for a room named by id.",
-  run: `openmausbot run TARGET (TEXT | --message-file FILE | -) [--task new|current|ID] [--title T]
+  "send-channel": "openmausbot send-channel --channel ID (TEXT | --text TEXT | --message-file FILE) [--task new|current|ID] [--title T] [--send-id ID] [--dry-run]\n  The same as send, for a room named by id.",
+  run: `openmausbot run TARGET (TEXT | --text TEXT | --message-file FILE | -) [--task new|current|ID] [--title T]
                 [--wait job|turn|none] [--timeout 30m] [--on-input exit|wait|stop] [--on-timeout leave|stop]
-                [--strict] [--export DIR [--force]]
+                [--strict] [--export DIR [--force]] [--send-id ID]
   Give a bot or room one job and wait until it, and every teammate it asked, is done.
   It starts a new conversation unless --task says otherwise, prints progress to stderr,
   then the final reply and the files it links. --export writes the job to DIR once it ends
@@ -119,7 +122,7 @@ openmausbot computers sleep BOT            put it to sleep; it wakes when the bo
   "new-bot": "openmausbot new-bot NAME [--title T] [--team T] [--model INSTANCE/MODEL] [--effort E]\n  Make a bot.",
   "new-channel": "openmausbot new-channel NAME --members A,B [--team T]\n  Make a room from bots, by name or id.",
   "set-model": "openmausbot set-model BOT --model INSTANCE/MODEL [--effort E] [--task ID] [--dry-run]\n  Change an idle bot's model (or one idle conversation's, with --task).",
-  edit: "openmausbot edit BOT --message ID (TEXT | --text TEXT) [--task ID] [--dry-run]\n  Rewrite an earlier message of yours and have the bot answer again from there.",
+  edit: "openmausbot edit BOT --message ID (TEXT | --text TEXT | --message-file FILE) [--task ID] [--dry-run]\n  Rewrite an earlier message of yours and have the bot answer again from there.",
   export: `openmausbot export TARGET --out DIR [--root ID] [--since MS] [--max-files 200] [--max-screens 100] [--max-bytes 500MB] [--force]
   Write a conversation's job to DIR: the job tree, every transcript (secrets removed),
   the files its replies link to, and screen captures. --root keeps one job.
@@ -152,6 +155,9 @@ openmausbot computers sleep BOT            put it to sleep; it wakes when the bo
   for the desktop app or a server elsewhere, get one from Settings → Devices.
   Then use it: --url URL --token-file FILE (or OPENMAUSBOT_URL and OPENMAUSBOT_TOKEN).`,
   mcp: "openmausbot mcp\n  Serve the OpenMausBot MCP tools on stdin and stdout, for an agent (docs/mcp-server.md).",
+  completion: `openmausbot completion [zsh|bash|fish|powershell]
+  Finish commands, options and the names of your bots, rooms and conversations with Tab.
+  Without a shell it says how to turn this on in yours; with one it prints the script for it.`,
   token: "openmausbot token create NAME --out FILE … | token list | token revoke ID   (see help token create)",
   "token create": `openmausbot token create NAME --out FILE [--scope client|admin] [--expires 90d] [--force]
   An access token for CI and scripts, saved to FILE (only you can read it) and never printed.
@@ -213,7 +219,7 @@ const VERBS: Record<string, (ctx: VerbContext) => Promise<VerbOutcome>> = {
   login: loginVerb, logout: logoutVerb, whoami: whoamiVerb, use: useVerb, servers: serversVerb, status: statusVerb,
   "bots list": list, "bots get": botsVerb, "bots delete": botsVerb, "bots pause": botsVerb, "bots resume": botsVerb, "bots stop": botsVerb,
   stop: stopVerb, "threads list": threadsVerb, "threads clear": threadsVerb, "threads delete": threadsVerb, "threads archive": threadsVerb, "threads unarchive": threadsVerb,
-  "computers list": computersVerb, "computers start": computersVerb, "computers sleep": computersVerb,
+  "computers list": computersVerb, "computers start": computersVerb, "computers sleep": computersVerb, completion: completionVerb,
 };
 
 async function execute(argv: readonly string[], options: HeadlessOptions, io: HeadlessIo): Promise<{ outcome: VerbOutcome; output: Output; client?: HeadlessClient }> {
@@ -221,8 +227,8 @@ async function execute(argv: readonly string[], options: HeadlessOptions, io: He
   const parsed = helpFor !== undefined ? { verb: helpFor, flags: { help: true }, positionals: [] } : parseCommand(argv);
   const output = new Output(io, { json: parsed.flags.json === true, quiet: parsed.flags.quiet === true });
   if (parsed.flags.help) {
-    const text = VERB_HELP[parsed.verb] ?? HEADLESS_USAGE;
-    return { outcome: { result: { help: text }, exitCode: EXIT.done, human: [text] }, output };
+    const text = (parsed.verb ? VERB_HELP[parsed.verb] ?? VERB_HELP[parsed.verb.split(" ")[0]!] ?? helpOn(parsed.verb) : undefined) ?? HEADLESS_USAGE;
+    return { outcome: { result: { help: text }, exitCode: EXIT.done, human: [text], view: helpView(text) }, output };
   }
   if (parsed.verb === "mcp") {
     await (await loadMcp()).runStdio();
@@ -254,6 +260,7 @@ async function execute(argv: readonly string[], options: HeadlessOptions, io: He
   try {
     return { outcome: await VERBS[parsed.verb]!(ctx), output, ...(client ? { client } : {}) };
   } catch (error) {
+    output.settle();
     throw await explain(error, client?.baseUrl, { botShell, ...(client ? { identity: client.identity } : {}) });
   }
 }
@@ -265,17 +272,18 @@ export async function runHeadlessCommand(argv: readonly string[], options: Headl
 }
 
 /** These stop waiting on Ctrl-C (the work goes on) and say how to pick it up again; every other verb just ends. */
-const STOPS_WAITING_ON_CTRL_C: ReadonlySet<string> = new Set(["run", "wait", "events"]);
+const stopsWaitingOnCtrlC = ([verb, ...rest]: readonly string[]): boolean =>
+  ["run", "wait", "events"].includes(verb ?? "") || (verb === "status" && (rest.includes("--watch") || rest.includes("-w")));
 
 export async function runHeadless(argv: readonly string[], options: HeadlessOptions = {}): Promise<number> {
   const io = options.io ?? processIo();
   const controller = new AbortController();
   const onSignal = () => controller.abort();
-  if (STOPS_WAITING_ON_CTRL_C.has(argv[0] ?? "")) process.once("SIGINT", onSignal);
+  if (stopsWaitingOnCtrlC(argv)) process.once("SIGINT", onSignal);
   const json = argv.includes("--json");
   try {
     const { outcome, output } = await execute(argv, { ...options, signal: options.signal ?? controller.signal }, io);
-    if (!outcome.printed) output.result(outcome.result, outcome.human);
+    if (!outcome.printed) await output.result(outcome);
     return outcome.exitCode;
   } catch (error) {
     const reported = error instanceof HeadlessError ? error : await explain(error);

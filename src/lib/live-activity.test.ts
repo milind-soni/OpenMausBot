@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { activityStepLabel, formatProgressSize, liveActivityLabel, liveActivityPhrases, phraseAt, phraseHoldMs, turnNowPhrases } from "./live-activity";
 import { friendlyNowPhrases } from "./friendly-activity";
 import type { Message } from "@/state/store";
+import { toolWords } from "../../server/headless/live";
 
 const activity = (name: string, extra: Partial<NonNullable<Message["tool"]>> = {}): Message => ({
   id: "activity",
@@ -178,6 +179,12 @@ describe("turnNowPhrases: what the status line says is happening now", () => {
     expect(turnNowPhrases(null, chip)).toMatchObject({ phrases: ["Running pnpm test"], hover: "cd web && pnpm test" });
     expect(activityStepLabel({ name: "Write", step: { activity: "write", target: "report.md" } })).toBe("Writing report.md");
     expect(turnNowPhrases(null, activity("Bash", { ok: true, step: { activity: "command", target: "pnpm test" } }))).toBeNull();
+  });
+
+  it("reads the same on the command line", () => {
+    const names = ["Bash", "Read", "mcp__files__write_file", "apply_patch", "WebFetch", "web_search", "grep", "screenshot", "mcp__omb__delegate_bot", "ask_bot", "list_bots", "list_rooms", "post_to_room", "publish_page", "calendar_lookup"];
+    for (const tool of [...names.map((name) => ({ name })), { name: "calendar_lookup", spoken: "checking your calendar." }, { name: "Read", step: { activity: "read" as const, target: "notes.md" } },
+      { name: "Bash", step: { activity: "command" as const, target: "pnpm test" } }]) expect(toolWords(tool), tool.name).toBe(activityStepLabel(tool));
   });
 
   it("shows no size under a kilobyte", () => {

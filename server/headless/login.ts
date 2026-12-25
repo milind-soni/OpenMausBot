@@ -3,11 +3,16 @@
 import { createHash, randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 
+import { span, type Line } from "../terminal/style.ts";
+import { BASE_THEME } from "../terminal/theme.ts";
 import { EXIT, flag, HeadlessError, oneOf, usageError } from "./args.ts";
 import { BOT_SHELL_HINT, BOT_SHELL_REFUSAL } from "./bot-shell.ts";
 import { loadMcp, namedServer } from "./client.ts";
+import { didYouMean } from "./closest.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
 import type { SavedServer, SavedServers } from "./saved-servers.ts";
+import { changed, decorated, onDay, view } from "./view.ts";
+import { serverLines } from "./views.ts";
 
 type Rec = Record<string, any>;
 
@@ -86,12 +91,12 @@ async function signInWithCard(ctx: VerbContext, origin: string, label: string, s
     throw new HeadlessError(`the server would not start a sign-in: ${started.body.error ?? started.status}`, started.status === 403 ? EXIT.notAllowed : EXIT.failed);
   }
   const code = String(started.body.code);
-  if (desktopApp(environment) && LOOPBACK.test(origin)) {
-    ctx.io.err(`MausBot is asking you to allow this terminal. Check the code in the app matches, then press Allow:\n\n    ${code}\n`);
-  } else {
-    const opened = await ctx.openBrowser(`${origin}/`);
-    ctx.io.err(`${opened ? "Opened" : "Open"} ${origin}/ in your browser. Sign in there if it asks, check the code matches, then press Allow:\n\n    ${code}\n`);
-  }
+  const inApp = desktopApp(environment) && LOOPBACK.test(origin);
+  const opened = !inApp && await ctx.openBrowser(`${origin}/`);
+  const asks = inApp ? "MausBot is asking you to allow this terminal." : `${opened ? "Opened" : "Open"} ${origin}/ in your browser. Sign in there if it asks`;
+  ctx.output.say(`${asks}${inApp ? " Check the code in the app matches" : ", check the code matches"}, then press Allow:\n\n    ${code}\n`, (columns): Line[] => [
+    ...decorated([`${asks.replace(/\.$/, "")}.`], columns), [], [span("    "), span(code, BASE_THEME.strong)], [], ...decorated(["Check that it shows the same code there, then press Allow."], columns)]);
+  ctx.output.working("Waiting for you to press Allow…");
   const until = Number(started.body.expiresAt) || Date.now() + 10 * 60_000;
   const every = Math.min(5_000, Math.max(500, Number(started.body.intervalMs) || 1_000));
   while (Date.now() < until) {
@@ -138,6 +143,8 @@ export async function loginVerb(ctx: VerbContext): Promise<VerbOutcome> {
       `Signed in to "${server.label}" (${origin}) with ${reach(server.scopes)}${server.expiresAt ? `, until ${day(server.expiresAt)} (it renews while you use it)` : ""}.`,
       `Saved as "${name}" ${store === "keychain" ? "in the macOS Keychain" : "in a file only you can read"}; it is now the server every command uses.`,
     ],
+    view: changed(`Signed in to ${server.label} with ${reach(server.scopes)}`, [
+      `Every command uses it now.${server.expiresAt ? ` It lasts until ${onDay(server.expiresAt)} and renews while you use it.` : ""}`]),
   };
 }
 
@@ -146,7 +153,7 @@ export async function logoutVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const name = ctx.positionals[0]?.trim() || saved.current()?.name;
   const server = name ? saved.get(name) : null;
   if (!name || !server) {
-    if (ctx.positionals[0]) throw new HeadlessError(`no saved server named "${name}"`, EXIT.notFound, "openmausbot servers lists them");
+    if (name && ctx.positionals[0]) throw new HeadlessError(`no saved server named "${name}"`, EXIT.notFound, didYouMean(name, saved.list().servers.map((one) => one.name), "openmausbot servers lists them"));
     return { result: { ok: true, signedOut: null }, exitCode: EXIT.done,
       human: ["You are not signed in to any server. (To release a --tunnel address and sign this machine out of its OpenMausBot account: openmausbot account logout.)"] };
   }
@@ -159,6 +166,7 @@ export async function logoutVerb(ctx: VerbContext): Promise<VerbOutcome> {
     result: { ok: true, signedOut: name, url: server.url, sessionEnded: ended },
     exitCode: EXIT.done,
     human: [`Signed out of "${server.label}" (${server.url}).${ended ? "" : " The server could not be reached, so its session ends on its own date; Settings → Devices removes it now."}`],
+    view: changed(`Signed out of ${server.label}`, ended ? [] : ["The server could not be reached, so its session ends on its own date. Settings → Devices there removes it now."]),
   };
 }
 
@@ -188,7 +196,8 @@ export async function useVerb(ctx: VerbContext): Promise<VerbOutcome> {
   if (!name) throw usageError("name a saved server", "openmausbot servers lists them");
   saved.use(name);
   const server = saved.get(name)!;
-  return { result: { ok: true, current: name, url: server.url }, exitCode: EXIT.done, human: [`Every command now goes to "${server.label}" (${server.url}).`] };
+  return { result: { ok: true, current: name, url: server.url }, exitCode: EXIT.done, human: [`Every command now goes to "${server.label}" (${server.url}).`],
+    view: changed(`Every command now goes to ${server.label}`) };
 }
 
 export async function serversVerb(ctx: VerbContext): Promise<VerbOutcome> {
@@ -200,5 +209,6 @@ export async function serversVerb(ctx: VerbContext): Promise<VerbOutcome> {
     human: rows.length
       ? rows.map((server) => `${server.current ? "*" : " "} ${server.name}  ${server.url}  "${server.label}"  ${reach(server.scopes)}${server.expiresAt ? `, until ${day(server.expiresAt)}` : ""}`)
       : ["No saved servers. Sign in with: openmausbot login [SERVER]"],
+    view: view(rows.map((server) => ({ name: server.name, url: server.url, label: server.label, reach: reach(server.scopes), current: server.current, expiresAt: server.expiresAt })), serverLines),
   };
 }

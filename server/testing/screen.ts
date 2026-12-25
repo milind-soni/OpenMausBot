@@ -19,6 +19,8 @@ export class Screen {
   /** Private modes switched on, such as 1049 for the alternate screen. */
   readonly modes = new Set<number>();
   title = "";
+  /** How often a glyph did not fit its row and went on in the next. */
+  wrapped = 0;
   private cells: Cell[][];
   private saved: Cell[][] | null = null;
   /** The last column was just written: the next glyph goes to the row below. */
@@ -92,6 +94,7 @@ export class Screen {
     const width = glyphWidth(glyph);
     if (width === 0) return;
     if (this.full || this.cursor.column + width > this.columns) {
+      this.wrapped++;
       this.cursor.column = 0;
       this.down();
     }

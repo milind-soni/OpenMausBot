@@ -11,6 +11,7 @@ describe("terminal text", () => {
 
   it("reads someone else's text as lines, whole escape sequences gone and tabs as spaces", () => {
     expect(plainLines("\u001b[31mred\u001b[0m\r\na\tb\n日\tc")).toEqual(["red", "a   b", "日  c"]);
+    expect(plainLines("\u001b]8;;https://a.b/x_(y)+z\u0007docs\u001b]8;;\u0007 \u009d0;title\u009cend")).toEqual(["docs end"]);
     expect(oneLineOf("  one\n\ttwo   three ")).toBe("one two three");
   });
 

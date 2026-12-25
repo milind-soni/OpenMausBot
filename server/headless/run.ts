@@ -1,11 +1,15 @@
 // Exit codes: 0 done, 1 failed or stopped, 3 needs you, 4 timed out, 130 Ctrl-C (the work keeps running).
 import { messageFileTargets } from "../message-file.ts";
+import { botColour } from "../terminal/faces.ts";
 import { EXIT, flag, HeadlessError, oneOf, parseCount, usageError } from "./args.ts";
 import { readJob, type HeadlessClient } from "./client.ts";
 import { conversationFor, conversationTitle, newSendId, readMessage, resolveTarget, waitPolicy, type Target, type VerbContext,
   type VerbOutcome } from "./context.ts";
 import { exportFolder, exportJob } from "./export.ts";
+import type { Answer, JobWatch } from "./job-watch.ts";
 import { oneLine } from "./output.ts";
+import type { Speaker } from "./transcript.ts";
+import { view } from "./view.ts";
 
 type Rec = Record<string, any>;
 const MCP_WAIT_MAX_S = 120;
@@ -84,8 +88,15 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, r
   signal.addEventListener("abort", stop, { once: true });
 });
 
+/** The job drawn while it runs, for a person at a terminal; everyone else gets a JSON line for each change. */
+async function watchFor(ctx: VerbContext, client: HeadlessClient, target: Target, since?: number): Promise<JobWatch | undefined> {
+  if (!ctx.output.live) return undefined;
+  const { watchJob } = await import("./job-watch.ts");
+  return watchJob(client, ctx.output.live, { id: target.id, ...(target.name ? { name: target.name } : {}), ...(target.taskId ? { threadId: target.taskId } : {}), ...(since !== undefined ? { since } : {}) });
+}
+
 async function waitOnJob(ctx: VerbContext, client: HeadlessClient, target: Target,
-  options: { scope: "job" | "turn" }, watching: Watching): Promise<Waited> {
+  options: { scope: "job" | "turn" }, watching: Watching, watch: JobWatch | undefined): Promise<Waited> {
   const policy = waitPolicy(ctx);
   const deadline = Date.now() + policy.timeoutMs;
   let after: string | undefined;
@@ -102,14 +113,16 @@ async function waitOnJob(ctx: VerbContext, client: HeadlessClient, target: Targe
         onProgress: (job) => {
           if (typeof job.threadId === "string") watching.threadId ??= job.threadId;
           if (typeof job.since === "number") watching.since = job.since;
-          ctx.output.progress({ event: "job", threadId: job.threadId, state: job.state, reason: job.reason, counts: job.counts,
+          if (watch) watch.job(job);
+          else ctx.output.progress({ event: "job", threadId: job.threadId, state: job.state, reason: job.reason, counts: job.counts,
             ...(job.needsInput?.length ? { needsInput: job.needsInput } : {}) });
         },
       }, ctx.signal);
     } catch (error) {
       if (ctx.signal.aborted || !passing(error) || Date.now() >= deadline) throw error;
       const inMs = Math.min(10_000, 1_000 * 2 ** Math.min(drops++, 4), Math.max(0, deadline - Date.now()));
-      ctx.output.progress({ event: "reconnecting", inMs, ...(watching.threadId ? { threadId: watching.threadId } : {}) });
+      if (watch) watch.reconnecting();
+      else ctx.output.progress({ event: "reconnecting", inMs, ...(watching.threadId ? { threadId: watching.threadId } : {}) });
       await pause(inMs, ctx.signal);
       continue;
     }
@@ -139,24 +152,33 @@ function finalReply(messages: readonly Rec[] | undefined): { text: string; from?
 
 const waitAgain = (watching: Watching): string => `openmausbot wait --thread ${watching.threadId}${watching.since !== undefined ? ` --since ${watching.since}` : ""}`;
 
-function report(waited: Waited, threadId: string, extra: Rec = {}): { result: Rec; human: string[] } {
+function report(waited: Waited, threadId: string, extra: Rec = {}, speaker: Speaker = { name: "Bot", colour: botColour({}) }): { result: Rec; human: string[]; answer: Answer } {
   const { result, exitCode } = waited;
   const reply = finalReply(result.messages);
   const job = result.job ?? {};
+  const again = waitAgain({ threadId, ...(typeof job.since === "number" ? { since: job.since } : {}) });
+  const stopped = waited.stopped && `Stopped the conversation${waited.stopped.length ? ` and ${waited.stopped.length} teammate task${waited.stopped.length === 1 ? "" : "s"}` : ""}.`;
   const human = [
     `${HEADLINE[exitCode] ?? "Ended"}: ${waited.reason ?? job.reason ?? result.status}${exitCode === EXIT.timeout ? " (it keeps running)" : ""}`,
     ...(reply ? ["", reply.text, ""] : []),
     ...(reply?.files.length ? [`Files: ${reply.files.join(", ")}`] : []),
     ...(job.needsInput?.length ? job.needsInput.map((item: Rec) => `${item.botName} asks: ${oneLine(item.question, 300)}`) : []),
-    ...(waited.stopped ? [`Stopped the conversation${waited.stopped.length ? ` and ${waited.stopped.length} teammate task${waited.stopped.length === 1 ? "" : "s"}` : ""}.`] : []),
-    `Thread: ${threadId}${exitCode === EXIT.done ? "" : ` (wait again: ${waitAgain({ threadId, ...(typeof job.since === "number" ? { since: job.since } : {}) })})`}`,
+    ...(stopped ? [stopped] : []),
+    `Thread: ${threadId}${exitCode === EXIT.done ? "" : ` (wait again: ${again})`}`,
   ];
   return {
     result: { ...result, ok: exitCode === EXIT.done, exitCode, threadId, ...(waited.reason ? { reason: waited.reason } : {}), ...(reply ? { reply } : {}),
       ...(waited.stopped ? { stopped: waited.stopped } : {}), ...extra },
     human,
+    answer: {
+      exitCode, reason: String(waited.reason ?? job.reason ?? result.status), reply: reply?.text ?? null, files: reply?.files ?? [], speaker,
+      asks: (job.needsInput ?? []).map((item: Rec) => ({ name: item.botName, question: oneLine(item.question, 300) })),
+      notes: stopped ? [stopped] : [], spent: typeof job.since === "number" && typeof job.now === "number" ? job.now - job.since : null, threadId, waitAgain: again,
+    },
   };
 }
+
+const answered = (answer: Answer) => view(answer, async (of, terminal) => (await import("./job-watch.ts")).answerLines(of, terminal));
 
 const interrupted = (watching: Watching): HeadlessError =>
   new HeadlessError("stopped waiting; the work keeps running", EXIT.interrupted,
@@ -175,8 +197,18 @@ export async function runVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const task = flag(ctx.flags, "task")?.trim() || (flag(ctx.flags, "thread") ? undefined : "new");
   const target = await resolveTarget({ ...ctx, flags: { ...ctx.flags, task: undefined } }, named ? undefined : first);
   const client = await ctx.client();
+  const watch = mode === "none" ? undefined : await watchFor(ctx, client, target);
+  try {
+    return await runJob(ctx, client, target, { text, mode, task: task!, out, watch });
+  } finally {
+    watch?.stop();
+  }
+}
+
+async function runJob(ctx: VerbContext, client: HeadlessClient, target: Target,
+  { text, mode, task, out, watch }: { text: string; mode: "job" | "turn" | "none"; task: string; out: string | undefined; watch: JobWatch | undefined }): Promise<VerbOutcome> {
   const requestedSendId = flag(ctx.flags, "send-id");
-  const threadId = target.taskId ?? await conversationFor(client, target, task!, conversationTitle(ctx, text), requestedSendId);
+  const threadId = target.taskId ?? await conversationFor(client, target, task, conversationTitle(ctx, text), requestedSendId);
   const beforeSend = Number((await readJob(client, threadId)).now);
   const sendId = requestedSendId ?? newSendId();
   const tool = target.type === "bot" ? "send_bot_message" : "send_channel_message";
@@ -192,7 +224,8 @@ export async function runVerb(ctx: VerbContext): Promise<VerbOutcome> {
     }
   }
   const since = requestedSendId && typeof sent.at === "number" ? Math.min(beforeSend, sent.at) : beforeSend;
-  ctx.output.progress({ event: "started", threadId, target: { type: target.type, id: target.id, ...(target.name ? { name: target.name } : {}) },
+  if (watch) watch.job({ threadId });
+  else ctx.output.progress({ event: "started", threadId, target: { type: target.type, id: target.id, ...(target.name ? { name: target.name } : {}) },
     sendId, ...(sent.messageId ? { messageId: sent.messageId } : {}), ...(sent.queued ? { queued: true } : {}), since });
   if (mode === "none") {
     return {
@@ -204,7 +237,7 @@ export async function runVerb(ctx: VerbContext): Promise<VerbOutcome> {
   let waited: Waited;
   const watching: Watching = { threadId, since };
   try {
-    waited = await waitOnJob(ctx, client, target, { scope: mode }, watching);
+    waited = await waitOnJob(ctx, client, target, { scope: mode }, watching, watch);
   } catch (error) {
     if (ctx.signal.aborted) throw interrupted(watching);
     throw error;
@@ -214,16 +247,21 @@ export async function runVerb(ctx: VerbContext): Promise<VerbOutcome> {
   }
   let exported: Rec | undefined;
   if (out) {
+    watch?.stop();
     try {
       exported = await exportJob(client, { threadId, out, since, force: true }, ctx.output);
     } catch (error) {
       exported = { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   }
-  const { result, human } = report(waited, threadId, { sendId, since, ...(exported ? { export: exported } : {}) });
-  if (exported) human.push(exported.ok === false ? `Export failed: ${exported.error}` : `Exported to ${exported.out} (${exported.files?.length ?? 0} files, ${exported.transcripts?.length ?? 0} transcripts).`);
+  const { result, human, answer } = report(waited, threadId, { sendId, since, ...(exported ? { export: exported } : {}) }, watch?.speaker());
+  if (exported) {
+    const wrote = exported.ok === false ? `Export failed: ${exported.error}` : `Exported to ${exported.out} (${exported.files?.length ?? 0} files, ${exported.transcripts?.length ?? 0} transcripts).`;
+    human.push(wrote);
+    answer.notes.push(wrote);
+  }
   const exitCode = exported?.ok === false && waited.exitCode === EXIT.done ? EXIT.failed : waited.exitCode;
-  return { result: { ...result, ok: exitCode === EXIT.done, exitCode }, exitCode, human };
+  return { result: { ...result, ok: exitCode === EXIT.done, exitCode }, exitCode, human, view: answered(answer) };
 }
 
 export async function waitVerb(ctx: VerbContext): Promise<VerbOutcome> {
@@ -235,13 +273,16 @@ export async function waitVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const client = await ctx.client();
   let waited: Waited;
   const watching: Watching = { ...(target.taskId ? { threadId: target.taskId } : {}), ...(since !== undefined ? { since } : {}) };
+  const watch = await watchFor(ctx, client, target, since);
   try {
-    waited = await waitOnJob(ctx, client, target, { scope }, watching);
+    waited = await waitOnJob(ctx, client, target, { scope }, watching, watch);
   } catch (error) {
     if (ctx.signal.aborted) throw interrupted(watching);
     throw error;
+  } finally {
+    watch?.stop();
   }
-  const { human } = report(waited, waited.result.taskId);
+  const { human, answer } = report(waited, waited.result.taskId, {}, watch?.speaker());
   // control-omb and MCP read the tool's own result: keep it as it came.
-  return { result: waited.stopped ? { ...waited.result, stopped: waited.stopped } : waited.result, exitCode: waited.exitCode, human };
+  return { result: waited.stopped ? { ...waited.result, stopped: waited.stopped } : waited.result, exitCode: waited.exitCode, human, view: answered(answer) };
 }
