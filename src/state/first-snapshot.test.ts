@@ -7,6 +7,7 @@ import { readChatSnapshot } from "./chat-snapshot";
 import {
   chatSnapshotPath, dropFirstSnapshot, FIRST_SNAPSHOT_MAX_MS, firstChatSnapshotPath, openWithFirstSnapshot, startFirstSnapshot,
 } from "./first-snapshot";
+import { HELD_FRAMES_MAX } from "./hydration";
 import type { AppState, BotAnnouncement } from "./store";
 
 const bot = (id: string): BotAnnouncement => ({
@@ -403,14 +404,13 @@ describe("a store opened with a started snapshot", () => {
     });
 
     it("reads a newer one when more events wait than it holds", async () => {
-      const { PENDING_FRAMES_MAX } = await import("./store");
-      const { store, stream } = await opened({ cursor: `run:${PENDING_FRAMES_MAX + 7}`, bots: [withMessages("a-2")], groups: [] });
+            const { store, stream } = await opened({ cursor: `run:${HELD_FRAMES_MAX + 7}`, bots: [withMessages("a-2")], groups: [] });
       try {
         stream.send({ kind: "hello", resumed: true, cursor: "run:7" });
         stream.send(text("a-2", 8, "a-1"), "run:8");
         const other = { kind: "groups.order", groupIds: [] };
-        for (let held = 1; held < PENDING_FRAMES_MAX; held++) stream.send(other, `run:${held + 8}`);
-        stream.send(text("a-3", PENDING_FRAMES_MAX + 8, "a-2"), `run:${PENDING_FRAMES_MAX + 8}`);
+        for (let held = 1; held < HELD_FRAMES_MAX; held++) stream.send(other, `run:${held + 8}`);
+        stream.send(text("a-3", HELD_FRAMES_MAX + 8, "a-2"), `run:${HELD_FRAMES_MAX + 8}`);
         finish();
         await vi.waitFor(() => expect(shown(store)).toEqual(["a-1", "a-2", "a-3"]));
         expect(snapshotReads()).toBe(2);

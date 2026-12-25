@@ -4,6 +4,7 @@ import { cancelGroupQueued, steerGroupQueued } from "./group-queue-actions"; imp
 import { capHeldInBackground, loadOlderPage, MESSAGE_PAGE_SIZE, olderThanHeld, reduceOlderMessages, reduceTrimHeldMessages } from "./message-history"; import { EMPTY_DEPARTMENT_META, type DepartmentMetaSnapshot } from "../../shared/departments";
 import { loadSnapshotBoundary, normalizeSnapshotFailure, readChatSnapshot } from "./chat-snapshot";
 import { firstSnapshotSettled, openWithFirstSnapshot } from "./first-snapshot";
+import { createHydration } from "./hydration";
 import { appendPeripheralUpdate, peripheralUpdate } from "./peripheral-snapshot";
 import { followHeldTails, noteAppPagePatch } from "./held-tails";
 export { MESSAGE_PAGE_SIZE } from "./message-history";
@@ -1838,8 +1839,6 @@ export { api, ApiError, liveCallFromFrame, nextLiveCallLookup };
 
 /** Messages per snapshot thread and per scrollback page: the server's own page maximum. */
 export const SWITCH_MESSAGE_COUNT = 80;
-/** Live frames held while a snapshot loads; past it they are dropped for a newer snapshot. */
-export const PENDING_FRAMES_MAX = 10_000;
 
 type TrustedApprovalBridge = {
   setMode(
@@ -2932,41 +2931,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return alive && chatReady;
     };
 
-    // Queue frames during the REST snapshot and apply them on top.
-    let hydrated = false;
-    let hydrationPromise: Promise<boolean> | null = null;
-    let rehydrateRequested = false;
-    const pendingFrames: ServerFrame[] = [];
-    const queueUntilHydrated = (frame: ServerFrame) => {
-      if (pendingFrames.length >= PENDING_FRAMES_MAX) {
-        pendingFrames.splice(0);
-        rehydrateRequested = true;
-      }
-      pendingFrames.push(frame);
-    };
+    const { hydrate, receive, forgetHeld } = createHydration<ServerFrame>({
+      alive: () => alive, load: loadAll, loaded: () => holdRestoredUnread(store.getState()), enqueue: store.enqueueFrame, flush: store.flushFrames,
+    });
     let handleFrame: (frame: ServerFrame) => void;
-    const hydrate = (): Promise<boolean> => {
-      if (hydrationPromise) {
-        rehydrateRequested = true;
-        return hydrationPromise;
-      }
-      hydrated = false;
-      hydrationPromise = (async () => {
-        let loaded = false;
-        do {
-          rehydrateRequested = false;
-          loaded = await loadAll();
-        } while (alive && rehydrateRequested);
-        if (!alive || !loaded) return false;
-        holdRestoredUnread(store.getState()); hydrated = true;
-        for (const frame of pendingFrames.splice(0)) store.enqueueFrame(frame);
-        store.flushFrames();
-        return true;
-      })().finally(() => {
-        hydrationPromise = null;
-      });
-      return hydrationPromise;
-    };
     let hydrationFallback: ReturnType<typeof setTimeout> | undefined;
 
     // One read per conversation at a time, covering its newest message (the task's updatedAt). An unread frame meanwhile
@@ -3130,14 +3098,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           clearTimeout(hydrationFallback);
           publishMissedFrames();
           // Frames buffered before a non-resumable stream belong to an abandoned generation, and so do the turns they named.
-          pendingFrames.splice(0);
+          forgetHeld();
           forgetLiveTurns();
           return hydrate();
         },
         onFrame: placeFrames((frame) => { // a bot open in place feeds the store the same way (src/lib/place-chat.ts)
           publishLiveFrame(frame as ServerFrame);
-          const queued = withoutScreenPixels(frame as ServerFrame); // the store reads only a screen frame's botId
-          if (hydrated) store.enqueueFrame(queued, frame.kind === "live.call"); else queueUntilHydrated(queued);
+          receive(withoutScreenPixels(frame as ServerFrame), frame.kind === "live.call"); // the store reads only a screen frame's botId
         }),
       });
     };
