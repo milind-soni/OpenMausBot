@@ -174,6 +174,10 @@ describe("a Claude subscription sign-in on a Team Cloud is each person's own", (
     expect((await account.status(bob)).authenticated).toBe(true);
     refused.renewed();
     expect((await account.status(ada)).authenticated).toBe(true);
+    refused.refuse();
+    expect((await account.status(ada)).authenticated).toBe(false);
+    put(own(ada), credentials("ada-again"), 2_000);
+    expect((await account.status(ada)).authenticated, "the engine refreshed it, or she signed in again").toBe(true);
     await wrapped.dispose();
   });
 
