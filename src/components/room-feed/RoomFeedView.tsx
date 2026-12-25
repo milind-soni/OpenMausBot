@@ -150,7 +150,7 @@ export function RoomFeedView({ group }: { group: Group }) {
     };
     keep();
     const sizes = new ResizeObserver(keep);
-    sizes.observe(content);
+    sizes.observe(content, { box: "border-box" });
     sizes.observe(scroller);
     return () => sizes.disconnect();
   }, [group.id, extend]);
@@ -238,7 +238,7 @@ export function RoomFeedView({ group }: { group: Group }) {
           </div>
         </div>
         {hidden.dir && <JumpToLatestButton up={hidden.dir === "above"} label={t(hidden.dir === "above" ? (shell ? "room.feed.newAbove" : "room.feed.unreadAbove") : shell ? "room.feed.newBelow" : "room.feed.unreadBelow")}
-          onClick={hidden.jump} style={{ bottom: composerDock.height }} />}
+          onClick={hidden.jump} style={{ bottom: composerDock.height + (shell ? 8 : 0) }} />}
         <div ref={composerDockRef} className="absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
           <FeedComposer group={group} members={members} onPending={waiting} onStarted={started} />
         </div>
