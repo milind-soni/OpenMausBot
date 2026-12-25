@@ -240,10 +240,12 @@ export class CloudSyncStore {
     return stat?.isFile() && stat.nlink === 1 ? { file, stat } : null;
   }
 
-  /** What the file at `path` holds now, never reading more than `most` bytes; null when there is none or it is larger. */
-  async content(folder: SyncFolder, path: string, most: number): Promise<Buffer | null> {
+  /** The file at `path` now, to read at most `size` bytes of; null when there is none or it is larger than `most`. `read` gives null for a file cut short. */
+  upTo(folder: SyncFolder, path: string, most: number): { size: number; read: () => Promise<Buffer | null> } | null {
     const found = this.own(folder, path);
-    return found && found.stat.size <= most ? readBytes(found.file, found.stat.size) : null;
+    if (!found || found.stat.size > most) return null;
+    const { file, stat: { size } } = found;
+    return { size, read: () => readBytes(file, size) };
   }
 
   /** The file at `path` now, hashed through the cache; null when there is none. */

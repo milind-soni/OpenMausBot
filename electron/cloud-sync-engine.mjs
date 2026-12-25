@@ -27,15 +27,22 @@ export function passStopper(error) {
 const smallestFirst = (a, b) => a.size - b.size;
 const defaultFree = (dir) => { const stats = fs.statfsSync(dir); return stats.bavail * stats.bsize; };
 
+/** At most `size` items at a time. Items that `work` answers with are done next. */
 async function inPool(items, size, work) {
-  let next = 0, stop = null;
-  const runner = async () => {
-    while (next < items.length && !stop) {
-      const item = items[next++];
-      try { await work(item); } catch (error) { stop ??= error; }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(size, items.length) }, runner));
+  const waiting = [...items];
+  let running = 0, stop = null;
+  await new Promise((resolve) => {
+    const one = async (item) => {
+      try { waiting.unshift(...(await work(item)) ?? []); } catch (error) { stop ??= error; }
+      running--;
+      more();
+    };
+    const more = () => {
+      while (!stop && running < size && waiting.length) { running++; void one(waiting.shift()); }
+      if (!running) resolve();
+    };
+    more();
+  });
   if (stop) throw stop;
 }
 
@@ -138,17 +145,18 @@ export async function fetchOutputs({ client, state, folder, local, platform = pr
     result.done++;
   });
   const room = client.fetchesTogether() && downloads.length > 1 ? freeBytes(local) - RESERVE_BYTES : 0;
-  const alone = new Set(downloads.sort(smallestFirst));
-  await inPool(groupTogether(downloads, room), CONCURRENCY, async ({ together, files }) => {
+  await inPool(groupTogether(downloads.sort(smallestFirst), room), CONCURRENCY, async ({ files }) => {
     // A single file gains nothing from the shared request, and on its own a later pass resumes it.
-    if (together && files.length > 1 && files.reduce((bytes, { size }) => bytes + size, RESERVE_BYTES) < freeBytes(local)) {
+    if (files.length === 1) return land(files[0]);
+    const alone = new Set(files);
+    if (files.reduce((bytes, { size }) => bytes + size, RESERVE_BYTES) < freeBytes(local)) {
       for await (const { file, content } of client.downloadTogether(folder.id, files)) {
         alone.delete(file);
         await land(file, content);
       }
     }
+    return [...alone].map((file) => ({ files: [file] }));
   });
-  await inPool([...alone], CONCURRENCY, (file) => land(file));
   result.status = result.waitingBytes ? "waiting" : result.problem ? "problem" : result.done < result.files ? "copying" : "synced";
   return result;
 }

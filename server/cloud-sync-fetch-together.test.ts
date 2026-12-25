@@ -105,11 +105,14 @@ it("reads no file that is too large to give", async () => {
   expect(read).toEqual(["quarter0.md", "quarter1.md", "quarter2.md", "quarter3.md"]);
 });
 
-it("reads no more than its bounds of files that are no longer what was asked for", async () => {
+it.each(["rewritten", "cut short while read"])("reads no more than its bounds of files that are no longer what was asked for: %s", async (how) => {
   const sync = service();
   for (let n = 0; n < 6; n++) make(`${n}.md`, "q".repeat(TOGETHER_BYTES / 4));
   const read: string[] = [];
-  disk.opened = (file) => read.push(basename(file));
+  disk.opened = (file) => {
+    read.push(basename(file));
+    if (how === "cut short while read") writeFileSync(file, "q".repeat(TOGETHER_BYTES / 4 - 1));
+  };
   expect(texts(await ask(sync, Array.from({ length: 6 }, (_, n) => ({ path: `${n}.md`, sha256: sha("as listed") }))))).toEqual(Array(6).fill(null));
   expect(read).toEqual(["0.md", "1.md", "2.md", "3.md"]);
 });
@@ -286,6 +289,21 @@ it.each([10, TOGETHER_FILES + 10])("fetches the %i files a refused request leave
   expect(await c.pass()).toEqual(fine);
   expect(c.names()).toHaveLength(files);
   expect(most).toBe(2);
+});
+
+it("brings a large file down while a shared request is still under way", async () => {
+  const c = await cloud();
+  for (const path of ["a.md", "b.md"]) make(path, path);
+  make("large.bin", "x".repeat(TOGETHER_FILE_BYTES + 1));
+  let largeAsked = () => {};
+  const asked = new Promise<void>((resolve) => { largeAsked = resolve; });
+  c.intercept(async (url, init) => {
+    if (isTogether(url)) await asked;
+    if (url.includes("/file?")) largeAsked();
+    return fetch(url, init);
+  });
+  expect(await c.pass()).toEqual(fine);
+  expect(c.names()).toEqual(["a.md", "b.md", "large.bin"]);
 });
 
 it("leaves no half-written file behind when this computer can't write one", async () => {
