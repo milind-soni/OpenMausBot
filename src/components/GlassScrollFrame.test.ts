@@ -154,17 +154,17 @@ describe("a fading bar", () => {
 describe("rules on what holds the transcript", () => {
   // Blink re-evaluates `:has(descendant)` on every change below its subject and can restyle all of it: every row of the
   // open chat, for each letter typed. `:has(> child)` looks no further than the subject's own children.
-  const HAS_BELOW = /(?:\[data-glass-frame\]|\.glass-scroller(?:-content)?(?![\w-]))(?:\[[^\]]*\]|\.[\w-]+|:(?!has\()[\w-]+(?:\([^()]*\))?)*:has\((?:\s*>[^,()]*,)*\s*(?!>)[^\s]/g;
+  const HAS_BELOW = /(?:\[data-glass-frame\]|\.glass-scroller(?:-content)?(?![\w-]))(?:\[[^\]]*\]|\.[\w-]+|:(?!has\()[\w-]+(?:\([^()]*\))?)*:has\((?!\s*>\s*(?:[^\s,()>+~]|\([^\s()]*\))+\s*(?:,\s*>\s*(?:[^\s,()>+~]|\([^\s()]*\))+\s*)*\))/g;
 
   it("never ask what is anywhere inside it", () => {
     expect(readFileSync("src/styles.css", "utf8").match(HAS_BELOW) ?? []).toEqual([]);
   });
 
   it("finds such a rule, and lets one about its own children be", () => {
-    for (const bad of ["[data-glass-frame]:has([data-chathead-faded]) .glass-scroller", '[data-glass-frame][data-x="1"]:hover:has(.a) p', "[data-glass-frame]:has(> .a, .b)", ".glass-scroller-content:has(.a)"]) {
+    for (const bad of ["[data-glass-frame]:has([data-chathead-faded]) .glass-scroller", '[data-glass-frame][data-x="1"]:hover:has(.a) p', "[data-glass-frame]:has(> .a, .b)", ".glass-scroller:has(> .glass-scroller-content .streaming)", "[data-glass-frame]:has(> .a > .b)", "[data-glass-frame]:has(> .a, > .b .c)", ".glass-scroller-content:has(.a)"]) {
       expect(bad.match(HAS_BELOW), bad).toHaveLength(1);
     }
-    for (const good of ['[data-glass-frame]:has(> [data-glass-bar="bottom"])', "[data-glass-frame][data-chathead-faded] .glass-scroller", ".chat-md ul:has(li)"]) {
+    for (const good of ['[data-glass-frame]:has(> [data-glass-bar="bottom"])', "[data-glass-frame]:has(> .a:not(.b), > .c)", "[data-glass-frame][data-chathead-faded] .glass-scroller", ".chat-md ul:has(li)"]) {
       expect(good.match(HAS_BELOW), good).toBeNull();
     }
   });

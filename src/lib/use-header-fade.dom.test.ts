@@ -80,3 +80,45 @@ it("another conversation starts with the header shown when the one before was be
   await act(async () => root.render(createElement(Chat, { thread: "b", trailing: false })));
   expect(faded()).toBe(false);
 });
+
+it("the header fades when Shift+Space moves the view up during a reply, and returns once the reply pulls it back down", async () => {
+  await act(async () => root.render(createElement(Chat, { thread: "a", trailing: true })));
+  await scrollTo(1500);
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", shiftKey: true }));
+  await scrollTo(1510, 2010);
+  expect(faded(), "the reply grew before the key's scroll began").toBe(false);
+  await scrollTo(1506, 2010);
+  expect(faded(), "a smooth scroll starts with a few pixels").toBe(false);
+  await scrollTo(1100);
+  expect(faded()).toBe(true);
+  await scrollTo(1560, 2060);
+  expect(faded(), "back at the latest message").toBe(false);
+  await scrollTo(1560, 2160);
+  expect(faded(), "the view lags behind the text again").toBe(false);
+});
+
+it("Shift+Space typed into a message does not fade the header during a reply", async () => {
+  await act(async () => root.render(createElement(Chat, { thread: "a", trailing: true })));
+  const composer = document.body.appendChild(document.createElement("textarea"));
+  composer.dispatchEvent(new KeyboardEvent("keydown", { key: " ", shiftKey: true, bubbles: true }));
+  composer.remove();
+  await scrollTo(1410);
+  expect(faded()).toBe(false);
+});
+
+it("the header fades when a dragged selection moves the view up during a reply, but not for the reply's own scrolling under a held pointer", async () => {
+  await act(async () => root.render(createElement(Chat, { thread: "a", trailing: true })));
+  await scrollTo(1500);
+  scroller().dispatchEvent(new Event("pointerdown"));
+  await scrollTo(1510, 2100);
+  expect(faded(), "the reply grew").toBe(false);
+  await scrollTo(1200, 2100);
+  expect(faded(), "the selection went up").toBe(true);
+  window.dispatchEvent(new Event("pointerup"));
+  await scrollTo(1100, 2100);
+  expect(faded(), "still reading back after the pointer let go").toBe(true);
+  await scrollTo(1600, 2100);
+  expect(faded(), "back at the latest message").toBe(false);
+  await scrollTo(1500, 2100);
+  expect(faded(), "nobody holds the view now").toBe(false);
+});
