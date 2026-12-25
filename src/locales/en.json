@@ -15165,7 +15165,7 @@
   "teamApps.actions": "More for {app}",
   "teamApps.notFinished": "The sign-in wasn't finished.",
   "teamApps.starting": "Connecting…",
-  "teamApps.blocked": "Your browser kept the sign-in page closed.",
+  "teamApps.blocked": "Page blocked",
   "teamApps.waiting": "Finish signing in on the page that opened.",
   "teamApps.openPage": "Open it",
   "teamApps.add": "Add",
