@@ -65,4 +65,23 @@ describe("letting go of paged rows when a conversation is left", () => {
     const longFirst = page(tailed, 0);
     expect(page(longFirst, 780).bots[0]).toBe(longFirst.bots[0]);
   });
+
+  it("keeps the unread line waiting for its row when a page from before a trim is dropped", () => {
+    const replies = thread(3_000).map((row) => ({ ...row, role: "bot" }) as Message);
+    const unreadDivider = { threadId: "thread-1", messageId: null, lastReadMessageId: "m5" };
+    const left = reducer({ ...away(bot({ messages: replies })), unreadDivider }, { type: "trimHeldMessages", threadId: "thread-1" });
+    const stale = reducer(left, { type: "olderMessages", threadId: "thread-1", generation: 0, before: "m0", messages: [message(-1)], hasMore: false });
+    expect(stale.bots[0]!.hasMore).toBe(true);
+    expect(stale.unreadDivider).toEqual(unreadDivider);
+  });
+
+  it("clears a queued message whose landed row an older page brings, however late its send is acknowledged", () => {
+    const rows = thread(100).map((row) => row.id === "m50" ? { ...row, queueId: "sent" } as Message : row);
+    const room = { id: "room-1", threadId: "room-thread", messages: rows.slice(80), hasMore: true } as never as Group;
+    const tailed = { ...initialState, groups: [room], bots: [other], selectedId: room.id };
+    const queue = (state: typeof initialState, queueId: string) => reducer(state, { type: "pendingQueued", threadId: "room-thread", queueId, text: queueId });
+    const page = (state: typeof initialState) => reducer(state, { type: "olderMessages", threadId: "room-thread", generation: 0, before: "m80", messages: rows.slice(0, 80), hasMore: false });
+    expect(page(queue(queue(tailed, "sent"), "waiting")).pendingQueued).toEqual({ "room-thread": [{ queueId: "waiting", text: "waiting" }] });
+    expect(queue(page(tailed), "sent").pendingQueued).toEqual({});
+  });
 });

@@ -3,6 +3,7 @@ import { latestWebPanels } from "@/lib/web-panel-preferences";
 import { placeUnreadDivider } from "@/lib/unread-divider";
 import { api } from "./api";
 import { MESSAGE_PAGE_SIZE } from "./first-snapshot";
+import { reconcileSnapshotQueues } from "./queue-receipts";
 import { visibleMessages } from "./snapshot-navigation";
 import type { Action, AppState, Message } from "./store";
 
@@ -12,19 +13,16 @@ type LoadOlderMessages = Extract<Action, { type: "loadOlderMessages" }>;
 type TrimHeldMessages = Extract<Action, { type: "trimHeldMessages" }>;
 type HeldOwner = { id: string; messages: Message[]; threadId: string; hasMore?: boolean; activeLeafId?: string | null; pinnedMessageId?: string };
 
+const rowsBefore = (page: Message[], id: string | undefined) => page.slice(0, Math.max(0, page.findIndex((message) => message.id === id)));
+
 export function reduceOlderMessages(state: AppState, action: OlderMessages): AppState {
   const { [action.threadId]: _done, ...loadingOlder } = state.loadingOlder;
   if ((state.transcriptGeneration[action.threadId] ?? 0) !== action.generation) return { ...state, loadingOlder };
   const prepend = <T extends HeldOwner>(owner: T): T => {
-    const first = owner.messages[0]?.id;
-    let older = action.messages;
-    if (action.before !== undefined && first !== action.before) {
-      // Another page landed first: only the rows before the oldest one held are new. A page that does not reach it would
-      // leave a gap, so the reader pages again instead.
-      const reached = older.findIndex((message) => message.id === first);
-      if (reached < 1) return owner;
-      older = older.slice(0, reached);
-    }
+    const firstHeld = owner.messages[0]?.id;
+    const anotherPageLandedFirst = action.before !== undefined && firstHeld !== action.before;
+    const older = anotherPageLandedFirst ? rowsBefore(action.messages, firstHeld) : action.messages;
+    if (anotherPageLandedFirst && !older.length) return owner;
     const page = new Set(older.map((message) => message.id));
     const held = new Set(owner.messages.filter((message) => page.has(message.id)).map((message) => message.id));
     return {
@@ -36,8 +34,8 @@ export function reduceOlderMessages(state: AppState, action: OlderMessages): App
   const bots = state.bots.map((bot) => (bot.threadId === action.threadId ? prepend(bot) : bot));
   const groups = state.groups.map((group) => (group.threadId === action.threadId ? prepend(group) : group));
   const owner = [...bots, ...groups].find((candidate) => candidate.threadId === action.threadId);
-  const unreadDivider = placeUnreadDivider(state.unreadDivider, action.threadId, owner ? visibleMessages(owner) : [], action.hasMore);
-  return { ...state, loadingOlder, bots, groups, unreadDivider };
+  const unreadDivider = placeUnreadDivider(state.unreadDivider, action.threadId, owner ? visibleMessages(owner) : [], Boolean((owner ?? action).hasMore));
+  return reconcileSnapshotQueues({ ...state, loadingOlder, bots, groups, unreadDivider }, [action]);
 }
 
 /** Rows a conversation keeps once the reader has left it, and the most it keeps to put a reader's place back. */

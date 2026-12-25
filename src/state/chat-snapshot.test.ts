@@ -103,6 +103,20 @@ describe("reading the first snapshot's rooms", () => {
     await readChatSnapshot(() => ({ selectedId: "a", groups: [roomPage("r"), roomPage("s")], pendingQueued }), undefined, read as never);
     expect(read.mock.calls).toEqual([[`/api/bots?messages=200&tail=${SNAPSHOT_TAIL}&rooms=tail&open=a,s`]]);
   });
+
+  it("fills a room that came to need its whole page while the snapshot was on its way, known before or not", async () => {
+    let pendingQueued: AppState["pendingQueued"] = {};
+    const read = vi.fn(async (path: string) => {
+      if (!path.startsWith("/api/bots?")) return path.includes("/r-t/") ? page("r") : page("s");
+      rememberTranscriptPosition("r:r-t", { atEnd: false, rowId: "r-t-600" });
+      pendingQueued = { "s-t": [{ queueId: "q", text: "later" }] };
+      return { bots: [pageOf("a")], groups: [roomTail("r"), roomTail("s"), roomTail("d")] };
+    });
+    const snapshot = await readChatSnapshot(() => ({ selectedId: "a", groups: [roomPage("s")], pendingQueued }), undefined, read as never);
+    forgetTranscriptPositions();
+    expect(read.mock.calls.map(([path]) => path)).toEqual([`/api/bots?messages=200&tail=${SNAPSHOT_TAIL}&rooms=tail&open=a`, "/api/threads/r-t/messages?limit=200", "/api/threads/s-t/messages?limit=200"]);
+    expect(snapshot.groups!.map((held) => held.messages.length)).toEqual([200, 200, SNAPSHOT_TAIL]);
+  });
 });
 
 class FixtureEventSource {
