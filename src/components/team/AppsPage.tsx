@@ -1,11 +1,11 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Bot as BotIcon, Plus, Trash2, Unplug, Zap } from "lucide-react";
 
 import { connectionKey, useAppConnections, type Connection } from "@/hooks/use-app-connections";
 import { accountToReconnect, hasActiveConnection } from "@/lib/connector-status";
 import { t } from "@/lib/i18n";
 import { useMcpServers } from "@/lib/mcp-servers";
-import { appName, byNeed, disconnectTeamApp, needsSignInAgain, removeServer, serverLabel, type OwnApp, type OwnServer } from "@/lib/team-apps";
+import { appName, byNeed, disconnectTeamApp, needsSignInAgain, removeServer, serverLabel, takeWantedRow, type OwnApp, type OwnServer } from "@/lib/team-apps";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useStoreSelector } from "@/state/store-select";
 import { isRemoteMcpListing, type McpServerListing } from "../mcp-draft";
@@ -29,6 +29,13 @@ export function AppsPage() {
   const [bots, setBots] = useState<BotsTarget | null>(null);
   const [removing, setRemoving] = useState<Connection | null>(null);
   const loaded = mine !== null && (!admin || team !== null || page.failed);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const key = loaded && takeWantedRow(), wanted = key && list.current?.querySelector(`[data-app-row="${CSS.escape(key)}"]`);
+    if (!wanted) return;
+    wanted.scrollIntoView({ block: "center" });
+    wanted.querySelector("button")?.focus({ preventScroll: true });
+  }, [loaded]);
 
   const row = (of: Connection, how: { line: string; action?: RowAction; menu?: SidebarMenuItem[]; host?: string | null }) => {
     const key = connectionKey(of), note = page.notes[key];
@@ -99,7 +106,7 @@ export function AppsPage() {
       <TeamHeader end={loaded && (admin || mine.canAddApps) && <button type="button" data-apps-add="" onClick={() => setAdding(true)} className={HEADER_BUTTON}><Plus size={16} aria-hidden="true" />{t("teamApps.add")}</button>}>
         <h1 className="truncate text-[15px] leading-5">{t("sidebar.nav.apps")}</h1>
       </TeamHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className={`${PAGE_COLUMN} flex flex-col gap-8 pb-16 pt-4`}>
           {page.failed && <Failed onAgain={() => void page.reload(true)} />}
           {loaded && <Group label={t("teamApps.yours")} line={t("teamApps.yoursLine")}>

@@ -220,6 +220,8 @@ describe("Connect in a message", () => {
       expect(dispatch).toHaveBeenCalledWith({ type: "togglePlugins", open: true, surface: "apps" });
     }
     expect(f.open).not.toHaveBeenCalled();
+    await page();
+    expect(row("own:mcp:inbox")!.contains(document.activeElement), "at the one the sentence named").toBe(true);
   });
   it("offers the page as a link when the browser kept it closed", async () => {
     f.open.mockResolvedValue(false);

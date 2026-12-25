@@ -80,6 +80,15 @@ export function namedConnections({ apps, mcp }: Pick<MyConnections, "apps" | "mc
   return [...apps.filter((app) => said(app.name, appName(app))), ...mcp.filter((server) => said(server.name, serverLabel(server.name)))];
 }
 
+let wanted: string | null = null;
+/** The row the Apps page shows first when it next opens. */
+export const wantRow = (key: string | null): void => { wanted = key; };
+export function takeWantedRow(): string | null {
+  const key = wanted;
+  wanted = null;
+  return key;
+}
+
 /** Signed in once, and not any more. */
 export const needsSignInAgain = (app: OwnApp | OwnServer): boolean =>
   !app.connected && (app.reconnect === true || ("accounts" in app && Boolean(app.accounts?.some((account) => /^(expired|inactive|revoked)$/i.test(account.status)))));

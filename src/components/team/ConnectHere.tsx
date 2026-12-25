@@ -1,10 +1,10 @@
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Check } from "lucide-react";
 
 import { useSignIns } from "@/hooks/use-sign-ins";
 import { reserveConnectionPage } from "@/lib/connector-oauth";
 import { t } from "@/lib/i18n";
-import { namedConnections, ownAppSignIn, ownServerSignIn, readMyConnections } from "@/lib/team-apps";
+import { namedConnections, ownAppSignIn, ownServerSignIn, readMyConnections, wantRow, type OwnApp, type OwnServer } from "@/lib/team-apps";
 import { useTeamShell } from "@/lib/team-shell";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
@@ -33,7 +33,12 @@ function ConnectLink({ href, children }: { href: string; children: ReactNode }) 
 export function ConnectHere() {
   const dispatch = useStoreDispatch();
   const [connected, setConnected] = useState(false);
-  const openApps = () => dispatch({ type: "togglePlugins", open: true, surface: "apps" });
+  const named = useRef<OwnApp | OwnServer | null>(null);
+  const openApps = () => {
+    const at = named.current;
+    wantRow(at && ("slug" in at ? `own:app:${at.slug}` : `own:mcp:${at.name}`));
+    dispatch({ type: "togglePlugins", open: true, surface: "apps" });
+  };
   const { states, start, cancel, busy, fail } = useSignIns((_key, how) => (how === "key" ? openApps() : setConnected(true)));
   const state = states[KEY];
   const connect = async (sentence: string) => {
@@ -42,6 +47,7 @@ export function ConnectHere() {
     try {
       const found = namedConnections(await readMyConnections(), sentence), open = found.filter((each) => !each.connected);
       const one = open.length === 1 ? open[0]! : null;
+      named.current = open[0] ?? null;
       if (one && !("offers" in one && one.offers === "key")) return await start(KEY, "slug" in one ? ownAppSignIn(one.slug) : ownServerSignIn(one.name), page);
       page.cancel();
       cancel(KEY);
