@@ -5,10 +5,20 @@ import { openExternalLink } from "@/lib/app-links";
 import { reserveConnectionPage } from "@/lib/connector-oauth";
 import { githubManageUrl, githubSignIn, useGithubSignIn } from "@/lib/github-sign-in";
 import { t } from "@/lib/i18n";
+import { useReady } from "@/lib/once-ready";
 import { useTeamRule } from "@/lib/team-rules";
 import { AppIcon, AppRow } from "./AppRow";
 import { TelegramConnection, useTelegram } from "../TelegramConnection";
 import { GithubSheet } from "./AppSheets";
+
+const WAIT_MS = 1_000;
+
+/** The person's own GitHub and Telegram, which no list of connections holds, and whether their rows can be drawn with the
+ * others: both are known, or took too long. */
+export function useOwnExtras() {
+  const github = useGithubSignIn(githubSignIn), telegram = useTelegram(true, 0);
+  return { telegram, ready: useReady(github.phase !== "loading" && telegram.known, WAIT_MS) };
+}
 
 /** The person's own GitHub, which their bots' code work signs in with. */
 export function GithubRow({ beside = false }: { /** The catalog's GitHub is listed too, so this one says what it is for. */ beside?: boolean }) {
@@ -31,8 +41,7 @@ export function GithubRow({ beside = false }: { /** The catalog's GitHub is list
 }
 
 /** The person's own Telegram account, where MausBot can be written to. */
-export function TelegramRow() {
-  const { status, update } = useTelegram(true, 0);
+export function TelegramRow({ telegram: { status, update } }: { telegram: ReturnType<typeof useTelegram> }) {
   const [open, setOpen] = useState(false);
   if (!status) return null;
   const connected = status.state === "connected";

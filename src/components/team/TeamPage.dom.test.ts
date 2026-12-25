@@ -20,7 +20,7 @@ vi.mock("@/state/api", async (original) => ({
     server.calls.push({ method, path, body });
     if (method !== "GET" && server.refuse) throw server.refuse;
     const answer = server.answers[`${method} ${path.split("?")[0]}`];
-    return structuredClone(typeof answer === "function" ? (answer as (body: unknown) => unknown)(body) : answer ?? {});
+    return structuredClone(await (typeof answer === "function" ? (answer as (body: unknown) => unknown)(body) : answer ?? {}));
   },
 }));
 
@@ -116,6 +116,17 @@ it("lists the people with what they use and spent, and every bot of the team wit
     ["helpdesk", "Everyone"], ["inbox", "Not shared"], ["payroll", "2 people"], ["recruiting", "2 people"],
   ]);
   expect(one('[data-team-bot="inbox"]').textContent).toContain("Bob");
+});
+
+it("shows the people at once, and the rest whole when the amounts are here", async () => {
+  let answer: (value: unknown) => void = () => {};
+  server.answers["GET /api/usage"] = () => new Promise((resolve) => { answer = resolve; });
+  await draw();
+  expect(text("[data-team-person]")).toHaveLength(5);
+  expect(document.querySelector('[data-team-part="spending"], [data-team-bot]')).toBeNull();
+  await act(async () => answer(usage()));
+  expect(text("[data-team-alone]")).toEqual(["Bots on their own$15"]);
+  expect(document.querySelectorAll("[data-team-bot]")).toHaveLength(4);
 });
 
 it("changes one person's level on a bot and names nobody else", async () => {

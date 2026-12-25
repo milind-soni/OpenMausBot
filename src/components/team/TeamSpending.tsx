@@ -21,8 +21,8 @@ export function TeamSpending({ usage, failed, reload, setCaps }: TeamUsage) {
     <PageGroup label={t("teamHome.spending")} data-team-part="spending">
       <PageRow name={t("teamHome.spending.month")} end={usage ? spentText(usage) : undefined} warn data-team-spent=""
         line={reached && t(caps!.stops === "everything" ? "teamHome.limit.reached" : "teamHome.limit.reachedAutomations", { date: new Date(reached.resetsAt).toLocaleDateString(namesLocale(), { month: "short", day: "numeric", timeZone: "UTC" }) })} />
-      {caps && <PageRow name={t("teamHome.limit")} end={limitText(caps)} data-team-limit="" onPress={fixed ? undefined : () => setEditing(true)}
-        line={!reached && caps.caps.length ? t(caps.stops === "everything" ? "teamHome.limit.stops" : "teamHome.limit.stopsAutomations") : undefined} />}
+      {(caps || (!usage && !failed)) && <PageRow name={t("teamHome.limit")} end={caps ? limitText(caps) : undefined} data-team-limit="" onPress={!caps || fixed ? undefined : () => setEditing(true)}
+        line={caps && !reached && caps.caps.length ? t(caps.stops === "everything" ? "teamHome.limit.stops" : "teamHome.limit.stopsAutomations") : undefined} />}
       {alone > 0 && <PageRow name={t("teamHome.spending.alone")} end={money(alone)} data-team-alone="" />}
       <FailedLine failure={failed && !usage ? { text: t("teamHome.spending.failed"), again: reload } : null} />
       {editing && caps && <LimitSheet caps={caps} onSaved={setCaps} onClose={() => setEditing(false)} />}

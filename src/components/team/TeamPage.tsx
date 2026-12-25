@@ -4,6 +4,7 @@ import { ArrowUpRight } from "lucide-react";
 import { openExternalLink, teamAdminPage } from "@/lib/app-links";
 import { isEveryBotPaused, isPausedHere, setEveryBotPaused } from "@/lib/bot-pause";
 import { t } from "@/lib/i18n";
+import { useReady } from "@/lib/once-ready";
 import { useTeamPagePart } from "@/lib/team-page";
 import { openTeamSheet } from "@/lib/team-sheets";
 import type { Bot } from "@/state/store";
@@ -23,6 +24,9 @@ import { EveryBotRow, MemberRules } from "./TeamRulesGroup";
 import { TeamSpending } from "./TeamSpending";
 import { useTeamUsage, type TeamUsage } from "./use-team-usage";
 
+/** How long what stands under the people waits for the amounts, which decide how many rows come first. */
+const USAGE_WAIT_MS = 600;
+
 export function TeamPage() {
   const team = useTeamPeople(), missing = useTeamPeopleStatus() === "failed";
   const invite = useTeamInviteLink();
@@ -40,24 +44,26 @@ function Groups({ team }: { team: TeamPeople }) {
   const usage = useTeamUsage();
   const page = useRef<HTMLDivElement>(null);
   const [part, arrived] = useTeamPagePart();
-  const ready = usage.usage !== null || usage.failed;
+  const known = usage.usage !== null || usage.failed, whole = useReady(known, USAGE_WAIT_MS);
   useEffect(() => {
-    if (!part || !ready) return;
+    if (!part || !known) return;
     page.current?.querySelector(`[data-team-part="${part}"]`)?.scrollIntoView({ block: "start" });
     arrived();
-  }, [part, ready, arrived]);
+  }, [part, known, arrived]);
   const website = teamAdminPage(place);
   return (
     <div ref={page} className="flex flex-col gap-8">
       <People team={team} bots={bots} members={members} usage={usage} />
-      <TeamSpending {...usage} />
-      {bots.length > 0 && <Bots team={team} bots={bots} members={members} />}
-      <PageGroup>
-        <MemberRules />
-        {website && <PageRow name={t("teamHome.website")} line={t("teamHome.website.line")} data-team-website="" onPress={() => void openExternalLink(website)}
-          end={<ArrowUpRight size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary" />} />}
-        <TeamHistory people={team.people} />
-      </PageGroup>
+      {whole && <>
+        <TeamSpending {...usage} />
+        {bots.length > 0 && <Bots team={team} bots={bots} members={members} />}
+        <PageGroup>
+          <MemberRules />
+          {website && <PageRow name={t("teamHome.website")} line={t("teamHome.website.line")} data-team-website="" onPress={() => void openExternalLink(website)}
+            end={<ArrowUpRight size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary" />} />}
+          <TeamHistory people={team.people} />
+        </PageGroup>
+      </>}
     </div>
   );
 }

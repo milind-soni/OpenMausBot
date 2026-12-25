@@ -13,21 +13,21 @@ import type { SidebarMenuItem } from "../SidebarPopoverMenu";
 import { AddAppSheet } from "./AddAppSheet";
 import { AppIcon, AppRow, ServerIcon, signingInRow, type RowAction } from "./AppRow";
 import { AppBotsSheet, AppKeySheet, RemoveAppSheet, type BotsTarget } from "./AppSheets";
-import { ListPage } from "./ListPage";
+import { ListPage, LoadingRows } from "./ListPage";
 import { GROUP_LABEL, HEADER_BUTTON } from "./look";
-import { GithubRow, TelegramRow } from "./OwnExtras";
+import { GithubRow, TelegramRow, useOwnExtras } from "./OwnExtras";
 
 export function AppsPage() {
   const admin = useOwnerOrAdmin();
   const teamName = useStoreSelector((state) => state.config?.team?.name ?? "");
   const page = useAppConnections(admin);
-  const { mine, team } = page;
+  const { mine, team } = page, extras = useOwnExtras();
   const [adding, setAdding] = useState(false);
   const [bots, setBots] = useState<BotsTarget | null>(null);
   const [removing, setRemoving] = useState<Connection | null>(null);
   const forBot = page.startingBot?.id;
   useEffect(() => { if (forBot) setAdding(true); }, [forBot]);
-  const loaded = mine !== null && (!admin || team !== null || page.failed);
+  const loaded = mine !== null && (!admin || team !== null || page.failed) && extras.ready;
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const key = loaded && takeWantedRow(), around = list.current;
@@ -113,8 +113,9 @@ export function AppsPage() {
     <ListPage data-apps-page="" title={t("sidebar.nav.apps")} scroll={list} body={{ tabIndex: -1, className: "outline-none" }}
       end={loaded && (admin || mine.canAddApps) && <button type="button" data-apps-add="" onClick={() => setAdding(true)} className={HEADER_BUTTON}><Plus size={16} aria-hidden="true" />{t("teamApps.add")}</button>}>
       {page.failed && <Failed onAgain={() => void page.reload(true)} />}
+      {!loaded && !page.failed && <LoadingRows label={t("sidebar.nav.apps")} />}
       {loaded && <Group label={t("teamApps.yours")} line={t("teamApps.yoursLine")}>
-        {coming(true)}{byNeed([...mine.apps, ...mine.mcp]).map(ownRow)}<GithubRow beside={mine.apps.some((app) => app.slug === "github")} /><TelegramRow />
+        {coming(true)}{byNeed([...mine.apps, ...mine.mcp]).map(ownRow)}<GithubRow beside={mine.apps.some((app) => app.slug === "github")} /><TelegramRow telegram={extras.telegram} />
       </Group>}
       {loaded && (ours.length > 0 || team) && <Group label={t("teamApps.teams", { team: teamName })} line={ours.length ? t("teamApps.teamsLine") : t("teamApps.teamsEmpty")}>{ours}</Group>}
       {adding && loaded && <AddAppSheet admin={admin === true} taken={(team?.servers ?? []).map((server) => server.name)} held={held} shared={Boolean(forBot)} onClose={() => { setAdding(false); page.backToBot(); }}

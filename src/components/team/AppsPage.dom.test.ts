@@ -243,6 +243,24 @@ describe("an admin", () => {
     expect(document.activeElement?.querySelector("[data-app-row]")).toBeTruthy();
     expect(document.activeElement).not.toBe(document.body);
   });
+  it("holds the place of the rows until all of them are here", async () => {
+    const arrive = held("/api/mcp/servers", TEAM["GET /api/mcp/servers"]);
+    await page();
+    expect(host.querySelector('[role="status"]')?.getAttribute("aria-label")).toBe("Apps");
+    expect(host.querySelector("[data-app-row]"), "not half of them").toBeNull();
+    await arrive();
+    await settle();
+    expect(host.querySelector('[role="status"][aria-label="Apps"]')).toBeNull();
+    expect(row("team:mcp:handbook")).not.toBeNull();
+  });
+  it("waits a moment for GitHub and Telegram too, whose rows would push the team's down", async () => {
+    const arrive = held("/api/telegram", { state: "off" });
+    await page();
+    expect(host.querySelector("[data-app-row]")).toBeNull();
+    await arrive();
+    await settle();
+    expect([row("telegram"), row("team:mcp:handbook")].every(Boolean)).toBe(true);
+  });
   it("keeps what loaded and offers to try again when a part didn't", async () => {
     answers["GET /api/mcp/servers"] = new Error("down");
     await page();
