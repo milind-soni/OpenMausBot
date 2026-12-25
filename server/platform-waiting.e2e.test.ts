@@ -54,8 +54,9 @@ async function bot(name: string) {
   const id = `${name}-customer`;
   const { installation } = await admin.bots.provision({ id, name, tenant: "north", instructions: "Answer briefly.", modelSelection: { instanceId: "api", model: "stand-in" } });
   const client = createPlatformClient({ endpoint: installation.endpoint, tenant: "north", token: installation.key! });
-  const chats = async () => (await api("GET", "/api/bots")).bots.find((candidate: { id: string }) => candidate.id === id).tasks.length as number;
-  const send = (user: string, key = user) => client.send({ subject: user, resource: "order-18", message: `I am user ${name}${user}` }, { idempotencyKey: key });
+  const chats = async () => (await api("GET", "/api/bots")).bots.find((candidate: { id: string }) => candidate.id === id).tasks.map((task: { threadId: string }) => task.threadId) as string[];
+  const send = (user: string, key = user, parent?: { id: string; subject: string }) =>
+    client.send({ subject: parent?.subject ?? user, resource: "order-18", message: `I am user ${name}${user}`, parentId: parent?.id }, { idempotencyKey: key });
   const status = (run: Run) => expect.poll(async () => (await client.get(run.id)).status, patient);
   /** Fills every place, and has one more message wait. */
   const fill = async () => {
@@ -129,9 +130,29 @@ it("ends a waiting message with a reached cap's own code, and leaves no empty ch
   ai.answer();
   await till.status(waiting).toBe("failed");
   expect(await till.client.get(waiting.id)).toMatchObject({ failure: "spend_cap" });
-  expect(await till.chats()).toBe(chats);
+  expect(await till.chats()).toEqual(chats);
   expect(till.asked()).not.toContain("Last");
   while (ai.waiting()) ai.answer();
+}, hostTimeout(90_000));
+
+it("ends a waiting message when the team writes in its conversation meanwhile, and serves the next user", async () => {
+  const lane = await bot("lane");
+  const before = await lane.chats();
+  const first = await lane.send("Ann");
+  await expect.poll(() => ai.waiting(), patient).toBe(1);
+  ai.answer();
+  await lane.status(first).toBe("completed");
+  const [chat] = (await lane.chats()).filter(thread => !before.includes(thread));
+  for (let at = 1; at <= PLACES; at++) await lane.send(`Busy${at}`);
+  await expect.poll(() => ai.waiting(), patient).toBe(PLACES);
+  const next = await lane.send("AnnAgain", "AnnAgain", first), last = await lane.send("Last");
+  expect([next.status, last.status]).toEqual(["starting", "starting"]);
+  await api("POST", `/api/bots/${lane.id}/messages`, { text: "I am user laneTeam, and this is for us only", threadId: chat });
+  await expect.poll(async () => { ai.answer(); return (await lane.client.get(last.id)).status; }, patient).toBe("completed");
+  await lane.status(next).toBe("cancelled");
+  while (ai.waiting()) ai.answer();
+  expect(lane.asked()).toContain("Team");
+  expect(lane.asked()).not.toContain("AnnAgain");
 }, hostTimeout(90_000));
 
 it("says after a restart that a waiting message never started, and never sends it to the AI", async () => {
