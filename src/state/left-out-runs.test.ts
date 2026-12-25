@@ -230,6 +230,17 @@ describe("the open run, once a list has left it out", () => {
     expect(paths()).toEqual([`/api/bots/bot/threads/${id}`, "/api/bots/bot?messages=80"]);
   });
 
+  it("goes all the same when the person has opened another chat meanwhile, which stays open", async () => {
+    const id = fresh(), { arrives, dispatch, state } = setup(id);
+    server.api.mockRejectedValue(new ApiError("no such thread", 404));
+    arrives(cut());
+    dispatch({ type: "taskSwitched", bot: { ...state().bots[0]!, threadId: "main" } });
+    expect(ids(state())).toEqual(["main", id]);
+    await vi.waitFor(() => expect(ids(state())).toEqual(["main"]));
+    expect(state().bots[0]!.threadId).toBe("main");
+    expect(paths()).toEqual([`/api/bots/bot/threads/${id}`]);
+  });
+
   it("keeps what a frame said of it while it was asked for", async () => {
     const id = fresh(), { arrives, state } = setup(id);
     let answer!: (value: unknown) => void;
