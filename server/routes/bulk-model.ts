@@ -24,7 +24,7 @@ export function bulkModelChange(deps: BotSettingsRouteDeps) {
     const receipt = bot.bulkModelReceipt;
     if (body.recover === true) {
       const undo = receipt?.after === modelFingerprint(bulkSnapshot(bot)) ? receipt.token : undefined;
-      return json(res, 200, { undo });
+      return json(res, 200, { undo: undo ?? null });
     }
     const tasks = bot.tasks ?? [];
     if (deps.activeGroupTurnForBot(id) || deps.threadBusy(id, bot.threadId) || tasks.some(task => deps.threadBusy(id, task.threadId))) {

@@ -73,3 +73,23 @@ it("checks for recovery on reopen and waits for explicit Undo", async () => {
     act(() => root.unmount());
   }
 });
+
+it("distinguishes a malformed recovery reply from no saved change", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  fixture.api.mockReset().mockResolvedValueOnce({}).mockResolvedValueOnce({ undo: null }).mockResolvedValueOnce({ undo: null });
+  const root = createRoot(document.createElement("div"));
+  const click = async (label: string) => act(async () => {
+    Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === label)!.click();
+  });
+  try {
+    act(() => root.render(createElement(BulkModels, { onClose: vi.fn() })));
+    await click("Select all");
+    await click("Review last changes");
+    const rows = document.querySelectorAll('[role="status"] li');
+    expect(rows).toHaveLength(3);
+    expect(rows[0]!.textContent).not.toContain("Nothing to undo");
+    expect(rows[1]!.textContent).toContain("Nothing to undo");
+  } finally {
+    act(() => root.unmount());
+  }
+});

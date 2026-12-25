@@ -95,10 +95,11 @@ export default function BulkModels({ botId, onClose }: { botId?: string; onClose
       const row = { id: bot.id, name: bot.name };
       try {
         if (recover) {
-          const saved = await api<{ undo?: string }>("/api/bots/" + bot.id + "/bulk-model", {
+          const saved = await api<{ undo: string | null }>("/api/bots/" + bot.id + "/bulk-model", {
             method: "POST", timeoutMs: 30000, body: JSON.stringify({ recover: true }),
           });
-          rows.push(saved?.undo ? { ...row, undo: saved.undo } : { ...row, error: t("bulkModel.noUndo") });
+          if (saved?.undo !== null && (typeof saved?.undo !== "string" || !saved.undo)) throw new Error(t("subagents.failed"));
+          rows.push(saved.undo ? { ...row, undo: saved.undo } : { ...row, error: t("bulkModel.noUndo") });
           continue;
         }
         const current = () => store.getState().bots.find(candidate => candidate.id === bot.id);

@@ -50,7 +50,7 @@ function setup() {
       const response = await fetch("http://127.0.0.1:" + (server.address() as AddressInfo).port + path, {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
       });
-      const reply = await response.json() as { undo?: string };
+      const reply = await response.json() as { undo?: string | null };
       return { status: response.status, undo: reply.undo };
     } finally {
       await new Promise<void>(done => server.close(() => done()));
@@ -117,7 +117,7 @@ it("recovers a lost reply after restart and consumes Undo exactly once", async (
   restart();
   expect(read().modelSelection).toEqual(old);
   expect(read().tasks!.find(task => task.threadId === own)!.modelSelection).toEqual(prior);
-  expect((await send({ recover: true })).undo).toBeUndefined();
+  expect((await send({ recover: true })).undo).toBeNull();
   expect((await send({ undo })).status).toBe(409);
 });
 
