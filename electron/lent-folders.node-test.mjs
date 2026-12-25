@@ -307,9 +307,11 @@ test("a report My Cloud never got is sent again after any git work, and one abou
   git("init", "--quiet", "--initial-branch", "main");
   git("remote", "add", "origin", "https://github.com/ash/notes.git");
   const send = s.cloud.client.lent;
-  s.cloud.client.lent = async () => { if (gitMoved) assert.equal(gitMoved(), true, "not known to have arrived yet"); throw new Error("offline"); };
+  const whileSending = [];
+  s.cloud.client.lent = async () => { whileSending.push(gitMoved?.()); throw new Error("offline"); };
   await s.service.pass();
   await s.service.pass();
+  assert.deepEqual(whileSending, [undefined, true], "nothing is watched before the first pass ends; then it is not known to have arrived");
   assert.equal(gitMoved(), true, "it never arrived");
   s.cloud.client.lent = async (report) => { git("checkout", "--quiet", "-b", "later"); return send(report); };
   await s.service.pass();
