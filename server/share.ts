@@ -221,11 +221,23 @@ export function readFolderFromDisk(chosen: string): ShareFolderFiles {
   return files;
 }
 
+/** Refuses a path under `dir` whose folder or file is already a link: a planted link must not send a template's files elsewhere. */
+function withoutLink(dir: string, parts: readonly string[]): void {
+  let current = dir;
+  for (const part of parts) {
+    current = join(current, part);
+    const found = lstatSync(current, { throwIfNoEntry: false });
+    if (found?.isSymbolicLink()) throw new ShareError("A link is already in the folder chosen for this template. Choose another folder, or remove the link.", 409);
+  }
+}
+
 export function writeFolder(dir: string, files: Record<string, string | Uint8Array>): void {
   mkdirSync(dir, { recursive: true });
+  if (lstatSync(dir).isSymbolicLink()) throw new ShareError("A link is already in the folder chosen for this template. Choose another folder, or remove the link.", 409);
   for (const [path, value] of Object.entries(files)) {
     const target = join(dir, ...path.split("/"));
     if (!inside(dir, target)) continue;
+    withoutLink(dir, path.split("/"));
     mkdirSync(join(target, ".."), { recursive: true });
     writeFileSync(target, value);
   }
@@ -552,7 +564,9 @@ export function createShareHost(deps: ShareHostDeps) {
       if (!lstatSync(parent).isDirectory()) throw new ShareError("Choose a folder, not a file.");
       const { slug, files } = this.files(id);
       const dir = join(parent, slug);
-      if (existsSync(dir) && lstatSync(dir).isSymbolicLink()) throw new ShareError("A link with the template's name is already in that folder.");
+      const existing = lstatSync(dir, { throwIfNoEntry: false });
+      if (existing?.isSymbolicLink()) throw new ShareError("A link with the template's name is already in that folder.");
+      if (existing && !existing.isDirectory()) throw new ShareError("A file with the template's name is already in that folder.");
       writeFolder(dir, files);
       return dir;
     },
