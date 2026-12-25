@@ -9047,5 +9047,7 @@
   "chat.providerSafety.about": "O kontrolach bezpieczeństwa dostawcy",
   "palette.bots": "Boty",
   "palette.messages": "Wiadomości",
-  "voice.microphone.lost": "Wybrany mikrofon został odłączony, więc rozmowa cię nie słyszy. Podłącz go ponownie albo wybierz inny mikrofon w Ustawieniach i rozpocznij rozmowę od nowa."
+  "voice.microphone.lost": "Wybrany mikrofon został odłączony, więc rozmowa cię nie słyszy. Podłącz go ponownie albo wybierz inny mikrofon w Ustawieniach i rozpocznij rozmowę od nowa.",
+  "liveConnection.offlineBrief": "Jesteś offline.",
+  "liveConnection.helpBrief": "Nadal brak połączenia."
 }

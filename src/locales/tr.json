@@ -7525,6 +7525,8 @@
   "liveConnection.help": "Bağlantı hâlâ kurulamıyor. Bağlantınızı ve bu sitedeki oturumunuzu kontrol edin. Reklam veya izleyici engelleyici kullanıyorsanız ayarlarını kontrol edip yeniden deneyin.",
   "liveConnection.retry": "Tekrar dene",
   "liveConnection.offline": "Çevrimdışısınız. Tekrar çevrimiçi olduğunuzda yeni yanıtlar görünür.",
+  "liveConnection.offlineBrief": "Çevrimdışısınız.",
+  "liveConnection.helpBrief": "Bağlantı hâlâ kurulamıyor.",
   "team.ownHelperHeader": "Kendi yardımcısı · diğer üyeler göremez",
   "teamSide.label": "Kimin sohbetleri gösterilecek",
   "teamSide.me": "Sadece ben",

@@ -8925,6 +8925,8 @@
   "liveConnection.help": "Ainda não foi possível conectar. Verifique sua conexão, o login e qualquer bloqueador de anúncios ou rastreadores neste site, depois tente novamente.",
   "liveConnection.retry": "Tentar novamente",
   "liveConnection.offline": "Você está offline. As novas respostas aparecem quando a conexão voltar.",
+  "liveConnection.offlineBrief": "Você está offline.",
+  "liveConnection.helpBrief": "Ainda não foi possível conectar.",
   "team.ownHelperHeader": "Ajudante pessoal · os outros membros não podem ver",
   "teamSide.label": "Quais conversas mostrar",
   "teamSide.me": "Só eu",

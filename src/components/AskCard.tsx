@@ -220,7 +220,7 @@ export function AskReply({ label, placeholder, color, onSend, sending = false, v
     event?.preventDefault();
     if (ready) onSend(value.trim());
   };
-  const team = useTeamAnswers(), button = useAskPrimary(color, team ? `${ASK_ICON_SHAPE} touch:size-10` : ASK_ICON_SHAPE);
+  const team = useTeamShell(), button = useAskPrimary(color, team ? `${ASK_ICON_SHAPE} touch:size-10` : ASK_ICON_SHAPE);
   return (
     <form onSubmit={send} className="flex items-end gap-2 rounded-[16px] bg-ink/[0.045] py-1 pe-1 ps-3 in-data-team-layout:ps-3.5 ring-[0.5px] ring-ink/[0.14] focus-within:ring-ink/30">
       <textarea
@@ -334,9 +334,6 @@ export function askPrimary(color: MausColor | undefined, shape = ASK_BUTTON_SHAP
   return botButton(color, shape, ASK_PRIMARY_LOOK);
 }
 
-/** Whether answers wear a team's own layout. */
-export const useTeamAnswers = useTeamShell;
-
 /** Whether the bot that asks is paused in a team's own layout: its card then says what it asked and offers no answer. */
 export function useAskerPaused(threadId: string, asker: Asker | undefined): boolean {
   const team = useTeamShell();
@@ -348,7 +345,7 @@ export function useAskerPaused(threadId: string, asker: Asker | undefined): bool
 
 /** `askPrimary`, which in a team's own layout looks the same whichever bot asks. */
 export function useAskPrimary(color: MausColor | undefined, shape?: string): BotButton {
-  return askPrimary(useTeamAnswers() ? undefined : color, shape);
+  return askPrimary(useTeamShell() ? undefined : color, shape);
 }
 
 /** The one answer a place card waits for (Take over, Connect): the dark pill, whoever asks. */

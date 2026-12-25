@@ -9158,6 +9158,8 @@
   "liveConnection.help": "Nog steeds geen verbinding. Controleer je verbinding, je inlogstatus en eventuele advertentie- of trackerblokkers voor deze site, en probeer het opnieuw.",
   "liveConnection.retry": "Opnieuw",
   "liveConnection.offline": "Je bent offline. Nieuwe antwoorden verschijnen zodra je weer online bent.",
+  "liveConnection.offlineBrief": "Je bent offline.",
+  "liveConnection.helpBrief": "Nog steeds geen verbinding.",
   "team.ownHelperHeader": "Eigen assistent · andere leden kunnen deze niet zien",
   "teamSide.label": "Wiens chats tonen",
   "teamSide.me": "Alleen ik",

@@ -483,7 +483,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const sidebarShown = !calendarFocus && (sidebarInline || drawerOpen);
   const lines = <>
     <CloudAsleepStrip />
-    <LiveConnectionStrip connected={connected} hydrated={hydrated === true} />
+    <LiveConnectionStrip connected={connected} hydrated={hydrated === true} brief={shell} />
     <CloudSendStrip cloudHome={config?.cloudHome === true} />
     <HomeLine />
   </>;

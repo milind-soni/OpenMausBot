@@ -8471,6 +8471,8 @@
   "liveConnection.help": "ยังเชื่อมต่อไม่ได้ ตรวจสอบการเชื่อมต่อ การลงชื่อเข้าใช้ และตัวบล็อกโฆษณาหรือตัวติดตามของเว็บไซต์ แล้วลองอีกครั้ง",
   "liveConnection.retry": "ลองอีกครั้ง",
   "liveConnection.offline": "คุณออฟไลน์ คำตอบใหม่จะแสดงเมื่อกลับมาออนไลน์",
+  "liveConnection.offlineBrief": "คุณออฟไลน์อยู่",
+  "liveConnection.helpBrief": "ยังเชื่อมต่อไม่ได้",
   "team.ownHelperHeader": "ผู้ช่วยส่วนตัว · สมาชิกคนอื่นไม่เห็น",
   "teamSide.label": "แสดงแชตของใคร",
   "teamSide.me": "ของฉันเท่านั้น",

@@ -64,7 +64,7 @@ function answerOf(live: Message | null, excuse: FeedRowData["excuse"], last: Roo
 
 const placed = (voice: Voice, opens: boolean, line: ReactNode) => voice === "own" || voice === null ? line : <Said who={voice} opens={opens}>{line}</Said>;
 
-export interface FeedLine { voice: Exclude<Voice, null>; opens: boolean; stamped: boolean; join: BubbleJoin }
+interface FeedLine { voice: Exclude<Voice, null>; opens: boolean; stamped: boolean; join: BubbleJoin }
 
 const hasReplies = (row: FeedRowData) => row.replies > 0 || row.working || row.mark === "waiting" || row.held === true || row.excuse !== undefined || row.workFor !== undefined;
 

@@ -8071,5 +8071,7 @@
   "routines.event.botsOwnRuns": "Mỗi bot trong {count} bot này tự chạy riêng.",
   "app.openBotList": "Mở danh sách bot",
   "attach.dropUnavailable": "Không đọc được tệp vừa thả. Hãy dùng trình chọn tệp hoặc kéo thẳng từ trình quản lý tệp.",
-  "voice.microphone.lost": "Micrô bạn chọn đã bị ngắt kết nối nên cuộc gọi không nghe được bạn. Hãy cắm lại hoặc chọn micrô khác trong Cài đặt, rồi bắt đầu lại cuộc gọi."
+  "voice.microphone.lost": "Micrô bạn chọn đã bị ngắt kết nối nên cuộc gọi không nghe được bạn. Hãy cắm lại hoặc chọn micrô khác trong Cài đặt, rồi bắt đầu lại cuộc gọi.",
+  "liveConnection.offlineBrief": "Bạn đang ngoại tuyến.",
+  "liveConnection.helpBrief": "Vẫn chưa kết nối được."
 }

@@ -12,8 +12,9 @@ export const CONNECTION_HELP_AFTER_MS = 20_000;
 
 /** The live stream is down: replies and other people's messages wait until it is back. A blip shorter than a few
  * seconds says nothing; a Cloud asleep has its own strip. While the window says an operation of ours has this Cloud down (an
- * update, a resize, a move: lib/cloud-work.ts), the strip says that instead, calmly and with nothing to press. */
-export function LiveConnectionStrip({ connected, hydrated }: { connected: boolean; hydrated: boolean }) {
+ * update, a resize, a move: lib/cloud-work.ts), the strip says that instead, calmly and with nothing to press. `brief`: in
+ * a few words, for a strip that is one line high on a phone too. */
+export function LiveConnectionStrip({ connected, hydrated, brief = false }: { connected: boolean; hydrated: boolean; brief?: boolean }) {
   const [late, setLate] = useState(false);
   const [help, setHelp] = useState(false);
   const online = useOnline();
@@ -43,11 +44,13 @@ export function LiveConnectionStrip({ connected, hydrated }: { connected: boolea
       <span>{cloudWorkLine(work, now)}</span>
     </div>;
   }
+  const words = notice === "offline" ? "liveConnection.offline" : help ? "liveConnection.help" : "liveConnection.reconnecting";
+  const few = notice === "offline" ? "liveConnection.offlineBrief" : help ? "liveConnection.helpBrief" : "places.switch.place.reconnecting";
   return <div role="status" data-live-connection={notice} className="flex flex-wrap items-center justify-center gap-2 border-b border-hairline/40 bg-panel px-3 py-1.5 text-[13px] text-ink-secondary">
     {notice === "offline" ? <CloudOff size={14} className="shrink-0" aria-hidden="true" /> : <Loader2 size={14} className="shrink-0 animate-spin" aria-hidden="true" />}
-    <span>{t(notice === "offline" ? "liveConnection.offline" : help ? "liveConnection.help" : "liveConnection.reconnecting")}</span>
+    <span title={brief ? t(words) : undefined}>{t(brief ? few : words)}</span>
     {notice === "reconnecting" && help && <button type="button" onClick={retryLiveEvents} className="shrink-0 rounded px-2 py-1 text-ink underline underline-offset-2 hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-2">
-      {t("liveConnection.retry")}
+      {t(brief ? "common.tryAgain" : "liveConnection.retry")}
     </button>}
   </div>;
 }

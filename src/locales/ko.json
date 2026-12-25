@@ -11433,6 +11433,8 @@
   "liveConnection.help": "아직 연결할 수 없어요. 연결 상태, 로그인, 이 사이트의 광고·추적 차단기를 확인한 뒤 다시 시도하세요.",
   "liveConnection.retry": "다시 시도",
   "liveConnection.offline": "오프라인이에요. 다시 온라인이 되면 새 답변이 표시돼요.",
+  "liveConnection.offlineBrief": "오프라인이에요.",
+  "liveConnection.helpBrief": "아직 연결할 수 없어요.",
   "team.ownHelperHeader": "내 전용 도우미 · 다른 멤버는 볼 수 없음",
   "teamSide.label": "표시할 채팅",
   "teamSide.me": "나만",

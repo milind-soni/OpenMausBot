@@ -59,7 +59,7 @@ export const disconnectTeamApp = (slug: string) => api(`/api/connectors/${encode
 export const removeServer = (name: string) => api(shared(name), { method: "DELETE" });
 const turnServer = (name: string, enabled: boolean) => api(shared(name), sent("PATCH", { enabled }));
 
-export interface ServerCheck { ok: boolean; tools?: unknown[]; error?: string; auth?: "required"; reason?: string }
+interface ServerCheck { ok: boolean; tools?: unknown[]; error?: string; auth?: "required"; reason?: string }
 export const testServer = (name: string) => api<ServerCheck>(shared(name, "/test"), { method: "POST" });
 
 export function serverLabel(name: string): string {

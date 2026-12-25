@@ -9165,6 +9165,8 @@
   "liveConnection.help": "لا يزال الاتصال متعذرًا. تحقّق من اتصالك وتسجيل الدخول وأي أداة لحظر الإعلانات أو أدوات التتبع لهذا الموقع، ثم أعد المحاولة.",
   "liveConnection.retry": "إعادة المحاولة",
   "liveConnection.offline": "أنت غير متصل. ستظهر الردود الجديدة عند عودتك إلى الاتصال.",
+  "liveConnection.offlineBrief": "أنت غير متصل بالإنترنت.",
+  "liveConnection.helpBrief": "لا يزال الاتصال متعذرًا.",
   "team.ownHelperHeader": "مساعدك الخاص · لا يراه الأعضاء الآخرون",
   "teamSide.label": "محادثات من تريد عرضها",
   "teamSide.me": "أنا فقط",

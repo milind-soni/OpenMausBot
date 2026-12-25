@@ -8444,6 +8444,8 @@
   "liveConnection.help": "仍然无法连接。请检查网络连接、登录状态，以及针对此网站的广告或跟踪拦截器，然后重试。",
   "liveConnection.retry": "重试",
   "liveConnection.offline": "你已离线。恢复在线后新回复就会显示。",
+  "liveConnection.offlineBrief": "你已离线。",
+  "liveConnection.helpBrief": "仍然无法连接。",
   "team.ownHelperHeader": "个人助手 · 其他成员看不到",
   "teamSide.label": "显示谁的聊天",
   "teamSide.me": "只有我",

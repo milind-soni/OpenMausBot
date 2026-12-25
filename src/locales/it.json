@@ -8406,6 +8406,8 @@
   "liveConnection.help": "Ancora impossibile connettersi. Controlla la connessione, l'accesso ed eventuali blocchi pubblicità o tracker per questo sito, poi riprova.",
   "liveConnection.retry": "Prova ancora",
   "liveConnection.offline": "Sei offline. Le nuove risposte appaiono una volta tornato online.",
+  "liveConnection.offlineBrief": "Sei offline.",
+  "liveConnection.helpBrief": "Ancora impossibile connettersi.",
   "team.ownHelperHeader": "Helper personale · gli altri membri non possono vederlo",
   "teamSide.label": "Di chi mostrare le chat",
   "teamSide.me": "Solo io",

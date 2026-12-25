@@ -1,5 +1,6 @@
 import { Brain, Info, RefreshCw } from "lucide-react";
 import { use } from "react";
+import { useTeamShell } from "@/lib/team-shell";
 import { useStoreDispatch } from "@/state/store-select";
 import { statusActivity } from "@/lib/activity-runs";
 import { isSavedToThreadLine } from "@/lib/activity-text";
@@ -7,7 +8,6 @@ import { PageViewerContext } from "@/lib/cloud-sign-in";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { type Message } from "@/state/store";
-import { useTeamAnswers } from "./AskCard";
 import { bugReportFixedText } from "./BugReportNote";
 import { CancelledTurnRow } from "./CancelledTurnRow";
 import { FirstReplyRescueRow } from "./FirstReplyRescueRow";
@@ -16,7 +16,7 @@ import { TeamNote } from "./team/TeamNote";
 const pill = "rounded-full border border-hairline/40 px-2.5 py-1 text-[13px] text-ink hover:bg-raised";
 
 export function StatusActivityRow({ message }: { message: Message }) {
-  const dispatch = useStoreDispatch(), team = useTeamAnswers(), member = use(PageViewerContext)?.teamRole === "member";
+  const dispatch = useStoreDispatch(), team = useTeamShell(), member = use(PageViewerContext)?.teamRole === "member";
   const status = statusActivity(message);
   if (!status) return null;
   if (status.kind === "stopped") return <CancelledTurnRow name={message.tool?.name} stoppedBy={message.stoppedBy} />;

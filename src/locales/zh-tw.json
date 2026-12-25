@@ -7446,6 +7446,8 @@
   "liveConnection.help": "仍然無法連線。請檢查你的網路連線、登入狀態，以及這個網站的廣告或追蹤器封鎖程式，然後重試。",
   "liveConnection.retry": "再試一次",
   "liveConnection.offline": "你目前離線。恢復連線後就會顯示新的回覆。",
+  "liveConnection.offlineBrief": "你目前離線。",
+  "liveConnection.helpBrief": "仍然無法連線。",
   "team.ownHelperHeader": "自己的助手 · 其他成員看不到",
   "chat.page.usage": "已用 {pages}/{limit} 個頁面",
   "chat.page.copyLink": "複製連結",

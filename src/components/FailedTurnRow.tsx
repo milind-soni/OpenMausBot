@@ -1,9 +1,9 @@
 import { use, type ReactNode } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { useDesktopCapabilities } from "@/components/DesktopCapabilities";
+import { useTeamShell } from "@/lib/team-shell";
 import type { InstanceInfo, Message } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
-import { useTeamAnswers } from "./AskCard";
 import { EngineSetup } from "./EngineSetup";
 import { CHATGPT_USAGE_URL, ManageUsageLink } from "./ChatGptPlanStatus";
 import { CODEX_USAGE_URL, codexUsageLimitReached } from "../../shared/codex-usage-limit";
@@ -79,7 +79,7 @@ export function ErrorRow({
     <EngineSetup instance={setupInstance} className="mt-2 text-ink-secondary" />
   ) : null;
   const row = { "data-error-row": quiet ? "past" : "current", "data-limit-row": calm ? "" : undefined };
-  if (useTeamAnswers()) {
+  if (useTeamShell()) {
     const press = help ? null : action !== undefined ? action && { label: action.label, onPress: action.onClick } : onRetry && { label: t("chat.retry"), onPress: onRetry };
     return <TeamNote {...row} tone={quiet || calm ? "quiet" : "failed"} words={headline} action={press}>{(headline !== message || help || control) && <>{details}{help}{control}</>}</TeamNote>;
   }

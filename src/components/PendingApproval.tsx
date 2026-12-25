@@ -1,4 +1,5 @@
 import { memo, useState, type ReactNode } from "react";
+import { useTeamShell } from "@/lib/team-shell";
 import { useStoreDispatch } from "@/state/store-select";
 import { ChevronDown, Monitor, Send, ShieldCheck, TriangleAlert } from "lucide-react";
 import { type Bot, type Message } from "@/state/store";
@@ -8,7 +9,7 @@ import type { LocaleKey } from "@/locales";
 import { SkillRequestPreview } from "@/components/SkillRequestPreview";
 import { SkillBatchPreview } from "@/components/SkillBatchPreview";
 import { titledCard, titledCardAction, toolLabel } from "./ApprovalCard";
-import { ASK_DARK_PRIMARY, ASK_QUIET_ANSWER, ASK_QUIET_BUTTON, ASK_SECONDARY_BUTTON, AskDetail, AskError, AskHeader, AskKickerRow, returnFocusToComposer, useAnswerFailed, useAskerPaused, useAskPrimary, useTeamAnswers, type Asker } from "./AskCard";
+import { ASK_DARK_PRIMARY, ASK_QUIET_ANSWER, ASK_QUIET_BUTTON, ASK_SECONDARY_BUTTON, AskDetail, AskError, AskHeader, AskKickerRow, returnFocusToComposer, useAnswerFailed, useAskerPaused, useAskPrimary, type Asker } from "./AskCard";
 import { approvalDetailText, outboundSummary } from "@/lib/approval-summary";
 import { reviewedSkillSha256 } from "../../shared/skill-request";
 import { awaitsScriptApproval } from "../../shared/routine-request";
@@ -189,7 +190,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
   const skill = pending.message.card?.skillRequest;
   const batch = pending.message.card?.skillBatch;
   const placeCard = Boolean(pending.message.card?.computerAsk);
-  const plain = useTeamAnswers() && !placeCard && !pending.message.inbox?.origin;
+  const plain = useTeamShell() && !placeCard && !pending.message.inbox?.origin;
   return (
     <div
       role="region"
@@ -294,7 +295,7 @@ export function PendingApprovalActions({
 }) {
   const dispatch = useStoreDispatch();
   const ownerOrAdmin = useOwnerOrAdmin();
-  const allow = useAskPrimary(bot?.color), shell = useTeamAnswers(), paused = useAskerPaused(threadId, bot);
+  const allow = useAskPrimary(bot?.color), shell = useTeamShell(), paused = useAskerPaused(threadId, bot);
   const isRoutineRequest = isRoutineApproval(pending);
   const isSkillRequest = isSkillApproval(pending);
   const isProfileRequest = isProfileApproval(pending);

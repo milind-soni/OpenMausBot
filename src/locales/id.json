@@ -9179,6 +9179,8 @@
   "liveConnection.help": "Masih tidak dapat terhubung. Periksa koneksi, status masuk, dan pemblokir iklan atau pelacak untuk situs ini, lalu coba lagi.",
   "liveConnection.retry": "Coba lagi",
   "liveConnection.offline": "Anda sedang offline. Balasan baru akan muncul setelah Anda kembali online.",
+  "liveConnection.offlineBrief": "Anda sedang offline.",
+  "liveConnection.helpBrief": "Masih tidak dapat terhubung.",
   "team.ownHelperHeader": "Asisten pribadi · anggota lain tidak dapat melihatnya",
   "teamSide.label": "Percakapan siapa yang ditampilkan",
   "teamSide.me": "Hanya saya",

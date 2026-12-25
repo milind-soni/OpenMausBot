@@ -3871,5 +3871,7 @@
   "teamAutomations.day": "روز",
   "teamAutomations.time": "ساعت",
   "teamAutomations.past": "زمانی را انتخاب کنید که هنوز نرسیده است.",
-  "teamAutomations.stopRun": "پایان انتظار"
+  "teamAutomations.stopRun": "پایان انتظار",
+  "liveConnection.offlineBrief": "آفلاین هستید.",
+  "liveConnection.helpBrief": "هنوز اتصال برقرار نشده است."
 }

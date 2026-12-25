@@ -59,7 +59,7 @@ export type NewBotAudience = "department" | "everyone" | "me";
 export interface NewBotAnswer { name: string; audience: NewBotAudience; color?: MausColor; dialog?: OpenNewBotDialog }
 
 /** A dialog that stays open while the bot it asked about is made. */
-export interface OpenNewBotDialog {
+interface OpenNewBotDialog {
   /** The bot is made. False when the person had already closed the dialog. */
   close(): boolean;
   /** Says what went wrong and waits for the next answer; null when the person had already closed the dialog. */

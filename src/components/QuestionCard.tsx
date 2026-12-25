@@ -1,5 +1,6 @@
 // A bot's question to the person, whatever asked it: a pick from its choices, its own words, or both. The same card
 // answers in the chat, in the inbox's copy of it and in the inbox panel.
+import { useTeamShell } from "@/lib/team-shell";
 import { useStoreDispatch } from "@/state/store-select";
 import { useMemo, useState } from "react";
 import { Check } from "lucide-react";
@@ -25,7 +26,6 @@ import {
   useAnswerFailed,
   useAskerPaused,
   useAskPrimary,
-  useTeamAnswers,
   returnFocusToComposer,
   settledAnswer,
   type Asker,
@@ -100,7 +100,7 @@ export function QuestionCard({
   typedPast?: boolean;
 }) {
   const dispatch = useStoreDispatch();
-  const origin = useInboxOrigin(message), primary = useAskPrimary(asker?.color), paused = useAskerPaused(threadId, asker), team = useTeamAnswers();
+  const origin = useInboxOrigin(message), primary = useAskPrimary(asker?.color), paused = useAskerPaused(threadId, asker), team = useTeamShell();
   const card = message.card;
   const questions = useMemo(() => (card ? cardQuestions(card) : []), [card]);
   const [drafts, setDrafts] = useState<Record<number, Draft>>({});

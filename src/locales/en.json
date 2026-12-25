@@ -9394,6 +9394,8 @@
   "liveConnection.help": "Still unable to connect. Check your connection, sign-in, and any ad or tracker blocker for this site, then retry.",
   "liveConnection.retry": "Try again",
   "liveConnection.offline": "You're offline. New replies show up once you're back online.",
+  "liveConnection.offlineBrief": "You're offline.",
+  "liveConnection.helpBrief": "Still can't connect.",
   "team.ownHelperHeader": "Own helper · other members can't see it",
   "teamSide.label": "Whose chats to show",
   "teamSide.me": "Just me",

@@ -8412,5 +8412,7 @@
   "chat.providerSafety.about": "Sobre los controles de seguridad del proveedor",
   "palette.bots": "Bots",
   "palette.messages": "Mensajes",
-  "voice.microphone.lost": "El micrófono que elegiste se desconectó, así que la llamada no te oye. Vuelve a conectarlo o elige otro micrófono en Ajustes y empieza la llamada de nuevo."
+  "voice.microphone.lost": "El micrófono que elegiste se desconectó, así que la llamada no te oye. Vuelve a conectarlo o elige otro micrófono en Ajustes y empieza la llamada de nuevo.",
+  "liveConnection.offlineBrief": "No tienes conexión.",
+  "liveConnection.helpBrief": "Todavía no hay conexión."
 }

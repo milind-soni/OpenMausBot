@@ -8622,6 +8622,8 @@
   "liveConnection.help": "まだ接続できません。接続状況、サインイン、このサイトに対する広告ブロッカーやトラッカーブロッカーを確認してから、もう一度お試しください。",
   "liveConnection.retry": "もう一度試す",
   "liveConnection.offline": "オフラインです。オンラインに戻ると、新しい返信が表示されます。",
+  "liveConnection.offlineBrief": "オフラインです。",
+  "liveConnection.helpBrief": "まだ接続できません。",
   "team.ownHelperHeader": "自分専用のアシスタント · ほかのメンバーには見えません",
   "teamSide.label": "表示するチャット",
   "teamSide.me": "自分のみ",
