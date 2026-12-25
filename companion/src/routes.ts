@@ -210,7 +210,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // MCP servers: list, test, switch and sign in to them, and add one reached by URL. The harness answers a paired
   // device with each server's name, switch, sign-in state and address origin, never a command, arguments, headers
   // or an address's path, and refuses it a server that runs a program on the host and any Vault key.
-  // Import, edit and removal stay on the host.
+  // Removal, sign-out and edits by URL are open too (phone-parity F8): the harness refuses a paired device an edit that
+  // would carry a saved header, client secret or Vault pointer to a new address. Import stays on the host.
   { method: "GET", path: /^\/api\/mcp\/servers$/ },
   { method: "POST", path: /^\/api\/mcp\/servers$/ },
   { method: "PATCH", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}$/ },
@@ -218,6 +219,32 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "DELETE", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/sign-in$/ },
   { method: "GET", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/sign-in\/[0-9a-f-]{36}$/ },
   { method: "POST", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/sign-in\/[0-9a-f-]{36}$/ },
+  { method: "PUT", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}$/ },
+  { method: "DELETE", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}$/ },
+  { method: "POST", path: /^\/api\/mcp\/servers\/[a-z][a-z0-9_-]{0,31}\/sign-out$/ },
+  // Built-in app connections with a password (phone-parity F8; review in password-connections-security.md). Each takes
+  // the person's own new secret and sends it only to the host they typed (a mailbox) or to a fixed one (iCloud CalDAV,
+  // api.telegram.org, Google); no answer carries a secret back. Changing a saved mailbox's outgoing server, which can
+  // reuse its saved password at a new host, and checking a Postiz key against an address the phone names stay on the host.
+  { method: "GET", path: /^\/api\/email$/ },
+  { method: "POST", path: /^\/api\/email\/accounts$/ },
+  { method: "DELETE", path: /^\/api\/email\/accounts\/[^/]{3,960}$/ },
+  { method: "POST", path: /^\/api\/email\/accounts\/[^/]{3,960}\/test$/ },
+  { method: "GET", path: /^\/api\/icloud-calendar$/ },
+  { method: "POST", path: /^\/api\/icloud-calendar$/ },
+  { method: "DELETE", path: /^\/api\/icloud-calendar$/ },
+  { method: "GET", path: /^\/api\/telegram$/ },
+  { method: "POST", path: /^\/api\/telegram$/ },
+  { method: "DELETE", path: /^\/api\/telegram$/ },
+  { method: "GET", path: /^\/api\/mcp\/google$/ },
+  { method: "PUT", path: /^\/api\/mcp\/google$/ },
+  { method: "DELETE", path: /^\/api\/mcp\/google$/ },
+  { method: "POST", path: /^\/api\/mcp\/google\/check$/ },
+  { method: "GET", path: /^\/api\/x\/status$/ },
+  // Postiz: its status, a check of the saved key at the saved address, and disconnecting. The key itself is a phone key.
+  { method: "GET", path: /^\/api\/postiz$/ },
+  { method: "DELETE", path: /^\/api\/postiz$/ },
+  { method: "POST", path: /^\/api\/postiz\/check$/ },
   // A bot's skills: switch one, remove one, import from a GitHub or skills.sh link (they land off), or write a command.
   // The harness refuses a folder upload from a paired device; reading a skill's text stays on the host.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/skills$/ },

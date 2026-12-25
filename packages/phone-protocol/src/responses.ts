@@ -37,6 +37,8 @@ export interface CompanionEndpointsSnapshot {
    * versions: a phone then offers only what the markers above open. */
   capabilities?: {
     botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1;
+    /** Built-in app connections (mailboxes, iCloud Calendar, Telegram, Google with your own app, X and Postiz keys) and MCP server edit, removal and sign-out. */
+    connections?: 1;
     configPaths?: readonly string[]; keyKinds?: readonly string[]; botFields?: readonly string[];
   };
 }

@@ -42,6 +42,15 @@ function pairedDeviceList<T extends object>(body: T): T | { servers: unknown[] }
 }
 
 const PAIRED_DEVICE_COMMAND = "Add a server that runs a program on your computer itself.";
+const PAIRED_DEVICE_NEW_URL = "A new address needs its headers and client secret typed again.";
+
+/** Every header and client secret the server will send came typed in this body, none a saved value or a Vault pointer. */
+function typedAgain(fields: Record<string, unknown>, server: { headers?: Record<string, string>; oauth?: { clientSecret?: string } }): boolean {
+  const typed = (value: unknown, saved: string) => typeof value === "string" && value === saved && !value.startsWith("vault:");
+  const headers = (fields.headers ?? {}) as Record<string, unknown>;
+  const oauth = (fields.oauth ?? {}) as Record<string, unknown>;
+  return Object.entries(server.headers ?? {}).every(([key, value]) => typed(headers[key], value)) && (server.oauth?.clientSecret === undefined || typed(oauth.clientSecret, server.oauth.clientSecret));
+}
 
 /** The Vault items a server arriving in a move may read its `vault:<id>` keys from.
  * Security: only where whoever may change servers owns every Vault item; on a Team Cloud or a hosted workspace an admin
@@ -269,6 +278,8 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       const parsed = parseMcpServerMutation(name, fields, existing.server);
       if (!parsed.ok) return json(res, 400, { error: parsed.error });
       if (pairedDevice && !(isRemoteMcpServer(existing.server) && isRemoteMcpServer(parsed.server))) return json(res, 403, { error: PAIRED_DEVICE_COMMAND });
+      // Security: a kept header, client secret or Vault pointer would follow a phone's new URL to a host it chose.
+      if (pairedDevice && isRemoteMcpServer(existing.server) && isRemoteMcpServer(parsed.server) && parsed.server.url !== existing.server.url && !typedAgain(fields, parsed.server)) return json(res, 403, { error: PAIRED_DEVICE_NEW_URL });
       return answer(res, json, config.replace(name, parsed.server, vaultKeys(body)), list);
     }
     return PASS;
