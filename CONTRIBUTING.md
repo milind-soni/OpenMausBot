@@ -290,15 +290,20 @@ how chat routine proposals failed in the field hours after 0.1.38 shipped (#544)
 ## Adding a language
 
 The renderer's strings live in JSON catalogs under `src/locales/`. English
-(`src/locales/en.json`) is the source of truth (typing still flows from it). A
-language is one file plus a one-line registration, exactly like a provider
-driver:
+(`src/locales/en.json`) is the source of truth (typing still flows from it).
+Adding a language is a catalog file, one registration and its word lists:
 
 1. Copy `src/locales/en.json` to `src/locales/<code>.json`. Filenames use a
    lowercase BCP-47 tag (`de.json`, `pt-br.json`). Translate the values; keys
    you leave out fall back to English, so partial community packs are fine.
 2. Register it in `src/locales/index.ts`.
-3. Run `pnpm i18n:check`, then select the language in **Settings → General**.
+3. Add the language's word lists: `FINAL_ACTIONS` and `SECRET_FIELDS` in
+   `server/saved-steps/screen-words.ts` for the words saved steps look for on
+   another app's screen, and a `WORDS` entry in `electron/lending-words.mjs`
+   copied from the pack's `lending.activity.*` and `lending.action.*` values.
+4. Run `pnpm i18n:check`, `pnpm vitest run src/locales/` and
+   `node --test electron/lend-automatically.node-test.mjs`, then select the
+   language in **Settings → General**.
 
 An authenticated local Claude CLI can produce a first draft; it never runs in
 CI and its output still needs human review:
