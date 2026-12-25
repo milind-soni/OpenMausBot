@@ -15215,5 +15215,6 @@
   "team.manage.saveRenameAria": "Save name for {name}",
   "team.manage.cancelRenameAria": "Cancel renaming {name}",
   "team.manage.duplicateName": "A department with that name already exists.",
-  "team.manage.nameLength": "Department name must be 1 to 60 characters."
+  "team.manage.nameLength": "Department name must be 1 to 60 characters.",
+  "team.manage.computersLoadFailed": "Could not check assigned computers. Try again before removing empty departments."
 }

@@ -131,7 +131,6 @@ describe("ManageDepartmentsDialog", () => {
     await settle();
     expect(document.querySelector("[data-manage-departments-status]")?.textContent).toBe("Sorted departments A-Z.");
 
-    // Failure surfaces inline error inside dialog
     fixture.api.mockImplementation(async (path: string) => {
       if (path === "/api/sidebar-sections/order") throw new Error("server down");
       return { sections: ["Zeta", "Alpha", "Middle"] };
@@ -156,7 +155,6 @@ describe("ManageDepartmentsDialog", () => {
     const input = document.querySelector<HTMLInputElement>("[data-manage-department-rename-input]")!;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
 
-    // Duplicate name rejected locally
     flushSync(() => {
       setter.call(input, "Beta");
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -164,14 +162,12 @@ describe("ManageDepartmentsDialog", () => {
     flushSync(() => document.querySelector<HTMLButtonElement>("[data-manage-department-rename-save]")!.click());
     expect(document.querySelector("[data-manage-departments-error]")?.textContent).toBe("A department with that name already exists.");
 
-    // Escape cancels inline edit and keeps focus inside dialog so a second Escape closes cleanly
     flushSync(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     await settle();
     expect(document.querySelector("[data-manage-department-rename-input]")).toBeNull();
     expect(dialogEl.contains(document.activeElement)).toBe(true);
     expect(onClose).not.toHaveBeenCalled();
 
-    // Commit rename and verify computerSections follows the new name
     flushSync(() => document.querySelector<HTMLButtonElement>('[data-manage-department-rename="ComputerDept"]')!.click());
     const input2 = document.querySelector<HTMLInputElement>("[data-manage-department-rename-input]")!;
     flushSync(() => {
@@ -215,14 +211,12 @@ describe("ManageDepartmentsDialog", () => {
     expect(preview.textContent).toContain("EmptyOne");
     expect(preview.textContent).toContain("EmptyTwo");
 
-    // Cancel keeps focus inside dialog
     const dialogEl = document.querySelector<HTMLElement>("[data-manage-departments-dialog]")!;
     flushSync(() => document.querySelector<HTMLButtonElement>("[data-manage-departments-prune-cancel]")!.click());
     await settle();
     expect(document.querySelector("[data-manage-departments-prune-preview]")).toBeNull();
     expect(dialogEl.contains(document.activeElement)).toBe(true);
 
-    // Re-open and confirm
     flushSync(() => document.querySelector<HTMLButtonElement>("[data-manage-departments-prune]")!.click());
     flushSync(() => document.querySelector<HTMLButtonElement>("[data-manage-departments-prune-confirm]")!.click());
     await settle();
@@ -230,16 +224,16 @@ describe("ManageDepartmentsDialog", () => {
     expect(fixture.api).toHaveBeenCalledWith("/api/sidebar-sections/empty", {
       method: "DELETE",
       body: JSON.stringify({ sections: ["EmptyTwo", "EmptyOne"] }),
+      timeoutMs: 10_000,
     });
     const status = document.querySelector("[data-manage-departments-status]")?.textContent ?? "";
     expect(status).toContain("Removed 1 empty department.");
     expect(status).toContain("EmptyTwo (Computer assigned)");
-    // Row EmptyTwo immediately reflects computer assignment after skip
     expect(document.querySelector<HTMLElement>('[data-manage-department-row="EmptyTwo"]')?.dataset.manageDepartmentEmpty).toBe("false");
     expect(dialogEl.contains(document.activeElement)).toBe(true);
   });
 
-  it("clears stale editing and confirmingPrune state when SSE updates sections externally", async () => {
+  it("clears stale editing and confirmingTargets state when SSE updates sections externally", async () => {
     fixture.state = { ...initialState, sections: ["Alpha", "EmptyOne"], bots: [bot("ada", { section: "Alpha" })], groups: [] };
     fixture.api.mockResolvedValue({ computers: [] });
     render();
@@ -250,15 +244,114 @@ describe("ManageDepartmentsDialog", () => {
     expect(document.querySelector("[data-manage-departments-prune-preview]")).not.toBeNull();
     expect(document.querySelector("[data-manage-department-rename-input]")).not.toBeNull();
 
-    // External SSE removes EmptyOne
     fixture.state = { ...fixture.state, sections: ["Alpha"] };
     render();
     await settle();
     expect(document.querySelector("[data-manage-departments-prune-preview]")).toBeNull();
     expect(document.querySelector("[data-manage-department-rename-input]")).toBeNull();
-    // Pressing Escape now closes the dialog directly instead of being swallowed by stale state
     const dialogEl = document.querySelector<HTMLElement>("[data-manage-departments-dialog]")!;
     flushSync(() => dialogEl.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("freezes previewed prune targets so newly appearing SSE empty departments are not silently deleted", async () => {
+    fixture.state = { ...initialState, sections: ["Alpha", "EmptyOne"], bots: [bot("ada", { section: "Alpha" })], groups: [] };
+    fixture.api.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/team-computers") return { computers: [] };
+      if (path === "/api/sidebar-sections/empty" && init?.method === "DELETE") {
+        const body = JSON.parse(String(init.body)) as { sections: string[] };
+        return { removed: body.sections, skipped: [], sections: ["Alpha", "ArrivedLater"] };
+      }
+      return {};
+    });
+    render();
+    await settle();
+
+    flushSync(() => document.querySelector<HTMLButtonElement>("[data-manage-departments-prune]")!.click());
+    expect(document.querySelector("[data-manage-departments-prune-preview]")?.textContent).toContain("EmptyOne");
+
+    fixture.state = { ...fixture.state, sections: ["Alpha", "EmptyOne", "ArrivedLater"] };
+    render();
+    await settle();
+    const preview = document.querySelector("[data-manage-departments-prune-preview]")!;
+    expect(preview.textContent).toContain("EmptyOne");
+    expect(preview.textContent).not.toContain("ArrivedLater");
+
+    flushSync(() => document.querySelector<HTMLButtonElement>("[data-manage-departments-prune-confirm]")!.click());
+    await settle();
+
+    expect(fixture.api).toHaveBeenCalledWith("/api/sidebar-sections/empty", {
+      method: "DELETE",
+      body: JSON.stringify({ sections: ["EmptyOne"] }),
+      timeoutMs: 10_000,
+    });
+  });
+
+  it("blocks bulk prune while /api/team-computers is loading or failed and recovers on retry", async () => {
+    fixture.state = { ...initialState, sections: ["ComputerDept", "EmptyOne"], bots: [], groups: [] };
+    let rejectFirst!: (error: Error) => void;
+    let calls = 0;
+    fixture.api.mockImplementation((path: string) => {
+      if (path !== "/api/team-computers") return Promise.resolve({});
+      calls += 1;
+      if (calls === 1) return new Promise((_, reject) => { rejectFirst = reject; });
+      return Promise.resolve({ computers: [{ id: "c1", section: "ComputerDept" }] });
+    });
+    render();
+
+    expect(document.querySelector<HTMLButtonElement>("[data-manage-departments-prune]")!.disabled).toBe(true);
+
+    rejectFirst(new Error("network down"));
+    await settle();
+    expect(document.querySelector<HTMLButtonElement>("[data-manage-departments-prune]")!.disabled).toBe(true);
+    expect(document.querySelector("[data-manage-departments-computers-error]")?.textContent).toContain("Could not check assigned computers");
+
+    flushSync(() => document.querySelector<HTMLButtonElement>("[data-manage-departments-computers-retry]")!.click());
+    await settle();
+    expect(document.querySelector("[data-manage-departments-computers-error]")).toBeNull();
+    expect(document.querySelector<HTMLButtonElement>("[data-manage-departments-prune]")!.disabled).toBe(false);
+    expect(document.querySelector<HTMLElement>('[data-manage-department-row="ComputerDept"]')?.dataset.manageDepartmentEmpty).toBe("false");
+  });
+
+  it("chunks bulk prune requests over 200 targets and refreshes sections on timeout or failure", async () => {
+    const many = Array.from({ length: 205 }, (_, i) => `Empty${i + 1}`);
+    fixture.state = { ...initialState, sections: ["Keep", ...many], bots: [bot("ada", { section: "Keep" })], groups: [] };
+    const batches: number[] = [];
+    fixture.api.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/team-computers") return { computers: [] };
+      if (path === "/api/sidebar-sections/empty" && init?.method === "DELETE") {
+        const body = JSON.parse(String(init.body)) as { sections: string[] };
+        batches.push(body.sections.length);
+        return { removed: body.sections, skipped: [], sections: ["Keep"] };
+      }
+      return {};
+    });
+    render();
+    await settle();
+
+    flushSync(() => document.querySelector<HTMLButtonElement>("[data-manage-departments-prune]")!.click());
+    flushSync(() => document.querySelector<HTMLButtonElement>("[data-manage-departments-prune-confirm]")!.click());
+    await settle();
+
+    expect(batches).toEqual([200, 5]);
+    expect(document.querySelector("[data-manage-departments-status]")?.textContent).toBe("Removed 205 empty departments.");
+
+    fixture.state = { ...initialState, sections: ["Keep", "Empty1"], bots: [bot("ada", { section: "Keep" })], groups: [] };
+    fixture.api.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/team-computers") return { computers: [] };
+      if (path === "/api/sidebar-sections/empty" && init?.method === "DELETE") throw new Error("Timed out");
+      if (path === "/api/sidebar-sections") return { sections: ["Keep"] };
+      return {};
+    });
+    render();
+    await settle();
+
+    flushSync(() => document.querySelector<HTMLButtonElement>("[data-manage-departments-prune]")!.click());
+    flushSync(() => document.querySelector<HTMLButtonElement>("[data-manage-departments-prune-confirm]")!.click());
+    await settle();
+
+    expect(document.querySelector("[data-manage-departments-error]")?.textContent).toBe("Timed out");
+    expect(fixture.api).toHaveBeenCalledWith("/api/sidebar-sections", { timeoutMs: 10_000 });
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "sections", sections: ["Keep"] });
   });
 });

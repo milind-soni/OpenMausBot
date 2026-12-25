@@ -176,6 +176,9 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
     if (path === "/api/sidebar-sections/empty" && method === "DELETE") {
       const parsed = deleteEmptySectionsBodySchema.safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "sections must be a list of department names" });
+      if (store.botsUnreadable || store.groupsUnreadable) {
+        return json(res, 503, { error: "Bots or group chats could not be read; cannot safely remove empty departments" });
+      }
       const targetSet = parsed.data.sections ? new Set(parsed.data.sections) : null;
       const computerSections = new Set(teamComputers.list().flatMap((entry) => entry.section ? [entry.section] : []));
       const removed: string[] = [];
@@ -200,7 +203,12 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
             skipped.push({ section, reason: "has-rooms" });
             continue;
           }
-          const error = store.changeEmptySection(section, null);
+          let error: string | undefined;
+          try {
+            error = store.changeEmptySection(section, null);
+          } catch (cause) {
+            error = cause instanceof Error ? cause.message : String(cause);
+          }
           if (error) {
             skipped.push({ section, reason: "error", error });
             continue;

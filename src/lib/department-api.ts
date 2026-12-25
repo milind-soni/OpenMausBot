@@ -46,11 +46,31 @@ export interface DeleteEmptyDepartmentsResult {
   sections: string[];
 }
 
+const DELETE_EMPTY_BATCH_SIZE = 200;
+
 export async function deleteEmptyDepartments(sections?: readonly string[]): Promise<DeleteEmptyDepartmentsResult> {
-  return api("/api/sidebar-sections/empty", {
-    method: "DELETE",
-    ...(sections ? { body: JSON.stringify({ sections }) } : {}),
-  });
+  if (!sections || sections.length <= DELETE_EMPTY_BATCH_SIZE) {
+    return api("/api/sidebar-sections/empty", {
+      method: "DELETE",
+      ...(sections ? { body: JSON.stringify({ sections }) } : {}),
+      timeoutMs: 10_000,
+    });
+  }
+  const removed: string[] = [];
+  const skipped: DeleteEmptyDepartmentsResult["skipped"] = [];
+  let latestSections: string[] = [];
+  for (let offset = 0; offset < sections.length; offset += DELETE_EMPTY_BATCH_SIZE) {
+    const chunk = sections.slice(offset, offset + DELETE_EMPTY_BATCH_SIZE);
+    const part = await api<DeleteEmptyDepartmentsResult>("/api/sidebar-sections/empty", {
+      method: "DELETE",
+      body: JSON.stringify({ sections: chunk }),
+      timeoutMs: 10_000,
+    });
+    removed.push(...part.removed);
+    skipped.push(...part.skipped);
+    latestSections = part.sections;
+  }
+  return { removed, skipped, sections: latestSections };
 }
 
 export async function ensureDefaultGroup(

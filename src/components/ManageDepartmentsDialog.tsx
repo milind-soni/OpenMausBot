@@ -38,11 +38,10 @@ function skippedLabel(entry: { reason: SkippedDepartmentReason; error?: string }
   return entry.error || t("team.manage.inUse");
 }
 
-/** Bulk department management: inspect counts, reorder or sort A-Z, rename inline, and remove empty departments. */
 export function ManageDepartmentsDialog({ onClose, onRenamed, extraBotsBySection }: {
   onClose: () => void;
   onRenamed?: (from: string, to: string) => void;
-  /** Bots from another place arranged into this server's departments under One List: counted as active and kept. */
+  /** Other-place bots arranged into this server's departments under One List (kept outside this server's store). */
   extraBotsBySection?: ReadonlyMap<string, number>;
 }) {
   const dispatch = useStoreDispatch();
@@ -51,18 +50,23 @@ export function ManageDepartmentsDialog({ onClose, onRenamed, extraBotsBySection
   const isAdmin = ownerOrAdmin !== false;
   const dialog = useRef<HTMLDivElement>(null);
   const id = useId();
+  const mountedRef = useRef(true);
 
   const [computerSections, setComputerSections] = useState<Set<string>>(() => new Set());
+  const [computersState, setComputersState] = useState<"loading" | "ready" | "error">(() => (ownerOrAdmin === false ? "ready" : "loading"));
+  const [computersNonce, setComputersNonce] = useState(0);
   const [editing, setEditing] = useState<{ from: string; draft: string } | null>(null);
-  const [confirmingPrune, setConfirmingPrune] = useState(false);
+  const [confirmingTargets, setConfirmingTargets] = useState<string[] | null>(null);
   const [busy, setBusy] = useState<"order" | "rename" | "prune" | null>(null);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
 
+  useEffect(() => () => { mountedRef.current = false; }, []);
+
   const editingRef = useRef(editing);
   editingRef.current = editing;
-  const confirmingRef = useRef(confirmingPrune);
-  confirmingRef.current = confirmingPrune;
+  const confirmingRef = useRef(confirmingTargets);
+  confirmingRef.current = confirmingTargets;
   const busyRef = useRef(busy);
   busyRef.current = busy;
 
@@ -84,7 +88,7 @@ export function ManageDepartmentsDialog({ onClose, onRenamed, extraBotsBySection
   }, [focusInside]);
 
   const closePrunePreview = useCallback(() => {
-    setConfirmingPrune(false);
+    setConfirmingTargets(null);
     focusInside("[data-manage-departments-prune]");
   }, [focusInside]);
 
@@ -96,21 +100,36 @@ export function ManageDepartmentsDialog({ onClose, onRenamed, extraBotsBySection
   });
 
   useEffect(() => {
-    if (ownerOrAdmin !== true) return;
+    if (ownerOrAdmin === false) {
+      setComputersState("ready");
+      return;
+    }
+    if (ownerOrAdmin !== true) {
+      setComputersState("loading");
+      return;
+    }
     let alive = true;
-    void api<{ computers?: Array<{ section?: string | null }> }>("/api/team-computers")
+    setComputersState("loading");
+    void api<{ computers?: Array<{ section?: string | null }> }>("/api/team-computers", { timeoutMs: 10_000 })
       .then((res) => {
-        if (!alive || !Array.isArray(res?.computers)) return;
+        if (!alive) return;
+        if (!Array.isArray(res?.computers)) {
+          setComputersState("error");
+          return;
+        }
         const assigned = new Set<string>();
         for (const computer of res.computers) {
           const section = computer?.section?.trim();
           if (section) assigned.add(section);
         }
         setComputerSections(assigned);
+        setComputersState("ready");
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (alive) setComputersState("error");
+      });
     return () => { alive = false; };
-  }, [ownerOrAdmin]);
+  }, [ownerOrAdmin, computersNonce]);
 
   const departments = state.sections ?? [];
   const rows = useMemo<DepartmentRowInfo[]>(() => departments.map((name) => {
@@ -152,11 +171,21 @@ export function ManageDepartmentsDialog({ onClose, onRenamed, extraBotsBySection
   }, [departments, editing, focusInside]);
 
   useEffect(() => {
-    if (confirmingPrune && emptyDepartments.length === 0) {
-      setConfirmingPrune(false);
+    if (!confirmingTargets) return;
+    if (computersState !== "ready") {
+      setConfirmingTargets(null);
       focusInside();
+      return;
     }
-  }, [confirmingPrune, emptyDepartments.length, focusInside]);
+    const liveEmpty = new Set(emptyDepartments);
+    const remaining = confirmingTargets.filter((name) => liveEmpty.has(name));
+    if (remaining.length === 0) {
+      setConfirmingTargets(null);
+      focusInside();
+    } else if (remaining.length !== confirmingTargets.length) {
+      setConfirmingTargets(remaining);
+    }
+  }, [confirmingTargets, computersState, emptyDepartments, focusInside]);
 
   const subtitle = (() => {
     if (departments.length === 0) return t("team.manage.emptyList");
@@ -235,8 +264,8 @@ export function ManageDepartmentsDialog({ onClose, onRenamed, extraBotsBySection
   };
 
   const runPruneEmpty = async () => {
-    if (!isAdmin || busyRef.current || emptyDepartments.length === 0) return;
-    const targets = [...emptyDepartments];
+    const targets = confirmingRef.current;
+    if (!isAdmin || busyRef.current || computersState !== "ready" || !targets?.length) return;
     busyRef.current = "prune";
     setBusy("prune");
     setError("");
@@ -244,11 +273,12 @@ export function ManageDepartmentsDialog({ onClose, onRenamed, extraBotsBySection
     try {
       const result = await deleteEmptyDepartments(targets);
       dispatch({ type: "sections", sections: result.sections });
+      if (!mountedRef.current) return;
       const computerSkips = result.skipped.filter((entry) => entry.reason === "has-computer").map((entry) => entry.section);
       if (computerSkips.length > 0) {
         setComputerSections((prev) => new Set([...prev, ...computerSkips]));
       }
-      setConfirmingPrune(false);
+      setConfirmingTargets(null);
       focusInside("[data-manage-departments-prune]");
       const removedCount = result.removed.length;
       const base = removedCount === 0
@@ -264,10 +294,14 @@ export function ManageDepartmentsDialog({ onClose, onRenamed, extraBotsBySection
         setStatus(base);
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (mountedRef.current) setError(cause instanceof Error ? cause.message : String(cause));
+      const refreshed = await api<{ sections?: unknown }>("/api/sidebar-sections", { timeoutMs: 10_000 })
+        .then((res) => (Array.isArray(res?.sections) ? res.sections.filter((name): name is string => typeof name === "string") : null))
+        .catch(() => null);
+      if (refreshed) dispatch({ type: "sections", sections: refreshed });
     } finally {
       busyRef.current = null;
-      setBusy(null);
+      if (mountedRef.current) setBusy(null);
     }
   };
 
@@ -341,12 +375,15 @@ export function ManageDepartmentsDialog({ onClose, onRenamed, extraBotsBySection
               <button
                 type="button"
                 data-manage-departments-prune
-                aria-expanded={confirmingPrune}
-                disabled={!isAdmin || busy !== null}
-                onClick={() => { setConfirmingPrune((open) => !open); setError(""); }}
+                aria-expanded={confirmingTargets !== null}
+                disabled={!isAdmin || busy !== null || computersState !== "ready"}
+                onClick={() => {
+                  setConfirmingTargets((current) => (current ? null : [...emptyDepartments]));
+                  setError("");
+                }}
                 className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-danger/35 bg-danger/10 px-3 py-1 text-[12px] font-medium text-danger transition-colors hover:bg-danger/15 disabled:opacity-40"
               >
-                <Trash2 size={13} aria-hidden="true" />
+                {computersState === "loading" ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Trash2 size={13} aria-hidden="true" />}
                 <span>
                   {emptyDepartments.length === 1
                     ? t("team.manage.removeEmptyOne")
@@ -361,30 +398,49 @@ export function ManageDepartmentsDialog({ onClose, onRenamed, extraBotsBySection
           </div>
         )}
 
-        {confirmingPrune && emptyDepartments.length > 0 && (
+        {computersState === "error" && (
+          <div
+            role="alert"
+            data-manage-departments-computers-error
+            className="mx-5 mt-3 flex shrink-0 items-center justify-between gap-3 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger"
+          >
+            <span>{t("team.manage.computersLoadFailed")}</span>
+            <button
+              type="button"
+              data-manage-departments-computers-retry
+              disabled={busy !== null}
+              onClick={() => setComputersNonce((count) => count + 1)}
+              className="shrink-0 rounded-md border border-danger/40 px-2.5 py-1 text-[12px] font-medium text-danger hover:bg-danger/15 disabled:opacity-40"
+            >
+              {t("common.tryAgain")}
+            </button>
+          </div>
+        )}
+
+        {confirmingTargets && confirmingTargets.length > 0 && (
           <div
             role="region"
-            aria-label={emptyDepartments.length === 1 ? t("team.manage.confirmTitleOne") : t("team.manage.confirmTitleMany", { count: emptyDepartments.length })}
+            aria-label={confirmingTargets.length === 1 ? t("team.manage.confirmTitleOne") : t("team.manage.confirmTitleMany", { count: confirmingTargets.length })}
             data-manage-departments-prune-preview
             className="mx-5 mt-3 max-h-[45vh] shrink-0 overflow-y-auto rounded-xl border border-danger/35 bg-inset p-3.5"
           >
             <p className="text-[13px] font-semibold text-ink">
-              {emptyDepartments.length === 1
+              {confirmingTargets.length === 1
                 ? t("team.manage.confirmTitleOne")
-                : t("team.manage.confirmTitleMany", { count: emptyDepartments.length })}
+                : t("team.manage.confirmTitleMany", { count: confirmingTargets.length })}
             </p>
             <p className="mt-1 text-[12px] leading-relaxed text-ink-secondary">
               {t("team.manage.confirmBody")}
             </p>
             <div className="mt-2.5 flex flex-wrap gap-1.5">
-              {emptyDepartments.slice(0, PREVIEW_LIMIT).map((name) => (
+              {confirmingTargets.slice(0, PREVIEW_LIMIT).map((name) => (
                 <span key={name} className="max-w-full truncate rounded-md border border-hairline/60 bg-panel px-2 py-0.5 text-[12px] text-ink">
                   {name}
                 </span>
               ))}
-              {emptyDepartments.length > PREVIEW_LIMIT && (
+              {confirmingTargets.length > PREVIEW_LIMIT && (
                 <span className="rounded-md bg-raised px-2 py-0.5 text-[12px] text-ink-secondary">
-                  {t("team.manage.moreCount", { count: emptyDepartments.length - PREVIEW_LIMIT })}
+                  {t("team.manage.moreCount", { count: confirmingTargets.length - PREVIEW_LIMIT })}
                 </span>
               )}
             </div>
@@ -401,7 +457,7 @@ export function ManageDepartmentsDialog({ onClose, onRenamed, extraBotsBySection
               <button
                 type="button"
                 data-manage-departments-prune-confirm
-                disabled={!isAdmin || busy !== null}
+                disabled={!isAdmin || busy !== null || computersState !== "ready"}
                 onClick={() => void runPruneEmpty()}
                 className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-danger px-3.5 py-1 text-[12px] font-medium text-danger-ink hover:brightness-110 disabled:opacity-40"
               >
@@ -409,9 +465,9 @@ export function ManageDepartmentsDialog({ onClose, onRenamed, extraBotsBySection
                 <span>
                   {busy === "prune"
                     ? t("team.manage.removing")
-                    : emptyDepartments.length === 1
+                    : confirmingTargets.length === 1
                       ? t("team.manage.confirmActionOne")
-                      : t("team.manage.confirmActionMany", { count: emptyDepartments.length })}
+                      : t("team.manage.confirmActionMany", { count: confirmingTargets.length })}
                 </span>
               </button>
             </div>
