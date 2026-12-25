@@ -45,7 +45,7 @@ export class ThreadCache {
   private nextBudgetRetryAt = 0;
   private bytes = 0;
   /** Branches read for open cards of conversations that are not loaded: the least recently used first. */
-  private paths = new Map<string, { path: OpenCardPath; bytes: number }>();
+  private paths = new Map<string, OpenCardPath>();
   private pathBytes = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly busyThreadIds: () => ReadonlySet<string>;
@@ -113,22 +113,23 @@ export class ThreadCache {
     if (!kept) return undefined;
     this.paths.delete(threadId);
     this.paths.set(threadId, kept);
-    return kept.path;
+    return kept;
   }
 
-  /** Stays until the transcript is loaded, which every change to it does first, or deleted. False when it alone is more
-   * than all of them may hold: the others stay. */
-  keepPath(threadId: string, path: OpenCardPath): boolean {
+  /** What the kept branches may hold between them, so the most one may. */
+  get maxPathBytes(): number {
+    return this.maxBytes * KEPT_PATHS_SHARE;
+  }
+
+  /** Stays until the transcript is loaded, which every change to it does first, or deleted, or others need its room. */
+  keepPath(threadId: string, path: OpenCardPath): void {
     this.dropPath(threadId);
-    const bytes = approxBytes(path.rows);
-    if (bytes > this.maxBytes * KEPT_PATHS_SHARE) return false;
-    this.paths.set(threadId, { path, bytes });
-    this.pathBytes += bytes;
+    this.paths.set(threadId, path);
+    this.pathBytes += path.bytes;
     for (const oldest of this.paths.keys()) {
-      if (this.pathBytes <= this.maxBytes * KEPT_PATHS_SHARE) break;
+      if (this.pathBytes <= this.maxPathBytes) break;
       this.dropPath(oldest);
     }
-    return true;
   }
 
   private dropPath(threadId: string): void {

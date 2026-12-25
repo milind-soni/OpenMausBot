@@ -1,7 +1,7 @@
 import type { PathRow } from "../shared/person-wait.ts";
 import { cardsSinceSql, prepared, readStoredActiveLeaf } from "./message-db.ts";
 import type { Message } from "./store.ts";
-import type { ThreadCache } from "./thread-cache.ts";
+import { approxBytes, type ThreadCache } from "./thread-cache.ts";
 import { lastMessageId } from "./thread-history.ts";
 
 /** What judging an open card reads of a message, so a kept branch holds no tool output or pictures. */
@@ -10,21 +10,23 @@ export type JudgedRow = PathRow & Pick<Message, "automation">;
 const judged = ({ id, at, role, kind, text, card, secret, signIn, connector, from, inbox, peerAsk, relayed, via, automated, replyToId, turnSucceeded, digest, automation }: Message): JudgedRow =>
   ({ id, at, role, kind, text, card, secret, signIn, connector, from, inbox, peerAsk, relayed, via, automated, replyToId, turnSucceeded, digest, automation });
 
-/** The newest rows of a visible branch, oldest first; `whole` when they start at its first message. */
-export interface OpenCardPath { rows: readonly JudgedRow[]; whole: boolean }
+/** The newest rows of a visible branch, oldest first; `whole` when they start at its first message, `bytes` as approxBytes
+ * counts them. */
+export interface OpenCardPath { rows: readonly JudgedRow[]; whole: boolean; bytes: number }
 
 const FIRST_PAGE = 32;
 const LARGEST_PAGE = 512;
 const EARLIER_ROWS = "SELECT rowid, json FROM messages WHERE thread_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT ?";
 
 /** Null when following parents from newer rows to older ones cannot give the branch: a message stored before parents
- * were, a parent stored after its child, or one that is missing. */
-function readBackTo(threadId: string, messageIds: readonly string[]): OpenCardPath | null {
+ * were, a parent stored after its child, or one that is missing. Null too as soon as the rows pass `maxBytes`, so the
+ * whole transcript, read instead, repeats little of it. */
+function readBackTo(threadId: string, messageIds: readonly string[], maxBytes: number): OpenCardPath | null {
   let next: string | null | undefined = readStoredActiveLeaf(threadId) || lastMessageId(threadId);
   if (!next) return null;
   const sought = new Set(messageIds);
   const newestFirst: JudgedRow[] = [];
-  let before = Number.MAX_SAFE_INTEGER;
+  let before = Number.MAX_SAFE_INTEGER, bytes = 0;
   for (let limit = FIRST_PAGE; next && sought.size; limit = Math.min(limit * 2, LARGEST_PAGE)) {
     const page = prepared(EARLIER_ROWS).all(threadId, before, limit) as Array<{ rowid: number; json: string }>;
     if (!page.length) return null;
@@ -32,14 +34,17 @@ function readBackTo(threadId: string, messageIds: readonly string[]): OpenCardPa
       const message = JSON.parse(json) as Message;
       if (message.parentId === undefined) return null;
       if (message.id !== next) continue;
-      newestFirst.push(judged(message));
+      const row = judged(message);
+      bytes += approxBytes(row);
+      if (bytes > maxBytes) return null;
+      newestFirst.push(row);
       sought.delete(message.id);
       next = message.parentId;
       if (!next || !sought.size) break;
     }
     before = page.at(-1)!.rowid;
   }
-  return { rows: newestFirst.reverse(), whole: !next };
+  return { rows: newestFirst.reverse(), whole: !next, bytes };
 }
 
 function holdsAll(rows: readonly JudgedRow[], messageIds: readonly string[]): boolean {
@@ -55,8 +60,9 @@ export function openCardPath(threads: ThreadCache, threadId: string, messageIds:
   if (!messageIds.length) return [];
   const kept = threads.keptPath(threadId);
   if (kept && (kept.whole || holdsAll(kept.rows, messageIds))) return kept.rows;
-  const path = readBackTo(threadId, messageIds);
-  return path && threads.keepPath(threadId, path) ? path.rows : null;
+  const path = readBackTo(threadId, messageIds, threads.maxPathBytes);
+  if (path) threads.keepPath(threadId, path);
+  return path && path.rows;
 }
 
 /** The rows threadsWithCardsSince finds its conversations by, a settled secret, sign-in or connector card included. */

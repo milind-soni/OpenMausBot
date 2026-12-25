@@ -111,27 +111,30 @@ describe("reading a conversation back to its open cards", () => {
 
   it("keeps no more than its share of the transcripts' memory", () => {
     const cache = new ThreadCache(() => new Set(), 160_000);
-    const path = (id: string) => ({ whole: true, rows: [{ id, at: 1, role: "user" as const, kind: "text" as const, text: "x".repeat(4_000) }] });
+    const path = (id: string) => ({ whole: true, rows: [{ id, at: 1, role: "user" as const, kind: "text" as const, text: "x" }], bytes: 4_000 });
     for (const id of ["a", "b"]) cache.keepPath(id, path(id));
     expect(cache.keptPath("a")).toBeDefined();
     cache.keepPath("c", path("c"));
     expect(["a", "b", "c"].filter((id) => cache.keptPath(id))).toEqual(["a", "c"]);
-    const large = { whole: true, rows: [{ id: "d", at: 1, role: "user" as const, kind: "text" as const, text: "x".repeat(12_000) }] };
-    expect(cache.keepPath("d", large)).toBe(false);
-    expect(["a", "b", "c", "d"].filter((id) => cache.keptPath(id))).toEqual(["a", "c"]);
   });
 
-  it("reads a branch too large to keep once, as the whole conversation", () => {
-    const { threadId, cardId } = chat(open(), 60, 40);
+  it("gives up on a branch too large to keep within a page and keeps the whole conversation loaded instead", () => {
+    const { threadId, cardId } = chat(open(), 3_000, 2_900);
+    const { threadId: small, cardId: smallCard } = chat(open(), 60, 5);
     const store = open();
     const loads = vi.spyOn(ThreadCache.prototype, "load");
-    vi.spyOn(ThreadCache.prototype, "keepPath").mockReturnValue(false);
-    expect(store.activePathBackTo(threadId, [cardId]).at(-1)!.id).toBe(`${threadId}-59`);
-    expect(loads).toHaveBeenCalledTimes(1);
+    vi.spyOn(ThreadCache.prototype, "maxPathBytes", "get").mockReturnValue(5_000);
+    store.activePathBackTo(small, [smallCard]);
     const parsed = countRows();
+    expect(store.activePathBackTo(threadId, [cardId]).at(-1)!.id).toBe(`${threadId}-2999`);
+    expect(loads).toHaveBeenCalledTimes(1);
+    const afterFirst = parsed();
+    expect(afterFirst).toBeGreaterThanOrEqual(3_000);
+    expect(afterFirst).toBeLessThan(3_200);
+    store.activePathBackTo(small, [smallCard]);
     store.activePathBackTo(threadId, [cardId]);
     expect(loads).toHaveBeenCalledTimes(1);
-    expect(parsed()).toBe(0);
+    expect(parsed()).toBe(afterFirst);
   });
 });
 
