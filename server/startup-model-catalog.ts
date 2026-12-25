@@ -48,7 +48,7 @@ function variantList(value: unknown): Array<{ id: string; label: string }> | und
       ? [{ id: variant.id, label: variant.label }]
       : [];
   });
-  return variants.length ? variants : undefined;
+  return variants.length || (Array.isArray(value) && value.length === 0) ? variants : undefined;
 }
 
 function catalogFrom(value: unknown): ModelCatalog | null {
@@ -121,6 +121,11 @@ export function carryModelReadMarks(from: ModelCatalog, to: ModelCatalog): void 
 export function carryUnconfirmedModelCatalog(from: ModelCatalog, to: ModelCatalog): ModelCatalog {
   if (unconfirmed.has(from)) unconfirmed.add(to);
   return to;
+}
+
+/** Whether this exact catalog object was marked as not yet read from its engine. */
+export function isUnconfirmedModelCatalog(catalog: ModelCatalog): boolean {
+  return unconfirmed.has(catalog);
 }
 
 export interface StartupModelCacheEntry {
