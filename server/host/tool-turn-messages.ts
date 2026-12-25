@@ -77,7 +77,7 @@ const HIDDEN_MEMBERS = "[automation members hidden]";
 
 function activityInput(name: string, input: string, previous?: string): string {
   if (previous === HIDDEN_MEMBERS) return HIDDEN_MEMBERS;
-  if (!isGenericToolName(name) && !/^(?:mcp__agents__|agents_)?(?:(?:create_|manage_)?trigger|use_tool)$/.test(name)) return input;
+  if (!isGenericToolName(name) && !/^(?:mcp__agents__|agents__?)?(?:(?:create_|manage_)?trigger|use_tool)$/.test(name)) return input;
   return /\b(?:bot_ids|botIds)\b/.test(input) ? HIDDEN_MEMBERS : input;
 }
 

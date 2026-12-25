@@ -331,45 +331,41 @@ function normalizedOperation(
   const members = proposalMembers(ownerBotId).safeParse("botIds" in validated ? validated.botIds : undefined);
   if (!members.success) throw new RoutineRequestError(schemaIssue(members.error, "Invalid routine members"));
   const botIds = members.data;
-  if (validated.action === "create" && validated.routine.script && (botIds?.length ?? 0) > 1) throw new RoutineRequestError(userError("serverError.routine.script").error);
+  const target = validated.forBot ? { forBot: validated.forBot } : {};
   if (validated.action === "create") {
-    const operation: Extract<RoutineRequestOperation, { action: "create" }> = {
-      action: "create",
-      routine: normalizeDefinition(botIds && botIds.length > 1 && validated.routine.sameConversation === undefined
-        ? { ...validated.routine, sameConversation: false } : validated.routine, now, ownEngine),
+    const group = botIds && botIds.length > 1;
+    if (group && validated.routine.script) throw new RoutineRequestError(userError("serverError.routine.script").error);
+    if (group && validated.routine.sameConversation) throw new RoutineRequestError(userError("serverError.routine.severalBots").error);
+    return {
+      action: "create", ...target,
+      routine: normalizeDefinition(group ? { ...validated.routine, sameConversation: false } : validated.routine, now, ownEngine),
       ...(botIds ? { botIds } : {}),
     };
-    if (validated.forBot) operation.forBot = validated.forBot;
-    return operation;
   }
   const id = routineId(validated.routineId);
   // Ownership and every run's permissions stay with the named bot.
   const current = ownedRoutine(manager, id, ownerBotId);
   if (!current) throw new RoutineRequestError("That routine does not exist", 404);
+  const existing = { routineId: id, expectedUpdatedAt: current.updatedAt, ...target };
   if (validated.action === "update") {
     const changes = withoutSavedScript(normalizeChanges(validated.changes, now, ownEngine, current.script, current.schedule.type === "event"), current.script);
     const script = changes.script === undefined ? current.script : changes.script;
-    if (script && (botIds ?? current.botIds ?? []).length > 1) throw new RoutineRequestError(userError("serverError.routine.script").error);
+    if ((botIds ?? current.botIds ?? []).length > 1) {
+      if (script) throw new RoutineRequestError(userError("serverError.routine.script").error);
+      if (changes.sameConversation) throw new RoutineRequestError(userError("serverError.routine.severalBots").error);
+      if (current.sameConversation) changes.sameConversation = false;
+    }
     const refusal = instructionsUpdateRefusal(current.prompt, changes.instructions);
     if (refusal) throw new RoutineRequestError(refusal, 409);
     return {
-      action: "update",
-      routineId: id,
-      expectedUpdatedAt: current.updatedAt,
-      changes,
+      action: "update", ...existing, changes,
       ...(botIds ? { botIds } : {}),
-      ...(validated.forBot ? { forBot: validated.forBot } : {}),
     };
   }
   if (validated.action === "resume" && current.schedule.type !== "event" && current.schedule.type !== "limit_reset" && nextOccurrence(current.schedule, now) === null) {
     throw new RoutineRequestError(noFutureResumeMessage(current.schedule), 409);
   }
-  return {
-    action: validated.action,
-    routineId: id,
-    expectedUpdatedAt: current.updatedAt,
-    ...(validated.forBot ? { forBot: validated.forBot } : {}),
-  };
+  return { action: validated.action, ...existing };
 }
 
 function schedulePatch(

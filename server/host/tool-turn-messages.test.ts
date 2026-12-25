@@ -137,7 +137,7 @@ function activityFixture() {
   return { host, rows, push, turnMessages };
 }
 
-it.each(["trigger", "mcp__agents__trigger", "agents_trigger", "mcp__agents__use_tool", "tool"])(
+it.each(["trigger", "mcp__agents__trigger", "agents_trigger", "agents__create_trigger", "agents__use_tool", "mcp__agents__use_tool", "tool"])(
   "keeps schedule members out of %s activity even after a display title change",
   (title) => {
     const { host, rows, push } = activityFixture();

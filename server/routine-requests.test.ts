@@ -2053,7 +2053,7 @@ describe("cross-bot routine targeting", () => {
   ])("persists membership from $before to $after with the previous members for Undo", async ({ before, after }) => {
     const { routines, service, store, reload } = targetedHarness(() => null);
     const group = routines.create({
-      botId: "bot-a", botIds: before, sameConversation: false, name: "Group digest", prompt: "Summarize operations.",
+      botId: "bot-a", botIds: before, name: "Group digest", prompt: "Summarize operations.",
       schedule: { type: "daily", time: "09:00", weekdays: [1] },
     });
     const chat = { botId: "bot-a", threadId: "thread-a" };
@@ -2062,6 +2062,7 @@ describe("cross-bot routine targeting", () => {
     });
     const restarted = reload();
     expect(restarted.listRoutines()[0]?.botIds ?? ["bot-a"]).toEqual(after);
+    expect(restarted.listRoutines()[0]?.sameConversation).toBeFalsy();
     expect(restarted.routineRequestReceipt(requestId)?.previousBotIds).toEqual(before);
     let allowed = false;
     const resumed = new RoutineRequestService({ routines: restarted, store, validateTarget: () => allowed ? null : "Access revoked" });
@@ -2070,7 +2071,20 @@ describe("cross-bot routine targeting", () => {
     allowed = true;
     expect(resumed.undo({ ...chat, requestId })).toMatchObject({ state: "undone" });
     expect(restarted.listRoutines()[0]?.botIds ?? ["bot-a"]).toEqual(before);
+    expect(Boolean(restarted.listRoutines()[0]?.sameConversation)).toBe(before.length === 1);
     expect(restarted.routineRequestReceipt(requestId)).toBeNull();
+  });
+
+  it("rejects explicit shared conversations for groups before saving a card", async () => {
+    const { routines, service, store } = targetedHarness(() => null);
+    const chat = { botId: "bot-a", threadId: "thread-a" };
+    const proposal = createProposal({ sameConversation: true });
+    const { id } = routines.create({ botId: "bot-a", name: "Digest", prompt: "Summarize operations.", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+    await expect(service.submit({ ...chat, proposal: { ...proposal, botIds: ["bot-b"] } })).rejects.toThrow();
+    await expect(service.submit({ ...chat, proposal: {
+      action: "update", routineId: id, changes: { sameConversation: true }, botIds: ["bot-b"],
+    } })).rejects.toThrow();
+    expect(store.messagesFor(chat.threadId)).toHaveLength(0);
   });
 
   it("keeps a schedule expanded to a group when the original create card is undone", async () => {
