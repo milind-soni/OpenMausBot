@@ -13,7 +13,7 @@ import {
   type Message,
 } from "@/state/store";
 import { sameFields, sameItems, useStoreDispatch, useStoreSelector } from "@/state/store-select";
-import { useStoreRef } from "@/state/store-ref"; import { localSystemVoiceActive } from "@/lib/local-voice";
+import { useStoreRef } from "@/state/store-ref"; import { useLeftOutThreads } from "@/state/use-left-out-threads"; import { localSystemVoiceActive } from "@/lib/local-voice";
 import { RoomTextMessage } from "./RoomTextMessage";
 import { BotAvatar } from "./Avatar";
 import { ScreenFrame } from "./ScreenFrame";
@@ -157,6 +157,7 @@ export const Transcript = memo(function Transcript({
   const showToolCalls = showToolCallsEnabled(config);
   const canReact = useCanReact(group.threadId); const teammatePeers = useTeammates().peers;
   const memberOf = (id?: string) => members.find((b) => b.id === id), speakingNow = roomThreadSpeakerId(group, group.threadId);
+  useLeftOutThreads(saved.map((message) => message.routineRun?.executionThreadId && message.from ? { botId: message.from.botId, threadId: message.routineRun.executionThreadId } : undefined));
   const messages = useLiveTranscriptLayout(group.threadId, saved, transcript, useMemo(() => roomLiveSpeaker(members, speakingNow), [members, speakingNow]));
   const folds = useMemo(() => roomTurnFolds(messages), [messages, locale]);
   const items = useMemo(() => groupActivityRuns(messages.filter(message =>

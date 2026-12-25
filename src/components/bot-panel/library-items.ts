@@ -1,6 +1,8 @@
 import type { BotLibrary } from "../../../shared/bot-library";
 import { t } from "@/lib/i18n";
 import { visibleMessages, type Bot, type Message } from "@/state/store";
+import { leavesRunsOut } from "@/state/held-runs";
+import { mayBeLeftOut } from "@/state/left-out-runs";
 import { fileIdentity, linkedFiles, splitMessageAttachments, type GalleryFile } from "../AttachmentGallery";
 import { recentChangedFiles, sharedFileReferences } from "../ComputerFilesPane";
 
@@ -75,10 +77,11 @@ export function knownThreads(bot: Pick<Bot, "threadId" | "tasks">): Set<string> 
 
 /** Everything the bot made in all of its conversations, newest first: the server's list across them, with the open
  * conversation's loaded messages over it, since they are newer than any answer (a page just unpublished there is gone at
- * once). Without the server's list, the open conversation's alone. */
+ * once). Without the server's list, the open conversation's alone. An automation's run the bot's own list left out made
+ * its items too. */
 export function allLibraryItems(bot: Bot, local: LibraryItems, remote: BotLibrary | null): LibraryItems {
   if (!remote) return local;
-  const known = knownThreads(bot), loaded = new Set(bot.messages.map((message) => message.id));
+  const threads = knownThreads(bot), known = { has: (threadId: string) => threads.has(threadId) || mayBeLeftOut(bot, threadId) }, loaded = new Set(bot.messages.map((message) => message.id));
   const keep = (item: Made) => known.has(item.threadId) && !(item.threadId === bot.threadId && loaded.has(item.messageId));
   const shared = newestOnce([...local.shared, ...sharedFiles(remote.files.filter(keep))], (item) => fileKey(item.file));
   const listed = new Set(shared.map((item) => fileIdentity(item.file.path)));
@@ -98,9 +101,9 @@ export function allLibraryItems(bot: Bot, local: LibraryItems, remote: BotLibrar
 }
 
 /** The quiet line naming the conversation an item came from, none while the bot has only one: its title, or with threads
- * hidden (Simple mode) "Main thread" for the one the bot opens to. */
-export function threadLabel(bot: Pick<Bot, "threadId" | "mainThreadId" | "tasks">, threadId: string, threadsShown: boolean): string | undefined {
-  if (knownThreads(bot).size < 2) return undefined;
+ * hidden (Simple mode) "Main thread" for the one the bot opens to. None either for a run until it is loaded. */
+export function threadLabel(bot: Pick<Bot, "id" | "threadId" | "mainThreadId" | "tasks" | "threadCounts">, threadId: string, threadsShown: boolean): string | undefined {
+  if ((knownThreads(bot).size < 2 && !leavesRunsOut(bot)) || mayBeLeftOut(bot, threadId)) return undefined;
   if (!threadsShown && threadId === bot.mainThreadId) return t("sidebar.bot.simple.mainThread");
   return bot.tasks?.find((task) => task.threadId === threadId)?.title || t("task.newShort");
 }
