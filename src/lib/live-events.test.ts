@@ -219,6 +219,18 @@ describe("live events supervisor", () => {
     }
   });
 
+  it("hands back an event id inside a merged replay exactly as it came", () => {
+    const test = harness();
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true, retryMinMs: 100 }, test.platform);
+    try {
+      test.sources[0].open();
+      test.sources[0].message({ kind: "message" }, "run00000:4:90:88");
+      test.sources[0].error();
+      vi.advanceTimersByTime(100);
+      expect(new URL(test.sources[1].url, "http://x").searchParams.get("since")).toBe("run00000:4:90:88");
+    } finally { stop(); }
+  });
+
   it("a page that missed the Cloud's sleeping frame asks the desktop before reconnecting by itself, and stays asleep when told so", async () => {
     const test = harness({ now: 1_000 });
     let asleep = true;

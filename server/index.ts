@@ -14075,7 +14075,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const since = streamCursor(req.headers["last-event-id"]) ?? streamCursor(url.searchParams.get("since") ?? undefined);
         const missed = since !== null && botFrames.resumable(since.seq, threadFramesFor(client))
           && !(viewer.kind === "member" && audienceChangedAt > 0 && since.seq <= audienceChangedAt)
-          ? replayBuffer.resume(since, lastSeq, url.searchParams.get("replay") === "merged", (frame) => streamJson(client, frame)) : null;
+          ? replayBuffer.resume(since, lastSeq, url.searchParams.get("replay") === "merged" && threadFramesFor(client), (frame) => streamJson(client, frame)) : null;
         if (!client.send("hello", JSON.stringify({ kind: "hello", cursor: `${STREAM_ID}:${lastSeq}`, resumed: missed !== null } satisfies ServerFrame))) return;
         for (const { kind, json, at } of missed ?? []) if (!client.send(kind, json, streamCursorText(STREAM_ID, at))) return;
         sseClients.add(client);

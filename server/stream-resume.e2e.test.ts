@@ -11,7 +11,7 @@ const texts = (frames: any[]) => {
   return by;
 };
 
-it.each([["merged replays", "&replay=merged"], ["plain cursors", ""]])("gives a stream cut after every replayed frame each word once: %s", async (_name, query) => {
+it.each([["a client that asks for merged replays", "&replay=merged"], ["an older client", ""]])("gives a stream cut after every replayed frame each word once: %s", async (_name, query) => {
   const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_STREAM_CADENCE: "2:20" });
   const { url } = fixture.info;
   const connect = async (since: string) => {
@@ -54,6 +54,7 @@ it.each([["merged replays", "&replay=merged"], ["plain cursors", ""]])("gives a 
     expect(texts(got)).toEqual(texts(live));
     const deltas = (frames: any[]) => frames.filter((frame) => frame.event?.type === "content.delta").length;
     if (query) expect(deltas(got)).toBeLessThan(deltas(live));
+    else expect(got).toEqual(live.filter((frame) => frame.seq !== undefined));
   } finally {
     await fixture.close();
   }

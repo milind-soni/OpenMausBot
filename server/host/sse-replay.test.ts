@@ -127,19 +127,16 @@ describe("resuming a stream", () => {
 
   it("carries the last merged frame's event id, time and number", () => {
     const frames = replies(3, ["a"]);
-    const [only, ...rest] = filled(frames).resume({ seq: 0 }, 3, false, sent)!;
+    const [only, ...rest] = filled(frames).resume({ seq: 0 }, 3, true, sent)!;
     expect(rest).toEqual([]);
     expect(JSON.parse(only!.json)).toEqual({ ...JSON.parse(frames[2]!.json!), event: { ...JSON.parse(frames[2]!.json!).event, delta: "1 2 3 " } });
   });
 
-  it("gives a stream that did not ask for merged replays only plain cursors, each saying exactly what it has", () => {
-    const frames = [...replies(6, ["a"]), ...replies(6, ["a", "b"], 7), ...replies(6, ["b"], 13)];
-    const missed = filled(frames).resume({ seq: 0 }, 18, false, sent)!;
-    expect(missed.map(({ at }) => at)).toEqual([7, 8, 9, 10, 11, 18].map((seq) => ({ seq })));
-    for (const [index, { json, at }] of missed.entries()) {
-      expect(JSON.parse(json).seq).toBe(at.seq);
-      expect(texts(missed.slice(0, index + 1))).toEqual(whole(frames.slice(0, at.seq)));
-    }
+  it("gives a stream that is not merged every frame as it was, under its own number, and no more than a short gap", () => {
+    const frames = replies(REPLAY_SHORT_GAP + 1, ["a", "b"]), buffer = filled(frames), last = frames.length;
+    expect(buffer.resume({ seq: 1 }, last, false, sent)).toEqual(frames.slice(1).map(({ kind, json, seq }) => ({ kind, json, at: { seq } })));
+    expect(buffer.resume({ seq: 0 }, last, false, sent)).toBeNull();
+    expect(buffer.resume({ seq: last - 9, run: { end: last, upTo: last - 1 } }, last, false, sent)).toBeNull();
   });
 
   it("merges nothing across another frame, another kind of words, another field, or a frame only some streams get", () => {
@@ -156,10 +153,8 @@ describe("resuming a stream", () => {
     ];
     for (const [name, middle] of split) {
       const frames = [delta(1, "a", "1 "), middle, delta(3, "a", "3 ")];
-      for (const interleaved of [false, true]) {
-        const missed = filled(frames).resume({ seq: 0 }, 3, interleaved, sent)!;
-        expect(missed.map(({ json }) => json), name).toEqual(frames.map(({ json }) => json));
-      }
+      const missed = filled(frames).resume({ seq: 0 }, 3, true, sent)!;
+      expect(missed.map(({ json }) => json), name).toEqual(frames.map(({ json }) => json));
     }
   });
 
@@ -214,18 +209,18 @@ class Reader {
   cursor: StreamCursor = { seq: 0 };
   connects = 0;
 
-  private readonly interleaved: boolean;
+  private readonly merged: boolean;
   private readonly cursorOf: (json: string, at: StreamCursor) => StreamCursor;
 
-  constructor(interleaved: boolean, cursorOf: (json: string, at: StreamCursor) => StreamCursor = (_json, at) => at) {
-    this.interleaved = interleaved;
+  constructor(merged: boolean, cursorOf: (json: string, at: StreamCursor) => StreamCursor = (_json, at) => at) {
+    this.merged = merged;
     this.cursorOf = cursorOf;
   }
 
   /** One connection cut after `frames` of its replay; whether it got it all. */
   connect(buffer: ReplayBuffer, lastSeq: number, frames: number): boolean {
     this.connects += 1;
-    const missed = buffer.resume(this.cursor, lastSeq, this.interleaved, sent)!;
+    const missed = buffer.resume(this.cursor, lastSeq, this.merged, sent)!;
     expect(missed).not.toBeNull();
     for (const { json, at } of missed.slice(0, frames)) {
       this.got.push({ json });
@@ -249,9 +244,9 @@ describe("a stream cut in the middle of its replay", () => {
     });
   };
   const readers = {
-    "resuming from the event id, merged replays": () => new Reader(true),
-    "resuming from the event id": () => new Reader(false),
-    "building its cursor from the frame's own number": () => new Reader(false, (json) => ({ seq: JSON.parse(json).seq })),
+    "a merged stream": () => new Reader(true),
+    "any other stream": () => new Reader(false),
+    "any other stream, building its cursor from the frame's own number": () => new Reader(false, (json) => ({ seq: JSON.parse(json).seq })),
   };
 
   it.each(Object.entries(readers))("ends with exactly the full text, cut once at each boundary: %s", (_name, reader) => {

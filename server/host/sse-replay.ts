@@ -24,7 +24,7 @@ export interface ReplaySend {
 export const REPLAY_MAX_FRAMES = 10_000;
 /** A bot frame carries every task the bot has, so a few hundred of them can hold hundreds of megabytes. */
 export const REPLAY_MAX_CHARS = 8_000_000;
-/** A gap this short is always replayed. */
+/** A gap this short is replayed to any stream, whatever its size. */
 export const REPLAY_SHORT_GAP = 500;
 /** A longer gap is replayed only up to this size: past it, a new snapshot is the smaller download for most accounts. */
 export const REPLAY_LONG_GAP_MAX_BYTES = 512 * 1024;
@@ -53,11 +53,12 @@ function textDelta(frame: ReplayFrame): TextDelta | null {
   return event?.type === "content.delta" ? event : null;
 }
 
-const DELTA_OWN_FIELDS = new Set(["eventId", "createdAt", "delta"]);
+const isDeltasOwn = (field: string) => field === "eventId" || field === "createdAt" || field === "delta";
 function continues(before: TextDelta, next: TextDelta): boolean {
   const a = before as unknown as Record<string, unknown>, b = next as unknown as Record<string, unknown>;
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((key) => DELTA_OWN_FIELDS.has(key) || (key in b && a[key] === b[key]));
+  for (const field in a) if (!isDeltasOwn(field) && a[field] !== b[field]) return false;
+  for (const field in b) if (!(field in a)) return false;
+  return true;
 }
 
 interface MergedText {
@@ -73,10 +74,14 @@ function mergedFrame({ last, event, delta }: MergedText): ReplayFrame {
   return { ...last, payload, json, clientJson: json };
 }
 
-/** The frames after `from`, with each run of text deltas merged into one frame per text. `interleaved` merges the texts
- * of several conversations written at once; the frames of such a run carry a cursor that names the run, so a stream cut
- * between any two of them resumes with exactly the rest. Without it a run is one text, and every cursor a plain number. */
-function* mergedAfter(frames: Iterable<ReplayFrame>, from: StreamCursor, interleaved: boolean): Generator<{ frame: ReplayFrame; at: StreamCursor }> {
+function* eachAfter(frames: Iterable<ReplayFrame>, from: StreamCursor): Generator<{ frame: ReplayFrame; at: StreamCursor }> {
+  for (const frame of frames) if (frame.seq > from.seq) yield { frame, at: { seq: frame.seq } };
+}
+
+/** The frames after `from`, with each run of text deltas merged into one frame per text. The frames of a run that holds
+ * several texts, written at once, carry a cursor that names the run, so a stream cut between any two of them resumes
+ * with exactly the rest. */
+function* mergedAfter(frames: Iterable<ReplayFrame>, from: StreamCursor): Generator<{ frame: ReplayFrame; at: StreamCursor }> {
   let texts: MergedText[] = [];
   let openText = new Map<string, MergedText>();
   let runStart = from.seq;
@@ -96,13 +101,11 @@ function* mergedAfter(frames: Iterable<ReplayFrame>, from: StreamCursor, interle
 
   for (const frame of frames) {
     if (frame.seq <= from.seq) continue;
-    const resumedRun = from.run !== undefined && frame.seq <= from.run.end;
-    if (from.run && !resumedRun && previous <= from.run.end) yield* endRun();
+    if (from.run && previous <= from.run.end && frame.seq > from.run.end) yield* endRun();
     const event = textDelta(frame);
     if (event) {
       const open = openText.get(event.threadId);
       const continued = open && continues(open.event, event) ? open : undefined;
-      if (!continued && !interleaved && !resumedRun) yield* endRun();
       if (!texts.length) runStart = previous;
       runEnd = frame.seq;
       if (continued) {
@@ -160,14 +163,15 @@ export class ReplayBuffer {
   }
 
   /** What a stream that stopped at `from` is sent to catch up; null when it has to load everything again. `jsonFor` is
-   * what that stream gets of a frame, null for nothing. `interleaved`: the stream hands cursors back as it got them, so
-   * they may name a place inside a run of several texts. */
-  resume(from: StreamCursor, lastSeq: number, interleaved: boolean, jsonFor: (frame: ReplayFrame) => string | null): ReplaySend[] | null {
+   * what that stream gets of a frame, null for nothing. Only a `merged` stream gets merged texts and catches up over a
+   * long gap: it must hand its cursor back as it came, and may see every conversation. */
+  resume(from: StreamCursor, lastSeq: number, merged: boolean, jsonFor: (frame: ReplayFrame) => string | null): ReplaySend[] | null {
     if ((from.run?.end ?? from.seq) > lastSeq || !this.covers(from.seq, lastSeq)) return null;
     const short = lastSeq - from.seq <= REPLAY_SHORT_GAP;
+    if (!merged && (!short || from.run)) return null;
     const sends: ReplaySend[] = [];
     let bytes = 0;
-    for (const { frame, at } of mergedAfter(this, from, interleaved)) {
+    for (const { frame, at } of (merged ? mergedAfter : eachAfter)(this, from)) {
       const json = jsonFor(frame);
       if (json === null) continue;
       bytes += Buffer.byteLength(json);

@@ -121,9 +121,9 @@ export interface BotsResponse<Message = WireMessage> {
   /** What this place's page does when the person's other place asks: `newBot`, it makes a new bot. */
   together?: { newBot: true };
   /** The live events cursor as this snapshot was read: `GET /api/events?since=` with it carries every change after the
-   * snapshot, or says `resumed: false` when it can't. Text deltas that followed each other are replayed as one, under
-   * the last one's `eventId`, `seq` and event id. With `replay=merged` that holds for replies written at the same time
-   * too, and the client must resume from the last event id exactly as it came, never from a `seq`. */
+   * snapshot, or says `resumed: false` when it can't. With `frames=thread&replay=merged` a client
+   * that sees every conversation can miss more before that happens. It gets a reply's missed text deltas as one, under
+   * the last one's `eventId`, and must resume from the last event id exactly as it came, never from a `seq`. */
   cursor?: string;
 }
 
