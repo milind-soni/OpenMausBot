@@ -81,7 +81,7 @@ it("removes a customer with a bot on hold, and none that it would leave half rem
   const f = fixture({ one: on(), two: held() });
   expect(await f.change("remove", { confirm: "north" })).toMatchObject({ status: 200, body: { failed: [], view: { customers: [] } } });
   expect(f.did()).toEqual(["one disable", "two disable"]);
-  for (const [other, error] of [[{ ...held(), detached: true }, "server_only"], [{ ...on(), executing: true }, "reconcile_before_disable"]] as const) {
+  for (const [other, error] of [[{ ...held(), detached: true }, "delete_bot_first"], [{ ...on(), executing: true }, "reconcile_before_disable"]] as const) {
     const kept = fixture({ one: on(), other });
     expect(await kept.change("remove", { confirm: "north" })).toMatchObject({ status: 409, body: { error } });
     expect(kept.did()).toEqual([]);

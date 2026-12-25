@@ -184,7 +184,7 @@ export function createCustomersRoutes(deps: CustomersRouteDeps): RouteHandler {
     } else if (input.action === "remove") {
       if (input.confirm !== input.customer) refuse(400, "confirm_mismatch");
       // Settled for all of them first, so a customer is never left half removed.
-      if (detached) refuse(409, "server_only");
+      if (detached) refuse(409, "delete_bot_first");
       if (bots.some(one => one.executing)) refuse(409, "reconcile_before_disable");
       const { client } = sdk(ctx);
       await each(bots, ({ bot }) => client.bots.disable(bot, input.customer));
