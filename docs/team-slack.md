@@ -55,8 +55,8 @@ A conversation started from Slack is named for it, in the language of the person
 on Friday?"* for a channel whose name the Admin sent (`slack.channelName`, optional), *"Slack channel: …"* without one,
 *"Slack DM: …"* for a direct message. It is an ordinary title: its person can rename it. In Advanced
 mode, or with the team layout off, it is listed under Just me or Team by the same answer as every conversation. The
-[team layout](team-cloud.md#the-team-layout) lists a direct message's conversation in the bot's menu; a channel's is not
-listed there, and opens from its link in Slack.
+[team layout](team-cloud.md#the-team-layout) lists it in the menu behind the bot's name, a channel's marked as shared;
+older ones are under *Conversations* in the bot's settings.
 
 A channel's conversation is also recorded as from Slack where its sharing is (`conversation-shares.json`, `from:
 "slack"`). It is never the chat its bot opens to: the bot's shared chat stays the shared chat, however often Slack

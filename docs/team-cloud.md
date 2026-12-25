@@ -22,8 +22,8 @@ The rest of this page is how the machine keeps people apart. In short, for an Ow
 - **Who used how much.** Team page → Spending shows the month's cost, the monthly limit and who used the most. Team
   admin → Usage shows usage and cost by person, bot and model, and the runs behind them. A private chat's usage counts
   toward its person's and the team's totals but names no conversation; a person's own MausBot shows as *Private bot*.
-- **What members may do.** Team page → Rules: whether members can make bots, share a bot with everyone and connect their
-  own apps. See [The three rules](#the-three-rules-for-members).
+- **What members may do.** Team page → What members can do: make bots, share a bot with everyone and connect their own
+  apps. See [The three rules](#the-three-rules-for-members).
 - **Which engines, models and apps may be used.** Team admin → Rules on the website: one set of limits for the whole
   team (AI engines, computers, MCP servers, connected apps), and role tiers that give named people, or everyone else,
   a narrower list of apps, engines and models. The team's limits hold for Owners and Admins too; only tiers never
@@ -45,12 +45,12 @@ The rest of this page is how the machine keeps people apart. In short, for an Ow
 - **Signing in.** Each person pairs from the app with a link the Admin signs for them; the machine shows the team's name
   wherever a server names itself. Owners and Admins get everything an admin session can do (Super admin and Admin in the
   app); a Member (User) uses each bot as far as it is shared with them (below, "Who can use a bot"), uses rooms and
-  makes routines and bots of their own (below, "A User's own bot"), connects apps for themselves only, and makes no
-  webhook. Owners and Admins also get **Invite people**: in the list's ＋ menu and on the Team page, or, with the team
-  layout off, under People in the sidebar, in its ＋ menu, under the team's name at the top of the account menu, and in
-  Settings → People while nobody but admins is on the team. Each opens the team's People page on the Cloud in their
-  browser, where they sign in if that browser hasn't yet. With Azure OpenAI chosen for Live calls, only an Owner or
-  Admin can start one: a Member is told so in plain words and never gets a call through another provider
+  makes routines, bots and group chats of their own (below, "A User's own bot"), connects apps for themselves only, and
+  makes no webhook. Owners and Admins also get **Invite people**: in the list's ＋ menu and on the Team page, or, with
+  the team layout off, under People in the sidebar, in its ＋ menu, under the team's name at the top of the account menu,
+  and in Settings → People while nobody but admins is on the team. Each opens the team's People page on the Cloud in
+  their browser, where they sign in if that browser hasn't yet. With Azure OpenAI chosen for Live calls, only an Owner
+  or Admin can start one: a Member is told so in plain words and never gets a call through another provider
   (`docs/verification/live-calls.md`).
 - **Conversations.** A bot's main chat is the team's: everyone who sees the bot reads and writes it. Teammates are
   in the @ list too, and whatever is addressed to one of them reaches their inbox (below, "One inbox per person"). "New conversation"
@@ -62,7 +62,7 @@ The rest of this page is how the machine keeps people apart. In short, for an Ow
   line, and a read reaches only their own streams. A private chat keeps its one mark. A notification everyone who sees
   a conversation gets (a "done", a mention) is one entry with each person's own read mark (`read_by` on the feed's
   row, never sent): reading it, Read all and opening its conversation mark it read for that person alone and tell only
-  their own apps (`notifications.read`). A mark made before marks were each person's stays read for everyone. A person's read marks go when they leave the team. The team layout writes *Shared chat* after the bot's name and nothing over a private chat with a bot others can use. In the earlier layout a bot's shared chats say who can read them, *"Shared · everyone in Acme can see"* or, on a bot shared via its department (`departmentShared` on everyone's copy of it), *"Shared · <Department> and admins can see"*, or on a bot set to Only people added (`onlyPeopleAdded`), *"Shared · only people added and admins can see"*. Every private chat says so in its header, *"Private · only you"*, and the first one on a
+  their own apps (`notifications.read`). A mark made before marks were each person's stays read for everyone. A person's read marks go when they leave the team. The team layout writes who else reads a conversation after the bot's name, *Shared chat*, *Shared* or *Shared with Ada*, and nothing over a private one. In the earlier layout a bot's shared chats say who can read them, *"Shared · everyone in Acme can see"* or, on a bot shared via its department (`departmentShared` on everyone's copy of it), *"Shared · <Department> and admins can see"*, or on a bot set to Only people added (`onlyPeopleAdded`), *"Shared · only people added and admins can see"*. Every private chat says so in its header, *"Private · only you"*, and the first one on a
   device also says it as a sentence: *"Your chats in Acme are private. Only you can see them: not other members, not
   Acme's admins."* The server marks such a conversation `private: true` on the wire (`WireTask.private`). When you leave
   the team (or are removed), your private chats and everything only yours there are deleted, never handed to an admin
@@ -742,27 +742,31 @@ rules, so switching loses nothing. [Just me and Team](#just-me-and-team) is the 
   new. *Search* and **＋** (*New bot*, *New group chat*) are at the top. Your name, which opens the account menu, and
   *Apps* are at the bottom.
 - **A bot opens your own conversation with it**, private to you, Admins included ([The audience
-  rule](#the-audience-rule)). Someone who can only view the bot reads its shared chat instead.
-- **The bot's name at the top is a menu**: your conversations with it, its *Shared chat*, *New conversation* and *Bot
-  settings* (*About* and the bot's name for someone who can't edit it). Right-click one of your conversations, or
-  press and hold it, to rename or delete it. A blue dot on the name means something new in another conversation with
-  that bot.
+  rule](#the-audience-rule)). While one that a colleague shared with you by name, or that you shared, has news, the row
+  says its name and opens it. Someone who can only view the bot reads its shared chat instead.
+- **The bot's name at the top is a menu**: up to five of your conversations with it, the three newest that others
+  shared, its *Shared chat*, *New conversation*, *Share conversation* and *Bot settings* (*About* and the bot's name for
+  someone who can't edit it). The rest are under *Conversations* in the bot's settings. Right-click one of your
+  conversations, or press and hold it, to rename or delete it. A blue dot on the name means something new in another
+  conversation that is yours, was shared with you by name, or is the shared chat.
 - **Share** is beside the name for people who can edit the bot. When nobody else was given the bot, your own
   conversation with it says *Private* there, with a lock. Both open the Share sheet: add people or departments, or
-  choose what *Everyone* gets, as *Can use* or *Can edit*. Each change is saved at once. People who asked to use the
-  bot are at the top. Your own MausBot says *Private* and can't be shared. See [Who can use a
-  bot](#who-can-use-a-bot).
+  choose what *Everyone* gets, as *Can use* or *Can edit*. Each change is saved at once. People who asked you to use the
+  bot are at the top. Your own MausBot says *Private* and can't be shared. See [Who can use a bot](#who-can-use-a-bot).
 - **New bot** asks for a face, a name and *How will you use it?* A *Personal assistant* is not shared with anyone;
-  Admins still see that it exists and can manage it. A *Teammate* can be used by everyone on the team. The bot then
-  asks you, in the chat, what it should do. Your first message that says so gives it a title, a description and
-  instructions, with *Undo* (`server/setup-mode.ts`).
+  Admins can still manage it. A *Teammate* can be used by everyone on the team. The bot then asks you, in the chat, what
+  it should do. Your first message that says so gives it a title, a description and instructions, with *Undo*
+  (`server/setup-mode.ts`).
 - **Bot settings** open at the right: the name, *Instructions*, *Memory*, *Model*, *Automations*, *Files*,
   *Conversations* and *More*, and for Admins *Apps*, *Computer* and *Approvals*. Someone who can use the bot but not
-  edit it finds what it remembers about them, the model, files and conversations. Asking a bot in chat to change
-  itself works only when everyone whose message it is answering can edit it.
+  edit it finds what it remembers about them, the model, files and conversations. Asking a bot in chat to change itself
+  works only when everyone whose message it is answering can edit it. An Admin pauses the bot, archives it or deletes it
+  under *More*. While it is paused its row says *Paused*, and a line stands where the composer was, with *Resume* for an
+  Admin ([pausing-bots.md](pausing-bots.md)).
 - **People and group chats.** Find a colleague with *Search* to write to them; only the two of you can read it in the
-  app. In a group chat a bot answers when it is called with @, unless an Admin changes *Who answers*. Replies to a
-  message open beside the chat. See [Direct messages and group chats](#direct-messages-and-group-chats).
+  app. In a group chat a bot answers when it is called with @, unless an Admin or whoever made the group changes *Who
+  answers*. Replies to a message open beside the chat. See [Direct messages and group
+  chats](#direct-messages-and-group-chats).
 - **Apps** has two lists: *Yours*, the accounts you sign in to for your own chats, and the team's, which its bots use
   for everyone. *Add* finds an app. An Admin is asked *Who signs in?*, *Each person* or *One account*; what a member
   adds is their own. A bot that needs an app shows a *Connect* button in the chat. See
@@ -782,13 +786,14 @@ owns and any they talk to. The **Team page** (account menu → *Team*) has every
 
 - *People*: each person's role or bots, and what they spent this month. Open one to give them a bot, write to them or
   hand their bots to somebody else.
-- *Bots*: every bot but each person's own MausBot, with its owner and who can use it, and *Pause all bots*.
-- *Rules*: the three below, and *Rules for every bot*, which every bot follows.
+- *Bots*: every bot but each person's own MausBot, with its owner and who can use it, then *Rules for every bot*, which
+  every bot follows, and *Pause all bots*.
+- *What members can do*: the three rules below.
 - *Spending*: about what the month cost, who used the most, and a monthly limit at which bots stop.
 - *History*: who changed what.
 
-Inviting, roles, removing a person, billing, and the team's Slack and Microsoft Teams are on the website; the page
-links to it.
+Inviting, roles, removing a person, billing, and the team's Slack and Microsoft Teams are on the website; *Invite
+people* and *More on the website* open it.
 
 ### The three rules for members
 
@@ -797,9 +802,9 @@ when somebody asks a bot to do it (`server/team-rules.ts`, `GET`/`PUT /api/team/
 
 | Rule | Off means a member |
 |---|---|
-| *Members can make bots* (`makeBots`) | can't make a bot |
-| *Members can share a bot with everyone* (`shareWithEveryone`) | can't share a bot with the whole team or a department; naming people still works |
-| *Members can connect their own apps* (`connectApps`) | can't add an app; signing in to one an Admin set to *Each person*, GitHub and Telegram still work |
+| *Make bots* (`makeBots`) | can't make a bot |
+| *Share a bot with everyone* (`shareWithEveryone`) | can't share a bot with the whole team or a department; naming people still works |
+| *Connect their own apps* (`connectApps`) | can't add an app; signing in to one an Admin set to *Each person*, GitHub and Telegram still work |
 
 ### Only in Advanced mode, or with the layout off
 
@@ -850,20 +855,17 @@ window's own chrome: a browser and a phone have none, one place has none, and th
 
 ## Sharing a conversation
 
-A private conversation is shared only by the person it is private to, from its menu (in the bot's settings, This
-conversation, which someone who can edit the bot finds under *More*; the header's ⋯ in Advanced; and its row in the
-sidebar with the team layout off): **Share with the team** or **Share with…** one teammate who can chat with that bot.
-A confirm step says who will read the whole conversation, everything already in it and its files included, and that it
-can't be made private again (`POST /api/bots/<bot>/tasks/<thread>/share { with: "team" | { email } }`, `GET` the same
-path for whom it can go to; `server/routes/conversation-share.ts`). Nobody else, an admin included, can share it: to
-them it is no such conversation.
+A private conversation is shared only by the person it is private to: with *Share conversation* in the menu behind the
+bot's name in the team layout, and elsewhere from the header's ⋯ or its row in the sidebar, **Share with the team** or
+**Share with…** one teammate who can chat with that bot. A confirm step says who will read the whole conversation,
+everything already in it and its files included, and that it can't be made private again (`POST
+/api/bots/<bot>/tasks/<thread>/share { with: "team" | { email } }`, `GET` the same path for whom it can go to;
+`server/routes/conversation-share.ts`). Nobody else, an admin included, can share it: to them it is no such
+conversation.
 
 - **With the team** it becomes the team's (audience `team`): listed for everyone who sees the bot (on the Team side
   where there is one), with the shared chat's label, its turns reading and writing the team's notes. Nobody gets an
   inbox line or a notification for it.
-- **Finding it in the team layout.** A bot's menu and *Conversations* there list a person's own conversations and the
-  bot's main shared chat, not one shared this way. Open it from its notification, or find it by its words with
-  *Search*.
 - **With one person** it gets an audience of its own, `member:<share key>`, the key made from the conversation and held by
   no session (`server/host/conversation-shares.ts`): its own memory layer, engine home and browser, so neither person's
   notes, About you or other chats reach it. Exactly its owner and that person read it, never an admin; both see it
@@ -1039,15 +1041,16 @@ allow, folders), where it runs, its department, whom it answers to or directs, c
   visibility change on a team sets the matching sharing.
 - **The owner.** Handing a bot on (`PUT /api/bots/<id>/reports-to`) keeps the previous owner at Can edit, as a document
   handed on does, and the new owner sees it.
-- **Where it is enforced** (`server/host/bot-access-gate.ts`, after the visibility gate): every member request naming
-  a bot, a conversation (by path, query or body), a room (needing the level on every bot in it), a routine or a run.
-  Reads need Can view, everything that writes Can chat, sharing Can edit; `PATCH /api/bots/<id>` takes each level's own
-  fields (`memberBotPatchViolation`), a routine needs Can edit unless its writer is changing it, a new room or routine
-  needs Can chat on what it names, and a card that changes the bot needs Can edit to answer (`cardAnswerRefusal`). A
-  message another app relays for a person (the guarded route's `onBehalfOf`) needs that person to be able to chat; one
-  that names nobody needs everyone to be able to. The live stream sends each person their own `yourAccess` with every
-  bot frame, withdraws a bot that stops being shown (`bot.deleted`, and their stream ends to start fresh) and sends one
-  that becomes shown whole.
+- **Where it is enforced** (`server/host/bot-access-gate.ts`, after the visibility gate): every member request naming a
+  bot, a conversation (by path, query or body), a room (needing the level on every bot in it), a routine or a run. Reads
+  need Can view, everything that writes Can chat, sharing Can edit; `PATCH /api/bots/<id>` takes each level's own fields
+  (`memberBotPatchViolation`), a routine needs Can edit unless its writer is changing it, a new room or routine needs
+  Can chat on what it names, and a card that changes the bot needs Can edit to answer (`cardAnswerRefusal`). Whoever
+  made a group chat may change its name, description, bots and who answers, or delete it, even while a bot in it is only
+  theirs to view; its instructions still need Can chat on every bot in it. A message another app relays for a person
+  (the guarded route's `onBehalfOf`) needs that person to be able to chat; one that names nobody needs everyone to be
+  able to. The live stream sends each person their own `yourAccess` with every bot frame, withdraws a bot that stops
+  being shown (`bot.deleted`, and their stream ends to start fresh) and sends one that becomes shown whole.
 - **The app.** In the team layout, *Share* beside the bot's name opens the Share sheet ([The team
   layout](#the-team-layout)), with *Can use* and *Can edit* for each person. The header and dialog described next, and
   Bot access below, are what Advanced mode and a team with the layout off show. The bot's Share button (the top right
@@ -1157,7 +1160,12 @@ team clears both sides of their direct conversations. An invitation back starts 
 Choose **New group chat** and enter a name to start a people-only group for the whole team.
 Expand **Add bots** while creating a group if it should include bots. In these new groups, use an
 @mention to ask a bot to reply. It can use the group conversation as context. Existing groups keep their reply rules.
-An Owner or Admin changes a group's bots and who answers in its settings.
+Whoever makes a group chat manages it, as an Owner or Admin can: its name, what it is for, the bots in it, who answers,
+and deleting it. They add only bots they can chat with, and nobody's own MausBot. Who made it is kept on the Cloud
+(`group-makers.json`), shown to nobody else, and forgotten when they leave the team; joining again does not bring it
+back. From then on only Owners and Admins can manage it; the same goes for groups made before this was recorded. The
+team's *Everyone* group and a department's own group stay the Admins' to manage. In a group with a recorded maker,
+starting a conversation gives no say over the group: only its maker or an Admin renames it or changes its instructions.
 
 The rest of this section is the earlier layout's. Choose **+ → Browse team bots** to search by name, description or
 department. **Private chat** opens your own conversation with the bot. **Shared chat** opens the conversation visible

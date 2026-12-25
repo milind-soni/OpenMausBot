@@ -30,7 +30,8 @@ is skipped.
 pnpm exec vitest run scripts/testing/new-bot-audience.e2e.test.ts scripts/testing/team-own-chat.e2e.test.ts \
   server/cloud-team-bot-greeting.e2e.test.ts server/cloud-team-member-rules.e2e.test.ts \
   server/cloud-team-new-chat-private.e2e.test.ts server/cloud-team-bot-access.e2e.test.ts \
-  server/cloud-team-inbox.e2e.test.ts server/cloud-team-connections.e2e.test.ts
+  server/cloud-team-inbox.e2e.test.ts server/cloud-team-connections.e2e.test.ts \
+  server/cloud-team-own-servers.e2e.test.ts server/cloud-team-group-maker.e2e.test.ts
 ```
 
 | Test | What it holds |
@@ -43,6 +44,8 @@ pnpm exec vitest run scripts/testing/new-bot-audience.e2e.test.ts scripts/testin
 | `cloud-team-bot-access` | what each level may do, and asking to chat |
 | `cloud-team-inbox` | what reaches a person, and that one answer settles it |
 | `cloud-team-connections` | whose account an app uses: the team's or each person's |
+| `cloud-team-own-servers` | the same for an MCP server somebody signs in to |
+| `cloud-team-group-maker` | what the person who made a group chat may change, and that nobody else but an Admin can |
 
 For a change to the server, `pnpm exec vitest run server/cloud-team-` runs every Team Cloud test. It is slow.
 
@@ -95,7 +98,7 @@ answer with the synthetic Claude CLI's fixed words, so this shows the screens, n
    appears on her page. Take her out: it leaves her list.
 4. **Private.** Make a *Personal assistant* as Rui. The control says *Private*. Olive's Team page lists it; Olive's
    and Marta's lists don't.
-5. **The bot's name.** Start two more conversations. Both are in the menu; right-click renames and deletes them. *Bot
+5. **The bot's name.** Start two more conversations. Both are in the menu; right-click renames and deletes them. *Share conversation* there shares the one on screen, with one person or everybody who can use the bot. *Bot
    settings* shows Rui no *Apps*, *Computer* or *Approvals*, and shows them to Ada.
 6. **Rules.** As Olive turn off each rule on the Team page. Marta's *New bot*, the *Everyone* row in Rui's Share sheet
    and *Add* on Marta's Apps page follow. Olive keeps all three.
