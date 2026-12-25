@@ -48,6 +48,8 @@ export interface ChromeLinkHostDeps {
   typingSession(turn: { threadId: string; generation: string }): string | undefined;
   /** On a Cloud home: the computer that session lends from, if any. */
   typingComputer(session: string): string | null;
+  /** This server's own pages, which its bots never use in the person's Chrome. */
+  ownPage?(url: string): boolean;
   /** A bot's turn stopped by a download in a tab of the person's Chrome: stop it and tell the person. */
   downloadStopped(bot: BotRecord, threadId: string): void;
   changed(): void;
@@ -144,7 +146,7 @@ export function createChromeLinkHost(deps: ChromeLinkHostDeps) {
   }
 
   const links = new ExtensionLinks({
-    placeVersion: deps.placeVersion, environmentId: deps.environmentId, local: place.desktop, live: (sessionId) => deps.sessions.isLive(sessionId), mayStay: linkHolds,
+    placeVersion: deps.placeVersion, environmentId: deps.environmentId, local: place.desktop, live: (sessionId) => deps.sessions.isLive(sessionId), mayStay: linkHolds, ownPage: deps.ownPage,
     onDownload: downloadStarted, changed: deps.changed,
   });
   /** Security: fill_login sends saved secrets in clear to the linked Chrome, which its person fully controls, so only a person

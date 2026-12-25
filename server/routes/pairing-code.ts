@@ -7,6 +7,7 @@ import { phonePairingLink } from "../../shared/pairing-link.ts";
 import { json, readBody } from "../harness/http.ts";
 import { pairingLinkBase } from "../pairing-base.ts";
 import { pairingRequest } from "../pairing-request.ts";
+import { mayMakeKeys } from "../platform/app-admin.ts";
 import type { PhoneRelay } from "../phone-relay.ts";
 import { requestOrigin, type RequestAuth } from "../request-auth.ts";
 import { formatPairingCode, type SessionRegistry } from "../sessions.ts";
@@ -30,7 +31,7 @@ export async function createPairingCode(req: IncomingMessage, res: ServerRespons
   if ("error" in requested) return json(res, 400, requested);
   let opened: ReturnType<SessionRegistry["openPairing"]>;
   try {
-    opened = deps.sessions.openPairing(requested.installation && !requested.renewal ? { ...requested, restore: true } : requested);
+    opened = deps.sessions.openPairing({ ...requested, ...(requested.installation && !requested.renewal ? { restore: true as const } : {}), madeOnServer: mayMakeKeys(req, auth) });
   } catch (error) {
     const refused = (error as { code?: unknown }).code;
     if (refused === "cloud_personal" || refused === "installation_removed") return json(res, 403, { error: (error as Error).message, code: refused, ...userErrorFields(error) });

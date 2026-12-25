@@ -9,6 +9,7 @@ import { BotTabs, executeExtensionTool, LINK_CANCELLED, LINK_LOST, LINK_TIMEOUT,
 import { ExtensionEngine, extensionSpec, extensionTarget, LOGINS_NOT_SENT } from "./engine.ts";
 import { CODE_FROM_PERSON, fillLoginInChrome } from "./fill-login.ts";
 import type { Grant, LiveLink } from "./links.ts";
+import { keepOffOwnPages } from "./own-pages.ts";
 import { linkUrlRefusal } from "./url-check.ts";
 import { opBudget, OpClient } from "./ops.ts";
 import { parseToolCall } from "../tools.ts";
@@ -222,6 +223,42 @@ describe("what this place itself lets a bot open in the person's Chrome", () => 
     ]) expect(linkUrlRefusal(address, false), address).toBe("private-network");
     for (const address of ["http://[2001:4860:4860::8888]/", "https://8.8.8.8/", "https://example.com/", "https://sub.example.co.uk/x"]) expect(linkUrlRefusal(address, false), address).toBeNull();
     expect(linkUrlRefusal("http://router.lan/", true), "This computer's own network is the person's").toBeNull();
+  });
+});
+
+describe("this server's own pages in the person's Chrome", () => {
+  const own = (url: string) => new URL(url).hostname === "maus.example.test";
+  function guarded(at: { url: string }, moved?: string) {
+    const sent: string[] = [];
+    let ops!: OpClient;
+    ops = new OpClient((one) => {
+      if (one.t !== "op") return;
+      sent.push(one.op);
+      if (moved) at.url = moved;
+      queueMicrotask(() => ops.receive({ v: 1, t: "result", opId: one.opId, ok: true, value: { url: at.url, title: "", tree: "omp_secret" }, elapsedMs: 1 }));
+    });
+    const kept = keepOffOwnPages(ops, () => at.url, own);
+    const ask = (op: "snapshot" | "click" | "navigate" | "close", args: object = {}) =>
+      kept.request({ op, args: args as never, tab: { grant: "g1" }, botId: "b", threadId: "t", remainingMs: 30_000 });
+    return { ask, sent };
+  }
+
+  it("are never opened, read or pressed by a bot, which may only leave one", async () => {
+    const away = guarded({ url: "https://example.com/" });
+    expect(await away.ask("navigate", { url: "https://maus.example.test/?settings=customers" })).toMatchObject({ ok: false, refusal: "consent-page" });
+    expect(await away.ask("snapshot")).toMatchObject({ ok: true });
+    expect(away.sent).toEqual(["snapshot"]);
+    const there = guarded({ url: "https://maus.example.test/" });
+    for (const op of ["snapshot", "click"] as const) expect(await there.ask(op)).toMatchObject({ ok: false, refusal: "consent-page" });
+    expect(there.sent).toEqual([]);
+    expect(await there.ask("close")).toMatchObject({ ok: true });
+  });
+
+  it("give nothing back when a page moved there while the step ran", async () => {
+    const { ask, sent } = guarded({ url: "https://example.com/" }, "https://maus.example.test/");
+    expect(await ask("click")).toEqual({ ok: false, refusal: "consent-page", message: "" });
+    expect(await ask("snapshot")).toMatchObject({ ok: false });
+    expect(sent).toEqual(["click"]);
   });
 });
 

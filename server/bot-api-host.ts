@@ -13,6 +13,7 @@ import { runFailure } from "./platform/failure.ts";
 import { createPlatformHost } from "./platform/host.ts";
 import { registerTenantSources } from "./license-tenants.ts";
 import { PlatformError, refuse } from "./platform/actions.ts";
+import { platformAdminReachable } from "./platform/app-admin.ts";
 import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -25,8 +26,7 @@ import { sameAudience } from "./bot-visibility.ts";
 import type { AdminActionRow } from "./admin-activity.ts";
 import { BOT_API_MAX_MESSAGE_CHARS, BOT_API_MAX_PENDING, BotApiManager, botApiOwnerPrompt, botApiPrompt, withoutAttachmentTags, type BotApiAttempt, type BotApiStatus } from "./bot-api.ts";
 import { personKey } from "./person-key.ts";
-import type { IncomingMessage } from "node:http";
-import { isProxied, requestOrigin, type RequestAuth } from "./request-auth.ts";
+import type { RequestAuth } from "./request-auth.ts";
 import { PASS, type RouteHandler } from "./routes/table.ts";
 import { parseJson, schemaIssue } from "./schema.ts";
 import type { Message, Store } from "./store.ts";
@@ -194,15 +194,6 @@ function replySegment(lines: readonly Message[], afterId: string): Message[] {
   const rest = lines.slice(start + 1);
   const next = rest.findIndex((line) => line.role === "user");
   return next === -1 ? rest : rest.slice(0, next);
-}
-
-/** Provisioning tenants stays off the public origin: a request that came through a proxy, a socket or from another machine
- * is refused unless it arrived on the admin origin the operator named. */
-export function platformAdminReachable(req: IncomingMessage, adminOrigin: string | undefined): boolean {
-  if (!isProxied(req)) return true;
-  const arrived = requestOrigin(req);
-  if (!adminOrigin?.trim() || !arrived) return false;
-  try { return new URL(arrived).origin === new URL(adminOrigin.trim()).origin; } catch { return false; }
 }
 
 export function createBotApiHost(deps: BotApiHostDeps) {
