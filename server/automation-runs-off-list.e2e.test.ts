@@ -54,7 +54,7 @@ const deleteOne = async () => { await api("DELETE", `/api/bots/${botId}/tasks/${
 const whole = (frames: any[]) => frames.filter((frame) => frame.kind === "bot" && !frame.tasksPartial);
 
 beforeAll(async () => {
-  fixture = await launchVerificationServer({ ...process.env });
+  fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_STREAM_CADENCE: "2:20" });
   url = fixture.info.url;
   botId = (await api("POST", "/api/bots", { name: "Morning" })).bot.id;
   fenceBot = (await api("POST", "/api/bots", { name: "Fence" })).bot.id;
@@ -157,4 +157,45 @@ it("the app keeps a run it saw work after the run finishes, and drops it only wh
   expect(held(fresh)).toBeUndefined();
   expect(app.bots[0].threadId).not.toBe(fresh);
   expect((await call("GET", `/api/bots/${botId}/threads/${fresh}`)).status).toBe(410);
+}, 120_000);
+
+it("a stream that comes back after a long drop hears what was deleted and still gets no finished run", async () => {
+  const [kept, gone] = [await runOnce(), await runOnce()];
+  const both = "/api/events?screens=off&frames=thread&runs=active&replay=merged";
+  const first = await openSse(`${url}${both}`, { origin: url });
+  await first.until((frame) => frame.kind === "hello");
+  const start = first.frames.find((frame) => frame.kind === "hello").cursor as string;
+  first.close();
+
+  let chat = "";
+  const live = (await framesDuring(async () => {
+    chat = (await api("POST", `/api/bots/${botId}/tasks`, { title: "Harbour" })).task.threadId;
+    await api("POST", `/api/bots/${botId}/messages`, { text: "Write a line about the harbour.", threadId: chat });
+    await vi.waitFor(async () => expect((await listed()).tasks.find((task: any) => task.threadId === chat)).toMatchObject({ busy: false, unread: true }), { timeout: 30_000, interval: 50 });
+    await api("DELETE", `/api/bots/${botId}/tasks/${gone}`);
+    const order = ((await api("GET", "/api/bots?messages=0")).bots as any[]).map((bot) => bot.id);
+    for (let i = 0; i < 520; i++) await api("PUT", "/api/bots/order", { botIds: order.reverse() });
+    await deleteOne();
+  })).cut;
+
+  const back = await openSse(`${url}${both}&since=${encodeURIComponent(start)}`, { origin: url });
+  try {
+    await back.until((frame) => frame.kind === "bot" && frame.bot?.name === `Fence ${fences}`);
+    expect(back.frames.find((frame) => frame.kind === "hello")).toMatchObject({ resumed: true });
+    const ours = back.frames.filter((frame) => frame.botId === botId || frame.bot?.id === botId);
+    expect(ours.at(-1).seq - Number(start.split(":")[1]), "longer than a drop that is always replayed").toBeGreaterThan(500);
+    expect(ours, "the same frames as a stream that never dropped").toEqual(live.filter((frame) => frame.seq !== undefined));
+    expect(whole(ours).length).toBeGreaterThan(1);
+    for (const frame of whole(ours)) {
+      expect(idsOf(frame.bot)).not.toContain(kept);
+      expect(frame.bot.threadCounts.runs).toBeGreaterThan(0);
+    }
+    const words = (frames: any[]) => frames.filter((frame) => frame.event?.type === "content.delta" && frame.event.threadId === chat).map((frame) => frame.event.delta as string);
+    expect(words(back.frames).join("")).toBe(words(cut.frames).join(""));
+    expect(words(back.frames)).toHaveLength(1);
+    expect(words(cut.frames).length).toBeGreaterThan(1);
+    const deleted = ours.findIndex((frame) => frame.kind === "thread.deleted" && frame.threadIds.includes(gone));
+    expect(deleted).toBeGreaterThanOrEqual(0);
+    expect(whole(ours.slice(deleted))[0].bot.threadCounts.runs, "its own frame comes after").toBe(whole(ours.slice(0, deleted)).at(-1).bot.threadCounts.runs - 1);
+  } finally { back.close(); }
 }, 120_000);
