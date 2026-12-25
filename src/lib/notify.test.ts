@@ -11,6 +11,8 @@ import { setLocale } from "./i18n";
 import {
   buildNotificationOptions,
   requestNotificationPermission,
+  setNotificationPlace,
+  showDirectNotification,
   showNotification,
   type NotifyFrame,
 } from "./notify";
@@ -185,6 +187,34 @@ describe("desktop notifications", () => {
 
     showNotification(frame, vi.fn(), null);
     expect(notices[1]?.options?.icon).toBeUndefined();
+  });
+});
+
+describe("a colleague's message", () => {
+  const cara = { email: "cara@acme.test", name: "Cara", pictureUrl: "/face.png" };
+
+  it("is told in their name and words, one per person, by the same switches as a bot's", () => {
+    const { notices } = installNotification("granted");
+    const open = vi.fn();
+    setNotificationPlace("Acme");
+    sounds.enabled = false;
+    showDirectNotification(cara, "2 * 3 * 4?", true, open);
+    setNotificationPlace(null);
+    expect(notices[0]).toMatchObject({ title: "Acme · Cara", options: { body: "2 * 3 * 4?", tag: "openmausbot:direct:cara@acme.test", icon: "/face.png", silent: true } });
+    notices[0]!.onclick!();
+    expect(window.focus).toHaveBeenCalled();
+    expect(open).toHaveBeenCalled();
+  });
+
+  it("is not told over their chat on screen, nor without permission", () => {
+    const looking = installNotification("granted", true);
+    showDirectNotification(cara, "Hi", true, vi.fn());
+    expect(looking.notices).toHaveLength(0);
+    showDirectNotification(cara, "Hi", false, vi.fn());
+    expect(looking.notices).toHaveLength(1);
+    const { notices } = installNotification("default");
+    showDirectNotification(cara, "Hi", false, vi.fn());
+    expect(notices).toHaveLength(0);
   });
 });
 
