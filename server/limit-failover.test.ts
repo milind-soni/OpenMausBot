@@ -1,13 +1,24 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { failoverLine, LimitFailovers, limitBackupAllowed, type LimitFailover } from "./limit-failover.ts";
+import { PendingProviderChanges, createFailoverRestoreScheduler, failoverLine, LimitFailovers, limitBackupAllowed, type LimitFailover } from "./limit-failover.ts";
 
 const claude = { instanceId: "claude", driverKind: "claudeAgent" };
 const NOW = Date.parse("2026-10-19T10:00:00Z");
 const HOUR = 3_600_000;
+
+it("rechecks restoration once per released provider, even with other updates pending", () => {
+  let wakes = 0;
+  const changes = new PendingProviderChanges(() => wakes++);
+  changes.add("a").add("b");
+  changes.delete("a");
+  changes.delete("a");
+  expect(wakes).toBe(1);
+  changes.delete("b");
+  expect(wakes).toBe(2);
+});
 
 describe("limitBackupAllowed", () => {
   it("never rotates to another sign-in of the same subscription engine", () => {
@@ -243,5 +254,77 @@ describe("LimitFailovers", () => {
     expect(f.failovers.waiting()).toBe(true);
     f.at(NOW + 2 * HOUR + 1);
     expect(f.failovers.waiting()).toBe(false);
+  });
+
+  it("restoreReady isolates failing rows, restores idle threads without rechecking, and nextResetAt includes meter resets", () => {
+    let rechecks = 0;
+    const dir = mkdtempSync(join(tmpdir(), "omb-limit-failovers-"));
+    dirs.push(dir);
+    let now = NOW;
+    const models = new Map<string, typeof from>([["broken", to], ["due", to], ["later", to], ["out", to], ["meter", to]]);
+    const notes: string[] = [];
+    const failovers = new LimitFailovers({
+      file: join(dir, "limit-failovers.json"), now: () => now,
+      blockedUntil: () => null, recheck: () => { rechecks++; },
+      threadModel: (_botId, threadId) => models.get(threadId) ?? null,
+      switchBack: (failover) => {
+        if (failover.threadId === "broken") throw new Error("disk full");
+        models.set(failover.threadId, failover.from);
+        return true;
+      },
+      note: (_threadId, line) => notes.push(line), engineName: (engine) => engine,
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      failovers.record({ botId: "b", threadId: "broken", from, to, resetsAt: NOW + HOUR, at: NOW });
+      failovers.record({ botId: "b", threadId: "due", from, to, resetsAt: NOW + HOUR, at: NOW });
+      failovers.record({ botId: "b", threadId: "later", from, to, resetsAt: NOW + 3 * HOUR, at: NOW });
+      failovers.record({ botId: "b", threadId: "out", from, to, resetsAt: null, at: NOW, why: "signed-out" });
+      failovers.record({ botId: "b", threadId: "meter", from, to, resetsAt: NOW + 30 * 60_000, at: NOW, meter: true });
+      expect(failovers.nextResetAt()).toBe(NOW + 30 * 60_000);
+      now = NOW + HOUR + 1;
+      expect(failovers.restoreReady()).toBe(3);
+      expect(errorSpy).toHaveBeenCalledOnce();
+      expect(models.get("broken")).toEqual(to);
+      expect(models.get("due")).toEqual(from);
+      expect(models.get("out")).toEqual(from);
+      expect(models.get("meter")).toEqual(from);
+      expect(models.get("later")).toEqual(to);
+      expect(rechecks).toBe(0);
+      expect(failovers.nextResetAt()).toBe(NOW + 3 * HOUR);
+      expect(notes).toHaveLength(3);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("nextResetAt waits for extended model holds and scheduler wakes when they expire", () => {
+    vi.useFakeTimers();
+    try {
+      const dir = mkdtempSync(join(tmpdir(), "omb-limit-failovers-"));
+      dirs.push(dir);
+      let now = NOW, modelUntil: number | null = NOW + 2 * HOUR, current = to;
+      vi.setSystemTime(now);
+      const failovers = new LimitFailovers({
+        file: join(dir, "limit-failovers.json"), now: () => now,
+        blockedUntil: () => null, modelHeld: () => modelUntil !== null && modelUntil > now,
+        modelHeldUntil: () => modelUntil,
+        threadModel: () => current,
+        switchBack: (failover) => { current = failover.from; return true; },
+        note: () => {}, engineName: (engine) => engine,
+      });
+      const schedule = createFailoverRestoreScheduler({ restoreReady: () => failovers.restoreReady(), nextResetAt: () => failovers.nextResetAt(), now: () => now });
+      failovers.record({ botId: "b", threadId: "t", from, to, resetsAt: NOW + HOUR, at: NOW });
+      expect(failovers.nextResetAt()).toBe(NOW + 2 * HOUR);
+      schedule();
+      now = NOW + HOUR + 1;
+      vi.advanceTimersByTime(HOUR + 1);
+      expect(current).toEqual(to);
+      now = NOW + 2 * HOUR;
+      vi.advanceTimersByTime(HOUR - 1);
+      expect(current).toEqual(from);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
