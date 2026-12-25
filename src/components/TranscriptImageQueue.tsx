@@ -20,7 +20,7 @@ import {
   previewImage,
   type PreviewImage,
 } from "./AttachmentPreview";
-import { chatUrlTransform, localFilePath, normalizeMathDelimiters } from "./ChatMarkdown";
+import { chatUrlTransform, localFilePath, MARKDOWN_IMAGE, normalizeMathDelimiters } from "./ChatMarkdown";
 import { screenFramePreview } from "./ScreenFrame";
 import {
   normalizeExternalImageUrl,
@@ -88,6 +88,7 @@ function appendMarkdownImages(
   approvedExternal: ReadonlySet<string> | undefined,
   allowLocal: boolean,
 ): void {
+  if (!text.includes(MARKDOWN_IMAGE)) return;
   const imageOffsets = new Map<number, number>();
   const normalizedText = normalizeMathDelimiters(text, imageOffsets);
   let tree: MdastNode;

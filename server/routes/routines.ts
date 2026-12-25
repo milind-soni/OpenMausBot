@@ -50,6 +50,8 @@ export interface RoutineRouteDeps {
   phonesRoutineAuthors: RoutineAuthors | null;
   phonesRoutineEdited(auth: RequestAuth, routine: Routine, ownerPrompt: boolean): void;
   moveFrozen(): boolean;
+  /** Bots of this place are at work now (server/bots-working.ts). */
+  botsWorking(): boolean;
   recordOwnerStartedRun(runId: string): void;
 }
 
@@ -90,7 +92,7 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
       return json(res, 201, { routine });
     }
     if (path === "/api/routines/wake" && method === "GET") {
-      return json(res, 200, deps.moveFrozen() ? { hold: false } : routines.wakeHold());
+      return json(res, 200, deps.moveFrozen() ? { hold: false } : deps.botsWorking() ? { hold: true, reason: "running" } : routines.wakeHold());
     }
     const readOnly = (routine: Routine | undefined) => routine && hasHiddenRoutineBots(routine, visible);
     const refuseChange = () => json(res, 403, { error: "This routine is read-only." });

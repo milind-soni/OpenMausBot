@@ -744,6 +744,7 @@ export class ProviderRegistry {
             nativeImageInput: inst.adapter.capabilities.nativeImageInput === true,
             effortLevels: inst.adapter.capabilities.effortLevels,
             modelVariants: inst.adapter.capabilities.modelVariants === true,
+            guestTurns: inst.adapter.capabilities.guestTurns === "confined",
             queueing: inst.adapter.capabilities.queueing === true,
             steerImages: inst.adapter.capabilities.steerImages === true,
             localComputerMcp: inst.adapter.capabilities.localComputerMcp === true

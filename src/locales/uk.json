@@ -4108,7 +4108,7 @@
   "settings.search.otherPlaces": "В інших ваших місцях",
   "settings.search.showHelper": "Показувати помічника на бічній панелі",
   "settings.search.talk": "Скорочення для розмови",
-  "settings.search.wakeAutomations": "Не давати цьому комп'ютеру засинати заради запланованих автоматизацій",
+  "settings.search.wakeAutomations": "Не давати цьому комп'ютеру засинати, поки боти працюють, і заради запланованих автоматизацій",
   "settings.vault.intro": "Паролі й дані для входу, якими можуть користуватися ваші боти.",
   "sidebar.menu.helpShort": "Довідка",
   "sidebar.menu.phoneDevices.notSetUp": "Не налаштовано · {place}",
