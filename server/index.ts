@@ -12641,13 +12641,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const internalCapability: InternalCapability | null = authorizedInternalCapability(req.headers.authorization) ?? lateToolResults.endedTurnCapability(req.headers.authorization);
       if (!internalCapability) {
         const reason = internalAuthRefusalReason(req.headers.authorization, internalCapabilities, internalCapabilityIsActive);
-        console.warn(`internal api: refused ${method} ${path}: ${reason}`);
-        return json(res, 401, { error: "unauthorized", reason });
+        console.warn(`internal api: refused ${method} ${path}: ${reason}`); return json(res, 401, { error: "unauthorized", reason });
       }
       const internalSender = store.bot(internalCapability.botId);
       if (!internalSender) {
-        console.warn(`internal api: refused ${method} ${path}: internal capability's bot no longer exists`);
-        return json(res, 401, { error: "unauthorized", reason: "internal capability's bot no longer exists" });
+        console.warn(`internal api: refused ${method} ${path}: internal capability's bot no longer exists`); return json(res, 401, { error: "unauthorized", reason: "internal capability's bot no longer exists" });
       }
       if (internalCapability.generation === EXTERNAL_RUNTIME_GENERATION && !externalRuntimeMayCall(method, path)) {
         return json(res, 403, { error: "an external runtime can only list its peers, hand them work with coordinate_bots and read assignment_status" });
