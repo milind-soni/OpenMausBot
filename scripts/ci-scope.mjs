@@ -10,14 +10,14 @@ import { CODE, importGraph } from "./ci-import-graph.mjs";
 // where the event runs it), and the subsets in VITEST_SUBSETS.
 export const SELECTABLE_JOBS = [
   "build", "vitest", "behavior-evals", "packaged-server", "windows-cua", "electron-smokes", "cloudflared-linux-arm64",
-  "foss", "control-plane", "ui-smoke", "browser-identity", "package-linux", "browser-driver", "relay",
+  "foss", "control-plane", "ui-smoke", "browser-identity", "package-linux", "browser-driver", "relay", "perf-counters",
 ];
 
 // The server imports Electron and renderer modules, and the macOS smokes run
 // the packaged server inside Electron, so a server change and a desktop change
 // can affect the same checks.
 const SERVER_CHECKS = [
-  "build", "linux-tests", "host-tests", "behavior-evals", "packaged-server", "foss", "electron-smokes", "browser-identity", "browser-driver",
+  "build", "linux-tests", "host-tests", "behavior-evals", "packaged-server", "foss", "electron-smokes", "browser-identity", "browser-driver", "perf-counters",
 ];
 // The packaged Linux app and the renderer smoke start the desktop app's pages and packaging: a pull request runs them for
 // those, a server change on main and in the full lane.
@@ -29,13 +29,13 @@ export const AREA_CHECKS = {
   docs: ["docs-tests"],
   locales: ["build", "locale-tests"],
   // A renderer change runs the renderer's tests (the "web-tests" subset) on two shards, not the whole Linux suite.
-  web: ["build", "web-tests", "ui-smoke"],
+  web: ["build", "web-tests", "ui-smoke", "perf-counters"],
   // English and the language loader every test's setup runs: the server's lines and its tests read them too.
-  "web-shared": ["build", "linux-tests", "ui-smoke"],
+  "web-shared": ["build", "linux-tests", "ui-smoke", "perf-counters"],
   // A test runs in the shards and in any job that names it (JOB_TESTS), nowhere else: no other code loads a test file.
   "script-tests": ["linux-tests", "host-tests"],
-  server: SERVER_CHECKS,
-  desktop: DESKTOP_CHECKS,
+  "perf-gate": ["linux-tests", "perf-counters"],
+  server: SERVER_CHECKS, desktop: DESKTOP_CHECKS,
   // The Windows CUA job starts these the way the installed app does, then lends the PC's screen through them.
   "windows-computer-control": [...DESKTOP_CHECKS, "windows-cua"],
   "control-plane": ["control-plane"],
@@ -316,9 +316,9 @@ export const DOCS = /^(?:[^/]+\.md|docs\/.+\.md|\.github\/FUNDING\.yml)$/;
 // The first matching rule names a path's area; a path no rule names can affect
 // anything. English is the source every test reads, so en.json is web.
 const AREAS = [
-  [DOCS, "docs"],
-  [/^(?:apps\/)?docs\//, "docs"],
+  [DOCS, "docs"], [/^(?:apps\/)?docs\//, "docs"],
   [/^scripts\/.+\.test\.[cm]?[jt]sx?$/, "script-tests"],
+  [/^scripts\/(?:perf-gate\/|bench-desktop\.ts$|testing\/bench-)/, "perf-gate"],
   [/^scripts\/ci-(?:scope|import-graph|linux-lanes)\.mjs$/, "ci-selection"],
   [/^\.github\/(?:workflows\/(?!ci\.yml$)[^/]+\.ya?ml|ISSUE_TEMPLATE\/[^/]+|CODEOWNERS|pull_request_template\.md|release\.yml)$/, "github"],
   [/^src\/locales\/(?:(?!en\.json$)[^/]+\.json|[^/]+\.test\.ts)$/, "locales"],

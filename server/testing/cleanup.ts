@@ -1,6 +1,6 @@
 // Teardown primitives for suites that spawn a real process against a throwaway home.
 import type { ChildProcess } from "node:child_process";
-import { chmodSync, lstatSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 export interface WaitForExitOptions {
@@ -47,18 +47,19 @@ export function waitForExit(
 /** A just-killed child lets go of its files a beat later, and rmSync's maxRetries misses EACCES/EPERM on
  * the directory itself: retry briefly, then warn and leave it. */
 export async function removeTempDir(dir: string): Promise<void> {
-  let lastError: unknown;
+  let lastError: unknown = new Error("it is still there");
   for (let i = 0; i < 20; i++) {
     try {
       rmSync(dir, { recursive: true, force: true });
-      return;
+      // Node 24.22 on Linux also returns, without an error, when a file inside vanished under it, and leaves the rest.
+      if (!existsSync(dir)) return;
     } catch (error) {
       lastError = error;
       // A read-only folder inside (a published engine release) blocks removal of what it holds.
       const code = (error as NodeJS.ErrnoException).code;
       if (process.platform !== "win32" && (code === "EACCES" || code === "ENOTEMPTY")) openFolders(dir);
-      await new Promise((r) => setTimeout(r, 100));
     }
+    await new Promise((r) => setTimeout(r, 100));
   }
   // Written straight to stderr: a caller that does not wait for this gets here after its test file has ended, and a
   // console line then fails the whole run as an unhandled error.
