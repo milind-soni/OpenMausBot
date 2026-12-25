@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb, verificationServerArgs, verificationServerEnvironment } from "../scripts/control-omb.ts";
 import { createControlClient } from "./control-client.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { jsonLines } from "./testing/json-lines.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { ownTurnText } from "./testing/room-handoff-agent.ts";
@@ -27,8 +28,6 @@ const SETTLED = "Your downstream room requests have settled.";
 const GOAL_RUN_ENDED = "The goal run this step belonged to ended with the restart.";
 const INTERRUPTED_LINE = "turn interrupted — OpenMausBot restarted";
 
-const jsonl = (path: string): any[] => existsSync(path)
-  ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
 type Row = Record<string, any>;
 interface RuntimeDb {
@@ -124,7 +123,7 @@ async function play({ session, dir, own: ofThisTest }: ServerTurn, test: (f: any
     const roots = () => db().assignments.filter((row) => !row.parentId);
     const roomRoots = (threadId: string) => roots().filter((row) => row.assignee?.destination?.threadId === threadId);
     const eventsOf = (id: string) => db().events.filter((event) => event.assignmentId === id).map((event) => event.kind);
-    const turns = (botId?: string): any[] => jsonl(`${planPath}.evidence.jsonl`).filter((turn) => ofThisTest(turn) && (!botId || turn.botId === botId));
+    const turns = (botId?: string): any[] => jsonLines(`${planPath}.evidence.jsonl`).filter((turn) => ofThisTest(turn) && (!botId || turn.botId === botId));
     const turn = (key: string) => turns().find((candidate) => candidate.planKey === key);
     const own = (record: any): string => ownTurnText(record?.prompt);
     const messages = async (threadId: string): Promise<any[]> => (await api("GET", `/api/threads/${threadId}/messages?limit=300`)).body.messages ?? [];

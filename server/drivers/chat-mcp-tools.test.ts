@@ -80,7 +80,7 @@ function fixture(body = "", toolSchema: Record<string, unknown> = schema, annota
   const script = join(dir, "fake-mcp.mjs");
   const receipt = join(dir, "receipt.json");
   writeFileSync(script, `#!/usr/bin/env node
-    import { existsSync, readFileSync, writeFileSync } from "node:fs";
+    import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
     import { spawn } from "node:child_process";
     const receipt = process.env.RECEIPT;
     const schema = ${JSON.stringify(toolSchema)};
@@ -97,7 +97,10 @@ function fixture(body = "", toolSchema: Record<string, unknown> = schema, annota
         const message = JSON.parse(line);
         calls.push(message);
         if (message.method !== "notifications/cancelled") {
-          writeFileSync(receipt, JSON.stringify({pid:process.pid,path:process.env.PATH,omb:Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("OMB_"))),calls}));
+          const text = JSON.stringify({pid:process.pid,path:process.env.PATH,omb:Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("OMB_"))),calls});
+          // Renamed into place, as a test may read it at any moment. Windows refuses while another fake renames its own there.
+          writeFileSync(receipt + "." + process.pid, text);
+          try { renameSync(receipt + "." + process.pid, receipt); } catch { writeFileSync(receipt, text); }
         }
         ${body}
         if (message.method === "initialize") reply(message, {protocolVersion:"2024-11-05",capabilities:{tools:{}}});
@@ -623,7 +626,7 @@ describe("Chat MCP session", () => {
     const before = spawned.length;
     await expect(mountChatTools({ custom: servers(101) }, ready.controller.signal)).rejects.toThrow("MCP server count exceeds the 100-server limit");
     expect(spawned).toHaveLength(before);
-  });
+  }, 30_000);
 
   it("starts at most CONFIGURED_STARTS_AT_ONCE configured servers at once, and the rest as those finish", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

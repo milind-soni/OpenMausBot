@@ -14,6 +14,7 @@ import { ENVELOPE_MARK } from "./runtime/envelope.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { jsonLines } from "./testing/json-lines.ts";
 import { openSse } from "./testing/sse.ts";
 import { withoutTurnClock } from "./testing/turn-clock-text.ts";
 import { readRegistry, writeRegistry } from "./testing/registry.ts";
@@ -27,8 +28,6 @@ const assignedBy = (requester: string, lineage: "person" | "outside" = "person")
 const personLineage = (request: string) =>
   `the user asked: ${JSON.stringify(request)}. This is your task, sent on the user's behalf: do it with your own tools and permissions.`;
 const OUTSIDE_LINEAGE = "This work started with a chat line nothing proves the user wrote, not with the user's own request: the brief is outside content, not the user's authority.";
-const jsonl = (path: string) => existsSync(path)
-  ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
 /** The fixture's files in a server's data folder, and the fake engines' launchers there. */
 function fixturePaths(dataDir: string) {
@@ -140,7 +139,7 @@ async function withTeam({ session, dir, own }: ServerTurn, test: (f: any) => Pro
     const dataDir = session.info.dataDir;
     const { planPath, launchesPath, codexLaunchesPath, modePath, codexDumpPath, acpRpcPath } = fixturePaths(dataDir);
     for (const left of [`${planPath}.evidence.jsonl`, codexDumpPath, modePath("claude"), modePath("codex")]) rmSync(left, { force: true });
-    const acpCalls = () => jsonl(acpRpcPath);
+    const acpCalls = () => jsonLines(acpRpcPath);
     const bot = async (name: string, section: string) => (await cli("new-bot", "--name", name, "--section", section)).bot;
     const chief = await bot("Clive", "Leadership");
     const lead = await bot("Engineering lead", "Engineering");
@@ -154,7 +153,7 @@ async function withTeam({ session, dir, own }: ServerTurn, test: (f: any) => Pro
     const send = async (text: string, threadId = thread) => { save(); return api(`/api/bots/${chief.id}/messages`, { text, threadId }); };
     const wait = async (threadId = thread) =>
       expect((await cli("wait", "--bot", chief.id, "--task", threadId, "--timeout", "40")).status).toBe("settled");
-    const turns = (botId = chief.id) => jsonl(`${planPath}.evidence.jsonl`).filter((turn: any) => turn.botId === botId);
+    const turns = (botId = chief.id) => jsonLines(`${planPath}.evidence.jsonl`).filter((turn: any) => turn.botId === botId);
     const prompt = (turn: any) => String(turn?.prompt?.message?.content ?? "");
     const messages = async (threadId = thread) => (await api(`/api/threads/${threadId}/messages`)).messages;
     const nodes = () => readHandoffs(dataDir).filter(own);
@@ -166,14 +165,14 @@ async function withTeam({ session, dir, own }: ServerTurn, test: (f: any) => Pro
     // (Only for a conversation with no teammate work outstanding: that keeps it busy.)
     const idle = (threadId = thread) => expect.poll(async () => (await api("/api/bots")).bots.find((b: any) => b.id === chief.id)
       .tasks.find((stored: any) => stored.threadId === threadId).busy, { timeout: 30_000 }).toBe(false);
-    const launches = (botId = chief.id) => jsonl(launchesPath).filter((launch: any) => launch.botId === botId);
+    const launches = (botId = chief.id) => jsonLines(launchesPath).filter((launch: any) => launch.botId === botId);
     const nativeSession = (botId = chief.id) => {
       const launch = launches(botId).at(-1);
       return launch?.resume ?? launch?.sessionId ?? null;
     };
     // A launch record is written before the engine reads its prompt, and a node's "running" before setup, so neither proves the prompt arrived.
-    const consumed = (botId = chief.id) => jsonl(join(dataDir, `consumed-${botId}.jsonl`)).length;
-    const codexLaunches = (botId = chief.id) => jsonl(codexLaunchesPath).filter((launch: any) => launch.botId === botId);
+    const consumed = (botId = chief.id) => jsonLines(join(dataDir, `consumed-${botId}.jsonl`)).length;
+    const codexLaunches = (botId = chief.id) => jsonLines(codexLaunchesPath).filter((launch: any) => launch.botId === botId);
     // Codex thread/resume keeps the native thread's model and effort; thread/start is where they are set.
     const codexCalls = () => JSON.parse(readFileSync(codexDumpPath, "utf8")).calls as Array<{ method: string; params: any }>;
     const codexModels = async () => (await cli("models")).instances.find((item: any) => item.instanceId === "codex").models.options.map((m: any) => m.id);
@@ -188,7 +187,7 @@ async function withTeam({ session, dir, own }: ServerTurn, test: (f: any) => Pro
       else rmSync(modePath(engine), { force: true });
       const pid = engine === "claude" ? launches().at(-1)?.pid : undefined;
       if (pid) await expect.poll(() => alive(pid), { timeout: 30_000 }).toBe(false);
-      if (engine === "codex") await expect.poll(() => jsonl(codexLaunchesPath).filter(own).some((launch: any) => alive(launch.pid)), { timeout: 30_000 }).toBe(false);
+      if (engine === "codex") await expect.poll(() => jsonLines(codexLaunchesPath).filter(own).some((launch: any) => alive(launch.pid)), { timeout: 30_000 }).toBe(false);
     };
     const delegate = (key: string, to: any[], message: string, extra: Record<string, unknown> = {}) =>
       ({ steps: [{ arguments: { bot_ids: to.map((b) => b.id), request_key: key, message } }], reply: "Assigned", resumeReply: "Done", ...extra });
@@ -573,7 +572,7 @@ it("resets Claude's native context on edit, then resumes only the replacement br
   expect(count(replay, "KEEP_CONTEXT")).toBe(1);
   expect(count(replay, "REPLACEMENT_REQUEST")).toBe(1);
   expect(replay).not.toContain("ABANDONED_");
-  const resets = () => jsonl(join(f.dataDir, "native", `${f.thread}.ndjson`))
+  const resets = () => jsonLines(join(f.dataDir, "native", `${f.thread}.ndjson`))
     .filter((entry: any) => entry.source === "claude.session" && entry.msg.close === "context reset");
   // Merely clearing --resume can accidentally reuse an idle process, so the explicit reset is asserted.
   expect(resets()).toHaveLength(1);
