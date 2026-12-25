@@ -13234,5 +13234,20 @@
   "hindsightOffer.title": "让你的机器人拥有长期记忆",
   "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住每次聊天中的要点，让你的机器人从上次停下的地方继续。",
   "hindsightOffer.setUp": "设置",
-  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。"
+  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。",
+  "model.effort.persistent": "持续",
+  "model.hidden": "已隐藏的模型（{count}）",
+  "model.hide": "从模型选择器中隐藏 {name}",
+  "model.imageRoute.help": "含图片的回合使用此模型；纯文字回合仍使用默认模型。",
+  "model.imageRoute.none": "目前还没有已连接且能接收图片的 AI。",
+  "model.imageRoute.same": "与默认模型相同",
+  "model.imageRoute.title": "图片模型",
+  "model.imageRoute.unavailable": "{model}（不可用）",
+  "model.section.newThreads": "新对话从 {model} 开始，即上次在对话中选用的模型。在这里选择模型也会一并更改。",
+  "model.simple.ai": "AI",
+  "model.simple.connectMore": "连接更多 AI 账号",
+  "model.simple.effortHint.persistent": "会持续处理耗时较长的任务。",
+  "model.simple.modelsOf": "{name} 模型",
+  "model.switch.botModelKept": "仅切换了此聊天的模型。{name} 自己的模型（供其群组聊天使用）保持不变。",
+  "model.unhide": "在模型选择器中显示 {name}"
 }
