@@ -2663,6 +2663,19 @@ body {
 [data-team-chat] [data-unread-line] > .h-px {
   display: none;
 }
+[data-team-chat] [data-applied-change] {
+  padding-inline: 12px;
+}
+[data-team-chat] [data-applied-change] .lucide-check {
+  display: none;
+}
+[data-team-chat] [data-applied-change] button {
+  padding-inline: 6px;
+  font-size: 13px;
+}
+[data-team-chat] [data-applied-change] button:not(:focus-visible) {
+  box-shadow: none;
+}
 /* What waits to be sent, as small as it can be told: a picture is its picture, a file its name. */
 [data-team-chat] [data-attachment-kind],
 [data-team-chat] [data-attachment="IMAGE"] > button + div {
