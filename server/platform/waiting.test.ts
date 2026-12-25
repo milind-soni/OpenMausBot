@@ -371,3 +371,23 @@ it("wakes only the pages that follow an ended answer, also where another bot gav
   expect(await cy.next).toBe("unauthorized");
   for (const waiting of others) expect(await waiting.quiet()).toBe("quiet");
 });
+
+it.each(["deleted", "disabled"])("tells the pages that follow a handed-over message at once when the bot that has it is %s", async how => {
+  const f = await fixture("north");
+  const stock = f.install("stock");
+  await stock.client.setSenders([f.id]);
+  const source = await f.send("ann", "ann 1");
+  f.finish();
+  await status(f, source).toBe("completed");
+  await f.client.delegate({ target: stock.id, sourceRunId: source.id, instruction: "check" }, { idempotencyKey: "check" });
+  const { user } = await f.session("ann");
+  const page = user.events((await user.events()).events.at(-1)!.cursor, { wait: 20 });
+  const soon = (ms: number) => Promise.race([page, new Promise(resolve => setTimeout(resolve, ms, "nothing yet"))]);
+  expect(await soon(300)).toBe("nothing yet");
+  if (how === "deleted") {
+    // The app stops the turn first, and the thread is still busy when the bot goes.
+    void f.host.messageEnded("stock", "message-2");
+    f.manager.removeForBot("stock");
+  } else f.host.configure("stock", "disable", "admin", "north");
+  expect(await soon(5_000)).toMatchObject({ events: [{ status: "failed" }] });
+});

@@ -129,7 +129,10 @@ export function createPlatformHost(deps: PlatformDeps) {
 
   manager.onPlatformRemoved = (bot, installation) => {
     invalidate(installation);
+    const senders = journal().senders(installation);
     journal().remove(bot);
+    // What they handed to this bot ends with it.
+    for (const sender of senders) notify(sender);
   };
   // The credentials are already revoked in bot-api.json, so a journal that can't record the hold still refuses them.
   manager.onPlatformHeld = (_bot, installation) => {
