@@ -1,5 +1,5 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Plus, Search, Trash2, UserPlus, Users } from "lucide-react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { Plus, Search, UserPlus, Users } from "lucide-react";
 
 import { openExternalLink } from "@/lib/app-links";
 import { isBotHeld } from "@/lib/bot-pause";
@@ -20,7 +20,6 @@ import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { openBotRow, openTaskRow } from "@/state/thread-navigation";
-import { botConfirmProps } from "../ArchivedBotsPanel";
 import { announceArchiveNotice, archiveBotWithNotice } from "../bot-archive";
 import { openCommandPalette } from "../CommandPalette";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -71,10 +70,6 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
   const latest = useRef({ onClose });
   latest.current = { onClose };
 
-  useLayoutEffect(() => {
-    document.documentElement.dataset.teamLayout = "";
-    return () => { delete document.documentElement.dataset.teamLayout; };
-  }, []);
   useEffect(() => {
     if (phone || collapseToIcons) return;
     const onKey = (event: KeyboardEvent) => { if (isSidebarToggle(event)) { event.preventDefault(); setSidebarDensity(compact ? "comfortable" : "icons"); } };
@@ -135,6 +130,9 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
 
   const target = menu?.kind === "bot" ? state.bots.find((bot) => bot.id === menu.id) : undefined;
   const room = menu?.kind === "group" ? state.groups.find((group) => group.id === menu.id) : undefined;
+  const asked = deleting && ("bot" in deleting
+    ? { name: deleting.bot.name, body: t("teamList.deleteBot"), label: t("sidebar.bot.delete"), action: { type: "deleteBot", botId: deleting.bot.id } as const }
+    : { name: groupDisplayName(deleting.group), body: t("room.delete.body"), label: t("sidebar.room.deleteChannel"), action: { type: "deleteGroup", groupId: deleting.group.id } as const });
   const archive = (bot: Bot) => void archiveBotWithNotice(bot, { bots: state.bots, selectedId: state.selectedId, dispatch, showThreads: false, notify: announceArchiveNotice });
 
   const framed = windowFramed(capabilities), draggable = capabilities.windowChrome !== "native";
@@ -183,12 +181,8 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
       </GlassScrollFrame>
       {menu && (target || room) && <TeamRowMenu key={`${menu.kind}:${menu.id}`} target={target ? { x: menu.x, y: menu.y, bot: target } : { x: menu.x, y: menu.y, group: room! }}
         lastBot={state.bots.filter((bot) => !bot.hidden).length <= 1} onArchive={archive} onDelete={setDeleting} onClose={() => setMenu(null)} />}
-      <ConfirmDialog {...botConfirmProps(deleting && "bot" in deleting ? { kind: "delete", bot: deleting.bot } : null, state.bots, {
-        archive: () => {}, remove: (bot) => { setDeleting(null); dispatch({ type: "deleteBot", botId: bot.id }); },
-        archiveInstead: people?.admin ? (bot) => { setDeleting(null); archive(bot); } : undefined,
-      })} title={t("room.delete.title", { name: deleting && "bot" in deleting ? deleting.bot.name : "" })} body={t("teamList.deleteBot")} onCancel={() => setDeleting(null)} returnFocusRef={root} />
-      <ConfirmDialog open={deleting !== null && "group" in deleting} title={t("room.delete.title", { name: deleting && "group" in deleting ? groupDisplayName(deleting.group) : "" })}
-        body={t("room.delete.body")} confirmLabel={t("sidebar.room.deleteChannel")} tone="danger" icon={<Trash2 size={18} />} returnFocusRef={root} onCancel={() => setDeleting(null)} onConfirm={() => { if (deleting && "group" in deleting) dispatch({ type: "deleteGroup", groupId: deleting.group.id }); setDeleting(null); }} />
+      <ConfirmDialog open={asked !== null} title={t("room.delete.title", { name: asked?.name ?? "" })} body={asked?.body} confirmLabel={asked?.label ?? ""} returnFocusRef={root}
+        onCancel={() => setDeleting(null)} onConfirm={() => { setDeleting(null); if (asked) dispatch(asked.action); }} />
     </aside>
   );
 });

@@ -62,7 +62,7 @@ import { CloudSendStrip } from "@/components/CloudSendStrip";
 import { HomeLine } from "@/components/HomeLine";
 import { useTeamChats } from "@/state/team-chats";
 import { useDirectChats, useDirectChatsLoader } from "@/state/direct-chats";
-import { useTeamShell } from "@/lib/team-shell"; import { useTeamRule } from "@/lib/team-rules";
+import { useTeamLook, useTeamShell } from "@/lib/team-shell"; import { useTeamRule } from "@/lib/team-rules";
 import { needsYouVersion, useTeamPeopleLoader } from "@/state/team-people";
 import { newChatBot } from "@/state/new-chat";
 import { useTeamPresence } from "@/state/team-presence";
@@ -152,6 +152,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   }), sameFields);
   useRecordViewHistory({ activeView, selectedId, bots, groups, webPanelId, newChat, forkPanel, config }, dispatch);
   const shell = useTeamShell();
+  useTeamLook(shell);
   useTeamChats(config, shell);
   useDirectChatsLoader(shell);
   const directs = useDirectChats();

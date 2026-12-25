@@ -82,7 +82,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   return (
     <Layer modal>
       <div
-        className={`fixed inset-0 ${props.layer ?? "z-50"} flex items-center justify-center bg-black/55 p-6`}
+        className={`fixed inset-0 ${props.layer ?? "z-50"} flex items-center justify-center bg-black/55 p-6 team-look:p-4`}
         onMouseDown={(event) => event.target === event.currentTarget && onCancel()}
       >
         <ConfirmDialogCard ref={dialogRef} cancelRef={cancelRef} {...props} />
@@ -90,6 +90,15 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     </Layer>
   );
 }
+
+const LAYOUT = {
+  card: "team-look:max-w-[440px] team-look:rounded-[14px] team-look:border-[0.5px] team-look:border-ink/10 team-look:bg-menu team-look:p-0 team-look:text-center",
+  title: "team-look:px-[30px] team-look:pt-[18px] team-look:text-[17px] team-look:font-medium team-look:leading-5 max-md:team-look:px-5",
+  body: "team-look:mt-6 team-look:text-balance team-look:px-[30px] team-look:text-[15px] team-look:leading-[22px] max-md:team-look:px-5",
+  foot: "team-look:mt-[25px] team-look:h-14 team-look:items-center team-look:border-t-[0.5px] team-look:border-ink/10 team-look:pe-3 team-look:ps-[18px] max-md:team-look:ps-2",
+  button: "team-look:h-8 team-look:py-0 team-look:text-[15px] team-look:font-normal team-look:leading-5 touch:team-look:h-10",
+  quiet: "team-look:bg-transparent team-look:px-3 team-look:text-ink-secondary team-look:hover:text-ink",
+} as const;
 
 export function ConfirmDialogCard({
   ref,
@@ -121,41 +130,41 @@ export function ConfirmDialogCard({
       aria-describedby="confirm-dialog-body"
       className={cn(
         "w-full max-w-[420px] rounded-2xl border bg-panel p-5 shadow-2xl",
-        danger ? "border-danger/30" : "border-hairline/50",
+        danger ? "border-danger/30" : "border-hairline/50", LAYOUT.card,
       )}
     >
-      <div className="flex items-start gap-3">
-        <span className={cn("mt-0.5 shrink-0", danger ? "text-danger" : "text-warning")}>
+      <div className="flex items-start gap-3 team-look:block">
+        <span className={cn("mt-0.5 shrink-0 team-look:hidden", danger ? "text-danger" : "text-warning")}>
           {icon ?? <AlertTriangle size={18} />}
         </span>
         <div className="min-w-0">
-          <h2 id="confirm-dialog-title" className="text-[15px] font-semibold text-ink">
+          <h2 id="confirm-dialog-title" className={cn("text-[15px] font-semibold text-ink", LAYOUT.title)}>
             {title}
           </h2>
-          <p id="confirm-dialog-body" className="mt-1.5 text-[13px] leading-relaxed text-ink-secondary">
+          <p id="confirm-dialog-body" className={cn("mt-1.5 text-[13px] leading-relaxed text-ink-secondary", LAYOUT.body)}>
             {body}
           </p>
         </div>
       </div>
-      <div className="mt-5 flex justify-end gap-2">
+      <div className={cn("mt-5 flex justify-end gap-2", LAYOUT.foot)}>
         <button
           ref={cancelRef}
           type="button"
           onClick={onCancel}
           disabled={pending}
-          className="rounded-full px-4 py-2 text-[13px] text-ink-secondary hover:bg-raised hover:text-ink"
+          className={cn("rounded-full px-4 py-2 text-[13px] text-ink-secondary hover:bg-raised hover:text-ink", LAYOUT.button, LAYOUT.quiet, "team-look:me-auto")}
         >
           {cancelLabel}
         </button>
         {alternative && <button type="button" data-confirm-alternative onClick={alternative.onClick} disabled={pending}
-          className="rounded-full bg-accent px-4 py-2 text-[13px] font-medium text-white hover:brightness-110">{alternative.label}</button>}
+          className={cn("rounded-full bg-accent px-4 py-2 text-[13px] font-medium text-white hover:brightness-110", LAYOUT.button, LAYOUT.quiet)}>{alternative.label}</button>}
         <button
           type="button"
           onClick={onConfirm}
           disabled={pending || confirmDisabled}
           className={cn(
             "rounded-full px-4 py-2 text-[13px] font-medium",
-            danger ? "bg-danger text-white hover:brightness-110" : "bg-accent text-white hover:brightness-110",
+            danger ? "bg-danger text-white hover:brightness-110" : "bg-accent text-white hover:brightness-110 team-look:bg-ink team-look:text-app", LAYOUT.button,
           )}
         >
           {confirmLabel}

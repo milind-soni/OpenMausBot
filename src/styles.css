@@ -21,6 +21,12 @@
     @slot;
   }
 }
+/* What every mode shares, drawn as a team's own layout draws it. */
+@custom-variant team-look {
+  :root[data-team-layout] & {
+    @slot;
+  }
+}
 
 /* Inline mentions keep the surrounding font metrics, including in the
    textarea mirror. No padding/border/font-weight changes that shift the caret. */
@@ -2701,40 +2707,6 @@ body {
 [data-with-people] :is([data-composer-send], [data-composer-end], [data-call-button]) {
   --color-accent: var(--color-ink);
   --color-accent-ink: var(--color-app);
-}
-/* What waits to be sent, as small as it can be told: a picture is its picture, a file its name. */
-[data-team-chat] [data-attachment-kind],
-[data-team-chat] [data-attachment="IMAGE"] > button + div {
-  display: none;
-}
-[data-team-chat] [data-attachment] {
-  border-radius: 14px;
-}
-[data-team-chat] :is([data-attachment="FILE"], [data-attachment="CHAT"]) {
-  width: auto;
-  max-width: 240px;
-  padding: 8px 12px;
-}
-[data-team-chat] :is([data-attachment="FILE"], [data-attachment="CHAT"]) > div:first-child {
-  height: auto;
-  min-height: 40px;
-}
-[data-team-chat] [data-attachment="FILE"] .truncate {
-  font-size: 13px;
-}
-[data-team-chat] [data-attachment="IMAGE"] {
-  width: 58px;
-  padding: 0;
-  overflow: visible;
-}
-[data-team-chat] [data-attachment="IMAGE"] > button:first-child {
-  height: 56px;
-  border-radius: 13px;
-}
-[data-team-chat] [data-attachment="IMAGE"] img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 @media (max-width: 480px) {
   [data-team-chat] [data-ask-actions] {
