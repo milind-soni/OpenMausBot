@@ -37,6 +37,7 @@ describe("classifyError", () => {
       "HTTP 429: You exceeded your current quota, please check your plan and billing details. See https://example.com/docs/errors",
       'HTTP 429: {"error":{"message":"See https://example.com/docs","status":"quota exceeded"}}',
       'HTTP 429: {"detail":"See https://example.com/docs\\n(quota exceeded)"}',
+      'HTTP 429: {"detail":"See https://example.com/billing\\nQuota exceeded"}',
     ]) expect(classifyError({ text }), text).toEqual({ transient: false, reason: "quota" });
   });
 
