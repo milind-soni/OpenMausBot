@@ -4,19 +4,14 @@ import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
 import { closeRoomPanel, openRoomPanel, useRoomPanel } from "@/lib/room-panel";
 import type { Group } from "@/state/store";
-import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { useStoreDispatch } from "@/state/store-select";
 import type { TeamPerson } from "@/state/team-people";
 import { PersonFace } from "../TeamOwner";
 import { HEADER_PILL } from "./look";
 import { TeamHeader } from "./TeamHeader";
 
-export function useGroupTitle(group: Pick<Group, "name" | "defaultKind">): string {
-  const team = useStoreSelector((state) => state.config?.team?.name);
-  return group.defaultKind === "team" && team ? t("teamSettings.everyone", { team }) : groupDisplayName(group);
-}
-
 export function GroupHeader({ group }: { group: Group }) {
-  const open = useRoomPanel() === group.id, title = useGroupTitle(group), dispatch = useStoreDispatch();
+  const open = useRoomPanel() === group.id, title = groupDisplayName(group), dispatch = useStoreDispatch();
   const show = (from: HTMLElement) => { dispatch({ type: "closeForkPanel" }); openRoomPanel(group.id, from); };
   return <TeamHeader>
     <button type="button" data-group-pill="" aria-haspopup="dialog" aria-expanded={open} aria-label={t("room.panel.openAria", { name: title })} className={HEADER_PILL}

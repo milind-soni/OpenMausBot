@@ -7,7 +7,6 @@ import type { Bot } from "@/state/store";
 import { ownerOf, useTeamPeople } from "@/state/team-people";
 import { BOT_PROFILE_LIMITS } from "../../../shared/bot-profile";
 import { BotAvatar } from "../Avatar";
-import { AskToChat } from "../bot-access/AskToChat";
 import { AvatarEditorCard } from "../bot-panel/AvatarEditorCard";
 import { usePlaceChoices } from "../bot-panel/ComputerTab";
 import { rememberedCount } from "../bot-panel/memory-notes";
@@ -122,7 +121,6 @@ export function BotPanelHome({ onOpen, ...context }: BotPageContext & { onOpen: 
   return (
     <>
       <Hero {...context} />
-      {reach.level === "view" && <div className="mt-4 flex flex-wrap items-center justify-center gap-2 px-2"><AskToChat bot={bot} /></div>}
       <div className="mt-6 flex flex-col gap-6">
         {homeRows(reach).map((group) => (
           <div key={group[0]} className="flex flex-col empty:hidden">

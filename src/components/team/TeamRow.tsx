@@ -92,13 +92,14 @@ export const BotRow = memoInLocale(function BotRow({ bot, chat, needsYou, paused
   const onHand = chat.threadId === bot.threadId || (selected && (sideOfThread(bot, bot.threadId) === "me" || sharedForPerson(named(bot.threadId))));
   const elsewhere = chat.unread && !chat.shared && !onHand ? named(chat.threadId) : undefined;
   const said = () => (lastPreviewable(visible)?.helperIntro ? t("teamHome.hiAnyone", { bot: bot.name }) : lastLine(bot, visible, instances, false));
+  const waits = chat.waiting && !paused;
   const line = needsYou ? needsYou
-    : chat.waiting ? (onHand ? waitingPreview(visible) : t("sidebar.preview.waiting"))
-      : paused ? t("pause.badge")
+    : paused ? t("pause.badge")
+      : waits ? (onHand ? waitingPreview(visible) : t("sidebar.preview.waiting"))
       : chat.working ? t("sidebar.preview.working")
         : (onHand && said()) || (chat.shared ? t("teamList.sharedNews") : elsewhere ? conversationName(elsewhere) : botIntro(bot));
   return <Row data-sidebar-bot-row={bot.id} data-look="sidebar-bot" compact={compact} selected={selected} name={bot.name} line={line}
-    unread={!selected && (Boolean(needsYou) || chat.unread || chat.waiting)} attention={Boolean(needsYou) || chat.waiting}
+    unread={!selected && (Boolean(needsYou) || chat.unread || waits)} attention={Boolean(needsYou) || waits}
     face={<BotFace bot={bot} animated={chat.working || noticing} state={stateForBot({ ...bot, busy: chat.working, messages: onHand ? visible : [] })} />}
     onOpen={() => actions.bot(bot, chat)} onMenu={(x, y) => actions.menu({ kind: "bot", id: bot.id }, x, y)} />;
 });

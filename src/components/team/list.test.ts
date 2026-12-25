@@ -42,6 +42,13 @@ describe("the order of a team's list", () => {
     expect(keys({ bots, selectedId: "d" })).toEqual(["a", "b", "c", "d"]);
   });
 
+  it("leaves Everyone where it was as its first look makes the room, until something is said there", () => {
+    const said = bot("a", [main("a", 1), own("a1", 50)]), hub = (made: number, last = made) => group("hub", made, { defaultKind: "team", tasks: [{ threadId: "hub-t", title: "Everyone", createdAt: made, updatedAt: last }] });
+    expect(keys({ bots: [said, bot("b")], everyone: true })).toEqual(["a", "everyone", "b"]);
+    expect(keys({ bots: [said, bot("b")], everyone: true, groups: [hub(99)] })).toEqual(["a", "hub", "b"]);
+    expect(keys({ bots: [said, bot("b")], everyone: true, groups: [hub(60, 99)] })).toEqual(["hub", "a", "b"]);
+  });
+
   it("offers Everyone once there is a team bot, until the room is there", () => {
     expect(keys({ bots: [maus(ADA)], everyone: true })).toEqual([`maus-${ADA}`]);
     expect(keys({ bots: [bot("helpdesk")], everyone: true })).toEqual(["everyone", "helpdesk"]);

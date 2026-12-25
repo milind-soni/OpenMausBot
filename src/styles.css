@@ -2666,7 +2666,6 @@ body {
    conversation rests on the composer, and only bubbles stand out. */
 :root:not([data-chat-width]) [data-team-chat] {
   --chat-column-max: 65rem;
-  --chat-bubble-max: 36.25rem;
 }
 [data-team-chat] {
   --chat-reply-pad: 8px 12px;

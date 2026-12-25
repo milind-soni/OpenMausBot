@@ -22,7 +22,8 @@ import {
   AskSettledLine,
   ASK_QUIET_BUTTON,
   ASK_SMALL_PILL,
-  askPrimary,
+  useAskerPaused,
+  useAskPrimary,
   returnFocusToComposer,
   settledAnswer,
   type Asker,
@@ -97,7 +98,7 @@ export function QuestionCard({
   typedPast?: boolean;
 }) {
   const dispatch = useStoreDispatch();
-  const origin = useInboxOrigin(message);
+  const origin = useInboxOrigin(message), primary = useAskPrimary(asker?.color), paused = useAskerPaused(threadId, asker);
   const card = message.card;
   const questions = useMemo(() => (card ? cardQuestions(card) : []), [card]);
   const [drafts, setDrafts] = useState<Record<number, Draft>>({});
@@ -163,6 +164,11 @@ export function QuestionCard({
   const header = asker
     ? <AskHeader asker={asker} line={t("ask.header.asks", { name: asker.name })} origin={origin} />
     : undefined;
+  if (paused) return (
+    <AskCard ariaLabel={t("question.aria.card")} header={header} title={title ?? t("question.card.title")} subtitle={subtitle}>
+      {!title && <ExpandableText text={current.question} className="text-[15px] leading-[22px] text-ink" />}
+    </AskCard>
+  );
   const needsSubmit = !oneTap || multi || questions.length > 1;
 
   return (
@@ -175,7 +181,7 @@ export function QuestionCard({
       subtitle={subtitle}
       meta={!single ? t("question.progress", { answered: answered.filter(Boolean).length, count: questions.length }) : undefined}
       footer={needsSubmit && current.options.length > 0 ? (
-        <button type="button" onClick={() => send(drafts)} disabled={!complete || sending} {...askPrimary(asker?.color)}>
+        <button type="button" onClick={() => send(drafts)} disabled={!complete || sending} {...primary}>
           {multi && single ? t("question.done") : questions.length > 1 ? t("question.submitAll") : t("question.submit")}
         </button>
       ) : undefined}

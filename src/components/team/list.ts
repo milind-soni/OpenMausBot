@@ -77,7 +77,9 @@ function forViewer(bot: Bot, chat: RowChat, { admin, viewer, members, selectedId
   return access.everyone !== "none" || (viewer !== null && (viewer in access.people || department.some((person) => person.email?.toLowerCase() === viewer)));
 }
 
-const roomRecency = (group: Group) => Math.max(group.createdAt, group.messages.at(-1)?.at ?? 0, ...(group.tasks ?? []).map(threadRecency));
+/** A group nobody asked for is made as it is first opened, which is no news of it. */
+const roomRecency = (group: Group) =>
+  Math.max(group.defaultKind ? 0 : group.createdAt, group.messages.at(-1)?.at ?? 0, ...(group.tasks ?? []).filter(spokenIn).map(threadRecency));
 
 /** Past `FEW` bots the person has not talked to yet, the list ends with the first `SHOWN` of them and "N more". */
 const FEW = 6, SHOWN = 4;

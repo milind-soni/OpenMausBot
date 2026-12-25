@@ -30,6 +30,8 @@ export interface ProfileEditRightDeps {
   routine(id: string): { author: string | null; botIds: readonly string[] } | undefined;
   /** The routine whose run this turn is. */
   running(threadId: string): string | undefined;
+  /** Outside work wrote this routine, so its runs are confined like the turn that wrote it. */
+  fromOutside(routineId: string): boolean;
 }
 
 export function createProfileEditRight(deps: ProfileEditRightDeps) {
@@ -73,11 +75,11 @@ export function createProfileEditRight(deps: ProfileEditRightDeps) {
     },
     /** Why this turn may not make or change an automation of this bot, or null: a schedule takes what its own page asks
      * ("Can use" for a new one or their own, "Can edit" for anyone else's), a webhook or an app event "Can edit". A run
-     * nobody is behind may still change its own schedule, and make one that is nobody's. */
+     * nobody is behind may still change its own schedule and one outside work wrote, and make one that is nobody's. */
     automation(turn: Turn, botId: string, { kind, routineId }: { kind: string; routineId?: string }): string | null {
       if (kind !== "schedule") return edit(turn, botId);
       const behind = deps.behind(turn), routine = routineId ? deps.routine(routineId) : undefined;
-      if (!behind.length && (!routineId || deps.running(turn.threadId) === routineId)) return null;
+      if (!behind.length && (!routineId || deps.running(turn.threadId) === routineId || deps.fromOutside(routineId))) return null;
       const own = !routine || (behind.length === 1 && behind[0] === routine.author);
       return [...new Set([botId, ...(routine?.botIds ?? [])])].map((id) => needs(turn, id, own ? "chat" : "edit")).find((refused) => refused !== null) ?? null;
     },

@@ -15,7 +15,7 @@ const right = (behind: ReadonlyArray<string | null>, more: Partial<ProfileEditRi
   bot: (id) => [HELPDESK, NOTES].find((bot) => bot.id === id),
   people: () => Object.keys(LEVELS).map((email) => ({ email, role: email.startsWith("ada") ? "admin" : "member" })),
   level: (person) => LEVELS[person.email]!,
-  behind: () => behind, routine: () => undefined, running: () => undefined, ...more,
+  behind: () => behind, routine: () => undefined, running: () => undefined, fromOutside: () => false, ...more,
 });
 const refusal = (...behind: Array<string | null>) => right(behind).edit(TURN, "helpdesk");
 
@@ -60,7 +60,7 @@ describe("who may have a bot change its own setup", () => {
   describe("an automation changed by asking", () => {
     const automation = (behind: string[], routineId?: string, running?: string) => right(behind, {
       routine: (id) => (id === "caras" ? { author: CARA, botIds: ["helpdesk"] } : id === "adas" ? { author: ADA, botIds: ["helpdesk"] } : { author: null, botIds: ["helpdesk"] }),
-      running: () => running,
+      running: () => running, fromOutside: (id) => id === "outsides",
     }).automation(TURN, "helpdesk", { kind: "schedule", routineId });
 
     it("is theirs to make and change with Can use, and anyone else's only with Can edit", () => {
@@ -70,9 +70,10 @@ describe("who may have a bot change its own setup", () => {
       expect(automation([ADA, CARA], "caras"), "Cara's own, with Ada's words in the turn").not.toBeNull();
     });
 
-    it("is changed by a run nobody is behind only when it is that very run", () => {
-      expect([automation([]), automation([], "nobodys", "nobodys")]).toEqual([null, null]);
+    it("is changed by a run nobody is behind only when it is that very run, or outside work wrote it", () => {
+      expect([automation([]), automation([], "nobodys", "nobodys"), automation([], "outsides")]).toEqual([null, null, null]);
       expect(automation([], "nobodys", "another")).not.toBeNull();
+      expect(automation([CARA], "outsides"), "a person's own words are held to what they may do").not.toBeNull();
     });
 
     it("needs Can edit for a webhook or an app event, which only an admin sets up on its own page", () => {

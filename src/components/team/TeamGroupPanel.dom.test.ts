@@ -125,7 +125,7 @@ it("gives whoever made the group everything an admin has, on the server's word",
 });
 it("keeps the team's own group as the server made it, even for an admin", async () => {
   await draw(room({ name: "Everyone", defaultKind: "team" }));
-  expect(q("#room-panel-title").textContent).toBe("Everyone in Acme");
+  expect(q("#room-panel-title").textContent).toBe("Everyone");
   expect(q("[data-edit], [data-group-add], [data-group-more], button[aria-label^='Remove']")).toBeNull();
   expect(q("[data-group-answers]")).not.toBeNull();
 });

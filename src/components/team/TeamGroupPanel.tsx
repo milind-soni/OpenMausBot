@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { MoreHorizontal, Plus, Trash2, Users, X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
+import { groupDisplayName } from "@/lib/group-name";
 import { jevRoomRoutingOn, effectiveDefaultResponder } from "@/lib/group-routing";
 import { t } from "@/lib/i18n";
 import { closeRoomPanel } from "@/lib/room-panel";
@@ -20,7 +21,6 @@ import { BotFace } from "./BotFace";
 import { groupReaders } from "./group-intro";
 import { InlineText } from "./InlineText";
 import { GROUP_LABEL, ROUND_BUTTON } from "./look";
-import { useGroupTitle } from "./PeopleHeader";
 import { Sheet } from "./Sheet";
 import { TeamHeader } from "./TeamHeader";
 
@@ -130,7 +130,7 @@ export function TeamGroupPanel({ group, overlay = false }: { group: Group; overl
   const dispatch = useStoreDispatch();
   const team = useStoreSelector((state) => state.config?.team?.name) ?? "";
   const members = useStoreSelector((state) => group.memberIds.flatMap((id) => state.bots.find((bot) => bot.id === id) ?? []), sameItems);
-  const title = useGroupTitle(group), manages = useTeamPeople()?.admin === true || group.youManage === true, edits = manages && !group.defaultKind;
+  const title = groupDisplayName(group), manages = useTeamPeople()?.admin === true || group.youManage === true, edits = manages && !group.defaultKind;
   const [deleting, setDeleting] = useState(false);
   const panel = useRef<HTMLElement>(null);
   useSidePanelLeave(panel);

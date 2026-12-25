@@ -95,7 +95,7 @@ describe("a group's one conversation", () => {
     await act(async () => pill.click());
     expect(q("[data-group-pill]")!.getAttribute("aria-expanded")).toBe("true");
     await chat({ name: "Everyone", defaultKind: "team" });
-    expect(q("[data-group-pill]")!.textContent).toBe("Everyone in Acme");
+    expect(q("[data-group-pill]")!.textContent).toBe("Everyone");
   });
   it("leaves out what the server wrote in a person's place", async () => {
     await chat({ messages: [{ ...says("1", "Give a clear result", { person: "x" }), sender: { name: "Handoff" } } as Message, says("2", "Done", { bot: "scout" })] });
