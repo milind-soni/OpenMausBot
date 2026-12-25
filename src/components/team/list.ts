@@ -9,11 +9,16 @@ import { ownChatOf, type TeamChats } from "@/state/team-chats";
 import { sideOfThread, teamsBot, teamThreadOf } from "@/state/team-side";
 import { departmentRoomShown } from "../DefaultGroupRow";
 import { isArchived, threadRecency } from "../SidebarThreadRow";
-import { sharedForPerson } from "./conversations";
+import { sharedForPerson, spokenIn } from "./conversations";
 
 /** The conversation a bot's row stands for: `threadId` is null until the person has one, which a click makes. `shared`:
  * the bot's shared chat, for someone who may only read it. */
-export interface RowChat { threadId: string | null; shared: boolean; unread: boolean; waiting: boolean; working: boolean; at: number }
+export interface RowChat {
+  threadId: string | null; shared: boolean; unread: boolean; waiting: boolean; working: boolean;
+  /** Something was said between the person and the bot; opening a bot to look at it is not that. */
+  talked: boolean;
+  at: number;
+}
 
 export type TeamRow =
   | { kind: "bot"; key: string; at: number; bot: Bot; chat: RowChat }
@@ -34,11 +39,12 @@ export function rowChat(bot: Bot, team: TeamChats): RowChat {
   const news = home && wants(home) ? home : [...own, ...read].find(wants);
   const shared = bot.yourAccess === "view" && teamsBot(bot) ? open.find((task) => task.threadId === teamThreadOf(bot)) : undefined;
   const chat = news ?? home ?? (shared && wants(shared) ? shared : undefined);
+  const said = [...own, ...read].filter(spokenIn), heard = chat && wants(chat) ? [...said, chat] : said;
   return {
     threadId: chat?.threadId ?? null, shared: chat !== undefined && chat === shared,
     unread: chat !== undefined && Boolean(chat.unread), waiting: chat?.activity === "waiting-on-you",
     working: [...own, ...read].some((task) => task.activity !== "waiting-on-you" && (task.busy === true || task.activity === "working")),
-    at: Math.max(0, ...[...own.slice(0, 1), ...read.slice(0, 1), ...(chat ? [chat] : [])].map(threadRecency)),
+    talked: heard.length > 0, at: Math.max(0, ...heard.map(threadRecency)),
   };
 }
 
@@ -56,12 +62,12 @@ export interface TeamListInput {
 }
 
 /** The Chief a new place starts with, before anyone has said a word to it. */
-const untouchedChief = (bot: Bot) => Boolean(bot.chiefOfStaff) && !botOwner(bot) && (bot.tasks ?? []).every((task) => threadRecency(task) <= task.createdAt);
+export const untouchedChief = (bot: Bot) => Boolean(bot.chiefOfStaff) && !botOwner(bot) && !(bot.tasks ?? []).some(spokenIn);
 
 /** An admin may open every bot of the team, so their list keeps to the ones that are for them: their own, nobody's, the
  * ones shared with them, and any they already talk to. */
 function forViewer(bot: Bot, chat: RowChat, { admin, viewer, members, selectedId }: TeamListInput): boolean {
-  if (bot.id === selectedId || chat.threadId !== null) return true;
+  if (bot.id === selectedId || chat.talked) return true;
   if (untouchedChief(bot)) return false;
   if (!admin) return true;
   const owner = botOwner(bot);
@@ -73,11 +79,11 @@ function forViewer(bot: Bot, chat: RowChat, { admin, viewer, members, selectedId
 
 const roomRecency = (group: Group) => Math.max(group.createdAt, group.messages.at(-1)?.at ?? 0, ...(group.tasks ?? []).map(threadRecency));
 
-/** Past `FEW` bots nobody has opened yet, the list ends with the first `SHOWN` of them and "N more". */
+/** Past `FEW` bots the person has not talked to yet, the list ends with the first `SHOWN` of them and "N more". */
 const FEW = 6, SHOWN = 4;
 
 /** Everyone and every bot the person talks to, in one list: their own MausBot, then the newest first, then the bots shared
- * with them that they have not opened yet, by name. `more`: how many of those are left out until asked for. */
+ * with them that they have not talked to yet, by name. `more`: how many of those are left out until asked for. */
 export function teamList(input: TeamListInput, everything = false): { rows: TeamRow[]; more: number } {
   const { bots, groups, directs, team, viewer, selectedId } = input;
   const own: TeamRow[] = [], talked: TeamRow[] = [], fresh: TeamRow[] = [];
@@ -86,7 +92,7 @@ export function teamList(input: TeamListInput, everything = false): { rows: Team
     const chat = rowChat(bot, team);
     if (!forViewer(bot, chat, input)) continue;
     const row: TeamRow = { kind: "bot", key: bot.id, at: chat.at, bot, chat };
-    (bot.defaultBot ? own : chat.threadId !== null || bot.id === selectedId ? talked : fresh).push(row);
+    (bot.defaultBot ? own : chat.talked ? talked : fresh).push(row);
   }
   for (const group of groups) {
     if (group.dm && group.id !== selectedId && !group.unread) continue;
@@ -98,6 +104,6 @@ export function teamList(input: TeamListInput, everything = false): { rows: Team
   if (input.everyone && !groups.some((group) => !group.dm && group.defaultKind === "team") && bots.some((bot) => !bot.hidden && !bot.defaultBot && teamsBot(bot)))
     talked.push({ kind: "everyone", key: "everyone", at: 0 });
   fresh.sort((a, b) => (a.kind === "bot" && b.kind === "bot" ? a.bot.name.localeCompare(b.bot.name) : 0));
-  const kept = everything || fresh.length <= FEW ? fresh : fresh.slice(0, SHOWN);
+  const kept = everything || fresh.length <= FEW ? fresh : fresh.filter((row, at) => at < SHOWN || row.key === selectedId);
   return { rows: [...own, ...talked, ...kept], more: fresh.length - kept.length };
 }

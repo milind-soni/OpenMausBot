@@ -53,7 +53,7 @@ function usePages(): SearchPage[] {
   const archived = useStoreSelector((state) => state.bots.some((bot) => bot.hidden && !bot.movedTo));
   return useMemo(() => {
     const pages: SearchPage[] = [{ id: "apps", name: t("sidebar.nav.apps"), words: ["mcp", "connect"], action: { type: "togglePlugins", open: true } }];
-    if (admin) pages.push({ id: "team", name: t("teamHome.title"), words: ["people", "members", "spending", "usage", "invite"], action: { type: "showTeam" } });
+    if (admin) pages.push({ id: "team", name: t("teamHome.title"), words: ["people", "members", "invite", "roles", "admins", "spending", "usage", "cost", "money", "price", "billing", "budget", "limits", "history"], action: { type: "showTeam" } });
     pages.push(
       { id: "automations", name: t("sidebar.nav.automations"), words: ["routines", "schedule"], action: { type: "showRoutines", view: "list" } },
       { id: "files", name: t("sidebar.nav.files"), action: { type: "showTeamFiles" } },
@@ -123,7 +123,13 @@ export function TeamSearch({ onClose }: { onClose: () => void }) {
       .catch((error: unknown) => dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) }));
   };
   const onKeyDown = (event: KeyboardEvent) => {
-    if (imeComposing(event.nativeEvent) || event.target !== field.current) return;
+    if (imeComposing(event.nativeEvent)) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      return onClose();
+    }
+    if (event.target !== field.current) return;
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (step && items.length) setCursor((at + step + items.length) % items.length);
     else if (event.key === "Enter" && items[at]) open(items[at]);

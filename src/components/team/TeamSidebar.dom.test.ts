@@ -222,6 +222,26 @@ describe("its menus", () => {
     expect(items()).toEqual([]);
   });
 
+  it("says plainly what deleting takes with it, for a bot and for a group chat", async () => {
+    await draw();
+    const asks = async (row: string, action: string) => {
+      await press(q(row), "contextmenu");
+      await press([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === action));
+      const dialog = document.querySelector<HTMLElement>('[role="alertdialog"], [role="dialog"]')!, words = dialog.textContent;
+      await press([...dialog.querySelectorAll("button")].find((button) => button.textContent === "Cancel"));
+      return words;
+    };
+    expect(await asks('[data-sidebar-bot-row="triage"]', "Delete bot")).toContain("Delete Prod triage?Its conversations, files, memory and automations will be gone for good.");
+    expect(await asks('[data-sidebar-group-row="launch"]', "Delete group chat")).toContain("Delete Launch week?");
+  });
+
+  it("gives the menus of the whole page the layout's rhythm while it is there", async () => {
+    await draw();
+    expect(document.documentElement.dataset.teamLayout).toBe("");
+    await act(async () => root.render(null));
+    expect(document.documentElement.dataset.teamLayout).toBeUndefined();
+  });
+
   it("holds everything else under the person's name", async () => {
     await draw();
     await press(q("[data-sidebar-account]")!.closest("button"));

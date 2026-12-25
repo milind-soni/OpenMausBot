@@ -98,6 +98,23 @@ describe("searching a team", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("closes with Escape, whatever is typed", async () => {
+    await draw();
+    await type("bob");
+    await key("Escape");
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("does not know the Chief a new place starts with until someone has written to it", async () => {
+    const chief = (at: number) => bot("chief", "Seedling", [task("chief-t", at, { private: undefined })], { chiefOfStaff: true });
+    await draw({ bots: [TRIAGE, MAUS, chief(1)] });
+    await type("seed");
+    expect(words()).toEqual([]);
+    await draw({ bots: [TRIAGE, MAUS, chief(9)] });
+    expect(words()).toHaveLength(1);
+  });
+
   it("leaves the apps page for a chat, not for the apps page itself", async () => {
     await draw({ pluginsOpen: true });
     await type("bob");
@@ -132,8 +149,11 @@ describe("searching a team", () => {
 
   it("offers the Team page to an admin only, and the archived bots only when there are some", async () => {
     await draw();
+    for (const said of ["team", "budget", "roles"]) {
+      await type(said);
+      expect(words(), said).toContain("Team");
+    }
     await type("team");
-    expect(words()).toContain("Team");
     people(false);
     await draw();
     expect(words()).not.toContain("Team");

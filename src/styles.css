@@ -240,6 +240,12 @@
   --chat-column-max: 45rem;
   /* Menus; a phone rounds them like its sheets. */
   --radius-menu: 12px;
+  --menu-pad: 6px;
+  --menu-gap: 4px;
+  --menu-rule: 0px;
+  --menu-row: 30px;
+  --menu-row-line: 18px;
+  --menu-row-radius: var(--radius-md);
   /* One set of timings for menus, popovers, dialogs and hover (MenuMotion.tsx). A menu or popover enters over
      100ms on a strong ease-out from 40% opacity, so its first painted frame is already mostly there; a context menu
      and a dialog cut in on one frame; nothing animates out; a row's hover fill is a hard cut and a pill's tint is
@@ -251,6 +257,15 @@
 }
 :root[data-font] {
   --tracking-ui: 0;
+}
+/* Every menu of a team's own layout has the account menu's rhythm. */
+:root[data-team-layout] {
+  --menu-pad: 4px;
+  --menu-gap: 0px;
+  --menu-rule: 4px;
+  --menu-row: 32px;
+  --menu-row-line: 20px;
+  --menu-row-radius: var(--radius-lg);
 }
 :root[data-chat-width="wide"] {
   --chat-bubble-max: 64rem;

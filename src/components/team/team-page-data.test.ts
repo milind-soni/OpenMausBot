@@ -28,7 +28,9 @@ it("counts each person a bot is shared with once, and never its owner", () => {
   expect(sharedWith(bot({ access: { everyone: "view", people: {} } }), {})).toBe("Everyone");
 });
 
-it("leaves out hidden bots and each person's own MausBot", () => {
+it("leaves out hidden bots, each person's own MausBot and the Chief nobody has used", () => {
+  const chief = (at: number) => bot({ id: "chief", name: "Chief", createdBy: undefined, chiefOfStaff: true, tasks: [{ threadId: "t", title: "", createdAt: 1, updatedAt: at }] });
+  expect([teamBots([chief(1)]), teamBots([chief(9)])].map((bots) => bots.length)).toEqual([0, 1]);
   expect(teamBots([bot({ id: "b", name: "B" }), bot({ id: "a", name: "A" }), bot({ id: "h", hidden: true }), bot({ id: "m", defaultBot: { person: BOB.email } })]).map((one) => one.id)).toEqual(["a", "b"]);
   expect(inOrder([BOB, ADA, OLIVE]).map((one) => one.name)).toEqual(["Olive", "Ada", "Bob"]);
 });

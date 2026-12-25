@@ -35,15 +35,17 @@ it("asks for the connected apps once, and answers a refused session's later read
   expect(api).toHaveBeenCalledTimes(1);
 });
 
-it("never asks for a team's member, and does for an admin", async () => {
-  const { unlessRefused } = await import("./admin-scope");
-  const { setTeamPeople } = await import("@/state/team-people");
-  const request = vi.fn(async () => "answer");
-  setTeamPeople({ people: [], me: null, admin: false, needsYou: [] });
-  expect(await unlessRefused("/api/instances", request, null)).toBeNull();
-  expect(request).not.toHaveBeenCalled();
-  setTeamPeople({ people: [], me: null, admin: true, needsYou: [] });
-  expect(await unlessRefused("/api/instances", request, null)).toBe("answer");
+it("asks for an admin's route only in a session that is one, or that cannot tell", async () => {
+  const sessions = [{ kind: "session", scopes: ["client"] }, { kind: "session", scopes: ["admin", "client"] }, { kind: "loopback" }, null];
+  const asked = [];
+  for (const state of sessions) {
+    vi.resetModules();
+    vi.doMock("./shared-session", () => ({ readSharedSessionState: async () => state }));
+    const { asAdmin } = await import("./admin-scope");
+    asked.push(await asAdmin("/api/live/call", async () => "answer", "refused"));
+  }
+  vi.doUnmock("./shared-session");
+  expect(asked).toEqual(["refused", "answer", "answer", "answer"]);
 });
 
 it("answers a refused route's later reads without asking, and leaves other routes alone", async () => {

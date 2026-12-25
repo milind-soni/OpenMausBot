@@ -7,7 +7,10 @@ import { OPEN_TEAM_RULES } from "../../../shared/team-rules";
 const f = vi.hoisted(() => ({ api: vi.fn(), admin: true as boolean | null, open: vi.fn(async () => true), cancel: vi.fn() }));
 vi.mock("@/state/api", async (original) => ({ ...await original<typeof import("@/state/api")>(), api: f.api }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => f.admin }));
-vi.mock("@/lib/admin-scope", async (original) => ({ ...await original<typeof import("@/lib/admin-scope")>(), mayAskAsAdmin: async () => f.admin === true }));
+vi.mock("@/lib/admin-scope", async (original) => ({
+  ...await original<typeof import("@/lib/admin-scope")>(), mayAskAsAdmin: async () => f.admin === true,
+  asAdmin: async (_route: string, request: () => Promise<unknown>, refused: unknown) => f.admin === true ? request() : refused,
+}));
 vi.mock("@/lib/connector-oauth", async (original) => ({ ...await original<typeof import("@/lib/connector-oauth")>(), reserveConnectionPage: () => ({ open: f.open, cancel: f.cancel }) }));
 
 const { AppsPage } = await import("./AppsPage");
