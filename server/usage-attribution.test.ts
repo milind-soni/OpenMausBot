@@ -11,6 +11,38 @@ function world(running: Record<string, UsageTrigger> = {}) {
 const row = (botId: string, trigger: UsageTrigger, turnId?: string, parent?: string, parentThread = "t") =>
   ({ botId, trigger, ...(turnId ? { turnId } : {}), ...(parent ? { parent: { threadId: parentThread, turnId: parent } } : {}) });
 
+describe("which SDK tenant a usage row was spent for", () => {
+  const north = () => {
+    const installed: Record<string, string> = { helpdesk: "north" };
+    const attribute = createUsageAttribution({ section: () => undefined, routineWriter: () => undefined,
+      tenant: (botId) => installed[botId], threadBot: (threadId) => (threadId === "t-helpdesk" ? "helpdesk" : undefined) });
+    return { attribute, installed };
+  };
+
+  it("takes the tenant from the server's installation, whatever started the turn, and none for a bot of no tenant", () => {
+    const { attribute } = north();
+    for (const trigger of [{ kind: "owner" }, { kind: "routine", routineId: "digest" }, { kind: "helper", botId: "helpdesk", job: "memory" }] as UsageTrigger[]) {
+      expect(attribute(row("helpdesk", trigger))).toMatchObject({ tenant: "north" });
+    }
+    expect(attribute(row("payroll", { kind: "owner" }))).not.toHaveProperty("tenant");
+  });
+
+  it("counts work a tenant's bot hands on as the tenant's, through teammates of teammates and while its own turn still runs", () => {
+    const { attribute } = north();
+    attribute(row("helpdesk", { kind: "owner" }, "turn-asked"));
+    expect(attribute(row("payroll", { kind: "bot", botId: "helpdesk" }, "turn-helper", "turn-asked"))).toMatchObject({ tenant: "north" });
+    expect(attribute(row("research", { kind: "bot", botId: "payroll" }, "turn-deeper", "turn-helper"))).toMatchObject({ tenant: "north" });
+    expect(attribute(row("payroll", { kind: "bot", botId: "helpdesk" }, "turn-early", "turn-running", "t-helpdesk"))).toMatchObject({ tenant: "north" });
+    expect(attribute(row("payroll", { kind: "bot" }, "turn-orphan", "turn-unknown"))).not.toHaveProperty("tenant");
+  });
+
+  it("stops naming a tenant once the bot is no longer installed for it", () => {
+    const { attribute, installed } = north();
+    delete installed.helpdesk;
+    expect(attribute(row("helpdesk", { kind: "owner" }))).not.toHaveProperty("tenant");
+  });
+});
+
 describe("who and which department a usage row was spent for", () => {
   it("stamps the bot's department as it is when booked, and none for a blank one", () => {
     const attribute = world();

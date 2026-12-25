@@ -13,6 +13,7 @@ Use `createAdminClient({ endpoint, token })` only in a trusted operator service 
 | `bots` | `create`, `list`, `update`, `install`, `provision`, `rotate`, `recover`, `disable`, `remove`. Disabling deletes platform history. |
 | `connections` | `apps`, `authorize`, `disconnect`, `mcp`, `addMcp`, `setMcpEnabled`, `startMcpLogin`, `checkMcpLogin`, `finishMcpLogin`, `signOutMcp`, `setAccess` |
 | `tasks` and `teams` | `start`, `job`, `wait`, `messages`, `interrupt` and native `createRoom`, `send` |
+| `usage` | `tenants({ from, to })`: each tenant's turns, tokens, what the AI cost you and the same work at your sell prices, between two UTC days. From the release after 0.2.0-rc.3; an older server answers 400. |
 | `computers` and `routines` | `attach`, `status`, `provisionBoat`, `sleep`, `boatAction` and `schedule`, `setEnabled`, `remove` |
 | `workspaces` | Enterprise fleet `list`, `create`, `membership`, `suspend`, `resume`, `retire` |
 

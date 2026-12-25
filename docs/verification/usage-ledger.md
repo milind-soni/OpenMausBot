@@ -15,6 +15,11 @@
   this computer for loopback; the routine; or "bot to bot" for a peer hop.
 - Read a period back grouped by bot, model, person, day or engine, and export
   one CSV line per turn. Owners only; a chat-only device gets 403.
+- Keep the SDK tenant with each row, taken from the bot's installation when the
+  row is booked and never from the request, and add up what each customer cost.
+  Work a tenant's bot hands to a bot of no tenant counts as that tenant's. A
+  tenant removed later keeps its rows. A platform key, a session and a
+  chat-only device are refused on every usage route.
 - Keep message text out of the ledger.
 - Record each turn as a trace: its turn id, start and end, the turn that
   started it (a delegation, a resume, a room handoff), its outcome, and one
@@ -39,7 +44,9 @@ Settings → Spending, in Simple and Advanced mode, opens on the period's charts
 against the same number of days before, each provider's share and daily line,
 turns, cost per turn, cache hit rate and turn length, when work happens by
 weekday and hour, tokens by type, spend by person, and a breakdown by model,
-bot, person, provider or day. Spend and Tokens switch the whole page. Every run
+bot, person, provider or day. On a server with SDK tenants the breakdown opens
+on Customer and lists all of them, with the work linked to none last. Spend and
+Tokens switch the whole page. Every run
 follows; opening a run shows its trace waterfall. In a chat, each
 turn's work line reads "Worked for …" with **View trace** beside it. **Export
 CSV** stays one line per turn.
@@ -49,6 +56,7 @@ CSV** stays one line per turn.
 ```sh
 pnpm exec vitest run --no-file-parallelism server/usage-ledger-api.test.ts server/usage-attribution.e2e.test.ts
 pnpm exec vitest run --no-file-parallelism server/local-model-usage.e2e.test.ts
+pnpm exec vitest run --no-file-parallelism server/customer-cost.e2e.test.ts
 pnpm exec vitest run server/post-turn-hook.test.ts
 ```
 
@@ -72,6 +80,14 @@ this machine, and a chat-only device cannot reach the route at all. It also
 sends two turns to a Claude bot whose fake CLI restores the session's running
 cost on `--resume` (`FAKE_CLAUDE_COST_STATE`), the way the real CLI does: the
 second turn's result says 0.02, and both rows must still read 0.01.
+
+`server/customer-cost.e2e.test.ts` starts a fixture whose licence allows two
+tenants, chats with their bots through the SDK, has one bot ask another of the
+same tenant, and sends the owner's own bot a message. The SDK's
+`admin.usage.tenants`, the page's `customers` and the CSV's last column must
+agree on three, one and one turns, and still do after a tenant is removed. Its
+backend, worker and monitor keys, a session and a chat-only device must get 403
+on all three usage routes.
 
 The post-turn hook test in `server/usage-ledger-api.test.ts` starts a fixture
 whose `postTurnHook` names a loopback callback that acknowledges the first
@@ -147,6 +163,13 @@ scope on both routes.
 
 ## Gotchas
 
+- `tenant` is on rows booked since the ledger kept it. Older rows have none and
+  show under "Not linked to a customer", like the owner's own bots. A row whose
+  parent turn is a tenant's gets that tenant from the parent, unless its own
+  bot has one.
+- The summary MausBot writes itself when a conversation outgrows its model
+  (the `compaction` side job) is not booked, so a customer's cost leaves it out.
+  The engine's own compaction and a warm summary are booked.
 - Rows are appended when `turn.completed` folds, whether the turn succeeded
   or failed: a failed turn is booked with the tokens and cost it reported, and
   its row carries the failed outcome. Only a turn that never settles (refused

@@ -64,6 +64,10 @@ export const usdText = (usd: number, digits: number): string => activeLocale() =
   ? `$${usd.toFixed(digits)}`
   : new Intl.NumberFormat(intlLocale(), { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false }).format(usd);
 
+/** An amount in the currency the operator sells in. */
+export const moneyText = (amount: number, currency: string): string =>
+  new Intl.NumberFormat(intlLocale(), { style: "currency", currency, ...(amount > 0 && amount < 0.01 ? { maximumFractionDigits: 4 } : {}) }).format(amount);
+
 export function formatUsd(usd: number): string {
   if (!hasFiniteCost(usd)) return "";
   return usdText(usd, usd === 0 ? 0 : usd < 0.01 ? 3 : 2);

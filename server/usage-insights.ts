@@ -1,5 +1,6 @@
 import type { InsightBucket, InsightEntry, InsightTokens, InsightTotals, UsageInsights } from "../shared/usage-insights.ts";
-import { isOnPlanRow, usageGroupOf, type UsageRow } from "./usage-ledger.ts";
+import { billableFor, type PriceList } from "./prices.ts";
+import { costSourceOf, isOnPlanRow, usageGroupOf, type UsageRow } from "./usage-ledger.ts";
 
 const DAY_MS = 24 * 60 * 60_000;
 const WEEKDAYS: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
@@ -109,6 +110,7 @@ function entries(
   rows: readonly UsageRow[],
   keyOf: (row: UsageRow) => { key: string; label: string; driverKind?: string },
   isPlan: (row: UsageRow) => boolean,
+  prices: PriceList | null = null,
 ): InsightEntry[] {
   const found = new Map<string, InsightEntry>();
   const seenByKey = new Map<string, Set<string>>();
@@ -122,7 +124,8 @@ function entries(
     }
     addTokens(entry, row);
     const cost = price(row.costUsd);
-    if (cost !== null) {
+    if (cost === null) entry.unpriced = (entry.unpriced ?? 0) + 1;
+    else {
       entry.costUsd = (entry.costUsd ?? 0) + cost;
       if (row.billing === "local") {
         entry.localCostUsd = (entry.localCostUsd ?? 0) + cost;
@@ -132,7 +135,13 @@ function entries(
         entry.billedCostUsd ??= 0;
       } else {
         entry.billedCostUsd = (entry.billedCostUsd ?? 0) + cost;
+        if (costSourceOf(row) === "estimated") entry.estimatedCostUsd = (entry.estimatedCostUsd ?? 0) + cost;
       }
+    }
+    if (prices) {
+      const billable = billableFor(row, prices);
+      if (billable === null) entry.unbillable = (entry.unbillable ?? 0) + 1;
+      else entry.billable = (entry.billable ?? 0) + billable;
     }
     if (firstInTurn(seenByKey.get(key)!, row)) {
       entry.turns += 1;
@@ -145,11 +154,19 @@ function entries(
   return [...found.values()].sort((a, b) => (b.costUsd ?? -1) - (a.costUsd ?? -1) || weight(b) - weight(a));
 }
 
+export interface CustomerInsights {
+  /** Whether the server has tenants now; rows that name one are shown by customer either way. */
+  customers?: boolean;
+  /** The server's own prices and their currency. */
+  billing?: { prices: PriceList; currency: string } | null;
+}
+
 export function summarizeInsights(
   rows: readonly UsageRow[],
   range: { from: string; to: string },
   timeZone: string,
   onPlan: (instanceId: string) => boolean = () => false,
+  { customers = false, billing = null }: CustomerInsights = {},
 ): UsageInsights {
   const planCache = new Map<string, boolean>();
   const isPlan = (row: UsageRow) => isOnPlanRow(row, onPlan, planCache);
@@ -201,6 +218,7 @@ export function summarizeInsights(
   }
 
   const rowsNow = current.map((item) => item.row);
+  const byCustomer = customers || rowsNow.some((row) => row.tenant !== undefined);
   return {
     from: range.from,
     to: range.to,
@@ -216,5 +234,6 @@ export function summarizeInsights(
     people: entries(rowsNow, (row) => usageGroupOf(row, "user"), isPlan),
     routines: entries(rowsNow, (row) => usageGroupOf(row, "routine"), isPlan),
     departments: entries(rowsNow, (row) => usageGroupOf(row, "department"), isPlan),
+    ...(byCustomer ? { customers: entries(rowsNow, (row) => usageGroupOf(row, "customer"), isPlan, billing?.prices), ...(billing ? { currency: billing.currency } : {}) } : {}),
   };
 }

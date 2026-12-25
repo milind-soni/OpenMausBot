@@ -41,6 +41,8 @@ export interface UsageRow {
   trigger: UsageTrigger;
   /** The bot's department when the row was booked. */
   section?: string;
+  /** The SDK tenant the work was for when the row was booked; absent on work for no tenant and on rows from before this field. */
+  tenant?: string;
   /** Trace fields, on rows booked since traces were recorded: older rows have none and show as untimed. */
   turnId?: string;
   startedAt?: string;
@@ -58,8 +60,8 @@ export interface UsageRow {
   usageStatus?: TraceUsageStatus;
 }
 
-export type UsageGroupBy = "bot" | "model" | "user" | "day" | "engine" | "routine" | "department";
-export const USAGE_GROUPINGS: readonly UsageGroupBy[] = ["bot", "model", "user", "day", "engine", "routine", "department"];
+export type UsageGroupBy = "bot" | "model" | "user" | "day" | "engine" | "routine" | "department" | "customer";
+export const USAGE_GROUPINGS: readonly UsageGroupBy[] = ["bot", "model", "user", "day", "engine", "routine", "department", "customer"];
 
 /** The dimensions a group can be broken down by inside one bar; each has few enough values to stack. */
 export type UsageSplitBy = "model";
@@ -76,6 +78,10 @@ export interface UsageGroup {
   estimatedUsd: number | null;
   unpriced: number;
   billableUsd: number | null;
+  /** The rows the operator's own prices do not cover, which `billableUsd` leaves out; absent when there are none. */
+  unbillable?: number;
+  /** The part of `costUsd` nobody is billed for: work on a subscription or a local model; absent when there is none. */
+  notBilledUsd?: number;
   /** The additive tokens the bar shows: fresh input plus output, summed row by row. */
   barTokens?: number;
   /** The group broken down by the requested split, largest first. */
@@ -361,6 +367,8 @@ export function usageGroupOf(row: UsageRow, groupBy: UsageGroupBy): { key: strin
         : { key: "manual", label: "Not from a routine" };
     case "department":
       return { key: `department:${row.section ?? ""}`, label: row.section ?? "" };
+    case "customer":
+      return { key: `customer:${row.tenant ?? ""}`, label: row.tenant ?? "" };
 
     default:
       return { key: `engine:${row.driverKind}`, label: row.driverKind };
@@ -470,7 +478,7 @@ export const firstInTurn = (seen: Set<string>, row: Pick<UsageRow, "threadId" | 
 };
 
 /** Books one row into a group, keeping its raw aggregates and its additive bar total. */
-function add(group: UsageGroup, row: UsageRow, prices: PriceList | null, countTurn = true): void {
+function add(group: UsageGroup, row: UsageRow, prices: PriceList | null, countTurn: boolean, notBilled: boolean): void {
   const input = clean(row.input);
   const output = clean(row.output);
   const cachedInput = clean(row.cachedInput);
@@ -484,9 +492,11 @@ function add(group: UsageGroup, row: UsageRow, prices: PriceList | null, countTu
   else {
     group.costUsd = (group.costUsd ?? 0) + cost;
     if (costSourceOf(row) === "estimated") group.estimatedUsd = (group.estimatedUsd ?? 0) + cost;
+    if (notBilled) group.notBilledUsd = (group.notBilledUsd ?? 0) + cost;
   }
   const billable = prices ? billableFor(row, prices) : null;
   if (billable !== null) group.billableUsd = (group.billableUsd ?? 0) + billable;
+  else if (prices) group.unbillable = (group.unbillable ?? 0) + 1;
 }
 
 /** The tokens a bar shows: the row-by-row sum when the ledger has it, or the old aggregate for older callers. */
@@ -494,12 +504,14 @@ function barTokensOf(group: UsageGroup): number {
   return group.barTokens ?? Math.max(0, group.input - Math.min(group.cachedInput, group.input)) + group.output;
 }
 
-/** Groups ledger rows by `groupBy`; when `splitBy` differs, each group also carries its pieces, largest first. */
+/** Groups ledger rows by `groupBy`; when `splitBy` differs, each group also carries its pieces, largest first. With
+ * `onPlan`, which says whether an engine is on a subscription now, each group also says what of its cost nobody is billed for. */
 export function summarizeUsage(
   rows: UsageRow[],
   groupBy: UsageGroupBy,
   prices: PriceList | null = null,
   splitBy: UsageSplitBy | null = null,
+  onPlan?: (instanceId: string) => boolean,
 ): UsageSummary {
   const groups = new Map<string, UsageGroup>();
   const groupSeen = new Map<string, Set<string>>();
@@ -508,7 +520,9 @@ export function summarizeUsage(
   const splits = new Map<string, Map<string, UsageGroup>>();
   const pieceSeen = new Map<string, Map<string, Set<string>>>();
   const split = splitBy && splitBy !== groupBy ? splitBy : null;
+  const planCache = new Map<string, boolean>();
   for (const row of rows) {
+    const notBilled = onPlan !== undefined && (row.billing === "local" || isOnPlanRow(row, onPlan, planCache));
     const { key, label } = usageGroupOf(row, groupBy);
     let group = groups.get(key);
     if (!group) {
@@ -516,8 +530,8 @@ export function summarizeUsage(
       groups.set(key, group);
       groupSeen.set(key, new Set());
     }
-    add(group, row, prices, firstInTurn(groupSeen.get(key)!, row));
-    add(total, row, prices, firstInTurn(totalSeen, row));
+    add(group, row, prices, firstInTurn(groupSeen.get(key)!, row), notBilled);
+    add(total, row, prices, firstInTurn(totalSeen, row), notBilled);
     if (!split) continue;
     let inside = splits.get(key);
     if (!inside) {
@@ -532,7 +546,7 @@ export function summarizeUsage(
       inside.set(pieceOf.key, piece);
       pieceSeen.get(key)!.set(pieceOf.key, new Set());
     }
-    add(piece, row, prices, firstInTurn(pieceSeen.get(key)!.get(pieceOf.key)!, row));
+    add(piece, row, prices, firstInTurn(pieceSeen.get(key)!.get(pieceOf.key)!, row), notBilled);
   }
   for (const [key, inside] of splits) {
     groups.get(key)!.segments = [...inside.values()].sort((a, b) => barTokensOf(b) - barTokensOf(a));
@@ -558,7 +572,7 @@ export function csvCell(value: string | number | null): string {
 }
 
 export function usageCsv(rows: UsageRow[], prices: PriceList | null = null): string {
-  const header = ["time", "bot", "model", "engine", "triggered_by", "input_tokens", "output_tokens", "cached_input_tokens", "cost_usd", "cost_source", ...(prices ? ["billable_usd"] : []), "thread", "department", "person"];
+  const header = ["time", "bot", "model", "engine", "triggered_by", "input_tokens", "output_tokens", "cached_input_tokens", "cost_usd", "cost_source", ...(prices ? ["billable_usd"] : []), "thread", "department", "person", "customer"];
   const lines = [header.join(",")];
   for (const row of rows) {
     lines.push([
@@ -576,6 +590,7 @@ export function usageCsv(rows: UsageRow[], prices: PriceList | null = null): str
       row.threadId,
       row.section ?? "",
       personOf(row.trigger) ?? "",
+      row.tenant ?? "",
     ].map(csvCell).join(","));
   }
   return lines.join("\n") + "\n";
