@@ -16,6 +16,7 @@ export function allowLongUpload(req) {
  */
 export function paceUploads(server, { windowMs, bytes } = UPLOAD_PACE, answer = "HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n") {
   server.requestTimeout = 0;
+  server.on("checkExpectation", (_req, res) => res.writeHead(417, { connection: "close" }).end());
   server.on("request", (req, res) => {
     const { socket } = req;
     let seen = socket.bytesRead;

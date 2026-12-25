@@ -126,3 +126,25 @@ it("a body somebody not signed in may send is over after one window too, however
     expect(reply).toContain(answer);
   }
 }, 20_000);
+
+it("a request with an Expect nobody knows is refused and its connection closed, and 100-continue still works", async () => {
+  const server = createServer(count);
+  paceUploads(server, PACE);
+  const port = await listen(server);
+  // After the first answer the body comes a byte at a time. That holds on to a connection the answer didn't close.
+  const send = async (headers: string) => {
+    const socket = connect(port, "127.0.0.1");
+    let reply = "";
+    let timer: ReturnType<typeof setInterval> | undefined;
+    socket.on("data", (chunk) => (reply += chunk)).on("error", () => {});
+    socket.once("data", () => (timer = setInterval(() => socket.write("x"), 100)));
+    socket.write(`POST / HTTP/1.1\r\nHost: x\r\n${headers}\r\n\r\n`);
+    await new Promise((resolve) => socket.on("close", resolve));
+    clearInterval(timer);
+    return reply;
+  };
+  expect(await send("Content-Length: 1000\r\nExpect: something-else")).toMatch(/^HTTP\/1\.1 417 /);
+  const upload = await send("Content-Length: 1\r\nExpect: 100-continue\r\nConnection: close");
+  expect(upload).toMatch(/^HTTP\/1\.1 100 Continue\r\n\r\nHTTP\/1\.1 200 /);
+  expect(upload).toContain("got 1");
+});

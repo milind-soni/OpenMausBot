@@ -42,6 +42,7 @@ export function watchUploadPace(req: IncomingMessage, res: ServerResponse, giveU
 /** Puts the rule in place of `server`'s own `requestTimeout`. Its limit on the headers stays. */
 export function paceUploads(server: Server, pace?: UploadPace): void {
   server.requestTimeout = 0;
+  server.on("checkExpectation", (_req, res) => res.writeHead(417, { connection: "close" }).end());
   server.on("request", (req: IncomingMessage, res: ServerResponse) => {
     watchUploadPace(req, res, () => {
       if (res.headersSent || !req.socket.writable) return void req.socket.destroy();
