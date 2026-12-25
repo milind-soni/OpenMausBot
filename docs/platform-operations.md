@@ -32,7 +32,7 @@ A bot works on a number of conversations at once: **Parallel threads** under **S
 A customer's message that finds every place taken waits, as `starting`, and starts by itself when one is free.
 
 - It waits two minutes at most, then ends as `failed` with `busy`. Nothing of it reached the AI.
-- A bot lets as many messages wait as it can start within those two minutes, judged by its last 20 answers: at least four for each place, 50 at most. One more is refused at once with 429 `busy`.
+- A bot lets as many messages wait as it can start within those two minutes, judged by its last 20 answers: at least four for each place, 50 at most. One more is refused at once with 429 `busy`. For someone who has none waiting yet, only the number of people ahead counts, so a few who write a lot don't keep others out.
 - Each customer's user (`subject`) can have 5 messages waiting. Give every person their own `subject`: people who share one also share these 5, and the ten new messages a minute.
 - Messages go in the order they came. When one of a user's messages starts, their others go behind everyone waiting at that moment.
 - A backup, or a change of the bot's AI account, approvals or computer, holds the line up. It moves on by itself.
