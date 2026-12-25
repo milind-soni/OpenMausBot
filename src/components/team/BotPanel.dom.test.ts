@@ -20,6 +20,10 @@ const { setTeamChats } = await import("@/state/team-chats");
 
 const ADA = { email: "ada@acme.test", name: "Ada Reyes", role: "owner" }, BOB = { email: "bob@acme.test", name: "Bob Chen", role: "member" };
 const SONNET = { instanceId: "claude", model: "claude-sonnet-5-5" }, OPUS = { instanceId: "claude", model: "claude-opus-5-6" };
+const CLAUDE = {
+  instanceId: "claude", driverKind: "claudeAgent", snapshot: { state: "available", authenticated: true }, capabilities: { effortLevels: ["low", "medium", "high"] },
+  models: { default: SONNET.model, options: [{ id: SONNET.model, label: "Sonnet" }, { id: OPUS.model, label: "Opus" }] },
+};
 const said = { id: "m1", role: "user", text: "How is it going?", at: 5 } as unknown as Message;
 const bot = (extra: Partial<Bot> = {}): Bot => ({
   id: "triage", name: "Prod triage", threadId: "mine", mainThreadId: "main", title: "Incidents", description: "Triages production incidents", soul: "", color: "red", unread: false, notifications: true,
@@ -50,7 +54,7 @@ const as = (me: typeof ADA, admin: boolean) => {
 };
 const draw = async (value: Bot, section: BotSettingsSection | null = null, features = { teamLayout: true }) => {
   const state = {
-    ...initialState, connected: true, hydrated: true, bots: [value, { ...value, id: "helpdesk", name: "Helpdesk" }], selectedId: value.id, settingsOpen: true, config: { ...initialState.config, team: { id: "acme", name: "Acme" }, features },
+    ...initialState, connected: true, hydrated: true, bots: [value, { ...value, id: "helpdesk", name: "Helpdesk" }], selectedId: value.id, settingsOpen: true, instances: [CLAUDE], config: { ...initialState.config, team: { id: "acme", name: "Acme" }, features },
     ...(section ? { botSettingsSection: section, botSettingsExpandAccordion: true } : {}),
   } as unknown as AppState;
   await act(async () => root.render(createElement(BotEditorStore, {
@@ -96,7 +100,7 @@ describe("a bot's settings on a team", () => {
     await draw(bot());
     expect(host.querySelector('[role="tab"]')).toBeNull();
     expect(rows()).toEqual(expect.arrayContaining(["instructions", "memory", "model", "apps", "automations", "approvals", "more"]));
-    expect(row("model")?.textContent).toContain("claude-sonnet-5-5");
+    expect(row("model")?.textContent).toContain("Sonnet");
     expect(row("instructions")?.textContent).toContain("None yet");
     expect(row("files"), "nothing made yet").toBeNull();
     expect(row("conversations"), "the menu lists them all").toBeNull();
@@ -154,8 +158,11 @@ describe("the model a member picks", () => {
     as(BOB, false);
     await draw(bot({ createdBy: BOB.email }));
     expect(row("model")?.textContent).toContain("In this conversation");
-    expect(row("model")?.textContent).toContain("claude-opus-5-6");
+    expect(row("model")?.textContent).toContain("Opus");
     await click(row("model"));
+    await click([...host.querySelectorAll('[data-popup-section="reasoning"] button')].find((button) => button.textContent === "High") ?? null);
+    expect(sent("setModel")).toEqual([{ type: "setModel", botId: "triage", threadId: "mine", selection: { ...OPUS, effort: "high" } }]);
+    dispatch.mockReset();
     await click(q('[data-bot-action="model-everywhere"]'));
     expect(sent("setModel")).toEqual([{ type: "setModel", botId: "triage", selection: OPUS }]);
   });
@@ -237,7 +244,7 @@ describe("the pages inside", () => {
     await draw(bot());
     await click(row("more"));
     expect(doing()).toEqual(expect.arrayContaining(["copy", "download", "publish", "archive", "delete"]));
-    as(BOB, false);
+    await act(async () => as(BOB, false));
     await draw(bot({ createdBy: ADA.email }));
     expect(doing(), "someone else's bot is not a member's to delete").not.toContain("delete");
     expect(doing()).not.toContain("archive");
