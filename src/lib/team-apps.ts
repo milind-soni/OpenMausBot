@@ -74,10 +74,10 @@ export function appName(app: { slug: string; name?: string }, cards?: readonly T
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** The person's own connections a sentence names, by the name people read or the one the server wrote. */
+/** The person's own connections a sentence names, by the name people read, the one the server wrote or its slug. */
 export function namedConnections({ apps, mcp }: Pick<MyConnections, "apps" | "mcp">, sentence: string): Array<OwnApp | OwnServer> {
   const said = (...names: string[]) => names.some((name) => name && new RegExp(`(?<![\\p{L}\\p{N}])${escaped(name)}(?![\\p{L}\\p{N}])`, "iu").test(sentence));
-  return [...apps.filter((app) => said(app.name, appName(app))), ...mcp.filter((server) => said(server.name, serverLabel(server.name)))];
+  return [...apps.filter((app) => said(app.name, appName(app), app.slug)), ...mcp.filter((server) => said(server.name, serverLabel(server.name)))];
 }
 
 let wanted: string | null = null;

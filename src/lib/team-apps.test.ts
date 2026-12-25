@@ -35,6 +35,7 @@ it("finds the connections a bot's sentence names, by either spelling, and never 
   const named = (text: string) => apps.namedConnections(mine, text).map((each) => each.name);
   expect(named("Connect your Googlecalendar here: https://x.test")).toEqual(["Googlecalendar"]);
   expect(named("Connect your Google Calendar here")).toEqual(["Googlecalendar"]);
+  expect(apps.namedConnections({ apps: [app("googlecalendar", false, { name: "Google Calendar" })], mcp: [] }, "Connect your Googlecalendar here")).toHaveLength(1);
   expect(named("Connect your Gmail here")).toEqual(["Gmail"]);
   expect(named("Connect your support-inbox here")).toEqual(["support-inbox"]);
   expect(named("Connect your accounts here")).toEqual([]);
