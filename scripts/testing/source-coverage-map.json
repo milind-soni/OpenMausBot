@@ -2,7 +2,6 @@
   "electron/boot.mjs",
   "electron/build-widgets.mjs",
   "electron/companion-e2e-desktop.mjs",
-  "electron/companion.mjs",
   "electron/desktop-mutation-token.mjs",
   "electron/environments-file.mjs",
   "electron/extension-login-host.mjs",
