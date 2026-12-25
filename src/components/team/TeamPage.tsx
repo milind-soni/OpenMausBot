@@ -18,7 +18,7 @@ import { HEADER_BUTTON } from "./look";
 import { Sheet } from "./Sheet";
 import { bySpending, money, ownedBy, reachOf, sharedWith, spentBy, teamBots, twinAddress, type DepartmentMembers, type UsageByPerson } from "./team-page-data";
 import { TeamHistory } from "./TeamHistory";
-import { FailedLine, failureOf, Folded, PageGroup, PageRow, type Failure } from "./TeamPageRow";
+import { FailedLine, failureOf, Folded, PageGroup, PageRow, showPart, type Failure } from "./TeamPageRow";
 import { TeamPersonSheet } from "./TeamPersonSheet";
 import { EveryBotRow, MemberRules } from "./TeamRulesGroup";
 import { TeamSpending } from "./TeamSpending";
@@ -47,7 +47,8 @@ function Groups({ team }: { team: TeamPeople }) {
   const known = usage.usage !== null || usage.failed, whole = useReady(known, USAGE_WAIT_MS);
   useEffect(() => {
     if (!part || !known) return;
-    page.current?.querySelector(`[data-team-part="${part}"]`)?.scrollIntoView({ block: "start" });
+    const asked = page.current?.querySelector<HTMLElement>(`[data-team-part="${part}"]`);
+    if (asked) showPart(asked);
     arrived();
   }, [part, known, arrived]);
   const website = teamAdminPage(place);

@@ -11,7 +11,7 @@ type Data = Record<`data-${string}`, string | undefined>;
 
 export function PageGroup({ label, end, children, ...data }: { label?: string; end?: string; children: ReactNode } & Data) {
   return (
-    <section {...data} aria-label={label} className="flex scroll-mt-4 flex-col">
+    <section {...data} aria-label={label} className="flex flex-col">
       {label && <div className="mb-2 flex items-baseline justify-between gap-3">
         <h2 className={cn(GROUP_LABEL, "font-normal")}>{label}</h2>
         {end && <span className={GROUP_LABEL}>{end}</span>}
@@ -54,11 +54,22 @@ export function OpensRow({ name, open, onPress, ...data }: { name: string; open:
     end={<ChevronDown size={16} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary transition-transform motion-reduce:transition-none", open && "rotate-180")} />} />;
 }
 
-/** What such a row opened. The page moves just far enough to show it, with the row still in view. */
+const EDGE = 16, OPENING_ROW = 44;
+
+/** Moves the page's own box, never the window: `scrollIntoView` moves that too when anything on it reaches below.
+ * The part comes to the top, or what a row `opened` just far enough up to be seen whole, under its row. */
+export function showPart(part: HTMLElement, opened = false) {
+  const page = part.closest(".settings-scroll")!, view = page.getBoundingClientRect(), at = part.getBoundingClientRect();
+  const up = at.top - view.top - EDGE;
+  if (!opened) page.scrollBy({ top: up });
+  else page.scrollBy({ top: Math.max(0, Math.min(up - OPENING_ROW, at.bottom + EDGE - view.bottom)), behavior: reducedMotion() ? "auto" : "smooth" });
+}
+
+/** What such a row opened. */
 export function Opened({ children }: { children: ReactNode }) {
   const part = useRef<HTMLDivElement>(null);
-  useEffect(() => { part.current?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" }); }, []);
-  return <div ref={part} className="mb-4 scroll-mb-4 scroll-mt-[60px]">{children}</div>;
+  useEffect(() => showPart(part.current!, true), []);
+  return <div ref={part} className="mb-4">{children}</div>;
 }
 
 /** Past `most` rows a list shows the first `shown` of them, and "N more", under the names or `flush` with the rows. */

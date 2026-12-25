@@ -79,10 +79,16 @@ const type = (selector: string, text: string) => act(async () => {
 const text = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].map((each) => each.textContent);
 const heir = ({ email }: typeof BOB) => `[data-team-heir="${email}"] input`;
 const writes = () => server.calls.filter((call) => call.method !== "GET");
+/** Where things stand in the window, from their upper to their lower edge. */
+const standing = (places: Record<string, readonly [number, number]>) => vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+  const [top, bottom] = Object.entries(places).find(([selector]) => this.matches(selector))?.[1] ?? [0, 0];
+  return new DOMRect(0, top, 0, bottom - top);
+});
+const moved = () => vi.mocked(Element.prototype.scrollBy).mock;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  Element.prototype.scrollIntoView = vi.fn();
+  Element.prototype.scrollBy = vi.fn();
   setLocale("en");
   Object.assign(server, { calls: [], refuse: null, answers: {
     "GET /api/usage": usage(),
@@ -101,6 +107,7 @@ afterEach(async () => {
   host.remove();
   setTeamPeople(null);
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -326,7 +333,9 @@ it("hides the switches from a server without them, and writes the one that was c
   expect(document.querySelector("[data-team-rules]")).toBeNull();
   await draw({ teamRules: { makeBots: "everyone", shareWithEveryone: "admins", connectApps: "everyone" } });
   expect(one("[data-team-rules]").getAttribute("aria-expanded")).toBe("false");
+  standing({ ".settings-scroll": [60, 800], "[data-team-rules] + div": [760, 892] });
   await press("[data-team-rules]");
+  expect(moved().calls, "just far enough for the last one").toEqual([[{ top: 108, behavior: "smooth" }]]);
   const on = () => [...document.querySelectorAll("[data-team-rule] [role=switch]")].map((each) => each.getAttribute("aria-checked"));
   expect(on()).toEqual(["true", "false", "true"]);
   await press('[data-team-rule="makeBots"] [role=switch]');
@@ -409,17 +418,19 @@ it("reads the history once it is opened, and brings its lines into view when the
   await draw();
   expect(server.calls.some((call) => call.path === "/api/admin-activity")).toBe(false);
   await press("[data-team-history]");
-  expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+  expect(moved().calls).toEqual([]);
+  standing({ ".settings-scroll": [60, 800], "[data-team-history] + div": [760, 1500] });
   await act(async () => answer({ entries: [{ type: "admin", at: "2026-12-01T10:00:00Z", who: OLIVE.email, what: "bots", action: "bot.create", target: { kind: "bot", id: "inbox", name: "Inbox" } }] }));
   expect(text("[data-team-history-line] span:first-child")).toEqual(["Olive made Inbox"]);
-  const [shown] = vi.mocked(Element.prototype.scrollIntoView).mock.contexts as Element[];
-  expect(shown!.contains(one("[data-team-history-line]"))).toBe(true);
+  expect(moved().calls, "to the top, under the row that was pressed").toEqual([[{ top: 640, behavior: "smooth" }]]);
 });
 
-it("goes to the part a link asked for once its numbers are in", async () => {
+it("goes to the part a link asked for once its numbers are in, and moves nothing but the page's own box", async () => {
+  standing({ ".settings-scroll": [60, 800], '[data-team-part="spending"]': [636, 796] });
   await draw();
   await act(async () => openTeamPage(dispatch, "spending"));
-  expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts.map((part) => (part as HTMLElement).dataset.teamPart)).toEqual(["spending"]);
+  expect(moved().contexts).toEqual([one(".settings-scroll")]);
+  expect(moved().calls).toEqual([[{ top: 560 }]]);
 });
 
 it("shows an owner alone one person and no bots", async () => {
