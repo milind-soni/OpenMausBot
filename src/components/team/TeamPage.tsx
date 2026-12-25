@@ -52,7 +52,7 @@ function Groups({ team }: { team: TeamPeople }) {
   }, [part, ready, arrived]);
   const website = teamAdminPage(place);
   return (
-    <div ref={page} className="settings-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain [mask-image:linear-gradient(to_bottom,transparent,#000_16px)]">
+    <div ref={page} className="settings-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
       <div className={`${PAGE_COLUMN} flex flex-col gap-8 pb-16 pt-4`}>
         <People team={team} bots={bots} members={members} usage={usage} />
         {bots.length > 0 && <Bots team={team} bots={bots} members={members} />}

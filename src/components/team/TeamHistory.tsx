@@ -6,7 +6,6 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { api } from "@/state/store";
 import type { TeamPerson } from "@/state/team-people";
-import { ROW_NAME } from "./look";
 import { historyLines } from "./team-page-data";
 import { FailedLine, Folded, PageRow } from "./TeamPageRow";
 
@@ -32,8 +31,8 @@ export function TeamHistory({ people }: { people: readonly TeamPerson[] }) {
       {open && <div className="min-h-9">
         {lines && <Folded all={lines} most={30} shown={24}>
           {(line) => (
-            <div key={line.key} data-team-history-line="" className="flex min-h-8 items-baseline gap-3 px-[9px]">
-              <span dir="auto" title={line.text} className={cn(ROW_NAME, "flex-1 text-[14px] text-ink-secondary")}>{line.text}</span>
+            <div key={line.key} data-team-history-line="" className="flex items-baseline gap-3 px-[9px] py-1.5">
+              <span dir="auto" className="min-w-0 flex-1 break-words text-[14px] leading-5 text-ink-secondary">{line.text}</span>
               <span className="shrink-0 text-[14px] leading-5 tabular-nums text-ink-tertiary">{line.when}</span>
             </div>
           )}
