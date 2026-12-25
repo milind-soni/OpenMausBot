@@ -10,12 +10,12 @@ import { setLocale } from "@/lib/i18n";
 const fixture = vi.hoisted(() => {
   vi.stubGlobal("window", {});
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
-  return { dispatch: vi.fn(), bots: [] as Bot[], admin: true as boolean | null, advanced: true, phone: false };
+  return { dispatch: vi.fn(), bots: [] as Bot[], admin: true as boolean | null, advanced: true, phone: false, config: {} };
 });
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({
-    state: { ...original.initialState, config: {}, instances: [] as InstanceInfo[], bots: fixture.bots },
+    state: { ...original.initialState, config: fixture.config, instances: [] as InstanceInfo[], bots: fixture.bots },
     dispatch: fixture.dispatch, refreshInstances: vi.fn(), refreshModels: vi.fn(),
   }) };
 });
@@ -39,7 +39,7 @@ const buttons = (html: string) => (html.match(/<button[^>]*>[\s\S]*?<\/button>/g
 
 beforeEach(() => {
   setLocale("en");
-  Object.assign(fixture, { admin: true, advanced: true, phone: false });
+  Object.assign(fixture, { admin: true, advanced: true, phone: false, config: {} });
   fixture.bots = [{ id: "scout", name: "Scout", threadId: "t-scout", modelSelection: { instanceId: "openrouter", model: "free-model" } } as Bot];
 });
 
@@ -59,12 +59,14 @@ describe("a failed turn one setting fixes", () => {
     expect(show(failedTurnTool(CREDITS))).not.toContain("data-failed-turn-fix");
   });
 
-  it("opens Spending for an admin in Advanced mode, and says the way in plain words to anyone else", () => {
+  it("opens Spending for an admin in Advanced mode or in a team's own layout, and says the way in plain words to anyone else", () => {
     expect(buttons(show(failedTurnTool(SPEND)))).toEqual(["Open Spending"]);
     fixture.advanced = false;
     const simple = show(failedTurnTool(SPEND));
     expect(buttons(simple)).toEqual([]);
     expect(simple).toContain("Turn on Advanced mode at the bottom of Settings, then raise the spend limit in Settings → Spending.");
+    fixture.config = { team: { id: "team-1", name: "Acme" }, features: { teamLayout: true } };
+    expect(buttons(show(failedTurnTool(SPEND)))).toEqual(["Open Spending"]);
     fixture.admin = false;
     const member = show(failedTurnTool(SPEND));
     expect(buttons(member)).toEqual([]);

@@ -16,7 +16,7 @@ import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu"
 import { PersonFace } from "../TeamOwner";
 import { ROW_LINE, ROW_NAME } from "./look";
 import { Sheet } from "./Sheet";
-import { inOrder, reachOf, sharedWith, teamBots, type DepartmentMembers, type Reach } from "./team-page-data";
+import { inOrder, reachOf, teamBots, type DepartmentMembers, type Reach } from "./team-page-data";
 import { FailedLine, failureOf, type Failure } from "./TeamPageRow";
 
 const LEVEL = { none: "share.level.none", view: "share.level.view", chat: "share.level.chat", edit: "share.level.edit" } as const;
@@ -87,13 +87,14 @@ function PersonBot({ bot, person, members, teamName }: { bot: Bot; person: TeamP
   const { access, failure, setPerson } = useBotSharing(bot, true);
   const reach = reachOf({ ...bot, access }, person.email, members);
   if (reach.level === "none" && !failure) return null;
+  const from = reach.owner || reach.inherited === "none" ? null : reach.department ?? t("teamSettings.everyone", { team: teamName });
   return (
     <li data-team-person-bot={bot.id} className="flex flex-col">
       <div className={SHEET_ROW}>
         <BotFace bot={bot} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span dir="auto" title={bot.name} className={ROW_NAME}>{bot.name}</span>
-          <span className={ROW_LINE}>{reach.owner ? sharedWith({ ...bot, access }, members) : reach.department ?? (reach.inherited !== "none" ? t("teamSettings.everyone", { team: teamName }) : t("teamHome.person.byName"))}</span>
+          {from && <span dir="auto" className={ROW_LINE}>{from}</span>}
         </span>
         <Level bot={bot} reach={reach} choose={(level) => setPerson(person.email, level)} />
       </div>

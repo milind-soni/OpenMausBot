@@ -1,0 +1,277 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import type { AppState, Bot } from "@/state/store";
+
+const links = vi.hoisted(() => ({ opened: [] as string[] }));
+const server = vi.hoisted(() => ({
+  calls: [] as Array<{ method: string; path: string; body: unknown }>,
+  answers: {} as Record<string, unknown>,
+  refuse: null as null | Error,
+}));
+vi.mock("@/lib/app-links", async (original) => ({ ...await original<typeof import("@/lib/app-links")>(), openExternalLink: async (url: string) => { links.opened.push(url); } }));
+vi.mock("@/state/api", async (original) => ({
+  ...await original<typeof import("@/state/api")>(),
+  api: async (path: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET", body = init?.body ? JSON.parse(String(init.body)) as unknown : undefined;
+    server.calls.push({ method, path, body });
+    if (method !== "GET" && server.refuse) throw server.refuse;
+    const answer = server.answers[`${method} ${path.split("?")[0]}`];
+    return structuredClone(typeof answer === "function" ? (answer as (body: unknown) => unknown)(body) : answer ?? {});
+  },
+}));
+
+const { TeamPage } = await import("./TeamPage");
+const { withMonthlyLimit } = await import("./TeamSpending");
+const { ApiError } = await import("@/state/api");
+const { BotEditorStore, initialState, reducer } = await import("@/state/store");
+const { setTeamPeople } = await import("@/state/team-people");
+const { openTeamPage } = await import("@/lib/team-page");
+const { setLocale } = await import("@/lib/i18n");
+
+const person = (name: string, role = "member") => ({ email: `${name.toLowerCase()}@acme.test`, name, role });
+const OLIVE = person("Olive", "owner"), ADA = person("Ada", "admin"), BOB = person("Bob"), CARA = person("Cara"), DAN = person("Dan");
+const bot = (id: string, owner: string | undefined, access: unknown, more: object = {}) =>
+  ({ id, name: id[0]!.toUpperCase() + id.slice(1), threadId: `t-${id}`, messages: [], tasks: [], yourAccess: "edit", ...(owner ? { createdBy: owner } : {}), access, ...more }) as unknown as Bot;
+const BOTS = [
+  bot("helpdesk", ADA.email, { everyone: "chat", people: {} }),
+  bot("inbox", BOB.email, { everyone: "none", people: {} }),
+  bot("payroll", ADA.email, { everyone: "none", people: { [CARA.email]: "edit", [BOB.email]: "view" } }),
+  bot("recruiting", CARA.email, { everyone: "none", people: {} }, { section: "Support" }),
+  bot("mine", undefined, { everyone: "none", people: {} }, { defaultBot: { person: BOB.email } }),
+];
+const caps = (server: object = {}, more: object = {}) => ({ stops: "unattended", savedStops: "unattended", server, bots: { payroll: { dailyUsd: 3 } }, env: { stops: false, server: [], values: { server: {} } }, caps: [], ...more });
+const usage = (limits: unknown = caps()) => ({
+  groups: [{ key: `user:${BOB.email}`, label: BOB.email, costUsd: 52.18 }, { key: `user:${ADA.email}`, label: ADA.email, costUsd: 86.4 }, { key: "bot", label: "Bot to bot", costUsd: 15 }],
+  total: { costUsd: 153.58, turns: 30 }, caps: limits,
+});
+
+let host: HTMLDivElement, root: Root, state: AppState;
+const sent: Array<{ type: string } & Record<string, unknown>> = [];
+const dispatch = (action: Parameters<typeof reducer>[1]) => { sent.push(action); state = reducer(state, action); root.render(tree()); };
+const tree = () => createElement(BotEditorStore, {
+  value: { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} },
+  children: createElement(TeamPage),
+});
+const viewAs = (who: typeof ADA, everybody = [OLIVE, ADA, BOB, CARA, DAN]) => {
+  const me = { ...who, you: true as const };
+  setTeamPeople({ people: everybody.map((one) => (one === who ? me : one)), me, admin: who.role !== "member", needsYou: [], directMessages: true });
+};
+const draw = async (config: object = {}, bots = BOTS) => {
+  state = { ...initialState, bots, departmentMeta: { ...initialState.departmentMeta, members: { Support: [{ id: "Bob", name: "Bob", email: BOB.email }, { id: "Dan", name: "Dan", email: DAN.email, lead: true }] } },
+    config: { team: { id: "team-1", name: "Acme", cloudPage: "https://cloud.test" }, everyBotRules: "", ...config } as unknown as AppState["config"] };
+  await act(async () => root.render(tree()));
+};
+const one = (selector: string) => document.querySelector<HTMLElement>(selector)!;
+const press = (target: string | HTMLElement) => act(async () => (typeof target === "string" ? one(target) : target).click());
+const button = (name: string) => [...document.querySelectorAll<HTMLElement>("button")].filter((each) => each.textContent === name || each.getAttribute("aria-label") === name).at(-1)!;
+const item = (key: string) => [...document.querySelectorAll("[role=menu]")].at(-1)!.querySelector<HTMLElement>(`[data-menu-key="${key}"]`);
+const choices = () => [...[...document.querySelectorAll("[role=menu]")].at(-1)!.querySelectorAll<HTMLElement>("[data-menu-key]")].map((each) => each.dataset.menuKey);
+const type = (selector: string, text: string) => act(async () => {
+  const field = one(selector) as HTMLInputElement | HTMLTextAreaElement;
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, text);
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+});
+const text = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].map((each) => each.textContent);
+const writes = () => server.calls.filter((call) => call.method !== "GET");
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  Element.prototype.scrollIntoView = vi.fn();
+  setLocale("en");
+  Object.assign(server, { calls: [], refuse: null, answers: {
+    "GET /api/usage": usage(),
+    "PUT /api/usage/caps": (body: object) => ({ ...caps(), ...body }),
+    "GET /api/admin-activity": { entries: [] },
+    ...Object.fromEntries(BOTS.map((each) => [`PUT /api/bots/${each.id}/access`, (access: unknown) => ({ bot: { ...each, access } })])),
+    "PUT /api/team/reports-to": { bots: [{ ...BOTS[1], reportsTo: DAN.email }] },
+  } });
+  links.opened.length = sent.length = 0;
+  viewAs(ADA);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  setTeamPeople(null);
+  vi.unstubAllGlobals();
+});
+
+it("draws nothing for a member and asks the server for nothing", async () => {
+  viewAs(BOB);
+  await draw();
+  expect(document.querySelectorAll("[data-team-page] section, [data-team-page] button")).toHaveLength(0);
+  expect(server.calls).toEqual([]);
+});
+
+it("lists the people with what they use and spent, and every bot of the team with who made it and who has it", async () => {
+  await draw();
+  expect(text("[data-team-person]")).toEqual(["OOliveOwner", "AAda (you)Admin$86.40", "BBob4 bots$52.18", "CCara3 bots", "DDan2 bots"]);
+  expect([...document.querySelectorAll<HTMLElement>("[data-team-bot]")].map((row) => [row.dataset.teamBot, row.lastElementChild!.textContent])).toEqual([
+    ["helpdesk", "Everyone"], ["inbox", "Not shared"], ["payroll", "2 people"], ["recruiting", "2 people"],
+  ]);
+  expect(one('[data-team-bot="inbox"]').textContent).toContain("Bob");
+});
+
+it("changes one person's level on a bot and sends back everyone else's as it was", async () => {
+  await draw();
+  await press(`[data-team-person="${BOB.email}"]`);
+  await press('[data-team-person-bot="payroll"] button');
+  await press(item("chat")!);
+  expect(writes()).toEqual([{ method: "PUT", path: "/api/bots/payroll/access", body: { everyone: "none", people: { [CARA.email]: "edit", [BOB.email]: "chat" } } }]);
+  await press('[data-team-person-bot="payroll"] button');
+  await press(item("remove")!);
+  expect(writes().at(-1)!.body).toEqual({ everyone: "none", people: { [CARA.email]: "edit" } });
+  expect(document.querySelector('[data-team-person-bot="payroll"]')).toBeNull();
+});
+
+it("says what a person has through everyone or a department, and offers no removing there", async () => {
+  await draw();
+  await press(`[data-team-person="${BOB.email}"]`);
+  expect(one('[data-team-person-bot="helpdesk"]').textContent).toContain("Everyone in Acme");
+  expect(one('[data-team-person-bot="recruiting"]').textContent).toContain("Support");
+  expect(one('[data-team-person-bot="inbox"]').querySelector("button")).toBeNull();
+  await press('[data-team-person-bot="helpdesk"] button');
+  expect(choices()).toEqual(["chat", "edit"]);
+});
+
+it("adds a bot for a person by name", async () => {
+  await draw();
+  await press(`[data-team-person="${DAN.email}"]`);
+  await press(button("Add a bot"));
+  expect(choices()).toEqual(["inbox", "payroll"]);
+  await press(item("payroll")!);
+  expect(writes()).toEqual([{ method: "PUT", path: "/api/bots/payroll/access", body: { everyone: "none", people: { [CARA.email]: "edit", [BOB.email]: "view", [DAN.email]: "chat" } } }]);
+  expect(one('[data-team-person-bot="payroll"]')).not.toBeNull();
+});
+
+it("hands a person's bots to the one chosen, all at once", async () => {
+  await draw();
+  await press(`[data-team-person="${BOB.email}"]`);
+  await press("[data-team-person-hand]");
+  expect((button("Hand over") as HTMLButtonElement).disabled).toBe(true);
+  expect(document.querySelector(`[data-team-heir="${BOB.email}"]`)).toBeNull();
+  await press(`[data-team-heir="${DAN.email}"]`);
+  await press(button("Hand over"));
+  expect(writes()).toEqual([{ method: "PUT", path: "/api/team/reports-to", body: { botIds: ["inbox"], email: DAN.email } }]);
+  expect(one('[data-team-bot="inbox"]').textContent).toContain("Dan");
+  expect(document.querySelector("[data-team-hand-over]")).toBeNull();
+});
+
+it("opens a chat with the person, and the website for what only it can do", async () => {
+  await draw();
+  await press(`[data-team-person="${BOB.email}"]`);
+  expect(one("[data-team-person-website]").textContent).toBe("Remove from Acme");
+  await press("[data-team-person-website]");
+  expect(links.opened).toEqual(["https://cloud.test/team/team-1/people"]);
+  await press("[data-team-person-message]");
+  expect(sent.at(-1)).toEqual({ type: "showDirect", peer: BOB.email });
+});
+
+it("offers changing a role to the Owner alone", async () => {
+  await draw();
+  await press(`[data-team-person="${OLIVE.email}"]`);
+  expect(document.querySelector("[data-team-person-website]")).toBeNull();
+  await press(button("Done"));
+  expect(one("[data-team-website]").textContent).toBe("More on the website");
+  await act(async () => viewAs(OLIVE));
+  await press(`[data-team-person="${ADA.email}"]`);
+  expect(one("[data-team-person-website]").textContent).toBe("Change role or remove");
+  expect(one("[data-team-website]").textContent).toBe("Billing and roles");
+});
+
+it("pauses every bot only once it is confirmed, and resumes at once", async () => {
+  await draw();
+  await press("[data-team-pause]");
+  expect(writes()).toEqual([]);
+  await press(button("Pause"));
+  expect(writes()).toEqual([{ method: "POST", path: "/api/paused", body: { kind: "all", paused: true } }]);
+  await act(async () => { state = { ...state, config: { ...state.config, pausedByPerson: { bots: [], departments: [], all: true } } as AppState["config"] }; root.render(tree()); });
+  await press("[data-team-pause]");
+  expect(writes().at(-1)!.body).toEqual({ kind: "all", paused: false });
+});
+
+it("hides the switches from a server without them, and writes the one that was changed", async () => {
+  await draw();
+  expect(document.querySelector("[data-team-rule]")).toBeNull();
+  await draw({ teamRules: { makeBots: "everyone", shareWithEveryone: "admins", connectApps: "everyone" } });
+  const on = () => [...document.querySelectorAll("[data-team-rule] [role=switch]")].map((each) => each.getAttribute("aria-checked"));
+  expect(on()).toEqual(["true", "false", "true"]);
+  await press('[data-team-rule="makeBots"] [role=switch]');
+  await press('[data-team-rule="shareWithEveryone"] [role=switch]');
+  expect(writes()).toEqual([{ method: "PUT", path: "/api/team/rules", body: { makeBots: "admins" } }, { method: "PUT", path: "/api/team/rules", body: { shareWithEveryone: "everyone" } }]);
+  expect(on()).toEqual(["false", "true", "true"]);
+  server.refuse = new ApiError("Only an admin can change this.", 403);
+  await press('[data-team-rule="connectApps"] [role=switch]');
+  expect(on()).toEqual(["false", "true", "true"]);
+  expect(one('[data-team-part="rules"] [role=alert]').textContent).toBe("Only an admin can change this.");
+});
+
+it("shows the first line of the rules for every bot and saves what is written", async () => {
+  await draw({ everyBotRules: "\nWrite in British English.\nAsk first." });
+  expect(one("[data-team-every-bot]").textContent).toBe("Rules for every botWrite in British English.");
+  await press("[data-team-every-bot]");
+  await type("textarea", "Be brief.");
+  server.answers["PUT /api/config"] = { ...state.config, everyBotRules: "Be brief." };
+  await press(button("Done"));
+  expect(writes()).toEqual([{ method: "PUT", path: "/api/config", body: { everyBotRules: "Be brief." } }]);
+  expect(one("[data-team-every-bot]").textContent).toBe("Rules for every botBe brief.");
+});
+
+it("sets one monthly limit that stops everything, and keeps every other limit", async () => {
+  server.answers["GET /api/usage"] = usage(caps({ dailyTokens: 900 }));
+  await draw();
+  expect(one("[data-team-spent]").textContent).toBe("This monthAbout $154");
+  expect(text("[data-team-spender]")).toEqual(["Ada$86.40", "Bob$52.18", "Bots on their own$15"]);
+  await press("[data-team-limit]");
+  await type("[data-team-limit-sheet] input", "lots");
+  expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
+  await type("[data-team-limit-sheet] input", "$1,200");
+  await press(button("Save"));
+  expect(writes()).toEqual([{ method: "PUT", path: "/api/usage/caps", body: { stops: "everything", server: { dailyTokens: 900, monthlyUsd: 1200 }, bots: { payroll: { dailyUsd: 3 } } } }]);
+  expect(one("[data-team-limit]").textContent).toContain("$1,200 a month");
+  expect(document.querySelector("[data-team-limit-sheet]")).toBeNull();
+});
+
+it("keeps what was typed when the limit is not saved, and says why", async () => {
+  await draw();
+  await press("[data-team-limit]");
+  await type("[data-team-limit-sheet] input", "200");
+  server.refuse = new Error("offline");
+  await press(button("Save"));
+  expect(one("[data-team-limit-sheet] [role=alert]").textContent).toContain("Try again");
+  expect((one("[data-team-limit-sheet] input") as HTMLInputElement).value).toBe("200");
+  server.refuse = null;
+  await press(button("Try again"));
+  expect(writes().at(-1)!.body).toMatchObject({ server: { monthlyUsd: 200 }, stops: "everything" });
+});
+
+it("clears the limit without changing what the others stop", () => {
+  expect(withMonthlyLimit(caps({ monthlyUsd: 200, dailyUsd: 20 }) as never, 0)).toEqual({ stops: "unattended", server: { dailyUsd: 20 }, bots: { payroll: { dailyUsd: 3 } } });
+});
+
+it("reads the history once it is opened", async () => {
+  server.answers["GET /api/admin-activity"] = { entries: [{ type: "admin", at: "2026-12-01T10:00:00Z", who: OLIVE.email, what: "bots", action: "bot.create", target: { kind: "bot", id: "inbox", name: "Inbox" } }] };
+  await draw();
+  expect(server.calls.some((call) => call.path === "/api/admin-activity")).toBe(false);
+  await press("[data-team-history]");
+  expect(text("[data-team-history-line] span:first-child")).toEqual(["Olive made Inbox"]);
+});
+
+it("goes to the part a link asked for once its numbers are in", async () => {
+  await draw();
+  await act(async () => openTeamPage(dispatch, "spending"));
+  expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts.map((part) => (part as HTMLElement).dataset.teamPart)).toEqual(["spending"]);
+});
+
+it("shows an owner alone one person and no bots", async () => {
+  viewAs(OLIVE, [OLIVE]);
+  server.answers["GET /api/usage"] = { groups: [], total: { costUsd: 0, turns: 0 }, caps: caps() };
+  await draw({}, []);
+  expect(text("[data-team-person]")).toEqual(["OOlive (you)Owner"]);
+  expect(document.querySelector('[data-team-part="bots"]')).toBeNull();
+  expect(one("[data-team-spent]").textContent).toBe("This monthNothing yet");
+});

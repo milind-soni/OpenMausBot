@@ -15168,7 +15168,6 @@
   "teamHome.people": "People",
   "teamHome.person.noBots": "No bots",
   "teamHome.person.admin": "Admins can use and edit every bot.",
-  "teamHome.person.byName": "Added by name",
   "teamHome.person.add": "Add a bot",
   "teamHome.person.message": "Message",
   "teamHome.person.handOver": "Hand over their {count} bots",
