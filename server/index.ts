@@ -11872,7 +11872,7 @@ ROUTES.push(createGroupRoutes({
   threadStarters,
   createChannel, ...(groupMakers ? { groupMade: groupMakers.made } : {}),
   publicGroupState,
-  groupFor: personRooms.groupForAuth, ...(CLOUD_TEAM ? { mayOpenDepartment: mayOpenDepartmentGroup } : {}), ensureDefaultGroup: (target) => target.kind === "team" ? ensureTeamDefaultGroup({ store, roomAudienceConflict, answersWhenCalled: teamLayoutOn }) : ensureDepartmentDefaultGroup(defaultGroupsDeps, target.section), createCrossDepartmentGroup: (input) => createCrossDepartmentGroup(defaultGroupsDeps, input),
+  groupFor: personRooms.groupForAuth, ...(CLOUD_TEAM ? { mayOpenDepartment: mayOpenDepartmentGroup } : {}), ensureDefaultGroup: (target) => target.kind === "team" ? ensureTeamDefaultGroup(defaultGroupsDeps) : ensureDepartmentDefaultGroup(defaultGroupsDeps, target.section), createCrossDepartmentGroup: (input) => createCrossDepartmentGroup(defaultGroupsDeps, input),
 }));
 const meetingItemSourceList = meetingItemSources({ store, openCards: openCardRows, parked: (botId) => coordinator.parkedFor(botId), runs: () => routines?.listRuns() ?? [], waits: (botId) => botWaits.list(botId), checkBacks: (botId) => checkBacks.forBot(botId), reaches: (meetingThreadId, id) => recentWorkFilter(meetingThreadId).include?.(id) ?? false, redact: redactSecretsInText });
 const meetingHost = createMeetingHost({ decision: () => meetingReady(cfg) ? decider : null, dataDir: DATA_DIR, store, openItems: meetingItemSourceList, sender: messageSender, writer: (botId) => sideJobs.text("meeting-route", botId), userName: (threadId) => personOf(userNameFor(threadId), {}),
