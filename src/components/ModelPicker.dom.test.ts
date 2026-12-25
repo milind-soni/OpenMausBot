@@ -316,6 +316,10 @@ describe("choosing a model with the keyboard", () => {
     await openMain("click");
     flushSync(() => document.querySelector<HTMLElement>('[data-simple-go="ai"]')!.click());
     document.querySelector<HTMLElement>("[data-simple-manage]")!.focus();
+    expect(press("Tab").defaultPrevented).toBe(false);
+    const bulk = Array.from(menu()!.querySelectorAll("button")).find((button) => button.textContent === "Change models for multiple bots")!;
+    expect(bulk.tabIndex).toBe(0);
+    bulk.focus();
     expect(press("Tab").defaultPrevented).toBe(true);
     await settle();
     expect(menu()).toBeNull();
