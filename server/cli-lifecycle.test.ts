@@ -217,10 +217,10 @@ describe("CLI startup lifecycle", () => {
 
   it("hands the running tunnel to background endpoint recovery and takes it back on stop", async () => {
     let healthRequests = 0;
-    // Nothing answers before serve starts its server; then it is up.
+    // Nothing answers before serve starts its server; then it is up, and its public address answers as this server.
     vi.stubGlobal("fetch", vi.fn(async () => (++healthRequests === 1
       ? Response.json({}, { status: 503 })
-      : Response.json({ app: "openmausbot", pid: childPid }))));
+      : Response.json({ app: "openmausbot", pid: childPid, environmentId: workspaceId }))));
     const service = { retry: vi.fn(async () => ({})), restore: vi.fn(), dispose: vi.fn() };
     mocks.createTunnelAccount.mockReturnValue({ credentials: { status: "available", read: () => ({}) }, service });
     const running = { started: Promise.resolve(), stop: vi.fn().mockResolvedValue(undefined) };
