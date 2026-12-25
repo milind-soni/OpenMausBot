@@ -29,7 +29,7 @@ export interface ThreadAudiences {
   readers?(threadId: string): readonly string[] | null;
 }
 
-export type RoutineRef = { botId?: unknown; groupId?: unknown; name?: unknown; sourceThreadId?: unknown; resultsThreadId?: unknown };
+export type RoutineRef = { id?: unknown; botId?: unknown; groupId?: unknown; name?: unknown; sourceThreadId?: unknown; resultsThreadId?: unknown };
 
 /** `all`: every bot and room. On a Team Cloud an admin session is `all` with its address, and still sees only the
  * conversations its person may (audience.ts): its own private chats, never another person's. */
@@ -387,9 +387,9 @@ export class VisibleSet {
     return referenced;
   }
 
-  /** Whether the request gate (host/bot-access-gate.ts) lets this viewer change the routine: on a Team Cloud a member
-   * who can edit its bots, or who wrote it and can chat with them. */
-  mayChangeRoutine(routine: RoutineRef & { id?: unknown }): boolean {
+  /** Whether the request gate lets this viewer change the routine: on a Team Cloud a member who can edit its bots, or who
+   * wrote it and can chat with them. */
+  mayChangeRoutine(routine: RoutineRef): boolean {
     if (!this.audiences || !this.member) return true;
     const wrote = typeof routine.id === "string" && this.audiences.person !== null && this.audiences.routineWriter?.(routine.id) === this.audiences.person;
     const bots = typeof routine.groupId === "string" && routine.groupId ? this.groups.get(routine.groupId)?.memberIds ?? [] : typeof routine.botId === "string" ? [routine.botId] : [];
@@ -759,7 +759,7 @@ export function hasHiddenRoutineBots(routine: { botIds?: unknown }, visible: Vis
 }
 
 /** A partial view must never replace the stored assignment list on save. */
-export function routineForViewer<T extends { botIds?: unknown; sourceThreadId?: unknown; resultsThreadId?: unknown }>(routine: T, visible: VisibleSet): T {
+export function routineForViewer<T extends RoutineRef & { botIds?: unknown }>(routine: T, visible: VisibleSet): T {
   const hidden = (["sourceThreadId", "resultsThreadId"] as const).filter((key) => visible.filtersThreads && typeof routine[key] === "string" && visible.hides(routine[key] as string));
   const partial = hasHiddenRoutineBots(routine, visible);
   const fixed = !visible.mayChangeRoutine(routine);
