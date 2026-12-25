@@ -44,6 +44,8 @@ export interface BotCreateRouteDeps {
    * This computer, where it can use the person's own files and apps; undefined (Auto) everywhere else. */
   newBotComputer?(selection: ModelSelection): "local" | undefined;
   maxWorkspaceBots: number;
+  /** Whether this server's operator can raise that limit. */
+  botLimitRaisable?: boolean;
   /** Whether this bot is paused: a Starter Cloud keeps only so many awake, and one made past them starts paused. */
   paused(botId: string): boolean;
   cloudOwnerKey: string | null;
@@ -239,7 +241,7 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       if (hostedModels && !hostedModels.allows(selection)) return json(res, 400, { error: hostedModels.error() });
       // The capacity check sits beside the synchronous write, after every await.
       if (store.bots.length >= MAX_WORKSPACE_BOTS) {
-        return json(res, 409, { error: botLimitRefusal(MAX_WORKSPACE_BOTS) });
+        return json(res, 409, { error: botLimitRefusal(MAX_WORKSPACE_BOTS, deps.botLimitRaisable) });
       }
       // Apply the audience before creation can announce the bot to members.
       const created = body.visibility === undefined ? null : parseVisibility(body.visibility);
