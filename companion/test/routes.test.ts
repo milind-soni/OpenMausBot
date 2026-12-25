@@ -969,6 +969,23 @@ describe("what it may not", () => {
     expect(ask("DELETE", "/api/bots/bot_123", false)?.status).toBe(401);
   });
 
+  it("lets a paired phone add and wipe the notifications it shares, and nothing beside them", () => {
+    expect(allowed("POST", "/api/phones/self/notifications")).toBe(true);
+    expect(allowed("DELETE", "/api/phones/self/notifications")).toBe(true);
+    expect(ask("POST", "/api/phones/self/notifications", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["GET", "/api/phones/self/notifications"],
+      ["PUT", "/api/phones/self/notifications"],
+      ["POST", "/api/phones/self/notifications/n1"],
+      ["POST", "/api/phones/other/notifications"],
+      ["DELETE", "/api/phones/self/notifications/../../self"],
+      ["DELETE", "/api/phones/companion%3Ad1"],
+      ["GET", "/api/phones"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
   it("adds and removes one saved command permission, and nothing beside it", () => {
     expect(ask("GET", "/api/bots/bot_123/command-allowlist", false)?.status).toBe(401);
     for (const [method, path] of [

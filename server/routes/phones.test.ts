@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as atomic from "../atomic.ts";
 import { json, readBody } from "../harness/http.ts";
 import { PhoneJobs } from "../phones/jobs.ts";
+import { NotificationInbox } from "../phones/notifications.ts";
 import { PhoneRegistry } from "../phones/registry.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -38,9 +39,10 @@ async function setup(options: { auth?: RequestAuth; owner?: () => string | null;
   dirs.push(dir);
   const registry = new PhoneRegistry(join(dir, "phones.json"));
   const jobs = new PhoneJobs();
+  const inbox = new NotificationInbox(join(dir, "phone-notifications.json"));
   const auth = options.auth ?? ADMIN;
   const routes = [createPhoneRoutes({
-    registry, jobs, owner: options.owner ?? (() => "owner"), isAdmin: (a) => a.scopes.includes("admin"), live: options.live ?? (() => true),
+    registry, jobs, inbox, owner: options.owner ?? (() => "owner"), isAdmin: (a) => a.scopes.includes("admin"), live: options.live ?? (() => true),
   })];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -64,7 +66,7 @@ async function setup(options: { auth?: RequestAuth; owner?: () => string | null;
     });
     return { status: response.status, body: (await response.json()) as any };
   };
-  return { registry, jobs, call, dir };
+  return { registry, jobs, inbox, call, dir };
 }
 
 describe("phone routes", () => {
@@ -224,5 +226,53 @@ describe("phone routes", () => {
     // A verified phone key, so the refusal comes from there being no owner, not from a missing key.
     const { call } = await setup({ auth: companion("d1"), owner: () => null });
     expect((await call("PUT", "/api/phones/self", registration, fromPhone("d1"))).status).toBe(403);
+  });
+
+  describe("notifications the phone shares", () => {
+    const shared = (at = Date.now()) => ({ phone: "Pixel", entries: [{ id: "n1", app: "Amazon", package: "in.amazon", at, title: "Delivered" }] });
+
+    it("keeps them under the phone's own key, for its owner, and wipes them on DELETE", async () => {
+      const { call, inbox } = await setup({ auth: companion("d1") });
+      expect(await call("POST", "/api/phones/self/notifications", shared(), fromPhone("d1"))).toEqual({ status: 200, body: { kept: 1 } });
+      expect(inbox.enabled("owner")).toBe(true);
+      expect(inbox.count("companion:d1")).toBe(1);
+      expect(await call("DELETE", "/api/phones/self/notifications", undefined, fromPhone("d1"))).toEqual({ status: 200, body: { removed: true } });
+      expect(inbox.enabled("owner")).toBe(false);
+    });
+
+    it("needs JSON, a valid body, a phone key and an owner", async () => {
+      const bad = await setup({ auth: companion("d1") });
+      expect((await bad.call("POST", "/api/phones/self/notifications", { phone: "Pixel", entries: [{ id: "n1" }] }, fromPhone("d1"))).status).toBe(400);
+      const noKey = await setup();
+      expect((await noKey.call("POST", "/api/phones/self/notifications", shared())).status).toBe(403);
+      const noOwner = await setup({ auth: companion("d1"), owner: () => null });
+      expect((await noOwner.call("POST", "/api/phones/self/notifications", shared(), fromPhone("d1"))).status).toBe(403);
+      expect(noOwner.inbox.enabled("owner")).toBe(false);
+    });
+
+    it("keeps nothing when the session ends while reading the body", async () => {
+      let live = true;
+      const { call, inbox } = await setup({ auth: clientSession("s1"), live: () => live, afterBody: () => { live = false; } });
+      expect((await call("POST", "/api/phones/self/notifications", shared())).status).toBe(401);
+      expect(inbox.enabled("owner")).toBe(false);
+    });
+
+    it("goes with the phone when the computer removes it, and a removed phone cannot add more", async () => {
+      const { call, inbox } = await setup({ auth: companion("d1") });
+      await call("PUT", "/api/phones/self", registration, fromPhone("d1"));
+      await call("POST", "/api/phones/self/notifications", shared(), fromPhone("d1"));
+      expect((await call("DELETE", `/api/phones/${encodeURIComponent("companion:d1")}`)).status).toBe(200);
+      expect(inbox.enabled("owner")).toBe(false);
+      expect((await call("POST", "/api/phones/self/notifications", shared(), fromPhone("d1"))).status).toBe(403);
+      expect(inbox.enabled("owner")).toBe(false);
+    });
+
+    it("the owner's phone list says which phone shares notifications", async () => {
+      const { call } = await setup({ auth: companion("d1") });
+      await call("PUT", "/api/phones/self", registration, fromPhone("d1"));
+      await call("POST", "/api/phones/self/notifications", shared(), fromPhone("d1"));
+      const listed = await call("GET", "/api/phones");
+      expect(listed.body.phones[0].registration.capabilities).toEqual({ calendar: "full", notifications: "listener" });
+    });
   });
 });
