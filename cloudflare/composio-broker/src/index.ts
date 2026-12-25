@@ -362,9 +362,7 @@ function verifiedSession(installation: InstallationRow) {
   return undefined;
 }
 
-/** last_seen_at only shows an installation is still in use; ten minutes is
- *  precise enough for the idle-installation sweep. */
-const LAST_SEEN_INTERVAL_MS = 10 * 60_000;
+const LAST_SEEN_INTERVAL_MS = 60 * 60_000;
 
 function touchLastSeen(installation: InstallationRow, env: Env, ctx: ExecutionContext) {
   const now = Date.now();

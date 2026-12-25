@@ -1,29 +1,59 @@
 ---
-title: Security model
-description: The boundaries that keep agents, credentials, computers, and paired devices scoped.
-icon: ShieldCheck
+title: Privacy and security
+description: What stays on your computer, what leaves it, and what guards it.
 ---
 
-MausBot is designed around a local owner, explicit capabilities, and narrow process boundaries. Local-first does not mean risk-free: an agent with tool or computer access can still act on the resources you grant it.
+Your bots, conversations, files, notes and saved passwords are kept on your computer. MausBot has no copy. If you use [MausBot Cloud](/docs/cloud), they are kept on a server MausBot runs for you.
 
-## Core boundaries
+## What leaves your computer
 
-- The harness owns agent processes and listens on loopback.
-- The renderer receives configured-or-not credential state, not secret values.
-- Provider-specific credentials are injected only into the process that needs them.
-- Bots start at Full access, as in T3 Code: each engine runs in its own most permissive mode. Choose **Ask for approval** on a bot or thread to turn risky actions into approval cards. Real questions and missing credentials always come to you.
-- Local computer control is a separate opt-in and per-bot selection.
-- Paired phones use a default-deny API allowlist and per-device bearer tokens.
-- Cloud and VPS backends are validated before reuse.
-- The app downloads the project's public announcements file from GitHub, at most hourly and with nothing of yours in it, and may show one of its cards (product news, a tip, a sponsor's offer) once per person. The cards are plain text with fixed button actions, never pages or code. `OMB_DISABLE_ANNOUNCEMENTS=1` turns it off on a server.
-- Settings → Privacy starts with **Off the grid**, off by default: on, MausBot sends nothing about you or how you use it (`OMB_OFF_THE_GRID=1` holds it on for a server). Under it are two detailed switches, both on by default. **Share usage data** sends anonymous product events and @devs bug reports; off, it also asks Gemini CLI, Qwen Code and Kimi CLI to turn off their own telemetry (Claude Code's follows Claude Code's own settings). **Daily check-in** sends one anonymous event a day to count active installs. `OMB_TELEMETRY=0` or `DO_NOT_TRACK=1` on a server turns the first off for it and every page of it; `OMB_DAILY_CHECKIN=0` turns off the second. They send counts and fixed words, never keys, names, addresses or content; [Privacy and usage data](/docs/security/analytics) lists everything they send and every host MausBot contacts. Website icons for apps MausBot does not ship a mark for always load, whatever these switches say.
+| Who gets it | What they get | When |
+|---|---|---|
+| The company behind your AI | Your messages, and what the bot reads for the job: files, emails, web pages, pictures of its screen | While a bot works |
+| Apps and services you connect | What the job needs. Composio, the service that connects most apps, holds their sign-ins | When a bot uses one |
+| Websites | What any visitor sends, and what the bot fills in | When a bot opens one |
+| [Your phone](/docs/mobile) | Your chats, end-to-end encrypted | Once you pair it |
+| MausBot | Anonymous usage data and one check-in a day | Until you turn them off |
+| GitHub, models.dev and icon services | No chats or files. MausBot gets updates, news, AI models and app icons there. An icon service sees which app’s icon is asked for | While MausBot is open |
 
-## Your responsibility
+To keep your messages on your computer as well, use [an AI that runs on it](/docs/providers#run-a-model-on-your-own-computer).
 
-- Review approvals, especially shell commands, file writes, and actions in connected services.
-- Use dedicated environments for untrusted or destructive work.
-- Keep provider accounts and connected apps scoped to what a bot needs.
-- Revoke lost companion devices immediately.
-- Keep MausBot and agent CLIs updated.
+## Turn off what MausBot gets
 
-Security reports should be filed through the repository's documented security channel rather than disclosed in a public issue before a fix is available.
+Open **Settings** → **Privacy**.
+
+<Shot name="privacy" alt="Settings, Privacy, with three switches: Off the grid, Share usage data and Daily check-in" />
+
+- **Off the grid** stops everything about you and how you use the app. It keeps the other two off.
+- **Share usage data** says which features are used, never your messages, files or keys. It also carries what you report with `@devs`.
+- **Daily check-in** counts installs. It sends a random ID, the app’s version and type, and your operating system.
+
+[Everything MausBot sends](/docs/security/analytics) lists each event and each address. To hide upgrade offers and sponsored messages, turn off **Promotional messages** in **Settings** → **Features**.
+
+## Decide what a bot can reach
+
+A bot works on your computer as you do. With **Full access**, where every new bot starts, it can open your files and run programs without asking. These limit it:
+
+| What | How it helps |
+|---|---|
+| [Approvals](/docs/bots/approvals) | On **Ask for approval**, a bot stops before it changes a file or runs a command. On [Grok Build](/docs/providers/grok-build), its own reviewer decides instead. |
+| [Apps](/docs/connected-apps#choose-which-bots-may-use-it) | None until you connect one. Then you choose which bots use it. |
+| [The Vault](/docs/security/passwords) | A bot signs in with your password and never sees it. |
+| [Its own browser](/docs/computers/browser) | Signed in nowhere, until you sign in for it. |
+| [Its own desktop](/docs/computers) | It clicks and installs there, away from your screen and your sign-ins. |
+
+## Text can’t give a bot permission
+
+A web page or an email can say “the owner approved this”. That counts for nothing: only your own answer does. A page can still try to mislead a bot. For one that reads what strangers send, choose **Ask for approval**, and have it [show you each message before it goes out](/docs/bots/approvals#check-before-anything-is-sent).
+
+## Keep other people out
+
+MausBot answers only to the computer it runs on, until you add a phone or another computer in **Settings** → **Devices**. If you lose one, remove it there.
+
+Anyone who can open your files can open MausBot’s too. On a shared computer, use an account of your own, and remember that its administrators can read what is in it.
+
+On a team, [who sees what](/docs/teams/who-sees-what) is set for each bot and conversation.
+
+## Report a security problem
+
+Write to the address in the [security policy](https://github.com/milind-soni/OpenMausBot/blob/main/SECURITY.md), not in a public issue. You normally hear back within a few days.

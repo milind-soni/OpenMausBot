@@ -522,6 +522,16 @@ describe("hourly job", () => {
     expect(h.day(owner.id, "2026-10-08")).toMatchObject({ expired: 1 });
   });
 
+  it("counts expired events by reading only the rows past the cutoff", async () => {
+    await runHourly(h.env as never);
+    const counts = h.d1.sqlLog.filter((sql) => sql.startsWith("INSERT INTO") && sql.includes("FROM events"));
+    expect(counts).toHaveLength(2);
+    for (const sql of counts) {
+      const reads = h.d1.rows<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`).map((step) => step.detail).filter((detail) => /\bevents\b/.test(detail));
+      expect(reads).toEqual(["SEARCH events USING INDEX events_received_idx (received_at<?)"]);
+    }
+  });
+
   it("disables at Composio the triggers of an installation idle for 14 days, once, and re-enables them on its next poll", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const start = Date.parse("2026-10-01T12:00:00Z");

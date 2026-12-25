@@ -1,18 +1,19 @@
 {
-  "title": "MausBot",
+  "title": "Guide",
   "root": true,
   "pages": [
     "index",
     "getting-started",
-    "features",
+    "bots",
+    "automations",
+    "connected-apps",
     "providers",
     "computers",
-    "connected-apps",
-    "mobile",
-    "self-hosting",
+    "cloud",
+    "mobile/index",
+    "customize",
     "security",
     "troubleshooting",
-    "changelog",
-    "contributing"
+    "changelog/index"
   ]
 }
