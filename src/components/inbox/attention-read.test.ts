@@ -52,6 +52,22 @@ describe("inboxAttentionEntries", () => {
     expect(inboxAttentionEntries(state(calm), view(line(true))).map((entry) => entry.task.threadId)).toEqual(["eli-a"]);
     expect(unreadNewsThreads(view(line(true)))).toEqual(new Set(["eli-a"]));
   });
+
+  it("keeps an archived conversation out even while its news line is unread", () => {
+    const stored = [bot("eli", [{ threadId: "eli-a", title: "Archived notice", createdAt: 1, updatedAt: 2, archivedAt: 5 }])];
+    expect(inboxAttentionEntries(state(stored), view(line(true))).map((entry) => entry.task.threadId)).toEqual([]);
+  });
+
+  it("brings a room thread back with the same unread-news line, and not once archived", () => {
+    const room = (tasks: Array<Record<string, unknown>>, archived = false) =>
+      [{ id: "room", threadId: "room-thread", name: "Room", dm: false, tasks: tasks.map((task) => archived ? { ...task, archivedAt: 5 } : task) }] as unknown as
+        Pick<AppState, "bots" | "pendingQueued" | "groups">["groups"];
+    const living = { bots: [], pendingQueued: {}, groups: room([{ threadId: "room-a", title: "Room notice", createdAt: 1, updatedAt: 2 }]) } as unknown as Pick<AppState, "bots" | "pendingQueued" | "groups">;
+    const lineRoom = [{ id: "l1", tab: "info", origin: { threadId: "room-a" }, unread: true }];
+    expect(inboxAttentionEntries(living, view(lineRoom)).map((entry) => entry.task.threadId)).toEqual(["room-a"]);
+    const stored = { bots: [], pendingQueued: {}, groups: room([{ threadId: "room-a", title: "Room notice", createdAt: 1, updatedAt: 2 }], true) } as unknown as Pick<AppState, "bots" | "pendingQueued" | "groups">;
+    expect(inboxAttentionEntries(stored, view(lineRoom)).map((entry) => entry.task.threadId)).toEqual([]);
+  });
 });
 
 const open = (selectedId: string, activeView = "chat") =>

@@ -12,6 +12,7 @@ import { sameJson } from "@/state/same-json";
 import { useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { AttentionThreadRows, crossBotAttentionThreads, type AttentionThread, type BotFace, type OpenThread } from "../SidebarBotActivity";
+import { groupDisplayName } from "@/lib/group-name";
 import { NeedsYouLine } from "../TeamOwner";
 import { setAttentionPinned, useAttentionPinned } from "./attention-pinned";
 import { closeInbox } from "@/state/inbox";
@@ -36,15 +37,25 @@ export function inboxAttentionEntries(state: Pick<AppState, "bots" | "pendingQue
   const entries = crossBotAttentionThreads(state.bots, state.pendingQueued, undefined, state.groups)
     .filter((entry) => !asked.has(entry.task.threadId) && inProgress(entry.task));
   // The activity pipeline upstream only keeps tasks that are working, waiting or unread by their own flag, so a task
-  // whose news line is unread while the chat's own flag is not never reaches this list; add those back here.
+  // whose news line is unread while the chat's own flag is not never reaches this list; add those back here, for a
+  // bot's chats and a room's threads alike. Archived work stays out, as the pipeline keeps it out.
   if (unreadNews.size > 0) {
     const seen = new Set(entries.map((entry) => entry.task.threadId));
+    const queued = (task: { threadId: string }) => Boolean(state.pendingQueued[task.threadId]?.length);
     for (const bot of state.bots) {
       if (bot.hidden) continue;
       for (const task of bot.tasks ?? []) {
-        if (task.routineRunId || seen.has(task.threadId) || asked.has(task.threadId) || !unreadNews.has(task.threadId)) continue;
+        if (task.routineRunId || task.archivedAt !== undefined || seen.has(task.threadId) || asked.has(task.threadId) || !unreadNews.has(task.threadId)) continue;
         seen.add(task.threadId);
-        entries.push({ kind: "bot", botId: bot.id, botName: bot.name, task: { ...task, queued: Boolean(state.pendingQueued[task.threadId]?.length) } });
+        entries.push({ kind: "bot", botId: bot.id, botName: bot.name, task: { ...task, queued: queued(task) } });
+      }
+    }
+    for (const group of state.groups) {
+      if (group.dm) continue;
+      for (const task of group.tasks ?? []) {
+        if (task.routineRunId || task.archivedAt !== undefined || seen.has(task.threadId) || asked.has(task.threadId) || !unreadNews.has(task.threadId)) continue;
+        seen.add(task.threadId);
+        entries.push({ kind: "group", groupId: group.id, groupName: groupDisplayName(group), groupThreadId: group.threadId, task: { ...task, queued: queued(task) } });
       }
     }
   }
