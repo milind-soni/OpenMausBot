@@ -12,6 +12,9 @@ import { removeTempDir, waitForExit } from "./cleanup.ts";
 import { freePortBlock } from "./ports.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+// The public files the sources ask for too: the model list, and the newest Codex version where this machine has Codex.
+const MODEL_LIST = "raw.githubusercontent.com";
+const CODEX_RELEASE = "registry.npmjs.org";
 const SERVERS: Array<[string, Record<string, string>]> = [
   ["a self-hosted server", {}],
   ["a personal Cloud", {
@@ -27,7 +30,7 @@ afterEach(async () => {
   await removeTempDir(home);
 });
 
-it.each(SERVERS)("%s asks for two public files and nothing else", async (_name, env) => {
+it.each(SERVERS)("%s asks for public files and nothing else", async (_name, env) => {
   home = mkdtempSync(join(tmpdir(), "omb-test-server-contacts-"));
   const asked = join(home, "asked.txt");
   const port = await freePortBlock([0, 1]);
@@ -47,8 +50,8 @@ it.each(SERVERS)("%s asks for two public files and nothing else", async (_name, 
   });
   await expect.poll(async () => (await fetch(`${url}/api/health`).catch(() => null))?.ok, { timeout: 30_000 }).toBe(true);
   await fetch(`${url}/api/config`);
-  const hosts = () => [...new Set(existsSync(asked) ? readFileSync(asked, "utf8").trim().split("\n").map((line) => new URL(line).host) : [])].sort();
-  // Public files the sources ask for too: the model list and the newest Codex version.
-  await expect.poll(hosts, { timeout: 10_000 }).toEqual(["raw.githubusercontent.com", "registry.npmjs.org"]);
+  const hosts = () => [...new Set(existsSync(asked) ? readFileSync(asked, "utf8").trim().split("\n").map((line) => new URL(line).host) : [])];
+  await expect.poll(hosts, { timeout: 10_000 }).toContain(MODEL_LIST);
+  expect(hosts().filter((host) => host !== MODEL_LIST && host !== CODEX_RELEASE)).toEqual([]);
   expect(existsSync(join(home, DAILY_CHECKIN_FILE))).toBe(false);
 }, 60_000);
