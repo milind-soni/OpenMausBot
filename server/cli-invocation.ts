@@ -24,9 +24,15 @@ export function cliCommand(rest: string, env?: NodeJS.ProcessEnv, script?: strin
   return `${cliPrefix(env, script)} ${rest}`;
 }
 
-/** Writes a command for the server on this port and data folder, to be pasted as it is. */
-export function commandFor({ port, dataDir }: { port: number; dataDir: string }): (rest: string) => string {
+function shellWord(text: string, platform: NodeJS.Platform): string {
+  // cmd and PowerShell read a backslash as itself, also between quotes, and no Windows path holds a double quote.
+  if (platform === "win32") return /^[\w.~:\\/-]+$/.test(text) ? text : `"${text}"`;
+  return /^[\w./:-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+}
+
+/** Writes a command for the server on this port and data folder, to be pasted as it is; without a name, the one that starts it. */
+export function commandFor({ port, dataDir }: { port: number; dataDir: string }, platform = process.platform): (name?: string) => string {
   const at = port === 8799 ? "" : ` --port ${port}`;
-  const folder = dataDir === join(homedir(), ".openmausbot") ? "" : ` --data-dir ${/^[\w./:\\-]+$/.test(dataDir) ? dataDir : JSON.stringify(dataDir)}`;
-  return (rest) => cliCommand(`${rest}${at}${rest === "setup" ? folder : ""}`);
+  const folder = dataDir === join(homedir(), ".openmausbot") ? "" : ` --data-dir ${shellWord(dataDir, platform)}`;
+  return (name) => `${cliPrefix()}${name ? ` ${name}` : ""}${at}${!name || name === "setup" ? folder : ""}`;
 }

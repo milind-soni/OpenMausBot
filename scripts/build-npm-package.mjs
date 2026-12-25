@@ -103,26 +103,27 @@ Tailscale must already be installed and signed in on both devices.
 
 After the HTTPS connection is checked, scan the QR with your phone. When
 you pair an Android phone the QR is an app link, so scan it inside the
-OpenMausBot app; the web address is printed beside it if you would rather
+OpenMausBot app; the web address is printed below it if you would rather
 use a browser. On iPhone or iPad, scan with Camera for Safari, or use the
 app's own scanner. Choose Connect on the phone; scanning alone is not a
 completed pairing. Codes
-are private, single-use, and expire after five minutes. Guided phone
+are private, single-use, and expire after ten minutes. Guided phone
 access permits chat and approvals, not settings or pairing administration.
 Localhost and a bare LAN address cannot connect your phone to this server.
 
 Later launches reuse your saved choices and open OpenMausBot on this computer.
 Keep the terminal open: this is a foreground server, not a background
-service. Ctrl-C stops the server without deleting saved work. Automatic
-browser opening uses only the local address; it is skipped for SSH and
-headless sessions, and can be disabled with \`--no-open\`.
+service. Ctrl-C or closing the terminal window stops the server without
+deleting saved work. Automatic browser opening uses only the local address;
+it is skipped for SSH and headless sessions, and can be disabled with
+\`--no-open\`. If the browser asks for a code, type the one on the screen.
 
 \`\`\`sh
 openmausbot setup          # reconfigure AI and optional phone access; not a reset
 openmausbot --no-open      # do not open a browser
 openmausbot --local        # ignore saved remote access for this launch
 openmausbot --no-pair      # suppress phone prompts and invitations
-openmausbot pair           # another phone while the HTTPS server is running
+openmausbot pair --phone   # another phone while the HTTPS server is running
 openmausbot sessions       # list devices; sessions revoke ID signs one out
 openmausbot serve          # no onboarding prompts; explicit remote flags for services
 \`\`\`
