@@ -241,6 +241,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Use one of a bot's skills on every bot of the person's, or take it off all of them (the harness checks whose bots).
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/skills\/[a-z0-9-]+\/all-bots$/ },
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/skills\/[a-z0-9-]+\/all-bots$/ },
+  // Duplicate: the harness copies the bot with the desktop's own rules, never wider than its source.
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/duplicate$/ },
   // /refine: review this conversation now and update the bot's learned skills.
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/skill-review$/ },
   // Settings history and undoing an instructions change: the harness undoes SOUL.md rows only, against the revision
