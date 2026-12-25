@@ -114,7 +114,7 @@ export function RoomFeedView({ group }: { group: Group }) {
     const visible = showPinned ? threads.filter(({ task }) => task.pinned === true) : threads;
     const listed = visible.map((thread) => {
       const row = feedRow(group, thread, bots, work.get(thread.task.threadId)), item = shell ? roomWork.byThread.get(row.threadId) : undefined;
-      return item ? { ...row, workFor: workHolder(item, { you: roomWork.you, bot: (id) => bots.find((bot) => bot.id === id)?.name }) } : row;
+      return item && item.state !== "cancelled" ? { ...row, workFor: workHolder(item, { you: roomWork.you, bot: (id) => bots.find((bot) => bot.id === id)?.name }) } : row;
     });
     if (showPinned || !pending || (pending.threadId && listed.some((row) => row.threadId === pending.threadId))) return listed;
     return [...listed, { threadId: pending.threadId ?? "", speaker: { person: {} }, text: pending.text, at: pending.at, replies: 0, lastReplyAt: null,
