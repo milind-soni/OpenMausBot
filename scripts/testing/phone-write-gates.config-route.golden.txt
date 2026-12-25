@@ -1,4 +1,4 @@
-48793 bodies; each one not listed: 403
+52261 bodies; each one not listed: 403
 past the phone guard (409)	{"anthropic":{"key":"k","everyClaudeBot":false}}
 past the phone guard (409)	{"openaiCompat":{"key":"k","url":"https://llm.example.test/v1"}}
 past the phone guard (409)	{"openaiCompat":{"key":"k","url":"https://llm.example.test"}}
@@ -263,6 +263,29 @@ past the phone guard (409)	{"features":{"skillsLibrary":true}}
 past the phone guard (409)	{"features":{"skillsLibrary":false}}
 past the phone guard (409)	{"features":{"promotions":true}}
 past the phone guard (409)	{"features":{"promotions":false}}
+past the phone guard (409)	{"features":{"roomMemoryCapture":true}}
+past the phone guard (409)	{"features":{"roomMemoryCapture":false}}
+past the phone guard (409)	{"features":{"skillAuthoring":true}}
+past the phone guard (409)	{"features":{"skillAuthoring":false}}
+past the phone guard (409)	{"features":{"skillReview":true}}
+past the phone guard (409)	{"features":{"skillReview":false}}
+past the phone guard (threw)	{"features":{"skillReviewSteps":"k"}}
+past the phone guard (threw)	{"features":{"skillReviewSteps":""}}
+past the phone guard (threw)	{"features":{"skillReviewSteps":" "}}
+past the phone guard (threw)	{"features":{"skillReviewSteps":true}}
+past the phone guard (threw)	{"features":{"skillReviewSteps":false}}
+past the phone guard (threw)	{"features":{"skillReviewSteps":null}}
+past the phone guard (threw)	{"features":{"skillReviewSteps":0}}
+past the phone guard (409)	{"features":{"skillReviewSteps":5}}
+past the phone guard (threw)	{"features":{"skillReviewSteps":{}}}
+past the phone guard (threw)	{"features":{"skillReviewSteps":[]}}
+past the phone guard (threw)	{"features":{"skillReviewSteps":["k"]}}
+past the phone guard (threw)	{"features":{"skillReviewSteps":{"provider":"openai","model":"m"}}}
+past the phone guard (threw)	{"features":{"skillReviewSteps":{"provider":"custom"}}}
+past the phone guard (threw)	{"features":{"skillReviewSteps":{"provider":"custom","model":"m","url":"https://evil.test"}}}
+past the phone guard (threw)	{"features":{"skillReviewSteps":{"key":"k"}}}
+past the phone guard (threw)	{"features":{"skillReviewSteps":"https://llm.example.test/v1"}}
+past the phone guard (threw)	{"features":{"skillReviewSteps":"http://192.168.1.5/v1"}}
 past the phone guard (409)	{"videoGen":{"model":"k"}}
 past the phone guard (409)	{"videoGen":{"model":""}}
 past the phone guard (409)	{"videoGen":{"model":" "}}
@@ -977,6 +1000,74 @@ past the phone guard (threw)	{"newBotDefaults":{"skillAuthoring":{"provider":"cu
 past the phone guard (threw)	{"newBotDefaults":{"skillAuthoring":{"key":"k"}}}
 past the phone guard (threw)	{"newBotDefaults":{"skillAuthoring":"https://llm.example.test/v1"}}
 past the phone guard (threw)	{"newBotDefaults":{"skillAuthoring":"http://192.168.1.5/v1"}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":"k"}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":""}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":" "}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":true}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":false}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":null}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":0}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":5}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":{}}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":[]}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":["k"]}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":{"provider":"openai","model":"m"}}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":{"provider":"custom"}}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":{"provider":"custom","model":"m","url":"https://evil.test"}}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":{"key":"k"}}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":"https://llm.example.test/v1"}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReview":"http://192.168.1.5/v1"}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":"k"}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":""}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":" "}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":true}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":false}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":null}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":0}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":5}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":{}}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":[]}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":["k"]}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":{"provider":"openai","model":"m"}}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":{"provider":"custom"}}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":{"provider":"custom","model":"m","url":"https://evil.test"}}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":{"key":"k"}}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":"https://llm.example.test/v1"}}
+past the phone guard (threw)	{"newBotDefaults":{"skillReviewSteps":"http://192.168.1.5/v1"}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":"k"}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":""}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":" "}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":true}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":false}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":null}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":0}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":5}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":{}}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":[]}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":["k"]}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":{"provider":"openai","model":"m"}}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":{"provider":"custom"}}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":{"provider":"custom","model":"m","url":"https://evil.test"}}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":{"key":"k"}}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":"https://llm.example.test/v1"}}
+past the phone guard (threw)	{"newBotDefaults":{"shareLearnedSkills":"http://192.168.1.5/v1"}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":"k"}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":""}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":" "}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":true}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":false}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":null}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":0}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":5}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":{}}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":[]}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":["k"]}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":{"provider":"openai","model":"m"}}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":{"provider":"custom"}}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":{"provider":"custom","model":"m","url":"https://evil.test"}}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":{"key":"k"}}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":"https://llm.example.test/v1"}}
+past the phone guard (threw)	{"newBotDefaults":{"autoRecall":"http://192.168.1.5/v1"}}
 past the phone guard (threw)	{"newBotDefaults":{"primary":"k"}}
 past the phone guard (threw)	{"newBotDefaults":{"primary":""}}
 past the phone guard (threw)	{"newBotDefaults":{"primary":" "}}

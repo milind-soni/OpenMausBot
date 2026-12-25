@@ -21,7 +21,8 @@ export interface CompanionEndpointsSnapshot {
    * `threads`: it opens forks, Rename with AI and /btw side questions to a paired phone.
    * `notices`: it lets a paired phone read the notification history and the announcements.
    * `agentCards`: it opens the agent cards' burst, check-back, saved-steps, draft and put-back-files routes to a paired phone.
-   * `botDepth`: it opens a bot's settings history and undo, the prompt preview, the Bot API, adding library skills and Skill Burgers to them.
+   * `botDepth`: a level. 1: it opens a bot's settings history and undo, the prompt preview, the Bot API, adding library skills and Skill Burgers to them.
+   * 2: also using one of a bot's skills on every bot (`/api/bots/:id/skills/:name/all-bots`) and /refine (`POST /api/bots/:id/skill-review`).
    * `ownerSettings`: it takes a room's responder, turns and working folder (`PAIRED_DEVICE_GROUP_PATCH_FIELDS`), reads and clears a bot's
    * signed-in sites, edits About me and the lines bots added to it, and sets the privacy and optional-feature switches of its Settings.
    * `githubSignIn`: it lets a paired phone read and change the owner's GitHub sign-in (`/api/github/sign-in`).
@@ -37,7 +38,7 @@ export interface CompanionEndpointsSnapshot {
    * that holds each (`openai.key`); a key is never read back. `botFields`: the fields of `PATCH /api/bots/:id`. Absent from older
    * versions: a phone then offers only what the markers above open. */
   capabilities?: {
-    botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1; botAccess?: 1;
+    botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: number; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1; botAccess?: 1;
     configPaths?: readonly string[]; keyKinds?: readonly string[]; botFields?: readonly string[];
   };
 }

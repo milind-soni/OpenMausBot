@@ -29,7 +29,7 @@ const FIELDS = [
   "avatarUrl", "aboutMe", "name", "email",
   "offTheGrid", "usageData", "dailyCheckin", "offTheGridForcedBy",
   "skillBurger", "threadTabs", "suggestedReplies", "skillsLibrary", "promotions", "pointAndAsk", "phonePush", "continueAfterLimit",
-  "roomMemoryCapture", "skillAuthoring",
+  "roomMemoryCapture", "skillAuthoring", "skillReview", "skillReviewSteps", "shareLearnedSkills", "autoRecall",
   "primary", "fallback", "provider", "maxPerTurn", "complexity", "dailyUsd", "voice", "playbackRate", "admins",
   "toString", "__proto__", "constructor", "Key", "key ",
 ];
