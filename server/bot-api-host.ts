@@ -636,14 +636,16 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           return answer(res, 403, { error: "admin_origin_required" });
         }
         if (!auth.scopes.includes("admin")) return answer(res, 403, { error: "forbidden" });
-        const parsed = z.strictObject({ action: z.enum(["enable", "rotate", "disable", "recover"]), tenant: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional() }).safeParse(await readBody(req));
+        const parsed = z.strictObject({ action: z.enum(["enable", "rotate", "disable", "recover", "pause", "resume"]), tenant: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional() }).safeParse(await readBody(req));
         if (!parsed.success) return answer(res, 400, { error: "invalid_request" });
         const { action } = parsed.data;
-        if (action !== "disable" && !included()) return answer(res, 403, { error: "unavailable" });
-        if (action !== "disable" && !deps.canConfine(botId)) return answer(res, 403, { error: "unavailable", message: CANNOT_CONFINE });
+        const ends = action === "disable" || action === "pause";
+        if (!ends && !included()) return answer(res, 403, { error: "unavailable" });
+        if (!ends && !deps.canConfine(botId)) return answer(res, 403, { error: "unavailable", message: CANNOT_CONFINE });
         res.setHeader("Cache-Control", "no-store");
         try {
-          const result = platform.configure(botId, action, minter(auth), parsed.data.tenant);
+          const result = action === "pause" || action === "resume" ? platform.pause(botId, action === "pause", parsed.data.tenant)
+            : platform.configure(botId, action, minter(auth), parsed.data.tenant);
           deps.record?.(auth, { category: "bot-api", action: "bot-api.platform." + action, target });
           const endpoint = deps.hooksBaseUrl().replace(/\/+$/, "") + "/hooks/platform/v1/" + botId;
           return answer(res, 200, { ...result, endpoint });
