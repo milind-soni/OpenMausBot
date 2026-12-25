@@ -27,13 +27,20 @@ describe("the server a test starts from the bundle", () => {
       .toEqual(["--experimental-strip-types", "--import", quiet, BUNDLE, "--port", "0"]);
   });
 
-  it("keeps the sources for a prelude that rewrites one as it loads, or that cannot be read", () => {
-    const clock = prelude("clock.mjs", 'import { registerHooks } from "node:module";');
-    const inline = `data:text/javascript,${encodeURIComponent('import { registerHooks } from "node:module";')}`;
-    for (const hook of [clock, fileURLToPath(clock), inline, join(dir, "missing.mjs")]) {
-      const args = ["--import", hook, SOURCE];
-      expect(bundledServerArgs(args)).toEqual(args);
+  const clock = prelude("clock.mjs", 'import { registerHooks } from "node:module";');
+  const inline = `data:text/javascript,${encodeURIComponent('import { registerHooks } from "node:module";')}`;
+  const patch = prelude("patch.mjs", 'import { Store } from "../store.ts";');
+
+  it("keeps the sources for a prelude that rewrites one of the server's modules, imports one, or cannot be read", () => {
+    for (const hook of [clock, fileURLToPath(clock), inline, patch, join(dir, "missing.mjs")]) {
+      for (const args of [["--import", hook, SOURCE], [`--import=${hook}`, SOURCE], ["-r", hook, SOURCE]]) expect(bundledServerArgs(args)).toEqual(args);
     }
+  });
+
+  it("reads the preludes in NODE_OPTIONS too", () => {
+    expect(bundledServerArgs([SOURCE], `--max-old-space-size=900 --import=${inline}`)).toEqual([SOURCE]);
+    expect(bundledServerArgs([SOURCE], `--import ${clock}`)).toEqual([SOURCE]);
+    expect(bundledServerArgs([SOURCE], "--max-old-space-size=900")).toEqual([BUNDLE]);
   });
 
   it("leaves a process that is not the server alone", () => {
