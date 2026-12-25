@@ -1,11 +1,11 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { readSessionState, type SessionState } from "./session";
-import { onSharedSessionForgotten } from "./session-reuse";
+import { forgetSharedSession, onSharedSessionForgotten, SESSION_REUSE_MS, sharedSessionAnsweredAt, sharedSessionRead, type SessionForgotten } from "./session-reuse";
 
 let session: Promise<SessionState | null> | null = null;
 const read = (fresh = false) => {
-  if (fresh || !session) session = readSessionState().catch(() => null);
+  session = (fresh ? readSessionState() : sharedSessionRead(() => readSessionState())).catch(() => null);
   return session;
 };
 
@@ -26,7 +26,7 @@ function subscribeWritable(listener: () => void): () => void {
 export function useCanWriteIn(threadId: string, level?: string): boolean | null {
   const allowed = useSyncExternalStore(subscribeWritable, () => writable.get(threadId) ?? null, () => null);
   useEffect(() => {
-    void read().then(async (state) => {
+    void (session ?? read()).then(async (state) => {
       const known = canWriteIn(state, threadId) ? state : await read(true);
       const value = canWriteIn(known, threadId);
       if (writable.get(threadId) === value) return;
@@ -52,13 +52,18 @@ export function speakerOf(state: SessionState | null): string | null {
 
 let reactor = "user";
 let speaker: string | null = null;
+let reactorKnownAt: number | null = null;
 let reactorRead: Promise<void> | null = null;
 let reactorGeneration = 0;
+let reactorAfterWrite: ReturnType<typeof setTimeout> | null = null;
+const AFTER_WRITE_MS = 300;
 let stopWatchingReactor: (() => void) | null = null;
+let missedChanges = false;
 const reactorListeners = new Set<() => void>();
 
 /** A read that never reached the server says nothing about who this person is: keep what was known. */
 function applyReactor(state: SessionState | null): void {
+  reactorKnownAt = sharedSessionAnsweredAt();
   if (!state || state.kind === "unreachable") return;
   const next = reactorOf(state) ?? "user", nextSpeaker = speakerOf(state);
   if (next === reactor && nextSpeaker === speaker) return;
@@ -69,9 +74,10 @@ function applyReactor(state: SessionState | null): void {
 
 /** Re-reads the server's current reactor key and speaker id and syncs subscribers in both directions. */
 export function refreshReactor(fetchImpl?: typeof fetch): Promise<void> {
+  cancelReadAfterWrite();
   // Only the newest read may apply: an older one still under way must not overwrite it.
   const generation = ++reactorGeneration;
-  const request = (fetchImpl ? readSessionState(fetchImpl) : read(true))
+  const request = (fetchImpl ? readSessionState(fetchImpl) : read())
     .catch(() => null)
     .then((state) => { if (generation === reactorGeneration) applyReactor(state); })
     .finally(() => { if (reactorRead === request) reactorRead = null; });
@@ -79,20 +85,44 @@ export function refreshReactor(fetchImpl?: typeof fetch): Promise<void> {
   return request;
 }
 
+function cancelReadAfterWrite(): void {
+  if (reactorAfterWrite) clearTimeout(reactorAfterWrite);
+  reactorAfterWrite = null;
+}
+
+function sessionForgotten(why: SessionForgotten): void {
+  session = null;
+  if (why === "changed") return void refreshReactor();
+  const outdated = dropReadUnderWay();
+  if (outdated || why === "write-finished") reactorAfterWrite ??= setTimeout(() => void refreshReactor(), AFTER_WRITE_MS);
+}
+
+function dropReadUnderWay(): boolean {
+  if (!reactorRead) return false;
+  reactorGeneration += 1;
+  reactorRead = null;
+  return true;
+}
+
+function reactorKnown(): boolean {
+  const age = reactorKnownAt === null ? -1 : Date.now() - reactorKnownAt;
+  return age >= 0 && age < SESSION_REUSE_MS;
+}
+
 function subscribeReactor(listener: () => void): () => void {
   reactorListeners.add(listener);
   if (!stopWatchingReactor) {
-    stopWatchingReactor = onSharedSessionForgotten(() => {
-      session = null;
-      if (reactorListeners.size > 0) void refreshReactor();
-    });
-  }
-  reactorRead ??= read(true).then(applyReactor).finally(() => { reactorRead = null; });
+    if (missedChanges) forgetSharedSession();
+    stopWatchingReactor = onSharedSessionForgotten(sessionForgotten);
+    void refreshReactor();
+  } else if (!reactorKnown() && !reactorRead && !reactorAfterWrite) void refreshReactor();
   return () => {
     reactorListeners.delete(listener);
     if (reactorListeners.size === 0 && stopWatchingReactor) {
       stopWatchingReactor();
       stopWatchingReactor = null;
+      missedChanges = true;
+      cancelReadAfterWrite();
     }
   };
 }
@@ -117,7 +147,7 @@ export function useCloudGuest(): boolean {
   const [guest, setGuest] = useState(false);
   useEffect(() => {
     let alive = true;
-    void read().then((state) => {
+    void (session ?? read()).then((state) => {
       if (alive) setGuest(state?.kind === "session" && state.cloudGuest === true);
     });
     return () => {

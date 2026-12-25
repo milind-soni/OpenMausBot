@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { BOARD_LIMITS, type BoardItem, type BoardItemState } from "../../shared/board.ts";
 import {
-  applyMove, boardLabels, boardNeeds, boardResult, boardTitle, BoardError, closesCycle, promote, startState, withoutItems,
+  applyMove, boardDetails, boardLabels, boardNeeds, boardResult, boardTitle, BoardError, closesCycle, promote, startState, withoutItems,
   type BoardActor, type BoardMove,
 } from "./state.ts";
 
@@ -181,6 +181,14 @@ describe("needs", () => {
 });
 
 describe("fields", () => {
+  it("keeps of a text what its title leaves out, and all of it when the title is only a part of the first line", () => {
+    expect(boardDetails("Book the  photographer\r\n\nFriday 10:00", "Book the photographer")).toBe("Friday 10:00");
+    expect([boardDetails("Book the photographer\n", "Book the photographer"), boardDetails(undefined, "Book")]).toEqual([undefined, undefined]);
+    expect(boardDetails("A very long first line\nand more", "A very long")).toBe("A very long first line\nand more");
+    const long = boardDetails(`Title\n${"x".repeat(BOARD_LIMITS.detailsMax + 5)}`, "Title")!;
+    expect([long.length, long.endsWith("x…")]).toEqual([BOARD_LIMITS.detailsMax, true]);
+  });
+
   it("titles: one line, at most 120 characters, not empty", () => {
     expect(boardTitle("  Write\nthe   brief ")).toBe("Write the brief");
     expect(boardTitle("x".repeat(BOARD_LIMITS.titleMax))).toHaveLength(BOARD_LIMITS.titleMax);

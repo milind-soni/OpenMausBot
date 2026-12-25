@@ -10,7 +10,6 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { CLOUD_NOBODY_KEY } from "./cloud-sharing.ts";
-import { personKey } from "./person-key.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const OWNER = { email: "olive@acme.test", role: "owner" as const };
@@ -240,13 +239,13 @@ it("when Bob leaves, his private routines go and the shared ones he wrote are ha
   expect(stored).not.toContain("Kumquat");
   expect(stored).not.toContain("Quince");
   expect(existsSync(dataDir("attachments", fileName)), "the file only his routine used goes with it").toBe(false);
-  // The shared ones keep running, now the bot's owner's, or nobody's (the Admins') when he looked after the bot himself.
+  // The shared ones keep running as nobody's: what he wrote never acts with the rights of the bot's owner.
   expect((await routinesOf(owner)).routines.map((routine) => routine.id)).toEqual(expect.arrayContaining([standup, tally]));
-  expect(writers()[standup]).toBe(personKey({ id: "", email: OWNER.email }));
+  expect(writers()[standup]).toBe(CLOUD_NOBODY_KEY);
   expect(writers()[tally]).toBe(CLOUD_NOBODY_KEY);
   const run = await runToEnd(owner, standup);
   expect(run.status).toBe("completed");
-  expect((await team.as(owner, "GET", `/api/threads/${run.threadId}/messages`)).status, "its run is the owner's now, not a gone person's").toBe(200);
+  expect((await team.as(owner, "GET", `/api/threads/${run.threadId}/messages`)).status, "its run is the team's now, not a gone person's").toBe(200);
   expect((await team.as(owner, "GET", `/api/threads/${run.resultsThreadId}/messages`)).status, "and so is the chat it reports into").toBe(200);
   const tallied = await runToEnd(admin, tally);
   expect(tallied.status).toBe("completed");
@@ -258,7 +257,7 @@ it("when Bob leaves, his private routines go and the shared ones he wrote are ha
     entries = (await team.as(admin, "GET", "/api/admin-activity?what=all")).body.entries as Entry[];
     return entries.filter((entry) => entry.action === "routine.handover").length >= 2;
   }, 10_000);
-  expect(entries.filter((entry) => entry.action === "routine.handover").map((entry) => [entry.target?.name, entry.after?.owner]).sort()).toEqual([["Ledger tally", null], ["Shared standup", OWNER.email], ["Team digest", OWNER.email]]);
+  expect(entries.filter((entry) => entry.action === "routine.handover").map((entry) => [entry.target?.name, entry.after?.owner]).sort()).toEqual([["Ledger tally", null], ["Shared standup", null], ["Team digest", null]]);
   const activity = JSON.stringify(entries);
   for (const secret of ["Kumquat", "Quince", "quince", bobThread]) expect(activity).not.toContain(secret);
 }, hostTimeout(240_000));

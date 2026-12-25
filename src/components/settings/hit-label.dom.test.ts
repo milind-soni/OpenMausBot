@@ -7,7 +7,7 @@ import { SETTINGS_INDEX } from "./settings-index";
 import type { SettingsPlace } from "./settings-context";
 
 const entry = SETTINGS_INDEX.find((row) => row.id === "always-on")!;
-const label = () => hitLabel({ entry, elsewhere: false, score: 0 }, { name: "This computer" } as SettingsPlace, true);
+const label = () => hitLabel({ entry, elsewhere: false, score: 0 }, { name: "This computer" } as SettingsPlace, { desktop: true });
 afterEach(() => { delete (window as { ogb?: unknown }).ogb; });
 
 it("says Mac on a Mac and computer elsewhere, as the row itself does", () => {
