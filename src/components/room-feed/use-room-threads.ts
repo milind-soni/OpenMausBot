@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { RoomThreadSummariesResponse, RoomThreadSummary } from "../../../shared/room-threads";
+import { useOnline } from "@/lib/use-online";
 import { api, type Group, type GroupTask } from "@/state/store";
 
 /** A live line in a thread that is not on screen only moves its task's stamps, so the feed asks again once they settle. */
@@ -30,11 +31,13 @@ const stamps = (tasks: readonly GroupTask[] | undefined) =>
   (tasks ?? []).map((task) => `${task.threadId}:${task.updatedAt ?? ""}:${task.lastThreadOrderAt ?? ""}:${task.archivedAt ?? ""}`).join("|");
 
 /** The room's thread summaries, asked again whenever one of its threads moves; the last answer stays on screen while
- * the next is on its way, and an answer for an older ask is dropped. `spoken`: only what people and bots said. */
+ * the next is on its way, and an answer for an older ask is dropped. `spoken`: only what people and bots said, asked
+ * again once the browser is back online. */
 export function useRoomThreads(group: Pick<Group, "id" | "tasks">, archived = false, spoken = false) {
   const [answer, setAnswer] = useState<{ groupId: string; archived: boolean; threads: RoomThreadSummary[] } | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const online = useOnline(), reachable = !spoken || online;
   const signature = stamps(group.tasks);
   const loaded = answer?.groupId === group.id;
   const settled = useRef(loaded);
@@ -47,7 +50,7 @@ export function useRoomThreads(group: Pick<Group, "id" | "tasks">, archived = fa
         .catch(() => { if (current) setFailed(true); });
     }, settled.current ? SETTLE_MS : 0);
     return () => { current = false; clearTimeout(timer); };
-  }, [group.id, signature, attempt, archived, spoken]);
+  }, [group.id, signature, attempt, archived, spoken, reachable]);
   const threads = useMemo(() => (loaded ? feedThreads(group.tasks ?? [], answer.threads, archived && answer.archived, spoken) : null), [loaded, group.tasks, answer, archived, spoken]);
   return { threads, failed: failed && !loaded, retry: () => setAttempt((count) => count + 1) };
 }

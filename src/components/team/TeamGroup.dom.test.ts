@@ -231,9 +231,15 @@ describe("a group's feed", () => {
     expect(drawn.map((row) => row.dataset.feedThread)).toEqual(rows.slice(-40).map((row) => row.threadId));
     expect(drawn.map((row) => row.querySelector("[data-said-name]")?.textContent ?? null)).toEqual(rows.slice(-40).map((_, at) => [null, "Eve", "Dan"][at % 3]));
   });
-  it("offers another try when it could not be read", async () => {
+  it("offers another try when it could not be read, and reads it again once the browser is back online", async () => {
     await feed(null);
-    expect(q("[role=alert]")!.textContent).toBe("Could not load this group chat. Try again");
+    expect(q("[role=alert]")!.textContent).toBe("Couldn't load this group chat. Try again");
+    await act(async () => { window.dispatchEvent(new Event("offline")); });
+    summaries = [summary("spare")];
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await act(async () => { await new Promise((done) => setTimeout(done, 5)); });
+    expect(q("[role=alert]")).toBeNull();
+    expect(q("[data-feed-thread=spare]")).not.toBeNull();
   });
   it("lets a member delete their own message only, and asks first", async () => {
     const mine = summary("mine", { first: { text: "mine", at: NOW, speaker: { person: { id: "p_ada", name: "Ada" } } } });

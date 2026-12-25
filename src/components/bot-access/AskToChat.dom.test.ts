@@ -54,7 +54,7 @@ it("says when the asking did not go through, in the server's words when it refus
     await act(async () => document.querySelector<HTMLElement>("[data-ask-to-chat]")!.click());
     return document.querySelector('[role="alert"]')?.textContent;
   };
-  expect(await ask(new TypeError("Failed to fetch"))).toBe("That didn't go through. Try again.");
+  expect(await ask(new TypeError("Failed to fetch"))).toBe("That didn't work. Try again.");
   expect(await ask(new ApiError("You asked already.", 409))).toBe("You asked already.");
 });
 

@@ -22,6 +22,7 @@ import {
   AskSettledLine,
   ASK_QUIET_BUTTON,
   ASK_SMALL_PILL,
+  useAnswerFailed,
   useAskerPaused,
   useAskPrimary,
   useTeamAnswers,
@@ -105,7 +106,7 @@ export function QuestionCard({
   const [drafts, setDrafts] = useState<Record<number, Draft>>({});
   const [active, setActive] = useState(0);
   const [sent, setSent] = useState<{ answer: string; label?: string } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null), answerFailed = useAnswerFailed();
 
   if (!card?.requestId || !questions.length) return null;
   if (decidedByBot(card)) return <DecidedQuestion threadId={threadId} asker={asker} card={card} questions={questions} />;
@@ -134,10 +135,10 @@ export function QuestionCard({
     if (questions.some((question, index) => !question.optional && !answers[index]!.length)) return;
     const message = card.questionRequest ? formatQuestionAnswers(questions, answers) : cardAnswerFor(card, answers[0]![0]!);
     if (!message) return;
-    setFailed(false);
+    setFailed(null);
     setSent({ answer: message, ...(label ? { label } : {}) });
     returnFocusToComposer();
-    dispatch({ type: "decideRequest", threadId, requestId: card.requestId, behavior: "answer", message, onError: () => setFailed(true) });
+    dispatch({ type: "decideRequest", threadId, requestId: card.requestId, behavior: "answer", message, onError: (reason) => setFailed(answerFailed(reason)) });
   }
 
   const choose = (label: string) => {
@@ -177,7 +178,7 @@ export function QuestionCard({
     <AskCard
       ariaLabel={t("question.aria.card")}
       header={header}
-      onDismiss={card.questionRequest?.declinable && !sending ? () => dispatch({ type: "decideRequest", threadId, requestId: card.requestId!, behavior: "deny", onError: () => setFailed(true) }) : undefined}
+      onDismiss={card.questionRequest?.declinable && !sending ? () => dispatch({ type: "decideRequest", threadId, requestId: card.requestId!, behavior: "deny", onError: (reason) => setFailed(answerFailed(reason)) }) : undefined}
       dismissLabel={card.questionRequest?.declinable ? t("question.decline") : undefined}
       title={title ?? (asker && header ? t("question.card.named", { name: asker.name }) : t("question.card.title"))}
       subtitle={subtitle}
@@ -237,7 +238,7 @@ export function QuestionCard({
           />
         </div>
       )}
-      {failed && <AskError>{t("ask.error")}</AskError>}
+      {failed && <AskError>{failed}</AskError>}
     </AskCard>
   );
 }
@@ -250,15 +251,16 @@ function DecidedQuestion({ threadId, asker, card, questions }: { threadId: strin
   const dispatch = useStoreDispatch();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
-  const [state, setState] = useState<"idle" | "sending" | "failed">("idle");
+  const [sending, setSending] = useState(false), [failed, setFailed] = useState<string | null>(null), answerFailed = useAnswerFailed();
   const name = card.answeredBy?.kind === "bot" ? card.answeredBy.name : "";
   const picked = card.answeredText;
   const question = questions[0]!.question;
   const send = (text: string) => {
     if (!card.requestId) return;
-    setState("sending");
+    setSending(true);
+    setFailed(null);
     returnFocusToComposer();
-    dispatch({ type: "decideRequest", threadId, requestId: card.requestId, behavior: "answer", message: text, onError: () => setState("failed") });
+    dispatch({ type: "decideRequest", threadId, requestId: card.requestId, behavior: "answer", message: text, onError: (reason) => { setSending(false); setFailed(answerFailed(reason)); } });
   };
   return (
     <div className="w-full max-w-[560px]">
@@ -276,8 +278,8 @@ function DecidedQuestion({ threadId, asker, card, questions }: { threadId: strin
         <div className="mt-2">
           <p dir="auto" className="mb-2 text-[13px] leading-[18px] text-ink-secondary">{question}</p>
           <AskReply label={question} placeholder={t("question.answerPlaceholder")} color={asker?.color} value={draft} onChange={setDraft}
-            onSend={send} sending={state === "sending"} maxLength={MAX_CUSTOM_ANSWER} />
-          {state === "failed" && <AskError>{t("ask.error")}</AskError>}
+            onSend={send} sending={sending} maxLength={MAX_CUSTOM_ANSWER} />
+          {failed && <AskError>{failed}</AskError>}
         </div>
       )}
     </div>

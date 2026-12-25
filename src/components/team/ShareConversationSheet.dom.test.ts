@@ -111,14 +111,14 @@ it("says in its own words that the server was not reached, and tries again from 
   const alert = () => q('[role="alert"]')?.textContent ?? null, again = () => press(q('[role="alert"] button'));
   server.refuse = new TypeError("Failed to fetch");
   await draw(bot());
-  expect(alert()).toBe("Could not load your team. Try again");
+  expect(alert()).toBe("Couldn't load your team. Try again");
   server.refuse = null;
   await again();
   expect([alert(), says().length]).toEqual([null, 3]);
   await pick(BOB.email);
   server.refuse = new TypeError("Failed to fetch");
   await press(share());
-  expect(alert()).toBe("That did not save. Try again");
+  expect(alert()).toBe("That didn't save. Try again");
   server.refuse = null;
   await again();
   expect(server.asked.at(-1)).toEqual({ path: PATH, body: { with: { email: BOB.email } } });

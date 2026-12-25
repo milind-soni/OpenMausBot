@@ -40,6 +40,10 @@ export function useDirectThread(peer: string, draft: DirectDraft | undefined, up
     }
   }, [url]);
   useDirectUpdates(load);
+  useEffect(() => {
+    window.addEventListener("online", load);
+    return () => window.removeEventListener("online", load);
+  }, [load]);
   useEffect(() => { field.current?.focus(); return () => { version.current++; }; }, []);
   useLayoutEffect(() => {
     const input = field.current;

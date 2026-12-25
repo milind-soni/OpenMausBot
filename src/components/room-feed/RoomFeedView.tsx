@@ -171,7 +171,7 @@ export function RoomFeedView({ group }: { group: Group }) {
       <ChatBackdrop />
       {membersOpen && !remoteClient && <ManageMembersPanel group={group} onClose={closeMembers} triggerRef={membersTriggerRef} />}
       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
-        <GlassBar edge="top" fade={!advanced && !remoteClient} className="z-[25]">
+        <GlassBar edge="top" fade={!advanced && !remoteClient} data-chathead-float={shell ? "" : undefined} className="z-[25]">
           {shell ? <GroupHeader group={group} /> : <RoomHeader group={group} members={members} simple={simpleHeader} remoteClient={remoteClient} feed
             findOpen={false} onToggleFind={() => {}} onToggleFolder={() => setFolderOpen((shown) => !shown)} onOpenMembers={() => setMembersOpen(true)}
             membersTriggerRef={membersTriggerRef} />}
@@ -183,14 +183,14 @@ export function RoomFeedView({ group }: { group: Group }) {
               </button>
             </div>
           )}
-          <ChatErrorBanner message={error} onDismiss={() => dispatch({ type: "error", message: null })} />
-          <ChatNotice notice={notice} threadId={group.threadId} />
+          {!(shell && openThread) && <ChatErrorBanner message={error} team={shell} onDismiss={() => dispatch({ type: "error", message: null })} />}
+          {!(shell && openThread) && <ChatNotice notice={notice} threadId={group.threadId} />}
           {!remoteClient && !simpleHeader && <RoomChiefAbsent group={group} />}
           <RoomHoldsBanner group={group} members={members} />
           {!simpleHeader && <RoomBulletin group={group} remoteClient={remoteClient} />}
           {folderOpen && <div className="w-full px-5"><div className="mb-1"><RoomWorkingFolder group={group} /></div></div>}
         </GlassBar>
-        <div ref={scrollRef} data-feed-fade="" {...composerDock.cut()} className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"
+        <div ref={scrollRef} data-feed-fade={shell ? undefined : ""} data-top-fade={shell ? "" : undefined} {...composerDock.cut()} className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"
           onWheel={moved} onTouchMove={moved} onKeyDown={moved} onPointerDown={moved}
           onScroll={(event) => {
             const el = event.currentTarget, foot = el.scrollHeight - el.scrollTop - el.clientHeight < FOOT_PX;

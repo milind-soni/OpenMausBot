@@ -38,7 +38,7 @@ it("keeps the question when an app was not removed, says so plainly, and tries a
   await draw(createElement(RemoveAppSheet, { app: "Slack", title: "Disconnect Slack?", action: "Disconnect", line: "The team's bots can't use it any more.", onConfirm, onClose }));
   const said = () => document.querySelector("[data-app-remove] [role=alert]")?.textContent;
   await press("Disconnect");
-  expect(said()).toBe("That did not go through. Try again");
+  expect(said()).toBe("That didn't work. Try again");
   expect(document.querySelector("[data-app-remove]")!.textContent).toContain("The team's bots can't use it any more.");
   await press("Try again");
   expect(said(), "asking again changes nothing here").toBe("Slack is set up by your admin.");

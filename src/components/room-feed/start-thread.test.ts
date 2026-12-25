@@ -26,8 +26,8 @@ describe("a line sent from the room feed", () => {
     const line = send();
     expect(await startFeedThread(line, dispatch, (async () => ({ task: { threadId: "new" } })) as never, { quiet: true })).toBe("new");
     expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ ...line, threadId: "new" }]);
-    await startFeedThread(send(), dispatch, (async () => { throw new Error("offline"); }) as never, { failed: "Your message was not sent." });
-    expect(dispatch).toHaveBeenLastCalledWith({ type: "error", message: "Your message was not sent." });
+    await startFeedThread(send(), dispatch, (async () => { throw new Error("offline"); }) as never, { failed: "Your message wasn't sent." });
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "error", message: "Your message wasn't sent." });
   });
 
   it("writes a retried send to the thread it already started", async () => {

@@ -45,5 +45,5 @@ export function TeamLine({ mine, by, at, menu, actions, join = ALONE, bare = fal
 }
 
 function Time({ at, className }: { at: number; className: string }) {
-  return <span className={cn("select-none self-end whitespace-nowrap pb-1 text-[13px] leading-5 tabular-nums text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 touch:hidden", className)}>{formatTime(at)}</span>;
+  return <span className={cn("select-none self-end whitespace-nowrap pb-2.5 text-[13px] leading-5 tabular-nums text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 touch:hidden", className)}>{formatTime(at)}</span>;
 }

@@ -187,7 +187,7 @@ describe("a chat in the team layout", () => {
       await act(async () => q("[data-bot-paused] button")!.click());
       return q('[data-bot-paused] [role="alert"]')?.textContent;
     };
-    expect(await resume(new TypeError("Failed to fetch"))).toBe("That didn't go through. Try again.");
+    expect(await resume(new TypeError("Failed to fetch"))).toBe("That didn't work. Try again.");
     expect(api).toHaveBeenCalledWith("/api/paused", expect.objectContaining({ body: JSON.stringify({ kind: "bot", id: "triage", paused: false }) }));
     expect(await resume(new ApiError("Only an admin can resume it.", 403))).toBe("Only an admin can resume it.");
     await paused({ all: true });
@@ -263,7 +263,7 @@ describe("a chat in the team layout", () => {
   it("says that something did not go through in one plain line, and nothing while the browser is offline", async () => {
     const chat = triage([says("m1", "bot", "Done.")]), lost = "TypeError: Failed to fetch", said = () => q('[role="alert"]')?.textContent;
     await draw(chat, true, {}, lost);
-    expect(said()).toBe("That didn't go through. Try again.");
+    expect(said()).toBe("That didn't work. Try again.");
     expect(dispatch).not.toHaveBeenCalledWith({ type: "error", message: null });
     await act(async () => { window.dispatchEvent(new Event("offline")); });
     expect(said()).toBeUndefined();

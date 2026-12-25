@@ -177,7 +177,7 @@ describe("one automation", () => {
   it("stays open with the reason when it was refused, or says that it did not save", async () => {
     await open(auto("digest"));
     await type(sheet()!.querySelector("textarea"), "something else");
-    for (const [cause, words] of [[new ApiError("Not now.", 409), "Not now."], [new TypeError("Failed to fetch"), "That did not save."]] as const) {
+    for (const [cause, words] of [[new ApiError("Not now.", 409), "Not now."], [new TypeError("Failed to fetch"), "That didn't save."]] as const) {
       f.api.mockRejectedValueOnce(cause);
       await submit();
       expect(sheet()!.querySelector('[role="alert"]')?.textContent).toBe(words);

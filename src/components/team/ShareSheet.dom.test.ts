@@ -241,7 +241,7 @@ it("puts the row back when a save fails, and tries again", async () => {
   server.refuse = new Error("Failed to fetch");
   await choose("bob", "remove");
   expect(rows()).toMatchObject({ bob: "Can use" });
-  expect(document.querySelector('[role="alert"]')?.textContent).toBe("That did not save. Try again");
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("That didn't save. Try again");
   server.refuse = null;
   await act(async () => button("Try again").click());
   expect(rows()).toEqual({ everyone: "No access", ada: "Owner" });

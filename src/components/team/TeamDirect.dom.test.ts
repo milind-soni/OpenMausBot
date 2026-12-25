@@ -95,20 +95,28 @@ describe("a conversation with a teammate", () => {
     await draw();
     await type("hello?");
     await press("[data-composer-send]");
-    expect(q("[role=alert]")!.textContent).toBe("Bob Chen has not signed in yet, so this was not sent.");
+    expect(q("[role=alert]")!.textContent).toBe("Bob Chen hasn't signed in yet, so this wasn't sent.");
     expect(q<HTMLTextAreaElement>("textarea")!.value).toBe("hello?");
   });
   it("offers another try when sending or reading failed", async () => {
     Object.assign(server, { sends: 500, reads: 500 });
     await draw();
-    expect(q("[role=alert]")!.textContent).toContain("Could not load your messages.");
+    expect(q("[role=alert]")!.textContent).toContain("Couldn't load your messages.");
     server.reads = 200;
     await press("[role=alert] button");
     await type("hello");
     await press("[data-composer-send]");
-    expect(q("[role=alert]")!.textContent).toBe("Your message was not sent. Try again");
+    expect(q("[role=alert]")!.textContent).toBe("Your message wasn't sent. Try again");
     server.sends = 200;
     await press("[role=alert] button");
+    expect(q("[role=alert]")).toBeNull();
+  });
+  it("reads the messages once the browser is back online", async () => {
+    server.reads = 500;
+    await draw();
+    expect(q("[role=alert]")).not.toBeNull();
+    server.reads = 200;
+    await act(async () => { window.dispatchEvent(new Event("online")); await new Promise((done) => setTimeout(done, 0)); });
     expect(q("[role=alert]")).toBeNull();
   });
   it("goes back to the chat when nobody is chosen", async () => {

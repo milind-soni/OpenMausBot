@@ -91,5 +91,5 @@ it("stays open and says why when it can't be made", async () => {
   expect(store.close).not.toHaveBeenCalled();
   store.api.mockRejectedValue(new Error("offline"));
   await submit();
-  expect(q('[data-create-group] [role="alert"]').textContent).toBe("Could not create the group chat. Try again.");
+  expect(q('[data-create-group] [role="alert"]').textContent).toBe("Couldn't create the group chat. Try again.");
 });

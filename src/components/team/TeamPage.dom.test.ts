@@ -159,7 +159,7 @@ it("goes on without the amounts when they take too long or can't be read, and ke
   server.answers["GET /api/usage"] = () => { throw new Error("offline"); };
   await draw();
   expect(names()).toEqual(["olive", "ada", "bob", "cara", "dan"]);
-  expect(one('[data-team-part="spending"] [role=alert]').textContent).toContain("Could not load what your team spent.");
+  expect(one('[data-team-part="spending"] [role=alert]').textContent).toContain("Couldn't load what your team spent.");
 });
 
 it("changes one person's level on a bot and names nobody else", async () => {
