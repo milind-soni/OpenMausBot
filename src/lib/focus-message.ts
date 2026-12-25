@@ -128,7 +128,7 @@ export function useFocusMessage(threadId: string, ready: boolean, rootRef?: RefO
       }
       const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
       scrollToCenter(target, reducedMotion ? "auto" : "smooth");
-      target.classList.add(...FLASH_CLASSES);
+      if (target.offsetHeight > 0) target.classList.add(...FLASH_CLASSES);
       // A reply split into bubbles and table cards has several text roots; a quoted reply's text is not the message's.
       const found = target.querySelectorAll<HTMLElement>(".chat-md, .chat-text");
       const textRoots: HTMLElement[] = [];

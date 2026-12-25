@@ -68,7 +68,7 @@ import { SecretRequestCard } from "./SecretRequestCard";
 import { SignInRequestCard } from "./SignInRequestCard";
 import { isPinnedSignIn, NO_PINNED_SIGN_INS, PinnedSignInSlot } from "./PinnedSignInSlot";
 import { ActivityChip, ChatRowsContext, useChatRows, type ChatRows } from "./ChatRows"; import { useMotionBeat } from "./mascot-beat"; import { PlanRetryContext, usePlanRetry } from "./TaskPlanCard"; import { isPlanStep } from "@/lib/task-plan";
-import { AutomationCaption, RoutineRunRow } from "./RoutineRunCard"; import { InboxAnswers, InboxCaption, RelayLabel } from "./InboxLine"; import { InboxCardSlot, InboxFoot, SignInUnlessAsked } from "./inbox/InboxCard"; import { withoutWorkNews } from "./inbox/waiting";
+import { AutomationCaption, RoutineRunRow } from "./RoutineRunCard"; import { InboxAnswers, InboxCaption, RelayLabel, SharedLine } from "./InboxLine"; import { InboxCardSlot, InboxFoot, SignInUnlessAsked } from "./inbox/InboxCard"; import { withoutWorkNews } from "./inbox/waiting";
 import { CallRecordRow } from "./CallRecordRow";
 import { AttachedFilesCard, AttachmentGallery, collectMessageFiles, replyAttachmentGroup, splitMessageAttachments } from "./AttachmentGallery"; import { pickPictures } from "./browser/annotation-target";
 import { ScreenFrame } from "./ScreenFrame";
@@ -556,7 +556,7 @@ const MessagesList = memo(function MessagesList({
               return <ScreenFrame threadId={threadId} message={m} />;
             default: {
               if (m.media) return <MediaRow message={m} strips={strips} threadId={threadId} />; if (m.publishedPage || m.template) return m.template ? <LazyTemplateChatCard message={m} botId={botId} threadId={threadId} /> : <PublishedPageCard message={m} />;
-              const note = automationNoteRow(m, transcript);
+              const note = shell && m.inbox?.reason === "shared" ? <SharedLine message={m} /> : automationNoteRow(m, transcript);
               if (note) return note;
               const peer = peerLine(m) ?? peerRequest(m, botId);
               const user = m.role === "user" && !peer;
