@@ -67,6 +67,8 @@ export interface EnvironmentDescriptor {
     install?: ServerInstall;
     /** Whether /pair offers "sign in with your email" (an allow-list is set). */
     emailSignIn?: boolean;
+    /** The phone app may sign in here by emailed code: POST /api/auth/email/app-verify with platform `ios` or `android` and no Origin. */
+    phoneEmail?: 1;
     /** GET /api/threads/:id/job answers, long-polled (the headless CLI needs it). */
     jobs: true;
     /** What MausBot, the Chrome extension, may do here. Absent where it may do nothing. */
