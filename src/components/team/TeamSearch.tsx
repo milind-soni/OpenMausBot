@@ -27,13 +27,13 @@ import { AppsGlyph } from "./AppsGlyph";
 import { BotFace } from "./BotFace";
 import type { TeamRow } from "./list";
 import { GROUP_LABEL, LIST_ROW, ROW_LINE, ROW_NAME } from "./look";
-import { aroundMatch, findByName, searchable, WHOLE_WORDS, type Named, type SearchPage } from "./search";
+import { aroundMatch, conversationOf, findByName, searchable, WHOLE_WORDS, type Named, type SearchPage } from "./search";
 import { FACE, GroupFace } from "./TeamRow";
 import { useTeamRows } from "./use-team-rows";
 
 const RECENT = 5, PEOPLE = 6, SETTINGS = 4, MESSAGES = 12;
 
-type Item = Named | { kind: "setting"; key: string; name: string; where: string; action: Action } | { kind: "message"; key: string; hit: SearchHit };
+type Item = Named | { kind: "setting"; key: string; name: string; where: string; action: Action } | { kind: "message"; key: string; name: string; conversation?: string; hit: SearchHit };
 
 /** Settings' score for a word that is in a row's name rather than in its other words. */
 const BY_NAME = 50;
@@ -105,7 +105,7 @@ export function TeamSearch({ onClose }: { onClose: () => void }) {
   }).slice(0, RECENT);
   const others = all.filter((item) => item.kind === "person" && !recent.some((known) => known.key === item.key)).slice(0, PEOPLE);
   const groupsShown: { label?: string; items: Item[] }[] = query
-    ? [{ items: [...names, ...settings] }, { label: t("palette.messages"), items: hits.map((hit) => ({ kind: "message", key: `message:${hit.threadId}:${hit.messageId}`, hit })) }]
+    ? [{ items: [...names, ...settings] }, { label: t("palette.messages"), items: hits.map((hit) => ({ kind: "message", key: `message:${hit.threadId}:${hit.messageId}`, name: hit.name, conversation: conversationOf(hit, bots, groups), hit })) }]
     : [{ items: recent }, { label: t("teamSearch.people"), items: others }];
   const items = groupsShown.flatMap((group) => group.items);
   const at = Math.min(cursor, Math.max(0, items.length - 1));
@@ -194,7 +194,7 @@ export function TeamSearch({ onClose }: { onClose: () => void }) {
                         className={cn(LIST_ROW, here === at && "bg-menu-active")}>
                         {face(item)}
                         <span className="flex min-w-0 flex-1 flex-col">
-                          <span className={ROW_NAME}>{item.kind === "message" ? item.hit.name : item.name}</span>
+                          <span className={ROW_NAME}>{item.name}{item.kind === "message" && item.conversation && <span className="text-ink-tertiary"> · <bdi>{item.conversation}</bdi></span>}</span>
                           {detail && <span dir="auto" className={ROW_LINE}>{detail}</span>}
                         </span>
                       </button>
