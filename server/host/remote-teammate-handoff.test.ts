@@ -232,6 +232,19 @@ describe("remote teammate hand-off: the teammate's turn", () => {
     expect(time.passed() - seenAt!).toBe(60_000);
   });
 
+  it("counts an approval's minute from when it was first found, through reads that fail", async () => {
+    const time = clock();
+    let seenAt: number | undefined;
+    const read = async (): Promise<RemoteResult> => {
+      if (seenAt !== undefined && time.passed() - seenAt < 50_000) return { ok: false, problem: "unreachable", detail: "no answer" };
+      seenAt ??= time.passed();
+      return working("needs_approval");
+    };
+    const s = setup({ send: async () => working(), read, now: time.now, wait: time.wait });
+    expect((await run(s, handed(s))).text).toContain("stopped to ask its owner for an approval");
+    expect(time.passed() - seenAt!).toBe(60_000);
+  });
+
   it("does not wait for a one-way notice", async () => {
     const send = vi.fn(async () => working());
     const s = setup({ send });
