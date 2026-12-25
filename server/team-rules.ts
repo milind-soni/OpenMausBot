@@ -26,7 +26,7 @@ const HELD_RULES: Readonly<TeamRules> = { makeBots: "admins", shareWithEveryone:
 export interface Asker { person?: string; admin: boolean }
 /** The answer to a request a rule refuses, as the page gets it. */
 export interface RuleRefusal { error: string; code: typeof TEAM_RULE_REFUSED; rule: TeamRule }
-export interface RuleChange { rule: TeamRule; before: TeamRules[TeamRule]; after: TeamRules[TeamRule] }
+interface RuleChange { rule: TeamRule; before: TeamRules[TeamRule]; after: TeamRules[TeamRule] }
 
 export interface TeamRulesDeps {
   team: Pick<CloudTeam, "name">;

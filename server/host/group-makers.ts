@@ -24,12 +24,12 @@ const ONLY_MAKER = "Only an admin or whoever made this group chat can change it.
 
 type MadeGroup = Pick<GroupRecord, "id" | "memberIds" | "dm" | "defaultKind">;
 /** Someone a bot's turn works for. */
-export interface GroupPerson { key: string; admin: boolean; level(botId: string): BotAccessLevel }
+interface GroupPerson { key: string; admin: boolean; level(botId: string): BotAccessLevel }
 /** What a Chief's tools change of a group. */
 export interface GroupChange { memberIds?: readonly string[]; name?: string; bulletin?: string }
-export type GroupRefusal = { status: 400 | 401 | 403; body: { error: string } };
+type GroupRefusal = { status: 400 | 401 | 403; body: { error: string } };
 
-export interface GroupMakersDeps {
+interface GroupMakersDeps {
   dataDir: string;
   bot(id: string): Pick<BotRecord, "name" | "defaultBot"> | null | undefined;
   group(id: string): MadeGroup | undefined;

@@ -8,7 +8,7 @@ import type { RequestAuth } from "./request-auth.ts";
 import { firstJobPrompt } from "./setup-mode.ts";
 import type { BotRecord, Message, Store } from "./store.ts";
 
-export interface MakerGreetingDeps {
+interface MakerGreetingDeps {
   store: Pick<Store, "bot" | "taskByThread" | "messagesFor" | "appendMessage" | "patchMessage" | "patchTask" | "onChange">;
   /** A team's Cloud wearing its own layout. */
   on(): boolean;

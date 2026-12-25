@@ -10,7 +10,7 @@ import { PASS, type RouteHandler } from "./table.ts";
 /** What the team's activity calls each change. */
 const ACTIONS: Readonly<Record<TeamRule, string>> = { makeBots: "rules.make-bots", shareWithEveryone: "rules.share-with-everyone", connectApps: "rules.connect-apps" };
 
-export interface TeamRulesRouteDeps {
+interface TeamRulesRouteDeps {
   rules: Pick<TeamRulesHost, "read" | "change" | "mayChange"> | null;
   record(auth: RequestAuth, row: Omit<AdminActionRow, "at" | "actor">): void;
   /** The rules changed: open pages are told. */
