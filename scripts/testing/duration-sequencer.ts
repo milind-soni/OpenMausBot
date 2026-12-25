@@ -49,7 +49,7 @@ function unlistedE2eSeconds(weights: ShardWeights): number {
 
 // Shard 1 of a platform's run also runs the node:test suites after vitest
 // (ci.yml's matrix.node_tests). These are measured on each platform's runners.
-export const NODE_TESTS_SECONDS: Readonly<Partial<Record<NodeJS.Platform, number>>> = { darwin: 120, linux: 110, win32: 120 };
+export const NODE_TESTS_SECONDS: Readonly<Partial<Record<NodeJS.Platform, number>>> = { darwin: 110, linux: 68, win32: 65 };
 
 /** Each file's recorded seconds, or what a file without any is charged. */
 function secondsOf(keys: readonly string[], weights: ShardWeights): number[] {
