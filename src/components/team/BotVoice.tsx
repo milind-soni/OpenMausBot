@@ -1,10 +1,9 @@
 import { effectiveCallMode, setCallMode, useCallMode, type CallMode } from "@/lib/call-mode";
 import { t } from "@/lib/i18n";
-import { requestNotificationPermission } from "@/lib/notify";
 import type { ReplyStyle } from "../../../shared/reply-style";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import type { BotPageContext } from "./BotPanelHome";
-import { ChoiceRows, RowGroup, SwitchRow, type Choice } from "./PanelRows";
+import { ChoiceRows, RowGroup, type Choice } from "./PanelRows";
 
 export function VoicePage({ bot, derived }: BotPageContext) {
   const { capabilities, ready } = useDesktopCapabilities();
@@ -17,10 +16,6 @@ export function VoicePage({ bot, derived }: BotPageContext) {
     { value: "turns", label: t("call.mode.turns"), line: t("botPanel.voice.turns") },
     { value: "live", label: t("call.mode.live"), line: t("botPanel.voice.live") },
   ];
-  const notify = () => {
-    if (!bot.notifications) void requestNotificationPermission();
-    derived.patch({ notifications: !bot.notifications });
-  };
   return (
     <>
       <RowGroup label={t("botSettings.replyStyle.title")}>
@@ -29,7 +24,6 @@ export function VoicePage({ bot, derived }: BotPageContext) {
       {listens && <RowGroup label={t("botPanel.voice.calls")}>
         <ChoiceRows data-bot-choices="calls" name={t("botPanel.voice.calls")} value={mode} choices={calls} onChoose={setCallMode} />
       </RowGroup>}
-      <SwitchRow data-bot-item="notifications" label={t("voice.notifications.title")} checked={bot.notifications} onChange={notify} />
     </>
   );
 }

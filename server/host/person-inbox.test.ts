@@ -141,6 +141,12 @@ describe("asks routed to a person", () => {
     expect(f.notified).toEqual([]);
   });
 
+  it("names the group for an ask a bot made there", () => {
+    const f = fixture();
+    f.team.route(ask("reporter", "Reporter", "room-thread", "question"));
+    expect(f.lines(f.inboxOf(BEN).threadId)[0]).toMatchObject({ inbox: { kind: "ask", from: { name: "Reporter" }, origin: { threadId: "room-thread", title: "Launch" } } });
+  });
+
   it("leaves an ask in the person's own chat where they are, an Admins' ask and anything not an ask as they are", () => {
     const f = fixture();
     const own = ask("scout", "Scout", "ben-private");

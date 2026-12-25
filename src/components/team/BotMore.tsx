@@ -3,6 +3,7 @@ import { ExternalLink } from "lucide-react";
 
 import { holdOf, setPaused } from "@/lib/bot-pause";
 import { t } from "@/lib/i18n";
+import { requestNotificationPermission } from "@/lib/notify";
 import { userBotMenu } from "@/lib/own-team-bot";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
@@ -17,7 +18,7 @@ import { moreRows, PAGE_TITLE, type BotPage } from "./BotPages";
 import { PanelRow, MenuRow, SwitchRow } from "./PanelRows";
 import { COLUMN_ROW } from "./look";
 
-export function MorePage({ bot, reach, connected, onOpen }: BotPageContext & { onOpen: (page: BotPage) => void }) {
+export function MorePage({ bot, derived, reach, connected, onOpen }: BotPageContext & { onOpen: (page: BotPage) => void }) {
   const team = useTeamPeople(), dispatch = useStoreDispatch();
   const actions = useBotActions(bot), slack = useSlackManagementUrl(bot.id);
   const publishItem = usePublishItem(bot), publish = reach.admin ? publishItem : null;
@@ -26,12 +27,17 @@ export function MorePage({ bot, reach, connected, onOpen }: BotPageContext & { o
   const archives = own && team?.admin === true && !actions.archiveBlocked;
   const deletes = own && (team?.admin === true || userBotMenu(bot, team?.me?.email).delete === "own");
   const hold = holdOf(useStoreSelector((state) => state.config), bot);
+  const notify = () => {
+    if (!bot.notifications) void requestNotificationPermission();
+    derived.patch({ notifications: !bot.notifications });
+  };
   const pause = () => void setPaused("bot", bot.id, !hold).catch((cause: unknown) => dispatch({ type: "error", message: cause instanceof Error ? cause.message : String(cause) }));
   return (
     <>
       <div className="flex flex-col">
         {moreRows(reach, { checks: Boolean(bot.checkWork), connect: connected }).map((page) => <PanelRow key={page} data-bot-page={page} label={t(PAGE_TITLE[page])} value={page === "checks" ? t("botPanel.on") : undefined} onClick={() => onOpen(page)} />)}
         {slack && <a data-bot-action="slack" href={slack} target="_blank" rel="noopener noreferrer" className={COLUMN_ROW}><span className="flex-1">{t("botPanel.page.slack")}</span><ExternalLink size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary" /></a>}
+        <SwitchRow data-bot-item="notifications" label={t("voice.notifications.title")} checked={bot.notifications} onChange={notify} />
       </div>
       <div className="flex flex-col empty:hidden">
         {publish && <PanelRow data-bot-action="publish" label={publish.label} aria-expanded={publishing} opens={!publishing} onClick={() => setPublishing(!publishing)} />}

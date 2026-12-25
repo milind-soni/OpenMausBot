@@ -389,6 +389,13 @@ describe("the pages inside", () => {
     expect(sent("toggleSettings")).toEqual([{ type: "toggleSettings", open: false }]);
   });
 
+  it("switch notifications under More", async () => {
+    await page("more");
+    const notify = q('[data-bot-item="notifications"] [role="switch"]')!;
+    expect(notify.getAttribute("aria-checked")).toBe("true");
+    await click(notify);
+    expect(patched()).toEqual([{ notifications: false }]);
+  });
   it("keep publishing, pausing, archiving and deleting behind More", async () => {
     await draw(bot());
     await click(row("more"));

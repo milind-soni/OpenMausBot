@@ -651,6 +651,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
         onClearReply={clearReply}
         onConsumeReply={consumeReply}
         onRestoreReply={restoreReply}
+        replies={shell && inForkPanel}
       />
       <CitationSelectionToolbar
         key={`${group.id}:${group.threadId}`}

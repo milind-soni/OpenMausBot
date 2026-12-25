@@ -123,7 +123,7 @@ export function Composer({
   bot: profile,
   group,
   members,
-  onEditLast, welcome = false,
+  onEditLast, welcome = false, replies = false,
   replyTo,
   onClearReply,
   onConsumeReply,
@@ -133,7 +133,7 @@ export function Composer({
   bot?: Bot;
   group?: Group;
   members?: Bot[];
-  onEditLast?: () => void; welcome?: boolean;
+  onEditLast?: () => void; welcome?: boolean; /** Writes under one message of a group, beside the group's own chat. */ replies?: boolean;
   replyTo?: Message | null;
   onClearReply?: () => void;
   onConsumeReply?: () => void;
@@ -927,11 +927,11 @@ export function Composer({
           aria-busy={bot?.awaitingThreadSnapshot || undefined} aria-describedby={suggestion.text ? SUGGESTION_HINT_ID : undefined}
           placeholder={suggestion.text ?? composerPlaceholder({
             simple: !advanced, approval: blocking, attaching: attachmentPending, listening: recording,
-            replying: Boolean(replyTo), busy, canSteer: steersNow, queued: pendingCount > 0, busyName, sendLabel, group, members: members ?? [],
+            replying: Boolean(replyTo) || replies, busy, canSteer: steersNow, queued: pendingCount > 0, busyName, sendLabel, group, members: members ?? [],
             jevOn: jevRoomRoutingOn(state.config), goal: channelMode === "goal", botName: bot?.name ?? "",
             setupHint: group || shell ? null : setupRequestPlaceholder(bot, threadId), startsThread: Boolean(onSendGroup) && !shell, welcome, short: shell,
           })}
-          aria-label={t("composer.placeholder.bot", { name: group ? groupDisplayName(group) : (bot?.name ?? "") })}
+          aria-label={replies ? t("chat.reply") : t("composer.placeholder.bot", { name: group ? groupDisplayName(group) : (bot?.name ?? "") })}
             className={cn(
               "block max-h-[9rem] w-full resize-none overflow-y-auto bg-transparent placeholder:text-ink-tertiary focus:outline-none",
               !simpleDock && cn(stacked ? "px-2" : "px-1", "text-[15px]"),

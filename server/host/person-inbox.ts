@@ -216,7 +216,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
   }
 
   function titleOf(origin: Origin): string {
-    const group = origin.groupId ? store.groupByThread(origin.threadId) : undefined;
+    const group = store.groupByThread(origin.threadId);
     if (group) return group.name;
     const bot = store.bot(origin.botId);
     const task = store.taskByThread(origin.botId, origin.threadId);

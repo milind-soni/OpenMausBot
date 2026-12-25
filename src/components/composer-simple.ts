@@ -50,7 +50,7 @@ export function composerPlaceholder({ simple, approval, attaching, listening, re
   if (approval) return t(short ? "composer.placeholder.approvalFirst" : "composer.placeholder.approval");
   if (attaching) return t("composer.placeholder.attaching");
   if (listening) return t("composer.placeholder.listening");
-  if (replying && !busy) return t("composer.placeholder.reply");
+  if (replying && (!busy || short)) return t("composer.placeholder.reply");
   if (group && !group.dm && group.memberIds.length === 0) {
     return t(startsThread ? "composer.placeholder.newThread" : "composer.placeholder.bot", { name: groupDisplayName(group) });
   }

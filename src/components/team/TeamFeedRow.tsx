@@ -138,7 +138,7 @@ export const TeamFeedRow = memo(function TeamFeedRow({ row, voice, opens, joinAb
         <TeamLine mine={answer.voice === "own"} at={answer.at} className={cn("chat-text", answer.quiet && "text-ink-secondary")}
           actions={live ? null : <MessageActions side={answer.voice === "own" ? "user" : "bot"} time={formatTime(answer.at)}
             menu={[{ key: "reply", icon: <Reply {...ICON} />, label: t("chat.reply"), onSelect: show }, { key: "copy", icon: <Copy {...ICON} />, label: t("chat.copyMessage"), onSelect: () => copyText(answer.text) }]}><ReplyAction onReply={show} /></MessageActions>}>
-          <div data-feed-answer="" className={cn(answer.cut && FADE)}>{!answer.text ? t("room.feed.attachment") : answer.quiet ? answer.text
+          <div data-feed-answer="" className={cn(answer.cut && FADE, answer.quiet && "first-letter:uppercase")}>{!answer.text ? t("room.feed.attachment") : answer.quiet ? answer.text
             : answer.fromBot ? <ChatMarkdown text={answer.text} mentionPeers={bots} everyone /> : <div className="whitespace-pre-wrap"><ThreadRefText text={answer.text} peers={bots} everyone /></div>}</div>
         </TeamLine>
       ))}

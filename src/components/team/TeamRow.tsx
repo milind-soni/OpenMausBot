@@ -36,10 +36,12 @@ export const GroupFace = () => (
   <span aria-hidden="true" className="flex shrink-0 items-center justify-center rounded-full bg-ink/[0.08] text-ink-secondary" style={{ width: FACE, height: FACE }}><Users size={16} /></span>
 );
 
-export function Row({ face, name, line, unread = false, attention = false, selected = false, compact, onOpen, onMenu, ...data }: {
+export function Row({ face, name, line, status = false, unread = false, attention = false, selected = false, compact, onOpen, onMenu, ...data }: {
   face: ReactNode;
   name: string;
   line?: string;
+  /** The line is the app's own news, not words somebody wrote, so it reads as a sentence. */
+  status?: boolean;
   unread?: boolean;
   /** The line asks the person for something, so it reads in full ink. */
   attention?: boolean;
@@ -64,7 +66,7 @@ export function Row({ face, name, line, unread = false, attention = false, selec
       </span>
       <span className={cn("flex min-w-0 flex-1 flex-col", compact && "sr-only")}>
         <span className={ROW_NAME}>{name}</span>
-        {line && <span dir="auto" className={cn(ROW_LINE, attention && "text-ink")}>{line}</span>}
+        {line && <span dir="auto" className={cn(ROW_LINE, attention && "text-ink", status && "first-letter:uppercase")}>{line}</span>}
       </span>
       {!compact && unread && <span className="flex size-4 shrink-0 items-center justify-center"><span aria-hidden="true" className="size-2 rounded-full bg-accent" /></span>}
       {unread && <span className="sr-only">{t("task.unread")}</span>}
@@ -98,7 +100,7 @@ export const BotRow = memoInLocale(function BotRow({ bot, chat, needsYou, paused
       : waits ? (onHand ? waitingPreview(visible) : t("sidebar.preview.waiting"))
       : chat.working ? t("sidebar.preview.working")
         : (onHand && said()) || (chat.shared ? t("teamList.sharedNews") : elsewhere ? conversationName(elsewhere) : botIntro(bot));
-  return <Row data-sidebar-bot-row={bot.id} data-look="sidebar-bot" compact={compact} selected={selected} name={bot.name} line={line}
+  return <Row data-sidebar-bot-row={bot.id} data-look="sidebar-bot" compact={compact} selected={selected} name={bot.name} line={line} status={onHand && lastPreviewable(visible)?.kind === "activity"}
     unread={!selected && (Boolean(needsYou) || chat.unread || waits)} attention={Boolean(needsYou) || waits}
     face={<BotFace bot={bot} animated={chat.working || noticing} state={stateForBot({ ...bot, busy: chat.working, messages: onHand ? visible : [] })} />}
     onOpen={() => actions.bot(bot, chat)} onMenu={(x, y) => actions.menu({ kind: "bot", id: bot.id }, x, y)} />;
