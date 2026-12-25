@@ -20,7 +20,7 @@ const SECTIONS = [
   ...new Set(Object.values(CREDENTIAL_PATCH).map((patchFor) => Object.keys(patchFor("k"))[0])),
   "profile", "privacy", "features", "videoGen",
   "signIn", "instances", "browserEngine", "onboarding", "threadTitles", "everyBotRules", "newBots", "newBotDefaults", "rooms", "mcp",
-  "threads", "cacheKeepWarm", "teammateSkills", "automaticRecovery", "attachmentsMaxBytes", "computerName", "decider", "opencodeGo",
+  "threads", "cacheKeepWarm", "teammateSkills", "automaticRecovery", "attachmentsMaxBytes", "computerName",
   "toString", "constructor", "__proto__", "hasOwnProperty", "", "Profile", "profile ", "0",
 ];
 const FIELDS = [
