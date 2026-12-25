@@ -4638,6 +4638,7 @@ const replayBuffer = new ReplayBuffer();
 const wants = (client: SseClient, kind: string) => (kind !== "screen" || client.screens) && threadPages.takes(client, kind); /** A stream narrowed to what one person may see derives fields from the bot's whole thread list, so it keeps whole frames. */ const threadFramesFor = (client: SseClient) => client.threadFrames && client.viewer.kind === "all" && !visibleTo(client.viewer).filtersThreads; const botFrames = createBotFrames<BotRecord>({ broadcast, wire: wireBotThreads, wholeListeners: () => Array.from(sseClients).some((client) => !threadFramesFor(client)), lastSeq: () => lastSeq });
 
 const cursorSeq = (raw: string | string[] | undefined) => streamCursorSeq(STREAM_ID, raw);
+
 const numberedJson = (payload: Record<string, unknown>, seq: number) => JSON.stringify({ ...payload, seq });
 
 /** `adminOnly` frames are withheld from client sessions, live and on replay; a `person`'s frames reach only their streams; `whole`: BotFramesDeps. */
