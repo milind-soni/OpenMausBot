@@ -339,6 +339,20 @@ it("asks for no file this computer has no room for", async () => {
   expect(c.names()).toHaveLength(5);
 });
 
+it("asks for no more files together once this computer's disk has filled up meanwhile", async () => {
+  let free = 100 * GB;
+  const c = await cloud({ freeBytes: () => free });
+  for (let n = 0; n < 200; n++) make(`${n}.md`, `file ${n}`);
+  c.intercept((url, init) => { if (isTogether(url)) free = GB; return fetch(url, init); });
+  await c.pass();
+  expect(c.asked.length, "only the two requests already under way").toBeLessThanOrEqual(2 * TOGETHER_FILES);
+  expect(c.names()).toEqual([]);
+  free = 100 * GB;
+  c.intercept(fetch);
+  expect(await c.pass()).toEqual(fine);
+  expect(c.names()).toHaveLength(200);
+});
+
 it.skipIf(process.platform === "win32")("never asks for an agent's config, or on Windows for a name Windows can't hold", async () => {
   const c = await cloud({ platform: "win32" });
   for (const path of ["a.md", "b.md", ".mcp.json", ".Claude/settings.json", "sub/CLAUDE.md", ".git/config", "aux.txt", "what?.md", "dot./x.md"]) make(path, path);

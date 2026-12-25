@@ -141,7 +141,7 @@ export async function fetchOutputs({ client, state, folder, local, platform = pr
   await inPool(groupTogether(downloads.sort(smallestFirst), room), CONCURRENCY, async ({ together, files }) => {
     const alone = new Set(files);
     // A single file gains nothing from the shared request, and on its own a later pass resumes it.
-    if (together && files.length > 1) {
+    if (together && files.length > 1 && files.reduce((bytes, { size }) => bytes + size, RESERVE_BYTES) < freeBytes(local)) {
       for await (const { file, content } of client.downloadTogether(folder.id, files)) {
         alone.delete(file);
         await land(file, content);
