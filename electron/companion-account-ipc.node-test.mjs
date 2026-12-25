@@ -144,7 +144,7 @@ test("starting the phone link checks a stored address first and waits on it only
   const starts = [];
   const routesOn = new Set();
   const context = vm.createContext({
-    managedRemoteAccessRefusal: () => null,
+    managedRemoteAccessRefusal: () => null, companionRecovery: { cancel: () => {} },
     companionDesiredThisLaunch: false,
     companionLaunchGeneration: 0,
     startCompanion: async () => ({ enabled: true }),
