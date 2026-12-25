@@ -53,6 +53,7 @@ describe("who may have a bot change its own setup", () => {
   it("says when the author of a routine may no longer use a bot it runs, and leaves one nobody known wrote or who left alone", () => {
     const barred = (author: string | null, levels: Record<string, BotAccessLevel>) => right([], { routine: () => ({ author, botIds: ["helpdesk", "notes"] }), level: (_person, botId) => levels[botId]! }).barred("r1");
     expect([barred(CARA, { helpdesk: "chat", notes: "edit" }), barred(CARA, { helpdesk: "view", notes: "edit" }), barred(CARA, { helpdesk: "edit", notes: "none" })]).toEqual([false, true, true]);
+    expect([right([]).lost(CARA, "helpdesk"), right([], { level: () => "view" }).lost(CARA, "helpdesk"), right([], { level: () => "none" }).lost(null, "helpdesk")]).toEqual([false, true, false]);
     expect([barred(null, { helpdesk: "none", notes: "none" }), barred(key("gone@acme.test"), { helpdesk: "none", notes: "none" }), right([]).barred("gone")]).toEqual([false, false, false]);
   });
 

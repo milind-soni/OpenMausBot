@@ -16,7 +16,7 @@ type Turn = { threadId: string; generation: string };
 
 /** The tools beside profile, model, skills and automations that change a bot's setup for everyone who uses it. */
 const SETUP_PATHS: ReadonlySet<string> = new Set([
-  "/api/internal/main-thread", "/api/internal/folders", "/api/internal/home-widgets/unpin", "/api/internal/pages/unpublish",
+  "/api/internal/main-thread", "/api/internal/folders", "/api/internal/home-widgets/unpin",
 ]);
 export const changesSetup = (method: string, path: string): boolean => method === "POST" && SETUP_PATHS.has(path);
 
@@ -48,14 +48,20 @@ export function createProfileEditRight(deps: ProfileEditRightDeps) {
   };
   /** Why this turn may not change the bot, or null. */
   const edit = (turn: Turn, botId: string) => needs(turn, botId, "edit");
+  /** Whether someone on the team may no longer use a bot. One who left is not meant: what was theirs is handed on or
+   * deleted as they go. */
+  const lost = (key: string | null, botId: string): boolean => {
+    const person = key === null ? undefined : deps.people().find(({ email }) => personKey({ id: "", email }) === key);
+    return person !== undefined && Boolean(deps.bot(botId)) && !atLeast(deps.level(person, botId), "chat");
+  };
   return {
     edit,
     forBot,
-    /** Whether the person a routine is the work of may no longer use a bot it runs. Someone who left the team is not
-     * meant: what they wrote is handed on or deleted as they go. */
+    lost,
+    /** Whether the person a routine is the work of may no longer use a bot it runs. */
     barred(routineId: string): boolean {
-      const routine = deps.routine(routineId), author = routine && deps.people().find(({ email }) => personKey({ id: "", email }) === routine.author);
-      return author !== undefined && routine!.botIds.some((botId) => deps.bot(botId) && !atLeast(deps.level(author, botId), "chat"));
+      const routine = deps.routine(routineId);
+      return routine?.botIds.some((botId) => lost(routine.author, botId)) === true;
     },
     /** Everyone the turn works for, as a rule about something other than one bot weighs them; none when one of them is not
      * a member here. */
