@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { atLeast } from "../../shared/bot-access.ts";
+import type { BotAccessLevel } from "../../shared/bot-access.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import { personKey } from "../person-key.ts";
@@ -20,7 +20,13 @@ const GROUP = /^\/api\/groups\/([\w-]+)$/;
 /** What a maker may change beyond what any member may send. */
 const MAKER_FIELDS: ReadonlySet<string> = new Set(["name", "description", "memberIds", "defaultResponder"]);
 
+const ONLY_MAKER = "Only an admin or whoever made this group chat can change it.";
+
 type MadeGroup = Pick<GroupRecord, "id" | "memberIds" | "dm" | "defaultKind">;
+/** Someone a bot's turn works for. */
+export interface GroupPerson { key: string; admin: boolean; level(botId: string): BotAccessLevel }
+/** What a Chief's tools change of a group. */
+export interface GroupChange { memberIds?: readonly string[]; name?: string; bulletin?: string }
 export type GroupRefusal = { status: 400 | 401 | 403; body: { error: string } };
 
 export interface GroupMakersDeps {
@@ -29,6 +35,8 @@ export interface GroupMakersDeps {
   group(id: string): MadeGroup | undefined;
   visibleFor(auth: RequestAuth): Pick<VisibleSet, "level">;
   sessionLive(id: string): boolean;
+  /** Whoever opened this conversation of a group. */
+  starter(threadId: string): string | undefined;
   /** The group's maker is told it is theirs, on every page they have open. */
   announce(groupId: string, person: string): void;
 }
@@ -53,18 +61,32 @@ export function createGroupMakers(deps: GroupMakersDeps) {
   const ownSignIn = (auth: RequestAuth): auth is RequestAuth & { kind: "session" } =>
     auth.kind === "session" && Boolean(auth.session.email && auth.session.teamRole) &&
     !auth.session.installation && !auth.session.moveIn && !auth.session.token;
+  const record = (person: string, groupId: string): void => {
+    if (makers.has(groupId)) return;
+    makers.set(groupId, person);
+    save();
+    deps.announce(groupId, person);
+  };
+  /** Why someone may not put these bots in a group, or speak for the ones already in it. */
+  const botsRefusal = (level: (botId: string) => BotAccessLevel, added: readonly string[], standing: readonly string[]): GroupRefusal | null => {
+    for (const id of added) {
+      const bot = deps.bot(id);
+      // A person's own MausBot is nobody else's to see: one in the group would hide the group from everyone else.
+      if (!bot || bot.defaultBot?.person || level(id) === "none") return { status: 400, body: { error: `unknown room member: ${id}` } };
+    }
+    const viewed = [...added, ...standing].find((id) => level(id) === "view");
+    return viewed === undefined ? null : { status: 403, body: refusalFor(deps.bot(viewed)?.name ?? "this bot", "chat") };
+  };
   const manages = (auth: RequestAuth, group: MadeGroup | undefined): group is MadeGroup =>
     group !== undefined && ownSignIn(auth) && !auth.scopes.includes("admin") && manageable(group) && makers.get(group.id) === personKey(auth.session);
 
   return {
     /** Records whoever made the group; it stays theirs. */
     made(auth: RequestAuth, group: Pick<GroupRecord, "id">): void {
-      if (!ownSignIn(auth) || makers.has(group.id)) return;
-      const person = personKey(auth.session);
-      makers.set(group.id, person);
-      save();
-      deps.announce(group.id, person);
+      if (ownSignIn(auth)) record(personKey(auth.session), group.id);
     },
+    /** Records the person a bot made the group for. */
+    madeFor: (person: string, group: Pick<GroupRecord, "id">): void => record(person, group.id),
     manages,
     /** The person whose copy of the group says they may manage it. */
     managedBy: (person: string, group: Pick<MadeGroup, "id" | "dm" | "defaultKind">): boolean => manageable(group) && makers.get(group.id) === person,
@@ -82,20 +104,24 @@ export function createGroupMakers(deps: GroupMakersDeps) {
       const field = clientGroupPatchViolation(everyones);
       if (field) return { status: 403, body: { error: `forbidden: whoever made a group chat may not change its "${field}" (needs the admin scope)` } };
       const visible = deps.visibleFor(auth);
-      const cannotChat = (id: string): GroupRefusal | null => {
-        const level = visible.level(id);
-        return level === "none" || atLeast(level, "chat") ? null : { status: 403, body: refusalFor(deps.bot(id)?.name ?? "this bot", "chat") };
-      };
       const { memberIds } = body as { memberIds?: unknown };
       const added = Array.isArray(memberIds) ? memberIds.filter((id): id is string => typeof id === "string" && !group.memberIds.includes(id)) : [];
-      for (const id of added) {
-        const bot = deps.bot(id);
-        // A person's own MausBot is nobody else's to see: one in the group would hide the group from everyone else.
-        if (!bot || bot.defaultBot?.person || visible.level(id) === "none") return { status: 400, body: { error: `unknown room member: ${id}` } };
-      }
-      for (const id of [...added, ...(Object.keys(everyones).length ? group.memberIds : [])]) {
-        const refused = cannotChat(id);
-        if (refused) return refused;
+      return botsRefusal((id) => visible.level(id), added, Object.keys(everyones).length ? group.memberIds : []);
+    },
+    /** Security invariant: a Chief makes a group, or changes one's members, name or instructions, only as everyone behind
+     * its turn could themselves: an admin any group, whoever made it theirs, and one nobody is recorded for its name and
+     * instructions by whoever opened its conversation. `group` null: a new one of these members. */
+    turnRefusal(people: readonly GroupPerson[], group: (MadeGroup & Pick<GroupRecord, "threadId">) | null, change: GroupChange): string | null {
+      if (!people.length) return ONLY_MAKER;
+      const added = (change.memberIds ?? []).filter((id) => !group?.memberIds.includes(id));
+      for (const { key, admin, level } of people) {
+        if (admin) continue;
+        const theirs = !group || (manageable(group) && makers.get(group.id) === key);
+        const opened = group !== null && !makers.has(group.id) && change.memberIds === undefined && deps.starter(group.threadId) === key;
+        if (!theirs && !opened) return ONLY_MAKER;
+        if (group?.memberIds.some((id) => level(id) === "none")) return ONLY_MAKER;
+        const refused = botsRefusal(level, added, change.bulletin === undefined ? [] : group?.memberIds ?? []);
+        if (refused) return refused.body.error;
       }
       return null;
     },
@@ -104,7 +130,7 @@ export function createGroupMakers(deps: GroupMakersDeps) {
     othersGroup(auth: RequestAuth, group: Pick<GroupRecord, "id">): string | null {
       if (auth.kind !== "session" || auth.session.scopes.includes("admin")) return null;
       const maker = makers.get(group.id);
-      return maker === undefined || maker === personKey(auth.session) ? null : "Only an admin or whoever made this group chat can change it.";
+      return maker === undefined || maker === personKey(auth.session) ? null : ONLY_MAKER;
     },
     forgetGroup(groupId: string): void {
       if (makers.delete(groupId)) save();

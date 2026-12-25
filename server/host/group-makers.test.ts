@@ -25,7 +25,7 @@ const group = (extra: object = {}) => ({ id: "launch", memberIds: ["scout"], ...
 let dir = "", ended: string[] = [], announced: string[][] = [];
 const open = (held = group()) => createGroupMakers({
   dataDir: dir, bot: (id) => bots[id] as never, group: (id) => (id === held.id ? held : undefined), visibleFor: () => ({ level: (id) => levels[id] ?? "none" }),
-  sessionLive: (id) => !ended.includes(id), announce: (groupId, person) => announced.push([groupId, person]),
+  starter: (threadId) => (threadId === "opened-by-cara" ? keyOf("cara@acme.test") : undefined), sessionLive: (id) => !ended.includes(id), announce: (groupId, person) => announced.push([groupId, person]),
 });
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "omb-group-makers-")); ended = []; announced = []; });
 afterEach(() => { vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }); });
@@ -140,4 +140,37 @@ it("keeps someone who opened a conversation in it from renaming a group another 
   expect(makers.othersGroup(bob, group())).toBeNull();
   expect(makers.othersGroup(ada, group())).toBeNull();
   expect(makers.othersGroup(cara, group({ id: "older" })), "a group whose maker nobody recorded keeps its rule").toBeNull();
+});
+
+describe("a group changed through a Chief", () => {
+  const ONLY_MAKER = "Only an admin or whoever made this group chat can change it.";
+  const person = (email: string, admin = false) => ({ key: keyOf(email), admin, level: (id: string) => (admin ? "edit" as const : levels[id] ?? "none" as const) });
+  const held = (extra: object = {}) => ({ ...group(), threadId: "main", ...extra });
+  const [bobAsks, caraAsks, adaAsks] = [person("bob@acme.test"), person("cara@acme.test"), person("ada@acme.test", true)];
+
+  it("takes its maker or an admin for its members, and everyone behind the turn", () => {
+    const makers = open();
+    makers.madeFor(keyOf("bob@acme.test"), group());
+    const change = { memberIds: ["scout", "books"] };
+    expect([makers.turnRefusal([bobAsks], held(), change), makers.turnRefusal([adaAsks], held(), change)]).toEqual([null, null]);
+    for (const people of [[caraAsks], [bobAsks, caraAsks], []]) expect(makers.turnRefusal(people, held(), change)).toBe(ONLY_MAKER);
+    expect(makers.turnRefusal([bobAsks], held(), { memberIds: ["scout", "hidden"] })).toBe("unknown room member: hidden");
+    expect(makers.turnRefusal([bobAsks], held(), { memberIds: ["scout", "payroll"] })).toContain("Payroll");
+  });
+
+  it("leaves the name and instructions of a group nobody is recorded for to whoever opened its conversation, and the team's own to them alone", () => {
+    const makers = open();
+    expect(makers.turnRefusal([caraAsks], held({ threadId: "opened-by-cara" }), { name: "New" })).toBeNull();
+    expect(makers.turnRefusal([caraAsks], held({ threadId: "opened-by-cara" }), { memberIds: ["scout"] })).toBe(ONLY_MAKER);
+    for (const extra of [{}, { defaultKind: "team" }, { defaultKind: "department" }]) expect(makers.turnRefusal([bobAsks], held(extra), { bulletin: "x" }), JSON.stringify(extra)).toBe(ONLY_MAKER);
+    makers.madeFor(keyOf("bob@acme.test"), group());
+    expect(makers.turnRefusal([caraAsks], held({ threadId: "opened-by-cara" }), { name: "New" }), "someone else's by now").toBe(ONLY_MAKER);
+  });
+
+  it("is made of bots they can use themselves", () => {
+    const makers = open();
+    expect(makers.turnRefusal([bobAsks], null, { memberIds: ["scout", "books"] })).toBeNull();
+    expect(makers.turnRefusal([bobAsks], null, { memberIds: ["scout", "hidden"] })).toBe("unknown room member: hidden");
+    expect(makers.turnRefusal([], null, { memberIds: ["scout"] })).toBe(ONLY_MAKER);
+  });
 });
