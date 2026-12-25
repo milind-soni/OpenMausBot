@@ -79,13 +79,16 @@ export function createPagePublisher(deps: {
   liveRoots?(botId: string, threadId: string): readonly string[] | null;
   /** True while the workspace is being backed up, restored or moved: live pages wait. */
   paused?(): boolean;
+  /** Whether anyone besides this server's own person can ask its bots; omitted counts as yes. */
+  severalPeople?(): boolean;
 }) {
   const { client, store } = deps;
-  /** A page id recorded for another bot is not this bot's to change, switch or take down. */
+  /** Security: a page's id is in its public link, so where several people ask the bots, another bot's page is not this
+   * bot's to change, switch or take down. One person's own bots work on each other's pages. */
   const foreignPage = (pageId: string | undefined, botId: string | undefined): PageOutcome | null => {
-    if (!pageId || !botId) return null;
+    if (!pageId || !botId || deps.severalPeople?.() === false) return null;
     const record = store.get(pageId);
-    return record && record.botId !== botId ? { status: 404, text: "No page with that id was published by this bot. Pass the page_id from its link." } : null;
+    return record && record.botId !== botId ? { status: 404, text: "No page with that id was published by this bot. Only the bot that published a page can change it or take it down." } : null;
   };
   // A conversation shows the plan's limit card once: asked again there, the bot is told and passes it on in words.
   const limitShown = new Set<string>();

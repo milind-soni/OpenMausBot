@@ -36,7 +36,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-function setup(options: { home?: boolean; quota?: number; selfHosted?: boolean; liveRoots?: (botId: string, threadId: string) => readonly string[] | null; paused?: () => boolean } = {}) {
+function setup(options: { home?: boolean; quota?: number; selfHosted?: boolean; liveRoots?: (botId: string, threadId: string) => readonly string[] | null; paused?: () => boolean; severalPeople?: () => boolean } = {}) {
   const service = fakePagesService({ quota: options.quota });
   const work = join(dir, "work"), data = join(dir, "data");
   mkdirSync(work, { recursive: true });
@@ -45,6 +45,7 @@ function setup(options: { home?: boolean; quota?: number; selfHosted?: boolean; 
   const pages = createPublishedPages({ dataDir: data, cloudHome: options.home ? FAKE_HOME : null, selfHosted: options.selfHosted, fetch: (input, init) => service.fetch(input, init),
     pageOrigin: () => "https://cloud.example.test",
     ...(options.liveRoots ? { liveRoots: options.liveRoots } : {}), ...(options.paused ? { paused: options.paused } : {}),
+    ...(options.severalPeople ? { severalPeople: options.severalPeople } : {}),
     patch: (threadId, messageId, text, card) => { const shown = cards.find((each) => each.id === messageId && each.threadId === threadId); if (shown) Object.assign(shown, { text, card }); } });
   const post = (threadId: string) => (text: string, card: PublishedPageCard) => { const id = `m${++ids}`; cards.push({ threadId, id, text, card }); return id; };
   const publish = (input: { path: string; title?: string; pageId?: string; botId?: string; threadId?: string; live?: boolean; visibility?: "public" | "owner";
@@ -146,6 +147,23 @@ describe("publishing a page", () => {
     expect(await f.pages.publisher.unpublish({ pageId: page, botId: "bot-1" })).toMatchObject({ status: 200 });
     expect(f.service.pages.has(page)).toBe(false);
     expect(site).toBeTruthy();
+  });
+
+  it("lets one person's bots update and take down each other's pages, until someone else can ask them", async () => {
+    let several = false;
+    const f = setup({ severalPeople: () => several });
+    signIn();
+    writeSite(join(f.work, "site"));
+    await f.publish({ path: "site", botId: "bot-1" });
+    const [page] = [...f.service.pages.keys()] as [string];
+    writeSite(join(f.work, "other"), { "index.html": "<p>Other</p>" });
+    expect((await f.publish({ path: "other", pageId: page, botId: "bot-2" })).status).toBe(200);
+    expect(f.service.pages.get(page)!.files.get("index.html")).toBe("<p>Other</p>");
+    several = true;
+    expect(await f.pages.publisher.unpublish({ pageId: page, botId: "bot-3" })).toMatchObject({ status: 404 });
+    several = false;
+    expect(await f.pages.publisher.unpublish({ pageId: page, botId: "bot-3" })).toMatchObject({ status: 200 });
+    expect(f.service.pages.has(page)).toBe(false);
   });
 
   it.each([

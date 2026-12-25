@@ -30,6 +30,8 @@ export function createPublishedPages(options: {
   /** Live pages stop when their bot can no longer read the folder, and wait while the workspace is backed up or moved. */
   liveRoots?(botId: string, threadId: string): readonly string[] | null;
   paused?(): boolean;
+  /** Whether anyone besides this server's own person can ask its bots; omitted counts as yes. */
+  severalPeople?(): boolean;
   fetch?: typeof fetch;
   apps?: {
     chat: Pick<ChatApps, "publishablePage" | "showPublishedPage">;
@@ -49,7 +51,7 @@ export function createPublishedPages(options: {
     if (pageRow(threadId, messageId)) apps!.store.patchMessage(threadId, messageId, { publishedPage: card });
     else options.patch(threadId, messageId, text, card);
   };
-  const publisher = createPagePublisher({ client, store, files, patch, liveRoots: options.liveRoots, paused: options.paused, pageOrigin: options.pageOrigin });
+  const publisher = createPagePublisher({ client, store, files, patch, liveRoots: options.liveRoots, paused: options.paused, severalPeople: options.severalPeople, pageOrigin: options.pageOrigin });
   // Live pages whose folders changed are published again; each at most once a minute (the publisher's own limit).
   const liveTimer = setInterval(() => { void publisher.refreshLive(); }, LIVE_EVERY_MS);
   liveTimer.unref?.();
