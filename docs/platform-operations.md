@@ -19,7 +19,7 @@ if (health.status === "degraded") console.warn(health.alerts)
 | `worker_offline` | Work is pending and no worker polled in two minutes or since restart. Check worker credentials, logs and connectivity. |
 | `approval_backlog` | A step has awaited execution for over five minutes. Check the handler allowlist and permissions. |
 | `reconciliation_due` | Execution has exceeded five minutes. Query the destination by step key before deciding any outcome. |
-| `capacity` | At least 200 open or 16,000 stored runs. Limits are 250 and 20,000. Review stuck work and retention. |
+| `capacity` | At least 200 open runs, or 16,000 in the last 24 hours. Limits are 250 and 20,000. Review stuck work. |
 | `recent_failures` | At least one failed run in the past hour. Inspect the affected tenant's events. |
 | `backup_due` | No recorded verified snapshot or the latest is older than 24 hours. Check the scheduled job and off-host copy. |
 

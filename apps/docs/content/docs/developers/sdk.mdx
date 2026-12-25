@@ -126,7 +126,7 @@ Read the answer the same way as before, with `chat.watch()` and `chat.get(next.i
 
 - **A session sees nothing else**, and ends after 5 minutes. `ttlSeconds` can make that 15.
 - **`parentId`** continues a conversation from its last message, also when that one `failed` or was `cancelled`. After `busy`, use the message before it, because the bot never got this one.
-- **`idempotencyKey`** is your own ID for the request. Send the same one again with the same request after a lost connection, and the bot isn’t asked twice.
+- **`idempotencyKey`** is your own ID for the request. Send the same one again with the same request after a lost connection, and the bot isn’t asked twice. That holds for 24 hours.
 - **Browsers can’t call MausBot directly.** Pass the requests through your backend.
 
 <Callout type="warn" title="Every customer can learn what the bot knows">
@@ -236,4 +236,4 @@ A refused request throws a `MausBotError` with a `status` and a `code`. `401`: o
 
 - Ten new messages a minute for each person (`subject`), and 120 for each bot. To keep what they can cost you in bounds, set a [usage cap](/docs/providers/usage) for the bot.
 - 120 requests a minute for each session.
-- 250 open messages and actions for each bot. Finished ones are deleted after 30 days.
+- 250 open messages and actions for each bot, and 20,000 in all. Past that, the oldest finished ones make room for new ones, a day after they ended at the earliest. New ones also clear what is older than 30 days.

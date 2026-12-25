@@ -19,6 +19,22 @@ export type Entry = {
 /** Up to this many runs of a user are looked up one by one. With more, going through everyone's in order finds theirs sooner. */
 const FEW_RUNS = 1_000;
 
+/** What an installation keeps: this many runs, and this many that aren't finished. */
+export const RUNS_KEPT = 20_000, RUNS_OPEN = 250;
+const DAY_MS = 86_400_000;
+/** A finished run stays at least this long: until then its idempotency key gives back that run and never starts a second one. */
+const KEPT_AT_LEAST_MS = DAY_MS;
+const KEPT_AT_MOST_MS = 30 * DAY_MS;
+/** At most this many of either kind are cleared for one new run, because the whole server waits meanwhile. */
+const CLEARED_AT_ONCE = 20;
+
+const FINISHED: Record<Status, boolean> = {
+  starting: false, running: false, operator_required: false, waiting: false, review: false, approved: false, executing: false,
+  completed: true, failed: true, rejected: true, expired: true, cancelled: true,
+};
+const states = (finished: boolean) => "('" + Object.entries(FINISHED).filter(([, over]) => over === finished).map(([state]) => state).join("','") + "')";
+const OVER = states(true), OPEN = states(false);
+
 export function openJournal(home: string, notify: (installation: string, run: Run) => void) {
   const directory = join(home, "platform-v1");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -53,6 +69,14 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
   function record(installation: string, run: Run) {
     db.prepare("INSERT INTO changes(runId,installation,status,at) VALUES (?,?,?,?)")
       .run(run.id, installation, run.status, run.updatedAt);
+  }
+
+  const stored = (installation: string) => Number(db.prepare("SELECT count(*) n FROM runs WHERE installation=?").get(installation)?.n);
+
+  /** Clears finished runs that last changed by `until`, the oldest first. */
+  function clear(installation: string, until: number, most: number) {
+    db.prepare("DELETE FROM runs WHERE rowid IN (SELECT rowid FROM runs INDEXED BY recent WHERE installation=? AND updated<=? AND state IN " +
+      OVER + " ORDER BY updated,rowid LIMIT ?)").run(installation, until, most);
   }
 
   const decode = (row: { data: unknown }) => JSON.parse(String(row.data)) as Entry;
@@ -94,9 +118,10 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       const counts = Object.fromEntries(rows.map(row => [String(row.state), Number(row.n)]));
       const age = (state: Status) => Math.max(0, at - Number(rows.find(row => row.state === state)?.oldest ?? at));
       const failed = db.prepare("SELECT count(*) n FROM runs WHERE installation=? AND state='failed' AND updated>=?").get(installation, at - 3600000);
+      const lastDay = db.prepare("SELECT count(*) n FROM runs WHERE installation=? AND updated>?").get(installation, at - KEPT_AT_LEAST_MS);
       const total = rows.reduce((sum, row) => sum + Number(row.n), 0);
-      const pending = total - ["failed", "completed", "expired", "cancelled", "rejected"].reduce((n, state) => n + (counts[state] ?? 0), 0);
-      return { counts, total, pending, failedLastHour: Number(failed?.n), oldestApprovedMs: age("approved"), oldestExecutingMs: age("executing") };
+      const pending = rows.reduce((sum, row) => sum + (FINISHED[row.state as Status] ? 0 : Number(row.n)), 0);
+      return { counts, total, pending, lastDay: Number(lastDay?.n), failedLastHour: Number(failed?.n), oldestApprovedMs: age("approved"), oldestExecutingMs: age("executing") };
     },
     remove(bot: string) { db.prepare("DELETE FROM installations WHERE bot=?").run(bot); },
     /** The tenant (hashed) of each installation here, null for one without; a binding outlives its installation. */
@@ -140,16 +165,22 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       return db.prepare("SELECT data FROM runs r INDEXED BY active WHERE installation=? AND state IN ('starting','running','operator_required','waiting','review','approved')" + scopeQuery(scope))
         .all(installation, ...args(scope)).map(row => decode({ data: row.data }));
     },
-    capacity(installation: string, now: number) {
-      db.prepare("DELETE FROM runs WHERE installation=? AND updated<? AND state IN ('failed','completed','expired','cancelled','rejected')")
-        .run(installation, now - 30 * 86400_000);
-      const row = db.prepare("SELECT count(*) total, sum(state NOT IN ('failed','completed','expired','cancelled','rejected')) pending FROM runs WHERE installation=?")
-        .get(installation)!;
-      return Number(row.total) < 20_000 && Number(row.pending) < 250;
+    /** Seconds until one more run finds room; undefined when it does now. */
+    secondsToRoom(installation: string, now: number): number | undefined {
+      const open = db.prepare("SELECT count(*) n FROM runs INDEXED BY active WHERE installation=? AND state IN " + OPEN).get(installation);
+      if (Number(open?.n) >= RUNS_OPEN) return 60;
+      if (stored(installation) < RUNS_KEPT) return undefined;
+      const oldest = db.prepare("SELECT updated FROM runs INDEXED BY recent WHERE installation=? AND state IN " + OVER + " ORDER BY updated LIMIT 1").get(installation);
+      const early = Number(oldest?.updated ?? now) + KEPT_AT_LEAST_MS - now;
+      return early > 0 ? Math.ceil(early / 1000) : undefined;
     },
+    /** Stores a new run. Runs past their time make way for it and, past the number kept, the oldest. */
     create(installation: string, request: string, digest: string, entry: Entry) {
       const { run } = entry;
       commit(() => {
+        clear(installation, run.createdAt - KEPT_AT_MOST_MS, CLEARED_AT_ONCE);
+        const over = stored(installation) + 1 - RUNS_KEPT;
+        if (over > 0) clear(installation, run.createdAt - KEPT_AT_LEAST_MS, Math.min(over, CLEARED_AT_ONCE));
         db.prepare("INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?)").run(run.id, installation, run.subject, run.resource,
           request, digest, run.status, run.updatedAt, run.kind === "message" ? run.parentId ?? null : null, JSON.stringify(entry));
         record(installation, run);
