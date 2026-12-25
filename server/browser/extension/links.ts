@@ -11,6 +11,7 @@ import {
 import { MIN_EXTENSION_VERSION } from "../../../shared/mausbot-protocol.ts";
 import type { SessionEndCode } from "../../../shared/session-end.ts";
 import { grantControl, type OpenedBrowser } from "../backends.ts";
+import { keepOffOwnPages } from "./own-pages.ts";
 import { OpClient } from "./ops.ts";
 
 /** Who a link is: the route checked each of these before the upgrade. */
@@ -38,7 +39,7 @@ export interface LiveLink extends LinkIdentity {
   computerId: string | null;
   extensionVersion: string;
   since: number;
-  ops: OpClient;
+  ops: Pick<OpClient, "request">;
   /** This computer: a private address is the person's own here, so it may be opened. */
   local: boolean;
   grants(): Grant[];
@@ -58,6 +59,8 @@ export interface ExtensionLinksOptions {
   environmentId: string;
   /** This computer: the extension's private-network block doesn't apply. */
   local: boolean;
+  /** Security: this server's own pages, which its bots never use in the person's Chrome (own-pages.ts). */
+  ownPage?(url: string): boolean;
   /** The link's session is still live; asked at each sweep. */
   live(sessionId: string): boolean;
   /** Its person may still link here (the lending rule, shared computers); asked at each sweep, and a link that may not
@@ -200,7 +203,7 @@ export class ExtensionLinks {
       computerId: link.hello?.computerId ?? null,
       extensionVersion: link.hello?.extensionVersion ?? "",
       since: link.since,
-      ops: link.ops,
+      ops: keepOffOwnPages(link.ops, (grant) => grants().get(grant)?.url, (url) => this.#options.ownPage?.(url) === true),
       local: this.#options.local,
       grants: () => [...grants().values()],
       grant: (grant) => grants().get(grant) ?? null,
