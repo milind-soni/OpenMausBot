@@ -1,0 +1,138 @@
+// @vitest-environment happy-dom
+import { act, createElement, type ReactElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { BoardItem } from "../../../shared/board";
+import type { InboxRow } from "../../../shared/inbox";
+import type { AppState, Bot, Message } from "@/state/store";
+
+const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; body: unknown }>, fail: null as Error | null }));
+vi.mock("@/lib/default-bot", async (original) => ({ ...await original<typeof import("@/lib/default-bot")>(), useViewerEmail: () => "ada@acme.test" }));
+vi.mock("@/state/api", async (original) => ({ ...await original<typeof import("@/state/api")>(), api: vi.fn(async (path: string, init?: RequestInit) => {
+  sent.calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+  if (sent.fail) throw sent.fail;
+  return { item: { ...WORK, updatedAt: 99, handoff: { ...WORK.handoff, phase: "accepted" } } };
+}) }));
+
+const { initialState, StoreContext } = await import("@/state/store");
+const { ApiError } = await import("@/state/api");
+const { closeInbox, currentInboxPanel, setInboxView } = await import("@/state/inbox");
+const { setTeamPeople } = await import("@/state/team-people");
+const { approvalRow, inboxView, messageRow, questionRow } = await import("@/testing/inbox-fixture");
+const { setTeamWork } = await import("../team/work-store");
+const { asMessage } = await import("./inbox-answer");
+const { InboxCardSlot, InboxFoot, SignInUnlessAsked } = await import("./InboxCard");
+
+const WORK: BoardItem = { threadId: "work", groupId: "g", title: "Send the pricing", state: "ready", needs: [], labels: {}, attempts: 0, createdAt: 1, updatedAt: 2,
+  createdBy: { kind: "person", id: "olive", name: "Olive Park" }, forPerson: { key: "me", name: "Ada" }, handoff: { target: { kind: "person", key: "me", name: "Ada" }, review: true, phase: "assigned", deliveries: [] } };
+const maus = (messages: Message[] = []) => ({ id: "maus", name: "MausBot", threadId: "inbox", color: "gray", defaultBot: { person: "ada@acme.test" }, tasks: [], messages }) as unknown as Bot;
+const line = (row: InboxRow) => ({ ...asMessage(row), inbox: { kind: row.kind, from: row.from } }) as Message;
+const dispatch = vi.fn();
+let root: Root;
+const draw = (bot: Bot, child: ReactElement = createElement(InboxFoot, { bot }), teamLayout = true) => act(async () => root.render(createElement(StoreContext.Provider, { value: {
+  state: { ...initialState, bots: [bot, { id: "scout", name: "Scout", color: "blue", threadId: "s", tasks: [], messages: [] }], groups: [{ id: "g", name: "Launch week", threadId: "gt", memberIds: [], tasks: [], messages: [] }],
+    instances: [{ instanceId: "claude", displayName: "Claude" }], config: { team: { id: "acme", name: "Acme", role: "admin" }, features: { teamLayout } } } as unknown as AppState,
+  dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, child)));
+const things = () => [...document.querySelectorAll<HTMLElement>("[data-waiting]")].map((one) => one.dataset.waiting);
+const press = (words: string) => act(async () => { [...document.querySelectorAll<HTMLElement>("button")].find((button) => button.textContent === words)!.click(); });
+const needs = (items: unknown[]) => setTeamPeople({ people: [], me: null, admin: true, needsYou: items } as never);
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  sent.calls = []; sent.fail = null;
+  dispatch.mockReset();
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+});
+afterEach(async () => {
+  await act(async () => { root.unmount(); setTeamPeople(null); setInboxView(null); setTeamWork(null); closeInbox(); });
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals();
+});
+
+describe("what waits, at the foot of MausBot's chat", () => {
+  it("is nothing while nothing waits, or while the last line holds the one ask", async () => {
+    setInboxView(inboxView([messageRow]));
+    await draw(maus([line(messageRow)]));
+    expect(document.querySelector("[data-inbox-card]")).toBeNull();
+    await act(async () => setInboxView(inboxView([questionRow])));
+    await draw(maus([line(questionRow)]));
+    expect(document.querySelector("[data-inbox-card]")).toBeNull();
+  });
+
+  it("answers an ask from further up right there, and offers no other inbox", async () => {
+    setInboxView(inboxView([questionRow, messageRow]));
+    await draw(maus([line(questionRow), { id: "said", role: "user", kind: "text", text: "ok", at: 1 } as Message]));
+    expect(things()).toEqual(["ask"]);
+    expect(document.body.textContent).not.toMatch(/Open inbox|for your info|need you/);
+    await press("Pricing");
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "decideRequest", threadId: "inbox", requestId: "req-question", behavior: "answer", message: "Pricing" }));
+  });
+
+  it("holds what has to be fixed before anything ever arrived, with its one action", async () => {
+    setInboxView({ botId: null, threadId: null, rows: [], anchor: null });
+    needs([{ kind: "signed-out", id: "s", at: 1, instanceId: "claude", botIds: ["scout", "maus"] }]);
+    await draw(maus());
+    expect(document.body.textContent).toBe("Claude is signed outScout and 1 other bot can't answer until this is fixed.Sign in");
+    await press("Sign in");
+    expect(dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "engines" });
+  });
+
+  it("asks for a sign-in once in a chat", async () => {
+    const chat = (instanceId: string, teamLayout = true) => draw({ ...maus(), modelSelection: { instanceId } } as Bot, createElement(SignInUnlessAsked, { bot: { ...maus(), modelSelection: { instanceId } } as Bot, children: "Sign in to Claude" }), teamLayout);
+    needs([{ kind: "signed-out", id: "s", at: 1, instanceId: "claude", botIds: ["maus"] }]);
+    await chat("claude");
+    expect(document.body.textContent).toBe("");
+    await chat("codex");
+    expect(document.body.textContent).toBe("Sign in to Claude");
+    await chat("claude", false);
+    expect(document.body.textContent).toBe("Sign in to Claude");
+  });
+
+  it("opens a question from another chat at its card", async () => {
+    needs([{ kind: "question", id: "card", at: 1, botId: "scout", threadId: "s", text: "Which laptop?" }]);
+    await draw(maus());
+    await press("Answer");
+    expect(dispatch).toHaveBeenCalledWith({ type: "focusMessage", threadId: "s", messageId: "card" });
+  });
+
+  it("shows three and opens the rest in place", async () => {
+    needs([1, 2, 3, 4, 5].map((n) => ({ kind: "question", id: `q${n}`, at: n, botId: "scout", threadId: `t${n}`, text: `Question ${n}` })));
+    await draw(maus());
+    expect(things()).toHaveLength(3);
+    await press("2 more");
+    expect(things()).toHaveLength(5);
+  });
+
+  it("takes work given to the person, and it is done waiting", async () => {
+    setTeamWork({ groupId: "*", byThread: new Map([["work", WORK]]), you: "me" });
+    await draw(maus());
+    expect(document.body.textContent).toContain("Olive Park gave you this· in Launch week");
+    await press("Open");
+    expect(currentInboxPanel()).toMatchObject({ open: true, teamWork: { threadId: "work" } });
+    await press("Accept");
+    expect(sent.calls).toContainEqual({ path: "/api/board/items/work", body: { action: "accept", expectedAt: 2 } });
+    expect(document.querySelector("[data-inbox-card]")).toBeNull();
+  });
+
+  it("says when the work changed under them", async () => {
+    setTeamWork({ groupId: "*", byThread: new Map([["work", WORK]]), you: "me" });
+    sent.fail = new ApiError("changed", 409, {} as never);
+    await draw(maus());
+    await press("Accept");
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe("This work changed. Check the latest version before continuing.");
+  });
+
+  it("stands in no other chat, and only once in this one", async () => {
+    setInboxView(inboxView([approvalRow]));
+    await draw({ ...maus(), defaultBot: { person: "bob@acme.test" } } as Bot);
+    expect(document.querySelector("[data-inbox-card]")).toBeNull();
+    const slot = createElement(InboxCardSlot, { threadId: "inbox", messageId: approvalRow.id });
+    await draw(maus(), slot);
+    expect(document.querySelectorAll("[data-inbox-card]")).toHaveLength(1);
+    await draw(maus(), createElement("div", null, slot, createElement(InboxFoot, { bot: maus() })));
+    expect(document.querySelectorAll("[data-inbox-card]")).toHaveLength(1);
+    await draw(maus(), createElement(InboxFoot, { bot: maus() }), false);
+    expect(document.querySelector("[data-inbox-card]")).toBeNull();
+  });
+});

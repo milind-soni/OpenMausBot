@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ArrowLeftRight, FolderOpen, LifeBuoy, LogOut, Settings, UserRound, UsersRound, Zap } from "lucide-react";
+import { ArrowLeftRight, CircleCheck, FolderOpen, LifeBuoy, LogOut, Settings, UserRound, UsersRound, Zap } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -7,6 +7,7 @@ import { usePlaces } from "@/lib/places";
 import { profileForSession } from "@/lib/session";
 import { api } from "@/state/api";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { openInboxWork, useInboxPanel } from "@/state/inbox";
 import { useTeamPeople } from "@/state/team-people";
 import { accountMenuItems, AccountsSheet, useAccounts } from "../AccountMenu";
 import { InitialsAvatar } from "../Avatar";
@@ -37,6 +38,7 @@ export function TeamAccount({ compact, onNavigate }: { compact: boolean; onNavig
   const places = usePlaces();
   const update = useUpdateEntry(cloudHome);
   const automationsNeedYou = useAutomationsNeedYou();
+  const workOpen = Boolean(useInboxPanel().teamWork);
   const [signingOut, setSigningOut] = useState(false);
   const trigger = useRef<HTMLSpanElement>(null);
   const help = useHelpActions(() => trigger.current?.closest("button")?.focus());
@@ -59,6 +61,7 @@ export function TeamAccount({ compact, onNavigate }: { compact: boolean; onNavig
     ...(update && raised ? [{ ...update.item, label: raised.label, value: raised.action, subtitle: undefined, separatorBefore: true }] : []),
     ...(people?.admin ? [{ key: "team", label: t("teamHome.title"), icon: <UsersRound size={16} />, active: activeView === "team", separatorBefore: true, onSelect: go(() => dispatch({ type: "showTeam" })) }] : []),
     { key: "automations", label: t("sidebar.nav.automations"), icon: <Zap size={16} />, active: activeView === "routines", attention: automationsNeedYou, separatorBefore: !people?.admin, onSelect: go(() => dispatch({ type: "showRoutines", view: "list" })) },
+    { key: "work", label: t("inbox.work.title"), icon: <CircleCheck size={16} />, active: workOpen, onSelect: go(() => openInboxWork()) },
     { key: "team-files", label: t("sidebar.nav.files"), icon: <FolderOpen size={16} />, active: activeView === "team-files", onSelect: go(() => dispatch({ type: "showTeamFiles" })) },
     { key: "settings", label: t("sidebar.menu.settings"), icon: <Settings size={16} />, onSelect: go(() => dispatch({ type: "toggleAppSettings", open: true, section: "overview" })) },
     { key: "support", label: t("sidebar.menu.helpShort"), icon: <LifeBuoy size={16} />, submenu: helpMenuItems({ update: raised ? null : update?.item ?? null, ...help.actions }), onSelect: () => {} },
