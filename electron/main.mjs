@@ -446,6 +446,7 @@ import { companionAdvertisedHostedUrl, companionEnabledAtRest, companionOriginTa
   companionBrowserControlAccess, companionRevoke, companionRunning, companionSettings, companionState, rememberCompanionKeepAwake, setCompanionHostedUrl, setCompanionLifecycleListener, setCompanionProviderKeySaver, startCompanion, stopCompanion } from "./companion.mjs";
 import { createDesktopCompanionE2E, deviceCounts } from "./companion-e2e-desktop.mjs"; import { startCheckedManagedConnection } from "./managed-companion-start.mjs";
 import { autoStartCompanion } from "./companion-autostart.mjs";
+import { restartCompanionWithBackoff } from "./companion-restart.mjs";
 import { createPhoneLinkRoutes } from "./phone-link-routes.mjs"; import { createCompanionKeepAwake, createKeepAwakeBlocker, reachableForKeepAwake } from "./keep-awake.mjs";
 import { createRoutineWakeHold, rememberRoutineWake, routineWakeSettings } from "./routine-wake.mjs";
 import { CREDENTIAL_PATCH, credentialSaveError, serveCredentialSaves } from "./credential-patch.mjs";
@@ -669,10 +670,33 @@ setCompanionMigrationFacts(() => ({ managedAddress: Boolean(managedCompanionTunn
 setCompanionLifecycleListener(({ expected, pid }) => {
   if (expected) return;
   slog(`owned companion exited unexpectedly pid=${pid ?? "unknown"}`);
-  companionDesiredThisLaunch = false;
+  if (managedRemoteAccessRefusal()) {
+    companionDesiredThisLaunch = false;
+    companionLaunchGeneration += 1;
+    syncCompanionKeepAwake(false, false);
+    void managedCompanionConnector?.stop().catch(() => {});
+    return;
+  }
   companionLaunchGeneration += 1;
+  const restartGeneration = companionLaunchGeneration;
   syncCompanionKeepAwake(false, false);
   void managedCompanionConnector?.stop().catch(() => {});
+  void restartCompanionWithBackoff({
+    restart: async () => {
+      const localState = await startCompanion(companionLaunchOptions());
+      if (!localState.enabled || localState.error) throw new Error(localState.error ?? "the companion did not start");
+      phoneLinkRoutes.touched();
+      await startCheckedManagedConnection({ check: () => (companionRouteOn("https") && managedCompanionTunnelAccess(secureCredentials) ? companionAccountService?.checkStoredAddress() : null), start: startManagedCompanionConnection, wait: false, desired: () => companionDesiredThisLaunch && companionLaunchGeneration === restartGeneration });
+      return localState;
+    },
+    wanted: () => companionDesiredThisLaunch && companionLaunchGeneration === restartGeneration,
+    log: slog,
+  }).then((state) => {
+    if (state || !companionDesiredThisLaunch) return;
+    companionDesiredThisLaunch = false;
+    companionLaunchGeneration += 1;
+    void managedCompanionConnector?.stop().catch(() => {});
+  });
 });
 
 /** Stops advertising the hosted route but keeps the retry credentials until remote cleanup is scheduled. */
