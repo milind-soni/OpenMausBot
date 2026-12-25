@@ -882,6 +882,14 @@ describe("one approval, one card", () => {
     expect(line).toContain("· Declined");
   });
 
+  it("shows a settled command without the reason the agent gave, which stays one click away", () => {
+    const settled = command("allow");
+    const message = { ...settled, card: { ...settled.card!, subtitle: "npm test\nReason: Run the tests" } };
+    const line = renderToStaticMarkup(createElement(ApprovalCard, { bot: { name: "Dev" }, message }));
+    expect(line).toContain(">npm test</span>");
+    expect(line).toContain('title="npm test\nReason: Run the tests"');
+  });
+
   it("names code run on Composio plainly and keeps the code behind Details", () => {
     const line = renderToStaticMarkup(createElement(ApprovalCard, { bot: { name: "Ursa" }, message: proxy("allow") }));
     expect(line).toContain("Run code on Composio</span>");

@@ -21,6 +21,7 @@ import { engineDisplayName } from "@/lib/engine-name";
 import { ClaudeEndpoints, CodexEndpoints } from "./ClaudeEndpoints";
 import { ClaudeRenewal, ClaudeSignIn, ClaudeSignInFacts } from "./ClaudeSignIn";
 import { ClaudeBedrockEndpoints } from "./ClaudeBedrock";
+import { CopilotOwnModels, SwitchCopilotAccount } from "./CopilotAccount";
 import { DEVICE_SIGN_IN_COPY, deviceSignInProvider } from "./DeviceSignIn";
 import { AntigravityFreeSpace } from "./AntigravityFreeSpace";
 import { CacheKeepWarmSettings } from "./CacheKeepWarmSettings";
@@ -442,11 +443,13 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
       {instance.snapshot.warning && <EngineWarningNotice warning={instance.snapshot.warning} className="mt-3" />}
       {!instance.ownSignIn && engineReady(instance) && instance.snapshot.authenticated === true && (
         instance.authentication?.method === "device-code"
-          ? <p className="flex items-center gap-1.5 text-[12px] text-success"><Check size={13} />{t(DEVICE_SIGN_IN_COPY[deviceSignInProvider(instance.driverKind)].connectedAccount)}</p>
+          ? instance.snapshot.ownModelsOnly ? <CopilotOwnModels instance={instance} />
+          : <p className="flex items-center gap-1.5 text-[12px] text-success"><Check size={13} />{t(DEVICE_SIGN_IN_COPY[deviceSignInProvider(instance.driverKind)].connectedAccount)}</p>
           : instance.authentication?.method === "paste-code" && (
             <p className="flex items-center gap-1.5 text-[12px] text-success"><Check size={13} />{t("engineSetup.claude.connectedAccount")}</p>
           )
       )}
+      {engineReady(instance) && <SwitchCopilotAccount instance={instance} />}
       {instance.ownSignIn && <OwnSignIn instance={instance} note />}
       {/* Not for an engine a provider key signs in: removing its own sign-in would leave it connected. */}
       {!instance.ownSignIn && instance.driverKind !== "antigravityAgent" && instance.authentication?.signOut === true && instance.snapshot.account?.method !== "api-key"
@@ -471,12 +474,12 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
  * it, not as a warning. */
 const signedOut = (instance: InstanceInfo): boolean => instance.snapshot.state === "available" && instance.snapshot.authenticated === false;
 
-/** "Ready", "Not signed in", "Not set up": the status first, with its 6 px dot. */
+/** "Ready", "Needs a plan", "Not signed in", "Not set up": the status first, with its 6 px dot. */
 function simpleStatus(instance: InstanceInfo, ready: boolean): { tone: "success" | "warning" | null; text: string } {
-  if (ready) {
-    const email = instance.snapshot.authenticated === true ? instance.snapshot.account?.email : undefined;
-    return { tone: "success", text: email ? `${t("settings.ai.ready")} · ${email}` : t("settings.ai.ready") };
-  }
+  const { authenticated, account, paidPlanRequired } = instance.snapshot;
+  const withAccount = (status: string, email: string | undefined) => email ? `${status} · ${email}` : status;
+  if (ready) return { tone: "success", text: withAccount(t("settings.ai.ready"), authenticated === true ? account?.email : undefined) };
+  if (paidPlanRequired) return { tone: null, text: withAccount(t("settings.ai.needsPlan"), account?.email) };
   if (instance.snapshot.ollama) return { tone: null, text: ollamaShortStatus(instance.snapshot.ollama) };
   if (signedOut(instance)) return { tone: null, text: t("settings.account.notSignedIn") };
   // What it still needs, in a few plain words: an account sign-in or a key.
@@ -500,7 +503,7 @@ function ProviderRow({ instance, ready, open, onToggle, compact, children }: {
         {!(compact && !ready && !status.tone) && <span className="truncate text-[13px] leading-[18px] text-ink-secondary"><StatusDot tone={status.tone} />{status.text}{cliStatus && <span data-cli-update-status="">{` · ${cliStatus}`}</span>}</span>}
       </span>
       <button type="button" aria-expanded={open} className="ui-button ml-3 shrink-0" onClick={onToggle}>
-        {t(open ? "common.close" : ready ? "settings.simple.ai.manage" : signedOut(instance) ? "accounts.signIn" : "settings.simple.ai.setUp")}
+        {t(open ? "common.close" : ready || instance.snapshot.paidPlanRequired ? "settings.simple.ai.manage" : signedOut(instance) ? "accounts.signIn" : "settings.simple.ai.setUp")}
       </button>
     </div>
     {open && <div data-provider-fold={instance.instanceId} className="pb-4 pl-[60px] pr-4 pt-3">{children}</div>}

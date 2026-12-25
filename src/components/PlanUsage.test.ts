@@ -46,6 +46,8 @@ describe("Plan usage presentation", () => {
     expect(html).toContain("9% used · 91% left");
     expect(html).toContain("$46.31 of $500.00 spent");
     expect(html).toContain('aria-valuenow="9"');
+    // A plan that counts only by the month has no weekly or five-hour limit to miss.
+    expect(html).not.toContain("Not reported by this plan");
   });
 
   it("names the monthly budget in the person's language", async () => {
