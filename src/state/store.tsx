@@ -859,7 +859,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         bots: [...action.bots.map((sent) => {
           const bot = sent.messages ? sent : { ...sent, messages: [] };
           const previous = state.bots.find((candidate) => candidate.id === bot.id);
-          return keepBotNavigation(previous, previous ? { ...bot, tasks: mergeTaskStamps(previous.tasks, withKnownRuns(previous, bot).tasks) } : bot,
+          return keepBotNavigation(previous, previous ? { ...bot, tasks: mergeTaskStamps(previous.tasks, withKnownRuns(previous, bot).tasks) } : withKnownRuns(undefined, bot),
             action.preserveNavigation === true && navigatedSince(previous, action.navigationSince, state.transcriptGeneration), action.taskIdsAtStart);
         }), ...placed],
         groups: action.groups.map((group) => {

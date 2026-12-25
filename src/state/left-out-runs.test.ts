@@ -11,7 +11,7 @@ import { useDeleteAllThreads } from "@/components/BotMenuDelete";
 import { ChatMarkdown } from "@/components/ChatMarkdown";
 import { ThreadRefsProvider, ThreadRefText } from "@/components/ThreadRefs";
 import { ApiError } from "./api";
-import { botsToAsk, loadEveryThread, noteDeleted, onceLoaded, withKnownRuns } from "./left-out-runs";
+import { botsToAsk, lacksRuns, loadEveryThread, noteDeleted, onceLoaded, withKnownRuns } from "./left-out-runs";
 import { switchedBot } from "./snapshot-navigation";
 import { initialState, reducer, StoreContext, type Action, type AppState, type Bot, type BotAnnouncement, type Message, type Task } from "./store";
 import { openThread } from "./thread-navigation";
@@ -156,6 +156,23 @@ describe("a run the list left out, asked for by id", () => {
     expect(server.api.mock.calls).toEqual([["/api/bots/bot?messages=0"]]);
     expect(ids(state)).toEqual(["main", id]);
     expect(known(state, "main")!.title, "what is known here stays").toBe("Chat main");
+  });
+
+  it("a run that starts later does not stand in for one that is missing", async () => {
+    const [old, live] = [fresh(), fresh()];
+    const list = (runs: number) => sent([task("main")], { threadCounts: { ...COUNTS, runs } });
+    let state = reducer(app([task("main")]), { type: "botPatched", bot: list(1) });
+    const lacks = () => lacksRuns(state.bots[0]!);
+    expect(lacks()).toBe(true);
+    state = reducer(state, { type: "botPatched", bot: sent([run(live, { busy: true })]), tasksPartial: true });
+    expect(lacks()).toBe(true);
+    server.api.mockResolvedValue({ bot: { ...announced, tasks: [task("main"), run(old), run(live)] } });
+    await loadEveryThread((action) => { state = reducer(state, action); }, state.bots[0]);
+    expect(lacks()).toBe(false);
+    state = reducer(state, { type: "botPatched", bot: list(2) });
+    expect(lacks(), "both are held").toBe(false);
+    state = reducer(state, { type: "botPatched", bot: list(3) });
+    expect(lacks(), "one was missed").toBe(true);
   });
 });
 

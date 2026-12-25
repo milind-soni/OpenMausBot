@@ -15,10 +15,14 @@ export interface NamedThread { botId?: string; threadId: string }
 
 export const leavesRunsOut = (bot: { threadCounts?: { runs: number } } | undefined): boolean => (bot?.threadCounts?.runs ?? 0) > 0;
 
-/** Whether the bot has finished runs that are not held here. The number is the last whole list's: a run learned since is
- * held, so it never hides one that is missing. */
-export const lacksRuns = (bot: { tasks?: ReadonlyArray<{ routineRunId?: string }>; threadCounts?: { runs: number } }): boolean =>
-  leavesRunsOut(bot) && bot.threadCounts!.runs > (bot.tasks ?? []).filter((task) => task.routineRunId).length;
+type Counted = { tasks?: ReadonlyArray<{ routineRunId?: string }>; threadCounts?: { runs: number } };
+/** How many runs were not held once a list had arrived, by that list's counts. A run that starts later is held, and
+ * must not stand in for one that is missing. */
+const unheld = new WeakMap<object, number>();
+const unheldNow = ({ tasks = [], threadCounts }: Counted) => (threadCounts?.runs ?? 0) - tasks.filter((task) => task.routineRunId).length;
+
+/** Whether the bot has finished runs that are not held here. */
+export const lacksRuns = (bot: Counted): boolean => leavesRunsOut(bot) && (unheld.get(bot.threadCounts!) ?? unheldNow(bot)) > 0;
 
 /** A run the list no longer carries has finished: the server sends every run that is working, waiting, pinned or unread. */
 function finished(run: Task): Task {
@@ -30,10 +34,17 @@ function finished(run: Task): Task {
 
 /** A bot as sent, with the runs known here that its list left out; the same object when there are none to add. */
 export function withKnownRuns<T extends Listed>(known: Pick<Bot, "tasks"> | undefined, bot: T): T {
-  if (!leavesRunsOut(bot) || !bot.tasks || !known?.tasks) return bot;
-  const sent = new Set(bot.tasks.map((task) => task.threadId));
+  if (!leavesRunsOut(bot) || !bot.tasks) return bot;
+  const whole = withRuns(known, bot, bot.tasks);
+  if (!unheld.has(bot.threadCounts!)) unheld.set(bot.threadCounts!, unheldNow(whole));
+  return whole;
+}
+
+function withRuns<T extends Listed>(known: Pick<Bot, "tasks"> | undefined, bot: T, tasks: Task[]): T {
+  if (!known?.tasks) return bot;
+  const sent = new Set(tasks.map((task) => task.threadId));
   const kept = known.tasks.filter((task) => task.routineRunId && !sent.has(task.threadId));
-  return kept.length ? { ...bot, tasks: [...bot.tasks, ...kept.map(finished)] } : bot;
+  return kept.length ? { ...bot, tasks: [...tasks, ...kept.map(finished)] } : bot;
 }
 
 /** Conversations the server deleted. The bot's own frame follows and moves the chat off one that was open. */
@@ -121,5 +132,6 @@ export function onceLoaded(dispatch: Dispatch, state: Pick<AppState, "bots" | "g
 export async function loadEveryThread(dispatch: Dispatch, bot: Pick<Bot, "id" | "threadCounts"> | undefined): Promise<void> {
   if (!bot || !leavesRunsOut(bot)) return;
   const { bot: whole } = await api<{ bot: Bot }>(`/api/bots/${encodeURIComponent(bot.id)}?messages=0`);
+  unheld.set(bot.threadCounts!, 0);
   dispatch({ type: "threadsLoaded", botId: bot.id, threads: (whole.tasks ?? []).filter((task) => asked.get(`${bot.id}/${task.threadId}`) !== "none") });
 }
