@@ -12,7 +12,7 @@ import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu"
 import { ROW_LINE, ROW_NAME } from "./look";
 
 const FOCUS = "outline-none focus-visible:outline-2 focus-visible:outline-focus";
-const ACTION = `flex h-9 shrink-0 items-center rounded-full px-3 text-[15px] leading-5 text-ink-secondary hover:bg-ink/[0.06] hover:text-ink disabled:opacity-50 touch:h-10 ${FOCUS}`;
+const ACTION = `flex min-h-9 items-center rounded-full px-3 text-end text-[15px] leading-5 text-ink-secondary hover:bg-ink/[0.06] hover:text-ink disabled:opacity-50 touch:min-h-10 ${FOCUS}`;
 
 /** What an app's icon is drawn from, the same in every place. */
 export const appCard = (slug: string, label: string): IconCard => ({ ...appMeta(slug), slug, label });
@@ -42,11 +42,11 @@ export function AppRow({ id, icon, name, line, wrong = false, action, link, menu
   return (
     <li data-app-row={id} className="flex min-h-[54px] items-center gap-3 px-[9px] py-1">
       {icon}
-      <span className="flex min-w-0 flex-1 flex-col">
+      <span className="flex min-w-28 flex-1 flex-col">
         <span dir="auto" className={ROW_NAME} title={name}>{name}</span>
         {line && <span role={wrong ? "alert" : "status"} className={cn(ROW_LINE, wrong && "whitespace-normal text-pretty break-words text-ink-secondary")}>{line}</span>}
       </span>
-      {(link || action || menu?.length) && <span className="-me-1 flex shrink-0 items-center">
+      {(link || action || menu?.length) && <span className="-me-1 flex items-center">
         {link && <a href={link.url} target="_blank" rel="noopener noreferrer" className={cn(ACTION, "text-ink")}>{link.label}</a>}
         {action && <button type="button" disabled={action.disabled} aria-label={`${action.label}: ${name}`} onClick={action.onPress} className={ACTION}>{action.label}</button>}
         {menu && menu.length > 0 && <SidebarPopoverMenu items={menu} ariaLabel={t("teamApps.actions", { app: name })} align="end"
