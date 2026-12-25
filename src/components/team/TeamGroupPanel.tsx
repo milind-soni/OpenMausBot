@@ -12,7 +12,6 @@ import { api, type Bot, type Group } from "@/state/store";
 import { sameItems, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { ROOM_NAME_MAX } from "../../../shared/new-room";
-import { choiceItem, QuietMenu } from "../bot-access/ShareControls";
 import { sidePanelCls, useSidePanelLeave } from "../bot-panel/side-panel";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { SidebarPopoverMenu } from "../SidebarPopoverMenu";
@@ -22,6 +21,7 @@ import { groupReaders } from "./group-intro";
 import { InlineText } from "./InlineText";
 import { untouchedChief } from "./list";
 import { GROUP_LABEL, PAGE_SIDE, ROUND_BUTTON } from "./look";
+import { MenuRow, type Choice } from "./PanelRows";
 import { Sheet } from "./Sheet";
 import { TeamHeader } from "./TeamHeader";
 
@@ -88,7 +88,7 @@ function Bots({ group, members, shown, edits, onRemoved }: { group: Group; membe
             <span dir="auto" className={cn("min-w-0 flex-1 truncate", PAGE_SIDE)}>{bot.name}</span>
             {edits && !last && (
               <button type="button" aria-label={t("room.bots.remove", { bot: bot.name })} title={t("room.bots.remove", { bot: bot.name })} onClick={() => void remove(bot)}
-                className="-me-1.5 flex size-8 shrink-0 items-center justify-center rounded-full text-ink-tertiary outline-none hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:size-10"><X size={16} aria-hidden="true" /></button>
+                className="-me-2 flex size-8 shrink-0 items-center justify-center rounded-full text-ink-tertiary outline-none hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:-me-3 touch:size-10"><X size={16} aria-hidden="true" /></button>
             )}
           </li>
         ))}
@@ -108,20 +108,17 @@ function WhoAnswers({ group, members }: { group: Group; members: Bot[] }) {
   const dispatch = useStoreDispatch();
   const picks = useStoreSelector((state) => jevRoomRoutingOn(state.config));
   const responder = effectiveDefaultResponder(group, members), current = responderChoice(responder);
-  const choices: Array<[ResponderChoice, string]> = [
-    ["mentions", t("room.answers.mentions")],
-    ...members.map((bot): [ResponderChoice, string] => [`member:${bot.id}`, bot.name]),
-    ...(members.length > 1 ? [["everyone", t("room.answers.everyone")] as [ResponderChoice, string]] : []),
-    ...(current === "auto" || (picks && members.length > 1) ? [["auto", t("room.answers.auto")] as [ResponderChoice, string]] : []),
+  const choices: Choice<ResponderChoice>[] = [
+    { value: "mentions", label: t("room.answers.mentions") },
+    ...members.map((bot): Choice<ResponderChoice> => ({ value: `member:${bot.id}`, label: bot.name })),
+    ...(members.length > 1 ? [{ value: "everyone", label: t("room.answers.everyone") } as const] : []),
+    ...(current === "auto" || (picks && members.length > 1) ? [{ value: "auto", label: t("room.answers.auto") } as const] : []),
   ];
-  const shown = choices.find(([choice]) => choice === current)?.[1] ?? "";
   return (
-    <div data-group-answers="" className={cn(ROW, "justify-between")}>
-      <span className="shrink-0">{t("room.answers")}</span>
-      <span className="-me-2 flex min-w-0"><QuietMenu label={`${t("room.answers")}, ${shown}`} shown={shown} className="text-[15px] leading-5 text-ink-tertiary hover:text-ink touch:min-h-10"
-        items={choices.map(([choice, name]) => choiceItem(choice, name, choice === current, () => {
-          if (choice !== current) dispatch({ type: "patchGroup", groupId: group.id, patch: { defaultResponder: chosenResponder(choice, responder) } });
-        }))} /></span>
+    <div data-group-answers="">
+      <MenuRow label={t("room.answers")} value={current} choices={choices} onChoose={(choice) => {
+        if (choice !== current) dispatch({ type: "patchGroup", groupId: group.id, patch: { defaultResponder: chosenResponder(choice, responder) } });
+      }} />
     </div>
   );
 }

@@ -85,7 +85,7 @@ it("keeps the keyboard in the panel once a bot is gone, and names it and its cho
   await press('button[aria-label="Remove Scout"]');
   expect(document.activeElement).toBe(q("[data-room-panel]"));
   expect(q("[data-room-panel]").getAttribute("aria-label")).toBe("Launch week");
-  expect(q("[data-group-answers] button").getAttribute("aria-label")).toBe("Who answers, Only bots you @");
+  expect(q("[data-group-answers] button").getAttribute("aria-label")).toBe("Who answers: Only bots you @");
 });
 it("lets a group of people take a bot everyone can see", async () => {
   bots.push(bot("Private", { onlyPeopleAdded: true }));
