@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { forWorker, workerPort } from "./worker-port.ts";
 
@@ -51,6 +51,16 @@ describe("a worker's ports", () => {
       expect(forWorker(port), "already this worker's").toBe(port);
     }
   });
+});
+
+it("hands a port out once while its server boots, also to two runs on one computer", async () => {
+  const handedOut: number[] = [];
+  for (let run = 0; run < 2; run++) {
+    vi.resetModules();
+    const { freePortBlock } = await import("./ports.ts");
+    for (let i = 0; i < 15; i++) handedOut.push(await freePortBlock([0, 1], 12_000, 3_200));
+  }
+  expect(new Set(handedOut).size).toBe(30);
 });
 
 it("leaves no suite picking a raw random port another worker could pick too", () => {
