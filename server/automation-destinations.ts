@@ -70,8 +70,9 @@ export function createAutomationDestinations(deps: AutomationDestinationDeps) {
         const id = routine.lastReportedThreadId ?? lastPostedThread(deps.runs(), routine.id, bot.id);
         const task = id ? store.taskByThread(bot.id, id) : undefined;
         // Someone who pinned a new main thread wants reports there, not in the chat the routine last used; the pin
-        // counts through the resolver, so a selected thread that is closed (not archived) still takes the reports.
-        const pinned = bot.mainThreadChoice ? main : undefined;
+        // counts while the resolver still lands on the saved choice (a closed, not archived thread resolves to
+        // itself), and stops once the choice is archived and the resolver falls back.
+        const pinned = bot.mainThreadChoice && main === bot.mainThreadChoice ? main : undefined;
         if (available(task) && !(pinned && pinned !== task.threadId)) return { threadId: task.threadId, previous: true };
       }
       if (mainAllowed) return { threadId: main, main: true };
