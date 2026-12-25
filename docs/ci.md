@@ -162,8 +162,10 @@ setting up, and GitHub runs only about 35 of this repository's jobs at once.
 Most of a shard's time is waiting on real servers and fake engines: one file at
 a time it took 16 minutes with the machine 70% idle, and four at a time 5.
 A Windows shard runs two files at a time: one at a time it took 9 to 14
-minutes and was the last job of every run that had one. macOS shards, and
-every local run, still run one file at a time. So
+minutes and was the last job of every run that had one. A macOS shard runs two
+as well: one at a time took 27 minutes, two take 19 (medians, December 2026),
+and a release waits for the slowest. Every local run still runs one file at a
+time. So
 that files side by side never share a port, each worker picks from its own
 (`server/testing/worker-port.ts`); a test that picks a port some other way can
 meet another file's. Files share the runner's CPU, so test and hook
