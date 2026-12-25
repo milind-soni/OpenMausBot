@@ -3,23 +3,29 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vitest";
+import { afterAll, expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb, verificationServerEnvironment } from "../scripts/control-omb.ts";
 import { request } from "../scripts/mcp-server.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readRegistry } from "./testing/registry.ts";
+import { onOwnServer, sharedServer, type ServerTurn } from "./testing/shared-server.ts";
 import { serverLine } from "./server-lines.ts";
 import { withoutTurnClock } from "./testing/turn-clock-text.ts";
 import { readUsage } from "./usage-ledger.ts";
 
-async function fixture(test: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>, hang = false, fakeEnv: NodeJS.ProcessEnv = {}) {
-  const f = await setup(hang, fakeEnv);
+/** Account environment is a persisted config setting, not writable through the public config patch.
+ * With DISABLE_COMPACT, Claude Code has no compaction and a summary is OpenMausBot's fold. */
+type AccountEnvironment = Record<string, string>;
+
+async function fixture(test: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>, hang = false, fakeEnv: NodeJS.ProcessEnv = {}, account: AccountEnvironment = {}) {
+  const f = await setup(hang, fakeEnv, account);
   try { await test(f); } finally { await f.close(); }
 }
 
-async function setup(hang: boolean, fakeEnv: NodeJS.ProcessEnv) {
+async function setup(hang: boolean, fakeEnv: NodeJS.ProcessEnv, account: AccountEnvironment) {
   const env = { ...process.env, ...fakeEnv, FAKE_CLAUDE_VERSION: "2.1.270", ...(hang ? { FAKE_CLAUDE_TEXT_HANG: "1" } : {}) };
-  const session = await launchVerificationServer(env, undefined, undefined, undefined, undefined, { scripted: true });
+  const session = await launchVerificationServer(env, undefined, undefined, undefined, undefined, { scripted: true }, undefined, undefined, undefined,
+    (config) => Object.assign(config.instances.claude.environment, account));
   let ready = false;
   try {
     let restarted: ChildProcess | undefined;
@@ -57,9 +63,8 @@ async function setup(hang: boolean, fakeEnv: NodeJS.ProcessEnv) {
     };
     return { session, api, cli, bot, thread, messages, task, idle, send, turns, summarizing,
       compact: () => api(`/api/bots/${bot.id}/compact`, { threadId: thread }),
-      restart: async (beforeLaunch?: () => void) => {
+      restart: async () => {
         await waitForExit(restarted ?? session.child, { signal: "SIGTERM" });
-        beforeLaunch?.();
         const log = openSync(session.info.logPath, "a", 0o600);
         restarted = spawn(process.execPath, ["--experimental-strip-types", fileURLToPath(new URL("./index.ts", import.meta.url))], {
           cwd: process.cwd(), env: verificationServerEnvironment(env, session.info.dataDir, Number(new URL(session.info.url).port)), stdio: ["ignore", log, log],
@@ -79,15 +84,6 @@ async function setup(hang: boolean, fakeEnv: NodeJS.ProcessEnv) {
     };
   } finally { if (!ready) await session.close(); }
 }
-
-/** Account environment is a persisted config setting, not writable through the public config patch: this changes only
- * the stopped fixture's own config. With DISABLE_COMPACT, Claude Code has no compaction and a summary is OpenMausBot's fold. */
-const claudeEnvironment = (f: Awaited<ReturnType<typeof setup>>, values: Record<string, string>) => f.restart(() => {
-  const path = join(f.session.info.dataDir, "config.json");
-  const config = JSON.parse(readFileSync(path, "utf8"));
-  Object.assign(config.instances.claude.environment, values);
-  writeFileSync(path, JSON.stringify(config));
-});
 
 it("Compact now runs Claude Code's own compaction and keeps the conversation on a session of that engine", () => fixture(async f => {
   await f.send("OLDER_REQUEST use port 9000");
@@ -122,7 +118,6 @@ it("Compact now runs Claude Code's own compaction and keeps the conversation on 
 }), 90_000);
 
 it("compacts durably, keeps corrections and starts a fresh native session without deleting any chats", () => fixture(async f => {
-  await claudeEnvironment(f, { DISABLE_COMPACT: "1" });
   await f.send("OLDER_REQUEST use port 9000");
   await f.send("CORRECTION use port 9001 instead; cancel the earlier request");
   const before = await f.messages();
@@ -164,7 +159,7 @@ it("compacts durably, keeps corrections and starts a fresh native session withou
   expect(f.turns().at(-1).resumed).toBe(false);
   expect(String(f.turns().at(-1).prompt.message.content)).not.toContain("CORRECTION");
   expect((await f.messages()).some(m => m.id === record.id)).toBe(true);
-}), 90_000);
+}, false, {}, { DISABLE_COMPACT: "1" }), 90_000);
 
 it("automatically folds old exchanges while keeping the two latest and the incoming request", () => fixture(async f => {
   await f.api("/api/config", { context: { compactAt: 1 } }, "PATCH");
@@ -187,7 +182,6 @@ it("automatically folds old exchanges while keeping the two latest and the incom
 }), 70_000);
 
 it("Stop cancels a stalled summary without writing a late record or starting an agent", () => fixture(async f => {
-  await claudeEnvironment(f, { DISABLE_COMPACT: "1" });
   await f.send("Keep this original chat intact");
   const before = await f.messages();
   const previousRequest = before.findLast(message => message.role === "user");
@@ -209,7 +203,7 @@ it("Stop cancels a stalled summary without writing a late record or starting an 
   expect(f.turns()).toHaveLength(count);
   await f.send("Continue without a summary");
   expect(f.turns()).toHaveLength(count + 1);
-}, true), 60_000);
+}, true, {}, { DISABLE_COMPACT: "1" }), 60_000);
 
 it.each([
   { native: undefined, tokens: 190_000, compactions: 1, model: "claude-sonnet-4-6[1m]" },
@@ -219,7 +213,6 @@ it.each([
   { native: "400000", tokens: 222_317, compactions: 0, model: "claude-opus-5-6" },
   { native: "400000", tokens: 222_317, compactions: 0, model: "claude-haiku-5-5" },
 ])("respects the selected account's native compaction setting ($native) on $model", ({ native, tokens, compactions, model }) => fixture(async f => {
-  if (native !== undefined) await claudeEnvironment(f, { OMB_CLAUDE_AUTOCOMPACT: native });
   await f.api(`/api/bots/${f.bot.id}/tasks/${f.thread}`, {
     modelSelection: { instanceId: "claude", model },
   }, "PATCH");
@@ -237,14 +230,13 @@ it.each([
     expect((await f.messages()).some(m => m.kind === "activity" && m.tool?.name === serverLine(undefined, "server.compaction.thrashing"))).toBe(true);
     expect(f.turns().at(-1).resumed).toBe(false);
   }
-}, false, { FAKE_CLAUDE_CONTEXT_TOKENS: String(tokens) }), 90_000);
+}, false, { FAKE_CLAUDE_CONTEXT_TOKENS: String(tokens) }, native === undefined ? {} : { OMB_CLAUDE_AUTOCOMPACT: native }), 90_000);
 
 it.each([
   { name: "leaves a session Claude Code will compact itself", tokens: 165_000, engineOff: false, compactions: 0 },
   { name: "folds a session that Claude Code left uncompacted near its limit", tokens: 191_000, engineOff: false, compactions: 1 },
   { name: "folds at 80% when Claude Code's own compaction is switched off", tokens: 165_000, engineOff: true, compactions: 1 },
 ])("on a 200k model, $name", ({ tokens, engineOff, compactions }) => fixture(async f => {
-  if (engineOff) await claudeEnvironment(f, { DISABLE_AUTO_COMPACT: "1" });
   await f.api(`/api/bots/${f.bot.id}/tasks/${f.thread}`, {
     modelSelection: { instanceId: "claude", model: "claude-sonnet-4-6" },
   }, "PATCH");
@@ -256,95 +248,97 @@ it.each([
   expect((await f.messages()).filter(m => m.kind === "compaction")).toHaveLength(compactions);
   expect(f.task().resumeCursors.claude === session).toBe(compactions === 0);
   expect(String(f.turns().at(-1).prompt.message.content).includes("Earlier conversation summary")).toBe(compactions === 1);
-}, false, { FAKE_CLAUDE_CONTEXT_TOKENS: String(tokens) }), 90_000);
+}, false, { FAKE_CLAUDE_CONTEXT_TOKENS: String(tokens) }, engineOff ? { DISABLE_AUTO_COMPACT: "1" } : {}), 90_000);
 
-async function codexFixture(test: (f: Awaited<ReturnType<typeof codexSetup>>) => Promise<void>, fakeEnv: NodeJS.ProcessEnv = {}) {
-  const f = await codexSetup(fakeEnv);
-  try { await test(f); } finally { await f.close(); }
+const scratch = mkdtempSync(join(tmpdir(), "omb-codex-compact-e2e-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+const callLog = join(scratch, "codex-calls.ndjson");
+const compactHold = join(scratch, "compact-hold");
+const launchCodex = (fakeEnv: NodeJS.ProcessEnv = {}) => launchVerificationServer(
+  { ...process.env, FAKE_CODEX_MODE: "happy", FAKE_CODEX_CALL_LOG: callLog, FAKE_CODEX_THREAD_IDS: "distinct", FAKE_CODEX_CONTEXT_TOKENS: "1000,1000,270000",
+    FAKE_CODEX_CONTEXT_TOKENS_AFTER_COMPACT: "40000", FAKE_CLAUDE_VERSION: "2.1.270", FAKE_CODEX_COMPACT_HOLD_FILE: compactHold, ...fakeEnv },
+  undefined, undefined, undefined, undefined, undefined, ["codex"]);
+const onCodexServer = sharedServer(launchCodex);
+
+/** A test with a fake or a server setting of its own runs on a server of its own. */
+async function codexFixture(test: (f: Awaited<ReturnType<typeof codexSetup>>) => Promise<void>, fakeEnv: NodeJS.ProcessEnv = {}, ownServer = Object.keys(fakeEnv).length > 0) {
+  const run = async (turn: ServerTurn) => {
+    const f = await codexSetup(turn);
+    try { await test(f); } finally { await f.saveEvidence(); }
+  };
+  await (ownServer ? onOwnServer(() => launchCodex(fakeEnv), run) : onCodexServer(run));
 }
 
-async function codexSetup(fakeEnv: NodeJS.ProcessEnv) {
-  const scratch = mkdtempSync(join(tmpdir(), "omb-codex-compact-e2e-"));
-  const callLog = join(scratch, "codex-calls.ndjson");
-  const env = { ...process.env, FAKE_CODEX_MODE: "happy", FAKE_CODEX_CALL_LOG: callLog, FAKE_CODEX_THREAD_IDS: "distinct", FAKE_CODEX_CONTEXT_TOKENS: "1000,1000,270000",
-    FAKE_CODEX_CONTEXT_TOKENS_AFTER_COMPACT: "40000", FAKE_CLAUDE_VERSION: "2.1.270", FAKE_CODEX_COMPACT_HOLD_FILE: join(scratch, "compact-hold"), ...fakeEnv };
-  const session = await launchVerificationServer(env, undefined, undefined, undefined, undefined, undefined, ["codex"])
-    .catch((error) => { rmSync(scratch, { recursive: true, force: true }); throw error; });
-  let ready = false;
-  try {
-    mkdirSync(join(session.info.dataDir, ".codex"));
-    const authenticate = (account: string) => writeFileSync(join(session.info.dataDir, ".codex", "auth.json"), JSON.stringify({ auth_mode: "chatgpt", tokens: { account_id: account, access_token: "fixture" } }));
-    authenticate("account-1");
-    const evidence: unknown[] = [];
-    const api = async (path: string, body?: unknown, method = "POST") => {
-      const sent = { path, method: body === undefined ? "GET" : method, body };
+async function codexSetup({ session }: ServerTurn) {
+  for (const left of [callLog, compactHold]) rmSync(left, { force: true });
+  mkdirSync(join(session.info.dataDir, ".codex"), { recursive: true });
+  const authenticate = (account: string) => writeFileSync(join(session.info.dataDir, ".codex", "auth.json"), JSON.stringify({ auth_mode: "chatgpt", tokens: { account_id: account, access_token: "fixture" } }));
+  authenticate("account-1");
+  const evidence: unknown[] = [];
+  const api = async (path: string, body?: unknown, method = "POST") => {
+    const sent = { path, method: body === undefined ? "GET" : method, body };
+    try {
+      const result = await request(path, body === undefined ? {} : { method, body: JSON.stringify(body) }, session.info.url) as any;
+      evidence.push({ ...sent, result });
+      return result;
+    } catch (error) {
+      evidence.push({ ...sent, refused: String((error as Error).message) });
+      throw error;
+    }
+  };
+  const cli = async (...args: string[]) => {
+    try {
+      const result = await runControlOmb(args, { env: { OPENMAUSBOT_URL: session.info.url } }) as any;
+      evidence.push({ command: args, result });
+      return result;
+    } catch (error) {
+      evidence.push({ command: args, failed: String((error as Error).message) });
+      throw error;
+    }
+  };
+  const holdCompaction = () => writeFileSync(compactHold, "");
+  const releaseCompaction = () => rmSync(compactHold, { force: true });
+  const bot = (await cli("new-bot", "--name", "Codex context probe")).bot;
+  const thread: string = bot.activeTaskId;
+  const codex = (await cli("models")).instances.find((item: any) => item.instanceId === "codex");
+  const select = (selection: Record<string, unknown>) => api(`/api/bots/${bot.id}/tasks/${thread}`, { modelSelection: selection, requireAvailableModel: true }, "PATCH");
+  const model = codex.models.options[0].id as string;
+  await select({ instanceId: "codex", model });
+  const messages = async () => (await api(`/api/threads/${thread}/messages`)).messages as any[];
+  const task = () => readRegistry(session.info.dataDir).bots.find((b: any) => b.id === bot.id).tasks.find((t: any) => t.threadId === thread);
+  const idle = () => expect.poll(async () => (await api("/api/bots?messages=0")).bots
+    .find((b: any) => b.id === bot.id).tasks.find((t: any) => t.threadId === thread).busy, { timeout: 15_000 }).toBe(false);
+  const send = async (text: string) => {
+    await cli("send", "--bot", bot.id, "--task", thread, "--text", text);
+    expect((await cli("wait", "--bot", bot.id, "--task", thread, "--timeout", "30")).status).toBe("settled");
+  };
+  const calls = (method?: string): Array<{ pid: number; method: string; params: any }> =>
+    (existsSync(callLog) ? readFileSync(callLog, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : []).filter(call => !method || call.method === method);
+  const turnTexts = () => calls("turn/start").map(call => ({ pid: call.pid, thread: call.params.threadId as string,
+    text: withoutTurnClock(call.params.input.map((part: any) => part.text ?? "").join("\n")) }));
+  const folds = async () => (await messages()).filter(m => m.kind === "compaction" && m.compaction);
+  const engineRows = async () => (await messages()).filter(m => m.kind === "compaction" && m.engineCompaction);
+  const cursor = () => task().resumeCursors.codex as string;
+  const longConversation = async () => {
+    for (const text of ["FIRST historical request", "SECOND keep recent", "THIRD correction"]) await send(text);
+    await expect.poll(() => task().usage?.context).toMatchObject({ tokens: 270_003, window: 272_000 });
+    await expect.poll(() => cursor()).toMatch(/^codex-thread-/);
+    expect(await folds()).toHaveLength(0);
+  };
+  const compact = async () => { await api(`/api/bots/${bot.id}/compact`, { threadId: thread }); await idle(); };
+  const usageRows = () => readUsage(session.info.dataDir, { from: new Date(Date.now() - 3_600_000), to: new Date(Date.now() + 3_600_000) })
+    .filter(row => row.threadId === thread && row.botId === bot.id).sort((a, b) => a.at.localeCompare(b.at));
+  return { session, api, cli, bot, thread, select, model, messages, task, idle, send, calls, turnTexts, folds, engineRows, cursor, longConversation, compact, authenticate, usageRows, holdCompaction, releaseCompaction,
+    saveEvidence: async () => {
       try {
-        const result = await request(path, body === undefined ? {} : { method, body: JSON.stringify(body) }, session.info.url) as any;
-        evidence.push({ ...sent, result });
-        return result;
-      } catch (error) {
-        evidence.push({ ...sent, refused: String((error as Error).message) });
-        throw error;
+        evidence.push({ commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+          final: { messages: await messages().catch(() => null), task: task(), usage: usageRows(), fakeCodexCalls: calls() } });
+      } finally {
+        const file = `${session.info.logPath}.${thread}.context.json`;
+        writeFileSync(file, JSON.stringify(evidence, null, 2), { mode: 0o600 });
+        console.info(`Codex compaction evidence: ${file}`);
       }
-    };
-    const cli = async (...args: string[]) => {
-      try {
-        const result = await runControlOmb(args, { env: { OPENMAUSBOT_URL: session.info.url } }) as any;
-        evidence.push({ command: args, result });
-        return result;
-      } catch (error) {
-        evidence.push({ command: args, failed: String((error as Error).message) });
-        throw error;
-      }
-    };
-    const holdCompaction = () => writeFileSync(join(scratch, "compact-hold"), "");
-    const releaseCompaction = () => rmSync(join(scratch, "compact-hold"), { force: true });
-    const bot = (await cli("new-bot", "--name", "Codex context probe")).bot;
-    const thread: string = bot.activeTaskId;
-    const codex = (await cli("models")).instances.find((item: any) => item.instanceId === "codex");
-    const select = (selection: Record<string, unknown>) => api(`/api/bots/${bot.id}/tasks/${thread}`, { modelSelection: selection, requireAvailableModel: true }, "PATCH");
-    const model = codex.models.options[0].id as string;
-    await select({ instanceId: "codex", model });
-    const messages = async () => (await api(`/api/threads/${thread}/messages`)).messages as any[];
-    const task = () => readRegistry(session.info.dataDir).bots.find((b: any) => b.id === bot.id).tasks.find((t: any) => t.threadId === thread);
-    const idle = () => expect.poll(async () => (await api("/api/bots?messages=0")).bots
-      .find((b: any) => b.id === bot.id).tasks.find((t: any) => t.threadId === thread).busy, { timeout: 15_000 }).toBe(false);
-    const send = async (text: string) => {
-      await cli("send", "--bot", bot.id, "--task", thread, "--text", text);
-      expect((await cli("wait", "--bot", bot.id, "--task", thread, "--timeout", "30")).status).toBe("settled");
-    };
-    const calls = (method?: string): Array<{ pid: number; method: string; params: any }> =>
-      (existsSync(callLog) ? readFileSync(callLog, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : []).filter(call => !method || call.method === method);
-    const turnTexts = () => calls("turn/start").map(call => ({ pid: call.pid, thread: call.params.threadId as string,
-      text: withoutTurnClock(call.params.input.map((part: any) => part.text ?? "").join("\n")) }));
-    const folds = async () => (await messages()).filter(m => m.kind === "compaction" && m.compaction);
-    const engineRows = async () => (await messages()).filter(m => m.kind === "compaction" && m.engineCompaction);
-    const cursor = () => task().resumeCursors.codex as string;
-    const longConversation = async () => {
-      for (const text of ["FIRST historical request", "SECOND keep recent", "THIRD correction"]) await send(text);
-      await expect.poll(() => task().usage?.context).toMatchObject({ tokens: 270_003, window: 272_000 });
-      await expect.poll(() => cursor()).toMatch(/^codex-thread-/);
-      expect(await folds()).toHaveLength(0);
-    };
-    const compact = async () => { await api(`/api/bots/${bot.id}/compact`, { threadId: thread }); await idle(); };
-    const usageRows = () => readUsage(session.info.dataDir, { from: new Date(Date.now() - 3_600_000), to: new Date(Date.now() + 3_600_000) })
-      .filter(row => row.threadId === thread && row.botId === bot.id).sort((a, b) => a.at.localeCompare(b.at));
-    ready = true;
-    return { session, api, cli, bot, thread, select, model, messages, task, idle, send, calls, turnTexts, folds, engineRows, cursor, longConversation, compact, authenticate, scratch, usageRows, holdCompaction, releaseCompaction,
-      close: async () => {
-        try {
-          try {
-            evidence.push({ commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
-              final: { messages: await messages().catch(() => null), task: task(), usage: usageRows(), fakeCodexCalls: calls() } });
-          } finally {
-            writeFileSync(`${session.info.logPath}.context.json`, JSON.stringify(evidence, null, 2), { mode: 0o600 });
-            console.info(`Codex compaction evidence: ${session.info.logPath}.context.json`);
-          }
-        } finally {
-          try { await session.close(); } finally { rmSync(scratch, { recursive: true, force: true }); }
-        }
-      } };
-  } finally { if (!ready) { try { await session.close(); } finally { rmSync(scratch, { recursive: true, force: true }); } } }
+    } };
 }
 
 const sameThreadAfterCompaction = async (f: Awaited<ReturnType<typeof codexSetup>>) => {
@@ -417,7 +411,7 @@ it("folds, as before engines compacted themselves, when the person set where to 
   const session = f.cursor();
   await f.compact();
   await foldedToNewThread(f, session);
-}), 90_000);
+}, {}, true), 90_000);
 
 it("folds, as it always did, when the process the last turn left is gone", () => codexFixture(async f => {
   await f.longConversation();
@@ -444,7 +438,7 @@ it("folds the branch the person is on, and sends the other thread nothing, after
 it("folds, rather than report a compaction the next message would not use, when the thread moves to the bot's own folder", () => codexFixture(async f => {
   await f.longConversation();
   const session = f.cursor();
-  const project = mkdtempSync(join(f.scratch, "project-"));
+  const project = mkdtempSync(join(scratch, "project-"));
   await f.api(`/api/bots/${f.bot.id}`, { cwd: project }, "PATCH");
   await f.compact();
   await foldedToNewThread(f, session);
