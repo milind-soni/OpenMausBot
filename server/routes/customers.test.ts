@@ -18,7 +18,7 @@ function fixture(broken: string) {
     return { status: 200, body: { id: bot, tenant: "north" } };
   });
   const overview = () => ({ installations: Object.entries(states).map(([bot, state]) => ({ bot, tenant: "north", state, answers: 0, failures: 0, waiting: 0, executing: false })) });
-  const route = createCustomersRoutes({ botApi: { installation, overview, sendTest: vi.fn(), inspectTest: vi.fn() } as never, botName: (bot) => "Bot " + bot, engines: () => [], routes: () => [], ownAddress: () => false });
+  const route = createCustomersRoutes({ botApi: { installation, overview, sendTest: vi.fn(), inspectTest: vi.fn() } as never, botName: (bot) => "Bot " + bot, engines: () => [], routes: () => [], signInCommand: () => "openmausbot pair", ownAddress: () => false });
   const change = async (body: object) => {
     let answer: { status: number; body: CustomerChanged } | undefined;
     const headers = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787", "sec-fetch-site": "same-origin", "content-type": "application/json" };

@@ -69,6 +69,8 @@ export interface ConfigStatus {
   botSandbox?: BotSandboxStatus;
   /** a fleet agent exists on this server (Settings → Workspaces) */
   fleet?: { available: boolean };
+  /** This server is used to serve customers (SDK tenants): Settings has Customers. Sent to admins only. */
+  customers?: true;
   budgets?: { monthlyUsd?: number; warnAtPercent?: number };
   billing?: { currency?: string; prices?: Record<string, { inputPerMillion: number; outputPerMillion: number; cachedInputPerMillion?: number }> };
   /** `personal`: the saved key is a personal one (uak_), opening the Composio For You apps of `orgName`; `held` while

@@ -40,6 +40,8 @@ export type CustomersView = { shown: false } | {
   locked: CustomersLocked | null;
   /** The address changes are made at, with `admin_origin_required`. */
   adminOrigin?: string;
+  /** What to run on the server for a sign-in that may, with `confirm_on_server`. */
+  command?: string;
   used: number;
   limit: number;
   licensed: boolean;

@@ -1,0 +1,105 @@
+// Settings → Customers (GET and POST /api/customers): what its words and choices are made of. New keys come in one answer
+// and stay in the component that shows them, never in the store or the browser's storage.
+import type { Customer, CustomerBot, CustomersView } from "../../shared/customers";
+import { platformKeysText, type PlatformKeys } from "../../shared/platform-keys";
+import { activeLocale, t } from "@/lib/i18n";
+import type { LocaleKey } from "@/locales";
+import { ApiError } from "@/state/api";
+import type { InstanceInfo } from "@/state/store";
+import { instanceCanRun } from "./company-models";
+import { localizedRelativeTime } from "./relative-time";
+
+export type ShownCustomers = Extract<CustomersView, { shown: true }>;
+
+/** The tenant ID's rule, as the server checks it. */
+export const CUSTOMER_ID = /^[A-Za-z0-9_-]{1,96}$/;
+
+export function customerName(customer: Customer): string {
+  return customer.id ?? t(customer.nameLost ? "customers.nameLost" : "customers.unlinked");
+}
+
+export type Access = "on" | "partly" | "off" | "hold";
+
+/** One word for a customer with several bots: `partly` while some still answer and others were stopped or are on hold. */
+export function customerAccess(bots: readonly CustomerBot[]): Access {
+  if (bots.every((bot) => bot.state === "on")) return "on";
+  if (bots.some((bot) => bot.state === "on")) return "partly";
+  return bots.some((bot) => bot.state === "off") ? "off" : "hold";
+}
+
+export const ACCESS_WORD: Record<Access, LocaleKey> = { on: "customers.state.on", partly: "customers.state.partly", off: "customers.state.off", hold: "customers.state.hold" };
+
+/** "42 answered · 1 failed · 2 hours ago", or that nothing came in the last seven days; lines break only between the parts. */
+export function activityLine(bots: readonly CustomerBot[], now = Date.now()): string {
+  const sum = (key: "answers" | "failures" | "waiting") => bots.reduce((total, bot) => total + bot[key], 0);
+  const last = Math.max(0, ...bots.map((bot) => bot.lastActivityAt ?? 0));
+  const answers = sum("answers"), failures = sum("failures"), waiting = sum("waiting");
+  return [
+    answers || failures ? t("customers.answered", { count: answers }) : t("customers.quiet"),
+    failures > 0 && t("customers.failed", { count: failures }),
+    waiting > 0 && t("customers.waiting", { count: waiting }),
+    last > 0 && localizedRelativeTime(last, activeLocale(), now),
+  ].flatMap((part) => part ? [part.replaceAll(" ", "\u00a0")] : []).join(" · ");
+}
+
+const FAILURES: Record<string, LocaleKey> = {
+  engine_auth: "customers.failure.auth", engine_missing: "customers.failure.missing", model_unknown: "customers.failure.model",
+  provider_limit: "customers.failure.limit", timeout: "customers.failure.timeout",
+};
+
+/** Why a chat failed: a RunFailure code of the SDK in words. */
+export const failureWords = (code: string): string => t(FAILURES[code] ?? "customers.failure.internal");
+
+/** What keeps a bot from answering its customer now, else what its last chat ran into. */
+export function botProblem(bot: CustomerBot): string | null {
+  if (bot.detached) return t("customers.bot.detached");
+  if (bot.blocked) return t(bot.blocked === "missing_journal" ? "customers.bot.noHistory" : "customers.bot.hold");
+  if (bot.unavailable) return t("customers.bot.unavailable");
+  return bot.lastFailure ? t("customers.bot.lastFailure", { reason: failureWords(bot.lastFailure) }) : null;
+}
+
+const REFUSALS: Record<string, LocaleKey> = {
+  customer_exists: "customers.error.exists", engine_cannot: "customers.error.engine", left_behind: "customers.error.leftBehind",
+  tenant_limit: "settings.licence.customersFull", tenant_licence_required: "settings.licence.customersFree",
+  no_such_customer: "customers.error.gone", recovery_required: "customers.error.hold", server_only: "customers.bot.detached",
+  reconcile_before_disable: "customers.error.running", customer_off: "customers.error.off", busy: "customers.error.busy",
+  spend_cap: "customers.failure.limit", rate_limited: "customers.error.rate", unavailable: "customers.bot.unavailable",
+  missing_journal: "customers.bot.noHistory", nothing_to_change: "customers.error.gone", own_page_required: "customers.locked.ownPage",
+  confirm_on_server: "customers.locked.confirm",
+};
+
+/** A refused change in plain words; the server's own when it gave a sentence and no code. */
+export function refusalWords(error: unknown): string {
+  const body = error instanceof ApiError ? error.body : undefined;
+  if (body?.error === "refused" && typeof body.words === "string") return body.words;
+  return refusalCodeWords(typeof body?.error === "string" ? body.error : "", { bot: typeof body?.bot === "string" ? body.bot : "" });
+}
+
+export function refusalCodeWords(code: string, params: { bot?: string } = {}): string {
+  return t(Object.hasOwn(REFUSALS, code) ? REFUSALS[code]! : "customers.error.other", { bot: params.bot ?? "" });
+}
+
+export interface ModelGroup { instanceId: string; name: string; models: { id: string; label: string }[] }
+
+/** The AIs a customer's bot can use here with their models, and the ones set up or almost set up that can't, with why. */
+export function customerModels(instances: readonly InstanceInfo[], engines: readonly string[]): { groups: ModelGroup[]; cannot: { name: string; why: string }[] } {
+  const groups: ModelGroup[] = [];
+  const cannot: { name: string; why: string }[] = [];
+  for (const instance of instances) {
+    const { instanceId, displayName: name } = instance;
+    const runs = instanceCanRun(instance);
+    const models = instance.models.options.filter((model) => !model.orgBlocked && !model.needsCliUpdate).map(({ id, label }) => ({ id, label }));
+    if (engines.includes(instanceId) && runs && models.length) groups.push({ instanceId, name, models });
+    else if (engines.includes(instanceId)) {
+      cannot.push({ name, why: instance.policy?.reason ?? t(instance.snapshot.state !== "available" ? "customers.model.notInstalled" : "customers.model.signedOut") });
+    } else if (runs) cannot.push({ name, why: t("customers.model.cannot") });
+  }
+  return { groups, cannot };
+}
+
+/** The keys as a file, in the format of `openmausbot platform --out`. */
+export function downloadKeys(keys: PlatformKeys): void {
+  const url = URL.createObjectURL(new Blob([platformKeysText(keys)], { type: "application/json" }));
+  Object.assign(document.createElement("a"), { href: url, download: `${keys.tenant}-${keys.botId}.json` }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}

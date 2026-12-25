@@ -57,6 +57,7 @@ it("shows nothing on a server that serves no tenants, and refuses a change there
   try {
     const admin = await s.browser();
     expect(await s.list(admin)).toEqual({ shown: false });
+    expect((await s.ask("GET", "/api/config", admin)).body).not.toHaveProperty("customers");
     expect(await s.add(admin, "north")).toMatchObject({ status: 404, body: { error: "not_used_here" } });
   } finally { await s.close(); }
 }, hostTimeout(120_000));
@@ -68,6 +69,8 @@ it("takes changes only from a browser signed in with a link made on the server",
     const { bot } = (await s.ask("POST", "/api/bots", s.shell, { name: "First" })).body;
     await s.ask("POST", `/api/bots/${bot.id}/bot-api`, s.shell, { enabled: true });
     expect((await s.ask("POST", `/api/bots/${bot.id}/bot-api/platform`, s.shell, { action: "enable", tenant: "first" })).status).toBe(200);
+    expect((await s.ask("GET", "/api/config", await s.browser())).body.customers).toBe(true);
+    expect((await s.ask("GET", "/api/config", await s.browser(s.shell, ["client"]))).body, "a member hears nothing of it").not.toHaveProperty("customers");
     const admin = await s.browser(), token = await s.script();
     const changes = [["POST", "/api/customers", { customer: "north", name: "Piper", modelSelection: { instanceId: "claude", model: "sonnet" } }],
       ["POST", "/api/customers/change", { action: "keys", customer: "first", botId: bot.id }],
@@ -93,7 +96,7 @@ it("takes changes only from a browser signed in with a link made on the server",
     const outside = { "x-forwarded-for": "203.0.113.9", "x-forwarded-host": new URL(s.url).host, "x-forwarded-proto": "http" };
     await refused(await s.browser({ ...token, ...outside }), "confirm_on_server");
     await refused(await s.browser({ ...admin, ...outside }), "confirm_on_server");
-    expect(await s.list(token)).toMatchObject({ shown: true, locked: "confirm_on_server", customers: [{ id: "first", bots: [{ state: "on" }] }] });
+    expect(await s.list(token)).toMatchObject({ shown: true, locked: "confirm_on_server", command: expect.stringMatching(/pair$/), customers: [{ id: "first", bots: [{ state: "on" }] }] });
     expect(await s.list(admin)).toMatchObject({ shown: true, locked: null });
     // The installation route still answers only on the server itself, whoever asks.
     expect(await s.ask("POST", `/api/bots/${bot.id}/bot-api/platform`, { ...admin, ...outside }, { action: "rotate", tenant: "first" })).toMatchObject({ status: 403, body: { error: "admin_origin_required" } });

@@ -58,6 +58,8 @@ export interface CustomersRouteDeps {
   engines(): string[];
   /** This server's own routes: the SDK's provisioning calls them here. */
   routes(): readonly RouteHandler[];
+  /** The command that makes a sign-in link on this server's own machine; undefined where it takes none from there. */
+  signInCommand(): string | undefined;
   ownAddress(url: string): boolean;
   now?: () => number;
 }
@@ -81,8 +83,9 @@ export function createCustomersRoutes(deps: CustomersRouteDeps): RouteHandler {
     }
     const refusal = appChangeRefusal(ctx.req, ctx.auth, { ownAddress: deps.ownAddress, reading: true });
     const { limit, licensed } = tenantAllowance(now());
+    const command = refusal === "confirm_on_server" || refusal === "forbidden" ? deps.signInCommand() : undefined;
     return {
-      shown: true, locked: refusal === "forbidden" ? "confirm_on_server" : refusal, ...(refusal === "admin_origin_required" ? { adminOrigin: process.env.OMB_PLATFORM_ADMIN_ORIGIN?.trim() } : {}), limit, licensed, used: tenantsInUse() ?? customers.size,
+      shown: true, locked: refusal === "forbidden" ? "confirm_on_server" : refusal, ...(refusal === "admin_origin_required" ? { adminOrigin: process.env.OMB_PLATFORM_ADMIN_ORIGIN?.trim() } : {}), ...(command ? { command } : {}), limit, licensed, used: tenantsInUse() ?? customers.size,
       customers: [...customers.values()].sort((a, b) => a.id === null ? 1 : b.id === null ? -1 : a.id.localeCompare(b.id)),
       engines: deps.engines(), ...(backupAt === undefined ? {} : { backupAt }),
     };
