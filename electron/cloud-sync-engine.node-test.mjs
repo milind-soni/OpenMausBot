@@ -232,14 +232,33 @@ test("shared: files gone on both sides, and files the person keeps on My Cloud, 
   assert.equal(s.cloud.get("f1", "f20.txt"), "file 20");
 });
 
-test("shared: each uploaded file is still recorded on its own, as soon as it is sent", async (t) => {
-  const s = setup(t);
+test("shared: each file sent on its own is recorded on its own, as soon as it is sent", async (t) => {
+  const s = setup(t, { together: false });
   for (let n = 0; n < 6; n++) s.write(`f${n}.txt`, `file ${n}`);
   const setBase = s.state.setBase;
   const recorded = [];
   s.state.setBase = (folder, path, row) => { setBase(folder, path, row); recorded.push([path, s.state.base("f1").size]); };
   await s.share();
   assert.deepEqual(recorded.map(([, size]) => size), [1, 2, 3, 4, 5, 6]);
+});
+
+test("shared: files sent together are recorded in one commit, and one the pass stops at leaves the landed ones recorded", async (t) => {
+  const s = setup(t);
+  for (let n = 0; n < 60; n++) s.write(`f${n}.txt`, `file ${n}`);
+  const before = commitCount(join(s.dir, "state.db"));
+  assert.equal((await s.share()).done, 60);
+  assert.equal(commitCount(join(s.dir, "state.db")) - before, 1);
+
+  for (let n = 0; n < 3; n++) s.write(`f${n}.txt`, `file ${n} again`, AT + 1_000);
+  const { uploadTogether } = s.cloud.client;
+  s.cloud.client.uploadTogether = async (folderId, uploads) => {
+    const answers = await uploadTogether(folderId, uploads.slice(0, 2));
+    s.cloud.client.upload = async () => { throw new TypeError("fetch failed"); };
+    return [...answers, null];
+  };
+  await assert.rejects(s.share(), /fetch failed/);
+  const recorded = s.state.base("f1");
+  assert.deepEqual([0, 1, 2].map((n) => recorded.get(`f${n}.txt`).mtimeMs), [AT + 1_000, AT + 1_000, AT]);
 });
 
 const KILLED_WHILE_RECORDING = `

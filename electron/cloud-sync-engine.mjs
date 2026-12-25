@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { RESERVE_BYTES, clashPath, foldKey, neverFromCloud, validWirePath, windowsProblem } from "./cloud-sync-rules.mjs";
-import { planOutputs, planShare } from "./cloud-sync-plan.mjs";
+import { groupUploads, planOutputs, planShare } from "./cloud-sync-plan.mjs";
 import { caseInsensitive, scanPc, sha256File } from "./cloud-sync-scan.mjs";
 import { SyncAuthError } from "./cloud-sync-client.mjs";
 import { CloudAsleepError } from "./cloud-power.mjs";
@@ -40,16 +40,18 @@ async function inPool(items, size, work) {
 
 /** Each action once; a failure is this file's (three in a row show as the folder's problem), unless it stops the pass. */
 async function carryOut(ctx, actions, work) {
-  await inPool(actions, CONCURRENCY, async (action) => {
-    try {
-      await work(action);
-      ctx.state.cleared(ctx.folder.id, action.path);
-    } catch (error) {
-      if (passStopper(error)) throw error;
-      const message = String(error?.message ?? error);
-      if (ctx.state.failed(ctx.folder.id, action.path, message) >= 3) ctx.result.problem ??= `${action.path}: ${message}`;
-    }
-  });
+  await inPool(actions, CONCURRENCY, (action) => carryOne(ctx, action, work));
+}
+
+async function carryOne(ctx, action, work) {
+  try {
+    await work(action);
+    ctx.state.cleared(ctx.folder.id, action.path);
+  } catch (error) {
+    if (passStopper(error)) throw error;
+    const message = String(error?.message ?? error);
+    if (ctx.state.failed(ctx.folder.id, action.path, message) >= 3) ctx.result.problem ??= `${action.path}: ${message}`;
+  }
 }
 
 /**
@@ -70,11 +72,20 @@ export async function shareFolder({ client, state, folder, local, now = Date.now
   result.done = result.files - plan.uploads.length;
   state.recordBase(folder.id, plan.records, plan.forgets);
   // Smallest first, so one file that does not fit cannot hold the small ones back.
-  await carryOut(ctx, plan.uploads.sort((a, b) => a.size - b.size), async (action) => {
-    const sent = await send(ctx, action);
-    if (sent === "full") { result.waitingBytes += action.size; return; }
-    state.setBase(folder.id, action.path, action);
-    result.done++;
+  await inPool(groupUploads(plan.uploads.sort((a, b) => a.size - b.size), client.roomTogether()), CONCURRENCY, async ({ together, uploads }) => {
+    const answers = together ? await client.uploadTogether(folder.id, uploads) : [];
+    const landed = [];
+    try {
+      for (const [index, upload] of uploads.entries()) {
+        await carryOne(ctx, upload, async (action) => {
+          const sent = await send(ctx, action, answers[index]);
+          if (sent === "full") { result.waitingBytes += action.size; return; }
+          if (answers[index]) landed.push(action);
+          else state.setBase(folder.id, action.path, action);
+          result.done++;
+        });
+      }
+    } finally { state.recordBase(folder.id, landed); }
   });
   if (plan.deletes.length) {
     if (plan.ask && approveDeletes == null) result.pendingDeletes = plan.deletes.length;
@@ -89,13 +100,14 @@ export async function shareFolder({ client, state, folder, local, now = Date.now
 }
 
 /** This computer's version wins: a change a bot made on My Cloud since the listing is replaced too (its copy goes to the trash there). */
-async function send(ctx, action, again = true) {
-  const sent = await ctx.client.upload({ folderId: ctx.folder.id, path: action.path, file: action.file, size: action.size, sha256: action.sha256, baseSha256: action.baseSha256 });
+async function send(ctx, action, answer = null, again = true) {
+  const sent = answer ?? await ctx.client.upload({ folderId: ctx.folder.id, path: action.path, file: action.file, size: action.size, sha256: action.sha256, baseSha256: action.baseSha256 });
+  if (sent.error) throw sent.error;
   if (sent.ok) return "ok";
   if (sent.full) return "full";
   if (sent.conflict) {
     if (sent.current?.sha256 === action.sha256) return "ok";
-    if (again) return send(ctx, { ...action, baseSha256: sent.current?.sha256 ?? null }, false);
+    if (again) return send(ctx, { ...action, baseSha256: sent.current?.sha256 ?? null }, null, false);
     throw new Error("It kept changing on My Cloud; it will be sent again.");
   }
   throw new Error("My Cloud gave an answer this app does not understand.");
