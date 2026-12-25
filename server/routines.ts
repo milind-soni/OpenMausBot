@@ -43,7 +43,7 @@ import { checkHold, CHECK_BOOT_HOLD_MS, codeFirst, recordCheckRun, type CheckHol
 import type { RoutineScriptInput } from "./routine-script.ts";
 import type { RoutineCheckResult, RoutineChecks } from "./routine-check-types.ts";
 import { lastTick, scriptLostRun, scriptIdentity, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts"; import { assertArgsRun, clearScriptArgs, heldArgsRoutines, holdArgsRun, spentScriptArgs, startScriptArgs, type ScriptArgsFields } from "./routine-run-args.ts";
-import { routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
+import { deletedGroupReceipt, receiptOwners, routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
 import { allocateRun, applyResultsInput, clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
 
 export type { RoutineContextAttachment, RoutineIntervalWindow, RoutineRunStatus, RoutineRunTrigger };
@@ -429,12 +429,7 @@ export class RoutineManager {
   }
 
   routineRequestReceiptOwners(): RoutineRequestOwner[] {
-    return this.routineRequestReceipts.map(({ requestId, messageId, botId, threadId }) => ({
-      requestId,
-      messageId,
-      botId,
-      threadId,
-    }));
+    return receiptOwners(this.routineRequestReceipts);
   }
 
   /** Unsettled receipts are never count-evicted: an open card keeps its exactly-once recovery for its whole life. */
@@ -505,14 +500,16 @@ export class RoutineManager {
   }
 
   restoreDeletedRoutine(input: RoutineInput, groupRequestId?: string): Routine {
-    const receipt = groupRequestId ? this.routineRequestReceipt(groupRequestId) : null;
-    if (groupRequestId && (receipt?.action !== "delete" || receipt.previousBotIds?.[0] !== input.botId)) {
-      throw new Error("Missing deleted group receipt");
+    const receipt = groupRequestId ? deletedGroupReceipt(this.routineRequestReceipts, groupRequestId, input.botId) : undefined;
+    if (receipt?.restoredId) {
+      const restored = this.routines.find((item) => item.id === receipt.restoredId && item.botId === input.botId);
+      if (!restored) throw new Error("The restored schedule is no longer available");
+      return this.routineWithHealth(restored);
     }
-    return this.createRoutine(input, undefined, receipt?.previousSourceThreadId);
+    return this.createRoutine(input, undefined, receipt);
   }
 
-  private createRoutine(input: RoutineInput, request?: RoutineRequestCommitFor<"create">, restoredSource?: string): Routine {
+  private createRoutine(input: RoutineInput, request?: RoutineRequestCommitFor<"create">, restore?: RoutineRequestReceipt): Routine {
     this.assertWritable();
     if (request) {
       const receipt = this.matchingRoutineRequestReceipt(request);
@@ -533,9 +530,9 @@ export class RoutineManager {
     const routine: Routine = {
       id: randomUUID(),
       ...clean,
-      ...(request || restoredSource ? { useLentComputer: undefined } : {}),
+      ...(request || restore?.previousSourceThreadId ? { useLentComputer: undefined } : {}),
       // Only a confirmed chat card or its private Undo receipt can supply a transcript.
-      sourceThreadId: request?.threadId ?? restoredSource,
+      sourceThreadId: request?.threadId ?? restore?.previousSourceThreadId,
       nextRunAt,
       createdAt: at,
       updatedAt: at,
@@ -543,6 +540,7 @@ export class RoutineManager {
     const discardResults = applyResultsInput(this.options, routine, input.resultsThreadId);
     this.commitMutation(() => {
       this.routines.unshift(routine);
+      if (restore) restore.restoredId = routine.id;
       if (request) this.rememberRoutineRequest(request, routine.id, at);
     }, discardResults);
     this.emitRoutine(routine);

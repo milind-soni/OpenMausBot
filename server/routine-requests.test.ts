@@ -1936,6 +1936,30 @@ describe("cross-bot routine targeting", () => {
     expect(routines.listRoutines()[0]?.enabled).toBe(false);
   });
 
+  it.each(["throw", "null"])("settles the same group restoration after Undo card write returns %s and restart", async (failure) => {
+    const { routines, store, service, reload } = targetedHarness(() => null);
+    const group = routines.create({
+      botId: "bot-a", botIds: ["bot-a", "bot-b"], name: "Group digest", prompt: "Summarize operations.",
+      schedule: { type: "daily", time: "09:00", weekdays: [1] },
+    });
+    const chat = { botId: "bot-a", threadId: "thread-a" };
+    const { requestId } = await service.submit({ ...chat, proposal: { action: "delete", routineId: group.id } });
+    const patch = vi.spyOn(store, "patchMessage");
+    if (failure === "throw") {
+      patch.mockImplementationOnce(() => { throw new Error("card write failed"); });
+      expect(() => service.undo({ ...chat, requestId })).toThrow("card write failed");
+    } else {
+      patch.mockReturnValueOnce(null);
+      expect(service.undo({ ...chat, requestId })).toMatchObject({ state: "undone" });
+    }
+    const restoredId = routines.listRoutines()[0]!.id;
+    const restarted = reload();
+    const resumed = new RoutineRequestService({ store, routines: restarted, validateTarget: () => null });
+    expect(resumed.undo({ ...chat, requestId })).toMatchObject({ state: "undone", restoredId });
+    expect(reload().listRoutines().map((routine) => routine.id)).toEqual([restoredId]);
+    expect(restarted.routineRequestReceipt(requestId)).toBeNull();
+  });
+
   it("rechecks deleted members and restores the exact group without exposing IDs on the card", async () => {
     let allowed = true;
     const { routines, store, service, reload } = targetedHarness(() => allowed ? null : "Access revoked");
