@@ -323,6 +323,17 @@ describe("an OpenAI-compatible provider that refuses large requests", () => {
     expect(logged[0]).not.toMatch(/earlier \d|Summarize|Fixture system/);
   });
 
+  it.each([{ name: "llama.cpp", body: LLAMA_CPP }, { name: "vLLM", body: VLLM_WINDOW }])("does not resend once part of the reply streamed ($name)", async ({ body }) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const answer = JSON.stringify({ choices: [{ index: 0, delta: { content: "Half an answer" } }] });
+    const event = JSON.stringify((JSON.parse(body) as { error: unknown }).error);
+    const f = await provider(above(40_000, { status: 200, body: `data: ${answer}\n\nerror: ${event}\n\ndata: [DONE]\n\n` }));
+    expect(await f.run({ transcript: transcript(20, 3_000) })).toMatchObject({ ok: false });
+    expect(f.requests).toHaveLength(1);
+    expect(f.retries()).toEqual([]);
+    expect(f.errors()).toEqual([requestTooLargeMessage("Fixture Flash")]);
+  });
+
   const tokens = (bytes: number) => Math.ceil(bytes / 4);
   /** llama.cpp b7200 on answers HTTP 400; b6500 streamed HTTP 200 with an SSE `error:` event holding the bare error, then [DONE]. */
   const llamaCpp = (window: (firstTokens: number) => number, count: (bytes: number, messages: Array<{ role: string; content: unknown }>) => number = tokens,
