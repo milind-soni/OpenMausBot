@@ -205,6 +205,7 @@ describe("the model of a bot in a chat others started", () => {
     await page("model", shared("edit"));
     expect(q("[data-bot-page-view]")!.textContent).not.toContain("In this conversation");
     await click(button("Model: Sonnet"));
+    expect(document.querySelector('[role="dialog"][aria-label="Model"]')!.textContent).not.toMatch(/main AI|Manage AI accounts/);
     await click([...document.querySelectorAll('[role^="menuitem"], [role="option"]')].find((each) => each.textContent?.includes("Opus")) ?? button("Opus"));
     expect(sent("setModel")).toEqual([{ type: "setModel", botId: "triage", selection: OPUS }]);
   });
