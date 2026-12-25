@@ -32,16 +32,17 @@ export function listPriceFor(model: string, at: Date = new Date()): ModelPrice |
 
 export type CostSource = "reported" | "estimated";
 
-/** In US dollars, as every cost, cap and limit is: a sell price in another currency never stands in for a list price. */
+/** In US dollars, as every cost, cap and limit is. A sell price is what the operator charges, so it stands in only for a
+ * model without a list price, and only in US dollars. */
 export function estimatePriceFor(turn: Pick<PricedTurn, "driverKind" | "model">, sell: SellPrices | null, at: Date = new Date()): ModelPrice | null {
   const operatorPrices = sell?.currency === "USD" ? sell.prices : null;
   // A Codex Fast row (`gpt-5.5+priority`) costs what its base model costs; the usage row keeps the full id.
   const model = turn.driverKind === "codex" ? codexTierOf(turn.model)?.model ?? turn.model
     : turn.driverKind === "antigravityAgent" ? antigravityRateModel(turn.model)
     : turn.driverKind === "deepseekAgent" ? deepseekRateModel(turn.model) : turn.model;
-  return operatorPrices?.[`${turn.driverKind}/${turn.model}`] ?? operatorPrices?.[turn.model] ??
-    operatorPrices?.[`${turn.driverKind}/${model}`] ?? operatorPrices?.[model] ??
-    listPriceFor(model, at) ?? operatorPrices?.default ?? null;
+  return listPriceFor(model, at) ??
+    operatorPrices?.[`${turn.driverKind}/${turn.model}`] ?? operatorPrices?.[turn.model] ??
+    operatorPrices?.[`${turn.driverKind}/${model}`] ?? operatorPrices?.[model] ?? operatorPrices?.default ?? null;
 }
 
 export function ledgerCost(

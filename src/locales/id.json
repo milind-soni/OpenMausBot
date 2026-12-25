@@ -5163,7 +5163,7 @@
   "usage.prices.modelPlaceholder": "id model, driver/model, atau default",
   "usage.prices.add": "Tambah model",
   "usage.prices.remove": "Hapus harga ini",
-  "usage.prices.hint": "Baris bernama default menetapkan harga untuk model apa pun yang tidak tercantum. Input cache memakai tarif input jika dikosongkan. Untuk penyedia yang tidak melaporkan biaya, harga yang ditetapkan di sini untuk suatu model juga menggantikan harga daftar dalam perkiraan biaya dan batas pengeluarannya.",
+  "usage.prices.hint": "Baris bernama default menetapkan harga untuk model apa pun yang tidak tercantum. Input cache memakai tarif input jika dikosongkan. Untuk penyedia yang tidak melaporkan biaya, biaya diperkirakan dari harga daftar; hanya model tanpa harga daftar yang memakai harga yang ditetapkan di sini, juga untuk batas pengeluaran.",
   "usage.prices.otherCurrency": "Harga dalam {currency} tidak melakukannya: biaya dan batas pengeluaran memakai dolar AS. Model tanpa harga daftar kemudian tidak memiliki biaya yang diketahui, dan batas pengeluaran tidak menghitungnya.",
   "usage.prices.invalid": "Periksa angka untuk {model}: harga harus 0 atau lebih.",
   "usage.prices.currencyInvalid": "Mata uang harus berupa kode tiga huruf, seperti USD.",

@@ -1912,9 +1912,10 @@ own price page lists are priced; the same model through another provider
 With the `billing` entitlement, **Sell prices** takes your own price per
 million tokens by model id, `driver/model`, or `default`, and History and the
 CSV export gain a **billable** column next to the provider's cost. For an
-engine that reports no cost, a price you set for that exact model also
-replaces the list price in its estimate; `default` is used only for models
-the list does not know. Both are plain settings in `config.json` (`budgets`,
+engine that reports no cost, the cost stays the estimate from the vendor's
+list price, so you can compare what you pay with what you charge. Only for a
+model the list does not know does your price for it, or `default`, also count
+as the cost. Both are plain settings in `config.json` (`budgets`,
 `billing`) and through `PUT /api/config`. `billing.currency` is a three-letter
 code such as `INR`; without it, your prices are in US dollars.
 

@@ -90,15 +90,18 @@ describe("what the ledger books for a settled turn", () => {
     expect(ledgerCost({ driverKind: "openaiCompat", model: "x-ai/grok-4.7", input: 1_000_000, output: 1_000_000, costUsd: null }, null).costUsd).toBeCloseTo(1.6 + 4.8, 9);
   });
 
-  it("lets the operator's price for that model replace the list, and uses their default only for unlisted models", () => {
+  it("books the list price whatever the operator charges, and their price only for a model without one", () => {
     const operator = dollars({
-      "codex/gpt-5.5": { inputPerMillion: 1, outputPerMillion: 2 },
-      "grok-4.7": { inputPerMillion: 3, outputPerMillion: 3 },
+      "codex/gpt-5.5": { inputPerMillion: 15, outputPerMillion: 90 },
+      "codex/house-model": { inputPerMillion: 1, outputPerMillion: 2 },
+      "house-model": { inputPerMillion: 3, outputPerMillion: 3 },
       default: { inputPerMillion: 10, outputPerMillion: 10 },
     });
-    expect(ledgerCost({ ...codex, costUsd: null }, operator).costUsd).toBeCloseTo(1 * 1 + 0.1 * 2, 9);
-    expect(estimatePriceFor({ driverKind: "grok", model: "grok-4.7" }, operator)).toEqual({ inputPerMillion: 3, outputPerMillion: 3 });
-    expect(estimatePriceFor({ driverKind: "codex", model: "gpt-5.4" }, operator)?.inputPerMillion).toBe(2.5);
+    for (const model of ["gpt-5.5", "gpt-5.4"]) {
+      expect(ledgerCost({ ...codex, model, costUsd: null }, operator), model).toEqual(ledgerCost({ ...codex, model, costUsd: null }, null));
+    }
+    expect(ledgerCost({ ...codex, model: "house-model", costUsd: null }, operator).costUsd).toBeCloseTo(1 * 1 + 0.1 * 2, 9);
+    expect(estimatePriceFor({ driverKind: "grok", model: "house-model" }, operator)).toEqual({ inputPerMillion: 3, outputPerMillion: 3 });
     expect(ledgerCost({ driverKind: "acp", model: "fake-model", input: 1_000_000, output: 0, costUsd: null }, operator)).toEqual({ costUsd: 10, costSource: "estimated" });
   });
 
@@ -110,7 +113,7 @@ describe("what the ledger books for a settled turn", () => {
       expect(ledgerCost({ ...listed, model: "house-model" }, { prices, currency }), currency).toEqual({ costUsd: null });
       expect(ledgerCost({ ...listed, costUsd: 0.42 }, { prices, currency }), currency).toEqual({ costUsd: 0.42, costSource: "reported" });
     }
-    expect(ledgerCost(listed, dollars(prices)).costUsd).toBeCloseTo(702, 9);
+    expect(ledgerCost({ ...listed, model: "house-model" }, dollars(prices)).costUsd).toBeCloseTo(702, 9);
   });
 
   it("prices a Codex Fast or Ultrafast row as its base model", () => {
@@ -118,23 +121,23 @@ describe("what the ledger books for a settled turn", () => {
     const ultrafast = { ...codex, model: "gpt-5.5+ultrafast", costUsd: null };
     expect(ledgerCost(fast, null)).toEqual(ledgerCost({ ...codex, costUsd: null }, null));
     expect(ledgerCost(ultrafast, null)).toEqual(ledgerCost({ ...codex, costUsd: null }, null));
-    const operator = dollars({ "codex/gpt-5.5": { inputPerMillion: 1, outputPerMillion: 2 }, default: { inputPerMillion: 10, outputPerMillion: 10 } });
-    expect(ledgerCost(fast, operator).costUsd).toBeCloseTo(1 * 1 + 0.1 * 2, 9);
-    expect(ledgerCost(ultrafast, operator).costUsd).toBeCloseTo(1 * 1 + 0.1 * 2, 9);
-    expect(estimatePriceFor({ driverKind: "codex", model: "gpt-5.5+priority" }, dollars({ "codex/gpt-5.5+priority": { inputPerMillion: 7, outputPerMillion: 7 } }))?.inputPerMillion).toBe(7);
+    const spark = "gpt-5.3-codex-spark";
+    const operator = dollars({ [`codex/${spark}`]: { inputPerMillion: 1, outputPerMillion: 2 }, default: { inputPerMillion: 10, outputPerMillion: 10 } });
+    expect(ledgerCost({ ...fast, model: `${spark}+priority` }, operator).costUsd).toBeCloseTo(1 * 1 + 0.1 * 2, 9);
+    expect(ledgerCost({ ...ultrafast, model: `${spark}+ultrafast` }, operator).costUsd).toBeCloseTo(1 * 1 + 0.1 * 2, 9);
+    expect(estimatePriceFor({ driverKind: "codex", model: `${spark}+priority` }, dollars({ [`codex/${spark}+priority`]: { inputPerMillion: 7, outputPerMillion: 7 } }))?.inputPerMillion).toBe(7);
     expect(estimatePriceFor({ driverKind: "acp", model: "gpt-5.5+priority" }, null)).toBeNull();
     // A provider-qualified custom model keeps its `+`: it is not a Fast row, so another model's price must not apply.
     expect(estimatePriceFor({ driverKind: "codex", model: "local::foo+priority" }, dollars({ "codex/local::foo": { inputPerMillion: 9, outputPerMillion: 9 } }))).toBeNull();
   });
 
   it("prices an Antigravity id with a thinking level or an Orchestrator name as its base Gemini model", () => {
-    const operator = dollars({ "gemini-4-neon": { inputPerMillion: 3, outputPerMillion: 15 }, "antigravityAgent/gemini-4-argon": { inputPerMillion: 2, outputPerMillion: 10 } });
     for (const model of ["gemini-4-neon", "gemini-4-neon-high", "gemini-pro-orchestrator-neon"]) {
-      expect(estimatePriceFor({ driverKind: "antigravityAgent", model }, operator), model).toEqual({ inputPerMillion: 3, outputPerMillion: 15 });
+      expect(estimatePriceFor({ driverKind: "antigravityAgent", model }, null), model).toEqual(listPriceFor("gemini-4-neon"));
     }
-    expect(estimatePriceFor({ driverKind: "antigravityAgent", model: "gemini-pro-orchestrator-g1-pro" }, operator)?.inputPerMillion).toBe(2);
+    expect(estimatePriceFor({ driverKind: "antigravityAgent", model: "gemini-pro-orchestrator-g1-pro" }, null)).toEqual(listPriceFor("gemini-4-argon"));
     expect(estimatePriceFor({ driverKind: "antigravityAgent", model: "gemini-3.8-flash-extra-low" }, null)).toEqual(listPriceFor("gemini-3.8-flash"));
-    expect(estimatePriceFor({ driverKind: "acp", model: "gemini-4-neon-high" }, operator)).toBeNull();
+    expect(estimatePriceFor({ driverKind: "acp", model: "gemini-4-neon-high" }, null)).toBeNull();
   });
 
   it("prices a dsh turn by the model its provider serves", () => {
