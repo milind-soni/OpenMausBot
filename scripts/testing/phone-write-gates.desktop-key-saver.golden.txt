@@ -1,4 +1,4 @@
-48793 bodies; each one not listed: null
+52265 bodies; each one not listed: null
 {"name":"anthropicApiKey","value":"k","options":{"everyClaudeBot":false}}	{"anthropic":{"key":"k","everyClaudeBot":false}}
 {"name":"openaiCompatApiKey","value":"k","options":{"url":"https://llm.example.test/v1"}}	{"openaiCompat":{"key":"k","url":"https://llm.example.test/v1"}}
 {"name":"openaiCompatApiKey","value":"k","options":{"url":"https://llm.example.test"}}	{"openaiCompat":{"key":"k","url":"https://llm.example.test"}}

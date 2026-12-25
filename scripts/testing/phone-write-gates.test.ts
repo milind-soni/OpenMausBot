@@ -29,7 +29,7 @@ const FIELDS = [
   "avatarUrl", "aboutMe", "name", "email",
   "offTheGrid", "usageData", "dailyCheckin", "offTheGridForcedBy",
   "skillBurger", "threadTabs", "suggestedReplies", "skillsLibrary", "promotions", "pointAndAsk", "phonePush", "continueAfterLimit",
-  "roomMemoryCapture", "skillAuthoring",
+  "roomMemoryCapture", "skillAuthoring", "eventLogRetentionDays", "eventLogMaxBytes", "maxConcurrentPerBot",
   "primary", "fallback", "provider", "maxPerTurn", "complexity", "dailyUsd", "voice", "playbackRate", "admins",
   "toString", "__proto__", "constructor", "Key", "key ",
 ];
@@ -49,6 +49,10 @@ const ENTRIES: unknown[] = [
   { key: "k", apiKey: "k" }, { key: "k", everyClaudeBot: false }, { key: "k", everyClaudeBot: "no" }, { everyClaudeBot: false },
   { key: "k", headers: { "x-a": "b" } }, { key: "k", provider: "fireworks" }, { apiKey: "k", providerKeys: { OPENAI_API_KEY: "x" } },
   { key: "k", enabled: true }, { enabled: true, key: "k" }, { enabled: true, url: HTTPS }, { enabled: true, bank: "b" }, { enabled: "yes" },
+  268435456, 268435455, 1099511627776, 1099511627777, 8589934592.5, "Office PC", ` ${"n".repeat(63)} `, "n".repeat(64),
+  { eventLogRetentionDays: 30, eventLogMaxBytes: 262144 }, { eventLogRetentionDays: 3651 }, { eventLogMaxBytes: 262143 }, { eventLogMaxBytes: 4294967297 },
+  { eventLogRetentionDays: null, eventLogMaxBytes: null }, { eventLogRetentionDays: 30, maxConcurrentPerBot: 2 },
+  { enabled: true, replaceMemory: true, bank: "shared" }, { bank: "perBot" }, { replaceMemory: "yes" },
   { avatarUrl: "a", aboutMe: "b" }, { avatarUrl: "a", name: "n" }, { aboutMe: "x", email: "someone@example.com" },
   { offTheGrid: true, usageData: false, dailyCheckin: true }, { offTheGrid: true, pointAndAsk: true },
   { skillBurger: true, threadTabs: false, suggestedReplies: true, skillsLibrary: true, promotions: false }, { threadTabs: true, offTheGrid: true },
@@ -74,6 +78,8 @@ const SHAPES: Body[] = [
   ...SEEDS.flatMap((first) => SEEDS.filter((second) => second[0] !== first[0]).map((second) => own([first, second]))),
   own([["privacy", { usageData: true }], ["features", { threadTabs: true }], ["profile", { aboutMe: "x" }]]),
   own([["imageGen", { maxPerTurn: 2 }], ["videoGen", { dailyUsd: 5 }], ["hindsight", { enabled: true }]]),
+  own([["threads", { eventLogRetentionDays: 30 }], ["attachmentsMaxBytes", null]]), own([["attachmentsMaxBytes", null], ["computerName", "PC"]]),
+  own([["hindsight", { bank: "shared" }], ["threads", { eventLogRetentionDays: 30 }]]), own([["computerName", "PC"], ["profile", { aboutMe: "x" }]]),
   own([["mistral", { key: "k" }], ["openai", { key: "k" }], ["minimax", { key: "k" }]]),
   own([["mistral", { key: "k" }], ["openai", { key: "k" }], ["hindsight", { key: "k" }]]),
 ];

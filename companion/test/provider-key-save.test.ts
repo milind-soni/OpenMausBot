@@ -170,6 +170,7 @@ describe("a Vault secret or password on the plain LAN listener", () => {
     ["PATCH", "/api/vault/secrets/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b"],
     ["POST", "/api/logins"],
     ["PATCH", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0"],
+    ["POST", "/api/vault/masked/words"],
   ];
 
   it("is refused outside an encrypted session and never reaches the harness", async () => {
@@ -182,6 +183,7 @@ describe("a Vault secret or password on the plain LAN listener", () => {
     expect(harness).toEqual([]);
     // Reading the list and deleting an item carry no value, so they still work on the plain listener.
     expect((await send("GET", "/api/vault", "")).status).toBe(200);
+    expect((await send("GET", "/api/vault/masked", "")).status).toBe(200);
     expect((await send("DELETE", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0", "")).status).toBe(200);
     closeE2E();
   });

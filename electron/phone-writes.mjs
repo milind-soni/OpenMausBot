@@ -12,10 +12,15 @@ const onlyNull = (value) => value === null;
 const any = () => true;
 const oneOf = (...choices) => (value) => choices.includes(value);
 /** A provider and model for an image slot, or null for none: never an address or a key. */
+/** null puts the desktop's default back; otherwise a whole number in the desktop schema's own bounds. */
+const wholeOrNull = (min, max) => (value) => value === null || (Number.isSafeInteger(value) && value >= min && value <= max);
+const MB = 1024 * 1024;
 const imageSlot = (value) => value === null || (isRecord(value) && Object.keys(value).every((field) => field === "provider" || field === "model"));
 
-/** The settings a paired phone may write with `PUT /api/config`, as `section: { field: check }`. One body stays inside
- * one `set`; a field outside its section's list refuses the whole body. */
+/** The settings a paired phone may write with `PUT /api/config`, as `section: { field: check }`, or `section: { check }`
+ * for a setting that is one value at the top of the config. One body stays inside one `set`; a field outside its
+ * section's list refuses the whole body. The numbers repeat the desktop schema's bounds (phone-writes.test.mjs holds
+ * them equal). */
 export const PHONE_CONFIG = Object.freeze({
   profile: { set: "profile", fields: { avatarUrl: text, aboutMe: text } },
   privacy: { set: "switches", fields: { offTheGrid: bool, usageData: bool, dailyCheckin: bool } },
@@ -23,7 +28,11 @@ export const PHONE_CONFIG = Object.freeze({
   // `provider` only as null, which puts Automatic back: a choice reaches only an address the computer already holds.
   imageGen: { set: "media", fields: { primary: imageSlot, fallback: imageSlot, provider: onlyNull, maxPerTurn: any, complexity: any } },
   videoGen: { set: "media", fields: { provider: any, model: any, maxPerTurn: any, dailyUsd: any } },
-  hindsight: { set: "hindsight", fields: { enabled: bool } },
+  hindsight: { set: "hindsight", fields: { enabled: bool, replaceMemory: bool, bank: oneOf("perBot", "shared") } },
+  // Conversation cleanup deletes only finished threads' event-log files, never threads or transcripts.
+  threads: { set: "data", fields: { eventLogRetentionDays: wholeOrNull(1, 3650), eventLogMaxBytes: wholeOrNull(MB / 4, 4096 * MB) } },
+  attachmentsMaxBytes: { set: "data", check: wholeOrNull(256 * MB, 1024 * 1024 * MB) },
+  computerName: { set: "computer", check: (value) => text(value) && value.trim().length <= 63 },
 });
 
 /** The API keys a paired phone may save, by config path. `credential`: the desktop's credential:set name for it.
@@ -112,8 +121,10 @@ export function isPhoneKeyPatch(body) {
 }
 
 function settingsPass(section, value) {
-  if (!Object.hasOwn(PHONE_CONFIG, section) || !isRecord(value)) return false;
-  const { fields } = PHONE_CONFIG[section];
+  if (!Object.hasOwn(PHONE_CONFIG, section)) return false;
+  const { fields, check } = PHONE_CONFIG[section];
+  if (check) return check(value);
+  if (!isRecord(value)) return false;
   const entries = Object.entries(value);
   return entries.length > 0 && entries.every(([field, given]) => Object.hasOwn(fields, field) && fields[field](given));
 }
@@ -153,7 +164,7 @@ export function phoneBotPatchViolation(body) {
 export function phoneWriteLists(desktopSave) {
   const refused = desktopSave ? "harness" : "desktop";
   return {
-    configPaths: Object.entries(PHONE_CONFIG).flatMap(([section, { fields }]) => Object.keys(fields).map((field) => `${section}.${field}`)),
+    configPaths: Object.entries(PHONE_CONFIG).flatMap(([section, { fields }]) => (fields ? Object.keys(fields).map((field) => `${section}.${field}`) : [section])),
     keyKinds: Object.entries(PHONE_KEYS).filter(([, row]) => row.only !== refused).map(([path]) => path),
     botFields: [...PHONE_BOT_FIELD_NAMES],
   };
