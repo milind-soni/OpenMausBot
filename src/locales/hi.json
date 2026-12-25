@@ -3679,7 +3679,7 @@
   "settings.search.otherPlaces": "आपकी दूसरी जगहों पर",
   "settings.search.showHelper": "साइडबार में सहायक दिखाएँ",
   "settings.search.talk": "बोलने का शॉर्टकट",
-  "settings.search.wakeAutomations": "तय ऑटोमेशन के लिए इस कंप्यूटर को जगाए रखें",
+  "settings.search.wakeAutomations": "जब बॉट काम कर रहे हों और तय ऑटोमेशन के लिए इस कंप्यूटर को जगाए रखें",
   "settings.vault.intro": "पासवर्ड और लॉगिन जिन्हें आपके बॉट इस्तेमाल कर सकते हैं।",
   "sidebar.menu.helpShort": "मदद",
   "sidebar.menu.phoneDevices.notSetUp": "{place} पर सेट नहीं है",
