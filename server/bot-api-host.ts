@@ -74,7 +74,7 @@ export interface BotApiTurnOptions {
 }
 
 export interface BotApiHostDeps {
-  store: Pick<Store, "bot" | "taskByThread" | "createTask" | "patchTask" | "appendMessage" | "messagesFor" | "onChange" | "branchMessage" | "activeLeaf" | "setActiveLeaf" | "activePath">;
+  store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "createTask" | "patchTask" | "appendMessage" | "messagesFor" | "onChange" | "branchMessage" | "activeLeaf" | "setActiveLeaf" | "activePath">;
   startTurn(botId: string, text: string, opts: BotApiTurnOptions): Promise<unknown>;
   threadBusy(botId: string, threadId: string): boolean;
   awaitingTeammates?(threadId: string): boolean;
@@ -423,7 +423,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (!lines.some(line => line.id === messageId && line.via === "api" && line.role === "user")) return { status: "failed" };
     const segment = replySegment(lines, messageId);
     if (pendingCard(segment)) return { status: "operator_required" };
-    if (deps.threadBusy(botId, thread) && lines.findLast(line => line.role === "user")?.id === messageId) return { status: "running" };
+    if (working(botId, thread) && lines.findLast(line => line.role === "user")?.id === messageId) return { status: "running" };
     const reply = replyText(segment);
     return reply ? { status: "completed", reply } : { status: "failed", failure: runFailure(segment) };
   }
@@ -461,9 +461,16 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       await deps.stopPlatformTurn(botId, thread);
     },
   });
+  function conversationChanged(botId: string | undefined, threadId: string) {
+    if (botId && deps.store.taskByThread(botId, threadId)?.botApiPlatform) platform.conversationChanged(botId, threadId);
+  }
   deps.store.onChange(change => {
-    if (change.type !== "bot.deleted") return;
-    try { manager.removeForBot(change.botId); } finally { platform.forget(change.botId); }
+    if (change.type === "bot.deleted") {
+      try { manager.removeForBot(change.botId); } finally { platform.forget(change.botId); }
+    } else if (change.type === "bot" && change.threadId) conversationChanged(change.botId, change.threadId);
+    else if ((change.type === "message" || change.type === "message.patch") && change.message.card) {
+      conversationChanged(deps.store.botByThread(change.threadId)?.id, change.threadId);
+    }
   });
 
   registerTenantSources({ held: platform.tenants });
@@ -726,5 +733,13 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
   };
 
-  return { manager, door, routes, installation, overview: platform.overview, sendTest, retry, working, rememberReply, close: platform.close };
+  return {
+    manager, door, routes, installation, overview: platform.overview, sendTest, retry, working,
+    /** What the coordinator still has to do in this conversation changed, or is done. */
+    workChanged(botId: string, threadId: string) {
+      rememberReply(botId, threadId);
+      conversationChanged(botId, threadId);
+    },
+    close: platform.close,
+  };
 }

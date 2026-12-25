@@ -42,6 +42,7 @@ async function heldAi() {
 }
 
 let ai: Awaited<ReturnType<typeof heldAi>>, server: RestartableServer, admin: ReturnType<typeof createAdminClient>;
+const soon = (news: Promise<unknown>, ms: number) => Promise.race([news, new Promise(resolve => setTimeout(resolve, ms, "nothing yet"))]);
 
 async function api(method: string, path: string, body?: object) {
   const response = await fetch(server.url + path, { method, headers: { origin: server.url, "content-type": "application/json", "x-openmausbot-desktop-owner": owner }, body: body && JSON.stringify(body) });
@@ -131,7 +132,6 @@ it("lets twelve messages wait for three places, and more once the bot has shown 
 it("tells every page of a user at once when their answer ends, also where another bot gave it, and leaves other pages waiting", async () => {
   const hall = await bot("hall"), store = await bot("store");
   await store.client.setSenders([hall.installation]);
-  const soon = (pages: Promise<unknown>, ms: number) => Promise.race([pages, new Promise(resolve => setTimeout(resolve, ms, "nothing yet"))]);
   /** Answers the only question the AI has, with two pages of Ann open at the bot she asked, and two pages it has nothing for. */
   const told = async (run: Run) => {
     expect(run.status).toBe("running");
@@ -268,6 +268,28 @@ it("keeps a backend's watch and a worker going when the server restarts", async 
   stop.abort();
   expect(await working).toBeUndefined();
   expect(await watching).toMatchObject({ name: "AbortError" });
+}, hostTimeout(90_000));
+
+it("goes on with an answer that a restart cut off: its run stays running, and its page hears at once when it ends", async () => {
+  const quay = await bot("quay");
+  const run = await quay.send("Ann"), dropped = await quay.send("Bob");
+  await expect.poll(() => ai.waiting(), patient).toBe(2);
+  await server.stop();
+  await expect.poll(() => ai.waiting(), patient).toBe(0);
+  await server.start();
+  expect(await quay.client.cancel(dropped.id)).toMatchObject({ status: "cancelled" });
+  const read = new Set<string>();
+  await expect.poll(async () => {
+    read.add((await quay.client.get(run.id)).status);
+    return ai.waiting();
+  }, { ...patient, interval: 10 }).toBe(1);
+  expect([...read]).toEqual(["running"]);
+  const page = await quay.page("Ann");
+  ai.answer();
+  expect(await soon(page.told, 10_000)).toEqual(["completed"]);
+  expect(await quay.client.get(run.id)).toMatchObject({ reply: "Hello" });
+  expect(ai.waiting()).toBe(0);
+  expect((await quay.client.get(dropped.id)).status).toBe("cancelled");
 }, hostTimeout(90_000));
 
 it("says after a restart that a waiting message never started, and never sends it to the AI", async () => {
