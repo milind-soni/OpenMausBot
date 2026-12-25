@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Check, ChevronRight, ChevronsUpDown } from "lucide-react";
 
 import { cn } from "@/lib/cn";
+import { failureWords } from "@/lib/team-apps";
 import { choiceItem } from "../bot-access/ShareControls";
 import { Switch } from "../SettingsPrimitives";
 import { SidebarPopoverMenu } from "../SidebarPopoverMenu";
@@ -84,12 +85,12 @@ export function SwitchRow({ checked, onChange, name, disabled, more, ...words }:
 
 export interface Choice<T extends string> { value: T; label: string; line?: string; disabled?: boolean }
 
-/** A few choices, each a row, the chosen one with a check. `again` lets that one be pressed too, for a choice that has not reached everything yet. */
+/** A few choices, each a button that saves at once, the chosen one with a check. `again` lets that one be pressed too, for a choice that has not reached everything yet. */
 export function ChoiceRows<T extends string>({ name, value, choices, onChoose, again = false, ...rest }: { name: string; value: T; choices: readonly Choice<T>[]; onChoose: (value: T) => void; again?: boolean; "data-bot-choices"?: string }) {
   return (
-    <div role="radiogroup" aria-label={name} {...rest}>
+    <div role="group" aria-label={name} {...rest}>
       {choices.map((choice) => (
-        <button key={choice.value} type="button" role="radio" aria-checked={choice.value === value} disabled={choice.disabled && choice.value !== value} data-bot-choice={choice.value}
+        <button key={choice.value} type="button" aria-pressed={choice.value === value} disabled={choice.disabled && choice.value !== value} data-bot-choice={choice.value}
           onClick={() => { if ((again || choice.value !== value) && !choice.disabled) onChoose(choice.value); }} className={COLUMN_ROW}>
           <RowWords label={choice.label} line={choice.line} whole />
           {choice.value === value && <Check size={16} aria-hidden="true" className="shrink-0" />}
@@ -119,5 +120,5 @@ export function RowGroup({ label, children, ...rest }: { label: string; children
 }
 
 export function RowNote({ children, wrong = false }: { children: ReactNode; wrong?: boolean }) {
-  return <p role={wrong ? "alert" : undefined} className={cn("px-[9px] text-pretty text-[13px] leading-5", wrong ? "text-danger" : "text-ink-secondary")}>{children}</p>;
+  return <p role={wrong ? "alert" : undefined} className={cn("px-[9px] text-pretty text-[13px] leading-5", wrong ? "text-danger" : "text-ink-secondary")}>{wrong && typeof children === "string" ? failureWords(children) : children}</p>;
 }

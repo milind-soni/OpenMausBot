@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronLeft, X } from "lucide-react";
 
 import { useBackLayer } from "@/hooks/use-back-layer";
 import { t } from "@/lib/i18n";
 import type { Bot, BotSettingsSection } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
 import { useTeamPeople } from "@/state/team-people";
 import { usePanelLink } from "../bot-panel/panel-link";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
@@ -15,6 +16,12 @@ import { BotPanelPage } from "./BotPanelPages";
 import { ROUND_BUTTON } from "./look";
 import { TeamHeader } from "./TeamHeader";
 
+/** The settings close with their bot, whoever deleted it: else those of the bot chosen next open in their place. */
+function useCloseWithBot(id: string, close: () => void) {
+  const store = useStoreRef();
+  useLayoutEffect(() => () => { if (!store.state().bots.some((bot) => bot.id === id)) close(); }, [store, id, close]);
+}
+
 export function TeamBotPanel({ bot, derived, linkedSection: section, onClose }: {
   bot: Bot;
   derived: ReturnType<typeof useBotSettingsDerived>;
@@ -22,6 +29,7 @@ export function TeamBotPanel({ bot, derived, linkedSection: section, onClose }: 
   onClose: () => void;
 }) {
   const team = useTeamPeople();
+  useCloseWithBot(bot.id, onClose);
   const reach = botReach(bot, team?.admin ?? null);
   const connected = useConnected(bot, reach.level === "edit"), model = useModelOf(bot, reach);
   const link = usePanelLink();

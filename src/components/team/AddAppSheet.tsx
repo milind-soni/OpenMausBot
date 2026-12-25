@@ -74,7 +74,7 @@ export function AddAppSheet({ admin, taken, held, shared = false, onApp, onServe
         <input ref={field} value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t(admin ? "teamApps.add.search" : "teamApps.add.searchOwn")}
           placeholder={t(admin ? "teamApps.add.search" : "teamApps.add.searchOwn")} autoComplete="off" spellCheck={false} className={cn(FIELD, "ps-[34px]")} />
       </div>
-      <div className="-mx-[9px] mt-3 h-[min(324px,44vh)] overflow-y-auto overscroll-contain">
+      <div className="mt-3 h-[min(351px,44vh)] overflow-y-auto overscroll-contain">
         {server && <p className="px-[9px] pt-2 text-[14px] leading-5 text-ink-tertiary">{t("teamApps.add.found", { host: new URL(server.url).host })}</p>}
         {note && <p role="status" className="text-pretty px-[9px] pt-2 text-[14px] leading-5 text-ink-tertiary">{note}</p>}
         {shown.map((card) => (

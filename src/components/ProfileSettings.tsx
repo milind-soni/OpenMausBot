@@ -201,7 +201,7 @@ export function ProfileFields({ personal = false }: { personal?: boolean }) {
     <div className="flex flex-col gap-4">
       <ProfilePhoto initials={profileInitials({ name, email })} />
       <SettingsField label={t("settings.profile.name")}>
-        <input id="profile-name" aria-label={t("settings.profile.name")} value={name} onChange={(e) => setName(member ? [...e.target.value].slice(0, MEMBER_NAME_MAX).join("") : e.target.value)} onBlur={save} placeholder={t("settings.profile.name")} className={SETTINGS_INPUT} />
+        <input id="profile-name" aria-label={t("settings.profile.name")} value={name} onChange={(e) => setName(member ? [...e.target.value].slice(0, MEMBER_NAME_MAX).join("") : e.target.value)} onBlur={save} placeholder={t("settings.profile.name")} className={`${SETTINGS_INPUT} touch:text-[16px]`} />
         {failed && <div role="alert" className="text-[12px] text-danger">{t("settings.profile.displayNameError")}</div>}
       </SettingsField>
       {!personal && <SettingsField label={t("phone.signIn.email")}>

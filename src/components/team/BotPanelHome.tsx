@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Pencil } from "lucide-react";
 
+import { useBackLayer } from "@/hooks/use-back-layer";
 import { t } from "@/lib/i18n";
 import { mcpServersForBot, useMcpServers } from "@/lib/mcp-servers";
 import type { Bot } from "@/state/store";
@@ -14,6 +14,7 @@ import { useMemoryDoc } from "../bot-panel/use-memory-doc";
 import { useBotApps } from "../bot-settings/useBotApps";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
 import { approvalWords } from "./BotApprovals";
+import { FaceToEdit } from "./BotFace";
 import { useMadeByBot } from "./BotFiles";
 import { useModelName, useModelOf } from "./BotModel";
 import { homeRows, type BotPage, type BotReach } from "./BotPages";
@@ -89,16 +90,15 @@ function Hero({ bot, derived, reach }: BotPageContext) {
   const field = !bot.description.trim() && bot.title.trim() ? "title" : "description";
   const line = bot[field].trim();
   const close = () => { setLooks(false); face.current?.focus(); };
-  const avatar = <BotAvatar bot={bot} size={72} state={derived.activeState} label="" />;
+  useBackLayer(looks ? 1 : 0, close);
   return (
     <div data-bot-hero="" className="relative flex flex-col items-center px-2 text-center">
       {edits ? (
         <button ref={face} type="button" data-bot-face="" aria-label={t("botPanel.avatar.edit")} aria-haspopup="dialog" aria-expanded={looks} onClick={() => setLooks(!looks)}
-          className="relative flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">
-          {avatar}
-          <span aria-hidden="true" className="absolute bottom-0 -end-1 flex size-6 items-center justify-center rounded-full bg-raised-hover text-ink-secondary"><Pencil size={14} strokeWidth={1.75} /></span>
+          className="flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">
+          <FaceToEdit bot={bot} state={derived.activeState} />
         </button>
-      ) : avatar}
+      ) : <BotAvatar bot={bot} size={72} state={derived.activeState} label="" />}
       {looks && <>
         <div className="fixed inset-0 z-20" aria-hidden="true" onClick={close} />
         <AvatarEditorCard bot={bot} activeState={derived.activeState} onPatch={derived.patch} onClose={close} />

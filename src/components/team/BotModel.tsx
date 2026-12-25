@@ -103,7 +103,7 @@ function Backups({ bot, onChange }: { bot: Bot; onChange: (fallback: NonNullable
       })}
       {chain.length < MAX_BACKUPS && (
         <BackupChooser bot={bot} current={null} exclude={others(null)} onPick={(picked) => onChange([...chain, picked])} label={t("model.fallback.add")} buttonRef={add} className={COLUMN_ROW}>
-          <span className="flex w-7 shrink-0 justify-center"><Plus size={16} aria-hidden="true" className="text-ink-secondary" /></span>
+          {chain.length > 0 && <span className="flex w-7 shrink-0 justify-center"><Plus size={16} aria-hidden="true" className="text-ink-secondary" /></span>}
           <span className="min-w-0 flex-1 truncate">{t("model.fallback.add")}</span>
         </BackupChooser>
       )}

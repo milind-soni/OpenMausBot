@@ -8,9 +8,9 @@ import type { Bot, Task } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
 import { formatUpdatedAt, stampClock, threadRecency, threadUpdatedLabel, useRelativeNow } from "../SidebarThreadRow";
 import { openTabId } from "../thread-tabs";
-import { ROW_VALUE } from "./PanelRows";
+import { ROW_VALUE, WIDE_FIELD } from "./PanelRows";
 import { botConversations, conversationKind, conversationName } from "./conversations";
-import { COLUMN_ROW, FIELD, PAGE_SIDE } from "./look";
+import { COLUMN_ROW, PAGE_SIDE } from "./look";
 
 const SEARCH_FROM = 11;
 
@@ -34,7 +34,7 @@ export function BotConversations({ bot }: { bot: Bot }) {
       {all.length >= SEARCH_FROM && (
         <input type="search" value={query} dir={query ? "auto" : undefined} onChange={(event) => setQuery(event.target.value)} aria-label={t("botPanel.conversations.search")} placeholder={t("botPanel.conversations.search")}
           onKeyDown={(event) => { if (event.key === "Escape" && query) { event.preventDefault(); event.stopPropagation(); setQuery(""); } }}
-          className={cn(FIELD, "mx-[9px] mb-3 w-[calc(100%-18px)]")} />
+          className={cn(WIDE_FIELD, "mb-1")} />
       )}
       <ul>
         {shown.map(({ task, label, others }) => {

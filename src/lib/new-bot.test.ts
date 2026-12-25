@@ -17,7 +17,7 @@ const ME = { email: "ada@acme.test", name: "Ada", role: "member", you: true as c
 const BOB = { email: "bob@acme.test", name: "Bob", role: "admin" };
 const team: TeamPeople = { people: [ME, BOB], me: ME, admin: true, needsYou: [] };
 
-function server(answer: Partial<BotDefaultsAnswer> = {}, fail?: { on: "POST" | "PATCH"; error: string }, paused = false) {
+function server(answer: Partial<BotDefaultsAnswer> = {}, fail?: { on: "POST" | "PATCH" | "PUT"; error: string }, paused = false) {
   const calls: Array<{ method: string; path: string; body: Record<string, unknown> }> = [];
   let bot: Bot | null = null;
   const request = vi.fn(async (path: string, init?: RequestInit) => {
@@ -195,6 +195,18 @@ describe("New bot", () => {
     expect((await newBot(server().request)).at(-1)).toMatchObject({ type: "botAdded", preserveSelection: true });
     expect(fixture.openBot).not.toHaveBeenCalled();
     expect((await newBot(server({}, { on: "POST", error: "offline" }).request)).at(-1)).toEqual({ type: "error", message: "Couldn't make a new bot: offline" });
+  });
+
+  it("in the team layout never says a failure in the browser's words, and tells when a bot is made but not shared", async () => {
+    setTeamPeople({ ...team, admin: false });
+    setTeamChats({ teamId: "acme", member: true, opened: [], oneList: true });
+    const retry = vi.fn(() => null);
+    setNewBotNameAsker(async () => ({ name: "Quotes", audience: "everyone", dialog: { close: () => true, retry } }));
+    const last = async (on: "POST" | "PUT", error: string) => (await newBot(server({}, { on, error }).request)).at(-1);
+    expect(await last("POST", "Failed to fetch")).toEqual({ type: "error", message: "That didn't go through. Try again." });
+    expect(retry).toHaveBeenLastCalledWith("That didn't go through. Try again.");
+    expect(await last("POST", "the bot limit is 200")).toEqual({ type: "error", message: "Couldn't make a new bot: the bot limit is 200" });
+    expect(await last("PUT", "Failed to fetch")).toEqual({ type: "error", message: "Quotes is made, but not shared yet. Open Share to try again." });
   });
 
   it("in the team layout opens a shared bot on its maker's own conversation, never on a Team side", async () => {

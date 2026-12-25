@@ -86,13 +86,13 @@ it("keeps the keyboard in the panel once a bot is gone, and names it and its cho
   await press('button[aria-label="Remove Scout"]');
   expect(document.activeElement).toBe(q("[data-room-panel]"));
   expect(q("[data-room-panel]").getAttribute("aria-label")).toBe("Launch week");
-  expect(q("[data-group-answers] button").getAttribute("aria-label")).toBe("Who answers, Only bots you @");
+  expect(q("[data-group-answers] button").getAttribute("aria-label")).toBe("Who answers: Only bots you @");
 });
 it("lets a group of people take a bot everyone can see", async () => {
   bots.push(bot("Private", { onlyPeopleAdded: true }));
   await draw(room({ memberIds: [] }));
   await press("[data-group-add]");
-  expect([...document.querySelectorAll<HTMLElement>("[data-bot-choice]")].map((one) => one.dataset.botChoice)).toEqual(["Scout", "Payroll", "Books"]);
+  expect([...document.querySelectorAll<HTMLElement>("[data-bot-choice]")].map((one) => one.dataset.botChoice)).toEqual(["Books", "Payroll", "Scout"]);
   bots.pop();
 });
 it("keeps the last bot", async () => {
@@ -128,6 +128,17 @@ it("keeps the team's own group as the server made it, even for an admin", async 
   expect(q("#room-panel-title").textContent).toBe("Everyone");
   expect(q("[data-edit], [data-group-add], [data-group-more], button[aria-label^='Remove']")).toBeNull();
   expect(q("[data-group-answers]")).not.toBeNull();
+});
+it("lists the bots the chat names, without a Chief nobody wrote to, but counts it for who can read", async () => {
+  bots.push(bot("Seedling", { chiefOfStaff: true }), bot("Audit", { onlyPeopleAdded: true }));
+  const listed = () => [...document.querySelectorAll<HTMLElement>("[data-group-bot]")].map((one) => one.dataset.groupBot);
+  await draw(room({ memberIds: ["Seedling", "Audit"] }));
+  expect(listed()).toEqual(["Audit"]);
+  expect(q('button[aria-label="Remove Audit"]'), "the last one shown stays").toBeNull();
+  expect(q("[data-group-readers]").textContent).toBe("Everyone in Acme can read this group chat.");
+  await draw(room({ memberIds: ["Seedling", "Audit"], defaultResponder: { kind: "member", botId: "Seedling" } }));
+  expect(listed(), "it answers here").toEqual(["Seedling", "Audit"]);
+  bots.splice(-2);
 });
 it("names no narrower audience when a bot of the group is not known here", async () => {
   await draw(room({ memberIds: ["Scout", "elsewhere"] }));

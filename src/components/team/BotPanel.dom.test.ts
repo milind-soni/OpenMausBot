@@ -15,10 +15,12 @@ vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => who.admin })
 
 const { BotSettingsDialog } = await import("../BotSettingsDialog");
 const { BotEditorStore, initialState } = await import("@/state/store");
+const { StoreRefContext } = await import("@/state/store-ref-context");
 const { setLocale } = await import("@/lib/i18n");
 const { setTeamPeople } = await import("@/state/team-people");
 const { setTeamChats } = await import("@/state/team-chats");
 const { forgetConnectedApps } = await import("@/lib/connected-apps");
+const { backLayerSteps, stepBackLayer } = await import("@/lib/phone-back");
 
 const ADA = { email: "ada@acme.test", name: "Ada Reyes", role: "owner" }, BOB = { email: "bob@acme.test", name: "Bob Chen", role: "member" };
 const SONNET = { instanceId: "claude", model: "claude-sonnet-5-5" }, OPUS = { instanceId: "claude", model: "claude-opus-5-6" };
@@ -34,6 +36,8 @@ const bot = (extra: Partial<Bot> = {}): Bot => ({
 } as unknown as Bot);
 
 const dispatch = vi.fn();
+let drawn: AppState;
+const live = { dispatch, state: () => drawn };
 /** Answers by path, before the empty ones a bot with nothing gets. */
 let answers: Record<string, unknown> = {};
 let host: HTMLDivElement, root: Root, asked: Array<[string, string]>, wrote: Array<[string, unknown]>;
@@ -58,13 +62,13 @@ const as = (me: typeof ADA, admin: boolean) => {
   setTeamChats({ teamId: "acme", member: !admin, opened: ["mine"], person: me.email, oneList: true });
 };
 const draw = async (value: Bot, section: BotSettingsSection | null = null, features = { teamLayout: true }, config: Partial<AppState["config"]> = {}, more: Partial<AppState> = {}) => {
-  const state = {
+  const state = drawn = {
     ...initialState, connected: true, hydrated: true, bots: [value, { ...value, id: "helpdesk", name: "Helpdesk" }], selectedId: value.id, settingsOpen: true, instances: [CLAUDE], config: { ...initialState.config, team: { id: "acme", name: "Acme" }, features, ...config },
     ...more, ...(section ? { botSettingsSection: section, botSettingsExpandAccordion: true } : {}),
   } as unknown as AppState;
   await act(async () => root.render(createElement(BotEditorStore, {
     value: { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} },
-    children: createElement(BotSettingsDialog, { bot: value }),
+    children: createElement(StoreRefContext, { value: live }, createElement(BotSettingsDialog, { bot: value })),
   })));
   await settle();
 };
@@ -234,11 +238,11 @@ describe("Approvals", () => {
     await draw(bot({ approvalMode: "ask" }));
     expect(row("approvals")!.textContent).toBe("ApprovalsAsks first");
     await click(row("approvals"));
-    expect([...host.querySelectorAll('[role="radio"]')].map((each) => each.textContent)).toEqual(["Asks first", "Never asks"]);
+    expect([...host.querySelectorAll("button[aria-pressed]")].map((each) => each.textContent)).toEqual(["Asks first", "Never asks"]);
     await click(choice("full"));
     expect(patched()).toEqual([{ approvalMode: "full", applyToAllThreads: true }]);
     await draw(bot({ approvalMode: "full" }));
-    expect(choice("full")!.getAttribute("aria-checked")).toBe("true");
+    expect(choice("full")!.getAttribute("aria-pressed")).toBe("true");
     await click(q("[data-panel-back]"));
     expect(row("approvals")!.textContent).toBe("ApprovalsNever asks");
   });
@@ -246,7 +250,7 @@ describe("Approvals", () => {
     await page("approvals", bot({ approvalMode: "ask" }), { hostedWorkspace: true });
     expect(choice("full")).toBeNull();
     await draw(bot({ approvalMode: "custom" } as Partial<Bot>));
-    expect([...host.querySelectorAll('[role="radio"]')].map((each) => each.getAttribute("data-bot-choice"))).toEqual(["custom"]);
+    expect([...host.querySelectorAll("button[aria-pressed]")].map((each) => each.getAttribute("data-bot-choice"))).toEqual(["custom"]);
   });
   it("leave a conversation on Custom as it is, which the server would refuse to change", async () => {
     await page("approvals", bot({ approvalMode: "ask", tasks: [{ threadId: "mine", title: "Rollback", createdAt: 1, updatedAt: 9, approvalMode: "custom" } as unknown as Task] }));
@@ -269,16 +273,23 @@ describe("Approvals", () => {
 
 describe("Apps", () => {
   const server = (name: string, extra = {}) => ({ name, type: "http", url: `https://${name}.test/mcp`, enabled: true, ...extra });
-  it("are one list by name, with what doesn't start first, named as on the Apps page", async () => {
+  it("are one list by name, as on the Apps page, where one that doesn't start says so", async () => {
     answers = {
       "/api/connectors/connected": { services: { slack: { connected: true, accounts: [] }, notion: { connected: true, accounts: [] } } },
       "/api/mcp/servers": { servers: [server("support-inbox"), server("wiki", { offFor: ["triage"] }), server("drafts", { enabled: false })] },
     };
     await page("apps", bot({ composio: true } as Partial<Bot>));
-    expect(items().map((item) => [...item.querySelectorAll("span[dir=auto]")].map((each) => each.textContent))).toEqual([["Wiki", "Didn't start for this bot"], ["Notion"], ["Slack"], ["Support inbox"]]);
+    expect(items().map((item) => [...item.querySelectorAll("span[dir=auto]")].map((each) => each.textContent))).toEqual([["Notion"], ["Slack"], ["Support inbox"], ["Wiki", "Didn't start for this bot"]]);
     expect(host.querySelectorAll("[role=switch]"), "one that is off for the team isn't here").toHaveLength(4);
     await click(button("Prod triage can use Support inbox"));
     expect(patched()).toEqual([{ mcpServers: expect.not.arrayContaining(["support-inbox"]) }]);
+  });
+  it("have the picture they have on the Apps page, and Email, which is no app of the logo service, its initial", async () => {
+    answers = { "/api/connectors/connected": { services: { slack: { connected: true, accounts: [] } } }, "/api/email": { state: "connected" }, "/api/mcp/servers": { servers: [] } };
+    await page("apps", bot({ composio: true } as Partial<Bot>));
+    const [email, slack] = items();
+    expect(email!.querySelector("[data-letter-tile]")?.textContent).toBe("E");
+    expect(slack!.querySelector("img")?.getAttribute("src")).toBe("https://logos.composio.dev/api/slack");
   });
   it("say only Connect an app while there are none", async () => {
     answers = { "/api/connectors/connected": { services: {} }, "/api/mcp/servers": { servers: [] } };
@@ -315,6 +326,13 @@ describe("the other pages", () => {
     expect(items().map((item) => item.textContent)).toEqual(["github.combot@acme.test"]);
     await click(q('[data-bot-action="vault"]'));
     expect(sent("toggleAppSettings")).toEqual([{ type: "toggleAppSettings", open: true, section: "vault" }]);
+  });
+  it("say in plain words that something didn't go through, never the browser's", async () => {
+    answers = { "/api/bots/triage/skills": { skills: [{ name: "runbook", description: "How we roll back", enabled: true }] } };
+    await page("more.skills");
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    await click(q('[data-bot-item="skill:runbook"] [role="switch"]'));
+    expect(q('[role="alert"]')?.textContent).toBe("That didn't go through. Try again.");
   });
   it("switch an automation where it is listed, and say when it didn't work", async () => {
     const routine = { id: "r1", botId: "triage", name: "Morning summary", prompt: "Sum up", enabled: true, failureStreak: 3, schedule: { kind: "daily", time: "08:00" }, nextRunAt: 9 };
@@ -377,6 +395,15 @@ describe("the pages inside", () => {
     expect(sent("toggleSettings")).toEqual([]);
   });
 
+  it("stay open when a phone's back closes the face editor", async () => {
+    await draw(bot());
+    await click(q("[data-bot-face]"));
+    expect(q("[data-panel-avatar-editor]")).not.toBeNull();
+    await act(async () => { stepBackLayer(); });
+    expect(q("[data-panel-avatar-editor]")).toBeNull();
+    expect([backLayerSteps(), document.activeElement, sent("toggleSettings")]).toEqual([0, q("[data-bot-face]"), []]);
+  });
+
   it("open at the page a link names", async () => {
     await draw(bot(), "memory");
     expect(open()).toBe("memory");
@@ -425,6 +452,15 @@ describe("the pages inside", () => {
     await click(q("[data-bot-action=delete]"));
     expect(who.sheet).toHaveBeenLastCalledWith({ kind: "delete", id: "triage" });
     expect(sent("deleteBot")).toEqual([]);
+  });
+
+  it("close with their bot, whoever deleted it: the next one's never open in their place", async () => {
+    const [triage, payroll] = [bot(), bot({ id: "payroll", name: "Payroll" })];
+    await draw(triage, null, undefined, {}, { bots: [triage, payroll] });
+    await draw(payroll, null, undefined, {}, { bots: [triage, payroll] });
+    expect(sent("toggleSettings"), "another bot was chosen").toEqual([]);
+    await draw(triage, null, undefined, {}, { bots: [triage] });
+    expect(sent("toggleSettings")).toEqual([{ type: "toggleSettings", open: false }]);
   });
 
   it("let a member delete a bot of their own while nobody else uses it, and never publish", async () => {

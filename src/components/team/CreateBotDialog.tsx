@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Lock, Pencil, Users } from "lucide-react";
+import { Lock, Users } from "lucide-react";
 
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { cn } from "@/lib/cn";
@@ -10,7 +10,7 @@ import { imeComposing } from "@/lib/send-key";
 import { useTeamRule } from "@/lib/team-rules";
 import { useStoreSelector } from "@/state/store-select";
 import { BOT_PROFILE_LIMITS } from "../../../shared/bot-profile";
-import { BotAvatar } from "../Avatar";
+import { FaceToEdit } from "./BotFace";
 import { ChoiceCard } from "./ChoiceCard";
 import { Sheet } from "./Sheet";
 import { FIELD, FIELD_LABEL } from "./look";
@@ -29,12 +29,11 @@ function Face({ look, onColor }: { look: NewBotLook; onColor: (color: MausColor)
   return (
     <div ref={root} className="relative mt-2 flex justify-center">
       <button ref={button} type="button" aria-label={t("newBot.kind.look")} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}
-        className="relative flex size-[60px] items-center justify-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">
-        <BotAvatar bot={{ mascotMaterial: "matte", ...look, color: look.color ?? "green" }} size={73} label="" animated={false} />
-        <span aria-hidden="true" className="absolute bottom-0.5 -end-3.5 flex size-6 items-center justify-center rounded-full bg-raised-hover text-ink-secondary"><Pencil size={14} strokeWidth={1.75} /></span>
+        className="flex size-[60px] items-center justify-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">
+        <FaceToEdit bot={{ mascotMaterial: "matte", ...look, color: look.color ?? "green" }} animated={false} />
       </button>
       {open && (
-        <div role="dialog" aria-label={t("newBot.kind.look")} className="popover-surface absolute top-full z-10 mt-2 rounded-xl border border-hairline/50 p-3"
+        <div role="dialog" aria-label={t("newBot.kind.look")} className="popover-surface absolute top-full z-10 mt-1 rounded-xl border border-hairline/50 p-3"
           onKeyDown={(event) => { if (event.key === "Escape" && !imeComposing(event.nativeEvent)) { event.preventDefault(); close(); } }}
           onBlur={(event) => { if (event.relatedTarget instanceof Node && !root.current?.contains(event.relatedTarget)) setOpen(false); }}>
           <div ref={swatches} role="radiogroup" aria-label={t("newBot.kind.look")} className="grid grid-cols-6 gap-2">

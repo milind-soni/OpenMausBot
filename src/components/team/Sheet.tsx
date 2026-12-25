@@ -37,8 +37,8 @@ export function Sheet({ title, onClose, action, children, className, data }: {
       <div className="ui-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
         onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
         <form ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} data-look="dialog" data-sheet="" {...data}
-          onSubmit={submit} className={cn("ui-modal flex max-h-full w-full max-w-[440px] flex-col text-ink outline-none", className)}>
-          <h2 id={titleId} title={title} className="shrink-0 truncate px-[30px] pt-[18px] text-center text-[17px] font-medium leading-5">{title}</h2>
+          onSubmit={submit} className={cn("ui-modal flex max-h-full w-full max-w-[440px] flex-col text-ink outline-none!", className)}>
+          <h2 id={titleId} title={title} className="line-clamp-2 shrink-0 text-balance px-[30px] pt-[18px] text-center text-[17px] font-medium leading-5 [overflow-wrap:anywhere]">{title}</h2>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-[30px] pb-[25px] pt-6 max-md:px-5">{children}</div>
           <div className="ui-modal-divider shrink-0" />
           <div className="flex h-14 shrink-0 items-center justify-between pe-3 ps-[30px] max-md:ps-5">

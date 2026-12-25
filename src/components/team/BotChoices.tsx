@@ -11,9 +11,10 @@ import { BotFace } from "./BotFace";
 import { untouchedChief } from "./list";
 import { FIELD, ROW_NAME } from "./look";
 
-/** The bots a person may put in a group chat: any they can use, except someone's own MausBot. */
+/** The bots a person may put in a group chat, by name: any they can use, except someone's own MausBot. */
 export const groupableBots = (bots: readonly Bot[]): Bot[] =>
-  bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id) && !bot.defaultBot?.person && bot.yourAccess !== "view" && !untouchedChief(bot));
+  bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id) && !bot.defaultBot?.person && bot.yourAccess !== "view" && !untouchedChief(bot))
+    .sort((a, b) => a.name.localeCompare(b.name));
 
 export const RoundCheck = ({ checked }: { checked: boolean }) => (
   <span aria-hidden="true" className={cn("flex size-5 shrink-0 items-center justify-center rounded-full", checked ? "bg-ink text-app" : "border-[1.5px] border-ink/20")}>{checked && <Check size={14} strokeWidth={2.5} />}</span>

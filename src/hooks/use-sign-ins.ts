@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { reserveConnectionPage } from "@/lib/connector-oauth";
-import { NeedsKey, signInPage, type SignInTarget } from "@/lib/team-apps";
+import { NeedsKey, signInPage, wordsOf, type SignInTarget } from "@/lib/team-apps";
 
 const CHECK_MS = 2_500;
 /** A sign-in page's link lapses after ten minutes (Composio's and the MCP sign-in's alike). */
@@ -73,7 +73,7 @@ export function useSignIns(ended: (key: string, how: "connected" | "key" | "othe
     } catch (error) {
       if (!live()) return;
       if (error instanceof NeedsKey) { finish(null); latest.current(key, error.refused ? "other-key" : "key"); }
-      else finish({ phase: "failed", reason: error instanceof Error ? error.message : String(error) });
+      else finish({ phase: "failed", reason: wordsOf(error) });
     }
   }, [set]);
 

@@ -5,7 +5,9 @@ import { ApiError } from "@/state/api";
 import { appMeta } from "../../shared/skill-burger/apps";
 import { connectorPollEnd } from "./connector-poll";
 import type { ConnectorStatus } from "./connector-status";
+import { t } from "./i18n";
 import { mcpSignInLink, type McpSignInStatus } from "./mcp-sign-in";
+import { isTechnicalError } from "./plain-error";
 
 export type ConnectionScope = "team" | "person";
 
@@ -90,11 +92,13 @@ export function takeWantedRow(): string | null {
 export const needsSignInAgain = (app: OwnApp | OwnServer): boolean =>
   !app.connected && (app.reconnect === true || ("accounts" in app && Boolean(app.accounts?.some((account) => /^(expired|inactive|revoked)$/i.test(account.status)))));
 
-/** Every connection a person still has to make, first; a stopped one before a new one. */
-export function byNeed<Item extends OwnApp | OwnServer>(items: readonly Item[]): Item[] {
-  const rank = (item: Item) => (item.connected ? 2 : needsSignInAgain(item) ? 0 : 1);
-  return [...items].sort((a, b) => rank(a) - rank(b));
+/** What a failure says to a person: null when all it has is the browser's words or a proxy's. */
+export function wordsOf(error: unknown): string | null {
+  const said = error instanceof Error ? error.message : String(error);
+  return said && !isTechnicalError(said) ? said : null;
 }
+
+export const failureWords = (error: unknown): string => wordsOf(error) ?? t("handoff.error");
 
 /** The server offers no sign-in that can finish here, so only a key connects it. `refused`: the one it was given did not. */
 export class NeedsKey extends Error {
