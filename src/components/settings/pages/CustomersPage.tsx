@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { Customer, CustomerChanged, CustomersView } from "../../../../shared/customers";
-import type { PlatformKeys } from "../../../../shared/platform-keys";
 import { useSettledView } from "@/hooks/use-settled-view";
 import { DOCS_URL, SDK_PLAN_URL } from "@/lib/app-links";
 import { activityLine, customerAccess, customerName, dotted, twinOf, withPlainNames, type ShownCustomers } from "@/lib/customers";
@@ -10,7 +9,7 @@ import { localizedRelativeTime } from "@/lib/relative-time";
 import { api } from "@/state/api";
 import { AddCustomerDialog } from "../../customers/AddCustomerDialog";
 import { AccessWord, CustomerBotIcon, CustomerDetail } from "../../customers/CustomerDetail";
-import { KeysDialog } from "../../customers/KeysDialog";
+import { showNewKeys } from "../../customers/KeysDialog";
 import { CommandLine, LearnMore, SettingRow, SettingsEmptyRow, SettingsGroup, SettingsLinkRow, SettingsRows } from "../../SettingsPrimitives";
 import { SettingsSkeletonCard, SettingsUnreachable } from "../SettingsStates";
 import { useSettingsShell } from "../settings-shell";
@@ -61,15 +60,14 @@ export function CustomersPage() {
   const [view, setView] = useState<CustomersView | "failed" | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const [issued, setIssued] = useState<{ customer: string; keys: PlatformKeys[] } | null>(null);
   const [restored, setRestored] = useState(0);
 
-  const load = useCallback(() => api<CustomersView>("/api/customers").then((next) => setView(withPlainNames(next))).catch(() => setView((now) => now && now !== "failed" ? now : "failed")), []);
-  useEffect(() => { void load(); }, [load]);
+  const load = useCallback(() => void api<CustomersView>("/api/customers").then((next) => setView(withPlainNames(next))).catch(() => setView((now) => now && now !== "failed" ? now : "failed")), []);
+  useEffect(load, [load]);
 
   const shown = view && view !== "failed" && view.shown ? view : null;
   const current = shown?.customers.find((customer): customer is Customer & { id: string } => customer.id !== null && customer.id === open) ?? null;
-  const back = useCallback(() => { setOpen(null); void load(); }, [load]);
+  const back = useCallback(() => { setOpen(null); load(); }, [load]);
   const currentId = current?.id ?? null;
   useEffect(() => {
     if (!currentId) return;
@@ -78,7 +76,7 @@ export function CustomersPage() {
     return () => setSub?.(null);
   }, [setSub, currentId, back]);
 
-  // Coming back with the Back button closes the open step; new keys stay, as nobody can show them again.
+  // Coming back with the Back button closes the open step.
   const settled = useSettledView(shown !== null, () => { setAdding(false); setRestored((times) => times + 1); });
 
   const canAdd = shown !== null && !shown.locked && shown.used < shown.limit;
@@ -92,24 +90,22 @@ export function CustomersPage() {
 
   const changed = (customer: string, next: CustomerChanged) => {
     setView(withPlainNames(next.view));
-    if (next.keys.length) setIssued({ customer, keys: next.keys });
+    showNewKeys(customer, next);
   };
-  const nameOf = (botId: string) => shown?.customers.flatMap((customer) => customer.bots).find((bot) => bot.botId === botId)?.name ?? botId;
 
   if (view === null) return <SettingsSkeletonCard place={place.name} />;
-  if (view === "failed") return <SettingsUnreachable place={place.name} onRetry={() => void load()} />;
+  if (view === "failed") return <SettingsUnreachable place={place.name} onRetry={load} />;
   return <>
     {shown?.sandboxOff && <p data-customers-sandbox-off="" className={NOTE}>{t("customers.sandboxOff")} <LearnMore href={SANDBOX_URL} /></p>}
     {shown?.locked && <LookOnly view={shown} />}
-    {current ? <CustomerDetail key={`${current.id} ${restored}`} customer={current} twin={twinOf(current.id, shown!.customers)} locked={shown?.locked !== null} settled={settled} onChanged={(next) => changed(current.id, next)} />
+    {current ? <CustomerDetail key={`${current.id} ${restored}`} customer={current} twin={twinOf(current.id, shown!.customers)} locked={shown?.locked !== null} settled={settled} load={load} onChanged={(next) => changed(current.id, next)} />
       : <SettingsGroup label={shown?.licensed ? t("customers.count", { used: shown.used, limit: shown.limit }) : undefined} block="customers" footnote={shown ? <Places view={shown} /> : undefined}>
         <SettingsRows icons={listed}>
           {listed ? shown!.customers.map((customer) => <CustomerRow key={customer.id ?? (customer.nameLost ? "lost" : "unlinked")} customer={customer} twin={customer.id === null ? null : twinOf(customer.id, shown!.customers)} onOpen={setOpen} />)
             : <SettingsEmptyRow><span className="flex flex-1 flex-wrap items-center justify-between gap-3"><span className="min-w-[min(100%,14rem)] flex-1">{t("customers.empty")}</span>{canAdd && add}</span></SettingsEmptyRow>}
         </SettingsRows>
       </SettingsGroup>}
-    {adding && shown && <AddCustomerDialog view={shown} settled={settled} onClose={() => setAdding(false)} onSetUpAi={() => { setAdding(false); go("ai"); }}
+    {adding && shown && <AddCustomerDialog view={shown} settled={settled} load={load} onClose={() => setAdding(false)} onSetUpAi={() => { setAdding(false); go("ai"); }}
       onAdded={(added, customer) => { setAdding(false); setOpen(customer); changed(customer, added); }} />}
-    {issued && <KeysDialog customer={issued.customer} keys={issued.keys} nameOf={nameOf} onClose={() => setIssued(null)} />}
   </>;
 }

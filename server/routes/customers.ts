@@ -24,7 +24,7 @@ const WEEK_MS = 7 * 86_400_000;
 const TEST_KEPT_MS = 15 * 60_000;
 const TESTS_KEPT = 64;
 const TESTS_A_MINUTE = 5;
-const BOT_ON_PAGE = "A bot was using this page in your Chrome, so nothing was changed. Take the tab back, then try again in ten seconds.";
+const BOT_ON_PAGE = "A bot was using one of these pages in a connected Chrome, so nothing was changed. Take that tab back or close it, then try again in a minute.";
 
 const customerId = z.string().regex(/^[A-Za-z0-9_-]{1,96}$/);
 const botId = z.string().regex(/^[\w-]{1,128}$/);

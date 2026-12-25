@@ -1,10 +1,10 @@
 // Settings → Customers (GET and POST /api/customers): what its words and choices are made of. New keys come in one answer
 // and stay in the component that shows them, never in the store or the browser's storage.
-import type { Customer, CustomerBot, CustomersView } from "../../shared/customers";
+import type { AddCustomerRequest, ChangeCustomerRequest, Customer, CustomerBot, CustomerChanged, CustomersView } from "../../shared/customers";
 import { platformKeysText, type PlatformKeys } from "../../shared/platform-keys";
 import { activeLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { ApiError } from "@/state/api";
+import { api, ApiError } from "@/state/api";
 import type { InstanceInfo } from "@/state/store";
 import { instanceCanRun } from "./company-models";
 import { localizedRelativeTime } from "./relative-time";
@@ -59,7 +59,7 @@ export function activityLine(bots: readonly CustomerBot[], now = Date.now()): st
   const last = Math.max(0, ...bots.map((bot) => bot.lastActivityAt ?? 0));
   const answers = sum("answers"), failures = sum("failures"), waiting = sum("waiting");
   return dotted([
-    answers || failures ? t("customers.answered", { count: answers }) : t("customers.quiet"),
+    answers || failures || waiting || last > now - 7 * 86_400_000 ? t("customers.answered", { count: answers }) : t("customers.quiet"),
     failures > 0 && t("customers.failed", { count: failures }),
     waiting > 0 && t("customers.waiting", { count: waiting }),
     last > 0 && localizedRelativeTime(last, activeLocale(), now),
@@ -89,12 +89,24 @@ const REFUSALS: Record<string, LocaleKey> = {
   delete_bot_first: "customers.error.detached", reconcile_before_disable: "customers.error.running", customer_off: "customers.error.off",
   busy: "customers.error.busy", spend_cap: "customers.failure.limit", too_many_tests: "customers.error.tests",
   instructions_too_long: "customers.error.instructions", unavailable: "customers.bot.unavailable", missing_journal: "customers.bot.noHistory",
-  nothing_to_change: "customers.error.gone", own_page_required: "customers.locked.ownPage", https_required: "customers.locked.https",
-  confirm_on_server: "customers.locked.confirm", session_ended: "customers.error.signedOut", bot_on_page: "customers.error.botOnPage",
+  nothing_to_change: "customers.error.gone", admin_origin_required: "customers.error.gone", not_used_here: "customers.error.gone", forbidden: "customers.error.gone",
+  own_page_required: "customers.locked.ownPage", https_required: "customers.locked.https", confirm_on_server: "customers.locked.confirm",
+  session_ended: "customers.error.signedOut", bot_on_page: "customers.error.botOnPage",
 };
 
-/** A refused change in plain words; the server's own when it gave a sentence and no code. */
-export function refusalWords(error: unknown): string {
+/** Sends one change. `api` reads an answer that was cut off as an empty one, which would lose new keys without a word. */
+export async function changeCustomers(path: "/api/customers" | "/api/customers/change", request: AddCustomerRequest | ChangeCustomerRequest): Promise<CustomerChanged> {
+  const changed = await api<CustomerChanged>(path, { method: "POST", body: JSON.stringify(request) });
+  if (!Array.isArray(changed.keys) || !changed.view) throw new Error("answer cut off");
+  return changed;
+}
+
+/** No answer of this server's came back (connection lost, a proxy's own error page, an answer cut off): the change may have been made. */
+export const answerLost = (error: unknown): boolean => !(error instanceof ApiError) || typeof error.body?.error !== "string";
+
+/** A refused change in plain words; the server's own when it gave a sentence and no code. `lost`: the words when no answer came. */
+export function refusalWords(error: unknown, lost = t("customers.error.lost")): string {
+  if (answerLost(error)) return lost;
   const body = error instanceof ApiError ? error.body : undefined;
   if (body?.error === "refused" && typeof body.words === "string") return body.words;
   return refusalCodeWords(typeof body?.error === "string" ? body.error : "", { bot: typeof body?.bot === "string" ? body.bot : "" });

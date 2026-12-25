@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type FormEvent, type ReactNode } from "reac
 import { Loader2 } from "lucide-react";
 import type { ChangeCustomerRequest, Customer, CustomerBot, CustomerChanged, CustomerTest } from "../../../shared/customers";
 import { cn } from "@/lib/cn";
-import { ACCESS_WORD, activityLine, botProblem, customerAccess, failureWords, refusalCodeWords, refusalWords, type Access } from "@/lib/customers";
+import { ACCESS_WORD, activityLine, botProblem, changeCustomers, customerAccess, failureWords, refusalCodeWords, refusalWords, type Access } from "@/lib/customers";
 import { t } from "@/lib/i18n";
 import { api } from "@/state/api";
 import { useStoreSelector } from "@/state/store-select";
@@ -65,9 +65,10 @@ function TestMessage({ customer, bots, settled }: { customer: string; bots: read
     let timer = 0;
     const ask = () => void api<CustomerTest>(`/api/customers/test/${sent}`).then((next) => {
       if (!live) return;
+      if (!next.status) throw new Error("answer cut off");
       setResult(next);
       if (next.status === "running") timer = window.setTimeout(ask, POLL_MS);
-    }).catch((failure: unknown) => { if (live) { setResult(null); setError(refusalWords(failure)); } });
+    }).catch((failure: unknown) => { if (live) { setResult(null); setError(refusalWords(failure, t("customers.error.other"))); } });
     ask();
     return () => { live = false; window.clearTimeout(timer); };
   }, [sent]);
@@ -79,10 +80,11 @@ function TestMessage({ customer, bots, settled }: { customer: string; bots: read
     setResult({ status: "running" });
     try {
       const { id } = await api<{ id: string }>("/api/customers/test", { method: "POST", body: JSON.stringify({ customer, botId: bot.botId, message: message.trim() }) });
+      if (!id) throw new Error("answer cut off");
       setSent(id);
     } catch (failure) {
       setResult(null);
-      setError(refusalWords(failure));
+      setError(refusalWords(failure, t("customers.error.other")));
     }
   };
 
@@ -110,8 +112,8 @@ function TestMessage({ customer, bots, settled }: { customer: string; bots: read
 
 type Asking = { kind: "stop" | "start" | "remove" } | { kind: "keys"; bot: CustomerBot };
 
-/** `twin`: another customer whose ID differs only in capital letters. `settled`: use-settled-view.ts. */
-export function CustomerDetail({ customer, twin, locked, settled, onChanged }: { customer: Customer & { id: string }; twin: string | null; locked: boolean; settled: () => boolean; onChanged: (changed: CustomerChanged) => void }) {
+/** `twin`: another customer whose ID differs only in capital letters. `settled`: use-settled-view.ts. `load` reads the list again. */
+export function CustomerDetail({ customer, twin, locked, settled, load, onChanged }: { customer: Customer & { id: string }; twin: string | null; locked: boolean; settled: () => boolean; load: () => void; onChanged: (changed: CustomerChanged) => void }) {
   const [asking, setAsking] = useState<Asking | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -125,7 +127,7 @@ export function CustomerDetail({ customer, twin, locked, settled, onChanged }: {
     setBusy(true);
     setError(null);
     try {
-      const changed = await api<CustomerChanged>("/api/customers/change", { method: "POST", body: JSON.stringify(request) });
+      const changed = await changeCustomers("/api/customers/change", request);
       setAsking(null);
       if (changed.failed.length) {
         const list = changed.failed.map((one) => `${nameOf(one.botId)}: ${refusalCodeWords(one.error)}`).join(" ");
@@ -133,7 +135,9 @@ export function CustomerDetail({ customer, twin, locked, settled, onChanged }: {
       }
       onChanged(changed);
     } catch (failure) {
-      setError(refusalWords(failure));
+      const newKeys = request.action === "keys" || request.action === "resume" && bots.some((bot) => bot.state === "hold");
+      setError(refusalWords(failure, newKeys ? t("customers.error.lostKeys") : undefined));
+      load();
     } finally {
       setBusy(false);
     }

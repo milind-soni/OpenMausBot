@@ -1,9 +1,8 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { BOT_PROFILE_LIMITS } from "../../../shared/bot-profile";
 import type { AddCustomerRequest, CustomerChanged } from "../../../shared/customers";
-import { CUSTOMER_ID, customerModels, refusalWords, twinOf, type ShownCustomers } from "@/lib/customers";
+import { answerLost, changeCustomers, CUSTOMER_ID, customerModels, refusalWords, twinOf, type ShownCustomers } from "@/lib/customers";
 import { t } from "@/lib/i18n";
-import { api } from "@/state/api";
 import { useStoreSelector } from "@/state/store-select";
 import { Select } from "../Select";
 import { SettingsDialog } from "../settings/SettingsDialog";
@@ -12,8 +11,8 @@ import { SETTINGS_INPUT, SettingsField } from "../SettingsPrimitives";
 /** `instance model`: an instance's ID has no space in it. */
 const pick = (instanceId: string, model: string) => `${instanceId} ${model}`;
 
-/** `settled`: use-settled-view.ts. */
-export function AddCustomerDialog({ view, settled, onClose, onAdded, onSetUpAi }: { view: ShownCustomers; settled: () => boolean; onClose: () => void; onAdded: (added: CustomerChanged, customer: string) => void; onSetUpAi: () => void }) {
+/** `settled`: use-settled-view.ts. `load` reads the list again. */
+export function AddCustomerDialog({ view, settled, load, onClose, onAdded, onSetUpAi }: { view: ShownCustomers; settled: () => boolean; load: () => void; onClose: () => void; onAdded: (added: CustomerChanged, customer: string) => void; onSetUpAi: () => void }) {
   const instances = useStoreSelector((state) => state.instances);
   const preferred = useStoreSelector((state) => state.bots[0]?.modelSelection);
   const { groups, cannot } = useMemo(() => customerModels(instances, view.engines), [instances, view.engines]);
@@ -39,9 +38,10 @@ export function AddCustomerDialog({ view, settled, onClose, onAdded, onSetUpAi }
     const [instanceId = "", ...rest] = model.split(" ");
     const request: AddCustomerRequest = { customer: id, name: name.trim(), ...(instructions.trim() ? { instructions: instructions.trim() } : {}), modelSelection: { instanceId, model: rest.join(" ") } };
     try {
-      onAdded(await api<CustomerChanged>("/api/customers", { method: "POST", body: JSON.stringify(request) }), id);
+      onAdded(await changeCustomers("/api/customers", request), id);
     } catch (failure) {
-      setError(refusalWords(failure));
+      setError(refusalWords(failure, t("customers.error.lostAdd", { customer: id })));
+      if (answerLost(failure)) load();
       setBusy(false);
     }
   };

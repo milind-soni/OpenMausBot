@@ -27,7 +27,7 @@ let root: Root;
 let view: CustomersView;
 let sent: { path: string; body: any }[];
 /** What the server says to a change, by path. */
-let answers: Record<string, (body: any) => { status?: number; body: unknown }>;
+let answers: Record<string, (body: any) => { status?: number; body: unknown } | Response>;
 let clock: number;
 let saved: { name: string; text: string }[];
 let copied: string[];
@@ -103,7 +103,7 @@ beforeEach(() => {
     const body = JSON.parse(String(init!.body));
     sent.push({ path, body });
     const answer = answers[path]!(body);
-    return Response.json(answer.body, { status: answer.status ?? 200 });
+    return answer instanceof Response ? answer : Response.json(answer.body, { status: answer.status ?? 200 });
   }));
   vi.spyOn(navigator.clipboard, "writeText").mockImplementation(async (words) => { copied.push(words); });
   const blobs = new Map<string, Blob>();
@@ -120,6 +120,10 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  while ($("[data-keys-done]")) {
+    await click("[data-keys-done]");
+    if ($("[data-keys-close-anyway]")) await click("[data-keys-close-anyway]");
+  }
   document.body.innerHTML = "";
   localStorage.clear();
   sessionStorage.clear();
@@ -206,16 +210,16 @@ describe("a browser that may only look", () => {
   });
 });
 
-describe("adding a customer", () => {
-  const ID = "[data-add-customer] label:first-of-type input";
-  const fill = async () => {
-    await click("[data-add-customer-open]");
-    await type(ID, "south");
-    await act(async () => { (field("Bot name").querySelector("input") as HTMLInputElement).id = "bot-name"; (field("Instructions").querySelector("textarea") as HTMLTextAreaElement).id = "bot-instructions"; });
-    await type("#bot-name", "Alma");
-    await type("#bot-instructions", " Be brief. ");
-  };
+const ID = "[data-add-customer] label:first-of-type input";
+const fill = async () => {
+  await click("[data-add-customer-open]");
+  await type(ID, "south");
+  await act(async () => { (field("Bot name").querySelector("input") as HTMLInputElement).id = "bot-name"; (field("Instructions").querySelector("textarea") as HTMLTextAreaElement).id = "bot-instructions"; });
+  await type("#bot-name", "Alma");
+  await type("#bot-instructions", " Be brief. ");
+};
 
+describe("adding a customer", () => {
   it("sends what was typed, opens the customer and shows its keys once, in the command's own file format", async () => {
     await open();
     await fill();
@@ -232,20 +236,6 @@ describe("adding a customer", () => {
     expect(document.documentElement.outerHTML, "gone with the dialog").not.toMatch(SECRET);
     for (const kept of [localStorage, sessionStorage]) expect(JSON.stringify({ ...kept })).not.toMatch(SECRET);
     expect(location.href + JSON.stringify(history.state)).not.toMatch(SECRET);
-  });
-
-  it("asks once more before unsaved keys go, and takes a copy as saved", async () => {
-    await open();
-    await fill();
-    await submit("[data-add-customer]");
-    await click("[data-keys-done]");
-    expect($("[data-keys-once]")!.textContent).toContain("You haven't saved these keys yet.");
-    expect($("[data-keys-done]")!.textContent).toBe("Close anyway");
-    await click("[data-keys-copy]");
-    expect(copied).toEqual([platformKeysText(keysOf("south", "alma"))]);
-    expect($("[data-keys-done]")!.textContent).toBe("Done");
-    await click("[data-keys-done]");
-    expect(dialog()).toBeNull();
   });
 
   it("explains an ID it can't take, one already here and one that differs only in capitals", async () => {
@@ -296,7 +286,7 @@ describe("adding a customer", () => {
       return $("[data-add-customer] > [role=alert]")!.textContent;
     };
     expect(await says(400, { error: "refused", words: "name must fit on one line" })).toBe("name must fit on one line");
-    expect(await says(409, { error: "bot_on_page", message: "the server's own words" })).toBe("A bot was using this page in your Chrome, so nothing was changed. Take the tab back, then try again in ten seconds.");
+    expect(await says(409, { error: "bot_on_page", message: "the server's own words" })).toBe("A bot was using one of these pages in a connected Chrome, so nothing was changed. Take that tab back or close it, then try again in a minute.");
     expect(await says(409, { error: "tenant_limit", limit: 25, used: 25 })).not.toContain("tenant_limit");
     expect(await says(500, { error: "some_new_code" })).toBe("That didn't work. Try again.");
     expect($<HTMLInputElement>(ID)!.value).toBe("south");
@@ -328,6 +318,19 @@ describe("one customer", () => {
     expect($("[data-settings-block=customer-access]")!.textContent).toContain("StoppedIts people can't chat. Everything is kept.");
     expect($("[data-customer-stop]")).toBeNull();
     expect($("[data-settings-block=customer-test]"), "nothing to test").toBeNull();
+  });
+
+  it("shows what another admin did meanwhile when a change is refused", async () => {
+    await open();
+    await click('[data-customer="north"]');
+    await click("[data-customer-stop]");
+    answers["/api/customers/change"] = () => {
+      view = shown({ customers: [{ id: "north", bots: [bot("piper", { state: "off", paused: true })] }] });
+      return { status: 409, body: { error: "nothing_to_change" } };
+    };
+    await sure("north");
+    expect(dialog()!.querySelector("[role=alert]")!.textContent).toBe("This has changed meanwhile. Reload the page.");
+    expect($("[data-settings-block=customer-access]")!.textContent).toContain("Stopped");
   });
 
   it("names each bot a stop did not reach, and offers it again", async () => {
@@ -420,6 +423,166 @@ describe("one customer", () => {
     expect(text()).toContain("Only commands on the server can bring this one back.");
     for (const gone of ["[data-customer-stop]", "[data-customer-start]", "[data-customer-keys-replace]"]) expect($(gone), gone).toBeNull();
     expect($("[data-customer-remove]")).not.toBeNull();
+  });
+});
+
+describe("a change whose answer never came", () => {
+  const LOST: [string, () => Response][] = [
+    ["the connection dropped", () => { throw new TypeError("Failed to fetch"); }],
+    ["a proxy sent its own error page", () => new Response("<html><h1>502 Bad Gateway</h1></html>", { status: 502, headers: { "content-type": "text/html" } })],
+    ["the answer was cut off", () => new Response('{"view":{"shown":true,"customers":[', { headers: { "content-type": "application/json" } })],
+  ];
+  const CHANGE = "/api/customers/change";
+  /** The server makes the change, so its list shows `next` from then on, and `lost` is all that comes back. */
+  const made = (next: Shown, lost: () => Response) => () => { view = next; return lost(); };
+  const alert = () => dialog()!.querySelector("[role=alert]:not([data-customer-twin])")!.textContent;
+
+  it.each(LOST)("says that the customer may have been added when %s, and reads the list again", async (_name, lost) => {
+    await open();
+    await fill();
+    answers["/api/customers"] = made(shown({ used: 2, customers: [north(), { id: "south", bots: [bot("alma")] }] }), lost);
+    await submit("[data-add-customer]");
+    expect($("[data-add-customer] > [role=alert]")!.textContent).toBe("The server's answer didn't arrive. If south is in the list now, it was added: replace its keys to get new ones.");
+    expect($('[data-customer="south"]'), "behind the form").not.toBeNull();
+    expect(field("Customer ID").textContent).toContain("This customer is already here.");
+  });
+
+  it.each(LOST)("says that the old keys may be gone when %s, reads the list again, and the next press brings new ones", async (_name, lost) => {
+    await open();
+    await click('[data-customer="north"]');
+    await click("[data-customer-keys-replace]");
+    const plain = answers[CHANGE]!;
+    answers[CHANGE] = made(shown({ customers: [{ id: "north", bots: [bot("piper", { answers: 43 })] }] }), lost);
+    await sure("north");
+    expect(alert()).toBe("The server's answer didn't arrive. The old keys may no longer work. Replace the keys again to get new ones.");
+    expect(text()).toContain("43 answered");
+    answers[CHANGE] = plain;
+    await click("[data-customer-confirm]");
+    expect($("[data-customer-keys] pre")!.textContent).toContain("omp_SECRETONE");
+  });
+
+  it("says it for every other change, with the keys' words only where new keys were made", async () => {
+    const [, page] = LOST[1]!, off = (over: Partial<CustomerBot> = {}): Customer => ({ id: "north", bots: [bot("piper", { state: "off", paused: true, ...over })] });
+    const after = async (customer: Customer, step: string, next: Customer) => {
+      await open(shown({ customers: [customer] }));
+      await click('[data-customer="north"]');
+      await click(step);
+      answers[CHANGE] = made(shown({ customers: [next] }), page);
+      await sure("north");
+      return alert();
+    };
+    const done = "The server's answer didn't arrive, so this may have been done. Look at the customer before you try again.";
+    expect(await after(north(), "[data-customer-stop]", off())).toBe(done);
+    expect($("[data-settings-block=customer-access]")!.textContent, "what is true now").toContain("Stopped");
+    expect(await after(off(), "[data-customer-start]", north())).toBe(done);
+    expect(await after({ id: "north", bots: [bot("piper", { state: "hold", blocked: "recovery_required" })] }, "[data-customer-start]", north())).toContain("The old keys may no longer work.");
+    expect(await after(north(), "[data-customer-remove]", north())).toBe(done);
+  });
+
+  it.each(LOST)("says that a test message didn't work when %s: it changes nothing", async (_name, lost) => {
+    await open();
+    await click('[data-customer="north"]');
+    const form = "[data-settings-block=customer-test] form";
+    answers["/api/customers/test"] = lost;
+    await type(form + " input", "Hello");
+    await submit(form);
+    expect($(form + " [role=alert]")!.textContent).toBe("That didn't work. Try again.");
+    expect(text()).not.toContain("Waiting for the answer");
+  });
+});
+
+describe("new keys on the screen", () => {
+  const issue = async () => {
+    await open();
+    await click('[data-customer="north"]');
+    await click("[data-customer-keys-replace]");
+    await sure("north");
+    expect($("[data-customer-keys] pre")!.textContent).toContain("omp_SECRETONE");
+    expect(document.activeElement).toBe($("[data-keys-download]"));
+  };
+  const words = () => $("[data-keys-once]")!.textContent;
+  const footer = () => [...$("[data-keys-done]")!.parentElement!.children].map((button) => button.textContent);
+
+  it.each<[string, () => Promise<void>]>([
+    ["Done", () => click("[data-keys-done]")],
+    ["the cross", () => click("[data-dialog-title] button")],
+    ["Escape", () => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); })],
+    ["a press beside the dialog", () => act(async () => { dialog()!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); })],
+  ])("don't go unsaved with %s, however often: only the button that says so closes them", async (_name, press) => {
+    await issue();
+    expect(footer()).toEqual(["Done"]);
+    for (let times = 0; times < 3; times++) await press();
+    expect($("[data-customer-keys]")).not.toBeNull();
+    expect(words()).toContain("You haven't saved these keys yet.");
+    expect(footer(), "Done keeps its place, at the right").toEqual(["Close anyway", "Done"]);
+    await click("[data-keys-close-anyway]");
+    expect(dialog()).toBeNull();
+  });
+
+  it("close with Done once every one of them was copied or downloaded, each under its bot's name", async () => {
+    answers["/api/customers/change"] = () => ({ body: { view: shown({ customers: [{ id: "north", bots: [bot("piper"), bot("alma")] }] }), keys: [keysOf("north"), keysOf("north", "alma")], failed: [] } });
+    await issue();
+    expect([...document.querySelectorAll("[data-customer-keys]")].map((one) => one.firstElementChild!.textContent)).toEqual(["Piper", "Alma"]);
+    await click('[data-customer-keys="piper"] [data-keys-copy]');
+    expect(copied).toEqual([platformKeysText(keysOf("north"))]);
+    await click("[data-keys-done]");
+    expect(words(), "Alma's are still unsaved").toContain("You haven't saved these keys yet.");
+    await click('[data-customer-keys="alma"] [data-keys-download]');
+    expect(footer()).toEqual(["Done"]);
+    await click("[data-keys-done]");
+    expect(dialog()).toBeNull();
+  });
+
+  it("stay when the page that asked for them is gone, also when it went before the answer came", async () => {
+    await issue();
+    await act(async () => root.unmount());
+    expect(host.childElementCount).toBe(0);
+    expect($("[data-customer-keys] pre")!.textContent).toContain("omp_SECRETONE");
+    await click("[data-keys-copy]");
+    await click("[data-keys-done]");
+    expect(document.documentElement.outerHTML).not.toMatch(SECRET);
+
+    root = createRoot(host);
+    const plain = vi.mocked(fetch).getMockImplementation()!;
+    let arrive = () => {};
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method === "POST") await new Promise<void>((resolve) => { arrive = resolve; });
+      return plain(input, init);
+    });
+    await open();
+    await click('[data-customer="north"]');
+    await click("[data-customer-keys-replace]");
+    await sure("north");
+    await act(async () => root.unmount());
+    expect(dialog()).toBeNull();
+    await act(async () => arrive());
+    await settle();
+    expect($("[data-customer-keys] pre")!.textContent).toContain("omp_SECRETONE");
+  });
+
+  const leaves = async () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    await act(async () => { window.dispatchEvent(event); });
+    return !event.defaultPrevented;
+  };
+
+  it("make the browser ask before it leaves the page while one is unsaved, and say why", async () => {
+    await issue();
+    expect(await leaves()).toBe(false);
+    expect(words()).toContain("You haven't saved these keys yet.");
+    await click("[data-keys-copy]");
+    expect(await leaves(), "saved").toBe(true);
+    await click("[data-keys-done]");
+    await issue();
+    expect(await leaves()).toBe(false);
+    await click("[data-keys-close-anyway]");
+    expect(await leaves(), "gone").toBe(true);
+  });
+
+  it("never hold the desktop app's window, which would stay without asking", async () => {
+    vi.stubGlobal("ogb", {});
+    await issue();
+    expect(await leaves()).toBe(true);
   });
 });
 

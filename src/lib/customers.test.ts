@@ -22,15 +22,31 @@ it("breaks a line only between its parts, and never puts the dot first on the ne
   expect(activityLine([bot()]).replaceAll("\u00a0", " ")).toBe("No messages in 7 days");
 });
 
+it("doesn't say that no message came while the first one waits for its answer", () => {
+  const now = Date.now(), week = 7 * 86_400_000;
+  const line = (over: Partial<CustomerBot>) => activityLine([bot(over)], now).replaceAll("\u00a0", " ");
+  expect(line({ lastActivityAt: now })).toBe("0 answered · now");
+  expect(line({ waiting: 1, lastActivityAt: now - week })).toMatch(/^0 answered · 1 waiting for your OK · /);
+  expect(line({ lastActivityAt: now - week + 1 })).toMatch(/^0 answered · /);
+  expect(line({ lastActivityAt: now - week })).toMatch(/^No messages in 7 days · /);
+});
+
 describe("why something did not work", () => {
   const refused = (body: Record<string, unknown>) => refusalWords(new ApiError("refused", 409, body));
 
   it("is in plain words for a refusal, never the server's code", () => {
     expect(refused({ error: "refused", words: "name must fit on one line" })).toBe("name must fit on one line");
     expect(refused({ error: "left_behind", bot: "\u202ePiper" })).toBe("The customer wasn't added, but the new bot Piper is still here. Delete it in the app, then try again.");
-    expect(refused({ error: "nothing_to_change" })).toBe("This has changed meanwhile. Reload the page.");
-    for (const body of [{ error: "a_new_code" }, { error: "toString" }, {}]) expect(refused(body)).toBe("That didn't work. Try again.");
-    expect(refusalWords(new TypeError("Failed to fetch"))).toBe("That didn't work. Try again.");
+    for (const error of ["nothing_to_change", "admin_origin_required", "not_used_here", "forbidden"]) expect(refused({ error }), error).toBe("This has changed meanwhile. Reload the page.");
+    for (const error of ["a_new_code", "toString"]) expect(refused({ error })).toBe("That didn't work. Try again.");
+  });
+
+  it("never says that nothing happened when no answer of the server's came", () => {
+    for (const lost of [new TypeError("Failed to fetch"), new DOMException("timed out", "TimeoutError"), new Error("answer cut off"), new ApiError("502 Bad Gateway", 502, {}), new ApiError("502 Bad Gateway", 502)]) {
+      expect(refusalWords(lost)).toBe("The server's answer didn't arrive, so this may have been done. Look at the customer before you try again.");
+      expect(refusalWords(lost, "other words")).toBe("other words");
+    }
+    expect(refusalWords(new ApiError("refused", 409, { error: "busy" }), "other words")).toBe("The bot is busy. Try again in a moment.");
   });
 
   it("names what keeps a bot from answering before what its last chat ran into", () => {
