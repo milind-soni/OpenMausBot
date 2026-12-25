@@ -928,7 +928,7 @@ export function openCodeLimitFacts(
     const shared = provider === "opencode-go" ? listed.filter((id) => !isFreeOfGoLimit(id, known)) : listed;
     const own = (ids: string[]) => [...new Set(ids.filter((id) => id.startsWith(prefix)))];
     const charged = own([failing ?? "", ...paid, ...shared]);
-    // With only free Go models listed, one of them met the limit: they are held, never the other providers' models.
+    // With only free Go models listed, the refused one is unknown: they are held rather than every provider's models.
     const models = charged.length ? charged : own(listed);
     // No model of the named provider is known to hold: the account is held rather than a wrong model guessed.
     return models.length ? { limit: "model", limitModels: models } : { limit: "engine" };
