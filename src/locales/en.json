@@ -1,4 +1,5 @@
 {
+  "server.routines.card.undoIncomplete": "Undo incomplete. The owner needs to review and save the schedule.",
   "server.routines.card.membersDenied": "You can no longer manage every bot on this schedule.",
   "server.routines.card.clearComputer": "Clear the schedule's computer setting before adding another bot.",
   "native.update.restartDeferred": "Restart paused. Wait for chats to finish before restarting the app to try again.",

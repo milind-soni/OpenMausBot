@@ -1,9 +1,10 @@
-import type { RoutineRequestSnapshot } from "../shared/routine-request.ts";
+import type { RoutineRequestSnapshot, RoutineRequestCardData } from "../shared/routine-request.ts";
 import type { Routine, RoutineManager } from "./routines.ts";
 import type { RoutineRequestStore } from "./routine-requests.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { requestSchedule } from "./routine-request-restore.ts";
-import { routineRequestCardDataSchema, storedSnapshotSchema } from "./routine-request-schemas.ts";
+import { parseGroupProposal } from "./routine-group-proposal.ts";
+import { storedSnapshotSchema } from "./routine-request-schemas.ts";
 import { routineRequestFingerprint } from "./routine-request-fingerprint.ts";
 
 export function routineSnapshot(routine: Routine, enabledOnly = false, deleting = false): RoutineRequestSnapshot | undefined {
@@ -28,12 +29,18 @@ export function routineSnapshot(routine: Routine, enabledOnly = false, deleting 
   return storedSnapshotSchema.safeParse(snapshot).success ? snapshot : undefined;
 }
 
+export function groupCreateUndo({ operation }: RoutineRequestCardData, appliedAt: number) {
+  if (operation.action !== "create" || !operation.botIds) return;
+  return { name: redactSecretsInText(operation.routine.name), schedule: operation.routine.schedule, appliedUpdatedAt: appliedAt };
+}
+
 export function recoverGroupCards(store: RoutineRequestStore, routines: RoutineManager): void {
   routines.recoverPendingGroups(row => {
     const card = store.messagesFor(row.threadId).find(message => message.id === row.messageId)?.card;
-    if (!card?.autoApplied || card.answered !== "allow" || card.undone || card.requestId !== row.requestId) return false;
-    const payload = routineRequestCardDataSchema.safeParse(card.routineRequest).data;
-    return !!payload?.undo?.groupBefore && payload.requestId === row.requestId && payload.botId === row.botId &&
+    if (!card?.dismissed || card.answered !== "allow" || card.undone || card.requestId !== row.requestId) return false;
+    const payload = parseGroupProposal(routines.proposalStorageFile, card.routineRequest).data;
+    if (!payload || (card.autoApplied ? !payload.undo?.groupBefore : payload.undo || row.restoredId)) return false;
+    return payload.requestId === row.requestId && payload.botId === row.botId &&
       payload.threadId === row.threadId && payload.appliedAt === row.appliedAt && payload.resultId === row.resultId &&
       (payload.operation.action === "delete" || payload.operation.action === "update") &&
       payload.operation.action === row.action && payload.operation.routineId === row.resultId &&
@@ -41,23 +48,27 @@ export function recoverGroupCards(store: RoutineRequestStore, routines: RoutineM
   });
   for (const { requestId, threadId, messageId, botId } of routines.routineRequestReceiptOwners()) {
     const receipt = routines.routineRequestReceipt(requestId);
-    if (!receipt?.previousBotIds || !receipt.groupSnapshot) continue;
+    if (!receipt || (receipt.action !== "create" && !receipt.previousBotIds)) continue;
     const card = store.messagesFor(threadId).find(message => message.id === messageId)?.card;
     if (!card?.dismissed || card.autoApplied || card.undone || card.answered === "deny" || card.requestId !== requestId) continue;
-    const payload = routineRequestCardDataSchema.safeParse(card.routineRequest).data;
+    const payload = parseGroupProposal(routines.proposalStorageFile, card.routineRequest).data;
     if (!payload || payload.botId !== botId || payload.threadId !== threadId || payload.requestId !== requestId ||
-        (payload.operation.action !== "delete" && payload.operation.action !== "update") ||
-        payload.operation.action !== receipt.action || payload.operation.routineId !== receipt.resultId ||
-        routineRequestFingerprint(payload, messageId) !== receipt.fingerprint) continue;
+        payload.operation.action !== receipt.action || routineRequestFingerprint(payload, messageId) !== receipt.fingerprint) continue;
+    const created = groupCreateUndo(payload, receipt.appliedAt);
     const before = storedSnapshotSchema.safeParse(receipt.groupSnapshot).data;
-    if (!before) continue;
-    const undo = { name: before.name, groupBefore: true as const, appliedUpdatedAt: receipt.groupRevision };
+    const undo = created ?? (before && (payload.operation.action === "delete" || payload.operation.action === "update") &&
+      payload.operation.routineId === receipt.resultId
+      ? { name: before.name, groupBefore: true as const, appliedUpdatedAt: receipt.groupRevision } : undefined);
+    if (!undo) continue;
     try {
       const saved = store.patchMessage(threadId, messageId, {
         card: { ...card, answered: "allow", held: undefined, autoApplied: true,
-          routineRequest: { ...payload, resultId: receipt.resultId, appliedAt: receipt.appliedAt, undo } },
+          routineRequest: { ...(card.routineRequest ?? payload), resultId: receipt.resultId, appliedAt: receipt.appliedAt, undo } },
       });
-      if (saved) continue;
+      if (saved) {
+        if (created) routines.forgetRoutineRequestReceipt(receipt);
+        continue;
+      }
     } catch {
       console.error("Could not recover a group automation card. Its scheduler receipt was retained.");
       continue;

@@ -8779,6 +8779,7 @@ const routineRequests = new RoutineRequestService({
   store,
   routines, engines: { name: engineName, resetAt: (engine) => limitClock.resetAt(engine), botEngine: (botId) => store.bot(botId)?.modelSelection.instanceId },
   autoApply: routineAppliesDirectly,
+  isOwnersRoutine: cloudRoutineIsOwners,
   canRestoreSource: (sourceThreadId, threadId) => !CLOUD_TEAM ||
     (Boolean(store.botByThread(sourceThreadId) || store.groupByThread(sourceThreadId)) &&
       teamRoutines.inTurn({ sourceThreadId }, threadId)),
@@ -9170,15 +9171,21 @@ async function undoAppliedChange(res: ServerResponse, threadId: string, requestI
   if (!botId) return json(res, 400, { error: "this change has no valid owner" });
   let result: UndoResult = { claimed: false };
   if (card.routineRequest) {
-    const undone = routineRequests.undo({ botId, threadId, requestId });
+    const undone = await routineRequests.undo({
+      botId, threadId, requestId,
+      restoreGroupWriter(previousId, restoredId, ownersBefore, mode) {
+        cloudRoutineAuthors?.restoreScheduleWriter(previousId, restoredId, routines?.routineById(restoredId),
+          CLOUD_OWNER_KEY, ownersBefore, Boolean(CLOUD_TEAM), mode);
+      },
+    });
     if (undone.claimed && undone.state === "undone" && cloudRoutineAuthors) {
       if (undone.action === "create") cloudRoutineAuthors.remove(undone.routineId);
-      else if (undone.action === "update") {
+      else if (undone.action === "update" && !card.routineRequest.undo?.groupBefore) {
         if (undone.ownersBefore) cloudOwnersRoutine(undone.routineId);
         else cloudRoutineAuthors.forget(undone.routineId);
-      } else if (undone.action === "delete" && undone.restoredId) {
+      } else if (undone.action === "delete" && undone.restoredId && !card.routineRequest.undo?.groupBefore) {
         if (undone.ownersBefore) cloudOwnersRoutine(undone.restoredId);
-        else cloudRoutineAuthors.wrote(undone.restoredId, cloudRoutineAuthors.restoredWriter(undone.routineId, Boolean(CLOUD_TEAM && card.routineRequest.undo?.groupBefore)));
+        else cloudRoutineAuthors.wrote(undone.restoredId, cloudRoutineAuthors.restoredWriter(undone.routineId, false));
       }
     }
     result = undone;
@@ -13028,6 +13035,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           botId: from.id,
           threadId: fromThreadId,
           proposal: proposedInput,
+          outsideEdit: outside,
           from: sender,
           memberRefusal: (id, members) => {
             if (!CLOUD_TEAM) return null;
@@ -13051,7 +13059,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             : outside ? CLOUD_OUTSIDE_KEY : ownersLevel ? CLOUD_OWNER_KEY! : CLOUD_NOBODY_KEY;
           cloudRoutineAuthors?.wrote(applied.resultId, writer, !outside && userTurn);
         }
-        if (applied && wasOwners && proposedCard?.autoApplied && proposedCard.routineRequest?.undo) {
+        if (applied && wasOwners && proposedCard?.autoApplied && proposedCard.routineRequest?.undo && !proposedCard.routineRequest.undo.groupBefore) {
           store.patchMessage(fromThreadId, proposed.messageId, { card: { ...proposedCard,
             routineRequest: { ...proposedCard.routineRequest, undo: { ...proposedCard.routineRequest.undo, ownersBefore: true } } } });
         }

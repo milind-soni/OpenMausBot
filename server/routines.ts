@@ -1,5 +1,6 @@
 import { enqueueAutomationEvent, eventReady, startEvent, dueTimeouts, validateEventRun, type EventOrigin, type EventRunFields } from "./routine-events.ts";
 import { randomUUID } from "node:crypto";
+import { forgetGroupProposals } from "./routine-group-proposal.ts";
 import { saveGroupChange } from "./routine-group-storage.ts";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -44,7 +45,7 @@ import { checkHold, CHECK_BOOT_HOLD_MS, codeFirst, recordCheckRun, type CheckHol
 import type { RoutineScriptInput } from "./routine-script.ts";
 import type { RoutineCheckResult, RoutineChecks } from "./routine-check-types.ts";
 import { lastTick, scriptLostRun, scriptIdentity, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts"; import { assertArgsRun, clearScriptArgs, heldArgsRoutines, holdArgsRun, spentScriptArgs, startScriptArgs, type ScriptArgsFields } from "./routine-run-args.ts";
-import { recoverPendingReceipts, restoredGroup, requestReceipt, deletedGroupReceipt, receiptOwners, routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
+import { groupUpdateReceipt, recoverPendingReceipts, restoredGroup, requestReceipt, deletedGroupReceipt, receiptOwners, routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
 import { allocateRun, applyResultsInput, clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
 
 export type { RoutineContextAttachment, RoutineIntervalWindow, RoutineRunStatus, RoutineRunTrigger };
@@ -265,6 +266,7 @@ export const ROUTINE_RESTARTED = "OpenMausBot restarted while this routine was r
 const MAX_RUNS = 2_000;
 const earliest = (...times: Array<number | null>): number | null => times.reduce<number | null>((first, at) => at === null ? first : first === null ? at : Math.min(first, at), null);
 export class RoutineManager {
+  get proposalStorageFile() { return this.file; }
   private readonly file: string; private readonly disk: AutomationFile;
   private readonly now: () => number;
   private readonly options: RoutineManagerOptions;
@@ -441,20 +443,15 @@ export class RoutineManager {
   forgetRoutineRequestReceipt(request: RoutineRequestCommit): boolean {
     const receipt = this.matchingRoutineRequestReceipt(request);
     if (!receipt) return false;
-    const index = this.routineRequestReceipts.indexOf(receipt);
-    this.commitMutation(() => {
-      this.routineRequestReceipts.splice(index, 1);
-    });
+    this.commitMutation(() => { this.routineRequestReceipts.splice(this.routineRequestReceipts.indexOf(receipt), 1); });
     return true;
   }
 
   forgetRoutineRequestReceiptsForThread(threadId: string): number {
+    forgetGroupProposals(this.file, threadId);
     const kept = this.routineRequestReceipts.filter((receipt) => receipt.threadId !== threadId);
     const removed = this.routineRequestReceipts.length - kept.length;
-    if (removed === 0) return 0;
-    this.commitMutation(() => {
-      this.routineRequestReceipts = kept;
-    });
+    if (removed) this.commitMutation(() => { this.routineRequestReceipts = kept; });
     return removed;
   }
 
@@ -555,6 +552,7 @@ export class RoutineManager {
     id: string,
     patch: Partial<RoutineInput>,
     request?: RoutineRequestCommitFor<"update" | "pause" | "resume">,
+    undoRequestId?: string,
   ): Routine | null {
     this.assertWritable();
     if (request) {
@@ -567,6 +565,8 @@ export class RoutineManager {
     const routine = this.routines.find((r) => r.id === id);
     if (!routine) return null;
     const now = this.now();
+    const restore = undoRequestId ? groupUpdateReceipt(this.routineRequestReceipts, undoRequestId, id, routine.updatedAt) : undefined;
+    if (undoRequestId && !restore) return null;
     const clean = sanitizeRoutineUpdate(routine, patch, now, Boolean(request));
     clean.schedule = this.timedSchedule(clean.schedule, routine.id);
     if (routineBots(clean).some((botId) => this.targetMissing({ ...clean, botId }))) throw new Error(this.missingTargetMessage(clean.target)); if (patch.computer || clean.botId !== routine.botId || patch.botIds) for (const botId of routineBots(clean)) refuseKeptComputer({ ...clean, botId }, this.options.teamComputer);
@@ -601,6 +601,7 @@ export class RoutineManager {
       if (previousScript && previousScript !== scriptIdentity(routine)) delete routine.scriptRun;
       if (Object.hasOwn(patch, "timeoutMinutes") && patch.timeoutMinutes == null) delete routine.timeoutMinutes;
       if (patch.enabled === false) stopped = cancelUnfinishedRuns(this.runs, routine.id, this.now(), "paused");
+      if (restore) restore.restoredRevision = routine.updatedAt;
       if (request) this.rememberRoutineRequest(request.groupSnapshot ? { ...request, groupRevision: routine.updatedAt } : request, routine.id, now);
     }, discardResults);
     for (const run of stopped?.cancelled ?? []) this.emitRun(run); for (const run of clearedLent) if (run.status === "queued") this.emitRun(run);

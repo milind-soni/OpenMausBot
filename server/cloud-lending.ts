@@ -243,7 +243,7 @@ export function createCloudRoutineAuthors(file: string) {
       }
     }
   } catch { routines = {}; writers = {}; }
-  const save = () => writeFileAtomic(file, JSON.stringify({ version: 1, routines, writers }), { mode: 0o600 });
+  const save = (nextRoutines = routines, nextWriters = writers) => writeFileAtomic(file, JSON.stringify({ version: 1, routines: nextRoutines, writers: nextWriters }), { mode: 0o600 });
   return {
     record(id: string, routine: RoutineShape) { routines = { ...routines, [id]: routineFingerprint(routine) }; save(); },
     forget(id: string) { if (Object.hasOwn(routines, id)) { const next = { ...routines }; delete next[id]; routines = next; save(); } },
@@ -253,6 +253,41 @@ export function createCloudRoutineAuthors(file: string) {
     directGroupWriter(id: string, actor: string | null, outside: boolean): string {
       if (outside) return CLOUD_OUTSIDE_KEY;
       return actor && Object.hasOwn(writers, id) && writers[id] === actor ? actor : CLOUD_NOBODY_KEY;
+    },
+    restoreScheduleWriter(previousId: string, id: string, routine: RoutineShape | null | undefined,
+      ownerKey: string | null, ownersBefore: boolean, team: boolean, mode?: "outside" | "regular" | "retry") {
+      if (!routine) throw new Error("The restored schedule is no longer available");
+      const owner = ownersBefore && ownerKey;
+      if (previousId === id) return this.restoreGroupUpdate(id, ownerKey, owner ? routine : undefined, mode);
+      this.restoreGroup(id, owner || this.restoredWriter(previousId, team), owner ? routine : undefined);
+    },
+    restoreGroupUpdate(id: string, ownerKey: string | null, owned?: RoutineShape, mode: "outside" | "regular" | "retry" = "regular") {
+      const current = Object.hasOwn(writers, id) ? writers[id] : undefined;
+      if (mode === "retry") {
+        if (!owned || (current === ownerKey && routines[id] === routineFingerprint(owned))) return;
+        if (current !== ownerKey) this.forget(id);
+        throw new Error("Unverified schedule owner");
+      }
+      const next = { ...routines };
+      const nextWriters = { ...writers };
+      if (owned && ownerKey && (current === ownerKey || !current || (mode === "outside" && current === CLOUD_OUTSIDE_KEY))) {
+        next[id] = routineFingerprint(owned);
+        nextWriters[id] = ownerKey;
+      } else {
+        delete next[id];
+        if (current === ownerKey) nextWriters[id] = CLOUD_NOBODY_KEY;
+      }
+      save(next, nextWriters);
+      routines = next;
+      writers = nextWriters;
+    },
+    restoreGroup(id: string, writer: string, owned?: RoutineShape) {
+      if (Object.hasOwn(writers, id) || Object.hasOwn(routines, id)) return;
+      const nextWriters = { ...writers, [id]: writer };
+      const nextRoutines = owned ? { ...routines, [id]: routineFingerprint(owned) } : routines;
+      save(nextRoutines, nextWriters);
+      writers = nextWriters;
+      routines = nextRoutines;
     },
     restoredWriter(id: string, teamGroup: boolean): string {
       const previous = Object.hasOwn(writers, id) ? writers[id] : undefined;

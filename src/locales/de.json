@@ -1,4 +1,5 @@
 {
+  "server.routines.card.undoIncomplete": "Rückgängig machen unvollständig. Der Eigentümer muss den Zeitplan prüfen und speichern.",
   "server.routines.card.membersDenied": "Du kannst nicht mehr alle Bots in diesem Zeitplan verwalten.",
   "server.routines.card.clearComputer": "Entferne die Computerzuweisung im Zeitplan, bevor du einen weiteren Bot hinzufügst.",
   "native.update.restartDeferred": "Neustart pausiert. Warte, bis die Chats fertig sind, bevor du die App für einen neuen Versuch neu startest.",

@@ -1,4 +1,5 @@
 {
+  "server.routines.card.undoIncomplete": "撤销尚未完成。所有者需要检查并保存计划。",
   "server.routines.card.membersDenied": "你已无法管理此计划中的所有机器人。",
   "server.routines.card.clearComputer": "添加其他机器人前，请先清除此计划的电脑设置。",
   "native.update.restartDeferred": "已暂缓重启。请等聊天结束后再重启应用并重试。",

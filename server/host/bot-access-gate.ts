@@ -12,6 +12,7 @@ import { onParsedBody } from "../harness/http.ts";
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { heldRoutineOf, runOf } from "../routine-list.ts";
+import { parseGroupProposal } from "../routine-group-proposal.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { Store } from "../store.ts";
 import { userError, userErrorFields, type UserError } from "../user-errors.ts";
@@ -115,7 +116,7 @@ export interface BotAccessHostDeps {
   visibleFor(auth: RequestAuth): VisibleSet;
   /** index.ts's store, made after this host. */
   store(): Pick<Store, "bot" | "group" | "botByThread" | "messagesFor">;
-  routines(): Pick<RoutineManager, "listRoutines" | "listRuns" | "routineRequestReceipt"> | null;
+  routines(): Pick<RoutineManager, "listRoutines" | "listRuns" | "routineRequestReceipt" | "proposalStorageFile"> | null;
   threadOwner(threadId: string): ThreadOwner | undefined;
   routineWriter(id: string): string | undefined;
 }
@@ -142,9 +143,16 @@ export function createBotAccessHost(deps: BotAccessHostDeps) {
     const store = deps.store();
     const line = store.messagesFor(threadId).find((message) => message.card?.requestId === requestId);
     if (!line?.card) return null;
-    const request = line.card.routineRequest;
+    let request = line.card.routineRequest;
     if (request && behavior !== "deny" && auth.kind === "session") {
       const manager = deps.routines();
+      if ("privateMembers" in request) {
+        const parsed = manager && parseGroupProposal(manager.proposalStorageFile, request);
+        if (!parsed?.success || parsed.data.threadId !== threadId || parsed.data.requestId !== requestId) {
+          return serverLine(conversationLanguage(threadId), "server.routines.card.membersDenied");
+        }
+        request = parsed.data;
+      }
       const id = request.operation.action === "create" ? request.resultId : request.operation.routineId;
       const current = id ? heldRoutineOf(manager, id)?.botIds : undefined;
       const previous = manager?.routineRequestReceipt(requestId)?.previousBotIds;

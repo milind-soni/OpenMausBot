@@ -1,4 +1,5 @@
 {
+  "server.routines.card.undoIncomplete": "復原尚未完成。擁有者需要檢查並儲存排程。",
   "server.routines.card.membersDenied": "你已無法管理此排程中的所有機器人。",
   "server.routines.card.clearComputer": "新增其他機器人前，請先清除此排程的電腦設定。",
   "native.update.restartDeferred": "已暫緩重新啟動。請等聊天結束後再重新啟動應用程式並重試。",

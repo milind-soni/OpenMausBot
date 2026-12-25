@@ -1,4 +1,5 @@
 {
+  "server.routines.card.undoIncomplete": "Geri alma tamamlanmadı. Sahibinin zamanlamayı gözden geçirip kaydetmesi gerekiyor.",
   "server.routines.card.membersDenied": "Artık bu zamanlamadaki tüm botları yönetemezsiniz.",
   "server.routines.card.clearComputer": "Başka bir bot eklemeden önce zamanlamanın bilgisayar ayarını kaldırın.",
   "native.update.restartDeferred": "Yeniden başlatma ertelendi. Tekrar denemek için uygulamayı yeniden başlatmadan önce sohbetlerin bitmesini bekleyin.",

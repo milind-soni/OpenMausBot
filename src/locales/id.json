@@ -1,4 +1,5 @@
 {
+  "server.routines.card.undoIncomplete": "Pembatalan belum selesai. Pemilik perlu meninjau dan menyimpan jadwal.",
   "server.routines.card.membersDenied": "Anda tidak lagi dapat mengelola semua bot dalam jadwal ini.",
   "server.routines.card.clearComputer": "Hapus pengaturan komputer pada jadwal sebelum menambahkan bot lain.",
   "native.update.restartDeferred": "Mulai ulang dijeda. Tunggu hingga obrolan selesai sebelum memulai ulang aplikasi untuk mencoba lagi.",

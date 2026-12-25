@@ -230,6 +230,10 @@ export function loadRequestReceipts(value: unknown): RoutineRequestReceipt[] {
     REQUEST_ACTIONS.has(receipt?.action) &&
     (receipt.restoredId === undefined || (receipt.action === "delete" && Array.isArray(receipt.previousBotIds) &&
       typeof receipt.restoredId === "string" && receipt.restoredId.length > 0)) &&
+    (receipt.restoredRevision === undefined || (receipt.action === "update" && Array.isArray(receipt.previousBotIds) &&
+      Number.isSafeInteger(receipt.restoredRevision) && receipt.restoredRevision > receipt.groupRevision)) &&
+    (receipt.outsideEdit === undefined || typeof receipt.outsideEdit === "boolean") &&
+    (receipt.ownersBefore === undefined || typeof receipt.ownersBefore === "boolean") &&
     (receipt.previousSourceThreadId === undefined || (receipt.action === "delete" &&
       typeof receipt.previousSourceThreadId === "string" && receipt.previousSourceThreadId.length > 0)) &&
     (receipt.previousBotIds === undefined || (Array.isArray(receipt.previousBotIds) &&

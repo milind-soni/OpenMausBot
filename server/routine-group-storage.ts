@@ -27,7 +27,7 @@ function finalize(file: string, rows: Rows) {
 // Rename consumes the unique scheduler temp. Only an intact uncommitted restore can be retried after a downgrade.
 function interruptedRestore(file: string, suffix: unknown, pending: Rows) {
   const row = pending[0];
-  if (pending.length !== 1 || row?.action !== "delete" || !row.restoredId ||
+  if (pending.length !== 1 || !row || (!row.restoredId && row.restoredRevision === undefined) ||
       typeof suffix !== "string" || !/^\.\d+\.[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.tmp$/.test(suffix)) return;
   const tmp = file + suffix;
   try {
@@ -36,9 +36,11 @@ function interruptedRestore(file: string, suffix: unknown, pending: Rows) {
       (stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0))) return;
     const disk = JSON.parse(readFileSync(tmp, "utf8"));
     if (!loadRequestReceipts(disk.routineRequestReceipts).some(item => isDeepStrictEqual(item, row)) ||
-        !disk.routines.some((item: { id: string }) => item.id === row.restoredId)) return;
+        !disk.routines.some((item: { id: string; updatedAt?: number }) => row.action === "delete"
+          ? item.id === row.restoredId : item.id === row.resultId && item.updatedAt === row.restoredRevision)) return;
     const prior = { ...row };
     delete prior.restoredId;
+    delete prior.restoredRevision;
     return { tmp, prior };
   } catch { return; }
 }
@@ -88,8 +90,8 @@ export function saveGroupChange(file: string, before: Rows, after: Rows, save: (
   }
   if (stable.length === prior.length && !pending.length) return save();
   const original = primary(file);
-  // A changed restore ID must never fall back to its earlier, replayable version.
-  const restoring = pending.length === 1 && pending[0]?.action === "delete" && pending[0].restoredId;
+  // A changed restore receipt must never fall back to its earlier, replayable version.
+  const restoring = pending.length === 1 && (pending[0]?.restoredId || pending[0]?.restoredRevision !== undefined);
   if (!restoring) write(file, pending.length ? { stable, pending } : stable);
   try {
     save(restoring ? tmp => write(file, { stable, pending, staged: tmp.slice(file.length) }) : undefined);

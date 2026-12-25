@@ -92,3 +92,14 @@ it("ties interrupted recovery to the main scheduler rename, even with separate e
   expect(existsSync(staged)).toBe(false);
   expect(restoreGroupReceipts(file, [])).toEqual([restored]);
 });
+
+it("retains the original update when interrupted before the Undo rename", () => {
+  const prior = { ...receipt, action: "update" as const, groupRevision: 124 };
+  const restored = { ...prior, restoredRevision: 125 };
+  const suffix = ".123.4c9daa7e-e9a6-4324-bbeb-a3c7023273f7.tmp";
+  writeFileSync(file + suffix, JSON.stringify({
+    routines: [{ id: prior.resultId, updatedAt: 125 }], routineRequestReceipts: [restored],
+  }), { mode: 0o600 });
+  writeFileSync(file + ".group-undo", JSON.stringify({ stable: [], pending: [restored], staged: suffix }));
+  expect(restoreGroupReceipts(file, [])).toEqual([prior]);
+});

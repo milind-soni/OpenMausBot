@@ -12,9 +12,12 @@ export interface RoutineRequestReceipt {
   fingerprint: string;
   groupSnapshot?: RoutineRequestSnapshot;
   groupRevision?: number;
+  ownersBefore?: boolean;
+  outsideEdit?: boolean;
   previousBotIds?: readonly string[];
   previousSourceThreadId?: string;
   restoredId?: string;
+  restoredRevision?: number;
   resultId: string;
   appliedAt: number;
 }
@@ -29,6 +32,8 @@ export interface RoutineRequestCommit {
   fingerprint: string;
   groupSnapshot?: RoutineRequestSnapshot;
   groupRevision?: number;
+  ownersBefore?: boolean;
+  outsideEdit?: boolean;
   previousBotIds?: readonly string[];
   previousSourceThreadId?: string;
 }
@@ -79,7 +84,13 @@ export function recoverPendingReceipts(
     if (row.action === "delete") {
       if (current || unloaded.some(item => item.id === row.resultId)) continue;
       if (row.restoredId && !routines.some(item => item.id === row.restoredId && item.botId === row.previousBotIds?.[0])) continue;
-    } else if (!current || current.updatedAt !== row.groupRevision) continue;
+    } else if (!current || current.updatedAt !== (row.restoredRevision ?? row.groupRevision)) continue;
     receipts.push(row);
   }
+}
+
+export function groupUpdateReceipt(rows: readonly RoutineRequestReceipt[], requestId: string, id: string, revision: number) {
+  const row = rows.find(candidate => candidate.requestId === requestId);
+  return row?.previousBotIds && row.action === "update" && row.resultId === id &&
+    row.restoredRevision === undefined && row.groupRevision === revision ? row : undefined;
 }

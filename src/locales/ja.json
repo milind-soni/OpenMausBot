@@ -1,4 +1,5 @@
 {
+  "server.routines.card.undoIncomplete": "取り消しが完了していません。所有者がスケジュールを確認して保存する必要があります。",
   "server.routines.card.membersDenied": "このスケジュールのすべてのボットを管理する権限がありません。",
   "server.routines.card.clearComputer": "別のボットを追加する前に、スケジュールのコンピューター設定を解除してください。",
   "native.update.restartDeferred": "再起動を保留しました。チャットが終わってからアプリを再起動して、もう一度お試しください。",

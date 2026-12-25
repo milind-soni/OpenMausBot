@@ -1,4 +1,5 @@
 {
+  "server.routines.card.undoIncomplete": "Ongedaan maken is niet voltooid. De eigenaar moet de planning controleren en opslaan.",
   "server.routines.card.membersDenied": "Je kunt niet meer alle bots in dit schema beheren.",
   "server.routines.card.clearComputer": "Verwijder de computertoewijzing uit het schema voordat je een andere bot toevoegt.",
   "native.update.restartDeferred": "Opnieuw starten is uitgesteld. Wacht tot de chats klaar zijn en start de app dan opnieuw om het nog eens te proberen.",
