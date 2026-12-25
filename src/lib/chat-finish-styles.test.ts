@@ -41,7 +41,7 @@ describe("the composer's round controls", () => {
 });
 
 describe("press feedback", () => {
-  it("shrinks buttons to 98% over 50ms, only when motion is allowed", () => {
+  it("shrinks buttons to 98%, only when motion is allowed", () => {
     expect(flat).toContain('@media (prefers-reduced-motion: no-preference) { :root:not([data-reduced-motion="true"]) :is(.ui-button, .ui-icon-button):not(:disabled):active { transform: scale(0.98); } }');
   });
 
