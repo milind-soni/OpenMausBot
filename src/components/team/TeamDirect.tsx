@@ -15,13 +15,12 @@ import { SIMPLE_COMPOSER } from "../composer-simple";
 import { DaySeparator } from "../DaySeparator";
 import { ChatBackdrop, GlassBar, GlassScrollFrame } from "../GlassScrollFrame";
 import { shareWorkItems } from "../message-menu";
+import { ThreadRefText } from "../ThreadRefs";
 import { PersonHeader } from "./PeopleHeader";
-import { TeamLine } from "./TeamLine";
+import { TEAM_REST_PX, TeamLine } from "./TeamLine";
 import { useDirectThread, type DirectDraft } from "./use-direct-thread";
 
 const RUN_MS = 5 * 60_000;
-/** The room a bot's chat keeps for its working line, so every conversation rests at the same height. */
-const REST_PX = 32;
 const LINE = "px-3 text-[14px] leading-5 text-ink-tertiary";
 const AGAIN = "rounded-md text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus";
 
@@ -56,7 +55,7 @@ export function TeamDirect({ person, draft, update }: { person: TeamPerson; draf
         <GlassBar edge="top" fade className="z-[25]"><PersonHeader person={person} /></GlassBar>
         <div ref={log} role="log" aria-label={name} onScroll={scrolled} {...composerDock.cut()}
           className="glass-scroller h-full overflow-x-hidden overflow-y-auto overscroll-y-contain px-4 [scrollbar-width:none]">
-          <div ref={content} className="glass-scroller-content chat-column flex w-full flex-col gap-5" style={{ paddingBottom: `calc(${composerDock.pad} + ${REST_PX}px)` }}>
+          <div ref={content} className="glass-scroller-content chat-column flex w-full flex-col gap-5" style={{ paddingBottom: `calc(${composerDock.pad} + ${TEAM_REST_PX}px)` }}>
             {page?.earlier && <button type="button" onClick={() => void earlier()} disabled={older} className="flex h-9 shrink-0 items-center self-center rounded-full px-3 text-[13px] leading-5 text-ink-secondary hover:text-ink touch:h-10">{t(older ? "direct.loading" : "direct.earlier")}</button>}
             {!page && !failed && <p role="status" className={cn(LINE, "animate-[slot-fade-in_120ms_ease-out_600ms_both]")}>{t("direct.loading")}</p>}
             {page?.messages.length === 0 && <p data-direct-empty="" className={LINE}>{t("direct.firstTime", { name })}</p>}
@@ -65,7 +64,7 @@ export function TeamDirect({ person, draft, update }: { person: TeamPerson; draf
               return <div key={message.id} className="contents">
                 {stamped(above, message) && <DaySeparator at={message.at} today={today} simple />}
                 <TeamLine mine={message.mine} at={message.at} join={{ above: joins(above, message), below: joins(message, page.messages[i + 1]) }} className="chat-text whitespace-pre-wrap"
-                  menu={[{ key: "copy", icon: <Copy size={16} aria-hidden="true" />, label: t("chat.copyMessage"), onSelect: () => copyText(message.text) }, ...shareWorkItems(true, message.text)]}>{message.text}</TeamLine>
+                  menu={[{ key: "copy", icon: <Copy size={16} aria-hidden="true" />, label: t("chat.copyMessage"), onSelect: () => copyText(message.text) }, ...shareWorkItems(true, message.text)]}><ThreadRefText text={message.text} /></TeamLine>
               </div>;
             })}
           </div>

@@ -2676,6 +2676,12 @@ body {
 [data-team-chat] [data-applied-change] button:not(:focus-visible) {
   box-shadow: none;
 }
+[data-with-people] [data-chat-bubble] .mention-highlight {
+  color: inherit;
+  background: none;
+  font-weight: 500;
+  text-decoration: none;
+}
 /* A chat with people has no bot's colour to send in, and blue is only for what is unread. */
 [data-with-people] :is([data-composer-send], [data-composer-end], [data-call-button]) {
   --color-accent: var(--color-ink);
