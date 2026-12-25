@@ -8,6 +8,9 @@ const PREAMBLE_REGEX = /^(?:The following is a|Notice: This is a)\s*<SYSTEM_(?:M
 const SYSTEM_TAG_BLOCK_REGEX = /(?:(?:The following is a|Notice: This is a)\s*<SYSTEM_(?:MESSAGE|NOTIFICATION)>[^\n]*\n*)?<SYSTEM_(?:MESSAGE|NOTIFICATION)>[\s\S]*?<\/SYSTEM_(?:MESSAGE|NOTIFICATION)>/gi;
 const UNCLOSED_SYSTEM_TAG_REGEX = /(?:(?:The following is a|Notice: This is a)\s*<SYSTEM_(?:MESSAGE|NOTIFICATION)>[^\n]*\n*)?<SYSTEM_(?:MESSAGE|NOTIFICATION)>[\s\S]*$/gi;
 const ORPHANED_TAG_REGEX = /<\/?SYSTEM_(?:MESSAGE|NOTIFICATION)>/gi;
+/** A turn digest as the harness writes it (server/digest.ts), or as a model reworded it. "What I did this run: …" is the
+ * bot's own prose. */
+const DIGEST_LINE = /^\[What (?:.+? did in an earlier turn|this run did|(?!(?:I|[Ww]e) did )[^:\n]+? did (?:in this turn|this run|in this run|in earlier turns)): /;
 function stripDigests(text: string): string {
   if (!text.includes("[What ")) return text;
   let fence = "";
@@ -19,17 +22,7 @@ function stripDigests(text: string): string {
     }
     if (mark) fence = mark;
     if (!line.startsWith("[What ") || !line.trimEnd().endsWith("]")) return true;
-    const digest = line.slice("[What ".length, -1);
-    // Harness digests name an actor ("Scout did this run: ...") or use "this run did:".
-    // First-person subjects ("I did this run: I ran five miles") are ordinary prose, not digests.
-    // The subject is compared as a whole so names like "I.T." (a bot profile name) stay digests:
-    // \b would match inside them (between "I" and ".").
-    if (digest.startsWith("this run did: ")) return false;
-    const subject = /^([^:\n]*?) did (?:in an earlier turn|in this turn|this run|in this run|in earlier turns): /.exec(digest)?.[1];
-    if (subject === undefined) return true;
-    // Only an exact first-person subject is ordinary prose; anything else (names
-    // like "Scout" or "I.T.") is an echoed harness digest and goes.
-    return /^(?:i|we)$/i.test(subject.trim());
+    return !DIGEST_LINE.test(line);
   }).join("");
 }
 

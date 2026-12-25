@@ -97,6 +97,13 @@ Anything else?`;
     expect(stripLeakedSystemHarnessMessages(mixed)).toBe("Working on it.\n\n\n[What we did this run: nothing useful]");
   });
 
+  it("strips the harness's own words whatever the bot is called", () => {
+    for (const name of ["Ops: night shift", "I", "We Care", "did"]) expect(stripLeakedSystemHarnessMessages(`[What ${name} did in an earlier turn: no tool calls]`), name).toBe("");
+    expect(stripLeakedSystemHarnessMessages("[What We Care did this run: no tool calls]")).toBe("");
+    const prose = "[What happened: the build did this run: twice]";
+    expect(stripLeakedSystemHarnessMessages(prose)).toBe(prose);
+  });
+
   it("treats a reply of only echoed digest lines as leaked", () => {
     const echoed = `[What Scout did in an earlier turn: tools: Bash ×3]
 [What Atlas did in an earlier turn: reply: Done.]`;
