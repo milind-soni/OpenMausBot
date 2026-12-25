@@ -14,8 +14,9 @@ vi.mock("./lib/analytics", () => ({ initAnalytics: () => {}, track: () => {}, em
 const { default: App } = await import("./App");
 const { resetTeamWelcome } = await import("./lib/team-welcome");
 const { setAdvancedMode } = await import("./lib/interface-mode");
+const { closeInbox, openInboxWork } = await import("./state/inbox");
 const views = await import("./components/lazy-views");
-for (const view of [views.TeamWelcome, views.CloudEngineSignIn, views.CloudWelcome, views.GroupView]) await view.preload();
+for (const view of [views.TeamWelcome, views.CloudEngineSignIn, views.CloudWelcome, views.GroupView, views.WorkPanel]) await view.preload();
 
 const WHO = { owner: "olive@acme.test", admin: "ada@acme.test", member: "bob@acme.test" } as const;
 type Role = keyof typeof WHO;
@@ -79,4 +80,11 @@ it("keeps a group chat open for an admin of a team with no AI: people talk there
   await open("admin", { ai: false, inGroup: true });
   expect(has("[data-cloud-sign-in]")).toBe(false);
   expect(has("[data-with-people]")).toBe(true);
+});
+
+it("opens the team's work while the inbox has not answered", async () => {
+  await open("member");
+  await act(async () => openInboxWork());
+  expect(has("[data-work-panel]")).toBe(true);
+  await act(async () => closeInbox());
 });

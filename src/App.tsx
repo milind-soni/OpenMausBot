@@ -163,7 +163,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   useEffect(() => { refreshPublishedApps(); }, []);
   const inboxReady = useInboxReady();
   const inboxPanel = useInboxPanel();
-  const inboxShown = inboxPanel.open && inboxReady;
+  const inboxShown = inboxPanel.open && (shell || inboxReady);
   // A Switch AI pick lands once its stopped turn's chat is idle, wherever the person is by then.
   useAiSwitchKeeper({ bots, dispatch });
   const showThreads = useShowThreads();
