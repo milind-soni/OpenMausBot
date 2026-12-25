@@ -2,7 +2,7 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { initialState, type AppState, type Bot } from "./state/store";
+import { initialState, type AppState, type Bot, type Group } from "./state/store";
 
 let state: AppState;
 vi.mock("./state/store", async (original) => ({
@@ -15,13 +15,13 @@ const { default: App } = await import("./App");
 const { resetTeamWelcome } = await import("./lib/team-welcome");
 const { setAdvancedMode } = await import("./lib/interface-mode");
 const views = await import("./components/lazy-views");
-for (const view of [views.TeamWelcome, views.CloudEngineSignIn, views.CloudWelcome]) await view.preload();
+for (const view of [views.TeamWelcome, views.CloudEngineSignIn, views.CloudWelcome, views.GroupView]) await view.preload();
 
 const WHO = { owner: "olive@acme.test", admin: "ada@acme.test", member: "bob@acme.test" } as const;
 type Role = keyof typeof WHO;
 let host: HTMLDivElement, root: Root;
 
-async function open(role: Role, { layout = true, ai = true } = {}) {
+async function open(role: Role, { layout = true, ai = true, inGroup = false } = {}) {
   const email = WHO[role], admin = role !== "member";
   vi.stubGlobal("fetch", async (url: string) => {
     const path = new URL(String(url), "http://localhost").pathname;
@@ -31,7 +31,8 @@ async function open(role: Role, { layout = true, ai = true } = {}) {
   });
   const maus = { id: "maus", threadId: "main", name: "MausBot", title: "", description: "", color: "chrome", defaultBot: { person: email }, messages: [{ id: "hello", role: "bot", kind: "text", text: "Hello", at: 1 }],
     tasks: [{ threadId: "main", title: "", createdAt: 1, private: true }], modelSelection: { instanceId: "claude", model: "sonnet" } } as unknown as Bot;
-  state = { ...initialState, connected: true, hydrated: true, bots: [maus], selectedId: "maus",
+  const group = { id: "everyone", name: "Everyone", description: "", bulletin: "", memberIds: [], unread: false, threadId: "everyone-main", messages: [], tasks: [] } as unknown as Group;
+  state = { ...initialState, connected: true, hydrated: true, bots: [maus], groups: [group], selectedId: inGroup ? group.id : "maus",
     config: { cloudHome: true, team: { id: "team-acme", name: "Acme", role }, onboarding: { completedAt: null, version: 1, hintsSeen: [] }, features: { teamLayout: layout } } as unknown as AppState["config"],
     instances: [{ instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", models: { default: "sonnet", options: [{ id: "sonnet", label: "Sonnet" }] }, snapshot: { state: "available", authenticated: ai } }] };
   await act(async () => { root.render(createElement(App)); for (let turn = 0; turn < 6; turn++) await new Promise((done) => setTimeout(done, 0)); });
@@ -72,4 +73,10 @@ it("opens a member of a team with no AI on the chat all the same", async () => {
   await open("member", { ai: false });
   expect(has("[data-cloud-sign-in]")).toBe(false);
   expect(chat()).toBe(true);
+});
+
+it("keeps a group chat open for an admin of a team with no AI: people talk there", async () => {
+  await open("admin", { ai: false, inGroup: true });
+  expect(has("[data-cloud-sign-in]")).toBe(false);
+  expect(has("[data-with-people]")).toBe(true);
 });

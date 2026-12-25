@@ -12,7 +12,7 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { TeamDeliverable, TeamDownload } from "../TeamDeliverable";
 import { WorkText } from "../WorkText";
 import { workAsk } from "../inbox/waiting";
-import { COLUMN_ROW } from "./WorkRow";
+import { COLUMN_ROW } from "./look";
 import { WORK_BUTTON, WORK_TEXT } from "./WorkForm";
 import { workDay, workFacts, type WorkWords } from "./work";
 import { useWorkChange } from "./work-actions";

@@ -32,6 +32,8 @@ export interface AccessRequestDeps {
     deliver(person: string, delivery: Delivery): { threadId: string } | null;
     personOf(threadId: string): string | null;
     home(person: string): { threadId: string } | null | undefined;
+    /** What this inbox lists has changed. */
+    touch(threadId: string): void;
   };
   visibleTo(viewer: Viewer): VisibleSet;
   levelOf(auth: RequestAuth, botId: string): BotAccessLevel;
@@ -115,6 +117,7 @@ export function createAccessRequests(deps: AccessRequestDeps) {
     if (!allow && bot && person) deps.record?.({ category: "visibility", action: "access.decline", target: { kind: "bot", id: bot.id, name: bot.name }, after: { asked: ask.email } }, person.email);
     for (const open of [{ threadId, line }, ...(bot ? openAsks(bot, ask.email).filter((other) => other.threadId !== threadId) : [])]) {
       deps.store().patchMessage(open.threadId, open.line.id, { card: { ...open.line.card!, answered: "answer", answeredText: allow ? ACCESS_REQUEST_OPTIONS[0] : ACCESS_REQUEST_OPTIONS[1] } });
+      deps.inbox().touch(open.threadId);
     }
     return { status: 200, body: { ok: true, outcome: allow ? "allowed" : "declined" } };
   }

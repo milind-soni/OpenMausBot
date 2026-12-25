@@ -153,8 +153,11 @@ describe("a line in the inbox", () => {
       origin: { botId: "scout", threadId: "scout-main", title: "Scout" }, replies: true }) }));
     expect(markup).toContain('data-inbox-line="message"');
     expect(markup).toContain("From Cleo");
-    expect(markup).toContain("· via Scout");
-    expect(markup).toMatch(/<button[^>]*aria-label="Open Scout"[^>]*>· in Scout<\/button>/);
+    expect(markup).toMatch(/<button[^>]*aria-label="Open Scout"[^>]*>· via Scout<\/button>/);
+    expect(markup, "a name once").not.toContain("in Scout");
+    const place = (title: string, name = "Launch week") => render(createElement(InboxCaption, { message: line({ kind: "notice", from: { name, botId: "help" }, origin: { botId: "help", threadId: "launch", title } }) }));
+    expect(place("Fixes")).toMatch(/From Launch week<\/span><button[^>]*aria-label="Open Fixes"[^>]*>· in Fixes<\/button>/);
+    expect(place("Launch week")).toMatch(/<button[^>]*aria-label="Open Launch week"[^>]*>From Launch week<\/button><\/div>$/);
     const hidden = render(createElement(InboxCaption, { message: line({ kind: "message", from: { name: "Cleo", email: CLEO.email }, replies: true }) }));
     expect(hidden).not.toContain("<button");
   });

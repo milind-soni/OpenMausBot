@@ -13,11 +13,11 @@ import { useStoreRef } from "@/state/store-ref";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import type { BoardItem } from "../../../shared/board";
 import { sidePanelCls, useSidePanelLeave } from "../bot-panel/side-panel";
-import { FIELD, GROUP_LABEL, ROUND_BUTTON } from "./look";
+import { COLUMN_ROW, FIELD, GROUP_LABEL, ROUND_BUTTON } from "./look";
 import { TeamHeader } from "./TeamHeader";
 import { WORK_BUTTON, WorkForm, WorkReassign } from "./WorkForm";
 import { WorkFacts, WorkItem } from "./WorkItem";
-import { COLUMN_ROW, WorkRow } from "./WorkRow";
+import { WorkRow } from "./WorkRow";
 import { workHolder, workLists, type WorkWords } from "./work";
 import { useWorkChange } from "./work-actions";
 import { readTeamWorkAgain, useTeamWork } from "./work-store";
@@ -97,7 +97,7 @@ export function WorkPanel({ overlay = false }: { overlay?: boolean }) {
   const title = t(form ? "home.new" : moving ? (needsOwner(moving) ? "inbox.work.giveOut" : "inbox.work.giveTo") : "inbox.work.title");
   return (
     <aside ref={aside} tabIndex={-1} aria-label={t("inbox.work.title")} data-work-panel="" onKeyDown={onKeyDown}
-      className={cn(sidePanelCls(overlay, "bot"), "[--side-panel-w:360px] border-l-[0.5px] border-ink/[0.06] bg-app")}>
+      className={sidePanelCls(overlay, "team")}>
       <TeamHeader
         start={deep && <button type="button" data-work-back="" onClick={back} aria-label={t("home.back")} title={t("home.back")} className={ROUND_BUTTON}><ChevronLeft size={18} aria-hidden="true" className="-ms-0.5 rtl:-scale-x-100" /></button>}
         end={<>

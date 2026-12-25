@@ -54,6 +54,11 @@ export function waitingOn({ view, needsYou, work, you, resting }: WaitingInput):
   return list.sort((a, b) => b.at - a.at);
 }
 
+/** A chat's lines without the news that a piece of work is the person's: its card says that. */
+export function withoutWorkNews(messages: Message[]): Message[] {
+  return messages.some((message) => message.inbox?.work) ? messages.filter((message) => !message.inbox?.work) : messages;
+}
+
 /** How many lines of news may come after an ask that is still at hand in the chat. */
 const PASSED = 2;
 

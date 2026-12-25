@@ -11,8 +11,8 @@ import { sideOfThread, teamsBot, teamThreadOf } from "@/state/team-side";
 import { formatUpdatedAt, stampClock, threadRecency, threadUpdatedLabel, useRelativeNow } from "../SidebarThreadRow";
 import { openTabId } from "../thread-tabs";
 import { chatMenuPlaces, conversationName } from "./ChatMenu";
-import { COLUMN_ROW, ROW_VALUE } from "./BotRow";
-import { FIELD } from "./look";
+import { ROW_VALUE } from "./BotRow";
+import { COLUMN_ROW, FIELD } from "./look";
 
 const SEARCH_FROM = 11;
 

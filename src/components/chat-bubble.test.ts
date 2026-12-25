@@ -22,6 +22,13 @@ describe("simple row layout around routine messages", () => {
   });
 });
 
+describe("lines that reached the person's inbox", () => {
+  it("never join, so each keeps the room its caption stands in", () => {
+    const line = (id: string): TranscriptItem => ({ kind: "message", message: { id, role: "bot", kind: "text", text: id, at: 1, inbox: { kind: "message", from: { name: "Scout" } } } });
+    expect(simpleRowLayout([line("a"), line("b")], { botId: "pepper", showToolCalls: false, unreadIds: null }).joins).toEqual([{ above: false, below: false }, { above: false, below: false }]);
+  });
+});
+
 describe("a run of one sender's bubbles", () => {
   it("gives each bubble in the run a 6px tail at its bottom corner on its own side, and keeps the top corners round", () => {
     for (const join of [{ above: false, below: true }, { above: true, below: true }, { above: true, below: false }]) {

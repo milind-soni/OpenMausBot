@@ -6,7 +6,7 @@ import type { NeedsYouItem } from "../../../shared/today";
 import type { Message } from "@/state/store";
 import { approvalRow, INBOX_NOW, inboxView, messageRow, questionRow, reportRow, settledRow } from "@/testing/inbox-fixture";
 import { asMessage } from "./inbox-answer";
-import { belowTheChat, waitingLine, waitingOn, workAsk, type WaitingInput } from "./waiting";
+import { belowTheChat, waitingLine, waitingOn, withoutWorkNews, workAsk, type WaitingInput } from "./waiting";
 
 const work = (over: Partial<BoardItem> = {}): BoardItem => ({
   threadId: "work", groupId: "g", title: "Send the pricing", state: "ready", needs: [], labels: {}, attempts: 0, createdAt: 1, updatedAt: INBOX_NOW - 1,
@@ -78,6 +78,15 @@ describe("what is left for the card under the chat", () => {
     const over = { view: inboxView([approvalRow, questionRow, words]), needsYou: [signedOut], work: [work()] };
     const above = [approvalRow, questionRow];
     expect([...above.map((row) => row.id), ...below(above.map(line), over)].sort()).toEqual(list(over).map((one) => one.id).sort());
+  });
+});
+
+describe("news that a piece of work is yours", () => {
+  it("is left to the work's own card", () => {
+    const news = { ...said, id: "news", role: "bot", inbox: { kind: "message", work: true, from: { name: "Launch week" } } } as Message;
+    expect(withoutWorkNews([said, news, line(messageRow)]).map((one) => one.id)).toEqual(["said", messageRow.id]);
+    const plain = [said, line(messageRow)];
+    expect(withoutWorkNews(plain), "the same list while there is none").toBe(plain);
   });
 });
 

@@ -16,6 +16,9 @@ export const LIST_ROW = `flex h-[54px] w-full min-w-0 items-center gap-3 rounded
 export const ROW_NAME = "truncate text-[15px] leading-5 text-ink";
 export const ROW_LINE = "truncate text-[14px] leading-5 text-ink-tertiary";
 
+/** A row of a column beside the chat. */
+export const COLUMN_ROW = "flex min-h-11 w-full min-w-0 items-center gap-3 rounded-xl px-[9px] py-1.5 text-start text-[15px] leading-5 text-ink outline-none hover:bg-ink/[0.045] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus disabled:opacity-50";
+
 /** A page's column, and the quiet label over a group of its rows. */
 export const PAGE_COLUMN = "mx-auto w-full max-w-[640px] px-4";
 export const GROUP_LABEL = "px-[9px] text-[13px] leading-5 text-ink-secondary";

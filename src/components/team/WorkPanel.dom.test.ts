@@ -16,7 +16,7 @@ const { initialState, StoreContext } = await import("@/state/store");
 const { closeInbox, currentInboxPanel, openInboxWork, setInboxView } = await import("@/state/inbox");
 const { setTeamPeople } = await import("@/state/team-people");
 const { setTeamWork } = await import("./work-store");
-const { COLUMN_ROW } = await import("./WorkRow");
+const { COLUMN_ROW } = await import("./look");
 const { WorkPanel } = await import("./WorkPanel");
 const { WorkText } = await import("../WorkText");
 

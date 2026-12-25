@@ -3,6 +3,7 @@
 import { openThread, type Message } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { useStoreSelector } from "@/state/store-select";
+import { cn } from "@/lib/cn";
 import { isQuestionCard } from "@/lib/question-card";
 import { t } from "@/lib/i18n";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -28,7 +29,10 @@ export function useInboxOrigin(message: Pick<Message, "inbox">): { label: string
   return {
     label: t("inbox.in", { title: origin.title }),
     hint: t("inbox.openOrigin", { title: origin.title }),
-    open: () => openThread(store.dispatch, { botId: origin.botId, threadId: origin.threadId }, store.state(), showThreads),
+    open: () => {
+      const there = openThread(store.dispatch, { botId: origin.botId, threadId: origin.threadId }, store.state(), showThreads);
+      if (there && origin.messageId) store.dispatch({ type: "focusMessage", threadId: origin.threadId, messageId: origin.messageId });
+    },
   };
 }
 
@@ -39,26 +43,26 @@ function headedByItsCard({ inbox, card }: Message): boolean {
   return isQuestionCard(card) || Boolean(card?.requestId && card.tool && !card.answered && !card.dismissed && !card.expired);
 }
 
-/** Above an inbox line: from whom, through which bot, and the conversation it came from. */
+/** Above an inbox line: from whom, through which bot, and the conversation it came from, which a press opens. A name
+ * that is the conversation's own is that link, so nothing is said twice. */
 export function InboxCaption({ message }: { message: Message }) {
-  const store = useStoreRef();
-  const showThreads = useShowThreads();
+  const origin = useInboxOrigin(message);
   const item = message.inbox;
   if (!item || headedByItsCard(message)) return null;
   const who = item.assistant ? t("inbox.assistantOf", { name: item.from.name }) : t("inbox.from", { name: item.from.name });
-  const origin = item.origin;
+  const title = item.origin?.title;
+  const link = (words: string, className: string) => origin && (
+    <button type="button" onClick={origin.open} aria-label={origin.hint} title={origin.hint}
+      className={cn("min-w-0 truncate rounded px-1 hover:bg-inset hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent", className)}>
+      {words}
+    </button>
+  );
   return (
     <div data-inbox-line={item.kind} className="-mb-2 flex min-w-0 items-center gap-1.5 pl-0.5 text-[11px] text-ink-tertiary">
       <InboxSender from={item.from} />
-      <span className="truncate font-medium text-ink-secondary">{who}</span>
-      {item.via && <span className="shrink-0">· {t("inbox.via", { name: item.via.name })}</span>}
-      {origin && (
-        <button type="button" onClick={() => openThread(store.dispatch, { botId: origin.botId, threadId: origin.threadId }, store.state(), showThreads)}
-          aria-label={t("inbox.openOrigin", { title: origin.title })} title={t("inbox.openOrigin", { title: origin.title })}
-          className="min-w-0 truncate rounded px-1 hover:bg-inset hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-          · {t("inbox.in", { title: origin.title })}
-        </button>
-      )}
+      {title === item.from.name ? link(who, "-mx-1 font-medium text-ink-secondary") : <span className="truncate font-medium text-ink-secondary">{who}</span>}
+      {item.via && (title === item.via.name ? link(`· ${t("inbox.via", { name: item.via.name })}`, "") : <span className="shrink-0">· {t("inbox.via", { name: item.via.name })}</span>)}
+      {origin && title !== item.from.name && title !== item.via?.name && link(`· ${origin.label}`, "")}
     </div>
   );
 }

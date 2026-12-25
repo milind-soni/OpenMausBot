@@ -11,6 +11,7 @@ import type { TeamPerson } from "@/state/team-people";
 import { sideOfThread } from "@/state/team-side";
 import type { DirectChat } from "../../../shared/direct-messages";
 import { BotAvatar } from "../Avatar";
+import { withoutWorkNews } from "../inbox/waiting";
 import { groupPreview, lastLine, lastPreviewable, waitingPreview } from "../sidebar-preview";
 import { useVisibleMessages } from "../Sidebar";
 import { HereDot } from "../TeamPresence";
@@ -84,7 +85,7 @@ export const BotRow = memo(function BotRow({ bot, chat, needsYou, instances, sel
   compact: boolean;
   actions: RowActions;
 }) {
-  const visible = useVisibleMessages(bot);
+  const visible = withoutWorkNews(useVisibleMessages(bot));
   const { noticing } = useBotUnread(bot);
   // Only the conversation on hand has its messages here: a row never quotes the shared chat as if it were the person's own.
   const onHand = chat.threadId === bot.threadId || (selected && sideOfThread(bot, bot.threadId) === "me");
