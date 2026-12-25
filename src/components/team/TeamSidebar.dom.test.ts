@@ -48,7 +48,7 @@ const draw = async (over: Partial<AppState> = {}, icons = false) => {
     bots: [HELPDESK, TRIAGE, MAUS], groups: [LAUNCH], selectedId: "maus", ...over } as unknown as AppState;
   await act(async () => root.render(createElement(BotEditorStore, {
     value: { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} },
-    children: createElement(TeamSidebar, { open: true, onClose: () => {}, collapseToIcons: icons }),
+    children: createElement(TeamSidebar, { open: true, onClose: () => {}, onLeave: () => {}, collapseToIcons: icons }),
   })));
 };
 const people = (admin: boolean, needsYou: unknown[] = []) => {

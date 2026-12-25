@@ -96,7 +96,7 @@ import { isSettingsPage } from "@/components/settings/settings-pages";
 import { useBotListDrawer } from "@/hooks/use-bot-list-drawer";
 import { useSwitchHold } from "@/hooks/use-switch-hold";
 import { usePrefetchedSwitch, useReadAhead } from "@/state/use-thread-prefetch";
-import { usePhoneBack } from "@/hooks/use-phone-back";
+import { PhoneBack } from "@/hooks/use-phone-back";
 import { useRememberedSidePanel } from "@/hooks/use-remembered-side-panel";
 import { closeSidePanels } from "@/lib/page-open";
 import { phoneBackStep, phoneBackSteps } from "@/lib/phone-back";
@@ -240,9 +240,10 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const drawnChat = usePrefetchedSwitch(chatBot);
   useReadAhead(store.state);
   const shownChat = useSwitchHold(activeView === "chat" ? drawnChat : undefined, (id) => bots.find((held) => held.id === id)) ?? drawnChat;
-  const { open: drawerOpen, show: openDrawer, hide: hideDrawer, noteAction: noteDrawerAction, back: drawerBack, backSteps: drawerBackSteps } = useBotListDrawer({ selectedId, botThread: chatBot?.threadId, groupThread: group?.threadId,
+  const { open: drawerOpen, show: openDrawer, hide: hideDrawer, leave: leaveDrawer, noteAction: noteDrawerAction, back: drawerBack, backSteps: drawerBackSteps } = useBotListDrawer({ selectedId, botThread: chatBot?.threadId, groupThread: group?.threadId,
     view: `${activeView} ${directPeer ?? ""}`, pluginsOpen, settingsOpen });
   const closeDrawer = useCallback(() => { hideDrawer(); menuButtonRef.current?.focus(); }, [hideDrawer]);
+  const pickFromDrawer = useCallback(() => { leaveDrawer(); menuButtonRef.current?.focus(); }, [leaveDrawer]);
   const notificationFeed = useNotificationFeed() && !remoteClient;
   const advanced = useAdvancedMode(), skillBurger = useFeature("skillBurger");
   useTeamPresence({ activeView, selectedId, bots, groups, newChat, feed: roomFeed, panel: sidebarInline || roomFeed ? forkPanel : null });
@@ -258,12 +259,11 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     wide: (Boolean(bot) && (computerOpen || inspectorOpen || activityOpen)) || Boolean(forkPanel) || previewBeside,
   };
   const panelOpen = anySidePanel(sidePanels);
-  // On a phone, back closes the open list or side panel, and from a chat picked in the list goes back to the list.
   const phoneLayout = useMediaQuery(PHONE_LAYOUT, false);
   const calendarFocus = activeView === "routines" && routinesFocus.view === "calendar";
   const preview = activeView === "chat" && (appPreview !== null || filePreview !== null);
   const backPlace = { calendar: calendarFocus, drawerOpen, panelOpen, preview, appsPage: pluginsOpen, drawerSteps: drawerBackSteps };
-  usePhoneBack(phoneLayout, phoneBackSteps(backPlace), () => {
+  const stepBack = () => {
     const step = phoneBackStep(backPlace);
     if (step === "calendar") return dispatch({ type: "showRoutines", view: "list", botId: routinesFocus.botId });
     if (step === "apps-page") dispatch({ type: "togglePlugins", open: false });
@@ -275,7 +275,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     closeInbox();
     closeAppPreview();
     closeFilePreview();
-  });
+  };
   // A 320 panel leaves room for the open sidebar from 1040 up; a wider one from 1280. Narrower, the sidebar folds.
   const collapseSidebar = sidebarFoldsForPanel(sidePanels, { wide: sidebarAndPanelFit, narrow: sidebarAndNarrowPanelFit });
   // Open beside a panel below 1280, the sidebar keeps to 280 so the chat keeps its 440; Simple's bot panel never moves it.
@@ -493,6 +493,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   </>;
   return (
     <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
+      <PhoneBack enabled={phoneLayout} layered={shell} steps={phoneBackSteps(backPlace)} onBack={stepBack} />
       <WindowFrameBar notifications={notificationTray} sidebarUpdate={!advanced && sidebarShown} />
       <BotLimitPopup />
       <LazyConversationShareDialogs />
@@ -523,7 +524,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       {/* A framed window: the sidebar sits on the frame with the top bar and the rail, one field in one colour, and the
           chat or page sits in a rounded card beside it. The sidebar and the frame share a colour, so a card around the
           sidebar too would round corners nobody can see. The card runs to the window's right and bottom edges. */}
-      {!calendarFocus && (shell ? <TeamSidebar open={drawerOpen} onClose={closeDrawer} collapseToIcons={collapseSidebar} /> : <Sidebar
+      {!calendarFocus && (shell ? <TeamSidebar open={drawerOpen} onClose={closeDrawer} onLeave={pickFromDrawer} collapseToIcons={collapseSidebar} /> : <Sidebar
         collapseToIcons={collapseSidebar}
         besidePanel={sidebarBesidePanel}
         open={drawerOpen}

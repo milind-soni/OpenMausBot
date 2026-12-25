@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, X } from "lucide-react";
 import { imeComposing } from "@/lib/send-key";
+import { useBackLayer } from "@/hooks/use-back-layer";
 import { opensPopupNow } from "@/hooks/use-modal-dialog";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -171,6 +172,8 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
   const shell: SettingsShell = { ctx, place, page: target.page, anchor, go, narrow, setSub, setHeaderAction };
   const missing = target.missing ? pageLabel(pageById(target.missing), place, ctx) : undefined;
   const showList = narrow && !narrowPage;
+  const goBack = () => { if (sub) sub.onBack(); else setNarrowPage(false); };
+  useBackLayer(1 + (narrow && !showList ? 1 : 0) + (sub ? 1 : 0), () => { if (sub || (narrow && !showList)) goBack(); else close(); });
   const backFull = sub ? sub.back : t("settings.title");
   const headTitle = sub ? sub.short ?? sub.title : pageLabel(page, place, ctx);
   useEffect(() => {
@@ -206,7 +209,7 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
                   {showList ? <h2 className="col-span-2 px-2 text-[17px] font-semibold leading-[22px] text-ink">{t("settings.title")}</h2> : (
                     <>
                       <button type="button" data-settings-back="" aria-label={sub?.back ?? t("settings.backTo")} title={backFull}
-                        onClick={() => { if (sub) { sub.onBack(); return; } setNarrowPage(false); }}
+                        onClick={goBack}
                         className="flex h-10 min-w-0 max-w-full cursor-pointer items-center gap-0.5 justify-self-start rounded-full pe-2 ps-1 text-[13px] font-medium leading-5 text-ink-secondary hover:bg-menu-hover hover:text-ink touch:min-w-10">
                         <ChevronLeft size={16} aria-hidden="true" className="shrink-0 rtl:-scale-x-100" />
                         <span className="truncate max-[359px]:hidden">{backFull}</span>

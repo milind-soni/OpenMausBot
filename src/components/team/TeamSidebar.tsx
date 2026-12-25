@@ -47,7 +47,7 @@ import { useTeamWorkKeeper } from "./work-store";
 
 const DRAG = { WebkitAppRegion: "drag" } as React.CSSProperties, NO_DRAG = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
 
-export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseToIcons = false }: { open: boolean; onClose: () => void; collapseToIcons?: boolean }) {
+export const TeamSidebar = memo(function TeamSidebar({ open, onClose, onLeave, collapseToIcons = false }: { open: boolean; onClose: () => void; /** Something was picked in the list: it closes for it. */ onLeave: () => void; collapseToIcons?: boolean }) {
   const store = useStoreRef(), { dispatch } = store;
   const state = useStoreSelector((s) => ({
     bots: s.bots, groups: s.groups, instances: s.instances, selectedId: s.selectedId, activeView: s.activeView, pluginsOpen: s.pluginsOpen,
@@ -68,8 +68,8 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
   const [menu, setMenu] = useState<{ kind: "bot" | "group"; id: string; x: number; y: number } | null>(null);
   const [deleting, setDeleting] = useState<{ bot: Bot } | { group: Group } | null>(null);
   const root = useRef<HTMLElement>(null);
-  const latest = useRef({ onClose });
-  latest.current = { onClose };
+  const latest = useRef({ onLeave });
+  latest.current = { onLeave };
 
   useLayoutEffect(() => {
     document.documentElement.dataset.teamLayout = "";
@@ -93,7 +93,7 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
 
   const leave = () => {
     if (store.state().pluginsOpen) dispatch({ type: "togglePlugins", open: false });
-    latest.current.onClose();
+    latest.current.onLeave();
   };
   const actions = useMemo<RowActions>(() => ({
     bot: (bot, target) => {
@@ -176,7 +176,7 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
               <div className={cn("min-w-0", !compact && "flex-1")}><TeamAccount compact={compact} onNavigate={leave} /></div>
               <UpdateIndicator />
               <button type="button" data-tour="nav-apps" data-sidebar-nav="apps" aria-label={apps} title={apps} aria-pressed={state.pluginsOpen}
-                onClick={() => { onClose(); dispatch({ type: "togglePlugins", open: !state.pluginsOpen }); }} className={ROUND_BUTTON}><AppsGlyph /></button>
+                onClick={() => { onLeave(); dispatch({ type: "togglePlugins", open: !state.pluginsOpen }); }} className={ROUND_BUTTON}><AppsGlyph /></button>
             </div>
           </div>
         </GlassBar>

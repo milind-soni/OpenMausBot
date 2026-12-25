@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
-import { act, createElement as h, useState } from "react";
+import { act, createElement as h, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { replaceUrl } from "@/lib/replace-url";
-import { usePhoneBack } from "./use-phone-back";
+import { useBackLayer } from "./use-back-layer";
+import { useModalDialog } from "./use-modal-dialog";
+import { PhoneBack, usePhoneBack } from "./use-phone-back";
+import { usePopoverDismiss } from "./use-popover-dismiss";
 
 let root: Root;
 let container: HTMLElement;
@@ -190,4 +193,67 @@ it("adds the reopened step's entry again when its own step back lands below it",
   expect(entries[above], "the page is on the open step's entry again").toEqual({ ombPhoneBack: 1 });
   await pressBack();
   expect(back, "back closes the open step instead of leaving the app").toHaveBeenCalledTimes(1);
+});
+
+function Menu({ onClose }: { onClose: () => void }) {
+  const sheet = useRef<HTMLDivElement>(null);
+  usePopoverDismiss(true, sheet, onClose);
+  return h("div", { ref: sheet, "data-open": "menu" });
+}
+
+function Dialog({ onClose, menu }: { onClose: () => void; menu: boolean }) {
+  const dialog = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(menu);
+  useModalDialog(dialog, onClose);
+  return h("div", { ref: dialog, tabIndex: -1, "data-open": "dialog" }, open && h(Menu, { onClose: () => setOpen(false) }));
+}
+
+function Column({ deep }: { deep: number }) {
+  const [pages, setPages] = useState(deep);
+  useBackLayer(pages, () => setPages((count) => count - 1));
+  return h("div", { "data-open": `page ${pages}` });
+}
+
+/** A side column two pages deep, with a dialog over it that has a menu open. */
+function Layers({ layered }: { layered: boolean }) {
+  const [column, setColumn] = useState(false), [dialog, setDialog] = useState(false);
+  return h("div", null,
+    h("button", { onClick: () => { setColumn(true); setDialog(true); } }),
+    h(PhoneBack, { enabled: true, layered, steps: column ? 1 : 0, onBack: () => { back(); setColumn(false); } }),
+    column && h(Column, { deep: 2 }), dialog && h(Dialog, { menu: true, onClose: () => setDialog(false) }));
+}
+
+const open = () => [...container.querySelectorAll("[data-open]")].map((part) => part.getAttribute("data-open"));
+
+it("steps back through what is open on top, last opened first, time and again, and leaves no step behind", async () => {
+  await act(async () => root.render(h(Layers, { layered: true })));
+  for (let round = 0; round < 3; round += 1) {
+    await act(async () => container.querySelector("button")!.click());
+    expect(open()).toEqual(["page 2", "dialog", "menu"]);
+    expect(above).toBe(5);
+    await pressBack();
+    expect(open()).toEqual(["page 2", "dialog"]);
+    await pressBack();
+    expect(open()).toEqual(["page 2"]);
+    await pressBack();
+    expect(open()).toEqual(["page 1"]);
+    await pressBack();
+    expect(open()).toEqual(["page 0"]);
+    await pressBack();
+    expect(open()).toEqual([]);
+    expect(above, "the next press leaves the app").toBe(0);
+    await pressForward();
+    expect(open(), "Forward opens nothing").toEqual([]);
+    expect(above).toBe(0);
+  }
+  expect(back).toHaveBeenCalledTimes(3);
+});
+
+it("counts only the app's own steps where layers are not asked for", async () => {
+  await act(async () => root.render(h(Layers, { layered: false })));
+  await act(async () => container.querySelector("button")!.click());
+  expect(above).toBe(1);
+  await pressBack();
+  expect(back).toHaveBeenCalledTimes(1);
+  expect(open()).toEqual(["dialog", "menu"]);
 });

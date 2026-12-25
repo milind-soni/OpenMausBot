@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { AlertTriangle } from "lucide-react";
 
+import { useBackLayer } from "@/hooks/use-back-layer";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { Layer } from "./Layer";
@@ -38,6 +39,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const cancelAction = useRef(onCancel);
   cancelAction.current = onCancel;
+  useBackLayer(open ? 1 : 0, onCancel);
   useEffect(() => {
     if (!open) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;

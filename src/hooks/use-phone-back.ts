@@ -1,4 +1,6 @@
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+
+import { backLayerSteps, onBackLayers, stepBackLayer } from "@/lib/phone-back";
 import { useStableCallback } from "./use-stable-callback";
 
 /** Each entry the hook adds keeps its place above the start in its history state, so a press can tell Back from Forward. */
@@ -68,4 +70,12 @@ export function usePhoneBack(enabled: boolean, steps: number, back: () => void):
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, [stepBack]);
+}
+
+/** `usePhoneBack` for the app's shell. With `layered`, whatever is open on top of the screen steps back first; menus and
+ * dialogs open and close here without the shell drawing again. */
+export function PhoneBack({ enabled, layered, steps, onBack }: { enabled: boolean; layered: boolean; steps: number; onBack: () => void }): null {
+  const above = useSyncExternalStore(onBackLayers, () => (enabled && layered ? backLayerSteps() : 0), () => 0);
+  usePhoneBack(enabled, above + steps, () => { if (!(layered && stepBackLayer())) onBack(); });
+  return null;
 }

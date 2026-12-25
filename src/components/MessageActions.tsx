@@ -213,7 +213,7 @@ export function MessageActions({
     rootRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
   }, [drawn]);
 
-  usePopoverDismiss(tapped && !menuOpen, rowRef, () => setTapped(false));
+  usePopoverDismiss(tapped && !menuOpen, rowRef, () => setTapped(false), { layer: false });
   usePopoverDismiss(menuOpen, rootRef, () => {
     setMenuOpen(false);
     if (rootRef.current?.contains(document.activeElement)) moreRef.current?.focus();

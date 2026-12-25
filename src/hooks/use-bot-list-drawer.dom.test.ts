@@ -17,7 +17,8 @@ function Shell({ place }: { place: DrawerPlace }) {
     h("aside", { "data-back-steps": drawer.backSteps },
       h("div", { "data-team-side": "me" }, h("button", { "data-option": "team" })),
       h("button", { "data-row": "thread" }),
-      h("button", { "data-row": "close", onClick: drawer.hide })),
+      h("button", { "data-row": "close", onClick: drawer.hide }),
+      h("button", { "data-row": "leave", onClick: drawer.leave })),
     h("button", { "data-back": "", onClick: drawer.back }));
 }
 
@@ -168,4 +169,14 @@ it("comes back from the apps page reached from the list, and stays open as the p
   await press("[data-back]");
   await show(START);
   expect(expanded(), "closing the apps page is not going somewhere").toBe("true");
+});
+
+it("comes back from something picked in the list that changes nothing under it", async () => {
+  await press('[aria-label="Open bot list"]');
+  await press('[data-row="leave"]');
+  expect(expanded()).toBe("false");
+  expect(backSteps()).toBe(1);
+  await press("[data-back]");
+  expect(expanded()).toBe("true");
+  expect(backSteps(), "and from there out of the app").toBe(0);
 });
