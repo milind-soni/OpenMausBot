@@ -30,7 +30,7 @@ function Face({ look, onColor }: { look: NewBotLook; onColor: (color: MausColor)
       <button ref={button} type="button" aria-label={t("newBot.kind.look")} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}
         className="relative flex size-[60px] items-center justify-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">
         <BotAvatar bot={{ mascotMaterial: "matte", ...look, color: look.color ?? "green" }} size={73} label="" animated={false} />
-        <span aria-hidden="true" className="absolute -bottom-0.5 -end-3.5 flex size-6 items-center justify-center rounded-full bg-raised-hover text-ink-secondary"><Pencil size={14} strokeWidth={1.75} /></span>
+        <span aria-hidden="true" className="absolute bottom-0.5 -end-3.5 flex size-6 items-center justify-center rounded-full bg-raised-hover text-ink-secondary"><Pencil size={14} strokeWidth={1.75} /></span>
       </button>
       {open && (
         <div role="dialog" aria-label={t("newBot.kind.look")} className="popover-surface absolute left-1/2 top-full z-10 mt-2 w-max -translate-x-1/2 rounded-xl border border-hairline/50 p-3"
@@ -68,8 +68,8 @@ function Card({ Icon, title, line, chosen, onChoose }: { Icon: LucideIcon; title
       chosen ? "border-ink bg-panel" : "border-ink/10 hover:border-ink/25")}>
       <input type="radio" name="new-bot-kind" checked={chosen} onChange={onChoose} aria-label={title} className="sr-only" />
       <Icon size={16} strokeWidth={1.75} aria-hidden="true" className={chosen ? "text-ink" : "text-ink-secondary"} />
-      <span className="mt-2 text-[15px] leading-5 text-ink">{title}</span>
-      <span className={cn("break-words text-[13px] leading-4", chosen ? "text-ink-secondary" : "text-ink-tertiary")}>{line}</span>
+      <span className={cn("mt-2 text-[15px] leading-5", chosen ? "text-ink" : "text-ink-secondary")}>{title}</span>
+      <span className={cn("text-pretty break-words text-[13px] leading-4", chosen ? "text-ink-secondary" : "text-ink-tertiary")}>{line}</span>
     </label>
   );
 }
