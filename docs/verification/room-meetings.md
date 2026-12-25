@@ -85,7 +85,12 @@ meeting gets one more 90-second wait for that beat; a meeting caught while
 ending finishes ending, and an ended meeting whose work or record was not
 finished is taken up again. A line spoken after the end is refused
 (`meeting_over`).
-Meetings run on This computer only; a Cloud refuses with `meetings_local_only`.
+An app whose microphone never opened ends its meeting with `unopened`: with no
+line, work or message in it, the meeting and its thread are removed. The same
+happens to an unused meeting whose app went away, or whose window starts another.
+
+Meetings run on This computer and personal My Cloud. Team Cloud and hosted team
+workspaces still refuse with `meetings_local_only`.
 
 ```sh
 pnpm exec vitest run server/room-meetings.test.ts server/meeting-turn.test.ts server/meeting-router.test.ts server/meeting-work.test.ts
@@ -99,6 +104,41 @@ pnpm exec vitest run server/meeting-blockers.test.ts server/meeting-blocker-voic
 pnpm exec vitest run server/side-jobs.test.ts server/drivers/claude-background.test.ts server/drivers/codex-background-text.test.ts server/drivers/acp/background-text.test.ts
 pnpm exec vitest run src/lib/meeting-gallery.test.ts src/lib/call-keys.test.ts src/lib/tts/captions.test.ts src/lib/tts/index.test.ts src/components/TurnsCallBar.test.ts
 ```
+
+## Speech from the Mac app to My Cloud
+
+In a meeting and in a Take turns call with one bot, the Mac app asks before each
+call whether it may send your words to that destination. The owner of a personal
+My Cloud needs nothing more: `GET /api/auth/session` answers
+`speechApproval: "none"` for them, and the app skips the emailed 8-digit code
+that a customer's Cloud has no mail server for. `server/own-cloud-speech.ts`
+decides it from how the server was started and from its own record of the
+session, for each line again. Guests, teammates, access tokens, copies of
+MausBot, move-ins, bearers and every other kind of server keep the emailed
+approval; there a Cloud answers `speechApproval: "mac"`. A session whose token was
+handed over in an answer (a terminal, an operator, a phone) is saved as `bearer`,
+so sending that token as a cookie changes nothing.
+
+The app asks that question only of a Cloud of the account signed in to it
+(`ownCloudPage` in `electron/main.mjs`), since any other server could claim it. If
+the question can't be answered, the app says the connection failed.
+
+No request stays open during the call: while the microphone is on, the
+app asks for the destination every 10 seconds, and a session that has ended
+closes the call.
+
+An older Mac app has no `roomSpeech.ownCloud` in its bridge, so the Cloud's page
+asks for an update instead of starting a call. A newer app on an older Cloud says
+that My Cloud needs an update.
+
+```sh
+pnpm exec vitest run server/own-cloud-speech.test.ts server/own-cloud-speech.e2e.test.ts
+pnpm exec vitest run server/cloud-home-server.test.ts server/cloud-team-bot-access.e2e.test.ts src/components/CallView.journeys.test.ts
+node --test electron/room-speech-main.node-test.mjs electron/room-speech-wiring.node-test.mjs electron/room-speech-session.node-test.mjs
+```
+
+Only a real Mac against a real Cloud shows that macOS opens the microphone and
+that the host's proxy passes these requests.
 
 ## Pause and reply timing
 

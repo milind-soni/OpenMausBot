@@ -37,6 +37,12 @@ test("reads the repository, its branch and its commit from .git's own files", (t
   assert.deepEqual(lentGit(repo), { repo: "ash/notes", branch: "main", head }, "from packed-refs");
   git("checkout", "--quiet", "--detach");
   assert.deepEqual(lentGit(repo), { repo: "ash/notes", branch: null, head });
+  if (process.platform !== "win32") {
+    rmSync(join(repo, ".git", "HEAD"));
+    execFileSync("mkfifo", [join(repo, ".git", "HEAD")]);
+    const read = `import(${JSON.stringify(new URL("./lent-git.mjs", import.meta.url).href)}).then(({ lentGit }) => console.log(lentGit(process.argv[1])))`;
+    assert.equal(execFileSync(process.execPath, ["-e", read, repo], { encoding: "utf8", timeout: 20_000 }).trim(), "null", "a pipe is not waited on");
+  }
   // A worktree's or submodule's .git is a file pointing elsewhere: a normal copy.
   const linked = join(dir, "linked");
   mkdirSync(linked);
