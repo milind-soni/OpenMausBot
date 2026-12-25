@@ -89,7 +89,8 @@ export function WorkPanel({ overlay = false }: { overlay?: boolean }) {
   const back = () => { if (moving) { making.clear(); setMoving(null); } else openInboxWork(); };
   const talk = (one: BoardItem) => { if (openThread(store.dispatch, { botId: one.groupId, threadId: one.threadId }, store.state(), showThreads)) closeInbox(); };
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || event.defaultPrevented || imeComposing(event.nativeEvent)) return;
+    const elsewhere = event.target instanceof Node && !event.currentTarget.contains(event.target);
+    if (event.key !== "Escape" || event.defaultPrevented || elsewhere || imeComposing(event.nativeEvent)) return;
     event.preventDefault(); event.stopPropagation();
     if (deep) back(); else closeInbox();
   };

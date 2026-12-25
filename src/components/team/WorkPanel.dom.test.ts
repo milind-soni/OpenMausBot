@@ -112,6 +112,21 @@ describe("the Work column", () => {
     expect(sent.calls.at(-1)!.body).toMatchObject({ action: "cancel" });
   });
 
+  it("leaves Escape to a dialog or a menu of its own", async () => {
+    await show([inReview]);
+    await open({ threadId: "r" });
+    await press("More");
+    await press("Cancel work");
+    const escape = (from: Element) => act(async () => { from.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    await escape(document.querySelector('[role="alertdialog"] button')!);
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(q("[data-work-item]")!.dataset.workItem).toBe("r");
+    await open({ text: "Typed" });
+    await act(async () => q("[data-work-form] [data-select-trigger]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
+    await escape(q("[data-select-menu]")!);
+    expect((q("[data-work-form] textarea") as HTMLTextAreaElement).value).toBe("Typed");
+  });
+
   it("offers an admin what a member can't do, and nobody anything in a group they may only read", async () => {
     await show([{ ...base, forPerson: { key: "bob", name: "Bob" } }]);
     await open({ threadId: "a" });

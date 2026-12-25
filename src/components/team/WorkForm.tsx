@@ -77,9 +77,10 @@ export function WorkForm({ text: start, groupId: asked, change: { busy, change, 
   const dispatch = useStoreDispatch(), ids = useId(), words = useRef<HTMLTextAreaElement>(null);
   const places = workPlaces(groups, useStoreSelector((state) => state.departmentMeta.everyoneRemoved === true));
   const [groupId, setGroupId] = useState(() => workPlace(groups, places, asked, open));
-  const [text, setText] = useState(start ?? ""), [who, setWho] = useState(""), [due, setDue] = useState(""), [check, setCheck] = useState(false);
+  const [text, setText] = useState(start ?? ""), [picked, setWho] = useState(""), [due, setDue] = useState(""), [check, setCheck] = useState(false);
   const [starting, setStarting] = useState(false);
-  const { group, readOnly } = useTakers(groupId);
+  const { group, readOnly, people, members } = useTakers(groupId);
+  const who = people.some((one) => picked === `p:${one.email}`) || members.some((bot) => picked === `b:${bot.id}`) ? picked : "";
   const everyone = group?.defaultKind === "team" || groupId === EVERYONE;
   const ready = Boolean((group || everyone) && text.trim() && who && !readOnly && text.length <= BOARD_LIMITS.textMax);
   useEffect(() => { const box = words.current; box?.focus(); box?.setSelectionRange(box.value.length, box.value.length); }, []);
@@ -106,7 +107,7 @@ export function WorkForm({ text: start, groupId: asked, change: { busy, change, 
       <Labelled id={`${ids}who`} label={t("inbox.work.who")}><Who id={`${ids}who`} groupId={groupId} value={who} onChange={setWho} /></Labelled>
       <Labelled id={`${ids}due`} label={t("inbox.work.when")}><input id={`${ids}due`} type="date" className={DATE} value={due} onChange={(event) => setDue(event.target.value)} /></Labelled>
       {places.length > 1 && <Labelled id={`${ids}group`} label={t("inbox.work.group")}>
-        <Select id={`${ids}group`} size="lg" className={PICK} required value={groupId} onChange={(event) => { setGroupId(event.target.value); setWho(""); }}>
+        <Select id={`${ids}group`} size="lg" className={PICK} required value={groupId} onChange={(event) => setGroupId(event.target.value)}>
           {!groupId && <option value="">{t("home.choose")}</option>}
           {places.map((id) => <option key={id} value={id}>{name(id)}</option>)}
         </Select>
