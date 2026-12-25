@@ -280,7 +280,7 @@ describe("a place's inbox in the panel", () => {
     await click("[data-inbox-pin]");
     expect(document.querySelector("[data-inbox-pin]")!.getAttribute("aria-label")).toBe("Unpin");
   });
-});
+
   it("moves an idle conversation whose news was unread from Active to Finished once the line is read", async () => {
     setAdvancedMode(true);
     const calm = { threadId: "eli-calm", title: "Calm work", createdAt: 1 };

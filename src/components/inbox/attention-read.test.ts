@@ -49,8 +49,19 @@ describe("inboxAttentionEntries", () => {
 
   it("keeps a conversation in the active list while its news line is unread, even when the chat's own flag is not", () => {
     const calm = [bot("eli", [{ threadId: "eli-a", title: "Notice unread", createdAt: 1, updatedAt: 2 }])];
-    expect(inboxAttentionEntries(state(calm), view(line(true))).map((entry) => entry.task.threadId)).toEqual(["eli-a"]);
+    const entries = inboxAttentionEntries(state(calm), view(line(true)));
+    expect(entries.map((entry) => [entry.task.threadId, entry.task.unread]), "listed and marked unread").toEqual([["eli-a", true]]);
+    expect(unreadConversations(entries, view(line(true))), "its line already counts").toBe(0);
+    expect(calm[0]!.tasks![0]!.unread, "the stored conversation is untouched").toBeUndefined();
     expect(unreadNewsThreads(view(line(true)))).toEqual(new Set(["eli-a"]));
+  });
+
+  it("sorts such a conversation in with the others, newest first", () => {
+    const mixed = [bot("eli", [
+      { threadId: "eli-old", title: "Old", createdAt: 1, updatedAt: 1, unread: true },
+      { threadId: "eli-a", title: "Notice unread", createdAt: 1, updatedAt: 9 },
+    ])];
+    expect(inboxAttentionEntries(state(mixed), view(line(true))).map((entry) => entry.task.threadId)).toEqual(["eli-a", "eli-old"]);
   });
 
   it("keeps an archived conversation out even while its news line is unread", () => {
