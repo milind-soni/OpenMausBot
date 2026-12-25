@@ -28,6 +28,8 @@ export const REPLAY_MAX_CHARS = 8_000_000;
 export const REPLAY_SHORT_GAP = 500;
 /** A longer gap is replayed only up to this size: past it, a new snapshot is the smaller download for most accounts. */
 export const REPLAY_LONG_GAP_MAX_BYTES = 512 * 1024;
+/** Nor is a longer gap replayed when it began before this: a client shows and speaks what it is sent, however old. */
+export const REPLAY_LONG_GAP_MAX_MS = 5 * 60_000;
 
 export const numberedJson = (payload: Record<string, unknown>, seq: number) => JSON.stringify({ ...payload, seq });
 
@@ -129,21 +131,26 @@ function* mergedAfter(frames: Iterable<ReplayFrame>, from: StreamCursor): Genera
 /** The newest frames for reconnecting streams, oldest first; the newest frame always stays. */
 export class ReplayBuffer {
   private readonly slots: Array<ReplayFrame | undefined> = [];
+  private readonly pushedAt: number[] = [];
   private head = 0;
   private count = 0;
   private chars = 0;
   private readonly maxFrames: number;
   private readonly maxChars: number;
+  private readonly now: () => number;
 
-  constructor(maxFrames = REPLAY_MAX_FRAMES, maxChars = REPLAY_MAX_CHARS) {
+  constructor(maxFrames = REPLAY_MAX_FRAMES, maxChars = REPLAY_MAX_CHARS, now: () => number = Date.now) {
     this.maxFrames = maxFrames;
     this.maxChars = maxChars;
+    this.now = now;
   }
 
   push(entry: ReplayFrame): void {
     const kept = LIVE_ONLY.has(entry.kind) ? { ...entry, json: null, clientJson: null, payload: null } : entry;
     if (this.count === this.maxFrames) this.dropOldest();
-    this.slots[(this.head + this.count) % this.maxFrames] = kept;
+    const slot = (this.head + this.count) % this.maxFrames;
+    this.slots[slot] = kept;
+    this.pushedAt[slot] = this.now();
     this.count += 1;
     this.chars += retainedChars(kept);
     while (this.count > 1 && this.chars > this.maxChars) this.dropOldest();
@@ -162,6 +169,14 @@ export class ReplayBuffer {
     return oldest === undefined ? since === lastSeq : oldest.seq <= since + 1;
   }
 
+  private ageOfFirstAfter(seq: number): number {
+    for (let at = 0; at < this.count; at++) {
+      const slot = (this.head + at) % this.maxFrames;
+      if (this.slots[slot]!.seq > seq) return this.now() - this.pushedAt[slot]!;
+    }
+    return 0;
+  }
+
   /** What a stream that stopped at `from` is sent to catch up; null when it has to load everything again. `jsonFor` is
    * what that stream gets of a frame, null for nothing. Only a `merged` stream gets merged texts and catches up over a
    * long gap: it must hand its cursor back as it came, and may see every conversation. */
@@ -169,6 +184,7 @@ export class ReplayBuffer {
     if ((from.run?.end ?? from.seq) > lastSeq || !this.covers(from.seq, lastSeq)) return null;
     const short = lastSeq - from.seq <= REPLAY_SHORT_GAP;
     if (!merged && (!short || from.run)) return null;
+    if (!short && this.ageOfFirstAfter(from.seq) > REPLAY_LONG_GAP_MAX_MS) return null;
     const sends: ReplaySend[] = [];
     let bytes = 0;
     for (const { frame, at } of (merged ? mergedAfter : eachAfter)(this, from)) {

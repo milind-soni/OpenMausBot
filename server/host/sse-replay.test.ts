@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { StreamCursor } from "./event-stream-cursor.ts";
-import { numberedJson, REPLAY_LONG_GAP_MAX_BYTES, REPLAY_MAX_CHARS, REPLAY_MAX_FRAMES, REPLAY_SHORT_GAP, ReplayBuffer, type ReplayFrame } from "./sse-replay.ts";
+import { numberedJson, REPLAY_LONG_GAP_MAX_BYTES, REPLAY_LONG_GAP_MAX_MS, REPLAY_MAX_CHARS, REPLAY_MAX_FRAMES, REPLAY_SHORT_GAP, ReplayBuffer, type ReplayFrame } from "./sse-replay.ts";
 
 const frame = (seq: number, chars = 10, kind = "message"): ReplayFrame => {
   const text = `${seq}:`.padEnd(chars, "x");
@@ -192,6 +192,19 @@ describe("resuming a stream", () => {
     expect(buffer.resume({ seq: last }, last, true, sent)).toEqual([]);
     expect(buffer.resume({ seq: last + 1 }, last, true, sent)).toBeNull();
     expect(buffer.resume({ seq: last - 2, run: { end: last + 1, upTo: last } }, last, true, sent)).toBeNull();
+  });
+
+  it("asks for a snapshot after a long gap that began too long ago, by the age of the first missed frame", () => {
+    let now = 0;
+    const buffer = new ReplayBuffer(REPLAY_SHORT_GAP + 20, REPLAY_MAX_CHARS, () => now);
+    const frames = replies(REPLAY_SHORT_GAP + 30, ["a"]), last = frames.length;
+    for (const one of frames) { now = one.seq; buffer.push(one); }
+    const from = { seq: last - REPLAY_SHORT_GAP - 1 };
+    now = from.seq + 1 + REPLAY_LONG_GAP_MAX_MS;
+    expect(buffer.resume(from, last, true, sent)).toHaveLength(1);
+    now += 1;
+    expect(buffer.resume(from, last, true, sent)).toBeNull();
+    expect(buffer.resume({ seq: from.seq + 1 }, last, true, sent)).toHaveLength(1);
   });
 
   it("asks for a snapshot when a long gap would replay more than its limit, never for a short one", () => {
