@@ -50,14 +50,17 @@
 //   FAKE_CLAUDE_TEXT_DUMP  FAKE_CLAUDE_DUMP for one-shot text runs
 //   FAKE_CLAUDE_TEXT_LOG  JSON-lines file every one-shot prompt is appended to
 //   FAKE_CLAUDE_TEXT_HANG  set: the one-shot text mode never replies
+//   FAKE_CLAUDE_TEXT_SESSION  path of {"system": "marker", "routes": {"marker": "reply"}}: a tool-free launch whose own
+//     system prompt holds `system` is a warm text conversation. It answers every prompt, streamed a line at a time, by
+//     the first route marker the prompt contains, and stays up; each prompt goes to FAKE_CLAUDE_TEXT_LOG with its pid
 //   FAKE_CLAUDE_TEXT_RESULT  raw --output-format json one-shot response
 //   FAKE_CLAUDE_CHECK_LOG  JSON-lines file every connection check is appended to (checks touch no other knob)
 //   FAKE_CLAUDE_CHECK  fail | hang: how the connection check answers (default OK)
 //   FAKE_CLAUDE_REPLIES  JSON array of replies (string, or string[] for several items) used in order
 //   FAKE_CLAUDE_REPLY_STATE  counter file keeping FAKE_CLAUDE_REPLIES in order across processes
 //   FAKE_CLAUDE_MARKERS_LATEST  1: reply and tool-call markers match only the prompt after its history block
-//   FAKE_CLAUDE_TOOL_CALLS  JSON [{name, input?, ok?, hold?}] each turn calls before its reply (unset: one Bash call). A call
-//     with `hold` keeps running until FAKE_CLAUDE_RELEASE exists, sending a tool_progress every FAKE_CLAUDE_TOOL_PROGRESS_MS
+//   FAKE_CLAUDE_TOOL_CALLS  JSON [{name, input?, ok?, hold?, release?}] each turn calls before its reply (unset: one Bash call). A call
+//     with `hold` keeps running until its `release` file (default FAKE_CLAUDE_RELEASE) exists, sending a tool_progress every FAKE_CLAUDE_TOOL_PROGRESS_MS
 //     (default 30000) as 2.1.306 does; hold "busy" | "idle" | "network" also keeps a stand-in child process that burns CPU,
 //     sleeps, or holds a loopback TCP connection, as the call's command would
 //   FAKE_CLAUDE_TOOL_CALLS_FILE  path of the same JSON, read again each turn (a warm process's turns differ); missing: none, or {"marker": [calls]} picked by the prompt
@@ -196,7 +199,7 @@ const scriptedReplies = (() => {
   }
 })();
 type ScriptedHold = true | "busy" | "idle" | "network";
-type ScriptedToolCall = { name: string; id?: string; input: Record<string, unknown>; ok: boolean; output?: unknown; server?: string; hold?: ScriptedHold };
+type ScriptedToolCall = { name: string; id?: string; input: Record<string, unknown>; ok: boolean; output?: unknown; server?: string; hold?: ScriptedHold; release?: string };
 const HOLDS = new Set<unknown>([true, "busy", "idle", "network"]);
 const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
   if (raw === undefined) return null;
@@ -204,7 +207,7 @@ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return null;
     return parsed
-      .filter((call): call is { name: string; id?: unknown; input?: unknown; ok?: unknown; output?: unknown; server?: unknown; hold?: unknown } => typeof call?.name === "string")
+      .filter((call): call is { name: string; id?: unknown; input?: unknown; ok?: unknown; output?: unknown; server?: unknown; hold?: unknown; release?: unknown } => typeof call?.name === "string")
       .map((call) => ({
         name: call.name,
         ...(typeof call.id === "string" ? { id: call.id } : {}),
@@ -212,7 +215,7 @@ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
         ok: call.ok !== false,
         output: call.output,
         ...(typeof call.server === "string" ? { server: call.server } : {}),
-        ...(HOLDS.has(call.hold) ? { hold: call.hold as ScriptedHold } : {}),
+        ...(HOLDS.has(call.hold) ? { hold: call.hold as ScriptedHold, ...(typeof call.release === "string" ? { release: call.release } : {}) } : {}),
       }));
   } catch {
     return null;
@@ -367,6 +370,7 @@ const extraFrames = (phase: "before" | "after") => {
 // SDK: `can_use_tool` for a permission, `mcp_message` for a tool of an in-process server.
 const sdkState = {
   appendSystemPrompt: null as string | null,
+  systemPrompt: null as string | null,
   snapshot: undefined as boolean | undefined,
   sdkServers: [] as string[],
   servers: null as Record<string, any> | null,
@@ -1048,7 +1052,7 @@ const playHeldCalls = (calls: ScriptedToolCall[], usage: object, done: () => voi
           elapsed_time_seconds: Math.round(elapsed / 1000), heartbeat: true });
         beats += 1;
       }
-      const release = process.env.FAKE_CLAUDE_RELEASE;
+      const release = call.release ?? process.env.FAKE_CLAUDE_RELEASE;
       if (!release || !existsSync(release)) return;
       clearInterval(poll);
       standIn?.kill();
@@ -1644,6 +1648,26 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
 
 
 let oneShotStarted = false;
+type TextSessionScript = { system: string; routes: Record<string, string> };
+/** The script of a warm text conversation, when this launch is one: its system prompt holds the script's `system`. */
+function textSession(): TextSessionScript | null {
+  const path = process.env.FAKE_CLAUDE_TEXT_SESSION;
+  if (!path || !sdkState.systemPrompt) return null;
+  try {
+    const script = JSON.parse(readFileSync(path, "utf8")) as TextSessionScript;
+    return typeof script.system === "string" && sdkState.systemPrompt.includes(script.system) ? script : null;
+  } catch { return null; }
+}
+let textSessionCost = 0;
+function answerInTextSession(script: TextSessionScript, prompt: string): void {
+  if (process.env.FAKE_CLAUDE_TEXT_LOG) appendFileSync(process.env.FAKE_CLAUDE_TEXT_LOG, `${JSON.stringify({ pid: process.pid, system: sdkState.systemPrompt, prompt, model, effort: argAfter("--effort") })}\n`);
+  const reply = Object.entries(script.routes ?? {}).find(([marker]) => prompt.includes(marker))?.[1] ?? "fake generated text";
+  for (const line of reply.split(/(?<=\n)/)) {
+    out({ type: "stream_event", parent_tool_use_id: null, session_id: "fake-text-session", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: line } } });
+  }
+  textSessionCost += 0.01;
+  out({ type: "result", is_error: false, result: reply, session_id: "fake-text-session", total_cost_usd: textSessionCost, usage: { input_tokens: 10, cache_read_input_tokens: 2, cache_creation_input_tokens: 3, output_tokens: 5 } });
+}
 /** The account `initialize` reports, as Claude Code 2.1.321 does for each FAKE_CLAUDE_AUTH. */
 const initializeAccount = (): Record<string, unknown> | undefined => {
   const signedOut = { tokenSource: "none", apiKeySource: "none", apiProvider: "firstParty" };
@@ -1672,6 +1696,7 @@ function answerSdkControl(control: { request_id: unknown; request: Record<string
       try { readLaunchFiles(); } catch {}
       if (process.env.FAKE_CLAUDE_PROBE_LOG) appendFileSync(process.env.FAKE_CLAUDE_PROBE_LOG, `init ${process.pid}\n`);
       sdkState.appendSystemPrompt = typeof request.appendSystemPrompt === "string" ? request.appendSystemPrompt : null;
+      sdkState.systemPrompt = Array.isArray(request.systemPrompt) ? request.systemPrompt.join("\n") : typeof request.systemPrompt === "string" ? request.systemPrompt : null;
       sdkState.snapshot = typeof request.systemPromptSnapshot === "boolean" ? request.systemPromptSnapshot : undefined;
       sdkState.sdkServers = Array.isArray(request.sdkMcpServers) ? request.sdkMcpServers : [];
       if (process.env.FAKE_CLAUDE_INIT_DUMP) writeDumpAtomic(process.env.FAKE_CLAUDE_INIT_DUMP, JSON.stringify({ pid: process.pid, argv, request }, null, 2));
@@ -1762,7 +1787,9 @@ process.stdin.on("data", (c) => {
     }
     if (control?.type !== "user") continue;
     if (oneShotRun) {
-      if (!oneShotStarted) { oneShotStarted = true; void playOneShot(promptText(prompt)); }
+      const talk = textSession();
+      if (talk) answerInTextSession(talk, promptText(prompt));
+      else if (!oneShotStarted) { oneShotStarted = true; void playOneShot(promptText(prompt)); }
       continue;
     }
     if (turnRunning || lateTurnWaiting) {

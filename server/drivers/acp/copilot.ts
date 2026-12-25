@@ -5,21 +5,25 @@
 // Auto (the stored id stays `auto`; the picker may show Copilot Fusion and an autoTier instead). Its own
 // `allow_all` option stays at its `off` default: the ACP broker answers every permission request.
 import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import type { ModelCatalog, ProviderErrorCode } from "../../contracts.ts";
+import type { DeviceSignIn } from "../device-auth.ts";
 import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport } from "./core.ts";
 import { AcpDiscoveryRpcError, discoverAcpModels, DISCOVERY_CLIENT_NAME, type AcpDiscoveryOptions } from "./custom-model-catalog.ts";
 import { offeredModels } from "./config-options.ts";
-import { writeFileAtomicIfChanged } from "../../atomic.ts";
+import { writeFileAtomic, writeFileAtomicIfChanged } from "../../atomic.ts";
 
 const AUTO = "auto";
 const MODELS: ModelCatalog = { default: AUTO, options: [{ id: AUTO, label: "Auto" }] };
 const SPAWN_ARGS = ["--acp", "--stdio"];
 const SIGN_IN = "copilot login";
 const LOGIN_NOTE = `GitHub Copilot is not signed in. Run ${SIGN_IN} in a terminal, then check again.`;
+const SERVER_LOGIN_NOTE = "GitHub Copilot is not signed in. Choose Sign in to GitHub in Settings → AI → Providers, on GitHub Copilot.";
+const DRIVER_KIND = "copilotAgent";
 /** Precedence order Copilot CLI reads its token from (`copilot login --help`, 1.0.103); each beats the stored login. */
 const TOKEN_ENV = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"] as const;
 const SIGNED_IN_FOR_MS = 5 * 60_000;
@@ -29,6 +33,8 @@ const UNPROVEN_FOR_MS = 15_000;
 /** A `copilot` on PATH that never speaks ACP (VS Code's shim) would otherwise block the sign-in check for the
  * probe's request timeouts. */
 const SIGN_IN_WAIT_MS = 3_000;
+/** After a login nothing older can stand in for the answer. */
+const CONFIRM_WAIT_MS = 25_000;
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -89,7 +95,7 @@ export async function forgetCopilotDiscoverySession({ sessionId, cwd, env }: { s
 
 // Copilot CLI gets to exit on its own, releasing its session folder, before forgetSession removes that folder.
 const DISCOVERY: AcpDiscoveryOptions = {
-  default: AUTO, label: copilotModelLabel, exitGraceMs: 2_000, forgetSession: forgetCopilotDiscoverySession,
+  engine: DRIVER_KIND, default: AUTO, label: copilotModelLabel, exitGraceMs: 2_000, forgetSession: forgetCopilotDiscoverySession,
 };
 
 /** The home holds the CLI's stored login, GH_HOST picks the GitHub it signs in to, and a token in the
@@ -100,6 +106,11 @@ const signInKey = (env: Record<string, string | undefined>, cli: string) => {
 };
 const signIns = new Map<string, { signedIn: Promise<boolean>; until: number }>();
 const lastSignIns = new Map<string, boolean>();
+
+/** A login changes the answer for every key of its home, whatever host or token each was asked with. */
+function forgetSignIns(home: string): void {
+  for (const answers of [signIns, lastSignIns]) for (const key of answers.keys()) if (key.split("\0")[1] === home) answers.delete(key);
+}
 
 interface SignInAnswer { signedIn: boolean; forMs: number }
 
@@ -145,6 +156,66 @@ export function copilotSignedIn(
   });
 }
 
+/** Sets `key` in one of the CLI's JSON files, keeping what else it holds and the comment lines the CLI heads it with. A file
+ * that does not read as settings is left as it is. */
+function setInCopilotFile(home: string, name: string, key: string, value: (held: unknown) => unknown): void {
+  const path = join(home, name);
+  let text = "";
+  try { text = readFileSync(path, "utf8"); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  const comments = /^(?:[ \t]*(?:\/\/[^\n]*)?\r?\n)*/.exec(text)![0];
+  const body = text.slice(comments.length);
+  const held = body.trim() ? record(JSON.parse(body)) : {};
+  if (!held) throw new Error(`${name} holds no settings`);
+  const next = value(held[key]);
+  if (held[key] === next) return;
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  writeFileAtomic(path, `${comments}${JSON.stringify({ ...held, [key]: next }, null, 2)}\n`, { mode: 0o600 });
+}
+
+/** A server has no system keychain, and without one Copilot CLI (1.0.103 to 1.0.129) drops a finished login unless
+ * settings.json allows its own file, `config.json`, readable by this account only. The first start adds `firstLaunchAt`
+ * to config.json by renaming a new file over it, and 1.0.103 and 1.0.106 exit when they cannot: a bot box binds that file
+ * (sign-in-masks.ts), so the field is there before any box is. */
+function prepareCopilotLogin(env: Record<string, string | undefined>): void {
+  const home = copilotHome(env);
+  try {
+    setInCopilotFile(home, "settings.json", "storeTokenPlaintext", () => true);
+    setInCopilotFile(home, "config.json", "firstLaunchAt", (held) => held ?? new Date().toISOString());
+  } catch {
+    throw new Error("GitHub Copilot's settings on this server could not be read or changed, so sign-in did not start. Fix or remove settings.json and config.json in the .copilot folder, then try again.");
+  }
+}
+
+function copilotLoginFailure(output: string): string {
+  if (/expired|timed out/i.test(output)) return "The GitHub sign-in code expired. Start sign-in again for a new code.";
+  if (/denied|cancel/i.test(output)) return "GitHub sign-in was declined in the browser. Start sign-in again to try once more.";
+  if (/token was not saved/i.test(output)) return "GitHub accepted the sign-in, but this server could not save it. Check that the .copilot folder is writable, then try again.";
+  return "GitHub Copilot sign-in did not finish. Check the connection, then try again.";
+}
+
+/** `copilot login`, GitHub's device-code login. */
+export const COPILOT_DEVICE_SIGN_IN: DeviceSignIn = {
+  provider: "copilot",
+  product: "GitHub Copilot",
+  account: "GitHub",
+  homeEnv: "COPILOT_HOME",
+  homeDir: ".copilot",
+  loginArgs: ["login"],
+  install: "Install it from Settings when this server has npm, or with npm install -g @github/copilot, then try again.",
+  failure: copilotLoginFailure,
+  prepare: prepareCopilotLogin,
+  signedIn: (env, cli) => {
+    forgetSignIns(copilotHome(env));
+    return copilotSignedIn(env, { cli }, CONFIRM_WAIT_MS);
+  },
+};
+
+/** Settings signs in for a person on a Linux server. A computer with the app, or one of another system, has a keychain
+ * and a terminal for `copilot login`. */
+const signsInFromSettings = () => process.platform === "linux" && process.env.OMB_DESKTOP_PARENT !== "1";
+
 const QUALIFIER = "(?:github |copilot |oauth |access )";
 /** Whole login phrases: a bare "token" or "auth" would also match "max tokens exceeded" or "author". A missing
  * credential needs the GitHub/Copilot qualifier, as an MCP server's own key can be missing too. */
@@ -173,7 +244,7 @@ export function classifyCopilotError(error: unknown): ProviderErrorCode | undefi
 }
 
 export function describeCopilotAccountError(code: AccountErrorCode): string {
-  return code === "invalid_credentials" ? LOGIN_NOTE
+  return code === "invalid_credentials" ? (signsInFromSettings() ? SERVER_LOGIN_NOTE : LOGIN_NOTE)
     : "GitHub Copilot refused this request for the signed-in account. Check its Copilot plan and premium request allowance, then try again.";
 }
 
@@ -183,7 +254,7 @@ function deleteEnv(env: Record<string, string | undefined>, name: string): void 
 }
 
 const SUPPORT: AcpSupport = {
-  driverKind: "copilotAgent",
+  driverKind: DRIVER_KIND,
   displayName: "GitHub Copilot",
   models: MODELS,
   defaultCli: "copilot",
@@ -252,6 +323,7 @@ export const CopilotAgentDriver = {
     try {
       const instance = await createAcpDriver({
         ...SUPPORT,
+        ...(signsInFromSettings() ? { deviceSignIn: COPILOT_DEVICE_SIGN_IN, loginNote: SERVER_LOGIN_NOTE } : {}),
         applyTurnEnv(env, { threadId, mcpServers }) {
           const path = join(directory, `${createHash("sha256").update(threadId).digest("hex")}.json`);
           const names = copilotServerNames(mcpServers.map((server) => server.name));

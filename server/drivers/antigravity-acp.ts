@@ -22,7 +22,10 @@
 //     SSH_CONNECTION value that keeps each profile's sign-in in its own file).
 //   - apps/server/src/provider/acp/AntigravityAcpSupport.ts:64-87 at
 //     167c6ee632 (a second prompt steers the running turn from 1.5.0 on, by
-//     the version initialize reports; here only Google's native CLI).
+//     the version initialize reports; here only Google's native CLI);
+//   - apps/server/src/provider/acp/AntigravityAcpSupport.ts:91-92, 111-128 at
+//     6764796ffcc (eagerMcpServers from 1.5.26 on, here only `"agents"` when
+//     mounted on Google's native CLI).
 // The temp folder stays one per instance, the redirect can go through a relay into a boxed runtime, and startup waits
 // while a Windows unpack is still growing.
 import { execFile } from "node:child_process";
@@ -30,7 +33,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants, existsSync, statSync } from "node:fs";
 import { access, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 
 import { DATA_DIR, stripWorkspaceCredentialEnv } from "../config.ts";
@@ -43,10 +46,12 @@ import { ACP_CLIENT_INFO } from "./acp/driver-hooks.ts";
 import type { ModelCatalog } from "../contracts.ts";
 import type { ChildProcess } from "node:child_process";
 import { refuseAntigravityTooOld, type AntigravityRuntime } from "./antigravity-runtime.ts";
+import { syncAntigravityAgentsHome } from "./antigravity-agents-home.ts";
 import { ANTIGRAVITY_CLI_TOKEN_FILE } from "./antigravity-cli-install.ts";
 import { acpVariantOption, surveyModelVariants } from "./acp/config-options.ts";
 import { versionAtLeast } from "./acp/version-probe.ts";
 import { StderrTail, exitDetail } from "./acp/exit-report.ts";
+import { engineHomes } from "../engine-homes/engine-homes.ts";
 import { ANTIGRAVITY_APP_DATA_DIR, antigravityProfileBox, ensureAntigravitySkillsDirectory } from "./antigravity-profile-paths.ts";
 import {
   VERIFICATION_TEMP_KEY,
@@ -77,6 +82,8 @@ export interface AntigravityProfile {
   tokenPath: string;
   environment: NodeJS.ProcessEnv;
   tempDirectory?: string;
+  /** The bot's own home when the profile was prepared for a turn: its `~/.agents/skills` holds only what is on for it. */
+  agentsHome?: string;
 }
 
 const REMOVED_ENVIRONMENT_KEYS = new Set([
@@ -259,6 +266,8 @@ export function noteAntigravitySignedIn(tokenPath: string): void {
 export async function prepareAntigravityProfile(input: {
   instanceId: string;
   runtime: AntigravityRuntime;
+  /** A turn's bot: its child gets a home of its own whose `~/.agents/skills` holds only the skills on for it. */
+  botId?: string;
   baseEnv?: NodeJS.ProcessEnv;
   baseDir?: string;
   profileDirectory?: string;
@@ -318,6 +327,23 @@ export async function prepareAntigravityProfile(input: {
     PYTHONUNBUFFERED: "1",
     ELECTRON_RUN_AS_NODE: "1",
   });
+  // The CLI loads the person's `~/.agents/skills` wherever the OS puts the home: a bot's child runs with a home of its
+  // own whose links cover only the skills on for it, so one switched off is neither discovered nor usable. Windows `~`
+  // is %USERPROFILE%; Linux and macOS read HOME. Account-level runs keep the person's home. Inside a Team Cloud
+  // conversation engineHomes re-homes every bot spawn to the audience's, where this per-bot home would never be read —
+  // its links would also reach every audience, so none is made there at all.
+  let agentsHome: string | undefined;
+  if (input.botId && engineHomes.thread() === undefined) {
+    agentsHome = syncAntigravityAgentsHome({
+      profile: directory,
+      botId: input.botId,
+      personHome: (input.platform ?? process.platform) === "win32"
+        ? environment.USERPROFILE ?? environment.HOME ?? homedir()
+        : environment.HOME ?? homedir(),
+    });
+    environment.HOME = agentsHome;
+    environment.USERPROFILE = agentsHome;
+  }
   // On Windows the runtime unpacks 0.34-1.26 GB into TEMP per launch: one OMB folder per instance,
   // stable so the pooled spawn contract (which hashes this env) holds.
   let tempDirectory: string | undefined;
@@ -330,6 +356,7 @@ export async function prepareAntigravityProfile(input: {
     directory,
     tokenPath: join(acpDirectory, "acp_token.json"),
     environment,
+    ...(agentsHome ? { agentsHome } : {}),
     ...(tempDirectory ? { tempDirectory } : {}),
   };
 }
@@ -781,17 +808,35 @@ export async function probeAntigravityModels(input: {
 
 const runtimeVersion = (value: unknown) => typeof value === "string" ? value.replace(/^agy_acp_server_/u, "").trim() : "";
 
+/** The first native CLI release that lazy-loads client MCP servers via `call_mcp_tool` unless `_meta.antigravity.eagerMcpServers` names them eager. */
+export const ANTIGRAVITY_EAGER_MCP_RELEASE = [1, 5, 26] as const;
+
+function antigravityCliVersionAtLeast(initialized: unknown, floor: readonly [number, number, number]): boolean {
+  if (!antigravityCliTakesHttpMcp(initialized)) return false;
+  const version = (initialized as { agentInfo?: { version?: unknown } } | null)?.agentInfo?.version;
+  const match = typeof version === "string" ? /^v?(\d+)\.(\d+)\.(\d+)/u.exec(version.trim()) : null;
+  if (!match) return false;
+  return versionAtLeast([Number(match[1]), Number(match[2]), Number(match[3])], [...floor]);
+}
+
 /** agy_acp_server 1.4.2 to 1.4.5 create or overwrite skills/system/run-workflow/SKILL.md in the session's folder unless
- * the session turns its `run_workflow` tool off. Sent with session/new, session/load and session/resume. */
+ * the session turns its `run_workflow` tool off. Native CLI 1.5.26+ lazy-loads client MCP servers unless named eager;
+ * only `"agents"` is marked eager when mounted so other MCP tools do not consume the shared prompt budget.
+ * Sent with session/new, session/load and session/resume. */
 export function antigravitySessionSetup(
   initialized: any,
   system?: string,
-): { _meta?: { antigravity: { disabledTools?: string[]; systemPrompt?: { append: string } } } } {
+  mcpServers?: ReadonlyArray<{ name?: unknown }>,
+): { _meta?: { antigravity: { disabledTools?: string[]; systemPrompt?: { append: string }; eagerMcpServers?: string[] } } } {
   const match = /^1\.4\.(\d+)(?!\d)/u.exec(runtimeVersion(initialized?.agentInfo?.version));
   const patch = match ? Number(match[1]) : -1;
+  const eagerAgents = antigravityCliVersionAtLeast(initialized, ANTIGRAVITY_EAGER_MCP_RELEASE)
+    && Array.isArray(mcpServers)
+    && mcpServers.some((server) => server?.name === "agents");
   const antigravity = {
     ...(patch >= 2 && patch <= 5 ? { disabledTools: ["run_workflow"] } : {}),
     ...(system === undefined ? {} : { systemPrompt: { append: system } }),
+    ...(eagerAgents ? { eagerMcpServers: ["agents"] } : {}),
   };
   return Object.keys(antigravity).length > 0 ? { _meta: { antigravity } } : {};
 }
@@ -824,9 +869,11 @@ export function antigravityLaunchArgs(runtime: Pick<AntigravityRuntime, "harness
   return platform === "linux" ? ["--uid="] : [];
 }
 
-/** The agy CLI rejects the pinned runtime's `yolo` and `auto_edit`. It stays in `default`, where it asks before acting
- * and the app answers by the turn's own approval level. */
-export function antigravityCliSessionMode(mode: string): string {
+/** The agy CLI rejects the pinned runtime's `yolo` and `auto_edit`, and sessions without native `auto` reject `auto`.
+ * Those stay in `default`, where it asks before acting and the app answers by the turn's own approval level. */
+export function antigravityCliSessionMode(mode: string, options?: { autoAvailable?: boolean } | number): string {
+  const autoAvailable = typeof options === "object" && options !== null && options.autoAvailable === true;
+  if (mode === "auto") return autoAvailable ? "auto" : "default";
   return mode === "yolo" || mode === "auto_edit" ? "default" : mode;
 }
 
@@ -838,11 +885,7 @@ export const ANTIGRAVITY_PROMPT_STEER_RELEASE = [1, 5, 0] as const;
  * version that names no release does not, since a steer it queued would run as a turn of its own after this one; nor does
  * the packaged `agy_acp_server`, whose 1.5.2 restarts the reply on a second prompt and stops answering Stop. */
 export function antigravitySteersWithPrompt(initialized: unknown): boolean {
-  if (!antigravityCliTakesHttpMcp(initialized)) return false;
-  const version = (initialized as { agentInfo?: { version?: unknown } } | null)?.agentInfo?.version;
-  const match = typeof version === "string" ? /^v?(\d+)\.(\d+)\.(\d+)/u.exec(version.trim()) : null;
-  if (!match) return false;
-  return versionAtLeast([Number(match[1]), Number(match[2]), Number(match[3])], [...ANTIGRAVITY_PROMPT_STEER_RELEASE]);
+  return antigravityCliVersionAtLeast(initialized, ANTIGRAVITY_PROMPT_STEER_RELEASE);
 }
 
 export function isValidAntigravityInitializeResult(

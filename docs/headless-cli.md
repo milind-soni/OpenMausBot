@@ -135,6 +135,7 @@ one of its conversations.
 | Command | What it does |
 |---|---|
 | `doctor [--wait 2m]` | Checks the server answers, is new enough, who you are to it (and when your session expires), that an engine is ready, and whether bots have a browser. On a shared server without a session (`docker compose exec omb openmausbot doctor`), it learns only how many engines are ready, not which (`GET /api/health/engines`). |
+| `doctor --bot ID [--thread ID]` | Checks the bot's engine (or a conversation's override) against its saved tool selection, and lists its MCP switches. Exit 1 means the engine is missing, unavailable or incompatible with the selection. |
 | `doctor --host` | Checks this Linux machine can run the server and the bots' sandbox (below). |
 | `doctor --data [--fix] [--recover CHOICE] [--data-dir DIR]` | Checks this computer's data folder without the server; `--fix` applies the repairs that cannot lose data, while no server uses it; `--recover` applies the one recovery choice you name for a start that stopped ([self-hosting](self-hosting.md#the-doctor-checking-and-repairing-the-data)). |
 | `status` | Every bot at a glance: working, waiting on you, waiting on teammates, paused, failed or idle, with its computer and team. |
@@ -157,6 +158,7 @@ one of its conversations.
 | `engine set KIND`, `engine list` | Gives the workspace an engine key without a screen (below). |
 | `connect [URL]` | Gets a token for a workspace elsewhere. |
 | `token create NAME`, `token list`, `token revoke ID` | Access tokens for CI that end on their date (above). |
+| `platform provision BOT`, `platform install`, `rotate`, `recover`, `disable BOT` | The embedded platform's tenant installations, run on the server itself ([details](platform-operators.md#on-the-server-itself)). The keys go to the file `--out FILE` names, which is required (`--out -` sends them to a standard output that is not a terminal). |
 | `new-bot`, `new-channel`, `set-model`, `edit` | Make a bot or a room, change a bot's model, rewrite an earlier message. |
 | `mcp` | The OpenMausBot MCP server on stdin and stdout ([docs/mcp-server.md](mcp-server.md)). |
 
@@ -184,6 +186,22 @@ Would delete 3 bots on "Studio" (http://127.0.0.1:8799), with their conversation
   QA Tester 1 (2edb5834…), team QA
 Nothing was changed (--dry-run).
 ```
+
+## doctor --bot
+
+`openmausbot doctor --bot ID --json` reads settings without starting a turn. It
+needs a session with full access: a chat-only one is refused.
+`toolScope` is the bot's saved [tool selection](tool-selection.md), or null when
+it excludes nothing. A conversation can use a different engine. Pass its id with
+`--thread` to check that engine instead.
+
+For each custom MCP server, `disabled` means off globally, `off` means off
+for this bot, `excluded` means filtered by tool selection and `unavailable`
+means the server reported a problem for this bot. The rest are `unverified`.
+These statuses do not affect the exit code. `lastBotBudget` counts tools
+listed on the bot's last recorded chat-engine turn, which may have used
+another thread or different settings. It is null until a budget is recorded.
+Neither field tells you what a live session loaded.
 
 ## doctor --host
 
@@ -315,7 +333,11 @@ files directly in it. Limits: `--max-files 200`, `--max-screens 100`,
 `--max-bytes 500MB` (counted on what is written, so a file that runs past it
 is skipped). A folder with files in it is refused unless `--force`, which
 replaces what an earlier export wrote there: the files its `manifest.json`
-lists are removed first, and nothing else in the folder is touched.
+lists are removed first, and nothing else in the folder is touched. Each
+transcript's `.json` keeps at most the latest 2,000 messages (reporting any
+dropped older count in `truncated`), trims message text past 50,000 characters
+with `…`, and redacts secrets from strings before writing; each kept message
+includes its stored server-assigned `origin` described under [events](#events).
 
 ## events
 
@@ -335,6 +357,14 @@ expired token, a missing scope) ends it with exit 5 instead. The output is
 always JSON lines; `--jsonl` is accepted and changes nothing. A tool step's
 output longer than 1,000 characters arrives as its first 1,000 with
 `"clipped": true` on the tool, as conversation pages carry it.
+
+A user message carries `origin`, which the server assigned when it accepted
+the line: `client` (a submission from a user-facing client — it names that
+entry point, not the person at the keyboard, and UI automation can share it),
+`bot` (another bot handed or coordinated it), `routine`, `integration` (a
+webhook, app event, app message or external interface), or `api` (the Bot
+API). A stored line without one reads `unknown`; records from older releases
+have none. Bot lines carry no origin.
 
 ## engine
 
@@ -388,8 +418,14 @@ A field the file leaves out is left as it is (a new `model` on the same engine
 keeps the bot's effort). Teams are never deleted, nor skills the file does not
 list. Bots, rooms and bot routines a team no longer lists are deleted only with
 `--prune`, and only in a team marked `prune: true`. Routines are pruned only
-when the file has a `routines:` key, and never the ones `team export` leaves
-out (a script, checks, a schedule that is not cron). Apply is not atomic: if a step is
+when the file lists routines. Scripts, routines with checks, non-cron schedules,
+and routines with unsupported fields are protected. Duplicate names alone
+give no protection. If two ordinary cron routines on one bot share a name
+and the file omits it, pruning deletes both, even if export showed only one.
+A name or
+`was:` never matches a routine with a script, checks or a schedule that is not
+cron. Of the others, apply prefers one that export would include. If only those three kinds
+match, it stops before changing any routine. Apply is not atomic: if a step is
 refused it stops, says what it had already done, and exits 1; applying again
 carries on. A bot that is in the middle of a turn is changed once it is idle,
 waiting up to `--wait-idle` (2 minutes) and then reporting it.

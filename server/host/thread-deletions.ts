@@ -50,5 +50,3 @@ export function createThreadDeletions(deps: ThreadDeletionDeps) {
     },
   };
 }
-
-export type ThreadDeletions = ReturnType<typeof createThreadDeletions>;

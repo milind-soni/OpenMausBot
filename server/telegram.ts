@@ -29,7 +29,7 @@ export interface TelegramChat {
   allowed(member: TelegramMember, route: TelegramRoute): boolean;
   thread(member: TelegramMember, route: TelegramRoute): string | undefined;
   submit(member: TelegramMember, route: TelegramRoute, id: string, text: string, photo?: Buffer): Promise<void>;
-  result(botId: string, threadId: string, id: string, pending: readonly { id: string }[]): { state: "joined" | "working" | "unsettled" | "waiting" | "ended"; text?: string };
+  result(botId: string, threadId: string, id: string, pending: readonly { id: string }[]): { state: "joined" | "working" | "unsettled" | "waiting" | "ended"; text?: string; preview?: string; delegated?: boolean };
 }
 
 export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof telegramStore>, request = fetch) {
@@ -188,7 +188,7 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
     lane.starting = id;
     pending.add(route);
     save(s);
-    void s.api.typing(dest.id, topic).catch(() => {});
+    void s.delivery.flush(route);
     try {
       await chat.submit(actor, route, id, input, image);
     } catch {
@@ -257,6 +257,7 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
     save(s);
     for (const group of s.state.groups) if (group.pending.length) void s.delivery.flush(group);
   }
+  const heldValues = (): string[] => active ? [active.state.token, ...[...active.pairs.values(), ...active.links.values()].map(({ nonce }) => nonce)] : [];
   function disconnect() {
     stop();
     try { disk.clear(); problem = undefined; }
@@ -265,11 +266,9 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
   return {
     start, stop, status, disconnect, forgetPerson,
     scrub(text: string) {
-      if (!active) return text;
-      let clean = text.replaceAll(active.state.token, "[redacted]");
-      for (const { nonce } of [...active.pairs.values(), ...active.links.values()]) clean = clean.replaceAll(nonce, "[redacted]");
-      return clean;
+      return heldValues().reduce((clean, value) => clean.replaceAll(value, "[redacted]"), text);
     },
+    heldCount: () => heldValues().length,
     pending(threadId?: string) {
       for (const route of pending) {
         if (!route.pending.length) pending.delete(route);

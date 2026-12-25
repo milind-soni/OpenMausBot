@@ -78,6 +78,7 @@
 //   FAKE_ACP_MODELS_LOCK  path: as OpenCode 1.19.4, a `models` or `acp` process without OPENCODE_DISABLE_MODELS_FETCH=1
 //     starts a catalog fetch under this lock and, ended early, leaves it; `models --refresh` fails while it is held
 //   FAKE_ACP_VERBOSE_FAIL_ONCE  marker path: the first `models --verbose` fails, like a new OpenCode home's first run
+//   FAKE_ACP_MODEL_COSTS  JSON map of model id to { input, output }, included in `models --verbose`
 //   FAKE_ACP_MODEL_STICKS  set_config_option succeeds but keeps the old model
 //   FAKE_ACP_MODELS_MISSING_ONCE  marker path: the process started while it exists removes it and lists no models (no model
 //     option, -32602 for every model), as Antigravity's ACP server can answer just after a cold start
@@ -88,6 +89,7 @@
 //     are still answered
 //   FAKE_ACP_VARIANTS  JSON map model -> {id?, currentValue?, options} of ACP select values
 //   FAKE_ACP_CONFIG_UPDATES  JSON [{after, sessionId?, configOptions, replay?}] emitted after the named response
+//   FAKE_ACP_TEXT_USAGE  JSON usage at the root of a FAKE_ACP_TEXT_REPLY result, instead of its default counts
 //   FAKE_ACP_USAGE_ROOT  usage at the prompt result's root, as opencode 1.18.18 sends it
 //   FAKE_ACP_USAGE_UPDATES_FILE  JSON numbers re-read per prompt, each sent as usage_update {used, size: 200000}
 //   FAKE_ACP_UPDATES_FILE  JSON array of session/update params ({update, _meta?}) re-read per prompt, sent as-is
@@ -245,6 +247,11 @@ const listedModels = (text: string) => {
   return ids;
 };
 const models = listedModels(modelsText);
+let modelCosts: Record<string, unknown> = {};
+try {
+  const parsed = JSON.parse(process.env.FAKE_ACP_MODEL_COSTS ?? "{}") as unknown;
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) modelCosts = parsed as Record<string, unknown>;
+} catch {}
 if (process.env.FAKE_ACP_MODELS_MISSING_ONCE && !process.argv.includes("--version") && existsSync(process.env.FAKE_ACP_MODELS_MISSING_ONCE)) {
   unlinkSync(process.env.FAKE_ACP_MODELS_MISSING_ONCE);
   models.length = 0;
@@ -382,6 +389,7 @@ const dumpEnv = Object.fromEntries(
     "FAKE_ACP_DUMP_PROMPT",
     "TEST_POLICY",
     "OPENCODE_API_KEY",
+    "OPENCODE_CONFIG_CONTENT",
     "OPENCODE_PERMISSION",
     "OPENCODE_DISABLE_AUTOUPDATE",
     "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT",
@@ -460,6 +468,10 @@ if (argv[0] === "exec" && argv.includes("--help")) {
 if (process.env.FAKE_ACP_DUMP) {
   writeDumpAtomic(process.env.FAKE_ACP_DUMP, JSON.stringify(dumpState, null, 2));
 }
+if (argv.includes("--version")) {
+  console.log(process.env.FAKE_ACP_VERSION ?? "fake-acp 1.0.0");
+  process.exit(0);
+}
 if (process.env.FAKE_ACP_LAUNCH_COUNT_FILE) {
   let launches = 0;
   try {
@@ -468,10 +480,6 @@ if (process.env.FAKE_ACP_LAUNCH_COUNT_FILE) {
   try {
     writeFileSync(process.env.FAKE_ACP_LAUNCH_COUNT_FILE, String(launches + 1));
   } catch {}
-}
-if (argv.includes("--version")) {
-  console.log(process.env.FAKE_ACP_VERSION ?? "fake-acp 1.0.0");
-  process.exit(0);
 }
 const gatewayPidFile = process.env.FAKE_ACP_GATEWAY_PID_FILE;
 if (gatewayPidFile && argv[0] === "acp" && !existsSync(gatewayPidFile)) {
@@ -542,6 +550,7 @@ if (argv[0] === "models" || argv.includes("--list-models")) {
               name: slug,
               status: "active",
               limit: { context: 200_000 },
+              ...(modelCosts[slug] ? { cost: modelCosts[slug] } : {}),
             }, null, 2),
           ]
         : [slug]).join("\n"),
@@ -1557,7 +1566,9 @@ function handle(msg: any) {
         for (let copy = openCopies.get(String(msg.params?.sessionId)) ?? 1; copy > 0; copy -= 1) {
           out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params?.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: process.env.FAKE_ACP_TEXT_REPLY } } } });
         }
-        result(msg.id, { stopReason: "end_turn", _meta: { inputTokens: 12, outputTokens: 4 } });
+        result(msg.id, process.env.FAKE_ACP_TEXT_USAGE
+          ? { stopReason: "end_turn", usage: JSON.parse(process.env.FAKE_ACP_TEXT_USAGE), _meta: {} }
+          : { stopReason: "end_turn", _meta: { inputTokens: 12, outputTokens: 4 } });
         return;
       }
       const fullPrompt = (Array.isArray(msg.params?.prompt) ? msg.params.prompt : []).map((block: any) => block?.text ?? "").join("");

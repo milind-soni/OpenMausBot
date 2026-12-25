@@ -131,7 +131,7 @@ export function SidebarResizeHandle({ sizing, sidebarRef, avatars, avatarsWidth,
       aria-valuenow={avatars ? avatarsWidth : sizing.valueNow}
       tabIndex={0}
       data-sidebar-resize={dragging ? "dragging" : ""}
-      className={cn("absolute inset-y-0 -right-1.5 z-20 hidden w-3 cursor-col-resize touch-none outline-none md:block",
+      className={cn("absolute inset-y-0 -end-1.5 z-20 hidden w-3 cursor-col-resize touch-none outline-none md:block",
         "after:absolute after:inset-y-0 after:left-[5px] after:w-0.5 hover:after:bg-ink/20 focus-visible:after:bg-focus", dragging && "after:bg-focus")}
       style={style}
       onPointerDown={(event) => {
@@ -145,7 +145,9 @@ export function SidebarResizeHandle({ sizing, sidebarRef, avatars, avatarsWidth,
       onPointerMove={(event) => {
         const current = drag.current;
         if (!current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-        const wanted = event.clientX - (sidebarRef.current?.getBoundingClientRect().left ?? 0);
+        const bounds = sidebarRef.current?.getBoundingClientRect();
+        if (!bounds) return;
+        const wanted = document.documentElement.dir === "rtl" ? bounds.right - event.clientX : event.clientX - bounds.left;
         const next = nextEdgeDrag(current.state, wanted, current.from);
         if (next.avatars !== current.state.avatars) {
           sizing.snap();
@@ -172,7 +174,7 @@ export function SidebarResizeHandle({ sizing, sidebarRef, avatars, avatarsWidth,
         }
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
-        const wider = event.key === "ArrowRight";
+        const wider = event.key === (document.documentElement.dir === "rtl" ? "ArrowLeft" : "ArrowRight");
         if (avatars) { if (wider) onAvatars(false); return; }
         if (!wider && sizing.atMinimum()) onAvatars(true);
         else sizing.stepResize(wider ? 16 : -16);

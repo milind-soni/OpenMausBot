@@ -25,6 +25,7 @@ export function FixButton({ automation, status, actions, onEdit, className }: {
   const dispatch = useStoreDispatch();
   if (status.state !== "needs-you" || !status.fix) return null;
   const fix = status.fix;
+  if (automation.readOnly && (fix === "edit" || fix === "run")) return null;
   const waiting = fix === "answer" ? runAwaitingAnswer(automation.runs) : undefined;
   const onClick = () => {
     if (fix === "answer") actions.openRun(automation, waiting);
@@ -39,7 +40,7 @@ export function FixButton({ automation, status, actions, onEdit, className }: {
       <button type="button" onClick={onClick} disabled={Boolean(actions.busy)} className={cn("shrink-0 rounded-lg bg-warning/15 px-2.5 py-1 text-[12px] font-medium text-warning hover:bg-warning/25 disabled:opacity-50", className)}>
         {t(AUTOMATION_FIX_LABEL[fix])}
       </button>
-      {waiting && (
+      {waiting && !automation.readOnly && (
         <button type="button" data-automation-cancel-run onClick={() => void actions.cancelRun(automation, waiting)} disabled={Boolean(actions.busy)} className={cn("shrink-0 rounded-lg px-2.5 py-1 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink disabled:opacity-50", className)}>
           {t("routines.drawer.cancelRun")}
         </button>

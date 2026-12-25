@@ -15,7 +15,7 @@ import { cjkSearchText, cjkTokenParts, ensureSearchIndex, ftsPhrase, hasCjk, wit
 import { attentionSelect } from "./message-db-attention.ts";
 import { ensureNotificationLog } from "./message-db-notification-schema.ts";
 import { ensureThreadPurges } from "./thread-purges.ts";
-import { MessageSearchWorker } from "./message-search-worker.ts"; import { messageWritten } from "./message-writes.ts";
+import { MessageSearchWorker } from "./message-search-worker.ts"; import { messageRow, messageWritten, UPDATE_MESSAGE, UPSERT_MESSAGE } from "./message-writes.ts";
 import { searchMessagesInDatabase, type SearchHit } from "./message-search-query.ts";
 import type { Notification, NotificationLogEntry } from "../shared/notification.ts";
 export type { SearchHit } from "./message-search-query.ts";
@@ -126,14 +126,6 @@ function ensureRecallIndex(db: DatabaseSync): void {
   }
 }
 
-// INSERT OR REPLACE skips the delete trigger (SQLite fires it only with recursive triggers on), so upsert to keep FTS in step.
-const UPSERT_MESSAGE =
-  "INSERT INTO messages (thread_id, id, at, role, kind, text, json, search_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
-  "ON CONFLICT(thread_id, id) DO UPDATE SET at = excluded.at, role = excluded.role, kind = excluded.kind, " +
-  "text = excluded.text, json = excluded.json, search_text = excluded.search_text";
-const messageRow = (threadId: string, message: Message) =>
-  [threadId, message.id, message.at, message.role, message.kind, message.text ?? null, JSON.stringify(message), cjkSearchText(message.text)] as const;
-
 const ACTIVE_LEAF = "SELECT active_leaf_id FROM thread_state WHERE thread_id = ?";
 function db(): DatabaseSync {
   const file = DB_FILE();
@@ -154,7 +146,7 @@ function db(): DatabaseSync {
 
 /** One prepared statement per SQL text for the life of the open database. A connection db() has since replaced (its file
  * went, or the data folder moved) prepares its own, uncached: a cached one would run on the other database. */
-function preparedOn(database: DatabaseSync, sql: string): StatementSync {
+export function preparedOn(database: DatabaseSync, sql: string): StatementSync {
   if (database !== handle) return database.prepare(sql);
   let statement = statements.get(sql);
   if (!statement) statements.set(sql, statement = database.prepare(sql));
@@ -215,7 +207,7 @@ export interface FollowupPayload {
   trigger?: UsageTrigger;
   origin?: WorkOrigin;
   queuedAt?: number;
-  rowId?: string; mentions?: string[];
+  rowId?: string; mentions?: string[]; widgetPress?: Message["widgetPress"]; tagAnswers?: true; meetingId?: string;
 }
 export type FollowupStatus = "pending" | "dispatching" | "interrupted" | "cancelled";
 export interface ChatFollowup {
@@ -228,7 +220,7 @@ export interface ChatFollowup {
 }
 
 /** A 202/cancel/dispatch claim must reach disk (FULL sync) before its result is published. */
-function writeFollowups(write: (connection: DatabaseSync) => void): void {
+export function writeFollowups(write: (connection: DatabaseSync) => void): void {
   const connection = db();
   connection.exec("PRAGMA synchronous = FULL");
   try {
@@ -471,7 +463,11 @@ export function appendMessage(threadId: string, message: Message): void {
 }
 
 export function updateMessage(threadId: string, message: Message): void {
-  const json = JSON.stringify(message); prepared("UPDATE messages SET at = ?, role = ?, kind = ?, text = ?, json = ?, search_text = ? WHERE thread_id = ? AND id = ?").run(message.at, message.role, message.kind, message.text ?? null, json, cjkSearchText(message.text), threadId, message.id); messageWritten(json); attachmentNameIndex.written(threadId, message.id, json);
+  const row = messageRow(threadId, message);
+  const fields = row.slice(2);
+  if (!prepared(UPDATE_MESSAGE).run(...fields, threadId, message.id, ...fields).changes) return;
+  messageWritten(row[6]);
+  attachmentNameIndex.written(threadId, message.id, row[6]);
 }
 
 /** First-reply rescue rows that never settled or ended: at boot, every one of them belongs to a turn that is gone. */

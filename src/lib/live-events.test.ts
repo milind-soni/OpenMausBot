@@ -126,6 +126,26 @@ describe("the chat's status line", () => {
 });
 
 describe("live events supervisor", () => {
+  it.each([true, false])("keeps a hidden desktop retry independent of page timers and respects stop=%s", async stopped => {
+    const test = harness({ visible: false });
+    let wake!: () => void;
+    const retryDelay = vi.fn(() => new Promise<void>(resolve => { wake = resolve; }));
+    vi.stubGlobal("window", { ogb: { platform: "linux", retryDelay } });
+    const stop = openLiveEvents({ onFrame: vi.fn(), onSnapshotRequired: async () => true }, test.platform);
+    try {
+      test.sources[0].open();
+      test.sources[0].error();
+      expect(retryDelay).toHaveBeenCalledWith(500);
+      if (stopped) stop();
+      wake();
+      await Promise.resolve();
+      expect(test.sources).toHaveLength(stopped ? 1 : 2);
+      vi.advanceTimersByTime(600);
+      expect(test.sources).toHaveLength(stopped ? 1 : 2);
+      expect(test.platform.isVisible()).toBe(false);
+    } finally { stop(); }
+  });
+
   it("retries immediately with its saved cursor, cancels backoff, and removes the retry listener on stop", () => {
     const test = harness();
     vi.stubGlobal("window", {
@@ -634,6 +654,55 @@ describe("live events supervisor", () => {
     vi.advanceTimersByTime(1);
     expect(test.sources).toHaveLength(4);
     stop();
+  });
+
+  it.each(["dropped", "stale"])("receives notifications after a %s stream recovers on a hidden desktop", async (loss) => {
+    const test = harness({ visible: false });
+    vi.stubGlobal("window", Object.assign(test.windowTarget, { ogb: { platform: "linux" } }));
+    const onFrame = vi.fn();
+    const stop = openLiveEvents(
+      { onFrame, onSnapshotRequired: async () => true, staleMs: 1_000, retryMinMs: 100 },
+      { ...test.platform, asleepElsewhere: async () => false },
+    );
+    try {
+      test.sources[0].open();
+      if (loss === "dropped") test.sources[0].error();
+      else test.setNow(1_000);
+      await vi.advanceTimersByTimeAsync(loss === "dropped" ? 100 : 500);
+      expect(test.sources).toHaveLength(2);
+      test.sources[1].open();
+      test.sources[1].message({ kind: "notify" });
+      expect(onFrame).toHaveBeenCalledWith({ kind: "notify" });
+    } finally {
+      stop();
+    }
+  });
+
+  it("waits for the network and checks Cloud sleep before a hidden desktop reconnects", async () => {
+    const test = harness({ visible: false });
+    vi.stubGlobal("window", Object.assign(test.windowTarget, { ogb: { platform: "linux" } }));
+    const asleepElsewhere = vi.fn(async () => true);
+    const stop = openLiveEvents(
+      { onFrame: vi.fn(), onSnapshotRequired: async () => true },
+      { ...test.platform, asleepElsewhere },
+    );
+    try {
+      test.setOnline(false);
+      test.sources[0].error();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(asleepElsewhere).not.toHaveBeenCalled();
+      expect(test.sources).toHaveLength(1);
+      test.setOnline(true);
+      test.windowTarget.emit("focus");
+      test.windowTarget.emit("omb:retry-live-events");
+      test.windowTarget.emit("online");
+      await Promise.resolve();
+      expect(asleepElsewhere).toHaveBeenCalledWith(false);
+      expect(livePhase()).toBe("asleep");
+      expect(test.sources).toHaveLength(1);
+    } finally {
+      stop();
+    }
   });
 
   it("does not churn a suspended hidden stream and recovers once visible", () => {

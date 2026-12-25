@@ -3,8 +3,6 @@
 // as rows (registry-rows.ts), compared in the background with memory (registry-verify.ts). Nothing reads the rows yet.
 // At start the folder's state (folderState) is inspected BEFORE any switch is consulted: a flipped folder ignores
 // OMB_THREAD_ROWS=off, ignores remote rowsOff, and is never retired by a refreshed remote flag.
-import { readFileSync } from "node:fs";
-
 import { fileText, foldIdentity, foldIdentitySliced, scanFileTexts, type OwnerText, type Sliced } from "./bots-text.ts";
 import { DATA_DIR } from "./config.ts";
 import { serverVersion } from "./environment.ts";
@@ -355,9 +353,6 @@ export function threadRowsHealth(): ThreadRowsHealth | null {
   }
   return { mode: active.switch.mode, source: active.switch.source, layout, history, ...active.registry?.health() };
 }
-
-/** Reads a file this module may have to compare with (tests). */
-export const readRegistryFile = (file: RowFile): string => readFileSync(FILE_PATH[file], "utf8");
 
 // The test setup lets go of registry.db after each test (Windows will not remove a folder holding an open database).
 if (process.env.VITEST !== undefined) (globalThis as { ombCloseThreadRows?: () => void }).ombCloseThreadRows = closeThreadRows;

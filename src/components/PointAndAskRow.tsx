@@ -14,13 +14,14 @@ export function PointAndAskRow() {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
-    void bridge?.state().then((next) => { if (live) { setState(next); setListed(next.enabled); } }).catch(() => {});
+    void bridge?.state().then((next) => { if (live) { setState(next); setListed(next.enabled || next.paired === true); } }).catch(() => {});
     return () => { live = false; };
   }, [bridge]);
   if (!bridge || !state?.available || !listed) return null;
   const change = () => {
     setBusy(true); setFailed(false);
-    void bridge.set(!state.enabled).then(setState, () => setFailed(true)).finally(() => setBusy(false));
+    const saving = state.pointScope ? bridge.set(!state.enabled, state.pointScope) : bridge.set(!state.enabled);
+    void saving.then(setState, () => setFailed(true)).finally(() => setBusy(false));
   };
   return (
     <SettingRow title={t("settings.point.title")} subtitle={t("settings.point.subtitle")}

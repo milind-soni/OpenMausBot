@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUp, CheckCheck, LayoutTemplate, Loader2, MessagesSquare, Pause, Play, SlidersHorizontal, TextCursorInput, Trash2, UserPlus, Users } from "lucide-react";
 import { isPausedHere, setPaused } from "@/lib/bot-pause";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -7,8 +8,60 @@ import { departmentUnread, markDepartmentRead } from "@/lib/folder-read";
 import { t } from "@/lib/i18n";
 import { api } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
-import { MENU_ITEM, MENU_ITEM_SEPARATOR } from "./menu-recipe";
+import { MENU_ITEM, MENU_ITEM_SEPARATOR, MENU_SHEET } from "./menu-recipe";
 import { DepartmentColorMenu } from "./SidebarTeamColor";
+import { navigateThreadMenu } from "./BotProjects";
+import { useHeldMenuMotion } from "./MenuMotion";
+
+export type TeamMenuState = { name: string; x: number; y: number };
+
+export function TeamContextMenu({ menu, onClose, children }: {
+  menu: TeamMenuState | null;
+  onClose: () => void;
+  children: (shown: TeamMenuState) => ReactNode;
+}) {
+  const motion = useHeldMenuMotion(menu);
+  const shown = motion.value;
+  const menuRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = menuRef.current;
+    if (!element || !shown || motion.closing) return;
+    const place = () => {
+      const { width, height } = element.getBoundingClientRect();
+      element.style.top = `${Math.max(8, Math.min(shown.y, window.innerHeight - height - 8))}px`;
+      element.style.left = `${Math.max(8, Math.min(shown.x, window.innerWidth - width - 8))}px`;
+    };
+    place();
+    window.addEventListener("resize", place);
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(place) : undefined;
+    observer?.observe(element);
+    return () => {
+      window.removeEventListener("resize", place);
+      observer?.disconnect();
+    };
+  }, [shown, motion.closing]);
+  if (!motion.shown || !shown) return null;
+  return createPortal(
+    <div className={cn("fixed inset-0 z-40", motion.closing && "pointer-events-none")} onMouseDown={onClose}>
+      <div
+        ref={menuRef}
+        role="menu"
+        aria-label={shown.name}
+        style={{ left: shown.x, top: shown.y }}
+        className={cn("absolute max-h-[calc(100dvh-16px)] w-[256px] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain text-ink", MENU_SHEET, motion.className)}
+        {...motion.exitProps}
+        onMouseDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); event.stopPropagation(); onClose(); return; }
+          navigateThreadMenu(event);
+        }}
+      >
+        {children(shown)}
+      </div>
+    </div>,
+    document.body,
+  );
+}
 
 function Label({ children }: { children: string }) {
   return <span className="min-w-0 truncate">{children}</span>;
