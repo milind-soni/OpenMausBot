@@ -17,7 +17,7 @@ export async function together(items, sizeOf, work) {
   const underWay = new Set(), errors = [];
   let bytes = 0;
   for (const item of items) {
-    const size = Math.min(sizeOf(item), BYTES_AT_ONCE);
+    const size = Math.min(Math.max(sizeOf(item), 1), BYTES_AT_ONCE);
     while (underWay.size >= AT_ONCE || bytes + size > BYTES_AT_ONCE) await Promise.race(underWay);
     if (errors.length) break;
     bytes += size;

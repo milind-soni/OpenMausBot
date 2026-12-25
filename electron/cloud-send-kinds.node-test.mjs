@@ -232,6 +232,22 @@ test("small files go several at a time, each once; files of the same bytes, empt
   assert.deepEqual(sides.ctx.result.files, { sent: 40, kept: 0 });
 });
 
+test("a file kept beside My Cloud's takes that name before the file here that has it as its own; both arrive, in either order", async () => {
+  for (const [name, beside] of [["notes", "notes (Mac)"], ["notes.md", "notes (Mac).md"]]) {
+    const mine = textFile(`workspaces/b1/${name}`, "mine".repeat(50)), other = textFile(`workspaces/b1/${beside}`, "other");
+    const theirs = file(mine.path, "theirs");
+    for (const here of [[mine, other], [other, mine]]) {
+      const sides = filesSides({ here, there: [theirs] });
+      watchUploads(sides);
+      await sides.kinds.moveFiles(sides.ctx, [{ id: "b1", name: "Nova" }], "Mac");
+      assert.deepEqual(sides.failed, []);
+      assert.equal(sides.stored.get(mine.path).sha256, theirs.sha256, "My Cloud's own stays");
+      assert.equal(sides.stored.get(other.path).sha256, mine.sha256);
+      assert.equal(sides.stored.get(keptBoth(other.path, "Mac")).sha256, other.sha256);
+    }
+  }
+});
+
 test("a file that gets no answer fails alone, also among others of its bytes; the next pass sends only the files that did not arrive", async () => {
   const here = Array.from({ length: 12 }, (_, i) => textFile(`workspaces/b1/f${i}.md`, i < 3 ? "the same" : `file ${i}`));
   const sides = filesSides({ here });

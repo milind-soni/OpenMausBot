@@ -425,10 +425,10 @@ test("a move sends a workspace file that differs, including under .git; a pass t
   ]);
 });
 
-test("a chat's missing attachments go several at a time, each once and before the chat; one with no answer leaves the chat for the next pass, which sends only what is missing", async () => {
-  const names = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(8, "0")}.png`), lost = names[9];
-  const arrived = new Set(), started = [], arrivedAtPost = [];
-  let underWay = 0, most = 0, down = true;
+/** A move of one chat naming `names`, and a My Cloud that takes each attachment once nothing else can start.
+ * `answer(name, underWay)`: its answer for one in place of taking it, or a throw. */
+function movingAttachments(names, answer) {
+  const arrived = new Set(), started = [], arrivedAtPost = [], seen = { underWay: 0, most: 0 };
   const moving = sides({ here: [bot("ember", { soul: "s1" })], bots: { ember: { soul: "s1" } }, conversations: [{ bot: "ember", threadId: "t-ember", last: 1, lastId: "t-ember-1", busy: false }],
     onCall: (method, route, body) => {
       if (route === "/api/cloud-send/chats/attachments") return reply(200, { missing: body.names.filter((name) => !arrived.has(name)) });
@@ -440,23 +440,31 @@ test("a chat's missing attachments go several at a time, each once and before th
   moving.deps.local = async (route, init) => {
     if (route === "/api/cloud-send/chats?attachments=1") return json({ v: 1, attachments: names.map((name) => ({ name, size: 1000 })) });
     if (route.startsWith("/api/cloud-send/chats/attachment/")) return new Response(new Uint8Array(1000));
-    const answer = await local(route, init);
-    return route.startsWith("/api/cloud-send/chats/rows?") ? json({ ...await answer.json(), attachments: [...names, names[0]] }) : answer;
+    const answered = await local(route, init);
+    return route.startsWith("/api/cloud-send/chats/rows?") ? json({ ...await answered.json(), attachments: [...names, names[0]] }) : answered;
   };
   moving.deps.cloud = { ...cloud, open: async (options) => ({ ...await cloud.open(options), upload: async (route) => {
     const name = route.split("/").pop();
     started.push(name);
-    most = Math.max(most, ++underWay);
+    seen.most = Math.max(seen.most, ++seen.underWay);
+    const beside = seen.underWay;
     await new Promise((resolve) => setImmediate(resolve));
-    underWay--;
-    if (down && name === lost) throw new TypeError("fetch failed");
+    seen.underWay--;
+    const other = answer(name, beside);
+    if (other) return other;
     arrived.add(name);
     return reply(201, {});
   } }) };
-  const send = createCloudSend(moving.deps);
+  return { send: createCloudSend(moving.deps), arrived, started, arrivedAtPost, seen };
+}
+
+test("a chat's missing attachments go several at a time, each once and before the chat; one with no answer leaves the chat for the next pass, which sends only what is missing", async () => {
+  const names = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(8, "0")}.png`), lost = names[9];
+  let down = true;
+  const { send, arrived, started, arrivedAtPost, seen } = movingAttachments(names, (name) => { if (down && name === lost) throw new TypeError("fetch failed"); });
   const first = await send.send({ reason: "move" });
-  assert.equal(most, AT_ONCE);
-  assert.equal(underWay, 0, "the pass does not end while an upload is under way");
+  assert.equal(seen.most, AT_ONCE);
+  assert.equal(seen.underWay, 0, "the pass does not end while an upload is under way");
   assert.deepEqual(first.result.failed.map((entry) => entry.key), ["chats"]);
   assert.deepEqual(arrivedAtPost, [], "no chat goes before the attachments it names");
   assert.ok(started.length < names.length, "nothing more starts once one failed");
@@ -467,4 +475,14 @@ test("a chat's missing attachments go several at a time, each once and before th
   assert.deepEqual(second.result.failed, []);
   assert.deepEqual(started, missing);
   assert.deepEqual(arrivedAtPost, [names.length]);
+});
+
+test("an attachment My Cloud has no room for beside others goes once more alone; one it still has no room for fails, and is asked no more", async () => {
+  const names = Array.from({ length: 12 }, (_, i) => `${String(i).padStart(8, "0")}.png`), full = reply(507, { error: "full", full: true });
+  const { send, arrived, started, arrivedAtPost } = movingAttachments(names, (name, beside) => (name === names[7] || (name === names[3] && beside > 1) ? full : null));
+  const { result } = await send.send({ reason: "move" });
+  assert.deepEqual(result.failed.map((entry) => entry.key), [`attachment:${names[7]}`]);
+  assert.deepEqual(names.filter((name) => !arrived.has(name)), [names[7]]);
+  assert.deepEqual(started.slice(names.length), [names[3], names[7]]);
+  assert.deepEqual(arrivedAtPost, [names.length - 1], "the chat goes after the second try");
 });

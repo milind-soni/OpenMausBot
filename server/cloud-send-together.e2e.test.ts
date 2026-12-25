@@ -1,6 +1,6 @@
 // A move whose uploads go several at a time, between two real servers, with some of them getting no answer.
 import { randomBytes } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
@@ -105,17 +105,23 @@ it("the app killed with several files under way, and again half way through a bi
   writeFileSync(folder("desktop", "workspaces", bot.id, "big-2.bin"), files.set("big-2.bin", randomBytes(9 * 1024 * 1024)).get("big-2.bin")!);
   const second = await killedAt((path, offset) => path.endsWith("/big-2.bin") && offset > 0);
   expect(second.filter((path) => afterFirst.includes(path))).toEqual([]);
-  expect(under("cloud").filter((name) => name.endsWith(".partial")).length, "a part waits on My Cloud").toBe(1);
+  const parts = under("cloud").filter((name) => name.endsWith(".partial"));
+  expect(parts.length, "a part waits on My Cloud").toBe(1);
+  const held = statSync(folder("cloud", parts[0])).size;
+  expect(held).toBeGreaterThan(0);
   const afterSecond = stored();
 
-  const last: string[] = [];
+  const last: string[] = [], bigFrom: number[] = [];
   fx.intercept = (url, init) => {
     const { pathname, searchParams } = new URL(url);
-    if (init.method === "POST" && pathname === "/api/cloud-send/files") last.push(searchParams.get("path")!);
+    if (init.method !== "POST" || pathname !== "/api/cloud-send/files") return null;
+    last.push(searchParams.get("path")!);
+    if (last.at(-1)!.endsWith("/big-2.bin")) bigFrom.push(Number(searchParams.get("offset")));
     return null;
   };
   try { expect((await fx.move({ final: true })).result.failed).toEqual([]); } finally { fx.intercept = null; }
   expect(last.filter((path) => afterSecond.includes(path))).toEqual([]);
+  expect(bigFrom, "asked where My Cloud is, then on from there").toEqual([0, held]);
   for (const [path, bytes] of files) expect(readFileSync(folder("cloud", "workspaces", bot.id, path)).equals(bytes), path).toBe(true);
   expect(under("cloud").filter((name) => name.endsWith(".partial"))).toEqual([]);
   expect(under("cloud", "workspaces", bot.id).filter((name) => name.includes("(")), "nothing is kept beside itself").toEqual([]);
