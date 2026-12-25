@@ -32,7 +32,7 @@ function Ask({ customer, title, action, danger = false, busy, error, onClose, on
   const [text, setText] = useState("");
   const typed = text.trim();
   return (
-    <SettingsDialog title={title} onClose={() => { if (!busy) onClose(); }} footer={<>
+    <SettingsDialog title={title} busy={busy} returnTo="[data-customer-stop], [data-customer-start]" onClose={() => { if (!busy) onClose(); }} footer={<>
       <button type="button" className="ui-button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
       <button type="submit" form={form} data-customer-confirm="" className={danger ? "ui-button !bg-danger !text-danger-ink disabled:opacity-40" : "ui-button ui-button-primary"} disabled={busy || typed !== customer}>{action}</button>
     </>}>
@@ -110,7 +110,7 @@ function TestMessage({ customer, bots, settled, message, setMessage }: { custome
             {able.length > 1 && <Select aria-label={t("customers.test.bot")} value={bot?.botId} disabled={running} onChange={(event) => setBotId(event.target.value)}>
               {able.map((one) => <option key={one.botId} value={one.botId}>{one.name}</option>)}
             </Select>}
-            <input className={cn(SETTINGS_INPUT, "h-7 min-w-[12rem] flex-1 touch:min-h-10")} aria-label={t("customers.test.title")} placeholder={t("customers.test.hello")} value={message} maxLength={2_000} disabled={running} onChange={(event) => setMessage(event.target.value)} />
+            <input className={cn(SETTINGS_INPUT, "h-7 min-w-[12rem] flex-1 touch:min-h-10")} aria-label={t("customers.test.title")} placeholder={t("customers.test.hello")} value={message} maxLength={2_000} readOnly={running} onChange={(event) => setMessage(event.target.value)} />
             <button type="submit" className="ui-button" disabled={running || !message.trim()}>{t("customers.test.send")}</button>
           </div>
           {running && <p role="status" className="flex items-center gap-1.5 text-[13px] leading-[18px] text-ink-secondary"><Loader2 size={14} aria-hidden="true" className="motion-safe:animate-spin" />{t("customers.test.waiting")}</p>}

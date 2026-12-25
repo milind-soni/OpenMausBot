@@ -174,12 +174,13 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
   const headTitle = sub ? sub.short ?? sub.title : pageLabel(page, place, ctx.desktop);
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!narrow || !dialog || !isTop() || dialog.contains(document.activeElement)) return;
-    const selector = !showList ? "[data-settings-back]"
+    if (!(narrow || sub) || !dialog || !isTop() || dialog.contains(document.activeElement)) return;
+    const selector = !narrow ? "[data-settings-sub-back]"
+      : !showList ? "[data-settings-back]"
       : query.trim() && lastHit.current ? `[data-settings-hit="${CSS.escape(lastHit.current)}"], [data-settings-key-result="${CSS.escape(lastHit.current)}"]`
       : `[data-settings-page="${target.page}"]`;
     (dialog.querySelector<HTMLElement>(selector) ?? dialog).focus();
-  }, [narrow, showList, query, target.page, isTop]);
+  }, [narrow, showList, query, target.page, isTop, sub]);
   const closeButton = (
     <button type="button" onClick={close} aria-label={t("settings.close")} title={`${t("settings.close")} (${shortcutLabel("close-panel")})`}
       className={cn("ui-icon-button z-20 size-8 shrink-0 justify-self-end cursor-pointer rounded-full text-ink-secondary hover:bg-menu-hover hover:text-ink", !narrow && "absolute end-3 top-3")}>

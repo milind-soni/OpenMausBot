@@ -3,16 +3,19 @@
 // are and are not.
 import { act, createElement, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Customer, CustomerBot, CustomersView } from "../../../../shared/customers";
 import { platformKeysText, type PlatformKeys } from "../../../../shared/platform-keys";
 import { setLocale } from "@/lib/i18n";
 import { initialState, StoreContext } from "@/state/store";
+import { SettingsModal } from "../../SettingsModal";
 import { menuOptions, openSelect, pickOption } from "@/testing/select";
 import { fullContext } from "../settings-index";
 import { SettingsShellContext, type SettingsShell, type SettingsSub } from "../settings-shell";
 import { CustomersPage } from "./CustomersPage";
+import { preloadSettingsPage } from "./SettingsPageBody";
 
+vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Shown = Extract<CustomersView, { shown: true }>;
@@ -27,7 +30,7 @@ let root: Root;
 let view: CustomersView;
 let sent: { path: string; body: any }[];
 /** What the server says to a change, by path. */
-let answers: Record<string, (body: any) => { status?: number; body: unknown } | Response>;
+let answers: Record<string, (body: any) => { status?: number; body: unknown } | Response | Promise<Response>>;
 let clock: number;
 let saved: { name: string; text: string }[];
 let copied: string[];
@@ -74,11 +77,12 @@ function Page() {
   return createElement(SettingsShellContext.Provider, { value: shell }, createElement("header", null, action), createElement(CustomersPage));
 }
 /** Opens the page anew on what the server would show, and waits until it takes a press. */
-async function open(next: CustomersView = shown(), seconds = 1) {
+async function open(next: CustomersView = shown(), seconds = 1, page: ReactNode = createElement(Page)) {
   view = next;
   await act(async () => root.unmount());
   root = createRoot(host);
-  await act(async () => root.render(createElement(StoreContext.Provider, { value: { state: { ...initialState, instances: INSTANCES }, dispatch: vi.fn() } as never }, createElement(Page))));
+  const state = { ...initialState, instances: INSTANCES, config: { customers: true }, appSettingsSection: "customers" };
+  await act(async () => root.render(createElement(StoreContext.Provider, { value: { state, dispatch: vi.fn() } as never }, page)));
   await settle();
   clock += seconds * 1_000;
 }
@@ -102,7 +106,7 @@ beforeEach(() => {
     if ((init?.method ?? "GET") === "GET") return path === "/api/customers" ? Response.json(view) : Response.json({ status: "running" });
     const body = JSON.parse(String(init!.body));
     sent.push({ path, body });
-    const answer = answers[path]!(body);
+    const answer = await answers[path]!(body);
     return answer instanceof Response ? answer : Response.json(answer.body, { status: answer.status ?? 200 });
   }));
   vi.spyOn(navigator.clipboard, "writeText").mockImplementation(async (words) => { copied.push(words); });
@@ -844,4 +848,113 @@ it("asks the server again when the first try didn't reach it", async () => {
   await act(async () => document.querySelector("button")!.click());
   await settle();
   expect($('[data-customer="north"]')).not.toBeNull();
+});
+
+describe("the keyboard, in the window of Settings itself", () => {
+  const WIDE = 1_280, PHONE = 390;
+  const harbour = (over: Partial<CustomerBot> = {}): Customer => ({ id: "harbour", bots: [bot("alma", over)] });
+  const openWindow = async (width: number, next: CustomersView) => {
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({ matches: width <= Number(/max-width: ([\d.]+)px/.exec(query)?.[1] ?? 0), addEventListener() {}, removeEventListener() {} }) as never);
+    await open(next, 1, createElement(SettingsModal));
+  };
+  /** Enter on what has the focus, or on `selector` once Tab got there. */
+  const enter = async (selector: string) => { $(selector)!.focus(); await click(selector); };
+  const at = (selector: string) => { expect(document.activeElement?.outerHTML.slice(0, 160)).toBe($(selector)!.outerHTML.slice(0, 160)); };
+  const says = (next: CustomersView, keys: PlatformKeys[] = []) => { answers["/api/customers/change"] = () => { view = next; return { body: { view: next, keys, failed: [] } }; }; };
+  beforeAll(() => preloadSettingsPage("customers"));
+
+  it("goes to the way back when a customer opens, and to its row again when it closes", async () => {
+    await openWindow(WIDE, shown({ customers: [north(), harbour()] }));
+    await enter('[data-customer="harbour"]');
+    at("[data-settings-sub-back]");
+    await enter("[data-settings-sub-back]");
+    at('[data-customer="harbour"]');
+  });
+
+  it("is on the phone's own way back in both", async () => {
+    await openWindow(PHONE, shown({ customers: [north(), harbour()] }));
+    await enter('[data-customer="harbour"]');
+    at("[data-settings-back]");
+    await enter("[data-settings-back]");
+    expect($("[data-customer-stop]")).toBeNull();
+    at("[data-settings-back]");
+  });
+
+  it("goes on at Turn on after a stop, and at Stop after turning on, also once new keys were shown", async () => {
+    const off = shown({ customers: [north(), harbour({ state: "off", paused: true })] }), on = shown({ customers: [north(), harbour()] });
+    await openWindow(WIDE, on);
+    await enter('[data-customer="harbour"]');
+    says(off);
+    await enter("[data-customer-stop]");
+    at("[data-customer-typed]");
+    await sure("harbour");
+    at("[data-customer-start]");
+    says(on, [keysOf("harbour", "alma")]);
+    await enter("[data-customer-start]");
+    await sure("harbour");
+    at("[data-keys-download]");
+    await click("[data-keys-copy]");
+    await click("[data-keys-done]");
+    at("[data-customer-stop]");
+  });
+
+  it("goes to the first customer after a removal, and to what is left to press after the last one", async () => {
+    await openWindow(WIDE, shown({ customers: [north(), harbour()] }));
+    await enter('[data-customer="harbour"]');
+    says(shown());
+    await enter("[data-customer-remove]");
+    await sure("harbour");
+    at('[data-customer="north"]');
+    for (const [none, left] of [[shown({ used: 0, customers: [] }), "[data-add-customer-open]"], [{ shown: false }, "[data-customers-none] a"]] as const) {
+      await openWindow(WIDE, shown());
+      await enter('[data-customer="north"]');
+      says(none);
+      await enter("[data-customer-remove]");
+      await sure("north");
+      at(left);
+    }
+  });
+
+  it("goes to the way back of a new customer once its keys are put away", async () => {
+    await openWindow(WIDE, shown());
+    await enter("[data-add-customer-open]");
+    await type("[data-add-customer] input", "harbour");
+    await type("[data-settings-field]:nth-child(2) input", "Alma");
+    await submit("[data-add-customer]");
+    at("[data-keys-download]");
+    await click("[data-keys-copy]");
+    await click("[data-keys-done]");
+    at("[data-settings-sub-back]");
+  });
+
+  it("is in the field again after a refusal, where Escape closes the step", async () => {
+    let answer!: (refusal: Response) => void;
+    answers["/api/customers"] = answers["/api/customers/change"] = () => new Promise<Response>((resolve) => { answer = resolve; });
+    const escape = () => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    const refused = async (press: () => Promise<void>) => {
+      await press();
+      // A browser drops the focus from a field that is switched off; this DOM only from one that is gone.
+      const gone = document.body.appendChild(document.createElement("button"));
+      gone.focus();
+      gone.remove();
+      expect(document.activeElement).toBe(document.body);
+      await act(async () => { answer(Response.json({ error: "busy", code: "changing" }, { status: 409 })); });
+      await settle();
+    };
+    await openWindow(WIDE, shown());
+    await enter("[data-add-customer-open]");
+    await type("[data-add-customer] input", "harbour");
+    await type("[data-settings-field]:nth-child(2) input", "Alma");
+    await refused(() => submit("[data-add-customer]"));
+    at("[data-add-customer] input");
+    await escape();
+    expect($("[data-add-customer]")).toBeNull();
+    await enter('[data-customer="north"]');
+    await enter("[data-customer-stop]");
+    await refused(() => sure("north"));
+    at("[data-customer-typed]");
+    await escape();
+    expect($("[data-customer-typed]")).toBeNull();
+    at("[data-customer-stop]");
+  });
 });

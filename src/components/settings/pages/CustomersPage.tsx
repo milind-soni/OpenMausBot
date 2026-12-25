@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Customer, CustomerChanged } from "../../../../shared/customers";
 import { useSettledView } from "@/hooks/use-settled-view";
 import { DOCS_URL, SDK_PLAN_URL } from "@/lib/app-links";
@@ -76,6 +76,15 @@ export function CustomersPage() {
     setSub?.({ title: currentId, back: t("customers.title"), onBack: back });
     return () => setSub?.(null);
   }, [setSub, currentId, back]);
+  // Back in the list, the keyboard goes on at the row it came from, or at the first thing there when that customer is gone.
+  const left = useRef<string | null>(null);
+  useEffect(() => {
+    const from = left.current, at = document.activeElement;
+    left.current = currentId;
+    if (currentId || !from || at && at !== document.body && !at.matches("[data-settings-sub-back]")) return;
+    const list = document.querySelector("[data-settings-block=customers]");
+    (list?.querySelector<HTMLElement>(`[data-customer="${CSS.escape(from)}"]`) ?? list?.querySelector<HTMLElement>("button, a"))?.focus();
+  }, [currentId]);
 
   // Coming back with the Back button closes the open step. The second begins when there is something to press.
   const settledView = useSettledView(shown !== null && !shown.locked, () => { setAdding(false); setRestored((times) => times + 1); });

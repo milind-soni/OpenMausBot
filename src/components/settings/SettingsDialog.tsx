@@ -16,12 +16,21 @@ export function DialogTitle({ title, onClose }: { title: string; onClose: () => 
   );
 }
 
-export function SettingsDialog({ title, onClose, children, footer, label }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; label?: string }) {
+const focusLost = () => document.activeElement === null || document.activeElement === document.body;
+
+/** `busy`: a change runs and the fields are switched off, which drops the focus and Escape with it; it comes back to the
+ * first field after. `returnTo`: what gets the focus once the dialog is closed and the button that opened it is gone. */
+export function SettingsDialog({ title, onClose, children, footer, label, busy = false, returnTo }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; label?: string; busy?: boolean; returnTo?: string }) {
   const root = useRef<HTMLDivElement>(null);
   useModalDialog(root, onClose);
-  useEffect(() => {
+  const start = () => {
     root.current?.querySelector<HTMLElement>("input:not([disabled], [type=hidden]), textarea:not([disabled]), select:not([disabled]), button[data-autofocus]:not([disabled])")?.focus();
-  }, []);
+  };
+  useEffect(start, []);
+  useEffect(() => { if (!busy && focusLost()) start(); }, [busy]);
+  useEffect(() => () => {
+    if (returnTo && focusLost()) document.querySelector<HTMLElement>(returnTo)?.focus();
+  }, [returnTo]);
   return (
     <Layer modal>
       <div ref={root} role="dialog" tabIndex={-1} aria-modal="true" aria-label={label ?? title} data-settings-look="simple" data-settings-dialog=""
