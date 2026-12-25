@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 
 /** What the process exits with. Scripts and CI branch on these. A refusal from the server maps the same way for every verb:
@@ -276,10 +278,20 @@ export function oneOf<T extends string>(raw: string | undefined, name: string, a
   return raw as T;
 }
 
+/** A backup being restored is checked and copied in one go before the server listens, and a server stopped part-way starts
+ * that over: the desktop app waits as long (SERVER_RESTORE_BOOT_TIMEOUT_MS in electron/server-boot-probe.mjs). */
+const RESTORE_READY_TIMEOUT_MS = 30 * 60_000;
+
 /** How long `serve` waits for the server's HTTP health before giving up: `OMB_SERVE_READY_TIMEOUT_MS`,
  * else 60s. A bare number is milliseconds, as the name says; `5m` and the like also read. An unreadable value keeps
- * the default; a machine with a cold start needs this without a rebuild. */
+ * the default; a machine with a cold start needs this without a rebuild. At least RESTORE_READY_TIMEOUT_MS while a
+ * restore waits in the data folder. */
 export function serveReadyTimeoutMs(env: NodeJS.ProcessEnv): number {
+  const restoring = env.OMB_DATA_DIR && existsSync(join(env.OMB_DATA_DIR, ".backups", "pending-restore.json"));
+  return Math.max(configuredReadyTimeoutMs(env), restoring ? RESTORE_READY_TIMEOUT_MS : 0);
+}
+
+function configuredReadyTimeoutMs(env: NodeJS.ProcessEnv): number {
   const raw = env.OMB_SERVE_READY_TIMEOUT_MS?.trim();
   if (!raw) return 60_000;
   try { return parseDuration(/^\d+$/.test(raw) ? `${raw}ms` : raw, "OMB_SERVE_READY_TIMEOUT_MS", { min: 5_000, max: 3_600_000 }); }
