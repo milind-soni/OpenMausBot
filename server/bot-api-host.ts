@@ -48,14 +48,15 @@ const APP_PATH = /^\/api\/bots\/([\w-]{1,128})\/bot-api(?:\/(new-key|acts-as-own
 /** A misspelled `thread` would be dropped like any unknown field and silently open a new conversation. */
 const misspelledThread = z.never({ error: 'is not a field: send "thread" to go on in a conversation' }).optional();
 const callSchema = z.object({
+  // First, so the 400 names the field even when another one is invalid too.
+  thread_id: misspelledThread,
+  threadId: misspelledThread,
   message: z.string().min(1).max(BOT_API_MAX_MESSAGE_CHARS),
   image: z.object({
     mime: z.enum(["image/jpeg", "image/png"]),
     base64: z.string().max(Math.ceil(BOT_API_IMAGE_LIMIT / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/),
   }).strict().optional(),
   thread: z.string().regex(/^[\w-]{1,128}$/).optional(),
-  thread_id: misspelledThread,
-  threadId: misspelledThread,
   /** Seconds to wait for the reply, for a caller that knows nothing in its path drops a quiet connection. */
   wait: z.number().min(0).max(BOT_API_MAX_WAIT_MS / 1000).optional(),
 });
