@@ -91,13 +91,19 @@ describe("a chat in the team layout", () => {
     await draw(triage([], { awaitingThreadSnapshot: true }));
     expect(greeting()).toBeUndefined();
   });
-  it("names another person once per run, in the bot's quiet bubble, and never the viewer", async () => {
-    await draw(triage([says("m1", "user", "checkout is down", from("Dan")), says("m2", "user", "still down", from("Dan")), says("m3", "user", "looking", from("Ada"))]));
-    expect(bubble("checkout is down").textContent).toContain("Dan");
-    expect(bubble("still down").textContent).not.toContain("Dan");
-    expect(bubble("looking").textContent).not.toContain("Ada");
+  it("names everybody but the viewer once per run in the shared chat, in the bot's quiet bubble", async () => {
+    await draw(triage([says("m1", "user", "checkout is down", from("Dan")), says("m2", "user", "still down", from("Dan")), says("m3", "bot", "On it."), says("m4", "user", "looking", from("Ada"))]));
+    expect([...host.querySelectorAll("[data-said-name]")].map((one) => one.textContent)).toEqual(["Prod triage", "Dan", "Prod triage"]);
+    expect(bubble("checkout is down").closest("[data-said]")!.getAttribute("data-said")).toBe("person:p_dan");
+    expect(bubble("looking").closest("[data-said]")).toBeNull();
     expect(bubble("checkout is down").querySelector("[data-chat-bubble]")!.className).not.toContain("bg-bubble-user");
     expect(bubble("looking").querySelector("[data-chat-bubble]")!.className).toContain("bg-bubble-user");
+  });
+  it("names nobody in a person's own conversation", async () => {
+    const own = { ...triage([says("m1", "user", "hello", from("Ada")), says("m2", "bot", "Hi.")]) };
+    await draw({ ...own, tasks: own.tasks!.map((task) => ({ ...task, private: true })) });
+    expect(host.textContent).toContain("Hi.");
+    expect(host.querySelector("[data-said]")).toBeNull();
   });
   it("draws no time under a bubble, no setup card and no note on a line sent while the bot worked", async () => {
     const messages = [says("m1", "user", "hello", from("Ada")), says("m2", "bot", "Hi."), says("m3", "user", "and this", { ...from("Ada"), steered: true })];
