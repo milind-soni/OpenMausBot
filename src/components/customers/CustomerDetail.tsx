@@ -51,10 +51,10 @@ const POLL_MS = 1_000;
 /** The longest wait before an answer that got lost is asked for again; the first is a second, and each one doubles. */
 const LOST_POLL_MS = 16_000;
 
-function TestMessage({ customer, bots, settled }: { customer: string; bots: readonly CustomerBot[]; settled: () => boolean }) {
+/** `message` is its customer's: what was typed is still there when a stopped bot is on again. */
+function TestMessage({ customer, bots, settled, message, setMessage }: { customer: string; bots: readonly CustomerBot[]; settled: () => boolean; message: string; setMessage: (message: string) => void }) {
   const able = bots.filter((bot) => bot.state === "on");
   const [botId, setBotId] = useState("");
-  const [message, setMessage] = useState("");
   const [sent, setSent] = useState<string | null>(null);
   const [result, setResult] = useState<CustomerTest | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -129,6 +129,7 @@ type Asking = { kind: "stop" | "start" | "remove" } | { kind: "keys"; bot: Custo
 /** `twin`: another customer whose ID differs only in capital letters. `settled`: use-settled-view.ts. `load` reads the list again. */
 export function CustomerDetail({ customer, twin, locked, settled, load, onChanged }: { customer: Customer & { id: string }; twin: string | null; locked: boolean; settled: () => boolean; load: () => void; onChanged: (changed: CustomerChanged) => void }) {
   const [asking, setAsking] = useState<Asking | null>(null);
+  const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { id, bots } = customer;
@@ -179,7 +180,7 @@ export function CustomerDetail({ customer, twin, locked, settled, load, onChange
         })}
       </SettingsRows>
     </SettingsGroup>
-    {!locked && bots.some((bot) => bot.state === "on") && <TestMessage customer={id} bots={bots} settled={settled} />}
+    {!locked && bots.some((bot) => bot.state === "on") && <TestMessage customer={id} bots={bots} settled={settled} message={message} setMessage={setMessage} />}
     <SettingsGroup label={t("customers.access.title")} block="customer-access">
       <SettingsRows>
         <SettingRow title={t(ACCESS_WORD[access])} subtitle={t(access === "on" ? "customers.access.on" : access === "partly" ? "customers.access.partly" : access === "off" ? "customers.access.off" : serverOnly ? "customers.bot.detached" : "customers.access.hold")}

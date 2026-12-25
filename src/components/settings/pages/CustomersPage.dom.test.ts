@@ -210,6 +210,121 @@ describe("a browser that may only look", () => {
   });
 });
 
+describe("a list that stays true while the page is open", () => {
+  const reads = () => vi.mocked(fetch).mock.calls.filter(([input, init]) => String(input).endsWith("/api/customers") && init?.method === undefined).length;
+  const comesBack = async () => { await act(async () => { window.dispatchEvent(new Event("focus")); }); await settle(); };
+  const seen = async (state: "visible" | "hidden") => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await settle();
+  };
+
+  it("takes changes once this browser's sign-in may make them, a second after its buttons are there", async () => {
+    await open(shown({ locked: "confirm_on_server", command: "openmausbot pair" }), 60);
+    view = shown();
+    await comesBack();
+    expect($("[data-customers-locked]")).toBeNull();
+    await click("[data-add-customer-open]");
+    expect(dialog(), "they came while the person was looking elsewhere").toBeNull();
+    clock += 1_000;
+    await click("[data-add-customer-open]");
+    expect(dialog()).not.toBeNull();
+  });
+
+  it("is read again every half minute while the page can be seen, and never twice at once", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const later = async (seconds: number) => { await act(async () => { vi.advanceTimersByTime(seconds * 1_000); }); await settle(); };
+      await open();
+      await click('[data-customer="north"]');
+      expect(reads()).toBe(1);
+      view = shown({ customers: [{ id: "north", bots: [bot("piper", { answers: 43 })] }] });
+      await later(29);
+      expect(reads()).toBe(1);
+      await later(1);
+      expect(reads()).toBe(2);
+      expect(text()).toContain("43 answered");
+      await seen("hidden");
+      await later(300);
+      expect(reads(), "nobody can see it").toBe(2);
+      await seen("visible");
+      expect(reads()).toBe(3);
+
+      const plain = vi.mocked(fetch).getMockImplementation()!;
+      let arrive = () => {};
+      vi.mocked(fetch).mockImplementation(async (input, init) => { await new Promise<void>((resolve) => { arrive = resolve; }); return plain(input, init); });
+      await later(120);
+      await comesBack();
+      expect(reads(), "one is still on its way").toBe(4);
+      vi.mocked(fetch).mockImplementation(plain);
+      await act(async () => arrive());
+      await later(30);
+      expect(reads()).toBe(5);
+      await act(async () => root.unmount());
+      vi.advanceTimersByTime(300_000);
+      expect(reads(), "the page is closed").toBe(5);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("leaves an open dialog, what is typed and the customer on the screen alone, and tells a later press what changed", async () => {
+    await open(shown({ used: 2, customers: [north(), { id: "south", bots: [bot("alma")] }] }));
+    await click('[data-customer="north"]');
+    await click("[data-customer-stop]");
+    await type("[data-customer-typed]", "nor");
+    const field = $("[data-customer-typed]");
+    expect(document.activeElement).toBe(field);
+    view = shown({ customers: [{ id: "south", bots: [bot("alma")] }] });
+    const before = reads();
+    await comesBack();
+    expect(reads(), "not even asked for").toBe(before);
+    expect($<HTMLInputElement>("[data-customer-typed]")!.value).toBe("nor");
+    expect(document.activeElement).toBe(field);
+    await click("[role=dialog] .ui-button");
+    await type("[data-settings-block=customer-test] input", "Hello");
+    await comesBack();
+    expect(reads()).toBe(before + 1);
+    expect(sub!.title).toBe("north");
+    expect($<HTMLInputElement>("[data-settings-block=customer-test] input")!.value).toBe("Hello");
+    answers["/api/customers/change"] = () => ({ status: 404, body: { error: "no_such_customer" } });
+    await click("[data-customer-stop]");
+    await sure("north");
+    expect(sub, "asked for with that press").toBeNull();
+    expect([...document.querySelectorAll<HTMLElement>("[data-customer]")].map((row) => row.dataset.customer)).toEqual(["south"]);
+    view = shown({ used: 2, customers: [north(), { id: "south", bots: [bot("alma")] }] });
+    await comesBack();
+    expect(sub, "a new customer of the same ID is not opened by itself").toBeNull();
+  });
+
+  it("keeps a test message that was typed while another admin stops the customer and turns it on again", async () => {
+    await open();
+    await click('[data-customer="north"]');
+    await type("[data-settings-block=customer-test] input", "Where is my order?");
+    view = shown({ customers: [{ id: "north", bots: [bot("piper", { state: "off", paused: true })] }] });
+    await comesBack();
+    expect($("[data-settings-block=customer-test]")).toBeNull();
+    view = shown();
+    await comesBack();
+    expect($<HTMLInputElement>("[data-settings-block=customer-test] input")!.value).toBe("Where is my order?");
+  });
+
+  it("is never older than the last change", async () => {
+    await open();
+    await click('[data-customer="north"]');
+    await click("[data-customer-stop]");
+    await click("[role=dialog] .ui-button");
+    const plain = vi.mocked(fetch).getMockImplementation()!;
+    let arrive = (_answer: Response) => {};
+    vi.mocked(fetch).mockImplementation((input, init) => init?.method === "POST" ? plain(input, init) : new Promise((resolve) => { arrive = resolve; }));
+    await comesBack();
+    answers["/api/customers/change"] = () => ({ body: { view: shown({ customers: [{ id: "north", bots: [bot("piper", { state: "off", paused: true })] }] }), keys: [], failed: [] } });
+    await click("[data-customer-stop]");
+    await sure("north");
+    await act(async () => arrive(Response.json(shown())));
+    await settle();
+    expect($("[data-settings-block=customer-access]")!.textContent).toContain("Stopped");
+  });
+});
+
 const ID = "[data-add-customer] label:first-of-type input";
 const fill = async () => {
   await click("[data-add-customer-open]");

@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import type { Customer, CustomerChanged, CustomersView } from "../../../../shared/customers";
+import type { Customer, CustomerChanged } from "../../../../shared/customers";
 import { useSettledView } from "@/hooks/use-settled-view";
 import { DOCS_URL, SDK_PLAN_URL } from "@/lib/app-links";
-import { activityLine, customerAccess, customerName, dotted, twinOf, withPlainNames, type ShownCustomers } from "@/lib/customers";
+import { activityLine, customerAccess, customerName, dotted, twinOf, type ShownCustomers } from "@/lib/customers";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { localizedRelativeTime } from "@/lib/relative-time";
-import { api } from "@/state/api";
 import { AddCustomerDialog } from "../../customers/AddCustomerDialog";
 import { AccessWord, CustomerBotIcon, CustomerDetail } from "../../customers/CustomerDetail";
 import { showNewKeys } from "../../customers/KeysDialog";
+import { useCustomers } from "../../customers/use-customers";
 import { CommandLine, LearnMore, SettingRow, SettingsEmptyRow, SettingsGroup, SettingsLinkRow, SettingsRows } from "../../SettingsPrimitives";
 import { UndoToast, useUndoToast } from "../../UndoToast";
 import { SettingsSkeletonCard, SettingsUnreachable } from "../SettingsStates";
@@ -59,18 +59,17 @@ function Places({ view }: { view: ShownCustomers }) {
 
 export function CustomersPage() {
   const { place, go, setSub, setHeaderAction } = useSettingsShell();
-  const [view, setView] = useState<CustomersView | "failed" | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const { view, load, show } = useCustomers(open);
   const [adding, setAdding] = useState(false);
   const [restored, setRestored] = useState(0);
-
-  const load = useCallback(() => void api<CustomersView>("/api/customers").then((next) => setView(withPlainNames(next))).catch(() => setView((now) => now && now !== "failed" ? now : "failed")), []);
-  useEffect(load, [load]);
 
   const shown = view && view !== "failed" && view.shown ? view : null;
   const current = shown?.customers.find((customer): customer is Customer & { id: string } => customer.id !== null && customer.id === open) ?? null;
   const back = useCallback(() => { setOpen(null); load(); }, [load]);
   const currentId = current?.id ?? null;
+  // One that is gone stays closed, also when a later list has its ID again.
+  useEffect(() => { if (shown && !currentId) setOpen(null); }, [shown, currentId]);
   useEffect(() => {
     if (!currentId) return;
     document.querySelector("[data-settings-scroll]")?.scrollTo?.({ top: 0 });
@@ -78,8 +77,8 @@ export function CustomersPage() {
     return () => setSub?.(null);
   }, [setSub, currentId, back]);
 
-  // Coming back with the Back button closes the open step.
-  const settledView = useSettledView(shown !== null, () => { setAdding(false); setRestored((times) => times + 1); });
+  // Coming back with the Back button closes the open step. The second begins when there is something to press.
+  const settledView = useSettledView(shown !== null && !shown.locked, () => { setAdding(false); setRestored((times) => times + 1); });
   const [toast, showToast] = useUndoToast();
   /** A press this page doesn't take yet is never made up for later: the person is asked to press again. */
   const settled = useCallback(() => {
@@ -98,7 +97,7 @@ export function CustomersPage() {
   }, [setHeaderAction, canAdd, listed, add]);
 
   const changed = (customer: string, next: CustomerChanged) => {
-    setView(withPlainNames(next.view));
+    show(next.view);
     showNewKeys(customer, next);
   };
 
