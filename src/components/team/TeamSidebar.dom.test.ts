@@ -7,10 +7,18 @@ import type { AppState, Bot, Group, Message, Task } from "@/state/store";
 import { OPEN_TEAM_RULES } from "../../../shared/team-rules";
 
 const ADA = "ada@acme.test", BOB = "bob@acme.test";
-const seen = vi.hoisted(() => ({ palette: vi.fn(), opened: vi.fn(), closed: vi.fn(), left: vi.fn() }));
+const seen = vi.hoisted(() => ({ palette: vi.fn(), opened: vi.fn(), closed: vi.fn(), left: vi.fn(), drawn: [] as string[] }));
 vi.mock("@/lib/default-bot", async (original) => ({ ...await original<typeof import("@/lib/default-bot")>(), useViewerEmail: () => ADA }));
 vi.mock("@/lib/app-links", async (original) => ({ ...await original<typeof import("@/lib/app-links")>(), openExternalLink: seen.opened }));
 vi.mock("../CommandPalette", () => ({ openCommandPalette: seen.palette }));
+vi.mock("./BotFace", async (original) => {
+  const { BotFace } = await original<typeof import("./BotFace")>();
+  return { BotFace: (props: Parameters<typeof BotFace>[0]) => { seen.drawn.push(props.bot.name ?? ""); return BotFace(props); } };
+});
+vi.mock("@/lib/group-name", async (original) => {
+  const real = await original<typeof import("@/lib/group-name")>();
+  return { ...real, groupDisplayName: (group: Group) => { seen.drawn.push(group.name); return real.groupDisplayName(group); } };
+});
 vi.mock("../DesktopCapabilities", async (original) => ({
   ...await original<typeof import("../DesktopCapabilities")>(),
   useDesktopCapabilities: () => ({ capabilities: { dictation: { available: false }, host: { packaged: false, platform: "other" }, localComputer: { available: false } }, ready: true }),
@@ -83,9 +91,20 @@ afterEach(async () => {
 describe("a team's list", () => {
   it("is one list with a line under each name", async () => {
     await draw();
-    expect(rows()).toEqual(["MausBotHi Ada!", "Prod triagePosted in #incidents.", "Bob ChenPricing is outUnread", "Launch weekDates and ownersUnread", "Everyone", "HelpdeskIT questions"]);
+    expect(rows()).toEqual(["MausBotHi Ada!", "Prod triagePosted in #incidents.", "Bob ChenPricing is outHere nowUnread", "Launch weekDates and ownersUnread", "Everyone", "HelpdeskIT questions"]);
     expect(q('[data-team-row][aria-current="page"]')?.dataset.sidebarBotRow).toBe("maus");
     expect(host.querySelectorAll("h2, h3, [data-section]")).toHaveLength(0);
+  });
+
+  it("draws a row again only for its own news", async () => {
+    const bots = [HELPDESK, { ...TRIAGE, messages: [say("Rolled back.")] }, MAUS];
+    await draw();
+    seen.drawn.length = 0;
+    await draw({ bots });
+    expect(seen.drawn).toEqual(["Prod triage"]);
+    expect(rows()).toContain("Prod triageRolled back.");
+    await draw({ bots, groups: [{ ...LAUNCH, unread: false }] });
+    expect(seen.drawn).toEqual(["Prod triage", "Launch week"]);
   });
 
   it("offers the other bots right after the bots, before what the team said without the person", async () => {
@@ -144,6 +163,14 @@ describe("a team's list", () => {
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "switchTask", botId: "triage", threadId: "mine" }));
   });
 
+  it("keeps the last line of the person's own chat while the shared one is open and after, as long as there is that chat", async () => {
+    const shared = task("triage-main", 95, { private: undefined, sharedChat: true });
+    const own = { ...TRIAGE, title: "Incidents", tasks: [TRIAGE.tasks![0]!, shared] }, other = { ...own, threadId: "triage-main", messages: [say("Said to everybody")] };
+    const line = async (triage: Bot, selectedId: string) => { await draw({ bots: [MAUS, triage], groups: [], selectedId }); return q('[data-sidebar-bot-row="triage"]')!.textContent; };
+    for (const [triage, selectedId] of [[own, "triage"], [other, "triage"], [other, "maus"]] as const) expect(await line(triage, selectedId)).toBe("Prod triagePosted in #incidents.");
+    expect(await line({ ...other, tasks: [shared] }, "maus")).toBe("Prod triageIncidents");
+  });
+
   it("says which conversation has something new when it is not the one on hand, and opens that one", async () => {
     const given = task("Rollback plan", 95, { private: undefined, shared: true, sharedWith: { name: "Bob Chen" }, unread: true });
     await draw({ bots: [MAUS, { ...TRIAGE, tasks: [TRIAGE.tasks![0]!, given] }], groups: [] });
@@ -154,8 +181,10 @@ describe("a team's list", () => {
 
   it("opens the shared chat for someone who may only read the bot, and says so instead of quoting it", async () => {
     const shared = task("triage-main", 95, { private: undefined, sharedChat: true, unread: true });
-    await draw({ bots: [MAUS, { ...TRIAGE, yourAccess: "view", tasks: [shared] }], groups: [] });
-    expect(q('[data-sidebar-bot-row="triage"]')?.textContent).toBe("Prod triageNew in the shared chatUnread");
+    for (const threadId of ["triage-main", "mine"]) {
+      await draw({ bots: [MAUS, { ...TRIAGE, threadId, yourAccess: "view", tasks: [shared] }], groups: [] });
+      expect(q('[data-sidebar-bot-row="triage"]')?.textContent).toBe("Prod triageNew in the shared chatUnread");
+    }
     await press(q('[data-sidebar-bot-row="triage"]'));
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "switchTask", botId: "triage", threadId: "triage-main" }));
   });

@@ -4,6 +4,7 @@ import { Plus, Search, UserPlus, Users } from "lucide-react";
 import { useKeepFocus } from "@/hooks/use-keep-focus";
 import { openExternalLink } from "@/lib/app-links";
 import { isBotHeld } from "@/lib/bot-pause";
+import { useSpeakerViewer } from "@/lib/cloud-guest";
 import { cn } from "@/lib/cn";
 import { myDefaultBot, useViewerEmail } from "@/lib/default-bot";
 import { ensureDefaultGroup } from "@/lib/department-api";
@@ -34,6 +35,7 @@ import { LiveCallPill } from "../LiveCallPill";
 import { OrganizationIdentity } from "../OrganizationIdentity";
 import { PlaceTint } from "../PlaceTint";
 import { SidebarPlaceStatus, useSimplePlace } from "../SidebarFooter";
+import { groupPreview } from "../sidebar-preview";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
 import { StorageNotice } from "../StorageNotice";
 import { UpdateIndicator } from "../UpdateIndicator";
@@ -57,7 +59,7 @@ export const TeamSidebar = memoInLocale(function TeamSidebar({ open, ready = tru
   const { capabilities } = useDesktopCapabilities();
   const phone = useMediaQuery(PHONE_LAYOUT, false);
   const compact = !phone && (useSidebarDensity() === "icons" || collapseToIcons);
-  const viewer = useViewerEmail() ?? null;
+  const viewer = useViewerEmail() ?? null, speaker = useSpeakerViewer();
   const people = useTeamPeople();
   useTeamWorkKeeper();
   const waiting = useWaiting(), names = useWaitingNames();
@@ -123,9 +125,10 @@ export const TeamSidebar = memoInLocale(function TeamSidebar({ open, ready = tru
   };
 
   const draw = (row: TeamRow) => {
-    if (row.kind === "bot") return <BotRow key={row.key} bot={row.bot} chat={row.chat} needsYou={row.bot.defaultBot ? needsYou : undefined} paused={isBotHeld(state, row.bot.id)} instances={state.instances}
+    if (row.kind === "bot") return <BotRow key={row.key} bot={row.bot} {...row.chat} needsYou={row.bot.defaultBot ? needsYou : undefined} paused={isBotHeld(state, row.bot.id)} instances={state.instances}
       selected={chat && state.selectedId === row.bot.id} compact={compact} actions={actions} />;
-    if (row.kind === "group") return <GroupRow key={row.key} group={row.group} bots={state.bots} instances={state.instances} selected={chat && state.selectedId === row.group.id} compact={compact} actions={actions} />;
+    if (row.kind === "group") return <GroupRow key={row.key} group={row.group} line={groupPreview(row.group, state.bots, state.instances, false, speaker) || row.group.description}
+      selected={chat && state.selectedId === row.group.id} compact={compact} actions={actions} />;
     if (row.kind === "everyone") return <Row key={row.key} data-default-group="team" face={<GroupFace />} name={t("team.defaultGroup.teamHub")} compact={compact} onOpen={() => void openEveryone()} />;
     const person = people?.people.find((candidate) => candidate.email === row.direct.email);
     return person && <PersonRow key={row.key} person={person} direct={row.direct} selected={state.activeView === "direct" && !state.pluginsOpen && state.directPeer === person.email} compact={compact} actions={actions} />;

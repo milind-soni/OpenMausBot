@@ -15,6 +15,8 @@ import { sharedForPerson, spokenIn } from "./conversations";
  * the bot's shared chat, for someone who may only read it. */
 export interface RowChat {
   threadId: string | null; shared: boolean; unread: boolean; waiting: boolean; working: boolean;
+  /** The messages this page holds of the bot are from a conversation of the person's, or from one others read too that is for them. */
+  mine: boolean;
   /** Something was said between the person and the bot; opening a bot to look at it is not that. */
   talked: boolean;
   at: number;
@@ -43,6 +45,7 @@ export function rowChat(bot: Bot, team: TeamChats): RowChat {
   return {
     threadId: chat?.threadId ?? null, shared: chat !== undefined && chat === shared,
     unread: chat !== undefined && Boolean(chat.unread), waiting: chat?.activity === "waiting-on-you",
+    mine: sideOfThread(bot, bot.threadId) === "me" || sharedForPerson(bot.tasks?.find((task) => task.threadId === bot.threadId)),
     working: [...own, ...read].some((task) => task.activity !== "waiting-on-you" && (task.busy === true || task.activity === "working")),
     talked: heard.length > 0, at: Math.max(0, ...heard.map(threadRecency)),
   };
