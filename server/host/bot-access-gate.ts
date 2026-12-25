@@ -33,6 +33,8 @@ const OPEN_CONVERSATION = /^\/api\/(?:bots|groups)\/[\w-]+\/tasks\/(?!delete$)[\
  * PATCH, which checks each field, and a routine, which its own writer may still change). */
 export function levelNeeded(method: string, path: string): Exclude<BotAccessLevel, "none"> | null {
   const verb = method.toUpperCase();
+  // The speech audience check precedes microphone consent and each turn.
+  if (/^\/api\/groups\/[\w-]+\/speech$/.test(path)) return "chat";
   if (verb === "GET" || verb === "HEAD") return "view";
   if (/^\/api\/bots\/[\w-]+$/.test(path)) return null;
   if (/^\/api\/bots\/[\w-]+\/(?:access|bot-api(?:\/new-key)?)$/.test(path)) return "edit";

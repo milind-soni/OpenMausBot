@@ -123,14 +123,14 @@ if (typeof window !== "undefined") {
 }
 /** A page's typed array can arrive from another realm, where `instanceof Uint8Array` is false. */
 const iconBytes = (value) => (ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined);
-const REMOTE_SAFE = new Set(["platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "softwareRendering", "appUpdate", "lendComputer"]);
+const REMOTE_SAFE = new Set(["roomSpeech", "platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "softwareRendering", "appUpdate", "lendComputer"]);
 /** My Cloud's own page once it is the person's home (main checks the sender again): it is this app's page then. */
-const HOME_PAGE = ["home", "onChatLink", "localApps", "onPackageInstall", "exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
+const HOME_PAGE = ["home", "onChatLink", "localApps", "onPackageInstall", "exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive", "retryDelay"];
 function mainConfirms(channel) {
   try { return ipcRenderer.sendSync(channel) === true; } catch { return false; }
 }
 /** The self-hosted server chosen as home (main checks the sender again): its page is this app's too, for the app-level keys only. */
-const OWN_HOME_PAGE = ["exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
+const OWN_HOME_PAGE = ["exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive", "retryDelay"];
 function savedAnalyticsChoice() {
   try { const saved = ipcRenderer.sendSync("desktop-analytics:read"); return typeof saved === "boolean" ? saved : null; } catch { return null; }
 }
@@ -150,6 +150,7 @@ const onOwnHomePage = !isLocalPage && !onHomePage && mainConfirms("own-home:page
 const pointCloud = !isLocalPage && !desktopRemoteClient && process.platform === "darwin" && mainConfirms("point-and-ask:cloud");
 const remoteKeys = isLocalPage ? REMOTE_SAFE : new Set([
   ...REMOTE_SAFE,
+  ...(!pointCloud && !desktopRemoteClient && process.platform === "darwin" && mainConfirms("point-and-ask:picker") ? ["pointAndAsk", "onChatLink"] : []),
   ...(pointCloud ? ["pointAndAsk", "pointCaptures", "onChatLink"] : []),
   ...(mainConfirms("update:offered") ? ["updater"] : []),
   ...(onHomePage ? HOME_PAGE : onOwnHomePage ? OWN_HOME_PAGE : []),
@@ -203,8 +204,14 @@ function hear(channel, take = (value) => value) {
   };
 }
 
+function roomSpeechAvailable() {
+  if ((isLocalPage && !desktopRemoteClient) || process.platform !== "darwin") return false;
+  try { return ipcRenderer.sendSync("room-speech:available") === true; } catch { return false; }
+}
+
 const bridge = {
   platform: process.platform,
+  retryDelay: (ms) => ipcRenderer.invoke("desktop:retry-delay", ms),
   /** Linux without a GPU (electron/linux-gpu.mjs): the page drops its backdrop blurs. */
   softwareRendering: process.argv.includes("--omb-software-rendering=1"),
   /** This app's version, and whether this page is this app's own (served by this computer, not a server from the Server menu). */
@@ -396,6 +403,20 @@ const bridge = {
       ipcRenderer.invoke("android-device:input", serial, payload).then(() => undefined),
   },
   meetingAccess: () => ipcRenderer.invoke("perm:meeting"),
+  ...(roomSpeechAvailable() ? {
+    roomSpeech: {
+      begin: (key, room, thread, direct, meetingId) => navigator.userActivation?.isActive === true
+        ? ipcRenderer.invoke("room-speech:call", direct === true ? "direct" : "begin", key, room, thread, undefined, meetingId) : Promise.resolve(false),
+      listen: (key, endpointMs) => ipcRenderer.invoke("room-speech:call", "listen", key, null, null, endpointMs),
+      pause: key => ipcRenderer.invoke("room-speech:call", "pause", key),
+      stop: key => ipcRenderer.invoke("room-speech:call", "stop", key),
+      subscribe: (key, report) => {
+        const listener = (_event, target, status) => { if (key === target) report(status); };
+        ipcRenderer.on("room-speech:status", listener);
+        return () => ipcRenderer.removeListener("room-speech:status", listener);
+      },
+    },
+  } : {}),
   speechStart: (options) => ipcRenderer.invoke("speech:start", options),
   speechStop: () => ipcRenderer.invoke("speech:stop"),
   speechFinish: () => ipcRenderer.invoke("speech:finish"),
@@ -411,8 +432,8 @@ const bridge = {
   },
   ...(process.platform === "darwin" ? { pointAndAsk: {
     state: () => ipcRenderer.invoke("point-and-ask:state"),
-    set: (enabled) => isLocalPage || navigator.userActivation?.isActive === true
-      ? ipcRenderer.invoke("point-and-ask:set", { enabled: enabled === true }) : Promise.reject(new Error("Choose Show and tell.")),
+    set: (enabled, pointScope) => (isLocalPage && !desktopRemoteClient) || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("point-and-ask:set", { enabled: enabled === true, ...(typeof pointScope === "string" && { pointScope }) }) : Promise.reject(new Error("Choose Show and tell.")),
     ...(isLocalPage ? { voice: (action, id) => ipcRenderer.invoke("local-voice", { action: String(action), id: typeof id === "string" ? id : null }) } : {}),
   } } : {}),
   callActive: (active) => ipcRenderer.invoke("call:active", active === true).then(() => undefined),
@@ -501,7 +522,6 @@ const bridge = {
   saveFile: (filePath) => invokeWithPlainError("desktop:save-file", filePath),
   revealInFolder: (filePath) => ipcRenderer.invoke("desktop:reveal-file", filePath),
   openFolder: (folderPath) => ipcRenderer.invoke("desktop:open-folder", folderPath),
-  openFileInApp: (filePath) => ipcRenderer.invoke("desktop:open-file", filePath),
   openHtmlInBrowser: (source, name) => invokeWithPlainError("desktop:open-html", source, name),
   // This app's own logs folder (server.log, desktop-crashes.log, updater.log); the page names no path.
   openLogsFolder: () => ipcRenderer.invoke("desktop:open-logs"),
