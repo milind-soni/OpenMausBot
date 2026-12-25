@@ -59,7 +59,7 @@ const settled = (threadId: string, state: BoardItem["state"]) => until(async () 
 
 beforeAll(async () => {
   fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-board-dispatch-${randomBytes(8).toString("hex")}`,
-    team: { id: "team-acme-board-dispatch", name: "Acme", engine: ENGINE, env: { OMB_BOARD_TIME_SCALE: "0.05" } } });
+    team: { id: "team-acme-board-dispatch", name: "Acme", alone: true, engine: ENGINE, env: { OMB_BOARD_TIME_SCALE: "0.05" } } });
   team = fx.team!;
   olive = (await team.pair(OLIVE)).token!;
   mira = (await team.pair(MIRA)).token!;

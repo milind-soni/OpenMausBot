@@ -23,7 +23,7 @@ const idsOf = (tasks: any[]) => tasks.map((task) => task.threadId as string);
 const listen = (who: keyof typeof tokens, query = "") => openSse(`${team.base}/api/events${query}`, { ...fx.edge, authorization: `Bearer ${tokens[who]}` });
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-pages", name: "Acme" } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-pages", name: "Acme", alone: true } });
   team = fx.team!;
   tokens.owner = (await team.pair(OWNER)).token!;
   tokens.ada = (await team.pair(ADA)).token!;
