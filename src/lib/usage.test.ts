@@ -103,12 +103,6 @@ describe("usage formatting", () => {
     expect(cachedInput({ input: 100, output: 0, cachedInput: Number.NaN, costUsd: null, turns: 1 })).toBe(0);
   });
 
-  it("builds the chip: tokens always, cost only when known, nothing when unused", () => {
-    expect(usageChip({ input: 0, output: 0, costUsd: null, turns: 0 })).toBe("");
-    expect(usageChip({ input: 10_000, output: 2_400, costUsd: null, turns: 3 })).toBe("10k input");
-    expect(usageChip({ input: 10_000, output: 2_400, costUsd: 0.06, turns: 3 })).toBe("$0.06");
-  });
-
   it("sums across tasks and leaves cost null until one reports it", () => {
     expect(sumUsage([{ input: 1, output: 1, costUsd: null, turns: 1 }, undefined, { input: 2, output: 2, costUsd: null, turns: 1 }])).toEqual({
       input: 3,

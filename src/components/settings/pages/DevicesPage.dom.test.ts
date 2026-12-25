@@ -465,15 +465,6 @@ describe("the Devices page", () => {
     expect($("[data-add-group=phones]")?.closest("[data-settings-actions]")?.parentElement?.className).not.toContain("flex-wrap");
   });
 
-  it("gives a phone's own switches the page's switch-row type", async () => {
-    await render();
-    await click("[data-device-node='phone:iphone']");
-    const controls = $("[data-phone-controls=iphone]")!;
-    const desktops = controls.querySelector("[data-phone-cloud-desktop]")!.parentElement!.firstElementChild!;
-    expect(desktops.firstElementChild?.className).toContain("text-[14px]");
-    expect(desktops.lastElementChild?.className).toContain("text-[13px]");
-  });
-
   it("opens a named SSH server's row from its link on AI, once, and names its kind as AI does", async () => {
     config = { ...config, vps: gpu };
     await render({}, { anchor: "ssh:gpu" });

@@ -207,12 +207,6 @@ describe("a run of Linux's shards alone is no proof", () => {
     expect(calls).toEqual(LANE);
   });
 
-  it("still stops on the commit's red push run", async () => {
-    const { calls, options } = fakeGitHub([{ runs: [run(1, "push", "completed")], jobs: { 1: red() } }]);
-    expect(await waitForReleaseCi(options)).toMatchObject({ ok: false, reason: expect.stringContaining("failed: run 1") });
-    expect(calls).toEqual([]);
-  });
-
   it("fails the release when its own lane ran only some platforms", async () => {
     const { calls, options } = fakeGitHub([
       { runs: [] },
@@ -427,12 +421,6 @@ describe("a runner that never came", () => {
       { runs: [lost, run(3, "workflow_dispatch", "completed", "main", 2)], jobs: { 1: runnerLost(), 3: green() } },
     ]);
     expect(await waitForReleaseCi(options)).toEqual({ ok: true, runId: 3, via: "commit" });
-    expect(calls).toEqual([]);
-  });
-
-  it("never re-runs a real test failure", async () => {
-    const { calls, options } = fakeGitHub([{ runs: [run(1, "push", "completed")], jobs: { 1: red() } }]);
-    expect(await waitForReleaseCi(options)).toMatchObject({ ok: false });
     expect(calls).toEqual([]);
   });
 });

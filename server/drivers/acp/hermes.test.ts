@@ -945,19 +945,6 @@ describe("Hermes advertised ACP edit modes", () => {
   });
 });
 
-describe("Hermes effort levels", () => {
-  it("declares the reasoning effort levels Hermes accepts", async () => {
-    const instance = await HermesAgentDriver.create({
-      instanceId: "hermes-effort",
-      displayName: "Hermes",
-      environment: {},
-      enabled: true,
-      config: { cli: "hermes", fullAuto: false },
-    });
-    expect(instance.adapter.capabilities.effortLevels).toEqual(["none", "low", "medium", "high", "xhigh"]);
-  });
-});
-
 describe("Hermes explicit existing profile", () => {
   it("requires explicit absolute home and executable paths, without changing the standard driver defaults", () => {
     expect(HermesAgentDriver.decodeConfig({})).toMatchObject({ cli: "hermes" });

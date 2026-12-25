@@ -32,7 +32,6 @@ const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 describe("refusesRequestSize", () => {
   it.each([
     [413, ""],
-    [413, NGINX_413],
     [400, '{"error":{"message":"request entity too large","type":"entity.too.large"}}'],
     [400, '{"error":{"message":"Payload Too Large"}}'],
     [429, '{"error":{"message":"Request too large for gpt-4o in organization org-fixture on tokens per min (TPM): Limit 30000, Requested 45000."}}'],

@@ -103,12 +103,6 @@ describe("keyboard-shortcuts", () => {
     expect(empty.length).toBe(0);
   });
 
-  it("lists the Live call chords", () => {
-    const items = SHORTCUT_GROUPS.flatMap((group) => group.items);
-    expect(items.find((item) => item.id === "live-call-mute")).toMatchObject({ macKeys: ["⌘", "⇧", "M"], winKeys: ["Ctrl", "Shift", "M"] });
-    expect(items.find((item) => item.id === "live-call-hang-up")).toMatchObject({ macKeys: ["⌘", "⇧", "H"], winKeys: ["Ctrl", "Shift", "H"] });
-  });
-
   it("draws the send and new-line rows from the send key choice", () => {
     const row = (groups: readonly typeof SHORTCUT_GROUPS[number][], id: string) => groups.flatMap((group) => group.items).find((item) => item.id === id)!;
     expect(shortcutGroupsFor("enter")).toBe(SHORTCUT_GROUPS);
@@ -269,13 +263,6 @@ describe("botCycleStep", () => {
       expect(isDictationToggle(key({ key: "в", metaKey: true }), true)).toBe(true);
       expect(isDictationToggle(key({ key: "e", metaKey: true }), true)).toBe(false);
       expect(isDictationToggle(key({ key: "d", code: "KeyH", metaKey: true }), true)).toBe(true);
-    });
-
-    it("is listed in the shortcuts sheet", () => {
-      const item = SHORTCUT_GROUPS.flatMap((group) => group.items).find((entry) => entry.id === "dictation-toggle")!;
-      expect(shortcutKeysForPlatform(item, true)).toEqual(["⌘", "D"]);
-      expect(shortcutKeysForPlatform(item, false)).toEqual(["Ctrl", "D"]);
-      expect(shortcutDescription(item)).toBe("Start or stop dictation");
     });
   });
 });

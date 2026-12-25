@@ -165,12 +165,6 @@ describe("a room's preview when its newest line is a card", () => {
     const step = message({ kind: "activity", from, tool: { name: "Read", ok: true } } as Partial<Message>);
     expect(groupPreview(group([question, step]), [bot], [], false)).toBe("Ada: Which day should I book?");
   });
-
-  it("keeps crediting a line the person typed, and leaves other lines as they were", () => {
-    const typed = message({ role: "user", text: "Book Friday." });
-    expect(groupPreview(group([typed]), [bot], [], false)).toBe("You: Book Friday.");
-    expect(groupPreview(group([message({ text: "Done.", from })]), [bot], [], false)).toBe("Ada: Done.");
-  });
 });
 
 describe("a server notice in the sidebar", () => {

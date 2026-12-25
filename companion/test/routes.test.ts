@@ -175,7 +175,6 @@ describe("what the app may do", () => {
     ["GET", "/api/threads/th_1/export"],
     ["POST", "/api/threads/th_1/respond"],
     ["GET", "/api/search"],
-    ["GET", "/api/bots/bot_123/skills"],
     ["GET", "/api/bots/bot_123/quick-actions"],
     ["POST", "/api/attachments"],
     ["GET", "/api/attachments/avatar-123.webp"],

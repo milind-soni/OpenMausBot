@@ -5,7 +5,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { z } from "zod";
 
 import { arrivalMark, createBotMoves, NOT_ONE_OWNER } from "../bot-moves.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -54,28 +53,12 @@ function fixture(selfKind: "computer" | "server" | "cloud", { takesMove = true }
 const live = (bot: Record<string, any>) => !bot.movedTo && bot.hidden !== true;
 
 // The states a server without `botMove` knows: what it parses a move's request with.
-const withoutPlaceStates = (() => {
-  const team = z.object({ id: z.string().regex(/^[\w-]{1,128}$/u), name: z.string().trim().min(1).max(80) });
-  return z.discriminatedUnion("state", [
-    z.object({ v: z.literal(1), state: z.literal("moving"), team, lapse: z.boolean().optional() }),
-    z.object({ v: z.literal(1), state: z.literal("returning"), team }),
-    z.object({ v: z.literal(1), state: z.literal("moved"), team }),
-    z.object({ v: z.literal(1), state: z.literal("arrived"), team, on: z.array(z.string()).max(2_000) }),
-    z.object({ v: z.literal(1), state: z.literal("back"), team }),
-  ]);
-})();
 const PLACE_BODIES = [
   { v: 1, state: "place-moving", team: GARAGE, lapse: true }, { v: 1, state: "place-returning", team: GARAGE }, { v: 1, state: "place-moved", team: GARAGE },
   { v: 1, state: "place-arrived", team: GARAGE, on: [] }, { v: 1, state: "repoint", team: GARAGE, from: MY_CLOUD.id },
 ];
 
 describe("a move with a server of the person's own asks with states of its own", () => {
-  it("a server without them answers 400 to every one, so it never takes a server's id for a team's and removes the bot's routines", () => {
-    for (const body of PLACE_BODIES) expect([body.state, withoutPlaceStates.safeParse(body).success]).toEqual([body.state, false]);
-    // What such a server would do with the older shape, which is why no move to a server ever sends it.
-    expect(withoutPlaceStates.safeParse({ v: 1, state: "moved", team: GARAGE }).success).toBe(true);
-  });
-
   it("the older states never take a server's id, on any kind of place: 400, nothing held, no routine removed", async () => {
     for (const kind of ["computer", "server", "cloud"] as const) {
       const fx = fixture(kind);

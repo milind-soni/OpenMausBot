@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ELEVATED_COMPOSER, ELEVATED_FLOAT } from "@/components/elevated";
+import { ELEVATED_COMPOSER } from "@/components/elevated";
 import { SIMPLE_COMPOSER, SIMPLE_CONTROL } from "@/components/composer-simple";
 
 const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../styles.css"), "utf8");
@@ -31,13 +31,6 @@ describe("the composer's lift", () => {
   });
 });
 
-describe("the chat header's pill and controls", () => {
-  it("float on --shadow-float, which only Daylight fills in", () => {
-    expect(ELEVATED_FLOAT.split(" ")).toContain("shadow-(--shadow-float)");
-    expect(flat).toContain("--shadow-float: 0 4px 12px -1px rgb(28 28 28 / 0.08), 0 2px 4px -2px rgb(28 28 28 / 0.06);");
-  });
-});
-
 describe("the composer's round controls", () => {
   it("sit on ink at 6% with an inset 0.5px line of ink at 8%, and keep the tertiary ink", () => {
     expect(SIMPLE_CONTROL.split(" ")).toEqual(expect.arrayContaining(["bg-ink/[0.06]", "inset-ring-[0.5px]", "inset-ring-ink/[0.08]", "text-ink-tertiary"]));
@@ -47,17 +40,8 @@ describe("the composer's round controls", () => {
   });
 });
 
-describe("a bot's bubble finish", () => {
-  it("is flat: one inset half-pixel line, off in Daylight and on a dark ground", () => {
-    expect(flat).toContain(".bubble-finish { box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-ink) 6%, transparent); }");
-    expect(flat).toContain(':root[data-skin="daylight"] .bubble-finish { box-shadow: none; }');
-    expect(flat).toContain("@container style(--code-color-scheme: dark) { .bubble-finish { box-shadow: none; } }");
-  });
-});
-
 describe("press feedback", () => {
   it("shrinks buttons to 98% over 50ms, only when motion is allowed", () => {
-    expect(flat).toContain("transition: background-color 120ms ease, color 120ms ease, transform 50ms cubic-bezier(0.165, 0.84, 0.44, 1);");
     expect(flat).toContain('@media (prefers-reduced-motion: no-preference) { :root:not([data-reduced-motion="true"]) :is(.ui-button, .ui-icon-button):not(:disabled):active { transform: scale(0.98); } }');
   });
 

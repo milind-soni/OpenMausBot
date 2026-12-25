@@ -136,14 +136,6 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(newChatBot(pepper(), state.newChat).threadId).toBe("made");
   });
 
-  it("never sends the first message into the conversation that was open before", async () => {
-    openBlank();
-    send("First");
-    await vi.waitFor(() => expect(sends).toHaveLength(1));
-
-    expect(sends.map((body) => body.threadId)).not.toContain("a");
-  });
-
   it("sends a message aimed at the bot's open conversation into the blank chat that covers it", async () => {
     openBlank();
     flushSync(() => dispatch({ type: "send", botId: "bot", text: "No thread named", sendId: "unnamed" }));

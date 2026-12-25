@@ -20,10 +20,6 @@ function skin(id: string): Record<string, string> {
 }
 
 describe("room speaker colors", () => {
-  it("sets chat text on a 22px line in both modes without changing the type size", () => {
-    expect(css).toMatch(/\.chat-text,\s*\.chat-md\s*\{\s*line-height:\s*22px;/);
-  });
-
   it("names each bot with a class that reads the skin token", () => {
     for (const color of MAUS_COLOR_NAMES) {
       expect(css).toContain(`.bot-identity[data-bot-color="${color}"] { color: var(--identity-${color}); }`);

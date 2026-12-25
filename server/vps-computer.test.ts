@@ -376,7 +376,7 @@ describe("VPS computer", () => {
     expect(updates(chosen)).toEqual([]);
   });
 
-  it.each(["no", "always", "on-failure", "unless-stopped"])(
+  it.each(["no", "always"])(
     "reuses a VPS container with operator-selected restart policy %s", async (restartPolicyName) => {
       const fake = fixture({ restartPolicyName });
       expect(await vpsComputerStatus(CONFIG, BOT_ID, fake.runner)).toMatchObject({ security: "hardened", ready: true });

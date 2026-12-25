@@ -65,8 +65,6 @@ export const PAGES: Record<PageId, PageMeta> = {
   vault: { title: "botSettings.sections.vault", home: "details" },
 };
 
-export const PAGE_IDS = Object.keys(PAGES) as PageId[];
-
 export interface PanelTarget {
   tab: PanelTab;
   page?: SimplePageId;

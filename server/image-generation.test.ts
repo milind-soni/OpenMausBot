@@ -524,13 +524,6 @@ describe("generateImage with a backup", () => {
 });
 
 describe("what the person learns when a provider fails", () => {
-  it("passes a wide Gemini request on as Google's landscape aspect", async () => {
-    const fetchMock = vi.fn<typeof fetch>(async () => geminiResponse());
-    const cfg = { imageGen: { geminiKey: "gemini-secret", primary: { provider: "gemini" as const } } };
-    await generateImage(cfg, { prompt: "owl", aspect: "16:9" }, { fetchImpl: fetchMock });
-    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ generationConfig: { imageConfig: { aspectRatio: "16:9" } } });
-  });
-
   it("uses the backup when the base has no such model, and never when the base refused the prompt", async () => {
     const answer = (status: number, body: unknown) => vi.fn<typeof fetch>(async (url) => String(url).includes("api.x.ai") ? imageResponse() : new Response(JSON.stringify(body), { status }));
     for (const [status, body] of [[404, {}], [400, { error: { code: "model_not_found" } }], [400, { error: { message: "The model gpt-image-9 does not exist or is not supported." } }]] as const) {

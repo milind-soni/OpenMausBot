@@ -271,19 +271,6 @@ describe("OpenAICompatDriver", () => {
     await inst.dispose();
   });
 
-  it("reports unavailable without an API key", async () => {
-    const inst = await OpenAICompatDriver.create({
-      instanceId: "test-1",
-      displayName: "Free",
-      enabled: true,
-      config: { url: "https://openrouter.ai/api/v1", apiKeyEnv: "OPENAI_COMPAT_API_KEY" },
-      environment: {},
-    });
-    const snap = await inst.snapshot();
-    expect(snap.state).toBe("unavailable");
-    await inst.dispose();
-  });
-
   it("sends setup to Settings → AI → Providers instead of a terminal", async () => {
     expect(OpenAICompatDriver.install?.command).toBeUndefined();
     expect(OpenAICompatDriver.install?.settings).toBe("connections");

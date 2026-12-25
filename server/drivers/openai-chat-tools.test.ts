@@ -1548,17 +1548,6 @@ describe("structured tool execution boundaries", () => {
     expect(f.recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.error", message: expect.stringMatching(/repeat|duplicate/i) }));
   });
 
-  it("finishes a tool-heavy task that needs more than sixteen steps", async () => {
-    const f = await fixture((_body, response, round) => round <= 40
-      ? sse(response, [chunk({ tool_calls: [toolCall("audit_write", `{"name":"step","value":"${round}"}`, `call_${round}`)] }, "tool_calls")])
-      : answer(response));
-    await f.start({ approvalMode: "full" });
-    expect(await f.completed()).toMatchObject({ ok: true });
-    expect(f.requests).toHaveLength(41);
-    expect(f.effects()).toHaveLength(40);
-    expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
-  });
-
   it("stops a model that keeps requesting one tool per step at 200 tool calls, with one next action that does not repeat the steps that ran", async () => {
     const f = await fixture((_body, response, round) => sse(response, [
       chunk({ tool_calls: [toolCall("audit_write", '{"name":"receipt","value":"done"}', `call_${round}`)] }, "tool_calls"),

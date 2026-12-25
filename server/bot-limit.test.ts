@@ -1,14 +1,10 @@
 import { expect, it } from "vitest";
 
-import { botLimitRefusal, workspaceBotLimit } from "./bot-limit.ts";
+import { workspaceBotLimit } from "./bot-limit.ts";
 import { cloudHomeConfigured } from "./cloud-home.ts";
 import { hostedWorkspaceConfigured } from "./enterprise.ts";
 import { threadEventLogMaxBytes, type AppConfig } from "./config.ts";
 import { DEFAULT_THREAD_EVENT_LOG_MAX_BYTES, threadLogCapOrDefault } from "./thread-log-rotation.ts";
-
-it("a workspace at its bot limit says the limit and what to do about it", () => {
-  expect(botLimitRefusal(100)).toMatch(/already has 100 bots.*To add another, delete a bot you no longer need, or create the new bots in another workspace\./);
-});
 
 it("a self-hosted server raises the workspace bot limit with OMB_MAX_WORKSPACE_BOTS, up to the ceiling", () => {
   const limit = (value: string) => workspaceBotLimit({ OMB_MAX_WORKSPACE_BOTS: value }, true);

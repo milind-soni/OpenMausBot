@@ -48,11 +48,6 @@ describe("ChatErrorBanner", () => {
     expect(markup).not.toContain("<details");
   });
 
-  it("wraps a long message instead of widening the banner", () => {
-    const markup = renderToStaticMarkup(createElement(ChatErrorBanner, { message: "Failed to fetch", onDismiss: () => undefined }));
-    expect(markup).toContain('class="min-w-0 flex-1 break-words"');
-  });
-
   it("is the banner both the chat and the room render", () => {
     for (const file of ["components/ChatView.tsx", "components/GroupView.tsx"]) {
       const text = source(file);

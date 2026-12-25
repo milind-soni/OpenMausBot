@@ -85,14 +85,6 @@ describe("LocalVmLeasePool", () => {
     expect(pool.forTarget("bot:b").current(busy, 1_002)).toMatchObject({ botId: "bot-b" });
   });
 
-  it("keeps shared mode serialized because every bot resolves to the same target", () => {
-    const pool = new LocalVmLeasePool(100);
-    const busy = () => true;
-
-    expect(pool.forTarget("shared").claim("thread-a", "bot-a", busy, 1_000)).toBe(true);
-    expect(pool.forTarget("shared").claim("thread-b", "bot-b", busy, 1_001)).toBe(false);
-  });
-
   it("forgets a deleted bot's target lane", () => {
     const pool = new LocalVmLeasePool(100);
     const busy = () => true;

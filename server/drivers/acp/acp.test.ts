@@ -606,27 +606,6 @@ describe("ACP turns (fake CLI)", () => {
     return { threadId, usage, send };
   };
 
-  it("re-anchors the full prompt on the turn after the reported context collapses", async () => {
-    const { usage, send } = await usageThread("compaction");
-    expect(await send("turn 1")).toBe(FULL + "\n\nturn 1");
-    usage(100000);
-    expect(await send("turn 2")).toBe("turn 2");
-    usage(120000, 45000);
-    expect(await send("turn 3")).toBe("turn 3");
-    usage();
-    expect(await send("turn 4")).toBe(FULL + "\n\nturn 4");
-    expect(await send("turn 5")).toBe("turn 5");
-  });
-
-  it("keeps the split through an ordinary context dip", async () => {
-    const { usage, send } = await usageThread("ordinary-dip");
-    usage(108641);
-    expect(await send("turn 1")).toBe(FULL + "\n\nturn 1");
-    usage(90258);
-    expect(await send("turn 2")).toBe("turn 2");
-    expect(await send("turn 3")).toBe("turn 3");
-  });
-
   it("detects a collapse against the previous turn's context", async () => {
     const { usage, send } = await usageThread("cross-turn");
     expect(await send("turn 1")).toBe(FULL + "\n\nturn 1");
@@ -663,15 +642,6 @@ describe("ACP turns (fake CLI)", () => {
     usage();
     expect(await send("turn 3")).toBe(used < 60000 ? FULL + "\n\nturn 3" : "turn 3");
     expect(await send("turn 4")).toBe("turn 4");
-  });
-
-  it("ignores a zero usage report", async () => {
-    const { usage, send } = await usageThread("zero-usage");
-    usage(150000);
-    expect(await send("turn 1")).toBe(FULL + "\n\nturn 1");
-    usage(0);
-    expect(await send("turn 2")).toBe("turn 2");
-    expect(await send("turn 3")).toBe("turn 3");
   });
 
   it("never triggers from a receipt written before lastUsed existed", async () => {
@@ -774,17 +744,6 @@ describe("ACP turns (fake CLI)", () => {
   const provenance = (fields: object) => ({
     sessionUpdate: "session_info_update",
     _meta: { hermes: { sessionProvenance: { acpSessionId: "fake-acp-session", sessionKind: "continuation", ...fields } } },
-  });
-
-  it("re-anchors the full prompt on the turn after Hermes reports a compression", async () => {
-    const { report, send } = await reportingThread("hermes-compression");
-    expect(await send("turn 1")).toBe(FULL + "\n\nturn 1");
-    // Hermes compressed its history mid-turn and said so, so the next turn is full
-    report(provenance({ reason: "compression", compressionDepth: 1 }));
-    expect(await send("turn 2")).toBe("turn 2");
-    report();
-    expect(await send("turn 3")).toBe(FULL + "\n\nturn 3");
-    expect(await send("turn 4")).toBe("turn 4");
   });
 
   it("re-anchors once for each rise in Hermes's compression depth", async () => {

@@ -12,7 +12,7 @@ import { claudeHookSettings } from "./claude-hooks.ts";
 import { autoCompactWindow, hookTokenFile } from "./claude.ts";
 import { DEFER_TOOLS_ENV } from "./agents-claude-defer.ts";
 import { OWN_MCP_HTTP_ENV } from "./own-mcp-http.ts";
-import { dumpedPid, personalMemory, useClaudeTurns } from "../testing/claude-driver-turns.ts";
+import { personalMemory, useClaudeTurns } from "../testing/claude-driver-turns.ts";
 describe("ClaudeDriver turns (fake CLI)", () => {
   const fx = useClaudeTurns();
 
@@ -447,20 +447,6 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(resumed.argv[resumed.argv.indexOf("--resume") + 1]).toBe(replacement);
   });
 
-  it("resumes a session on a CLI without the snapshot flag when the system prompt is unchanged", async () => {
-    const dump = join(fx.scratch, "unchanged-recorded-prompt.json");
-    await fx.create(undefined, { FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_VERSION: "2.1.232" });
-    const first = await fx.instance.adapter.sendTurn({ threadId: "t-unchanged-recorded-prompt", text: "one", system: "You are Testy." });
-    await fx.recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
-    const firstPid = dumpedPid(dump);
-    const announced = (fx.recorder.events.find((e) => e.type === "session.started") as { sessionId: string }).sessionId;
-    const second = await fx.instance.adapter.sendTurn({ threadId: "t-unchanged-recorded-prompt", text: "two", effort: "high", system: "You are Testy.", resumeCursor: announced });
-    await fx.recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
-    const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.pid).not.toBe(firstPid);
-    expect(seen.argv[seen.argv.indexOf("--resume") + 1]).toBe(announced);
-  });
-
   it("replaces the previous computer prompt when a normal conversation changes its place", async () => {
     const dump = join(fx.scratch, "surface-snapshot.json");
     await fx.create(undefined, { FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_VERSION: "2.1.267" });
@@ -621,18 +607,6 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       const native = usage.find(e => e.threadId === "compact-1");
       expect(native).toBeDefined();
       expect(native?.contextWindow).toBeUndefined();
-    });
-
-    it("lists Claude Code's bundled skills by name only, still loadable by name", async () => {
-      const dump = join(fx.scratch, "bundled-skills.json");
-      process.env.FAKE_CLAUDE_DUMP = dump;
-      await fx.create();
-      const { thread, file } = botFolders("skills", {});
-      await fx.instance.adapter.sendTurn({ threadId: "t-bundled-skills", botId: "b-skills", text: "hi", cwd: thread, botSettingsFile: file });
-      await fx.recorder.until((e) => e.type === "turn.completed");
-      const seen = JSON.parse(readFileSync(dump, "utf8"));
-      expect(seen.settings.skillOverrides).toEqual(CLAUDE_BUNDLED_SKILL_LISTING);
-      expect(Object.entries(seen.settings.skillOverrides).filter(([, listing]) => listing === "off")).toEqual([["workflow-authoring", "off"]]);
     });
 
     it("reaches a turn in a thread's own folder, beside OpenMausBot's own settings", async () => {

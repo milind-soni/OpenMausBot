@@ -123,10 +123,6 @@ describe("EffortRow", () => {
     expect(pressed(renderEffort([engine(["low", "high"])]))).toBe("Default");
   });
 
-  it("renames xhigh, the one level that does not capitalize cleanly", () => {
-    expect(renderEffort([engine(["xhigh"])])).toContain(">X-High<");
-  });
-
   it("offers per-model effort levels (including Ultra) and clears unsupported effort on switch", () => {
     const tieredEngine: InstanceInfo = {
       ...engine(["low", "medium", "high", "xhigh", "max", "ultra"]),

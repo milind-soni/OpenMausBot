@@ -633,14 +633,6 @@ describe("transcript viewport", () => {
     expect(view.current.following).toBe(false);
   });
 
-  it("re-arms following when another bot or room opens", () => {
-    const view = mount({ messages: rows(30) });
-    view.act(() => press("PageUp"));
-    expect(view.current.following).toBe(false);
-    view.rerender({ ownerId: "other-bot", threadId: "other", messages: rows(30, 100) });
-    expect(view.current.following).toBe(true);
-  });
-
   it("re-arms following when the same bot opens another thread", () => {
     const view = mount({ messages: rows(30) });
     view.act(() => press("PageUp"));

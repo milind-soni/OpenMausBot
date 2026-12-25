@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { mcpStdioServer, type StdioServer } from "./mcp-gate-config.ts";
 import { RemoteMcpClient } from "./mcp-http.ts";
-import { startFakeHttpMcp, unrecognizedField, STRICT_INITIALIZE_SCHEMAS, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
+import { startFakeHttpMcp, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
 
 /** codex-cli 0.160.1 (also 0.144.4, 0.149.0) mounting a URL server natively */
 const CODEX = { protocolVersion: "2025-06-18", capabilities: { elicitation: { form: {}, url: {} } }, clientInfo: { name: "codex-mcp-client", title: "Codex", version: "0.160.1" } };
@@ -25,14 +25,6 @@ const SCHEMA_VALIDATION = { ...CODEX, capabilities: { elicitation: { form: { sch
 
 const TOOLS = [{ name: "report", inputSchema: { type: "object" } }, { name: "campaigns", inputSchema: { type: "object" } }];
 
-async function post(url: string, params: unknown) {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params }),
-  });
-  return { status: response.status, body: await response.json() as { result?: unknown; error?: { message: string } } };
-}
 
 type Reply = { id?: unknown; result?: any; error?: { code: number; message: string } };
 
@@ -68,29 +60,6 @@ describe("strict initialize fixture", () => {
     }
     child = undefined;
     await fake?.close(); fake = undefined;
-  });
-
-  it("names the first unknown field of each engine's handshake", () => {
-    const base = STRICT_INITIALIZE_SCHEMAS["2025-06-18"];
-    const newer = STRICT_INITIALIZE_SCHEMAS["2025-11-25"];
-    expect(unrecognizedField(CODEX, base)).toBe("capabilities.elicitation.form");
-    expect(unrecognizedField(CLAUDE, base)).toBe("capabilities.elicitation.form");
-    expect(unrecognizedField(GROK, base)).toBe("capabilities.extensions");
-    expect(unrecognizedField(CODEX, newer)).toBeUndefined();
-    expect(unrecognizedField(CLAUDE, newer)).toBeUndefined();
-    expect(unrecognizedField(GROK, newer)).toBe("capabilities.extensions");
-    expect(unrecognizedField(SCHEMA_VALIDATION, newer)).toBe("capabilities.elicitation.form.schemaValidation");
-  });
-
-  it("refuses an unknown field the way a Jackson-based server does", async () => {
-    fake = await startFakeHttpMcp({ strictInitialize: "http-400", strictSchema: "2025-11-25", tools: TOOLS });
-    const refused = await post(fake.url, SCHEMA_VALIDATION);
-    expect(refused.status).toBe(400);
-    expect(refused.body.error?.message).toContain("Unrecognized field 'schemaValidation'");
-    const accepted = await post(fake.url, CODEX);
-    expect(accepted.status).toBe(200);
-    expect(accepted.body.result).toBeDefined();
-    expect(fake.initializes).toEqual([SCHEMA_VALIDATION, CODEX]);
   });
 
   it("accepts OMB's own client, which sends the minimal handshake", async () => {

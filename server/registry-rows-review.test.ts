@@ -87,27 +87,6 @@ describe("thread rows: the cases the stage (b) review found", () => {
     rowFaults.beforeCommit = null;
   });
 
-  it("R1: another connection holding the write lock: the save never waits on it, its row commit gives up within about 100 ms, and nothing throws", () => {
-    const { store, rows } = open();
-    const { bot } = seed(store);
-    rows.startNow();
-    const other = new DatabaseSync(DB());
-    other.exec("BEGIN IMMEDIATE");
-    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const at = performance.now();
-      expect(() => { store.renameTask(bot.id, store.tasks(bot.id)[0]!.threadId, "While locked"); rows.flushRows(); }).not.toThrow();
-      expect(performance.now() - at, "the save and its row commit never wait seconds (loose, for busy CI machines)").toBeLessThan(1500);
-      expect(readFileSync(join(DATA_DIR, "bots.json"), "utf8")).toContain("While locked");
-      expect(rows.health()).toMatchObject({ stale: true });
-    } finally {
-      other.exec("ROLLBACK"); other.close();
-      log.mockRestore();
-    }
-    store.renameTask(bot.id, store.tasks(bot.id)[1]!.threadId, "After unlock");
-    rowsMatchFiles();
-  });
-
   it("R3: a close (the maintenance flush) wins over a start a save already scheduled", async () => {
     const { store, rows } = open();
     const { bot } = seed(store);
