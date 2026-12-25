@@ -168,8 +168,9 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
 
   const connected = isConnected(session);
   // A link made on the person's own server signs this browser in once more: changing customers needs such a sign-in
-  // (server/platform/app-admin.ts). A Cloud's link only opens the Cloud, which a signed-in browser does without its code.
-  const pairsAgain = session?.kind === "session" && Boolean(initialCode) && (!environment || ownComputer(environment));
+  // (server/platform/app-admin.ts). A Cloud's link only opens the Cloud, which a signed-in browser does without its code,
+  // so nothing is offered before the page knows where it is.
+  const pairsAgain = session?.kind === "session" && Boolean(initialCode) && ownComputer(environment);
   const emailOffered = environment?.capabilities.emailSignIn === true;
   const cloudHome = environment?.capabilities.cloudHome === true;
   const hint = noCodeHint(environment);

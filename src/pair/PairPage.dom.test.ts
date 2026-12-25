@@ -85,3 +85,14 @@ it.each([
   await vi.waitFor(() => expect(host.textContent).toContain("This browser is already connected. Open the app"));
   await vi.waitFor(() => expect(host.querySelector("form")).toBeNull());
 });
+
+it("offers a signed-in browser no code before the page knows where it is", async () => {
+  vi.mocked(readSessionState).mockResolvedValueOnce({ kind: "session", id: "s1", label: "", scopes: ["admin"], expiresAt: 0 });
+  let answer!: (value: unknown) => void;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise((resolve) => { answer = resolve; })));
+  flushSync(() => root.render(createElement(PairPage, { initialCode: "ABCD-EFGH-JK23" })));
+  await vi.waitFor(() => expect(host.textContent).toContain("This browser is already connected. Open the app"));
+  expect(host.querySelector("form")).toBeNull();
+  answer(descriptor({ label: "studio-box" }));
+  await vi.waitFor(() => expect(host.querySelector<HTMLInputElement>("#pair-code")?.value).toBe("ABCD-EFGH-JK23"));
+});
