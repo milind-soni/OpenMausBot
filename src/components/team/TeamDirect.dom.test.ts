@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DirectMessages } from "@/components/DirectMessages";
+import { TeamDirect } from "@/components/lazy-views";
 import { setLocale } from "@/lib/i18n";
 import { setAdvancedMode } from "@/lib/interface-mode";
 import { setDirectChats, useDirectChats } from "@/state/direct-chats";
@@ -19,6 +20,7 @@ const server = vi.hoisted(() => ({ messages: [] as Array<{ id: number; mine: boo
 const bob = { email: "bob@acme.test", name: "Bob Chen", role: "member" };
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+await TeamDirect.preload();
 let root: Root, host: HTMLDivElement;
 const dispatch = vi.fn();
 const draw = async (teamLayout = true, directPeer: string | undefined = bob.email) => {

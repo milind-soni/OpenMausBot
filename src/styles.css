@@ -213,6 +213,7 @@
   --color-bubble-user: #5a5a5a;
   --color-success: #38d591;
   --color-danger: #ff5667;
+  --color-danger-fill: #cd2834;
   --color-warning: #ff9800;
 
   --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont,
@@ -2662,6 +2663,122 @@ body {
   max-width: calc(var(--chat-column-max) + 2rem);
 }
 
+/* Setup steps that Settings draws small and wide, on the team's own page: in the middle, at the team's sizes, and
+   without blue, which means unread there. */
+[data-team-steps] {
+  text-align: center;
+}
+[data-team-steps] .flex-wrap {
+  justify-content: center;
+}
+[data-team-steps] :is(form, [data-device-sign-in] > div) {
+  text-align: start;
+}
+[data-team-steps] [data-device-sign-in] > div {
+  border-radius: var(--radius-xl);
+  padding: 1rem;
+}
+[data-team-steps] :is(p, label) {
+  font-size: 13px;
+  line-height: 1.25rem;
+}
+[data-team-steps] :is(.ui-button, .bg-accent, .bg-control) {
+  min-height: 2.25rem;
+  padding-inline: 1rem;
+  border-radius: 9999px;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.25rem;
+}
+[data-team-steps] .bg-accent {
+  background: var(--color-ink);
+  color: var(--color-app);
+}
+[data-team-steps] .bg-accent > svg:not(.animate-spin) {
+  display: none;
+}
+[data-team-steps] .bg-control {
+  background: color-mix(in srgb, var(--color-ink) 7%, transparent);
+}
+[data-team-steps] .w-full {
+  width: fit-content;
+  margin-inline: auto;
+}
+[data-team-steps] label {
+  padding-inline-start: 0.5rem;
+  font-weight: 400;
+  color: var(--color-ink-secondary);
+}
+[data-team-steps] input {
+  height: 2.25rem;
+  font-size: 15px;
+}
+@media (hover: none), (pointer: coarse) {
+  [data-team-steps] :is(.ui-button, .bg-accent, .bg-control) {
+    min-height: 2.75rem;
+  }
+  [data-team-steps] input {
+    height: 2.75rem;
+    font-size: 16px;
+  }
+  [data-team-steps] [data-device-sign-in] > div button {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+}
+
+/* Forced colours drop fills and shadows, keep an icon's own grey, and paint the page's colour behind words that stand on
+   a fill. So in the team layout a switch, a dot, a button's edge and a chosen or highlighted row use system colours. */
+@media (forced-colors: active) {
+  :root[data-team-layout] svg {
+    color: inherit;
+  }
+  :root[data-team-layout] :is(button.rounded-full, [data-ask-choice], [data-ask-card] form, [data-look="composer"]) {
+    border-width: 1px;
+  }
+  :root[data-team-layout] span:is(.bg-accent, .bg-success):empty {
+    background: CanvasText;
+    outline: 2px solid Canvas;
+  }
+  :root[data-team-layout] [data-color] > span {
+    --color-ink: CanvasText;
+    --color-menu: Canvas;
+    forced-color-adjust: none;
+  }
+  :root[data-team-layout] [data-switch] {
+    forced-color-adjust: none;
+    background: Canvas;
+    box-shadow: inset 0 0 0 1px CanvasText;
+  }
+  :root[data-team-layout] [data-switch] > span {
+    background: CanvasText;
+  }
+  :root[data-team-layout] [data-switch][aria-checked="true"] {
+    background: Highlight;
+  }
+  :root[data-team-layout] [data-switch][aria-checked="true"] > span {
+    background: HighlightText;
+  }
+  :root[data-team-layout] :is(
+    :is([data-team-row], [data-settings-page])[aria-current],
+    [data-found][aria-selected="true"],
+    [data-select-menu] [data-active],
+    [role="menu"] :is(button, [role^="menuitem"]):is(:hover, :focus-visible):not(:disabled),
+    [data-cloud-choice][aria-expanded="true"],
+    label:has(> [type="radio"]:checked)
+  ) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    outline-color: Highlight;
+    outline-offset: 2px;
+    & :not(:empty) {
+      background-color: transparent;
+      color: inherit;
+    }
+  }
+}
+
 /* A chat in the team layout: `data-team-chat` on its <main>. The column fills the chat to 16px from its edges, a short
    conversation rests on the composer, and only bubbles stand out. */
 :root:not([data-chat-width]) [data-team-chat] {
@@ -2683,7 +2800,7 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-[data-team-chat] :is([data-day-line], [data-unread-line] > span:not(.h-px)) {
+[data-team-chat] :is([data-day-line], [data-unread-line] > span:not([data-unread-rule])) {
   font-size: 13px;
   font-weight: inherit;
   line-height: 20px;
@@ -2702,7 +2819,7 @@ body {
 [data-team-chat] [data-unread-line] {
   justify-content: center;
 }
-[data-team-chat] [data-unread-line] > .h-px {
+[data-team-chat] [data-unread-rule] {
   display: none;
 }
 [data-team-chat] [data-applied-change] {

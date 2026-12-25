@@ -13,7 +13,7 @@ import { DIRECT_PATH, useDirectUpdates } from "@/state/direct-chats";
 import { useTeamPeople, type TeamPerson } from "@/state/team-people";
 import { PersonFace } from "./TeamOwner";
 import { HereDot } from "./TeamPresence";
-import { TeamDirect } from "./team/TeamDirect";
+import { TeamDirect } from "./lazy-views";
 import { useDirectThread, type DirectDraft } from "./team/use-direct-thread";
 
 const path = DIRECT_PATH;

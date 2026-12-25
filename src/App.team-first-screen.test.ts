@@ -15,6 +15,9 @@ const { default: App } = await import("./App");
 const { resetTeamWelcome } = await import("./lib/team-welcome");
 const { setAdvancedMode } = await import("./lib/interface-mode");
 const { closeInbox, openInboxWork } = await import("./state/inbox");
+const { rememberTeamSignIn } = await import("./lib/session");
+const { openBackLayer } = await import("./lib/phone-back");
+const { TOUCH_SCREEN } = await import("./lib/use-media-query");
 const views = await import("./components/lazy-views");
 for (const view of [views.TeamWelcome, views.CloudEngineSignIn, views.CloudWelcome, views.GroupView, views.WorkPanel]) await view.preload();
 
@@ -22,7 +25,7 @@ const WHO = { owner: "olive@acme.test", admin: "ada@acme.test", member: "bob@acm
 type Role = keyof typeof WHO;
 let host: HTMLDivElement, root: Root;
 
-async function open(role: Role, { layout = true, ai = true, inGroup = false } = {}) {
+async function open(role: Role, { layout = true, ai = true, inGroup = false, settings = true } = {}) {
   const email = WHO[role], admin = role !== "member";
   vi.stubGlobal("fetch", async (url: string) => {
     const path = new URL(String(url), "http://localhost").pathname;
@@ -34,7 +37,7 @@ async function open(role: Role, { layout = true, ai = true, inGroup = false } = 
     tasks: [{ threadId: "main", title: "", createdAt: 1, private: true }], modelSelection: { instanceId: "claude", model: "sonnet" } } as unknown as Bot;
   const group = { id: "everyone", name: "Everyone", description: "", bulletin: "", memberIds: [], unread: false, threadId: "everyone-main", messages: [], tasks: [] } as unknown as Group;
   state = { ...initialState, connected: true, hydrated: true, bots: [maus], groups: [group], selectedId: inGroup ? group.id : "maus",
-    config: { cloudHome: true, team: { id: "team-acme", name: "Acme", role }, onboarding: { completedAt: null, version: 1, hintsSeen: [] }, features: { teamLayout: layout } } as unknown as AppState["config"],
+    config: settings ? { cloudHome: true, team: { id: "team-acme", name: "Acme", role }, onboarding: { completedAt: null, version: 1, hintsSeen: [] }, features: { teamLayout: layout } } as unknown as AppState["config"] : null,
     instances: [{ instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", models: { default: "sonnet", options: [{ id: "sonnet", label: "Sonnet" }] }, snapshot: { state: "available", authenticated: ai } }] };
   await act(async () => { root.render(createElement(App)); for (let turn = 0; turn < 6; turn++) await new Promise((done) => setTimeout(done, 0)); });
 }
@@ -57,6 +60,15 @@ it.each(["owner", "admin", "member"] as const)("opens the %s of a team on their 
   for (const page of ["[data-team-welcome]", "[data-cloud-welcome]", "[data-cloud-setup]", "[data-cloud-sign-in]", '[role="dialog"]']) expect(has(page), page).toBe(false);
 });
 
+it("draws a team's bots and chats in no layout before the settings say which one", async () => {
+  rememberTeamSignIn("https://cloud.example.test/cloud/team/team-acme");
+  await open("member", { settings: false });
+  expect(has("[data-sidebar-root]") || has('[data-look="composer"]')).toBe(false);
+  await open("member");
+  expect(has("[data-team-sidebar]")).toBe(true);
+  expect(chat()).toBe(true);
+});
+
 it("still opens someone invited on the welcome while the team keeps the layout off", async () => {
   await open("member", { layout: false });
   expect(has("[data-team-welcome]")).toBe(true);
@@ -74,6 +86,17 @@ it("opens a member of a team with no AI on the chat all the same", async () => {
   await open("member", { ai: false });
   expect(has("[data-cloud-sign-in]")).toBe(false);
   expect(chat()).toBe(true);
+});
+
+it.each([[true, 1], [false, 0]])("gives Back to what is open on top of a wide touch screen, with the layout %s", async (layout, taken) => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === TOUCH_SCREEN, addEventListener: () => {}, removeEventListener: () => {} }));
+  const back = vi.fn();
+  await open("member", { layout });
+  let close = () => {};
+  await act(async () => { close = openBackLayer({ steps: 1, back: () => { back(); close(); } }); });
+  await act(async () => { window.dispatchEvent(new PopStateEvent("popstate", { state: null })); });
+  expect(back).toHaveBeenCalledTimes(taken);
+  if (!taken) await act(async () => close());
 });
 
 it("keeps a group chat open for an admin of a team with no AI: people talk there", async () => {
