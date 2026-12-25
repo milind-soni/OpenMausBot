@@ -60,7 +60,7 @@ export interface BotCreateRouteDeps {
   team?: { name: string; people: Pick<TeamPeople, "has"> } | null;
   /** Starts writing personal answers for a new bot's setup card; never awaited. */
   personaliseSetupCard?(bot: BotRecord): void;
-  /** Why the team's rules let this person make no bot, or null (team-rules.ts). */
+  /** Why the team's rules let this person make no bot, or null. */
   makeRefusal?(auth: RequestAuth): RuleRefusal | null;
   /** The Chief of Staff of a scope changed: these bots' flags did. */
   chiefChanged?(changed: readonly BotRecord[]): void;

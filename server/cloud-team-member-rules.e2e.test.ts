@@ -2,7 +2,7 @@
 // Every way a member makes a bot, opens one to everyone or adds an app is tried with the rules open and then held to the
 // admins, over HTTP and by asking a bot, and again after a restart. The engine is the synthetic Claude CLI.
 import { randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -56,7 +56,21 @@ const makeBot = (name: string) => [{ name: "create_bot", server: "agents", input
 const connect = (app: string) => [{ name: "COMPOSIO_MANAGE_CONNECTIONS", server: "composio", input: { toolkits: [app] } }];
 const scopes = () => JSON.parse(readFileSync(join(team.home, ".openmausbot", "team-connection-scopes.json"), "utf8")) as { apps: Record<string, string> };
 
-let chief: Bot, ruis: Bot, opened: Bot, ruiChat = "", adaChat = "";
+/** The bot is there, or its setup card waits in the conversation. */
+const asked = async (name: string, conversation: string) => (await names()).includes(name) || conversation.includes(`Create @${name}`);
+/** The exported template of one bot, put in every folder another works in. */
+const placeTemplate = (bot: Bot, exported: Bot): string[] => {
+  const folders = join(team.home, ".openmausbot", "workspaces");
+  const made = join(folders, exported.id, "templates"), from = join(made, readdirSync(made)[0]!);
+  return readdirSync(folders).filter((name) => name.startsWith(bot.id)).map((name) => {
+    const to = join(folders, name, "reporter");
+    if (!existsSync(to)) cpSync(from, to, { recursive: true });
+    return to;
+  });
+};
+const importFrom = (path: string) => [{ name: "share", server: "agents", input: { action: "import", path } }];
+
+let chief: Bot, ruis: Bot, opened: Bot, ruiChat = "", adaChat = "", moving = "", ruiApps = "", templates: string[] = [];
 
 beforeAll(async () => {
   broker = await startBrokerFake();
@@ -80,13 +94,24 @@ describe("before an admin changes anything", () => {
     }
     [ruis, opened] = [await made("rui", { name: "Notes" }), await made("rui", { name: "Lunch" })];
     expect((await share("rui", opened, "chat")).status).toBe(200);
-    expect(await ask("rui", chief, ruiChat, "Make me a scout", makeBot("Scout"))).not.toContain("Only admins of Acme");
+    expect(await asked("Scout", await ask("rui", chief, ruiChat, "Make me a scout", makeBot("Scout")))).toBe(true);
+    const reporter = await made("ada", { name: "Reporter" });
+    const exported = await as("ada", "POST", "/api/share/export", { botId: reporter.id });
+    expect(exported.status, JSON.stringify(exported.body)).toBe(201);
+    templates = placeTemplate(chief, reporter);
+    const before = (await names()).length;
+    for (const path of templates) await ask("rui", chief, ruiChat, `Import ${path}`, importFrom(path));
+    expect((await names()).length, `imported from ${templates.join(", ")}`).toBeGreaterThan(before);
+    const begun = await as("rui", "POST", "/api/team-move-in", { v: 1, bot: { id: "quill-0001", name: "Quill" }, label: "Rui" });
+    expect(begun.status, JSON.stringify(begun.body)).toBe(200);
+    moving = begun.body.token;
     expect(await ask("rui", chief, ruiChat, "Connect Slack", connect("slack"))).toContain("Connect your Slack here");
     expect(scopes().apps).toHaveProperty("slack");
   }, hostTimeout(150_000));
 
   it("only an admin changes a rule, one at a time or together, and nothing else is taken", async () => {
     expect((await as("rui", "PUT", "/api/team/rules", { makeBots: "admins" })).status).toBe(403);
+    expect((await team.as(moving, "PUT", "/api/team/rules", { makeBots: "admins" })).status, "the sign-in that moves a member's bot in").toBe(403);
     expect((await as("ada", "PUT", "/api/team/rules", { makeBots: "nobody" })).status).toBe(400);
     expect((await as("ada", "PUT", "/api/team/rules", {})).status).toBe(400);
     expect((await as("ada", "GET", "/api/team/rules")).body).toEqual(OPEN);
@@ -101,9 +126,9 @@ describe("before an admin changes anything", () => {
 
     expect((await as("olive", "PUT", "/api/team/rules", { shareWithEveryone: "admins", connectApps: "admins" })).body).toEqual(HELD);
     expect((await as("rui", "GET", "/api/config")).body.teamRules).toEqual(HELD);
-    const rows = ((await as("ada", "GET", "/api/admin-activity?what=config")).body.entries as Array<Record<string, any>>).filter((row) => JSON.stringify(row).includes("rules.update"));
-    expect(rows, JSON.stringify(rows)).toHaveLength(3);
-    expect(JSON.stringify(rows)).toMatch(/makeBots/);
+    const rows = ((await as("ada", "GET", "/api/admin-activity?what=config")).body.entries as Array<{ action: string; who: string }>).filter((row) => row.action.startsWith("rules."));
+    expect(rows.map((row) => row.action).sort()).toEqual(["rules.connect-apps", "rules.make-bots", "rules.share-with-everyone"]);
+    expect(rows.find((row) => row.action === "rules.make-bots")?.who).toMatch(/ada/iu);
     expect((await as("rui", "GET", "/api/admin-activity")).status).toBe(403);
   }, hostTimeout(60_000));
 });
@@ -113,11 +138,13 @@ async function heldToAdmins(): Promise<void> {
   const before = (await names()).length;
   for (const body of [{ name: "Sly" }, { name: "Copy", soul: "A copy." }]) expect(await as("rui", "POST", "/api/bots", body)).toMatchObject({ status: 403, body: NO_BOTS });
   expect(await as("rui", "POST", "/api/team-move-in", { v: 1, bot: { id: "atlas-0001", name: "Atlas" }, label: "Rui" })).toMatchObject({ status: 403, body: NO_BOTS });
+  expect(await team.as(moving, "POST", "/api/bots", { id: "quill-0001", name: "Quill" }), "a move begun while it was allowed").toMatchObject({ status: 403, body: NO_BOTS });
   expect((await as("rui", "POST", "/api/teams/import", {})).status).toBe(403);
   expect((await as("rui", "POST", "/api/share/import", { url: "https://github.com/acme/templates" })).status).toBe(403);
   expect(await ask("rui", chief, ruiChat, "Make me a runner", makeBot("Runner"))).toContain(NO_BOTS.error);
   const link = "https://github.com/acme/templates/tree/main/reporter";
   expect(await ask("rui", chief, ruiChat, `Import ${link}`, [{ name: "share", server: "agents", input: { action: "import", url: link } }])).toContain(NO_BOTS.error);
+  for (const path of templates) expect(await ask("rui", chief, ruiChat, `Import ${path} again`, importFrom(path))).toContain(NO_BOTS.error);
   expect((await names()).length, "nothing was made").toBe(before);
 
   expect(await share("rui", ruis, "chat")).toMatchObject({ status: 403, body: NOT_EVERYONE });
@@ -145,6 +172,7 @@ describe("with every rule held to the admins", () => {
     expect((await as("ada", "PUT", "/api/team/connection-scopes", { kind: "app", id: "gmail", scope: "person" })).status).toBe(200);
     const started = await as("rui", "POST", "/api/team/my-connections/apps/gmail/connect", {});
     expect(started.status, JSON.stringify(started.body)).toBe(200);
+    ruiApps = broker.userFor(broker.installationIds().at(-1)!);
     // The same choice for the app a member had asked for opens it too.
     expect((await as("ada", "PUT", "/api/team/connection-scopes", { kind: "app", id: "slack", scope: "person" })).status).toBe(200);
     expect((await as("marta", "POST", "/api/team/my-connections/apps/slack/connect", {})).status).toBe(200);
@@ -156,7 +184,7 @@ describe("with every rule held to the admins", () => {
     expect((await share("olive", desk, "chat")).status).toBe(200);
     expect((await share("ada", ruis, "chat")).status, "a member's bot, too").toBe(200);
     expect((await share("ada", ruis, "none")).status).toBe(200);
-    expect(await ask("ada", chief, adaChat, "Make a scribe", makeBot("Scribe"))).not.toContain("Only admins of Acme");
+    expect(await asked("Scribe", await ask("ada", chief, adaChat, "Make a scribe", makeBot("Scribe")))).toBe(true);
     expect(await ask("ada", chief, adaChat, "Connect Linear", connect("linear"))).toContain("Connect your Linear here");
     expect((await as("ada", "POST", "/api/team/my-connections/apps/linear/connect", {})).status).toBe(200);
   }, hostTimeout(150_000));
@@ -173,6 +201,44 @@ describe("with every rule held to the admins", () => {
     expect((await as("ada", "PUT", "/api/team/rules", OPEN)).body).toEqual(OPEN);
     expect((await share("rui", await made("rui", { name: "Later" }), "chat")).status, "and is lifted at once").toBe(200);
   }, hostTimeout(180_000));
+});
+
+describe("with one rule held", () => {
+  const only = async (rule: keyof typeof OPEN) => expect((await as("ada", "PUT", "/api/team/rules", { ...OPEN, [rule]: "admins" })).status).toBe(200);
+
+  it("sharing with everyone: a member still makes bots, and none starts open", async () => {
+    await only("shareWithEveryone");
+    expect((await made("rui", { name: "Mine" })).access).toEqual({ everyone: "none", people: {} });
+    for (const extra of [{ visibility: "everyone" }, { access: { everyone: "chat", people: {} } }, { section: "Sales" }, { settings: { visibility: "everyone" } }]) {
+      expect((await as("rui", "POST", "/api/bots", { name: "Sly", ...extra })).status, JSON.stringify(extra)).toBe(403);
+    }
+    expect(await asked("Aide", await ask("rui", chief, ruiChat, "Make me an aide", makeBot("Aide"))), "by a bot only named people have").toBe(true);
+    expect((await share("ada", chief, "chat")).status).toBe(200);
+    const conversation = await ask("rui", chief, ruiChat, "Make me a loud one", makeBot("Loud"));
+    expect(conversation, "one everyone has makes bots everyone has").toContain(NOT_EVERYONE.error);
+    expect(await asked("Loud", conversation)).toBe(false);
+    expect((await as("rui", "GET", "/api/team/my-connections")).status).toBe(200);
+  }, hostTimeout(120_000));
+
+  it("making bots: a member still shares with everyone and adds an app", async () => {
+    await only("makeBots");
+    expect(await as("rui", "POST", "/api/bots", { name: "Sly" })).toMatchObject({ status: 403, body: NO_BOTS });
+    expect((await share("rui", ruis, "chat")).status).toBe(200);
+    expect(await ask("rui", chief, ruiChat, "Connect Figma", connect("figma"))).toContain("Connect your Figma here");
+    expect((await as("rui", "POST", "/api/team/my-connections/apps/figma/connect", {})).status).toBe(200);
+    broker.account(ruiApps, "figma", "rui@acme.test");
+  }, hostTimeout(90_000));
+
+  it("adding apps: a member still makes bots and shares them", async () => {
+    await only("connectApps");
+    const bot = await made("rui", { name: "Free" });
+    expect((await share("rui", bot, "chat")).status).toBe(200);
+    expect(await as("marta", "POST", "/api/team/my-connections/apps/figma/connect", {})).toMatchObject({ status: 403, body: { rule: "connectApps" } });
+    const figma = async (who: Who) => ((await as(who, "GET", "/api/team/my-connections")).body.apps as Array<{ slug: string; connected: boolean }>).find((app) => app.slug === "figma");
+    expect(await figma("rui"), "theirs already").toMatchObject({ connected: true });
+    expect(await figma("marta")).toBeUndefined();
+    expect((await as("rui", "POST", "/api/team/my-connections/apps/figma/connect", {})).body, "whatever the service says, it is no rule").not.toHaveProperty("rule");
+  }, hostTimeout(60_000));
 });
 
 describe("anywhere but on a team", () => {

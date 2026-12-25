@@ -74,7 +74,7 @@ export interface SidebarSectionRouteDeps {
   mayManage(auth: RequestAuth, section: string): boolean;
   /** Whether this session may change the bot's setup: the owner and admins every bot, anyone else by its level. */
   mayEditBot(auth: RequestAuth, botId: string): boolean;
-  /** Why the team's rules let this person open no bot to a whole department, or null (team-rules.ts). */
+  /** Why the team's rules let this person open no bot to a whole department, or null. */
   openRefusal?(auth: RequestAuth, department: string): RuleRefusal | null;
   /** A department's people list changed: who sees its bots follows at once (department-access.ts). */
   peopleChanged?(section: string): void;

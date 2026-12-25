@@ -115,7 +115,7 @@ export interface TeamMoveInDeps {
   library(): Record<string, unknown>;
   starters: { get(threadId: string): string | undefined; set(threadId: string, person: string | undefined): void };
   now?: () => number;
-  /** Why the team's rules let this person make no bot, or null (team-rules.ts). */
+  /** Why the team's rules let this person make no bot, or null. */
   makeRefusal?(auth: RequestAuth): RuleRefusal | null;
 }
 

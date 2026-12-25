@@ -76,7 +76,7 @@ export interface TeamConnectionsHostDeps {
   /** Whether this bot's turn in this conversation runs at Full access: its tools/list then offers the apps' sandbox, unless its
    * scopes limit its apps. */
   fullAccess?(botId: string, threadId: string): boolean;
-  /** Why the team's rules keep this person from adding an app of their own, or null (team-rules.ts). */
+  /** Why the team's rules keep this person from adding an app of their own, or null. */
   addAppRefusal?(person: string, app: string): RuleRefusal | null;
   /** Called once during a turn when an oversized connector allowlist leaves tools/list unfiltered. */
   onAllowlistOversized?(botId: string, threadId: string): void;

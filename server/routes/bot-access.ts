@@ -30,7 +30,7 @@ export interface BotAccessRouteDeps {
   audienceChanged(): void;
   /** Settings → Activity: the request is client-scoped, so the admin audit never sees it. */
   record?(auth: RequestAuth, row: Omit<AdminActionRow, "at" | "actor">): void;
-  /** Why the team's rules let this person open no bot to everyone, or null (team-rules.ts). */
+  /** Why the team's rules let this person open no bot to everyone, or null. */
   openRefusal?(auth: RequestAuth): RuleRefusal | null;
   /** The sharing was written: whoever it newly names is told. */
   shared?(auth: RequestAuth, bot: BotRecord, before: BotAccess, after: BotAccess): void;

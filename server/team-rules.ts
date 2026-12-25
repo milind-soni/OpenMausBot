@@ -1,5 +1,4 @@
-// What a team's members may do (shared/team-rules.ts), kept in team-rules.json. The routes and tools where those things
-// happen ask here, for the person behind the request or the turn.
+// What a team's members may do, kept in team-rules.json, asked for the person behind a request or a bot's turn.
 // Security invariants: a rule only ever restricts. Who is an admin is read from the person's role on the team, never from
 // a session's scopes: the sign-in that moves a member's bot in carries the admin scope. Work no one person is behind is
 // nobody's to be allowed, and a file that can't be read holds every rule to the admins.
@@ -137,6 +136,7 @@ export function createTeamRules(deps: TeamRulesDeps) {
       return TEAM_RULE_NAMES.filter((rule) => before[rule] !== next[rule]).map((rule) => ({ rule, before: before[rule], after: next[rule] }));
     },
 
+    mayChange: (auth: RequestAuth): boolean => askerOf(auth).admin,
     makeRefusal: (auth: RequestAuth) => refuse(askerOf(auth), { rule: "makeBots" }),
     /** `department`: opening a bot to that department's people instead of to everyone. */
     openRefusal: (auth: RequestAuth, department?: string) => refuse(askerOf(auth), { rule: "shareWithEveryone", ...(department ? { department } : {}) }),

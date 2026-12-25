@@ -12,7 +12,7 @@ export interface InternalTeamSetupDeps {
   bot(): TeamSetupChiefBot | null | undefined;
   connectorThread(botId: string, threadId: string): { group?: unknown } | null | undefined;
   canCommit(): boolean;
-  /** Why whoever is behind this turn may not have a setup done, in words for the bot, or null (team-rules.ts). */
+  /** Why whoever is behind this turn may not have a setup done, in words for the bot, or null. */
   refusal?(request: TeamSetupRequest): string | null;
   teamSetupRequests: Pick<TeamSetupRequestService, "submit" | "submitDeletion">;
   appendDecision(row: Omit<DecisionRow, "at">): void;
