@@ -153,6 +153,9 @@ async function heldToAdmins(): Promise<void> {
 
   const add = "Only admins of Acme can add new apps. Ask Ada to add";
   expect(await as("marta", "POST", "/api/team/my-connections/apps/slack/connect", {})).toMatchObject({ status: 403, body: { error: `${add} Slack.`, code: "team_rule", rule: "connectApps" } });
+  expect(await as("marta", "POST", "/api/team/my-connections/apps/linear/connect", { add: true })).toMatchObject({ status: 403, body: { error: `${add} Linear.`, rule: "connectApps" } });
+  expect((await as("marta", "GET", "/api/team/my-connections")).body.canAddApps).toBe(false);
+  expect((await as("marta", "GET", "/api/team/my-connections?catalog=1")).body.cards).toEqual([]);
   expect((await as("marta", "GET", "/api/team/my-connections")).body.apps.map((app: { slug: string }) => app.slug)).not.toContain("slack");
   expect(await ask("rui", chief, ruiChat, "Connect Linear", connect("linear"))).toContain(`${add} Linear.`);
   expect(scopes().apps).not.toHaveProperty("linear");
