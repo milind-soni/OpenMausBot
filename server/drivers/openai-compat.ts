@@ -82,10 +82,10 @@ const DEFAULT_KEY_ENV = "OPENAI_COMPAT_API_KEY";
 const OWN_KEY_ENVS = new Set(["OMB_OPENAI_API_KEY", "OMB_OPENROUTER_API_KEY"]);
 
 const OPENAI_MODELS: ModelCatalog = {
-  default: "gpt-5",
+  default: "gpt-6.2-sol",
   options: [
-    { id: "gpt-5", label: "gpt-5" },
-    { id: "gpt-5-mini", label: "gpt-5-mini" },
+    { id: "gpt-6.2-sol", label: "gpt-6.2-sol" },
+    { id: "gpt-6.1-terra", label: "gpt-6.1-terra" },
   ],
 };
 

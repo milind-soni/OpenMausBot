@@ -59,7 +59,7 @@ export const USAGE_LIMIT = /\busage limit\b|\breached your (?:specified )?(?:API
  * data: {service: "session", errorName: "provider.no-route"}}`. */
 export const MODEL_NO_ROUTE = /\bunsupported package for\b|\bprovider\.no-route\b/i;
 /** The same failure in the plain words a person is shown, which stay as final as the raw ones. */
-const MODEL_NO_ROUTE_PLAIN = /\bcan't use (?:the|this bot's) model\b/i;
+const MODEL_NO_ROUTE_PLAIN = /\bcan't use (?:the|this bot's) model\b|\bhas shut down the model\b/i;
 
 const STATUS_404 = /\b404\b/;
 const TRANSIENT_ENTITY_NOT_FOUND_PHRASE = /\brequested entity was not found\b/i;
@@ -88,7 +88,7 @@ const TERMINAL_PATTERNS: Array<{ pattern: RegExp; followedBy?: RegExp; reason: T
   // every terminal pattern is read before the transient 429 one
   { pattern: USAGE_LIMIT, reason: "quota" },
   { pattern: /\b402\b|\bquota\b|\bbilling\b|\bsubscription\b/i, reason: "quota" },
-  { pattern: /\bmodel not found\b|\bunknown model\b|\bdoes not exist for model\b|\bunsupported model\b/i, reason: "unknown_model" },
+  { pattern: /\bmodel_not_found\b|\bmodel not found\b|\bunknown model\b|\bdoes not exist for model\b|\bunsupported model\b/i, reason: "unknown_model" },
   { pattern: MODEL_NO_ROUTE, reason: "unknown_model" },
   { pattern: MODEL_NO_ROUTE_PLAIN, reason: "unknown_model" },
   { pattern: /\bHTTP 400\b/i, followedBy: /\bno models? loaded\b/i, reason: "unknown_model" },

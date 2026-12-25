@@ -11,6 +11,7 @@ import {
   MANIFEST_TTL_MS,
   ModelManifestStore,
   modelManifestCachePath,
+  replacementForRetired,
   withCliVersionGate,
 } from "./manifest.ts";
 import { CLAUDE_MODEL_ID, parseModelManifest, type ModelManifestData } from "./schema.ts";
@@ -278,6 +279,24 @@ describe("the picker list", () => {
   it("never marks the default older, and a context-size variant is its own line", () => {
     expect([...olderModelIds(["m-2", "m-1", "m-1[1m]"], "m-1")]).toEqual([]);
     expect([...olderModelIds(["m-2", "m-1-5", "m-1-5[1m]", "m-1"], "m-2")]).toEqual(["m-1-5", "m-1"]);
+  });
+});
+
+describe("models a vendor shut down", () => {
+  const row = { on: "2026-12-11", models: ["old-model", "old-model-2025-08-07"], replacement: "new-model", source: "https://example.test/deprecations" };
+  const subject = store({ bundled: manifest("2026-11-01T00:00:00Z", ["bundled-model"], { retired: [row] }) }).manifest;
+  const on = (model: string, day: string) => replacementForRetired(model, new Date(`${day}T00:00:00Z`), subject);
+
+  it("names the replacement from the day of the shutdown, for the dated name too", () => {
+    expect(on("old-model", "2026-12-10")).toBeNull();
+    expect(on("old-model", "2026-12-11")).toBe("new-model");
+    expect(on(" Old-Model-2025-08-07 ", "2027-01-01")).toBe("new-model");
+    expect(on("new-model", "2027-01-01")).toBeNull();
+  });
+
+  it("the bundled list has each model once", () => {
+    const models = BUNDLED_MODEL_MANIFEST.retired!.flatMap((entry) => entry.models);
+    expect(new Set(models).size).toBe(models.length);
   });
 });
 
