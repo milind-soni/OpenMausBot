@@ -402,7 +402,7 @@ image and opening a desktop through it have not been run there yet.
 | `tailscale: HTTPS certificates are off for this tailnet, so this server listens on http://…` | Tailscale can't serve HTTPS yet, so the server listens on its own tailnet address. It works, and only your tailnet reaches it. | For an `https://` address, turn on HTTPS certificates at https://login.tailscale.com/admin/dns, then run `serve --tailscale` again. |
 | `No MausBot server is running here. Start it: … serve` | `pair` found no server on this port. | Start it, or pass the server's `--port` and `--data-dir`. |
 | `Get a pairing code: openmausbot pair` and no code | The server runs as a service or under `docker compose logs`, where codes stay out of logs. | Run that command in a terminal. |
-| "This shared server takes no pairing commands from this machine." | The server runs with `OMB_LOOPBACK_TRUST=service`. | Let people sign in with their email (`openmausbot access add you@example.com`), or pair from a signed-in admin's Settings. |
+| "This shared server takes no pairing commands from this machine." | The server runs with `OMB_LOOPBACK_TRUST=service`. | Let people sign in with their email (`openmausbot access add you@example.com`), give the command an admin's token (`openmausbot pair --token-file FILE`), or pair from a signed-in admin's Settings. |
 
 ## Reference
 
@@ -1293,12 +1293,16 @@ With `service` on a self-hosted server:
   the server refuses one anyway, `serve` says why and keeps running. Not in
   a terminal (a service), it prints no code and points at email sign-in.
 - `openmausbot pair` and `openmausbot devices`, run later from another
-  terminal, are refused like any other admin change and say so. Pair from
-  the server's Settings while signed in as an admin, or let people sign
-  in with their email (`openmausbot access add you@example.com`, which edits
-  the sign-in list on disk).
+  terminal, are refused like any other admin change and say so. Give them an
+  admin's token (`openmausbot pair --token-file FILE`), pair from the
+  server's Settings while signed in as an admin, or let people sign in with
+  their email (`openmausbot access add you@example.com`, which edits the
+  sign-in list on disk).
 - A browser on an SSH tunnel gets the sign-in page instead of the app.
 - The MCP server script works with `OPENMAUSBOT_TOKEN` set to a paired session.
+- It closes the server's routes to a bot's shell, not its files. Without the
+  bots' sandbox ([bot-box.md](bot-box.md)) that shell runs as the server's own
+  user, so it can still read the settings and add a sign-in of its own.
 
 **Slack worker relay token.** The worker's five mutation routes (POST
 `/api/bots/:id/tasks`, POST `/api/bots/:id/messages/guarded`, POST

@@ -48,9 +48,32 @@ With the setting on, three limits remain. Do not add a site to the Caddyfile tha
 
 From the next release, an admin of the server can do this in the app too: **Settings → Customers** lists each customer (a tenant) with its bots, state, last activity and the chats answered and failed over seven days. It adds a customer and downloads its keys once, in the format of `--out`; sends a test message; replaces keys; stops a customer's access (every bot it has) and turns it on again; and removes a customer. It appears for admins only, and only where the licence includes tenants or a tenant is installed.
 
-Reading needs an admin. Changes work only in a browser signed in with a link made on the server itself, once per browser: run `openmausbot pair` there (`sudo /opt/openmausbot/openmausbot pair` on a server made by the installer) and open its link in that browser. The installer's first sign-in link is one. A sign-in made any other way, an admin token, a member, another site and a bot's tools are refused, because an admin token can make sign-in codes from anywhere and new keys are shown on this page. Such a browser can make keys until you sign it out in Settings → Devices, so treat it like SSH access. Where `OMB_PLATFORM_ADMIN_ORIGIN` is set, changes work only at that address. On a server with tenants, its bots cannot open, read or use this server's own pages in the Chrome you lent them.
+Reading needs an admin. Changes work only in a browser signed in with a link made on the server itself, once per browser: run `openmausbot pair` there (`sudo /opt/openmausbot/openmausbot pair` on a server made by the installer) and open its link in that browser. The installer's first sign-in link is one. Any other sign-in, an admin token, a member and another site are refused, because an admin token can make sign-in codes from anywhere and new keys are shown on this page. Such a browser can make keys until you sign it out in Settings → Devices, so treat it like SSH access.
+
+Open the page over https, or through an SSH tunnel with the server's own port at both ends; over plain http nothing can be changed. Where `OMB_PLATFORM_ADMIN_ORIGIN` is set, changes work only at that address, and `openmausbot pair` prints a second link to it, marked **SDK customers**. On a server with tenants, its bots cannot open, read or use this server's own pages in the Chrome you lent them.
 
 A test message runs the way the customer's messages do and shows in the bot's chats, but the customer's backend does not see it and it is not counted.
+
+### Keep bots away from your customers' keys
+
+What stops a bot from making or replacing a customer's keys is the [bots' sandbox](bot-box.md): a command inside it can't read the server's settings, keys or database, and reaches none of its routes but the bots' own. The installer turns it on and refuses to finish without it. **Bots' sandbox** under **Updates**, on the server's own page in Settings, says so. Never use `--no-sandbox` on a server with customers.
+
+Without the sandbox (`openmausbot serve`, the Podman service, or `deploy/docker-compose.yml` without `deploy/box/compose.box.yaml`), a bot that can run commands acts as the server's owner, and can make and replace your customers' keys. `OMB_LOOPBACK_TRUST=service` alone does not stop it: the server then refuses its calls, but its commands still run as the server's own user and can add a sign-in to the server's files. Use both: `OMB_BOT_BOX=required` and `OMB_LOOPBACK_TRUST=service`.
+
+With `service`, commands on the server need an admin's token. On your own computer, make one:
+
+```sh
+openmausbot login https://maus.example.com
+openmausbot token create "Server commands" --scope admin --expires 30d --out admin-token
+```
+
+Then pass it along with each command, so it never stays on the server. This makes a sign-in link:
+
+```sh
+ssh you@server 'sudo /opt/openmausbot/openmausbot pair --token-file /dev/stdin' < admin-token
+```
+
+`openmausbot serve`, started in a terminal, also prints one link of its own at each start.
 
 ## Connect tools
 

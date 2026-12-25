@@ -977,3 +977,10 @@ it("names an installation whose keys are gone only while another one names its t
   expect(gone()).toMatchObject({ nameLost: true, state: "hold", detached: true });
   expect(gone()).not.toHaveProperty("tenant");
 });
+
+it("refuses to pause an installation without a tenant, whose ordinary Bot API key would go on starting turns", async () => {
+  const f = await fixture();
+  expect(() => f.host.pause("bot", true)).toThrow("tenant_required");
+  expect(f.manager.platform("bot")?.paused).toBeUndefined();
+  await expect(f.client.list()).resolves.toMatchObject({ runs: [] });
+});

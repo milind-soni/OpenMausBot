@@ -165,6 +165,8 @@ export function createPlatformHost(deps: PlatformDeps) {
   function pause(bot: string, paused: boolean, tenant?: string) {
     const existing = manager.platform(bot) ?? refuse(409, "not_installed");
     if (existing.tenant !== tenant) refuse(409, "tenant_mismatch");
+    // Without a tenant the bot's ordinary Bot API key still starts turns, so a pause would not stop the work.
+    if (paused && !tenant) refuse(409, "tenant_required");
     if (!journal().exists(bot, existing.id)) refuse(409, "missing_journal");
     if (existing.held || journal().protection(existing.id)?.held === 1) refuse(409, "recovery_required");
     if ((existing.paused === true) !== paused) {
