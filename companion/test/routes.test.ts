@@ -162,6 +162,11 @@ describe("what the app may do", () => {
     ["PATCH", "/api/groups/room-1/tasks/th_1"],
     ["DELETE", "/api/groups/room-1/tasks/th_1"],
     ["GET", "/api/groups/room-1/threads/summary"],
+    ["POST", "/api/groups/room-1/meetings"],
+    ["POST", "/api/groups/room-1/meetings/meeting-1/beat"],
+    ["POST", "/api/groups/room-1/meetings/meeting-1/hearing"],
+    ["POST", "/api/groups/room-1/meetings/meeting-1/end"],
+    ["GET", "/api/groups/room-1/meetings/meeting-1/open-items"],
     ["GET", "/api/threads/th_1/messages"],
     ["GET", "/api/threads/th_1/goals"],
     ["GET", "/api/threads/th_1/messages/msg_2/image"],
@@ -421,6 +426,21 @@ describe("what it may not", () => {
       ["POST", "/api/usage/caps"],
       ["PUT", "/api/sidebar-sections"],
       ["PUT", "/api/sidebar-sections/members"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("opens a room meeting's own calls and keeps its blockers and the rest on the computer", () => {
+    for (const [method, path] of [
+      ["GET", "/api/groups/room-1/meetings"],
+      ["DELETE", "/api/groups/room-1/meetings"],
+      ["POST", "/api/groups/room-1/meetings/meeting-1/blockers"],
+      ["POST", "/api/groups/room-1/meetings/meeting-1/open-items"],
+      ["GET", "/api/groups/room-1/meetings/meeting-1/beat"],
+      ["POST", "/api/groups/room-1/meetings/meeting-1"],
+      ["POST", "/api/groups/room-1/meetings/../meetings/meeting-1/end"],
+      ["POST", "/api/groups/room-1/meetings/meeting-1/end/extra"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }
