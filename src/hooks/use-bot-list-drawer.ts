@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject, type SyntheticEvent } from "react";
 
 export interface DrawerPlace {
   selectedId: string;
@@ -72,4 +72,15 @@ export function useBotListDrawer(place: DrawerPlace) {
   }, []);
   const backSteps = (state.open && !state.first ? 1 : 0) + (state.fromList ? 1 : 0);
   return { open: state.open, show, hide, leave, noteAction, back, backSteps };
+}
+
+/** Focus the closed list would leave nowhere goes to the button that opens it, unless what came on screen took it. */
+export function useFocusPastList(covering: boolean, menuButton: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (!covering) return;
+    return () => {
+      const active = document.activeElement;
+      if (!active || active === document.body || active.closest("[data-team-sidebar]")) menuButton.current?.focus();
+    };
+  }, [covering, menuButton]);
 }

@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { act, createElement as h } from "react";
+import { act, createElement as h, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useBotListDrawer, type DrawerPlace } from "./use-bot-list-drawer";
+import { useBotListDrawer, useFocusPastList, type DrawerPlace } from "./use-bot-list-drawer";
 
 const START: DrawerPlace = { selectedId: "scout", botThread: "private", groupThread: undefined, view: "chat", pluginsOpen: false, settingsOpen: false };
 
@@ -179,4 +179,23 @@ it("comes back from something picked in the list that changes nothing under it",
   await press("[data-back]");
   expect(expanded()).toBe("true");
   expect(backSteps(), "and from there out of the app").toBe(0);
+});
+
+it("moves focus from the closing list to its button, and leaves alone what took it", async () => {
+  function Focused({ covering, taken }: { covering: boolean; taken?: boolean }) {
+    const button = useRef<HTMLButtonElement>(null);
+    useFocusPastList(covering, button);
+    return h("div", null, h("aside", { "data-team-sidebar": "" }, h("button", { id: "row" })), h("button", { id: "list", ref: button }), h("input", { id: "field", key: String(taken), autoFocus: taken }));
+  }
+  const draw = (covering: boolean, taken?: boolean) => act(async () => root.render(h(Focused, { covering, taken })));
+  await draw(false);
+  expect(document.activeElement, "nothing moves as the app starts").toBe(document.body);
+  await draw(true);
+  document.getElementById("row")!.focus();
+  await draw(false);
+  expect(document.activeElement?.id).toBe("list");
+  await draw(true);
+  document.getElementById("row")!.focus();
+  await draw(false, true);
+  expect(document.activeElement?.id).toBe("field");
 });

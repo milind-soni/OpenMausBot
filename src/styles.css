@@ -270,10 +270,12 @@
 /* Under a finger every row of those menus is 44 high, and so is the reach of the buttons under a message. */
 @media (hover: none), (pointer: coarse) {
   :root[data-team-layout] [role="menu"] [role^="menuitem"] { min-height: 44px; }
+  :root[data-team-layout] [data-message-versions] > button,
   :root[data-team-layout] [data-message-actions] > :is(button, span[aria-hidden]),
   :root[data-team-layout] [data-message-actions] > div:not([role]) > button {
     position: relative;
     min-width: 44px;
+    min-height: 28px;
     &::after {
       content: "";
       position: absolute;

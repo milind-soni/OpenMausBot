@@ -93,7 +93,7 @@ import { effectiveLanguage, useLanguageChoice, usePageLanguage } from "@/lib/lan
 import { botUnreadCount, showBrowserUnread } from "@/lib/bot-unread";
 import { phonePairingSettingsAction, takePhonePairingRequest } from "@/lib/phone-pairing"; import { useConnectLink } from "@/lib/use-connect-link";
 import { isSettingsPage } from "@/components/settings/settings-pages";
-import { useBotListDrawer } from "@/hooks/use-bot-list-drawer";
+import { useBotListDrawer, useFocusPastList } from "@/hooks/use-bot-list-drawer";
 import { useSwitchHold } from "@/hooks/use-switch-hold";
 import { usePrefetchedSwitch, useReadAhead } from "@/state/use-thread-prefetch";
 import { PhoneBack } from "@/hooks/use-phone-back";
@@ -243,7 +243,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const { open: drawerOpen, show: openDrawer, hide: hideDrawer, leave: leaveDrawer, noteAction: noteDrawerAction, back: drawerBack, backSteps: drawerBackSteps } = useBotListDrawer({ selectedId, botThread: chatBot?.threadId, groupThread: group?.threadId,
     view: `${activeView} ${directPeer ?? ""}`, pluginsOpen, settingsOpen });
   const closeDrawer = useCallback(() => { hideDrawer(); menuButtonRef.current?.focus(); }, [hideDrawer]);
-  const pickFromDrawer = useCallback(() => { leaveDrawer(); menuButtonRef.current?.focus(); }, [leaveDrawer]);
   const notificationFeed = useNotificationFeed() && !remoteClient;
   const advanced = useAdvancedMode(), skillBurger = useFeature("skillBurger");
   useTeamPresence({ activeView, selectedId, bots, groups, newChat, feed: roomFeed, panel: sidebarInline || roomFeed ? forkPanel : null });
@@ -260,6 +259,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   };
   const panelOpen = anySidePanel(sidePanels);
   const phoneLayout = useMediaQuery(PHONE_LAYOUT, false);
+  const listCovers = shell && phoneLayout && drawerOpen;
+  useFocusPastList(listCovers, menuButtonRef);
   const calendarFocus = activeView === "routines" && routinesFocus.view === "calendar";
   const preview = activeView === "chat" && (appPreview !== null || filePreview !== null);
   const backPlace = { calendar: calendarFocus, drawerOpen, panelOpen, preview, appsPage: pluginsOpen, drawerSteps: drawerBackSteps };
@@ -524,13 +525,13 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       {/* A framed window: the sidebar sits on the frame with the top bar and the rail, one field in one colour, and the
           chat or page sits in a rounded card beside it. The sidebar and the frame share a colour, so a card around the
           sidebar too would round corners nobody can see. The card runs to the window's right and bottom edges. */}
-      {!calendarFocus && (shell ? <TeamSidebar open={drawerOpen} onClose={closeDrawer} onLeave={pickFromDrawer} collapseToIcons={collapseSidebar} /> : <Sidebar
+      {!calendarFocus && (shell ? <TeamSidebar open={drawerOpen} onClose={closeDrawer} onLeave={leaveDrawer} collapseToIcons={collapseSidebar} /> : <Sidebar
         collapseToIcons={collapseSidebar}
         besidePanel={sidebarBesidePanel}
         open={drawerOpen}
         onClose={closeDrawer}
       />)}
-      <div inert={shell && phoneLayout && drawerOpen} data-window-card={framed ? "" : undefined} data-chat-card={framed && !advanced ? "" : undefined}
+      <div inert={listCovers} data-window-card={framed ? "" : undefined} data-chat-card={framed && !advanced ? "" : undefined}
         data-look={framed ? "window" : undefined} className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
       {framed && strips}
       <div className={framed ? "relative flex min-h-0 flex-1 overflow-x-clip" : "contents"}>
