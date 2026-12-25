@@ -1,23 +1,23 @@
+import { pipeline } from "node:stream/promises";
 import { redactSecretsInText } from "../../shared/redact.ts";
 import type { PriceList } from "../prices.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { SpendState } from "../spend.ts";
 import type { UsageCapView } from "../host/usage-cap-gate.ts";
 import {
-  firstInTurn,
+  createUsageSummary,
   flushUsageLedger,
-  isOnPlanRow,
   parseUsageRange,
-  readUsage,
-  summarizeUsage,
   usageCsv,
+  usageCsvLines,
+  usageRows,
   USAGE_GROUPINGS,
   USAGE_SPLITS,
   type UsageGroupBy,
   type UsageRow,
   type UsageSplitBy,
 } from "../usage-ledger.ts";
-import { insightReadRange, summarizeInsights, validTimeZone } from "../usage-insights.ts";
+import { createInsights, insightReadRange, validTimeZone } from "../usage-insights.ts";
 import { DETAIL_MAX, ERROR_MAX } from "../usage-trace/detail.ts";
 import type { ToolReceipt, TraceRecorder } from "../usage-trace/recorder.ts";
 import { createTraceService, PAGE_MAX, type TraceServiceDeps } from "../usage-trace/service.ts";
@@ -52,26 +52,18 @@ const whole = (raw: string | null, fallback: number, max: number): number | null
   return /^\d{1,7}$/.test(raw) && Number(raw) <= max ? Number(raw) : null;
 };
 
-/** Estimated dollars nobody is billed. Recorded local rows are separate; older unlabelled rows use the engine's current
- * subscription state. */
-export function notBilledShare(rows: readonly UsageRow[], onPlan: (instanceId: string) => boolean): { usd: number; turns: number; localUsd?: number; localTurns?: number } {
-  const plan = new Map<string, boolean>(), counted = new Set<string>(), countedLocal = new Set<string>();
-  let usd = 0, turns = 0, localUsd = 0, localTurns = 0;
-  for (const row of rows) {
-    if (typeof row.costUsd !== "number" || !(row.costUsd > 0)) continue;
-    const local = row.billing === "local";
-    if (!local && !isOnPlanRow(row, onPlan, plan)) continue;
-    usd += row.costUsd;
-    // A turn split into a row per model is one turn.
-    if (firstInTurn(counted, row)) turns += 1;
-    if (local) { localUsd += row.costUsd; if (firstInTurn(countedLocal, row)) localTurns += 1; }
-  }
-  return { usd, turns, ...(localTurns ? { localUsd, localTurns } : {}) };
-}
+const addUp = async <Result>(batches: AsyncIterable<readonly UsageRow[]>, into: { add(row: UsageRow): void; result(): Result }): Promise<Result> => {
+  for await (const rows of batches) for (const row of rows) into.add(row);
+  return into.result();
+};
 
 /** The usage endpoints: trace browsing plus the grouped token and cost summary with its CSV export. */
 export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
   const traces = createTraceService({ dataDir: deps.dataDir, recorder: deps.recorder, messages: deps.messages, liveBot: deps.liveBot, heldValues: () => deps.heldValues() });
+  async function* rowsFor(auth: RequestAuth, range: { from: Date; to: Date }): AsyncGenerator<UsageRow[]> {
+    const own = deps.rowFor(auth);
+    for await (const rows of usageRows(deps.dataDir, range)) yield rows.map(own);
+  }
   return async ({ res, url, path, method, auth, json }) => {
     if (method === "GET" && path === "/api/usage/traces") {
       const range = parseUsageRange(url.searchParams.get("from"), url.searchParams.get("to"));
@@ -102,27 +94,27 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       const timeZone = validTimeZone(url.searchParams.get("tz") ?? "UTC");
       if (!timeZone) return json(res, 400, { error: "tz must be an IANA time zone" });
       await flushUsageLedger(deps.dataDir);
-      const rows = readUsage(deps.dataDir, insightReadRange(from, to)).map(deps.rowFor(auth));
       res.setHeader("cache-control", "no-store");
       const prices = deps.prices();
-      return json(res, 200, summarizeInsights(rows, { from, to }, timeZone, deps.onPlan,
-        { customers: deps.hasTenants(), billing: prices && { prices, currency: deps.currency() } }));
+      return json(res, 200, await addUp(rowsFor(auth, insightReadRange(from, to)), createInsights({ from, to }, timeZone, deps.onPlan,
+        { customers: deps.hasTenants(), billing: prices && { prices, currency: deps.currency() } })));
     }
     if (!(method === "GET" && (path === "/api/usage" || path === "/api/usage.csv"))) return PASS;
     const range = parseUsageRange(url.searchParams.get("from"), url.searchParams.get("to"));
     if (!range) return json(res, 400, { error: "from and to must be YYYY-MM-DD, from no later than to, at most a year apart" });
-    await flushUsageLedger(deps.dataDir);
-    const rows = readUsage(deps.dataDir, range).map(deps.rowFor(auth));
-    const prices = deps.prices();
+    const prices = deps.prices(), currency = deps.currency();
     if (path === "/api/usage.csv") {
+      await flushUsageLedger(deps.dataDir);
       const stamp = (date: Date) => date.toISOString().slice(0, 10);
       res.writeHead(200, {
         "content-type": "text/csv; charset=utf-8",
         "content-disposition": `attachment; filename="usage-${stamp(range.from)}-${stamp(range.to)}.csv"`,
         "cache-control": "no-store",
       });
-      res.end(usageCsv(rows, prices));
-      return;
+      return pipeline(async function* () {
+        yield usageCsv([], prices);
+        for await (const rows of rowsFor(auth, range)) yield usageCsvLines(rows, prices);
+      }, res).catch(() => {});
     }
     const requested = url.searchParams.get("groupBy") ?? "bot";
     if (!USAGE_GROUPINGS.includes(requested as UsageGroupBy)) {
@@ -134,17 +126,18 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       return json(res, 400, { error: `splitBy must be one of ${USAGE_SPLITS.join(", ")}` });
     }
     const splitBy = requestedSplit === null || requestedSplit === groupBy ? null : requestedSplit as UsageSplitBy;
+    await flushUsageLedger(deps.dataDir);
+    const summary = await addUp(rowsFor(auth, range), createUsageSummary(groupBy, prices, splitBy, deps.onPlan));
     res.setHeader("cache-control", "no-store");
     return json(res, 200, {
       from: range.from.toISOString(),
       to: range.to.toISOString(),
       groupBy,
       splitBy,
-      ...summarizeUsage(rows, groupBy, prices, splitBy, deps.onPlan),
+      ...summary,
       budget: deps.budget(),
       caps: deps.caps(auth),
-      notBilled: notBilledShare(rows, deps.onPlan),
-      billing: prices ? { currency: deps.currency() } : null,
+      billing: prices ? { currency } : null,
     });
   };
 }

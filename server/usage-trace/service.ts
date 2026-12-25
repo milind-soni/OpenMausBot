@@ -1,9 +1,10 @@
 // Answers the trace routes: the period's roots with totals, and one root's span tree, limited to the threads a viewer may see.
+import { setImmediate as afterOtherWork } from "node:timers/promises";
 import { maskValueAtEnd, redactSecretsInPrefix } from "../../shared/redact.ts";
 import type { TraceDetail, TraceList, TraceRootSummary } from "../../shared/usage-trace.ts";
 import type { WireMessage } from "../../shared/wire.ts";
-import { ledgerRows } from "./ledger.ts";
-import { addTotals, emptyTotals, linkTurns, summarizeRoot, subtree, traceTurn, type LiveBot, type TurnNode } from "./build.ts";
+import { usageRows } from "../usage-ledger.ts";
+import { addTotals, createTurnTree, emptyTotals, summarizeRoot, subtree, traceTurn, type LiveBot, type TurnNode } from "./build.ts";
 import type { TraceRecorder } from "./recorder.ts";
 import { daysBetween, readSpans } from "./spans.ts";
 
@@ -23,6 +24,8 @@ const TITLE_MAX = 140;
 /** A child or a resumed turn can land days after the turn it belongs to. */
 const LINK_SLACK_MS = 3 * DAY_MS;
 export const PAGE_MAX = 100;
+/** Runs added up before the server gets on with other work. */
+const BATCH_RUNS = 1_000;
 
 const clip = (text: string) => {
   const flat = text.replace(/\s+/g, " ").trim();
@@ -60,9 +63,10 @@ export function createTraceService(deps: TraceServiceDeps) {
 
   /** Visible roots, newest first, each limited to the turns in threads the viewer may see. */
   async function roots(from: number, to: number, visible: (threadId: string) => boolean): Promise<TurnNode[]> {
-    const rows = await ledgerRows(deps.dataDir, from - LINK_SLACK_MS, to + LINK_SLACK_MS);
+    const tree = createTurnTree();
+    for await (const rows of usageRows(deps.dataDir, { from: new Date(from - LINK_SLACK_MS), to: new Date(to + LINK_SLACK_MS) })) rows.forEach(tree.add);
     const prune = (node: TurnNode) => { node.children = node.children.filter((child) => visible(child.threadId)); node.children.forEach(prune); };
-    return linkTurns(rows, deps.recorder.liveTurns(), deps.liveBot)
+    return tree.roots(deps.recorder.liveTurns(), deps.liveBot)
       .filter((root) => root.startedAt >= from && root.startedAt <= to && visible(root.threadId))
       .map((root) => { prune(root); return root; })
       .sort((a, b) => b.startedAt - a.startedAt);
@@ -73,12 +77,13 @@ export function createTraceService(deps: TraceServiceDeps) {
     const totals = emptyTotals();
     const at = now();
     const summaries: TraceRootSummary[] = [];
-    found.forEach((root, index) => {
+    for (const [index, root] of found.entries()) {
+      if (index % BATCH_RUNS === BATCH_RUNS - 1) await afterOtherWork();
       const inPage = index >= page.offset && index < page.offset + page.limit;
       const summary = summarizeRoot(root, inPage ? titleOf(root) : "", at);
       addTotals(totals, summary);
       if (inPage) summaries.push(summary);
-    });
+    }
     const next = page.offset + page.limit;
     return { from: range.from.toISOString(), to: range.to.toISOString(), totals, roots: summaries, ...(next < found.length ? { next } : {}) };
   }
