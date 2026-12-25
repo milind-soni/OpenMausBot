@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +28,7 @@ let prepared: string;
 const promptFile = (dataDir: string, instance: string) => join(dataDir, `${instance}-prompts.jsonl`);
 const prompts = (instance: "claude" | typeof SPARE) => lines(promptFile(fixture.info.dataDir, instance));
 const control = (...args: string[]) => runControlOmb([...args, "--url", fixture.info.url]) as Promise<any>;
-const api = async (method: string, path: string, body?: unknown) => {
+const api = async (method: string, path: string, body?: unknown): Promise<any> => {
   const { url } = fixture.info;
   const response = await fetch(url + path, {
     method, headers: { "content-type": "application/json", origin: url },
