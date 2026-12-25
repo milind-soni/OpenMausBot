@@ -9,7 +9,6 @@ vi.mock("@/lib/session-ended", () => ({ noteRefusedRequest: session.noteRefusedR
 import { LiveConnectionStrip, RECONNECTING_AFTER_MS, CONNECTION_HELP_AFTER_MS } from "./LiveConnectionStrip";
 import { t } from "@/lib/i18n";
 import { markCloudAsleep, resetCloudPowerForTests } from "@/lib/cloud-power";
-import { startFirstSnapshot } from "@/state/first-snapshot";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -61,27 +60,6 @@ it.each([true, false])("offers help and a retry after a prolonged connection fai
   expect(container.textContent).toBe("");
   draw(false, hydrated);
   expect(container.querySelector("button")).toBeNull();
-});
-
-it("says nothing while the first snapshot is still coming in, and counts from its end, but still asks whether the sign-in ended", async () => {
-  let body!: ReadableStreamDefaultController<Uint8Array>;
-  vi.stubGlobal("fetch", async () => new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } })));
-  try {
-    startFirstSnapshot();
-    draw(false, false);
-    for (let waited = 0; waited < CONNECTION_HELP_AFTER_MS * 2; waited += 4_000) {
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(4_000);
-        body.enqueue(new Uint8Array([32]));
-      });
-      expect(container.textContent).toBe("");
-    }
-    expect(session.noteRefusedRequest).toHaveBeenCalledTimes(2);
-    await act(async () => { body.close(); await vi.advanceTimersByTimeAsync(CONNECTION_HELP_AFTER_MS - 1); });
-    expect(container.textContent).toBe("");
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(container.textContent).toContain(t("liveConnection.help"));
-  } finally { vi.unstubAllGlobals(); }
 });
 
 it("does not offer a network retry while offline or while a Cloud is asleep", async () => {

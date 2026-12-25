@@ -17,6 +17,7 @@ it("gives the snapshot's cursor, and a stream opened from it carries what change
     const { bot } = await runControlOmb(["new-bot", "--name", "Maus", "--url", url]) as { bot: { id: string } };
     const snapshot = await api("GET", "/api/bots?messages=200&tail=20");
     expect(snapshot.cursor).toMatch(/^[\w-]+:\d+$/);
+    expect(Object.keys(snapshot)[0], "the page opens its live events before the rest has arrived").toBe("cursor");
     await api("POST", `/api/bots/${bot.id}/tasks`, { title: "After the snapshot" });
     await api("POST", `/api/bots/${bot.id}/messages`, { text: "Sent before the stream opened" });
 

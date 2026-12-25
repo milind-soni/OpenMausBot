@@ -5,8 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readChatSnapshot } from "./chat-snapshot";
 import {
-  chatSnapshotPath, dropFirstSnapshot, FIRST_SNAPSHOT_MAX_MS, firstChatSnapshotPath, firstSnapshotArriving, onFirstSnapshotArriving, openAfterFirstSnapshot,
-  startFirstSnapshot,
+  chatSnapshotPath, dropFirstSnapshot, FIRST_SNAPSHOT_MAX_MS, firstChatSnapshotPath, openWithFirstSnapshot, startFirstSnapshot,
 } from "./first-snapshot";
 import type { AppState, BotAnnouncement } from "./store";
 
@@ -52,7 +51,7 @@ describe("the snapshot started while the app loads", () => {
       const apply = vi.fn(async () => true);
       const open = vi.fn();
       startFirstSnapshot();
-      openAfterFirstSnapshot(() => true, apply, open);
+      openWithFirstSnapshot(() => true, apply, open);
       await vi.advanceTimersByTimeAsync(5_000);
       expect(open).toHaveBeenCalledExactlyOnceWith(null);
 
@@ -89,7 +88,7 @@ describe("the snapshot started while the app loads", () => {
 });
 
 describe("how long the started snapshot may take", () => {
-  const json = JSON.stringify({ bots: [bot("é")], groups: [], cursor: "run:3" });
+  const json = JSON.stringify({ cursor: "run:3", bots: [bot("é")], groups: [] });
   const bytes = new TextEncoder().encode(json);
   let signal: AbortSignal | null | undefined;
   let answerWith: (response: Response) => void;
@@ -117,7 +116,7 @@ describe("how long the started snapshot may take", () => {
     });
     open = vi.fn();
     startFirstSnapshot();
-    openAfterFirstSnapshot(() => true, apply, open);
+    openWithFirstSnapshot(() => true, apply, open);
   });
   afterEach(() => {
     dropFirstSnapshot();
@@ -134,25 +133,25 @@ describe("how long the started snapshot may take", () => {
     }), { status }));
     await passes(0);
   };
-  const expectReadAgain = async () => {
+  const expectReadAgain = async (since: string | null) => {
     expect(signal?.aborted).toBe(true);
-    expect(open).toHaveBeenCalledExactlyOnceWith(null);
-    expect(apply).not.toHaveBeenCalled();
-    expect(firstSnapshotArriving()).toBe(false);
+    expect(open).toHaveBeenCalledExactlyOnceWith(since);
+    expect(apply).toHaveBeenCalledTimes(since === null ? 0 : 1);
     expect(vi.getTimerCount()).toBe(0);
-    await apply();
+    if (since === null) await apply();
     expect(read).toHaveBeenCalledExactlyOnceWith(firstChatSnapshotPath());
   };
 
   it("uses a slow body that keeps arriving, with one request", async () => {
     await passes(4_000);
     await headers();
-    for (let at = 0; at < bytes.length; at += 40) {
+    for (let at = 0, size = 10; at < bytes.length; at += size, size = 40) {
       await passes(4_999);
-      body.enqueue(bytes.slice(at, at + 40));
+      body.enqueue(bytes.slice(at, at + size));
+      await passes(0);
+      expect(open.mock.calls).toEqual(at === 0 ? [] : [["run:3"]]);
     }
     await passes(4_999);
-    expect(open).not.toHaveBeenCalled();
     body.close();
     await passes(0);
     expect(open).toHaveBeenCalledExactlyOnceWith("run:3");
@@ -167,19 +166,19 @@ describe("how long the started snapshot may take", () => {
     await passes(4_999);
     expect(open).not.toHaveBeenCalled();
     await passes(1);
-    await expectReadAgain();
+    await expectReadAgain(null);
   });
 
-  it.each([0, 100])("gives up on a body that stops after %i bytes, and reads again", async (sent) => {
+  it.each([[0, null], [100, "run:3"]])("gives up on a body that stops after %i bytes, and reads again", async (sent, since) => {
     await headers();
     if (sent) {
       await passes(3_000);
       body.enqueue(bytes.slice(0, sent));
     }
     await passes(4_999);
-    expect(open).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
     await passes(1);
-    await expectReadAgain();
+    await expectReadAgain(since);
   });
 
   it("gives up on a body that keeps trickling in without an end, and reads again", async () => {
@@ -190,7 +189,7 @@ describe("how long the started snapshot may take", () => {
     }
     expect(open).not.toHaveBeenCalled();
     await passes(4_000);
-    await expectReadAgain();
+    await expectReadAgain(null);
   });
 
   it("reads again at once when the connection drops halfway", async () => {
@@ -199,16 +198,14 @@ describe("how long the started snapshot may take", () => {
     await passes(0);
     body.error(new TypeError("network error"));
     await passes(0);
-    expect(open).toHaveBeenCalledExactlyOnceWith(null);
+    expect(open).toHaveBeenCalledExactlyOnceWith("run:3");
     expect(vi.getTimerCount()).toBe(0);
-    await apply();
     expect(read).toHaveBeenCalledOnce();
   });
 
   it.each([401, 503])("drops a %i without waiting for its body", async (status) => {
     await headers(status);
     expect(open).toHaveBeenCalledExactlyOnceWith(null);
-    expect(firstSnapshotArriving()).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -221,17 +218,13 @@ describe("how long the started snapshot may take", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("says it is arriving from the answer to the body's end", async () => {
-    const heard: boolean[] = [];
-    const stop = onFirstSnapshotArriving((arriving) => heard.push(arriving));
-    expect(firstSnapshotArriving()).toBe(false);
+  it("opens the live events afresh when the snapshot could not be applied", async () => {
+    apply.mockResolvedValue(false);
     await headers();
-    expect(firstSnapshotArriving()).toBe(true);
     body.enqueue(bytes);
     body.close();
     await passes(0);
-    expect(heard).toEqual([true, false]);
-    stop();
+    expect(open.mock.calls).toEqual([["run:3"], [null]]);
   });
 });
 
@@ -303,5 +296,110 @@ describe("a store opened with a started snapshot", () => {
       expect(snapshotReads()).toBe(2);
       expect(store.seen().bots.map((shown) => shown.id)).toEqual(["a"]);
     } finally { store.unmount(); }
+  });
+
+  describe("while the started snapshot still comes in", () => {
+    const text = (id: string, seq: number, parentId: string) => ({ kind: "message", seq, threadId: "a-t", message: { id, at: seq, role: "bot", kind: "text", text: id, parentId } });
+    const withMessages = (...ids: string[]) => ({ ...bot("a"), messages: [...bot("a").messages!, ...ids.map((id, at) => text(id, at + 2, at ? ids[at - 1]! : "a-1").message)], activeLeafId: ids.at(-1) ?? "a-1" });
+    const shown = (store: Awaited<ReturnType<typeof mount>>) => store.seen().bots[0]?.messages.map((message) => message.id);
+    let body: ReadableStreamDefaultController<Uint8Array>;
+    const send = (part: string) => body.enqueue(new TextEncoder().encode(part));
+    const finish = () => { send(`,"bots":${JSON.stringify([bot("a")])},"groups":[]}`); body.close(); };
+
+    const opened = async (later: unknown) => {
+      let first = true;
+      answer = (path) => path.startsWith("/api/bots?") ? later : {};
+      const answered = globalThis.fetch;
+      vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+        if (!first || !path.startsWith("/api/bots?")) return answered(path, init);
+        first = false;
+        requests.push(path);
+        return Promise.resolve(new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } })));
+      });
+      startFirstSnapshot();
+      send('{"cursor":"run:7"');
+      const store = await mount();
+      const [stream] = FixtureEventSource.opened;
+      expect(new URL(stream!.url, "http://page").searchParams.get("since")).toBe("run:7");
+      stream!.onopen?.();
+      return { store, stream: stream! };
+    };
+
+    it("connects, holds events and applies them in order after it", async () => {
+      const { store, stream } = await opened(null);
+      try {
+        stream.send({ kind: "hello", resumed: true, cursor: "run:7" });
+        stream.send(text("a-2", 8, "a-1"), "run:8");
+        stream.send(text("a-3", 9, "a-2"), "run:9");
+        await settle();
+        expect(store.seen()).toMatchObject({ connected: true, bots: [] });
+        expect(requests.filter((path) => path.startsWith("/api/"))).toHaveLength(1);
+        finish();
+        await vi.waitFor(() => expect(shown(store)).toEqual(["a-1", "a-2", "a-3"]));
+        expect(snapshotReads()).toBe(1);
+        expect(FixtureEventSource.opened).toHaveLength(1);
+      } finally { store.unmount(); }
+    });
+
+    it("shows an event once that the snapshot read in its place already contains", async () => {
+      const { store, stream } = await opened({ cursor: "run:8", bots: [withMessages("a-2")], groups: [] });
+      try {
+        stream.send({ kind: "hello", resumed: true, cursor: "run:7" });
+        stream.send(text("a-2", 8, "a-1"), "run:8");
+        stream.send(text("a-3", 9, "a-2"), "run:9");
+        body.error(new TypeError("network error"));
+        await vi.waitFor(() => expect(shown(store)).toEqual(["a-1", "a-2", "a-3"]));
+        expect(snapshotReads()).toBe(2);
+      } finally { store.unmount(); }
+    });
+
+    it("goes on from the last event when the live events drop and come back", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+      const { store, stream } = await opened(null);
+      try {
+        stream.send({ kind: "hello", resumed: true, cursor: "run:7" });
+        stream.send(text("a-2", 8, "a-1"), "run:8");
+        stream.onerror?.();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(FixtureEventSource.opened).toHaveLength(2);
+        const back = FixtureEventSource.opened[1]!;
+        expect(new URL(back.url, "http://page").searchParams.get("since")).toBe("run:8");
+        back.onopen?.();
+        back.send({ kind: "hello", resumed: true, cursor: "run:9" });
+        back.send(text("a-3", 9, "a-2"), "run:9");
+        finish();
+        await vi.waitFor(() => expect(shown(store)).toEqual(["a-1", "a-2", "a-3"]));
+        expect(snapshotReads()).toBe(1);
+      } finally { store.unmount(); vi.useRealTimers(); }
+    });
+
+    it("draws it and reads a newer one when the server can't resume from its cursor", async () => {
+      const { store, stream } = await opened({ cursor: "new:3", bots: [withMessages("a-2")], groups: [] });
+      try {
+        stream.send(text("old", 8, "a-1"), "run:8");
+        stream.send({ kind: "hello", resumed: false, cursor: "new:3" });
+        stream.send(text("a-3", 4, "a-2"), "new:4");
+        await settle();
+        expect(snapshotReads()).toBe(1);
+        finish();
+        await vi.waitFor(() => expect(shown(store)).toEqual(["a-1", "a-2", "a-3"]));
+        expect(snapshotReads()).toBe(2);
+      } finally { store.unmount(); }
+    });
+
+    it("reads a newer one when more events wait than it holds", async () => {
+      const { PENDING_FRAMES_MAX } = await import("./store");
+      const { store, stream } = await opened({ cursor: `run:${PENDING_FRAMES_MAX + 7}`, bots: [withMessages("a-2")], groups: [] });
+      try {
+        stream.send({ kind: "hello", resumed: true, cursor: "run:7" });
+        stream.send(text("a-2", 8, "a-1"), "run:8");
+        const other = { kind: "groups.order", groupIds: [] };
+        for (let held = 1; held < PENDING_FRAMES_MAX; held++) stream.send(other, `run:${held + 8}`);
+        stream.send(text("a-3", PENDING_FRAMES_MAX + 8, "a-2"), `run:${PENDING_FRAMES_MAX + 8}`);
+        finish();
+        await vi.waitFor(() => expect(shown(store)).toEqual(["a-1", "a-2", "a-3"]));
+        expect(snapshotReads()).toBe(2);
+      } finally { store.unmount(); }
+    });
   });
 });

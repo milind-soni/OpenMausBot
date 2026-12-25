@@ -3,7 +3,7 @@ import { api, ApiError, retryRequest, snapshotArrays } from "./api"; import { se
 import { cancelGroupQueued, steerGroupQueued } from "./group-queue-actions"; import { claudeSignInWay, type ClaudeSignInWay } from "@/lib/claude-sign-in";
 import { capHeldInBackground, loadOlderPage, MESSAGE_PAGE_SIZE, olderThanHeld, reduceOlderMessages, reduceTrimHeldMessages } from "./message-history"; import { EMPTY_DEPARTMENT_META, type DepartmentMetaSnapshot } from "../../shared/departments";
 import { loadSnapshotBoundary, normalizeSnapshotFailure, readChatSnapshot } from "./chat-snapshot";
-import { openAfterFirstSnapshot } from "./first-snapshot";
+import { firstSnapshotSettled, openWithFirstSnapshot } from "./first-snapshot";
 import { appendPeripheralUpdate, peripheralUpdate } from "./peripheral-snapshot";
 import { followHeldTails, noteAppPagePatch } from "./held-tails";
 export { MESSAGE_PAGE_SIZE } from "./message-history";
@@ -1838,6 +1838,8 @@ export { api, ApiError, liveCallFromFrame, nextLiveCallLookup };
 
 /** Messages per snapshot thread and per scrollback page: the server's own page maximum. */
 export const SWITCH_MESSAGE_COUNT = 80;
+/** Live frames held while a snapshot loads; past it they are dropped for a newer snapshot. */
+export const PENDING_FRAMES_MAX = 10_000;
 
 type TrustedApprovalBridge = {
   setMode(
@@ -2891,6 +2893,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     };
     const loadAll = async (): Promise<boolean> => {
+      await firstSnapshotSettled();
       const navigationAtStart = selectionRevision.current;
       const navigationSince = stateRef.current.transcriptGeneration;
       const taskIdsAtStart = new Set([...stateRef.current.bots, ...stateRef.current.groups].flatMap(owner => owner.tasks?.map(task => task.threadId) ?? []));
@@ -2929,11 +2932,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return alive && chatReady;
     };
 
-    // Hydrate only after the stream's hello; queue frames during the REST snapshot and apply them on top.
+    // Queue frames during the REST snapshot and apply them on top.
     let hydrated = false;
     let hydrationPromise: Promise<boolean> | null = null;
     let rehydrateRequested = false;
     const pendingFrames: ServerFrame[] = [];
+    const queueUntilHydrated = (frame: ServerFrame) => {
+      if (pendingFrames.length >= PENDING_FRAMES_MAX) {
+        pendingFrames.splice(0);
+        rehydrateRequested = true;
+      }
+      pendingFrames.push(frame);
+    };
     let handleFrame: (frame: ServerFrame) => void;
     const hydrate = (): Promise<boolean> => {
       if (hydrationPromise) {
@@ -3109,6 +3119,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     let stopLive = () => {};
     const openLive = (since: string | null) => {
       if (!alive) return;
+      stopLive();
       if (since === null) hydrationFallback = setTimeout(hydrate, 1_000);
       stopLive = openLiveEvents({
         ...(since === null ? {} : { since }),
@@ -3126,11 +3137,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         onFrame: placeFrames((frame) => { // a bot open in place feeds the store the same way (src/lib/place-chat.ts)
           publishLiveFrame(frame as ServerFrame);
           const queued = withoutScreenPixels(frame as ServerFrame); // the store reads only a screen frame's botId
-          if (hydrated) store.enqueueFrame(queued, frame.kind === "live.call"); else pendingFrames.push(queued);
+          if (hydrated) store.enqueueFrame(queued, frame.kind === "live.call"); else queueUntilHydrated(queued);
         }),
       });
     };
-    openAfterFirstSnapshot(() => alive, hydrate, openLive);
+    openWithFirstSnapshot(() => alive, hydrate, openLive);
     return () => {
       alive = false;
       clearTimeout(hydrationFallback);
