@@ -176,7 +176,7 @@ it("turns a refused tenant into a TenantLimitError that says what to do, and rem
   expect(refused).toBeInstanceOf(TenantLimitError);
   expect(refused).toBeInstanceOf(AdminError);
   expect(refused).toMatchObject({ name: "TenantLimitError", status: 409, code: "tenant_limit", limit: 25, used: 25,
-    message: "This server's licence allows 25 tenants, and 25 already have installations. Remove a tenant's installations or use a licence that allows more tenants." });
+    message: "This server's licence allows 25 tenants, and 25 already have installations. Remove a tenant's installations, or ask us for a licence that allows more: https://mausbot.com/enterprise" });
   expect(calls.slice(-2)).toEqual([["/api/bots/south0001/bot-api", "POST"], ["/api/bots/south0001", "DELETE"]]);
   expect((refused as TenantLimitError).leftBehind).toBeUndefined();
   // Switching the API off fails (someone installed the new bot meanwhile): the bot is not deleted, and the error says so.

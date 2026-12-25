@@ -48,9 +48,9 @@ export class TenantLimitError extends AdminError {
   readonly used: number;
   constructor(status: number, code: TenantLimitError["code"], limit: number, used: number) {
     super(status, code === "tenant_licence_required"
-      ? "This server allows one tenant without a licence. To add another tenant, add a licence key that allows more."
+      ? "This server allows one tenant without an SDK licence. For more, get the MausBot SDK plan (https://mausbot.com/enterprise). If you have it, its licence is missing or out of date on this server."
       : "This server's licence allows " + limit + (limit === 1 ? " tenant" : " tenants") + ", and " + used +
-        " already have installations. Remove a tenant's installations or use a licence that allows more tenants.", code);
+        " already have installations. Remove a tenant's installations, or ask us for a licence that allows more: https://mausbot.com/enterprise", code);
     this.name = "TenantLimitError";
     this.code = code;
     this.limit = limit;
