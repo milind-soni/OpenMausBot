@@ -4864,10 +4864,10 @@ const providerLabel = (provider: string): string => {
 
 // Rewritten by every dispatch, so a quiet turn never silences the next one.
 const quietTurnThreads = new Set<string>(); const doneNotice = createDoneNotice({ awaitingTeammates: (threadId) => coordinator.awaitingTeammateThreads().has(threadId) || checkWork.holds(threadId), queuedFollowUp: hasQueuedPersonMessage }); const personWaits = createPersonWaits({ store, notify, threadsWithCards: threadsWithCardsSince, waitingElsewhere: askCards.showWaitingOnCardChip, waitSettled: askCards.settleWaitingOnCardChip, waitResumed: askCards.reopenWaitingOnCardChip, heldElsewhere: (threadId) => signInResume.holds(threadId) });
-const QUIET_TURN_NEWS: ReadonlySet<Notification["kind"]> = new Set(["done", "turn-failed", "incident"]); /** Show and tell's own conversation (POST /api/bots/:id/tasks `quiet`). */ const quietTask = (threadId: string): boolean => { const owner = store.botByThread(threadId); return Boolean(owner && store.taskByThread(owner.id, threadId)?.quiet); };
+const botsBeingDeleted = new Set<string>(); const QUIET_TURN_NEWS: ReadonlySet<Notification["kind"]> = new Set(["done", "turn-failed", "incident"]); /** Show and tell's own conversation (POST /api/bots/:id/tasks `quiet`). */ const quietTask = (threadId: string): boolean => { const owner = store.botByThread(threadId); return Boolean(owner && store.taskByThread(owner.id, threadId)?.quiet); };
 
 function notify(notification: Notification | null, how?: { routine?: boolean; summary?: boolean }) {
-  if (notification && QUIET_TURN_NEWS.has(notification.kind) && (quietTurnThreads.has(notification.threadId) || quietTask(notification.threadId))) return;
+  if (notification && QUIET_TURN_NEWS.has(notification.kind) && (botsBeingDeleted.has(notification.botId) || quietTurnThreads.has(notification.threadId) || quietTask(notification.threadId))) return;
   const routed = notification && teamMessages.route(notification, how); if (routed) broadcast({ kind: "notify", notification: logNotification(routed) }); teamAway.notified(notification, routed, how);
 }
 
@@ -8904,7 +8904,7 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
           }
           // Invalidate every bot-callable bearer before the first asynchronous teardown step.
           for (const task of store.tasks(bot.id)) revokeInternalCapabilitiesForThread(task.threadId);
-          await interruptAllDirectThreads(bot.id);
+          botsBeingDeleted.add(bot.id); await interruptAllDirectThreads(bot.id);
           await stoppedTurnsReported(() => store.tasks(bot.id).some(({ busy, threadId }) => busy && liveTurnByThread.has(threadId)));
           for (const task of store.tasks(bot.id)) {
             purgeTurnAttachmentsForThread(task.threadId);
@@ -8951,7 +8951,7 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
         }
         return deletionResponse(200, { ok: true, ...(notice ? { notice } : {}) });
       } finally {
-        if (claimedLocalVmTarget) localVmLifecycleBusy.delete(claimedLocalVmTarget.key);
+        botsBeingDeleted.delete(bot.id); if (claimedLocalVmTarget) localVmLifecycleBusy.delete(claimedLocalVmTarget.key);
         releaseComputerLifecycle();
         releasePhoneSecretMutation();
       }

@@ -6,6 +6,7 @@ import { createAdminClient, createPlatformClient, createSessionClient } from "..
 import { removeTempDir } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { launchRestartableServer, type RestartableServer } from "./testing/restartable-server.ts";
+import { openSse } from "./testing/sse.ts";
 import { tenantLicence } from "./testing/tenant-licence.ts";
 
 const layer = existsSync(join(import.meta.dirname, "..", "enterprise", "server", "index.ts"));
@@ -158,18 +159,22 @@ it("counts work for whoever sent it: into a chat a customer's bot opened, across
   }
 }, hostTimeout(180_000));
 
-it("counts a customer's last turn when its bot is deleted while it answers", async () => {
+it("counts a customer's last turn when its bot is deleted while it answers, and announces no finished work", async () => {
   const server = await launchRestartableServer({ scripted: true });
   try {
     const { admin, stock, call, send, file, plan, used } = await northAndOwnBots(server);
-    const slowly = (name: string) => ({ script: [{ key: name, match: ["Is it in stock?"], readyFile: file(`${name}.ready`), gateFile: file(`${name}.gate`), reply: "Yes." }] });
+    const slowly = (name: string) => ({ script: [{ key: name, match: ["Is it in stock?"], progress: "I found two files so far.", readyFile: file(`${name}.ready`), gateFile: file(`${name}.gate`), reply: "Yes." }] });
     plan({ north001: slowly("north"), [stock]: slowly("stock") });
     for (const bot of ["north001", stock]) await send(bot, "Is it in stock?");
     await expect.poll(() => existsSync(file("north.ready")) && existsSync(file("stock.ready")), wait).toBe(true);
+    const events = await openSse(`${server.url}/api/events`, { origin: server.url });
     await admin.bots.disable("north001", "north");
     await admin.bots.remove("north001");
     await call("DELETE", `/api/bots/${stock}`);
     await expect.poll(used, wait).toEqual([["north", 1, 0], [null, 1, 0]]);
+    await events.until((frame) => frame.kind === "bot.deleted" && frame.botId === stock);
+    expect(events.frames.filter((frame) => frame.kind === "notify")).toEqual([]);
+    events.close();
   } finally {
     await server.close();
   }

@@ -100,7 +100,8 @@ the last one the owner stops handed-on work that waits for memory
 tenant either.
 
 One test deletes a tenant's bot and one of the owner's while both are answering.
-Both turns must keep their row, the first with its tenant.
+Both turns must keep their row, the first with its tenant, and neither bot may
+announce that it finished.
 
 The post-turn hook test in `server/usage-ledger-api.test.ts` starts a fixture
 whose `postTurnHook` names a loopback callback that acknowledges the first
