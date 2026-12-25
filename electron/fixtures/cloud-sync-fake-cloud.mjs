@@ -14,9 +14,12 @@ export function fakeCloud({ freeBytes = 100 * GB, together = true } = {}) {
   const lent = { reports: [], synced: new Map(), staged: [] };
   let ids = 0;
   let bots = { bots: [], groups: [] };
-  const state = { freeBytes, lentCopies: true };
+  /** `now` is My Cloud's clock: what a file written there gets as its modified time. */
+  const state = { freeBytes, lentCopies: true, now: 1 };
   const files = (id) => folders.get(id).files;
-  const info = (path, bytes) => ({ path, size: bytes.length, mtimeMs: 1, sha256: sha(bytes) });
+  const written = new WeakMap();
+  const store = (id, path, bytes) => { written.set(bytes, state.now); files(id).set(path, bytes); };
+  const info = (path, bytes) => ({ path, size: bytes.length, mtimeMs: written.get(bytes) ?? 1, sha256: sha(bytes) });
   const client = {
     summary: async () => ({ ...(state.lentCopies ? { lentCopies: true } : {}), folders: [...folders.values()].map((entry) => (entry.folder.kind === "pc" ? { ...entry.folder, staged: lent.staged.filter((change) => change.syncId === entry.folder.id).length, ...(entry.cloning ? { cloning: true } : {}) } : entry.folder)), cursor: 1, disk: { totalBytes: 10 * GB, freeBytes: state.freeBytes, syncedBytes: 0, botFileBytes: 0, trashBytes: 0, reserveBytes: GB } }),
     register: async (input) => {
@@ -34,14 +37,16 @@ export function fakeCloud({ freeBytes = 100 * GB, together = true } = {}) {
       if (missing.has(id)) throw Object.assign(new Error("missing"), { status: 410 });
       return [...files(id)].map(([path, bytes]) => info(path, bytes));
     },
-    upload: async ({ folderId, path, file, size, sha256, baseSha256 }) => {
+    sendingWindow: () => ({ since: state.now, until: state.now + 5 * 60_000 }),
+    upload: async ({ folderId, path, file, size, sha256, baseSha256, sending = () => {} }) => {
       calls.push(["upload", path]);
       if (state.freeBytes - size < GB) return { full: true, neededBytes: size + GB, freeBytes: state.freeBytes };
+      sending();
       const current = files(folderId).get(path);
       if ((current ? sha(current) : null) !== baseSha256) return { conflict: true, current: current ? info(path, current) : null };
       const bytes = readFileSync(file);
       if (sha(bytes) !== sha256) throw new Error("hash mismatch");
-      files(folderId).set(path, bytes);
+      store(folderId, path, bytes);
       state.freeBytes -= size;
       return { ok: true };
     },
@@ -93,7 +98,7 @@ export function fakeCloud({ freeBytes = 100 * GB, together = true } = {}) {
   return {
     client, folders, missing, calls, state,
     addFolder(folder) { folders.set(folder.id, { folder, files: new Map() }); return folder; },
-    put(folderId, path, text) { files(folderId).set(path, Buffer.from(text)); },
+    put(folderId, path, text) { store(folderId, path, Buffer.from(text)); },
     get(folderId, path) { return files(folderId).get(path)?.toString(); },
     setBots(value) { bots = value; },
     lent,

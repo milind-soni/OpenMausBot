@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -28,7 +28,19 @@ function setup(t, options = {}) {
   };
   const write = (path, text, at = AT) => { const file = join(local, ...path.split("/")); mkdirSync(join(file, ".."), { recursive: true }); writeFileSync(file, text); utimesSync(file, new Date(at), new Date(at)); };
   const read = (path) => readFileSync(join(local, ...path.split("/")), "utf8");
-  return { dir, state, local, cloud, folder, share, outputs, write, read, trashed, marked };
+  /** The next request goes out and its answer never comes; `landed` says whether it reached My Cloud. */
+  const loseAnswer = async (landed, pass = share) => {
+    const { upload, uploadTogether } = cloud.client;
+    const lost = (send) => async (...args) => {
+      if (landed) await send(...args); else args[0].sending?.();
+      throw new TypeError("fetch failed");
+    };
+    Object.assign(cloud.client, { upload: lost(upload), uploadTogether: async (...args) => { cloud.client.upload = upload; return lost(uploadTogether)(...args); } });
+    await assert.rejects(pass(), /fetch failed/);
+    Object.assign(cloud.client, { upload, uploadTogether });
+  };
+  const remove = (path) => rmSync(join(local, ...path.split("/")));
+  return { dir, state, local, cloud, folder, share, outputs, write, read, trashed, marked, loseAnswer, remove };
 }
 
 test("shared: this computer's files go to My Cloud, a second pass sends nothing, and a bot's change there is replaced", async (t) => {
@@ -242,12 +254,12 @@ test("shared: each file sent on its own is recorded on its own, as soon as it is
   assert.deepEqual(recorded.map(([, size]) => size), [1, 2, 3, 4, 5, 6]);
 });
 
-test("shared: files sent together are recorded in one commit, and one the pass stops at leaves every landed one recorded", async (t) => {
+test("shared: files sent together are noted in one commit and recorded in another, and one the pass stops at leaves every landed one recorded", async (t) => {
   const s = setup(t);
   for (let n = 0; n < 60; n++) s.write(`f${n}.txt`, `file ${n}`);
   const before = commitCount(join(s.dir, "state.db"));
   assert.equal((await s.share()).done, 60);
-  assert.equal(commitCount(join(s.dir, "state.db")) - before, 1);
+  assert.equal(commitCount(join(s.dir, "state.db")) - before, 2, "what is sent, then what landed");
 
   for (let n = 0; n < 3; n++) s.write(`f${n}.txt`, `file ${n} again`, AT + 1_000);
   const { uploadTogether } = s.cloud.client;
@@ -295,3 +307,209 @@ for (const direction of ["share", "outputs"]) {
     });
   }
 }
+
+const unanswered = (s) => [...s.state.sending("f1").keys()].sort();
+const deletedThere = (s) => s.cloud.calls.filter(([kind]) => kind === "delete").map(([, path]) => path).sort();
+
+for (const together of [true, false]) {
+  test(`shared: a new file whose answer was lost and that is then deleted here goes from My Cloud (sent ${together ? "together" : "alone"})`, async (t) => {
+    const s = setup(t, { together });
+    s.write("stays.txt", "stays");
+    await s.share();
+    s.write("gone.txt", "gone soon");
+    await s.loseAnswer(true);
+    assert.equal(s.cloud.get("f1", "gone.txt"), "gone soon");
+    assert.deepEqual(unanswered(s), ["gone.txt"]);
+    s.remove("gone.txt");
+    assert.equal((await s.share()).status, "synced");
+    assert.equal(s.cloud.get("f1", "gone.txt"), undefined);
+    assert.equal(s.cloud.get("f1", "stays.txt"), "stays");
+    assert.deepEqual(unanswered(s), []);
+    assert.deepEqual(await effects(s, s.share), { status: "synced", commits: 0, calls: [] });
+  });
+}
+
+test("shared: a lost answer, then the file edited here: the edit is sent, and what it replaced is never what gets deleted", async (t) => {
+  const s = setup(t);
+  s.write("stays.txt", "stays");
+  s.write("draft.txt", "first");
+  await s.loseAnswer(true);
+  s.write("draft.txt", "second", AT + 1_000);
+  await s.loseAnswer(false);
+  assert.equal(s.cloud.get("f1", "draft.txt"), "first");
+  s.remove("draft.txt");
+  await s.share();
+  assert.equal(s.cloud.get("f1", "draft.txt"), "first", "not what was sent last: left there");
+
+  s.write("notes.txt", "first");
+  await s.loseAnswer(true);
+  s.write("notes.txt", "second", AT + 1_000);
+  assert.equal((await s.share()).status, "synced");
+  assert.equal(s.cloud.get("f1", "notes.txt"), "second");
+  assert.deepEqual(unanswered(s), []);
+});
+
+test("shared: a bot's change to a file whose answer was lost stays, also when it changes back or lands just before the delete", async (t) => {
+  const s = setup(t);
+  for (const name of ["stays.txt", "a.txt", "b.txt"]) s.write(name, name);
+  await s.loseAnswer(true);
+  s.remove("a.txt");
+  s.remove("b.txt");
+  s.cloud.put("f1", "a.txt", "a bot's version");
+  const { ops } = s.cloud.client;
+  s.cloud.client.ops = async (...args) => { s.cloud.put("f1", "b.txt", "a bot was quicker"); return ops(...args); };
+  await s.share();
+  s.cloud.client.ops = ops;
+  assert.deepEqual([s.cloud.get("f1", "a.txt"), s.cloud.get("f1", "b.txt")], ["a bot's version", "a bot was quicker"]);
+  for (const name of ["a.txt", "b.txt"]) s.cloud.put("f1", name, name);
+  await s.share();
+  assert.deepEqual([s.cloud.get("f1", "a.txt"), s.cloud.get("f1", "b.txt")], ["a.txt", "b.txt"]);
+  assert.deepEqual(deletedThere(s), ["b.txt"], "the one refused");
+});
+
+test("shared: a bot's own file with the very same content stays when what was sent never landed", async (t) => {
+  const s = setup(t);
+  const { files } = s.cloud.client;
+  const never = async (name, { beforeSending = () => {}, afterwards = () => {} }) => {
+    s.write(name, "same");
+    s.cloud.client.files = async (id) => { const listed = await files(id); beforeSending(); return listed; };
+    await s.loseAnswer(false);
+    s.cloud.client.files = files;
+    s.remove(name);
+    await afterwards();
+    await s.share();
+    assert.equal(s.cloud.get("f1", name), "same", name);
+    s.cloud.folders.get("f1").files.delete(name);
+  };
+  s.write("stays.txt", "stays");
+  await s.share();
+  await never("before it was sent.txt", { beforeSending: () => { s.cloud.put("f1", "before it was sent.txt", "same"); s.cloud.state.now += 1_000; } });
+  await never("the next day.txt", { afterwards: () => { s.cloud.state.now += 24 * 60 * 60_000; s.cloud.put("f1", "the next day.txt", "same"); } });
+  await never("after a pass saw it was not there.txt", { afterwards: async () => { await s.share(); s.cloud.put("f1", "after a pass saw it was not there.txt", "same"); } });
+  assert.deepEqual(deletedThere(s), []);
+});
+
+test("shared: a refused file is on its way no longer, and nothing is noted while My Cloud's time is unknown", async (t) => {
+  const s = setup(t);
+  const { uploadTogether, sendingWindow } = s.cloud.client;
+  s.write("stays.txt", "stays");
+  s.write("a.txt", "a");
+  s.cloud.client.uploadTogether = async (id, uploads) => uploads.map(({ path }) => (path === "a.txt" ? { error: new Error("refused") } : { full: true }));
+  await s.share();
+  assert.deepEqual(unanswered(s), []);
+  s.cloud.client.uploadTogether = uploadTogether;
+  s.cloud.client.sendingWindow = () => null;
+  await s.loseAnswer(true);
+  assert.deepEqual(unanswered(s), []);
+  s.cloud.client.sendingWindow = sendingWindow;
+  s.remove("a.txt");
+  await s.share();
+  assert.equal(s.cloud.get("f1", "a.txt"), "a");
+});
+
+const KILLED_WHILE_SENDING = `
+  const [engine, states, fakes, file, local, landed] = process.argv.slice(1);
+  const { newReport, shareFolder } = await import(engine);
+  const { fakeCloud } = await import(fakes);
+  const cloud = fakeCloud();
+  cloud.addFolder({ id: "f1", kind: "pc", computerId: "c", pcPath: local });
+  const { uploadTogether } = cloud.client;
+  cloud.client.uploadTogether = async (...args) => { if (landed === "yes") await uploadTogether(...args); process.kill(process.pid, "SIGKILL"); await new Promise(() => {}); };
+  await shareFolder({ client: cloud.client, state: (await import(states)).openSyncState(file), folder: { id: "f1" }, local, report: newReport() });
+`;
+for (const landed of ["yes", "no"]) {
+  test(`shared: the app killed ${landed === "yes" ? "between sending and the answer" : "between noting and sending"}`, async (t) => {
+    const s = setup(t);
+    for (const name of ["a.txt", "b.txt", "c.txt"]) s.write(name, name);
+    const url = (path) => new URL(path, import.meta.url).href;
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", KILLED_WHILE_SENDING, url("./cloud-sync-engine.mjs"), url("./cloud-sync-state.mjs"), url("./fixtures/cloud-sync-fake-cloud.mjs"), join(s.dir, "state.db"), s.local, landed], { encoding: "utf8" });
+    assert.notEqual(child.status, 0);
+    assert.equal(child.stderr, "");
+    assert.deepEqual(unanswered(s), ["a.txt", "b.txt", "c.txt"]);
+    if (landed === "yes") for (const name of ["a.txt", "b.txt", "c.txt"]) s.cloud.put("f1", name, name);
+    s.remove("a.txt");
+    assert.equal((await s.share()).status, "synced");
+    assert.deepEqual([...s.cloud.folders.get("f1").files.keys()].sort(), ["b.txt", "c.txt"]);
+    assert.deepEqual(unanswered(s), []);
+    assert.deepEqual(deletedThere(s), landed === "yes" ? ["a.txt"] : []);
+  });
+}
+
+test("shared: many files gone at once after lost answers wait for the person; Keep keeps them for good, Remove removes them", async (t) => {
+  for (const approveDeletes of [false, true]) {
+    const s = setup(t);
+    for (let n = 0; n < 20; n++) s.write(`known${n}.txt`, `known ${n}`);
+    await s.share();
+    for (let n = 0; n < 6; n++) s.write(`new${n}.txt`, `new ${n}`);
+    await s.loseAnswer(true);
+    for (let n = 0; n < 6; n++) { s.remove(`new${n}.txt`); s.remove(`known${n}.txt`); }
+    for (let again = 0; again < 2; again++) {
+      const asked = await s.share();
+      assert.deepEqual([asked.status, asked.pendingDeletes], ["confirm-deletes", 12]);
+    }
+    assert.deepEqual(deletedThere(s), []);
+    await s.share({ approveDeletes });
+    assert.deepEqual(unanswered(s), []);
+    assert.equal((await s.share()).status, "synced");
+    assert.equal(deletedThere(s).length, approveDeletes ? 12 : 0);
+    assert.equal(s.cloud.get("f1", "new3.txt"), approveDeletes ? undefined : "new 3");
+  }
+});
+
+test("shared: a folder emptied after its first answer was lost waits for the person, even for one file", async (t) => {
+  const s = setup(t);
+  s.write("only.txt", "only");
+  await s.loseAnswer(true);
+  s.remove("only.txt");
+  const asked = await s.share();
+  assert.deepEqual([asked.status, asked.pendingDeletes], ["confirm-deletes", 1]);
+  assert.equal(s.cloud.get("f1", "only.txt"), "only");
+});
+
+test("shared: what was sent before the folder was unshared says nothing about the folder shared again", async (t) => {
+  const s = setup(t);
+  s.write("stays.txt", "stays");
+  s.write("a.txt", "a");
+  await s.loseAnswer(true);
+  s.state.dropFolder("f1");
+  s.remove("a.txt");
+  await s.share();
+  assert.equal(s.cloud.get("f1", "a.txt"), "a");
+});
+
+test("shared: a folder that is missing or can't be read removes nothing whose answer was lost", async (t) => {
+  const s = setup(t);
+  s.write("stays.txt", "stays");
+  s.write("sub/a.txt", "a");
+  await s.loseAnswer(true);
+  const away = join(s.dir, "away");
+  renameSync(s.local, away);
+  assert.equal((await s.share()).status, "missing");
+  renameSync(away, s.local);
+  if (process.platform !== "win32" && process.getuid() !== 0) {
+    chmodSync(join(s.local, "sub"), 0o000);
+    await assert.rejects(s.share(), /EACCES/);
+    chmodSync(join(s.local, "sub"), 0o700);
+  }
+  assert.deepEqual([s.cloud.get("f1", "sub/a.txt"), unanswered(s)], ["a", ["stays.txt", "sub/a.txt"]]);
+});
+
+test("shared: 300 new small files take two commits per request, an edit of one takes one, and files My Cloud has no room for none", async (t) => {
+  const s = setup(t);
+  for (let n = 0; n < 300; n++) s.write(`f${n}.txt`, `file ${n}`);
+  let requests = 0;
+  const { uploadTogether } = s.cloud.client;
+  s.cloud.client.uploadTogether = (...args) => { requests++; return uploadTogether(...args); };
+  assert.equal((await effects(s, s.share)).commits, 10);
+  assert.equal(requests, 5);
+  assert.deepEqual(unanswered(s), []);
+  s.write("f7.txt", "edited", AT + 1_000);
+  assert.equal((await effects(s, s.share)).commits, 1);
+  for (let n = 0; n < 5; n++) s.write(`one by one ${n}.txt`, `file ${n}`);
+  s.cloud.client.uploadTogether = async () => [];
+  assert.equal((await effects(s, s.share)).commits, 6, "noted with the request that failed, not again for each");
+  s.cloud.state.freeBytes = GB;
+  for (let n = 0; n < 20; n++) s.write(`waits${n}.txt`, `no room ${n}`);
+  const { status, commits } = await effects(s, s.share);
+  assert.deepEqual([status, commits], ["waiting", 0]);
+});

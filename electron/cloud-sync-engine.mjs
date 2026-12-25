@@ -66,18 +66,19 @@ export async function shareFolder({ client, state, folder, local, now = Date.now
   const { entries: pc, temps, keptDirs } = await scanPc(local, base, { now });
   for (const temp of temps) if (now() - temp.mtimeMs > TEMP_STALE_MS) fs.rmSync(temp.file, { force: true });
   const cloud = new Map((await client.files(folder.id)).filter((file) => validWirePath(file.path)).map((file) => [file.path, file]));
-  const plan = planShare({ base, pc, cloud, keptDirs });
-  const ctx = { client, state, folder, result };
+  const plan = planShare({ base, pc, cloud, keptDirs, sending: state.sending(folder.id) });
+  const ctx = { client, state, folder, result, base, noted: new Set() };
   result.files = [...pc.values()].filter((file) => !file.kept).length;
   result.done = result.files - plan.uploads.length;
-  state.recordBase(folder.id, plan.records, plan.forgets);
+  state.recordBase(folder.id, plan.records, plan.forgets, plan.settled);
   // Smallest first, so one file that does not fit cannot hold the small ones back.
   await inPool(groupUploads(plan.uploads.sort((a, b) => a.size - b.size), client.roomTogether()), CONCURRENCY, async ({ together, uploads }) => {
+    if (together) noteSending(ctx, uploads, client.sendingWindow);
     const answers = together ? await client.uploadTogether(folder.id, uploads).catch((error) => {
       if (passStopper(error)) throw error;
       return [];
     }) : [];
-    state.recordBase(folder.id, uploads.filter((_, index) => answers[index]?.ok));
+    state.recordBase(folder.id, uploads.filter((_, index) => answers[index]?.ok), [], uploads.filter((_, index) => answers[index]?.full || answers[index]?.error));
     for (const [index, upload] of uploads.entries()) {
       await carryOne(ctx, upload, async (action) => {
         const sent = await send(ctx, action, answers[index]);
@@ -99,9 +100,22 @@ export async function shareFolder({ client, state, folder, local, now = Date.now
   return result;
 }
 
+/** Before a new file can land: its content, so that a pass after a lost answer knows My Cloud's copy came from here. */
+function noteSending({ state, folder, base, noted }, uploads, windowOf) {
+  const files = [];
+  for (const { path, sha256, size } of uploads) {
+    const window = windowOf(size);
+    if (!window || base.has(path) || noted.has(path)) continue;
+    files.push({ path, sha256, ...window });
+    noted.add(path);
+  }
+  state.noteSending(folder.id, files);
+}
+
 /** This computer's version wins: a change a bot made on My Cloud since the listing is replaced too (its copy goes to the trash there). */
 async function send(ctx, action, answer = null, again = true) {
-  const sent = answer ?? await ctx.client.upload({ folderId: ctx.folder.id, path: action.path, file: action.file, size: action.size, sha256: action.sha256, baseSha256: action.baseSha256 });
+  const window = ctx.client.sendingWindow(action.size);
+  const sent = answer ?? await ctx.client.upload({ folderId: ctx.folder.id, path: action.path, file: action.file, size: action.size, sha256: action.sha256, baseSha256: action.baseSha256, sending: () => noteSending(ctx, [action], () => window) });
   if (sent.error) throw sent.error;
   if (sent.ok) return "ok";
   if (sent.full) return "full";

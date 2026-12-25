@@ -10,9 +10,12 @@ export const ASK_DELETES_SHARE = 0.2;
  * A shared folder goes one way, this computer to My Cloud: this computer's version always wins. A file gone from this
  * computer is removed from My Cloud only when the base proves it was there, and never while anything else cannot be read
  * (`unsettled`, or `kept`: links and hard-linked files, present but not carried). Files only My Cloud has (a bot's) stay.
+ *
+ * `sending`: new files sent without an answer yet. One counts as the base row its answer would have written, but only while
+ * My Cloud lists exactly what was sent, written there while it was being sent. Any other is `settled`: a bot's, or not there.
  */
-export function planShare({ base, pc, cloud, keptDirs = [] }) {
-  const uploads = [], records = [], deletes = [], forgets = [];
+export function planShare({ base, pc, cloud, keptDirs = [], sending = new Map() }) {
+  const uploads = [], records = [], deletes = [], forgets = [], settled = [];
   const underKept = (path) => keptDirs.some((dir) => path.startsWith(`${dir}/`));
   for (const [path, file] of pc) {
     if (file.unsettled || file.kept) continue;
@@ -30,8 +33,19 @@ export function planShare({ base, pc, cloud, keptDirs = [] }) {
     if (!there) { forgets.push({ path }); continue; }
     deletes.push({ path, baseSha256: there.sha256, size: known.size });
   }
-  const ask = deletes.length > 0 && ((pc.size === 0 && base.size > 0) || (deletes.length >= ASK_DELETES_AT && deletes.length >= ASK_DELETES_SHARE * base.size));
-  return { uploads, records, deletes, forgets, ask };
+  const contentHere = new Set([...pc.values()].map((file) => file.sha256));
+  const unreadHere = [...pc.values()].some((file) => file.unsettled);
+  let shared = base.size;
+  for (const [path, sent] of sending) {
+    const there = cloud.get(path), here = pc.get(path);
+    const landed = !base.has(path) && there?.sha256 === sent.sha256 && there.mtimeMs >= sent.since && there.mtimeMs <= sent.until;
+    if (landed) shared++;
+    // The same content under another name here is a rename: that copy stays on My Cloud.
+    if (!landed || here?.sha256 || contentHere.has(sent.sha256)) settled.push({ path });
+    else if (!here && !underKept(path) && !unreadHere) deletes.push({ path, baseSha256: sent.sha256, size: there.size });
+  }
+  const ask = deletes.length > 0 && (pc.size === 0 || (deletes.length >= ASK_DELETES_AT && deletes.length >= ASK_DELETES_SHARE * shared));
+  return { uploads, records, deletes, forgets, settled, ask };
 }
 
 /** Uploads as requests, in the order given: small files share one while `room` (bytes My Cloud has free for them) lasts. */

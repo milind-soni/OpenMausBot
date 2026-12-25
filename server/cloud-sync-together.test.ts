@@ -218,6 +218,7 @@ async function cloud({ older = false, freeBytes = 9 * GB, eachFile = () => {} }:
     },
     remove(path: string) { rmSync(join(local, ...path.split("/"))); },
     intercept(next: Send) { send = next; },
+    async unshare() { await service.stopSharing(service.state().shared[0]!.id); await service.pass(); },
     async pass() {
       calls.length = 0;
       await (service.state().shared.length ? service.pass() : service.share(local));
@@ -323,6 +324,63 @@ it("an answer lost after the files landed sends nothing twice", async () => {
   c.intercept(fetch);
   expect(await c.pass()).toMatchObject({ status: "synced", done: 10 });
   expect(counted(c.calls)).toEqual({ "GET files": 1, "GET sync": 1 });
+});
+
+it.each([
+  { way: "together", older: false, gone: ["a.md", "empty.md"], changed: ["changed.md", "changed just before.md"] },
+  { way: "alone", older: true, gone: ["a.md"], changed: ["changed.md"] },
+])("after a lost answer, files deleted here go to My Cloud's trash, but not one a bot changed (sent $way)", async ({ older, gone, changed }) => {
+  const c = await cloud({ older });
+  c.write("stays.md", "stays");
+  await c.pass();
+  for (const name of [...gone, ...changed]) c.write(name, name === "empty.md" ? "" : `mine ${name}`);
+  c.intercept(async (url, init) => {
+    const response = await fetch(url, init);
+    if (isTogether(url) || url.endsWith("/commit")) throw new TypeError("fetch failed");
+    return response;
+  });
+  expect(await c.pass()).toMatchObject({ phase: "offline" });
+  expect(readdirSync(c.folder.cloudPath).sort()).toEqual(["stays.md", ...gone, ...changed].sort());
+  for (const name of [...gone, ...changed]) c.remove(name);
+  const change = (name: string) => { rmSync(join(c.folder.cloudPath, name)); writeFileSync(join(c.folder.cloudPath, name), "a bot's edit"); };
+  change("changed.md");
+  c.intercept((url, init) => {
+    if (url.endsWith("/ops") && String(init.body).includes("changed just before.md")) change("changed just before.md");
+    return fetch(url, init);
+  });
+  expect(await c.pass()).toMatchObject({ status: "synced", files: 1, pendingDeletes: 0 });
+  expect(await c.pass()).toMatchObject({ status: "synced" });
+  expect(readdirSync(c.folder.cloudPath).sort()).toEqual(["stays.md", ...changed].sort());
+  const trash = await (await fetch(`${c.origin}/api/sync/trash`)).json() as { entries: Array<{ path: string }> };
+  expect(trash.entries.map((entry) => entry.path).sort()).toEqual(gone);
+});
+
+it("a bot's later file with the same name and content stays when the request never arrived, and so does one in a folder shared again", async () => {
+  const c = await cloud();
+  c.write("stays.md", "stays");
+  await c.pass();
+  c.write("a.md", "same");
+  c.intercept((url, init) => { if (isTogether(url)) throw new TypeError("fetch failed"); return fetch(url, init); });
+  expect(await c.pass()).toMatchObject({ phase: "offline" });
+  c.remove("a.md");
+  const byBot = join(c.folder.cloudPath, "a.md"), tomorrow = Date.now() / 1000 + 86_400;
+  writeFileSync(byBot, "same");
+  utimesSync(byBot, tomorrow, tomorrow);
+  c.intercept(fetch);
+  expect(await c.pass()).toMatchObject({ status: "synced" });
+  expect(readFileSync(byBot, "utf8")).toBe("same");
+
+  c.write("b.md", "b");
+  c.intercept(async (url, init) => { const response = await fetch(url, init); if (isTogether(url)) throw new TypeError("fetch failed"); return response; });
+  expect(await c.pass()).toMatchObject({ phase: "offline" });
+  c.intercept(fetch);
+  await c.unshare();
+  c.remove("b.md");
+  await c.pass();
+  const { folders: [again] } = await (await fetch(`${c.origin}/api/sync`)).json() as { folders: SyncFolder[] };
+  writeFileSync(join(again!.cloudPath, "b.md"), "b");
+  expect(await c.pass()).toMatchObject({ status: "synced" });
+  expect(read(again!, "b.md")).toBe("b");
 });
 
 it("an answer that breaks off while it is read stops neither the folder's other files nor its deletes", async () => {

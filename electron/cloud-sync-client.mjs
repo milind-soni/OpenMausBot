@@ -26,6 +26,11 @@ function readWhole(file, size) {
   try { return readPart(fd, 0, size); } finally { closeSync(fd); }
 }
 
+// Room for a request's own time limit and its retries, on top of the time a file's content takes.
+const LANDS_WITHIN_MS = 5 * 60_000;
+// A file's modified time can be a clock tick (4 ms on Linux, 16 ms on Windows) behind the time it was written.
+const CLOCK_TICK_MS = 100;
+
 export class SyncAuthError extends Error {}
 export class SyncHttpError extends Error {
   constructor(status, body) {
@@ -37,6 +42,8 @@ export class SyncHttpError extends Error {
 
 /** `power`: My Cloud's power gate (cloud-power.mjs); while it says asleep no call is made. */
 export function createSyncClient({ origin, fetch: fetchImpl, power = null, chunkBytes = CHUNK_BYTES, minChunkBytes = MIN_CHUNK_BYTES }) {
+  /** How far My Cloud's clock is ahead of this computer's, by the Date of its last answer; null before one. */
+  let ahead = null;
   let chunk = chunkBytes;
   /** Bytes My Cloud last said it has free for small files sent together; 0 when it can't take them that way. */
   let room = 0;
@@ -48,6 +55,8 @@ export function createSyncClient({ origin, fetch: fetchImpl, power = null, chunk
       headers: { origin, ...BACKGROUND_HEADERS, ...(body !== undefined ? { "content-type": "application/json" } : raw ? { "content-type": "application/octet-stream" } : {}), ...headers },
       ...(body !== undefined ? { body: JSON.stringify(body) } : raw ? { body: raw } : {}),
     });
+    const date = Date.parse(response.headers.get("date") ?? "");
+    if (Number.isFinite(date)) ahead = date - Date.now();
     if (asleepAnswer(response)) {
       await response.body?.cancel().catch(() => {});
       power?.hold();
@@ -78,6 +87,13 @@ export function createSyncClient({ origin, fetch: fetchImpl, power = null, chunk
       room = summary?.together === true ? Math.max(0, summary.disk.freeBytes - summary.disk.reserveBytes) : 0;
       return summary;
     },
+    /** From when until when, by My Cloud's clock, a file sent now can be written there; null before My Cloud said its time.
+     * Date has whole seconds, so the time worked out from it is never later than now. */
+    sendingWindow(size) {
+      if (ahead === null) return null;
+      const now = Date.now() + ahead;
+      return { since: now - CLOCK_TICK_MS, until: now + LANDS_WITHIN_MS + size / SLOWEST };
+    },
     roomTogether: () => room,
     register: (input) => json("POST", "/api/sync/folders", { body: input }).then((result) => result.folder),
     unregister: (folderId, keepCloudCopy) => json("DELETE", `/api/sync/folders/${id(folderId)}?keepCloudCopy=${keepCloudCopy ? 1 : 0}`),
@@ -98,7 +114,8 @@ export function createSyncClient({ origin, fetch: fetchImpl, power = null, chunk
       await pipeline(Readable.fromWeb(response.body), createWriteStream(temporary, { flags: "w", mode: 0o600 }));
       return { sha256: response.headers.get("x-omb-sha256") };
     },
-    async upload({ folderId, path, file, size, sha256, baseSha256 }) {
+    /** `sending` is called once My Cloud has taken the file on, before anything that can make it land. */
+    async upload({ folderId, path, file, size, sha256, baseSha256, sending = () => {} }) {
       let begun;
       try {
         begun = await json("POST", `/api/sync/folders/${id(folderId)}/uploads`, { body: { path, size, sha256, baseSha256 } });
@@ -107,6 +124,7 @@ export function createSyncClient({ origin, fetch: fetchImpl, power = null, chunk
         if (answer.full) return answer;
         throw error;
       }
+      sending();
       let received = begun.received;
       const fd = openSync(file, "r");
       try {

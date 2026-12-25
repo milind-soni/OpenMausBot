@@ -77,3 +77,48 @@ test("uploads as requests: small files share one up to its bounds, in order; lar
   assert.deepEqual(shape(many, 0), many.map(() => [false, 1]));
   assert.deepEqual(groupUploads(many, 1e9).flatMap((group) => group.uploads), many);
 });
+
+const sent = (sha256) => ({ sha256, since: 100, until: 200 });
+const on = (sha256, mtimeMs = 150) => ({ sha256, size: 1, mtimeMs });
+const unanswered = ({ base = {}, pc = { "here.txt": f("h") }, cloud, sending, keptDirs }) => {
+  const plan = planShare({ base: map(base), pc: map(pc), cloud: map(cloud), sending: map(sending), keptDirs });
+  return { deletes: plan.deletes.map(({ path, baseSha256 }) => [path, baseSha256]), settled: plan.settled.map(({ path }) => path) };
+};
+
+test("a file sent without an answer and gone here: removed only while My Cloud has exactly what was sent, from when it was sent", () => {
+  const gone = (there) => unanswered({ cloud: there ? { "a.txt": there } : {}, sending: { "a.txt": sent("a") } });
+  for (const at of [100, 150, 200]) assert.deepEqual(gone(on("a", at)), { deletes: [["a.txt", "a"]], settled: [] });
+  assert.deepEqual(gone(on("bot")), { deletes: [], settled: ["a.txt"] }, "a bot changed it");
+  assert.deepEqual(gone(null), { deletes: [], settled: ["a.txt"] }, "it never landed, or is gone there too");
+  assert.deepEqual(gone(on("a", 99)), { deletes: [], settled: ["a.txt"] }, "a bot wrote the same content before it was sent");
+  assert.deepEqual(gone(on("a", 201)), { deletes: [], settled: ["a.txt"] }, "a bot wrote the same content once it was no longer being sent");
+});
+
+test("a file sent without an answer that is here, kept, being written or renamed never reads as gone", () => {
+  const cloud = { "a.txt": on("a") }, sending = { "a.txt": sent("a") };
+  const waits = { deletes: [], settled: [] }, settled = { deletes: [], settled: ["a.txt"] };
+  assert.deepEqual(unanswered({ pc: { "a.txt": f("a") }, cloud, sending }), settled, "here: recorded by its answer or this listing");
+  assert.deepEqual(unanswered({ pc: { "a.txt": f("edited") }, cloud, sending }), settled, "edited here: sent again");
+  assert.deepEqual(unanswered({ pc: { "a.txt": { unsettled: true } }, cloud, sending }), waits, "being written, or unreadable");
+  assert.deepEqual(unanswered({ pc: { "a.txt": { kept: true } }, cloud, sending }), waits, "a link");
+  assert.deepEqual(unanswered({ cloud: { "linked/a.txt": on("a") }, sending: { "linked/a.txt": sent("a") }, keptDirs: ["linked"] }), waits, "under a linked folder");
+  assert.deepEqual(unanswered({ pc: { "renamed.txt": f("a") }, cloud, sending }), settled, "renamed");
+  assert.deepEqual(unanswered({ pc: { "other.txt": { unsettled: true } }, cloud, sending }), waits, "a file not read yet may be the renamed one");
+  assert.deepEqual(unanswered({ base: { "a.txt": f("older") }, pc: { "a.txt": f("a") }, cloud, sending }), settled, "a recorded file goes by its record");
+  assert.deepEqual(unanswered({ base: { "a.txt": f("older") }, cloud, sending }), { deletes: [["a.txt", "a"]], settled: ["a.txt"] }, "and is deleted once");
+});
+
+test("files sent without an answer count towards asking exactly as recorded ones do", () => {
+  const all = Array.from({ length: 60 }, (_, n) => `f${n}.txt`);
+  const cloud = new Map(all.map((path) => [path, on(path)]));
+  const known = (paths) => new Map(paths.map((path) => [path, on(path)]));
+  const asks = (gone, unansweredCount) => planShare({ cloud, pc: known(all.slice(gone)), base: known(all.slice(unansweredCount)), sending: new Map(all.slice(0, unansweredCount).map((path) => [path, sent(path)])) });
+  for (const gone of [1, ASK_DELETES_AT - 1, ASK_DELETES_AT, 12, 30, 60]) {
+    const recorded = asks(gone, 0);
+    for (const count of [1, 6, 20, 60]) {
+      const plan = asks(gone, count);
+      assert.deepEqual([plan.ask, plan.deletes.map(({ path }) => path).sort()], [recorded.ask, recorded.deletes.map(({ path }) => path).sort()], `${gone} gone, ${count} without an answer`);
+    }
+  }
+  assert.deepEqual([asks(11, 60).ask, asks(12, 60).ask, asks(60, 60).ask], [false, true, true]);
+});

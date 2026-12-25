@@ -73,6 +73,38 @@ test("an upload answers a full Cloud and a lost race plainly", async (t) => {
   assert.deepEqual(await raced.upload({ folderId: "f", path: "a", file, size: 1, sha256: "s", baseSha256: null }), { conflict: true, current: { sha256: "other" } });
 });
 
+test("when a file sent now can be written, by My Cloud's clock: from the time of its last answer, longer for a large file, unknown before one", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  let date;
+  const client = createSyncClient({ origin: ORIGIN, fetch: async () => reply(200, { folders: [] }, date ? { date } : {}) });
+  assert.equal(client.sendingWindow(1), null);
+  await client.summary();
+  assert.equal(client.sendingWindow(1), null);
+  date = "Fri, 25 Dec 2026 10:00:00 GMT";
+  await client.summary();
+  t.mock.timers.tick(1_500);
+  const { since, until } = client.sendingWindow(0);
+  const elapsed = since - Date.parse(date);
+  assert.ok(elapsed > 1_000 && elapsed < 1_500, `${elapsed}`);
+  assert.ok(until - since > 60_000);
+  assert.equal(client.sendingWindow(32 * 60_000).until - until, 60_000);
+});
+
+test("says a file is being sent once My Cloud has taken it on and before anything that lands it, and never for one it has no room for", async (t) => {
+  const file = join(dir(t), "a.bin");
+  writeFileSync(file, "x");
+  const seen = [];
+  const answering = (begun) => createSyncClient({ origin: ORIGIN, fetch: async (url, init) => {
+    seen.push(`${init.method} ${new URL(url).pathname.split("/").at(-1)}`);
+    return url.endsWith("/uploads") ? begun : reply(200, { received: 1 });
+  } });
+  const upload = { folderId: "f", path: "a", file, size: 1, sha256: "s", baseSha256: null, sending: () => seen.push("sending") };
+  await answering(reply(200, { uploadId: "u", received: 0 })).upload(upload);
+  assert.deepEqual(seen.splice(0), ["POST uploads", "sending", "PUT u", "POST commit"]);
+  await answering(reply(507, { neededBytes: 9, freeBytes: 1 })).upload(upload);
+  assert.deepEqual(seen, ["POST uploads"]);
+});
+
 test("a download resumes a partial file with a range", async (t) => {
   const temporary = join(dir(t), ".a.txt.omb-sync-1a2b3c4d");
   writeFileSync(temporary, "hello ");

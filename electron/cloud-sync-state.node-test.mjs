@@ -88,3 +88,65 @@ test("an error among many rows keeps what was there, and leaves the file unlocke
   state.recordBase("f1", [row(6)]);
   assert.deepEqual([...state.base("f1").keys()].sort(), [row(1).path, row(5).path, row(6).path]);
 });
+
+const onItsWay = (path) => ({ path, sha256: `sent-${path}`, since: 10.5, until: 20 });
+
+test("files on their way are one commit, stay across a reopen, and go with their record, their folder or a reset", (t) => {
+  const { file, state } = openTemporary(t);
+  const paths = () => [...state.sending("f1").keys()].sort();
+  const before = commitCount(file);
+  state.noteSending("f1", ["a", "b", "c", "d", "e"].map(onItsWay));
+  state.noteSending("f1", []);
+  assert.equal(commitCount(file) - before, 1);
+  state.noteSending("f2", [onItsWay("a")]);
+  const reopened = openSyncState(file);
+  assert.deepEqual(reopened.sending("f1").get("a"), { sha256: "sent-a", since: 10.5, until: 20 });
+  reopened.close();
+
+  const settling = commitCount(file);
+  state.recordBase("f1", [{ ...row(1), path: "a" }], [{ path: "b" }], [{ path: "c" }]);
+  assert.equal(commitCount(file) - settling, 1);
+  assert.deepEqual(paths(), ["d", "e"]);
+  assert.deepEqual([...state.base("f1").keys()], ["a"], "settled is not recorded");
+  state.recordBase("f1", [], [], [{ path: "a" }]);
+  assert.deepEqual([...state.base("f1").keys()], ["a"], "settling leaves a record alone");
+  state.setBase("f1", "d", row(2));
+  assert.deepEqual(paths(), ["e"]);
+  state.dropBase("f1", "e");
+  assert.deepEqual(paths(), []);
+
+  state.noteSending("f1", [onItsWay("a")]);
+  state.dropFolder("f1");
+  assert.deepEqual([state.sending("f1").size, state.sending("f2").size], [0, 1]);
+  state.reset();
+  assert.equal(state.sending("f2").size, 0);
+});
+
+/** Every table the previous version made and every statement it ran on them. */
+const PREVIOUS_TABLES = `CREATE TABLE IF NOT EXISTS base(folder TEXT NOT NULL, path TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, mtime REAL NOT NULL, PRIMARY KEY(folder, path));
+    CREATE TABLE IF NOT EXISTS places(folder TEXT PRIMARY KEY, local TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS failures(folder TEXT NOT NULL, path TEXT NOT NULL, count INTEGER NOT NULL, error TEXT NOT NULL, PRIMARY KEY(folder, path));
+    CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);`;
+
+test("the previous version's file opens as it was, that version works on it afterwards, and this one after it", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "omb-sync-state-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "state.db");
+  const previous = (work) => { const db = new DatabaseSync(file); db.exec(PREVIOUS_TABLES); const result = work(db); db.close(); return result; };
+  const tables = (db) => db.prepare("SELECT name, sql FROM sqlite_master WHERE name <> 'sending' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(({ name, sql }) => [name, sql]);
+  const original = previous((db) => { db.prepare("INSERT INTO base VALUES (?, ?, ?, ?, ?)").run("f1", "old.txt", "s", 3, 1.5); return tables(db); });
+
+  let state = openSyncState(file);
+  assert.deepEqual(state.base("f1"), new Map([["old.txt", { sha256: "s", size: 3, mtimeMs: 1.5 }]]));
+  state.noteSending("f1", [onItsWay("a"), onItsWay("b")]);
+  state.close();
+  assert.deepEqual(previous((db) => {
+    db.prepare("INSERT OR REPLACE INTO base VALUES (?, ?, ?, ?, ?)").run("f1", "a", "sent-a", 1, 2);
+    db.prepare("DELETE FROM base WHERE folder = ? AND path = ?").run("f1", "old.txt");
+    return tables(db);
+  }), original);
+  state = openSyncState(file);
+  assert.deepEqual([...state.base("f1").keys()], ["a"]);
+  assert.deepEqual([...state.sending("f1").keys()], ["a", "b"]);
+  state.close();
+});
