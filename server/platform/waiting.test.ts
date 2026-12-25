@@ -358,14 +358,14 @@ it("wakes only the pages that follow an ended answer, also where another bot gav
   for (const waiting of [...pages, bob, cy, ...others]) expect(await waiting.quiet()).toBe("quiet");
 
   // The turn is over, and its thread is busy for a moment longer.
-  f.host.messageEnded("stock", "message-3");
+  void f.host.messageEnded("stock", "message-3");
   for (const waiting of pages) expect(await waiting.quiet()).toBe("quiet");
   f.finish("stock");
   for (const waiting of pages) expect(await waiting.next).toEqual(["completed"]);
   for (const waiting of [bob, cy, ...others]) expect(await waiting.quiet()).toBe("quiet");
 
   f.finish();
-  f.host.messageEnded("bot", "message-2");
+  void f.host.messageEnded("bot", "message-2");
   expect(await bob.next).toEqual(["completed"]);
   await f.client.revokeSession(cy.id);
   expect(await cy.next).toBe("unauthorized");
