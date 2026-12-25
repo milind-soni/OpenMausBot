@@ -10,7 +10,7 @@ import { AskToChat } from "./bot-access/AskToChat";
  * bot they can only view. */
 export function NewConversationInstead({ bot, room = false, onNew }: { bot?: Pick<Bot, "id" | "name" | "yourAccess" | "createdBy" | "reportsTo" | "defaultBot">; room?: boolean; onNew: () => void }) {
   const shell = useTeamShell() && !room;
-  const box = shell ? "mx-4 rounded-[22px] bg-raised py-2 ps-4 pe-2 min-h-11" : "mx-5 rounded-2xl border border-hairline/60 bg-raised px-4 py-3";
+  const box = shell ? "mx-4 min-h-11 rounded-[22px] bg-raised py-1 ps-4 pe-1" : "mx-5 rounded-2xl border border-hairline/60 bg-raised px-4 py-3";
   if (bot?.yourAccess === "view") {
     return (
       <div className={cn("pointer-events-auto mb-4 flex flex-wrap items-center gap-3", box)} data-testid="view-only-composer">

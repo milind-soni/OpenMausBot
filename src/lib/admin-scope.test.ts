@@ -35,6 +35,17 @@ it("asks for the connected apps once, and answers a refused session's later read
   expect(api).toHaveBeenCalledTimes(1);
 });
 
+it("never asks for a team's member, and does for an admin", async () => {
+  const { unlessRefused } = await import("./admin-scope");
+  const { setTeamPeople } = await import("@/state/team-people");
+  const request = vi.fn(async () => "answer");
+  setTeamPeople({ people: [], me: null, admin: false, needsYou: [] });
+  expect(await unlessRefused("/api/instances", request, null)).toBeNull();
+  expect(request).not.toHaveBeenCalled();
+  setTeamPeople({ people: [], me: null, admin: true, needsYou: [] });
+  expect(await unlessRefused("/api/instances", request, null)).toBe("answer");
+});
+
 it("answers a refused route's later reads without asking, and leaves other routes alone", async () => {
   const { unlessRefused } = await import("./admin-scope");
   const request = vi.fn().mockRejectedValue(refusal());

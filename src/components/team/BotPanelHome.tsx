@@ -129,7 +129,7 @@ export function BotPanelHome({ onOpen, ...context }: BotPageContext & { onOpen: 
   return (
     <>
       <Hero {...context} />
-      {reach.level === "view" && <div className="mt-4 flex flex-wrap items-center justify-center gap-2 px-2 [&_button]:flex [&_button]:h-9 [&_button]:items-center [&_button]:bg-control [&_button]:px-4 [&_button]:text-[15px] [&_button]:font-normal [&_button]:text-ink"><AskToChat bot={bot} /></div>}
+      {reach.level === "view" && <div className="mt-4 flex flex-wrap items-center justify-center gap-2 px-2"><AskToChat bot={bot} /></div>}
       <div className="mt-6 flex flex-col gap-6">
         {homeRows(reach).map((group) => (
           <div key={group[0]} className="flex flex-col empty:hidden">
