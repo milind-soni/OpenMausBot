@@ -1051,7 +1051,7 @@ export class RoutineManager {
       for (const { id, hold } of checks) this.runChecks(id, hold).catch((error) => console.error(`routines: the checks of ${id} failed`, error));
 
       // Oldest first, by id: a rollback across awaits can replace the run objects, and the array with them.
-      this.behindBusy.clear(); let indexed: RoutineRun[] | null = null, byId = new Map<string, RoutineRun>();
+      this.behindBusy.passBegins(); let indexed: RoutineRun[] | null = null, byId = new Map<string, RoutineRun>();
       for (const id of this.runs.map((run) => run.id)) {
         if (this.closing) return; openSaves();
         if (indexed !== this.runs) [indexed, byId] = [this.runs, new Map(this.runs.map((run) => [run.id, run]))];
@@ -1160,7 +1160,7 @@ export class RoutineManager {
         }
       }
     } finally {
-      closeSaves(); this.ticking = false; this.passedAt = this.now();
+      closeSaves(); this.ticking = false; this.passedAt = this.now(); this.behindBusy.passEnds();
     }
   }
 

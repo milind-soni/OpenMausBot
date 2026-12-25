@@ -4,6 +4,8 @@
 export class BehindBusy {
   private readonly runs = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private passing = false;
+  private lookOwed = false;
   private readonly freed: (waiting: ReadonlySet<string>) => boolean;
   private readonly wake: () => void;
 
@@ -15,11 +17,23 @@ export class BehindBusy {
 
   add(runId: string): void { this.runs.add(runId); }
 
-  /** A pass begins: it adds again what still waits. */
-  clear(): void { this.runs.clear(); }
+  /** A pass begins to go through the runs: it adds again what still waits. */
+  passBegins(): void {
+    this.runs.clear();
+    this.passing = true;
+  }
+
+  /** The pass is over. A change that came while it was starting another run gets its look now. */
+  passEnds(): void {
+    this.passing = false;
+    if (!this.lookOwed) return;
+    this.lookOwed = false;
+    this.look();
+  }
 
   /** Call when a bot changed. Changes made together get one look, after the work that made them has settled. */
   look(): void {
+    if (this.passing) { this.lookOwed = true; return; }
     if (this.runs.size === 0 || this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = null;

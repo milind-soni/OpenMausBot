@@ -79,6 +79,31 @@ describe("a run waiting behind a busy bot", () => {
     expect(started).toHaveLength(1);
   });
 
+  it("starts a run whose bot frees while a pass is still starting another run, with no later change", async () => {
+    bots.scout = "busy";
+    event("one");
+    await settle();
+    let dispatched = () => {};
+    options.startTurn = async (_botId, threadId) => {
+      started.push(threadId);
+      if (started.length === 1) await new Promise<void>((resolve) => { dispatched = resolve; });
+    };
+    manager.close();
+    boot();
+    await settle();
+    event("two", "writer");
+    await settle();
+    expect(started).toHaveLength(1);
+    bots.scout = "ready";
+    manager.botChanged();
+    await vi.advanceTimersByTimeAsync(5);
+    expect(started).toHaveLength(1);
+    dispatched();
+    await settle();
+    await settle();
+    expect(started).toHaveLength(2);
+  });
+
   it("does nothing on a change while no run waits", async () => {
     const before = passes.mock.calls.length, timers = vi.getTimerCount();
     for (let change = 0; change < 200; change++) manager.botChanged();
