@@ -17,7 +17,7 @@ export const WHOLE_KEPT_THREADS = 200;
 
 /** A change to some threads of a bot, or to none, is sent as the bot with those threads alone (`tasksPartial`) to streams
  * that asked for it. Any other stream gets the whole bot. */
-export function createBotFrames<Bot extends { id: string; tasks?: ReadonlyArray<{ threadId: string }> }>(deps: BotFramesDeps<Bot>) {
+export function createBotFrames<Bot extends { id: string; tasks?: ReadonlyArray<{ threadId: string; routineRunId?: string | undefined }> }>(deps: BotFramesDeps<Bot>) {
   let wholeSkippedAt = 0;
   /** The main thread each bot was last announced with: clients see it under a title of its own, so a move changes two threads. */
   const mainThreads = new Map<string, string | undefined>();
@@ -36,7 +36,11 @@ export function createBotFrames<Bot extends { id: string; tasks?: ReadonlyArray<
     send(bot: Bot, changed?: string | readonly string[], extra: object = {}): void {
       const threadIds = typeof changed === "string" ? [changed] : changed;
       const known = threadIds?.length ? new Set(bot.tasks?.map((task) => task.threadId)) : null;
-      if (!threadIds || !bot.tasks || threadIds.some((id) => !known!.has(id))) {
+      // The app's whole frames leave out finished automation runs, its partial ones never do: for a change to thousands
+      // of runs the whole frame is the small one.
+      const wholeIsSmaller = threadIds && bot.tasks && threadIds.length > WHOLE_KEPT_THREADS
+        && threadIds.length > bot.tasks.filter((task) => !task.routineRunId).length;
+      if (!threadIds || !bot.tasks || wholeIsSmaller || threadIds.some((id) => !known!.has(id))) {
         const wired = deps.wire(bot);
         mainThreads.set(bot.id, wired.mainThreadId);
         deps.broadcast({ kind: "bot", bot: { ...wired, ...extra } });

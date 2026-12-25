@@ -1,9 +1,13 @@
 // Real server: the same changes watched by the app of today, by an app released before this one, and by an app that asks
 // for whole bots. All three must show the bot the server holds.
+import { randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
 import { orderedThreadList } from "../packages/phone-protocol/src/thread-list.ts";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
+import { launchRestartableServer } from "./testing/restartable-server.ts";
 import { openSse } from "./testing/sse.ts";
 
 /** Loaded by path: the server's TypeScript settings do not read the app's. */
@@ -16,17 +20,19 @@ function releasedWholeFrame(known: any, bot: any) {
   return { ...bot, tasks: [...tasks, ...changed.values()] };
 }
 
+const apiOf = (url: string) => async (method: string, path: string, body?: unknown) => {
+  const response = await fetch(`${url}${path}`, { method, headers: { origin: url, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const result = await response.json() as any;
+  expect(response.ok, `${method} ${path}: ${JSON.stringify(result)}`).toBe(true);
+  return result;
+};
+
 it("sends only the conversations a change touched, and every app ends with the bot the server holds", async () => {
   const { initialState, reducer } = await import(APP_STORE);
   const fixture = await launchVerificationServer({ ...process.env });
   const { url } = fixture.info;
   const control = (args: string[]) => runControlOmb([...args, "--url", url]) as Promise<any>;
-  const api = async (method: string, path: string, body?: unknown) => {
-    const response = await fetch(`${url}${path}`, { method, headers: { origin: url, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-    const result = await response.json() as any;
-    expect(response.ok, `${method} ${path}: ${JSON.stringify(result)}`).toBe(true);
-    return result;
-  };
+  const api = apiOf(url);
   const { bot } = await control(["new-bot", "--name", "Maus"]);
   const at = `/api/bots/${bot.id}`;
   const held = async () => ((await api("GET", "/api/bots?messages=0")).bots as any[]).find((one) => one.id === bot.id);
@@ -132,5 +138,49 @@ it("sends only the conversations a change touched, and every app ends with the b
   } finally {
     for (const stream of [partial, whole, every]) stream.close();
     await fixture.close();
+  }
+}, 120_000);
+
+it("sends a change to thousands of finished runs without them to an app that leaves them out of its lists", async () => {
+  const { initialState, reducer } = await import(APP_STORE);
+  const RUNS = 3_000, server = await launchRestartableServer(), { url } = server, api = apiOf(url);
+  const streams: Array<Awaited<ReturnType<typeof openSse>>> = [];
+  try {
+    const { id } = (await api("POST", "/api/bots", { name: "Maus" })).bot;
+    for (const title of ["First", "Second", "Third"]) await api("POST", `/api/bots/${id}/tasks`, { title, select: false });
+    await server.stop();
+    const file = join(server.dataDir, "bots.json"), bots = JSON.parse(readFileSync(file, "utf8")), saved = bots.find((bot: any) => bot.id === id);
+    const run = saved.tasks[0], ordinary = saved.tasks.length;
+    for (let n = 0; n < RUNS; n++) saved.tasks.push({ ...run, id: randomUUID(), threadId: randomUUID(), title: `Morning check ${n}`, routineRunId: randomUUID() });
+    for (const task of saved.tasks) task.modelSelection = { ...saved.modelSelection, model: "claude-haiku-4-5" };
+    writeFileSync(file, JSON.stringify(bots));
+    await server.start();
+
+    const listed = async (query: string) => ((await api("GET", `/api/bots?messages=0${query}`)).bots as any[]).find((bot) => bot.id === id);
+    /** What each client asks for: today's app, one released before lists left finished runs out, and one that takes whole bots. */
+    const clients = [["?frames=thread&runs=active&replay=merged", "&runs=active"], ["?frames=thread", ""], ["", ""]] as const;
+    const known: any[] = [];
+    for (const [events, list] of clients) {
+      streams.push(await openSse(`${url}/api/events${events}`, { origin: url }));
+      known.push(await listed(list));
+    }
+    expect(known.map((bot) => bot.tasks.length)).toEqual([ordinary, ordinary + RUNS, ordinary + RUNS]);
+    expect(await api("POST", `/api/bots/${id}/threads/follow-model`, {})).toMatchObject({ switched: ordinary + RUNS });
+    await api("PATCH", `/api/bots/${id}`, { description: "After" });
+
+    for (const [index, [events, list]] of clients.entries()) {
+      await streams[index]!.until((frame) => frame.kind === "bot" && frame.bot.description === "After");
+      const frames = streams[index]!.frames.filter((frame) => frame.kind === "bot" && frame.bot.id === id);
+      const shown = frames.reduce((state, frame) => reducer(state, { type: "botPatched", bot: frame.bot, ...(frame.tasksPartial ? { tasksPartial: true } : {}) }),
+        { ...initialState, bots: [{ ...known[index], messages: [] }], selectedId: "other" }).bots[0];
+      const now = await listed(list);
+      expect(now.tasks.every((task: any) => task.followsBotModel)).toBe(true);
+      expect(shown.tasks, events || "whole bots").toEqual(now.tasks);
+      expect(shown.threadCounts).toEqual(now.threadCounts);
+      if (index === 0) expect(JSON.stringify(frames).length, "a few conversations, not thousands").toBeLessThan(20_000);
+    }
+  } finally {
+    for (const stream of streams) stream.close();
+    await server.close();
   }
 }, 120_000);

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { createBotFrames, WHOLE_KEPT_THREADS } from "./bot-frames.ts";
 
-interface Bot { id: string; mainThreadId?: string; tasks?: Array<{ threadId: string; title: string }> }
+interface Bot { id: string; mainThreadId?: string; tasks?: Array<{ threadId: string; title: string; routineRunId?: string }> }
 
 function rig(wholeListeners: boolean) {
   /** One entry per number the stream hands out. `whole`: absent when every stream gets `payload`. */
@@ -63,6 +63,23 @@ describe("bot frames", () => {
     const { frames, sent } = rig(false);
     frames.send(bot, ["t1", "gone"]);
     expect(sent).toEqual([{ payload: { kind: "bot", bot: { id: "b1", name: "Maus", tasks: bot.tasks } } }]);
+  });
+
+  it("sends the whole bot when a change names more automation runs than the bot has ordinary conversations", () => {
+    const { frames, sent } = rig(false);
+    /** Whether a change to the newest `changed` runs goes out as those alone. */
+    const partial = (ordinary: number, runs: number, changed: number) => {
+      const tasks = [...Array.from({ length: ordinary }, (_, n) => ({ threadId: `t${n}`, title: "Talk" })),
+        ...Array.from({ length: runs }, (_, n) => ({ threadId: `r${n}`, title: "Check", routineRunId: `run${n}` }))];
+      frames.send({ id: "b1", tasks }, tasks.slice(-changed).map((task) => task.threadId));
+      const { payload } = sent.at(-1)!;
+      expect((payload.bot as Bot).tasks).toHaveLength(payload.tasksPartial ? changed : tasks.length);
+      return payload.tasksPartial === true;
+    };
+    expect(partial(3, 3_000, 3_000)).toBe(false);
+    expect(partial(3, 3_000, WHOLE_KEPT_THREADS + 1)).toBe(false);
+    expect(partial(3, 3_000, WHOLE_KEPT_THREADS), "a change to a few is never worth the whole bot").toBe(true);
+    expect(partial(400, 3_000, 400), "nor one the whole bot would not be smaller for").toBe(true);
   });
 
   it("carries the main thread and the one before it when it moved, since each shows under another title", () => {
