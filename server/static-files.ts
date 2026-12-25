@@ -35,7 +35,7 @@ const PAGES: Record<string, string> = { "/": "/index.html", ...Object.fromEntrie
 const MAX_CACHED_FILE_BYTES = 512 * 1024;
 const MAX_CACHE_TOTAL_BYTES = 4 * 1024 * 1024;
 const MAX_CACHE_ENTRIES = 64;
-/** A first visit asks for about 1.7 MB of gzipped files. */
+/** A first visit asks for about 2.3 MB of gzipped files. */
 const MAX_GZIP_TOTAL_BYTES = 4 * 1024 * 1024;
 const MAX_GZIP_ENTRIES = 256;
 

@@ -122,9 +122,9 @@ describe("serveStatic over a network", () => {
   });
 
   const address = () => ({ host: "127.0.0.1", port: (server.address() as { port: number }).port });
-  const fetchRaw = (path: string, headers: Record<string, string> = REMOTE, to: object = address(), method = "GET") =>
+  const fetchRaw = (path: string, headers: Record<string, string> = REMOTE, to: object = address()) =>
     new Promise<{ status: number; headers: IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
-      request({ ...to, path, headers, method, agent: false }, (res) => {
+      request({ ...to, path, headers, agent: false }, (res) => {
         const chunks: Buffer[] = [];
         res.on("data", (chunk: Buffer) => chunks.push(chunk));
         res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers, body: Buffer.concat(chunks) }));
