@@ -614,7 +614,7 @@ an engine that can limit built-in tools.
 - run: npm install -g openmausbot @anthropic-ai/claude-code
 - run: openmausbot serve --no-pair --data-dir "$RUNNER_TEMP/omb" &
   env: { OMB_ANTHROPIC_API_KEY: "${{ secrets.ANTHROPIC_API_KEY }}" }   # the workspace's Claude key from the start
-- run: openmausbot doctor --wait 2m --url http://127.0.0.1:8799   # the server answers and an engine is ready
+- run: openmausbot doctor --wait 2m --port 8799   # the server answers and an engine is ready
 - run: openmausbot team apply team.yaml
 - run: openmausbot run "Release checker" "Check the deploy at ${{ env.URL }}" --timeout 20m --strict --export ./out
 - uses: actions/upload-artifact@v4
