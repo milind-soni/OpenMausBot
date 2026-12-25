@@ -126,6 +126,19 @@ describe("what waits, at the foot of MausBot's chat", () => {
     expect(things()).toHaveLength(5);
   });
 
+  it("moves nothing for a newer one once three are showing: it joins the count", async () => {
+    const out = (at: number) => ({ kind: "place", id: `p${at}`, at, place: { name: `Place ${at}` }, botIds: ["scout"], threadId: "s" });
+    const shown = () => [...document.querySelectorAll("[data-waiting]")].map((one) => one.textContent);
+    await draw(maus());
+    await act(async () => needs([out(1), out(2), out(3)]));
+    const three = shown();
+    expect(three).toHaveLength(3);
+    await act(async () => needs([out(1), out(2), out(3), out(9)]));
+    expect(shown()).toEqual(three);
+    await press("1 more");
+    expect(shown().slice(1)).toEqual(three);
+  });
+
   it("takes work given to the person, and it is done waiting", async () => {
     sent.board = [WORK];
     await draw(maus());
@@ -142,8 +155,8 @@ describe("what waits, at the foot of MausBot's chat", () => {
     expect(document.querySelector("[data-waiting=work]")!.textContent).toBe("Olive Park gave you this· Due Jan 15Send the pricingOpenAccept");
   });
 
-  it("keeps the cards on screen when a newer one comes", async () => {
-    const asks = (from: number) => [0, 1, 2].map((n) => ({ kind: "question", id: `q${from + n}`, at: from + n, botId: "scout", threadId: `t${from + n}`, text: `Question ${from + n}` }));
+  it("puts a newer one over the cards on screen while there is room", async () => {
+    const asks = (from: number) => [0, 1].map((n) => ({ kind: "question", id: `q${from + n}`, at: from + n, botId: "scout", threadId: `t${from + n}`, text: `Question ${from + n}` }));
     needs(asks(1));
     await draw(maus());
     const before = [...document.querySelectorAll("[data-waiting]")];
