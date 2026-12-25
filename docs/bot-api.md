@@ -225,7 +225,8 @@ server with the same name wins):
 - The reply resumes the asking bot as information from that bot, never as the
   person's approval. If the other bot stops for an approval, only its own owner
   can give it in their app, and the asking bot is told so: at once when the
-  approval comes within the first call, else when it has stood for a minute.
+  approval comes within the first call, else after a minute in which every read
+  found the work waiting on an approval.
 - Rooms, `answers`, `post`, `ownThread`, files and a `consult` with
   `reply: "none"` don't reach another server; the call says why. Work started
   from outside (a webhook or a guest) can't use a teammate on another server.

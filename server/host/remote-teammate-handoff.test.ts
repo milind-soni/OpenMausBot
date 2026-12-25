@@ -212,16 +212,24 @@ describe("remote teammate hand-off: the teammate's turn", () => {
     expect(result.text).toContain("stopped to ask its owner for an approval");
   });
 
-  it("keeps the hand-off while its owner answers an approval, and ends it when the approval stands", async () => {
+  it("keeps the hand-off while its owner answers an approval within a minute", async () => {
     const answered = clock();
     const quick = setup({ send: async () => working(), now: answered.now, wait: answered.wait,
       read: async () => (answered.passed() < 30_000 ? working("needs_approval") : answered.passed() < 100_000 ? working() : reply("Done.")) });
     expect((await run(quick, handed(quick))).text).toContain("Done.");
+  });
 
-    const ignored = clock();
-    const stands = setup({ send: async () => working(), read: async () => working("needs_approval"), now: ignored.now, wait: ignored.wait });
-    expect((await run(stands, handed(stands))).text).toContain("stopped to ask its owner for an approval");
-    expect(ignored.passed()).toBeLessThanOrEqual(66_000);
+  it.each([0, 60, 600])("ends the hand-off one minute after it first finds an approval waiting, %i minutes into the work", async (minutes) => {
+    const time = clock();
+    let seenAt: number | undefined;
+    const read = async () => {
+      if (time.passed() < minutes * 60_000) return working();
+      seenAt ??= time.passed();
+      return working("needs_approval");
+    };
+    const s = setup({ send: async () => working(), read, now: time.now, wait: time.wait });
+    expect((await run(s, handed(s))).text).toContain("stopped to ask its owner for an approval");
+    expect(time.passed() - seenAt!).toBe(60_000);
   });
 
   it("does not wait for a one-way notice", async () => {

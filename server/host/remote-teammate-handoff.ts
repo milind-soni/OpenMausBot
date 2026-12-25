@@ -247,7 +247,8 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
             return { ok: true, text: `${name} (a bot on another server) stopped to ask its owner for an approval, which only that owner can give in their own app. Nothing more comes back from this hand-off.` };
           }
           deps.coordinator().progress(node.threadId);
-          await wait(readPause(), signal);
+          const graceLeft = approvalSince === undefined ? Infinity : approvalSince + APPROVAL_GRACE_MS - now();
+          await wait(Math.min(readPause(), graceLeft), signal);
           continue;
         }
         // The other server no longer has that conversation, and took nothing: the work starts a new one there.
