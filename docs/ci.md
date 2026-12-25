@@ -100,7 +100,7 @@ sets (`laneOf` in `scripts/ci-scope.mjs`):
 | Event | Lane | What runs |
 | --- | --- | --- |
 | `pull_request` | its areas | the table above, with the Linux tests its change reaches (Affected tests below), and Windows jobs only for a change that can break Windows (Windows below) |
-| `push` to main, `merge_group` | main | static (lint and the CI checks), the build, the eight Linux and four Windows shards with the Electron node tests, every test file, the macOS smokes job, the Linux and Windows packaged server smokes, the open-source edition, the renderer smoke and Linux and Windows browser identity; the control plane and the broker deploy when the push changes what they read (below) |
+| `push` to main, `merge_group` | main | static (lint and the CI checks), the build, the eight Linux and four Windows shards with the Electron node tests (every test file on Linux; Windows leaves out the renderer's, the evals' and the mascots'), the macOS smokes job, the Linux and Windows packaged server smokes, the open-source edition, the renderer smoke and Linux and Windows browser identity; the control plane and the broker deploy when the push changes what they read (below) |
 | `schedule` (nightly, 21:17 UTC), `workflow_dispatch` (manual runs, the release branch's CI that `prepare-release.yml` starts, and the release lane) | full | every job on every platform: also the Windows and macOS shards, the Windows packaged server and Windows CUA smokes, Windows and macOS browser identity, the browser driver on all three, the Linux package and the Linux ARM64 installer |
 
 The main lane runs Linux, Windows and one macOS job. The macOS shards, the
