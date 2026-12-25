@@ -136,7 +136,14 @@ it.skipIf(!layer)("adds, tests, stops, reopens and removes a tenant, and shows i
     expect(await north()).toMatchObject({ state: "off", answers: 1 });
     await expect(client.list()).rejects.toMatchObject({ status: 403 });
     expect(await s.ask("POST", "/api/customers/test", admin, { customer: "north", botId: keys.botId, message: "Hi" })).toMatchObject({ status: 409, body: { error: "customer_off" } });
-    expect(await s.change(admin, { action: "resume", customer: "north" })).toMatchObject({ status: 200, body: { keys: [] } });
+    const { bot: later } = (await s.ask("POST", "/api/bots", s.shell, { name: "Later" })).body;
+    await s.ask("POST", `/api/bots/${later.id}/bot-api`, s.shell, { enabled: true });
+    const issued = await s.ask("POST", `/api/bots/${later.id}/bot-api/platform`, s.shell, { action: "enable", tenant: "north" });
+    expect(issued.body).toMatchObject({ paused: true });
+    await expect(createPlatformClient({ endpoint: issued.body.endpoint, token: issued.body.key, tenant: "north" }).list(), "a bot added for a stopped customer").rejects.toMatchObject({ status: 403, code: "paused" });
+    await s.ask("POST", `/api/bots/${later.id}/bot-api/platform`, s.shell, { action: "disable", tenant: "north" });
+    await s.ask("DELETE", `/api/bots/${later.id}`, s.shell);
+    expect(await s.change(admin, { action: "resume", customer: "north" })).toMatchObject({ status: 200, body: { keys: [], failed: [] } });
     expect((await client.list()).runs).toHaveLength(1);
 
     const replaced = await s.change(admin, { action: "keys", customer: "north", botId: keys.botId });
@@ -152,7 +159,7 @@ it.skipIf(!layer)("adds, tests, stops, reopens and removes a tenant, and shows i
     expect(await bots(), "its bot and chats stay").toBe(before);
     expect(await s.change(admin, { action: "resume", customer: "north" })).toMatchObject({ status: 404, body: { error: "no_such_customer" } });
 
-    await expect.poll(() => kept(join(s.dataDir, "admin-activity")).match(/bot-api\.platform\.[a-z]+/g) ?? [], { timeout: hostTimeout(5_000) }).toEqual(["bot-api.platform.enable", "bot-api.platform.enable", "bot-api.platform.test", "bot-api.platform.pause", "bot-api.platform.resume",
+    await expect.poll(() => kept(join(s.dataDir, "admin-activity")).match(/bot-api\.platform\.[a-z]+/g) ?? [], { timeout: hostTimeout(5_000) }).toEqual(["bot-api.platform.enable", "bot-api.platform.enable", "bot-api.platform.test", "bot-api.platform.pause", "bot-api.platform.enable", "bot-api.platform.disable", "bot-api.platform.resume",
       "bot-api.platform.rotate", "bot-api.platform.pause", "bot-api.platform.disable"]);
     const everything = kept(s.dataDir) + JSON.stringify(await s.list(admin));
     for (const issued of [keys, replaced.body.keys[0]]) for (const name of ["key", "workerKey", "monitorKey"]) expect(everything).not.toContain(issued[name]);

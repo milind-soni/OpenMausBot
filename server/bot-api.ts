@@ -275,7 +275,7 @@ export class BotApiManager {
 
   /** `adopt`: the ID of an installation only the journal still holds, which `rotate` gives new credentials. */
   configurePlatform(botId: string, action: "enable" | "rotate" | "disable", mintedBy?: string, tenant?: string,
-    activate?: (credential: NonNullable<StoredBotApi["platform"]>) => void, adopt?: string) {
+    activate?: (credential: NonNullable<StoredBotApi["platform"]>) => void, adopt?: string, paused = false) {
     this.assertWritable();
     const record = this.bots.find(candidate => candidate.botId === botId);
     if (!record || record.actsAsOwner || (action === "rotate" && !record.platform && !adopt)) {
@@ -292,7 +292,7 @@ export class BotApiManager {
     if (tenant && key) record.keyHash = hashBotApiKey(newKey());
     record.platform = key ? { id: previous?.id ?? adopt ?? randomUUID(), keyHash: hashBotApiKey(key), mintedBy, tenant,
       workerHash: workerKey && hashBotApiKey(workerKey), monitorHash: monitorKey && hashBotApiKey(monitorKey),
-      ...(previous?.paused ? { paused: true as const } : {}) } : undefined;
+      ...(previous?.paused || paused ? { paused: true as const } : {}) } : undefined;
     let saved = false;
     try {
       this.save();

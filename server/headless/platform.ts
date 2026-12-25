@@ -18,7 +18,7 @@ import { hostCommand } from "./output.ts";
 import { tryBot, tryLines, type TryResult } from "./platform-try.ts";
 
 type Rec = Record<string, any>;
-type Issued = { id: string; tenant: string; endpoint: string; key: string; workerKey: string; monitorKey: string };
+type Issued = { id: string; tenant: string; endpoint: string; key: string; workerKey: string; monitorKey: string; paused?: true };
 type Keys = { stdout: true; path: "-" } | { stdout: false; path: string; partial: string; fd: number; force: boolean };
 
 const BOT_ID = /^[\w-]{8,128}$/;
@@ -331,7 +331,7 @@ export async function platformVerb(ctx: VerbContext): Promise<VerbOutcome> {
   }
   writeKeys(keys, botId, issued);
   const engine: Awaited<ReturnType<typeof engineOf>> = action === "provision" || action === "install" ? await engineOf(client, botId) : { ready: true };
-  const tried = action === "provision" && ctx.flags["no-test"] !== true ? await sendTest(ctx, client, issued, keys) : undefined;
+  const tried = action === "provision" && ctx.flags["no-test"] !== true && !issued.paused ? await sendTest(ctx, client, issued, keys) : undefined;
   // Only a model the caller named: the server's own default is its business.
   const unlisted = action === "provision" && flag(ctx.flags, "model") && tried?.status !== "completed" ? engine.unlisted : undefined;
   const done = action === "provision" ? `Created ${created} (${botId}) and installed it for tenant ${tenant}.`
@@ -342,6 +342,7 @@ export async function platformVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const human = [done, `Installation ${issued.id} at ${issued.endpoint}`,
     ...(keys.stdout ? [] : [`The keys are in ${keys.path}, which only you can read. They are not shown again.`]),
     ...(unlisted ? [`warning: ${unlisted}`] : []),
+    ...(issued.paused ? [`warning: tenant ${tenant} is paused, so ${botId} is paused too. Turn both on in Settings → Customers.`] : []),
     // A reply shows the engine works, whatever its last check said.
     ...(engine.ready || tried?.status === "completed" ? [] : [`warning: ${botId} runs on ${engine.instanceId}, which is not ready here (${engine.why}). Its platform calls fail until it is: openmausbot engine list${engine.instead ? `. This server's Claude key works for another engine, so use that: openmausbot set-model ${botId} --model ${engine.instead}` : ""}`]),
     ...(tried ? tryLines(tried, { botId, endpoint: issued.endpoint, ...(engine.instanceId ? { instanceId: engine.instanceId } : {}), ...(engine.instead ? { instead: engine.instead } : {}) }) : [])]

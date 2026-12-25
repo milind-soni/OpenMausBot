@@ -67,6 +67,8 @@ export type ChangeCustomerRequest =
 export interface CustomerChanged {
   view: CustomersView;
   keys: PlatformKeys[];
+  /** The bots the change did not reach, each with its reason; the customer's others did change. */
+  failed: { botId: string; error: string }[];
 }
 
 export type CustomerTest = { status: "running" } | { status: "answered"; reply: string }

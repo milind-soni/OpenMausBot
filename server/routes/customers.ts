@@ -46,6 +46,11 @@ class Refused extends Error {
   }
 }
 
+function codeOf(error: unknown): string {
+  if (error instanceof PlatformError) return error.message;
+  return (error instanceof AdminError ? error.code : undefined) ?? "platform_unavailable";
+}
+
 export interface CustomersRouteDeps {
   botApi: Pick<ReturnType<typeof createBotApiHost>, "installation" | "overview" | "sendTest" | "inspectTest">;
   botName(botId: string): string | undefined;
@@ -123,7 +128,7 @@ export function createCustomersRoutes(deps: CustomersRouteDeps): RouteHandler {
     const { client, said } = sdk(ctx);
     try {
       const { bot, installation } = await client.bots.provision({ id: randomUUID(), tenant: customer, name, modelSelection, ...(instructions ? { instructions } : {}) });
-      return { bot: { id: bot.id, name: bot.name }, view: view(ctx), keys: [{ ...installation, botId: bot.id }] };
+      return { bot: { id: bot.id, name: bot.name }, view: view(ctx), keys: [{ ...installation, botId: bot.id }], failed: [] };
     } catch (error) {
       if (error instanceof AdminError && error.leftBehind) throw new Refused(502, "left_behind", { bot: name });
       if (error instanceof TenantLimitError) throw new Refused(error.status, error.code, { limit: error.limit, used: error.used });
@@ -136,6 +141,13 @@ export function createCustomersRoutes(deps: CustomersRouteDeps): RouteHandler {
     const input = changeSchema.parse(await ctx.readBody(ctx.req));
     const bots = botsOf(input.customer);
     const keys: PlatformKeys[] = [];
+    const failed: CustomerChanged["failed"] = [];
+    /** Tries every bot: one that fails must not leave the customer's others unchanged. */
+    async function each(due: typeof bots, apply: (bot: string) => unknown) {
+      for (const { bot } of due) {
+        try { await apply(bot); } catch (error) { failed.push({ botId: bot, error: codeOf(error) }); }
+      }
+    }
     if (input.action === "keys") {
       const bot = bots.find(one => one.bot === input.botId) ?? refuse(404, "no_such_customer");
       if (bot.detached) refuse(409, "server_only");
@@ -147,17 +159,17 @@ export function createCustomersRoutes(deps: CustomersRouteDeps): RouteHandler {
       if (bots.some(one => one.state === "hold")) refuse(409, "recovery_required");
       if (bots.some(one => one.executing)) refuse(409, "reconcile_before_disable");
       const { client } = sdk(ctx);
-      for (const { bot } of bots) await client.bots.disable(bot, input.customer);
+      await each(bots, bot => client.bots.disable(bot, input.customer));
     } else {
       const { action } = input;
       const due = bots.filter(one => action === "pause" ? one.state === "on" : one.state !== "on" && !one.detached);
       if (!due.length) refuse(409, bots.some(one => one.detached) ? "server_only" : "nothing_to_change");
-      for (const { bot } of due) {
+      await each(due, bot => {
         const issued = change(ctx, bot, action === "pause" ? "pause" : "reopen", input.customer);
         if (issued) keys.push(issued);
-      }
+      });
     }
-    return { view: view(ctx), keys };
+    return { view: view(ctx), keys, failed };
   }
 
   async function startTest(ctx: RouteContext) {

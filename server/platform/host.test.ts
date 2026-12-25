@@ -920,6 +920,19 @@ it("keeps a paused tenant paused through new keys, and refuses to pause what it 
   expect(() => f.host.pause("bot", true, "north")).toThrow("missing_journal");
 });
 
+it("starts a bot added for a paused tenant paused, so it does not give access back", async () => {
+  const f = await fixture("north");
+  const add = (bot: string, tenant: string) => { f.manager.enable(bot); return f.host.configure(bot, "enable", "admin", tenant); };
+  expect(add("second", "north")).not.toHaveProperty("paused");
+  f.host.pause("bot", true, "north");
+  expect(add("third", "north"), "one of its bots is still on").not.toHaveProperty("paused");
+  for (const bot of ["second", "third"]) f.host.pause(bot, true, "north");
+  expect(add("fourth", "north")).toMatchObject({ paused: true, key: expect.stringMatching(/^omp_/) });
+  expect(f.manager.platform("fourth")?.paused).toBe(true);
+  for (const bot of ["bot", "second", "third", "fourth"]) f.host.pause(bot, false, "north");
+  expect(add("fifth", "north")).not.toHaveProperty("paused");
+});
+
 it("lists what each installation is doing without making a journal, and reopens one with whatever it needs", async () => {
   const f = await fixture("north");
   const since = Date.now() - 7 * 86_400_000;

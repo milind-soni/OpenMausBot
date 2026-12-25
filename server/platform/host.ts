@@ -198,10 +198,17 @@ export function createPlatformHost(deps: PlatformDeps) {
     if (existing && action === "enable" && existing.monitorHash && journal().protection(existing.id)?.generation !== generation(existing)) {
       refuse(409, "credential_mismatch");
     }
+    const paused = action === "enable" && !existing && !!tenant && switchedOff(tenant);
     const result = manager.configurePlatform(bot, action === "recover" ? "rotate" : action, actor, tenant,
-      credential => journal().activate(bot, credential.id, generation(credential), tenant && hash(tenant)), orphan);
+      credential => journal().activate(bot, credential.id, generation(credential), tenant && hash(tenant)), orphan, paused);
     if (existing && result.key) invalidate(existing.id);
-    return result;
+    return paused ? { ...result, paused } : result;
+  }
+
+  /** Whether every bot of `tenant` is paused or on hold, with one paused: a bot added then must not give access back. */
+  function switchedOff(tenant: string): boolean {
+    const own = manager.installations().filter(({ platform }) => platform.tenant === tenant);
+    return own.some(({ platform }) => platform.paused) && own.every(({ botId, platform }) => platform.paused || !!journalBlock(journal(), botId, platform));
   }
 
   const present = () => closed ? undefined : storage ?? (journalPresent(deps.home) ? journal() : undefined);
