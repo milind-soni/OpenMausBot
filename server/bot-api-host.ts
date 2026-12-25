@@ -9,7 +9,7 @@
 // thread is fenced like any other API thread, and the key can't go on in it.
 import { z } from "zod";
 import { DATA_DIR } from "./config.ts";
-import { runFailure } from "./platform/failure.ts";
+import { runFailure, type FailureCode } from "./platform/failure.ts";
 import { createPlatformHost } from "./platform/host.ts";
 import { registerTenantSources } from "./license-tenants.ts";
 import { PlatformError, refuse } from "./platform/actions.ts";
@@ -78,6 +78,9 @@ export interface BotApiHostDeps {
   rootStatus?(id: string): string | undefined;
   /** Whether a new turn would start now, before anything is written. */
   canStart(botId: string, threadId: string): boolean;
+  /** Something that passes by itself refuses this bot's turns now: a restart, or a change of its AI, approvals or
+   * computer. While its AI changes, `canConfine` is false too. */
+  settling?(botId: string, threadId?: string): boolean;
   /** This bot's AI can run a turn with no shell and no tools; one that can't doesn't take a call. */
   canConfine(botId: string): boolean;
   /** A thread the API opened whose turn never started. */
@@ -112,8 +115,8 @@ export interface BotApiHostDeps {
 
 /** `detail` is kept with the call for the person; the caller only ever gets `message`, so no engine error, path or
  * internal wording leaves through the door. */
-function fail(status: number, message: string, detail?: string): never {
-  throw Object.assign(new Error(message), { status, detail, forCaller: true });
+function fail(status: number, message: string, detail?: string, code?: FailureCode): never {
+  throw Object.assign(new Error(message), { status, detail, forCaller: true, code });
 }
 
 /** Words written for a caller, or the fixed ones: an unexpected error's own text could name anything. */
@@ -354,9 +357,9 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       markRunning(botId, threadId, false);
       if (opened && deps.discard) { deps.discard(botId, threadId); if (recordedImagePath) deleteAttachment(recordedImagePath); }
       const capped = z.object({ code: z.literal("spend_cap"), message: z.string(), resetsAt: z.number().optional() }).safeParse(error);
-      if (capped.success) throw Object.assign(new Error(capped.data.resetsAt === undefined ? CAPPED : `${CAPPED} Try again after ${new Date(capped.data.resetsAt).toISOString()}.`), { status: 429, forCaller: true, detail: capped.data.message, retryAt: capped.data.resetsAt });
+      if (capped.success) throw Object.assign(new Error(capped.data.resetsAt === undefined ? CAPPED : `${CAPPED} Try again after ${new Date(capped.data.resetsAt).toISOString()}.`), { status: 429, forCaller: true, detail: capped.data.message, retryAt: capped.data.resetsAt, code: capped.data.code });
       const busy = z.object({ code: z.enum(["thread_busy", "thread_limit"]) }).safeParse(error).success;
-      fail(busy ? 409 : 502, busy ? BUSY : COULD_NOT_ANSWER, error instanceof Error ? error.message : String(error));
+      fail(busy ? 409 : 502, busy ? BUSY : COULD_NOT_ANSWER, error instanceof Error ? error.message : String(error), busy ? "busy" : undefined);
     }
     turnStarted(userMessage.id);
     const deadline = Date.now() + (call.wait === undefined ? waitMs : call.wait * 1000);
@@ -417,15 +420,16 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       const left = deps.store.bot(a), right = deps.store.bot(b);
       return !!left && !!right && sameAudience(audienceOf(left), audienceOf(right));
     },
-    available: botId => included() && !!deps.store.bot(botId) && deps.canConfine(botId),
+    available: botId => included() && !!deps.store.bot(botId) && (deps.canConfine(botId) || !!deps.settling?.(botId)),
     ready(botId) {
-      if (pendingFor(botId) >= BOT_API_MAX_PENDING) refuse(409, "busy");
+      if (pendingFor(botId) >= BOT_API_MAX_PENDING) refuse(429, "busy");
       if (!manager.admit(botId)) refuse(429, "rate_limited");
     },
+    placeFree: (botId, thread) => !deps.settling?.(botId, thread) && deps.canStart(botId, thread ?? ""),
     async dispatch(botId, message, thread, bind) {
       try {
         const answer = await runCall(botId, { message, thread, wait: 0 }, () => {}, false, bind);
-        if (answer.status === 409) refuse(409, "busy");
+        if (answer.status === 409) fail(409, BUSY, undefined, "busy");
         manager.record(botId, { outcome: "accepted", statusCode: answer.status, threadId: answer.body.thread, reason: "Platform" });
       } catch (error) {
         manager.record(botId, { outcome: "rejected", statusCode: statusOf(error), reason: "Platform" });

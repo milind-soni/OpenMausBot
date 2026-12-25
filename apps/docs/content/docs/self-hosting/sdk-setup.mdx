@@ -146,6 +146,8 @@ The word after it says why:
 | `model_unknown` | The model’s name is wrong, or your AI account can’t use it. Give the bot another: `sudo /opt/openmausbot/openmausbot set-model north-sales --model openai/gpt-6.2-sol` |
 | `provider_limit` | You reached a limit at the AI provider, or your credit there ran out. Check your account with them. |
 | `timeout` | The AI took too long. Send the message again. |
+| `busy` | The bot [had no free place](/docs/developers/sdk#when-many-people-write-at-once) for the message in time. Send it again. |
+| `spend_cap` | A usage cap or spend limit you set is reached. Raise it in the app, under **Settings** → **Spending**. |
 | `internal`, or nothing | Something else. The server’s log has the cause. |
 
 Then run `node hello.mjs` again. To read the log:
@@ -154,7 +156,7 @@ Then run `node hello.mjs` again. To read the log:
 cd /opt/openmausbot && sudo docker compose logs omb --tail 200 | grep 'turn=.*failed: '
 ```
 
-MausBot 0.1.216 and older never send the word, so read the log there. Only your backend gets it; a customer’s session sees `failed` alone. Treat a word you don’t know as `internal`. In TypeScript, `failure` isn’t in the types of 0.2.0-rc.3 yet.
+MausBot 0.1.216 and older never send the word, so read the log there. Only your backend gets it; a customer’s session sees `failed` alone, or `failed` with `busy`. Treat a word you don’t know as `internal`. In TypeScript, `failure` isn’t in the types of 0.2.0-rc.3 yet.
 
 Next, [the SDK page](/docs/developers/sdk) shows sessions for your users, approvals and workflows.
 

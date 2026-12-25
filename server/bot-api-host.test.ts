@@ -22,6 +22,7 @@ vi.mock("./attachments.ts", async (original) => {
 
 import { BotApiManager } from "./bot-api.ts";
 import { ATTACHMENTS_DIR, deleteAttachment, saveImageUpload } from "./attachments.ts";
+import { createPlatformClient } from "../packages/mausbot-sdk/src/index.ts";
 import { BOT_API_DEFAULT_WAIT_MS, createBotApiHost, platformAdminReachable, type BotApiHostDeps, type BotApiTurnOptions } from "./bot-api-host.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { Message } from "./store.ts";
@@ -98,7 +99,7 @@ const replies = (text: string): Script => (fake, _botId, _prompt, opts) => {
   }, 30);
 };
 
-async function harness(script: Script, options: { rootStatus?: (id: string) => string | undefined; awaitingTeammates?: (thread: string) => boolean; waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; owner?: { available(): boolean } } = {}) {
+async function harness(script: Script, options: { rootStatus?: (id: string) => string | undefined; awaitingTeammates?: (thread: string) => boolean; waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; owner?: { available(): boolean }; settling?: () => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-bot-api-host-"));
   dirs.push(dir);
   const fake = fakeStore();
@@ -123,6 +124,8 @@ async function harness(script: Script, options: { rootStatus?: (id: string) => s
     threadBusy: (botId, threadId) => fake.bots.get(botId)?.tasks.find((task) => task.threadId === threadId)?.busy === true,
     canStart: () => !options.full,
     canConfine: () => !options.noConfine,
+    settling: options.settling,
+    platformHome: dir,
     discard: (botId, threadId) => { const bot = fake.bots.get(botId)!; bot.tasks = bot.tasks.filter((task) => task.threadId !== threadId); },
     ...(options.included ? { included: options.included } : {}),
     hooksBaseUrl: () => "https://bots.example.test",
@@ -149,9 +152,9 @@ async function harness(script: Script, options: { rootStatus?: (id: string) => s
   /** The app's own route, called as index.ts's table would. */
   const app = async (method: string, path: string, body?: unknown, admin = true) => {
     let answered: { status: number; body: Record<string, any> } | undefined;
-    const res = { headersSent: false, writableEnded: false } as never;
+    const res = { headersSent: false, writableEnded: false, setHeader() {} } as never;
     const out = await host.routes({
-      req: {} as never, res, url: new URL(`http://x${path}`), path, method, auth: auth(admin),
+      req: { headers: { host: "127.0.0.1" }, socket: { remoteAddress: "127.0.0.1" } } as never, res, url: new URL(`http://x${path}`), path, method, auth: auth(admin),
       json: ((_res: unknown, status: number, value: Record<string, any>) => { answered = { status, body: value }; }) as never,
       readBody: (async () => body) as never,
     });
@@ -1034,6 +1037,34 @@ describe("Retry in the app on a line a caller sent", () => {
     expect(h.fake.store.activeLeaf(threadId)).toBe(leaf);
     expect(h.fake.bots.get("b1")!.tasks[0]!).not.toHaveProperty("rewound", true);
     expect(await h.call("b1", key, undefined, { method: "GET", query: `?thread=${threadId}` })).toMatchObject({ status: 502 });
+  });
+});
+
+describe("a platform message while the bot's AI is being changed", () => {
+  it("waits, then starts on the new AI, or ends when that one can't take it", async () => {
+    let changing = false;
+    const options = { noConfine: false, settling: () => changing };
+    const h = await harness(replies("hello"), options);
+    await h.app("POST", "/api/bots/b1/bot-api", { enabled: true });
+    const { key } = (await h.app("POST", "/api/bots/b1/bot-api/platform", { action: "enable" })).body;
+    const client = createPlatformClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token: key });
+    const send = (message: string) => client.send({ subject: "ann", resource: "order", message }, { idempotencyKey: message });
+    const looks = () => new Promise((resolve) => setTimeout(resolve, 700));
+    changing = options.noConfine = true;
+    const kept = await send("kept");
+    expect(kept.status).toBe("starting");
+    await looks();
+    expect(h.turns).toEqual([]);
+    changing = options.noConfine = false;
+    await expect.poll(async () => (await client.get(kept.id)).status, { timeout: 5_000 }).toBe("completed");
+    changing = options.noConfine = true;
+    const dropped = await send("dropped");
+    changing = false;
+    await looks();
+    options.noConfine = false;
+    expect(await client.get(dropped.id)).toMatchObject({ status: "cancelled" });
+    expect(h.turns).toHaveLength(1);
+    h.host.close();
   });
 });
 

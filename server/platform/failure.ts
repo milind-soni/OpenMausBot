@@ -1,5 +1,6 @@
 // Why a tenant's chat run failed, as one of the SDK's fixed codes (RunFailure). Security invariant: only a code leaves
 // here. The cause it is read from holds the provider's own words, which can name a key, a path or an account.
+import { z } from "zod";
 import { failedTurnCause } from "../../shared/failed-turn.ts";
 import { fixedCode, START_CODES } from "../cloud-health.ts";
 import { engineFailureKind, httpStatusOf } from "../drivers/engine-errors.ts";
@@ -8,7 +9,12 @@ import { rejectsKey } from "../key-rejections.ts";
 import type { Message } from "../store.ts";
 
 /** Closed, unlike the SDK's RunFailure: the compiler refuses any other words as a code. */
-export type FailureCode = "engine_auth" | "engine_missing" | "model_unknown" | "provider_limit" | "timeout" | "internal";
+export type FailureCode = "busy" | "spend_cap" | "engine_auth" | "engine_missing" | "model_unknown" | "provider_limit" | "timeout" | "internal";
+
+const refusedStart = z.object({ code: z.enum(["busy", "spend_cap"]) });
+
+/** The code for a message the bot refused before a turn began; none when the refusal names none of these. */
+export const startFailure = (error: unknown): FailureCode | undefined => refusedStart.safeParse(error).data?.code;
 
 const NOT_RUNNABLE = /^`[^`\n]{1,200}` isn't executable\b/;
 /** The watchdog's own lines: a silent turn, a command that never ended, a turn past its time. */

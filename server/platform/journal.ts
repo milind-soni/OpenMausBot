@@ -155,7 +155,7 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       const run = { ...entry.run, status, updatedAt: at };
       commit(() => {
         const result = db.prepare("UPDATE runs SET data=?,state=?,updated=?,parent=? WHERE installation=? AND id=? AND state=?")
-          .run(JSON.stringify({ ...entry, run }), status, at, run.kind === "message" && (status !== "failed" || entry.messageId) ? run.parentId ?? null : null, installation, run.id, previous);
+          .run(JSON.stringify({ ...entry, run }), status, at, run.kind === "message" && (entry.messageId || !["failed", "cancelled"].includes(status)) ? run.parentId ?? null : null, installation, run.id, previous);
         if (!result.changes) throw new Error("Stale platform transition");
         record(installation, run);
       });

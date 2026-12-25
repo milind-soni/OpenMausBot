@@ -77,7 +77,7 @@ const chat = createSessionClient({ endpoint, tenant: identity.tenant, token: gra
 const run = await chat.send({ message }, { idempotencyKey: requestId })
 ```
 
-The private directory returns `{ installation, endpoint, token }`. Resolve tenant and subject from authenticated identity. Authorize the resource before issuing a grant. The router checks the installed tenant and installation ID. Never accept the endpoint, credentials or roles from the request body. Use a backend proxy or same-origin session gateway. Revoke sessions on logout or access changes. Use `get(run.id)` for a reply and `parentId` to continue the latest completed turn.
+The private directory returns `{ installation, endpoint, token }`. Resolve tenant and subject from authenticated identity. Authorize the resource before issuing a grant. The router checks the installed tenant and installation ID. Never accept the endpoint, credentials or roles from the request body. Use a backend proxy or same-origin session gateway. Revoke sessions on logout or access changes. Use `get(run.id)` for a reply and `parentId` to continue the latest completed turn. When the bot has no free place, the run stays `starting` until it has ([details](platform-operations.md#when-a-bot-is-busy)).
 
 ## Execute a workflow
 
