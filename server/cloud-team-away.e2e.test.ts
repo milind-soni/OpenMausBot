@@ -80,7 +80,7 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => adminServer.listen(0, "127.0.0.1", resolve));
   fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-away", team: { id: "team-acme-1", name: "Acme", engine: ENGINE, env: {
     OMB_BOT_BOX: "0", FIXTURE_ADMIN_STAND_IN: `http://127.0.0.1:${(adminServer.address() as AddressInfo).port}`, OMB_TEST_AWAY_CLOCK: "1",
-  }, execArgv: ["--import", awayClock] } });
+  }, execArgv: ["--import", awayClock], alone: true } });
   team = fx.team!;
   cleo = (await team.pair(CLEO)).token!;
   ben = (await team.pair(BEN)).token!;
