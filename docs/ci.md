@@ -9,9 +9,10 @@ workflow. The source guards are the tests that only read the source (the
 vocabulary and locale checks, the size and route ratchets, and the like): they
 take seconds, and they run in `static` only, so a change that breaks one fails
 before the run asks for its runners. The vitest shards and subsets leave out
-exactly those files (`SOURCE_GUARDS` in `scripts/ci-scope.mjs`, given to
-`vite.config.ts`'s exclude as `OMB_VITEST_SKIP`); `scripts/ci-workflow.test.ts`
-holds the static step's list equal to it.
+exactly those files and the CI-selection tests (`SOURCE_GUARDS` and `CI_TESTS`
+in `scripts/ci-scope.mjs`, given to `vite.config.ts`'s exclude as
+`OMB_VITEST_SKIP`); `scripts/ci-workflow.test.ts` holds the static steps' lists
+equal to them.
 
 `scripts/ci-scope.mjs` sorts a pull request's changed files (a local
 merge-base diff, rename detection off, so a moved file selects its old path
@@ -47,8 +48,13 @@ run the union of their jobs. Why the mapping is what it is:
 - The macOS smokes run the packaged server inside Electron (approval modes,
   app frames, phone relay, login handoff), so a server change runs them.
 - A renderer change runs no Windows or macOS shard: the renderer's tests read
-  the platform from the desktop bridge, never the host. The full lane still
-  runs both.
+  the platform from the desktop bridge, never the host. Neither do the behavior
+  evals and the mascots' shapes, so the Windows shards of a pull request and of
+  main leave all three out (`WINDOWS_FULL_LANE_TESTS`), which was a fifth of
+  their time. In the 30 days before December 25 2026 those tests failed 47
+  times on Windows alone, and found nothing the server's tests there did not
+  find in the same run. The full lane (nightly, and before every release) runs
+  them on Windows and macOS.
 - Browser identity and the browser driver run on a server change only when it
   touches a file their tests load. They count only what their tests load
   themselves: the closure stops at `server/index.ts`, so a change that reaches

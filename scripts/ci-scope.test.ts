@@ -11,7 +11,7 @@ import { importGraph } from "./ci-import-graph.mjs";
 import {
   ALL_OS, AREA_CHECKS, ciOutputs, codeOfLine, DRAFT_SCOPE, EVAL_TESTS, FULL_CI_LABEL, FULL_LANE_EVENTS, FULL_SCOPE, IMPORT_SCOPED_JOBS, JOB_TESTS, jobReach, laneOf, LINUX_OS,
   affectedShards, MAIN_SCOPE, moveLinuxIntoStatic, PR_AFFECTED_MAX_FILES, prAffectedChecks, prAffectedTests, PR_CORE_TESTS, PR_DEFERRED_E2E, prDeferredE2e, QUEUED_SCOPE, RENDERER_TESTS_ELSEWHERE, SELECTABLE_JOBS, selectCiScope,
-  selectPushScope, SOURCE_GUARD_SKIP, SRC_OUTSIDE_RENDERER, VITEST_INCLUDE, versionOnlyPackageJson, VITEST_SUBSETS, vitestMatrix, WEB_SHARED, WINDOWS_LABEL, WINDOWS_OS, windowsReason, skipsPointerHelper,
+  selectPushScope, SOURCE_GUARD_SKIP, SRC_OUTSIDE_RENDERER, VITEST_INCLUDE, versionOnlyPackageJson, VITEST_SUBSETS, vitestMatrix, WEB_SHARED, WINDOWS_FULL_LANE_TESTS, WINDOWS_LABEL, WINDOWS_OS, windowsReason, skipsPointerHelper,
 } from "./ci-scope.mjs";
 import { HOST_E2E } from "./testing/host-e2e.ts";
 
@@ -22,8 +22,10 @@ const PR = ["ubuntu-latest", "windows-latest"];
 const LINUX = ["ubuntu-latest"];
 const MAIN = ["ubuntu-latest", "windows-latest"];
 const SERVER_JOBS = ["build", "vitest", "packaged-server", "electron-smokes", "foss", "browser-identity", "browser-driver"];
-/** Every vitest entry leaves out the source guards, which static runs. */
+/** Every vitest entry leaves out what static runs, and a Windows one outside the full lane the tests that read nothing of
+ * the machine. */
 const GUARDS = SOURCE_GUARD_SKIP.join(" ");
+const ANY_MACHINE = WINDOWS_FULL_LANE_TESTS.join(" ");
 const temporaryDirectories: string[] = [];
 afterEach(() => {
   for (const directory of temporaryDirectories.splice(0)) rmSync(directory, { recursive: true, force: true });
@@ -69,7 +71,7 @@ function outputs(text: string) {
 }
 
 const packaged = (oses: string[]) => oses.filter((os) => os !== "macos-latest");
-const everything = (oses: string[]) => ({ jobs: SELECTABLE_JOBS, vitest_os: oses, packaged_server_os: packaged(oses), vitest_matrix: vitestMatrix(oses) });
+const everything = (oses: string[], full = false) => ({ jobs: SELECTABLE_JOBS, vitest_os: oses, packaged_server_os: packaged(oses), vitest_matrix: vitestMatrix(oses, { full }) });
 const staticOnly = (oses: string[], build: boolean) => ({ jobs: build ? ["build"] : [], vitest_os: oses, packaged_server_os: packaged(oses), vitest_matrix: vitestMatrix(oses) });
 /** What a push to main and a merge group run: Linux's and Windows' shards, the macOS smokes and the short Linux checks. */
 const MAIN_JOBS = ["build", "vitest", "packaged-server", "electron-smokes", "foss", "control-plane", "ui-smoke", "browser-identity"];
@@ -91,7 +93,7 @@ describe("vitest matrix", () => {
     const count = (os: string) => include.filter((entry) => entry.os === os).length;
     expect([count("ubuntu-latest"), count("windows-latest"), count("macos-latest")]).toEqual([8, 4, 5]);
     expect(include.find((entry) => entry.os === "windows-latest" && entry.shard === 4))
-      .toEqual({ os: "windows-latest", part: "shard 4/4", shard: 4, shards: 4, files: "", skip: GUARDS, e2e: "host", node_tests: false, workers: 4 });
+      .toEqual({ os: "windows-latest", part: "shard 4/4", shard: 4, shards: 4, files: "", skip: `${GUARDS} ${ANY_MACHINE}`, e2e: "host", node_tests: false, workers: 4 });
     expect(include.filter((entry) => entry.node_tests).map((entry) => [entry.os, entry.shard]))
       .toEqual([["macos-latest", 1], ["ubuntu-latest", 1], ["windows-latest", 1]]);
     expect(include.filter((entry) => entry.e2e === "all").every((entry) => entry.os === "ubuntu-latest")).toBe(true);
@@ -103,9 +105,26 @@ describe("vitest matrix", () => {
 
   it("leaves a pull request's skipped files out of every shard", () => {
     const { include } = vitestMatrix(["ubuntu-latest", "windows-latest"], { skip: ["server/a.e2e.test.ts", "server/b.e2e.test.ts"] });
-    expect(include.every((entry) => entry.skip === `${GUARDS} server/a.e2e.test.ts server/b.e2e.test.ts`)).toBe(true);
+    const left = `${GUARDS} server/a.e2e.test.ts server/b.e2e.test.ts`;
+    expect([...new Set(include.map((entry) => `${entry.os} ${entry.skip}`))]).toEqual([`ubuntu-latest ${left}`, `windows-latest ${left} ${ANY_MACHINE}`]);
     expect(include.map((entry) => entry.part)).toEqual(vitestMatrix(["ubuntu-latest", "windows-latest"]).include.map((entry) => entry.part));
     expect(ciOutputs(MAIN_SCOPE, MAIN).vitest_matrix).toEqual(vitestMatrix(MAIN));
+  });
+});
+
+describe("Windows outside the full lane", () => {
+  it("leaves out the tests that read nothing of the machine, which only the full lane runs on every platform", () => {
+    const { include } = ciOutputs(FULL_SCOPE, ALL, { full: true }).vitest_matrix;
+    expect([...new Set(include.map((entry: { skip: string }) => entry.skip))]).toEqual([GUARDS]);
+    const left = ciOutputs(MAIN_SCOPE, MAIN).vitest_matrix.include.filter((entry: { skip: string }) => entry.skip !== GUARDS);
+    expect(new Set(left.map((entry: { os: string }) => entry.os))).toEqual(new Set(["windows-latest"]));
+  });
+
+  it("leaves out no test that looks at its platform", () => {
+    const tracked = execFileSync("git", ["ls-files", "-z", ...WINDOWS_FULL_LANE_TESTS], { cwd: ROOT, encoding: "utf8" }).split("\0");
+    const left = tracked.filter((file) => VITEST_INCLUDE.test(file));
+    expect(left.length).toBeGreaterThan(1_000);
+    expect(left.filter((file) => file in HOST_E2E || /\bprocess\.platform\b/.test(readFileSync(join(ROOT, file), "utf8")))).toEqual([]);
   });
 });
 
@@ -1129,7 +1148,7 @@ describe("CI scope CLI", () => {
 
   it.each(["schedule", "workflow_dispatch"])("runs everything on every platform for %s", (event) => {
     const { directory } = fixture("docs/guide.md");
-    expect(run(directory, event, {}).output).toEqual(everything(ALL));
+    expect(run(directory, event, {}).output).toEqual(everything(ALL, true));
   });
 
   it("runs main's checks for a merge group, whatever it changes", () => {

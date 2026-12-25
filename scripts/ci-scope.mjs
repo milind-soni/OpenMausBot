@@ -592,15 +592,26 @@ export const SOURCE_GUARDS = [
   "scripts/testing/duration-sequencer.test.ts", "scripts/testing/host-e2e.test.ts", "scripts/testing/ci-retry-list.test.ts",
   "scripts/testing/workflow-permissions.test.ts", "scripts/testing/source-coverage-map.test.ts", "scripts/testing/dependency-advisories.test.ts", "src/lib/copy-text.guard.test.ts", "src/components/Select.guard.test.ts",
 ];
-/** SOURCE_GUARDS as vite.config.ts's exclude reads them (OMB_VITEST_SKIP): a folder as a glob. */
-export const SOURCE_GUARD_SKIP = [...SOURCE_GUARDS, "scripts/testing/no-shell-spawn.test.ts"].map((filter) => (filter.endsWith("/") ? `${filter}**` : filter));
+/** The tests of how CI picks its jobs, which static runs on every run too (its "Verify CI selection" step). */
+export const CI_TESTS = [
+  "scripts/ci-scope.test.ts", "scripts/ci-linux-lanes.test.ts", "scripts/ci-workflow.test.ts", "scripts/testing/verification-docs.test.ts",
+  "scripts/testing/no-shell-spawn.test.ts",
+];
+/** What static runs, as vite.config.ts's exclude reads it (OMB_VITEST_SKIP): a folder as a glob. */
+export const SOURCE_GUARD_SKIP = [...SOURCE_GUARDS, ...CI_TESTS].map((filter) => (filter.endsWith("/") ? `${filter}**` : filter));
+
+/** The tests that read nothing of the machine they run on, as OMB_VITEST_SKIP: the renderer's (they read the platform
+ * from the desktop bridge), the behavior evals and the mascots' shapes. */
+export const WINDOWS_FULL_LANE_TESTS = ["src/**", "evals/**", "scripts/mascot-bodies/**"];
 
 /** ci.yml's vitest matrix: every shard of every selected platform, and which e2e files that platform runs. A pull
- * request's leaves out the test files in `skip` (prDeferredE2e). */
-export function vitestMatrix(oses, { skip = [] } = {}) {
+ * request's leaves out the test files in `skip` (prDeferredE2e). Windows runs WINDOWS_FULL_LANE_TESTS only in the
+ * `full` lane. */
+export function vitestMatrix(oses, { skip = [], full = false } = {}) {
+  const left = (os) => [...SOURCE_GUARD_SKIP, ...skip, ...(os === "windows-latest" && !full ? WINDOWS_FULL_LANE_TESTS : [])].join(" ");
   return {
     include: oses.flatMap((os) => Array.from({ length: VITEST_SHARDS[os] }, (_, i) => ({
-      os, part: `shard ${i + 1}/${VITEST_SHARDS[os]}`, shard: i + 1, shards: VITEST_SHARDS[os], files: "", skip: [...SOURCE_GUARD_SKIP, ...skip].join(" "),
+      os, part: `shard ${i + 1}/${VITEST_SHARDS[os]}`, shard: i + 1, shards: VITEST_SHARDS[os], files: "", skip: left(os),
       e2e: os === "ubuntu-latest" ? "all" : "host", node_tests: i === 0, workers: VITEST_WORKERS[os],
     }))),
   };
@@ -728,11 +739,11 @@ function linuxWeights() {
 
 /** What ci.yml runs for a scope on an event whose suite covers `oses`: the
  * selected job ids and the vitest matrix. With `only` (prAffectedTests), Linux runs those files instead of every one,
- * and each test subset its scope selects beside them. */
-export function ciOutputs({ checks }, oses, { skip = [], only = null } = {}) {
+ * and each test subset its scope selects beside them. `full` is the full lane's matrix (vitestMatrix). */
+export function ciOutputs({ checks }, oses, { skip = [], only = null, full = false } = {}) {
   const platforms = oses.filter((os) => checks.includes(os === "ubuntu-latest" ? "linux-tests" : "host-tests"));
   const linuxOnly = only && platforms.includes("ubuntu-latest");
-  const { include } = vitestMatrix(linuxOnly ? platforms.filter((os) => os !== "ubuntu-latest") : platforms, { skip });
+  const { include } = vitestMatrix(linuxOnly ? platforms.filter((os) => os !== "ubuntu-latest") : platforms, { skip, full });
   const linux = (part, files, shards, nodeTests) => {
     // ci.yml expands these contributor-controlled paths unquoted in a shell.
     if (files.some(file => !/^(?!-)[A-Za-z0-9._/-]+$/.test(file))) throw new Error("Cannot run a selected test with an unsupported path in the CI matrix.");
@@ -757,7 +768,7 @@ export function ciOutputs({ checks }, oses, { skip = [], only = null } = {}) {
     // macOS's packaged server smoke runs in the macOS smokes job.
     packaged_server_os: oses.filter((os) => os !== "macos-latest"),
     // GitHub refuses an empty matrix, so a vitest job its `if` skips keeps the full one.
-    vitest_matrix: include.length > 0 ? { include } : vitestMatrix(oses),
+    vitest_matrix: include.length > 0 ? { include } : vitestMatrix(oses, { full }),
   };
 }
 
@@ -961,7 +972,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     }
   }
   const linuxInStatic = process.env.OMB_CI_LINUX_IN_STATIC === "true";
-  const options = { skip: deferred, only };
+  const options = { skip: deferred, only, full: lane === "full" };
   const outputs = linuxInStatic ? moveLinuxIntoStatic(ciOutputs(scope, vitestOs, options)) : ciOutputs(scope, vitestOs, options);
   console.log(`CI scope: ${scope.areas.join(", ")} -> ${outputs.jobs.join(", ") || "static checks only"}`);
   if (linuxInStatic) {

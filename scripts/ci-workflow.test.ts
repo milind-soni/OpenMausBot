@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { PACKAGED_SERVER_LANE, vitestLane } from "./ci-linux-lanes.mjs";
-import { SELECTABLE_JOBS, SOURCE_GUARDS, vitestMatrix } from "./ci-scope.mjs";
+import { CI_TESTS, SELECTABLE_JOBS, SOURCE_GUARDS, vitestMatrix } from "./ci-scope.mjs";
 import { evaluate, interpolate } from "./testing/github-expression.ts";
 
 const workflow = parse(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
@@ -241,7 +241,7 @@ describe("CI concurrency", () => {
     // Before the slow checks, so a failed guard reports within a minute: typecheck and the build wait for static.
     expect(steps.some((step) => step.run === "pnpm typecheck")).toBe(false);
     expect(workflow.jobs.build.needs).toBe("static");
-    // The guards run here once: the shards leave out exactly these (SOURCE_GUARDS, OMB_VITEST_SKIP).
+    // The guards run here once: the shards leave out exactly these and CI_TESTS (OMB_VITEST_SKIP).
     expect(named).toEqual(SOURCE_GUARDS);
     expect(workflow.jobs.vitest.needs).toBe("static");
   });
@@ -305,7 +305,7 @@ describe("CI concurrency", () => {
     }
     expect((workflow.jobs.static.steps as { if?: string }[]).some((step) => step.if?.includes("outputs.build"))).toBe(false);
     expect(workflow.jobs.static.steps.some((step: { run?: string }) =>
-      step.run === "pnpm exec vitest run scripts/ci-scope.test.ts scripts/ci-linux-lanes.test.ts scripts/ci-workflow.test.ts scripts/testing/verification-docs.test.ts scripts/testing/no-shell-spawn.test.ts",
+      step.run === `pnpm exec vitest run ${CI_TESTS.join(" ")}`,
     )).toBe(true);
     for (const [name, job] of Object.entries(workflow.jobs) as [string, { needs?: string | string[]; if?: string }][]) {
       if (["static", "gate"].includes(name)) continue;
