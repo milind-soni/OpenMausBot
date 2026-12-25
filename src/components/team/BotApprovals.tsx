@@ -17,13 +17,14 @@ export const approvalWords = (mode: ApprovalMode): string =>
 export function ApprovalsPage({ bot, derived }: BotPageContext) {
   const dispatch = useStoreDispatch(), instances = useStoreSelector((state) => state.instances), hosted = useStoreSelector((state) => state.config?.hostedWorkspace === true);
   const mode = derived.approvalMode, allowed = bot.alwaysAllow ?? [];
+  const chats = threadApprovalModes(bot), everywhere = !chats.includes("custom");
   const ids = instances.map((instance) => instance.instanceId), aiName = (id: string) => instances.find((instance) => instance.instanceId === id)?.displayName;
   // Custom holds rules written on the owner's computer, and the server lets only that app leave it, a conversation's too.
   const offered: ApprovalMode[] = mode === "custom" ? ["custom"] : ["ask", ...(hosted && mode !== "full" ? [] : ["full" as const]), ...(mode === "ask" || mode === "full" ? [] : [mode])];
   return (
     <>
-      <ChoiceRows data-bot-choices="approval" name={t("botSettings.simple.beforeActs", { name: bot.name })} value={mode} choices={offered.map((value) => ({ value, label: approvalWords(value) }))}
-        onChoose={(approvalMode) => dispatch({ type: "updateBot", botId: bot.id, patch: { approvalMode, ...(threadApprovalModes(bot).includes("custom") ? {} : { applyToAllThreads: true }) } })} />
+      <ChoiceRows data-bot-choices="approval" name={t("botSettings.simple.beforeActs", { name: bot.name })} value={mode} choices={offered.map((value) => ({ value, label: approvalWords(value) }))} again={mode === "ask" && everywhere && chats.some((each) => each !== "ask")}
+        onChoose={(approvalMode) => dispatch({ type: "updateBot", botId: bot.id, patch: { approvalMode, ...(everywhere ? { applyToAllThreads: true } : {}) } })} />
       {allowed.length > 0 && (
         <RowGroup label={t("botAccess.always.title")} data-bot-group="always">
           {allowed.map((entry) => {

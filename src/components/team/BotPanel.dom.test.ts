@@ -251,6 +251,11 @@ describe("Approvals", () => {
     await click(choice("full"));
     expect(patched()).toEqual([{ approvalMode: "full" }]);
   });
+  it("bring back a conversation that no longer asks, also when the bot itself asks already", async () => {
+    await page("approvals", bot({ approvalMode: "ask", tasks: [{ threadId: "mine", title: "Rollback", createdAt: 1, updatedAt: 9, approvalMode: "full" } as unknown as Task] }));
+    await click(choice("ask"));
+    expect(patched()).toEqual([{ approvalMode: "ask", applyToAllThreads: true }]);
+  });
   it("take back what the bot was always allowed", async () => {
     await page("approvals", bot({ alwaysAllow: ["Bash(git push:*)", "WebFetch"] } as Partial<Bot>));
     const group = q('[data-bot-group="always"]')!;
