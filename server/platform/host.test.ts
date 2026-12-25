@@ -222,6 +222,19 @@ it("wakes a waiting subscriber on a committed change and rechecks revocation", a
   await expect(pending).rejects.toMatchObject({ status: 401 });
 });
 
+it("tells who waits that the server stops, not that their key is wrong", async () => {
+  const f = await fixture("north");
+  const { cursor } = await f.worker.work();
+  const { user } = await f.session();
+  const waiting = [f.client.events(0, { wait: 20 }), user.events(0, { wait: 20 }), f.worker.work({ after: cursor, wait: 20 })]
+    .map(request => request.catch((error: unknown) => error));
+  await vi.waitFor(() => expect(f.waits()).toBe(3), { interval: 5 });
+  f.host.close();
+  for (const answer of [...await Promise.all(waiting), await f.client.list().catch((error: unknown) => error)]) {
+    expect(answer).toMatchObject({ status: 503, code: "unavailable" });
+  }
+});
+
 it.each([
   ["the teammate who provisioned the installation", "admin", undefined],
   ["the teammate who made the bot's Bot API key", "alice", "alice"],

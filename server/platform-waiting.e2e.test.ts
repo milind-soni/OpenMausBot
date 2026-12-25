@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { createAdminClient, createPlatformClient, createSessionClient, type Run } from "../packages/mausbot-sdk/src/index.ts";
+import { createAdminClient, createPlatformClient, createSessionClient, createWorkflowWorker, type Run } from "../packages/mausbot-sdk/src/index.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { launchRestartableServer, type RestartableServer } from "./testing/restartable-server.ts";
 
@@ -73,7 +73,8 @@ async function bot(name: string) {
     const cursor = (await reader.events()).events.at(-1)?.cursor;
     return { told: reader.events(cursor, { wait: 20 }).then(({ events }) => events.map(change => change.status)) };
   };
-  return { id, installation: installation.id, client, chats, send, status, fill, page, asked: () => ai.asked.filter(user => user.startsWith(name)).map(user => user.slice(name.length)) };
+  const worker = createPlatformClient({ endpoint: installation.endpoint, tenant: "north", token: installation.workerKey! });
+  return { id, installation: installation.id, endpoint: installation.endpoint, client, worker, chats, send, status, fill, page, asked: () => ai.asked.filter(user => user.startsWith(name)).map(user => user.slice(name.length)) };
 }
 
 beforeAll(async () => {
@@ -194,6 +195,37 @@ it("ends a waiting message when the team writes in its conversation meanwhile, a
   while (ai.waiting()) ai.answer();
   expect(lane.asked()).toContain("Team");
   expect(lane.asked()).not.toContain("AnnAgain");
+}, hostTimeout(90_000));
+
+it("keeps a backend's watch and a worker going when the server restarts", async () => {
+  const port = await bot("port");
+  const stop = new AbortController(), told: string[] = [], shipped: string[] = [];
+  const watching = (async () => {
+    for await (const { status } of port.client.watch(0, { signal: stop.signal })) told.push(status);
+  })().catch((error: unknown) => error);
+  const working = createWorkflowWorker({ tenant: "north", installation: port.installation, client: port.worker, handlers: new Map([["ship", {
+    authorize: async () => true,
+    async execute({ resource }) {
+      shipped.push(resource);
+      return { outcome: "completed" as const, receipt: resource };
+    },
+  }]]) }).run(stop.signal, () => {}).catch((error: unknown) => error);
+  const approve = async (resource: string) => {
+    const scope = { subject: "Ann", resource }, action = { name: "ship", version: "v1", input: {} };
+    const { id } = await port.client.propose({ ...scope, action, expiresAt: Date.now() + 3_600_000 }, { idempotencyKey: resource });
+    const { token } = await port.client.createSession({ ...scope, permissions: ["read", "decide"] });
+    await createSessionClient({ endpoint: port.endpoint, tenant: "north", token }).decide(id, "approve", action.version);
+  };
+  await approve("before");
+  await expect.poll(() => shipped, patient).toEqual(["before"]);
+  await server.stop();
+  await server.start();
+  await approve("after");
+  await expect.poll(() => shipped, patient).toEqual(["before", "after"]);
+  await expect.poll(() => told.filter(status => status === "completed").length, patient).toBe(2);
+  stop.abort();
+  expect(await working).toBeUndefined();
+  expect(await watching).toMatchObject({ name: "AbortError" });
 }, hostTimeout(90_000));
 
 it("says after a restart that a waiting message never started, and never sends it to the AI", async () => {

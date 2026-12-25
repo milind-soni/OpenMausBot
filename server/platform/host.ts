@@ -229,7 +229,8 @@ export function createPlatformHost(deps: PlatformDeps) {
       const worker = !!credential.workerHash && timingSafeEqual(Buffer.from(credential.workerHash), Buffer.from(digest));
       const workerRoute = path === "/work" || /^\/runs\/[\w-]+\/(claim|finish)$/.test(path);
       function check() {
-        if (closed || manager.platform(bot) !== credential) refuse(401, "unauthorized");
+        if (closed) refuse(503, "unavailable");
+        if (manager.platform(bot) !== credential) refuse(401, "unauthorized");
         if (session) {
           if (sessions.get(digest) !== session || session.installation !== installation ||
               session.generation !== keyHash || session.expiresAt <= now()) refuse(401, "unauthorized");

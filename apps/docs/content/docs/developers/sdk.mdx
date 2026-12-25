@@ -183,6 +183,7 @@ await worker.run(AbortSignal.timeout(60_000), ({ state }) => console.log(state))
 ```
 
 - **`version`** is the version of your record. If the booking changed since, `authorize` says no and nothing happens.
+- **Keep the worker running.** `run` can end with an error when your MausBot server restarts, for example to update. Let systemd, Docker or your host start the worker again: it goes on with what is open.
 - **Nothing runs twice.** If the worker stops halfway, the action stays `uncertain` until your `lookup` handler finds the receipt, or you call `finish`.
 - **Keep the request with its key.** The same `idempotencyKey` with a changed request, even a new `expiresAt`, is refused with `409`. To run this file again, change the key.
 - **Wait for something first** with `wait: { event: "class.cancelled" }`, then `publish({ runId, event }, { idempotencyKey })`. Waiting uses no AI.
