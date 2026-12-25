@@ -77,6 +77,7 @@ describe("thread log rotation", () => {
     await capThreadLog(file, 2000);
     appendFileSync(file, log(1000) + log(1001));
     const linesNow = linesOf(EVENTS_DIR);
+    await flushNativeLog(THREAD);
     const page = readThreadEvents({ eventsDir: EVENTS_DIR, nativeDir: NATIVE_DIR, threadId: THREAD, limit: 5 });
     expect(page.total.runtime).toBe(linesNow.length);
     const ids = page.entries.map((entry) => (entry.kind === "runtime" ? entry.data.eventId : ""));
