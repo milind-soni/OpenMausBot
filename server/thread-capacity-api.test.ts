@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-omb.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
@@ -14,7 +14,7 @@ import { openSse } from "./testing/sse.ts";
 describe("per-bot thread capacity through an isolated HTTP fixture", () => {
   let fixture: VerificationServer;
   let model: string;
-  let evidence: unknown[];
+  const evidence: unknown[] = [];
   const sockets: Socket[] = [];
   const projectDirs: string[] = [];
 
@@ -88,11 +88,11 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
     return answers;
   };
 
-  beforeEach(async () => {
-    evidence = [];
+  // One server for all: every test has bots, threads and gates of its own and sets the limit it needs.
+  beforeAll(async () => {
     // The gated fake goes into the configuration before the first start: set through the API afterwards, the server set
-    // Claude up a second time.
-    fixture = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined,
+    // Claude up a second time. The clock makes a routine that waits for a slot look again every 250 ms, not every 10 s.
+    fixture = await launchVerificationServer({ ...process.env, OMB_TEST_LIMIT_CLOCK: "1" }, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined,
       (config, dataDir) => {
         const wrapper = join(dataDir, "capacity-claude.mjs");
         writeFileSync(wrapper, [
@@ -110,17 +110,24 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
       });
     const instance = (await api("GET", "/api/instances")).body.instances.find((candidate: any) => candidate.instanceId === "claude");
     model = instance.models.options[0].id;
-    await limit(3);
   }, 30_000);
 
-  afterEach(async () => {
-    for (const socket of sockets.splice(0)) socket.destroy();
+  afterAll(async () => {
     if (!fixture) return;
     const evidencePath = `${fixture.info.logPath}.capacity.json`;
     writeFileSync(evidencePath, JSON.stringify({ fixture: fixture.info, requests: evidence }, null, 2));
     console.info(JSON.stringify({ ...fixture.info, evidencePath }));
     await fixture.close();
     for (const project of projectDirs.splice(0)) await removeTempDir(project);
+  });
+
+  beforeEach(async ({ task }) => {
+    evidence.push({ test: task.name });
+    await limit(3);
+  });
+
+  afterEach(() => {
+    for (const socket of sockets.splice(0)) socket.destroy();
   });
 
   it("keeps a saved limit, runs ten real turns after raising the limit, and safely queues and cancels overflow", async () => {
@@ -247,7 +254,8 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
       expect(await busyThreads(botId)).toHaveLength(2);
       expect((await botState(botId)).busy).toBe(true);
       const second = (await api("POST", `/api/routines/${routineId}/run`)).body.run;
-      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      // A dispatch pass that found every slot taken marks the run deferred; it is still queued after that pass.
+      await expect.poll(async () => (await runState(second.id))?.deferredAt, { timeout: 15_000 }).toEqual(expect.any(Number));
       expect((await runState(second.id))?.status).toBe("queued");
       finish(threads[0]);
       await expect.poll(async () => (await runState(second.id))?.status, { timeout: 15_000 }).toBe("running");
