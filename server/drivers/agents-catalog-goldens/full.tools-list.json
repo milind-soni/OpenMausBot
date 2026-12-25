@@ -1902,6 +1902,23 @@
       }
     },
     {
+      "name": "call_phone",
+      "description": "Ring the owner's phone to start a Live call with you, for when you need them by voice now: a long task finished, a decision you can't make, a reminder they asked for. Waits up to 35 seconds and says whether they answered, declined or missed it; if not answered, send a message instead.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Why you are calling, in a few words. It stays in this chat; the phone shows only your name."
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      }
+    },
+    {
       "name": "message_person",
       "description": "Reach a person in their Inbox, never a bot (bots: coordinate_bots): news they may miss, or when asked to tell them something. Their answer comes back here; only what you write goes.",
       "inputSchema": {

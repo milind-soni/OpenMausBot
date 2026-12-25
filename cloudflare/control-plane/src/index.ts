@@ -14,6 +14,7 @@ import {
 } from "./endpoints";
 import { registerPushDevice, sendPush, unregisterPushDevice } from "./push";
 import { sendActivityPush } from "./push-activity";
+import { sendRingPush } from "./push-ring";
 import { CLOUD_HOME_PUSH_ROUTE, routeCloudHomePush } from "./push-cloud-homes";
 import { issueRelayToken, relayAdoption } from "./relay";
 import { releaseTunnels, tunnelReleaseHealth } from "./tunnel-release";
@@ -155,6 +156,9 @@ async function route(
   }
   if (request.method === "POST" && pathname === "/v1/installations/self/push/activity") {
     return sendActivityPush(request, env, pushFetch, requestId);
+  }
+  if (request.method === "POST" && pathname === "/v1/installations/self/push/ring") {
+    return sendRingPush(request, env, pushFetch, requestId);
   }
 
   // A Cloud home's push calls, relayed by the Admin (push-cloud-homes.ts): its shared secret, not an installation.
