@@ -1,6 +1,6 @@
 import type { InsightBucket, InsightEntry, InsightTokens, InsightTotals, UsageInsights } from "../shared/usage-insights.ts";
-import { billableFor, type PriceList } from "./prices.ts";
-import { costSourceOf, isOnPlanRow, usageGroupOf, type UsageRow } from "./usage-ledger.ts";
+import type { PriceList } from "./prices.ts";
+import { billableOf, costSourceOf, firstInTurn, isOnPlanRow, usageGroupOf, type UsageRow } from "./usage-ledger.ts";
 
 const DAY_MS = 24 * 60 * 60_000;
 const WEEKDAYS: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
@@ -61,13 +61,6 @@ const rowDuration = (row: UsageRow): number | null => {
 };
 
 const failed = (row: UsageRow) => row.outcome?.status === "error";
-const firstInTurn = (seen: Set<string>, row: UsageRow): boolean => {
-  if (!row.turnId) return true;
-  const id = `${row.threadId}\0${row.turnId}`;
-  if (seen.has(id)) return false;
-  seen.add(id);
-  return true;
-};
 
 function totalsOf(
   rows: readonly { row: UsageRow; local: LocalTime }[],
@@ -80,8 +73,9 @@ function totalsOf(
   for (const { row, local } of rows) {
     addTokens(totals, row);
     const cost = price(row.costUsd);
-    if (cost === null) totals.unpriced += 1;
-    else {
+    if (cost === null) {
+      if (firstInTurn(seenTurns, row, "unpriced")) totals.unpriced += 1;
+    } else {
       totals.costUsd = (totals.costUsd ?? 0) + cost;
       if (row.billing === "local") {
         totals.localCostUsd = (totals.localCostUsd ?? 0) + cost;
@@ -122,10 +116,12 @@ function entries(
       found.set(key, entry);
       seenByKey.set(key, new Set());
     }
+    const seen = seenByKey.get(key)!;
     addTokens(entry, row);
     const cost = price(row.costUsd);
-    if (cost === null) entry.unpriced = (entry.unpriced ?? 0) + 1;
-    else {
+    if (cost === null) {
+      if (firstInTurn(seen, row, "unpriced")) entry.unpriced = (entry.unpriced ?? 0) + 1;
+    } else {
       entry.costUsd = (entry.costUsd ?? 0) + cost;
       if (row.billing === "local") {
         entry.localCostUsd = (entry.localCostUsd ?? 0) + cost;
@@ -139,11 +135,11 @@ function entries(
       }
     }
     if (prices) {
-      const billable = billableFor(row, prices);
-      if (billable === null) entry.unbillable = (entry.unbillable ?? 0) + 1;
-      else entry.billable = (entry.billable ?? 0) + billable;
+      const billable = billableOf(row, prices);
+      if (billable !== null) entry.billable = (entry.billable ?? 0) + billable;
+      else if (firstInTurn(seen, row, "unbillable")) entry.unbillable = (entry.unbillable ?? 0) + 1;
     }
-    if (firstInTurn(seenByKey.get(key)!, row)) {
+    if (firstInTurn(seen, row)) {
       entry.turns += 1;
       if (failed(row)) entry.errors += 1;
       const duration = rowDuration(row);
@@ -195,8 +191,9 @@ export function summarizeInsights(
     const day = buckets.get(unit === "hour" ? `${local.day}T${String(local.hour).padStart(2, "0")}` : local.day)!;
     addTokens(day, row);
     const cost = price(row.costUsd);
-    if (cost === null) day.unpriced += 1;
-    else {
+    if (cost === null) {
+      if (firstInTurn(seenBucketTurns, row, "unpriced")) day.unpriced += 1;
+    } else {
       day.costUsd += cost;
       if (row.billing === "local") {
         day.localCostUsd = (day.localCostUsd ?? 0) + cost;

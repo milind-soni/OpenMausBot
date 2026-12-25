@@ -26,11 +26,11 @@ export type TenantUsage = {
   estimatedUsd: number;
   /** The part of `costUsd` nobody bills you for, because it ran on a subscription or a local model. */
   notBilledUsd: number;
-  /** Turns with no known cost. While this is above 0, the tenant cost you more than `costUsd` says. */
+  /** Turns with no known cost. While this is above 0, the tenant may have cost you more than `costUsd` says. */
   unpricedTurns: number;
   /** The same work at your own prices, in `currency`; `null` when the server has none that cover it. */
   billable: number | null;
-  /** Turns your own prices do not cover, which `billable` leaves out. */
+  /** Turns `billable` leaves out: your prices have none for the model, or the AI didn't say how much the turn used. */
   unbillableTurns: number;
 };
 /** `currency` is the one `billable` is in; `null` when the server has no prices of its own. */

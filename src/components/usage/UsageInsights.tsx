@@ -652,11 +652,11 @@ function entryLabel(board: Board, entry: InsightEntry, instances: Parameters<typ
 }
 
 /** What an invoice needs beside a customer's cost: the work at the server's sell prices, and the turns each amount leaves out. */
-function CustomerNotes({ entry, currency }: { entry: InsightEntry; currency?: string }) {
+function CustomerNotes({ entry, currency, privateBots }: { entry: InsightEntry; currency?: string; privateBots: boolean }) {
   const price = entry.billable !== undefined && currency ? t("insights.sellPrice", { price: moneyText(entry.billable, currency) }) : null;
   const unpriced = entry.unpriced ? t("insights.noKnownCost", { count: String(entry.unpriced) }) : null;
   const unbillable = entry.unbillable ? t("insights.noSellPrice", { count: String(entry.unbillable) }) : null;
-  const notes = (entry.label ? [price, unpriced, unbillable] : [t("insights.noCustomerHint"), unpriced]).filter(Boolean).join(" · ");
+  const notes = (entry.label ? [price, unpriced, unbillable] : [t(privateBots ? "insights.noCustomerPrivateHint" : "insights.noCustomerHint"), unpriced]).filter(Boolean).join(" · ");
   return notes ? <span className="text-[12px] leading-4 text-ink-secondary">{notes}</span> : null;
 }
 
@@ -717,7 +717,7 @@ export function Breakdown({ data, metric, groupLabel }: { data: UsageInsights; m
                 : board === "models" && <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />}
               <span className={board === "customers" ? "min-w-0 [overflow-wrap:anywhere]" : "truncate"}>{label}</span>
             </span>
-            {board === "customers" && <CustomerNotes entry={entry} currency={data.currency} />}
+            {board === "customers" && <CustomerNotes entry={entry} currency={data.currency} privateBots={data.bots.some((item) => item.key === "bot:private")} />}
             <span aria-hidden="true" className="h-0.5 max-w-56">
               <span className="block h-full rounded-full" style={{ width: size(entry) > 0 && peak > 0 ? `max(0.5rem, ${(size(entry) / peak) * 100}%)` : "0%", backgroundColor: color }} />
             </span>

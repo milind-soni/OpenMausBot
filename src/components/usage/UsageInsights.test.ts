@@ -356,9 +356,9 @@ describe("Breakdown by customer", () => {
       customer("", { costUsd: 4, billedCostUsd: 4, billable: 12, unpriced: 2, unbillable: 5 }),
     ], "EUR"));
     const [north, south, west, none] = rows();
-    expect(north).toContain("Sell price: €6.30");
+    expect(north).toContain("At your sell prices: €6.30");
     expect(north).toContain("Turns with no known cost: 3");
-    expect(north).toContain("Turns with no sell price: 1");
+    expect(north).toContain("Turns your sell prices don't cover: 1");
     expect(north).toContain("$2.00estimated");
     expect(south).toContain("$1.00partly estimated");
     expect(south).not.toMatch(/sell price/i);
@@ -366,6 +366,11 @@ describe("Breakdown by customer", () => {
     expect(west).not.toMatch(/estimated|known cost|sell price/i);
     expect(none).toContain("Your own bots, and all work from before customers were recorded · Turns with no known cost: 2");
     expect(none).not.toMatch(/sell price/i);
-    expect(host.textContent).toContain("such as your server, aren't included");
+    expect(host.textContent).toContain("Images, video, voice and calls aren't included, and neither are costs outside the AI");
+  });
+
+  it("names other people's private bots among the work for no customer, where the period has any", () => {
+    renderBreakdown({ ...withCustomers([customer("north"), customer("")]), bots: [customer("", { key: "bot:private", label: "Private bot" })] });
+    expect(rows().at(-1)).toContain("Your own bots, other people's private bots, and all work from before customers were recorded");
   });
 });

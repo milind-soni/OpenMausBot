@@ -6,7 +6,7 @@ const ADA = "ada@acme.test";
 
 function world(running: Record<string, UsageTrigger> = {}) {
   const sections: Record<string, string> = { payroll: "Finance", helpdesk: " " };
-  return createUsageAttribution({ section: (botId) => sections[botId], routineWriter: (id) => (id === "digest" ? ADA : undefined), threadTrigger: (threadId) => running[threadId] });
+  return createUsageAttribution({ section: (botId) => sections[botId], routineWriter: (id) => (id === "digest" ? ADA : undefined), threadTrigger: (threadId) => running[threadId] }).booked;
 }
 const row = (botId: string, trigger: UsageTrigger, turnId?: string, parent?: string, parentThread = "t") =>
   ({ botId, trigger, ...(turnId ? { turnId } : {}), ...(parent ? { parent: { threadId: parentThread, turnId: parent } } : {}) });
@@ -14,9 +14,9 @@ const row = (botId: string, trigger: UsageTrigger, turnId?: string, parent?: str
 describe("which SDK tenant a usage row was spent for", () => {
   const north = () => {
     const installed: Record<string, string> = { helpdesk: "north" };
-    const attribute = createUsageAttribution({ section: () => undefined, routineWriter: () => undefined,
+    const { began, booked: attribute } = createUsageAttribution({ section: () => undefined, routineWriter: () => undefined,
       tenant: (botId) => installed[botId], threadBot: (threadId) => (threadId === "t-helpdesk" ? "helpdesk" : undefined) });
-    return { attribute, installed };
+    return { attribute, began, installed };
   };
 
   it("takes the tenant from the server's installation, whatever started the turn, and none for a bot of no tenant", () => {
@@ -40,6 +40,28 @@ describe("which SDK tenant a usage row was spent for", () => {
     const { attribute, installed } = north();
     delete installed.helpdesk;
     expect(attribute(row("helpdesk", { kind: "owner" }))).not.toHaveProperty("tenant");
+  });
+
+  it("keeps the tenant a turn started with when the customer is removed before the turn ends", () => {
+    const { attribute, began, installed } = north();
+    began({ botId: "helpdesk", turnId: "turn-running" });
+    delete installed.helpdesk;
+    expect(attribute(row("helpdesk", { kind: "owner" }, "turn-running"))).toMatchObject({ tenant: "north" });
+    expect(attribute(row("helpdesk", { kind: "owner" }, "turn-after"))).not.toHaveProperty("tenant");
+  });
+
+  it("counts a teammate's teammate that finishes before both turns above it", () => {
+    const { attribute, began } = north();
+    began({ botId: "helpdesk", turnId: "turn-asked" });
+    began({ botId: "payroll", turnId: "turn-helper", parent: { threadId: "t-helpdesk", turnId: "turn-asked" } });
+    began({ botId: "research", turnId: "turn-deeper", parent: { threadId: "t-payroll", turnId: "turn-helper" } });
+    expect(attribute(row("research", { kind: "bot", botId: "payroll" }, "turn-deeper", "turn-helper", "t-payroll"))).toMatchObject({ tenant: "north" });
+  });
+
+  it("goes by the bot that handed the work on when a restart lost the turn it came from", () => {
+    const { attribute } = north();
+    expect(attribute(row("payroll", { kind: "bot", botId: "helpdesk" }, "turn-resumed"))).toMatchObject({ tenant: "north" });
+    expect(attribute(row("payroll", { kind: "bot", botId: "research" }, "turn-of-no-tenant"))).not.toHaveProperty("tenant");
   });
 });
 

@@ -36,10 +36,11 @@ From the next release, the server keeps the tenant with every turn of its bots. 
 
 Before you invoice from these figures:
 
-- **Included** is every turn of a customer's bots, also when you or your team message them in the app, and the work those bots hand to other bots. A customer you removed stays listed for the days it was used.
-- **Not included** are costs outside the AI, such as your server. The summary written when a conversation gets very long is not always in the usage record either.
-- **Not linked to a customer** (`null` in the SDK, empty in the CSV) are your own bots, and all work from before that release. Invoice only for days after you updated.
-- **Estimates are marked.** When an AI reports tokens but no price, as OpenAI does on your own key, the server [estimates the cost](self-hosting.md#spend-limits-and-sell-prices-enterprise). If you set a sell price for exactly that model, the estimate uses your price: the cost shown is then what you charge, not what you pay. Turns with no known cost are counted apart and are not in the amount: while a customer has any, it cost you more than the amount says.
+- **Included** is every turn of a customer's bots, also when you or your team message them in the app, and the work those bots hand to other bots. A turn counts for the customer the bot belonged to when it started. A customer you removed stays listed for the days it was used.
+- **Not included** are images and videos a bot makes, voice (reading aloud, and turning speech into text), live calls, and costs outside the AI, such as your server. The summary written when a conversation gets very long isn't always recorded either.
+- **Not linked to a customer** (`null` in the SDK, empty in the CSV) are your own bots, other people's private bots on a Team Cloud, and all work from before that release. So are short background jobs in another bot's chat, such as writing its title, also when that chat is work for a customer. Invoice only for days after you updated.
+- **Estimates are marked.** When an AI reports tokens but no price, as OpenAI does on your own key, the server [estimates the cost](self-hosting.md#spend-limits-and-sell-prices-enterprise). If you set a sell price for that model, the estimate uses your price. It does the same with your `default` price when the model isn't in the server's price list. The cost shown is then what you charge, not what you pay.
+- **What an amount leaves out is counted beside it.** Turns with no known cost may have cost you more than the amount says. Your sell prices leave out a turn when none of them fits its model, or when the AI didn't say how much the turn used, for example because it was stopped.
 - **Work on a subscription or a local model** is shown apart, because nobody bills you for it per message.
 - **Days** are UTC in the CSV and the SDK. The app uses the viewer's time zone, so the two can differ at the ends of a period.
 

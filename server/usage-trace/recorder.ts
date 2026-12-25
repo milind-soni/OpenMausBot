@@ -126,7 +126,7 @@ function difference(now: TraceTokens, before: TraceTokens): TraceTokens | null {
 
 export type TraceRecorder = ReturnType<typeof createTraceRecorder>;
 
-export function createTraceRecorder(options: { dataDir: string; now?: () => number }) {
+export function createTraceRecorder(options: { dataDir: string; now?: () => number; began?: (turn: Pick<LiveTurnView, "threadId" | "turnId" | "parent">) => void }) {
   const now = options.now ?? Date.now;
   const live = new Map<string, Turn>();
   const ended = new Map<string, { turn: Turn; timer: ReturnType<typeof setTimeout> }>();
@@ -173,6 +173,7 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
     if (parent && !(parent.threadId === turn.threadId && parent.turnId === turnId)) turn.parent = parent;
     openStep(turn, startedAt);
     live.set(event.threadId, turn);
+    options.began?.(turn);
     return turn;
   }
 

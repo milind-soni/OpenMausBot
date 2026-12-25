@@ -149,6 +149,15 @@ describe("insights by customer", () => {
     expect(unpriced.customers![0]).not.toHaveProperty("billable");
     expect(unpriced.customers![0]).not.toHaveProperty("unbillable");
   });
+
+  it("counts a stopped turn that reported nothing as one turn with no known cost, which the sell prices don't cover", () => {
+    const silent = { tenant: "north", input: 0, output: 0, cachedInput: 0, costUsd: null };
+    const rows = [row(at, { ...silent, turnId: "stopped" }), row(at, { ...silent, turnId: "stopped", model: "another-model" }), row(at, { tenant: "north", turnId: "ordinary" })];
+    const insights = summarizeInsights(rows, day, "UTC", undefined, { billing: { prices: { default: { inputPerMillion: 1_000, outputPerMillion: 0 } }, currency: "EUR" } });
+    expect(insights.customers![0]).toMatchObject({ turns: 2, unpriced: 1, unbillable: 1 });
+    expect(insights.totals).toMatchObject({ turns: 2, unpriced: 1 });
+    expect(insights.buckets.reduce((sum, bucket) => sum + bucket.unpriced, 0)).toBe(1);
+  });
 });
 
 describe("insight helpers", () => {

@@ -41,7 +41,7 @@ export interface UsageRow {
   trigger: UsageTrigger;
   /** The bot's department when the row was booked. */
   section?: string;
-  /** The SDK tenant the work was for when the row was booked; absent on work for no tenant and on rows from before this field. */
+  /** The SDK tenant the work was for when its turn started; absent on work for no tenant and on rows from before this field. */
   tenant?: string;
   /** Trace fields, on rows booked since traces were recorded: older rows have none and show as untimed. */
   turnId?: string;
@@ -78,7 +78,7 @@ export interface UsageGroup {
   estimatedUsd: number | null;
   unpriced: number;
   billableUsd: number | null;
-  /** The rows the operator's own prices do not cover, which `billableUsd` leaves out; absent when there are none. */
+  /** Turns the operator's own prices do not cover, or whose AI reported no use, which `billableUsd` leaves out; absent when there are none. */
   unbillable?: number;
   /** The part of `costUsd` nobody is billed for: work on a subscription or a local model; absent when there is none. */
   notBilledUsd?: number;
@@ -468,35 +468,44 @@ export function* completedTurnRows(
   yield { ...booked, model: fallbackModel, ...billed(fallbackModel, true), input: tokens?.input ?? 0, output: tokens?.output ?? 0, ...(typeof tokens?.cachedInput === "number" ? { cachedInput: tokens.cachedInput } : {}), costUsd: turn.cost ?? null };
 }
 
-/** A turn split into a row per model counts once: true for its first row seen, and for any row without a turnId. */
-export const firstInTurn = (seen: Set<string>, row: Pick<UsageRow, "threadId" | "turnId">): boolean => {
+/** A turn split into a row per model counts once: true for its first row seen, and for any row without a turnId. `among`
+ * names a count of only some rows, such as those without a known cost. */
+export const firstInTurn = (seen: Set<string>, row: Pick<UsageRow, "threadId" | "turnId">, among = ""): boolean => {
   if (!row.turnId) return true;
-  const id = `${row.threadId}\0${row.turnId}`;
+  const id = `${among}\0${row.threadId}\0${row.turnId}`;
   if (seen.has(id)) return false;
   seen.add(id);
   return true;
 };
 
+/** What the server's own prices charge for a row: null when none covers its model, and when the AI didn't say what the
+ * turn used, since charging that at 0 would make an invoice too low without a word. */
+export function billableOf(row: UsageRow, prices: PriceList): number | null {
+  const unknownUse = !clean(row.input) && !clean(row.output) && row.costUsd !== 0;
+  return unknownUse ? null : billableFor(row, prices);
+}
+
 /** Books one row into a group, keeping its raw aggregates and its additive bar total. */
-function add(group: UsageGroup, row: UsageRow, prices: PriceList | null, countTurn: boolean, notBilled: boolean): void {
+function add(group: UsageGroup, seen: Set<string>, row: UsageRow, prices: PriceList | null, notBilled: boolean): void {
   const input = clean(row.input);
   const output = clean(row.output);
   const cachedInput = clean(row.cachedInput);
-  if (countTurn) group.turns += 1;
+  if (firstInTurn(seen, row)) group.turns += 1;
   group.input += input;
   group.output += output;
   group.cachedInput += cachedInput;
   group.barTokens = (group.barTokens ?? 0) + Math.max(0, input - Math.min(cachedInput, input)) + output;
   const cost = finiteOrNull(row.costUsd);
-  if (cost === null) group.unpriced += 1;
-  else {
+  if (cost === null) {
+    if (firstInTurn(seen, row, "unpriced")) group.unpriced += 1;
+  } else {
     group.costUsd = (group.costUsd ?? 0) + cost;
     if (costSourceOf(row) === "estimated") group.estimatedUsd = (group.estimatedUsd ?? 0) + cost;
     if (notBilled) group.notBilledUsd = (group.notBilledUsd ?? 0) + cost;
   }
-  const billable = prices ? billableFor(row, prices) : null;
+  const billable = prices ? billableOf(row, prices) : null;
   if (billable !== null) group.billableUsd = (group.billableUsd ?? 0) + billable;
-  else if (prices) group.unbillable = (group.unbillable ?? 0) + 1;
+  else if (prices && firstInTurn(seen, row, "unbillable")) group.unbillable = (group.unbillable ?? 0) + 1;
 }
 
 /** The tokens a bar shows: the row-by-row sum when the ledger has it, or the old aggregate for older callers. */
@@ -530,8 +539,8 @@ export function summarizeUsage(
       groups.set(key, group);
       groupSeen.set(key, new Set());
     }
-    add(group, row, prices, firstInTurn(groupSeen.get(key)!, row), notBilled);
-    add(total, row, prices, firstInTurn(totalSeen, row), notBilled);
+    add(group, groupSeen.get(key)!, row, prices, notBilled);
+    add(total, totalSeen, row, prices, notBilled);
     if (!split) continue;
     let inside = splits.get(key);
     if (!inside) {
@@ -546,7 +555,7 @@ export function summarizeUsage(
       inside.set(pieceOf.key, piece);
       pieceSeen.get(key)!.set(pieceOf.key, new Set());
     }
-    add(piece, row, prices, firstInTurn(pieceSeen.get(key)!.get(pieceOf.key)!, row), notBilled);
+    add(piece, pieceSeen.get(key)!.get(pieceOf.key)!, row, prices, notBilled);
   }
   for (const [key, inside] of splits) {
     groups.get(key)!.segments = [...inside.values()].sort((a, b) => barTokensOf(b) - barTokensOf(a));
@@ -586,7 +595,7 @@ export function usageCsv(rows: UsageRow[], prices: PriceList | null = null): str
       clean(row.cachedInput),
       finiteOrNull(row.costUsd),
       costSourceOf(row),
-      ...(prices ? [billableFor(row, prices)] : []),
+      ...(prices ? [billableOf(row, prices)] : []),
       row.threadId,
       row.section ?? "",
       personOf(row.trigger) ?? "",

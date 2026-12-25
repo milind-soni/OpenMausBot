@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
@@ -11,7 +11,9 @@ const layer = existsSync(join(import.meta.dirname, "..", "enterprise", "server",
 
 it.skipIf(!layer)("adds up what each customer costs, keeps a removed one's spend under its name, and shows none of it to a customer", async () => {
   const licence = tenantLicence(2);
-  const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_MODE: "happy" }, undefined, undefined, undefined, licence);
+  const answers = join(licence.dir, "answers");
+  writeFileSync(answers, "");
+  const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: answers }, undefined, undefined, undefined, licence);
   const { url } = fixture.info;
   const post = async (path: string, body: object) => {
     const res = await fetch(url + path, { method: "POST", headers: { origin: url, "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -49,15 +51,20 @@ it.skipIf(!layer)("adds up what each customer costs, keeps a removed one's spend
     const spent = async () => (await admin.usage.tenants(days)).tenants.map(({ tenant, turns, costUsd }) => [tenant, turns, Number(costUsd?.toFixed(6))]);
     await expect.poll(spent, wait).toEqual([["north", 3, 0.03], ["south", 1, 0.01], [null, 1, 0.01]]);
 
+    rmSync(answers);
+    const cutOff = await south.api.send({ subject: "user-1", resource: "booking-1", message: "And by when?" }, { idempotencyKey: "south-2" });
+    await expect.poll(() => south.api.get(cutOff.id), wait).toMatchObject({ status: "running" });
     await admin.bots.disable("south001", "south");
+    writeFileSync(answers, "");
+    await expect.poll(spent, wait).toEqual([["north", 3, 0.03], ["south", 2, 0.02], [null, 1, 0.01]]);
     await admin.bots.remove("south001");
-    expect(await spent()).toEqual([["north", 3, 0.03], ["south", 1, 0.01], [null, 1, 0.01]]);
+    expect(await spent()).toEqual([["north", 3, 0.03], ["south", 2, 0.02], [null, 1, 0.01]]);
 
     const query = `from=${today}&to=${today}`;
     const insights = await (await fetch(`${url}/api/usage/insights?${query}&tz=UTC`)).json() as any;
-    expect(insights.customers.map((entry: any) => [entry.label, entry.turns])).toEqual([["north", 3], ["south", 1], ["", 1]]);
+    expect(insights.customers.map((entry: any) => [entry.label, entry.turns])).toEqual([["north", 3], ["south", 2], ["", 1]]);
     const csv = (await (await fetch(`${url}/api/usage.csv?${query}`)).text()).trim().split("\n").map((line) => line.split(",").at(-1));
-    expect([csv[0], ...csv.slice(1).sort()]).toEqual(["customer", "", "north", "north", "north", "south"]);
+    expect([csv[0], ...csv.slice(1).sort()]).toEqual(["customer", "", "north", "north", "north", "south", "south"]);
 
     const { token: session } = await north.api.createSession({ subject: "user-1", resource: "booking-1", permissions: ["read", "chat"] });
     expect((await createSessionClient({ endpoint: north.installation.endpoint, tenant: "north", token: session }).list()).runs).not.toHaveLength(0);

@@ -16,10 +16,11 @@
 - Read a period back grouped by bot, model, person, day or engine, and export
   one CSV line per turn. Owners only; a chat-only device gets 403.
 - Keep the SDK tenant with each row, taken from the bot's installation when the
-  row is booked and never from the request, and add up what each customer cost.
-  Work a tenant's bot hands to a bot of no tenant counts as that tenant's. A
-  tenant removed later keeps its rows. A platform key, a session and a
-  chat-only device are refused on every usage route.
+  turn starts and never from the request, and add up what each customer cost.
+  Work a tenant's bot hands to a bot of no tenant counts as that tenant's,
+  whichever turn finishes first. A tenant removed later, or while the turn
+  runs, keeps its rows. A platform key, a session and a chat-only device are
+  refused on every usage route.
 - Keep message text out of the ledger.
 - Record each turn as a trace: its turn id, start and end, the turn that
   started it (a delegation, a resume, a room handoff), its outcome, and one
@@ -83,9 +84,10 @@ second turn's result says 0.02, and both rows must still read 0.01.
 
 `server/customer-cost.e2e.test.ts` starts a fixture whose licence allows two
 tenants, chats with their bots through the SDK, has one bot ask another of the
-same tenant, and sends the owner's own bot a message. The SDK's
-`admin.usage.tenants`, the page's `customers` and the CSV's last column must
-agree on three, one and one turns, and still do after a tenant is removed. Its
+same tenant, and sends the owner's own bot a message. It then removes a tenant
+while that tenant's bot is still answering. The SDK's `admin.usage.tenants`,
+the page's `customers` and the CSV's last column must agree on three, two and
+one turns. Its
 backend, worker and monitor keys, a session and a chat-only device must get 403
 on all three usage routes.
 
@@ -166,7 +168,10 @@ scope on both routes.
 - `tenant` is on rows booked since the ledger kept it. Older rows have none and
   show under "Not linked to a customer", like the owner's own bots. A row whose
   parent turn is a tenant's gets that tenant from the parent, unless its own
-  bot has one.
+  bot has one. After a restart the parent is unknown: the row then goes by the
+  bot that handed the work on, and work handed on twice is linked to none.
+- A background job in another bot's chat, such as its title, has no turn, so it
+  is linked to none even when that chat is work for a tenant.
 - The summary MausBot writes itself when a conversation outgrows its model
   (the `compaction` side job) is not booked, so a customer's cost leaves it out.
   The engine's own compaction and a warm summary are booked.

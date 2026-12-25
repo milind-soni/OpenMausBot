@@ -122,7 +122,7 @@ for (const { tenant, turns, costUsd, unpricedTurns } of tenants) {
 | `estimatedUsd` | The part of `costUsd` the server [estimated](self-hosting.md#spend-limits-and-sell-prices-enterprise), because the AI reported no price. |
 | `notBilledUsd` | The part of `costUsd` that ran on a subscription or a local model, so nobody bills you for it. |
 | `unpricedTurns` | Turns with no known cost, which `costUsd` leaves out. |
-| `billable`, `unbillableTurns` | The same work at the server's sell prices, in the report's `currency`, and the turns they do not cover. `billable` and `currency` are `null` without sell prices. |
+| `billable`, `unbillableTurns` | The same work at the server's sell prices, in the report's `currency`, and the turns it leaves out: no price fits the model, or the AI didn't say how much the turn used. `billable` and `currency` are `null` without sell prices. |
 
 A tenant with no turn in the period is left out. One you removed is still listed for the days it was used. [What each customer costs you](platform-admin.md#what-each-customer-costs-you) says what the figures include. An older server refuses the call with status 400.
 

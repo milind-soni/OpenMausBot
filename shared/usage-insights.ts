@@ -69,7 +69,7 @@ export interface InsightEntry extends InsightTokens {
   unpriced?: number;
   /** On a customer entry, on a server with prices of its own: what those charge for this work, in `currency`. */
   billable?: number;
-  /** On a customer entry: the turns those prices do not cover, which `billable` leaves out; absent when there are none. */
+  /** On a customer entry: turns those prices do not cover, or whose AI reported no use, which `billable` leaves out; absent when there are none. */
   unbillable?: number;
 }
 

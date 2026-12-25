@@ -492,6 +492,23 @@ describe("usage summaries", () => {
     expect(usageCsv(booked).trim().split("\n").map((line) => line.split(",").at(-1))).toEqual(["customer", "north", "north", "north", "'-south", ""]);
   });
 
+  it("never charges a turn whose AI didn't say what it used as free, and counts a turn split by model once", () => {
+    const silent: UsageRow = { ...rows[0]!, tenant: "north", input: 0, output: 0, cachedInput: 0, costUsd: null };
+    const booked: UsageRow[] = [
+      { ...silent, turnId: "stopped" },
+      { ...silent, turnId: "stopped", model: "another-model" },
+      { ...silent, turnId: "cost-only", costUsd: 0.05 },
+      { ...silent, turnId: "used-nothing", costUsd: 0 },
+      { ...rows[0]!, tenant: "north", turnId: "ordinary" },
+    ];
+    const prices = { default: { inputPerMillion: 1000, outputPerMillion: 0 } };
+    const { groups: [north], total } = summarizeUsage(booked, "customer", prices);
+    expect(north).toMatchObject({ turns: 4, unpriced: 1, unbillable: 2, billableUsd: expect.closeTo(1200 * 1000 / 1e6, 9) });
+    expect(total).toMatchObject({ turns: 4, unpriced: 1, unbillable: 2 });
+    const [header, ...lines] = usageCsv(booked, prices).trim().split("\n").map((line) => line.split(","));
+    expect(lines.map((cells) => cells[header!.indexOf("billable_usd")])).toEqual(["", "", "", "0", "1.2"]);
+  });
+
   it("names a person by email before device label and never throws on an empty trigger", () => {
     expect(triggerLabel({ kind: "user", label: "Phone" })).toBe("Phone");
     expect(triggerKey({ kind: "user", email: "Ada@Example.test" })).toBe("user:ada@example.test");
