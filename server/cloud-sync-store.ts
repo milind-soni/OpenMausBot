@@ -18,7 +18,7 @@ export interface SyncFolder {
   pcPath?: string;
   botId?: string;
   threadId?: string;
-  /** A bot folder: when it last changed (the folder and what sits directly in it). */
+  /** A bot folder in the whole list: when it last changed (the folder and what sits directly in it). */
   newestMs?: number;
   /** A copy of a folder lent to My Cloud: kept in the data folder, out of every bot's box, so only shared_computer
    * reaches it, with lending's own rules (server/lent-copies.ts). */
@@ -81,13 +81,17 @@ function botFolder(base: string, botId: string, threadId: string): SyncFolder | 
   let holdsFile = true;
   try { holdsFile = !walk(cloudPath).next().done; } catch {}
   if (!holdsFile) return undefined;
-  // When it last changed, cheaply: the folder and what sits directly in it (the desktop takes only recent work).
+  return { id: `bot-${botId}-${threadId}`, kind: "bot", botId, threadId, cloudPath };
+}
+
+/** When a folder last changed, cheaply: the folder and what sits directly in it (the desktop takes only recent work). */
+function newestMsOf(cloudPath: string): number {
   let newestMs = 0;
   try {
     newestMs = lstatSync(cloudPath).mtimeMs;
     for (const name of readdirSync(cloudPath)) newestMs = Math.max(newestMs, lstatSync(join(cloudPath, name), { throwIfNoEntry: false })?.mtimeMs ?? 0);
   } catch {}
-  return { id: `bot-${botId}-${threadId}`, kind: "bot", botId, threadId, cloudPath, newestMs };
+  return newestMs;
 }
 
 export function readFolders(dataDir: string): SyncFolder[] {
@@ -133,12 +137,15 @@ export class CloudSyncStore {
 
   botFolders(): SyncFolder[] {
     const base = this.botRoot();
-    return directories(base).flatMap((botId) => directories(join(base, botId)).flatMap((threadId) => botFolder(base, botId, threadId) ?? []));
+    return directories(base).flatMap((botId) => directories(join(base, botId)).flatMap((threadId) => {
+      const folder = botFolder(base, botId, threadId);
+      return folder ? [{ ...folder, newestMs: newestMsOf(folder.cloudPath) }] : [];
+    }));
   }
 
   folders(): SyncFolder[] { return [...this.pcFolders(), ...this.botFolders()]; }
 
-  /** The first folder of `folders()` with this id, without reading any other conversation's folder. */
+  /** The first folder of `folders()` with this id, without its `newestMs` or a look at any other conversation's folder. */
   folder(id: string): SyncFolder | undefined {
     const pc = this.pcFolders().find((folder) => folder.id === id);
     if (pc) return pc;
