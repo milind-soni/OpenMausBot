@@ -1640,6 +1640,7 @@
   "customers.access.hold": "As chaves não funcionam mais. Ativar cria novas.",
   "customers.confirm.type": "Digite {customer} para confirmar",
   "customers.confirm.capitals": "Maiúsculas contam.",
+  "customers.pressAgain": "Foi rápido demais. Pressione de novo.",
   "customers.stop.action": "Parar acesso",
   "customers.stop.title": "Parar o acesso de {customer}?",
   "customers.stop.effect": "As pessoas dele não podem mais conversar nem abrir conversas anteriores. Seu produto recebe o erro \"paused\" e decide o que mostrar.",

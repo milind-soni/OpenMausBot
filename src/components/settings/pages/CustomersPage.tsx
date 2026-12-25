@@ -11,6 +11,7 @@ import { AddCustomerDialog } from "../../customers/AddCustomerDialog";
 import { AccessWord, CustomerBotIcon, CustomerDetail } from "../../customers/CustomerDetail";
 import { showNewKeys } from "../../customers/KeysDialog";
 import { CommandLine, LearnMore, SettingRow, SettingsEmptyRow, SettingsGroup, SettingsLinkRow, SettingsRows } from "../../SettingsPrimitives";
+import { UndoToast, useUndoToast } from "../../UndoToast";
 import { SettingsSkeletonCard, SettingsUnreachable } from "../SettingsStates";
 import { useSettingsShell } from "../settings-shell";
 
@@ -78,7 +79,14 @@ export function CustomersPage() {
   }, [setSub, currentId, back]);
 
   // Coming back with the Back button closes the open step.
-  const settled = useSettledView(shown !== null, () => { setAdding(false); setRestored((times) => times + 1); });
+  const settledView = useSettledView(shown !== null, () => { setAdding(false); setRestored((times) => times + 1); });
+  const [toast, showToast] = useUndoToast();
+  /** A press this page doesn't take yet is never made up for later: the person is asked to press again. */
+  const settled = useCallback(() => {
+    const takes = settledView();
+    showToast(takes ? null : { text: t("customers.pressAgain") });
+    return takes;
+  }, [settledView, showToast]);
 
   const canAdd = shown !== null && !shown.locked && shown.used < shown.limit;
   const add = useMemo(() => <button type="button" data-add-customer-open="" className="ui-button ui-button-primary ui-button-sm shrink-0" onClick={() => { if (settled()) setAdding(true); }}>{t("customers.add")}</button>, [settled]);
@@ -110,5 +118,6 @@ export function CustomersPage() {
       </SettingsGroup>}
     {adding && shown && <AddCustomerDialog view={shown} settled={settled} load={load} onClose={() => setAdding(false)} onSetUpAi={() => { setAdding(false); go("ai"); }}
       onAdded={(added, customer) => { setAdding(false); setOpen(customer); changed(customer, added); }} />}
+    <UndoToast toast={toast} onDone={() => showToast(null)} />
   </>;
 }

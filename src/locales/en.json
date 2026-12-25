@@ -1808,6 +1808,7 @@
   "customers.access.hold": "Its keys no longer work. Turning it on makes new ones.",
   "customers.confirm.type": "Type {customer} to confirm",
   "customers.confirm.capitals": "Capital letters matter.",
+  "customers.pressAgain": "That was too quick. Press again.",
   "customers.stop.action": "Stop access",
   "customers.stop.title": "Stop access for {customer}?",
   "customers.stop.effect": "Its people can no longer chat or open their earlier chats. Your product gets the error \"paused\" and decides what to show them.",

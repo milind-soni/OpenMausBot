@@ -638,10 +638,14 @@ describe("a press that may not have been meant for this page", () => {
     document.dispatchEvent(new Event("visibilitychange"));
   });
 
-  it("opens and changes nothing in the page's first second, and works after it", async () => {
+  const again = () => [...document.querySelectorAll("[role=status]")].some((one) => one.textContent === "That was too quick. Press again.");
+
+  it("opens and changes nothing in the page's first second but asks for another press, which works after it", async () => {
     await open(shown(), 0.9);
+    expect(again()).toBe(false);
     await click("[data-add-customer-open]");
     expect(dialog()).toBeNull();
+    expect(again()).toBe(true);
     await click('[data-customer="north"]');
     for (const step of ["[data-customer-stop]", "[data-customer-remove]", "[data-customer-keys-replace]"]) {
       await click(step);
@@ -650,9 +654,13 @@ describe("a press that may not have been meant for this page", () => {
     await type("[data-settings-block=customer-test] input", "Hello");
     await submit("[data-settings-block=customer-test] form");
     expect(sent).toEqual([]);
+    expect(again()).toBe(true);
     clock += 100;
+    await settle();
+    expect([dialog(), sent], "no early press is made up for").toEqual([null, []]);
     await click("[data-customer-stop]");
     expect(dialog()).not.toBeNull();
+    expect(again()).toBe(false);
   });
 
   it("waits a second again when the tab was hidden and comes back, with a step still open for the keyboard", async () => {
@@ -667,6 +675,7 @@ describe("a press that may not have been meant for this page", () => {
     clock += 999;
     await submit("[role=dialog] form");
     expect(sent).toEqual([]);
+    expect(again()).toBe(true);
     expect(confirmButton().disabled, "a disabled button would lose the keyboard's place").toBe(false);
     clock += 1;
     await submit("[role=dialog] form");
