@@ -1,9 +1,14 @@
 import { createHash } from "node:crypto";
 
 import { botOwner } from "../shared/bot-owner.ts";
-import type { TeamSetupRename, TeamSetupRequest, TeamSetupUndo } from "../shared/team-setup.ts";
+import type { DeletedDepartmentSnapshot, TeamSetupRename, TeamSetupRequest, TeamSetupUndo } from "../shared/team-setup.ts";
 import { outsideDepartmentReason, setupChangeCovered } from "./peer-roster.ts";
-import { ensureSections as ensureRegisteredSections, sectionContextKey } from "./section-context.ts";
+import {
+  ensureSections as ensureRegisteredSections,
+  restoreSections as restoreRegisteredSections,
+  sectionContextKey,
+  snapshotSection as snapshotRegisteredSection,
+} from "./section-context.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
 import type { TeamComputers } from "./team-computers.ts";
 
@@ -15,6 +20,8 @@ export interface TeamSetupDepartments {
   groupsInSection(sectionName: string): Array<{ id: string; busyBotId?: string | null }>;
   renameSection(from: string, to: string, ignoreBusyBotId?: string): string | undefined;
   deleteEmptySection(sectionName: string): string | undefined;
+  snapshotSection(sectionName: string): DeletedDepartmentSnapshot | null;
+  restoreSections(snapshots: readonly DeletedDepartmentSnapshot[]): void;
   ensureSections(names: readonly string[]): void;
   reorderSections(names: readonly string[]): string[] | null;
 }
@@ -32,9 +39,10 @@ export function createTeamSetupDepartments(deps: {
   store: TeamSetupDepartmentStore;
   teamComputers: TeamComputers;
   onSectionChanged?(from: string, to: string | null): void;
+  onSectionsRestored?(names: readonly string[]): void;
   broadcastSections?(): void;
 }): TeamSetupDepartments {
-  const { store, teamComputers, onSectionChanged, broadcastSections } = deps;
+  const { store, teamComputers, onSectionChanged, onSectionsRestored, broadcastSections } = deps;
   return {
     sections: () => store.sections,
     hasTeamComputer: (name) => Boolean(teamComputers.forSection(name)),
@@ -49,6 +57,14 @@ export function createTeamSetupDepartments(deps: {
       const error = store.changeEmptySection(name, null);
       if (!error) onSectionChanged?.(name, null);
       return error;
+    },
+    snapshotSection: (name) => snapshotRegisteredSection(name),
+    restoreSections: (snapshots) => {
+      const added = restoreRegisteredSections(snapshots);
+      if (added.length) {
+        broadcastSections?.();
+        onSectionsRestored?.(added);
+      }
     },
     ensureSections: (names) => {
       const added = ensureRegisteredSections([...names]);
@@ -79,10 +95,29 @@ export function departmentControlCharFree(value: string): boolean {
 }
 
 export function departmentOpsCovered(chief: BotRecord | null | undefined, request: TeamSetupRequest, bots: readonly BotRecord[]): boolean {
-  const renames = request.renameTeams ?? [];
-  if (!renames.length) return true;
-  const sources = new Set(renames.map((entry) => entry.from));
-  return bots.filter((bot) => sources.has(section(bot.section))).every((bot) => setupChangeCovered(chief, bot));
+  const renameSources = new Set((request.renameTeams ?? []).map((entry) => entry.from));
+  const touched = new Set([...renameSources, ...(request.deleteEmptyTeams ?? [])]);
+  if (!touched.size) return true;
+  return bots
+    .filter((bot) => renameSources.has(section(bot.section)) || Boolean(bot.managedSections?.some((name) => touched.has(section(name)))))
+    .every((bot) => setupChangeCovered(chief, bot));
+}
+
+/** Pins the live non-created members, managers, rooms, and computer presence of renamed departments for Undo staleness checks. */
+export function renamedResourcesRevision(
+  renamedTeams: readonly TeamSetupRename[],
+  bots: readonly BotRecord[],
+  departments: Pick<TeamSetupDepartments, "groupsInSection" | "hasTeamComputer">,
+  ignoreBotIds: ReadonlySet<string> = new Set(),
+): string {
+  const entries = renamedTeams.map((entry) => ({
+    to: entry.to,
+    members: bots.filter((bot) => !ignoreBotIds.has(bot.id) && section(bot.section) === entry.to).map((bot) => bot.id).sort(),
+    holders: bots.filter((bot) => !ignoreBotIds.has(bot.id) && Boolean(bot.managedSections?.some((name) => section(name) === entry.to))).map((bot) => bot.id).sort(),
+    groups: departments.groupsInSection(entry.to).map((group) => group.id).sort(),
+    hasComputer: departments.hasTeamComputer(entry.to),
+  }));
+  return createHash("sha256").update(JSON.stringify(entries)).digest("hex");
 }
 
 export function departmentCardLines(request: TeamSetupRequest): string[] {
@@ -161,7 +196,7 @@ export function validateDepartmentPlanBeforeOps(ctx: ValidateDepartmentContext):
           fail(`Stop @${chief.name}'s work before renaming department ${JSON.stringify(entry.from)}`, 409);
         }
       } else if (targetBusy(bot.id)) {
-        fail(`Stop @${bot.name}'s work before renaming department ${JSON.stringify(entry.from)}`, 409);
+        fail(`Stop department ${JSON.stringify(entry.from)}'s active work before renaming it`, 409);
       }
     }
     if (departments.groupsInSection(entry.from).some((group) => Boolean(group.busyBotId))) {
@@ -224,7 +259,13 @@ export function applyDepartmentRenames(
 ): TeamSetupRename[] {
   const applied: TeamSetupRename[] = [];
   for (const entry of renames) {
-    const error = departments.renameSection(entry.from, entry.to, ignoreBusyBotId);
+    let error: string | undefined;
+    try {
+      error = departments.renameSection(entry.from, entry.to, ignoreBusyBotId);
+    } catch (thrown) {
+      rollbackDepartmentRenames(departments, applied, ignoreBusyBotId);
+      throw thrown;
+    }
     if (error) {
       rollbackDepartmentRenames(departments, applied, ignoreBusyBotId);
       throw new Error(error);
@@ -257,14 +298,15 @@ export function departmentUndoProblem(
   targetBusy: (botId: string) => boolean,
   staleMessage: string,
 ): { error: string; status: number; stale?: true } | null {
-  const hasUndo = Boolean(undo.sectionRevision || undo.renamedTeams?.length || undo.deletedTeams?.length || undo.previousSections?.length);
+  const hasUndo = Boolean(undo.sectionRevision || undo.renamedTeams?.length || undo.deletedTeams?.length || undo.deletedTeamSnapshots?.length || undo.previousSections?.length);
   if (!hasUndo) return null;
   if (!departments) return { error: "Department lifecycle undo is not available in this workspace", status: 409 };
   if (undo.sectionRevision && sectionOrderRevision(departments.sections()) !== undo.sectionRevision) {
     return { error: staleMessage, status: 409, stale: true };
   }
   const currentSections = new Set(departments.sections());
-  for (const entry of undo.renamedTeams ?? []) {
+  const renames = undo.renamedTeams ?? [];
+  for (const entry of renames) {
     if (!currentSections.has(entry.to) || currentSections.has(entry.from) || departments.hasTeamComputer(entry.from)) {
       return { error: staleMessage, status: 409, stale: true };
     }
@@ -273,20 +315,53 @@ export function departmentUndoProblem(
       return { error: "Wait for the bots this setup changed to finish their work, then undo.", status: 409 };
     }
   }
-  for (const name of undo.deletedTeams ?? []) {
+  if (renames.length && undo.renamedResourcesRevision) {
+    if (renamedResourcesRevision(renames, bots, departments, new Set(undo.created)) !== undo.renamedResourcesRevision) {
+      return { error: staleMessage, status: 409, stale: true };
+    }
+  }
+  const deletedNames = undo.deletedTeamSnapshots?.length ? undo.deletedTeamSnapshots.map((entry) => entry.name) : (undo.deletedTeams ?? []);
+  for (const name of deletedNames) {
     if (currentSections.has(name)) return { error: staleMessage, status: 409, stale: true };
   }
   return null;
 }
 
-/** Step 1 of department undo (after deleting created bots, before restoring bot fields): recreate deleted empty teams and reverse renames. */
+/** Step 1 of department undo (after deleting created bots, before restoring bot fields): reverse renames first, then restore deleted department snapshots, rolling back on failure so Undo stays retryable. */
 export function undoDepartmentDeletesAndRenames(undo: TeamSetupUndo, departments: TeamSetupDepartments): void {
-  if (undo.deletedTeams?.length) departments.ensureSections(undo.deletedTeams);
   const renames = undo.renamedTeams ?? [];
+  const reversed: TeamSetupRename[] = [];
+  const rollbackReversed = () => {
+    for (let j = reversed.length - 1; j >= 0; j -= 1) {
+      const done = reversed[j]!;
+      try { departments.renameSection(done.from, done.to); } catch { /* best-effort rollback */ }
+    }
+  };
   for (let i = renames.length - 1; i >= 0; i -= 1) {
     const entry = renames[i]!;
-    const error = departments.renameSection(entry.to, entry.from);
-    if (error) throw new Error(error);
+    let error: string | undefined;
+    try {
+      error = departments.renameSection(entry.to, entry.from);
+    } catch (thrown) {
+      rollbackReversed();
+      throw thrown;
+    }
+    if (error) {
+      rollbackReversed();
+      throw new Error(error);
+    }
+    reversed.push(entry);
+  }
+  const snapshots = undo.deletedTeamSnapshots?.length
+    ? undo.deletedTeamSnapshots
+    : (undo.deletedTeams ?? []).map((name) => ({ name }));
+  if (snapshots.length) {
+    try {
+      departments.restoreSections(snapshots);
+    } catch (thrown) {
+      rollbackReversed();
+      throw thrown;
+    }
   }
 }
 

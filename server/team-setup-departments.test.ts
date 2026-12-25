@@ -9,10 +9,26 @@ import type { DirectApply } from "./direct-apply.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { hasTeamAuthority } from "./peer-roster.ts";
 import { closeThreadRows } from "./registry-dual.ts";
-import { ensureSections, sectionMemoryKey, writeDepartmentColor, writeSectionContext } from "./section-context.ts";
+import { readPublishedTeam, restorePublishedTeam } from "./published-teams.ts";
+import {
+  ensureSections,
+  readDepartmentCoordination,
+  readDepartmentDefaults,
+  readDepartmentMembers,
+  readDepartmentMeta,
+  readNoteReview,
+  readSectionContext,
+  sectionMemoryKey,
+  writeDepartmentColor,
+  writeDepartmentCoordination,
+  writeDepartmentDefaults,
+  writeDepartmentMembers,
+  writeNoteReview,
+  writeSectionContext,
+} from "./section-context.ts";
 import { Store } from "./store.ts";
 import { TeamComputers } from "./team-computers.ts";
-import { createTeamSetupDepartments, TeamSetupRequestService } from "./team-setup-requests.ts";
+import { createTeamSetupDepartments, TeamSetupRequestService, type TeamSetupDepartments } from "./team-setup-requests.ts";
 
 const SELECTION: ModelSelection = { instanceId: "claude", model: "sonnet" };
 const specialist = (key: string, section: string) => ({
@@ -21,10 +37,11 @@ const specialist = (key: string, section: string) => ({
   fields: { name: key, title: `${section} specialist`, soul: `Own ${section} tasks.`, section, modelSelection: SELECTION },
 });
 
-function createHarness() {
+function createHarness(opts?: { wrapDepartments?: (base: TeamSetupDepartments) => TeamSetupDepartments; onDeleteBot?: (botId: string) => void | Promise<void> }) {
   const store = new Store(() => SELECTION);
   const teamComputers = new TeamComputers(join(DATA_DIR, "team-computers.json"), randomUUID());
   const sectionEvents: Array<{ from: string; to: string | null }> = [];
+  const sectionsRestored = vi.fn();
   const sectionsBroadcast = vi.fn();
 
   ensureSections(["LegacyOps", "OldBackend", "EmptyOld", "Private"]);
@@ -46,16 +63,19 @@ function createHarness() {
     return Boolean(bot.busy || bot.tasks?.some((t) => t.busy));
   });
   const deleteBot = vi.fn(async (botId: string, revalidate: () => void) => {
+    await opts?.onDeleteBot?.(botId);
     revalidate();
     store.deleteBot(botId);
   });
 
-  const departments = createTeamSetupDepartments({
+  const baseDepartments = createTeamSetupDepartments({
     store,
     teamComputers,
     onSectionChanged: (from, to) => sectionEvents.push({ from, to }),
+    onSectionsRestored: sectionsRestored,
     broadcastSections: sectionsBroadcast,
   });
+  const departments = opts?.wrapDepartments ? opts.wrapDepartments(baseDepartments) : baseDepartments;
 
   const service = new TeamSetupRequestService({
     store,
@@ -72,7 +92,7 @@ function createHarness() {
     departments,
   });
 
-  return { store, teamComputers, chief, opsBot, backendBot, privateBot, autoApply, busyThreads, targetBusy, deleteBot, sectionEvents, sectionsBroadcast, service };
+  return { store, teamComputers, chief, opsBot, backendBot, privateBot, autoApply, busyThreads, targetBusy, deleteBot, sectionEvents, sectionsRestored, sectionsBroadcast, departments, service };
 }
 
 describe("propose_team_setup department lifecycle ops", () => {
@@ -264,13 +284,29 @@ describe("propose_team_setup department lifecycle ops", () => {
       },
     })).toThrow(/being renamed to "Operations"/);
 
-    // Busy member bot blocks rename
+    // Busy member bot blocks rename with a generic department message (never exposing bot names)
     h.store.patchBot(h.opsBot.id, { busy: true });
     expect(() => h.service.propose({
       botId: h.chief.id, threadId: h.chief.threadId,
       plan: { reason: "Busy rename", renameTeams: [{ from: "LegacyOps", to: "Operations" }] },
-    })).toThrow(/Stop @OpsBot's work before renaming/);
+    })).toThrow(/Stop department "LegacyOps"'s active work before renaming it/);
     h.store.patchBot(h.opsBot.id, { busy: false });
+
+    // Busy hidden/restricted bot in source department does not leak its name in the error
+    const hiddenBusy = h.store.createBot({ name: "HiddenSecretBot", section: "LegacyOps" });
+    h.store.patchBot(hiddenBusy.id, { hidden: true, busy: true, visibility: "admins" });
+    let hiddenError = "";
+    try {
+      h.service.propose({
+        botId: h.chief.id, threadId: h.chief.threadId,
+        plan: { reason: "Busy hidden rename", renameTeams: [{ from: "LegacyOps", to: "Operations" }] },
+      });
+    } catch (error) {
+      hiddenError = error instanceof Error ? error.message : String(error);
+    }
+    expect(hiddenError).toContain('Stop department "LegacyOps"\'s active work before renaming it');
+    expect(hiddenError).not.toContain("HiddenSecretBot");
+    h.store.patchBot(hiddenBusy.id, { busy: false });
 
     // Busy room in source department blocks rename
     const room = h.store.createGroup("Ops Room", [h.opsBot.id], false, "LegacyOps");
@@ -337,5 +373,413 @@ describe("propose_team_setup department lifecycle ops", () => {
       threadId: maus.threadId,
       plan: { reason: "Rename as MausBot", renameTeams: [{ from: "EmptyOld", to: "MausTeam" }] },
     })).toThrow(/Only a Chief of Staff can rename, delete, or reorder departments/);
+  });
+
+  it("waits on an approval card when renameTeams or deleteEmptyTeams affects a non-member Chief outside the requester's audience", async () => {
+    const h = createHarness();
+    const adminChief = h.store.createBot({ name: "AdminChief", section: "Private" });
+    h.store.patchBot(adminChief.id, { chiefOfStaff: true, visibility: "admins", managedSections: ["EmptyOld", "LegacyOps"] });
+
+    // Deleting an empty department revokes AdminChief's managedSections grant -> must require owner approval card.
+    const delRes = await h.service.submit({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: { reason: "Delete empty team with restricted holder", deleteEmptyTeams: ["EmptyOld"] },
+    });
+    expect(delRes).toMatchObject({ applied: false, state: "pending" });
+    expect(h.store.sections).toContain("EmptyOld");
+
+    // Renaming an empty department also affects AdminChief's managedSections -> must require owner approval card.
+    const renameEmptyRes = await h.service.submit({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: { reason: "Rename empty team with restricted holder", renameTeams: [{ from: "EmptyOld", to: "RenamedEmpty" }] },
+    });
+    expect(renameEmptyRes).toMatchObject({ applied: false, state: "pending" });
+    expect(h.store.sections).toContain("EmptyOld");
+
+    // Renaming a non-empty department whose member bots ARE covered still waits because non-member AdminChief holds it.
+    const renameNonEmptyRes = await h.service.submit({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: { reason: "Rename non-empty team with restricted holder", renameTeams: [{ from: "LegacyOps", to: "Operations" }] },
+    });
+    expect(renameNonEmptyRes).toMatchObject({ applied: false, state: "pending" });
+    expect(h.store.sections).toContain("LegacyOps");
+  });
+
+  it("snapshots and fully restores deleted empty department metadata, memoryKey, noteReview, coordination links, and published-team key on Undo", async () => {
+    const h = createHarness();
+    const emptyMemKey = sectionMemoryKey("EmptyOld");
+    writeSectionContext("EmptyOld", "Critical empty department handbook");
+    writeDepartmentMembers("EmptyOld", [{ name: "Ada Lovelace", email: "ada@example.test", role: "Lead", lead: true }]);
+    writeDepartmentDefaults("EmptyOld", { approvalMode: "ask", soul: "Default instructions for EmptyOld." });
+    writeDepartmentColor("EmptyOld", "coral");
+    writeNoteReview("EmptyOld", true);
+    writeDepartmentCoordination({ enabled: true, mode: "chiefs", links: [["EmptyOld", "LegacyOps"]] });
+    restorePublishedTeam("EmptyOld", {
+      packageId: "pkg-empty-old",
+      lastRelease: "1.2.3",
+      keys: { bots: { b1: "k1" }, rooms: {}, routines: {} },
+    });
+
+    const res = await h.service.submit({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: {
+        reason: "Rename LegacyOps and retire EmptyOld",
+        renameTeams: [{ from: "LegacyOps", to: "Operations" }],
+        deleteEmptyTeams: ["EmptyOld"],
+      },
+    });
+    expect(res.applied).toBe(true);
+    expect(h.store.sections).not.toContain("EmptyOld");
+    expect(readSectionContext("EmptyOld")).toBeNull();
+    expect(readDepartmentMembers("EmptyOld")).toEqual([]);
+    expect(readDepartmentDefaults("EmptyOld")).toBeUndefined();
+    expect(readDepartmentMeta().colors?.EmptyOld).toBeUndefined();
+    expect(readPublishedTeam("EmptyOld")).toBeNull();
+
+    const undone = await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: res.requestId });
+    expect(undone).toEqual({ claimed: true, state: "undone" });
+    expect(h.sectionsRestored).toHaveBeenCalledWith(["EmptyOld"]);
+    expect(sectionMemoryKey("EmptyOld")).toBe(emptyMemKey);
+    expect(readNoteReview("EmptyOld")).toBe(true);
+    expect(readSectionContext("EmptyOld")?.text).toBe("Critical empty department handbook");
+    expect(readDepartmentMembers("EmptyOld")).toEqual([
+      expect.objectContaining({ name: "Ada Lovelace", email: "ada@example.test", role: "Lead", lead: true }),
+    ]);
+    expect(readDepartmentDefaults("EmptyOld")).toEqual({ approvalMode: "ask", soul: "Default instructions for EmptyOld." });
+    expect(readDepartmentMeta().colors?.EmptyOld).toBe("coral");
+    expect(readDepartmentCoordination().links).toEqual([["EmptyOld", "LegacyOps"]]);
+    expect(readPublishedTeam("EmptyOld")).toEqual({
+      packageId: "pkg-empty-old",
+      lastRelease: "1.2.3",
+      keys: { bots: { b1: "k1" }, rooms: {}, routines: {} },
+    });
+  });
+
+  it("preserves committed department changes and creates an accurate partial Undo when a later deleteEmptySection throws", async () => {
+    const h = createHarness({
+      wrapDepartments: (base) => ({
+        ...base,
+        deleteEmptySection: (name) => {
+          if (name === "EmptyOld") throw new Error("disk unavailable");
+          return base.deleteEmptySection(name);
+        },
+      }),
+    });
+    const oldBackendKey = sectionMemoryKey("OldBackend");
+    writeSectionContext("OldBackend", "OldBackend runbook");
+
+    const res = await h.service.submit({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: {
+        reason: "Partial cleanup failure test",
+        newTeams: ["Platform"],
+        renameTeams: [{ from: "LegacyOps", to: "Operations" }],
+        operations: [
+          { action: "update", botId: h.backendBot.id, fields: { section: "Operations" } },
+          specialist("SRE", "Platform"),
+        ],
+        deleteEmptyTeams: ["OldBackend", "EmptyOld"],
+        sectionOrder: ["Platform", "Operations"],
+      },
+    });
+
+    expect(res).toMatchObject({
+      applied: true,
+      state: "applied",
+      result: {
+        state: "applied",
+        renamedTeams: [{ from: "LegacyOps", to: "Operations" }],
+        deletedTeams: ["OldBackend"],
+        error: expect.stringContaining("disk unavailable"),
+      },
+    });
+    const receipt = h.store.bot(h.chief.id)?.lastTeamSetupReceipt;
+    expect(receipt?.incomplete).toBeUndefined();
+    expect(receipt?.result.renamedTeams).toEqual([{ from: "LegacyOps", to: "Operations" }]);
+    expect(receipt?.result.deletedTeams).toEqual(["OldBackend"]);
+
+    // Undo is still available and cleanly reverses only the changes that actually committed.
+    const undone = await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: res.requestId });
+    expect(undone).toEqual({ claimed: true, state: "undone" });
+    expect(h.store.sections).toContain("LegacyOps");
+    expect(h.store.sections).toContain("OldBackend");
+    expect(h.store.sections).toContain("EmptyOld");
+    expect(sectionMemoryKey("OldBackend")).toBe(oldBackendKey);
+    expect(readSectionContext("OldBackend")?.text).toBe("OldBackend runbook");
+    expect(h.store.bot(h.backendBot.id)?.section).toBe("OldBackend");
+  });
+
+  it("resumes owed department steps on allow and warns truthfully on deny after an interrupted incomplete receipt", async () => {
+    const h = createHarness();
+    h.autoApply.mockReturnValue(null);
+
+    const proposed = h.service.propose({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: {
+        reason: "Crash recovery test",
+        deleteEmptyTeams: ["EmptyOld"],
+        sectionOrder: ["OldBackend", "LegacyOps"],
+      },
+    });
+    // Simulate a crash right after Store.applyTeamSetup persisted an incomplete receipt before delete/reorder ran.
+    const card = h.store.messagesFor(h.chief.threadId).find((m) => m.card?.requestId === proposed.requestId)?.card;
+    const req = card!.teamSetupRequest!;
+    h.store.applyTeamSetup(req);
+    expect(h.store.bot(h.chief.id)?.lastTeamSetupReceipt?.incomplete).toBe(true);
+    expect(h.store.sections).toContain("EmptyOld");
+
+    const resumed = await h.service.resolve({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      requestId: proposed.requestId,
+      behavior: "allow",
+    });
+    expect(resumed?.result).toMatchObject({
+      state: "applied",
+      deletedTeams: ["EmptyOld"],
+      sectionOrder: ["OldBackend", "LegacyOps"],
+    });
+    expect(resumed?.result.error).toBeUndefined();
+    expect(h.store.bot(h.chief.id)?.lastTeamSetupReceipt?.incomplete).toBeUndefined();
+    expect(h.store.sections).not.toContain("EmptyOld");
+    expect(h.store.sections.indexOf("OldBackend")).toBeLessThan(h.store.sections.indexOf("LegacyOps"));
+
+    // Second interrupted card settled with deny must not execute owed department deletions and must report the interruption.
+    ensureSections(["TempEmpty"]);
+    h.store.patchBot(h.chief.id, { managedSections: [...(h.store.bot(h.chief.id)?.managedSections ?? []), "TempEmpty"] });
+    const proposed2 = h.service.propose({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: { reason: "Deny interrupted test", deleteEmptyTeams: ["TempEmpty"] },
+    });
+    const req2 = h.store.messagesFor(h.chief.threadId).find((m) => m.card?.requestId === proposed2.requestId)!.card!.teamSetupRequest!;
+    h.store.applyTeamSetup(req2);
+    const denied = await h.service.resolve({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      requestId: proposed2.requestId,
+      behavior: "deny",
+    });
+    expect(denied?.result.error).toContain("before interruption");
+    expect(h.store.sections).toContain("TempEmpty");
+    expect(h.store.bot(h.chief.id)?.lastTeamSetupReceipt?.incomplete).toBeUndefined();
+  });
+
+  it("rolls back earlier renames when a subsequent rename throws", async () => {
+    const h = createHarness({
+      wrapDepartments: (base) => ({
+        ...base,
+        renameSection: (from, to, ignoreBusyBotId) => {
+          if (from === "EmptyOld") throw new Error("rename write failure");
+          return base.renameSection(from, to, ignoreBusyBotId);
+        },
+      }),
+    });
+
+    const res = await h.service.submit({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: {
+        reason: "Two renames where second throws",
+        renameTeams: [
+          { from: "LegacyOps", to: "Operations" },
+          { from: "EmptyOld", to: "FreshTeam" },
+        ],
+      },
+    });
+
+    expect(res).toMatchObject({ applied: false, state: "failed" });
+    expect(h.store.sections).toContain("LegacyOps");
+    expect(h.store.sections).toContain("EmptyOld");
+    expect(h.store.sections).not.toContain("Operations");
+    expect(h.store.bot(h.opsBot.id)?.section).toBe("LegacyOps");
+  });
+
+  it("keeps Undo retryable when department restoration throws partway through", async () => {
+    let failRestoreOnce = true;
+    const h = createHarness({
+      wrapDepartments: (base) => ({
+        ...base,
+        restoreSections: (snapshots) => {
+          if (failRestoreOnce) {
+            failRestoreOnce = false;
+            throw new Error("temporary section-context write error");
+          }
+          base.restoreSections(snapshots);
+        },
+      }),
+    });
+    writeSectionContext("EmptyOld", "Saved handbook");
+
+    const res = await h.service.submit({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: {
+        reason: "Rename + delete for retryable undo",
+        renameTeams: [{ from: "LegacyOps", to: "Operations" }],
+        deleteEmptyTeams: ["EmptyOld"],
+      },
+    });
+    expect(res.applied).toBe(true);
+
+    const firstUndo = await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: res.requestId });
+    expect(firstUndo).toMatchObject({ claimed: true, state: "invalid", error: expect.stringContaining("temporary section-context write error") });
+    // Reverse rename was rolled back cleanly so state still matches pre-Undo expectations.
+    expect(h.store.sections).toContain("Operations");
+    expect(h.store.sections).not.toContain("LegacyOps");
+    expect(h.store.sections).not.toContain("EmptyOld");
+
+    const secondUndo = await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: res.requestId });
+    expect(secondUndo).toEqual({ claimed: true, state: "undone" });
+    expect(h.store.sections).toContain("LegacyOps");
+    expect(h.store.sections).toContain("EmptyOld");
+    expect(readSectionContext("EmptyOld")?.text).toBe("Saved handbook");
+  });
+
+  it("allows deleting one empty department and creating one new department at the 100-department cap", async () => {
+    const h = createHarness();
+    const extra = Array.from({ length: 97 }, (_, idx) => `Dept${idx + 1}`);
+    ensureSections(extra);
+    h.store.patchBot(h.chief.id, { managedSections: ["LegacyOps", "OldBackend", "EmptyOld", ...extra] });
+    expect(h.store.bot(h.chief.id)?.managedSections).toHaveLength(100);
+
+    const res = await h.service.submit({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: {
+        reason: "Swap one empty department for a new staffed department at the 100 cap",
+        newTeams: ["Dept101"],
+        deleteEmptyTeams: ["EmptyOld"],
+        operations: [specialist("FreshSpecialist", "Dept101")],
+      },
+    });
+
+    expect(res).toMatchObject({ applied: true, state: "applied" });
+    expect(h.store.bot(h.chief.id)?.managedSections).toHaveLength(100);
+    expect(h.store.bot(h.chief.id)?.managedSections).toContain("Dept101");
+    expect(h.store.bot(h.chief.id)?.managedSections).not.toContain("EmptyOld");
+  });
+
+  it("rechecks surviving manager snapshots after async bot deletions in Undo and preserves concurrent owner edits", async () => {
+    let mutateDuringDelete: (() => void) | undefined;
+    const h = createHarness({
+      onDeleteBot: () => {
+        mutateDuringDelete?.();
+        mutateDuringDelete = undefined;
+      },
+    });
+    const manager = h.store.createBot({ name: "OpsManager", section: "OldBackend" });
+    h.store.patchBot(manager.id, { chiefOfStaff: true, managedSections: ["LegacyOps"] });
+
+    const res = await h.service.submit({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: {
+        reason: "Rename LegacyOps and create SRE",
+        newTeams: ["Platform"],
+        renameTeams: [{ from: "LegacyOps", to: "Operations" }],
+        operations: [specialist("SRE", "Platform")],
+      },
+    });
+    expect(res.applied).toBe(true);
+    expect(h.store.bot(manager.id)?.managedSections).toEqual(["Operations"]);
+
+    mutateDuringDelete = () => {
+      h.store.patchBot(manager.id, { managedSections: ["Operations", "Private"] });
+    };
+
+    const undone = await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: res.requestId });
+    expect(undone).toMatchObject({ claimed: true, state: "invalid", stale: true });
+    // Concurrent owner edit on OpsManager must NOT be overwritten.
+    expect(h.store.bot(manager.id)?.managedSections).toEqual(["Operations", "Private"]);
+  });
+
+  it("persists created-bot deletion progress in Undo so a concurrent sidebar change remains retryable after restoring order", async () => {
+    let reorderDuringDelete: (() => void) | undefined;
+    const h = createHarness({
+      onDeleteBot: () => {
+        reorderDuringDelete?.();
+        reorderDuringDelete = undefined;
+      },
+    });
+
+    const res = await h.service.submit({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: {
+        reason: "Create SRE and reorder departments",
+        newTeams: ["Platform"],
+        operations: [specialist("SRE", "Platform")],
+        sectionOrder: ["Platform", "LegacyOps"],
+      },
+    });
+    expect(res.applied).toBe(true);
+    const appliedOrder = [...h.store.sections];
+
+    reorderDuringDelete = () => {
+      h.store.reorderSections(["Private", "Platform"], false);
+    };
+
+    const firstUndo = await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: res.requestId });
+    expect(firstUndo).toMatchObject({ claimed: true, state: "invalid", stale: true });
+    expect(h.store.bots.some((b) => b.name === "SRE")).toBe(false);
+
+    // Restoring the expected sidebar order lets the persisted Undo finish instead of wedging on the deleted SRE bot.
+    h.store.reorderSections(appliedOrder, false);
+    const retryUndo = await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: res.requestId });
+    expect(retryUndo).toEqual({ claimed: true, state: "undone" });
+    expect(h.store.sections).not.toContain("Platform");
+  });
+
+  it("refuses rename Undo as stale when another idle bot is moved into the renamed department after apply", async () => {
+    const h = createHarness();
+    const res = await h.service.submit({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: { reason: "Rename LegacyOps", renameTeams: [{ from: "LegacyOps", to: "Operations" }] },
+    });
+    expect(res.applied).toBe(true);
+
+    // Operator later moves an unrelated idle bot into Operations.
+    h.store.patchBot(h.backendBot.id, { section: "Operations" });
+
+    const undone = await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: res.requestId });
+    expect(undone).toMatchObject({ claimed: true, state: "invalid", stale: true });
+    expect(h.store.bot(h.backendBot.id)?.section).toBe("Operations");
+    expect(h.store.sections).toContain("Operations");
+  });
+
+  it("rejects persisted team setup cards saved with an unsupported schema version on resolve and undo", async () => {
+    const h = createHarness();
+    const res = await h.service.submit({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: { reason: "Reorder", sectionOrder: ["EmptyOld", "LegacyOps"] },
+    });
+    const appliedMsg = h.store.messagesFor(h.chief.threadId).find((m) => m.card?.requestId === res.requestId)!;
+    h.store.patchMessage(h.chief.threadId, appliedMsg.id, {
+      card: { ...appliedMsg.card!, teamSetupRequest: { ...appliedMsg.card!.teamSetupRequest!, version: 2 as unknown as 1 } },
+    });
+    expect(await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: res.requestId }))
+      .toMatchObject({ claimed: true, state: "invalid", status: 409, error: expect.stringContaining("different version") });
+
+    h.autoApply.mockReturnValue(null);
+    const pending = h.service.propose({
+      botId: h.chief.id,
+      threadId: h.chief.threadId,
+      plan: { reason: "Pending reorder", sectionOrder: ["LegacyOps", "EmptyOld"] },
+    });
+    const pendingMsg = h.store.messagesFor(h.chief.threadId).find((m) => m.card?.requestId === pending.requestId)!;
+    h.store.patchMessage(h.chief.threadId, pendingMsg.id, {
+      card: { ...pendingMsg.card!, teamSetupRequest: { ...pendingMsg.card!.teamSetupRequest!, version: 2 as unknown as 1 } },
+    });
+    await expect(h.service.resolve({ botId: h.chief.id, threadId: h.chief.threadId, requestId: pending.requestId, behavior: "allow" }))
+      .rejects.toThrow(/different version/);
   });
 });
