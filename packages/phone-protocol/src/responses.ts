@@ -213,6 +213,9 @@ export interface SignedInSessionResponse {
   hosted?: true;
   speechPortal?: true;
   speechOwner?: true;
+  /** On a Cloud, what speaking from a Mac takes: nothing more for the owner on their own My Cloud, else an approved Mac.
+   * Absent: a Cloud from before this. */
+  speechApproval?: "none" | "mac";
   cloudHome?: true;
   /** How a team member signs in again, on a team Cloud. */
   teamSignIn?: string;

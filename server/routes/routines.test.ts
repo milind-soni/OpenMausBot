@@ -58,7 +58,7 @@ async function serve(visible = new VisibleSet([], [], { kind: "all" })) {
     withRoutineWriter: (_writer, work) => work(), actorKey: () => "person",
     cloudHome: false, cloudTeam: false, cloudOwnerKey: null, cloudOutsideKey: "outside", cloudNobodyKey: "nobody",
     cloudOwnerSession: () => false, cloudOwnerPerson: () => false, ownerOrAdmin: () => true,
-    cloudRoutineAuthors: null, phonesRoutineAuthors: null, phonesRoutineEdited: () => {}, moveFrozen: () => false,
+    cloudRoutineAuthors: null, phonesRoutineAuthors: null, phonesRoutineEdited: () => {}, moveFrozen: () => false, botsWorking: () => false,
     recordOwnerStartedRun: (runId) => { started.push(runId); },
   })];
   const server = createServer(async (req, res) => {
@@ -111,7 +111,7 @@ describe("whose work a team's routine is once someone else saves it", () => {
       cloudHome: true, cloudTeam: true, cloudOwnerKey: null, cloudOutsideKey: "outside", cloudNobodyKey: "nobody",
       cloudOwnerSession: () => !member, cloudOwnerPerson: () => false, ownerOrAdmin: () => !member,
       cloudRoutineAuthors: { record: () => {}, authored: () => false, remove: () => {}, recorded: () => false, forget: () => {}, writer: () => writer, wrote: (_id, who) => { writer = who; } },
-      phonesRoutineAuthors: null, phonesRoutineEdited: () => {}, moveFrozen: () => false, recordOwnerStartedRun: () => {},
+      phonesRoutineAuthors: null, phonesRoutineEdited: () => {}, moveFrozen: () => false, botsWorking: () => false, recordOwnerStartedRun: () => {},
     });
     const answer = await callRoute(routes, { method: "PATCH", path: "/api/routines/r1", auth: { kind: "session", scopes: ["client"] } as unknown as RequestAuth, body });
     expect(answer.status).toBe(200);

@@ -21,10 +21,12 @@ function planIncludesMeetings(plan: NonNullable<Plan>): boolean {
   return plan.view.kind === "paid" && !plan.view.trial && (tier === "pro" || tier === "max");
 }
 
-/** Null where meetings don't run (a Cloud), with every decision turned off, or with an older server. */
+/** Null where meetings don't run (Team Cloud, a shared workspace), with every decision turned off, or with an older server. */
 export function meetingDecisionsView(config: ConfigStatus | null, plan: Plan): MeetingDecisionsView | null {
   const meetings = config?.decider?.meetings;
-  if (!meetings || config.cloudHome || config.hostedWorkspace) return null;
+  if (!meetings || config.team || config.hostedWorkspace) return null;
+  // The page of a Cloud isn't told that Cloud's plan, so it names the plans that include this.
+  if (meetings.by === "plan" && config.cloudHome) return { ready: true, line: "decider.meetings.byCloud", addKey: true };
   if (meetings.by === "plan") return { ready: true, line: "decider.meetings.byPlan" };
   if (meetings.by === "key") return config.decider?.enabled ? { ready: true, line: "decider.meetings.byKey" } : { line: "decider.meetings.masterOff" };
 

@@ -341,6 +341,17 @@ describe("ProviderRegistry", () => {
     expect(described.capabilities.effortLevels).toBeUndefined();
   });
 
+  it("says which instances can take a customer's messages", async () => {
+    const fake = makeFakeDriver();
+    const registry = new ProviderRegistry([fake.driver]);
+    await registry.load({ a: { driver: "fake" } });
+    const { capabilities } = registry.get("a")!.adapter;
+    delete capabilities.guestTurns;
+    expect((await registry.describe())[0].capabilities.guestTurns).toBe(false);
+    capabilities.guestTurns = "confined";
+    expect((await registry.describe())[0].capabilities.guestTurns).toBe(true);
+  });
+
   it("reports whether an instance supports isolated approval review", async () => {
     const fake = makeFakeDriver();
     const registry = new ProviderRegistry([fake.driver]);

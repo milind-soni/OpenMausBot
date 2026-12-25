@@ -63,7 +63,7 @@ export type MessagePage = { messages: Array<Message | Record<string, unknown>>; 
 
 export interface ChannelRouteDeps extends MeetingLineHandlers {
   pairedDesktop?: boolean;
-  admitSpeech?: import("./speech-approvals.ts").AdmitSpeech;
+  admitSpeech?: import("./speech-approvals.ts").AdmitSpeech; ownCloudSpeech?: import("../own-cloud-speech.ts").OwnCloudSpeech;
   sessionLive?(sessionId: string): boolean;
   /** Whoever asked owns the run, where several people write. */
   runOwners?: RouteRunOwners;
@@ -594,7 +594,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           }
           const current = store.group(group.id);
           if (!current) throw Object.assign(new Error("no such group"), { status: 404 });
-          const refusal = target && checkRoomSpeech(deps, auth, current, target, body, req.aborted || res.destroyed);
+          const refusal = target && checkRoomSpeech(deps, { auth, req, res }, current, target, body);
           if (refusal) return refusal;
           const ownsTarget = current.threadId === threadId || store.groupTasks(current.id).some((task) => task.threadId === threadId);
           if (!ownsTarget) {

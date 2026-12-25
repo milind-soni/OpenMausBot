@@ -5961,7 +5961,7 @@
   "settings.search.otherPlaces": "Ở các nơi khác của bạn",
   "settings.search.showHelper": "Hiện trợ lý trên thanh bên",
   "settings.search.talk": "Phím tắt nói",
-  "settings.search.wakeAutomations": "Giữ máy tính này thức cho các tự động hóa đã lên lịch",
+  "settings.search.wakeAutomations": "Giữ máy tính này thức khi bot làm việc và cho các tự động hóa đã lên lịch",
   "settings.vault.intro": "Mật khẩu và thông tin đăng nhập bot của bạn có thể dùng.",
   "sidebar.menu.helpShort": "Trợ giúp",
   "sidebar.menu.phoneDevices.notSetUp": "Chưa thiết lập trên {place}",

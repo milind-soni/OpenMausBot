@@ -3822,7 +3822,7 @@
   "settings.search.otherPlaces": "Sur vos autres lieux",
   "settings.search.showHelper": "Afficher l'assistant dans la barre latérale",
   "settings.search.talk": "Raccourci pour parler",
-  "settings.search.wakeAutomations": "Garder cet ordinateur éveillé pour les automatisations programmées",
+  "settings.search.wakeAutomations": "Garder cet ordinateur éveillé pendant que les bots travaillent et pour les automatisations programmées",
   "settings.vault.intro": "Mots de passe et identifiants que vos bots peuvent utiliser.",
   "sidebar.menu.helpShort": "Aide",
   "sidebar.menu.phoneDevices.notSetUp": "Non configuré sur {place}",

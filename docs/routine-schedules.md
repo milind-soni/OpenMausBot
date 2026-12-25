@@ -114,11 +114,15 @@ use an appropriate event/webhook workflow instead of a fake weekly schedule.
   routines. There is no external always-on scheduling service: the schedule
   runs inside the app on your computer — it is not Grok's or anyone's cloud —
   so a sleeping computer or a quit app runs nothing, and the app cannot wake
-  a sleeping Mac. The desktop app does the one thing it can: while plugged
-  in, it keeps the computer from idle-sleeping for the hour before a due
-  routine and while one runs (Automations → *Keep this computer awake for
-  routines*, on by default; a closed lid still sleeps). For true 24/7, run
-  OpenMausBot on a VPS — see [deploy-vps.md](deploy-vps.md).
+  a sleeping Mac. The desktop app does the one thing it can: it keeps the
+  computer from idle-sleeping while a bot works, plugged in or on battery,
+  and lets go about a minute after; while plugged in, also for the hour
+  before a due routine and while a due run's cloud computer wakes
+  (Automations → *Keep this computer awake while bots work and for scheduled
+  automations*, on by default). A closed lid still sleeps, a bot waiting for
+  an answer holds nothing, and some Windows laptops on battery still sleep a
+  few minutes after their usual time. For true 24/7, run OpenMausBot on a VPS
+  — see [deploy-vps.md](deploy-vps.md).
 - Catching up after downtime (the app closed, the computer asleep, a Cloud
   home off or restarting): for each routine, the newest occurrence that came
   due meanwhile runs late, if it is no more than 12 hours past its time, and

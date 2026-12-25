@@ -68,6 +68,7 @@ export interface BotMessageRouteDeps extends RequestAnswers {
   ownsPointUpload?(auth: RequestAuth, name: string): boolean;
   pointEnabled?(): boolean;
   admitSpeech?: import("./speech-approvals.ts").AdmitSpeech;
+  ownCloudSpeech?: import("../own-cloud-speech.ts").OwnCloudSpeech;
   speechAllowed?(auth: RequestAuth, botId: string, threadId: string): boolean;
   speechReaders?(threadId: string): Array<{ key: string; email: string; name: string }>;
   store: Pick<Store,
@@ -359,12 +360,11 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const refine = !guarded && !press && !appSent && !pointed && !pageAttached ? refineFocus(text) : null;
       // A resent /refine answers with the line already saved and starts no second review.
       const resent = refine !== null && retried && sendId ? acceptedSendMatch(store.messagesFor(threadId), sendId, text) : null;
-      if (resent?.kind === "match") return json(res, 202, { ok: true, threadId, message: resent.message });
+      if (resent?.kind === "match") return json(res, 202, { ok: true, threadId, message: resent.message }); const mayNot = refine !== null ? deps.reviewRefusal?.(auth, bot) : null; if (mayNot) return json(res, 403, mayNot);
       const reviewLine = (report: ReviewReport) => {
         const line = reviewLineState(report);
         if (line) deps.reviewSkillsLine?.(bot.id, threadId, line);
       };
-      const mayNot = refine !== null ? deps.reviewRefusal?.(auth, bot) : null; if (mayNot) return json(res, 403, mayNot);
       const review = refine !== null && !retried ? deps.reviewSkillsNow?.(bot.id, threadId, refine || undefined, reviewLine) ?? null : null;
       if (review) {
         const message = store.appendMessage(threadId, {
