@@ -18,7 +18,7 @@ import { withOneChief } from "../../shared/bot-owner";
 import { DATA_ROUTES, type DataSheet, type DataTable } from "../../shared/data-surface";
 import type { NotificationLogEntry } from "../../shared/notification";
 import { isNotificationFeedAction, reduceNotificationFeed, type NotificationFeedAction } from "./notification-feed";
-import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./thread-stamps";
+import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./thread-stamps"; import { leavesRunsOut } from "./held-runs"; import { noteDeleted, openRunOf, recheckOpenRuns, withKnownRuns, withLoadedThreads, withoutThreads } from "./left-out-runs";
 import { botOpensTo, prepareThreadSwitch, threadReveal, closeTrayUnlessShown, closeUnpinnedTray, dropPendingSwitch, focusSwitchedWait, openBot, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation";
 import { patchGroupTask, pinGroupMessage, pinGroupMessagePath } from "./thread-edits"; import { unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install"; import { holdRestoredUnread, launchNavigation } from "./read-visible";
@@ -334,7 +334,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" |
   browserProfile?: string | null;
   visibility?: BotVisibility;
   installedPackage?: InstalledPackageMetadata;
-  messages: Message[];
+  messages: Message[]; threadCounts?: WireBot["threadCounts"];
   hasMore?: boolean;
   awaitingThreadSnapshot?: boolean;
   /** The server announces a switch before its snapshot lands; until then this, not threadId, is on screen. */
@@ -690,7 +690,7 @@ export type Action =
   | { type: "botDeletionPending"; botId: string; on: boolean }
   | { type: "duplicateBot"; botId: string }
   | { type: "markUnread"; botId: string }
-  | { type: "botPatched"; bot: BotAnnouncement; tasksPartial?: true }
+  | { type: "botPatched"; bot: BotAnnouncement; tasksPartial?: true } | { type: "threadsDeleted"; botId: string; threadIds: string[] } | { type: "threadsLoaded"; botId: string; threads: Task[] }
   | { type: "messageAdded"; threadId: string; message: Message }
   | { type: "messagePatched"; threadId: string; message: Message }
   | { type: "optimisticMessageRemoved"; threadId: string; sendId: string; restoreLeafId?: string | null }
@@ -859,8 +859,8 @@ function reduceApp(state: AppState, action: Action): AppState {
         bots: [...action.bots.map((sent) => {
           const bot = sent.messages ? sent : { ...sent, messages: [] };
           const previous = state.bots.find((candidate) => candidate.id === bot.id);
-          return keepBotNavigation(previous, previous ? { ...bot, tasks: mergeTaskStamps(previous.tasks, bot.tasks) } : bot,
-            action.preserveNavigation === true && navigatedSince(previous, action.navigationSince, state.transcriptGeneration), action.taskIdsAtStart);
+          const stays = action.preserveNavigation === true && navigatedSince(previous, action.navigationSince, state.transcriptGeneration), listed = withKnownRuns(openRunOf(previous, stays), bot);
+          return keepBotNavigation(previous, previous ? { ...bot, tasks: mergeTaskStamps(previous.tasks, listed.tasks) } : listed, stays, action.taskIdsAtStart);
         }), ...placed],
         groups: action.groups.map((group) => {
           const previous = state.groups.find((candidate) => candidate.id === group.id);
@@ -1096,8 +1096,9 @@ function reduceApp(state: AppState, action: Action): AppState {
     case "markUnread":
       return updateBot(withMascotMotion(state, action.botId, "surprise"), action.botId, (b) => ({ ...b, unread: true }));
     case "botPatched": {
-      const before = state.bots.find((b) => b.id === action.bot.id);
-      if (action.tasksPartial) return before ? reducer(state, { type: "botPatched", bot: wholeBotFrame(before, action.bot) }) : state;
+      const before = state.bots.find((b) => b.id === action.bot.id); const listed = action.tasksPartial ? action.bot : withKnownRuns(before, action.bot);
+      if (listed !== action.bot) return reducer(state, { type: "botPatched", bot: listed });
+      if (action.tasksPartial) return before ? reducer(state, { type: "botPatched", bot: { ...wholeBotFrame(before, action.bot), threadCounts: before.threadCounts } }) : state;
       if (!before) {
         const added = {
           ...state,
@@ -1142,7 +1143,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         toolScope: action.bot.toolScope,
         section: action.bot.section, managedSections: action.bot.managedSections,
         vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, departmentPlusPeople: action.bot.departmentPlusPeople, liveVoice: action.bot.liveVoice, liveOverride: action.bot.liveOverride, newThreadModel: action.bot.newThreadModel,
-        tasks: action.bot.tasks ? mergeTaskStamps(b.tasks, action.bot.tasks) : b.tasks,
+        ...(action.bot.tasks ? { tasks: mergeTaskStamps(b.tasks, action.bot.tasks), threadCounts: action.bot.threadCounts } : { tasks: b.tasks }),
         // Old approvals must never be sent to the replacement thread while its transcript loads.
         messages: switchedThread ? [] : b.messages,
         hasMore: switchedThread ? undefined : b.hasMore,
@@ -1653,10 +1654,9 @@ function reduceApp(state: AppState, action: Action): AppState {
       return state.selectedId === action.groupId && state.activeView === "chat" ? { ...closeTrayUnlessShown(state, action.groupId, action.threadId), forkPanel: null } : state;
     case "newGroupTask":
       return state.selectedId === action.groupId && state.activeView === "chat" ? closeUnpinnedTray(state) : state;
-    case "deleteTask":
-    case "deleteGroupTask":
-    case "regenerateTaskTitle":
-      return state;
+    case "threadsDeleted": return withoutThreads(state, action.botId, action.threadIds);
+    case "threadsLoaded": return withLoadedThreads(state, action.botId, action.threads);
+    case "deleteTask": case "deleteGroupTask": case "regenerateTaskTitle": return state;
     case "newTask":
       return action.cwd !== undefined ? dropPendingSwitch(state, action.botId) : { ...closeUnpinnedTray(dropPendingSwitch(state, action.botId)), selectedId: action.botId, activeView: "chat" };
     case "switchTask":
@@ -2685,7 +2685,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               const message = error instanceof Error ? error.message : String(error);
               settle(message);
               if (action.type === "newTask" && action.onError) action.onError(message);
-              else if (action.type === "switchTask" && error instanceof ApiError && error.status === 404) rawDispatch({ type: "notice", notice: { kind: "thread-gone", botName: null } }); else showError(error);
+              else if (action.type === "switchTask" && error instanceof ApiError && error.status === 404) rawDispatch({ type: "notice", notice: { kind: "thread-gone", botName: taskAtStart ? null : cur.bots.find((bot) => bot.id === action.botId && leavesRunsOut(bot))?.name ?? null } }); else showError(error);
             });
           break;
         }
@@ -2890,7 +2890,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (refresh.generation === generation) refresh.updates = null;
       }
     };
-    const loadAll = async (): Promise<boolean> => {
+    const recheckRuns = (sent: readonly BotAnnouncement[]) => recheckOpenRuns((action) => rawDispatch(action.type === "botPatched" ? { ...action, bot: withTaskWrites(action.bot) } : action), store.getState, sent); const loadAll = async (): Promise<boolean> => {
       const navigationAtStart = selectionRevision.current;
       const navigationSince = stateRef.current.transcriptGeneration;
       const taskIdsAtStart = new Set([...stateRef.current.bots, ...stateRef.current.groups].flatMap(owner => owner.tasks?.map(task => task.threadId) ?? []));
@@ -2916,7 +2916,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             navigationSince,
             taskIdsAtStart,
             resumeId: readLastConversation() ?? undefined,
-          });
+          }); recheckRuns(bots);
         });
       const peripherals = peripheralParts.map((part) => ({
         key: part.key,
@@ -2969,7 +2969,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (open?.again && alive) sendRead(botId, threadId, key, open.covers, open.reason);
       });
     };
-    const stopFrames = store.handleFrames((frame) => { handleFrame(frame); stateRef.current = store.getState(); });
+    const stopFrames = store.handleFrames((frame) => { handleFrame(frame); stateRef.current = store.getState(); if (frame.kind === "bot") recheckRuns([frame.bot as BotAnnouncement]); });
     handleFrame = (frame) => {
       if (frame.kind === "config") {
         refreshState("config").version++;
@@ -2984,7 +2984,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       switch (frame.kind) {
-        case "sections": rawDispatch({ type: "sections", sections: frame.sections }); break;
+        case "sections": rawDispatch({ type: "sections", sections: frame.sections }); break; case "thread.deleted": noteDeleted(frame.botId, frame.threadIds); rawDispatch({ type: "threadsDeleted", botId: frame.botId, threadIds: frame.threadIds }); break;
         case "departmentMeta": rawDispatch({ type: "departmentMeta", departmentMeta: frame.departmentMeta }); break;
         case "bots.order":
           rawDispatch({ type: "botsOrdered", botIds: frame.botIds });

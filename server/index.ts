@@ -4505,7 +4505,7 @@ const roomPlans = createRoomPlanStore({ dataDir: DATA_DIR, redact: redactSecrets
       }
       broadcast({ kind: "bot.queued", queues: publicBotQueuedMessages() });
       break;
-    case "bot": {
+    case "bot": { if (change.threadId === undefined) threadPages.tellDeletions();
       const bot = store.bot(change.botId);
       if (bot) botFrames.send(bot, change.threadId, pageIfThreadChanged(bot.id, bot.threadId));
       if (bot && audienceOf(bot) !== "everyone" && store.groups.some((group) => group.defaultKind === "team" && group.memberIds.includes(bot.id))) ensureTeamDefaultGroup({ store, roomAudienceConflict }); if (bot) for (const group of store.groups.filter((candidate) => candidate.memberIds.includes(bot.id))) settleRoomFloor(group);
@@ -4666,7 +4666,7 @@ function streamJson(client: SseClient, event: ReplayFrame, ownGroups?: OwnGroupF
   if (base === null || !payload || !wants(client, kind, event.frames) || !teamOwners.reaches(client.ask, payload) || !streamFor(client, event.person)) return null;
   const selected = (CLOUD_TEAM || SELF_HOSTED) && kind === "config" && event.clientJson !== null
     ? configForAccess(payload as ReturnType<typeof configStatus>, client.admin, CLOUD_TEAM ? client.person : client.profileSession) : memberPayload(client, payload, ownGroups);
-  if (!selected) return null;
+  if (!selected) return null; const cut = threadPages.cut(client, selected === payload && !client.admin ? memberFramePayload(payload) : selected); if (cut) return numberedJson(cut, seq);
   if (selected === payload) return base;
   const cached = projected?.get(selected);
   if (cached !== undefined) return cached;
