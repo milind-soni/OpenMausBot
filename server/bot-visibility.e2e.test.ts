@@ -81,7 +81,7 @@ function openStream(as: string, lastEventId?: string) {
   const state: { hello: any; ended: boolean; cursor?: string } = { hello: null, ended: false };
   void (async () => {
     try {
-      const res = await fetch(`${BASE}/api/events`, {
+      const res = await fetch(`${BASE}/api/events?frames=thread&replay=merged`, {
         headers: { ...headers(as, false), ...(lastEventId ? { "last-event-id": lastEventId } : {}) },
         signal: controller.signal,
       });
@@ -479,6 +479,10 @@ posixOnly("per-bot visibility on a shared workspace", () => {
       const settled = open(BOB, bob.state.cursor);
       expect((await settled.ready())?.resumed).toBe(true);
       settled.close();
+      const [stream, seq] = bob.state.cursor!.split(":");
+      const insideRun = open(BOB, `${stream}:${Number(seq) - 2}:${seq}:${Number(seq) - 1}`);
+      expect((await insideRun.ready())?.resumed).toBe(false);
+      insideRun.close();
       const before = bob.frames.length;
       expect((await api("PATCH", `/api/bots/${ids.hr}`, { color: "purple" }, BOSS)).status).toBe(200);
       await new Promise((r) => setTimeout(r, 500));

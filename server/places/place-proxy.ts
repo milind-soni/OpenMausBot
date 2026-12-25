@@ -537,7 +537,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     learnThreads(seeded.bot, threads);
     learn(place, seeded);
     const since = url.searchParams.get("since") ?? (typeof req.headers["last-event-id"] === "string" ? req.headers["last-event-id"] : null);
-    const query = new URLSearchParams({ window: "1", frames: "thread", screens: "off", ...(since ? { since } : {}) });
+    const query = new URLSearchParams({ window: "1", frames: "thread", replay: "merged", screens: "off", ...(since ? { since } : {}) });
     let upstream: Response;
     try {
       upstream = await fetchImpl(`${own.origin}/api/events?${query}`, { redirect: "error", cache: "no-store", signal: stop.signal, headers: { ...headers, accept: "text/event-stream" } });
