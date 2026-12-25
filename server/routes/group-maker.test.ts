@@ -131,6 +131,7 @@ describe("on a Team Cloud", () => {
       expect((await as("bob", "PATCH", `/api/groups/${id}`, { memberIds: [books] })).status).toBe(403);
       expect((await as("bob", "DELETE", `/api/groups/${id}`)).status).toBe(403);
     }
+    expect((await as("bob", "PATCH", `/api/groups/${everyone}`, { name: "Bob's team" })).status, "though he opened it").toBe(403);
   });
 
   it("a group across departments is its maker's too, one a bot opened is nobody's", async () => {

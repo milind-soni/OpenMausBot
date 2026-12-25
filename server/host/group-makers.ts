@@ -99,9 +99,11 @@ export function createGroupMakers(deps: GroupMakersDeps) {
       }
       return null;
     },
-    /** Someone who started a later conversation in a group another person made renames or instructs the group no more. */
-    othersGroup(auth: RequestAuth, group: Pick<GroupRecord, "id">): string | null {
+    /** Security invariant: whoever started the selected conversation of a group somebody else made, or of the team's own
+     * group, does not rename or instruct the group. */
+    othersGroup(auth: RequestAuth, group: Pick<GroupRecord, "id" | "defaultKind">): string | null {
       if (auth.kind !== "session" || auth.session.scopes.includes("admin")) return null;
+      if (group.defaultKind) return "Only an admin can change this group chat.";
       const maker = makers.get(group.id);
       return maker === undefined || maker === personKey(auth.session) ? null : "Only an admin or whoever made this group chat can change it.";
     },

@@ -135,5 +135,6 @@ it("keeps someone who opened a conversation in it from renaming a group another 
   expect(makers.othersGroup(cara, group())).toBe("Only an admin or whoever made this group chat can change it.");
   expect(makers.othersGroup(bob, group())).toBeNull();
   expect(makers.othersGroup(ada, group())).toBeNull();
+  expect(makers.othersGroup(bob, group({ id: "everyone", defaultKind: "team" })), "nor the team's own group").toBe("Only an admin can change this group chat.");
   expect(makers.othersGroup(cara, group({ id: "older" })), "a group whose maker nobody recorded").toBeNull();
 });
