@@ -15,7 +15,7 @@ import { loginVerb, logoutVerb, serversVerb, useVerb, whoamiVerb } from "./login
 import { askOnTerminal, openInBrowser, terminalPresent } from "./prompt.ts";
 import { SavedServers, type SecurityRunner } from "./saved-servers.ts";
 import { teamApplyVerb, teamExportVerb } from "./team-apply.ts";
-import { tryBot } from "./platform-try.ts";
+import type { tryBot } from "./platform-try.ts";
 import { platformVerb } from "./platform.ts";
 import { tokenVerb } from "./token.ts";
 
@@ -243,7 +243,7 @@ async function execute(argv: readonly string[], options: HeadlessOptions, io: He
     interactive: options.interactive ?? terminalPresent(),
     confirm: options.confirm ?? ((question) => askOnTerminal(question, io)),
     openBrowser: options.openBrowser ?? openInBrowser,
-    tryBot: options.tryBot ?? tryBot,
+    ...(options.tryBot ? { tryBot: options.tryBot } : {}),
   };
   try {
     return { outcome: await VERBS[parsed.verb]!(ctx), output, ...(client ? { client } : {}) };

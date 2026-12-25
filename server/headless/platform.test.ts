@@ -23,6 +23,10 @@ let refuse: { status: number; body: Record<string, unknown> } | null;
 let engineReady: boolean;
 /** The Grok engine's state here; null when this server does not have it. */
 let grok: Record<string, unknown> | null;
+/** The engine a bot made without --model gets. */
+let fallback: string;
+/** Engines beside these, as /api/instances lists them. */
+let others: Array<Record<string, unknown>>;
 /** The Bot API cannot be switched off (a tenant installation holds it). */
 let stuckOn: boolean;
 /** How the test message goes, and who it was sent to. */
@@ -39,8 +43,8 @@ beforeAll(async () => {
     const send = (status: number, payload: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(payload)); };
     if (req.method === "POST" && req.url === "/api/bots") {
       if (bots.has(body.id)) return send(409, { error: "a bot with this id already exists" });
-      const instanceId = body.settings.modelSelection?.instanceId ?? "claude";
-      bots.set(body.id, { id: body.id, enabled: false, canTakeCalls: instanceId !== "grokBuild", instanceId, model: body.settings.modelSelection?.model });
+      const instanceId = body.settings.modelSelection?.instanceId ?? fallback;
+      bots.set(body.id, { id: body.id, enabled: false, canTakeCalls: !["grokBuild", "opencodeGo", ""].includes(instanceId), instanceId, model: body.settings.modelSelection?.model });
       return send(201, { bot: { id: body.id, name: body.settings.name } });
     }
     if (req.method === "GET" && req.url === "/api/bots?messages=0") {
@@ -48,7 +52,7 @@ beforeAll(async () => {
     }
     if (req.method === "GET" && req.url === "/api/instances") {
       return send(200, { instances: [{ instanceId: "claude", models: { default: "claude-sonnet-5-5", options: [{ id: "claude-sonnet-5-5" }, { id: "claude-haiku-5" }] }, snapshot: engineReady ? { state: "available", authenticated: true } : { state: "unavailable", reason: "`claude` isn't installed" } },
-        ...(grok ? [{ instanceId: "grokBuild", snapshot: grok }] : [])] });
+        ...(grok ? [{ instanceId: "grokBuild", snapshot: grok }] : []), ...others] });
     }
     const match = /^\/api\/bots\/([\w-]+)(\/bot-api(\/platform)?)?$/.exec(req.url ?? "");
     const bot = match ? bots.get(match[1]!) : undefined;
@@ -76,6 +80,8 @@ beforeEach(() => {
   refuse = null;
   engineReady = true;
   grok = null;
+  fallback = "claude";
+  others = [];
   stuckOn = false;
   tried = { status: "completed", via: "public", reply: "Hello." };
   tries = [];
@@ -153,6 +159,29 @@ describe("platform", () => {
       expect(made.all).toContain("grok-sales cannot be installed: its engine, grokBuild, can't take platform calls");
       expect(made.all).not.toMatch(/not signed in|isn't installed|not ready/);
     }
+  });
+
+  it("names the models that would work when the server's default AI can't take platform calls, or how to add an AI", async () => {
+    const provision = () => run(["platform", "provision", "studio-help", "--tenant", "studio", "--name", "Studio help", "--out", keysFile("k.json")]);
+    const engine = (instanceId: string, guestTurns: boolean, snapshot: Record<string, unknown>) =>
+      ({ instanceId, capabilities: { guestTurns }, models: { default: "m-1", options: [{ id: "m-1" }] }, snapshot: { state: "available", ...snapshot } });
+    fallback = "opencodeGo";
+    others = [engine("opencodeGo", false, {}), engine("codex", true, { state: "unavailable" }), engine("claudeApi", true, { authenticated: false }), engine("groq", true, { unverified: true })];
+    const none = await provision();
+    expect(none.code).toBe(5);
+    expect(none.all).toContain("error: studio-help cannot be installed: no --model was given, and this server's default AI, opencodeGo, can't take platform calls");
+    expect(none.all).toContain("hint: no AI on this server can take them yet. Add an API key with openmausbot engine set openai (openmausbot help engine set shows how), or sign in to Claude or Codex here, then run this command again");
+    fallback = "";
+    expect((await provision()).all).toContain("no --model was given, and this server has no AI ready");
+
+    fallback = "opencodeGo";
+    others = [...others, engine("openai", true, { authenticated: true }), engine("xaiApi", true, {})];
+    expect((await provision()).all).toContain("hint: run it again with an AI that can and is ready here: --model openai/m-1 or --model xaiApi/m-1");
+    expect(bots.size).toBe(0);
+    bots.set("studio-help", { id: "studio-help", enabled: false, canTakeCalls: false, instanceId: "opencodeGo" });
+    const install = await run(["platform", "install", "studio-help", "--tenant", "studio", "--out", keysFile("k.json")]);
+    expect(install.all).toContain("studio-help cannot be installed: its engine, opencodeGo, can't take platform calls");
+    expect(install.all).toContain("hint: give it an AI that can and is ready here: openmausbot set-model studio-help --model openai/m-1 or xaiApi/m-1");
   });
 
   it("warns when the bot's engine is not set up, since its calls fail until it is", async () => {

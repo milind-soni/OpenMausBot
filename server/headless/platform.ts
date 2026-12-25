@@ -12,8 +12,8 @@ import { isatty } from "node:tty";
 import { EXIT, flag, HeadlessError, usageError } from "./args.ts";
 import type { HeadlessClient } from "./client.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
-import { unlistedModel } from "./model-names.ts";
-import { tryLines, type TryResult } from "./platform-try.ts";
+import { modelIds, unlistedModel } from "./model-names.ts";
+import { tryBot, tryLines, type TryResult } from "./platform-try.ts";
 
 type Rec = Record<string, any>;
 type Issued = { id: string; tenant: string; endpoint: string; key: string; workerKey: string; monitorKey: string };
@@ -105,6 +105,25 @@ function writeKeys(keys: Keys, botId: string, issued: Issued): void {
   }
 }
 
+/** What to do when a bot's AI can't take platform calls: up to three models of AIs that can and are ready, as --model takes
+ * them, or how to add one. A server too old to say which can gets the general words. */
+async function useAnother(client: HeadlessClient, botId: string, made: boolean): Promise<string> {
+  const instances: Rec[] = await client.json<Rec>("/api/instances").then((listed) => listed.instances ?? [], () => []);
+  if (!instances.some((item) => typeof item.capabilities?.guestTurns === "boolean")) {
+    return made ? "pass --model INSTANCE/MODEL with an engine that can: Claude, Codex or an API-key AI (openmausbot models lists them)"
+      : `give it an engine that can (Claude, Codex or an API-key AI): openmausbot set-model ${botId} --model INSTANCE/MODEL`;
+  }
+  const ready = instances.filter((item) => item.enabled !== false && item.capabilities?.guestTurns === true
+    && item.snapshot?.state === "available" && item.snapshot.unverified !== true && item.snapshot.authenticated !== false)
+    .flatMap((item) => { const model = item.models?.default || modelIds(item)[0]; return model ? [`${item.instanceId}/${model}`] : []; }).slice(0, 3);
+  if (!ready.length) {
+    return "no AI on this server can take them yet. Add an API key with openmausbot engine set openai (openmausbot help engine set shows how), "
+      + "or sign in to Claude or Codex here, then run this command again";
+  }
+  return made ? `run it again with an AI that can and is ready here: ${ready.map((model) => `--model ${model}`).join(" or ")}`
+    : `give it an AI that can and is ready here: openmausbot set-model ${botId} --model ${ready.join(" or ")}`;
+}
+
 /** The bot's engine and what the server says about it: a bot whose engine is missing or signed out fails every call. */
 async function engineOf(client: HeadlessClient, botId: string): Promise<{ instanceId?: string; ready: boolean; why?: string; absent?: true; unlisted?: string }> {
   try {
@@ -130,18 +149,18 @@ const switchApi = (client: HeadlessClient, botId: string, enabled: boolean) =>
 
 /** The Bot API on, then the tenant installation. A refused installation switches off only a Bot API this call switched on
  * (the switch that issues a key); `stuck` hears what stopped that. */
-async function install(client: HeadlessClient, botId: string, tenant: string, made: boolean, stuck: (error: unknown) => void): Promise<Issued> {
+async function install(client: HeadlessClient, botId: string, tenant: string, made: "default" | "chosen" | false, stuck: (error: unknown) => void): Promise<Issued> {
   const status = await client.json<Rec>(`/api/bots/${encodeURIComponent(botId)}/bot-api`);
   if (!status.included) throw new HeadlessError("this server's plan does not include the Bot API, which the platform needs", EXIT.notAllowed);
   if (status.actsAsOwner) throw new HeadlessError(`${botId}'s Bot API key acts as its owner: turn Acts as me off first`, EXIT.notAllowed);
   if (!status.canTakeCalls) {
     const engine = await engineOf(client, botId);
-    const which = engine.instanceId ? `its engine, ${engine.instanceId},` : "its engine";
+    const which = made === "default" ? `no --model was given, and this server's default AI, ${engine.instanceId},`
+      : engine.instanceId ? `its engine, ${engine.instanceId},` : "its engine";
     // The server says this by the kind of engine, so for one it has, a missing install or sign-in is never the reason.
-    const why = engine.absent ? `${which} is not ready here (${engine.why})` : `${which} can't take platform calls`;
-    throw new HeadlessError(`${botId} cannot be installed: ${why}`, EXIT.notAllowed, made
-      ? "pass --model INSTANCE/MODEL with an engine that can: Claude, Codex or an API-key AI (openmausbot models lists them)"
-      : `give it an engine that can (Claude, Codex or an API-key AI): openmausbot set-model ${botId} --model INSTANCE/MODEL`);
+    const why = made === "default" && !engine.instanceId ? "no --model was given, and this server has no AI ready"
+      : engine.absent ? `${which} is not ready here (${engine.why})` : `${which} can't take platform calls`;
+    throw new HeadlessError(`${botId} cannot be installed: ${why}`, EXIT.notAllowed, await useAnother(client, botId, made !== false));
   }
   if (status.enabled === true) return configure(client, botId, tenant, "enable");
   const switched = await switchApi(client, botId, true);
@@ -231,7 +250,7 @@ async function provision(ctx: VerbContext, client: HeadlessClient, botId: string
   let stuck: unknown;
   let left = false;
   try {
-    return { issued: await install(client, botId, tenant, true, (error) => { stuck = error ?? new Error("unknown"); }), name };
+    return { issued: await install(client, botId, tenant, selection ? "chosen" : "default", (error) => { stuck = error ?? new Error("unknown"); }), name };
   } catch (error) {
     if (stuck === undefined) await client.json(`/api/bots/${encodeURIComponent(botId)}`, { method: "DELETE" }).catch((cleanup: unknown) => { stuck = cleanup; });
     left = stuck !== undefined;
@@ -264,7 +283,7 @@ async function sendTest(ctx: VerbContext, client: HeadlessClient, issued: Issued
   if (ctx.flags.quiet !== true && ctx.flags.json !== true) {
     ctx.io.err(`Sending the bot one test message. This can take a minute.${keys.stdout ? " Do not stop this command: the keys are saved when it ends." : ""}`);
   }
-  return ctx.tryBot(issued, client.baseUrl, { env: ctx.env }).catch((): TryResult => ({ status: "unreachable" }));
+  return (ctx.tryBot ?? tryBot)(issued, client.baseUrl, { env: ctx.env }).catch((): TryResult => ({ status: "unreachable" }));
 }
 
 export async function platformVerb(ctx: VerbContext): Promise<VerbOutcome> {
