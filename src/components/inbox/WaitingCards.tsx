@@ -148,12 +148,13 @@ function WorkThing({ item, ask, you }: { item: BoardItem; ask: WorkAsk; you: str
   );
 }
 
-/** What waits on the person: each thing on its own card, with its answer there. A card on screen stays where it is while
- * others come in over it, and when the one with the focus is done the next takes it. */
+/** What waits on the person: each thing on its own card, with its answer there. A card on screen stays where it is: others
+ * come in over it while there is room, or join the count, and when the one with the focus is done the next takes it. */
 export function WaitingCards({ waiting, view, you }: { waiting: readonly Waiting[]; view: InboxView; you: string | null }) {
   const [all, setAll] = useState(false), order = useRef<readonly string[]>([]), focused = useRef<string | null>(null), section = useRef<HTMLElement>(null);
   const byKey = new Map(waiting.map((one) => [`${one.kind}:${one.id}`, one])), before = order.current.filter((key) => byKey.has(key));
-  const keys = [...[...byKey.keys()].filter((key, at) => (all || at < SHOWN) && !before.includes(key)), ...before], more = byKey.size - keys.length;
+  const fresh = [...byKey.keys()].filter((key) => !before.includes(key)), room = all ? fresh.length : Math.max(0, SHOWN - before.length);
+  const keys = [...fresh.slice(0, room), ...before], more = fresh.length - Math.min(room, fresh.length);
   useLayoutEffect(() => {
     const was = focused.current, at = was ? order.current.indexOf(was) : -1;
     order.current = keys;
