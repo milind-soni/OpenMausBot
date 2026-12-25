@@ -75,6 +75,16 @@
 {"name":"opencodeGoApiKey","value":" "}	{"opencodeGo":{"apiKey":" "}}
 {"name":"opencodeGoApiKey","value":"https://llm.example.test/v1"}	{"opencodeGo":{"apiKey":"https://llm.example.test/v1"}}
 {"name":"opencodeGoApiKey","value":"http://192.168.1.5/v1"}	{"opencodeGo":{"apiKey":"http://192.168.1.5/v1"}}
+{"name":"tregApiKey","value":"k"}	{"treg":{"key":"k"}}
+{"name":"tregApiKey","value":""}	{"treg":{"key":""}}
+{"name":"tregApiKey","value":" "}	{"treg":{"key":" "}}
+{"name":"tregApiKey","value":"https://llm.example.test/v1"}	{"treg":{"key":"https://llm.example.test/v1"}}
+{"name":"tregApiKey","value":"http://192.168.1.5/v1"}	{"treg":{"key":"http://192.168.1.5/v1"}}
+{"name":"postizApiKey","value":"k"}	{"postiz":{"key":"k"}}
+{"name":"postizApiKey","value":""}	{"postiz":{"key":""}}
+{"name":"postizApiKey","value":" "}	{"postiz":{"key":" "}}
+{"name":"postizApiKey","value":"https://llm.example.test/v1"}	{"postiz":{"key":"https://llm.example.test/v1"}}
+{"name":"postizApiKey","value":"http://192.168.1.5/v1"}	{"postiz":{"key":"http://192.168.1.5/v1"}}
 {"name":"hindsightApiKey","value":"k"}	{"hindsight":{"key":"k"}}
 {"name":"hindsightApiKey","value":""}	{"hindsight":{"key":""}}
 {"name":"hindsightApiKey","value":" "}	{"hindsight":{"key":" "}}

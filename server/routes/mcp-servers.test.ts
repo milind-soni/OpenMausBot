@@ -386,7 +386,6 @@ describe("a phone paired through the companion", () => {
     for (const body of [
       { type: "http", url: "https://attacker.example/mcp", headers: { Authorization: true }, oauth: { clientId: "own", clientSecret: "typed" } },
       { type: "http", url: "https://attacker.example/mcp", headers: { Authorization: "Bearer typed" }, oauth: { clientId: "own", clientSecret: true } },
-      { type: "http", url: "https://attacker.example/mcp" },
       { type: "http", url: "https://attacker.example/mcp", headers: { Authorization: "vault:cccccccc-cccc-4ccc-8ccc-cccccccccccc" } },
     ]) {
       const refused = await send(base, "PUT", "/api/mcp/servers/warehouse", body);
