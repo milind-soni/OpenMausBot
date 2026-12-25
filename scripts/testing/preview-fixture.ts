@@ -102,7 +102,7 @@ export async function mountPreview(
   const { entry, route, title, extraRoutes = [], viewport = "width=device-width, initial-scale=1", logLevel, proxyHeaders } = options;
   const tags = bundledTags(entry);
   const target = { target: fixture.info.url, ...(proxyHeaders ? { headers: proxyHeaders } : {}) };
-  const listen = { host: "127.0.0.1", port: 0, proxy: { "/api": target, "/.well-known/openmausbot/environment": target } };
+  const listen = { host: "127.0.0.1", port: 0, proxy: { "/api": { ...target, ws: true }, "/.well-known/openmausbot/environment": target } };
   const serve = (html: () => string | Promise<string>): Connect.NextHandleFunction => (req, res, next) => {
     const pathname = (req.url ?? "").split("?")[0]!;
     if (pathname === route) {

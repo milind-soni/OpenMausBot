@@ -97,8 +97,9 @@ CI's renderer smoke runs it with the other browser tests, two files at once,
 against one bundle of the page instead of a dev server for each launch:
 
 ```sh
-node --experimental-strip-types scripts/testing/prepare-ui-tests.ts /tmp/omb-previews
-OMB_PREVIEW_BUNDLE=/tmp/omb-previews OMB_VITEST_WORKERS=2 OMB_UI_E2E=1 pnpm exec vitest run scripts/testing/control-omb-ui.e2e.test.ts
+previews=$(mktemp -d)
+node --experimental-strip-types scripts/testing/prepare-ui-tests.ts "$previews"
+OMB_PREVIEW_BUNDLE="$previews" OMB_VITEST_WORKERS=2 OMB_UI_E2E=1 pnpm exec vitest run scripts/testing/control-omb-ui.e2e.test.ts
 ```
 
 Build the bundle again after a change to the renderer: the tests read it as it is.
