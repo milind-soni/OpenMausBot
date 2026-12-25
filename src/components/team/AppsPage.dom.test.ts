@@ -228,7 +228,7 @@ describe("Connect in a message", () => {
       dispatch.mockClear();
       answers["GET /api/team/my-connections"] = connected;
       const link = createElement("p", null, "Connect your Linear here: ", createElement(ConnectHere, { key: last, messageId: "ask" }));
-      const messages = [{ id: "ask" }, ...(last === "ask" ? [] : [{ id: last }])];
+      const messages = [{ id: "ask", kind: "text" }, { id: "steps", kind: "digest" }, ...(last === "ask" ? [] : [{ id: last, kind: "text" }])];
       await draw(() => createElement(ChatRowsContext, { value: { botId: "b1", threadId: "t1" } as never }, link), { bots: [{ id: "b1", threadId: "t1", messages }] });
       await press(button());
       expect(host.textContent).toContain("Connected");

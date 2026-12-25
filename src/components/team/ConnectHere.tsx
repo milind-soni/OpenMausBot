@@ -37,7 +37,8 @@ export function ConnectHere({ messageId }: { messageId?: string }) {
   const done = () => {
     setConnected(true);
     const bot = store.state().bots.find((one) => one.id === chat?.botId), of = named.current;
-    if (!bot || !of || bot.threadId !== chat?.threadId || bot.yourAccess === "view" || !messageId || bot.messages.at(-1)?.id !== messageId) return;
+    if (!bot || !of || !messageId || bot.threadId !== chat?.threadId || bot.yourAccess === "view") return;
+    if (bot.messages.filter((message) => message.kind === "text").at(-1)?.id !== messageId) return;
     dispatch({ type: "send", botId: bot.id, threadId: bot.threadId, text: t("teamApps.connectedLine", { app: "slug" in of ? appName(of) : serverLabel(of.name) }) });
   };
   const openApps = () => {
