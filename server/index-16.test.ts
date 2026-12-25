@@ -517,10 +517,19 @@ describe("message pages", () => {
 describe("resumable event stream", () => {
   // A bot-level field: one numbered frame per change. A conversation's change (an unread mark is one) also sends the
   // thread's own frame, which would number two.
-  const nudge = async (botId: string) => {
-    const res = await api("PATCH", `/api/bots/${botId}`, { mascotExpression: "happy" });
+  const nudge = async (botId: string, description = "Changed") => {
+    const res = await api("PATCH", `/api/bots/${botId}`, { description });
     expect(res.status).toBe(200);
   };
+  /** The frame of the nudge with this description. */
+  const nudged = (description: string) => (frame: any) => frame.kind === "bot" && frame.bot.description === description;
+
+  const numbered = (stream: { frames: any[] }) => stream.frames.filter((frame) => frame.seq !== undefined);
+  /** Every number after `cursor` arrived: once, in order, none used up on the way. The server may send frames of its own
+   * at any time (`bot` and `config`, once a test message to an AI is answered), so a change is not always the very next
+   * number, nor the only `bot` frame. */
+  const expectUnbroken = (frames: any[], cursor: number) =>
+    expect(frames.map((frame) => frame.seq)).toEqual(frames.map((_, at) => cursor + 1 + at));
 
   it("hands out a cursor and numbers every frame", async () => {
     const { body } = await api("GET", "/api/bots");
@@ -548,16 +557,18 @@ describe("resumable event stream", () => {
     const botId = body.bots[0].id;
     const first = await openSse(`${BASE}/api/events`);
     const hello = await first.until((frame) => frame.kind === "hello");
+    const [streamId, start] = hello.cursor.split(":");
+    let next: any;
     try {
       expect(await first.until((frame) => frame.kind === "ping")).toEqual({ kind: "ping" });
-      await nudge(botId);
-      const next = await first.until((frame) => frame.kind === "bot" && frame.bot?.id === botId);
-      expect(next.seq).toBe(Number(hello.cursor.split(":")[1]) + 1);
+      await nudge(botId, "After a heartbeat");
+      next = await first.until(nudged("After a heartbeat"));
+      expectUnbroken(numbered(first), Number(start));
     } finally {
       first.close();
     }
 
-    const cursor = `${hello.cursor.split(":")[0]}:${Number(hello.cursor.split(":")[1]) + 1}`;
+    const cursor = `${streamId}:${next.seq}`;
     const resumed = await openSse(`${BASE}/api/events?since=${encodeURIComponent(cursor)}`);
     try {
       expect((await resumed.until((frame) => frame.kind === "hello")).resumed).toBe(true);
@@ -572,24 +583,26 @@ describe("resumable event stream", () => {
 
     const first = await openSse(`${BASE}/api/events`);
     const hello = await first.until((f) => f.kind === "hello");
-    await nudge(botId);
-    const seen = await first.until((f) => f.kind === "bot");
-    first.close();
+    await nudge(botId, "Seen");
+    const seen = await first.until(nudged("Seen"));
     // A real client advances its cursor as frames arrive: resume from the last frame it saw.
     const cursor = `${hello.cursor.split(":")[0]}:${seen.seq}`;
-
-    await nudge(botId);
-    await nudge(botId);
-    await nudge(botId);
+    for (const description of ["One", "Two", "Three"]) await nudge(botId, description);
 
     const resumed = await openSse(`${BASE}/api/events?since=${encodeURIComponent(cursor)}`);
     try {
       const back = await resumed.until((f) => f.kind === "hello");
       expect(back.resumed).toBe(true);
-      await resumed.until((f) => f.kind === "bot" && f.seq === seen.seq + 3);
-      const replayed = resumed.frames.filter((f) => f.kind === "bot").map((f) => f.seq);
-      expect(replayed).toEqual([seen.seq + 1, seen.seq + 2, seen.seq + 3]);
+      // The first client stayed connected, so it holds what the other one missed.
+      const last = (await first.until(nudged("Three"))).seq;
+      await resumed.until((f) => f.seq === last);
+      const replayed = numbered(resumed).filter((f) => f.seq <= last);
+      expectUnbroken(replayed, seen.seq);
+      expect(replayed).toEqual(numbered(first).filter((f) => f.seq > seen.seq && f.seq <= last));
+      const changes = replayed.filter((f) => f.kind === "bot").map((f) => f.bot.description);
+      expect([...new Set(changes)].filter((description) => description !== "Seen")).toEqual(["One", "Two", "Three"]);
     } finally {
+      first.close();
       resumed.close();
     }
   });
@@ -619,10 +632,10 @@ describe("resumable event stream", () => {
 
     const first = await openSse(`${BASE}/api/events`);
     const hello = await first.until((frame) => frame.kind === "hello");
-    await nudge(botId);
-    const seen = await first.until((frame) => frame.kind === "bot" && frame.bot?.id === botId);
+    await nudge(botId, "Before the drop");
+    const seen = await first.until(nudged("Before the drop"));
     first.close();
-    await nudge(botId);
+    await nudge(botId, "After the drop");
 
     // Native EventSource reconnects reuse their original URL and add Last-Event-ID for the newest numbered frame.
     const resumed = await openSse(
@@ -631,9 +644,8 @@ describe("resumable event stream", () => {
     );
     try {
       expect((await resumed.until((frame) => frame.kind === "hello")).resumed).toBe(true);
-      await resumed.until((frame) => frame.kind === "bot" && frame.bot?.id === botId);
-      const replayed = resumed.frames.filter((frame) => frame.kind === "bot" && frame.bot?.id === botId);
-      expect(replayed.map((frame) => frame.seq)).toEqual([seen.seq + 1]);
+      await resumed.until(nudged("After the drop"));
+      expectUnbroken(numbered(resumed), seen.seq);
     } finally {
       resumed.close();
     }
