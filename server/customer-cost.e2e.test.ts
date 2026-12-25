@@ -158,6 +158,23 @@ it("counts work for whoever sent it: into a chat a customer's bot opened, across
   }
 }, hostTimeout(180_000));
 
+it("counts a customer's last turn when its bot is deleted while it answers", async () => {
+  const server = await launchRestartableServer({ scripted: true });
+  try {
+    const { admin, stock, call, send, file, plan, used } = await northAndOwnBots(server);
+    const slowly = (name: string) => ({ script: [{ key: name, match: ["Is it in stock?"], readyFile: file(`${name}.ready`), gateFile: file(`${name}.gate`), reply: "Yes." }] });
+    plan({ north001: slowly("north"), [stock]: slowly("stock") });
+    for (const bot of ["north001", stock]) await send(bot, "Is it in stock?");
+    await expect.poll(() => existsSync(file("north.ready")) && existsSync(file("stock.ready")), wait).toBe(true);
+    await admin.bots.disable("north001", "north");
+    await admin.bots.remove("north001");
+    await call("DELETE", `/api/bots/${stock}`);
+    await expect.poll(used, wait).toEqual([["north", 1, 0], [null, 1, 0]]);
+  } finally {
+    await server.close();
+  }
+}, hostTimeout(120_000));
+
 it("leaves out what the owner asks in a customer's chat after stopping the work there before it started", async () => {
   const server = await launchRestartableServer({ scripted: true, env: { ...process.env, OMB_TEST_MEMORY_GATE: "1" } });
   try {

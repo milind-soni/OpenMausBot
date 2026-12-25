@@ -91,13 +91,16 @@ one turns. Its
 backend, worker and monitor keys, a session and a chat-only device must get 403
 on all three usage routes.
 
-The other two tests in that file have a tenant's bot hand work to the owner's
-own bots, and compare turns and tokens. What the owner's bot sends into a chat
+Two more tests in that file have a tenant's bot hand work to the owner's own
+bots, and compare turns and tokens. What the owner's bot sends into a chat
 the tenant's bot opened counts for no tenant, also when a restart cuts it, and
 neither does a turn already running when its bot is installed for a tenant. In
 the last one the owner stops handed-on work that waits for memory
 (`OMB_TEST_MEMORY_GATE`), then asks something in that chat, which counts for no
 tenant either.
+
+One test deletes a tenant's bot and one of the owner's while both are answering.
+Both turns must keep their row, the first with its tenant.
 
 The post-turn hook test in `server/usage-ledger-api.test.ts` starts a fixture
 whose `postTurnHook` names a loopback callback that acknowledges the first
@@ -185,8 +188,10 @@ scope on both routes.
   The engine's own compaction and a warm summary are booked.
 - Rows are appended when `turn.completed` folds, whether the turn succeeded
   or failed: a failed turn is booked with the tokens and cost it reported, and
-  its row carries the failed outcome. Only a turn that never settles (refused
-  before it started, or the server stopped first) leaves no row.
+  its row carries the failed outcome. Only a turn that never settles leaves no
+  row: one refused before it started, one the server stopped before, and one
+  whose bot was deleted while its engine took over five seconds to say what the
+  stopped turn used.
 - The cost column is what the engine reported (real on a metered key, an
   equivalent on a subscription or local model) or, for engines that report none, an estimate
   from `server/model-prices.ts`, marked `~` in History and People and labelled
