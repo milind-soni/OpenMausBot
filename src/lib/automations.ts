@@ -23,6 +23,8 @@ export interface Automation {
   instructions: string;
   enabled: boolean;
   readOnly?: boolean;
+  /** The server would refuse this person a change or a delete. */
+  mayChange?: false;
   schedule?: RoutineSchedule;
   eventTypes?: string[];
   /** kind "app": what it watches, its problem and what it skipped. */
@@ -55,7 +57,7 @@ export function automationsFrom(sources: { routines: readonly Routine[]; webhook
   return [
     ...sources.routines.map((routine): Automation => ({
       kind: "schedule", id: routine.id, name: routine.name, botId: routine.botId, instructions: routine.prompt, enabled: routine.enabled,
-      ...(routine.readOnly ? { readOnly: true } : {}), schedule: routine.schedule, nextRunAt: routine.enabled ? routine.nextRunAt : null, runs: runsOf(routine.id),
+      ...(routine.readOnly ? { readOnly: true } : {}), ...(routine.mayChange === false ? { mayChange: false as const } : {}), schedule: routine.schedule, nextRunAt: routine.enabled ? routine.nextRunAt : null, runs: runsOf(routine.id),
       ...(routine.checkedAt !== undefined ? { checkedAt: routine.checkedAt } : {}), ...(routine.checkTrouble ? { checkTrouble: routine.checkTrouble, ...(routine.checkTroubleCode ? { checkTroubleCode: routine.checkTroubleCode } : {}) } : {}),
       ...(routine.access === "read-and-draft" ? { readsAndDrafts: true } : {}), ...(routine.noStartStreak ? { noStartStreak: routine.noStartStreak } : {}),
       ...(routine.useLentComputer ? { useLentComputer: true as const } : {}),

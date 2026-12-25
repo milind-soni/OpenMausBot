@@ -12,10 +12,10 @@ import { ownerOf, retryTeamPeople, useTeamPeople, useTeamPeopleStatus, type Team
 import { useTeamInviteLink } from "../InvitePeople";
 import { PersonFace } from "../TeamOwner";
 import { BotFace } from "./BotFace";
-import { HEADER_BUTTON, PAGE_COLUMN } from "./look";
+import { ListPage } from "./ListPage";
+import { HEADER_BUTTON } from "./look";
 import { Sheet } from "./Sheet";
 import { inOrder, money, reachOf, sharedWith, spentBy, teamBots, type DepartmentMembers } from "./team-page-data";
-import { TeamHeader } from "./TeamHeader";
 import { TeamHistory } from "./TeamHistory";
 import { FailedLine, failureOf, Folded, PageGroup, PageRow, type Failure } from "./TeamPageRow";
 import { TeamPersonSheet } from "./TeamPersonSheet";
@@ -27,13 +27,10 @@ export function TeamPage() {
   const team = useTeamPeople(), missing = useTeamPeopleStatus() === "failed";
   const invite = useTeamInviteLink();
   return (
-    <main data-team-page="" aria-label={t("teamHome.title")} className="flex min-w-0 flex-1 flex-col bg-app text-ink">
-      <TeamHeader end={invite ? <button type="button" className={HEADER_BUTTON} onClick={() => void openExternalLink(invite)}>{t("sidebar.invitePeople")}</button> : undefined}>
-        <h1 className="truncate text-[15px] leading-5">{t("teamHome.title")}</h1>
-      </TeamHeader>
+    <ListPage data-team-page="" title={t("teamHome.title")} end={invite ? <button type="button" className={HEADER_BUTTON} onClick={() => void openExternalLink(invite)}>{t("sidebar.invitePeople")}</button> : undefined}>
       {team?.admin && <Groups team={team} />}
-      {!team && missing && <div className={PAGE_COLUMN}><FailedLine failure={{ text: t("share.loadFailed"), again: retryTeamPeople }} className="pt-4" /></div>}
-    </main>
+      {!team && missing && <FailedLine failure={{ text: t("share.loadFailed"), again: retryTeamPeople }} />}
+    </ListPage>
   );
 }
 
@@ -51,18 +48,16 @@ function Groups({ team }: { team: TeamPeople }) {
   }, [part, ready, arrived]);
   const website = teamAdminPage(place);
   return (
-    <div ref={page} className="settings-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
-      <div className={`${PAGE_COLUMN} flex flex-col gap-8 pb-16 pt-4`}>
-        <People team={team} bots={bots} members={members} usage={usage} />
-        {bots.length > 0 && <Bots team={team} bots={bots} members={members} />}
-        <MemberRules />
-        <TeamSpending {...usage} people={team.people} />
-        <PageGroup>
-          {website && <PageRow name={t("teamHome.website")} line={t("teamHome.website.line")} data-team-website="" onPress={() => void openExternalLink(website)}
-            end={<ArrowUpRight size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary" />} />}
-          <TeamHistory people={team.people} />
-        </PageGroup>
-      </div>
+    <div ref={page} className="flex flex-col gap-8">
+      <People team={team} bots={bots} members={members} usage={usage} />
+      {bots.length > 0 && <Bots team={team} bots={bots} members={members} />}
+      <MemberRules />
+      <TeamSpending {...usage} people={team.people} />
+      <PageGroup>
+        {website && <PageRow name={t("teamHome.website")} line={t("teamHome.website.line")} data-team-website="" onPress={() => void openExternalLink(website)}
+          end={<ArrowUpRight size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary" />} />}
+        <TeamHistory people={team.people} />
+      </PageGroup>
     </div>
   );
 }

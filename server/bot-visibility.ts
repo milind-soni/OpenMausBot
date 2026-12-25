@@ -5,7 +5,7 @@
 // transcript or a delegation would otherwise carry a restricted bot's words to people who cannot see it.
 import { z } from "zod";
 
-import { accessFromVisibility, entryMatches, higherLevel, sharedLevel, type BotAccess, type BotAccessLevel } from "../shared/bot-access.ts";
+import { accessFromVisibility, atLeast, entryMatches, higherLevel, sharedLevel, type BotAccess, type BotAccessLevel } from "../shared/bot-access.ts";
 import { botOwner, type OwnedBot } from "../shared/bot-owner.ts";
 import { defaultBotPerson } from "../shared/default-bot.ts";
 import { filterDepartmentMeta, type DepartmentMetaSnapshot } from "../shared/departments.ts";
@@ -23,6 +23,8 @@ export interface ThreadAudiences {
   ownTask?<T extends { threadId: string; unread?: boolean; lastReadMessageId?: string }>(task: T): T;
   /** The person whose private chat a routine lives in (routine-home.ts), else null. */
   routineHome?(routine: RoutineRef): string | null;
+  /** The person key of who wrote a routine, when the server knows it. */
+  routineWriter?(id: string): string | undefined;
   /** The two people a conversation shared with one person is read by (host/conversation-shares.ts), else null. */
   readers?(threadId: string): readonly string[] | null;
 }
@@ -383,6 +385,15 @@ export class VisibleSet {
       referenced = false;
     }
     return referenced;
+  }
+
+  /** Whether the request gate (host/bot-access-gate.ts) lets this viewer change the routine: on a Team Cloud a member
+   * who can edit its bots, or who wrote it and can chat with them. */
+  mayChangeRoutine(routine: RoutineRef & { id?: unknown }): boolean {
+    if (!this.audiences || !this.member) return true;
+    const wrote = typeof routine.id === "string" && this.audiences.person !== null && this.audiences.routineWriter?.(routine.id) === this.audiences.person;
+    const bots = typeof routine.groupId === "string" && routine.groupId ? this.groups.get(routine.groupId)?.memberIds ?? [] : typeof routine.botId === "string" ? [routine.botId] : [];
+    return bots.map((id) => this.level(id)).every((level) => level === "none" || atLeast(level, wrote ? "chat" : "edit"));
   }
 
   /** Refused only when everything referencing it is hidden; an unreferenced one (a member's own upload) is served, its name is random. */
@@ -751,8 +762,9 @@ export function hasHiddenRoutineBots(routine: { botIds?: unknown }, visible: Vis
 export function routineForViewer<T extends { botIds?: unknown; sourceThreadId?: unknown; resultsThreadId?: unknown }>(routine: T, visible: VisibleSet): T {
   const hidden = (["sourceThreadId", "resultsThreadId"] as const).filter((key) => visible.filtersThreads && typeof routine[key] === "string" && visible.hides(routine[key] as string));
   const partial = hasHiddenRoutineBots(routine, visible);
-  if (!partial && !hidden.length) return routine;
-  const shown = { ...routine };
+  const fixed = !visible.mayChangeRoutine(routine);
+  if (!partial && !hidden.length && !fixed) return routine;
+  const shown = { ...routine, ...(fixed ? { mayChange: false } : {}) };
   for (const key of hidden) delete shown[key];
   if (partial && Array.isArray(routine.botIds)) {
     return { ...shown, botIds: routine.botIds.filter((id) => visible.bot(id)), readOnly: true };

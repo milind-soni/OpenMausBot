@@ -28,6 +28,13 @@ export function useAllAutomationActions() {
     if (!base.busy) setError("");
     return action();
   };
+  /** Deletes it once the person said yes to the question; false when it was refused. */
+  const removeConfirmed = async (automation: Automation): Promise<boolean> => {
+    if (automation.kind === "app") return attempt(`delete:${automation.id}`, () => appTriggerApi.remove(automation.id));
+    const removed = await handOn(() => base.removeConfirmed(automation));
+    if (removed) setError("");
+    return removed;
+  };
   return {
     ...base,
     busy: busy ?? base.busy,
@@ -54,14 +61,7 @@ export function useAllAutomationActions() {
       : handOn(() => base.runNow(automation)),
     copyAddress: (webhookId: string, replace?: boolean) => handOn(() => base.copyAddress(webhookId, replace)),
     cancelRun: (...args: Parameters<typeof base.cancelRun>) => handOn(() => base.cancelRun(...args)),
-    remove: async (automation: Automation, question: string): Promise<boolean> => {
-      if (!window.confirm(question)) return false;
-      if (automation.kind !== "app") {
-        const removed = await handOn(() => base.removeConfirmed(automation));
-        if (removed) setError("");
-        return removed;
-      }
-      return attempt(`delete:${automation.id}`, () => appTriggerApi.remove(automation.id));
-    },
+    removeConfirmed,
+    remove: async (automation: Automation, question: string): Promise<boolean> => window.confirm(question) && removeConfirmed(automation),
   };
 }

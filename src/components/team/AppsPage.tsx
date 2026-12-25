@@ -13,9 +13,9 @@ import type { SidebarMenuItem } from "../SidebarPopoverMenu";
 import { AddAppSheet } from "./AddAppSheet";
 import { AppIcon, AppRow, ServerIcon, signingInRow, type RowAction } from "./AppRow";
 import { AppBotsSheet, AppKeySheet, RemoveAppSheet, type BotsTarget } from "./AppSheets";
-import { GROUP_LABEL, HEADER_BUTTON, PAGE_COLUMN } from "./look";
+import { ListPage } from "./ListPage";
+import { GROUP_LABEL, HEADER_BUTTON } from "./look";
 import { GithubRow, TelegramRow } from "./OwnExtras";
-import { TeamHeader } from "./TeamHeader";
 
 const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).host : url);
 
@@ -103,19 +103,12 @@ export function AppsPage() {
   const asked = page.botsAsked ? { kind: "app" as const, id: page.botsAsked, label: appName({ slug: page.botsAsked }) } : null;
 
   return (
-    <main data-apps-page="" aria-label={t("sidebar.nav.apps")} className="flex min-w-0 flex-1 flex-col bg-app text-ink">
-      <TeamHeader end={loaded && (admin || mine.canAddApps) && <button type="button" data-apps-add="" onClick={() => setAdding(true)} className={HEADER_BUTTON}><Plus size={16} aria-hidden="true" />{t("teamApps.add")}</button>}>
-        <h1 className="truncate text-[15px] leading-5">{t("sidebar.nav.apps")}</h1>
-      </TeamHeader>
-      <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className={`${PAGE_COLUMN} flex flex-col gap-8 pb-16 pt-4`}>
-          {page.failed && <Failed onAgain={() => void page.reload(true)} />}
-          {loaded && <Group label={t("teamApps.yours")} line={t("teamApps.yoursLine")}>
-            {coming(true)}{byNeed([...mine.apps, ...mine.mcp]).map(ownRow)}<GithubRow beside={mine.apps.some((app) => app.slug === "github")} /><TelegramRow />
-          </Group>}
-          {loaded && (ours.length > 0 || team) && <Group label={t("teamApps.teams", { team: teamName })} line={ours.length ? t("teamApps.teamsLine") : t("teamApps.teamsEmpty")}>{ours}</Group>}
-        </div>
-      </div>
+    <ListPage data-apps-page="" title={t("sidebar.nav.apps")} scroll={list} end={loaded && (admin || mine.canAddApps) && <button type="button" data-apps-add="" onClick={() => setAdding(true)} className={HEADER_BUTTON}><Plus size={16} aria-hidden="true" />{t("teamApps.add")}</button>}>
+      {page.failed && <Failed onAgain={() => void page.reload(true)} />}
+      {loaded && <Group label={t("teamApps.yours")} line={t("teamApps.yoursLine")}>
+        {coming(true)}{byNeed([...mine.apps, ...mine.mcp]).map(ownRow)}<GithubRow beside={mine.apps.some((app) => app.slug === "github")} /><TelegramRow />
+      </Group>}
+      {loaded && (ours.length > 0 || team) && <Group label={t("teamApps.teams", { team: teamName })} line={ours.length ? t("teamApps.teamsLine") : t("teamApps.teamsEmpty")}>{ours}</Group>}
       {adding && loaded && <AddAppSheet admin={admin === true} taken={(team?.servers ?? []).map((server) => server.name)} held={held} onClose={() => setAdding(false)}
         onApp={(card, scope) => { setAdding(false); page.addApp(card, scope); }} onServer={(server) => { setAdding(false); page.addMcp(server); }} />}
       {page.asking && <AppKeySheet app={page.asking.of.label} shared={!page.asking.of.mine} refused={page.asking.refused} onSave={page.saveKey} onClose={page.stopAsking} />}
@@ -123,7 +116,7 @@ export function AppsPage() {
       {removing && <RemoveAppSheet app={removing.label} title={t(removing.kind === "app" ? "teamApps.disconnectTitle" : "teamApps.removeTitle", { app: removing.label })}
         action={t(removing.kind === "app" ? "connectors.disconnect" : "teamApps.remove")} line={t(removing.mine ? "teamApps.removeOwnLine" : "teamApps.removeLine")}
         onConfirm={() => (removing.kind === "app" ? disconnectTeamApp(removing.id) : removeServer(removing.id)).then(() => page.reload(true))} onClose={() => setRemoving(null)} />}
-    </main>
+    </ListPage>
   );
 }
 
