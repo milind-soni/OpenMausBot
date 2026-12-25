@@ -13234,5 +13234,20 @@
   "hindsightOffer.title": "让你的机器人拥有长期记忆",
   "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住每次聊天中的要点，让你的机器人从上次停下的地方继续。",
   "hindsightOffer.setUp": "设置",
-  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。"
+  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。",
+  "direct.all": "所有队友",
+  "direct.earlier": "显示更早的消息",
+  "direct.empty": "未找到队友",
+  "direct.failed": "无法加载消息，请重试。",
+  "direct.loading": "正在加载消息…",
+  "direct.mention": "在当前聊天中提及",
+  "direct.mentionName": "在此聊天中提及 {name}",
+  "direct.new": "未读消息",
+  "direct.privacy": "只有你们两人可见",
+  "direct.search": "查找队友",
+  "direct.sending": "正在发送…",
+  "direct.start": "给 {name} 发消息",
+  "direct.title": "私信",
+  "direct.unsent": "消息未发送，请重试。",
+  "direct.you": "你"
 }
