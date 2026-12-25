@@ -434,6 +434,20 @@ Desktop-only for now (needs the Mac/Linux app):
 
 - dictation/voice, controlling the host desktop
 
+### Show and tell on a Mac connected to a Linux server
+
+If **Show and tell** is missing from Settings, check the Mac app version
+first. Version 0.1.216 doesn't offer it for self-hosted servers. Update
+the Mac app to 0.1.217 or later.
+
+1. In the Mac app, select your server using its HTTPS address at the site
+   root (for example, `https://bots.example.com/`).
+2. Sign in to the server. A public page or a guest session won't work.
+3. Check with the server administrator that `features.pointAndAsk` is
+   `true` in the server's configuration.
+4. Turn on **Show and tell** in the Mac app's Settings. If macOS asks
+   for Accessibility access, grant it to the app on your Mac.
+
 ## Ways in, in detail
 
 `npx openmausbot start` (or plain `npx openmausbot`) is the guided start. It
