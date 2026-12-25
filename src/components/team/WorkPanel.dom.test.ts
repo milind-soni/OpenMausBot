@@ -29,10 +29,10 @@ const inReview: BoardItem = { ...base, threadId: "r", title: "Pricing copy", cre
   handoff: { target: { kind: "person", key: "bob", name: "Bob" }, review: true, phase: "review", deliveries: [{ by: "Bob", at: 5, text: "Here it is", file: { path: "copy.md", size: 3, modifiedAt: 4 } }] } };
 const dispatch = vi.fn();
 let root: Root, state: AppState;
-const draw = (over: Partial<AppState> = {}) => act(async () => {
+const draw = (over: Partial<AppState> = {}, overlay = false) => act(async () => {
   state = { ...initialState, bots: [{ id: "scout", name: "Scout", color: "blue", threadId: "s", tasks: [], messages: [] }], groups: [{ id: "g", name: "Launch week", threadId: "gt", memberIds: ["scout"], tasks: [], messages: [] }],
     config: { team: { id: "acme", name: "Acme", role: "member" }, features: { teamLayout: true } }, ...over } as unknown as AppState;
-  root.render(createElement(StoreContext.Provider, { value: { state, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, createElement(WorkKeeper), currentInboxPanel().open ? createElement(WorkPanel) : null));
+  root.render(createElement(StoreContext.Provider, { value: { state, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, createElement(WorkKeeper), currentInboxPanel().open ? createElement(WorkPanel, { overlay }) : null));
 });
 const show = (items: BoardItem[], you = "me") => act(async () => { sent.board = { items, you }; readTeamWorkAgain(); });
 const open = (view: Parameters<typeof openInboxWork>[0] = {}) => act(async () => openInboxWork(view));
@@ -92,13 +92,14 @@ describe("the Work column", () => {
 
   it("leaves the limit to a bot's chat beside it, which says it where the composer was", async () => {
     const config = { team: { id: "acme", name: "Acme" }, features: { teamLayout: true }, teamLimit: { resetsAt: Date.UTC(2099, 0, 1) } } as unknown as AppState["config"];
-    const says = async (over: Partial<AppState>) => { await draw({ config, ...over }); return q("[data-team-limit-line]") !== null; };
+    const says = async (over: Partial<AppState>, overlay = false) => { await draw({ config, ...over }, overlay); return q("[data-team-limit-line]") !== null; };
     await show([{ ...base, forPerson: undefined, handoff: undefined, forBotId: "scout" }]);
     for (const view of [{}, { threadId: "a" }]) {
       await open(view);
       expect(await says({ selectedId: "scout" })).toBe(false);
       for (const over of [{ selectedId: "g" }, { selectedId: "scout", activeView: "team" }, { selectedId: "scout", pluginsOpen: true }, { selectedId: "scout", config: { ...config, heldBots: ["scout"] } }] as Partial<AppState>[])
         expect(await says(over), JSON.stringify(over)).toBe(true);
+      expect(await says({ selectedId: "scout" }, true), "over the chat").toBe(true);
     }
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === PHONE_LAYOUT, addEventListener() {}, removeEventListener() {} }));
     expect(await says({ selectedId: "scout" }), "a phone").toBe(true);
