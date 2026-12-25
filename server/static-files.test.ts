@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, request, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,12 +8,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 import { serveStatic } from "./static-files.ts";
 
-const gzipCalls = vi.hoisted(() => ({ count: 0, fail: false }));
+const gzipCalls = vi.hoisted(() => ({ count: 0, fail: false, held: null as null | (() => void)[] }));
 vi.mock("node:zlib", async (original) => {
   const zlib = await original<typeof import("node:zlib")>();
   const gzip = (data: Buffer, done: (error: Error | null, zipped: Buffer) => void) => {
     gzipCalls.count += 1;
     if (gzipCalls.fail) done(new Error("no memory"), Buffer.alloc(0));
+    else if (gzipCalls.held) gzipCalls.held.push(() => zlib.gzip(data, done));
     else zlib.gzip(data, done);
   };
   return { ...zlib, default: { ...zlib, gzip }, gzip };
@@ -115,7 +116,7 @@ describe("serveStatic over a network", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     await new Promise<void>((resolve) => gateway.listen(gatewayPath, resolve));
   });
-  beforeEach(() => { gzipCalls.count = 0; gzipCalls.fail = false; answered = []; });
+  beforeEach(() => { gzipCalls.count = 0; gzipCalls.fail = false; gzipCalls.held = null; answered = []; });
   afterAll(async () => {
     await Promise.all([server, gateway].map((each) => new Promise((resolve) => each.close(resolve))));
     rmSync(site, { recursive: true, force: true });
@@ -176,6 +177,13 @@ describe("serveStatic over a network", () => {
     expect(gzipCalls.count).toBe(0);
   });
 
+  it("leaves a file raw for a Caddy that forwards over TCP, and not for another proxy", async () => {
+    const viaCaddy = await fetchRaw("/a.css", { ...REMOTE, via: "1.1 Caddy" });
+    expect(viaCaddy.headers["content-encoding"]).toBeUndefined();
+    expect(viaCaddy.body.toString()).toBe(text("a"));
+    expect((await fetchRaw("/a.css", { ...REMOTE, via: "1.1 other" })).headers["content-encoding"]).toBe("gzip");
+  });
+
   it("adds to a Vary that is already set", async () => {
     expect((await fetchRaw("/vary.json")).headers.vary).toBe("Origin, Accept-Encoding");
   });
@@ -230,14 +238,68 @@ describe("serveStatic over a network", () => {
   });
 
   it("keeps a bounded amount of gzipped files, dropping the ones unused longest", async () => {
-    // Base64 of random bytes gzips back to about the bytes: six of a megabyte pass the four that are kept.
-    for (let i = 0; i < 6; i++) put(`big${i}.js`, randomBytes(1024 * 1024).toString("base64"));
-    for (let i = 0; i < 6; i++) await fetchRaw(`/big${i}.js`);
-    expect(gzipCalls.count).toBe(6);
-    await fetchRaw("/big5.js");
-    expect(gzipCalls.count).toBe(6);
+    // Base64 of random bytes gzips back to about the bytes: four of five megabytes pass the sixteen that are kept.
+    for (let i = 0; i < 4; i++) put(`big${i}.js`, randomBytes(5 * 1024 * 1024).toString("base64"));
+    for (let i = 0; i < 4; i++) await fetchRaw(`/big${i}.js`);
+    expect(gzipCalls.count).toBe(4);
+    await fetchRaw("/big3.js");
+    expect(gzipCalls.count).toBe(4);
     await fetchRaw("/big0.js");
-    expect(gzipCalls.count).toBe(7);
+    expect(gzipCalls.count).toBe(5);
+  });
+
+  const holdGzips = () => {
+    const held: (() => void)[] = [];
+    gzipCalls.held = held;
+    return { held, release: () => { gzipCalls.held = null; for (const run of held.splice(0)) run(); } };
+  };
+
+  it("sends a file raw while sixteen megabytes are being compressed, and gzipped again afterwards", async () => {
+    const megabytes = (n: number) => "x".repeat(n * 1024 * 1024);
+    for (const [name, size] of [["wide0.js", 8], ["wide1.js", 7], ["wide2.js", 2]] as const) put(name, megabytes(size));
+    const { held, release } = holdGzips();
+    const pending = ["/wide0.js", "/wide1.js"].map((path) => fetchRaw(path));
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+    const past = await fetchRaw("/wide2.js");
+    expect(past.headers["content-encoding"]).toBeUndefined();
+    expect(past.headers.vary).toBe("Accept-Encoding");
+    expect(past.body.toString()).toBe(megabytes(2));
+    expect(gzipCalls.count).toBe(2);
+    release();
+    for (const reply of await Promise.all(pending)) expect(reply.headers["content-encoding"]).toBe("gzip");
+    expect((await fetchRaw("/wide2.js")).headers["content-encoding"]).toBe("gzip");
+  });
+
+  it("sends a file raw while 256 others are being compressed", async () => {
+    for (let i = 0; i < 257; i++) put(`many${i}.js`, text("many", 40));
+    const { held, release } = holdGzips();
+    const pending = Array.from({ length: 256 }, (_, i) => fetchRaw(`/many${i}.js`));
+    await vi.waitFor(() => expect(held).toHaveLength(256), { timeout: 5_000 });
+    expect((await fetchRaw("/many256.js")).headers["content-encoding"]).toBeUndefined();
+    release();
+    await Promise.all(pending);
+    expect((await fetchRaw("/many256.js")).headers["content-encoding"]).toBe("gzip");
+  });
+
+  it("keeps the newer version when the older one finishes compressing last", async () => {
+    put("raced.js", text("before"), new Date(1_700_000_000_000));
+    const { held, release } = holdGzips();
+    const older = fetchRaw("/raced.js");
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    gzipCalls.held = null;
+    put("raced.js", text("after!"), new Date(1_700_000_001_000));
+    await fetchRaw("/raced.js");
+    release();
+    expect(gunzipSync((await older).body).toString()).toBe(text("before"));
+    expect(gunzipSync((await fetchRaw("/raced.js")).body).toString()).toBe(text("after!"));
+    expect(gzipCalls.count).toBe(2);
+  });
+
+  it("compresses a file once however its name is capitalised", async ({ skip }) => {
+    put("cased.js", text("cased"));
+    if (!existsSync(join(site, "CASED.js"))) skip("this disk tells upper from lower case");
+    for (const path of ["/cased.js", "/CASED.js", "/Cased.js"]) expect((await fetchRaw(path)).headers["content-encoding"]).toBe("gzip");
+    expect(gzipCalls.count).toBe(1);
   });
 
   it("outlives a browser that leaves while its file is compressed, and answers the next one", async () => {

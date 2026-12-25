@@ -1,5 +1,6 @@
 // The desktop bundle served from OMB_STATIC_DIR: content types, cache rules and the SPA fallback.
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -35,9 +36,12 @@ const PAGES: Record<string, string> = { "/": "/index.html", ...Object.fromEntrie
 const MAX_CACHED_FILE_BYTES = 512 * 1024;
 const MAX_CACHE_TOTAL_BYTES = 4 * 1024 * 1024;
 const MAX_CACHE_ENTRIES = 64;
-/** A first visit asks for about 2.3 MB of gzipped files. */
-const MAX_GZIP_TOTAL_BYTES = 4 * 1024 * 1024;
-const MAX_GZIP_ENTRIES = 256;
+/** Security: these files are served before sign-in, so the cache has room for the whole bundle. A visitor who keeps asking
+ * for every file then costs one compression of each. */
+const MAX_GZIP_TOTAL_BYTES = 16 * 1024 * 1024;
+const MAX_GZIP_ENTRIES = 1024;
+const MAX_GZIP_JOBS = 256;
+const MAX_GZIP_JOB_BYTES = 16 * 1024 * 1024;
 
 interface FileVersion {
   readonly size: number;
@@ -84,6 +88,7 @@ class FileBytesCache {
 const rawFiles = new FileBytesCache(MAX_CACHE_TOTAL_BYTES, MAX_CACHE_ENTRIES);
 const gzippedFiles = new FileBytesCache(MAX_GZIP_TOTAL_BYTES, MAX_GZIP_ENTRIES);
 const gzipsInFlight = new Map<string, Promise<Buffer>>();
+let gzipJobBytes = 0;
 
 function fileVersion(file: string): FileVersion | null {
   let stat;
@@ -104,27 +109,40 @@ function readRaw(file: string, etag: string): Buffer {
   return data;
 }
 
-/** Zlib runs off the event loop, and visitors who arrive together share one pass over each file. */
-function readGzipped(file: string, etag: string): Buffer | Promise<Buffer> {
+async function gzipFile(file: string, etag: string): Promise<Buffer> {
+  const zipped = await gzipAsync(rawFiles.get(file, etag) ?? (await readFile(file)));
+  if (fileVersion(file)?.etag === etag) gzippedFiles.set(file, etag, zipped);
+  return zipped;
+}
+
+/** Visitors who arrive together share one pass over each file. Null when too much is being compressed already. */
+function readGzipped(requested: string, { etag, size }: FileVersion): Buffer | Promise<Buffer> | null {
+  // macOS and Windows open one file under any mix of upper and lower case; its real path is the same for all of them.
+  const file = realpathSync.native(requested);
   const hit = gzippedFiles.get(file, etag);
   if (hit) return hit;
   const key = `${etag} ${file}`;
   const running = gzipsInFlight.get(key);
   if (running) return running;
-  const job = gzipAsync(readFileSync(file))
-    .then((data) => {
-      gzippedFiles.set(file, etag, data);
-      return data;
-    })
-    .finally(() => gzipsInFlight.delete(key));
+  if (gzipsInFlight.size >= MAX_GZIP_JOBS || gzipJobBytes + size > MAX_GZIP_JOB_BYTES) return null;
+  gzipJobBytes += size;
+  const job = gzipFile(file, etag).finally(() => {
+    gzipJobBytes -= size;
+    gzipsInFlight.delete(key);
+  });
   gzipsInFlight.set(key, job);
   return job;
 }
 
+/** Caddy 2.10 and later name themselves in Via on what they forward. */
+function viaCaddy(req: IncomingMessage): boolean {
+  return /\bcaddy\b/i.test(String(req.headers.via ?? ""));
+}
+
 /** Whether the bytes cross a network with nothing else to compress them. On this machine they would only cost time, and
- * the peer on an IPC socket is a gateway: Caddy there compresses for itself. */
+ * Caddy, over TCP or as the peer on an IPC socket, compresses for itself. */
 function worthGzipping(req: IncomingMessage): boolean {
-  return isProxied(req) && !ipcPeer(req);
+  return isProxied(req) && !ipcPeer(req) && !viaCaddy(req);
 }
 
 function resolveInside(root: string, target: string): string | null {
@@ -166,13 +184,11 @@ function sendStatic(res: ServerResponse, file: string, cache: string | null, req
     res.writeHead(200, { ...headers, ...encoding, "content-length": data.length });
     res.end(data);
   };
-  if (!negotiable || !req || !worthGzipping(req) || !acceptsGzip(req.headers["accept-encoding"])) {
-    send(readRaw(file, version.etag));
-    return true;
-  }
-  const gzipped = readGzipped(file, version.etag);
+  const takesGzip = negotiable && req && worthGzipping(req) && acceptsGzip(req.headers["accept-encoding"]);
+  const gzipped = takesGzip ? readGzipped(file, version) : null;
   const encoding = { "content-encoding": "gzip" };
-  if (Buffer.isBuffer(gzipped)) send(gzipped, encoding);
+  if (!gzipped) send(readRaw(file, version.etag));
+  else if (Buffer.isBuffer(gzipped)) send(gzipped, encoding);
   else gzipped.then((data) => send(data, encoding)).catch(() => res.destroy());
   return true;
 }
