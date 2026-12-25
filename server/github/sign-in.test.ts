@@ -193,6 +193,46 @@ describe("GitHub sign-in with GitHub CLI's device code", () => {
     expect(await fake.signIn.status("owner", { check: true })).toMatchObject({ state: "signed-in", source: "mausbot" });
   });
 
+  it("runs one gh when Start is pressed twice over a refused sign-in, and none when it is cancelled meanwhile", async () => {
+    const fake = setup();
+    (await showCode(fake)).approve();
+    await settle();
+    fake.set.ownStatus = ok(fixture("2.103.3/status-json-invalid.stdout.txt"));
+    const hosts = join(githubFolders(dataDir, "owner").config, "hosts.yml");
+
+    fake.signIn.reportAuthFailure("owner");
+    const started = fake.signIn.start("owner");
+    await fake.signIn.cancel("owner");
+    await started;
+    await settle();
+    expect(fake.children).toHaveLength(1);
+    expect(existsSync(hosts)).toBe(true);
+
+    fake.signIn.reportAuthFailure("owner");
+    const both = await Promise.all([fake.signIn.start("owner"), fake.signIn.start("owner")]);
+    expect(both.map((status) => status.state)).toEqual(["installing", "installing"]);
+    await settle();
+    expect(fake.children).toHaveLength(2);
+    expect(existsSync(hosts)).toBe(false);
+  });
+
+  it("keeps a refused sign-in when the person's own GitHub CLI can't be read, and makes way for theirs when it works", async () => {
+    const fake = setup();
+    (await showCode(fake)).approve();
+    await settle();
+    fake.set.ownStatus = ok(fixture("2.103.3/status-json-invalid.stdout.txt"));
+    fake.signIn.reportAuthFailure("owner");
+    fake.set.personal = "/usr/local/bin/gh";
+    fake.set.personalStatus = { code: 1, stdout: "", stderr: "" };
+    await expect(fake.signIn.start("owner")).rejects.toMatchObject({ status: 409 });
+    expect(await fake.signIn.status("owner")).toMatchObject({ state: "invalid", source: "mausbot" });
+
+    fake.set.personalStatus = ok(fixture("constructed/status-json-success.stdout.txt"));
+    await expect(fake.signIn.start("owner")).rejects.toMatchObject({ status: 409 });
+    expect(await fake.signIn.status("owner")).toMatchObject({ state: "signed-in", source: "cli" });
+    expect(fake.children).toHaveLength(1);
+  });
+
   it("reports an expired code when gh gives up, and when the code's time passed while gh still waits", async () => {
     const fake = setup();
     const child = await showCode(fake);
