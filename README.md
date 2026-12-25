@@ -352,6 +352,17 @@ It does **not** expose approval grants, deletion, arbitrary settings, credential
 
 See [MCP server setup and tool reference](docs/mcp-server.md).
 
+### Chat with your bots in a terminal
+
+`openmausbot chat` puts every bot, room and conversation in one terminal window,
+live. Write to a bot, add to what it is doing, and approve or answer what it
+asks, without leaving the keyboard. [How it works](docs/headless-cli.md#chat).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/site/terminal-chat-dark.webp">
+  <img src="docs/screenshots/site/terminal-chat-light.webp" alt="openmausbot chat: every bot on the left, a conversation on the right, and a reply being typed under it" width="900">
+</picture>
+
 ### Run it from scripts and CI
 
 The `openmausbot` command drives a running workspace without a screen: set a
