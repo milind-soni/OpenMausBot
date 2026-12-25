@@ -92,7 +92,6 @@
   "server/routes/team-slack.ts",
   "server/routes/teams.ts",
   "server/routes/undo.ts",
-  "server/routes/usage-caps.ts",
   "server/routine-check-types.ts",
   "server/routine-script.worker.ts",
   "server/sentinel/types.ts",
