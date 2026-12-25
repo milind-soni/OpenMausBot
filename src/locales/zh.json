@@ -13234,5 +13234,15 @@
   "hindsightOffer.title": "让你的机器人拥有长期记忆",
   "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住每次聊天中的要点，让你的机器人从上次停下的地方继续。",
   "hindsightOffer.setUp": "设置",
-  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。"
+  "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。",
+  "extensionLogin.body": "{device} 上 Chrome 中的 MausBot 想要使用你的机器人。",
+  "extensionLogin.connect": "连接",
+  "extensionLogin.connecting": "正在连接…",
+  "extensionLogin.deny": "拒绝",
+  "extensionLogin.failed": "无法连接 MausBot。请从 MausBot 重试。",
+  "extensionLogin.reach": "这台电脑和你侧边栏中的位置",
+  "extensionLogin.title": "要连接 MausBot 吗？",
+  "extensionLogin.typeCode": "请输入 Chrome 中 MausBot 显示的代码。如果 MausBot 没有显示代码，请拒绝此请求。",
+  "extensionLogin.version": "MausBot {version}",
+  "extensionLogin.wrongCode": "这不是 MausBot 显示的代码。请检查后重试。"
 }
