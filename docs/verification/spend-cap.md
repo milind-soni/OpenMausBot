@@ -46,10 +46,10 @@ carries `billable_usd`, and that raising the cap lets the next turn through.
 It also holds an admin and a chat-only event stream open across the two turns
 and checks the admin gets exactly one warning and one cap notice and the
 chat-only device gets neither.
-Another case sets the prices in rupees for an engine that reports tokens and
-no price, and checks that three turns stay far below a $100 cap, that a model
-without a list price has no known cost, and that the billable column still uses
-the rupee prices.
+Another case writes rupee prices to `config.json` for an engine that reports
+tokens and no price, once as `INR` and once as `rupees`, which is no currency
+code. Both times three turns stay far below a $100 cap, a model without a list
+price has no known cost, and the billable column still uses the rupee prices.
 It prints the fixture's server log path and removes its temporary homes.
 The memory regression also proves that one helper reaching the cap blocks
 the next step in that same upkeep pass, and that raising the cap resumes it.

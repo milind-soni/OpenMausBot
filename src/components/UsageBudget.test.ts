@@ -50,6 +50,14 @@ describe("usage budget and prices cards", () => {
     expect(renderToStaticMarkup(createElement(UsageBudgetCards, { budget: null }))).not.toContain("are in US dollars");
   });
 
+  it("asks for the currency when the saved one can't be read, and keeps the prices", () => {
+    fixture.config = config(["billing"], { billing: { currency: "XXX", prices: { "claude-sonnet-5": { inputPerMillion: 4, outputPerMillion: 20 } } } });
+    const card = renderToStaticMarkup(createElement(UsageBudgetCards, { budget: null }));
+    expect(card).toContain("The saved currency can&#x27;t be read, so cost estimates don&#x27;t use these prices.");
+    expect(card).toContain('value="claude-sonnet-5"');
+    expect(card).not.toContain("XXX");
+  });
+
   it("says when no cap is set and tones the bar by state", () => {
     fixture.config = config(["budgets"]);
     expect(renderToStaticMarkup(createElement(UsageBudgetCards, { budget: null }))).toContain("No limit is set");

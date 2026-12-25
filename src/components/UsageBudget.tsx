@@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { formatUsd } from "@/lib/usage";
 import { Card } from "./SettingsPrimitives";
+import { NO_CURRENCY } from "../../shared/sell-prices";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 export interface BudgetState {
@@ -111,16 +112,18 @@ function rowsFrom(prices: Record<string, ModelPrice> | undefined): PriceRow[] {
   return rows.length ? rows : [{ key: "default", input: "", output: "", cached: "" }];
 }
 
+const currencyFrom = (code = "USD") => (code === NO_CURRENCY ? "" : code);
+
 export function PricesCard() {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const saved = state.config?.billing;
-  const [currency, setCurrency] = useState(saved?.currency ?? "USD");
+  const [currency, setCurrency] = useState(currencyFrom(saved?.currency));
   const code = currency.trim().toUpperCase(), validCode = /^[A-Z]{3}$/.test(code);
   const [rows, setRows] = useState<PriceRow[]>(rowsFrom(saved?.prices));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    setCurrency(saved?.currency ?? "USD");
+    setCurrency(currencyFrom(saved?.currency));
     setRows(rowsFrom(saved?.prices));
   }, [saved]);
 
@@ -166,6 +169,7 @@ export function PricesCard() {
           <input value={currency} onChange={(e) => setCurrency(e.target.value)} maxLength={3} aria-label={t("usage.prices.currency")} disabled={saving} className="w-16 rounded-lg border border-hairline/40 bg-inset px-2 py-1.5 text-[13px] uppercase text-ink focus:outline-none disabled:opacity-50" />
         </label>
       </div>
+      {saved?.currency === NO_CURRENCY && <p className="mb-3 text-[12px] leading-relaxed text-warning">{t("usage.prices.currencyUnreadable")}</p>}
       <div className="grid grid-cols-[1fr_5rem_5rem_5rem_auto] items-center gap-x-2 gap-y-1.5 text-[12px] font-medium text-ink-secondary">
         <span>{t("usage.prices.colModel")}</span>
         <span>{t("usage.prices.colInput")}</span>

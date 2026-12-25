@@ -191,16 +191,16 @@ describe("spend cap and prices through real turns", () => {
     expect(raised.budget).toMatchObject({ monthlyUsd: 1, exceeded: false });
   }, 150_000);
 
-  it("keeps costs and the limit in US dollars when the sell prices are in another currency", async () => {
+  it.each([["INR", "INR"], ["rupees", "XXX"]])("keeps costs and the limit in US dollars when config.json has sell prices in %j", async (written, currency) => {
     await session.close();
     const tokens = { inputTokens: 1_000_000, outputTokens: 100_000 };
+    const rupees = { inputPerMillion: 540, outputPerMillion: 1_620 };
     session = await launchVerificationServer(process.env, undefined, undefined, undefined, { dir: layerDir, licenseKey: "fixture-key" },
       undefined, [], undefined, undefined, (config) => {
         config.instances.tokensOnly = { driver: "customAcp", displayName: "Reports tokens, no price", config: { cli: FAKE_ACP, fullAuto: true },
           environment: { FAKE_ACP_MODELS: "grok-4.7,house-model", FAKE_ACP_TEXT_REPLY: "Done.", FAKE_ACP_TEXT_USAGE: JSON.stringify(tokens) } };
+        Object.assign(config, { budgets: { monthlyUsd: 100 }, billing: { currency: written, prices: { "grok-4.7": rupees, default: rupees } } });
       });
-    const rupees = { inputPerMillion: 540, outputPerMillion: 1_620 };
-    expect((await put({ budgets: { monthlyUsd: 100 }, billing: { currency: "INR", prices: { "grok-4.7": rupees, default: rupees } } })).status).toBe(200);
     const { bot } = await control(["new-bot", "--name", "Priced in rupees"]);
     for (const [model, text] of [["grok-4.7", "first"], ["grok-4.7", "second"], ["house-model", "third"]]) {
       const picked = await api(`/api/bots/${bot.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ modelSelection: { instanceId: "tokensOnly", model } }) });
@@ -220,7 +220,7 @@ describe("spend cap and prices through real turns", () => {
     ]);
     const usage = await (await api("/api/usage?groupBy=model")).json() as any;
     const group = (model: string) => usage.groups.find((entry: any) => entry.label === model);
-    expect(usage.billing).toEqual({ currency: "INR" });
+    expect(usage.billing).toEqual({ currency });
     expect(group("grok-4.7").billableUsd).toBeCloseTo(group("grok-4.7").turns * 702, 6);
     expect(group("house-model")).toMatchObject({ unpriced: group("house-model").turns });
     expect(group("house-model").billableUsd).toBeCloseTo(group("house-model").turns * 702, 6);
