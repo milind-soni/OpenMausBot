@@ -1,6 +1,7 @@
 import { Lock, Users } from "lucide-react";
 import { useId } from "react";
 import { RESULTS_JUST_ME } from "../../../shared/routines";
+import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
 import { useTeamPeople } from "@/state/team-people";
@@ -34,10 +35,10 @@ function onlyMine(bot: Bot, value: string | null | undefined, madeIn?: string): 
 
 /** On a team's Cloud, always in view in a routine's form: who will see the routine and what it reports, in the words
  * of the label by the message box. `madeIn`: the chat an existing routine was made in. */
-export function RoutineAudience({ team, bot, value, madeIn }: { team?: { name: string } | null; bot?: Bot; value: string | null | undefined; madeIn?: string }) {
+export function RoutineAudience({ team, bot, value, madeIn, className }: { team?: { name: string } | null; bot?: Bot; value: string | null | undefined; madeIn?: string; className?: string }) {
   if (!team || !bot) return null;
   const mine = onlyMine(bot, value, madeIn), Icon = mine ? Lock : Users;
-  return <p role="note" data-routine-audience={mine ? "me" : "shared"} className="mt-2 flex items-center gap-1 text-[12px] leading-4 text-ink-secondary">
+  return <p role="note" data-routine-audience={mine ? "me" : "shared"} className={cn("mt-2 flex items-center gap-1 text-[12px] leading-4 text-ink-secondary", className)}>
     <Icon size={12} aria-hidden="true" className="shrink-0" /><span>{mine ? t("team.privateHeader") : sharedChatAudience(team.name, bot.onlyPeopleAdded, undefined, sharedDepartmentName(bot), bot.departmentPlusPeople)}</span>
   </p>;
 }
