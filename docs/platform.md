@@ -62,20 +62,40 @@ For a local build, run `npm pack ./packages/mausbot-sdk` from the checkout and i
 
 ## Add chat to a record
 
-```ts
-import { createTenantRouter, createSessionClient } from "@mausbot/sdk"
+The [chat example](../examples/embedded-chat/README.md) is a small server and one page you can run against your own MausBot server. It handles sign-in, reloads, expired sessions and failures. The calls it makes are these:
 
-const route = createTenantRouter(async tenant => directory.get(tenant))
-const backend = await route(identity.tenant)
-const { endpoint } = await directory.get(identity.tenant)
+```ts
+import { randomUUID } from "node:crypto"
+import { readFileSync } from "node:fs"
+import { setTimeout as sleep } from "node:timers/promises"
+import { createSessionClient, createTenantRouter } from "@mausbot/sdk"
+
+// The keys file of one customer, as `openmausbot platform provision` writes it.
+const { id: installation, tenant, endpoint, key } = JSON.parse(readFileSync("north-sales.json", "utf8"))
+// Your directory: one entry per customer, by tenant.
+const directory = new Map([[tenant, { installation, endpoint, token: key }]])
+const backendFor = createTenantRouter(async id => directory.get(id))
+
+// From your own sign-in and your own permission check, never from the request body.
+const user = { id: "user-1", tenant }
+const record = { id: "enquiry-41", facts: "Budget: 18,000" }
+
+const backend = await backendFor(user.tenant)
 const grant = await backend.createSession({
-  subject: identity.id, resource: authorizedRecord.id, permissions: ["read", "chat"]
+  subject: user.id, resource: record.id, permissions: ["read", "chat"]
 })
-const chat = createSessionClient({ endpoint, tenant: identity.tenant, token: grant.token })
-const run = await chat.send({ message }, { idempotencyKey: requestId })
+const chat = createSessionClient({ endpoint, tenant: user.tenant, token: grant.token })
+
+const message = `${record.facts}\n\nWhat is the budget?`
+let run = await chat.send({ message }, { idempotencyKey: randomUUID() })
+while (run.status === "starting" || run.status === "running") {
+  await sleep(1000)
+  run = await chat.get(run.id)
+}
+console.log(run.status, run.kind === "message" ? run.reply : "")
 ```
 
-The private directory returns `{ installation, endpoint, token }`. Resolve tenant and subject from authenticated identity. Authorize the resource before issuing a grant. The router checks the installed tenant and installation ID. Never accept the endpoint, credentials or roles from the request body. Use a backend proxy or same-origin session gateway. Revoke sessions on logout or access changes. Use `get(run.id)` for a reply and `parentId` to continue the latest completed turn.
+Resolve tenant and subject from authenticated identity. Authorize the resource before issuing a grant. The router checks the installed tenant and installation ID. Never accept the endpoint, credentials or roles from the request body. Keep the session token on your backend and pass messages through it: the bot's server does not take calls from web pages. A session lasts five minutes unless you set `ttlSeconds`; on 401 create another one and repeat the call with the same `idempotencyKey`. Revoke sessions on logout or access changes. Use `parentId` to continue the latest completed turn. A failed turn cannot be continued: send the next message without `parentId`, which starts a new conversation.
 
 ## Execute a workflow
 

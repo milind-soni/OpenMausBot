@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enquiries</title>
+<style nonce="NONCE">
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; background: #f4f5f7; color: #1c2024; font: 15px/1.5 system-ui, sans-serif; }
+  button, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 1px solid #c9ced6; border-radius: 8px; background: #fff; padding: 7px 14px; }
+  button.main { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
+  #stand-in { margin: 0; padding: 8px 20px; background: #fff3cd; color: #5c4400; font-size: 13px; }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: #fff; border-bottom: 1px solid #e1e4e9; }
+  header strong { margin-right: auto; }
+  #sign-in { margin: 12vh auto; padding: 28px; background: #fff; border: 1px solid #e1e4e9; border-radius: 12px; text-align: center; }
+  #sign-in h1 { margin: 0 0 16px; font-size: 18px; }
+  #sign-in button + button { margin-left: 8px; }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; width: 100%; max-width: 1040px; margin: 0 auto; padding: 20px; }
+  aside, #chat { background: #fff; border: 1px solid #e1e4e9; border-radius: 12px; }
+  aside { padding: 18px; align-self: start; }
+  aside h2 { margin: 16px 0 8px; font-size: 16px; }
+  aside ul { margin: 0; padding-left: 18px; }
+  aside select { width: 100%; padding: 7px; border: 1px solid #c9ced6; border-radius: 8px; background: #fff; }
+  #chat { display: flex; flex-direction: column; height: calc(100dvh - 150px); min-height: 380px; }
+  #turns { flex: 1; overflow-y: auto; padding: 18px; }
+  #turns p { margin: 0 0 12px; width: fit-content; max-width: 85%; padding: 9px 13px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #turns .question { margin-left: auto; background: #1d4ed8; color: #fff; }
+  #turns .reply { background: #eef0f3; }
+  #turns .note { padding: 0; color: #5b6470; }
+  #turns .problem { background: #fdecec; color: #8c1d18; }
+  #turns .problem button { display: block; margin-top: 8px; }
+  #turns .fresh { max-width: none; width: 100%; padding: 0; text-align: center; color: #5b6470; font-size: 13px; }
+  form { display: flex; gap: 10px; align-items: flex-end; padding: 14px; border-top: 1px solid #e1e4e9; }
+  textarea { flex: 1; resize: none; padding: 9px 12px; border: 1px solid #c9ced6; border-radius: 8px; background: #fff; }
+  @media (max-width: 720px) { main { grid-template-columns: 1fr; padding: 12px; } #chat { height: 62dvh; } }
+</style>
+
+<p id="stand-in" hidden>Stand-in sign-in: there are no passwords. Replace <code>your-product.mjs</code> with your own sign-in and records.</p>
+<header>
+  <strong>Enquiries</strong>
+  <span id="who"></span>
+  <button id="sign-out" hidden>Sign out</button>
+</header>
+
+<section id="sign-in" hidden>
+  <h1>Who are you?</h1>
+  <div id="people"></div>
+</section>
+
+<main id="app" hidden>
+  <aside>
+    <label for="record">Record</label>
+    <select id="record"></select>
+    <h2 id="title"></h2>
+    <ul id="facts"></ul>
+  </aside>
+  <section id="chat" aria-label="Assistant">
+    <div id="turns" role="log" aria-live="polite" tabindex="0" aria-label="Conversation"></div>
+    <form id="ask">
+      <textarea id="question" rows="2" maxlength="4000" aria-label="Your question" placeholder="Ask about this enquiry"></textarea>
+      <button class="main" id="send">Send</button>
+    </form>
+  </section>
+</main>
+
+<script type="module" nonce="NONCE">
+const $ = (id) => document.getElementById(id);
+const PROBLEMS = {
+  failed: "The assistant could not answer.",
+  busy: "The assistant is busy. Wait a minute, then try again.",
+  not_sent: "Your message was not sent. The assistant cannot be reached right now.",
+};
+const OPEN = ["sending", "working", "waiting_for_staff"];
+
+let me;
+let record;
+let turns = [];
+let reaching = true;
+let page = new AbortController();
+
+async function call(path, body) {
+  const { signal } = page;
+  const answer = await fetch(path, body
+    ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal }
+    : { signal });
+  if (answer.status === 401) location.reload();
+  if (!answer.ok) throw new Error((await answer.json()).error);
+  return answer.json();
+}
+
+function line(kind, text) {
+  const p = document.createElement("p");
+  p.className = kind;
+  // textContent, never innerHTML: a reply is text from a model.
+  p.textContent = text;
+  return p;
+}
+
+function show() {
+  const last = turns.at(-1);
+  const lines = turns.flatMap((turn) => {
+    const out = [];
+    if (turn.fresh) out.push(line("fresh", "New conversation. The assistant no longer knows what was said above."));
+    out.push(line("question", turn.question));
+    if (turn.status === "answered") out.push(line("reply", turn.reply || "The assistant finished without a written answer."));
+    else if (turn.status === "waiting_for_staff") out.push(line("note", "Waiting for someone on our team."));
+    else if (OPEN.includes(turn.status)) out.push(line("note", "Thinking…"));
+    else {
+      const problem = line("problem", PROBLEMS[turn.status] ?? PROBLEMS.failed);
+      if (turn === last) {
+        const again = document.createElement("button");
+        again.textContent = "Try again";
+        // A question that failed is asked anew. One that may not have arrived keeps its id, so it cannot run twice.
+        again.onclick = () => ask(turn.question, turn.status === "failed" ? undefined : turn.id);
+        problem.append(again);
+      }
+      out.push(problem);
+    }
+    return out;
+  });
+  if (!turns.length) lines.push(line("note", "Ask a question about this enquiry. Only you see this conversation."));
+  if (!reaching) lines.push(line("note", "Connection lost. Trying again…"));
+  $("turns").replaceChildren(...lines);
+  $("turns").scrollTop = $("turns").scrollHeight;
+  $("send").disabled = !!last && OPEN.includes(last.status);
+}
+
+function take(answer) {
+  // Someone else signed in from another tab.
+  if (answer.user !== me.id) return location.reload();
+  reaching = true;
+  turns = answer.turns;
+  show();
+}
+
+/** Asks for news until the last turn is settled. Runs after a reload too, so an answer is never lost. */
+async function follow() {
+  const mine = page;
+  while (!mine.signal.aborted && turns.length && OPEN.includes(turns.at(-1).status)) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    try {
+      const answer = await call(`/api/chat?wait=1&record=${encodeURIComponent(record.id)}`);
+      if (!mine.signal.aborted) take(answer);
+    } catch {
+      if (mine.signal.aborted) return;
+      reaching = false;
+      show();
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+  }
+}
+
+async function ask(question, id = crypto.randomUUID()) {
+  const mine = page;
+  const others = turns.filter((turn) => turn.id !== id);
+  turns = [...others, { id, question, status: "sending" }];
+  show();
+  try {
+    const answer = await call("/api/chat", { record: record.id, id, question });
+    if (mine.signal.aborted) return;
+    take(answer);
+  } catch {
+    if (mine.signal.aborted) return;
+    turns = [...others, { id, question, status: "not_sent" }];
+    return show();
+  }
+  follow();
+}
+
+async function open(id) {
+  page.abort();
+  const mine = page = new AbortController();
+  record = me.records.find((entry) => entry.id === id) ?? me.records[0];
+  history.replaceState(null, "", `#${record.id}`);
+  $("record").value = record.id;
+  $("title").textContent = record.title;
+  $("facts").replaceChildren(...record.facts.map((fact) => Object.assign(document.createElement("li"), { textContent: fact })));
+  turns = [];
+  while (!mine.signal.aborted) {
+    try {
+      const answer = await call(`/api/chat?record=${encodeURIComponent(record.id)}`);
+      if (mine.signal.aborted) return;
+      take(answer);
+      return follow();
+    } catch {
+      if (mine.signal.aborted) return;
+      reaching = false;
+      show();
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+  }
+}
+
+$("ask").onsubmit = (event) => {
+  event.preventDefault();
+  const question = $("question").value.trim();
+  if (!question || $("send").disabled) return;
+  $("question").value = "";
+  ask(question);
+};
+$("question").onkeydown = (event) => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  $("ask").requestSubmit();
+};
+$("record").onchange = () => open($("record").value);
+$("sign-out").onclick = async () => {
+  page.abort();
+  page = new AbortController();
+  await call("/api/sign-out", {});
+  location.replace("/");
+};
+
+const { user, people } = await call("/api/me");
+$("stand-in").hidden = !people.length;
+if (user) {
+  me = user;
+  $("who").textContent = user.name;
+  $("sign-out").hidden = false;
+  $("record").replaceChildren(...user.records.map(({ id, title }) => new Option(title, id)));
+  $("app").hidden = false;
+  open(location.hash.slice(1));
+} else {
+  $("sign-in").hidden = false;
+  $("people").replaceChildren(...people.map(({ id, name }) => {
+    const button = document.createElement("button");
+    button.textContent = `Continue as ${name}`;
+    button.onclick = async () => {
+      await call("/api/sign-in", { person: id });
+      location.reload();
+    };
+    return button;
+  }));
+}
+</script>
+</html>
