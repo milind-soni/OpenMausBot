@@ -142,11 +142,11 @@ export function createPlatformHost(deps: PlatformDeps) {
     catch { console.error("Could not hold platform journal"); }
   };
 
-  /** The open run of a message this bot was given, at its own installation or the one that handed it over. A message has one run. */
-  function openRun(bot: string, messageId: string) {
+  /** The open run this bot answers that `matches`, at its own installation or the one that handed the message over. */
+  function openRun(bot: string, matches: (entry: Entry) => boolean) {
     const platform = closed ? undefined : manager.platform(bot);
     for (const installation of platform ? [platform.id, ...journal().senders(platform.id)] : []) {
-      const entry = journal().active(installation).find(entry => entry.messageId === messageId);
+      const entry = journal().active(installation).find(matches);
       if (entry) return { installation, entry };
     }
   }
@@ -156,13 +156,22 @@ export function createPlatformHost(deps: PlatformDeps) {
   async function messageEnded(bot: string, messageId: string) {
     try {
       for (let waited = 0, pause = 20; waited < LONGEST_POLL_S * 1000; waited += pause, pause = Math.min(2 * pause, 1_000)) {
-        const found = openRun(bot, messageId);
+        const found = openRun(bot, entry => entry.messageId === messageId);
         if (!found) return;
         const { installation, entry } = found;
         if (!dispatching.has(entry.run.id) && deps.inspect(bot, entry.thread!, messageId).status !== "running") return notify(installation, entry.run);
         await delay(pause, undefined, { ref: false });
       }
     } catch { console.error("Could not tell who follows a platform message that it ended"); }
+  }
+
+  /** Wakes who follows the run of this conversation when it reads differently from what they were last told. */
+  function conversationChanged(bot: string, thread: string) {
+    try {
+      const { installation, entry } = openRun(bot, entry => entry.thread === thread) ?? {};
+      if (!installation || !entry || dispatching.has(entry.run.id)) return;
+      if (deps.inspect(bot, thread, entry.messageId!).status !== entry.run.status) notify(installation, entry.run);
+    } catch { console.error("Could not tell who follows a platform message that it changed"); }
   }
 
   /** Keys, sessions and new work stop; the journal and the tenant's place stay, and the same keys work after `resume`. */
@@ -515,7 +524,7 @@ export function createPlatformHost(deps: PlatformDeps) {
       if (!closed && (storage || existsSync(join(deps.home, "platform-v1", "runs.db")))) journal().remove(bot);
     },
     turnEnded: waiting.turnEnded,
-    messageEnded,
+    messageEnded, conversationChanged,
     close() {
       closed = true;
       waiting.close();
