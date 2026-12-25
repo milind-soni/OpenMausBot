@@ -86,6 +86,17 @@ it("holds no more than its bounds, whatever is asked for", async () => {
   expect(await ask(sync, Array.from({ length: 5 }, () => wanted), () => ++looks > 2)).toHaveLength(2);
 });
 
+it("reads no file that is too large to give", async () => {
+  const sync = service();
+  const quarter = "q".repeat(TOGETHER_BYTES / 4), over = "x".repeat(TOGETHER_FILE_BYTES + 1);
+  make("large.bin", over);
+  make("small.md", "s");
+  for (let n = 0; n < 5; n++) make(`quarter${n}.md`, quarter);
+  const read = vi.spyOn(sync.store, "current");
+  await ask(sync, [{ path: "large.bin", sha256: sha(over) }, ...Array.from({ length: 5 }, (_, n) => ({ path: `quarter${n}.md`, sha256: sha(quarter) })), { path: "small.md", sha256: sha("s") }]);
+  expect(read.mock.calls.map(([, path]) => path)).toEqual(["quarter0.md", "quarter1.md", "quarter2.md", "quarter3.md"]);
+});
+
 it("a file rewritten or cut short while it is read is left out, and the others stay whole", async () => {
   const sync = service();
   for (const path of ["a.md", "b.md", "c.md", "d.md"]) make(path, `as listed ${path}`);

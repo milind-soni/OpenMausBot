@@ -186,7 +186,7 @@ export function createSyncClient({ origin, fetch: fetchImpl, power = null, chunk
             if (end > TOGETHER_LINE || (end < 0 && arrived.length > TOGETHER_LINE)) throw new Error("not an answer with files");
             if (end < 0) continue;
             here = JSON.parse(arrived.toString("utf8", 0, end));
-            if (!Array.isArray(here)) throw new Error("not an answer with files");
+            if (!Array.isArray(here) || here.length !== files.length || here.some((there) => typeof there !== "boolean")) throw new Error("not an answer with files");
             arrived = arrived.subarray(end + 1);
           }
           for (; next < files.length; next++) {

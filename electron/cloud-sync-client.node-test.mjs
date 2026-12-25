@@ -137,3 +137,13 @@ test("files together: an answer longer than what was asked for is not read to it
   const more = await fetchedTogether((n) => (n === 0 ? Buffer.from("[true,true]\nab") : n < 1_000 ? endless : null), [wanted("a", "a"), wanted("b", "b")]);
   assert.deepEqual([more.given.length, more.pulled < 5, more.offered], [2, true, false]);
 });
+
+test("files together: an answer that does not say of each file whether it is there gives nothing, and is not trusted again this pass", async () => {
+  const files = [wanted("a", "a"), wanted("b", "b")];
+  for (const line of ["[]", "[true]", "[true,1]", "[false,false,false]", "{}"]) {
+    const { given, offered } = await fetchedTogether((n) => (n === 0 ? Buffer.from(`${line}\na`) : null), files);
+    assert.deepEqual([line, given, offered], [line, [], false]);
+  }
+  const none = await fetchedTogether((n) => (n === 0 ? Buffer.from("[false,false]\n") : null), files);
+  assert.deepEqual([none.given, none.offered], [[], true]);
+});
