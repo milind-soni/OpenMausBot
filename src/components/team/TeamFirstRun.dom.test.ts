@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { CLOUD_SETUP_HIDDEN, CLOUD_WELCOME_DONE } from "@/lib/cloud-setup";
-import { TEAM_NEWS_NOTICE, TEAMS_NOTICE, WHATS_NEW_NOTICE } from "@/lib/notices";
+import { ADPLUG_CARD_NOTICE, HINDSIGHT_CARD_NOTICE, MODELGO_CARD_NOTICE, TEAM_NEWS_NOTICE, TEAMS_NOTICE, WHATS_NEW_NOTICE } from "@/lib/notices";
 import { SIMPLE_MODE_PROMPT_KEY } from "@/lib/simple-mode-prompt";
 import type { AppState, Bot } from "@/state/store";
 
@@ -13,6 +13,7 @@ const { TeamFirstRun } = await import("./TeamFirstRun");
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { resetTeamWelcome } = await import("@/lib/team-welcome");
 
+const NEWS = [TEAM_NEWS_NOTICE, WHATS_NEW_NOTICE, TEAMS_NOTICE, MODELGO_CARD_NOTICE, ADPLUG_CARD_NOTICE, HINDSIGHT_CARD_NOTICE];
 let host: HTMLDivElement, root: Root, welcomedAt: number | null, saved: Array<{ path: string; body: any }>;
 const dispatch = vi.fn();
 const MAUS = { id: "maus", name: "MausBot", threadId: "t", defaultBot: { person: "ada@acme.test" }, tasks: [], messages: [] } as unknown as Bot;
@@ -49,11 +50,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("draws nothing, and counts a member's welcome and the app's news as seen, once", async () => {
+it("draws nothing, and counts a member's welcome and the app's news and sponsors as seen, once", async () => {
   await draw("member");
   expect(host.innerHTML).toBe("");
   expect(welcomes()).toHaveLength(1);
-  for (const id of [TEAM_NEWS_NOTICE, WHATS_NEW_NOTICE, TEAMS_NOTICE]) expect(hints()).toContain(id);
+  for (const id of NEWS) expect(hints()).toContain(id);
   expect(localStorage.getItem(SIMPLE_MODE_PROMPT_KEY)).not.toBeNull();
   expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "updateBot" }));
   const count = saved.length;
@@ -69,7 +70,7 @@ it("ends the owner's setup pages and their MausBot card too", async () => {
 
 it("saves nothing for someone who has seen it all", async () => {
   welcomedAt = 5;
-  await draw("owner", [CLOUD_WELCOME_DONE, CLOUD_SETUP_HIDDEN, TEAM_NEWS_NOTICE, WHATS_NEW_NOTICE, TEAMS_NOTICE], true);
+  await draw("owner", [CLOUD_WELCOME_DONE, CLOUD_SETUP_HIDDEN, ...NEWS], true);
   expect(saved).toEqual([]);
   expect(dispatch).not.toHaveBeenCalled();
 });

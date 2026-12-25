@@ -4,13 +4,13 @@ import { rememberNoticeSeen } from "@/lib/announcement-history";
 import { CLOUD_SETUP_HIDDEN, CLOUD_WELCOME_DONE } from "@/lib/cloud-setup";
 import { saveWelcomeHints } from "@/lib/cloud-welcome";
 import { myDefaultBot, useViewerEmail } from "@/lib/default-bot";
-import { noticeSeen, TEAM_NEWS_NOTICE, TEAMS_NOTICE, WHATS_NEW_NOTICE } from "@/lib/notices";
+import { ADPLUG_CARD_NOTICE, HINDSIGHT_CARD_NOTICE, MODELGO_CARD_NOTICE, noticeSeen, TEAM_NEWS_NOTICE, TEAMS_NOTICE, WHATS_NEW_NOTICE } from "@/lib/notices";
 import { hintSeen, setsUpCloud, type WelcomeViewer } from "@/lib/onboarding";
 import { markSimpleModePromptSeen } from "@/lib/simple-mode-prompt";
 import { finishTeamWelcome, useTeamWelcomeRecord } from "@/lib/team-welcome";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
-const NEWS = [TEAM_NEWS_NOTICE, WHATS_NEW_NOTICE, TEAMS_NOTICE] as const;
+const NEWS = [TEAM_NEWS_NOTICE, WHATS_NEW_NOTICE, TEAMS_NOTICE, MODELGO_CARD_NOTICE, ADPLUG_CARD_NOTICE, HINDSIGHT_CARD_NOTICE] as const;
 const SETUP = [CLOUD_WELCOME_DONE, CLOUD_SETUP_HIDDEN] as const;
 
 /** A team's own layout opens on MausBot's first words, so the pages and popups that introduce the app anywhere else count
