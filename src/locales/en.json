@@ -15140,5 +15140,11 @@
   "teamMemory.botNotes": "Bot notes",
   "teamMemory.descriptionAsk": "People, places, decisions and terms every bot in this department shares. Bot notes wait for your approval before they are shared. Your own additions are shared immediately. Edit or remove anything.",
   "teamMemory.descriptionShare": "People, places, decisions and terms every bot in this department shares. Bot notes are shared at once, with Undo in the chat. Your own additions are too. Edit or remove anything.",
-  "teamMemory.shareAtOnce": "Share at once"
+  "teamMemory.shareAtOnce": "Share at once",
+  "sidebar.unreadFilter.bots": "Bots",
+  "sidebar.unreadFilter.close": "Show all",
+  "sidebar.unreadFilter.count": "Unread, {count}",
+  "sidebar.unreadFilter.empty": "All read",
+  "sidebar.unreadFilter.label": "Unread",
+  "sidebar.unreadFilter.rooms": "Rooms"
 }
