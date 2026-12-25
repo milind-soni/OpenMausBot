@@ -71,7 +71,7 @@ function profiles(): Record<string, Profile> {
   all["skills+shared+voice+x+team+images+hosting"] = { env: { ...all["skills+shared+voice+x+team+images"]!.env, OMB_APP_HOSTING: "1" } };
   all["default+hosting"] = { env: { ...all.default!.env, OMB_APP_HOSTING: "1" } };
   // generate_video is mounted only while a video key is saved; the fullest profile carries it.
-  all["skills+shared+voice+x+team+images+hosting+video"] = { env: { ...all["skills+shared+voice+x+team+images+hosting"]!.env, OMB_VIDEO_GENERATION: "1", OMB_HINDSIGHT: "1" } };
+  all["skills+shared+voice+x+team+images+hosting+video"] = { env: { ...all["skills+shared+voice+x+team+images+hosting"]!.env, OMB_VIDEO_GENERATION: "1", OMB_HINDSIGHT: "1", OMB_CALL_PHONE: "1" } };
   all["default+video"] = { env: { ...all.default!.env, OMB_VIDEO_GENERATION: "1" } };
   // The three Hindsight tools are mounted only in a one-to-one chat whose bot has Hindsight memory here.
   all["default+hindsight"] = { env: { ...all.default!.env, OMB_HINDSIGHT: "1" } };
@@ -143,8 +143,9 @@ const BUDGET_BASELINE: Record<string, number> = {
   "skills+shared+voice+x+team+board": 81409,
   "default+room+board": 64502,
   "skills+teammates-off": 71495,
-  "skills+shared+voice+x+team+images+hosting+video": 86258,
+  "skills+shared+voice+x+team+images+hosting+video": 88430,
   "default+hindsight": 68100,
+  "default+call-phone": 68288,
   "default+video": 69181,
 };
 
@@ -318,8 +319,8 @@ describe("agents proxy tools/list golden", () => {
     }
   });
 
-  it("fits a Team Cloud's real fullest list (no Hindsight tools: a Team Cloud has none), the board tools included, under Gemini's list budget with every name kept", async () => {
-    const tools = toolsOf(await toolsListWire(PROXY_SOURCE, { ...PROFILES[FULL]!.env, OMB_TEAM_BOARD: "1", OMB_HINDSIGHT: "0" })) as Array<Tool & { inputSchema?: unknown }>;
+  it("fits a Team Cloud's real fullest list (no Hindsight or call_phone: a Team Cloud has neither), the board tools included, under Gemini's list budget with every name kept", async () => {
+    const tools = toolsOf(await toolsListWire(PROXY_SOURCE, { ...PROFILES[FULL]!.env, OMB_TEAM_BOARD: "1", OMB_HINDSIGHT: "0", OMB_CALL_PHONE: "0" })) as Array<Tool & { inputSchema?: unknown }>;
     for (const tool of BOARD_TOOLS) expect(tools.map((one) => one.name)).toContain(tool);
     const gemini = toolSchemaProfile("gemini")!;
     const fitted = fitToolListForBudget(tools, gemini);

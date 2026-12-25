@@ -74,9 +74,10 @@ function profiles(): Record<string, Record<string, string>> {
   all["default+images"] = { ...all.default!, OMB_IMAGE_GENERATION: "1" };
   all["skills+shared+voice+x+team+images+hosting"] = { ...all["skills+shared+voice+x+team+images"]!, OMB_APP_HOSTING: "1" };
   all["default+hosting"] = { ...all.default!, OMB_APP_HOSTING: "1" };
-  all["skills+shared+voice+x+team+images+hosting+video"] = { ...all["skills+shared+voice+x+team+images+hosting"]!, OMB_VIDEO_GENERATION: "1", OMB_HINDSIGHT: "1" };
+  all["skills+shared+voice+x+team+images+hosting+video"] = { ...all["skills+shared+voice+x+team+images+hosting"]!, OMB_VIDEO_GENERATION: "1", OMB_HINDSIGHT: "1", OMB_CALL_PHONE: "1" };
   all["default+video"] = { ...all.default!, OMB_VIDEO_GENERATION: "1" };
   all["default+hindsight"] = { ...all.default!, OMB_HINDSIGHT: "1" };
+  all["default+call-phone"] = { ...all.default!, OMB_CALL_PHONE: "1" };
   all["skills+shared+voice+x+team+board"] = { ...all["skills+shared+voice+x+team"]!, OMB_TEAM_BOARD: "1" };
   all["default+room+board"] = { ...all["default+room"]!, OMB_TEAM_PEOPLE: "1", OMB_TEAM_BOARD: "1" };
   all["default+tools-off"] = { ...all.default!, OMB_TOOLS_OFF: "pages,meetings" };
@@ -128,6 +129,7 @@ const BUDGET_BASELINE: Record<string, number> = {
   "default+hosting": 20341,
   "skills+shared+voice+x+team+images+hosting+video": 25285,
   "default+hindsight": 19030,
+  "default+call-phone": 18949,
   "default+video": 18937,
   "default+tools-off": 17103,
   "skills+shared+voice+x+team+board": 23906,
