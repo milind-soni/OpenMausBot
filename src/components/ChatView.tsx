@@ -357,7 +357,7 @@ const Bubble = memo(function Bubble({
                   return highlightCitationSource(citation);
                 }}
               />}
-              {message.steered && (
+              {message.steered && (!shell || message.steerUnconfirmed) && (
                 <div className="mt-1 text-[12px] leading-4 text-ink-tertiary">
                   {message.steerUnconfirmed ? t("chat.notice.steerUnconfirmed") : t("chat.sentMidTurn")}
                 </div>
@@ -737,7 +737,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
   const teammatesWorking = !advanced && !bot.busy && Boolean(bot.waitingForTeammates);
   const presenceVisible = waiting || popping !== null || teammatesWorking, sharedRun = useSharedRun(bot, advanced);
   const lastShownRow = windowedMessages.findLast((message) => !quietRow(message, showToolCalls));
-  const presenceUnderBubble = useHasLiveReply(bot.threadId) || Boolean(lastShownRow && isBotTextRow(lastShownRow, bot.id)) || (shell && !lastShownRow);
+  const presenceUnderBubble = useHasLiveReply(bot.threadId) || shell || Boolean(lastShownRow && isBotTextRow(lastShownRow, bot.id));
   const announcement = useMemo((): TranscriptSnapshot => {
     const approval = pendingApprovals(messages)[0];
     return {
@@ -941,7 +941,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
             avatar={
               <BotAvatar
                 bot={bot}
-                state={toolInFlight ? "working" : "thinking"}
+                state={shell || toolInFlight ? "working" : "thinking"}
                 size={advanced ? 36 : 28}
                 forward={false}
                 lookAround={1}

@@ -6,16 +6,16 @@ import { SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT } from "../cha
 
 const ABOUT_MAX = 200;
 
-/** What a bot does, in its own first line of description or its title, as a sentence. */
-function aboutOf(bot: Pick<Bot, "description" | "title">): string {
-  const line = (bot.description.trim() || bot.title.trim()).split("\n")[0]!.trim();
+/** What a bot does, from the first line of its description, as a sentence. */
+function aboutOf(bot: Pick<Bot, "description">): string {
+  const line = bot.description.trim().split("\n")[0]!.trim();
   if (!line) return "";
   const short = line.length > ABOUT_MAX ? `${line.slice(0, ABOUT_MAX).replace(/\s+\S*$/u, "")}…` : line;
   const sentence = short[0]!.toLocaleUpperCase() + short.slice(1);
   return /[.!?…。！？]$/u.test(sentence) ? sentence : `${sentence}.`;
 }
 
-export function teamGreeting(bot: Pick<Bot, "name" | "description" | "title" | "defaultBot">, canAsk: boolean): string {
+export function teamGreeting(bot: Pick<Bot, "name" | "description" | "defaultBot">, canAsk: boolean): string {
   const about = bot.defaultBot?.person ? "" : aboutOf(bot);
   if (!canAsk) return [t("chat.greeting.hello", { name: bot.name }), about].filter(Boolean).join(" ");
   return about ? t("chat.greeting.about", { name: bot.name, about }) : t("chat.greeting.plain", { name: bot.name });
