@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { RESULTS_JUST_ME } from "../../../shared/routines";
 import type { Automation } from "@/lib/automations";
 import type { RoutineRun, RoutineSchedule } from "@/lib/routines";
 
@@ -197,7 +198,7 @@ describe("a new one", () => {
     await type(sheet()!.querySelector("textarea"), "Water the plants");
     await submit();
     expect(wrote()).toEqual([["POST", "/api/routines", expect.objectContaining({ prompt: "Water the plants", botId: "triage", schedule: daily([1, 2, 3, 4, 5]) })]]);
-    expect(wrote()[0]![2].resultsThreadId, "never the team's chat").not.toBeUndefined();
+    expect(wrote()[0]![2].resultsThreadId, "never the team's chat").toBe(RESULTS_JUST_ME);
     expect(sheet()).toBeNull();
   });
   it("waits for words", async () => {
