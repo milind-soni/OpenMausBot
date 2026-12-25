@@ -78,8 +78,8 @@ export interface NewWait {
   setBy?: () => WaitSetBy | undefined;
   /** Read once, as the wait is stored: the turn could use the person's lent computer on a server of their own. */
   lends?: () => boolean;
-  /** Read once, as the wait is stored: the SDK tenant the turn works for. */
-  tenant?: () => string | undefined;
+  /** The SDK tenant the turn that asks works for. */
+  tenant?: string;
 }
 export type CreateWaitResult =
   | { state: "created"; wait: WaitRecord; note?: string }
@@ -258,7 +258,7 @@ export class WaitManager {
     const crowded = this.limitRefusal(input);
     if (crowded) return crowded;
     const now = this.now();
-    const setBy = input.setBy?.(), lends = input.lends?.() === true, tenant = input.tenant?.();
+    const setBy = input.setBy?.(), lends = input.lends?.() === true;
     const wait: WaitRecord = {
       id: randomUUID(),
       botId: input.botId,
@@ -271,7 +271,7 @@ export class WaitManager {
       ...(input.assignmentId ? { assignmentId: input.assignmentId } : {}),
       ...(setBy ? { setBy } : {}),
       ...(lends ? { lends: true as const } : {}),
-      ...(tenant ? { tenant } : {}),
+      ...(input.tenant ? { tenant: input.tenant } : {}),
       createdAt: now,
       expiresAt: now + (input.hours ?? WAIT_HOURS.default) * 3_600_000,
       nextCheckAt: condition.kind === "thread_settled" ? now + (input.hours ?? WAIT_HOURS.default) * 3_600_000 : now + interval(condition.kind, 0),

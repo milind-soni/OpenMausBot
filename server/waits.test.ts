@@ -231,12 +231,12 @@ describe("WaitManager", () => {
 
   it("keeps the SDK tenant the turn that set a wait worked for across a restart, and drops what can't name one", async () => {
     const h = harness();
-    const create = (label: string, tenant?: () => string | undefined) =>
+    const create = (label: string, tenant?: string) =>
       h.manager.create({ botId: "bot-1", threadId: "t-1", label, condition: { kind: "file_exists", path: `/${label}.txt` }, followUp: "Read it.", tenant });
-    expect(await create("delivery", () => "north")).toMatchObject({ state: "created", wait: { tenant: "north" } });
-    const nobodys = await create("invoice", () => undefined);
+    expect(await create("delivery", "north")).toMatchObject({ state: "created", wait: { tenant: "north" } });
+    const nobodys = await create("invoice");
     expect(nobodys.state === "created" && "tenant" in nobodys.wait).toBe(false);
-    await create("report", () => "south");
+    await create("report", "south");
     const saved = JSON.parse(readFileSync(h.file, "utf8"));
     saved.waits[2].tenant = 7;
     writeFileSync(h.file, JSON.stringify(saved));

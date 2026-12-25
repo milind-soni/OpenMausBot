@@ -215,7 +215,7 @@ export interface WaitRouteContext {
   setBy?: () => WaitSetBy | undefined;
   lends?: () => boolean;
   /** The SDK tenant this turn works for. */
-  tenant?: () => string | undefined;
+  tenant?: string;
   automationAllowed?: (id: string) => boolean;
   threadTarget?: (threadId: string, messageId?: string) => Omit<ThreadWaitTarget, "kind" | "outcome"> | null;
   peer: (nameOrId: string) => { id: string; name: string } | "self" | null;
