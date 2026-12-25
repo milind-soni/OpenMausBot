@@ -96,6 +96,18 @@ describe("the menu", () => {
     expect(conversations().map((row) => [row.textContent, row.querySelector(".lucide-users") !== null])).toEqual([["Rollback", true], ["Alerts", false], ["Release notes", true], ["Shared chat", true]]);
   });
 
+  it("ends inside the window, however short that is or becomes", async () => {
+    vi.stubGlobal("innerHeight", 553);
+    await draw(TWO);
+    pill().getBoundingClientRect = () => ({ left: 100, width: 80, bottom: 52 }) as DOMRect;
+    await click(pill());
+    const end = () => Number.parseFloat(sheet()!.style.top) + Number.parseFloat(sheet()!.style.maxHeight);
+    expect(end()).toBe(545);
+    vi.stubGlobal("innerHeight", 390);
+    await fire(window as never, new Event("resize"));
+    expect(end()).toBe(382);
+  });
+
   it("opens a conversation, and does nothing for the one already open", async () => {
     await draw(TWO);
     await click(pill());

@@ -125,10 +125,11 @@ export function ChatMenu({ bot, messages, avatar, readers }: {
       const least = EDGE + (Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--rail-beside")) || 0);
       menu.style.left = `${Math.max(least, Math.min(anchor.left + (anchor.width - menu.offsetWidth) / 2, window.innerWidth - menu.offsetWidth - EDGE))}px`;
       menu.style.top = `${anchor.bottom + GAP}px`;
+      menu.style.maxHeight = `${window.innerHeight - anchor.bottom - GAP - EDGE}px`;
     };
     place();
     const landing = press.last.current === "keyboard" ? sheet.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? rows(sheet.current)[0] : sheet.current;
-    landing?.focus({ preventScroll: true });
+    landing?.focus({ preventScroll: landing === sheet.current });
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [open]);
@@ -178,7 +179,7 @@ export function ChatMenu({ bot, messages, avatar, readers }: {
       </button>
       {motion.shown && createPortal(
         <div ref={sheet} id={menuId} role="menu" tabIndex={-1} data-look="menu" data-quiet-focus="" data-chat-menu="" aria-label={label} onKeyDown={onKeyDown}
-          className={cn("fixed z-[60] outline-none w-[min(280px,calc(100vw-16px))] origin-top", MENU_SHEET, motion.className)} {...motion.exitProps}>
+          className={cn("fixed z-[60] w-[min(280px,calc(100vw-16px))] origin-top overflow-y-auto overscroll-contain outline-none", MENU_SHEET, motion.className)} {...motion.exitProps}>
           {own.length + shared.length > 0 && <>
             <div role="group" className="flex flex-col" {...longPress}>
               {own.map((task) => (names.renamingKey === task.threadId
