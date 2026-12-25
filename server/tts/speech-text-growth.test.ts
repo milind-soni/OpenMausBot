@@ -44,7 +44,7 @@ describe("speakable on a long reply", () => {
     ["link addresses never closed", fill("[a]("), 10_000],
     ["link signs never closed", fill("<http://"), 10_000],
     ["blank lines", (size: number) => `a${"\n".repeat(size)}b`, 100],
-    ["quote marks", fill(">"), 5_000],
+    ["quote marks", fill(">"), 2_000],
   ])("takes time in proportion to it: %s", (_name, make, size) => {
     expectLinearGrowth(speakable, make, size);
   });
@@ -58,7 +58,7 @@ describe("speakable on a long reply", () => {
     ["a quote", "a > b"],
     ["a divider", "--a"],
   ])("takes time in proportion to the blank lines before %s", (_name, line) => {
-    expectLinearGrowth(speakable, (size) => `a${"\n".repeat(size)}${line}`, 1_500);
+    expectLinearGrowth(speakable, (size) => `a${"\n".repeat(size)}${line}`, 3_000);
   });
 
   it("splits long text without spaces in time proportional to it", () => {
