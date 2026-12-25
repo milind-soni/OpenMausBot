@@ -155,6 +155,7 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Put back the files one finished turn changed (or undo that): only that turn's own kept copies, only while the bot is idle.
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/turns\/[\w-]+\/put-back-files$/ },
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/queue\/[\w-]+$/ },
+  { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/queue\/reorder$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/queue\/[\w-]+\/steer$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/read$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/always-allow$/ },
