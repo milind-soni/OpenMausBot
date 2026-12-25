@@ -22,7 +22,7 @@ import { escapeLiteralDollars, formatDisplayMathBlock } from "../lib/markdown-ma
 import { TRANSCRIPT_WINDOW_SIZE } from "../lib/transcript-window";
 import { windowsPathDestinations } from "../../shared/markdown-windows-paths";
 import { linkPlainPaths } from "../../shared/markdown-plain-paths";
-import { GITHUB_REF_CLASS, isUseMyComputerUrl, LINK_CLASS, SettingsLink, settingsLinkTarget, UseMyComputerLink, usePageOpener, withPageOpen } from "./ChatLinks";
+import { GITHUB_REF_CLASS, isUseMyComputerUrl, LINK_CLASS, SettingsLink, settingsLinkTarget, UseMyComputerLink, usePageOpener, withConnect, withPageOpen } from "./ChatLinks";
 import { githubRefFromProps, remarkGithubRefs } from "@/lib/github-refs";
 import { GITHUB_REF_ICONS, LinkHoverCard } from "@/components/LinkHoverCard";
 import { useThreadLinkMenu } from "@/components/ThreadLinkMenu";
@@ -770,7 +770,7 @@ const MARKDOWN_COMPONENTS: Components = {
     const { node: _node, children, ...rest } = props;
     return <span {...rest}>{children}</span>;
   },
-  a: MarkdownLink,
+  a: withConnect(MarkdownLink),
   table({ node, children }: BlockProps) {
     return <MarkdownTable direction={blockDirection(node)}>{children}</MarkdownTable>;
   },

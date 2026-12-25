@@ -4,6 +4,7 @@ import { isSettingsPage } from "./settings/settings-pages";
 import { useStoreDispatch } from "@/state/store-select";
 
 export { isUseMyComputerUrl } from "../../shared/use-my-computer";
+export { withConnect } from "./team/ConnectHere";
 /** A published page's link in a message opens like its card's Open. */
 export { usePageOpener, withPageOpen } from "@/lib/page-open";
 
