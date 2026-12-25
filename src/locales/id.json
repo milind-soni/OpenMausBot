@@ -1,6 +1,9 @@
 {
   "serverError.model.changed": "Bot berubah. Buka kembali pemilih dan periksa pengaturannya.",
-  "serverError.model.incompatible": "Periksa akun, model, dan izin di pengaturan bot.",
+  "serverError.model.incompatible": "Gagal mengubah model. Periksa akun, model, dan izin di pengaturan bot.",
+  "bulkModel.recover": "Tinjau perubahan terakhir",
+  "bulkModel.noUndo": "Tidak ada yang bisa diurungkan",
+  "bulkModel.fallback": "Obrolan baru dapat menggunakan model lain jika akun yang dipilih tidak tersedia.",
   "bulkModel.title": "Ubah model beberapa bot",
   "bulkModel.source": "Akun saat ini",
   "bulkModel.preset": "Nama prasetel",

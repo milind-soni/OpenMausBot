@@ -1,6 +1,9 @@
 {
   "serverError.model.changed": "Bot đã thay đổi. Mở lại trình chọn và kiểm tra cài đặt.",
-  "serverError.model.incompatible": "Kiểm tra tài khoản, mô hình và quyền trong cài đặt bot.",
+  "serverError.model.incompatible": "Không thể đổi mô hình. Kiểm tra tài khoản, mô hình và quyền trong cài đặt bot.",
+  "bulkModel.recover": "Xem lại thay đổi gần nhất",
+  "bulkModel.noUndo": "Không có gì để hoàn tác",
+  "bulkModel.fallback": "Cuộc trò chuyện mới có thể dùng mô hình khác nếu tài khoản đã chọn không khả dụng.",
   "bulkModel.title": "Đổi mô hình cho nhiều bot",
   "bulkModel.source": "Tài khoản hiện tại",
   "bulkModel.preset": "Tên cấu hình",

@@ -960,7 +960,7 @@ export function ModelPicker({
           onResetVariant={resetVariant}
         />
       ) : fullPane}
-      {threadId && !contained && bulk.entry(() => close(false), "shrink-0 p-2 text-start text-[13px] text-ink-secondary hover:bg-ink/5")}
+      {threadId && !contained && bulk.entry(() => close(true), "shrink-0 p-2 text-start text-[13px] text-ink-secondary hover:bg-ink/5")}
     </div>
   );
 

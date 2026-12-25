@@ -1,6 +1,9 @@
 {
   "serverError.model.changed": "Il bot è cambiato. Riapri il selettore e controlla le impostazioni.",
-  "serverError.model.incompatible": "Controlla account, modello e autorizzazioni nelle impostazioni del bot.",
+  "serverError.model.incompatible": "Impossibile cambiare modello. Controlla account, modello e autorizzazioni nelle impostazioni del bot.",
+  "bulkModel.recover": "Rivedi le ultime modifiche",
+  "bulkModel.noUndo": "Nulla da annullare",
+  "bulkModel.fallback": "Le nuove chat potrebbero usare un altro modello se l’account scelto non è disponibile.",
   "bulkModel.title": "Cambia modello per più bot",
   "bulkModel.source": "Account attuale",
   "bulkModel.preset": "Nome preimpostazione",

@@ -1,3 +1,4 @@
+import { bulkSnapshot, modelFingerprint } from "../../shared/bulk-model";
 import { effortLabel } from "@/lib/effort-label";
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -81,27 +82,36 @@ export default function BulkModels({ botId, onClose }: { botId?: string; onClose
     for (const row of rows) { if (checked) next.add(row.id); else next.delete(row.id); }
     setIds(next);
   }
-  async function apply() {
-    if (!review || pending.current) return;
+  async function apply(recover = false) {
+    const batch = recover ? selected : review;
+    if (!batch?.length || pending.current) return;
+    if (recover) setReview(batch);
     pending.current = true;
     setSaving(true);
     const rows: Result[] = [];
-    for (const bot of review) {
+    for (const bot of batch) {
       const previous = results?.find(row => row.id === bot.id);
       if (previous && !previous.undo) { rows.push(previous); continue; }
       const row = { id: bot.id, name: bot.name };
       try {
+        if (recover) {
+          const saved = await api<{ undo?: string }>("/api/bots/" + bot.id + "/bulk-model", {
+            method: "POST", timeoutMs: 30000, body: JSON.stringify({ recover: true }),
+          });
+          rows.push(saved?.undo ? { ...row, undo: saved.undo } : { ...row, error: t("bulkModel.noUndo") });
+          continue;
+        }
         const current = () => store.getState().bots.find(candidate => candidate.id === bot.id);
         const initial = current();
-        const response = await api<{ bot: BotAnnouncement; undo?: string }>("/api/bots/" + bot.id + "/bulk-model", {
-          method: "POST", body: JSON.stringify(previous ? { undo: previous.undo } :
-            { selection, expected: bot.modelSelection, sync }),
+        const response = await api<{ bot: BotAnnouncement; undo?: string; unchanged?: boolean }>("/api/bots/" + bot.id + "/bulk-model", {
+          method: "POST", timeoutMs: 30000, body: JSON.stringify(previous ? { undo: previous.undo } :
+            { selection, expected: modelFingerprint(bulkSnapshot(bot)), sync }),
         });
-        if (response?.bot?.id !== bot.id || (!previous && typeof response.undo !== "string")) {
+        if (response?.bot?.id !== bot.id || (!previous && !response.unchanged && typeof response.undo !== "string")) {
           throw new Error(t("subagents.failed"));
         }
         if (initial && current() === initial) store.dispatch({ type: "botPatched", bot: response.bot });
-        rows.push({ ...row, undo: response.undo });
+        rows.push(response.unchanged ? { ...row, error: t("teamSettings.row.unchanged") } : { ...row, undo: response.undo });
       } catch (cause) {
         rows.push({ ...row, undo: previous?.undo, error: cause instanceof Error ? cause.message : t("subagents.failed") });
       }
@@ -120,6 +130,7 @@ export default function BulkModels({ botId, onClose }: { botId?: string; onClose
           <strong>{row.name}</strong> · {row.error || (row.undo ? t("common.saved") : t("bulkModel.restored"))}
         </li>)}</ul> : review ? <>
           <div className="rounded-xl bg-inset p-3 font-medium">{describe(selection)}</div>
+          <p>{t("bulkModel.fallback")}</p>
           <p>{sync ? t("bulkModel.sync") : t("bulkModel.future")}</p>
           {review.map(bot => <div key={bot.id}>
             <strong>{bot.name}</strong> · {bot.busy || bot.tasks?.some(task => task.busy) ? t("model.busy") : describe(bot.modelSelection)}
@@ -191,12 +202,14 @@ export default function BulkModels({ botId, onClose }: { botId?: string; onClose
       </div>
       <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
         {!results && <span className="me-auto">{t("botAccess.bulk.selected", { count: selected.length })}</span>}
+        {!review && <button type="button" className={button} disabled={saving || !selected.length}
+          onClick={() => apply(true)}>{t("bulkModel.recover")}</button>}
         <button type="button" className={button} disabled={saving} onClick={close}>{t("common.close")}</button>
         {saving ? <span role="status">{t("botAccess.bulk.applying")}</span> : results ? (
-          results.some(row => row.undo) && <button type="button" className={primary} onClick={apply}>{t("common.undo")}</button>
+          results.some(row => row.undo) && <button type="button" className={primary} onClick={() => apply()}>{t("common.undo")}</button>
         ) : review ? <>
           <button type="button" className={button} onClick={() => setReview(undefined)}>{t("phone.back")}</button>
-          <button type="button" className={primary} disabled={!valid} onClick={apply}>
+          <button type="button" className={primary} disabled={!valid} onClick={() => apply()}>
             {review.length === 1 ? t("botAccess.bulk.applyOne") : t("botAccess.bulk.apply", { count: review.length })}
           </button>
         </> : <button type="button" className={primary} disabled={!valid || !selected.length}

@@ -1,6 +1,9 @@
 {
   "serverError.model.changed": "ربات تغییر کرده است. فهرست را دوباره باز کنید و تنظیمات را بررسی کنید.",
-  "serverError.model.incompatible": "حساب، مدل و مجوزها را در تنظیمات ربات بررسی کنید.",
+  "serverError.model.incompatible": "تغییر مدل ممکن نشد. حساب، مدل و مجوزها را در تنظیمات ربات بررسی کنید.",
+  "bulkModel.recover": "بررسی آخرین تغییرات",
+  "bulkModel.noUndo": "تغییری برای بازگرداندن نیست",
+  "bulkModel.fallback": "اگر حساب انتخابی در دسترس نباشد، گفتگوهای جدید ممکن است از مدل دیگری استفاده کنند.",
   "bulkModel.title": "تغییر مدل چند ربات",
   "bulkModel.source": "حساب کنونی",
   "bulkModel.preset": "نام پیش‌تنظیم",

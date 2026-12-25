@@ -1,6 +1,9 @@
 {
   "serverError.model.changed": "The bot changed. Reopen the picker and check its settings.",
-  "serverError.model.incompatible": "Check the account, model and permissions in bot settings.",
+  "serverError.model.incompatible": "Couldn’t change the model. Check the account, model and permissions in bot settings.",
+  "bulkModel.recover": "Review last changes",
+  "bulkModel.noUndo": "Nothing to undo",
+  "bulkModel.fallback": "New chats may use another model if the selected account is unavailable.",
   "bulkModel.title": "Change models for multiple bots",
   "bulkModel.source": "Current account",
   "bulkModel.preset": "Preset name",

@@ -1,6 +1,9 @@
 {
   "serverError.model.changed": "O bot mudou. Abra o seletor novamente e confira as configurações.",
-  "serverError.model.incompatible": "Confira a conta, o modelo e as permissões nas configurações do bot.",
+  "serverError.model.incompatible": "Não foi possível mudar o modelo. Confira a conta, o modelo e as permissões nas configurações do bot.",
+  "bulkModel.recover": "Revisar últimas alterações",
+  "bulkModel.noUndo": "Nada a desfazer",
+  "bulkModel.fallback": "Novas conversas podem usar outro modelo se a conta escolhida estiver indisponível.",
   "bulkModel.title": "Alterar modelos de vários bots",
   "bulkModel.source": "Conta atual",
   "bulkModel.preset": "Nome da predefinição",

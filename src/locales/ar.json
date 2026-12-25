@@ -1,6 +1,9 @@
 {
   "serverError.model.changed": "تغيّر الروبوت. أعد فتح قائمة الاختيار وتحقق من إعداداته.",
-  "serverError.model.incompatible": "تحقق من الحساب والنموذج والأذونات في إعدادات الروبوت.",
+  "serverError.model.incompatible": "تعذر تغيير النموذج. تحقق من الحساب والنموذج والأذونات في إعدادات الروبوت.",
+  "bulkModel.recover": "مراجعة آخر التغييرات",
+  "bulkModel.noUndo": "لا شيء للتراجع عنه",
+  "bulkModel.fallback": "قد تستخدم المحادثات الجديدة نموذجًا آخر إذا لم يتوفر الحساب المحدد.",
   "bulkModel.title": "تغيير نماذج عدة روبوتات",
   "bulkModel.source": "الحساب الحالي",
   "bulkModel.preset": "اسم الإعداد المسبق",

@@ -1,6 +1,9 @@
 {
   "serverError.model.changed": "机器人已更改。请重新打开选择器并检查设置。",
-  "serverError.model.incompatible": "请在机器人设置中检查账号、模型和权限。",
+  "serverError.model.incompatible": "无法更改模型。 请在机器人设置中检查账号、模型和权限。",
+  "bulkModel.recover": "查看上次更改",
+  "bulkModel.noUndo": "没有可撤销的更改",
+  "bulkModel.fallback": "如果所选账号不可用，新对话可能会使用其他模型。",
   "bulkModel.title": "批量更改机器人模型",
   "bulkModel.source": "当前账号",
   "bulkModel.preset": "预设名称",

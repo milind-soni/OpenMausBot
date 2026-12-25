@@ -44,10 +44,32 @@ it("applies a saved account and effort to the filtered selection, then undoes on
     fixture.api.mockResolvedValueOnce({ bot: { id: "Ada" } });
     await click("Undo");
     expect(fixture.api).toHaveBeenCalledTimes(3);
-    expect(fixture.api).toHaveBeenLastCalledWith("/api/bots/Ada/bulk-model", { method: "POST", body: '{"undo":"receipt"}' });
+    expect(fixture.api).toHaveBeenLastCalledWith("/api/bots/Ada/bulk-model", { method: "POST", timeoutMs: 30000, body: '{"undo":"receipt"}' });
     expect(document.body.textContent).toContain("Restored");
   } finally {
     act(() => root.unmount());
     localStorage.removeItem("omb.bulkModel.presets.v1");
+  }
+});
+
+it("checks for recovery on reopen and waits for explicit Undo", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  fixture.api.mockReset();
+  const root = createRoot(document.createElement("div"));
+  const click = async (label: string) => act(async () => {
+    Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === label)!.click();
+  });
+  try {
+    act(() => root.render(createElement(BulkModels, { botId: "Ada", onClose: vi.fn() })));
+    fixture.api.mockResolvedValueOnce({ undo: "saved" });
+    await click("Review last changes");
+    expect(fixture.api).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fixture.api.mock.calls[0]![1].body)).toEqual({ recover: true });
+    fixture.api.mockResolvedValueOnce({ bot: { id: "Ada" } });
+    await click("Undo");
+    expect(JSON.parse(fixture.api.mock.calls[1]![1].body)).toEqual({ undo: "saved" });
+    expect(document.body.textContent).toContain("Restored");
+  } finally {
+    act(() => root.unmount());
   }
 });

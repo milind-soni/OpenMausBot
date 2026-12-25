@@ -11,10 +11,10 @@ export function useBulkModels(botId?: string) {
   const allowed = useOwnerOrAdmin();
   return {
     entry: (close?: () => void, className = "text-[13px] text-ink-secondary hover:text-ink") =>
-      allowed === false || (botId && isPlaceId(botId)) ? null :
-        <button type="button" className={className} onClick={() => { close?.(); setOpen(true); }}>
+      allowed !== true || (botId && isPlaceId(botId)) ? null :
+        <button type="button" role={close ? "menuitem" : undefined} data-menu-row={close ? "" : undefined} className={className} onClick={() => { close?.(); setOpen(true); }}>
           <Layers aria-hidden="true" size={15} className="me-1 inline" />{t("bulkModel.title")}
         </button>,
-    dialog: open && <Suspense fallback={null}><BulkModels botId={botId} onClose={() => setOpen(false)} /></Suspense>,
+    dialog: allowed === true && open && <Suspense fallback={null}><BulkModels botId={botId} onClose={() => setOpen(false)} /></Suspense>,
   };
 }

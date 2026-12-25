@@ -1,6 +1,9 @@
 {
   "serverError.model.changed": "बॉट बदल गया है। चयन फिर से खोलकर सेटिंग जाँचें।",
-  "serverError.model.incompatible": "बॉट की सेटिंग में खाता, मॉडल और अनुमतियाँ जाँचें।",
+  "serverError.model.incompatible": "मॉडल नहीं बदला जा सका। बॉट की सेटिंग में खाता, मॉडल और अनुमतियाँ जाँचें।",
+  "bulkModel.recover": "पिछले बदलाव देखें",
+  "bulkModel.noUndo": "वापस लेने के लिए कोई बदलाव नहीं",
+  "bulkModel.fallback": "चुना गया खाता उपलब्ध न होने पर नई चैट किसी और मॉडल का उपयोग कर सकती हैं।",
   "bulkModel.title": "कई बॉट के मॉडल बदलें",
   "bulkModel.source": "मौजूदा खाता",
   "bulkModel.preset": "प्रीसेट का नाम",
