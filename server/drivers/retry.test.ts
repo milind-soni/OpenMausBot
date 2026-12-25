@@ -38,6 +38,7 @@ describe("classifyError", () => {
       'HTTP 429: {"error":{"message":"See https://example.com/docs","status":"quota exceeded"}}',
       'HTTP 429: {"detail":"See https://example.com/docs\\n(quota exceeded)"}',
       'HTTP 429: {"detail":"See https://example.com/billing\\nQuota exceeded"}',
+      "HTTP 429: See https://example.com/docs(quota exceeded)",
     ]) expect(classifyError({ text }), text).toEqual({ transient: false, reason: "quota" });
   });
 

@@ -134,7 +134,7 @@ const HTTP_STATUS = /\(status (\d{3})\b[^)]*\)|\bHTTP (\d{3})\b|\bAPI Error:? (\
 /** A link in a provider's message is where to read more, not what failed: Groq's per-minute limit ends with
  * "Upgrade to Dev Tier today at https://console.groq.com/settings/billing". A raw JSON body may write "/" as "\/", and a
  * line break after the link as "\n", which would join the next word. */
-const LINK = /\bhttps?:(?:\\?\/){2}(?:[^\s"'`<>)\]\\]|\\\/)+(?:\\[nrt])*/gi;
+const LINK = /\bhttps?:(?:\\?\/){2}(?:[^\s"'`<>()[\]\\]|\\\/)+(?:\\[nrt])*/gi;
 
 function terminalPatternText(message: string): string {
   const text = message.replace(LINK, "");
