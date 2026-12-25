@@ -48,7 +48,7 @@ async function serve(onePasswordToken: string | null = null, team = false) {
   const botLogins = new BotLogins(store, onePassword);
   const logins = botLogins.routes((id) => ["pepper", "quill"].includes(id));
   const readers = createVaultReaders({ team, audienceOf: () => "team", personOf: (auth) => auth.session.id });
-  const routes = [createLoginRoutes(logins), createVaultMaskedRoutes({ logins, secrets: store, reader: readers.viewer, scrubbers: () => [] }), createVaultRoutes({ logins, secrets: store, linked: () => botLogins.linkedSecrets(), keys: { usedBy: (item) => store.serversUsingKey(item) }, reader: readers.viewer })];
+  const routes = [createLoginRoutes(logins), createVaultMaskedRoutes({ logins, secrets: store, reader: readers.viewer, scrubbers: () => [] }), createVaultRoutes({ logins, secrets: store, linked: () => botLogins.linkedSecrets(), keys: { usedBy: (item) => store.serversUsingKey(item) }, reader: readers.viewer, teamCloud: team })];
   const answers: string[] = [];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -97,6 +97,26 @@ describe("the Vault routes", () => {
     expect(await call("DELETE", "/api/vault/secrets/55555555-5555-4555-8555-555555555555")).toMatchObject({ status: 200, body: { ok: true, keysOff: ["stripe"] } });
     const plain = await call("POST", "/api/vault/secrets", { name: "Other", value: VALUE });
     expect(await call("DELETE", `/api/vault/secrets/${plain.body.secret.id}`)).toMatchObject({ status: 200, body: { ok: true } });
+  });
+
+  it("lets Send to My Cloud send an updated secret again under its id on a personal Cloud, and never over a team secret", async () => {
+    const { store, call, reopen } = await serve();
+    const id = "66666666-6666-4666-8666-666666666666";
+    const first = await call("POST", "/api/vault/secrets", { id, name: "Stripe", value: VALUE, bots: "all", source: "card" });
+    expect(first.status).toBe(201);
+    const again = await call("POST", "/api/vault/secrets", { id, name: "Stripe key", value: NEW_VALUE, bots: "all", source: "settings" });
+    expect(again.status).toBe(201);
+    expect(again.body.secret).toMatchObject({ id, name: "Stripe key" });
+    expect(reopen().secret(id)?.value).toBe(NEW_VALUE);
+    expect(store.secret(id)?.person).toBeUndefined();
+
+    // On a Team Cloud a team-owned secret (no person) is still never overwritten by id.
+    const team = await serve(null, true);
+    const teamSecret = await team.call("POST", "/api/vault/secrets", { name: "Team key", value: VALUE }, "application/json", "admin:p_ari0000000000000000000");
+    expect(teamSecret.status).toBe(201);
+    const claim = await team.call("POST", "/api/vault/secrets", { id: teamSecret.body.secret.id, name: "Taken", value: NEW_VALUE, bots: "all" }, "application/json", "admin:p_ari0000000000000000000");
+    expect(claim.status).toBe(404);
+    expect(team.store.secret(teamSecret.body.secret.id)?.value).toBe(VALUE);
   });
 
   it("add, list, change and delete a secret beside the logins, and never return its value", async () => {
