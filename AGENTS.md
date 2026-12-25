@@ -6,6 +6,12 @@ isolated fixture; never verify mutations against the user's live app or data.
 
 UI changes follow [`DESIGN.md`](DESIGN.md).
 
+Phones are a second client: the phone apps live in SupaMaus/mausbot-mobile and reach this server only through the
+routes `companion/src/routes.ts` allows. A new `/api` route goes there or in `companion/desktop-only-routes.ts` with a
+reason (`scripts/testing/phone-route-coverage.test.ts` fails otherwise), and a PR touching `src/`, `server/routes/`,
+`companion/` or `packages/phone-protocol/` fills in the template's Phones section (CONTRIBUTING.md, Phones). Phone code
+itself never goes in this repository.
+
 ## Comments
 
 Write a comment only for what the code cannot say:

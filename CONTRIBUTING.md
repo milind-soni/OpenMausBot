@@ -417,6 +417,21 @@ Provider fakes under `server/testing/fake-*.ts` must stay dependency-free: they 
 - [ ] No `dist-server/` churn, no lockfile churn beyond your actual dependency change
 - [ ] macOS-only code is platform-gated; nothing breaks the packaged app
 - [ ] UI changes follow [`DESIGN.md`](DESIGN.md) and include before/after screenshots
+- [ ] The **Phones** section says whether the phone app needs a half (below)
+
+### Phones
+
+The iPhone and Android apps live in [SupaMaus/mausbot-mobile](https://github.com/SupaMaus/mausbot-mobile) and reach this
+server through the companion's allowlist, which refuses any route it does not list. Two checks keep a desktop change from
+leaving phones behind by accident:
+
+- A PR that changes `src/`, `server/routes/`, `companion/` or `packages/phone-protocol/` fills in the PR template's
+  Phones section with one line: `Phone PR: <link>`, `Follow-up: <what and where>`, or `Not needed: <why>`. The Phones
+  workflow fails while it is empty, and re-runs when you edit the description. It never waits on the phone work itself.
+- Every server `/api` route is either allowed in `companion/src/routes.ts` or listed in `companion/desktop-only-routes.ts`
+  with a one-line reason. `scripts/testing/phone-route-coverage.test.ts` fails on a new route that is in neither and
+  prints what to add; `"/api/your-route": NOT_YET,` is a fine answer. `node scripts/server-api-routes.mjs` lists the
+  routes it reads.
 
 By contributing you agree your contributions are licensed under the
 [Apache License, Version 2.0](LICENSE).
