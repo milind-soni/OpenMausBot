@@ -5,6 +5,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createSessionClient, createTenantRouter, MausBotError } from "@mausbot/sdk";
 import * as product from "./your-product.mjs";
 
@@ -140,15 +141,26 @@ async function deliver(conversation, turn) {
   }
 }
 
+/** Asks how an open turn stands. If it was sent again meanwhile, from another tab, the answer is about a run it no longer has. */
+async function lookUp(conversation, turn, signal) {
+  const { runId } = turn;
+  const run = await asUser(conversation, (client) => client.get(runId, { signal }), signal);
+  if (turn.runId === runId) update(conversation, turn, run);
+}
+
 /** Returns once the open turn has news, or after about ten seconds. `signal` ends the wait when the page goes away. */
 async function waitForNews(conversation, turn, signal) {
   const until = Date.now() + 10_000;
   const before = turn.status;
   while (turn.runId && isOpen(turn)) {
     const after = conversation.cursor;
-    update(conversation, turn, await asUser(conversation, (client) => client.get(turn.runId, { signal }), signal));
+    await lookUp(conversation, turn, signal);
     if (turn.status !== before || Date.now() >= until) return;
-    const { events } = await asUser(conversation, (client) => client.events(after, { wait: 10, signal }), signal);
+    const { events } = await asUser(conversation, (client) => client.events(after, { wait: 10, signal }), signal).catch((error) => {
+      // The bot's server lets only so many pages wait at once. This one asks again in a moment instead.
+      if (error.status !== 429) throw error;
+      return sleep(3000, { events: [] }, { signal });
+    });
     conversation.cursor = Math.max(conversation.cursor, events.at(-1)?.cursor ?? 0);
   }
 }
@@ -275,8 +287,11 @@ async function answer(req, res) {
     const id = text(input.id), question = text(input.question);
     if (!question || question.length > 4000 || !/^[\w-]{8,64}$/.test(id)) throw refusal(400, "invalid_question");
     const message = await product.promptFor(user, chosen, question);
-    // No `await` from here until the turn is stored, or two questions sent at once would both start.
     const conversation = conversationFor(user, chosen);
+    // The page that asked an earlier question may be gone. Nobody else asks how it stands, and it would block this one.
+    const earlier = conversation.turns.find((entry) => entry.id !== id && entry.runId && isOpen(entry));
+    if (earlier) await lookUp(conversation, earlier).catch(report);
+    // No `await` from here until the turn is stored, or two questions sent at once would both start.
     let turn = conversation.turns.find((entry) => entry.id === id);
     if (turn && turn.question !== question) throw refusal(409, "id_already_used");
     // One question at a time, because the bot continues from its last answer.

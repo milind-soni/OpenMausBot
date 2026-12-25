@@ -8,6 +8,7 @@ import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { transformSync } from "esbuild";
+import { Window } from "happy-dom";
 import { afterEach, expect, it } from "vitest";
 import { launchVerificationServer } from "../scripts/control-omb.ts";
 import { createPlatformClient, createSessionClient } from "../packages/mausbot-sdk/src/index.ts";
@@ -236,9 +237,11 @@ export const promptFor = (user, { facts }, question) => answer(facts.join() + " 
 `;
 
 /** The bot's server as far as those tests need one, with a bot for every tenant. `run` is how a question goes, `refuse`
- * turns questions away, and a call that waits for changes is answered when the test calls `wake`. */
+ * turns questions away, and `full` pages that want to wait. While `hold` is set, the next answer about a run is kept back
+ * until the test calls `release`. */
 async function standInPlatform() {
-  const state = { calls: [] as Array<{ call: string; key: unknown; parentId?: string }>, run: { status: "running" } as Record<string, string>, refuse: false, wake() {} };
+  const state = { calls: [] as Array<{ call: string; key: unknown; parentId?: string }>, run: { status: "running" } as Record<string, string>,
+    refuse: false, full: false, hold: false, release() {} };
   let runs = 0;
   const url = await listen(createServer(async (req, res) => {
     let raw = "";
@@ -248,9 +251,11 @@ async function standInPlatform() {
     const answer = (body: object, status = 200) => void res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     if (path === "/installation") return answer({ id: tenant, tenant });
     if (path === "/sessions") return answer({ id: `of-${tenant}`, token: `oms_${tenant}` });
-    if (path === "/events") return void (state.wake = () => answer({ events: [] }));
+    if (path === "/events") return state.full ? answer({ error: "watch_limit" }, 429) : void setTimeout(answer, 100, { events: [] });
     if (path === "/runs" && state.refuse) return answer({ error: "busy" }, 429);
-    answer({ id: path === "/runs" ? `run-${++runs}` : path.slice("/runs/".length), kind: "message", ...state.run });
+    const run = { id: path === "/runs" ? `run-${++runs}` : path.slice("/runs/".length), kind: "message", ...state.run };
+    if (!state.hold || path === "/runs") return answer(run);
+    Object.assign(state, { hold: false, release: () => answer(run) });
   }));
   const called = () => state.calls.map(({ call }) => call);
   return { state, called, url };
@@ -269,7 +274,28 @@ async function startOwn(slow: boolean) {
       headers: { "x-user": user, ...(body && { "content-type": "application/json" }) } });
     return { status: answer.status, cookies: answer.headers.getSetCookie(), body: await answer.json() as Record<string, any> };
   };
-  return { ...platform, said, as };
+  return { ...platform, said, as, at };
+}
+
+/** The page with its own script, as `user` of `ownProduct` has it open. Nothing is laid out. */
+async function openPage(at: string, user: string) {
+  const [, body, script] = /<\/style>([^]*)<script[^>]*>([^]*)<\/script>/.exec(readFileSync(join(root, "examples", "embedded-chat", "index.html"), "utf8"))!;
+  const { document, location, history } = new Window({ url: at });
+  document.body.innerHTML = body!;
+  const given = { document, location, history, addEventListener() {},
+    Option: function (textContent: string, value: string) { return Object.assign(document.createElement("option"), { textContent, value }); },
+    fetch: (path: string, init?: RequestInit) => fetch(at + path, { ...init, headers: { ...init?.headers, "x-user": user } }) };
+  const Script = (async () => {}).constructor as new (...code: string[]) => (...values: unknown[]) => Promise<void>;
+  await new Script(...Object.keys(given), script!)(...Object.values(given));
+  const turns = document.getElementById("turns")!;
+  return {
+    says: () => turns.textContent,
+    ask(question: string) {
+      (document.getElementById("question") as unknown as { value: string }).value = question;
+      (document.getElementById("ask") as unknown as { requestSubmit(): void }).requestSubmit();
+    },
+    tryAgain: () => turns.querySelector("button")!.click(),
+  };
 }
 
 it("keeps two customers apart whose users and records have the same ids", async () => {
@@ -335,7 +361,6 @@ it("says that the bot is busy and asks again under the right key, whether the qu
   const news = north("/api/chat?record=41&wait=1");
   await expect.poll(called, poll).toContain("north /events");
   state.run = { status: "failed", failure: "busy" };
-  state.wake();
   expect((await news).body.turns.at(-1)).toMatchObject({ id, status: "busy" });
   await expect.poll(() => said.text, poll).toContain("could not answer (run run-2): busy");
   // Waited in vain: the key now stands for a run that failed, so the question goes under a new one.
@@ -346,6 +371,68 @@ it("says that the bot is busy and asks again under the right key, whether the qu
   expect(sent.map(({ key }) => key)).toEqual([first, id, id, expect.not.stringMatching(id)]);
   // The bot got none of the others, so each goes on from the first answer.
   expect(sent.map(({ parentId }) => parentId)).toEqual([undefined, "run-1", "run-1", "run-1"]);
+}, hostTimeout(60_000));
+
+it("takes a new question once an earlier one is answered, also when no page waits for that answer", async () => {
+  const { state, as } = await startOwn(false);
+  const ask = (question: string) => as("north 7")("/api/chat", { record: "41", id: randomUUID(), question });
+  // The connection dropped while this was sent, or the page is gone.
+  await ask("What is the budget?");
+  expect(await ask("Which car?")).toMatchObject({ status: 409, body: { error: "still_answering" } });
+  state.run = { status: "completed", reply: "18,000" };
+  expect(await ask("Which car?")).toMatchObject({ status: 200, body: { turns: [{ status: "answered", reply: "18,000" }, { question: "Which car?", status: "answered", fresh: false }] } });
+  expect(state.calls.at(-1)).toMatchObject({ call: "north /runs", parentId: "run-1" });
+}, hostTimeout(60_000));
+
+it("shows the answer to a question that was sent again after a later one from another tab", async () => {
+  const { state, as, at } = await startOwn(false);
+  const tab = await openPage(at, "north 7");
+  await expect.poll(tab.says, poll).toContain("Ask a question");
+  state.refuse = true;
+  tab.ask("Which car?");
+  await expect.poll(tab.says, poll).toContain("busy");
+  state.refuse = false;
+  state.run = { status: "completed", reply: "18,000" };
+  await as("north 7")("/api/chat", { record: "41", id: randomUUID(), question: "What is the budget?" });
+  state.run = { status: "running" };
+  tab.tryAgain();
+  await expect.poll(tab.says, poll).toContain("18,000");
+  expect(tab.says()).toContain("Thinking");
+  state.run = { status: "completed", reply: "An estate" };
+  await expect.poll(tab.says, poll).toContain("An estate");
+  expect(tab.says()).not.toContain("Thinking");
+}, hostTimeout(60_000));
+
+it("asks the AI once when a late answer is about the first try of a question that was sent again", async () => {
+  const { state, called, as } = await startOwn(false);
+  const north = as("north 7"), send = () => north("/api/chat", { record: "41", id: "which-car", question: "Which car?" });
+  const wait = () => north("/api/chat?record=41&wait=1");
+  state.run = { status: "starting" };
+  await send();
+  // Two tabs hear that it waited in vain. One is told at once and tries again, the other one's news is slow.
+  Object.assign(state, { run: { status: "failed", failure: "busy" }, hold: true });
+  const slow = wait();
+  await expect.poll(() => state.hold, poll).toBe(false);
+  expect((await wait()).body.turns).toMatchObject([{ status: "busy" }]);
+  state.run = { status: "running" };
+  expect((await send()).body.turns).toMatchObject([{ status: "working" }]);
+  state.run = { status: "completed", reply: "An estate" };
+  state.release();
+  expect((await slow).body.turns).toMatchObject([{ status: "answered", reply: "An estate" }]);
+  await send();
+  expect(called().filter((call) => call === "north /runs")).toHaveLength(2);
+}, hostTimeout(60_000));
+
+it("goes on waiting for the answer when the bot's server lets no more pages wait", async () => {
+  const { state, called, said, as } = await startOwn(false);
+  const north = as("north 7");
+  state.full = true;
+  await north("/api/chat", { record: "41", id: randomUUID(), question: "What is the budget?" });
+  const news = north("/api/chat?record=41&wait=1");
+  await expect.poll(called, poll).toContain("north /events");
+  state.run = { status: "completed", reply: "18,000" };
+  expect(await news).toMatchObject({ status: 200, body: { turns: [{ status: "answered", reply: "18,000" }] } });
+  expect(said.text).not.toContain("did not take a call");
 }, hostTimeout(60_000));
 
 it("keeps the stand-in sign-in on this computer", async () => {

@@ -103,7 +103,8 @@ async function call(path, body) {
   return answer.json();
 }
 
-const answering = () => OPEN.includes(turns.at(-1)?.status);
+// Any of them: another tab may have asked a later question before this one was sent again.
+const answering = () => turns.some(({ status }) => OPEN.includes(status));
 
 const again = document.createElement("button");
 again.textContent = "Try again";
