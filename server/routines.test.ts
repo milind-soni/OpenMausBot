@@ -861,7 +861,7 @@ describe("cron routines use the existing persistent scheduler", () => {
     expect(h.manager.listRoutines()[0].nextRunAt).toBe(Date.parse("2026-11-01T09:00:00Z"));
   });
 
-  it("asks the computer to stay awake for the hour before a due routine and while a run is in flight", async () => {
+  it("asks the computer to stay awake for the hour before a due routine, and leaves a started run to its bot's turn", async () => {
     const h = harness(start);
     expect(h.manager.wakeHold()).toEqual({ hold: false });
     const routine = h.manager.create(input());
@@ -876,7 +876,7 @@ describe("cron routines use the existing persistent scheduler", () => {
     h.setNow(h.manager.listRoutines()[0].nextRunAt!);
     await h.manager.tick(); await h.manager.tick();
     expect(h.manager.listRuns()[0]).toMatchObject({ status: "running" });
-    expect(h.manager.wakeHold()).toEqual({ hold: true, reason: "running" });
+    expect(h.manager.wakeHold()).toEqual({ hold: false });
   });
 
   it.each([8, 20])("catches up once with the newest slot after %i hours and counts the missed minute slots on one row", async (hours) => {

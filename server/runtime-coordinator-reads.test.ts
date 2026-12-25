@@ -101,6 +101,51 @@ describe("the reads a finished turn makes", () => {
     } finally { db.close(); }
   });
 
+  it("an engine event reads its own conversation's open work, not other bots' or its own ended turns", () => {
+    const c = seeded();
+    const { reads } = watching(() => c.progress("thread-a"));
+    const lists = reads.filter(read => !/WHERE id = \?/.test(read.sql));
+    expect(lists.map(read => read.rows)).toEqual([1]);
+    const db = new DatabaseSync(join(dir!, "runtime.db"), { readOnly: true });
+    try {
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${lists[0]!.sql}`).all("thread-a").map(step => step.detail);
+      expect(plan).toEqual(["SCAN assignments USING INDEX assignments_live"]);
+    } finally { db.close(); }
+    expect(watching(() => c.progress("nobody")).reads.map(read => read.rows)).toEqual([0]);
+  });
+
+  it("an engine event marks the running work of its conversation, and that work's request, as active", async () => {
+    let now = 1_000;
+    const c = coordinator = createCoordinator({ dataDir: ":memory:", now: () => now, log: () => {},
+      host: { ...host, busy: () => false, run: (_node, _resumed, signal) => new Promise(resolve =>
+        signal.addEventListener("abort", () => resolve({ ok: false, text: "stopped" }), { once: true })) } });
+    const a = { botId: "a", threadId: "thread-a" }, b = { botId: "b", threadId: "thread-b" }, nested = { botId: "c", threadId: "thread-c" };
+    const lead = { botId: "a", threadId: "room", groupId: "g" }, member = { botId: "b", threadId: "room", groupId: "g" };
+    const started = async () => { c.tick(); await new Promise<void>(resolve => setImmediate(resolve)); };
+    c.beginTurn({ id: "chat", address: a, brief: "asked", level: "ask" });
+    const delegated = c.enqueue(a, "chat", undefined, b, "Pull the numbers").node.id;
+    await started();
+    const deeper = c.enqueue(b, "chat", delegated, nested, "Check one number").node.id;
+    c.beginTurn({ id: "room-turn", address: lead, brief: "asked", level: "ask" });
+    const inRoom = c.enqueue(lead, "room-turn", undefined, member, "Draft it").node.id;
+    c.endTurn("room-turn", { ok: true, text: "" });
+    c.beginTurn({ id: "elsewhere", address: { botId: "b", threadId: "thread-b2" }, brief: "asked", level: "ask" });
+    await started();
+    expect(c.all().filter(node => node.status === "running").map(node => node.id).sort()).toEqual([delegated, deeper, inRoom].sort());
+
+    const marked = (threadId: string) => {
+      now += 60_000;
+      c.progress(threadId);
+      return c.all().filter(node => node.lastProgressAt === now).map(node => node.id).sort();
+    };
+    expect(marked("thread-a")).toEqual(["chat"]);
+    expect(marked("thread-b")).toEqual(["chat", delegated].sort());
+    expect(marked("thread-c")).toEqual(["chat", deeper].sort());
+    expect(marked("room")).toEqual(["room-turn", inRoom].sort());
+    expect(marked("thread-b2")).toEqual(["elsewhere"]);
+    expect(marked("nobody")).toEqual([]);
+  });
+
   it("no server code reads every assignment through the coordinator", () => {
     const root = new URL("./", import.meta.url);
     const offenders = (readdirSync(root, { recursive: true }) as string[])

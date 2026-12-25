@@ -24,6 +24,7 @@ import { FeedComposer } from "./FeedComposer";
 import { useHiddenMark } from "./unread-offscreen";
 import { RoomFeedRow, type FeedRowActions, type FeedRowData } from "./RoomFeedRow";
 import { feedRow, foldsAway, sameFeedBots } from "./feed-rows";
+import { useFeedWindow } from "./use-feed-window";
 import { useRoomThreads } from "./use-room-threads";
 import { useRoomWorkStatuses } from "./use-room-work";
 
@@ -100,7 +101,7 @@ export function RoomFeedView({ group }: { group: Group }) {
     return [...listed, { threadId: pending.threadId ?? "", speaker: { person: {} }, text: pending.text, at: pending.at, replies: 0, lastReplyAt: null,
       repliers: [], mark: null, working: false, workingBotId: null } satisfies FeedRowData];
   }, [threads, showPinned, pending, group, bots, work]);
-  const items = useMemo(() => rows && foldClosedRuns(rows, (row) => foldsAway(row, openThread), unfolded), [rows, openThread, unfolded]);
+  const feed = useMemo(() => rows && foldClosedRuns(rows, (row) => foldsAway(row, openThread), unfolded), [rows, openThread, unfolded]);
   const unfold = useCallback((threadIds: readonly string[]) => {
     // The fold stays where the person pressed it, and what it shows opens under it.
     atFoot.current = false;
@@ -123,17 +124,22 @@ export function RoomFeedView({ group }: { group: Group }) {
   const atFoot = useRef(true);
   const scrolledAt = useRef(0);
   const moved = useCallback(() => { scrolledAt.current = Date.now(); }, []);
-  const hidden = useHiddenMark(scrollRef, { changed: rows, bottomInset: composerDock.height, beforeJump: moved });
+  const leaveFoot = useCallback(() => { atFoot.current = false; }, []);
+  const { items, extend, markedEarlier, drawMarked } = useFeedWindow(feed, showPinned ? "pinned" : "all", scrollRef);
+  const hidden = useHiddenMark(scrollRef, { changed: rows, bottomInset: composerDock.height, beforeJump: leaveFoot, drawEarlier: markedEarlier ? drawMarked : undefined });
   useLayoutEffect(() => {
     const scroller = scrollRef.current, content = contentRef.current;
     if (!scroller || !content) return;
-    const keep = () => { if (atFoot.current) scroller.scrollTop = scroller.scrollHeight; };
+    const keep = () => {
+      if (atFoot.current) scroller.scrollTop = scroller.scrollHeight;
+      extend();
+    };
     keep();
     const sizes = new ResizeObserver(keep);
     sizes.observe(content);
     sizes.observe(scroller);
     return () => sizes.disconnect();
-  }, [group.id]);
+  }, [group.id, extend]);
 
   return (
     <main data-look="chat" data-room-feed={group.id} data-feed-area="" className="relative flex h-full min-w-0 flex-1 flex-col bg-app">
@@ -164,6 +170,7 @@ export function RoomFeedView({ group }: { group: Group }) {
           onScroll={(event) => {
             const el = event.currentTarget, foot = el.scrollHeight - el.scrollTop - el.clientHeight < FOOT_PX;
             if (foot || Date.now() - scrolledAt.current < INTENT_MS) atFoot.current = foot;
+            extend();
             hidden.measure();
           }}>
           <div ref={contentRef} className="glass-scroller-content chat-column flex min-h-full w-full flex-col" style={{ paddingBottom: composerDock.pad }}>

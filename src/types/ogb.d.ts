@@ -120,7 +120,7 @@ const __APP_VERSION__: string;
     keepAwake: boolean;
     /** a power assertion is held right now */
     hold: boolean;
-    /** "due" | "running" while held; "off" | "battery" | "idle" | "stopped" otherwise */
+    /** "due" | "running" | "finishing" (the minute after the last work) while held; "off" | "battery" | "idle" | "stopped" otherwise */
     reason: string;
     /** the due routine's time, when the hold is for a due routine */
     at: number | null;
@@ -414,11 +414,13 @@ const __APP_VERSION__: string;
         input(serial: string, payload: AndroidDeviceInput): Promise<void>;
       };
       roomSpeech?: {
+        /** This app speaks on the person's own My Cloud with no emailed approval. Absent on an older app, which can't. */
+        ownCloud?: true;
         begin(key: string, room: string, thread: string, direct?: boolean, meetingId?: string): Promise<boolean>;
         listen(key: string, endpointMs: number): Promise<boolean>;
         pause(key: string): Promise<boolean>;
         stop(key: string): Promise<boolean>;
-        subscribe(key: string, report: (status: "sent" | "busy" | "address" | "ended") => void): () => void;
+        subscribe(key: string, report: (status: "sent" | "busy" | "address" | "ended", reason?: string) => void): () => void;
       };
       meetingAccess?(): Promise<"mic" | "speech" | "dictation" | "ready" | null>;
       /** Calls supply endpointMs. Default Mac meetings can also use measured quiet.

@@ -21,6 +21,13 @@ export function processIo(): HeadlessIo {
   };
 }
 
+/** Commands named in a hint or a warning, as they are typed on this machine: the installer's `openmausbot` command, which
+ * runs this one in the server's container, passes its own path in OMB_HOST_COMMAND. */
+export function hostCommand(text: string, env: NodeJS.ProcessEnv): string {
+  const command = env.OMB_HOST_COMMAND?.trim();
+  return command ? text.replace(/(?<![\w./-])openmausbot(?= (?:help|status|models|engine|platform|set-model|bots|channels)\b)/g, () => command) : text;
+}
+
 export function redactDeep<T>(value: T): T {
   if (typeof value === "string") return redactSecretsInText(value) as T;
   if (Array.isArray(value)) return value.map(redactDeep) as T;
@@ -50,12 +57,13 @@ export class Output {
     else for (const line of human) this.io.out(redactSecretsInText(line));
   }
 
-  error(error: HeadlessError): void {
-    const body = { ok: false, error: error.message, ...(error.hint ? { hint: error.hint } : {}), exitCode: error.exitCode };
+  error(error: HeadlessError, env: NodeJS.ProcessEnv = {}): void {
+    const hint = error.hint && hostCommand(error.hint, env);
+    const body = { ok: false, error: error.message, ...(hint ? { hint } : {}), exitCode: error.exitCode };
     if (this.json) this.io.out(JSON.stringify(redactDeep(body), null, 2));
     else {
       this.io.err(redactSecretsInText(`error: ${error.message}`));
-      if (error.hint) this.io.err(redactSecretsInText(`hint: ${error.hint}`));
+      if (hint) this.io.err(redactSecretsInText(`hint: ${hint}`));
     }
   }
 }

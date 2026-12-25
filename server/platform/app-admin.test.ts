@@ -53,7 +53,7 @@ describe("changing tenants from the app", () => {
   function signIn(asked: { headers: Record<string, string>; auth: RequestAuth }, input: { intoCookie?: boolean; scopes?: Scope[]; tokenTtlMs?: number; audience?: "guest" } = {}) {
     const { intoCookie = true, scopes = ["admin", "client"], ...rest } = input;
     const { code } = sessions.openPairing({ scopes, ...rest, madeOnServer: mayMakeKeys(request(asked.headers), asked.auth, undefined) });
-    const result = sessions.exchange({ code, label: "Chrome", source: "203.0.113.9", intoCookie });
+    const result = sessions.exchange({ code, label: "Chrome", source: "203.0.113.9", cookie: intoCookie });
     if (!result.ok) throw new Error(result.error);
     return result.token;
   }
@@ -116,7 +116,7 @@ describe("changing tenants from the app", () => {
 
   it("never lets a consumed code answer again with the secret in the open", () => {
     const { code } = sessions.openPairing({ madeOnServer: true });
-    const ask = (intoCookie: boolean) => sessions.exchange({ code, label: "", source: "203.0.113.9", attemptId: "attempt-0001", intoCookie });
+    const ask = (intoCookie: boolean) => sessions.exchange({ code, label: "", source: "203.0.113.9", attemptId: "attempt-0001", cookie: intoCookie });
     expect(ask(true).ok).toBe(true);
     expect(ask(true).ok).toBe(true);
     expect(ask(false).ok).toBe(false);

@@ -25,7 +25,7 @@ await import("./index.js");
 // Node writes new entries when the process exits normally; a crash or a
 // Windows kill skips that, so write them once the server is up. Then drop
 // caches of other Node versions (one is left behind by each Electron
-// upgrade) that no launch has used for a day. Only `v<node version>-…`
+// upgrade) that no launch has used for a day. Only `v<node version>-...`
 // directories inside the cache root Node reports are ever removed.
 if (enabled) {
   setTimeout(() => {

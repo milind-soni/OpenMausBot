@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi, type TestContext } from "vitest";
 import type { Bot, InstanceInfo, Message } from "@/state/store";
 
 vi.mock("./DesktopCapabilities", async (importOriginal) => ({
@@ -16,7 +16,7 @@ vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 const { ChatView } = await import("./ChatView");
 const { BotEditorStore, initialState } = await import("@/state/store");
 
-it("marks every row above the person's newest message as earlier, and shows them at full strength", async ({ onTestFinished }) => {
+async function mountChat(onTestFinished: TestContext["onTestFinished"]): Promise<HTMLElement> {
   const messages = Array.from({ length: 5 }, (_, index): Message => ({
     id: `m${index}`, parentId: index > 0 ? `m${index - 1}` : undefined, role: index % 2 === 0 ? "bot" : "user",
     kind: "text", text: `Message ${index}`, at: 1_000 + index,
@@ -45,7 +45,30 @@ it("marks every row above the person's newest message as earlier, and shows them
   });
 
   await act(async () => root.render(createElement(BotEditorStore, { value, children: createElement(ChatView, { bot }) })));
+  return host;
+}
 
+it("marks the frame while the header has faded: the transcript's rules read it there", async ({ onTestFinished }) => {
+  const host = await mountChat(onTestFinished);
+  const scroller = host.querySelector<HTMLElement>(".glass-scroller")!;
+  const frame = scroller.closest("[data-glass-frame]")!;
+  Object.defineProperties(scroller, { scrollHeight: { value: 2000 }, clientHeight: { value: 500 } });
+  const scrollTo = async (top: number) => {
+    scroller.scrollTop = top;
+    await act(async () => { scroller.dispatchEvent(new Event("scroll")); });
+  };
+  await scrollTo(1500);
+  expect(frame.hasAttribute("data-chathead-faded")).toBe(false);
+  await scrollTo(900);
+  expect(frame.hasAttribute("data-chathead-faded")).toBe(true);
+  expect(host.querySelector('[data-look="chat-header"]')!.classList).toContain("opacity-0");
+  await scrollTo(1500);
+  expect(frame.hasAttribute("data-chathead-faded")).toBe(false);
+  expect(host.querySelector('[data-look="chat-header"]')!.classList).not.toContain("opacity-0");
+});
+
+it("marks every row above the person's newest message as earlier, and shows them at full strength", async ({ onTestFinished }) => {
+  const host = await mountChat(onTestFinished);
   const style = document.createElement("style");
   style.textContent = readFileSync("src/hierarchy.css", "utf8");
   document.head.append(style);
