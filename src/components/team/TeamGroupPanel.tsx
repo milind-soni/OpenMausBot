@@ -7,16 +7,17 @@ import { jevRoomRoutingOn, effectiveDefaultResponder } from "@/lib/group-routing
 import { t } from "@/lib/i18n";
 import { closeRoomPanel } from "@/lib/room-panel";
 import { chosenResponder, responderChoice, type ResponderChoice } from "@/lib/room-responder";
+import { failureWords } from "@/lib/team-apps";
 import { ApiError } from "@/state/api";
 import { api, type Bot, type Group } from "@/state/store";
 import { sameItems, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { ROOM_NAME_MAX } from "../../../shared/new-room";
 import { sidePanelCls, useSidePanelLeave } from "../bot-panel/side-panel";
-import { ConfirmDialog } from "../ConfirmDialog";
 import { SidebarPopoverMenu } from "../SidebarPopoverMenu";
 import { BotChoices, groupableBots, toggled } from "./BotChoices";
 import { BotFace } from "./BotFace";
+import { DeleteSheet } from "./DeleteSheet";
 import { groupReaders } from "./group-intro";
 import { InlineText } from "./InlineText";
 import { untouchedChief } from "./list";
@@ -175,8 +176,8 @@ export function TeamGroupPanel({ group, overlay = false }: { group: Group; overl
           <p data-group-readers="" className="px-[9px] text-pretty text-[13px] leading-5 text-ink-tertiary">{readers}</p>
         </div>
       </div>
-      <ConfirmDialog open={deleting} title={t("room.delete.title", { name: group.name })} body={t("room.delete.body")} confirmLabel={t("sidebar.room.deleteChannel")}
-        onCancel={() => setDeleting(false)} onConfirm={() => { setDeleting(false); closeRoomPanel(); dispatch({ type: "deleteGroup", groupId: group.id }); }} />
+      {deleting && <DeleteSheet name={group.name} line={t("room.delete.body")} onClose={() => setDeleting(false)}
+        onDelete={() => api(`/api/groups/${group.id}`, { method: "DELETE" }).then(() => closeRoomPanel(), failureWords)} />}
     </aside>
   );
 }

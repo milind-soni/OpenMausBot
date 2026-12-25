@@ -98,13 +98,17 @@ it("keeps the last bot", async () => {
   await draw(room({ memberIds: ["Scout"] }));
   expect(q('button[aria-label="Remove Scout"]')).toBeNull();
 });
-it("asks before it deletes the group", async () => {
+it("asks before it deletes the group, and says there why it stayed", async () => {
   await draw();
   await press("button:has([data-group-more])");
   await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) => one.textContent === "Delete group chat")!.click(); });
-  expect(store.dispatch).not.toHaveBeenCalled();
-  await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="alertdialog"] button')].at(-1)!.click(); });
-  expect(store.dispatch).toHaveBeenCalledWith({ type: "deleteGroup", groupId: "room" });
+  expect(store.api).not.toHaveBeenCalled();
+  store.api.mockRejectedValueOnce(new ApiError("A bot is still working in this group chat.", 409));
+  await press('[role="alertdialog"] button:last-child');
+  expect(q('[role="alertdialog"] [role="alert"]').textContent).toBe("A bot is still working in this group chat.");
+  await press('[role="alertdialog"] button:last-child');
+  expect(store.api).toHaveBeenLastCalledWith("/api/groups/room", { method: "DELETE" });
+  expect(q('[role="alertdialog"]')).toBeNull();
 });
 it("shows a member the group without anything they would be refused", async () => {
   await draw(room({ description: "For the launch" }), false);

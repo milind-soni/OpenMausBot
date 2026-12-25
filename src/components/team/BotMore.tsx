@@ -5,24 +5,26 @@ import { holdOf, setPaused } from "@/lib/bot-pause";
 import { t } from "@/lib/i18n";
 import { requestNotificationPermission } from "@/lib/notify";
 import { userBotMenu } from "@/lib/own-team-bot";
-import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { failureWords } from "@/lib/team-apps";
+import { api } from "@/state/store";
+import { useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { useBotActions } from "../bot-panel/bot-actions";
 import { PackageProvenance } from "../bot-settings/PackageProvenance";
 import { useSlackManagementUrl } from "../bot-settings/useSlackManagement";
-import { ConfirmDialog } from "../ConfirmDialog";
 import { showDefaultBot } from "../DefaultBotControls";
 import { usePublishItem } from "../publish-template";
 import type { BotPageContext } from "./BotPanelHome";
 import { moreRows, PAGE_TITLE, type BotPage } from "./BotPages";
+import { DeleteSheet } from "./DeleteSheet";
 import { PanelRow, MenuRow, SwitchRow } from "./PanelRows";
 import { COLUMN_ROW } from "./look";
 
 export function MorePage({ bot, derived, reach, connected, onOpen }: BotPageContext & { onOpen: (page: BotPage) => void }) {
-  const team = useTeamPeople(), dispatch = useStoreDispatch();
+  const team = useTeamPeople(), dispatch = useStoreDispatch(), { flushBotPatches } = useStoreActions();
   const actions = useBotActions(bot), slack = useSlackManagementUrl(bot.id);
   const publishItem = usePublishItem(bot), publish = reach.admin ? publishItem : null;
-  const [publishing, setPublishing] = useState(false);
+  const [publishing, setPublishing] = useState(false), [deleting, setDeleting] = useState(false);
   const own = !bot.defaultBot;
   const archives = own && team?.admin === true && !actions.archiveBlocked;
   const deletes = own && (team?.admin === true || userBotMenu(bot, team?.me?.email).delete === "own");
@@ -32,6 +34,13 @@ export function MorePage({ bot, derived, reach, connected, onOpen }: BotPageCont
     derived.patch({ notifications: !bot.notifications });
   };
   const pause = () => void setPaused("bot", bot.id, !hold).catch((cause: unknown) => dispatch({ type: "error", message: cause instanceof Error ? cause.message : String(cause) }));
+  const remove = async () => {
+    try {
+      await flushBotPatches(bot.id);
+      const answer = await api<{ notice?: string } | null>(`/api/bots/${bot.id}`, { method: "DELETE" });
+      if (answer?.notice) dispatch({ type: "notice", notice: { kind: "note", botName: null, text: answer.notice } });
+    } catch (cause) { return failureWords(cause); }
+  };
   return (
     <>
       <div className="flex flex-col">
@@ -45,10 +54,10 @@ export function MorePage({ bot, derived, reach, connected, onOpen }: BotPageCont
         {bot.defaultBot && !bot.sidebarHidden && <PanelRow data-bot-action="hide" label={t("defaultBot.hide")} opens={false} onClick={() => showDefaultBot(dispatch, bot, false)} />}
         {own && team?.admin === true && (!hold || hold.by === "bot") && <PanelRow data-bot-action="pause" label={t(hold ? "pause.resumeBot" : "pause.pauseBot")} opens={false} onClick={pause} />}
         {archives && <PanelRow data-bot-action="archive" label={t("sidebar.bot.archive")} opens={false} onClick={actions.requestArchive} />}
-        {deletes && <PanelRow data-bot-action="delete" label={t("common.delete")} danger opens={false} disabled={actions.deleting} onClick={actions.requestDelete} />}
+        {deletes && <PanelRow data-bot-action="delete" label={t("common.delete")} danger opens={false} disabled={actions.deleting} onClick={() => setDeleting(true)} />}
       </div>
       <PackageProvenance bot={bot} className="px-[9px] text-[13px] leading-5 text-ink-secondary" />
-      {actions.confirm && <ConfirmDialog open title={t("room.delete.title", { name: bot.name })} body={t("teamList.deleteBot")} confirmLabel={t("common.delete")} onCancel={actions.cancelConfirm} onConfirm={actions.confirmed} />}
+      {deleting && <DeleteSheet name={bot.name} line={t("teamList.deleteBot")} onDelete={remove} onClose={() => setDeleting(false)} />}
     </>
   );
 }

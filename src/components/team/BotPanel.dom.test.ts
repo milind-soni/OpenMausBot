@@ -14,6 +14,7 @@ vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => who.admin })
 
 const { BotSettingsDialog } = await import("../BotSettingsDialog");
 const { BotEditorStore, initialState } = await import("@/state/store");
+const { StoreRefContext } = await import("@/state/store-ref-context");
 const { setLocale } = await import("@/lib/i18n");
 const { setTeamPeople } = await import("@/state/team-people");
 const { setTeamChats } = await import("@/state/team-chats");
@@ -34,6 +35,8 @@ const bot = (extra: Partial<Bot> = {}): Bot => ({
 } as unknown as Bot);
 
 const dispatch = vi.fn();
+let drawn: AppState;
+const live = { dispatch, state: () => drawn };
 /** Answers by path, before the empty ones a bot with nothing gets. */
 let answers: Record<string, unknown> = {};
 let host: HTMLDivElement, root: Root, asked: Array<[string, string]>, wrote: Array<[string, unknown]>;
@@ -58,13 +61,13 @@ const as = (me: typeof ADA, admin: boolean) => {
   setTeamChats({ teamId: "acme", member: !admin, opened: ["mine"], person: me.email, oneList: true });
 };
 const draw = async (value: Bot, section: BotSettingsSection | null = null, features = { teamLayout: true }, config: Partial<AppState["config"]> = {}, more: Partial<AppState> = {}) => {
-  const state = {
+  const state = drawn = {
     ...initialState, connected: true, hydrated: true, bots: [value, { ...value, id: "helpdesk", name: "Helpdesk" }], selectedId: value.id, settingsOpen: true, instances: [CLAUDE], config: { ...initialState.config, team: { id: "acme", name: "Acme" }, features, ...config },
     ...more, ...(section ? { botSettingsSection: section, botSettingsExpandAccordion: true } : {}),
   } as unknown as AppState;
   await act(async () => root.render(createElement(BotEditorStore, {
     value: { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} },
-    children: createElement(BotSettingsDialog, { bot: value }),
+    children: createElement(StoreRefContext, { value: live }, createElement(BotSettingsDialog, { bot: value })),
   })));
   await settle();
 };
@@ -443,15 +446,28 @@ describe("the pages inside", () => {
     expect(pause()).toBeNull();
   });
 
-  it("ask before a bot is deleted, with what goes and one way out", async () => {
+  it("ask before a bot is deleted, with what goes and one way out, and say there why it stayed", async () => {
     await page("more");
     await click(q("[data-bot-action=delete]"));
-    const dialog = document.querySelector<HTMLElement>('[role="alertdialog"], [aria-modal="true"]')!;
-    expect(dialog.textContent).toContain("Delete Prod triage?");
-    expect(dialog.textContent).toContain("Its conversations, files, memory and automations will be gone for good.");
-    expect([...dialog.querySelectorAll("button")].map((each) => each.textContent)).toEqual(["Cancel", "Delete"]);
-    await click(button("Delete", dialog));
-    expect(sent("deleteBot")).toEqual([{ type: "deleteBot", botId: "triage" }]);
+    const dialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
+    expect(dialog()!.textContent).toContain("Delete Prod triage?");
+    expect(dialog()!.textContent).toContain("Its conversations, files, memory and automations will be gone for good.");
+    expect([...dialog()!.querySelectorAll("button")].map((each) => each.textContent)).toEqual(["Cancel", "Delete"]);
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await click(button("Delete", dialog()!));
+    expect(dialog()!.querySelector('[role="alert"]')!.textContent).toBe("That didn't go through. Try again.");
+    await click(button("Delete", dialog()!));
+    expect(asked).toContainEqual(["DELETE", "/api/bots/triage"]);
+    expect(dialog()).toBeNull();
+  });
+
+  it("close with their bot, whoever deleted it: the next one's never open in their place", async () => {
+    const [triage, payroll] = [bot(), bot({ id: "payroll", name: "Payroll" })];
+    await draw(triage, null, undefined, {}, { bots: [triage, payroll] });
+    await draw(payroll, null, undefined, {}, { bots: [triage, payroll] });
+    expect(sent("toggleSettings"), "another bot was chosen").toEqual([]);
+    await draw(triage, null, undefined, {}, { bots: [triage] });
+    expect(sent("toggleSettings")).toEqual([{ type: "toggleSettings", open: false }]);
   });
 
   it("let a member delete a bot of their own while nobody else uses it, and never publish", async () => {
