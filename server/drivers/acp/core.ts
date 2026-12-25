@@ -245,7 +245,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   classifyError?(error: unknown): ProviderErrorCode | undefined;
   /** A session/prompt error saying the agent never reached its model; startup recovery then holds the ACK for it. */
   promptUnreachedModel?(error: unknown): boolean;
-  /** How far a usage limit the engine reports reaches: its whole account, or one allowance its models share (OpenCode's free models, its Go subscription, one provider's key), with the models that allowance holds. */ limitFacts?(text: string, model?: string): { limit: "engine" | "model"; limitModels?: string[] };
+  /** How far a usage limit the engine reports reaches: its whole account, or one allowance its models share (OpenCode's free models, its Go subscription, one provider's key), with the models that allowance holds. */ limitFacts?(text: string, model?: string): { limit: "engine" | "model"; limitModels?: string[] }; /** ProviderInstance.freeOfPlanLimit. */ freeOfPlanLimit?(model: string): boolean;
   /** Plain words for an account failure (bad key, no credit, a used-up
    * quota, no subscription) in place of the provider's raw RPC text. */
   describeAccountError?(code: AccountErrorCode, model?: string): string | undefined;
@@ -1462,7 +1462,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         get modelsUnreadable() { return catalog.unreadable; },
         refreshModels: support.resolveModels ? () => refreshModels(true) : undefined, ...(targetedVariants.discover ? { discoverModelVariants: targetedVariants.discover } : {}),
         ...(startupModelRefresh ? { startupModelRefresh } : {}),
-        ...(support.deviceSignIn && deviceSignIn ? deviceAuthInstanceSurface(deviceSignIn, support.deviceSignIn) : {}), ...(support.browserSignIn && browserSignIn ? acpBrowserAuthInstanceSurface(browserSignIn, support.browserSignIn) : {}), ...(support.readPlanUsage ? { readPlanUsage: () => { const env = childEnv(); return support.readPlanUsage!(env, config, instanceId, spawnAllowEnv(input.environment, env, support.credentialEnv)); } } : {}),
+        ...(support.deviceSignIn && deviceSignIn ? deviceAuthInstanceSurface(deviceSignIn, support.deviceSignIn) : {}), ...(support.browserSignIn && browserSignIn ? acpBrowserAuthInstanceSurface(browserSignIn, support.browserSignIn) : {}), ...(support.readPlanUsage ? { readPlanUsage: () => { const env = childEnv(); return support.readPlanUsage!(env, config, instanceId, spawnAllowEnv(input.environment, env, support.credentialEnv)); } } : {}), ...(support.freeOfPlanLimit ? { freeOfPlanLimit: support.freeOfPlanLimit } : {}),
         snapshot,
         adapter: {
           provider: DRIVER_KIND,

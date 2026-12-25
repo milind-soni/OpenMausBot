@@ -199,6 +199,13 @@ export function isFreeOpenCodeModel(id: string, catalog?: ModelCatalog): boolean
   return /(?:^|[-_/])free$/iu.test(id);
 }
 
+/** Go lists Beam Contributor at no charge without "free" in its id (opencode.ai/zen/go/v1/models, 2026-12-25). */
+const UNMARKED_FREE_GO_MODEL = "opencode-go/beam-contributor";
+
+/** Whether Go's allowance leaves this model out: "If you reach the usage limit, you can continue using the free models" (opencode.ai/docs/go). */
+export const isFreeOfGoLimit = (id: string, catalog?: ModelCatalog): boolean => isFreeOpenCodeModel(id, catalog)
+  || (id === UNMARKED_FREE_GO_MODEL && !(catalog && catalogPrices.get(catalog)?.paid.includes(id)));
+
 /** OpenCode 2 with a key picks a paid model on its own, so a free model wins unless the catalog is all paid. */
 export function preferredOpenCodeModel(offered: readonly string[], current?: string | null, catalog?: ModelCatalog): string {
   if (current && offered.includes(current) && isFreeOpenCodeModel(current, catalog)) return current;
@@ -855,6 +862,7 @@ const support = (
     },
     classifyError: classifyOpenCodeError,
     promptUnreachedModel: openCodePromptUnreachedModel,
+    freeOfPlanLimit: (model) => isFreeOfGoLimit(model, priceCatalog),
     limitFacts: (text, model) => openCodeLimitFacts(text, model, priceCatalog, currentCache()?.lastSuccessfulCatalog),
     describeAccountError: describeOpenCodeAccountError,
     modelConfigMtimeMs: openCodeConfigMtimeMs,
@@ -919,7 +927,8 @@ export function openCodeLimitFacts(
     const prefix = `${provider}/`;
     const listed = (catalog ?? lastSuccessful)?.options.map((option) => option.id) ?? [];
     const paid = provider === "opencode-go" ? ((catalog && catalogPrices.get(catalog)?.paid) ?? []) : [];
-    const models = [...new Set([failing ?? "", ...paid, ...listed].filter((id) => id.startsWith(prefix)))];
+    const shared = provider === "opencode-go" ? listed.filter((id) => !isFreeOfGoLimit(id, catalog)) : listed;
+    const models = [...new Set([failing ?? "", ...paid, ...shared].filter((id) => id.startsWith(prefix)))];
     // No model of the named provider is known to hold: the account is held rather than a wrong model guessed.
     return models.length ? { limit: "model", limitModels: models } : { limit: "engine" };
   }

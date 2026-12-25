@@ -383,3 +383,15 @@ it("uses each instance's own free prices when the instances share a driver", asy
     }
   }
 });
+
+it("tells the limit clock which Go models its live listing prices at nothing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "omb-opencode-go-free-"));
+  dirs.push(dir);
+  const go = (cost: number) => JSON.stringify({ cost: { input: cost, output: cost } });
+  const catalog = parseOpenCodeModelsOutput(["opencode-go/no-charge", go(0), "opencode-go/paid", go(1)].join("\n"))!;
+  const instance = await createOpenCodeDriver(async () => catalog, { everyMs: Infinity, liveLists: [] }).create(lifecycleInput("go-free", dir));
+  instances.push(instance);
+  await instance.refreshModels!();
+  expect(instance.freeOfPlanLimit?.("opencode-go/no-charge")).toBe(true);
+  expect(instance.freeOfPlanLimit?.("opencode-go/paid")).toBe(false);
+});
