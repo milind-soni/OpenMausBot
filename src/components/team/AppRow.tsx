@@ -14,16 +14,11 @@ import { ROW_LINE, ROW_NAME } from "./look";
 const FOCUS = "outline-none focus-visible:outline-2 focus-visible:outline-focus";
 const ACTION = `flex h-9 shrink-0 items-center rounded-full px-3 text-[15px] leading-5 text-ink-secondary hover:bg-ink/[0.06] hover:text-ink disabled:opacity-50 touch:h-10 ${FOCUS}`;
 
-/** What an app's icon is drawn from, the same in every place. The logo service answers a name it does not know with a
- * placeholder of its own, so an app that only the catalog knows, and lists without a logo, goes by its site. */
-export const appCard = (slug: string, label: string, listed?: Pick<IconCard, "logo" | "domain">): IconCard => {
-  const known = appMeta(slug);
-  return listed && !listed.logo && !known.domain ? { ...listed, slug, label } : { ...known, slug, label };
-};
+/** What an app's icon is drawn from, the same in every place. */
+export const appCard = (slug: string, label: string): IconCard => ({ ...appMeta(slug), slug, label });
 
 /** A logo is drawn to its edges, a mark is not: the padding lets both weigh the same. */
-export const AppIcon = ({ slug, label, listed }: { slug: string; label: string; listed?: Pick<IconCard, "logo" | "domain"> }) =>
-  <ServiceIcon card={appCard(slug, label, listed)} className="size-9 shrink-0 rounded-[10px] [&:is(img)]:p-1" />;
+export const AppIcon = ({ slug, label }: { slug: string; label: string }) => <ServiceIcon card={appCard(slug, label)} className="size-9 shrink-0 rounded-[10px] [&:is(img)]:p-1" />;
 
 /** An MCP server's icon: a known site's mark, else its initial. Its address is never sent anywhere to look one up. */
 export const serverCard = (name: string, host: string | null): IconCard => ({ label: serverLabel(name), domain: host && bundledLogo({ domain: host, label: name }) ? host : null, logo: null });

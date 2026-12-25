@@ -3,10 +3,10 @@ import type { ToolkitCard } from "@/components/ServiceIcon";
 import { api } from "@/state/store";
 import { ApiError } from "@/state/api";
 import { appMeta } from "../../shared/skill-burger/apps";
-import { isTechnicalError } from "./plain-error";
 import { connectorPollEnd } from "./connector-poll";
 import type { ConnectorStatus } from "./connector-status";
 import { mcpSignInLink, type McpSignInStatus } from "./mcp-sign-in";
+import { isTechnicalError } from "./plain-error";
 
 export type ConnectionScope = "team" | "person";
 

@@ -5,6 +5,7 @@ import { t } from "@/lib/i18n";
 import { mcpServersForBot, mcpServersOfBot, mcpSwitch, useMcpServers } from "@/lib/mcp-servers";
 import { serverLabel } from "@/lib/team-apps";
 import { useStoreDispatch } from "@/state/store-select";
+import { EMAIL_SLUG } from "../../../shared/email";
 import { connectAppFromBot } from "../AppGrantPrompt";
 import { useBotApps } from "../bot-settings/useBotApps";
 import { ServiceIcon, type IconCard } from "../ServiceIcon";
@@ -22,7 +23,7 @@ export function AppsPage({ bot, derived }: BotPageContext) {
   const servers = mcpServersOfBot(all ?? [], bot.id).filter((server) => server.enabled), mounted = new Set(mcpServersForBot(servers, bot.mcpServers, bot.id).map((server) => server.name));
   const items: Item[] = [
     ...(canUseConnectedApps ? apps.apps : []).map((app): Item => ({
-      key: `app:${app.slug}`, label: app.label, icon: appCard(app.slug, app.label, app.card), on: app.scope !== null,
+      key: `app:${app.slug}`, label: app.label, icon: app.slug === EMAIL_SLUG ? app.card : appCard(app.slug, app.label), on: app.scope !== null,
       toggle: () => patch(appSwitchPatch(bot, apps.connectedSlugs, app.slug, app.scope === null)),
     })),
     ...servers.map((server): Item => ({

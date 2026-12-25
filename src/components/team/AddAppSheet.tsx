@@ -74,12 +74,12 @@ export function AddAppSheet({ admin, taken, held, shared = false, onApp, onServe
         <input ref={field} value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t(admin ? "teamApps.add.search" : "teamApps.add.searchOwn")}
           placeholder={t(admin ? "teamApps.add.search" : "teamApps.add.searchOwn")} autoComplete="off" spellCheck={false} className={cn(FIELD, "ps-[34px]")} />
       </div>
-      <div className="-mx-[9px] mt-3 h-[min(351px,44vh)] overflow-y-auto overscroll-contain">
+      <div className="mt-3 h-[min(351px,44vh)] overflow-y-auto overscroll-contain">
         {server && <p className="px-[9px] pt-2 text-[14px] leading-5 text-ink-tertiary">{t("teamApps.add.found", { host: new URL(server.url).host })}</p>}
         {note && <p role="status" className="text-pretty px-[9px] pt-2 text-[14px] leading-5 text-ink-tertiary">{note}</p>}
         {shown.map((card) => (
           <button key={card.slug} type="button" data-add-card={card.slug} onClick={() => pick(card)} className={cn(LIST_ROW, "hover:bg-ink/[0.045]")}>
-            <AppIcon slug={card.slug} label={card.label} listed={card} />
+            <AppIcon slug={card.slug} label={card.label} />
             <span className="flex min-w-0 flex-1 flex-col">
               <span className={ROW_NAME}>{card.label}</span>
               <span className={ROW_LINE}>{connectorDescription(card)}</span>
@@ -122,7 +122,7 @@ function WhoSignsIn({ picked, taken, shared, onBack, onApp, onServer }: {
     <Sheet title={picked.kind === "app" ? t("teamApps.add.connect", { app: picked.card.label }) : t("teamApps.add.server")} onClose={onBack} data={{ "data-add-app": "who" }}
       action={{ label: t("connectors.action.connect"), disabled: !ready, onPress: connect }}>
       <div ref={first}>
-      {picked.kind === "app" ? <div className="flex justify-center pb-5"><AppIcon slug={picked.card.slug} label={picked.card.label} listed={picked.card} /></div> : (
+      {picked.kind === "app" ? <div className="flex justify-center pb-5"><AppIcon slug={picked.card.slug} label={picked.card.label} /></div> : (
         <div className="pb-5">
           <label className="block">
             <span className={cn(FIELD_LABEL, "block")}>{t("botSettings.simple.name")}</span>

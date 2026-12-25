@@ -127,12 +127,6 @@ describe("a member", () => {
     await page();
     expect(row("team:app:slack")!.querySelector("img")?.getAttribute("src")).toBe("https://logos.composio.dev/api/slack");
   });
-  it("shows an app that only the catalog knows by its site, since the logo service answers an unknown name with its own picture", async () => {
-    answers["GET /api/team/my-connections?catalog=1"] = { cards: [{ slug: "zapier", label: "Zapier", blurb: "Automations", logo: null, domain: "zapier.com" }] };
-    await page();
-    await press(host.querySelector("[data-apps-add]"));
-    expect(sheet()!.querySelector('[data-add-card="zapier"] img')!.getAttribute("src")).toContain("zapier.com");
-  });
   it("asks only for what a member may read", async () => {
     await page();
     expect([...new Set(calls())].sort()).toEqual(["GET /api/github/sign-in", "GET /api/team/my-connections?shared=1", "GET /api/telegram"]);

@@ -15554,7 +15554,7 @@
   "teamApps.removeOwnLine": "Nobody in the team can use it any more.",
   "teamApps.loadFailed": "This didn't load.",
   "teamApps.add.title": "Add an app",
-  "teamApps.add.search": "Search, or paste an MCP server's address",
+  "teamApps.add.search": "Search, or paste an MCP address",
   "teamApps.add.searchOwn": "Search apps",
   "teamApps.add.badAddress": "That isn't an address of an MCP server.",
   "teamApps.add.askAdmin": "Ask an admin to add an MCP server.",
