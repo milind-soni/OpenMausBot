@@ -62,6 +62,17 @@ describe("search match highlighting", () => {
     expect(scroller.scrollTo).toHaveBeenCalledOnce();
   });
 
+  it("rings the message it landed on, and nothing where the message has no height of its own", () => {
+    focus("");
+    expect(target.classList.add).toHaveBeenCalledOnce();
+    cleanup?.();
+    target.classList.add.mockClear();
+    target.offsetHeight = 0;
+    focus("");
+    expect(target.classList.add).not.toHaveBeenCalled();
+    expect(scroller.scrollTo).toHaveBeenCalledTimes(2);
+  });
+
   it.each(["", " ", "\t\r\n"])("does not create an empty range for %j", (text) => {
     focus(text);
     expect(ranges).toEqual([]);

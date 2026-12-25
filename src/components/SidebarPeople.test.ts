@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { initialState, StoreContext, type AppState, type Bot, type Message } from "@/state/store";
 import { needsYouVersion, retryTeamPeople, setTeamPeople, type TeamPeople } from "@/state/team-people";
 
-import { InboxAnswers, InboxCaption, RelayLabel } from "./InboxLine";
+import { InboxAnswers, InboxCaption, RelayLabel, SharedLine } from "./InboxLine";
 import { inboxBotOf, peopleInOrder, SidebarPeople } from "./SidebarPeople";
 import { pendingApprovals, PendingApprovalPanel } from "./PendingApproval";
 
@@ -169,6 +169,22 @@ describe("a line in the inbox", () => {
     const through = caption({ via: { botId: "scout", name: "Scout" }, origin: { botId: "scout", threadId: "scout-main", title: "Scout" } });
     expect(through).toMatch(/<button[^>]*aria-label="Open Scout"[^>]*>· via Scout<\/button>/);
     expect(through).not.toContain("in Scout");
+  });
+
+  it("says that somebody shared a bot in one line, which opens it, without a caption that says both names again", () => {
+    setTeamPeople(asBen);
+    const config = { team: { id: "acme", name: "Acme", role: "member" }, features: { teamLayout: true } } as unknown as AppState["config"];
+    const shared = line({ kind: "notice", reason: "shared", from: { name: "Cleo", email: CLEO.email }, origin: { botId: "scout", threadId: "scout-main", title: "Scout" } },
+      { text: "Cleo shared Scout with you." });
+    expect(render(createElement(InboxCaption, { message: shared }), { config })).toBe("");
+    expect(render(createElement(InboxCaption, { message: shared }))).toContain("From Cleo");
+    const opens = render(createElement(SharedLine, { message: shared }), { config });
+    expect(opens).toMatch(/^<button[^>]*title="Open Scout"[^>]*>/);
+    expect(opens).not.toContain('disabled=""');
+    expect(opens.match(/Cleo shared Scout with you\./g)).toHaveLength(1);
+    const gone = render(createElement(SharedLine, { message: { ...shared, inbox: { ...shared.inbox!, origin: undefined } } }), { config });
+    expect(gone).toContain('disabled=""');
+    expect(gone).toContain("Cleo shared Scout with you.");
   });
 
   it("leaves a question's copy, and an approval's while it waits, to the card's own header, which links back", () => {

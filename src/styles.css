@@ -2662,6 +2662,12 @@ body {
 [data-team-chat] .bubble-pad {
   padding: 8px 12px;
 }
+[data-team-chat] [data-look="composer"] textarea:placeholder-shown,
+[data-team-chat] [data-look="composer"] textarea::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 [data-team-chat] :is([data-day-line], [data-unread-line] > span:not(.h-px)) {
   font-size: 13px;
   font-weight: inherit;

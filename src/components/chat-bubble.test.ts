@@ -28,6 +28,14 @@ describe("lines that reached the person's inbox", () => {
     const joins = simpleRowLayout([line("a"), line("b")], { botId: "pepper", showToolCalls: false, unreadIds: null, speaker: () => null }).joins;
     expect(joins).toEqual([{ above: false, below: false }, { above: false, below: false }]);
   });
+
+  it("leave the bubbles around one that says something was shared as they are, in a team's own layout", () => {
+    const said = (id: string, inbox?: Message["inbox"]): TranscriptItem => ({ kind: "message", message: { id, role: "bot", kind: "text", text: id, at: 1, inbox } });
+    const items = [said("a"), said("b", { kind: "notice", reason: "shared", from: { name: "Cleo" } }), said("c")];
+    const inLayout = simpleRowLayout(items, { botId: "pepper", showToolCalls: false, unreadIds: null, speaker: () => null });
+    expect(inLayout.joins).toEqual([{ above: false, below: false }, { above: false, below: false }, { above: false, below: false }]);
+    expect(inLayout.tucks[1]).toBe(false);
+  });
 });
 
 describe("a run of one sender's bubbles", () => {

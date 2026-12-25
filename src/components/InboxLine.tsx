@@ -50,7 +50,7 @@ export function InboxCaption({ message }: { message: Message }) {
   const origin = useInboxOrigin(message);
   const once = useTeamShell();
   const item = message.inbox;
-  if (!item || headedByItsCard(message)) return null;
+  if (!item || headedByItsCard(message) || (once && item.reason === "shared")) return null;
   const who = item.assistant ? t("inbox.assistantOf", { name: item.from.name }) : t("inbox.from", { name: item.from.name });
   const title = once ? item.origin?.title : undefined;
   const link = (words: string, className: string) => origin && (
@@ -66,6 +66,19 @@ export function InboxCaption({ message }: { message: Message }) {
       {item.via && (title === item.via.name ? link(`· ${t("inbox.via", { name: item.via.name })}`, "") : <span className="shrink-0">· {t("inbox.via", { name: item.via.name })}</span>)}
       {origin && title !== item.from.name && title !== item.via?.name && link(`· ${origin.label}`, "")}
     </div>
+  );
+}
+
+/** Someone shared a bot or a conversation with the person: one line in a team's own layout, which opens it. */
+export function SharedLine({ message }: { message: Message }) {
+  const origin = useInboxOrigin(message);
+  if (!message.inbox) return null;
+  return (
+    <button type="button" data-shared-line="" disabled={!origin} title={origin?.hint} onClick={origin?.open}
+      className="flex w-fit max-w-full items-center gap-2 rounded-lg px-3 text-start text-[13px] leading-5 text-ink-secondary enabled:hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:min-h-10">
+      <InboxSender from={message.inbox.from} size={20} />
+      <span dir="auto" className="min-w-0 [overflow-wrap:anywhere]">{message.text}</span>
+    </button>
   );
 }
 
