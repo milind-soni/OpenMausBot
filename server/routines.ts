@@ -44,7 +44,7 @@ import { checkHold, CHECK_BOOT_HOLD_MS, codeFirst, recordCheckRun, type CheckHol
 import type { RoutineScriptInput } from "./routine-script.ts";
 import type { RoutineCheckResult, RoutineChecks } from "./routine-check-types.ts";
 import { lastTick, scriptLostRun, scriptIdentity, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts"; import { assertArgsRun, clearScriptArgs, heldArgsRoutines, holdArgsRun, spentScriptArgs, startScriptArgs, type ScriptArgsFields } from "./routine-run-args.ts";
-import { deletedGroupReceipt, receiptOwners, routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
+import { recoverPendingReceipts, restoredGroup, requestReceipt, deletedGroupReceipt, receiptOwners, routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
 import { allocateRun, applyResultsInput, clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
 
 export type { RoutineContextAttachment, RoutineIntervalWindow, RoutineRunStatus, RoutineRunTrigger };
@@ -426,21 +426,11 @@ export class RoutineManager {
   }
 
   recoverPendingGroups(confirmed: (row: RoutineRequestReceipt) => boolean): void {
-    if (this.unreadable) return;
-    for (const row of this.pendingGroupReceipts.splice(0)) {
-      if (this.routineRequestReceipt(row.requestId) || !confirmed(row)) continue;
-      const current = this.routines.find(item => item.id === row.resultId);
-      if (row.action === "delete") {
-        if (current || this.unloadedRoutines.some(item => item.id === row.resultId)) continue;
-        if (row.restoredId && !this.routines.some(item => item.id === row.restoredId && item.botId === row.previousBotIds?.[0])) continue;
-      } else if (!current || current.updatedAt !== row.groupRevision) continue;
-      this.routineRequestReceipts.push(row);
-    }
+    if (!this.unreadable) recoverPendingReceipts(this.pendingGroupReceipts, this.routineRequestReceipts, this.routines, this.unloadedRoutines, confirmed);
   }
 
   routineRequestReceipt(requestId: string): RoutineRequestReceipt | null {
-    const receipt = this.routineRequestReceipts.find((candidate) => candidate.requestId === requestId);
-    return receipt ? { ...receipt } : null;
+    return requestReceipt(this.routineRequestReceipts, requestId);
   }
 
   routineRequestReceiptOwners(): RoutineRequestOwner[] {
@@ -516,12 +506,8 @@ export class RoutineManager {
 
   restoreDeletedRoutine(input: RoutineInput, groupRequestId?: string): Routine {
     const receipt = groupRequestId ? deletedGroupReceipt(this.routineRequestReceipts, groupRequestId, input.botId) : undefined;
-    if (receipt?.restoredId) {
-      const restored = this.routines.find((item) => item.id === receipt.restoredId && item.botId === input.botId);
-      if (!restored) throw new Error("The restored schedule is no longer available");
-      return this.routineWithHealth(restored);
-    }
-    return this.createRoutine(input, undefined, receipt);
+    const restored = restoredGroup(this.routines, receipt, input.botId);
+    return restored ? this.routineWithHealth(restored) : this.createRoutine(input, undefined, receipt);
   }
 
   private createRoutine(input: RoutineInput, request?: RoutineRequestCommitFor<"create">, restore?: RoutineRequestReceipt): Routine {

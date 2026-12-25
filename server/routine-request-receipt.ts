@@ -53,3 +53,33 @@ export function deletedGroupReceipt(receipts: readonly RoutineRequestReceipt[], 
   }
   return receipt;
 }
+
+export function requestReceipt(rows: readonly RoutineRequestReceipt[], requestId: string): RoutineRequestReceipt | null {
+  const receipt = rows.find(row => row.requestId === requestId);
+  return receipt ? { ...receipt } : null;
+}
+
+export function restoredGroup<T extends { id: string; botId: string }>(
+  routines: readonly T[], receipt: RoutineRequestReceipt | undefined, owner: string,
+): T | undefined {
+  if (!receipt?.restoredId) return;
+  const restored = routines.find(item => item.id === receipt.restoredId && item.botId === owner);
+  if (!restored) throw new Error("The restored schedule is no longer available");
+  return restored;
+}
+
+export function recoverPendingReceipts(
+  pending: RoutineRequestReceipt[], receipts: RoutineRequestReceipt[],
+  routines: readonly { id: string; botId: string; updatedAt: number }[], unloaded: readonly { id: string }[],
+  confirmed: (row: RoutineRequestReceipt) => boolean,
+): void {
+  for (const row of pending.splice(0)) {
+    if (receipts.some(item => item.requestId === row.requestId) || !confirmed(row)) continue;
+    const current = routines.find(item => item.id === row.resultId);
+    if (row.action === "delete") {
+      if (current || unloaded.some(item => item.id === row.resultId)) continue;
+      if (row.restoredId && !routines.some(item => item.id === row.restoredId && item.botId === row.previousBotIds?.[0])) continue;
+    } else if (!current || current.updatedAt !== row.groupRevision) continue;
+    receipts.push(row);
+  }
+}
