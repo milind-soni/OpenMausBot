@@ -129,6 +129,22 @@ export function pad(line: Line, columns: number, style?: Style): Line {
 
 export const fit = (line: Line, columns: number, style?: Style): Line => pad(clip(line, columns), columns, style);
 
+/** The part of a line between two columns; a wide glyph the edge goes through becomes a space. */
+export function cut(line: Line, from: number, to = Infinity): Line {
+  const kept: Cell[] = [];
+  let column = 0;
+  for (const cell of cellsOf(line)) {
+    const end = column + cell.width;
+    if (column >= from && end <= to) kept.push(cell);
+    else if (end > from && column < to) kept.push({ glyph: " ", width: 1, style: cell.style });
+    column = end;
+  }
+  return spansOf(kept);
+}
+
+/** `top` laid over `line` from a column on; what it does not cover stays where it was. */
+export const over = (line: Line, column: number, top: Line): Line => [...fit(cut(line, 0, column), column), ...top, ...cut(line, column + lineWidth(top))];
+
 const breaksAfter = (cells: readonly Cell[], at: number): boolean =>
   (cells[at]!.glyph === "/" || cells[at]!.glyph === "-") && /[\p{L}\p{N}]/u.test(cells[at - 1]?.glyph ?? "");
 

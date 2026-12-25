@@ -12,6 +12,7 @@ export function routeCli(argv: readonly string[]): { headless: boolean; argv: st
 }
 
 export const HEADLESS_USAGE = `Drive a running workspace (scripts, CI, other agents):
+  openmausbot chat [BOT]                your bots and conversations in this terminal, live
   openmausbot login [SERVER]            sign this terminal in once: MausBot shows a card to allow it (logout, whoami, use NAME, servers)
   openmausbot status                    every bot at a glance: working, waiting on you, paused, failed or idle, and its computer
   openmausbot bots delete|pause|resume|stop (BOT… | --team T | --all)   act on bots; delete asks first (--yes, --dry-run)

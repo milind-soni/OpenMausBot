@@ -17,8 +17,7 @@ describe("a conversation in the terminal", () => {
     const messages = [message({ role: "user", text: "Compare them", at: 1_000 }), tool("web_fetch", { turnId: "a" }), message({ text: "Looking.", turnId: "a", turnTerminal: false }), tool("Read", { turnId: "a" }),
       message({ text: "Acme.", turnId: "a", turnTerminal: true, at: 30_000 }), message({ role: "user", text: "And Cedar?", at: 40_000 }), tool("WebFetch", { turnId: "b" }), tool("Read", { turnId: "b" })];
     expect(itemsOf(messages).map((item) => (item.kind === "steps" ? item.label : item.message.text))).toEqual(["Compare them", "Worked for 29s", "Looking.", "Acme.", "And Cedar?", "2 steps"]);
-    const folded = blocksOf(messages, look())[1]!;
-    expect(lineText(blocksOf(messages, look({ open: new Set([folded.id]) }))[1]!.lines[1]!).trim()).toBe("✓ Reading a page");
+    expect(lineText(blocksOf(messages, look({ open: true }))[1]!.lines[1]!).trim()).toBe("✓ Reading a page");
   });
 
   it("shows each kind of row in the app's words, and hides what the app hides", () => {

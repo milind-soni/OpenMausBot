@@ -154,6 +154,10 @@ openmausbot computers sleep BOT            put it to sleep; it wakes when the bo
   terminal, openmausbot login is simpler. On a server you started with openmausbot serve the code is made for you;
   for the desktop app or a server elsewhere, get one from Settings → Devices.
   Then use it: --url URL --token-file FILE (or OPENMAUSBOT_URL and OPENMAUSBOT_TOKEN).`,
+  chat: `openmausbot chat [BOT] [--thread ID]
+  Your bots, group chats and conversations in this terminal, live. Without BOT it opens where someone wrote last.
+  Ctrl+K goes to any bot or conversation, Alt+↑ and Alt+↓ to the ones next to it. The wheel and PgUp scroll.
+  Ctrl+C twice leaves; the bots keep working.`,
   mcp: "openmausbot mcp\n  Serve the OpenMausBot MCP tools on stdin and stdout, for an agent (docs/mcp-server.md).",
   completion: `openmausbot completion [zsh|bash|fish|powershell]
   Finish commands, options and the names of your bots, rooms and conversations with Tab.
@@ -216,6 +220,7 @@ const VERBS: Record<string, (ctx: VerbContext) => Promise<VerbOutcome>> = {
   "token create": tokenVerb, "token list": tokenVerb, "token revoke": tokenVerb,
   "platform provision": platformVerb, "platform install": platformVerb, "platform rotate": platformVerb, "platform recover": platformVerb,
   "platform disable": platformVerb,
+  chat: async (ctx) => (await import("./chat/verb.ts")).chatVerb(ctx),
   login: loginVerb, logout: logoutVerb, whoami: whoamiVerb, use: useVerb, servers: serversVerb, status: statusVerb,
   "bots list": list, "bots get": botsVerb, "bots delete": botsVerb, "bots pause": botsVerb, "bots resume": botsVerb, "bots stop": botsVerb,
   stop: stopVerb, "threads list": threadsVerb, "threads clear": threadsVerb, "threads delete": threadsVerb, "threads archive": threadsVerb, "threads unarchive": threadsVerb,

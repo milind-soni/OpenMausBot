@@ -1,6 +1,8 @@
 import { channels, type Style } from "./style.ts";
 
 export interface Theme {
+  /** The terminal's own ground, once it is known. */
+  ground?: number;
   muted: Style;
   accent: Style;
   good: Style;
@@ -53,6 +55,7 @@ export function themeOn(ground: number, ink: number): Theme {
   const muted = { fg: shade(light ? 0.62 : 0.58) };
   return {
     ...BASE_THEME,
+    ground,
     muted,
     accent: { fg: accent },
     good: { fg: light ? 0x17703c : 0x38d591 },

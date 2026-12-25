@@ -11,7 +11,7 @@ import { ABOUT, SERVER_COMMANDS, TOP_LEVEL } from "./command-names.ts";
 import { columnsFor, decorated, errorLines, prose, READABLE, view } from "./view.ts";
 
 const GROUPS: ReadonlyArray<readonly [title: string, commands: readonly string[]]> = [
-  ["Work", ['run BOT "do this"', 'send BOT "text"', "wait BOT", "messages BOT", "stop BOT"]],
+  ["Work", ["chat", 'run BOT "do this"', 'send BOT "text"', "wait BOT", "messages BOT", "stop BOT"]],
   ["Workspace", ["status --watch", "bots", "channels", "threads list BOT", "models", "doctor"]],
   ["Make", ["new-bot NAME", "new-channel NAME --members A,B", "set-model BOT --model M", "engine set KIND --key-env VAR", "team apply FILE"]],
   ["Servers", ["login", "servers", "start", "serve", "pair", "service install"]],

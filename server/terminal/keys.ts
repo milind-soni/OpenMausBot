@@ -29,6 +29,9 @@ const STRING_START = new RegExp(`^${ESC}[\\]P_^X]`);
 const STRING_END = new RegExp(`\u0007|${ESC}\\\\`);
 const COLOUR = /^\](1[01]);rgb:([0-9a-f]{1,4})\/([0-9a-f]{1,4})\/([0-9a-f]{1,4})$/i;
 const TYPED = /^\P{Cc}+/u;
+/** Alt with an arrow, from a terminal that says Alt by an Escape before the key. */
+const ALT_ARROW = new RegExp(`^${ESC}${ESC}[[O]([A-DFH])`);
+const ALT_ARROW_UNFINISHED = new RegExp(`^${ESC}${ESC}[[O]?$`);
 
 const BY_LETTER: Record<string, string> = { A: "up", B: "down", C: "right", D: "left", F: "end", H: "home", P: "f1", Q: "f2", S: "f4", E: "center" };
 const BY_NUMBER: Record<number, string> = { 1: "home", 2: "insert", 3: "delete", 4: "end", 5: "pageup", 6: "pagedown", 7: "home", 8: "end" };
@@ -37,8 +40,9 @@ const KEYPAD = [57399, 57416] as const;
 const KEYPAD_TEXT = "0123456789./*-+\r=,";
 
 const SHIFT = 1;
-const ALT = 2;
 const CTRL = 4;
+/** Alt, and Meta, which some terminals say for the same key. */
+const ALT = 2 | 8;
 const RELEASED = 3;
 
 type Held = Pick<Key, "ctrl" | "alt" | "shift">;
@@ -107,6 +111,10 @@ export class KeyReader {
     this.pasted = null;
     if (pasted !== null) return [{ kind: "paste", text: pasted + rest }];
     if (rest === ESC) return [{ ...key("escape"), alone: true }];
+    if (rest.startsWith(ESC + ESC)) {
+      this.rest = rest.slice(1);
+      return [{ ...key("escape"), alone: true }, ...this.settle()];
+    }
     return rest === `${ESC}[` || rest === `${ESC}O` ? [{ ...key(rest[1]!, { alt: true }), alone: true }] : [];
   }
 
@@ -134,8 +142,10 @@ export class KeyReader {
     }
     if (rest.length === 1) return 0;
     if (rest[1] === ESC) {
-      inputs.push(key("escape"));
-      return 1;
+      if (ALT_ARROW_UNFINISHED.test(rest)) return 0;
+      const arrow = ALT_ARROW.exec(rest)?.[1];
+      inputs.push(arrow ? key(BY_LETTER[arrow]!, { alt: true }) : key("escape"));
+      return arrow ? 4 : 1;
     }
     if (STRING_START.test(rest)) return this.string(inputs);
     if (rest[1] === "[") return this.csi(inputs);

@@ -61,9 +61,10 @@ export class Workspace {
     return { ...(bot ? { bot } : {}), ...(room ? { room } : {}) };
   }
 
-  /** The same frames for as long as `signal` allows, with what was missed read again after a gap. `onRead` runs then. */
-  async *frames(signal: AbortSignal, { onDrop, onRead }: { onDrop?(inMs: number): void; onRead?(): void } = {}): AsyncGenerator<Frame> {
-    const since = await this.read();
+  /** The same frames for as long as `signal` allows, with what was missed read again after a gap. `onRead` runs then.
+   * They go on from `since`, where an earlier `read` ended, else from a new one. */
+  async *frames(signal: AbortSignal, { since: read, onDrop, onRead }: { since?: string | undefined; onDrop?(inMs: number): void; onRead?(): void } = {}): AsyncGenerator<Frame> {
+    const since = read ?? await this.read();
     for await (const { frame } of follow(this.client, { query: QUERY, since, signal, onDrop: (inMs) => onDrop?.(inMs) })) {
       if (frame.kind === "hello") {
         if (frame.resumed === false) {
@@ -91,6 +92,12 @@ export class Workspace {
         return;
       }
       case "bot.deleted": this.bots = this.bots.filter((bot) => bot.id !== frame.botId); return;
+      case "thread.deleted": {
+        const left = (one: Rec): Rec => (one.tasks?.some((task: Rec) => frame.threadIds?.includes(task.threadId)) ? { ...one, tasks: one.tasks.filter((task: Rec) => !frame.threadIds.includes(task.threadId)) } : one);
+        this.bots = this.bots.map(left);
+        this.rooms = this.rooms.map(left);
+        return;
+      }
       case "group.deleted": this.rooms = this.rooms.filter((room) => room.id !== frame.groupId); return;
       case "bots.order": this.bots = ordered(this.bots, frame.botIds); return;
       case "groups.order": this.rooms = ordered(this.rooms, frame.groupIds); return;

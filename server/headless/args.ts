@@ -152,6 +152,7 @@ const VERBS: Record<string, { options: ParseArgsOptionsConfig; positionals: numb
     options: { code: { type: "string" }, out: { type: "string" }, label: { type: "string" }, client: { type: "boolean" }, force: { type: "boolean" } },
     positionals: 1,
   },
+  chat: { options: { bot: TARGET.bot, channel: TARGET.channel, thread: TARGET.thread }, positionals: 1 },
   mcp: { options: {}, positionals: 0 },
   completion: { options: {}, positionals: 1 },
   "token create": { options: { out: { type: "string" }, scope: { type: "string" }, expires: { type: "string" }, force: { type: "boolean" } }, positionals: 1 },
@@ -175,7 +176,7 @@ export const HEADLESS_VERBS: ReadonlySet<string> = new Set(COMMAND_NAMES.map((ve
 
 /** Verbs that change something; control-omb refuses them on a discovered server. */
 export const MUTATING_VERBS: ReadonlySet<string> = new Set([
-  "send", "send-channel", "run", "interrupt", "new-bot", "new-channel", "set-model", "edit", "team apply", "engine set", "token create", "token revoke",
+  "chat", "send", "send-channel", "run", "interrupt", "new-bot", "new-channel", "set-model", "edit", "team apply", "engine set", "token create", "token revoke",
   "platform provision", "platform install", "platform rotate", "platform recover", "platform disable",
   "bots delete", "bots pause", "bots resume", "bots stop", "stop", "threads clear", "threads delete", "threads archive", "threads unarchive", "computers start", "computers sleep",
 ]);

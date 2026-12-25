@@ -7,7 +7,7 @@ import { hang, lineWidth, restyle, span, type Line, type Style } from "../termin
 import { oneLineOf, plainLines } from "../terminal/text.ts";
 import type { Theme } from "../terminal/theme.ts";
 import { stepCount, toolWords } from "./live.ts";
-import { elapsed, READABLE } from "./view.ts";
+import { dayName, elapsed, READABLE } from "./view.ts";
 
 type Rec = Record<string, any>;
 
@@ -20,8 +20,10 @@ export interface TranscriptLook {
   bot(id?: string): Speaker;
   /** A room: each reply says whose it is. */
   room?: boolean;
-  /** The folded steps shown one by one. */
-  open?: ReadonlySet<string>;
+  /** The steps of a turn one by one instead of folded. */
+  open?: boolean;
+  /** Says when it was, seen from this moment, above the first message, each new day and after a quiet spell. */
+  now?: number;
 }
 
 export interface Block {
@@ -190,22 +192,32 @@ function messageLines(message: Rec, look: TranscriptLook, before: Rec | undefine
   }
 }
 
-export function stepsBlock(item: Extract<Item, { kind: "steps" }>, look: TranscriptLook): Block {
-  const open = look.open?.has(item.id) ?? false;
-  return { id: item.id, lines: [[...MARGIN, span(`${open ? "▾" : "▸"} ${item.label}`, look.theme.muted)], ...(open ? item.steps.flatMap((message) => step(message, look)) : [])] };
+const stepLines = ({ label, steps }: Extract<Item, { kind: "steps" }>, look: TranscriptLook): Line[] =>
+  [[...MARGIN, span(`${look.open ? "▾" : "▸"} ${label}`, look.theme.muted)], ...(look.open ? steps.flatMap((message) => step(message, look)) : [])];
+
+const QUIET_MS = 15 * 60_000;
+
+function stamp(at: number, before: number | undefined, look: TranscriptLook): Block[] {
+  const { now, columns } = look;
+  const [then, last] = [new Date(at), new Date(before ?? 0)];
+  const newDay = before === undefined || then.toDateString() !== last.toDateString();
+  if (now === undefined || !(at > 0) || (!newDay && at - before < QUIET_MS)) return [];
+  const words = `${newDay ? `${dayName(at, now)} ` : ""}${then.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+  return [{ id: `at:${at}`, lines: [[span(" ".repeat(Math.max(0, Math.floor((columns - words.length) / 2)))), span(words, look.theme.muted)]] }];
 }
 
 /** The conversation as blocks, in order; a caller puts one empty row between two. */
 export function blocksOf(messages: readonly Rec[], look: TranscriptLook): Block[] {
   let before: Rec | undefined;
+  let at: number | undefined;
   return itemsOf(messages).flatMap((item) => {
-    if (item.kind === "steps") {
-      before = undefined;
-      return [stepsBlock(item, look)];
-    }
-    const lines = messageLines(item.message, look, before);
-    before = item.message;
-    return lines.length ? [{ id: item.message.id, lines }] : [];
+    const message = item.kind === "steps" ? item.steps[0]! : item.message;
+    const lines = item.kind === "steps" ? stepLines(item, look) : messageLines(message, look, before);
+    before = item.kind === "steps" ? undefined : message;
+    if (!lines.length) return [];
+    const when = stamp(message.at, at, look);
+    at = message.at ?? at;
+    return [...when, { id: item.kind === "steps" ? item.id : message.id, lines }];
   });
 }
 

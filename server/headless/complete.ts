@@ -29,7 +29,7 @@ export type Shell = (typeof SHELLS)[number];
 
 /** What each value of a command is; the last goes on when `more`. */
 const VALUES: Readonly<Record<string, { kinds: readonly Kind[]; more?: true }>> = {
-  run: { kinds: ["target"] }, send: { kinds: ["target"] }, wait: { kinds: ["target"] }, messages: { kinds: ["target"] }, interrupt: { kinds: ["target"] }, export: { kinds: ["target"] },
+  chat: { kinds: ["target"] }, run: { kinds: ["target"] }, send: { kinds: ["target"] }, wait: { kinds: ["target"] }, messages: { kinds: ["target"] }, interrupt: { kinds: ["target"] }, export: { kinds: ["target"] },
   edit: { kinds: ["bot"] }, "set-model": { kinds: ["bot"] }, stop: { kinds: ["bot"], more: true },
   "bots get": { kinds: ["bot"] }, "bots delete": { kinds: ["bot"], more: true }, "bots pause": { kinds: ["bot"], more: true }, "bots resume": { kinds: ["bot"], more: true }, "bots stop": { kinds: ["bot"], more: true },
   "threads list": { kinds: ["bot"] }, "threads clear": { kinds: ["bot"] }, "threads delete": { kinds: ["bot", "thread"], more: true },
