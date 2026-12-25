@@ -80,7 +80,7 @@ const PAIRING_SESSION_PATHS = new Set(["POST /api/pair", "GET /api/health"]);
 const KEY_CARRYING = /^(?:POST \/api\/bots\/[\w-]+\/bot-api(?:\/new-key)?|POST \/api\/github\/sign-in\/token|POST \/api\/webhooks(?:\/[\w-]+\/rotate)?|PUT \/api\/config|POST \/api\/keys\/test|POST \/api\/instances\/(?:openai-compat|claude-endpoint|codex-endpoint)|PATCH \/api\/instances\/[\w.-]+\/(?:claude|codex)-endpoint)$/;
 
 /** Requests whose body can carry a Vault secret's value or a login's password. */
-const VAULT_VALUE_CARRYING = /^(?:POST \/api\/vault\/secrets|PATCH \/api\/vault\/secrets\/[^/]+|POST \/api\/logins|PATCH \/api\/logins\/[^/]+)$/;
+const VAULT_VALUE_CARRYING = /^(?:POST \/api\/vault\/secrets|POST \/api\/vault\/masked\/words|PATCH \/api\/vault\/secrets\/[^/]+|POST \/api\/logins|PATCH \/api\/logins\/[^/]+)$/;
 
 const RELEASE_VERSION = /^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-[0-9A-Za-z.-]{1,64})?(\+[0-9A-Za-z.-]{1,64})?$/;
 
@@ -430,8 +430,9 @@ export function createProxyHandler(options: ProxyOptions) {
     // ownerSettings: a room's responder, turns and folder, a bot's signed-in sites, About me and the privacy and optional-feature switches.
     // githubSignIn: the owner's GitHub sign-in routes.
     // storage: the attachments store's size and its clear.
+    // vault: 2 the masked words' list and adding one.
     // automations: 1 the scheduled-call routes (no attachments from a phone); 2 making an app-event automation; 3 webhooks.
-    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, ...writeLists } };
+    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, vault: 2, ...writeLists } };
   };
   const handle = function handle(req: IncomingMessage, res: ServerResponse, listener: ProxyListener = "lan", settings?: string): void {
     const target = requestTarget(req.url);

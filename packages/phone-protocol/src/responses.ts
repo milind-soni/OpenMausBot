@@ -31,12 +31,14 @@ export interface CompanionEndpointsSnapshot {
    * 2: also making an app-event automation (`POST /api/app-triggers`, `GET /api/app-triggers/events`).
    * 3: also webhooks: list, make, pause or edit, test, replace the address and delete, with the desktop editor's fields only.
    * `templates`: it lists the template libraries and adds a library template as new bots (`/api/team-library`, `/api/org-library`, `/api/share/import`, `/api/teams/import`), never publishing one.
+   * `vault`: a level. 2: it lists masked words and adds one (`GET /api/vault/masked`, `POST /api/vault/masked/words`); revealing
+   * or unmasking stays at the computer. Absent or 1: only the Vault's secrets and logins.
    * `configPaths`, `keyKinds`, `botFields`: exactly what this computer takes from a paired phone. `configPaths`: the settings of
-   * `PUT /api/config`, as `section.field` (`privacy.usageData`). `keyKinds`: the API keys the same route saves, by the config path
+   * `PUT /api/config`, as `section.field` (`privacy.usageData`), or the bare name of a top-level setting (`computerName`). `keyKinds`: the API keys the same route saves, by the config path
    * that holds each (`openai.key`); a key is never read back. `botFields`: the fields of `PATCH /api/bots/:id`. Absent from older
    * versions: a phone then offers only what the markers above open. */
   capabilities?: {
-    botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1;
+    botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: 1; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1; vault?: number;
     configPaths?: readonly string[]; keyKinds?: readonly string[]; botFields?: readonly string[];
   };
 }

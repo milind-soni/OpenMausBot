@@ -1,4 +1,4 @@
-48793 bodies; each one not listed: 403
+52265 bodies; each one not listed: 403
 past the phone guard (409)	{"anthropic":{"key":"k","everyClaudeBot":false}}
 past the phone guard (409)	{"openaiCompat":{"key":"k","url":"https://llm.example.test/v1"}}
 past the phone guard (409)	{"openaiCompat":{"key":"k","url":"https://llm.example.test"}}
@@ -6,11 +6,21 @@ past the phone guard (409)	{"openaiCompat":{"key":"k","url":"HTTPS://LLM.EXAMPLE
 past the phone guard (409)	{"openaiCompat":{"key":"k","model":"m"}}
 past the phone guard (409)	{"openaiCompat":{"key":"k","url":"https://llm.example.test/v1","model":"m"}}
 past the phone guard (409)	{"imageGen":{"primary":null,"provider":null,"fallback":{"provider":"custom","model":"m"},"maxPerTurn":3,"complexity":"low"}}
+past the phone guard (409)	{"hindsight":{"enabled":true,"replaceMemory":true,"bank":"shared"}}
+past the phone guard (409)	{"hindsight":{"bank":"perBot"}}
 past the phone guard (threw)	{"profile":{"avatarUrl":"a","aboutMe":"b"}}
 past the phone guard (409)	{"privacy":{"offTheGrid":true,"usageData":false,"dailyCheckin":true}}
 past the phone guard (409)	{"features":{"skillBurger":true,"threadTabs":false,"suggestedReplies":true,"skillsLibrary":true,"promotions":false}}
 past the phone guard (409)	{"videoGen":{"provider":"xai","model":"m","maxPerTurn":4,"dailyUsd":10}}
 past the phone guard (409)	{"videoGen":{"provider":null,"model":null}}
+past the phone guard (409)	{"threads":{"eventLogRetentionDays":30,"eventLogMaxBytes":262144}}
+past the phone guard (409)	{"threads":{"eventLogRetentionDays":null,"eventLogMaxBytes":null}}
+past the phone guard (409)	{"attachmentsMaxBytes":null}
+past the phone guard (409)	{"attachmentsMaxBytes":268435456}
+past the phone guard (409)	{"attachmentsMaxBytes":1099511627776}
+past the phone guard (409)	{"computerName":"k"}
+past the phone guard (409)	{"computerName":"Office PC"}
+past the phone guard (409)	{"computerName":" nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn "}
 past the phone guard (409)	{"mistral":{"key":"k"},"openai":{"key":""}}
 past the phone guard (409)	{"mistral":{"key":"k"},"anthropic":{"key":"k","everyClaudeBot":false}}
 past the phone guard (409)	{"mistral":{"key":"k"},"minimax":{"key":"k"}}
@@ -57,6 +67,7 @@ past the phone guard (409)	{"privacy":{"usageData":false},"features":{"threadTab
 past the phone guard (409)	{"features":{"threadTabs":true},"privacy":{"usageData":false}}
 past the phone guard (409)	{"imageGen":{"maxPerTurn":2},"videoGen":{"dailyUsd":5}}
 past the phone guard (409)	{"videoGen":{"dailyUsd":5},"imageGen":{"maxPerTurn":2}}
+past the phone guard (409)	{"threads":{"eventLogRetentionDays":30},"attachmentsMaxBytes":null}
 past the phone guard (409)	{"mistral":{"key":"k"},"openai":{"key":"k"},"minimax":{"key":"k"}}
 past the phone guard (409)	{"openai":{"key":"k"}}
 past the phone guard (409)	{"openai":{"key":""}}
@@ -173,6 +184,8 @@ past the phone guard (threw)	{"imageGen":{"complexity":"https://llm.example.test
 past the phone guard (threw)	{"imageGen":{"complexity":"http://192.168.1.5/v1"}}
 past the phone guard (409)	{"hindsight":{"enabled":true}}
 past the phone guard (409)	{"hindsight":{"enabled":false}}
+past the phone guard (409)	{"hindsight":{"replaceMemory":true}}
+past the phone guard (409)	{"hindsight":{"replaceMemory":false}}
 past the phone guard (threw)	{"profile":{"avatarUrl":"k"}}
 past the phone guard (409)	{"profile":{"avatarUrl":""}}
 past the phone guard (threw)	{"profile":{"avatarUrl":" "}}
@@ -267,3 +280,6 @@ past the phone guard (threw)	{"videoGen":{"dailyUsd":{"provider":"custom","model
 past the phone guard (threw)	{"videoGen":{"dailyUsd":{"key":"k"}}}
 past the phone guard (threw)	{"videoGen":{"dailyUsd":"https://llm.example.test/v1"}}
 past the phone guard (threw)	{"videoGen":{"dailyUsd":"http://192.168.1.5/v1"}}
+past the phone guard (409)	{"threads":{"eventLogRetentionDays":null}}
+past the phone guard (409)	{"threads":{"eventLogRetentionDays":5}}
+past the phone guard (409)	{"threads":{"eventLogMaxBytes":null}}
