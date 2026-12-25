@@ -3,7 +3,7 @@ import { Plus, Search, Trash2, UserPlus, Users } from "lucide-react";
 
 import { openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
-import { useViewerEmail } from "@/lib/default-bot";
+import { myDefaultBot, useViewerEmail } from "@/lib/default-bot";
 import { ensureDefaultGroup } from "@/lib/department-api";
 import { t } from "@/lib/i18n";
 import { isSidebarToggle } from "@/lib/keyboard-shortcuts";
@@ -11,7 +11,7 @@ import { openRoomRow } from "@/lib/last-room-thread";
 import { setSidebarDensity, useSidebarDensity } from "@/lib/sidebar-preferences";
 import { openTeamSheet } from "@/lib/team-sheets";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
-import { openInbox, useInboxView } from "@/state/inbox";
+import { currentInbox, setInboxHome } from "@/state/inbox";
 import { openThread, type Bot, type Group } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreSelector } from "@/state/store-select";
@@ -23,7 +23,8 @@ import { openCommandPalette } from "../CommandPalette";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { useDesktopCapabilities, windowFramed } from "../DesktopCapabilities";
 import { GlassBar, GlassScrollFrame, GlassScroller } from "../GlassScrollFrame";
-import { forYouCount, inboxFixes } from "../inbox/inbox-view";
+import { useWaiting, useWaitingNames } from "../inbox/use-waiting";
+import { waitingLine } from "../inbox/waiting";
 import { useTeamInviteLink } from "../InvitePeople";
 import { LiveCallPill } from "../LiveCallPill";
 import { OrganizationIdentity } from "../OrganizationIdentity";
@@ -40,6 +41,7 @@ import { TeamAccount } from "./TeamAccount";
 import { BotRow, GroupFace, GroupRow, PersonRow, Row, type RowActions } from "./TeamRow";
 import { TeamRowMenu } from "./TeamRowMenu";
 import { useTeamRows } from "./use-team-rows";
+import { useTeamWorkKeeper } from "./work-store";
 
 const DRAG = { WebkitAppRegion: "drag" } as React.CSSProperties, NO_DRAG = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
 
@@ -55,16 +57,17 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
   const compact = !phone && (useSidebarDensity() === "icons" || collapseToIcons);
   const viewer = useViewerEmail() ?? null;
   const people = useTeamPeople();
-  const inbox = useInboxView();
-  const needsYou = forYouCount(inbox) + inboxFixes(people?.needsYou, inbox).length;
+  useTeamWorkKeeper();
+  const waiting = useWaiting(), names = useWaitingNames();
+  const needsYou = waiting.length > 1 ? t("teamList.needYou", { count: waiting.length }) : waiting[0] && waitingLine(waiting[0], names);
   const invite = useTeamInviteLink();
   const place = useSimplePlace();
   const [everything, setEverything] = useState(false);
   const [menu, setMenu] = useState<{ kind: "bot" | "group"; id: string; x: number; y: number } | null>(null);
   const [deleting, setDeleting] = useState<{ bot: Bot } | { group: Group } | null>(null);
   const root = useRef<HTMLElement>(null);
-  const latest = useRef({ onClose, needsYou });
-  latest.current = { onClose, needsYou };
+  const latest = useRef({ onClose });
+  latest.current = { onClose };
 
   useEffect(() => {
     if (phone || collapseToIcons) return;
@@ -92,12 +95,18 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
       const { selectedId, activeView } = store.state();
       if (target.threadId && (target.shared || target.unread || target.waiting)) openTaskRow(dispatch, bot, target.threadId);
       else openBotRow(dispatch, bot, false, activeView === "chat" && selectedId === bot.id);
-      if (bot.defaultBot && latest.current.needsYou > 0) openInbox();
     },
     group: (group) => { leave(); openRoomRow(dispatch, group, store.state(), viewer); },
     person: (peer) => { leave(); dispatch({ type: "showDirect", peer }); },
     menu: (target, x, y) => setMenu({ ...target, x, y }),
   }), [dispatch, viewer]);
+  useEffect(() => setInboxHome(() => {
+    leave();
+    const { bots } = store.state(), maus = myDefaultBot(bots, viewer), threadId = currentInbox()?.threadId;
+    if (!maus) return;
+    if (threadId && maus.tasks?.some((task) => task.threadId === threadId)) openTaskRow(dispatch, maus, threadId);
+    else openBotRow(dispatch, maus, false, false);
+  }), [store, dispatch, viewer]);
   const openEveryone = async () => {
     leave();
     try {
@@ -110,7 +119,7 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
   };
 
   const draw = (row: TeamRow) => {
-    if (row.kind === "bot") return <BotRow key={row.key} bot={row.bot} chat={row.chat} needsYou={row.bot.defaultBot ? needsYou : 0} instances={state.instances}
+    if (row.kind === "bot") return <BotRow key={row.key} bot={row.bot} chat={row.chat} needsYou={row.bot.defaultBot ? needsYou : undefined} instances={state.instances}
       selected={chat && state.selectedId === row.bot.id} compact={compact} actions={actions} />;
     if (row.kind === "group") return <GroupRow key={row.key} group={row.group} bots={state.bots} instances={state.instances} selected={chat && state.selectedId === row.group.id} compact={compact} actions={actions} />;
     if (row.kind === "everyone") return <Row key={row.key} data-default-group="team" face={<GroupFace />} name={t("team.defaultGroup.teamHub")} compact={compact} onOpen={() => void openEveryone()} />;

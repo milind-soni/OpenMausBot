@@ -20,7 +20,7 @@ const { BotEditorStore, initialState } = await import("@/state/store");
 const { setLocale } = await import("@/lib/i18n");
 const { setSidebarDensity } = await import("@/lib/sidebar-preferences");
 const { setDirectChats } = await import("@/state/direct-chats");
-const { currentInboxPanel, setInboxView, closeInbox } = await import("@/state/inbox");
+const { currentInboxPanel, openInbox, setInboxView, closeInbox } = await import("@/state/inbox");
 const { setTeamChats } = await import("@/state/team-chats");
 const { setTeamPeople } = await import("@/state/team-people");
 
@@ -126,12 +126,36 @@ describe("a team's list", () => {
     expect(q('[data-sidebar-bot-row="triage"]')?.textContent).not.toContain("Unread");
   });
 
-  it("says on MausBot's row what needs the person, and opens it", async () => {
-    people(true, [{ kind: "routine", id: "r1", title: "Backup failed" }, { kind: "routine", id: "r2", title: "Report failed" }]);
+  it("says on MausBot's row what waits for the person, and a press opens that chat and nothing else", async () => {
+    const maus = () => q('[data-sidebar-bot-row="maus"]')!;
+    setTeamChats({ teamId: "acme", member: false, opened: ["mine", "maus-t"], person: ADA, oneList: true });
+    people(true, [{ kind: "connection", id: "c", at: 2, app: "Linear", botIds: ["triage"], threadId: "mine", text: "401" }]);
+    setInboxView({ threadId: "maus-t", rows: [{ id: "n", kind: "message", tab: "info", unread: true, at: 1, from: { name: "Bob" }, text: "Hello" }] } as never);
+    await draw({ selectedId: "triage" });
+    expect(maus().textContent).toContain("Linear needs a new sign-in");
+    await act(async () => people(true, [{ kind: "connection", id: "c", at: 2, app: "Linear", botIds: ["triage"], threadId: "mine", text: "401" }, { kind: "signed-out", id: "s", at: 1, instanceId: "claude", botIds: ["triage"] }]));
+    expect(maus().textContent).toContain("2 things need you");
+    await press(maus());
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "select", id: "maus" }));
+    expect(currentInboxPanel().open).toBe(false);
+  });
+
+  it("does not say that news needs the person", async () => {
+    setTeamChats({ teamId: "acme", member: false, opened: ["mine", "maus-t"], person: ADA, oneList: true });
+    setInboxView({ threadId: "maus-t", rows: [{ id: "n", kind: "message", tab: "info", unread: true, at: 1, from: { name: "Bob" }, text: "Hello" }] } as never);
+    await draw({ selectedId: "triage" });
+    expect(q('[data-sidebar-bot-row="maus"]')!.textContent).toBe("MausBotHi Ada!");
+  });
+
+  it("is where the inbox opens, from its key or a notification", async () => {
+    setTeamChats({ teamId: "acme", member: false, opened: ["mine", "maus-t"], person: ADA, oneList: true });
     setInboxView({ threadId: "maus-t", rows: [] } as never);
-    await draw();
-    expect(q('[data-sidebar-bot-row="maus"]')?.textContent).toContain("2 things need you");
-    await press(q('[data-sidebar-bot-row="maus"]'));
+    await draw({ selectedId: "triage" });
+    await act(async () => openInbox({ reading: "line" }));
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "select", id: "maus" }));
+    expect(currentInboxPanel().open).toBe(false);
+    await act(async () => root.render(null));
+    await act(async () => openInbox());
     expect(currentInboxPanel().open).toBe(true);
   });
 

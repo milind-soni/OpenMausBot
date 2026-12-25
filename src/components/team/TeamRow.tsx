@@ -76,8 +76,8 @@ const botIntro = (bot: Bot) => bot.title.trim() || bot.description.trim();
 export const BotRow = memo(function BotRow({ bot, chat, needsYou, instances, selected, compact, actions }: {
   bot: Bot;
   chat: RowChat;
-  /** Things waiting for the person, on their own MausBot's row. */
-  needsYou: number;
+  /** What waits for the person, in a few words, on their own MausBot's row. */
+  needsYou?: string;
   instances: InstanceInfo[];
   selected: boolean;
   compact: boolean;
@@ -88,12 +88,12 @@ export const BotRow = memo(function BotRow({ bot, chat, needsYou, instances, sel
   // Only the conversation on hand has its messages here: a row never quotes the shared chat as if it were the person's own.
   const onHand = chat.threadId === bot.threadId || (selected && sideOfThread(bot, bot.threadId) === "me");
   const said = () => (lastPreviewable(visible)?.helperIntro ? t("teamHome.hiAnyone", { bot: bot.name }) : lastLine(bot, visible, instances, false));
-  const line = needsYou > 0 ? t(needsYou === 1 ? "teamList.needYouOne" : "teamList.needYou", { count: needsYou })
+  const line = needsYou ? needsYou
     : chat.waiting ? (onHand ? waitingPreview(visible) : t("sidebar.preview.waiting"))
       : chat.working ? t("sidebar.preview.working")
         : (onHand && said()) || (chat.shared ? t("teamList.sharedNews") : botIntro(bot));
   return <Row data-sidebar-bot-row={bot.id} data-look="sidebar-bot" compact={compact} selected={selected} name={bot.name} line={line}
-    unread={!selected && (needsYou > 0 || chat.unread || chat.waiting)} attention={needsYou > 0 || chat.waiting}
+    unread={!selected && (Boolean(needsYou) || chat.unread || chat.waiting)} attention={Boolean(needsYou) || chat.waiting}
     face={<span className="-m-[3px] flex"><BotAvatar bot={bot} size={MASCOT} animated={chat.working || noticing} state={stateForBot({ ...bot, busy: chat.working, messages: onHand ? visible : [] })} /></span>}
     onOpen={() => actions.bot(bot, chat)} onMenu={(x, y) => actions.menu({ kind: "bot", id: bot.id }, x, y)} />;
 });
