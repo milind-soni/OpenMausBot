@@ -248,8 +248,13 @@ describe("waking a sleeping computer", () => {
 
   it("keeps waiting through a conflict, which is a wake already under way", async () => {
     state = "archived";
-    resumeReplies = [{ status: 409, body: { ok: false, code: "conflict", message: "already resuming" } }];
-    await expect(boat.readyBoat({}, botId, 1)).resolves.toBeNull();
+    resumeReplies = [
+      { status: 409, body: { ok: false, code: "conflict", message: "already resuming" } },
+      { status: 202, body: { ok: true } },
+    ];
+    const waits = pollsPassAtOnce();
+    await expect(boat.readyBoat({}, botId)).resolves.toMatchObject({ id: boxId, state: "idle" });
+    expect(waits, "one poll's wait after each resume").toEqual([2_500, 2_500]);
   });
 
   it("retries a server error on the next poll, as Boat asks, and wakes", async () => {
