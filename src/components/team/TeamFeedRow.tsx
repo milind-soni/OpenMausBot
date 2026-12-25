@@ -1,4 +1,4 @@
-import { memo, useMemo, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { BellDot, Copy, Reply, Trash2 } from "lucide-react";
 
 import { splitTranscriptCitations, withoutCutCitationMarker } from "@/lib/citations";
@@ -7,6 +7,7 @@ import { splitTranscriptAttachments } from "@/lib/composer-attachments";
 import { copyText } from "@/lib/copy-text";
 import { activityPreview } from "@/lib/failed-turn";
 import { t } from "@/lib/i18n";
+import { memoInLocale } from "@/lib/locale-memo";
 import { formatTime, type Bot, type Message } from "@/state/store";
 import { ROOM_THREAD_SPOKEN_CHARS, type RoomThreadLine, type RoomThreadSpeaker } from "../../../shared/room-threads";
 import { stripLeakedSystemHarnessMessages } from "../../../shared/system-message-guard.ts";
@@ -89,7 +90,7 @@ export function feedLines(rows: readonly FeedRowData[], viewer: string | null, b
 
 const FADE = "[mask-image:linear-gradient(to_bottom,black_calc(100%-48px),transparent)]";
 
-export const TeamFeedRow = memo(function TeamFeedRow({ row, voice, opens, joinAbove, joinBelow, bots, viewer, now, open, onOpen, actions, mayDelete }: {
+export const TeamFeedRow = memoInLocale(function TeamFeedRow({ row, voice, opens, joinAbove, joinBelow, bots, viewer, now, open, onOpen, actions, mayDelete }: {
   row: FeedRowData;
   voice: FeedLine["voice"];
   opens: boolean;

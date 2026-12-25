@@ -17,11 +17,11 @@ vi.mock("@/lib/cloud-guest", async (original) => ({
 
 const { GroupView } = await import("../GroupView");
 const { RoomFeedView } = await import("../room-feed/RoomFeedView");
-const { feedLines, feedVoice } = await import("./TeamFeedRow");
+const { feedLines, feedVoice, TeamFeedRow } = await import("./TeamFeedRow");
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { setAdvancedMode } = await import("@/lib/interface-mode");
 const { closeRoomPanel } = await import("@/lib/room-panel");
-const { setLocale } = await import("@/lib/i18n");
+const { setLocale, t } = await import("@/lib/i18n");
 const { setInboxHome } = await import("@/state/inbox");
 const { liveReplies, noteLiveReplyEvent, noteLiveReplyMessage, resetLiveReplies } = await import("@/state/live-reply");
 const { newestLine } = await import("./GroupNews");
@@ -126,6 +126,16 @@ describe("a group's feed", () => {
     expect(q("[data-group-pill]")!.getAttribute("aria-expanded")).toBe("true");
     await show(view, replies);
     expect(q("[data-group-pill]")!.getAttribute("aria-expanded")).toBe("false");
+  });
+  it("says its own words in a new language", async () => {
+    const row = { threadId: "a", speaker: { person: { id: "p_dan", name: "Dan" } }, text: "hello", at: NOW, replies: 2, lastReplyAt: null, repliers: [], mark: null, working: false, workingBotId: null };
+    const same = { row, voice: feedVoice(row.speaker, null, bots), opens: true, joinAbove: false, joinBelow: false, bots, viewer: null, now: NOW, open: false, onOpen: vi.fn(), actions: { onMarkUnread: vi.fn(), onDelete: vi.fn() }, mayDelete: false };
+    await show(createElement(TeamFeedRow, same));
+    expect(q("[data-feed-replies]")!.textContent).toBe("2 replies");
+    setLocale("de");
+    await show(createElement(TeamFeedRow, same));
+    expect(q("[data-feed-replies]")!.textContent).toBe(t("room.feed.replyMany", { count: 2 }));
+    expect(q("[data-feed-replies]")!.textContent).not.toBe("2 replies");
   });
   it("names a run once, and starts over after replies", () => {
     const row = (name: string, extra = {}) => ({ threadId: name, speaker: { person: { id: name, name } }, text: "", at: NOW, replies: 0, lastReplyAt: null, repliers: [], mark: null, working: false, workingBotId: null, ...extra }) as never;
