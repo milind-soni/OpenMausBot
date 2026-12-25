@@ -129,8 +129,9 @@ it("reports every run into the bot's main thread while fresh executions, approva
       .toMatchObject({ kind: "options", card: { tool: "Bash", requestId: approval.card.requestId }, automation: { needsYou: true, executionThreadId: active.threadId } });
     expect((await currentBot()).tasks.find((task: any) => task.threadId === active.threadId)).toMatchObject({ routineRunId: pending.id, unread: false });
 
-    await api("DELETE", `/api/bots/${bot.id}/tasks/${dedicated}`);
+    const answered = (await api("DELETE", `/api/bots/${bot.id}/tasks/${dedicated}`)).bot;
     const fallback = (await currentBot()).tasks.find((task: any) => task.threadId === active.threadId);
+    expect(answered.tasks.find((task: any) => task.threadId === active.threadId), "the page takes the answer for the newest state").toEqual(fallback);
     expect(fallback.routineRunId).toBeUndefined();
     expect(fallback.unread).toBe(true);
     expect((await runState(pending.id)).resultsThreadId).toBe(dedicated);

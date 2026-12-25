@@ -251,6 +251,19 @@ describe("RoutineManager's list and its one-routine and one-run look-ups", () =>
     }
   });
 
+  it("gives the runs of some conversations exactly as the list of runs has them, copying no other run", () => {
+    for (const seed of [2, 9, 16, 50]) {
+      const runs = world(seed, { runs: 120 }).runs.map((run, at) => ({ ...run, ...(at % 3 ? {} : { sourceThreadId: `t${at % 7}` }), ...(at % 4 ? {} : { resultsThreadId: `t${at % 5}` }) }));
+      const { watched, visits } = counted(runs), { manager } = managerOf({ routines: [], runs: watched });
+      for (const asked of [["t1"], ["t2", "t5"], ["t0", "t1", "t2", "t3", "t4", "t5", "t6"], ["none"]]) {
+        const wanted = manager.listRuns().filter((run) => asked.includes(run.sourceThreadId ?? "-") || asked.includes(run.resultsThreadId ?? "-"));
+        visits.count = 0;
+        expect(manager.runsOfThreads(new Set(asked))).toStrictEqual(wanted);
+        expect(visits.count).toBe(wanted.length);
+      }
+    }
+  });
+
   it("answers the same through the look-ups as through the list of a stand-in that has no look-ups", () => {
     const held = world(7), { manager } = managerOf(held);
     const standIn = { listRoutines: () => manager.listRoutines(), listRuns: () => manager.listRuns() };
