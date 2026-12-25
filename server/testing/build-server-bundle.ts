@@ -3,5 +3,5 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 export default () => {
-  execFileSync(process.execPath, [fileURLToPath(new URL("../../scripts/bundle-server.mjs", import.meta.url))], { stdio: ["ignore", "ignore", "inherit"] });
+  execFileSync(process.execPath, [fileURLToPath(new URL("../../scripts/bundle-server.mjs", import.meta.url))], { stdio: "pipe" });
 };
