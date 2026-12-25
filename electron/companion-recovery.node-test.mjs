@@ -51,9 +51,12 @@ registerHooks({
     return next(specifier, context);
   },
 });
+/** What the control port waits for before it answers: a new process that is still coming up. */
+let ready = Promise.resolve();
 /** The control port of whichever stand-in is alive. */
 globalThis.fetch = async () => {
   const child = children.findLast((each) => !each.gone);
+  await ready;
   if (!child) throw new Error("refused");
   return { ok: true, status: 200, json: async () => ({ pid: child.pid, devices: [], connectedDeviceIds: [], pairing: null }) };
 };
@@ -159,6 +162,20 @@ test("a crashed companion comes back with its hosted address and relay, and the 
   assert.equal(app.companionDesiredThisLaunch, true);
   const up = await app.desktopCompanionState();
   assert.deepEqual([up.enabled, up.error], [true, undefined]);
+});
+
+test("the state still says why while the new process comes up", async () => {
+  const { app, crash, elapse } = await launch();
+  await crash();
+  let up;
+  ready = new Promise((resolve) => (up = resolve));
+  await elapse();
+  const { error } = await app.desktopCompanionState();
+  up();
+  assert.equal(alive(), 1);
+  assert.match(String(error), /stopped unexpectedly/);
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal((await app.desktopCompanionState()).error, undefined);
 });
 
 test("a companion that keeps dying is given up on: the computer may sleep, and the state says why", async () => {

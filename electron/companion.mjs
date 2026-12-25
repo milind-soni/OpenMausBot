@@ -19,7 +19,7 @@ let proc = null;
 // New for each sidecar launch and held only by main and the sidecar, so a page served from the control port cannot drive it.
 let controlToken = "";
 let lastError = null;
-/** The sidecar died on its own and none has started since: the panel says so instead of "off". */
+/** The sidecar died on its own and none has come up since: the panel says so instead of "off". */
 let crashed = false;
 let advertisedHostedUrl = null;
 let originTarget = null;
@@ -189,7 +189,6 @@ export function stopCompanion() {
 async function start({ resourcesPath, harnessPort, mutationToken, hostedUrl = null, secretPublicKey = null, log }) {
   if (proc) return companionState();
   lastError = null;
-  crashed = false;
   const resolved = entryPoint(resourcesPath);
   if (!resolved) {
     lastError = app.isPackaged
@@ -317,6 +316,7 @@ async function start({ resourcesPath, harnessPort, mutationToken, hostedUrl = nu
       if (!(await companionOriginHealth(target))) throw new Error("private origin not ready");
       if (exited) continue; // it answered and died: a dead process must never count as the running one
       proc = child;
+      crashed = false;
       readyAt = performance.now();
       advertisedHostedUrl = hostedUrl;
       originTarget = Object.freeze(target);
