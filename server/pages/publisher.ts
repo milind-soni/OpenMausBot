@@ -24,7 +24,7 @@ export interface PublishInput {
   post: (text: string, card: PublishedPageCard, bundle?: PageBundle) => string | null;
   /** The bot's tool call: nothing is sent to the pages service once its turn has ended or its request is gone. */
   call?: PagesCall;
-  /** Why whoever asks may not replace a page published elsewhere, or null. */
+  /** Why whoever asks may not replace this page of another bot, or null. */
   refusal?(page: PublishedPageRecord): string | null;
   /** Publish it again by itself whenever its folder changes; kept as it was for a page published before when omitted. */
   live?: boolean;
@@ -116,7 +116,7 @@ export function createPagePublisher(deps: {
       if (!pageTitle(input.title)) return TITLE_REQUIRED;
       if (input.pageId !== undefined && !PAGE_ID.test(input.pageId)) return { status: 400, text: "page_id must be the id of a page you published, from its link." };
       const named = input.pageId ? store.get(input.pageId) : null;
-      const refused = named && (named.botId !== input.botId || !named.cards.some(({ threadId }) => threadId === input.threadId)) && input.refusal?.(named);
+      const refused = named && named.botId !== input.botId && input.refusal?.(named);
       if (refused) return { status: 403, text: refused };
       let bundle, signature: string | null = null;
       try {

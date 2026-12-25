@@ -409,15 +409,15 @@ describe("an owner-only published page", () => {
     expect([seen, f.pages.store.list()]).toEqual([[record!.pageId, record!.pageId], [record]]);
   });
 
-  it("is not replaced by its id from another conversation or bot by someone who may not take it down", async () => {
+  it("is not replaced through another bot by someone who may not take it down", async () => {
     const f = setup();
     writeSite(join(f.work, "report"));
     await f.publish({ path: "report", visibility: "owner" });
     const pageId = f.pages.store.list()[0]!.pageId, before = f.pages.store.list();
     const replace = (from: { botId?: string; threadId?: string }) => f.publish({ path: "report", title: "Other", pageId, refusal: () => "Not yours.", ...from });
-    for (const from of [{ threadId: "thread-2" }, { botId: "bot-2" }]) expect(await replace(from)).toEqual({ status: 403, text: "Not yours." });
+    expect(await replace({ botId: "bot-2" })).toEqual({ status: 403, text: "Not yours." });
     expect(f.pages.store.list()).toEqual(before);
-    expect(await replace({})).toMatchObject({ status: 200, card: { pageId, title: "Other" } });
+    expect(await replace({ threadId: "thread-2" })).toMatchObject({ status: 200, card: { pageId, title: "Other" } });
   });
 
   it("keeps its link when published again, and takes its files away with Unpublish", async () => {
