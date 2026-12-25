@@ -221,7 +221,9 @@ export async function launchCloudSendFixture(options: {
      * server can load DuckDB at its first config broadcast, and a failed load stays failed for the server's life. */
     native?: string[];
     /** Tests only: more `node` options for the Team Cloud's process, such as a clock hook's `--import`. */
-    execArgv?: string[] };
+    execArgv?: string[];
+    /** Only the Team Cloud is started: no server of this computer's, no My Cloud and no wiring between them. */
+    alone?: boolean };
   broker?: { url: string; install(): Promise<{ id: string; token: string; userId: string }> };
   env?: NodeJS.ProcessEnv;
   /** My Cloud's own environment only (a store limit, say). */
@@ -319,12 +321,13 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     child.send({ type: "openmausbot:desktop-mutation-token", token: ownerCapability });
     return child;
   };
-  let desktop = await startDesktop();
+  const alone = team?.alone === true, notStarted = undefined as never;
+  let desktop = alone ? notStarted : await startDesktop();
   const cloudPort = await freePortBlock([0, 1]);
   const cloudBase = `http://127.0.0.1:${cloudPort}`;
   const startCloud = (more: NodeJS.ProcessEnv = {}) => start("cloud", { OMB_CLOUD_ROLE: "home", OMB_CLOUD_MACHINE_ID: CLOUD_MACHINE_ID, OMB_CLOUD_ADMIN_URL: "https://cloud.example.test",
     OMB_CLOUD_BOOTSTRAP_SECRET: secret, OMB_PUBLIC_URL: `https://${CLOUD_HOST}`, ...(broker ? { OMB_COMPOSIO_BROKER_URL: broker.url } : {}), ...cloudEnv, ...more }, cloudPort, cloudExecArgv, false, cloudOnePasswordToken, 0, cloudEngine, cloudSignedIn);
-  let cloud = await startCloud();
+  let cloud = alone ? notStarted : await startCloud();
 
   const mintCode = async (label: string) => {
     const body = JSON.stringify({ label, ttlSeconds: 300 });
@@ -339,7 +342,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     const paired = await fetch(`${cloudBase}/api/auth/pair`, { method: "POST", headers: { ...EDGE, "content-type": "application/json" }, body: JSON.stringify({ code: await mintCode("OpenMausBot app (Cloud)") }) });
     return ((await paired.json()) as { token: string }).token;
   };
-  let owner = await pairOwner();
+  let owner = alone ? "" : await pairOwner();
   const signedRequest = async (base: string, method: string, path: string, body: string) => {
     const timestamp = String(Math.floor(Date.now() / 1000)), nonce = randomBytes(16).toString("base64url");
     const init: RequestInit = { method, headers: { ...EDGE, ...(body ? { "content-type": "application/json" } : {}),
@@ -453,7 +456,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       ...(body === undefined ? {} : { "content-type": "application/json" }) }, body: body === undefined ? undefined : JSON.stringify(body) }));
     return { status: response.status, body: parse(await response.text()) };
   };
-  for (let tries = 0; (await local("GET", "/api/bots")).status !== 200 && tries < 50; tries++) await new Promise((resolve) => setTimeout(resolve, 100));
+  for (let tries = 0; !alone && (await local("GET", "/api/bots")).status !== 200 && tries < 50; tries++) await new Promise((resolve) => setTimeout(resolve, 100));
 
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   const port = { postMessage: (message: unknown) => { desktop.send(message as object); } };
@@ -526,7 +529,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     version: "0.1.120",
     log: (line: string) => { logs += `[main] ${line}\n`; },
   });
-  let main = wire();
+  let main = alone ? notStarted : wire();
   const asks = createLoginHandoffClient();
   const older = () => createCloudSend({
     local: async (route, init) => remember(await fetch(`${desktopBase}${route}`, { method: init?.method ?? "GET", headers: { "x-openmausbot-desktop-owner": ownerCapability } })),
@@ -646,7 +649,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     desktop.on("message", (message) => main.receive(port, message));
     desktop.on("message", (message) => { asks.receive(port, message); });
   };
-  listen();
+  if (!alone) listen();
 
   return {
     root, desktopBase, cloudBase, get owner() { return owner; }, ownerCapability, secret, cloudMachineId: CLOUD_MACHINE_ID, edge: EDGE, answers, labels, logs: () => logs, local, onCloud, desktopInstallation,
@@ -699,7 +702,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     addDesk,
     addServer,
     async close() {
-      main.close();
+      if (!alone) main.close();
       for (const desk of desks) desk.close();
       await release();
     },

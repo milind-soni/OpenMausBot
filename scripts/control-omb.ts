@@ -279,6 +279,10 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   if (parentEnv.OMB_TEST_PLAN_USAGE_FILE) childEnv.OMB_TEST_PLAN_USAGE_FILE = parentEnv.OMB_TEST_PLAN_USAGE_FILE;
   // A routine's automatic second start waits a second, not 15 (server/testing/retry-clock-hooks.mjs).
   if (parentEnv.OMB_TEST_RETRY_CLOCK === "1") childEnv.OMB_TEST_RETRY_CLOCK = "1";
+  // How long an engine stays up after its turn, down to a second with the clock (server/testing/idle-clock-hooks.mjs), and
+  // whether engines start ahead of a message (server/drivers/session-idle.ts).
+  if (parentEnv.OMB_TEST_IDLE_CLOCK === "1") childEnv.OMB_TEST_IDLE_CLOCK = "1";
+  for (const key of ["OMB_SESSION_IDLE_MS", "OMB_ENGINE_PRESTART"]) if (parentEnv[key]) childEnv[key] = parentEnv[key];
   if (/^\d{1,6}$/.test(parentEnv.OMB_TEST_FAKE_MEDIA_DELAY_MS ?? "")) childEnv.OMB_TEST_FAKE_MEDIA_DELAY_MS = parentEnv.OMB_TEST_FAKE_MEDIA_DELAY_MS;
   // The first-reply rescue's delay in ms, so a check need not sit through 20 s of silence.
   if (/^\d{1,6}$/.test(parentEnv.OMB_FIRST_REPLY_NOTICE_MS ?? "")) childEnv.OMB_FIRST_REPLY_NOTICE_MS = parentEnv.OMB_FIRST_REPLY_NOTICE_MS;
@@ -315,6 +319,7 @@ export function verificationServerArgs(childEnv: NodeJS.ProcessEnv): string[] {
     ...(childEnv.OMB_TEST_STALL_CLOCK === "1" ? hook("stall-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_LIMIT_CLOCK === "1" ? hook("limit-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_RETRY_CLOCK === "1" ? hook("retry-clock-hooks.mjs") : []),
+    ...(childEnv.OMB_TEST_IDLE_CLOCK === "1" ? hook("idle-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_RESUME_CLOCK === "1" ? hook("resume-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_KEEPWARM_CLOCK === "1" ? hook("keepwarm-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_CHECK_BACK_CLOCK === "1" ? hook("check-back-clock-hooks.mjs") : []),
