@@ -2683,7 +2683,7 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-[data-team-chat] :is([data-day-line], [data-unread-line] > span:not(.h-px)) {
+[data-team-chat] :is([data-day-line], [data-unread-line] > span:not([data-unread-rule])) {
   font-size: 13px;
   font-weight: inherit;
   line-height: 20px;
@@ -2702,7 +2702,7 @@ body {
 [data-team-chat] [data-unread-line] {
   justify-content: center;
 }
-[data-team-chat] [data-unread-line] > .h-px {
+[data-team-chat] [data-unread-rule] {
   display: none;
 }
 [data-team-chat] [data-applied-change] {
