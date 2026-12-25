@@ -29,6 +29,12 @@ export function conversationKind(bot: Bot, task: Task): "own" | "shared" | "ever
   return task.shared === true ? "shared" : null;
 }
 
+/** Whether the conversation on screen is this person's to change. */
+export function ownConversationOpen(bot: Bot): boolean {
+  const open = openTabId(bot), task = bot.tasks?.find((each) => each.threadId === open);
+  return task ? conversationKind(bot, task) === "own" : sideOfThread(bot, open) === "me";
+}
+
 /** Whether a conversation others read too is still for this person: one they started, or one shared with them by name. */
 export const sharedForPerson = (task: Task | undefined): boolean => task?.shared === true && (Boolean(task.sharedWith) || ownChatStarted(task.threadId));
 

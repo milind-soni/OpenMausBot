@@ -6,11 +6,12 @@ import { t } from "@/lib/i18n";
 import type { Bot, BotSettingsSection } from "@/state/store";
 import { useTeamPeople } from "@/state/team-people";
 import { usePanelLink } from "../bot-panel/panel-link";
-import { useSettingBodies } from "../bot-panel/use-setting-bodies";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
-import { botReach, pageForLink, trailTo, type BotPage } from "./BotPages";
+import { useConnected } from "./BotConnect";
+import { useModelOf } from "./BotModel";
+import { botReach, PAGE_TITLE, pageForLink, trailTo, type BotPage } from "./BotPages";
 import { BotPanelHome } from "./BotPanelHome";
-import { BotPanelPage, PAGE_TITLE } from "./BotPanelPages";
+import { BotPanelPage } from "./BotPanelPages";
 import { ROUND_BUTTON } from "./look";
 import { TeamHeader } from "./TeamHeader";
 
@@ -21,10 +22,13 @@ export function TeamBotPanel({ bot, derived, linkedSection: section, onClose }: 
   onClose: () => void;
 }) {
   const team = useTeamPeople();
-  const bodies = useSettingBodies(bot, derived);
   const reach = botReach(bot, team?.admin ?? null);
+  const connected = useConnected(bot, reach.level === "edit"), model = useModelOf(bot, reach);
   const link = usePanelLink();
-  const landing = () => trailTo(section && pageForLink(section, link, reach));
+  const landing = () => {
+    const page = section && pageForLink(section, link, reach);
+    return trailTo(page === "model" && !model ? null : page);
+  };
   const [trail, setTrail] = useState<BotPage[]>(landing);
   const root = useRef<HTMLDivElement>(null), body = useRef<HTMLDivElement>(null), left = useRef<BotPage | null>(null);
   const page = trail.at(-1) ?? null;
@@ -54,6 +58,7 @@ export function TeamBotPanel({ bot, derived, linkedSection: section, onClose }: 
   const backTo = t("botPanel.backTo", { page: parent ? t(PAGE_TITLE[parent]) : bot.name });
   return (
     <div ref={root} className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
+      <span id="bot-settings-title" hidden>{bot.name}</span>
       <TeamHeader
         start={page && <button type="button" data-panel-back="" aria-label={backTo} title={backTo} onClick={back} className={ROUND_BUTTON}><ChevronLeft size={18} aria-hidden="true" className="-ms-0.5 rtl:-scale-x-100" /></button>}
         end={<button type="button" data-panel-close="" aria-label={t("botSettings.simple.close")} title={t("botSettings.simple.close")} onClick={onClose} className={ROUND_BUTTON}><X size={16} aria-hidden="true" /></button>}>
@@ -61,8 +66,8 @@ export function TeamBotPanel({ bot, derived, linkedSection: section, onClose }: 
       </TeamHeader>
       <div ref={body} className="@container relative min-h-0 flex-1 overflow-y-auto px-2 pb-6">
         {page
-          ? <><span id="bot-settings-title" className="sr-only">{bot.name}</span><BotPanelPage page={page} bot={bot} derived={derived} bodies={bodies} reach={reach} onOpen={(next) => setTrail([...trail, next])} /></>
-          : <BotPanelHome bot={bot} derived={derived} bodies={bodies} reach={reach} onOpen={(next) => setTrail([next])} />}
+          ? <BotPanelPage page={page} bot={bot} derived={derived} reach={reach} connected={connected} onOpen={(next) => setTrail([...trail, next])} />
+          : <BotPanelHome bot={bot} derived={derived} reach={reach} connected={connected} onOpen={(next) => setTrail([next])} />}
       </div>
     </div>
   );

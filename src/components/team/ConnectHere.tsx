@@ -2,9 +2,8 @@ import { useContext, useRef, useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
 
 import { useSignIns } from "@/hooks/use-sign-ins";
-import { reserveConnectionPage } from "@/lib/connector-oauth";
 import { t } from "@/lib/i18n";
-import { appName, namedConnections, ownAppSignIn, ownServerSignIn, readMyConnections, serverLabel, wantRow, type OwnApp, type OwnServer } from "@/lib/team-apps";
+import { appName, namedConnections, NeedsKey, ownAppSignIn, ownServerSignIn, readMyConnections, serverLabel, signInAfter, wantRow, type OwnApp, type OwnServer } from "@/lib/team-apps";
 import { useTeamShell } from "@/lib/team-shell";
 import { useStoreRef } from "@/state/store-ref";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -46,25 +45,16 @@ export function ConnectHere({ messageId }: { messageId?: string }) {
     wantRow(at && ("slug" in at ? `own:app:${at.slug}` : `own:mcp:${at.name}`));
     dispatch({ type: "togglePlugins", open: true, surface: "apps" });
   };
-  const { states, start, cancel, busy, fail } = useSignIns((_key, how) => (how === "key" ? openApps() : done()));
+  const { states, start, cancel } = useSignIns((_key, how) => (how === "connected" ? done() : openApps()));
   const state = states[KEY];
-  const connect = async (sentence: string) => {
-    const page = reserveConnectionPage();
-    busy(KEY);
-    try {
-      const found = namedConnections(await readMyConnections(), sentence), open = found.filter((each) => !each.connected);
-      const one = open.length === 1 ? open[0]! : null;
-      named.current = open[0] ?? found[0] ?? null;
-      if (one && !("offers" in one && one.offers === "key")) return await start(KEY, "slug" in one ? ownAppSignIn(one.slug) : ownServerSignIn(one.name), page);
-      page.cancel();
-      cancel(KEY);
-      if (found.length && !open.length) done();
-      else openApps();
-    } catch (error) {
-      page.cancel();
-      fail(KEY, error instanceof Error ? error.message : String(error));
-    }
-  };
+  const connect = (sentence: string) => start(KEY, signInAfter(async () => {
+    const found = namedConnections(await readMyConnections(), sentence), open = found.filter((each) => !each.connected);
+    const one = open.length === 1 ? open[0]! : null;
+    named.current = open[0] ?? found[0] ?? null;
+    if (found.length && !open.length) return null;
+    if (!one || ("offers" in one && one.offers === "key")) throw new NeedsKey();
+    return "slug" in one ? ownAppSignIn(one.slug) : ownServerSignIn(one.name);
+  }));
   if (connected) return <span role="status" data-connect-here="done" className="inline-flex items-center gap-1 align-middle text-ink-secondary"><Check size={15} aria-hidden="true" />{t("teamApps.connected")}</span>;
   if (state?.phase === "waiting" || state?.phase === "starting") {
     const blocked = state.phase === "waiting" ? state.url : undefined;

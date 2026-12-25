@@ -20,12 +20,12 @@ const ROUTINES_SHOWN = 3;
 
 type Editing = Routine | "new" | null;
 
-function BotRoutineEditor({ bot, editing, onClose }: { bot: Bot; editing: Editing; onClose: () => void }) {
+export function BotRoutineEditor({ bot, editing, onClose }: { bot: Bot; editing: Editing; onClose: () => void }) {
   if (!editing) return null;
   return <RoutineEditor key={bot.id} routine={editing === "new" ? undefined : editing} bots={[bot]} lockedBotId={bot.id} routinesOnly={isPlaceId(bot.id)} onClose={onClose} />;
 }
 
-function useToggleRoutine() {
+export function useToggleRoutine() {
   const dispatch = useStoreDispatch();
   return (routine: Routine) => dispatch({ type: "updateRoutine", routineId: routine.id, patch: { enabled: !routine.enabled } });
 }
@@ -134,7 +134,7 @@ export function RoutinesPage({ bot, derived, adding = false, onAdding }: {
             onLogs={isPlaceId(bot.id) ? undefined : (routine) => dispatch({ type: "showRoutines", section: "history", botId: bot.id, routineId: routine.id })}
             onToggle={toggle}
           />}
-      <p className="mx-1 text-[13px] leading-normal text-ink-secondary in-data-bot-column:mx-[9px]">{t("botPanel.routines.ask", { name: bot.name })}</p>
+      <p className="mx-1 text-[13px] leading-normal text-ink-secondary">{t("botPanel.routines.ask", { name: bot.name })}</p>
       <BotRoutineEditor bot={bot} editing={adding ? "new" : editing} onClose={() => { setEditing(null); onAdding?.(false); }} />
     </>
   );

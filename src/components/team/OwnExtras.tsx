@@ -5,6 +5,7 @@ import { openExternalLink } from "@/lib/app-links";
 import { reserveConnectionPage } from "@/lib/connector-oauth";
 import { githubManageUrl, githubSignIn, useGithubSignIn } from "@/lib/github-sign-in";
 import { t } from "@/lib/i18n";
+import { useTeamRule } from "@/lib/team-rules";
 import { AppIcon, AppRow } from "./AppRow";
 import { TelegramConnection, useTelegram } from "../TelegramConnection";
 import { GithubSheet } from "./AppSheets";
@@ -12,7 +13,9 @@ import { GithubSheet } from "./AppSheets";
 /** The person's own GitHub, which their bots' code work signs in with. */
 export function GithubRow({ beside = false }: { /** The catalog's GitHub is listed too, so this one says what it is for. */ beside?: boolean }) {
   const store = githubSignIn, view = useGithubSignIn(store), status = view.status;
+  const mayConnect = useTeamRule("connectApps");
   const [open, setOpen] = useState(false);
+  if (!mayConnect && status?.state !== "signed-in") return null;
   if (view.phase === "hidden" || (view.phase === "loading" && !status)) return null;
   const row = { id: "github-sign-in", icon: <AppIcon slug="github" label="GitHub" />, name: beside ? t("teamApps.github.code") : "GitHub" };
   if (view.phase === "error") return <AppRow {...row} line={t("teamApps.loadFailed")} action={{ label: t("common.tryAgain"), onPress: () => void store.refresh() }} />;

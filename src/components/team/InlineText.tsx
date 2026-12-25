@@ -54,6 +54,6 @@ export function InlineText({ value, name, placeholder, maxLength, required = fal
         returns.current = true;
         finish(event.key === "Enter");
       }}
-      className={cn("block w-full resize-none overflow-hidden rounded-lg bg-ink/[0.045] px-2 py-0.5 outline-none placeholder:text-ink-tertiary", className)} />
+      className={cn("block w-full resize-none overflow-hidden rounded-lg bg-ink/[0.045] px-2 py-0.5 outline-none placeholder:text-ink-tertiary", className, "touch:text-[16px]")} />
   );
 }

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Bot, Task } from "@/state/store";
 import { setLocale } from "@/lib/i18n";
 import { setTeamChats } from "@/state/team-chats";
-import { botConversations, chatMenuPlaces, conversationKind, conversationName, hasOlderConversations, readersOf } from "./conversations";
+import { botConversations, chatMenuPlaces, conversationKind, conversationName, hasOlderConversations, ownConversationOpen, readersOf } from "./conversations";
 
 const ADA = "ada@acme.test";
 const task = (threadId: string, at: number, extra: Partial<Task> = {}): Task => ({ threadId, title: threadId, createdAt: 1, updatedAt: at, private: true, ...extra } as Task);
@@ -33,6 +33,13 @@ describe("whose a conversation is", () => {
   it("is the person's for the main chat of a bot nobody shares, which is not called private either", () => {
     const value = bot([main()], ALONE);
     expect(conversationKind(value, value.tasks![0]!)).toBe("own");
+  });
+});
+
+describe("whether the one on screen is the person's", () => {
+  it("is so for one they started, and never for one others share", () => {
+    const tasks = [task("mine", 9), given("theirs", 7), main()];
+    expect(["mine", "theirs", "main"].map((threadId) => ownConversationOpen(bot(tasks, { threadId })))).toEqual([true, false, false]);
   });
 });
 

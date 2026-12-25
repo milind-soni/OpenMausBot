@@ -40,7 +40,7 @@ export function AppRow({ id, icon, name, line, wrong = false, action, link, menu
       {icon}
       <span className="flex min-w-0 flex-1 flex-col">
         <span dir="auto" className={ROW_NAME} title={name}>{name}</span>
-        {line && <span dir="auto" role={wrong ? "alert" : undefined} className={cn(ROW_LINE, wrong && "whitespace-normal text-pretty break-words text-ink-secondary")}>{line}</span>}
+        {line && <span dir="auto" role={wrong ? "alert" : "status"} className={cn(ROW_LINE, wrong && "whitespace-normal text-pretty break-words text-ink-secondary")}>{line}</span>}
       </span>
       {(link || action || menu?.length) && <span className="-me-1 flex shrink-0 items-center">
         {link && <a href={link.url} target="_blank" rel="noopener noreferrer" className={cn(ACTION, "text-ink")}>{link.label}</a>}

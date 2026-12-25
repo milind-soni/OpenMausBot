@@ -1,3 +1,4 @@
+import type { LocaleKey } from "@/locales";
 import type { Bot, BotSettingsSection } from "@/state/store";
 import { linkTarget, type PanelLink } from "../bot-panel/panel-link";
 import type { SettingPopupId, SimplePageId } from "../bot-panel/page-registry";
@@ -5,6 +6,13 @@ import type { SettingPopupId, SimplePageId } from "../bot-panel/page-registry";
 export type BotPage =
   | "instructions" | "memory" | "model" | "apps" | "automations" | "computer" | "files" | "approvals" | "conversations"
   | "more" | "skills" | "voice" | "vault" | "checks" | "connect";
+
+export const PAGE_TITLE: Record<BotPage, LocaleKey> = {
+  instructions: "botSettings.simple.instructions", memory: "botPanel.page.memory", model: "model.simple.model", apps: "botPanel.page.apps",
+  automations: "botPanel.page.automations", computer: "botPanel.tab.computer", files: "botPanel.library.files", approvals: "botPanel.page.approvals",
+  conversations: "botPanel.conversations.title", more: "botPanel.page.more", skills: "botSettings.simple.skills",
+  voice: "botPanel.page.voice", vault: "botSettings.sections.vault", checks: "botSettings.checkWork.title", connect: "botPanel.connect.title",
+};
 
 export interface BotReach { level: "view" | "chat" | "edit"; admin: boolean }
 
@@ -38,8 +46,9 @@ const USER_ROWS: BotPage[][] = [["memory", "model", "files", "conversations"]];
 export const homeRows = (reach: BotReach): BotPage[][] =>
   (reach.level === "edit" ? EDITOR_ROWS : USER_ROWS).map((group) => group.filter((page) => mayOpen(page, reach))).filter((group) => group.length > 0);
 
-export const moreRows = (reach: BotReach): BotPage[] =>
-  (["skills", "voice", "vault", "checks", "connect"] as const).filter((page) => mayOpen(page, reach));
+/** Checking its work and being reached from outside are set in Advanced; their rows are here once the bot does either. */
+export const moreRows = (reach: BotReach, does: { checks: boolean; connect: boolean }): BotPage[] =>
+  (["skills", "voice", "vault", "checks", "connect"] as const).filter((page) => mayOpen(page, reach) && (page !== "checks" && page !== "connect" || does[page]));
 
 const BEHIND_MORE: readonly BotPage[] = ["skills", "voice", "vault", "checks", "connect"];
 /** The pages open once `page` is: what Back goes through. */
@@ -60,7 +69,7 @@ export function pageForLink(section: BotSettingsSection, link: PanelLink | null,
   const ours = link?.section === section ? link : null;
   const target = linkTarget(section, link);
   // Who can use the bot is set in Share, and a browser's sign-ins sit with the computer they are used on.
-  const page = section === "visibility" || ours?.page === "visibility" ? null
+  const page = section === "slack" ? "more" : section === "visibility" || ours?.page === "visibility" ? null
     : ours?.page === "browser" ? "computer"
     : ours?.anchor && CARD_PAGE[ours.anchor] ? CARD_PAGE[ours.anchor]!
     : target.popup ? POPUP_PAGE[target.popup]
