@@ -1,6 +1,6 @@
 import { Chat } from "../headless/chat/chat.ts";
 import type { Place } from "../headless/chat/places.ts";
-import type { HeadlessClient } from "../headless/client.ts";
+import { loadMcp, type HeadlessClient } from "../headless/client.ts";
 import { Workspace } from "../headless/workspace.ts";
 import { KeyReader } from "../terminal/keys.ts";
 import { Painter } from "../terminal/paint.ts";
@@ -52,15 +52,17 @@ export async function seat({ columns = 100, rows = 24, theme = themeOn(0x101216,
       const start = Math.max(0, end - Number(page[2]));
       return structuredClone({ messages: all.slice(start, end), hasMore: start > 0, activeLeafId: all.at(-1)?.id ?? null });
     }
-    if (init.method === "POST") return { ok: true };
+    if (init.method && init.method !== "GET") return { ok: true };
     throw new Error(`unexpected path ${path}`);
   };
   const client: HeadlessClient = { baseUrl: "http://127.0.0.1:19999", explicit: true, identity: { kind: "none" }, json: request, raw: async () => new Response(null, { status: 503 }), tool: async () => ({}) };
+  await loadMcp();
   const { screen, terminal } = person(columns, rows);
   const work = new Workspace(client);
   await work.read();
   const events: string[] = [];
-  const chat = new Chat({ client, work, label: "Studio", changed: () => undefined, leave: () => events.push("leave"), suspend: () => events.push("suspend") });
+  const chat = new Chat({ client, work, label: "Studio", changed: () => undefined, leave: () => events.push("leave"), suspend: () => events.push("suspend"), repaint: () => events.push("repaint"),
+    copy: async (text) => { events.push(`copy ${text}`); return "copied"; } });
   const [painter, keys] = [new Painter(), new KeyReader()];
   const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
   const see = () => {

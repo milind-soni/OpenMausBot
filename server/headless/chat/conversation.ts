@@ -1,6 +1,8 @@
 import { branchPath } from "../../../shared/conversation-branch.ts";
 import { serverWords, type HeadlessClient } from "../client.ts";
 import type { Frame } from "../follow.ts";
+import { redactDeep } from "../output.ts";
+import { isNew, type Place } from "./places.ts";
 
 type Rec = Record<string, any>;
 interface Page { messages?: Rec[]; hasMore?: boolean; activeLeafId?: string | null }
@@ -26,10 +28,11 @@ export class Conversation {
   private askAgainAt = 0;
   private path: readonly Rec[] | undefined;
 
-  constructor(client: HeadlessClient, threadId: string, room: boolean) {
+  constructor(client: HeadlessClient, { threadId, room }: Pick<Place, "threadId" | "room">) {
     this.client = client;
     this.threadId = threadId;
     this.room = room;
+    if (isNew({ threadId })) this.state = "ready";
   }
 
   /** The messages of the branch that is open, oldest first; the same array until one changes. */
@@ -41,8 +44,9 @@ export class Conversation {
     return this.path;
   }
 
-  private page(query: string): Promise<Page> {
-    return this.client.json<Page>(`/api/threads/${encodeURIComponent(this.threadId)}/messages?limit=${PAGE}${query}`);
+  private async page(query: string): Promise<Page> {
+    const page = await this.client.json<Page>(`/api/threads/${encodeURIComponent(this.threadId)}/messages?limit=${PAGE}${query}`);
+    return { ...page, messages: redactDeep(page.messages ?? []) };
   }
 
   async load(): Promise<void> {
@@ -97,7 +101,7 @@ export class Conversation {
     }
     if (frame.kind === "thread") this.leaf = frame.activeLeafId;
     else {
-      const { message } = frame;
+      const message = redactDeep(frame.message);
       const at = this.messages.findLastIndex((known) => known.id === message.id);
       if (frame.kind === "message.patch") {
         if (at < 0) {

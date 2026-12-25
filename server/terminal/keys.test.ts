@@ -59,6 +59,12 @@ describe("what a person pressed", () => {
     expect(reader.feed("a").map(short)).toEqual(["'a'"]);
   });
 
+  it("never takes a word for the key of that name, nor a pasted line's end for a press of Enter", () => {
+    const names = (bytes: string) => new KeyReader().feed(bytes).map((input) => (input.kind === "key" ? `${input.alt ? "alt-" : ""}${input.name}` : input.kind));
+    expect([names("end"), names("up"), names("e")]).toEqual([["text"], ["text"], ["e"]]);
+    expect(names("one\r\rtwo\r")).toEqual(["text", "alt-enter", "alt-enter", "text", "enter"]);
+  });
+
   it("tells a press from a lump of input", () => {
     const alone = (bytes: string) => read(bytes).map((input) => (input as Key).alone ?? false);
     expect([alone("y"), alone("\u001b[121u"), alone("y\r"), alone("\u001b")]).toEqual([[true], [true], [false, false], [true]]);

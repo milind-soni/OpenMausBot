@@ -1,9 +1,12 @@
 import type { Key } from "./keys.ts";
-import { glyphs, glyphWidth } from "./text.ts";
+import { glyphs, glyphWidth, textWidth } from "./text.ts";
 
 export interface EditorRow { start: number; end: number }
 
 const MOST_UNDOS = 200;
+/** Private-use characters, which nobody types: one glyph each, so what they stand for is moved over and deleted whole. */
+const FIRST_HELD = 0x100000;
+const TAB = "    ";
 const wordsIn = new Intl.Segmenter(undefined, { granularity: "word" });
 
 /** Text a person types, and where in it the next letter goes. */
@@ -15,6 +18,7 @@ export class Editor {
   private goal: number | undefined;
   private undos: Array<{ text: string; at: number }> = [];
   private typing = false;
+  private readonly held = new Map<string, { whole: string; shown: string }>();
 
   get empty(): boolean {
     return this.text === "";
@@ -32,6 +36,39 @@ export class Editor {
     this.text = this.text.slice(0, this.at) + text + this.text.slice(this.at);
     this.at += text.length;
     this.typing = true;
+  }
+
+  /** Puts something in as one glyph that shows `shown`: a long paste, a file. */
+  hold(whole: string, shown: string): void {
+    const glyph = String.fromCodePoint(FIRST_HELD + this.held.size);
+    this.held.set(glyph, { whole, shown });
+    this.insert(glyph);
+  }
+
+  isHeld(glyph: string): boolean {
+    return this.held.has(glyph);
+  }
+
+  shown(glyph: string): string {
+    return glyph === "\t" ? TAB : this.held.get(glyph)?.shown ?? glyph;
+  }
+
+  /** The text in order, cut where something is held: that part is what is held, not what shows. */
+  get parts(): Array<{ text: string; held: boolean }> {
+    if (!this.held.size) return [{ text: this.text, held: false }];
+    const parts: Array<{ text: string; held: boolean }> = [];
+    for (const glyph of glyphs(this.text)) {
+      const held = this.held.get(glyph);
+      const last = parts.at(-1);
+      if (held) parts.push({ text: held.whole, held: true });
+      else if (last && !last.held) last.text += glyph;
+      else parts.push({ text: glyph, held: false });
+    }
+    return parts;
+  }
+
+  private width(glyph: string): number {
+    return glyph === "\t" || this.held.has(glyph) ? textWidth(this.shown(glyph)) : glyphWidth(glyph);
   }
 
   private remember(): void {
@@ -152,13 +189,13 @@ export class Editor {
       let used = 0;
       let space = -1;
       for (const glyph of glyphs(line)) {
-        const width = glyphWidth(glyph);
+        const width = this.width(glyph);
         if (used + width > columns && glyph !== " " && at > start) {
           const next = space > start ? space : at;
           rows.push({ start, end: next });
           start = next;
           space = -1;
-          used = glyphs(this.text.slice(start, at)).reduce((sum, one) => sum + glyphWidth(one), 0);
+          used = glyphs(this.text.slice(start, at)).reduce((sum, one) => sum + this.width(one), 0);
         }
         used += width;
         at += glyph.length;
@@ -176,7 +213,7 @@ export class Editor {
   }
 
   private columnIn(row: EditorRow, to = this.at): number {
-    return glyphs(this.text.slice(row.start, to)).reduce((sum, glyph) => sum + glyphWidth(glyph), 0);
+    return glyphs(this.text.slice(row.start, to)).reduce((sum, glyph) => sum + this.width(glyph), 0);
   }
 
   cursor(columns: number, rows = this.rows(columns)): { row: number; column: number } {
@@ -194,8 +231,8 @@ export class Editor {
     let at = to.start;
     let used = 0;
     for (const glyph of glyphs(this.text.slice(to.start, to.end))) {
-      if (used + glyphWidth(glyph) > goal) break;
-      used += glyphWidth(glyph);
+      if (used + this.width(glyph) > goal) break;
+      used += this.width(glyph);
       at += glyph.length;
     }
     // The end of a wrapped row is the beginning of the next.

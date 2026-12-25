@@ -39,11 +39,7 @@ describe("the chat a person sees", () => {
             Pricing pages
             Old trials       ●
        ▐••▌ Mochi
-       ▐••▌ Launch
-
-
-
-                                                               Today 10:00
+       ▐••▌ Launch                                             Today 10:00
 
                                                                                   Which one is cheapest?
 
@@ -51,7 +47,11 @@ describe("the chat a person sees", () => {
 
                                 ▐••▌ Acme, by a wide margin.
 
-                                Ctrl+K go to   Alt+↑↓ next chat   PgUp PgDn scroll   Ctrl+O show steps"
+
+                               ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+                                 Message Scout
+                               ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                / commands   Ctrl+K go to   Ctrl+T new   Ctrl+O show steps   F1 all keys"
     `);
   });
 

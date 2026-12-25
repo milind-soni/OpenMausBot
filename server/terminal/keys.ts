@@ -1,4 +1,5 @@
-/** One press. `name` is the key ("enter", "up", "a"); `text` is what it types, when it types something. */
+/** One press. `name` is the key ("enter", "up", "a"); `text` is what it types, when it types something. Letters that
+ * came together are one press named "text", so a word such as "end" is never the key of that name. */
 export interface Key {
   kind: "key";
   name: string;
@@ -80,6 +81,12 @@ function reply(said: string): Input | undefined {
   return { kind: "colour", of: which === "10" ? "ink" : "ground", rgb: (channel(red!) << 16) | (channel(green!) << 8) | channel(blue!) };
 }
 
+/** An Enter with text behind it in the same lump ends a pasted line, from a terminal that does not say what is pasted. */
+function pastedLines(inputs: readonly Input[]): void {
+  const lastText = inputs.findLastIndex((input) => input.kind === "key" && input.text !== undefined);
+  for (const input of inputs.slice(0, Math.max(0, lastText))) if (input.kind === "key" && input.name === "enter" && !input.shift && !input.ctrl) input.alt = true;
+}
+
 /** Reads a terminal's bytes as they come, in whatever pieces. A sequence it does not know is swallowed: nothing but a
  * key a person pressed or a paste may ever become text. */
 export class KeyReader {
@@ -101,6 +108,7 @@ export class KeyReader {
     }
     const [only] = inputs;
     if (inputs.length === 1 && only!.kind === "key") only!.alone = true;
+    else pastedLines(inputs);
     return inputs;
   }
 
@@ -137,7 +145,7 @@ export class KeyReader {
     const { rest } = this;
     if (rest[0] !== ESC) {
       const typed = TYPED.exec(rest)?.[0];
-      inputs.push(typed ? key(typed, { text: typed }) : control(rest[0]!));
+      inputs.push(typed ? key([...typed].length === 1 ? typed : "text", { text: typed }) : control(rest[0]!));
       return typed?.length ?? 1;
     }
     if (rest.length === 1) return 0;

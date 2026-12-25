@@ -1,11 +1,11 @@
 import { Editor } from "../../terminal/editor.ts";
 import { FACE_WIDTH } from "../../terminal/faces.ts";
 import type { Key } from "../../terminal/keys.ts";
-import { clip, fit, lineWidth, pad, restyle, span, type Line } from "../../terminal/style.ts";
+import { fit, lineWidth, span, type Line } from "../../terminal/style.ts";
 import type { Theme } from "../../terminal/theme.ts";
 import type { Workspace } from "../workspace.ts";
 import { ago } from "../view.ts";
-import { faceOf, panel } from "./draw.ts";
+import { around, choiceLine, faceOf, panel } from "./draw.ts";
 import { everywhere, sidebarRows, type LastOpen, type Listed, type Place } from "./places.ts";
 
 const MOST_ROWS = 10;
@@ -69,19 +69,17 @@ export class Switcher {
     const inside = width - 4;
     const rows = this.rows(now);
     const most = Math.max(1, Math.min(MOST_ROWS, height - 8));
-    const from = Math.max(0, Math.min(rows.length - most, this.at - Math.floor(most / 2)));
+    const from = around(rows.length, this.at, most);
     const shown = rows.slice(from, from + most);
     const names = Math.min(24, Math.max(0, ...shown.map((one) => lineWidth([span(one.kind === "chat" ? one.about : one.name)]))));
     const lead = "Go to ";
     const lines = shown.map((one, index): Line => {
-      const here = from + index === this.at;
       const chat = one.kind === "chat";
       const when = one.at ? ago(one.at, now) : "";
       const again = chat && index > 0 && shown[index - 1]!.place.owner === one.place.owner;
       const line: Line = [span(" "), ...(again ? [span(" ".repeat(FACE_WIDTH))] : faceOf(one, tick)), span(" "), ...fit([span(chat ? one.about : one.name, again ? theme.muted : theme.strong)], names), span("  "),
         ...fit([span(chat ? one.name : one.about, chat ? undefined : theme.muted)], Math.max(4, inside - names - 10 - when.length)), span("  "), span(when, theme.muted)];
-      const known = theme.selected.bg !== undefined;
-      return here ? known ? restyle(pad(clip(line, inside), inside), theme.selected) : [span("›", theme.accent), ...clip(line, inside).slice(1)] : clip(line, inside);
+      return choiceLine(line, from + index === this.at, inside, theme);
     });
     const field = this.typed.empty ? [span("a bot, a group chat or a conversation", theme.muted)] : [span(this.typed.text)];
     return {

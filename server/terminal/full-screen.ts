@@ -123,6 +123,12 @@ export class FullScreen {
     process.kill(0, "SIGTSTP");
   }
 
+  /** Something else wrote on the screen. */
+  repaint(): void {
+    this.painter.forget();
+    this.events.redraw();
+  }
+
   draw(frame: Frame): void {
     if (!this.isOpen) return;
     const bytes = this.painter.paint(frame, this.terminal.columns(), this.terminal.rows(), this.terminal.depth);

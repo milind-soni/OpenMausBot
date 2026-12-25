@@ -1,5 +1,5 @@
 import { face, sharedFace } from "../../terminal/faces.ts";
-import { clip, fit, lineWidth, pad, restyle, span, type Line, type Style } from "../../terminal/style.ts";
+import { clip, cut, fit, lineWidth, pad, restyle, span, type Line, type Style } from "../../terminal/style.ts";
 import { mix, type Theme } from "../../terminal/theme.ts";
 import { moodOf } from "../roster.ts";
 import type { Listed, SidebarRow } from "./places.ts";
@@ -13,7 +13,7 @@ export function ends(left: Line, right: Line, columns: number): Line {
   return taken ? [...fit(left, Math.max(0, columns - taken)), ...right] : clip(left, columns);
 }
 
-const statusMark = ({ state, unread }: Listed, theme: Theme): Line => {
+const statusMark = ({ state, unread }: Pick<Listed, "state" | "unread">, theme: Theme): Line => {
   if (state === "waiting on you") return [span("●", theme.warn)];
   if (state === "failed") return [span("✗", theme.bad)];
   if (unread) return [span("●", theme.accent)];
@@ -22,10 +22,12 @@ const statusMark = ({ state, unread }: Listed, theme: Theme): Line => {
 
 const CHAT_INDENT = 6;
 
-function sidebarLine(row: SidebarRow, columns: number, theme: Theme, tick: number): Line {
+function sidebarLine(row: SidebarRow, columns: number, { theme, tick, watching }: SidebarLook): Line {
   if (row.kind === "gap") return [];
   if (row.kind === "title") return clip([span(` ${row.title}`, theme.muted)], columns);
-  const { listed, here } = row;
+  const { here } = row;
+  // What the person is looking at is not news.
+  const listed = here === "yes" && watching ? { ...row.listed, unread: false } : row.listed;
   const chat = listed.kind === "chat";
   const known = theme.selected.bg !== undefined;
   const strong = here !== "no" || listed.unread || listed.state === "waiting on you";
@@ -37,16 +39,17 @@ function sidebarLine(row: SidebarRow, columns: number, theme: Theme, tick: numbe
   return here === "yes" && known ? restyle(line, theme.selected) : line;
 }
 
-export interface SidebarLook { columns: number; height: number; above: number; theme: Theme; tick: number; label: string }
+export interface SidebarLook { columns: number; height: number; above: number; theme: Theme; tick: number; label: string; watching: boolean }
 
 /** Every bot and room, on a ground of its own or behind a thin rule; a list too long for the window keeps the open one in it. */
-export function sidebarLines(rows: readonly SidebarRow[], { columns, height, above, theme, tick, label }: SidebarLook): Line[] {
+export function sidebarLines(rows: readonly SidebarRow[], look: SidebarLook): Line[] {
+  const { columns, height, above, theme, label } = look;
   const known = theme.block.bg !== undefined;
   const width = known ? columns : columns - 1;
   const room = height - above - 2;
   const at = Math.max(0, rows.findIndex((row) => row.kind === "listed" && row.here === "yes"));
-  const from = Math.max(0, Math.min(rows.length - room, at - Math.floor(room / 2)));
-  const lines: Line[] = [...Array.from({ length: above }, (): Line => []), clip([span(` ${label}`, theme.strong)], width), [], ...rows.slice(from, from + room).map((row) => sidebarLine(row, width, theme, tick))];
+  const from = around(rows.length, at, room);
+  const lines: Line[] = [...Array.from({ length: above }, (): Line => []), clip([span(` ${label}`, theme.strong)], width), [], ...rows.slice(from, from + room).map((row) => sidebarLine(row, width, look))];
   return Array.from({ length: height }, (_, index) => {
     const line = pad(lines[index] ?? [], width);
     return known ? restyle(line, theme.block) : [...line, span("│", theme.rule)];
@@ -63,6 +66,16 @@ export function panel(lines: readonly Line[], columns: number, theme: Theme): Li
   }
   const edge = (glyph: string): Line => [span(glyph.repeat(columns), { fg: bg })];
   return [edge("▄"), ...lines.map((line) => restyle([span("  "), ...fit(line, inside), span("  ")], theme.raised)), edge("▀")];
+}
+
+/** Where a list of `count` rows begins to show when only `most` fit, with the chosen one near the middle. */
+export const around = (count: number, at: number, most: number): number => Math.max(0, Math.min(count - most, at - Math.floor(most / 2)));
+
+/** One row of a list to choose from. Its first column is free for the mark of the chosen one. */
+export function choiceLine(line: Line, here: boolean, columns: number, theme: Theme): Line {
+  const shown = clip(line, columns);
+  if (!here) return shown;
+  return theme.selected.bg === undefined ? [span("›", theme.accent), ...cut(shown, 1)] : restyle(pad(shown, columns), theme.selected);
 }
 
 /** What keys do, as many as there is room for. */

@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+
+import { redactSecretsInText } from "../../../shared/redact.ts";
 import { botColour } from "../../terminal/faces.ts";
 import { botState, roster, type BotState } from "../roster.ts";
 import type { Workspace } from "../workspace.ts";
@@ -6,6 +9,10 @@ type Rec = Record<string, any>;
 
 /** One conversation of a bot or a room. */
 export interface Place { owner: string; room: boolean; threadId: string }
+
+/** A conversation that begins with the first line sent in it: until then it is only here. */
+export const newIn = ({ owner, room }: Pick<Place, "owner" | "room">): Place => ({ owner, room, threadId: `new:${randomUUID()}` });
+export const isNew = (place: Pick<Place, "threadId">): boolean => place.threadId.startsWith("new:");
 
 /** A bot, a room or one of its conversations, as a list names it. */
 export interface Listed {
@@ -24,10 +31,12 @@ export interface Listed {
 
 export type SidebarRow = { kind: "title"; title: string } | { kind: "gap" } | { kind: "listed"; listed: Listed; here: "yes" | "within" | "no" };
 
+export const NEW_TITLE = "New conversation";
 /** Under the open bot, before the ones that need the person. */
 const MOST_CHATS = 6;
 const MOST_FACES = 3;
 
+const shown = (words: unknown): string => redactSecretsInText(String(words ?? ""));
 const writtenAt = (task: Rec): number => Number(task.lastThreadOrderAt ?? task.updatedAt ?? task.createdAt) || 0;
 const needsPerson = (task: Rec): boolean => task.activity === "waiting-on-you" || Boolean(task.unread) || Boolean(task.busy ?? task.working);
 
@@ -60,14 +69,14 @@ export type LastOpen = ReadonlyMap<string, string>;
 export function listed(work: Workspace, owner: Rec, room: boolean, last?: LastOpen): Listed {
   const chats = chatsOf(owner, undefined, 0);
   const left = last?.get(owner.id);
-  return { kind: room ? "room" : "bot", place: placeOf(owner, room, left && owner.tasks?.some((task: Rec) => task.threadId === left) ? left : undefined), name: String(owner.name), colours: coloursOf(work, owner, room), state: stateOf(work, owner, room),
+  return { kind: room ? "room" : "bot", place: placeOf(owner, room, left && owner.tasks?.some((task: Rec) => task.threadId === left) ? left : undefined), name: shown(owner.name), colours: coloursOf(work, owner, room), state: stateOf(work, owner, room),
     unread: Boolean(owner.unread) || chats.some((task) => task.unread), at: Math.max(0, ...chats.map(writtenAt)),
-    about: room ? (owner.memberIds ?? []).map((id: string) => work.bot(id)?.name).filter(Boolean).join(", ") : String(owner.title ?? "") };
+    about: shown(room ? (owner.memberIds ?? []).map((id: string) => work.bot(id)?.name).filter(Boolean).join(", ") : owner.title) };
 }
 
 export const listedChat = (work: Workspace, owner: Rec, room: boolean, task: Rec): Listed => ({
-  kind: "chat", place: placeOf(owner, room, task.threadId), name: String(task.title || "Untitled"), colours: coloursOf(work, owner, room),
-  state: stateOf(work, owner, room, task), unread: Boolean(task.unread), at: writtenAt(task), about: String(owner.name),
+  kind: "chat", place: placeOf(owner, room, task.threadId), name: shown(task.title || "Untitled"), colours: coloursOf(work, owner, room),
+  state: stateOf(work, owner, room, task), unread: Boolean(task.unread), at: writtenAt(task), about: shown(owner.name),
 });
 
 /** The bots and rooms in the app's order; the open one shows its conversations when it has more than one. */
@@ -77,7 +86,7 @@ export function sidebarRows(work: Workspace, open: Place | undefined, now: numbe
     if (rows.length) rows.push({ kind: "gap" });
     if (group.title) rows.push({ kind: "title", title: group.title });
     for (const { owner, room } of [...group.bots.map((owner) => ({ owner, room: false })), ...group.rooms.map((owner) => ({ owner, room: true }))]) {
-      const chats = open?.owner === owner.id ? chatsOf(owner, open!.threadId, now, MOST_CHATS) : [];
+      const chats = open?.owner !== owner.id ? [] : [...(isNew(open!) ? [{ threadId: open!.threadId, title: NEW_TITLE }] : []), ...chatsOf(owner, open!.threadId, now, MOST_CHATS)];
       const within = chats.length > 1;
       rows.push({ kind: "listed", listed: listed(work, owner, room, last), here: open?.owner !== owner.id ? "no" : within ? "within" : "yes" });
       if (within) for (const task of chats) rows.push({ kind: "listed", listed: listedChat(work, owner, room, task), here: task.threadId === open!.threadId ? "yes" : "no" });

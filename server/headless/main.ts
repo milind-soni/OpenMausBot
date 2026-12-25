@@ -156,7 +156,7 @@ openmausbot computers sleep BOT            put it to sleep; it wakes when the bo
   Then use it: --url URL --token-file FILE (or OPENMAUSBOT_URL and OPENMAUSBOT_TOKEN).`,
   chat: `openmausbot chat [BOT] [--thread ID]
   Your bots, group chats and conversations in this terminal, live. Without BOT it opens where someone wrote last.
-  Ctrl+K goes to any bot or conversation, Alt+↑ and Alt+↓ to the ones next to it. The wheel and PgUp scroll.
+  Enter sends. / lists the commands and @ your bots, Ctrl+K goes to any conversation, and F1 shows every key.
   Ctrl+C twice leaves; the bots keep working.`,
   mcp: "openmausbot mcp\n  Serve the OpenMausBot MCP tools on stdin and stdout, for an agent (docs/mcp-server.md).",
   completion: `openmausbot completion [zsh|bash|fish|powershell]
@@ -245,15 +245,16 @@ async function execute(argv: readonly string[], options: HeadlessOptions, io: He
   const saved = botShell || options.requireExplicitForMutations ? null : new SavedServers({ env, ...(options.platform ? { platform: options.platform } : {}), ...(options.security ? { security: options.security } : {}) });
   let client: HeadlessClient | undefined;
   let opening: Promise<HeadlessClient> | undefined;
+  const open = (): Promise<HeadlessClient> => openClient(parsed.flags, { env, ...(options.callTool ? { callTool: options.callTool } : {}),
+    ...(options.request ? { request: options.request } : {}), requireExplicitForMutations: options.requireExplicitForMutations === true,
+    ...(saved ? { saved } : {}) },
+  MUTATING_VERBS.has(parsed.verb)).then((opened) => (client = opened), (error) => {
+    opening = undefined;
+    throw error;
+  });
   const ctx: VerbContext = {
     verb: parsed.verb, flags: parsed.flags, positionals: parsed.positionals, env, io, output,
-    client: () => (opening ??= openClient(parsed.flags, { env, ...(options.callTool ? { callTool: options.callTool } : {}),
-      ...(options.request ? { request: options.request } : {}), requireExplicitForMutations: options.requireExplicitForMutations === true,
-      ...(saved ? { saved } : {}) },
-    MUTATING_VERBS.has(parsed.verb)).then((opened) => (client = opened), (error) => {
-      opening = undefined;
-      throw error;
-    })),
+    client: (again = false) => (opening = (!again && opening) || open()),
     signal: options.signal ?? new AbortController().signal,
     defaultWaitMs: options.defaultWaitMs ?? 30 * 60_000,
     botShell, saved,

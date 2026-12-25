@@ -1,16 +1,21 @@
 import { redactSecretsInText } from "../../../shared/redact.ts";
+import { copyText } from "../../terminal/clipboard.ts";
 import { FullScreen } from "../../terminal/full-screen.ts";
 import { EXIT, HeadlessError, usageError } from "../args.ts";
 import { BOT_SHELL_HINT } from "../bot-shell.ts";
+import type { HeadlessClient } from "../client.ts";
 import { resolveTarget, type VerbContext, type VerbOutcome } from "../context.ts";
 import { FACE_MS } from "../job-watch.ts";
+import { desktopApp, loginVerb } from "../login.ts";
 import { startOfId } from "../view.ts";
 import { Workspace } from "../workspace.ts";
 import { Chat } from "./chat.ts";
-import { whereToBegin, type Place } from "./places.ts";
+import { isNew, whereToBegin, type Place } from "./places.ts";
 
 /** How soon after the last one a screen may be drawn for something the server said; a key draws at once. */
 const DRAW_MS = 33;
+/** Leaving waits this long at most for the server to hear what was seen. */
+const GOODBYE_MS = 400;
 
 async function whereAsked(ctx: VerbContext, work: Workspace): Promise<Place | undefined> {
   const { bot, channel, thread } = ctx.flags;
@@ -24,15 +29,43 @@ async function whereAsked(ctx: VerbContext, work: Workspace): Promise<Place | un
   return { owner: owner.id, room, threadId };
 }
 
+type Read = { client: HeadlessClient; work: Workspace; environment: Record<string, any>; since: string | undefined };
+
+async function read(client: HeadlessClient): Promise<Read> {
+  const work = new Workspace(client);
+  const [environment, since] = await Promise.all([client.json<Record<string, any>>("/.well-known/openmausbot/environment").catch(() => ({} as Record<string, any>)), work.read()]);
+  return { client, work, environment, since };
+}
+
+/** Signs this terminal in first where nothing could be read, or nothing written: the desktop app takes no change from a program that is not signed in. */
+async function readSignedIn(ctx: VerbContext): Promise<Read> {
+  const { saved } = ctx;
+  const client = await ctx.client();
+  const { baseUrl, identity } = client;
+  if (!saved || identity.kind === "token") return read(client);
+  const signIn = async () => {
+    const { current } = saved.list();
+    await loginVerb({ ...ctx, positionals: [baseUrl], flags: identity.kind === "saved" ? { name: identity.name } : {} });
+    if (current) saved.use(current);
+    ctx.output.working("Opening MausBot…");
+    return read(await ctx.client(true));
+  };
+  try {
+    const found = await read(client);
+    return identity.kind === "none" && desktopApp(found.environment) ? await signIn() : found;
+  } catch (error) {
+    if ((error as { status?: unknown }).status === 401) return signIn();
+    throw error;
+  }
+}
+
 export async function chatVerb(ctx: VerbContext): Promise<VerbOutcome> {
   if (ctx.botShell) throw new HeadlessError("chat is for a person: inside a bot's shell the openmausbot command acts as that bot", EXIT.notAllowed, BOT_SHELL_HINT);
   const terminal = ctx.output.json ? undefined : ctx.io.screen?.out;
   const { keyboard } = ctx.io;
   if (!terminal || !keyboard) throw usageError("chat needs a terminal to draw in", 'in a script, openmausbot run BOT "what to do" sends a message and waits for the answer');
   ctx.output.working("Opening MausBot…");
-  const client = await ctx.client();
-  const work = new Workspace(client);
-  const [environment, since] = await Promise.all([client.json<Record<string, any>>("/.well-known/openmausbot/environment").catch(() => ({} as Record<string, any>)), work.read()]);
+  const { client, work, environment, since } = await readSignedIn(ctx);
   const place = await whereAsked(ctx, work);
 
   const ended = new AbortController();
@@ -46,7 +79,8 @@ export async function chatVerb(ctx: VerbContext): Promise<VerbOutcome> {
     full.title(chat.title);
   };
   const soon = (afterMs = DRAW_MS) => { timer ??= setTimeout(draw, Math.max(0, afterMs - (Date.now() - drawnAt))); };
-  const chat = new Chat({ client, work, label: redactSecretsInText(String(environment.label ?? "MausBot")), changed: soon, leave: () => ended.abort(), suspend: () => full.suspend() });
+  const chat = new Chat({ client, work, label: redactSecretsInText(String(environment.label ?? "MausBot")), changed: soon, leave: () => ended.abort(), suspend: () => full.suspend(), repaint: () => full.repaint(),
+    copy: (text) => copyText(text, terminal) });
   const full = new FullScreen(terminal, keyboard, {
     input: (input) => {
       chat.input(input);
@@ -66,9 +100,9 @@ export async function chatVerb(ctx: VerbContext): Promise<VerbOutcome> {
   } finally {
     clearInterval(moving);
     clearTimeout(timer);
-    chat.close();
     full.close();
+    await Promise.race([chat.close(), new Promise((resolve) => { setTimeout(resolve, GOODBYE_MS).unref(); })]);
   }
-  const { threadId } = chat.place ?? {};
+  const threadId = chat.place && !isNew(chat.place) ? chat.place.threadId : undefined;
   return { result: { ok: true, threadId: threadId ?? null }, exitCode: EXIT.done, human: threadId ? [`openmausbot chat --thread ${startOfId(threadId)} opens this conversation again.`] : [] };
 }
