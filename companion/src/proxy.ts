@@ -4,7 +4,8 @@
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 
-import { dropStalledDevice, endInPieces, PRIVATE_RESPONSE_HEADERS, privateHeaders, STALLED_DEVICE_MS, streamScrubbedJson } from "./device-reply.ts";
+import { answerDeadline } from "./answer-deadline.ts";
+import { dropStalledDevice, endInPieces, PRIVATE_RESPONSE_HEADERS, privateHeaders, STALLED_DEVICE_MS, streamScrubbedJson, toDevice } from "./device-reply.ts";
 import { bearerToken, type PairingRefusal } from "./devices.ts";
 import type { E2EDescriptor } from "./e2e/descriptor.ts";
 import { e2eContextOf } from "./e2e/origin.ts";
@@ -507,7 +508,7 @@ export function createProxyHandler(options: ProxyOptions) {
         headers,
       },
       (harness) => {
-        clearTimeout(headersDeadline);
+        deadline.clear();
         // A grant revoked while the native browser opens must not expose frames.
         const refusal = browserRefusal();
         if (refusal) {
@@ -647,9 +648,8 @@ export function createProxyHandler(options: ProxyOptions) {
             }
             if (!rewritten) return;
             // Backpressure, or a slow phone buffers unbounded in this process.
-            if (!res.write(rewritten)) harness.pause();
+            toDevice(res, rewritten, harness);
           });
-          res.on("drain", () => harness.resume());
           harness.on("end", () => {
             release();
             res.end();
@@ -764,17 +764,10 @@ export function createProxyHandler(options: ProxyOptions) {
     });
     req.on("error", () => upstream.destroy());
 
-    // `http.request` has no deadline of its own for the headers phase.
-    let timedOut = false;
-    const headersTimeoutMs = proxyHeadersTimeoutMs(req.url ?? "", options.headersTimeoutMs);
-    const headersDeadline = setTimeout(() => {
-      timedOut = true;
-      upstream.destroy(new Error("the harness sent no response headers"));
-    }, headersTimeoutMs);
-    headersDeadline.unref?.();
+    const deadline = answerDeadline(upstream, proxyHeadersTimeoutMs(req.url ?? "", options.headersTimeoutMs), req);
 
     upstream.on("error", () => {
-      clearTimeout(headersDeadline);
+      deadline.clear();
       // Headers already sent: writeHead would throw ERR_HTTP_HEADERS_SENT out
       // of an event handler and take the sidecar down, so drop the socket.
       if (res.headersSent || res.writableEnded) {
@@ -783,8 +776,8 @@ export function createProxyHandler(options: ProxyOptions) {
       }
       sendJson(
         res,
-        timedOut ? 504 : 502,
-        timedOut
+        deadline.timedOut() ? 504 : 502,
+        deadline.timedOut()
           ? { error: "OpenMausBot did not respond" }
           : { error: "OpenMausBot is not running on this computer" },
       );
@@ -798,8 +791,7 @@ export function createProxyHandler(options: ProxyOptions) {
           if (!res.headersSent) sendJson(res, 401, { error: "pairing_ended" });
           return;
         }
-        if (timedOut || upstream.destroyed) return;
-        headersDeadline.refresh();
+        if (upstream.destroyed) return;
         upstream.end();
       });
       req.pipe(upstream, { end: false });

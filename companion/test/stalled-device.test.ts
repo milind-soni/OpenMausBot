@@ -133,6 +133,31 @@ describe("a phone that is only slow or quiet", () => {
     expect(Date.now() - started).toBeGreaterThan(STALL_MS);
   }, 60_000);
 
+  it("gets every event of a stream with long texts outside ASCII", async () => {
+    const port = await proxy({});
+    const count = 150;
+    // Long enough in bytes for the response to ask for a wait, too short in characters for its socket to end one.
+    respond = async (res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (let id = 0; id < count && !res.destroyed; id++) {
+        res.write(`id: ${id}\ndata: ${JSON.stringify({ kind: "bot", text: "é".repeat(35_000 + (id % 4) * 10_000) })}\n\n`);
+        if (res.writableLength > 512 * 1024) await new Promise((resolve) => setTimeout(resolve, 3));
+      }
+      res.end();
+    };
+    const reply = await ask(port, "/api/events");
+    reply.setEncoding("utf8");
+    let seen = "";
+    reply.on("data", (chunk: string) => {
+      seen += chunk;
+      reply.pause();
+      setTimeout(() => reply.resume(), 2);
+    });
+    reply.resume();
+    await waitFor(() => reply.complete, 30_000);
+    expect([...seen.matchAll(/^id: (\d+)$/gm)].map((match) => Number(match[1]))).toEqual(Array.from({ length: count }, (_, id) => id));
+  }, 40_000);
+
   it("keeps a recording it paused in the middle of", async () => {
     const port = await proxy({ stalledDeviceMs: 200 });
     const recording = Buffer.alloc(24 * MiB, 7);

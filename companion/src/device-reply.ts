@@ -24,9 +24,10 @@ export const privateHeaders = (headers: IncomingMessage["headers"] = {}): Incomi
 });
 
 /** Writes to a device and holds `source` back until that write has reached the socket. Paced by the write's own
- * callback, not the response's 'drain': on Node 24 on Linux a chunked response that wrote a large piece can finish
- * flushing with `writableNeedDrain` still set and never emit 'drain', which left the reply stalled for good. */
-function toDevice(res: ServerResponse, data: string | Buffer, source: Readable): void {
+ * callback, not the response's 'drain', which may never come for text on a chunked response: Node 24 counts the
+ * response's side of it in bytes and the socket's in characters, so with enough of them outside ASCII `write` asks for a
+ * wait that the socket never ends. Bytes are counted alike on both sides, so a plain `pipe` is safe. */
+export function toDevice(res: ServerResponse, data: string | Buffer, source: Readable): void {
   let held = false;
   held = !res.write(data, () => {
     if (held) source.resume();
@@ -49,6 +50,12 @@ function sendHeld(out: Writable, held: Buffer[], prepare: (chunk: Buffer) => str
   }
 }
 
+/** The harness's reply can end while what came before is still on its way to the device. */
+function onEnd(harness: IncomingMessage, end: () => void): void {
+  if (harness.readableEnded) end();
+  else harness.on("end", end);
+}
+
 /** A JSON reply past the whole-body ceiling, scrubbed as it streams. Bytes that were never JSON go on verbatim, as a
  * small body's do; a body that stops being JSON after its start is out can only be cut off. What was held until the
  * ceiling goes out piece by piece: rewritten whole, it would stay in this process several times over until the device
@@ -68,7 +75,7 @@ export function streamScrubbedJson(harness: IncomingMessage, res: ServerResponse
     res.writeHead(status, privateHeaders(harness.headers));
     sendHeld(res, held, (chunk) => chunk, () => {
       harness.on("data", (chunk: Buffer) => toDevice(res, chunk, harness));
-      harness.on("end", () => res.end());
+      onEnd(harness, () => res.end());
       harness.resume();
     });
     return;
@@ -124,7 +131,7 @@ export function streamScrubbedJson(harness: IncomingMessage, res: ServerResponse
       const text = scrubbed(chunk);
       if (text) send(text);
     });
-    harness.on("end", () => {
+    onEnd(harness, () => {
       let rest: string;
       try {
         rest = scrubber.write(decoder.end()) + scrubber.end();
@@ -141,8 +148,9 @@ export function streamScrubbedJson(harness: IncomingMessage, res: ServerResponse
   else rest();
 }
 
-/** Large enough that a whole body takes few writes, small enough that each one finishing shows the device is reading. */
-const SEND_PIECE_BYTES = 1024 * 1024;
+/** Small, because a write counts as progress for `dropStalledDevice` only once the whole piece is out on Windows: a slow
+ * phone has to manage one in the time a stalled one is given. */
+const SEND_PIECE_BYTES = 64 * 1024;
 
 /** Ends `res` with `text`, in pieces, each written once the one before it has reached the socket. */
 export function endInPieces(res: ServerResponse, text: string): void {
