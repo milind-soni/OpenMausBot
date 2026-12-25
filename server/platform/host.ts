@@ -123,6 +123,19 @@ export function createPlatformHost(deps: PlatformDeps) {
     });
   }
 
+  /** Keys, sessions and new work stop; the journal and the tenant's place stay, and the same keys work after `resume`. */
+  function pause(bot: string, paused: boolean, tenant?: string) {
+    const existing = manager.platform(bot) ?? refuse(409, "not_installed");
+    if (existing.tenant !== tenant) refuse(409, "tenant_mismatch");
+    if (!journal().exists(bot, existing.id)) refuse(409, "missing_journal");
+    if (existing.held || journal().protection(existing.id)?.held === 1) refuse(409, "recovery_required");
+    if ((existing.paused === true) !== paused) {
+      manager.pausePlatform(bot, paused);
+      if (paused) invalidate(existing.id);
+    }
+    return { id: existing.id, tenant, paused };
+  }
+
   function configure(bot: string, action: "enable" | "rotate" | "disable" | "recover", actor?: string, tenant?: string) {
     const existing = manager.platform(bot);
     // The Bot API switched off and on again, or a bot-api.json older than the journal: only the journal still holds the
@@ -180,6 +193,8 @@ export function createPlatformHost(deps: PlatformDeps) {
         if (header(req, "x-omb-tenant") !== tenant) refuse(403, "tenant_mismatch");
         if (monitor && (req.method !== "GET" || path !== "/health")) refuse(403, "forbidden");
         if ((worker && !workerRoute) || (tenant && workerRoute && !worker)) refuse(403, "forbidden");
+        // A step claimed before the pause may still report its outcome, or it would stay unresolved at the destination.
+        if (manager.platform(bot)?.paused && !monitor && !(worker && path.endsWith("/finish"))) refuse(403, "paused");
         if (!deps.available(bot)) refuse(403, "unavailable");
       }
       check();
@@ -352,6 +367,7 @@ export function createPlatformHost(deps: PlatformDeps) {
         permit(chat ? "chat" : undefined);
         const relay = path === "/delegations" ? delegation.parse(body) : undefined;
         const agent = relay ? receiver(relay.target) ?? refuse(403, "peer_unavailable") : bot;
+        if (agent !== bot && manager.platform(agent)?.paused) refuse(403, "peer_unavailable");
         const source = relay && get(relay.sourceRunId);
         const input = source && relay ? { subject: source.run.subject, resource: source.run.resource, message: relay.instruction, parentId: undefined }
           : chat ? (scope ? { ...scope, ...sessionMessage.parse(body) } : messageSchema.parse(body)) : proposalSchema.parse(body);
@@ -434,7 +450,7 @@ export function createPlatformHost(deps: PlatformDeps) {
     return true;
   };
   return {
-    door, configure,
+    door, configure, pause,
     /** A deleted bot's installation goes with it, held or not; a server without a journal opens none for it. */
     forget(bot: string) {
       if (!closed && (storage || existsSync(join(deps.home, "platform-v1", "runs.db")))) journal().remove(bot);

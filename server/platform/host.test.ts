@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { createPlatformClient, createSessionClient, MausBotError, type Permission, type Run } from "../../packages/mausbot-sdk/src/index.ts";
+import { createMonitorClient, createPlatformClient, createSessionClient, MausBotError, type Permission, type Run } from "../../packages/mausbot-sdk/src/index.ts";
 import { createWorkflowWorker, mcpAction, type Handler, type StepContext } from "../../packages/mausbot-sdk/src/index.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -851,4 +851,50 @@ it("rejects corrupted and wrong-key snapshots, foreign installations, and any ex
   await expect(readPlatformBackup(store.key, store.archive, target.dir)).rejects.toThrow();
   expect(existsSync(join(target.dir, "platform-v1", "runs.db"))).toBe(false);
   expect((await f.client.list()).runs).toEqual([]);
+});
+
+it("pauses a tenant with its keys, history and place kept, and lets a step already running report its result", async () => {
+  const f = await fixture("north");
+  const { client, worker, host } = f;
+  const { user } = await f.session();
+  const monitor = createMonitorClient({ endpoint: f.endpoint, token: f.installed.monitorKey!, tenant: "north" });
+  const running = await client.propose(f.proposal, key("running"));
+  await user.decide(running.id, "approve", "rev3");
+  await worker.claim(running.id, "rev3", key("worker1"));
+  const waiting = await client.propose(f.proposal, key("waiting"));
+
+  expect(host.pause("bot", true, "north")).toEqual({ id: f.installed.id, tenant: "north", paused: true });
+  expect(host.pause("bot", true, "north").paused).toBe(true);
+  await expect(client.list()).rejects.toMatchObject({ status: 403, code: "paused" });
+  await expect(client.send({ ...scope, message: "hello" }, key("chat"))).rejects.toMatchObject({ code: "paused" });
+  await expect(client.createSession({ ...scope, permissions: ["read"] })).rejects.toMatchObject({ code: "paused" });
+  await expect(worker.work()).rejects.toMatchObject({ code: "paused" });
+  await expect(worker.claim(waiting.id, "rev3", key("worker2"))).rejects.toMatchObject({ code: "paused" });
+  await expect(user.get(waiting.id)).rejects.toMatchObject({ status: 401 });
+  expect((await monitor.health()).total).toBe(2);
+  expect(await worker.finish(running.id, "completed", "note-1", key("worker1"))).toMatchObject({ status: "completed", receipt: "note-1" });
+  expect(host.tenants().size).toBe(1);
+  expect(f.dispatch).not.toHaveBeenCalled();
+
+  f.restart();
+  await expect(client.list()).rejects.toMatchObject({ code: "paused" });
+  expect(f.host.pause("bot", false, "north").paused).toBe(false);
+  expect((await client.list()).runs.map(run => run.id).sort()).toEqual([running.id, waiting.id].sort());
+  await expect(user.get(waiting.id)).rejects.toMatchObject({ status: 401 });
+});
+
+it("keeps a paused tenant paused through new keys, and refuses to pause what it cannot", async () => {
+  const f = await fixture("north");
+  expect(() => f.host.pause("other", true, "north")).toThrow("not_installed");
+  expect(() => f.host.pause("bot", true, "south")).toThrow("tenant_mismatch");
+  f.host.pause("bot", true, "north");
+  const rotated = f.host.configure("bot", "rotate", "admin", "north");
+  const client = createPlatformClient({ endpoint: f.endpoint, token: rotated.key!, tenant: "north" });
+  await expect(client.list()).rejects.toMatchObject({ code: "paused" });
+  f.manager.revokeMintedBy("admin");
+  expect(() => f.host.pause("bot", false, "north")).toThrow("recovery_required");
+  f.host.configure("bot", "recover", "admin", "north");
+  f.host.pause("bot", false, "north");
+  f.restart(true);
+  expect(() => f.host.pause("bot", true, "north")).toThrow("missing_journal");
 });

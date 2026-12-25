@@ -35,6 +35,8 @@ const recordSchema = z.object({
     mintedBy: z.string().optional(),
     /** Credentials revoked without an explicit disable: the journal is kept and only `recover` reopens it. */
     held: z.literal(true).optional(),
+    /** Switched off by an admin with its credentials and journal kept: they work again when it is switched on. */
+    paused: z.literal(true).optional(),
   }).optional(),
   /** Whose key it is, on a Team Cloud: it goes when they leave. */
   mintedBy: z.string().optional(),
@@ -284,7 +286,8 @@ export class BotApiManager {
     // A pre-existing Bot API key must never regain access when the tenant installation ends.
     if (tenant && key) record.keyHash = hashBotApiKey(newKey());
     record.platform = key ? { id: previous?.id ?? adopt ?? randomUUID(), keyHash: hashBotApiKey(key), mintedBy, tenant,
-      workerHash: workerKey && hashBotApiKey(workerKey), monitorHash: monitorKey && hashBotApiKey(monitorKey) } : undefined;
+      workerHash: workerKey && hashBotApiKey(workerKey), monitorHash: monitorKey && hashBotApiKey(monitorKey),
+      ...(previous?.paused ? { paused: true as const } : {}) } : undefined;
     let saved = false;
     try {
       this.save();
@@ -298,6 +301,20 @@ export class BotApiManager {
       throw error;
     }
     return { id: record.platform?.id, key, workerKey, monitorKey, tenant };
+  }
+
+  /** False when the bot has no installation. */
+  pausePlatform(botId: string, paused: boolean): boolean {
+    const platform = this.platform(botId);
+    if (!platform) return false;
+    this.assertWritable();
+    const before = platform.paused;
+    if (paused) platform.paused = true; else delete platform.paused;
+    try { this.save(); } catch (error) {
+      if (before) platform.paused = before; else delete platform.paused;
+      throw error;
+    }
+    return true;
   }
 
   /** Constant-time: a wrong key costs the same as a right one, whatever it shares with it. */
