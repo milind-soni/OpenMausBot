@@ -653,8 +653,8 @@ jobs:
     if: contains(needs.static.outputs.jobs, '"ui-smoke"')
     # Advisory, outside the required `test` matrix: the renderer recipe in
     # docs/verification/chat-ui.md run by a machine. It downloads the pinned
-    # agent-browser release (digest verified) and its Chrome, drives the real
-    # <App/> against the isolated fake-engine fixture, and keeps the screenshot.
+    # agent-browser release (digest verified) and its Chrome, bundles the real
+    # <App/> once, drives it against the isolated fake-engine fixture, and keeps the screenshot.
     name: renderer smoke (control-omb ui, Ubuntu 24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -674,9 +674,14 @@ jobs:
         # This is Chrome's own documented fix for 23.10+; a developer machine
         # needs nothing, and the sandbox itself stays on.
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Get Chrome and bundle the app's page
+        run: node --experimental-strip-types scripts/testing/prepare-ui-tests.ts "$RUNNER_TEMP/previews"
       - name: Drive the real renderer through control-omb ui
         env:
           OMB_UI_E2E: "1"
+          # Each test opens the page in a new Chrome. A dev server would send it every module of the app each time.
+          OMB_PREVIEW_BUNDLE: ${{ runner.temp }}/previews
+          OMB_VITEST_WORKERS: "2"
           OMB_UI_EVIDENCE_DIR: .omb-scratch/verify-evidence
         run: pnpm exec vitest run scripts/testing/control-omb-ui.e2e.test.ts scripts/testing/bot-tools-ui.e2e.test.ts scripts/testing/thinking-timer-ui.e2e.test.ts scripts/testing/team-share-ui.e2e.test.ts scripts/testing/org-library-ui.e2e.test.ts scripts/testing/browser-evidence.e2e.test.ts scripts/testing/browser-fill.e2e.test.ts scripts/testing/browser-input.e2e.test.ts scripts/testing/rich-table-composer-ui.e2e.test.ts scripts/testing/computer-panel-focus-ui.e2e.test.ts scripts/testing/mobile-code-blocks-ui.e2e.test.ts scripts/testing/inline-page-height-ui.e2e.test.ts scripts/testing/room-pages-ui.e2e.test.ts scripts/testing/room-feed-ui.e2e.test.ts
       - name: Upload the renderer screenshot
