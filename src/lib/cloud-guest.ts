@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { readSessionState, type SessionState } from "./session";
-import { forgetSharedSession, onSharedSessionForgotten, SESSION_REUSE_MS, sharedSessionRead, type SessionForgotten } from "./session-reuse";
+import { forgetSharedSession, onSharedSessionForgotten, SESSION_REUSE_MS, sharedSessionAnsweredAt, sharedSessionRead, type SessionForgotten } from "./session-reuse";
 
 let session: Promise<SessionState | null> | null = null;
 const read = (fresh = false) => {
@@ -63,7 +63,7 @@ const reactorListeners = new Set<() => void>();
 
 /** A read that never reached the server says nothing about who this person is: keep what was known. */
 function applyReactor(state: SessionState | null): void {
-  reactorKnownAt = state?.kind === "session" || state?.kind === "loopback" ? Date.now() : null;
+  reactorKnownAt = sharedSessionAnsweredAt();
   if (!state || state.kind === "unreachable") return;
   const next = reactorOf(state) ?? "user", nextSpeaker = speakerOf(state);
   if (next === reactor && nextSpeaker === speaker) return;

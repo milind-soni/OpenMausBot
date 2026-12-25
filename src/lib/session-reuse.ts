@@ -27,6 +27,11 @@ export function forgetSharedSession(why: SessionForgotten = "changed"): void {
   for (const listener of forgottenListeners) listener(why);
 }
 
+/** When the server gave the answer that is kept now, or null when none is. */
+export function sharedSessionAnsweredAt(): number | null {
+  return kept?.at ?? null;
+}
+
 function watchDesktopAccount(): void {
   if (watching || typeof window === "undefined") return;
   watching = true;

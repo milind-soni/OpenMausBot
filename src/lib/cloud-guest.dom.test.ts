@@ -80,6 +80,15 @@ describe("how often the page asks who is signed in", () => {
     expect(shown()).toBe("p_new/p_new");
   });
 
+  it("again once the server's answer is old, though a row reused it since", async () => {
+    await elapse(SESSION_REUSE_MS);
+    await readSharedSessionState();
+    await elapse(SESSION_REUSE_MS - 100);
+    expect(await readsDuring(() => show(2))).toBe(0);
+    await elapse(200);
+    expect(await readsDuring(() => show(3))).toBe(1);
+  });
+
   it("when a listener comes back after a change nobody heard", async () => {
     await show(0);
     signedInAs("p_ben");
