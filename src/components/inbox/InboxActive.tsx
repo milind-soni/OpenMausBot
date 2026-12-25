@@ -11,7 +11,9 @@ import { type AppState } from "@/state/store";
 import { sameJson } from "@/state/same-json";
 import { useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
-import { AttentionThreadRows, crossBotAttentionThreads, type AttentionThread, type BotFace, type OpenThread } from "../SidebarBotActivity";
+import { AttentionThreadRows, crossBotAttentionThreads, roomThreadActivity, type AttentionThread, type BotFace, type OpenThread } from "../SidebarBotActivity";
+import { groupDisplayName } from "@/lib/group-name";
+import { threadRowCloser } from "@/lib/room-thread-close";
 import { NeedsYouLine } from "../TeamOwner";
 import { setAttentionPinned, useAttentionPinned } from "./attention-pinned";
 import { closeInbox } from "@/state/inbox";
@@ -27,12 +29,38 @@ export function inboxAttentionEntries(state: Pick<AppState, "bots" | "pendingQue
   const rows = view?.rows ?? [];
   const asked = new Set(rows.filter((row) => row.tab === "needs-you").map((row) => row.origin?.threadId));
   const read = readNewsThreads(view);
+  const unreadNews = unreadNewsThreads(view);
   const atWork = (task: { busy?: boolean; activity?: string; queued?: boolean }) => task.busy === true || task.activity === "working" || task.queued === true;
-  // A conversation counts as read once the person opened it, or read the news line that stands for it.
+  // A conversation counts as read once the person opened it, or read the news line that stands for it; a line still
+  // unread keeps the conversation here even when the chat's own flag says otherwise.
   const inProgress = (task: AttentionThread["task"]) => atWork(task) || task.activity === "waiting-on-you" || task.waitingForTeammates === true
-    || (task.unread === true && !read.has(task.threadId));
-  return crossBotAttentionThreads(state.bots, state.pendingQueued, undefined, state.groups)
+    || (task.unread === true && !read.has(task.threadId)) || unreadNews.has(task.threadId);
+  const entries = crossBotAttentionThreads(state.bots, state.pendingQueued, undefined, state.groups)
     .filter((entry) => !asked.has(entry.task.threadId) && inProgress(entry.task));
+  // The activity pipeline upstream only keeps tasks that are working, waiting or unread by their own flag, so a task
+  // whose news line is unread while the chat's own flag is not never reaches this list; add those back here, for a
+  // bot's chats and a room's threads alike. Archived work stays out, as the pipeline keeps it out.
+  if (unreadNews.size > 0) {
+    const seen = new Set(entries.map((entry) => entry.task.threadId));
+    const queued = (task: { threadId: string }) => Boolean(state.pendingQueued[task.threadId]?.length);
+    for (const bot of state.bots) {
+      if (bot.hidden) continue;
+      for (const task of bot.tasks ?? []) {
+        if (task.routineRunId || task.archivedAt !== undefined || seen.has(task.threadId) || asked.has(task.threadId) || !unreadNews.has(task.threadId)) continue;
+        seen.add(task.threadId);
+        entries.push({ kind: "bot", botId: bot.id, botName: bot.name, task: { ...task, queued: queued(task) } });
+      }
+    }
+    for (const group of state.groups) {
+      if (group.dm) continue;
+      for (const task of group.tasks ?? []) {
+        if (task.archivedAt !== undefined || seen.has(task.threadId) || asked.has(task.threadId) || !unreadNews.has(task.threadId)) continue;
+        seen.add(task.threadId);
+        entries.push({ kind: "group", groupId: group.id, groupName: groupDisplayName(group), groupThreadId: group.threadId, task: { ...task, ...roomThreadActivity(group, task, state.bots), closedBy: threadRowCloser(task), queued: queued(task) } });
+      }
+    }
+  }
+  return entries;
 }
 
 /** The conversation open beside the chat, or else the one the chat window shows: a bot's current thread, or the room's
@@ -59,6 +87,17 @@ export function readNewsThreads(view: InboxView | null): Set<string> {
   }
   for (const threadId of unread) read.delete(threadId);
   return read;
+}
+
+/** The conversations with a news line still unread: neither list treats them as read, whatever the chat's own flag says. */
+export function unreadNewsThreads(view: InboxView | null): Set<string> {
+  const unread = new Set<string>();
+  for (const row of view?.rows ?? []) {
+    const threadId = row.origin?.threadId;
+    if (!threadId || !(row.tab === "info" || (row.tab === "done" && row.kind === "result"))) continue;
+    if (row.unread) unread.add(threadId);
+  }
+  return unread;
 }
 
 /** How many of those conversations still wait to be read: only news with no unread line of its own in the list, so a

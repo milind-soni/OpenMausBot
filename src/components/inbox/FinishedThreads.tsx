@@ -27,12 +27,14 @@ function everStarted(task: { createdAt?: number; updatedAt?: number; origin?: un
 
 /** Finished, already-read conversations, newest first: idle, nothing unread, not archived, bot threads and rooms. */
 export function finishedThreads(bots: readonly Bot[], groups: readonly Group[] = [], queued: Record<string, unknown[]> = {},
-  limit = FINISHED_LIMIT, readThreads?: ReadonlySet<string>, exclude?: ReadonlySet<string>): FinishedThread[] {
+  limit = FINISHED_LIMIT, readThreads?: ReadonlySet<string>, exclude?: ReadonlySet<string>,
+  unreadNews?: ReadonlySet<string>): FinishedThread[] {
   const found: Array<FinishedThread & { at: number }> = [];
   for (const bot of bots) {
     if (bot.hidden) continue;
     for (const task of bot.tasks ?? []) {
       if (exclude?.has(task.threadId)) continue;
+      if (unreadNews?.has(task.threadId)) continue;
       if ((task.unread && !readThreads?.has(task.threadId)) || task.busy || task.routineRunId || task.archivedAt) continue;
       if (!everStarted(task)) continue;
       if (task.activity === "working" || task.activity === "waiting-on-you" || task.waitingForTeammates === true) continue;
@@ -44,6 +46,7 @@ export function finishedThreads(bots: readonly Bot[], groups: readonly Group[] =
     if (group.dm) continue;
     for (const task of group.tasks ?? []) {
       if (exclude?.has(task.threadId)) continue;
+      if (unreadNews?.has(task.threadId)) continue;
       const mainThread = task.threadId === group.threadId;
       const unread = task.unread ?? (mainThread && group.unread);
       if ((unread && !readThreads?.has(task.threadId)) || task.archivedAt) continue;
