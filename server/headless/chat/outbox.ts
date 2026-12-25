@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { FollowUp } from "../../../shared/follow-up.ts";
 import type { HeadlessClient } from "../client.ts";
 import type { Queued } from "../workspace.ts";
+import type { Said } from "./card.ts";
 import { isNew, type Place } from "./places.ts";
 
 type Rec = Record<string, any>;
@@ -149,6 +150,11 @@ export class Outbox {
   /** Stops the turn the person saw; one that began since goes on. */
   async stop(place: Place, turnId: string | undefined): Promise<void> {
     await this.ask(place, "POST", "/interrupt", { threadId: place.threadId, ...(place.room ? { stopId: randomUUID() } : turnId ? { turnId } : {}) });
+  }
+
+  /** Answers a card; `outcome` is "unavailable" when it was settled before this came. */
+  answer({ threadId }: Place, requestId: string, said: Said): Promise<{ outcome?: string }> {
+    return this.client.json(`/api/threads/${encodeURIComponent(threadId)}/respond`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ requestId, ...said }) });
   }
 
   async change(place: Place, patch: Rec): Promise<void> {

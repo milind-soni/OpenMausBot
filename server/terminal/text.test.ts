@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { oneLineOf, plainLines, textWidth, visible } from "./text.ts";
+import { oneLineOf, plainLines, spelledOut, textWidth, visible } from "./text.ts";
 
 describe("terminal text", () => {
   it("lets nothing through that moves the cursor, recolours the screen or reorders the words", () => {
@@ -23,6 +23,12 @@ describe("terminal text", () => {
       expect(visible(oneLineOf(`Hi ${text} there`)), JSON.stringify(text)).toBe(oneLineOf(`Hi ${text} there`));
     }
     expect(oneLineOf(`Hi ${nested[0]} there`)).toBe("Hi ]52;c;SEFDS0VE there");
+  });
+
+  it("writes out what would hide in a text, so nobody agrees to words they cannot see", () => {
+    expect(spelledOut("echo ok \u001b[8m; rm -rf ~\u001b[0m")).toBe("echo ok \\u001b[8m; rm -rf ~\\u001b[0m");
+    expect(spelledOut("ls\r\nrm x\ry \u202egpj.exe a\u200bb \u2028c \u{e0041}")).toBe("ls\nrm x\\u000dy \\u202egpj.exe a\\u200bb \\u2028c \\u{e0041}");
+    expect(spelledOut("a\tb\nZo\u00eb \u65e5\u672c \u{1f469}\u200d\u{1f467}")).toBe("a\tb\nZo\u00eb \u65e5\u672c \u{1f469}\u200d\u{1f467}");
   });
 
   it("counts the columns a glyph takes, not its characters", () => {

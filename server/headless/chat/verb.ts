@@ -69,24 +69,34 @@ export async function chatVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const place = await whereAsked(ctx, work);
 
   const ended = new AbortController();
+  let broke: { error: unknown } | undefined;
+  /** An error of the chat's own leaves it the way every other end does. */
+  const safely = <Given extends unknown[]>(does: (...given: Given) => void) => (...given: Given): void => {
+    try {
+      does(...given);
+    } catch (error) {
+      broke ??= { error };
+      ended.abort();
+    }
+  };
   let drawnAt = 0;
   let timer: NodeJS.Timeout | undefined;
-  const draw = () => {
+  const draw = safely(() => {
     clearTimeout(timer);
     timer = undefined;
     drawnAt = Date.now();
     full.draw(chat.frame(terminal.columns(), terminal.rows(), full.theme, drawnAt));
     full.title(chat.title);
-  };
+  });
   const soon = (afterMs = DRAW_MS) => { timer ??= setTimeout(draw, Math.max(0, afterMs - (Date.now() - drawnAt))); };
-  const chat = new Chat({ client, work, label: redactSecretsInText(String(environment.label ?? "MausBot")), changed: soon, leave: () => ended.abort(), suspend: () => full.suspend(), repaint: () => full.repaint(),
+  const chat = new Chat({ client, work, label: redactSecretsInText(String(environment.label ?? "MausBot").replace(/\.local$/, "")), changed: soon, leave: () => ended.abort(), suspend: () => full.suspend(), repaint: () => full.repaint(),
     copy: (text) => copyText(text, terminal) });
   const full = new FullScreen(terminal, keyboard, {
-    input: (input) => {
+    input: safely((input) => {
       chat.input(input);
       clearTimeout(timer);
       timer = setTimeout(draw, 0);
-    },
+    }),
     redraw: () => soon(0), gone: () => ended.abort(),
   });
   if (place) chat.open(place);
@@ -103,6 +113,7 @@ export async function chatVerb(ctx: VerbContext): Promise<VerbOutcome> {
     full.close();
     await Promise.race([chat.close(), new Promise((resolve) => { setTimeout(resolve, GOODBYE_MS).unref(); })]);
   }
+  if (broke) throw new HeadlessError(`the chat closed on an error of its own: ${broke.error instanceof Error ? broke.error.message : String(broke.error)}`, EXIT.failed, "your bots keep working; openmausbot chat opens it again");
   const threadId = chat.place && !isNew(chat.place) ? chat.place.threadId : undefined;
   return { result: { ok: true, threadId: threadId ?? null }, exitCode: EXIT.done, human: threadId ? [`openmausbot chat --thread ${startOfId(threadId)} opens this conversation again.`] : [] };
 }

@@ -10,6 +10,14 @@ const UNSAFE_ALL = new RegExp(UNSAFE.source, "gu");
 /** Security invariant: every string that reaches a terminal passes through here, whoever wrote it. */
 export const visible = (text: string): string => (UNSAFE.test(text) ? text.replace(UNSAFE_ALL, "") : text);
 
+// The joiners stay: ordinary words of some languages are written with them.
+const HIDDEN = /(?![\n\t\u200c\u200d])[\p{Cc}\p{Cf}\u2028\u2029]/gu;
+/** Security invariant: words a person says yes to pass through here first. Left out, a hidden character could take the rest of a command with it. */
+export const spelledOut = (text: string): string => text.replace(/\r\n/g, "\n").replace(HIDDEN, (glyph) => {
+  const code = glyph.codePointAt(0)!.toString(16);
+  return code.length > 4 ? `\\u{${code}}` : `\\u${code.padStart(4, "0")}`;
+});
+
 const TAB = 4;
 // stripVTControlCharacters leaves the address of some OSC 8 links behind as text (nodejs/node#64313).
 const [ESC, BEL, OSC_START, ST] = ["\u001b", "\u0007", "\u009d", "\u009c"];

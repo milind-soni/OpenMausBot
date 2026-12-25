@@ -1,7 +1,8 @@
+import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { chain, CTRL, KEYS, line, lines, seat, type SeatOptions } from "../../testing/chat-seat.ts";
-import { person } from "../../testing/headless-workspace.ts";
+import { person, workspaceCalls } from "../../testing/headless-workspace.ts";
 import { BASE_THEME, themeOn } from "../../terminal/theme.ts";
 import { runHeadless } from "../main.ts";
 
@@ -97,6 +98,7 @@ describe("what happens while it is open", () => {
     let answer: (page: unknown) => void = () => undefined;
     const chat = await sit({ answer: (path) => (path.includes("/s1/") ? new Promise((resolve) => { answer = resolve; }) : undefined) });
     const next = line({ text: "One more thing.", parentId: PRICES.at(-1)!.id });
+    expect(chat.see()).toContain("Message Scout");
     await chat.hear({ kind: "message", threadId: "s1", message: next }, { kind: "message.patch", threadId: "s1", message: { ...PRICES[0]!, text: "Which one is the cheapest?" } });
     answer({ messages: PRICES, hasMore: false, activeLeafId: PRICES.at(-1)!.id });
     await chat.settled();
@@ -236,5 +238,16 @@ describe("leaving", () => {
     expect(await runHeadless(["chat", "--json"], { io, env })).toBe(2);
     expect(await runHeadless(["chat"], { io: { ...io, ...person().io }, env: { ...env, OMB_BOT_ID: "scout" } })).toBe(5);
     expect(said.join("\n")).toContain("chat needs a terminal to draw in");
+  });
+
+  it("gives the terminal back and says so in words when it runs into an error of its own", async () => {
+    vi.useRealTimers();
+    const { screen, terminal, io } = person(80, 20);
+    const said: string[] = [];
+    const keyboard = Object.assign(new EventEmitter(), { setEncoding: () => undefined, resume: () => undefined, pause: () => undefined });
+    const broken = { ...terminal, columns: () => { if (screen.modes.has(1049)) throw new Error("no such column"); return 80; } };
+    const code = await runHeadless(["chat", "Scout"], { io: { ...io, err: (text) => said.push(text), screen: { out: broken, err: terminal }, keyboard: keyboard as any }, env: { OPENMAUSBOT_URL: "http://127.0.0.1:19999" }, ...workspaceCalls() });
+    expect([code, [...screen.modes]]).toEqual([1, []]);
+    expect(said.join("\n")).toContain("The chat closed on an error of its own: no such column");
   });
 });

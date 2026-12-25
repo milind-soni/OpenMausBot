@@ -1,11 +1,13 @@
 import { isStoppedTurnName } from "../../shared/client-cancel.ts";
 import { failedTurnCause } from "../../shared/failed-turn.ts";
-import { cardKind, toolPhrase } from "../../shared/live-approval.ts";
+import { cardKind } from "../../shared/live-approval.ts";
+import type { OptionCardData } from "../../shared/wire.ts";
 import { face, FACE_WIDTH } from "../terminal/faces.ts";
 import { markdown } from "../terminal/markdown.ts";
 import { hang, lineWidth, restyle, span, type Line, type Style } from "../terminal/style.ts";
 import { oneLineOf, plainLines } from "../terminal/text.ts";
 import type { Theme } from "../terminal/theme.ts";
+import { cardTitle, cardVerdict } from "./card-words.ts";
 import { stepCount, toolWords } from "./live.ts";
 import { dayName, elapsed, READABLE } from "./view.ts";
 
@@ -24,6 +26,8 @@ export interface TranscriptLook {
   open?: boolean;
   /** Says when it was, seen from this moment, above the first message, each new day and after a quiet spell. */
   now?: number;
+  /** The open cards that stand elsewhere on the screen, by request id; any other one waits for the app, and says so. */
+  elsewhere?: readonly string[];
 }
 
 export interface Block {
@@ -125,21 +129,23 @@ export function said(speaker: Speaker, body: Line[], look: TranscriptLook, lead 
 export const measure = (look: TranscriptLook): number => Math.max(20, Math.min(READABLE, look.columns - GUTTER - 1));
 
 /** What a card asks, or how it was settled. */
-function card(data: Rec, look: TranscriptLook, name: string): Line[] {
-  const { theme } = look;
-  const kind = cardKind(data as Parameters<typeof cardKind>[0]);
-  const title = kind === "approval" ? `${name} wants to ${toolPhrase(data.tool)}` : data.title || (kind === "question" ? "A question" : "A request");
-  const verdict = data.answeredText || { allow: "Approved", deny: "Declined", answer: "Answered" }[String(data.answered)] || data.answered
-    || (data.stopped ? "Cancelled" : data.expired ? "No answer in time. It did not run" : data.dismissed ? "Closed" : undefined);
+function card(data: OptionCardData, look: TranscriptLook, name: string): Line[] {
+  const { theme, elsewhere } = look;
+  const kind = cardKind(data);
+  const title = cardTitle(data, name);
+  const asked = data.subtitle || (kind === "question" ? data.title : "");
+  const verdict = cardVerdict(data);
   if (verdict) {
-    const declined = data.answered === "deny" || data.stopped || data.expired || data.dismissed;
-    return hang([...MARGIN, span(declined ? "✗ " : "✓ ", declined ? theme.muted : theme.good)], [...MARGIN, span("  ")],
-      [span(oneLineOf(String(verdict))), span(`  ${oneLineOf(kind === "approval" ? data.subtitle || title : title)}`, theme.muted)], look.columns - 1).slice(0, 2);
+    const about = kind === "review" || data.outboundRequest ? title : asked || title;
+    return hang([...MARGIN, span(verdict.good ? "✓ " : "✗ ", verdict.good ? theme.good : theme.muted)], [...MARGIN, span("  ")],
+      [span(oneLineOf(verdict.words)), span(`  ${oneLineOf(about)}`, theme.muted)], look.columns - 1).slice(0, 2);
   }
+  if (data.requestId && elsewhere?.includes(data.requestId)) return [];
   const edge = span("▌ ", theme.warn);
   const inside = look.columns - GUTTER - 4;
-  const rows = [hang([], [], [span(title, theme.strong)], inside), ...(data.subtitle ? plainLines(String(data.subtitle)) : []).slice(0, 12).map((line) => hang([], [], [span(line)], inside)),
-    ...(kind === "question" ? (data.options ?? []).map((option: string) => hang([span("· ", theme.muted)], [span("  ")], [span(option)], inside)) : [])].flat();
+  const rows = [hang([], [], [span(title, theme.strong)], inside), ...(asked ? plainLines(asked) : []).slice(0, 12).map((line) => hang([], [], [span(line)], inside)),
+    ...(kind === "question" ? (data.options ?? []).map((option) => hang([span("· ", theme.muted)], [span("  ")], [span(option)], inside)) : []),
+    ...(elsewhere ? [[[span(kind === "review" ? "Review it in MausBot" : "Answer it in MausBot", theme.muted)]]] : [])].flat();
   return rows.map((row) => [...MARGIN, edge, ...row]);
 }
 

@@ -4,8 +4,8 @@ import { panel } from "./draw.ts";
 
 const KEYS: ReadonlyArray<readonly [key: string, does: string] | null> = [
   ["Enter", "send"],
-  ["Tab", "send after the turn that runs"],
-  ["Ctrl+J", "new line; also Shift+Enter, Alt+Enter or \\ then Enter"],
+  ["Tab", "answer what a bot asks, or send after this turn"],
+  ["Ctrl+J", "new line; also Shift+Enter or Alt+Enter"],
   ["Ctrl+P  Ctrl+N", "what you sent before; a queued line comes back"],
   ["Esc  Esc", "stop"],
   ["/  @", "commands and skills, bots"],

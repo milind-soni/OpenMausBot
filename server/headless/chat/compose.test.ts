@@ -181,8 +181,8 @@ describe("a bot that is working", () => {
     const card = line({ kind: "options", card: { requestId: "r", tool: "Bash", title: "", subtitle: "rm -rf build", options: ["Allow", "Deny"] } });
     const chat = await sit({ threads: { s1: chain([card]) } });
     await chat.hear(working({ activity: "waiting-on-you" }));
-    expect(box(chat.see())).toBe("Answer the approval above to continue");
-    expect(await chat.press("yes, go on", KEYS.enter)).toContain("waits for your answer");
+    expect(box(chat.see())).toBe("Press Tab, then y to approve or n to decline");
+    expect(await chat.press("yes, go on", KEYS.enter)).toContain("Approve or decline first");
     expect(asked(chat)).toEqual([]);
   });
 
@@ -307,7 +307,9 @@ describe("commands and names", () => {
     const chat = await sit();
     expect(await chat.press("/copy", KEYS.enter)).toContain("Copied the last answer");
     expect(chat.events).toEqual(["copy Morning."]);
-    expect(await chat.press("/help", KEYS.enter)).toContain("draw the screen again");
+    const everyKey = await chat.press("/help", KEYS.enter);
+    expect(everyKey).toContain("draw the screen again");
+    expect(everyKey).not.toContain("…");
     expect(await chat.press("x", "/goal ", KEYS.enter)).toContain("Write what to finish after /goal");
     await chat.press(CTRL("c"), "/exit", KEYS.enter);
     expect(chat.events).toEqual(["copy Morning.", "leave"]);

@@ -49,6 +49,7 @@ describe("a conversation in the terminal", () => {
 
             ✗ Declined  rm -r build
 
+            ▌ Scout asks
             ▌ Which region?
             ▌ · Europe
             ▌ · Asia

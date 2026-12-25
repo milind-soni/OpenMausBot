@@ -3,11 +3,14 @@ import { markdown } from "../../terminal/markdown.ts";
 import type { Line } from "../../terminal/style.ts";
 import type { LiveTurn } from "../live.ts";
 import { blocksOf, measure, said, type Block, type TranscriptLook } from "../transcript.ts";
+import { Approval } from "./approval.ts";
+import { openCards, type Card } from "./card.ts";
 import type { Conversation } from "./conversation.ts";
 import { Draft } from "./draft.ts";
 import { quieted } from "./draw.ts";
 import type { Waiting } from "./outbox.ts";
 import type { Place } from "./places.ts";
+import { Question } from "./question.ts";
 import { anchorAt, stacked, topOf, type Anchor, type Rows } from "./viewport.ts";
 
 type Rec = Record<string, any>;
@@ -25,11 +28,20 @@ export interface PaneLook {
 /** What is not a message yet: words being written, and lines that are on their way. */
 export interface Unsaved { turn: LiveTurn | undefined; waiting: readonly Waiting[] }
 
+/** The cards that wait in a conversation, and the one that stands above the box. */
+export interface Asked { open: readonly Rec[]; at: number; card: Card | undefined; since: number }
+const NOTHING: Asked = { open: [], at: -1, card: undefined, since: 0 };
+
 /** One conversation on the screen: its rows, where the person scrolled to, and what they are writing in it. */
 export class Pane {
   place: Place;
   conversation: Conversation;
   readonly draft = new Draft();
+  /** In a group chat, what is written answers the card instead of going to everyone. */
+  answering = false;
+  /** The open cards the person has seen, with what they chose on them so far. */
+  private readonly cards = new Map<string, { card: Card; text: string; since: number }>();
+  private asking = "";
   /** Where the person scrolled to; none while the end is followed. */
   private anchor: Anchor | null = null;
   /** The end as it was when they scrolled up. */
@@ -46,6 +58,32 @@ export class Pane {
   begin(place: Place, conversation: Conversation): void {
     this.place = place;
     this.conversation = conversation;
+  }
+
+  /** What waits here now. The card the person turned to stays while it is open; one that changed is a new card to them. */
+  asked(now: number): Asked {
+    const open = openCards(this.conversation.shown, this.place.room);
+    for (const id of this.cards.keys()) if (!open.some(({ card }) => card.requestId === id)) this.cards.delete(id);
+    const last = this.cards.get(this.asking);
+    const at = last && (last.card.focused || last.card.sending || this.answering) ? open.findIndex(({ card }) => card.requestId === this.asking) : 0;
+    const message = open[at];
+    if (!message) {
+      this.asking = "";
+      this.answering = false;
+      return NOTHING;
+    }
+    const { requestId, tool } = message.card;
+    const text = JSON.stringify(message.card);
+    let seen = this.cards.get(requestId);
+    if (seen?.text !== text) {
+      const exact = this.conversation.exactCard(message.id) ?? message.card;
+      seen = { card: tool ? new Approval(message.card, exact) : new Question(message.card, exact), text, since: now };
+      this.cards.set(requestId, seen);
+      this.asking = "";
+    }
+    if (this.asking !== requestId) this.answering = false;
+    this.asking = requestId;
+    return { open, at, card: seen.card, since: seen.since };
   }
 
   /** Whether the person looks further up, and whether something came at the end since. */

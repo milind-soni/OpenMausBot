@@ -1,4 +1,5 @@
 import { branchPath } from "../../../shared/conversation-branch.ts";
+import type { OptionCardData } from "../../../shared/wire.ts";
 import { serverWords, type HeadlessClient } from "../client.ts";
 import type { Frame } from "../follow.ts";
 import { redactDeep } from "../output.ts";
@@ -27,6 +28,7 @@ export class Conversation {
   private asking = false;
   private askAgainAt = 0;
   private path: readonly Rec[] | undefined;
+  private readonly cards = new Map<string, OptionCardData>();
 
   constructor(client: HeadlessClient, { threadId, room }: Pick<Place, "threadId" | "room">) {
     this.client = client;
@@ -44,9 +46,19 @@ export class Conversation {
     return this.path;
   }
 
+  /** A card as the server has it: the one in `shown` has its secrets taken out, and an answer goes back under the exact words. */
+  exactCard(messageId: string): OptionCardData | undefined {
+    return this.cards.get(messageId);
+  }
+
+  private kept(message: Rec): Rec {
+    if (message.card?.requestId) this.cards.set(message.id, message.card);
+    return redactDeep(message);
+  }
+
   private async page(query: string): Promise<Page> {
     const page = await this.client.json<Page>(`/api/threads/${encodeURIComponent(this.threadId)}/messages?limit=${PAGE}${query}`);
-    return { ...page, messages: redactDeep(page.messages ?? []) };
+    return { ...page, messages: (page.messages ?? []).map((message) => this.kept(message)) };
   }
 
   async load(): Promise<void> {
@@ -101,7 +113,7 @@ export class Conversation {
     }
     if (frame.kind === "thread") this.leaf = frame.activeLeafId;
     else {
-      const message = redactDeep(frame.message);
+      const message = this.kept(frame.message);
       const at = this.messages.findLastIndex((known) => known.id === message.id);
       if (frame.kind === "message.patch") {
         if (at < 0) {
