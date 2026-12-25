@@ -32,7 +32,7 @@ export interface RowActions {
 }
 
 export const GroupFace = () => (
-  <span aria-hidden="true" className="flex shrink-0 items-center justify-center rounded-full bg-raised text-ink-secondary" style={{ width: FACE, height: FACE }}><Users size={16} /></span>
+  <span aria-hidden="true" className="flex shrink-0 items-center justify-center rounded-full bg-ink/[0.08] text-ink-secondary" style={{ width: FACE, height: FACE }}><Users size={16} /></span>
 );
 
 export function Row({ face, name, line, unread = false, attention = false, selected = false, compact, onOpen, onMenu, ...data }: {

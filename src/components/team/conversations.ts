@@ -12,9 +12,14 @@ const OWN = 5, OTHERS = 3;
 const UNTITLED = "New thread";
 const FACTORY_TITLES = [MAIN_THREAD_TITLE, SHARED_CHAT_TITLE];
 
+export const spokenIn = (task: Pick<Task, "createdAt" | "updatedAt">) => threadRecency(task) > task.createdAt;
+
 /** What a conversation is called. The main chat of a bot nobody shares is neither shared nor private. */
-export const conversationName = (task: Pick<Task, "title">): string =>
-  FACTORY_TITLES.includes(task.title) ? t("teamChat.main") : !task.title || task.title === UNTITLED ? t("teamChat.untitled") : localizedTaskTitle(task.title);
+export const conversationName = (task: Pick<Task, "title" | "createdAt" | "updatedAt">): string => {
+  if (FACTORY_TITLES.includes(task.title)) return t("teamChat.main");
+  if (task.title && task.title !== UNTITLED) return localizedTaskTitle(task.title);
+  return t(spokenIn(task) ? "teamChat.untitled" : "botPanel.conversations.new");
+};
 
 /** Whose a conversation with a bot is to the person here: their own, whoever else they let read it; one that someone else
  * shared; or the chat the bot has with everybody. Null for one that nobody lists. */
@@ -33,7 +38,6 @@ export function readersOf(task: Pick<Task, "shared" | "sharedWith" | "sharedChat
   return t(task?.shared && !task.sharedChat ? "teamChat.shared" : "task.sharedChat");
 }
 
-const spokenIn = (task: Task) => threadRecency(task) > task.createdAt;
 const newestFirst = (a: Task, b: Task) => threadRecency(b) - threadRecency(a);
 const of = (bot: Bot, kind: ReturnType<typeof conversationKind>) => (bot.tasks ?? []).filter((task) => conversationKind(bot, task) === kind);
 

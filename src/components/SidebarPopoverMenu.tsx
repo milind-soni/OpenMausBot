@@ -117,9 +117,9 @@ function MenuRows({
 }) {
   return (
     <>
-      {items.map((item) => (
-        <div key={item.key} className={cn("flex flex-col", !dense || item.separatorBefore || item.heading ? "gap-1" : undefined, dense && item.separatorBefore && "pt-1")}>
-          {item.separatorBefore && <div role="separator" className={MENU_ITEM_SEPARATOR} />}
+      {items.map((item, at) => (
+        <div key={item.key} className={cn("flex flex-col", dense ? item.heading && "gap-1" : "gap-[var(--menu-gap)]")}>
+          {item.separatorBefore && at > 0 && <div role="separator" className={cn(MENU_ITEM_SEPARATOR, dense && "my-1")} />}
           {item.heading && <div className={MENU_HEADING}>{item.heading}</div>}
           <button
             type="button"

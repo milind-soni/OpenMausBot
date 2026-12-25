@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Plus, Search, Trash2, UserPlus, Users } from "lucide-react";
 
 import { openExternalLink } from "@/lib/app-links";
@@ -6,6 +6,7 @@ import { isBotHeld } from "@/lib/bot-pause";
 import { cn } from "@/lib/cn";
 import { myDefaultBot, useViewerEmail } from "@/lib/default-bot";
 import { ensureDefaultGroup } from "@/lib/department-api";
+import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
 import { isSidebarToggle } from "@/lib/keyboard-shortcuts";
 import { openRoomRow } from "@/lib/last-room-thread";
@@ -31,7 +32,6 @@ import { useTeamInviteLink } from "../InvitePeople";
 import { LiveCallPill } from "../LiveCallPill";
 import { OrganizationIdentity } from "../OrganizationIdentity";
 import { PlaceTint } from "../PlaceTint";
-import { roomDeleteCopy } from "../room-delete-copy";
 import { SidebarPlaceStatus, useSimplePlace } from "../SidebarFooter";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "../SidebarPopoverMenu";
 import { StorageNotice } from "../StorageNotice";
@@ -71,6 +71,10 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
   const latest = useRef({ onClose });
   latest.current = { onClose };
 
+  useLayoutEffect(() => {
+    document.documentElement.dataset.teamLayout = "";
+    return () => { delete document.documentElement.dataset.teamLayout; };
+  }, []);
   useEffect(() => {
     if (phone || collapseToIcons) return;
     const onKey = (event: KeyboardEvent) => { if (isSidebarToggle(event)) { event.preventDefault(); setSidebarDensity(compact ? "comfortable" : "icons"); } };
@@ -182,9 +186,9 @@ export const TeamSidebar = memo(function TeamSidebar({ open, onClose, collapseTo
       <ConfirmDialog {...botConfirmProps(deleting && "bot" in deleting ? { kind: "delete", bot: deleting.bot } : null, state.bots, {
         archive: () => {}, remove: (bot) => { setDeleting(null); dispatch({ type: "deleteBot", botId: bot.id }); },
         archiveInstead: people?.admin ? (bot) => { setDeleting(null); archive(bot); } : undefined,
-      })} onCancel={() => setDeleting(null)} returnFocusRef={root} />
-      <ConfirmDialog open={deleting !== null && "group" in deleting} {...roomDeleteCopy(deleting && "group" in deleting ? deleting.group : { name: "" })} icon={<Trash2 size={18} />}
-        returnFocusRef={root} onCancel={() => setDeleting(null)} onConfirm={() => { if (deleting && "group" in deleting) dispatch({ type: "deleteGroup", groupId: deleting.group.id }); setDeleting(null); }} />
+      })} title={t("room.delete.title", { name: deleting && "bot" in deleting ? deleting.bot.name : "" })} body={t("teamList.deleteBot")} onCancel={() => setDeleting(null)} returnFocusRef={root} />
+      <ConfirmDialog open={deleting !== null && "group" in deleting} title={t("room.delete.title", { name: deleting && "group" in deleting ? groupDisplayName(deleting.group) : "" })}
+        body={t("room.delete.body")} confirmLabel={t("sidebar.room.deleteChannel")} tone="danger" icon={<Trash2 size={18} />} returnFocusRef={root} onCancel={() => setDeleting(null)} onConfirm={() => { if (deleting && "group" in deleting) dispatch({ type: "deleteGroup", groupId: deleting.group.id }); setDeleting(null); }} />
     </aside>
   );
 });

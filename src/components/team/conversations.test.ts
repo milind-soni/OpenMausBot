@@ -86,8 +86,12 @@ describe("where the menu leads", () => {
 
 describe("what a conversation is called", () => {
   it("never says thread, shared or private for one without a title of its own", () => {
-    expect(["New thread", "", "Shared chat", "Main thread", "Rollback plan"].map((title) => conversationName({ title })))
+    expect(["New thread", "", "Shared chat", "Main thread", "Rollback plan"].map((title) => conversationName({ title, createdAt: 1, updatedAt: 5 })))
       .toEqual(["Untitled conversation", "Untitled conversation", "Main conversation", expect.any(String), "Rollback plan"]);
+  });
+
+  it("is a new one until something is said", () => {
+    expect(conversationName({ title: "New thread", createdAt: 5, updatedAt: 5 })).toBe("New conversation");
   });
 });
 

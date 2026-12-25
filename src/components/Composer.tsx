@@ -16,7 +16,7 @@ import { ELEVATED_CARD, ELEVATED_COMPOSER, ELEVATED_FLOAT } from "./elevated";
 import { uploadDraftImage } from "@/lib/composer-uploads";
 import { intakeFilesWithNotice } from "@/lib/attach-notice";
 import { activeLocale, t } from "@/lib/i18n";
-import { useAdvancedMode } from "@/lib/interface-mode"; import { useTeamShell } from "@/lib/team-shell";
+import { useAdvancedMode } from "@/lib/interface-mode"; import { useTeamShell } from "@/lib/team-shell"; import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { isDictationToggle, isMacPlatform } from "@/lib/keyboard-shortcuts";
 import { applyComposerListKey } from "@/lib/composer-list";
 import { imeComposing, sendKeyLabel, sendsMessage, useSendKey } from "@/lib/send-key";
@@ -147,7 +147,7 @@ export function Composer({
   const { threads, currentBotId } = useThreadRefs();
   const advanced = useAdvancedMode();
   // On a phone the composer is a dock: a round + (attach and every other tool), then one pill with the field, the mic and the voice button.
-  const phone = useMediaQuery(PHONE_LAYOUT), shell = useTeamShell(), singleRow = phone && !shell;
+  const phone = useMediaQuery(PHONE_LAYOUT), shell = useTeamShell(), singleRow = phone && !shell, mayCall = useOwnerOrAdmin() === true;
   // Simple mode on a wider screen: one pill holding a round +, the field, the mic and one round button in the bot's colour.
   const simpleDock = !advanced && !singleRow;
   // Advanced mode on a wider screen: the field on its own line, with one quiet footer row of tools under it.
@@ -535,7 +535,7 @@ export function Composer({
   const mayAct = useMayAct(), mayStop = !sharedChat || mayAct(profile?.tasks?.find((task) => task.threadId === threadId)?.askedBy);
   const stoppable = (busy || Boolean(!group && bot?.waitingForTeammates)) && mayStop;
   const stopInSlot = simpleDock && stoppable && !locked && !sendable && !calling;
-  const callShown = shell ? calling || !(sendable || stoppable || recording) : singleRow || !sendable || busy || Boolean(!group && bot?.waitingForTeammates) || calling;
+  const callShown = shell ? calling || (mayCall && !(sendable || stoppable || recording)) : singleRow || !sendable || busy || Boolean(!group && bot?.waitingForTeammates) || calling;
   const slot = slotColors(bot?.color, Boolean(group));
   // A bot at work: Enter does the chosen follow-up and Ctrl/⌘ with it the other one. A room joins in when its speaking engine can steer,
   // without the send menu: a room's turn has no restart.
@@ -821,7 +821,7 @@ export function Composer({
                 extraItems={shell && micShown && !recording ? [{ key: "dictate", label: t("composer.dictation.start"), icon: <Mic size={16} />, onSelect: toggleMic }] : undefined} />
               {/* Simple mode shows a mode's chip only while it is on, so a choice made in the + menu or the bot panel stays in view. */}
               {goal?.on && <GoalToggle {...goal} />}
-              {approvalChoice && profile && bot && approvalModeFor(bot) !== approvalModeFor(profile) && <ApprovalChip choice={approvalChoice} />}
+              {!shell && approvalChoice && profile && bot && approvalModeFor(bot) !== approvalModeFor(profile) && <ApprovalChip choice={approvalChoice} />}
               {modeBot && <PlaceMark bot={modeBot} task={composerTask} />}
             </div>
           )}

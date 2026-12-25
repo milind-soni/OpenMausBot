@@ -11,6 +11,7 @@ import type { Bot } from "@/state/store";
 import type { TeamPerson } from "@/state/team-people";
 import { accessOfBot } from "../bot-access/access";
 import type { UsageCapView } from "../UsageCaps";
+import { untouchedChief } from "./list";
 
 export type DepartmentMembers = Readonly<Record<string, readonly DepartmentPerson[]>>;
 
@@ -18,7 +19,7 @@ const byName = (a: Bot, b: Bot) => a.name.localeCompare(b.name);
 const isTeams = (bot: Bot) => !bot.defaultBot?.person && !isPlaceId(bot.id);
 
 /** Every bot of the team by name. A person's own MausBot is theirs alone and is no bot of the team. */
-export const teamBots = (bots: readonly Bot[]): Bot[] => bots.filter((bot) => !bot.hidden && isTeams(bot)).sort(byName);
+export const teamBots = (bots: readonly Bot[]): Bot[] => bots.filter((bot) => !bot.hidden && isTeams(bot) && !untouchedChief(bot)).sort(byName);
 
 /** What a person leaves behind: every bot they own that is still here, archived ones too. */
 export const ownedBy = (bots: readonly Bot[], email: string): Bot[] => bots.filter((bot) => botOwner(bot) === email && !bot.movedTo && isTeams(bot)).sort(byName);

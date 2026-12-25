@@ -19,6 +19,7 @@ import {
   accountDot, accountLabel, helpMenuItems, profileInitials, profileLabel, simpleUpdateTop, switchPlaceOffered, updateHasButton, updateNoteworthy,
   useHelpActions, useSessionState, useUpdateEntry,
 } from "../SidebarProfileMenu";
+import { PersonFace } from "../TeamOwner";
 import { FACE } from "./TeamRow";
 
 const ROLES = { owner: "sidebar.menu.role.owner", admin: "sidebar.menu.role.admin", member: "sidebar.menu.role.member" } as const;
@@ -44,7 +45,8 @@ export function TeamAccount({ compact, onNavigate }: { compact: boolean; onNavig
 
   const profile = profileForSession(configProfile, session);
   const name = profileLabel(profile), initials = profileInitials(profile);
-  const face = (size: number) => <InitialsAvatar initials={initials} avatarUrl={profile?.avatarUrl} size={size} fontSize={Math.round(size * 0.39)} fallback={initials === "?" ? <UserRound size={16} aria-hidden="true" /> : undefined} />;
+  const me = people?.me && { ...people.me, pictureUrl: profile?.avatarUrl ?? people.me.pictureUrl };
+  const face = (size: number) => me ? <PersonFace person={me} size={size} /> : <InitialsAvatar initials={initials} avatarUrl={profile?.avatarUrl} size={size} fontSize={Math.round(size * 0.39)} fallback={initials === "?" ? <UserRound size={16} aria-hidden="true" /> : undefined} />;
   const raised = update ? simpleUpdateTop(update) : null;
   const go = (run: () => void) => () => { onNavigate(); run(); };
   const signOut = !accounts.view?.active && !window.ogb && session?.kind === "session";

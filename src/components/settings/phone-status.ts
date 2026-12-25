@@ -26,7 +26,7 @@ function serverPhoneState(): Promise<PhonePlaceState> {
     const codes = readMembership(config).pairingCodes;
     if (!isOwnerOrAdmin(session) && !(session.kind === "session" && session.team)) return { kind: codes ? "chat-only" : "portal" };
     if (!codes) return { kind: "portal" };
-    const body = await api("/api/auth/sessions").catch(() => null) as { sessions?: unknown[]; current?: string } | null;
+    const body = isOwnerOrAdmin(session) ? await api("/api/auth/sessions").catch(() => null) as { sessions?: unknown[]; current?: string } | null : null;
     const count = Array.isArray(body?.sessions) ? body.sessions.length - (body?.current ? 1 : 0) : 0;
     return count > 0 ? { kind: "paired", count, connected: false } : { kind: "none" };
   }).catch((): PhonePlaceState => ({ kind: "none" })).finally(() => { if (lookup === asked) lookup = null; });

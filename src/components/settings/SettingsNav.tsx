@@ -8,7 +8,10 @@ import { productName } from "@/lib/brand";
 import { setAdvancedMode, useAdvancedMode } from "@/lib/interface-mode";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { useStoreSelector } from "@/state/store-select";
+import { useTeamShell } from "@/lib/team-shell";
+import { useTeamPeople } from "@/state/team-people";
 import { InitialsAvatar } from "../Avatar";
+import { PersonFace } from "../TeamOwner";
 import { PlaceMark } from "../PlaceMark";
 import { profileInitials } from "@/lib/profile-name";
 import { Switch, SettingsTag } from "../SettingsPrimitives";
@@ -55,6 +58,8 @@ export function AppIcon({ size }: { size: number }) {
 export function YouAvatar({ size }: { size: number }) {
   const { profile } = useYou();
   const { email } = useAccountSummary();
+  const me = useTeamPeople()?.me, teamLayout = useTeamShell();
+  if (teamLayout && me) return <PersonFace person={{ ...me, pictureUrl: profile?.avatarUrl ?? me.pictureUrl }} size={size} />;
   const initials = profileInitials(profile?.name?.trim() || profile?.email?.trim() ? profile : { email: email ?? undefined });
   return <InitialsAvatar initials={initials} avatarUrl={profile?.avatarUrl} size={size} fontSize={Math.round(size * 0.42)} className="bg-ink/[0.08]"
     fallback={initials === "?" ? <UserRound size={Math.round(size * 0.5)} aria-hidden="true" /> : undefined} />;

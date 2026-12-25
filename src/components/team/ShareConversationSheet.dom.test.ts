@@ -59,7 +59,7 @@ afterEach(async () => {
 
 it("asks who, with nobody chosen for them, and shares with the one that is", async () => {
   await draw(bot());
-  expect(says()).toEqual(["Everyone who can use Prod triage", "Bob Chen", "Cara Lind"]);
+  expect(says()).toEqual(["Everyone Prod triage is shared with", "Bob Chen", "Cara Lind"]);
   expect(document.querySelectorAll("input:checked")).toHaveLength(0);
   expect(share().disabled).toBe(true);
   expect(q('[role="dialog"]')?.textContent).toContain("It can't be made private again.");
@@ -78,7 +78,7 @@ it("shares with everyone who can use the bot", async () => {
 
 it("has only everyone left for a conversation shared with one person, chosen, and asks for no people", async () => {
   await draw(bot({ private: undefined, shared: true, sharedWith: { name: "Bob Chen", byYou: true } }));
-  expect(says()).toEqual(["Everyone who can use Prod triage"]);
+  expect(says()).toEqual(["Everyone Prod triage is shared with"]);
   expect(share().disabled).toBe(false);
   expect(server.asked).toEqual([]);
 });

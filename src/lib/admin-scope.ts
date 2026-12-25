@@ -1,4 +1,3 @@
-import { currentTeamPeople } from "@/state/team-people";
 import { readSharedSessionState } from "./shared-session";
 
 const refused = new Set<string>();
@@ -14,10 +13,10 @@ export async function mayAskAsAdmin(): Promise<boolean> {
   return state?.kind !== "session" || state.scopes.includes("admin");
 }
 
-/** Asks for `route` until the server says this session lacks the admin scope; from then on, and for a team's member from
- * the start, answers `refusedAnswer` without asking. */
+/** Asks for `route` until the server says this session lacks the admin scope; from then on answers `refusedAnswer`
+ * without asking again. */
 export async function unlessRefused<T>(route: string, request: () => Promise<T>, refusedAnswer: T): Promise<T> {
-  if (refused.has(route) || currentTeamPeople()?.admin === false) return refusedAnswer;
+  if (refused.has(route)) return refusedAnswer;
   try {
     return await request();
   } catch (cause) {
@@ -25,4 +24,9 @@ export async function unlessRefused<T>(route: string, request: () => Promise<T>,
     refused.add(route);
     return refusedAnswer;
   }
+}
+
+/** For a route only an owner or admin may ask for: anybody else's page answers `refusedAnswer` without asking. */
+export async function asAdmin<T>(route: string, request: () => Promise<T>, refusedAnswer: T): Promise<T> {
+  return await mayAskAsAdmin() ? unlessRefused(route, request, refusedAnswer) : refusedAnswer;
 }

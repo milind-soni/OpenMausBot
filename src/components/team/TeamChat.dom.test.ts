@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { AppState, Bot, InstanceInfo, Message } from "@/state/store";
 
-const viewer = vi.hoisted(() => ({ canWrite: true }));
+const viewer = vi.hoisted(() => ({ canWrite: true, admin: true }));
 const api = vi.hoisted(() => vi.fn());
 vi.mock("@/state/api", async (original) => ({ ...await original<typeof import("@/state/api")>(), api }));
 vi.mock("../DesktopCapabilities", async (original) => ({
@@ -16,6 +16,7 @@ vi.mock("@/lib/cloud-guest", async (original) => ({
   ...await original<typeof import("@/lib/cloud-guest")>(),
   useCanWriteIn: () => viewer.canWrite, useReactor: () => "p_ada", useSpeakerViewer: () => "p_ada",
 }));
+vi.mock("@/lib/use-owner-or-admin", async (original) => ({ ...await original<typeof import("@/lib/use-owner-or-admin")>(), useOwnerOrAdmin: () => viewer.admin }));
 vi.mock("../ModelPicker", () => ({ ModelPicker: () => null }));
 
 const { ChatView } = await import("../ChatView");
@@ -52,7 +53,7 @@ beforeEach(() => {
   localStorage.clear();
   setLocale("en");
   setAdvancedMode(false);
-  viewer.canWrite = true;
+  viewer.canWrite = viewer.admin = true;
   api.mockReset().mockReturnValue(new Promise(() => {}));
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -156,6 +157,12 @@ describe("a chat in the team layout", () => {
     expect(q("[data-context-gauge]")).toBeNull();
     await draw(triage([says("m1", "user", "hello", from("Ada"))], {}, true));
     expect([...host.querySelectorAll("[data-composer-actions] button")].map((one) => one.getAttribute("aria-label"))).toEqual(["Stop this turn"]);
+  });
+  it("offers a member no call, which the server keeps for admins, and never what the bot may do without asking", async () => {
+    viewer.admin = false;
+    await draw(triage([], { approvalMode: "full-access" } as Partial<Bot>));
+    expect(host.querySelectorAll("[data-composer-actions] button")).toHaveLength(0);
+    expect(q('[data-look="composer"]')!.textContent).not.toContain("Full access");
   });
   it("keeps the working line's room while nothing works", async () => {
     await draw(triage([says("m1", "bot", "Done.")]));

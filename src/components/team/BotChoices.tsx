@@ -8,11 +8,12 @@ import { imeComposing } from "@/lib/send-key";
 import type { Bot } from "@/state/store";
 import { SHEET_ROW } from "../bot-access/ShareControls";
 import { BotFace } from "./BotFace";
+import { untouchedChief } from "./list";
 import { FIELD, ROW_NAME } from "./look";
 
 /** The bots a person may put in a group chat: any they can use, except someone's own MausBot. */
 export const groupableBots = (bots: readonly Bot[]): Bot[] =>
-  bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id) && !bot.defaultBot?.person && bot.yourAccess !== "view");
+  bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id) && !bot.defaultBot?.person && bot.yourAccess !== "view" && !untouchedChief(bot));
 
 export const RoundCheck = ({ checked }: { checked: boolean }) => (
   <span aria-hidden="true" className={cn("flex size-5 shrink-0 items-center justify-center rounded-full", checked ? "bg-ink text-app" : "border-[1.5px] border-ink/20")}>{checked && <Check size={14} strokeWidth={2.5} />}</span>

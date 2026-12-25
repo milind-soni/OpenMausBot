@@ -135,7 +135,6 @@ function Sharing({ bot, team, onClose }: { bot: Bot; team: TeamPeople; onClose: 
           })}
         </ul>
         {failure && <div className="mt-3 px-[9px]"><Failed failure={failure} /></div>}
-        <p className="mt-4 text-pretty px-[9px] text-[14px] leading-5 text-ink-tertiary">{t("share.private")}</p>
       </div>
     </Sheet>
   );
