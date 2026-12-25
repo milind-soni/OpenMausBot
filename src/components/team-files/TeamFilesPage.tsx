@@ -23,8 +23,6 @@ import { serverFetch } from "@/lib/relay-server";
 type Editing = { kind: "folder" } | { kind: "rename"; entry: TeamFileView } | null;
 type Preview = { entry: TeamFileView; text?: string; tooLarge?: boolean } | null;
 
-export { changedLine, fileUrl, formatSize, previewKind, refusalText, uploadFile };
-
 export function TeamFilesPage() {
   return useTeamShell() ? <FilesPage /> : <AllTeamFiles />;
 }

@@ -33,7 +33,7 @@ export function newestSaid(paths: ReadonlyArray<readonly PathMessage[]>): RoomSa
   return { text: [...(newest.text ?? "")].slice(0, ROOM_THREAD_LATEST_CHARS).join(""), at: newest.at ?? 0, ...speaker };
 }
 
-export interface UnreadView {
+interface UnreadView {
   /** In a room: the person, to whom somebody else's words are news. */
   person?: string;
   /** When they joined the team: what was said before is no news to them. */

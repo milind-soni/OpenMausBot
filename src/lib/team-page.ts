@@ -5,7 +5,7 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { useTeamShell } from "./team-shell";
 
-export type TeamPagePart = "people" | "bots" | "spending";
+type TeamPagePart = "people" | "bots" | "spending";
 
 let wanted: TeamPagePart | null = null;
 const listeners = new Set<() => void>();

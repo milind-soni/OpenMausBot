@@ -5,7 +5,7 @@ import { serverPrompt } from "../../../shared/room-threads";
 import { needsStamp, type BubbleJoin } from "../chat-bubble";
 import { botSpeaker, runOpener, voiceOf, type Voice } from "./Said";
 
-export interface GroupLine {
+interface GroupLine {
   voice: Voice;
   /** The first of its speaker's run, under their name. */
   opens: boolean;

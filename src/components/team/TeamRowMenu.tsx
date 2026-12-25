@@ -14,7 +14,7 @@ import { useTeamPeople } from "@/state/team-people";
 import { canShare } from "../bot-access/access";
 import { RowMenu, type RowMenuItem } from "./RowMenu";
 
-export type RowMenuTarget = { x: number; y: number } & ({ bot: Bot } | { group: Group });
+type RowMenuTarget = { x: number; y: number } & ({ bot: Bot } | { group: Group });
 
 const RESUME = { bot: "pause.resumeBot", department: "pause.resumeDepartment", all: "pause.resumeAll" } as const;
 

@@ -23,7 +23,7 @@ export function workHolder(item: BoardItem, { you, bot }: Pick<WorkWords, "you" 
 }
 
 /** A piece of work the person said yes to and has not handed in yet. */
-export const isAccepted = (item: BoardItem, you: string | null): boolean =>
+const isAccepted = (item: BoardItem, you: string | null): boolean =>
   item.state === "ready" && item.handoff?.phase === "accepted" && item.forPerson?.key === you;
 
 export function dueFact(item: BoardItem, now: number): { text: string; late?: true } | null {

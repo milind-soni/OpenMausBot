@@ -142,7 +142,7 @@ function said(entry: AdminEntry, older: readonly ActivityEntry[], names: Names):
   return [Object.hasOwn(en, `activity.action.${action}`) ? t("teamHome.history.other", { who, what: describeEntry(entry) }) : t("teamHome.history.settings", { who })];
 }
 
-export interface HistoryLine { key: string; text: string; when: string }
+interface HistoryLine { key: string; text: string; when: string }
 
 /** What people changed on the team, the newest first. The same change several times in a row is one line, and the Chief
  * nobody has used has none: nobody can find that bot. */

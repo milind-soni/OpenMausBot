@@ -92,7 +92,7 @@ export interface TranscriptSlot {
 
 /** Each row's joins to its neighbours: a bubble joins the nearest drawn row on either side when that row is a bubble
  * of the same group and nothing stands between them. */
-export function bubbleJoins(slots: readonly TranscriptSlot[], byPerson = false): BubbleJoin[] {
+function bubbleJoins(slots: readonly TranscriptSlot[], byPerson = false): BubbleJoin[] {
   const shown = slots.map((slot, index) => ({ slot, index })).filter(({ slot }) => !slot.hidden);
   const joins: BubbleJoin[] = slots.map(() => ({ above: false, below: false }));
   for (let at = 1; at < shown.length; at++) {

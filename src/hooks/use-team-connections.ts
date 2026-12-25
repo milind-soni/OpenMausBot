@@ -11,7 +11,7 @@ import { useTeamRule } from "@/lib/team-rules";
 import { api } from "@/state/store";
 
 /** What only an owner or admin is told: the team's own connections as they stand. */
-export interface TeamConnections {
+interface TeamConnections {
   services: Record<string, ConnectorStatus>;
   /** False while the server could not read them, so nothing may be concluded from an app not being listed. */
   complete: boolean;
