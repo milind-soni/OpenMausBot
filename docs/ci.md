@@ -522,6 +522,8 @@ once, so the other workflows keep to what their change needs:
 - **Server installer** (`server-installer.yml`) installs on Ubuntu 24.04 for a
   pull request, and on 24.04 and 22.04 every night on main and when run by hand.
   A break only 22.04 shows reaches the nightly run instead of the pull request.
+- Neither runs for a change to only test files, which `.dockerignore` keeps out
+  of the image. The installer still runs for its own test.
 - **contributors** (`contributors.yml`, the CLA for outside changes to
   `enterprise/`) takes no runner: its `pull_request_target` runs have ended in
   `startup_failure` with no job since December 2 2026, though the file has not
