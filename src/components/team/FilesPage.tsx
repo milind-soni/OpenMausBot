@@ -2,6 +2,7 @@ import { useRef, useState, type DragEvent } from "react";
 import { Download, FileText, Folder, FolderInput, FolderPlus, Image, Pencil, Plus, Trash2, Upload as UploadIcon, X } from "lucide-react";
 
 import { capital } from "@/lib/automations";
+import { cn } from "@/lib/cn";
 import { dataTransferFiles, dataTransferHasFiles } from "@/lib/composer-attachments";
 import { t } from "@/lib/i18n";
 import { relativeTime } from "@/lib/memory";
@@ -96,7 +97,7 @@ export function FilesPage() {
         { label: t("teamFiles.newFolder"), icon: <FolderPlus size={16} />, onSelect: () => setAsked({ what: "folder" }) },
       ]} />}
       {asked?.what === "folder" && <NameSheet folder={folder} change={files.change} onClose={close} />}
-      {asked?.what === "rename" && <NameSheet folder={folder} entry={asked.entry} change={files.change} onClose={close} />}
+      {asked?.what === "rename" && <NameSheet folder={folder} entry={asked.entry} onClose={close} change={(work, next) => { focused.leaving(asked.entry.path, next); return files.change(work); }} />}
       {asked?.what === "move" && <MoveSheet entry={asked.entry} from={folder} onClose={close} change={(work) => { focused.leaving(asked.entry.path); return files.change(work); }} />}
       {asked?.what === "preview" && <PreviewSheet entry={asked.entry} onClose={close} />}
       {asked?.what === "delete" && <DeleteSheet name={asked.entry.name} line={asked.entry.kind === "folder" ? t("teamFiles.deleteFolderLine") : undefined} onClose={close}
@@ -110,11 +111,11 @@ const SMALL = "shrink-0 rounded-full text-[15px] leading-5 text-ink-secondary ou
 function UploadRow({ upload, onAgain, onDismiss }: { upload: Upload; onAgain: () => void; onDismiss: () => void }) {
   const failed = upload.state === "failed", { name } = upload.file;
   return (
-    <li data-team-upload={upload.state} className={LIST_ROW}>
+    <li data-team-upload={upload.state} className={cn(LIST_ROW, failed && "h-auto min-h-[54px] py-[7px]")}>
       <FileChip icon={iconOf({ kind: "file", name })} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span dir="auto" title={name} className={ROW_NAME}>{name}</span>
-        <span role={failed ? "alert" : "status"} title={upload.problem} className={failed ? `${ROW_LINE} text-ink` : ROW_LINE}>{failed ? upload.problem : t(upload.state === "sending" ? "teamFiles.uploadingLine" : "teamFiles.waiting")}</span>
+        <span role={failed ? "alert" : "status"} title={upload.problem} className={cn(ROW_LINE, failed && "whitespace-normal text-ink")}>{failed ? upload.problem : t(upload.state === "sending" ? "teamFiles.uploadingLine" : "teamFiles.waiting")}</span>
       </span>
       {failed && <span className="-me-1 flex shrink-0 items-center">
         <button type="button" onClick={onAgain} className={`${SMALL} h-9 px-3 touch:h-11`}>{t("common.tryAgain")}</button>

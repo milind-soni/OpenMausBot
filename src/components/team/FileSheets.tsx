@@ -15,7 +15,8 @@ import { Sheet } from "./Sheet";
 import { FailedLine } from "./TeamPageRow";
 import { INPUT } from "./WhenFields";
 
-type Change = (work: () => Promise<unknown>) => Promise<string | void>;
+/** Runs a change and answers why it was refused; `next` is the path a renamed thing has after it. */
+type Change = (work: () => Promise<unknown>, next?: string) => Promise<string | void>;
 const post = (what: string, body: object) => api(`${TEAM_FILES}/${what}`, { method: "POST", body: JSON.stringify(body) });
 
 /** Names a new folder in `folder`, or gives `entry` another name. */
@@ -33,7 +34,8 @@ export function NameSheet({ folder, entry, change, onClose }: { folder: string; 
   const save = () => {
     if (wanted === entry?.name) return onClose();
     setBusy(true);
-    void change(() => (entry ? post("rename", { from: entry.path, to: joinPath(folder, wanted) }) : post("folder", { path: joinPath(folder, wanted) })))
+    const path = joinPath(folder, wanted);
+    void change(() => (entry ? post("rename", { from: entry.path, to: path }) : post("folder", { path })), path)
       .then((failed) => { if (failed) { setProblem(failed); setBusy(false); } else onClose(); });
   };
   return (
@@ -68,8 +70,8 @@ export function MoveSheet({ entry, from, change, onClose }: { entry: TeamFileVie
   const go = (path: string) => { setProblem(""); setAt(path); };
   return (
     <Sheet title={t("teamFiles.moveTitle", { name: entry.name })} onClose={onClose} data={{ "data-file-move": "" }} action={{ label: t("teamFiles.move"), onPress: save, disabled: busy || at === from }}>
-      <FolderPath path={at} onGo={go} />
-      <div className="-mx-[9px] mt-2 min-h-[166px]">
+      <div className="-mx-[9px] min-h-[194px]">
+        <div className="pb-2"><FolderPath path={at} onGo={go} /></div>
         {failed ? <FailedLine failure={{ text: t("teamFiles.loadFailed"), again: () => setTries((count) => count + 1) }} /> : folders === null ? <LoadingRows label={t("teamFiles.title")} count={3} /> : (
           <ul className="flex flex-col gap-1">
             {folders.map((one) => <li key={one.path}><button type="button" data-move-to={one.path} onClick={() => go(one.path)} className={cn(LIST_ROW, "hover:bg-ink/[0.045]")}>

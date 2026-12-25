@@ -96,16 +96,19 @@ export function EmptyList({ line, children }: { line: string; children?: ReactNo
 export const EMPTY_BUTTON = "ui-button ui-button-primary h-9 rounded-full px-4 text-[15px] font-normal touch:h-11";
 
 /** Keeps the keyboard in the list when the row it stood on goes: the row that took its place gets the focus, or what an
- * empty list offers. `leaving` names the row before it is deleted. */
+ * empty list offers. `leaving` names the row before it goes, and what it will be called if it only changes its name. */
 export function useRowFocus(ids: readonly string[]) {
   const list = useRef<HTMLDivElement>(null);
-  const gone = useRef<{ id: string; at: number } | null>(null);
+  const gone = useRef<{ id: string; at: number; next?: string } | null>(null);
   useEffect(() => {
     const left = gone.current;
     if (!left || ids.includes(left.id)) return;
     gone.current = null;
+    const on = document.activeElement;
+    if (on && on !== document.body && !on.closest('[role="dialog"]')) return;
     const rows = list.current?.querySelectorAll<HTMLElement>("[data-list-row]");
-    (rows?.[Math.min(left.at, rows.length - 1)] ?? list.current)?.querySelector("button")?.focus();
+    const at = left.next !== undefined && ids.includes(left.next) ? ids.indexOf(left.next) : left.at;
+    (rows?.[Math.min(at, rows.length - 1)] ?? list.current)?.querySelector("button")?.focus();
   }, [ids]);
-  return { list, leaving: (id: string) => { gone.current = { id, at: ids.indexOf(id) }; } };
+  return { list, leaving: (id: string, next?: string) => { gone.current = { id, at: ids.indexOf(id), next }; } };
 }

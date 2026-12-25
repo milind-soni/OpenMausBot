@@ -64,9 +64,9 @@ export function AutomationsPage({ all, actions }: { all: readonly Automation[]; 
     }).catch((cause: unknown) => dispatch({ type: "error", message: cause instanceof Error ? cause.message : String(cause) }));
   };
 
-  const open = all.find((one) => one.id === openId), rows = list.length + calls.length;
-  const unreadable = config?.routinesUnreadable ? { text: t("routines.unreadable") } : failed && !rows ? { text: t("teamApps.loadFailed"), again: () => void readAgain(dispatch) } : null;
-  const waiting = loading && !rows && !unreadable, empty = !rows && !waiting && !unreadable;
+  const open = all.find((one) => one.id === openId), read = list.some((one) => one.kind === "schedule");
+  const unreadable = config?.routinesUnreadable ? { text: t("routines.unreadable") } : failed && !read ? { text: t("teamApps.loadFailed"), again: () => void readAgain(dispatch) } : null;
+  const waiting = loading && !read && !unreadable, rows = waiting ? 0 : list.length + calls.length, empty = !rows && !waiting && !unreadable;
   return (
     <ListPage data-automations-page={waiting ? "loading" : String(rows)} title={t("automations.title")}
       end={empty || waiting ? undefined : <button type="button" data-automations-new="" onClick={() => setMaking(true)} className={HEADER_BUTTON}><Plus size={16} aria-hidden="true" />{t("automations.new")}</button>}>

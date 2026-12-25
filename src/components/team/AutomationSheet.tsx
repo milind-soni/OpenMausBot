@@ -16,7 +16,7 @@ import { FIELD_LABEL, ROW_LINE, ROW_NAME } from "./look";
 import { Sheet } from "./Sheet";
 import { INPUT, TEXTAREA, WhenFields } from "./WhenFields";
 
-export const AUDIENCE = "gap-1.5 text-[13px] leading-5 text-ink-secondary";
+export const AUDIENCE = "mt-0 gap-1.5 text-[13px] leading-5 text-ink-secondary";
 const RUNS_SHOWN = 3;
 
 export const Problem = ({ children }: { children: ReactNode }) => (children ? <p role="alert" className="text-[14px] leading-5 text-danger">{children}</p> : null);
@@ -77,7 +77,7 @@ export function AutomationSheet({ automation, bot, mayChange, mayRun, actions, o
           <BotFace bot={bot} animated={false} label="" />
           <span className="flex min-w-0 flex-1 flex-col">
             <span dir="auto" title={bot.name} className={ROW_NAME}>{bot.name}</span>
-            <span dir="auto" className={cn(ROW_LINE, "whitespace-normal")}>{automationWhen(automation)}</span>
+            {!(mayChange && automation.schedule) && <span dir="auto" className={cn(ROW_LINE, "whitespace-normal")}>{automationWhen(automation)}</span>}
           </span>
         </div>}
         {status.reason && <p data-automation-reason="" className="text-pretty text-[15px] leading-[22px] text-ink">{status.reason}{fixable && <>{" "}
@@ -87,7 +87,7 @@ export function AutomationSheet({ automation, bot, mayChange, mayRun, actions, o
           <Field label={t("automations.editor.app.what")}><textarea dir="auto" rows={3} value={instructions} onChange={(event) => setInstructions(event.target.value)} className={TEXTAREA} /></Field>
           {automation.schedule && <WhenFields draft={draft} kept={automation.schedule} onChange={setDraft} />}
         </> : <p dir="auto" className="whitespace-pre-wrap text-[15px] leading-[22px] text-ink [overflow-wrap:anywhere]">{automation.instructions.trim()}</p>}
-        {routine && !routine.groupId && <RoutineAudience team={team} bot={bot} value={routine.resultsThreadId} madeIn={routine.sourceThreadId} className={cn(AUDIENCE, "mt-0")} />}
+        {routine && !routine.groupId && <RoutineAudience team={team} bot={bot} value={routine.resultsThreadId} madeIn={routine.sourceThreadId} className={AUDIENCE} />}
         <Problem>{schedule === null ? t("teamAutomations.past") : problem}</Problem>
         {runs.length > 0 && <section aria-label={t("automations.panel.recent")}>
           <h3 className={cn(FIELD_LABEL, "ps-0 font-normal")}>{t("automations.panel.recent")}</h3>
