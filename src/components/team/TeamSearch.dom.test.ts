@@ -141,7 +141,7 @@ describe("searching a team", () => {
     expect(found.asked).toHaveBeenLastCalledWith("");
     await type("rollback");
     expect(found.asked).toHaveBeenLastCalledWith("rollback");
-    expect(words()).toEqual(["Prod triage | I drafted a rollback"]);
+    expect(words()).toEqual(["Prod triage · Checkout 502s | I drafted a rollback"]);
     expect(document.querySelector("mark")?.textContent).toBe("rollback");
     await act(async () => { options()[0]!.click(); });
     expect(found.landed).toHaveBeenCalledWith(HIT, expect.anything(), dispatch, false);

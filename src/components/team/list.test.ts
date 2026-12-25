@@ -12,7 +12,7 @@ const main = (id: string, at: number, extra: Partial<Task> = {}) => task(`${id}-
 const bot = (id: string, tasks: Task[] = [main(id, 1)], extra: Partial<Bot> = {}): Bot => ({
   id, name: id, threadId: tasks[0]!.threadId, title: "", description: "", tasks, messages: [], access: { everyone: "chat", people: {} }, ...extra,
 } as unknown as Bot);
-const maus = (person: string) => bot(`maus-${person}`, [task(`maus-${person}-chat`, 1)], { defaultBot: { person }, access: undefined } as Partial<Bot>);
+const maus = (person: string, made = 1) => bot(`maus-${person}`, [task(`maus-${person}-chat`, made, { createdAt: made })], { defaultBot: { person }, access: undefined } as Partial<Bot>);
 const group = (id: string, at: number, extra: Partial<Group> = {}): Group => ({ id, name: id, threadId: `${id}-t`, memberIds: [], createdAt: at, messages: [], unread: false, ...extra } as unknown as Group);
 const input = (over: Partial<TeamListInput> = {}): TeamListInput => ({
   bots: [], groups: [], directs: [], team: TEAM, viewer: ADA, admin: false, members: {}, selectedId: null, everyone: false, ...over,
@@ -33,6 +33,13 @@ describe("the order of a team's list", () => {
     expect(teamList(input({ bots }), true)).toMatchObject({ more: 0, rows: { length: 7 } });
     expect(teamList(input({ bots: bots.slice(1) }))).toMatchObject({ more: 0, rows: { length: 6 } });
     expect(teamList(input({ bots, selectedId: "g" }))).toMatchObject({ more: 2, rows: [{ key: "a" }, { key: "b" }, { key: "c" }, { key: "d" }, { key: "g" }] });
+  });
+
+  it("puts the groups that went quiet before the person came after the bots that are ready for them, whatever is open", () => {
+    const later = bot("travel", [main("travel", 1), own("t1", 60)]), said = [{ threadId: "back-t", title: "back", createdAt: 5, updatedAt: 70 }] as Group["tasks"];
+    const list = { bots: [maus(ADA, 50), later, bot("payroll"), bot("helpdesk")], groups: [group("older", 10), group("old", 20), group("new", 55), group("back", 5, { tasks: said })] };
+    for (const selectedId of [null, "old", "back", "payroll", "travel"])
+      expect(keys({ ...list, selectedId }), String(selectedId)).toEqual([`maus-${ADA}`, "back", "travel", "new", "helpdesk", "payroll", "old", "older"]);
   });
 
   it("leaves a bot where it was when someone only opens it, with or without earlier talk", () => {

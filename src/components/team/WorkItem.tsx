@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
 import type { BoardFileRef, BoardItem, BoardItemPatchBody } from "../../../shared/board";
@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
 import { isPending, needsOwner } from "@/lib/team-work";
+import { TOUCH_SCREEN } from "@/lib/use-media-query";
 import { useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -31,7 +32,15 @@ export const WorkFacts = ({ item, words }: { item: BoardItem; words: WorkWords }
   {workFacts(item, words).map((fact, at) => <span key={at} className={fact.late && "text-danger"}>{at > 0 && <span className="text-ink-tertiary"> · </span>}{fact.text}</span>)}
 </>;
 
-export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: BoardItem; words: WorkWords; onOpen: (threadId: string) => void; onReassign: () => void; onTalk: () => void }) {
+function HandIn(props: ComponentProps<"textarea">) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (document.activeElement?.contains(field.current) && !window.matchMedia?.(TOUCH_SCREEN).matches) field.current?.focus({ preventScroll: true });
+  }, []);
+  return <textarea ref={field} rows={3} dir="auto" className={WORK_TEXT} maxLength={2000} aria-label={t("inbox.work.handIn")} placeholder={t("inbox.work.handIn")} {...props} />;
+}
+
+export function WorkItem({ item, words, limit, onOpen, onReassign, onTalk }: { item: BoardItem; words: WorkWords; limit: ReactNode; onOpen: (threadId: string) => void; onReassign: () => void; onTalk: () => void }) {
   const { busy, problem, change } = useWorkChange();
   const group = useStoreSelector((state) => state.groups.find((one) => one.id === item.groupId));
   const canWrite = !useStoreSelector((state) => state.bots.some((bot) => bot.yourAccess === "view" && group?.memberIds.includes(bot.id)));
@@ -43,7 +52,7 @@ export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: Bo
   const reviewing = item.state === "ready" && flow?.phase === "review", ask = canWrite ? workAsk(item, you) : null;
   const mine = canWrite && item.state === "ready" && !reviewing && item.forPerson?.key === you;
   const movable = manage && !item.decision && !reviewing && ["waiting", "ready", "failed", "cancelled"].includes(item.state);
-  const settled = !isPending(item) && !item.decision;
+  const settled = !isPending(item) && !item.decision, botsTurn = item.state === "ready" && !item.forPerson && !item.forDepartment;
   const keepFocus = () => requestAnimationFrame(() => { if (document.activeElement === document.body) whole.current?.focus({ preventScroll: true }); });
   const send = async (body: BoardItemPatchBody) => {
     if (await change(item.threadId, body)) { setText(""); setFile(undefined); setAsking(false); }
@@ -71,7 +80,7 @@ export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: Bo
     </div>
   ) : mine && flow?.phase === "assigned" ? <button type="button" className={cn(PRIMARY_BUTTON, "self-end")} onClick={() => act("accept")}>{t("home.accept")}</button>
     : mine && flow ? <>
-    <textarea rows={3} dir="auto" className={WORK_TEXT} maxLength={2000} value={text} onChange={(event) => setText(event.target.value)} aria-label={t("inbox.work.handIn")} placeholder={t("inbox.work.handIn")} />
+    <HandIn value={text} onChange={(event) => setText(event.target.value)} />
     <TeamDeliverable file={file} change={setFile} />
     <button type="button" className={cn(PRIMARY_BUTTON, "self-end")} disabled={!text.trim() && !file} onClick={() => act("submit", text.trim() || file?.path)}>{t(flow.review ? "inbox.work.sendForApproval" : "home.finish")}</button>
   </> : mine ? <button type="button" className={cn(PRIMARY_BUTTON, "self-end")} onClick={() => void send({ move: "done" })}>{t("inbox.work.done")}</button>
@@ -96,7 +105,9 @@ export function WorkItem({ item, words, onOpen, onReassign, onTalk }: { item: Bo
       <div className="px-[9px]">
         <h3 dir="auto" className={cn("text-[17px] font-medium leading-6 text-ink [overflow-wrap:anywhere]", PAGE_SIDE)}>{item.title}</h3>
         <p className="mt-0.5 text-[14px] leading-5 text-ink-tertiary [overflow-wrap:anywhere]"><WorkFacts item={item} words={words} /></p>
+        {item.details && <div className="mt-4"><WorkText text={item.details} /></div>}
       </div>
+      {botsTurn && limit}
       {item.question && <div className="px-[9px]"><WorkText text={item.question.text} /></div>}
       {(said || attached) && <div className="flex flex-col items-start gap-2 px-[9px]">
         {!changes && last && ask !== "review" && <p className="text-[13px] leading-5 text-ink-secondary">{t("inbox.work.handedIn", { name: name(last.by), date: workDay(last.at) })}</p>}

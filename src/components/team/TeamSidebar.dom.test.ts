@@ -7,10 +7,18 @@ import type { AppState, Bot, Group, Message, Task } from "@/state/store";
 import { OPEN_TEAM_RULES } from "../../../shared/team-rules";
 
 const ADA = "ada@acme.test", BOB = "bob@acme.test";
-const seen = vi.hoisted(() => ({ palette: vi.fn(), opened: vi.fn(), closed: vi.fn(), left: vi.fn() }));
+const seen = vi.hoisted(() => ({ palette: vi.fn(), opened: vi.fn(), closed: vi.fn(), left: vi.fn(), drawn: [] as string[] }));
 vi.mock("@/lib/default-bot", async (original) => ({ ...await original<typeof import("@/lib/default-bot")>(), useViewerEmail: () => ADA }));
 vi.mock("@/lib/app-links", async (original) => ({ ...await original<typeof import("@/lib/app-links")>(), openExternalLink: seen.opened }));
 vi.mock("../CommandPalette", () => ({ openCommandPalette: seen.palette }));
+vi.mock("./BotFace", async (original) => {
+  const { BotFace } = await original<typeof import("./BotFace")>();
+  return { BotFace: (props: Parameters<typeof BotFace>[0]) => { seen.drawn.push(props.bot.name ?? ""); return BotFace(props); } };
+});
+vi.mock("@/lib/group-name", async (original) => {
+  const real = await original<typeof import("@/lib/group-name")>();
+  return { ...real, groupDisplayName: (group: Group) => { seen.drawn.push(group.name); return real.groupDisplayName(group); } };
+});
 vi.mock("../DesktopCapabilities", async (original) => ({
   ...await original<typeof import("../DesktopCapabilities")>(),
   useDesktopCapabilities: () => ({ capabilities: { dictation: { available: false }, host: { packaged: false, platform: "other" }, localComputer: { available: false } }, ready: true }),
@@ -24,6 +32,7 @@ const { setDirectChats } = await import("@/state/direct-chats");
 const { currentInboxPanel, openInbox, setInboxView, closeInbox } = await import("@/state/inbox");
 const { setTeamChats } = await import("@/state/team-chats");
 const { setTeamPeople } = await import("@/state/team-people");
+const { PHONE_LAYOUT } = await import("@/lib/use-media-query");
 
 const say = (text: string, role: "user" | "bot" = "bot"): Message => ({ id: text, at: 1, role, kind: "text", text } as Message);
 const task = (threadId: string, at: number, extra: Partial<Task> = {}): Task => ({ threadId, title: threadId, createdAt: 1, updatedAt: at, private: true, ...extra } as Task);
@@ -83,9 +92,33 @@ afterEach(async () => {
 describe("a team's list", () => {
   it("is one list with a line under each name", async () => {
     await draw();
-    expect(rows()).toEqual(["MausBotHi Ada!", "Prod triagePosted in #incidents.", "Bob ChenPricing is outUnread", "Launch weekDates and ownersUnread", "Everyone", "HelpdeskIT questions"]);
+    expect(rows()).toEqual(["MausBotHi Ada!", "Prod triagePosted in #incidents.", "Bob ChenPricing is outHere nowUnread", "Launch weekDates and ownersUnread", "Everyone", "HelpdeskIT questions"]);
     expect(q('[data-team-row][aria-current="page"]')?.dataset.sidebarBotRow).toBe("maus");
     expect(host.querySelectorAll("h2, h3, [data-section]")).toHaveLength(0);
+  });
+
+  it("draws a row again only for its own news", async () => {
+    const bots = [HELPDESK, { ...TRIAGE, messages: [say("Rolled back.")] }, MAUS];
+    await draw();
+    seen.drawn.length = 0;
+    await draw({ bots });
+    expect(seen.drawn).toEqual(["Prod triage"]);
+    expect(rows()).toContain("Prod triageRolled back.");
+    await draw({ bots, groups: [{ ...LAUNCH, unread: false }] });
+    expect(seen.drawn).toEqual(["Prod triage", "Launch week"]);
+  });
+
+  it("offers the other bots right after the bots, before what the team said without the person", async () => {
+    const came = { ...MAUS, tasks: [task("maus-t", 80, { createdAt: 80 })] };
+    const bots = ["A", "B", "C", "D", "E", "F", "G"].map((name) => bot(name, name, [task(`${name}-t`, 1, { private: undefined, sharedChat: true })]));
+    await draw({ bots: [came, ...bots] });
+    const more = q("[data-team-more]")!;
+    expect(more.textContent).toBe("3 more");
+    expect(more.previousElementSibling).toBe(q('[data-sidebar-bot-row="D"]'));
+    expect(more.nextElementSibling).toBe(q('[data-sidebar-group-row="launch"]'));
+    await press(more);
+    expect(q("[data-team-more]")).toBeNull();
+    expect(q('[data-sidebar-group-row="launch"]')!.previousElementSibling).toBe(q('[data-sidebar-bot-row="G"]'));
   });
 
   it("comes at once and whole, never a few rows first", async () => {
@@ -131,6 +164,14 @@ describe("a team's list", () => {
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "switchTask", botId: "triage", threadId: "mine" }));
   });
 
+  it("keeps the last line of the person's own chat while the shared one is open and after, as long as there is that chat", async () => {
+    const shared = task("triage-main", 95, { private: undefined, sharedChat: true });
+    const own = { ...TRIAGE, title: "Incidents", tasks: [TRIAGE.tasks![0]!, shared] }, other = { ...own, threadId: "triage-main", messages: [say("Said to everybody")] };
+    const line = async (triage: Bot, selectedId: string) => { await draw({ bots: [MAUS, triage], groups: [], selectedId }); return q('[data-sidebar-bot-row="triage"]')!.textContent; };
+    for (const [triage, selectedId] of [[own, "triage"], [other, "triage"], [other, "maus"]] as const) expect(await line(triage, selectedId)).toBe("Prod triagePosted in #incidents.");
+    expect(await line({ ...other, tasks: [shared] }, "maus")).toBe("Prod triageIncidents");
+  });
+
   it("says which conversation has something new when it is not the one on hand, and opens that one", async () => {
     const given = task("Rollback plan", 95, { private: undefined, shared: true, sharedWith: { name: "Bob Chen" }, unread: true });
     await draw({ bots: [MAUS, { ...TRIAGE, tasks: [TRIAGE.tasks![0]!, given] }], groups: [] });
@@ -141,8 +182,10 @@ describe("a team's list", () => {
 
   it("opens the shared chat for someone who may only read the bot, and says so instead of quoting it", async () => {
     const shared = task("triage-main", 95, { private: undefined, sharedChat: true, unread: true });
-    await draw({ bots: [MAUS, { ...TRIAGE, yourAccess: "view", tasks: [shared] }], groups: [] });
-    expect(q('[data-sidebar-bot-row="triage"]')?.textContent).toBe("Prod triageNew in the shared chatUnread");
+    for (const threadId of ["triage-main", "mine"]) {
+      await draw({ bots: [MAUS, { ...TRIAGE, threadId, yourAccess: "view", tasks: [shared] }], groups: [] });
+      expect(q('[data-sidebar-bot-row="triage"]')?.textContent).toBe("Prod triageNew in the shared chatUnread");
+    }
     await press(q('[data-sidebar-bot-row="triage"]'));
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "switchTask", botId: "triage", threadId: "triage-main" }));
   });
@@ -278,6 +321,22 @@ describe("its menus", () => {
     expect(q("[data-team-sidebar]")!.inert).toBe(true);
     await draw();
     expect(q("[data-team-sidebar]")!.inert).toBe(false);
+  });
+
+  it("stays when a window turns narrow and wide again, as the full list and as faces", async () => {
+    let narrow = false;
+    const turned = new Set<() => void>();
+    vi.stubGlobal("matchMedia", (query: string) => ({ get matches() { return narrow && query === PHONE_LAYOUT; }, addEventListener: (_: string, listener: () => void) => turned.add(listener), removeEventListener: (_: string, listener: () => void) => turned.delete(listener) }));
+    const turn = (to: boolean) => act(async () => { narrow = to; for (const listener of turned) listener(); });
+    for (const density of ["comfortable", "icons"] as const) {
+      setSidebarDensity(density);
+      await draw();
+      for (const to of [true, false]) {
+        await turn(to);
+        expect(rows(), `${density}, ${to ? "narrow" : "wide"}`).toHaveLength(6);
+        expect(q("[data-sidebar-top-row]")!.textContent).toBe(to || density === "comfortable" ? "Acme" : "");
+      }
+    }
   });
 
   it("speaks a language picked in Settings, with nothing else changed", async () => {

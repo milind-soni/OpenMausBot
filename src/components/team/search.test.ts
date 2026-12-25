@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Bot, Group } from "@/state/store";
 import type { TeamPerson } from "@/state/team-people";
-import { aroundMatch, findByName, nameFit, searchable, type SearchPage } from "./search";
+import { aroundMatch, conversationOf, findByName, nameFit, searchable, type SearchPage } from "./search";
 
 const bot = (id: string, name: string, more: Partial<Bot> = {}) => ({
   id, name, title: "", description: "", threadId: `${id}-main`, mainThreadId: `${id}-main`, messages: [], busy: false, unread: false, tasks: [], ...more,
@@ -67,6 +67,21 @@ describe("finding by name", () => {
 });
 
 describe("a found line", () => {
+  it("names the conversation it is from as the bot's menu does, unless that has no name or is named after the line", () => {
+    const shared = { access: { everyone: "chat", people: {} } } as Partial<Bot>;
+    const main = { threadId: "main", title: "Shared chat", createdAt: 1, sharedChat: true }, own = (threadId: string, title: string) => ({ threadId, title, createdAt: 2, private: true });
+    const bots = [
+      bot("t", "Triage", { ...shared, mainThreadId: "main", tasks: [main, own("plan", "Rollback plan"), own("asked", "Which alerts can we delete, and which…"), own("blank", "New thread")] as Bot["tasks"] }),
+      bot("mine", "MausBot", { mainThreadId: "home", tasks: [own("home", "Main")] as Bot["tasks"] }),
+    ];
+    const groups = [group("g", "Launch week", { tasks: [{ threadId: "badges", title: "Print the badges", createdAt: 1 }] as Group["tasks"] })];
+    const from = (owner: string, threadId: string, snippet = "I drafted it") =>
+      conversationOf({ ...(owner === "g" ? { groupId: owner } : { botId: owner }), threadId, snippet } as Parameters<typeof conversationOf>[0], bots, groups);
+    expect([from("t", "main"), from("t", "plan"), from("t", "asked"), from("g", "badges")]).toEqual(["Shared chat", "Rollback plan", "Which alerts can we delete, and which…", "Print the badges"]);
+    expect([from("t", "blank"), from("mine", "home"), from("t", "gone")]).toEqual([undefined, undefined, undefined]);
+    expect([from("t", "asked", "Which alerts can we delete, and which not?"), from("g", "badges", "Print the badges Forty of them.")]).toEqual([undefined, undefined]);
+  });
+
   const cut = (snippet: string, word: string) => aroundMatch({ snippet, matchStart: snippet.indexOf(word), matchLength: word.length });
 
   it("starts whole when the match is near its start", () => {

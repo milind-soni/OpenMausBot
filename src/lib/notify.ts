@@ -32,6 +32,22 @@ export function buildNotificationOptions(bot: NotificationBotIdentity): Notifica
   return { tag: `openmausbot:${bot.id}`, icon: bot.avatarUrl ?? undefined };
 }
 
+const placed = (title: string) => (placeName ? `${placeName} · ${title}` : title);
+const quietly = (): NotificationOptions => (notificationSoundsEnabled() ? {} : { silent: true });
+
+function showOnPage(title: string, options: NotificationOptions, onOpen: () => void): void {
+  new Notification(title, options).onclick = () => {
+    window.focus();
+    onOpen();
+  };
+}
+
+/** What a colleague wrote, one notice per person. `inView`: their chat is the one on screen. */
+export function showDirectNotification(from: { email: string; name: string; pictureUrl?: string }, words: string, inView: boolean, onOpen: () => void): void {
+  if (typeof Notification === "undefined" || (inView && document.hasFocus()) || Notification.permission !== "granted") return;
+  showOnPage(placed(from.name), { body: words, tag: `openmausbot:direct:${from.email}`, icon: from.pictureUrl, ...quietly() }, onOpen);
+}
+
 export function showNotification(
   frame: NotifyFrame,
   onOpen: (target: NotificationTarget) => void,
@@ -44,21 +60,16 @@ export function showNotification(
   if (!spend && document.hasFocus() && visibleThreadId === frame.threadId) return;
   if (Notification.permission !== "granted") return;
 
-  const title = placeName ? `${placeName} · ${frame.title}` : frame.title;
+  const title = placed(frame.title);
   // Entries saved before the harness spoke plain text still carry Markdown.
   const body = plainPreviewText(frame.body);
   const options: NotificationOptions = {
     body,
     ...buildNotificationOptions({ id: frame.botId, avatarUrl }),
     ...(spend ? { tag: "openmausbot:spend", icon: undefined } : {}),
-    ...(notificationSoundsEnabled() ? {} : { silent: true }),
+    ...quietly(),
   };
-  const shownByPage = () => {
-    new Notification(title, options).onclick = () => {
-      window.focus();
-      onOpen({ botId: frame.botId, threadId: frame.threadId });
-    };
-  };
+  const shownByPage = () => showOnPage(title, options, () => onOpen({ botId: frame.botId, threadId: frame.threadId }));
   const desktop = window.ogb?.desktopNotifications;
   if (!desktop) return shownByPage();
   void desktop.show({

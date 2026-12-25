@@ -2,8 +2,11 @@ import type { Action, Bot, Group } from "@/state/store";
 import type { TeamPerson } from "@/state/team-people";
 import { hiddenFromSidebar } from "@/lib/default-bot";
 import { groupDisplayName } from "@/lib/group-name";
+import { t } from "@/lib/i18n";
 import { isPlaceId } from "@/lib/place-chat";
+import type { SearchHit } from "@/lib/search-hit";
 import { localizedTaskTitle } from "@/lib/task-title";
+import { MAIN_THREAD_TITLE, SHARED_CHAT_TITLE } from "../../../shared/wire";
 import { threadRecency } from "../SidebarThreadRow";
 import { conversationKind } from "./conversations";
 import { untouchedChief } from "./list";
@@ -69,6 +72,17 @@ export function findByName(items: readonly Named[], typed: string): Named[] {
   return items.flatMap((item) => { const fit = fitOf(item, query); return fit === null ? [] : [{ item, fit }]; })
     .sort((a, b) => a.fit - b.fit || ORDER[a.item.kind] - ORDER[b.item.kind] || b.item.at - a.item.at || a.item.name.localeCompare(b.item.name))
     .slice(0, MOST).map(({ item }) => item);
+}
+
+const NO_NAME = [UNTITLED, MAIN_THREAD_TITLE, SHARED_CHAT_TITLE];
+
+/** The conversation a found line is from, by the name this page gives it. Nothing for one without a name of its own, or named
+ * after the line itself. */
+export function conversationOf(hit: SearchHit, bots: readonly Bot[], groups: readonly Group[]): string | undefined {
+  const bot = bots.find((one) => one.id === hit.botId), of = bot?.tasks?.find((task) => task.threadId === hit.threadId);
+  if (bot && of && conversationKind(bot, of) === "everyone") return t("task.sharedChat");
+  const title = (of ?? groups.find((one) => one.id === hit.groupId)?.tasks?.find((task) => task.threadId === hit.threadId))?.title;
+  return title && !NO_NAME.includes(title) && !hit.snippet.startsWith(title.replace(/…$/, "")) ? title : undefined;
 }
 
 const BEFORE = 24;
