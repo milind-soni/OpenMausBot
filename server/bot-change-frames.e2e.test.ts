@@ -1,0 +1,90 @@
+// Real server: the same changes watched by the app of today, by an app released before this one, and by an app that asks
+// for whole bots. All three must show the bot the server holds.
+import { expect, it, vi } from "vitest";
+
+import { orderedThreadList } from "../packages/phone-protocol/src/thread-list.ts";
+import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
+import { openSse } from "./testing/sse.ts";
+
+/** Loaded by path: the server's TypeScript settings do not read the app's. */
+const APP_STORE = new URL("../src/state/store.tsx", import.meta.url).href;
+
+/** How an app released before new conversations went first puts a partial frame into the bot it has. */
+function releasedWholeFrame(known: any, bot: any) {
+  const changed = new Map(bot.tasks.map((task: any) => [task.threadId, task]));
+  const tasks = known.tasks.map((task: any) => { const next = changed.get(task.threadId); changed.delete(task.threadId); return next ?? task; });
+  return { ...bot, tasks: [...tasks, ...changed.values()] };
+}
+
+it("sends only the conversations a change touched, and every app ends with the bot the server holds", async () => {
+  const { initialState, reducer } = await import(APP_STORE);
+  const fixture = await launchVerificationServer({ ...process.env });
+  const { url } = fixture.info;
+  const control = (args: string[]) => runControlOmb([...args, "--url", url]) as Promise<any>;
+  const api = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(`${url}${path}`, { method, headers: { origin: url, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const result = await response.json() as any;
+    expect(response.ok, `${method} ${path}: ${JSON.stringify(result)}`).toBe(true);
+    return result;
+  };
+  const { bot } = await control(["new-bot", "--name", "Maus"]);
+  const at = `/api/bots/${bot.id}`;
+  const held = async () => ((await api("GET", "/api/bots?messages=0")).bots as any[]).find((one) => one.id === bot.id);
+  const made = async (body: object) => (await api("POST", `${at}/tasks`, body)).task.threadId as string;
+  const main = (await held()).threadId as string;
+  const first = await made({ title: "First", select: false }), second = await made({ title: "Second", select: false });
+  expect((await control(["send", "--bot", bot.id, "--task", second, "--text", "Reply with one line."])).success).toBe(true);
+  expect((await control(["wait", "--bot", bot.id, "--task", second, "--timeout", "30"])).status).toBe("settled");
+
+  const known = await held();
+  const [partial, whole] = [await openSse(`${url}/api/events?frames=thread`, { origin: url }), await openSse(`${url}/api/events`, { origin: url })];
+  const framesOf = (stream: { frames: any[] }) => stream.frames.filter((frame) => frame.kind === "bot" && frame.bot.id === bot.id);
+  const shownBy = (frames: any[]) => frames.reduce((state, frame) =>
+    reducer(state, { type: "botPatched", bot: frame.bot, ...(frame.tasksPartial ? { tasksPartial: true } : {}) }),
+  { ...initialState, bots: [{ ...known, messages: [] }], selectedId: "other" }).bots[0];
+  const releasedBy = (frames: any[]) => frames.reduce((seen, frame) => frame.tasksPartial ? releasedWholeFrame(seen, frame.bot) : frame.bot, known);
+
+  /** Runs one change and gives the conversations its frames carried, or null when one came whole. */
+  let steps = 0;
+  const carried = async (change: () => Promise<unknown>): Promise<string[] | null> => {
+    const from = framesOf(partial).length;
+    await change();
+    // A frame of a later change on both streams: everything this one sent has arrived.
+    const mark = `step ${++steps}`;
+    await api("PATCH", at, { description: mark });
+    const upTo = () => framesOf(partial).findIndex((frame) => frame.bot.description === mark);
+    await vi.waitFor(() => { expect(upTo()).toBeGreaterThan(-1); expect(framesOf(whole).at(-1)?.bot.description).toBe(mark); }, { timeout: 10_000 });
+    const frames = framesOf(partial).slice(from, upTo());
+    const now = await held();
+    expect(shownBy(framesOf(partial)).tasks, "today's app").toEqual(now.tasks);
+    expect(shownBy(framesOf(whole)).tasks, "an app that takes whole bots").toEqual(now.tasks);
+    expect(framesOf(whole).every((frame) => frame.tasksPartial === undefined && frame.bot.tasks.length > 0)).toBe(true);
+    expect(orderedThreadList(releasedBy(framesOf(partial)).tasks), "a released app's list").toEqual(orderedThreadList(now.tasks));
+    if (frames.some((frame) => !frame.tasksPartial)) return null;
+    return [...new Set(frames.flatMap((frame) => frame.bot.tasks.map((task: any) => task.threadId)))] as string[];
+  };
+
+  try {
+    let third = "", fork = "", project = "";
+    expect(await carried(async () => { third = await made({ title: "Third", select: false }); })).toEqual([third]);
+    expect(await carried(async () => { fork = (await api("POST", `${at}/tasks/${second}/forks`, { latest: true })).task.threadId; })).toEqual([fork]);
+    expect(await carried(() => api("POST", `${at}/tasks/${third}?messages=0`))).toEqual([third]);
+    expect(await carried(() => api("PATCH", at, { name: "Maus 2" }))).toEqual([]);
+    expect(await carried(() => api("PATCH", `${at}/profile`, { title: "Planner" }))).toEqual([]);
+    expect(await carried(async () => { project = (await api("POST", `${at}/projects`, { name: "Launch" })).project.id; })).toEqual([]);
+    expect(await carried(() => api("PATCH", `${at}/tasks/${first}`, { projectId: project }))).toEqual([first]);
+    expect(await carried(() => api("PATCH", `${at}/projects/${project}`, { name: "Launch day" }))).toEqual([]);
+    expect(await carried(() => api("DELETE", `${at}/projects/${project}`))).toEqual([first]);
+    // The main conversation shows under the bot's own title, so a move of it touches the old one and the new.
+    expect(await carried(() => api("PATCH", at, { mainThreadChoice: first }))).toBeNull();
+    expect((await held()).mainThreadId).toBe(first);
+    // Every conversation without a model of its own shows the bot's, and one deleted is known only by its absence.
+    expect(await carried(() => api("PATCH", `${at}/model`, { instanceId: "claude", model: "claude-haiku-4-5" }))).toBeNull();
+    expect(await carried(() => api("DELETE", `${at}/tasks/${fork}`))).toBeNull();
+    expect((await held()).tasks.map((task: any) => task.threadId)).toEqual([third, second, first, main]);
+  } finally {
+    partial.close();
+    whole.close();
+    await fixture.close();
+  }
+}, 120_000);

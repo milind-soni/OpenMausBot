@@ -69,7 +69,7 @@ describe("bots.json save failures", () => {
 
     store.switchTask(bot.id, first.threadId);
     expect(bot).toMatchObject({ threadId: first.threadId, resumeCursors: { claude: "session-one" }, pinnedMessageId: "pin-one" });
-    expect(changes).toHaveBeenCalledWith({ type: "bot", botId: bot.id });
+    expect(changes).toHaveBeenCalledWith({ type: "bot", botId: bot.id, threadIds: [first.threadId] });
     expect(new Store(selection).bot(bot.id)?.threadId).toBe(first.threadId);
   });
 

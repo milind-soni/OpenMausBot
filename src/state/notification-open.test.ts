@@ -206,6 +206,20 @@ describe("live updates during a thread switch", () => {
     expect(ids()).toEqual(["question", "reply"]);
   });
 
+  it("does not greet as new what the person has on screen when only the bot itself changed", async () => {
+    server = { ...server, tasks: server.tasks!.map((task) => ({ ...task, unread: task.threadId === "left-behind" })) };
+    stream().send({ kind: "bot", bot: structuredClone(server) });
+    flush();
+    flushSync(() => openTaskRow(dispatch, scoutNow(), "left-behind"));
+    expect(unread("left-behind")).toBe(false);
+    const motion = state.mascotMotion?.nonce;
+    // The read is still on its way, so the server's bot says unread, and the frame carries no conversation.
+    stream().send({ kind: "bot", tasksPartial: true, bot: { ...server, name: "Scout 2", unread: true, tasks: [] } });
+    flush();
+    expect(scoutNow()).toMatchObject({ name: "Scout 2", unread: false });
+    expect(state.mascotMotion?.nonce).toBe(motion);
+  });
+
   it.each(["reply", "manual mark"])("keeps a later unread %s after the read", async (source) => {
     const threadId = "left-behind";
     const finish = await begin(threadId, true);
