@@ -114,7 +114,11 @@ export default function BulkModels({ botId, onClose }: { botId?: string; onClose
         if (initial && current() === initial) store.dispatch({ type: "botPatched", bot: response.bot });
         rows.push(response.unchanged ? { ...row, error: t("teamSettings.row.unchanged") } : { ...row, undo: response.undo });
       } catch (cause) {
-        rows.push({ ...row, undo: previous?.undo, error: cause instanceof Error ? cause.message : t("subagents.failed") });
+        const timedOut = !recover && cause instanceof Error && cause.name === "TimeoutError";
+        const message = timedOut
+          ? t("bulkModel.timeout", { action: t("bulkModel.recover") })
+          : cause instanceof Error ? cause.message : t("subagents.failed");
+        rows.push({ ...row, undo: previous?.undo, error: message });
       }
     }
     setResults(rows);

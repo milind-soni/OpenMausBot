@@ -2,6 +2,7 @@
   "serverError.model.changed": "Der Bot hat sich geändert. Öffne die Auswahl erneut und prüfe seine Einstellungen.",
   "serverError.model.incompatible": "Modell konnte nicht geändert werden. Prüfe Konto, Modell und Berechtigungen in den Bot-Einstellungen.",
   "bulkModel.recover": "Letzte Änderungen prüfen",
+  "bulkModel.timeout": "Zeitüberschreitung. Die Änderung wurde möglicherweise übernommen. Öffne diesen Dialog erneut und wähle „{action}“ zur Prüfung.",
   "bulkModel.noUndo": "Nichts rückgängig zu machen",
   "bulkModel.fallback": "Ist das gewählte Konto nicht verfügbar, können neue Chats ein anderes Modell verwenden.",
   "bulkModel.title": "Modelle für mehrere Bots ändern",

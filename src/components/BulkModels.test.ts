@@ -93,3 +93,28 @@ it("distinguishes a malformed recovery reply from no saved change", async () => 
     act(() => root.unmount());
   }
 });
+
+it("explains how to check a timed-out change and continues with the remaining bots", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  fixture.api.mockReset().mockRejectedValueOnce(new DOMException("Expired", "TimeoutError"))
+    .mockResolvedValueOnce({ bot: { id: "Ben" }, undo: "saved" })
+    .mockRejectedValueOnce(new Error("Busy"));
+  const root = createRoot(document.createElement("div"));
+  const click = async (label: string) => act(async () => {
+    Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === label)!.click();
+  });
+  try {
+    act(() => root.render(createElement(BulkModels, { botId: "Ada", onClose: vi.fn() })));
+    await click("Select all");
+    await click("Review");
+    await click("Apply to 3 bots");
+    const rows = document.querySelectorAll('[role="status"] li');
+    expect(rows).toHaveLength(3);
+    expect(rows[0]!.textContent).toContain("The change may have applied");
+    expect(rows[0]!.textContent).toContain("Review last changes");
+    expect(rows[1]!.textContent).toContain("Saved");
+    expect(rows[2]!.textContent).toContain("Busy");
+  } finally {
+    act(() => root.unmount());
+  }
+});

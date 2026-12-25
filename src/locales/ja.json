@@ -2,6 +2,7 @@
   "serverError.model.changed": "ボットが変更されました。選択画面を開き直し、設定を確認してください。",
   "serverError.model.incompatible": "モデルを変更できませんでした。 ボットの設定でアカウント、モデル、権限を確認してください。",
   "bulkModel.recover": "直近の変更を確認",
+  "bulkModel.timeout": "タイムアウトしました。変更が適用された可能性があります。この画面を開き直し、「{action}」を選んで確認してください。",
   "bulkModel.noUndo": "元に戻せる変更はありません",
   "bulkModel.fallback": "選択したアカウントが利用できない場合、新しいチャットでは別のモデルが使われることがあります。",
   "bulkModel.title": "複数のボットのモデルを変更",

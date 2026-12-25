@@ -2,6 +2,7 @@
   "serverError.model.changed": "機器人已變更。請重新開啟選擇器並檢查設定。",
   "serverError.model.incompatible": "無法變更模型。 請在機器人設定中檢查帳號、模型和權限。",
   "bulkModel.recover": "檢視上次變更",
+  "bulkModel.timeout": "要求逾時。變更可能已生效。請重新開啟此對話框並選擇「{action}」確認。",
   "bulkModel.noUndo": "沒有可復原的變更",
   "bulkModel.fallback": "如果所選帳號無法使用，新對話可能會使用其他模型。",
   "bulkModel.title": "批次變更機器人模型",

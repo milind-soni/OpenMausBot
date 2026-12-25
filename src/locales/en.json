@@ -2,6 +2,7 @@
   "serverError.model.changed": "The bot changed. Reopen the picker and check its settings.",
   "serverError.model.incompatible": "Couldn’t change the model. Check the account, model and permissions in bot settings.",
   "bulkModel.recover": "Review last changes",
+  "bulkModel.timeout": "Request timed out. The change may have applied. Reopen this dialog and choose “{action}” to check.",
   "bulkModel.noUndo": "Nothing to undo",
   "bulkModel.fallback": "New chats may use another model if the selected account is unavailable.",
   "bulkModel.title": "Change models for multiple bots",

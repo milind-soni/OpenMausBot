@@ -2,6 +2,7 @@
   "serverError.model.changed": "Bot değişti. Seçiciyi yeniden açıp ayarları kontrol edin.",
   "serverError.model.incompatible": "Model değiştirilemedi. Bot ayarlarında hesabı, modeli ve izinleri kontrol edin.",
   "bulkModel.recover": "Son değişiklikleri incele",
+  "bulkModel.timeout": "İstek zaman aşımına uğradı. Değişiklik uygulanmış olabilir. Kontrol etmek için bu pencereyi yeniden açıp “{action}” seçeneğini belirleyin.",
   "bulkModel.noUndo": "Geri alınacak değişiklik yok",
   "bulkModel.fallback": "Seçilen hesap kullanılamıyorsa yeni sohbetler başka bir model kullanabilir.",
   "bulkModel.title": "Birden fazla botun modelini değiştir",
