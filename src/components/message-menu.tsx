@@ -1,4 +1,4 @@
-import { openInboxWork } from "@/state/inbox";
+import { inboxIsChat, openInboxWork } from "@/state/inbox";
 import { useStoreSelector } from "@/state/store-select";
 import { Share, BookmarkPlus, Code, Copy, Download, Eye, Pencil, Pin, PinOff, RefreshCw, Reply, Square, Volume2 } from "lucide-react";
 import { copyText } from "@/lib/copy-text";
@@ -19,7 +19,7 @@ export function useShareWork(text: string, groupId?: string): MessageMenuItem[] 
 
 /** A chat's rows read `team` from their shared context, so a row does not subscribe to the store for it. */
 export function shareWorkItems(team: boolean, text: string, groupId?: string): MessageMenuItem[] {
-  return team && text.trim() ? [{ key: "team-work", icon: <Share {...ACTION_ICON} />, label: t("home.share"),
+  return team && text.trim() ? [{ key: "team-work", icon: <Share {...ACTION_ICON} />, label: t(inboxIsChat() ? "home.assign" : "home.share"),
     onSelect: () => openInboxWork({ text, groupId }) }] : [];
 }
 
