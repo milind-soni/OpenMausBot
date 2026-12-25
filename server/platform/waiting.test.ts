@@ -1,0 +1,292 @@
+import { mkdtempSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { createMonitorClient, createPlatformClient, createSessionClient, type Run } from "../../packages/mausbot-sdk/src/index.ts";
+import { BotApiManager } from "../bot-api.ts";
+import { removeTempDir } from "../testing/cleanup.ts";
+import { createPlatformHost } from "./host.ts";
+import { LONGEST_WAIT_MS, WAITING_PER_BOT, WAITING_PER_USER } from "./waiting.ts";
+
+const cleanup: (() => Promise<void>)[] = [];
+afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
+
+/** A server whose bots each answer one message at a time, until `finish`. */
+async function fixture(tenant?: string) {
+  const home = mkdtempSync(join(tmpdir(), "omb-waiting-"));
+  const file = join(home, "bot-api.json");
+  const manager = new BotApiManager({ file });
+  const started: string[] = [];
+  const answering = new Map<string, string>();
+  let clock = Date.now(), usable = true, frozen = false, claims = 0, threads = 0;
+  let refusal: Error | undefined;
+  const create = () => createPlatformHost({
+    home, manager, now: () => clock, ready() {}, available: () => usable, sameAudience: () => true,
+    claim() {
+      if (frozen) throw Object.assign(new Error("moving"), { status: 409 });
+      claims++;
+      return () => { claims--; };
+    },
+    placeFree: (bot, thread) => ![...answering].some(([busy, by]) => by === bot || busy === thread),
+    async dispatch(bot, message, thread = `thread-${++threads}`, bind) {
+      if (refusal) throw refusal;
+      bind(thread, `message-${started.push(message)}`);
+      answering.set(thread, bot);
+    },
+    current: () => true,
+    inspect: (_bot, thread) => answering.has(thread) ? { status: "running" } : { status: "completed", reply: "answer" },
+    cancel: async (_bot, thread) => { answering.delete(thread); },
+  });
+  let host = create();
+  const http = createServer((req, res) => { void host.door(req, res, new URL(req.url!, "http://localhost")); });
+  await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
+  cleanup.push(async () => {
+    http.closeAllConnections();
+    await new Promise<void>(resolve => http.close(() => resolve()));
+    host.close();
+    await removeTempDir(home);
+  });
+  const address = http.address();
+  if (!address || typeof address === "string") throw new Error("No listener");
+  const install = (bot: string) => {
+    manager.enable(bot);
+    const { key, id, monitorKey } = host.configure(bot, "enable", "admin", tenant);
+    const endpoint = `http://127.0.0.1:${address.port}/hooks/platform/v1/${bot}`;
+    const client = createPlatformClient({ endpoint, tenant, token: key! });
+    return {
+      id: id!, endpoint, key: key!, client,
+      health: () => createMonitorClient({ endpoint, tenant, token: monitorKey! }).health(),
+      send: (subject: string, message: string, parentId?: string) =>
+        client.send({ subject, resource: "order", message, parentId }, { idempotencyKey: message.replaceAll(" ", "-") }),
+      async session(subject: string) {
+        const { id, token } = await client.createSession({ subject, resource: "order", permissions: ["read", "chat", "cancel"], ttlSeconds: 30 });
+        return { id, user: createSessionClient({ endpoint, tenant, token }) };
+      },
+    };
+  };
+  return {
+    ...install("bot"), install, manager, started, tenant, claims: () => claims, get host() { return host; },
+    finish(bot = "bot") { for (const [thread, by] of answering) if (by === bot) answering.delete(thread); },
+    work(bot: string, thread: string) { answering.set(thread, bot); },
+    tick(ms: number) { clock += ms; }, usable(on: boolean) { usable = on; }, freeze(on: boolean) { frozen = on; },
+    refuse(error: Error) { refusal = error; },
+    restart() {
+      host.close();
+      answering.clear();
+      host = create();
+    },
+  };
+}
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+const status = (f: Pick<Fixture, "client">, run: Run) => expect.poll(async () => (await f.client.get(run.id)).status, { interval: 25, timeout: 5_000 });
+const started = (f: Pick<Fixture, "started">, count: number) => vi.waitFor(() => expect(f.started).toHaveLength(count), { interval: 25, timeout: 5_000 });
+/** Long enough for the line to be looked at several times. */
+const looks = () => new Promise(resolve => setTimeout(resolve, 700));
+
+it("starts a message when a place comes free, and one user's many never hold up the others", async () => {
+  const f = await fixture();
+  expect(await f.send("ann", "ann 1")).toMatchObject({ status: "running" });
+  const waiting = [await f.send("ann", "ann 2"), await f.send("ann", "ann 3"), await f.send("bob", "bob 1"), await f.send("cy", "cy 1")];
+  expect(waiting.map(run => run.status)).toEqual(["starting", "starting", "starting", "starting"]);
+  expect(await f.send("ann", "ann 2")).toEqual(waiting[0]);
+  for (const count of [2, 3, 4, 5]) {
+    f.finish();
+    await started(f, count);
+  }
+  expect(f.started).toEqual(["ann 1", "ann 2", "bob 1", "cy 1", "ann 3"]);
+  f.finish();
+  await looks();
+  expect(await f.client.get(waiting[1]!.id)).toMatchObject({ status: "completed", reply: "answer" });
+  expect(f.started).toHaveLength(5);
+  expect(f.claims()).toBe(0);
+});
+
+it("lets nobody who comes later go before a message that already waits", async () => {
+  const f = await fixture();
+  for (const message of ["ann 1", "ann 2", "ann 3", "bob 1"]) await f.send(message.split(" ")[0]!, message);
+  f.finish();
+  await started(f, 2);
+  for (const subject of ["cy", "dan", "eve"]) await f.send(subject, `${subject} 1`);
+  for (const count of [3, 4, 5, 6, 7]) {
+    f.finish();
+    await started(f, count);
+  }
+  expect(f.started).toEqual(["ann 1", "ann 2", "bob 1", "ann 3", "cy 1", "dan 1", "eve 1"]);
+});
+
+it("keeps one bot's full places from holding up another bot, and a busy conversation from holding up the others", async () => {
+  const f = await fixture();
+  const other = f.install("other");
+  const first = await f.send("ann", "ann 1");
+  f.finish();
+  await status(f, first).toBe("completed");
+  f.work("staff", "thread-1");
+  const next = await f.send("ann", "ann 2", first.id);
+  expect(next.status).toBe("starting");
+  expect(await f.send("bob", "bob 1")).toMatchObject({ status: "running" });
+  expect(await f.send("cy", "cy 1")).toMatchObject({ status: "starting" });
+  expect(await other.send("ann", "other 1")).toMatchObject({ status: "running" });
+  f.finish("staff");
+  f.finish();
+  await status(f, next).toBe("running");
+});
+
+it("refuses a message at once when too many wait, creates no run for it and takes the same key again later", async () => {
+  const f = await fixture();
+  await f.send("ann", "ann 0");
+  for (let at = 1; at <= WAITING_PER_USER; at++) expect(await f.send("ann", `ann ${at}`)).toMatchObject({ status: "starting" });
+  const refused = await fetch(f.endpoint + "/runs", { method: "POST", body: JSON.stringify({ subject: "ann", resource: "order", message: "one more" }),
+    headers: { authorization: "Bearer " + f.key, "content-type": "application/json", "idempotency-key": "one-more" } });
+  expect([refused.status, refused.headers.get("retry-after"), await refused.json()]).toEqual([429, "10", { error: "busy" }]);
+  expect((await f.client.list()).runs).toHaveLength(WAITING_PER_USER + 1);
+  for (let at = WAITING_PER_USER; at < WAITING_PER_BOT; at++) await f.send(`user-${at}`, `other ${at}`);
+  await expect(f.send("zoe", "zoe 1")).rejects.toMatchObject({ status: 429, code: "busy" });
+  f.finish();
+  await started(f, 2);
+  expect(await f.send("zoe", "zoe 1")).toMatchObject({ status: "starting" });
+});
+
+it("cancels a waiting message at once, gives its place in the line back and lets the conversation go on", async () => {
+  const f = await fixture();
+  const { user } = await f.session("ann");
+  const first = await user.send({ message: "first" }, { idempotencyKey: "first" });
+  f.finish();
+  await status(f, first).toBe("completed");
+  await f.send("bob", "bob 1");
+  const next = await user.send({ message: "next", parentId: first.id }, { idempotencyKey: "next" });
+  for (let at = 1; at < WAITING_PER_USER; at++) await f.send("ann", `ann ${at}`);
+  await expect(f.send("ann", "too many")).rejects.toMatchObject({ code: "busy" });
+  expect(await user.cancel(next.id)).toMatchObject({ status: "cancelled" });
+  expect(await user.cancel(next.id)).toMatchObject({ status: "cancelled" });
+  const again = await user.send({ message: "again", parentId: first.id }, { idempotencyKey: "again" });
+  expect(again).toMatchObject({ status: "starting", parentId: first.id });
+  f.finish();
+  await looks();
+  expect(f.started).not.toContain("next");
+});
+
+it("ends a message that waited too long as busy, for the backend and a session, and lets the conversation go on", async () => {
+  const f = await fixture();
+  const first = await f.send("ann", "ann 1");
+  f.finish();
+  await status(f, first).toBe("completed");
+  await f.send("bob", "bob 1");
+  const next = await f.send("ann", "ann 2", first.id);
+  f.tick(LONGEST_WAIT_MS - 1);
+  await looks();
+  expect(await f.client.get(next.id)).toMatchObject({ status: "starting" });
+  f.tick(1);
+  await status(f, next).toBe("failed");
+  expect(await f.client.get(next.id)).toMatchObject({ failure: "busy" });
+  const { user } = await f.session("ann");
+  expect(await user.get(next.id)).toMatchObject({ status: "failed", failure: "busy" });
+  expect(await f.send("ann", "ann 2", first.id)).toMatchObject({ id: next.id, status: "failed" });
+  expect(await f.send("ann", "ann 3", first.id)).toMatchObject({ status: "starting" });
+  f.finish();
+  await looks();
+  expect(f.started).toEqual(["ann 1", "bob 1", "ann 3"]);
+});
+
+it("never starts a message that was waiting when the server restarted, and says so", async () => {
+  const errors = vi.spyOn(console, "error");
+  const f = await fixture();
+  await f.send("bob", "bob 1");
+  const waiting = await f.send("ann", "ann 1");
+  f.restart();
+  await looks();
+  expect(await f.send("ann", "ann 1")).toMatchObject({ id: waiting.id, status: "failed", failure: "busy" });
+  expect(f.started).toEqual(["bob 1"]);
+  expect((await f.client.events()).events.filter(change => change.runId === waiting.id).map(change => change.status)).toEqual(["starting", "failed"]);
+  expect(errors).not.toHaveBeenCalled();
+});
+
+it.each<[string, (f: Fixture, session: string) => unknown]>([
+  ["the customer is paused", f => f.host.pause("bot", true, f.tenant)],
+  ["the keys are replaced", f => f.host.configure("bot", "rotate", "admin", f.tenant)],
+  ["the bot can no longer be used", f => f.usable(false)],
+  ["the session is revoked", (f, session) => f.client.revokeSession(session)],
+])("never starts a waiting message once %s", async (_, end) => {
+  const f = await fixture("north");
+  const { id, user } = await f.session("ann");
+  await f.send("bob", "bob 1");
+  const waiting = await user.send({ message: "ann 1" }, { idempotencyKey: "ann-1" });
+  expect(waiting.status).toBe("starting");
+  await end(f, id);
+  f.finish();
+  await looks();
+  expect(f.started).toEqual(["bob 1"]);
+  f.usable(true);
+  if (f.manager.platform("bot")?.paused) f.host.pause("bot", false, f.tenant);
+  const key = f.host.configure("bot", "rotate", "admin", f.tenant).key!;
+  await looks();
+  expect(await createPlatformClient({ endpoint: f.endpoint, tenant: f.tenant, token: key }).get(waiting.id)).toMatchObject({ status: "cancelled" });
+  expect(f.started).toEqual(["bob 1"]);
+});
+
+it("still starts a message whose session has only run out, or after another session was revoked", async () => {
+  const f = await fixture();
+  const { user } = await f.session("ann"), other = await f.session("ann");
+  await f.send("bob", "bob 1");
+  const waiting = await user.send({ message: "ann 1" }, { idempotencyKey: "ann-1" });
+  f.tick(31_000);
+  await expect(user.get(waiting.id)).rejects.toMatchObject({ status: 401 });
+  await f.client.revokeSession(other.id);
+  f.finish();
+  await status(f, waiting).toBe("running");
+});
+
+it("keeps messages waiting while the server may start nothing", async () => {
+  const f = await fixture();
+  await f.send("bob", "bob 1");
+  const waiting = await f.send("ann", "ann 1");
+  f.finish();
+  f.freeze(true);
+  await looks();
+  expect(f.started).toEqual(["bob 1"]);
+  f.freeze(false);
+  await status(f, waiting).toBe("running");
+  expect(f.claims()).toBe(0);
+});
+
+it("hands a waiting delegation over only while the receiver still takes it", async () => {
+  const f = await fixture("north");
+  const stock = f.install("stock");
+  await stock.client.setSenders([f.id]);
+  const source = await f.send("ann", "ann 1");
+  f.finish();
+  await status(f, source).toBe("completed");
+  await stock.send("bob", "bob 1");
+  const hand = (instruction: string) => f.client.delegate({ target: stock.id, sourceRunId: source.id, instruction }, { idempotencyKey: instruction });
+  const [kept, dropped] = [await hand("kept"), await hand("dropped")];
+  expect([kept.status, dropped.status]).toEqual(["starting", "starting"]);
+  f.finish("stock");
+  await status(f, kept).toBe("running");
+  await stock.client.setSenders([]);
+  await status(f, dropped).toBe("cancelled");
+  expect(f.started.map(message => message.split("\n")[0])).toEqual(["ann 1", "bob 1", "kept"]);
+});
+
+it("ends a waiting message with the reason its start was refused, for the backend key only", async () => {
+  const f = await fixture();
+  const { user } = await f.session("ann");
+  await f.send("bob", "bob 1");
+  const waiting = await user.send({ message: "ann 1" }, { idempotencyKey: "ann-1" });
+  f.refuse(Object.assign(new Error("$100 a month reached"), { code: "spend_cap" }));
+  f.finish();
+  await status(f, waiting).toBe("failed");
+  expect(await f.client.get(waiting.id)).toMatchObject({ failure: "spend_cap" });
+  expect(await user.get(waiting.id)).not.toHaveProperty("failure");
+  expect(f.claims()).toBe(0);
+});
+
+it("reports a full line as healthy, and messages that waited too long as failures", async () => {
+  const f = await fixture();
+  await f.send("ann", "ann 1");
+  for (let at = 1; at <= WAITING_PER_BOT; at++) await f.send(`user-${at}`, `other ${at}`);
+  expect(await f.health()).toMatchObject({ alerts: ["backup_due"], counts: { running: 1, starting: WAITING_PER_BOT } });
+  f.tick(LONGEST_WAIT_MS);
+  await expect.poll(async () => (await f.health()).counts, { interval: 100, timeout: 5_000 }).toEqual({ running: 1, failed: WAITING_PER_BOT });
+  expect((await f.health()).alerts).toEqual(["backup_due", "recent_failures"]);
+});

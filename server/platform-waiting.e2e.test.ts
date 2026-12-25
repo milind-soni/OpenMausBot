@@ -1,0 +1,168 @@
+// Several users of one embedded bot at once, on a real server whose AI is a stand-in the test answers for.
+import { randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { createAdminClient, createPlatformClient, type Run } from "../packages/mausbot-sdk/src/index.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
+import { launchRestartableServer, type RestartableServer } from "./testing/restartable-server.ts";
+
+const PLACES = 3;
+const owner = randomBytes(32).toString("base64url");
+const patient = { timeout: hostTimeout(30_000), interval: 50 };
+
+/** An AI that holds every answer until `answer`, and remembers what it was asked. */
+async function heldAi() {
+  const asked: string[] = [];
+  const held: (() => void)[] = [];
+  const http = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    if (!raw) return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "stand-in" }] }));
+    asked.push(/I am user (\w+)/.exec(JSON.parse(raw).messages.at(-1).content)?.[1] ?? raw);
+    const answer = () => {
+      const chunk = (choice: object, usage?: object) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", model: "stand-in", choices: [{ index: 0, ...choice }], usage })}\n\n`;
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(chunk({ delta: { role: "assistant", content: "Hello" }, finish_reason: null }) +
+        chunk({ delta: {}, finish_reason: "stop" }, { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 }) + "data: [DONE]\n\n");
+    };
+    held.push(answer);
+    res.once("close", () => { if (held.includes(answer)) held.splice(held.indexOf(answer), 1); });
+  });
+  await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${(http.address() as AddressInfo).port}/v1`, asked,
+    waiting: () => held.length,
+    answer: () => held.shift()?.(),
+    async close() {
+      http.closeAllConnections();
+      await new Promise<void>(resolve => http.close(() => resolve()));
+    },
+  };
+}
+
+let ai: Awaited<ReturnType<typeof heldAi>>, server: RestartableServer, admin: ReturnType<typeof createAdminClient>;
+
+async function api(method: string, path: string, body?: object) {
+  const response = await fetch(server.url + path, { method, headers: { origin: server.url, "content-type": "application/json", "x-openmausbot-desktop-owner": owner }, body: body && JSON.stringify(body) });
+  const value = await response.json() as any;
+  expect(response.ok, `${path}: ${JSON.stringify(value)}`).toBe(true);
+  return value;
+}
+
+async function bot(name: string) {
+  const id = `${name}-customer`;
+  const { installation } = await admin.bots.provision({ id, name, tenant: "north", instructions: "Answer briefly.", modelSelection: { instanceId: "api", model: "stand-in" } });
+  const client = createPlatformClient({ endpoint: installation.endpoint, tenant: "north", token: installation.key! });
+  const chats = async () => (await api("GET", "/api/bots")).bots.find((candidate: { id: string }) => candidate.id === id).tasks.map((task: { threadId: string }) => task.threadId) as string[];
+  const send = (user: string, key = user, parent?: { id: string; subject: string }) =>
+    client.send({ subject: parent?.subject ?? user, resource: "order-18", message: `I am user ${name}${user}`, parentId: parent?.id }, { idempotencyKey: key });
+  const status = (run: Run) => expect.poll(async () => (await client.get(run.id)).status, patient);
+  /** Fills every place, and has one more message wait. */
+  const fill = async () => {
+    for (let at = 1; at <= PLACES; at++) expect((await send(`Busy${at}`)).status).toBe("running");
+    await expect.poll(() => ai.waiting(), patient).toBe(PLACES);
+    const waiting = await send("Last");
+    expect(waiting.status).toBe("starting");
+    return waiting;
+  };
+  return { id, client, chats, send, status, fill, asked: () => ai.asked.filter(user => user.startsWith(name)).map(user => user.slice(name.length)) };
+}
+
+beforeAll(async () => {
+  ai = await heldAi();
+  server = await launchRestartableServer({ env: { ...process.env, OMB_TEST_DESKTOP_OWNER_TOKEN: owner }, configure(config) {
+    config.instances.api = { driver: "openai-compat", displayName: "Stand-in", config: { url: ai.url, key: "sk-fixture", managedModels: ["stand-in"], localConcurrency: 16 } };
+    config.threads = { maxConcurrentPerBot: PLACES };
+  } });
+  const { code } = await api("POST", "/api/auth/pairing", { label: "Seller", scopes: ["admin", "client"] });
+  const { token } = await api("POST", "/api/auth/pair", { label: "Seller", code });
+  admin = createAdminClient({ endpoint: server.url, token });
+}, hostTimeout(60_000));
+
+afterAll(async () => {
+  await server?.close();
+  await ai?.close();
+});
+
+it("answers eight users who write at the same moment, never more at once than the bot has places", async () => {
+  const shop = await bot("shop");
+  const users = Array.from({ length: 8 }, (_, at) => `Ann${at}`);
+  const runs = await Promise.all(users.map(user => shop.send(user)));
+  expect(runs.map(run => run.status).sort()).toEqual([...Array(PLACES).fill("running"), ...Array(8 - PLACES).fill("starting")]);
+  for (let left = 8; left; left--) {
+    await expect.poll(() => ai.waiting(), patient).toBe(Math.min(PLACES, left));
+    ai.answer();
+  }
+  for (const run of runs) await shop.status(run).toBe("completed");
+  expect(shop.asked().sort()).toEqual(users);
+}, hostTimeout(90_000));
+
+it("keeps a message waiting while the server is held for an update, and starts it once the update is called off", async () => {
+  const yard = await bot("yard");
+  await expect.poll(() => api("POST", "/api/updates/hold", { by: "update-all" }), patient).toMatchObject({ held: true });
+  const waiting = await yard.send("Ann");
+  await new Promise(resolve => setTimeout(resolve, 700));
+  expect(await yard.client.get(waiting.id)).toMatchObject({ status: "starting" });
+  await api("DELETE", "/api/updates/hold", { by: "update-all" });
+  await expect.poll(() => ai.waiting(), patient).toBe(1);
+  ai.answer();
+  await yard.status(waiting).toBe("completed");
+}, hostTimeout(90_000));
+
+it("starts a waiting message after a change of AI keys cut off the answers before it", async () => {
+  const desk = await bot("desk");
+  const waiting = await desk.fill();
+  await api("PATCH", "/api/config", { openaiCompat: { key: "sk-fixture-new" } });
+  await expect.poll(() => desk.asked(), patient).toContain("Last");
+  ai.answer();
+  await desk.status(waiting).toBe("completed");
+}, hostTimeout(90_000));
+
+it("ends a waiting message with a reached cap's own code, and leaves no empty chat behind", async () => {
+  const till = await bot("till");
+  const first = await till.send("First");
+  await expect.poll(() => ai.waiting(), patient).toBe(1);
+  ai.answer();
+  await till.status(first).toBe("completed");
+  const waiting = await till.fill(), chats = await till.chats();
+  await api("PUT", "/api/usage/caps", { bots: { [till.id]: { dailyTokens: 1 } } });
+  ai.answer();
+  await till.status(waiting).toBe("failed");
+  expect(await till.client.get(waiting.id)).toMatchObject({ failure: "spend_cap" });
+  expect(await till.chats()).toEqual(chats);
+  expect(till.asked()).not.toContain("Last");
+  while (ai.waiting()) ai.answer();
+}, hostTimeout(90_000));
+
+it("ends a waiting message when the team writes in its conversation meanwhile, and serves the next user", async () => {
+  const lane = await bot("lane");
+  const before = await lane.chats();
+  const first = await lane.send("Ann");
+  await expect.poll(() => ai.waiting(), patient).toBe(1);
+  ai.answer();
+  await lane.status(first).toBe("completed");
+  const [chat] = (await lane.chats()).filter(thread => !before.includes(thread));
+  for (let at = 1; at <= PLACES; at++) await lane.send(`Busy${at}`);
+  await expect.poll(() => ai.waiting(), patient).toBe(PLACES);
+  const next = await lane.send("AnnAgain", "AnnAgain", first), last = await lane.send("Last");
+  expect([next.status, last.status]).toEqual(["starting", "starting"]);
+  await api("POST", `/api/bots/${lane.id}/messages`, { text: "I am user laneTeam, and this is for us only", threadId: chat });
+  await expect.poll(async () => { ai.answer(); return (await lane.client.get(last.id)).status; }, patient).toBe("completed");
+  await lane.status(next).toBe("cancelled");
+  while (ai.waiting()) ai.answer();
+  expect(lane.asked()).toContain("Team");
+  expect(lane.asked()).not.toContain("AnnAgain");
+}, hostTimeout(90_000));
+
+it("says after a restart that a waiting message never started, and never sends it to the AI", async () => {
+  const gate = await bot("gate");
+  const waiting = await gate.fill();
+  await server.stop();
+  await server.start();
+  expect(await gate.send("Last")).toMatchObject({ id: waiting.id, status: "failed", failure: "busy" });
+  const again = await gate.send("Last", "again");
+  // The answers the restart cut off are carried on as well, and take their places back.
+  await expect.poll(async () => { ai.answer(); return (await gate.client.get(again.id)).status; }, patient).toBe("completed");
+  expect(gate.asked().filter(user => user === "Last")).toHaveLength(1);
+}, hostTimeout(90_000));

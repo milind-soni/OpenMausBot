@@ -31,7 +31,7 @@ async function fixture(tenant?: string, keyMinter?: string) {
   });
   const inspect = vi.fn((): ReturnType<Parameters<typeof createPlatformHost>[0]["inspect"]> => ({ status: "completed" }));
   let manager = new BotApiManager({ file });
-  const create = () => createPlatformHost({ home, manager, available: () => available, now: () => clock, ready() {},
+  const create = () => createPlatformHost({ home, manager, available: () => available, now: () => clock, ready() {}, placeFree: () => true,
     dispatch, current: () => true, inspect, cancel: async () => {} });
   let host = create();
   manager.enable("bot", keyMinter);
@@ -319,7 +319,7 @@ it("still refuses a backup naming an installation bot-api.json does not, unless 
 it("opens no journal to forget a deleted bot on a server that has none", async () => {
   const home = mkdtempSync(join(tmpdir(), "omb-platform-"));
   const host = createPlatformHost({ home, manager: new BotApiManager({ file: join(home, "bot-api.json") }), available: () => true,
-    ready() {}, dispatch: async () => {}, current: () => true, inspect: () => ({ status: "completed" }), cancel: async () => {} });
+    ready() {}, placeFree: () => true, dispatch: async () => {}, current: () => true, inspect: () => ({ status: "completed" }), cancel: async () => {} });
   host.forget("bot");
   host.close();
   expect(existsSync(join(home, "platform-v1"))).toBe(false);

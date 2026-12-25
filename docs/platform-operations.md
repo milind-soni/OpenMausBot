@@ -25,6 +25,22 @@ if (health.status === "degraded") console.warn(health.alerts)
 
 Health reflects recorded state. Worker activity means a queue poll, not proof a tool succeeded. Monitor the worker’s `report` callback, destination receipts and off-site replication separately. The endpoint returns aggregate values without prompts, arguments, receipts or record IDs. Rate-limit unauthenticated traffic at the gateway and redact authorization headers.
 
+## When a bot is busy
+
+A bot works on a number of conversations at once: **Parallel threads** under **Settings → You and your bots → Limits** in the app's Advanced mode, or a bot's own number in its settings. Without a number it is one per 2 GB of the server's memory, at least 3 and at most 16. Your own chats with the bot and its automations count too.
+
+A customer's message that finds every place taken waits, as `starting`, and starts by itself when one is free.
+
+- It waits two minutes at most, then ends as `failed` with `busy`. Each customer's user (`subject`) can have 5 messages waiting and each bot 50; one more is refused with 429 `busy`. Nothing of a message that ended this way reached the AI.
+- Messages go in the order they came. When one of a user's messages starts, their others go behind everyone waiting at that moment.
+- A backup, or a change of the bot's AI account, approvals or computer, holds the line up. It moves on by itself.
+- Pausing the tenant, replacing its keys, revoking the session a message came from, or `cancel` ends the wait as `cancelled`. So does anything your team writes in the same conversation meanwhile. A session that only runs out doesn't.
+- The text of a waiting message is held in memory only. It isn't in the journal, a backup or the app until it starts. Restarting the server ends every wait as `failed` with `busy`.
+- The bot goes on with an answer that a restart cut off. If your app reads the run in the first seconds after the restart, it still ends as `failed` with `internal`, and only the chat in the app shows the answer. Read later, the run is `running` and then `completed`.
+- Where the whole server has a limit on turns ([`OMB_TURNS_MAX_RUNNING`](self-hosting.md)), a message with a place at its bot may still wait for the server. It is `running` then, and the two minutes don't count.
+
+`recent_failures` counts messages that waited too long as well. If that happens often, raise the number.
+
 ## Back up
 
 Use Node 24 and the packaged `dist-server/platform-backup.js` from `pnpm build:server`. Run as the workspace owner. Provide a private key path and a new archive path **outside** the data directory. Protect the key separately from the archives. Provision and escrow the key once.

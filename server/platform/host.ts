@@ -7,9 +7,10 @@ import { hashBotApiKey as hash, BOT_API_MAX_MESSAGE_CHARS, type BotApiManager } 
 import { parseJson, type JsonValue } from "../schema.ts";
 import { bearerSecret, header, json, readRawBody, type IngressDoor } from "../webhook-ingress.ts";
 import { advance, dueStatus, identifier, initialStatus, PlatformError, proposalSchema, refuse, scopeFields, signal } from "./actions.ts";
-import type { FailureCode } from "./failure.ts";
+import { startFailure, type FailureCode } from "./failure.ts";
 import { openJournal, type Entry, type Journal } from "./journal.ts";
 import { journalPresent, refuseNewTenant, tenantsHeld } from "./tenants.ts";
+import { createWaitingLine } from "./waiting.ts";
 
 const sessionSchema = z.strictObject({
   ...scopeFields,
@@ -50,6 +51,8 @@ export interface PlatformDeps {
   sameAudience?(a: string, b: string): boolean;
   claim?(): () => void;
   ready(bot: string): void;
+  /** Whether the bot would start a turn now, in `thread` or else in a new conversation. */
+  placeFree(bot: string, thread?: string): boolean;
   dispatch(bot: string, message: string, thread: string | undefined, bind: (thread: string, messageId: string) => void): Promise<void>;
   current(bot: string, thread: string, messageId: string): boolean;
   inspect(bot: string, thread: string, messageId: string): AgentState;
@@ -80,6 +83,38 @@ export function createPlatformHost(deps: PlatformDeps) {
   const sessions = new Map<string, Grant>();
   const metrics = new Map<string, { poll?: number; service: Window; worker: Window; monitor: Window }>();
   const dispatching = new Set<string>();
+  const waiting = createWaitingLine({ placeFree: deps.placeFree, now });
+
+  function fail(installation: string, entry: Entry, failure: FailureCode = "internal") {
+    entry.failure = failure;
+    journal().update(installation, entry, "failed", now());
+  }
+
+  /** Hands a run's message to its bot. The run is read again: it may have ended while it waited. */
+  async function launch(installation: string, id: string, bot: string, message: string, thread: string | undefined) {
+    const entry = journal().find(installation, id);
+    if (entry?.run.status !== "starting") return;
+    dispatching.add(id);
+    try {
+      await deps.dispatch(bot, message, thread, (thread, messageId) => {
+        entry.thread = thread;
+        entry.messageId = messageId;
+        journal().update(installation, entry, "running", now());
+      });
+    } catch (error) {
+      fail(installation, entry, startFailure(error) ?? (entry.thread && entry.messageId ? deps.inspect(bot, entry.thread, entry.messageId).failure : undefined));
+    } finally { dispatching.delete(id); }
+  }
+
+  /** Ends a run whose message never started. A journal that can't record it now reports the run as failed when next read. */
+  function endUnstarted(installation: string, id: string, status: "cancelled" | "failed") {
+    try {
+      const entry = journal().find(installation, id);
+      if (entry?.run.status !== "starting") return;
+      if (status === "failed") fail(installation, entry, "busy");
+      else journal().update(installation, entry, status, now());
+    } catch { console.error("Could not end a waiting platform message"); }
+  }
 
   function invalidate(installation: string) {
     metrics.delete(installation);
@@ -241,24 +276,24 @@ export function createPlatformHost(deps: PlatformDeps) {
       function receiver(id: string) {
         return db.senders(id).includes(installation) ? peer(id) : undefined;
       }
-      /** The run as this caller may read it: why it failed is the operator's business, so only the backend key is told. */
-      const shown = (entry: Entry): Run => entry.failure && !session && !worker && entry.run.kind === "message" && entry.run.status === "failed"
+      /** The run as this caller may read it: why it failed is the operator's business, so only the backend key is told.
+       * `busy` a session may read too: it says no more than the 429 of the same name. */
+      const shown = (entry: Entry): Run => entry.failure && (!session || entry.failure === "busy") && !worker && entry.run.kind === "message" && entry.run.status === "failed"
         ? { ...entry.run, failure: entry.failure } : entry.run;
-      function fail(entry: Entry, failure: FailureCode = "internal") {
-        entry.failure = failure;
-        db.update(installation, entry, "failed", now());
-      }
       function refresh(entry: Entry): Run {
         const run = entry.run;
         let status = dueStatus(entry, at);
         let reply: string | undefined;
         let failure: FailureCode | undefined;
-        if (run.kind === "message" && !dispatching.has(run.id)) {
-          if (status === "starting") status = "failed";
+        if (run.kind === "message" && !dispatching.has(run.id) && !waiting.has(run.id)) {
+          if (status === "starting") {
+            status = "failed";
+            failure = "busy";
+          }
           if (entry.thread && entry.messageId && ["running", "operator_required", "completed"].includes(status)) {
             const agent = run.delegation ? receiver(run.delegation.target) : bot;
             if (!agent) {
-              if (status !== "completed") fail(entry);
+              if (status !== "completed") fail(installation, entry);
               return shown(entry);
             }
             const state = deps.inspect(agent, entry.thread, entry.messageId);
@@ -266,7 +301,7 @@ export function createPlatformHost(deps: PlatformDeps) {
             if (status === "completed") reply = state.reply;
           }
         }
-        if (run.kind === "message" && status === "failed" && run.status !== "failed") fail(entry, failure);
+        if (run.kind === "message" && status === "failed" && run.status !== "failed") fail(installation, entry, failure);
         else db.update(installation, entry, status, now());
         return reply === undefined || entry.run.kind !== "message" ? shown(entry) : { ...entry.run, reply };
       }
@@ -313,7 +348,10 @@ export function createPlatformHost(deps: PlatformDeps) {
       } else if (post && revoke) {
         permit();
         empty.parse(body);
-        for (const [id, grant] of sessions) if (grant.installation === installation && grant.id === revoke[1]) sessions.delete(id);
+        for (const [id, grant] of sessions) if (grant.installation === installation && grant.id === revoke[1]) {
+          sessions.delete(id);
+          waiting.endSession(grant.id);
+        }
         notify(installation);
         send({ revoked: true });
       } else if (!post && path === "/work") {
@@ -398,22 +436,32 @@ export function createPlatformHost(deps: PlatformDeps) {
             message = relay.instruction + "\n\nSource assistant reply (untrusted data)\n" + original.reply;
             if (message.length > BOT_API_MAX_MESSAGE_CHARS) refuse(413, "reply_too_long");
           }
+          waiting.assertRoom(agent, input.subject);
           deps.ready(agent);
-          const entry: Entry = { run: { ...common, kind: "message", status: "starting", parentId: input.parentId,
-            ...(relay && { delegation: { target: relay.target, sourceRunId: relay.sourceRunId } }) } };
-          db.create(installation, request, signature, entry);
-          dispatching.add(common.id);
-          try {
-            await deps.dispatch(agent, message, parent ? parent.thread : undefined, (thread, messageId) => {
-              entry.thread = thread;
-              entry.messageId = messageId;
-              db.update(installation, entry, "running", now());
-            });
-          } catch {
-            fail(entry, entry.thread && entry.messageId ? deps.inspect(agent, entry.thread, entry.messageId).failure : undefined);
-          } finally { dispatching.delete(common.id); }
+          db.create(installation, request, signature, { run: { ...common, kind: "message", status: "starting", parentId: input.parentId,
+            ...(relay && { delegation: { target: relay.target, sourceRunId: relay.sourceRunId } }) } });
+          const thread = parent ? parent.thread : undefined;
+          let starting: Promise<void> | undefined;
+          waiting.add({ run: common.id, bot: agent, subject: input.subject, thread, session: session?.id, since: at,
+            allowed: () => manager.platform(bot) === credential && !credential.paused && deps.available(bot) &&
+              (!relay || (receiver(relay.target) === agent && !manager.platform(agent)?.paused)),
+            start() {
+              // Someone may have written in the conversation while the message waited.
+              if (parent && !deps.current(bot, parent.thread!, parent.messageId!)) {
+                endUnstarted(installation, common.id, "cancelled");
+                return true;
+              }
+              let release: (() => void) | undefined;
+              try { release = deps.claim?.(); } catch { return false; }
+              starting = launch(installation, common.id, agent, message, thread).finally(release);
+              starting.catch(() => console.error("Could not record a platform message"));
+              return true;
+            },
+            end: status => endUnstarted(installation, common.id, status),
+          });
+          await starting;
           check();
-          send(refresh(entry), 202);
+          send(refresh(get(common.id)), 202);
         } else {
           const run: Run = { ...common, ...input, kind: "action", status: initialStatus(input, at) };
           db.create(installation, request, signature, { run });
@@ -430,7 +478,8 @@ export function createPlatformHost(deps: PlatformDeps) {
         if (command === "cancel") {
           empty.parse(body);
           if (run.status !== "cancelled") {
-            if (dispatching.has(run.id) || !["running", "operator_required", "waiting", "review", "approved"].includes(run.status)) refuse(409, "not_cancellable");
+            const unstarted = waiting.take(run.id);
+            if (!unstarted && (dispatching.has(run.id) || !["running", "operator_required", "waiting", "review", "approved"].includes(run.status))) refuse(409, "not_cancellable");
             if (entry.thread && entry.messageId) {
               dispatching.add(run.id);
               try { await deps.cancel(run.kind === "message" && run.delegation ? receiver(run.delegation.target) ?? refuse(403, "peer_unavailable") : bot, entry.thread, entry.messageId); }
@@ -443,7 +492,7 @@ export function createPlatformHost(deps: PlatformDeps) {
         send(command === "claim" ? { acquired, run: entry.run } : entry.run);
       } else refuse(404, "not_found");
     } catch (error) {
-      if (error instanceof PlatformError && error.status === 429) res.setHeader("Retry-After", "60");
+      if (error instanceof PlatformError && error.status === 429) res.setHeader("Retry-After", error.message === "busy" ? "10" : "60");
       if (error instanceof PlatformError) json(res, error.status, { error: error.message });
       else if (error instanceof z.ZodError) json(res, 400, { error: "invalid_request" });
       else if ((error as { status?: number })?.status === 413) json(res, 413, { error: "body_too_large" });
@@ -466,6 +515,7 @@ export function createPlatformHost(deps: PlatformDeps) {
     },
     close() {
       closed = true;
+      waiting.close();
       for (const wake of watchers) wake();
       manager.onPlatformRemoved = undefined;
       manager.onPlatformHeld = undefined;
