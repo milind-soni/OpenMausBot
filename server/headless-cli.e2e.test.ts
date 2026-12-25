@@ -6,8 +6,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-omb.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { testServersFromBundle } from "./testing/server-bundle.ts";
 
-const ENTRY = join(import.meta.dirname, "openmausbot.ts");
+// The CLI comes from the bundle whenever the servers do: these tests start it some forty times.
+const ENTRY = testServersFromBundle() ? join(import.meta.dirname, "..", "dist-server", "openmausbot.js") : join(import.meta.dirname, "openmausbot.ts");
 
 interface Ran { code: number | null; stdout: string; stderr: string }
 

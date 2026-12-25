@@ -224,6 +224,11 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
     childEnv.OMB_COMPOSIO_BROKER_URL = brokerUrl;
     if (parentEnv.OMB_COMPOSIO_BROKER_TOKEN) childEnv.OMB_COMPOSIO_BROKER_TOKEN = parentEnv.OMB_COMPOSIO_BROKER_TOKEN;
   }
+  // A loopback stand-in for Composio itself only, which a server with a key of its own asks directly.
+  for (const key of ["OMB_COMPOSIO_API", "OMB_COMPOSIO_TOOLKITS_API"]) {
+    const api = parentEnv[key]?.trim() ?? "";
+    if (/^http:\/\/127\.0\.0\.1:\d{1,5}(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/.test(api)) childEnv[key] = api;
+  }
   // Research against loopback stubs only (server/x-research.e2e.test.ts): the relay token crosses only with its stub,
   // and a treg stand-in replaces treg.to, so no test reaches a real relay or treg.
   const xUrl = parentEnv.OMB_CLOUD_X_URL?.trim() ?? "";
@@ -256,6 +261,8 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   if (parentEnv.OMB_TEST_APPROVAL_CLOCK === "1") childEnv.OMB_TEST_APPROVAL_CLOCK = "1";
   // The stall watchdog fires on a marker file, not after 20 minutes of silence.
   if (parentEnv.OMB_TEST_STALL_CLOCK === "1") childEnv.OMB_TEST_STALL_CLOCK = "1";
+  // How long a stalled turn then keeps its conversation, in ms, not 6 s.
+  if (/^\d{1,6}$/.test(parentEnv.OMB_TEST_STALL_RELEASE_MS ?? "")) childEnv.OMB_TEST_STALL_RELEASE_MS = parentEnv.OMB_TEST_STALL_RELEASE_MS;
   // Date.now() jumps when a marker file says so, as it does when a suspended machine wakes; timers don't.
   if (parentEnv.OMB_TEST_RESUME_CLOCK === "1") childEnv.OMB_TEST_RESUME_CLOCK = "1";
   if (parentEnv.OMB_TEST_KEEPWARM_CLOCK === "1") childEnv.OMB_TEST_KEEPWARM_CLOCK = "1";
