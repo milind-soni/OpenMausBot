@@ -18,7 +18,7 @@ You need:
 Bought the SDK, or started its trial? Do the same steps. Your licence goes in at [step 5](#3-add-the-licence).
 
 <Callout title="You need MausBot 0.1.218 or newer">
-An older server has no **Customers** page, or answers `unknown command "platform"`. Update it with `sudo /opt/openmausbot/update.sh`.
+An older server has no **Customers** page, or answers `unknown command "platform"`. Update it with `sudo /opt/openmausbot/update.sh`. Then run the install command from step 1 once more and open the link it prints. Your bots, keys and data stay as they are.
 </Callout>
 
 ## 1. Get a server and install MausBot [#2-get-a-server-and-install-mausbot]
@@ -255,7 +255,7 @@ cd /opt/openmausbot && sudo docker compose exec -T omb curl -s http://127.0.0.1:
 
 ## 7. After the first customer [#8-after-the-first-customer]
 
-- **More customers.** Add them [in the app or on the server](#manage-your-customers). One tenant may have several bots. Without a licence, a second tenant is refused with `this server allows one tenant without an SDK licence, and it has one`. Your licence includes 25 tenants. At the limit a new tenant is refused, and those you have keep working.
+- **More customers.** Add them [in the app or on the server](#manage-your-customers). To give a tenant another bot, run step 3 with a new bot id. Without a licence, a second tenant is refused with `this server allows one tenant without an SDK licence, and it has one`. Your licence includes 25 tenants. At the limit a new tenant is refused, and those you have keep working.
 - **Renewals.** A day after each payment, run the check from step 5: `expiresAt` should have moved. Your server fetches a renewed licence by itself when it can reach `cloud.openmausbot.com` directly over HTTPS, so not through a web proxy. If the date hasn’t moved, download the new `license.key` from [Your server](https://cloud.openmausbot.com/cloud/account/server) and put it on the server as in step 5.
 - **Cancelling.** Choose **Manage billing** on [Your server](https://cloud.openmausbot.com/cloud/account/server). Your brand and room for new tenants stop about 3 days after the paid period or the trial ends, or later if your server can’t reach ours. A paid licence’s `expiresAt` already includes those days. Your server, your data and the tenants already on it stay. Under the partner agreement you may then serve only one of them. If you subscribe again, download the new licence and put it on the server as in step 5: it doesn’t arrive by itself.
 - **Bots and your customers’ keys.** The installer runs bots in a sandbox, where their commands can’t reach your customers’ keys. Without it, a bot that can run commands can make and replace them, so never install this server with `--no-sandbox`. The [operator guide](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-operators.md#keep-bots-away-from-your-customers-keys) covers servers set up another way.
@@ -269,7 +269,7 @@ Once you have a customer, the MausBot app on your server shows **Settings** → 
 
 | To | In the app | On the server |
 |---|---|---|
-| add a customer | **Add customer**, then **Download keys** | step 3, with a new tenant and bot id |
+| add a customer | with the licence: **Add customer**, then **Download keys** | step 3, with a new tenant and bot id |
 | test its bot | **Test message** | step 3 does it once |
 | replace its keys | **Replace keys** | `platform rotate`, as in step 3 |
 | stop it until it pays | **Stop access**, then **Turn on** | [one line for each bot](#stop-a-customer-who-hasnt-paid) |
@@ -293,7 +293,7 @@ It worked if the answer has `"paused":true`. After you restore an older backup, 
 
 **Settings** → **Spending** → **Breakdown** shows what the AI cost you for each **Customer**. **Export CSV** has a `customer` column, and [the SDK](/docs/developers/sdk#the-rest) gives your billing the same figures. With the licence you can set **Sell prices** on that page and see the work at your own prices.
 
-If an AI reports no price, the server estimates the cost from its price list, or from your sell price if that is in US dollars. Read [what the figures leave out](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-admin.md#what-each-customer-costs-you) before you send an invoice.
+If an AI reports no price, the server estimates the cost from its price list. Only a sell price in US dollars takes the list price’s place: the cost then shows what you charge, not what you pay. Read [what the figures leave out](https://github.com/milind-soni/OpenMausBot/blob/main/docs/platform-admin.md#what-each-customer-costs-you) before you send an invoice.
 
 ### Back up
 
