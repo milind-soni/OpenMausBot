@@ -2,6 +2,7 @@
 import type { ChildProcess } from "node:child_process";
 import { chmodSync, lstatSync, readdirSync, rmSync } from "node:fs";
 import { join, sep } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 export interface WaitForExitOptions {
   /** Sent immediately. Omit for a child the caller has already signalled. */
@@ -20,12 +21,12 @@ export function waitForExit(
 
   return new Promise<void>((resolve) => {
     // A process killed by a signal reports it in signalCode and leaves exitCode null.
-    if (!child || child.exitCode !== null || child.signalCode !== null) return resolve();
+    if (!child || child.exitCode !== null || child.signalCode !== null) return void pidLetGo(child?.pid).then(resolve);
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     const done = () => {
       if (timer) clearTimeout(timer);
-      resolve();
+      void pidLetGo(child.pid).then(resolve);
     };
     child.on("close", done);
 
@@ -42,6 +43,20 @@ export function waitForExit(
     }, graceMs);
     timer.unref?.();
   });
+}
+
+/** Windows goes on answering for an exited process while anything still holds a handle to it. A server started on the
+ * same data folder then asks the process list whether its lease's owner runs, and refuses the folder when a busy machine
+ * does not answer in time. */
+async function pidLetGo(pid: number | undefined): Promise<void> {
+  if (process.platform !== "win32" || !pid) return;
+  for (let tries = 0; tries < 250; tries += 1, await sleep(20)) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") return;
+    }
+  }
 }
 
 /** A just-killed child lets go of its files a beat later, and rmSync's maxRetries misses EACCES/EPERM on
