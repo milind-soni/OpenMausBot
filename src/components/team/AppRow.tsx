@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { MoreHorizontal } from "lucide-react";
 
 import type { SignInState } from "@/hooks/use-sign-ins";
@@ -27,11 +27,13 @@ export const ServerIcon = ({ name, host }: { name: string; host: string | null }
 
 export interface RowAction { label: string; onPress: () => void; disabled?: boolean }
 
-export function AppRow({ id, icon, name, line, wrong = false, action, link, menu }: {
+export function AppRow({ id, icon, name, line, live = false, wrong = false, action, link, menu }: {
   id: string;
   icon: ReactNode;
   name: string;
   line?: string;
+  /** The line follows something that runs, like a sign-in: it is read out from then on, so its end is heard too. */
+  live?: boolean;
   /** The line says what went wrong, so it is read in full. */
   wrong?: boolean;
   action?: RowAction;
@@ -39,12 +41,14 @@ export function AppRow({ id, icon, name, line, wrong = false, action, link, menu
   link?: { label: string; url: string };
   menu?: SidebarMenuItem[];
 }) {
+  const heard = useRef(false);
+  heard.current ||= live;
   return (
     <li data-app-row={id} className="flex min-h-[54px] items-center gap-3 px-[9px] py-1">
       {icon}
       <span className="flex min-w-0 grow basis-1/3 flex-col">
         <span dir="auto" className={ROW_NAME} title={name}>{name}</span>
-        {line && <span role={wrong ? "alert" : "status"} className={cn(ROW_LINE, wrong && "whitespace-normal text-pretty break-words text-ink-secondary")}>{line}</span>}
+        {line && <span role={wrong ? "alert" : heard.current ? "status" : undefined} className={cn(ROW_LINE, wrong && "whitespace-normal text-pretty break-words text-ink-secondary")}>{line}</span>}
       </span>
       {(link || action || menu?.length) && <span className="-me-1 flex shrink-[99] items-center">
         {link && <a href={link.url} target="_blank" rel="noopener noreferrer" className={cn(ACTION, "text-ink")}>{link.label}</a>}
@@ -61,6 +65,6 @@ export function AppRow({ id, icon, name, line, wrong = false, action, link, menu
 export function signingInRow(state: SignInState | undefined, { again, cancel }: { again: () => void; cancel: () => void }) {
   if (!state) return null;
   if (state.phase === "failed") return { line: state.reason || t("teamApps.notFinished"), wrong: true, action: { label: t("common.tryAgain"), onPress: again } };
-  if (state.phase === "starting") return { line: t("teamApps.starting"), action: { label: t("common.cancel"), onPress: cancel } };
-  return { line: t(state.url ? "teamApps.blocked" : "teamApps.waiting"), ...(state.url ? { link: { label: t("teamApps.openPage"), url: state.url } } : {}), action: { label: t("common.cancel"), onPress: cancel } };
+  if (state.phase === "starting") return { line: t("teamApps.starting"), live: true, action: { label: t("common.cancel"), onPress: cancel } };
+  return { line: t(state.url ? "teamApps.blocked" : "teamApps.waiting"), live: true, ...(state.url ? { link: { label: t("teamApps.openPage"), url: state.url } } : {}), action: { label: t("common.cancel"), onPress: cancel } };
 }

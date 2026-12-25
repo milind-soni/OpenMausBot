@@ -57,7 +57,8 @@ const draw = async (view: () => unknown, state = {}) => {
 const page = (state = {}) => draw(() => createElement(AppsPage), state);
 const row = (id: string) => host.querySelector<HTMLElement>(`[data-app-row="${id}"]`);
 const order = () => [...host.querySelectorAll("[data-app-row]")].map((each) => each.getAttribute("data-app-row"));
-const line = (id: string) => row(id)?.querySelector<HTMLElement>("[role=status], [role=alert]")?.textContent;
+const line = (id: string) => row(id)?.querySelector<HTMLElement>("[title] + span")?.textContent;
+const heard = () => [...host.querySelectorAll("[data-app-row] [role=status]")].map((each) => each.textContent);
 const buttons = (within: ParentNode | null) => [...within?.querySelectorAll("button, a[href]") ?? []].map((each) => each.getAttribute("aria-label") ?? each.textContent);
 const press = async (target: Element | null | undefined) => { await act(async () => { target!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); }); await settle(); };
 const pressIn = (id: string, label: string) => press([...row(id)!.querySelectorAll("button")].find((each) => each.getAttribute("aria-label")?.startsWith(label)));
@@ -101,15 +102,17 @@ describe("a member", () => {
     expect(buttons(row("own:mcp:inbox"))).toEqual(["Add a key: Inbox"]);
     expect(buttons(row("team:app:slack")), "nothing to press").toEqual([]);
   });
-  it("finds a row where it was once its app is connected", async () => {
+  it("finds a row where it was once its app is connected, and hears how that went", async () => {
     answers["POST /api/team/my-connections/apps/linear/connect"] = { url: "https://sign.test/linear" };
     await page();
     const before = order(), [gmail, linear] = mine().apps;
+    expect(heard(), "nothing runs").toEqual([]);
     await pressIn("own:app:linear", "Sign in again");
+    expect(heard()).toEqual(["Finish signing in on the page that opened."]);
     answers["GET /api/team/my-connections"] = answers["GET /api/team/my-connections?shared=1"] = mine({ apps: [gmail, { ...linear, connected: true, accounts: [{ id: "9", alias: null, status: "ACTIVE" }] }] });
     await act(async () => { await vi.advanceTimersByTimeAsync(2_600); });
     await settle();
-    expect(line("own:app:linear")).toBe("Connected");
+    expect(heard()).toEqual(["Connected"]);
     expect(order()).toEqual(before);
   });
   it("sees an app they add where its name stands, brought into view", async () => {
@@ -206,7 +209,7 @@ describe("an admin", () => {
     await page();
     await choose("team:mcp:handbook", "Test");
     expect(line("team:mcp:handbook")).toBe("Works, with 2 tools");
-    expect(row("team:mcp:handbook")!.querySelector('[role="status"]')!.textContent, "and hears it").toBe("Works, with 2 tools");
+    expect(heard()).toEqual(["Works, with 2 tools"]);
   });
   it("reads in plain words that a test or a sign-in didn't get through, and can try again", async () => {
     answers["POST /api/mcp/servers/handbook/test"] = answers["POST /api/connectors/jira/authorize"] = new TypeError("Failed to fetch");

@@ -57,7 +57,7 @@ export function AppsPage() {
     const key = connectionKey(of), note = page.notes[key];
     const now = signingInRow(page.states[key], { again: () => page.connect(of), cancel: () => page.cancel(key) });
     return { name: of.label, row: <AppRow key={key} id={key} name={of.label} icon={of.kind === "app" ? <AppIcon slug={of.id} label={of.label} /> : <ServerIcon name={of.id} host={how.host ?? null} />}
-      line={note?.line ?? how.line} wrong={note?.wrong} action={how.action} menu={how.menu} {...now} /> };
+      line={note?.line ?? how.line} live={Boolean(note)} wrong={note?.wrong} action={how.action} menu={how.menu} {...now} /> };
   };
   const connectIt = (of: Connection, label: string): RowAction => ({ label, onPress: () => page.connect(of) });
   const removal = (of: Connection, label: string): SidebarMenuItem => ({ key: "remove", label, icon: of.kind === "app" ? <Unplug /> : <Trash2 />, separatorBefore: true, onSelect: () => setRemoving(of) });
