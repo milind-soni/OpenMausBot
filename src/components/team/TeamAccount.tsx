@@ -73,7 +73,7 @@ export function TeamAccount({ compact, onNavigate }: { compact: boolean; onNavig
   return (
     <>
       <SidebarPopoverMenu width={248} items={items} ariaLabel={name} triggerLabel={accountLabel(name, { automationsNeedYou, update: news ? update.label : null })}
-        triggerClassName={cn("rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus", compact ? "shrink-0" : "w-full min-w-0")}
+        triggerClassName={cn("-my-1 -ms-1 rounded-xl p-1 outline-none hover:bg-ink/[0.045] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus", compact ? "-me-1 shrink-0" : "w-[calc(100%+4px)] min-w-0 pe-2")}
         triggerTour={place.switchable ? "server-switcher" : undefined}
         renderTrigger={() => (
           <span ref={trigger} data-sidebar-account="" className="flex min-w-0 items-center gap-[11px] touch:min-h-11">
