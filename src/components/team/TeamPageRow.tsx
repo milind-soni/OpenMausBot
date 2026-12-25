@@ -64,7 +64,6 @@ export function showPart(part: HTMLElement, opened = false) {
   else page.scrollBy({ top: Math.max(0, Math.min(at.top - view.top - UNDER_ITS_ROW, at.bottom + EDGE - view.bottom)), behavior: reducedMotion() ? "auto" : "smooth" });
 }
 
-/** What such a row opened. */
 export function Opened({ children }: { children: ReactNode }) {
   const part = useRef<HTMLDivElement>(null);
   useEffect(() => showPart(part.current!, true), []);

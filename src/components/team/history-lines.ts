@@ -27,7 +27,6 @@ const RULES: Record<string, Record<string, LocaleKey>> = {
   "rules.connect-apps": { everyone: "teamHome.history.addApps.members", admins: "teamHome.history.addApps.admins" },
 };
 const ASKS = "teamHome.history.asks", APPS = "teamHome.history.botApps", MODEL = "teamHome.history.model";
-/** A bot's settings, as the lines name them. */
 const BOT_PARTS: Record<string, LocaleKey> = {
   approvalMode: ASKS, autoApprove: ASKS, alwaysAllow: ASKS, composio: APPS, connectorScopes: APPS, connectorTools: APPS, mcpServers: APPS,
   modelSelection: MODEL, helperModel: MODEL, soul: "teamHome.history.instructions",
