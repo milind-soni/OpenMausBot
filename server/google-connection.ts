@@ -5,7 +5,7 @@
 // keeps its entry, off and asking for nothing, so the person's own Google app and each bot's choice stay.
 // Security: no answer carries a client secret or a token. The person's own app's secret is kept on the entries the way
 // any MCP server's app secret is (config.json, listed only as "configured"), so it moves with them to the person's Cloud.
-import type { GoogleConnectionStatus, GoogleServiceId } from "../shared/google-mcp.ts";
+import { googleReadScopes, type GoogleConnectionStatus, type GoogleServiceId } from "../shared/google-mcp.ts";
 import type { McpConfig, McpConfigRefusal } from "./host/mcp-config.ts";
 import { mcpOAuthRedirectUri, type McpOAuthManager } from "./mcp-oauth.ts";
 import { GOOGLE_SIGN_IN, googleClient, isBuiltInApp, type GoogleSignIn } from "./mcp-oauth-google.ts";
@@ -16,7 +16,7 @@ import { isRemoteMcpServer, parseStoredMcpServer, type McpOAuthClientConfig, typ
 export interface GoogleConnectionDeps {
   servers(): Record<string, unknown> | undefined;
   config: Pick<McpConfig, "add" | "replace" | "test">;
-  mcpOAuth: Pick<McpOAuthManager, "authState" | "signOut" | "signInRecord">;
+  mcpOAuth: Pick<McpOAuthManager, "authState" | "signOut" | "signInRecord" | "setGoogleReadOnly">;
   /** A test's own fake Google; the real one otherwise. */
   google?: GoogleSignIn;
 }
@@ -73,6 +73,8 @@ export function createGoogleConnection(deps: GoogleConnectionDeps) {
       app: own ? { source: "own", clientId: own.clientId } : builtIn ? { source: "built-in" } : { source: "none" },
       // Which services the built-in app offers, when there is one: the card switches back to it with these.
       ...(app ? { builtInOffers: google.services.filter((service) => app.services[service.id]).map((service) => service.id as GoogleServiceId) } : {}),
+      readOnly: Boolean(held?.googleReadOnly),
+      ...(held?.tokens ? { hasGrant: true as const } : {}),
       redirectUri: mcpOAuthRedirectUri(google.accountUrl),
       services,
       ...(held?.state === "signed-in" && held.account ? { email: held.account } : {}),
@@ -89,7 +91,7 @@ export function createGoogleConnection(deps: GoogleConnectionDeps) {
   };
 
   /** Turn services on and off, and set or clear the person's own Google app (`null` goes back to OpenMausBot's). */
-  const choose = async (wanted: readonly string[], app: GoogleAppInput | null | undefined): Promise<{ ok: true; status: GoogleConnectionStatus } | ({ ok: false } & McpConfigRefusal)> => {
+  const choose = async (wanted: readonly string[], app: GoogleAppInput | null | undefined, readOnly?: boolean): Promise<{ ok: true; status: GoogleConnectionStatus } | ({ ok: false } & McpConfigRefusal)> => {
     await google.builtIn.fresh();
     const known = new Set(google.services.map((service) => service.id as string));
     const unknown = wanted.find((id) => !known.has(id));
@@ -128,21 +130,30 @@ export function createGoogleConnection(deps: GoogleConnectionDeps) {
     const appChanged = (client?.clientId ?? null) !== (before?.clientId ?? null);
     const nothingOn = !wanted.length && current.some(({ entry }) => isOn(entry));
     const first = google.services[0]!;
-    const held = appChanged || nothingOn ? deps.mcpOAuth.signInRecord(first.name, first.url) : undefined;
+    const held = deps.mcpOAuth.signInRecord(first.name, first.url);
+    const reads = readOnly ?? (app !== null && !!held?.googleReadOnly);
+    if (reads && !client) return { ok: false, status: 400, error: "Read-only access needs your own Google app." };
+    if (held?.tokens && reads !== !!held.googleReadOnly) return { ok: false, status: 409, error: "Disconnect Google before changing access." };
 
     for (const { service, entry } of current) {
       if (entry === null) continue;
       const on = wanted.includes(service.id);
-      const oauth: McpOAuthClientConfig = { ...client, ...(on ? { scopes: [...service.scopes] } : {}) };
+      const oauth: McpOAuthClientConfig = { ...client, ...(on ? { scopes: reads ? googleReadScopes(service) : [...service.scopes] } : {}) };
       const holds = Object.keys(oauth).length > 0;
       if (entry === undefined && !on) continue;
       const { oauth: _was, ...kept } = entry ?? {};
       const next: StoredRemoteMcpServer = { ...kept, type: "http", url: service.url, headers: {}, enabled: on, ...(holds ? { oauth } : {}) };
       if (entry && JSON.stringify(next) === JSON.stringify(entry)) continue;
       const result = entry ? deps.config.replace(service.name, next) : deps.config.add(service.name, next);
-      if ("error" in result) return { ok: false, ...result };
+      if ("error" in result) {
+        // Earlier entries may already be saved. A retry from one of them must not ask for writes.
+        if ((reads || held?.googleReadOnly) && ownApp()) deps.mcpOAuth.setGoogleReadOnly(true);
+        return { ok: false, ...result };
+      }
     }
-    return { ok: true, status: appChanged || nothingOn ? await disconnect(held) : status() };
+    const ended = appChanged || nothingOn ? disconnect(held) : undefined;
+    deps.mcpOAuth.setGoogleReadOnly(reads);
+    return { ok: true, status: ended ? await ended : status() };
   };
 
   /** Try the first service that is on with the sign-in: Google refusing a token it has just issued means its app was not

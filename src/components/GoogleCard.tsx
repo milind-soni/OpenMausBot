@@ -48,6 +48,7 @@ export function GoogleCard({ refreshKey = 0, onConnection, onOpenEmail }: {
   const [flow, setFlow] = useState<McpSignInStatus | null>(null);
   const [callbackUrl, setCallbackUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [readOnly, setReadOnly] = useState(false);
   const [ownOpen, setOwnOpen] = useState(false);
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
@@ -59,6 +60,7 @@ export function GoogleCard({ refreshKey = 0, onConnection, onOpenEmail }: {
       const next = await api(API) as GoogleConnectionStatus;
       if (!mounted.current) return null;
       setStatus(next);
+      setReadOnly(!!next.readOnly);
       setPicked(new Set(next.services.filter((service) => service.on).map((service) => service.id)));
       return next;
     } catch (cause) {
@@ -101,7 +103,9 @@ export function GoogleCard({ refreshKey = 0, onConnection, onOpenEmail }: {
     setError(null);
     setCallbackUrl("");
     try {
-      const saved = await api(API, { method: "PUT", body: JSON.stringify({ services: [...services], ...(builtIn ? { app: null } : appBody()) }) }) as GoogleConnectionStatus;
+      const choice = !builtIn && status?.readOnly !== undefined ? { readOnly } : {};
+      const saved = await api(API, { method: "PUT", body: JSON.stringify({ services: [...services], ...choice, ...(builtIn ? { app: null } : appBody()) }) }) as GoogleConnectionStatus;
+      if (choice.readOnly && !saved.readOnly) throw new Error(t("google.readOnlyUnavailable"));
       if (!mounted.current) return;
       setStatus(saved);
       if (saved.revokeFailed) setError(t("google.revokeFailed"));
@@ -168,6 +172,7 @@ export function GoogleCard({ refreshKey = 0, onConnection, onOpenEmail }: {
     try {
       const next = await api(API, { method: "DELETE" }) as GoogleConnectionStatus;
       setStatus(next);
+      setReadOnly(!!next.readOnly);
       if (next.revokeFailed) setError(t("google.revokeFailed"));
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : String(cause));
@@ -191,7 +196,7 @@ export function GoogleCard({ refreshKey = 0, onConnection, onOpenEmail }: {
     : connected ? (status.email ? t("google.connectedAs", { email: status.email }) : t("google.connected"))
       : anyOn ? t("google.needsSignIn")
         : t("google.description");
-  const canConnect = picked.size > 0 && (!needsApp || formFilled) && busy === null;
+  const canConnect = picked.size > 0 && (!(needsApp || ownOpen) || formFilled) && busy === null;
   const menu = (connected || anyOn) && (
     <SidebarPopoverMenu
       placement="below"
@@ -262,6 +267,15 @@ export function GoogleCard({ refreshKey = 0, onConnection, onOpenEmail }: {
             })}
           </ul>
         )}
+        {status?.readOnly !== undefined && (ownApp || showOwnForm) && (
+          <div className="mt-1 flex min-h-8 items-center gap-3">
+            <div className="min-w-0 flex-1 text-[13px] text-ink">
+              {t("google.readOnly")}
+              {status.hasGrant && <p className="text-[12px] text-ink-secondary">{t(readOnly ? "google.readOnlyLocked" : "google.standardLocked")}</p>}
+            </div>
+            <Switch compact aria-label={t("google.readOnly")} checked={readOnly} disabled={busy !== null || status.hasGrant} onClick={() => setReadOnly(!readOnly)} />
+          </div>
+        )}
         {waiting && (
           <div role="status" className="mt-1.5 flex flex-col gap-1.5 text-[12px] text-ink-secondary">
             <p className="flex items-center gap-2">
@@ -306,7 +320,7 @@ export function GoogleCard({ refreshKey = 0, onConnection, onOpenEmail }: {
             {!needsApp && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <button type="submit" disabled={!formFilled || picked.size === 0 || busy !== null} className={pill}>{t("google.ownApp.save")}</button>
-                <button type="button" onClick={() => setOwnOpen(false)} className="text-[12px] text-ink-secondary underline underline-offset-2 hover:text-ink">{t("common.cancel")}</button>
+                <button type="button" onClick={() => { setOwnOpen(false); setReadOnly(!!status.readOnly); }} className="text-[12px] text-ink-secondary underline underline-offset-2 hover:text-ink">{t("common.cancel")}</button>
               </div>
             )}
           </form>
@@ -316,7 +330,7 @@ export function GoogleCard({ refreshKey = 0, onConnection, onOpenEmail }: {
             <button type="button" onClick={() => openOwnApp()} className={link}>
               {t(ownApp ? "google.ownApp.change" : "google.ownApp.use")}
             </button>
-            {ownApp && builtInOffers && (
+            {ownApp && builtInOffers && !readOnly && (
               <button type="button" disabled={busy !== null} onClick={useBuiltIn} className={link}>{t("google.ownApp.useBuiltIn")}</button>
             )}
           </div>

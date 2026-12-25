@@ -25,6 +25,8 @@ const recordSchema = z.object({
   tokens: tokensSchema.optional(),
   /** The Google account the shared Google sign-in is for (its email): shown on the card, and Google's login_hint. */
   account: z.string().optional(),
+  /** The read-only choice on the one Google sign-in, including while it awaits consent. */
+  googleReadOnly: z.literal(true).optional(),
   /** Google refused every call made with this sign-in after renewing it: its app was not made for an AI agent. Kept so
    * the card keeps saying so until a call works or the person signs in again (a new sign-in replaces the record). */
   refused: z.literal("agent-app").optional(),

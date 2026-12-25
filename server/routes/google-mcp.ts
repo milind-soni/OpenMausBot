@@ -1,7 +1,7 @@
 // The Google card's routes, for the owner or an admin. Signing in runs on any Google service's own
 // /api/mcp/servers/<name>/sign-in route: every Google service shares the one Google sign-in (server/mcp-oauth-google.ts).
 //   GET    /api/mcp/google          which services are on, which Google app signs in, the redirect address to register
-//   PUT    /api/mcp/google          { services: ["gmail", …], app?: { clientId, clientSecret | true } | null }
+//   PUT    /api/mcp/google          { services: ["gmail", …], readOnly?: boolean, app?: { clientId, clientSecret | true } | null }
 //   DELETE /api/mcp/google          sign out of Google: every service, and the grant ended at Google
 //   POST   /api/mcp/google/check    try a service with the sign-in; says when Google refuses a token it just issued
 import { createGoogleConnection, type GoogleAppInput, type GoogleConnectionDeps } from "../google-connection.ts";
@@ -41,7 +41,8 @@ export function createGoogleRoutes(deps: GoogleConnectionDeps & { teamCloud?: bo
     }
     const app = appInput(body?.app);
     if (app === false) return json(res, 400, { error: "app must be { clientId, clientSecret } or null." });
-    const chosen = await google.choose(services as string[], app);
+    if (body.readOnly !== undefined && typeof body.readOnly !== "boolean") return json(res, 400, { error: "readOnly must be a boolean." });
+    const chosen = await google.choose(services as string[], app, body.readOnly);
     return chosen.ok ? json(res, 200, chosen.status) : json(res, chosen.status, { error: chosen.error, ...(chosen.code ? { code: chosen.code } : {}) });
   };
 }

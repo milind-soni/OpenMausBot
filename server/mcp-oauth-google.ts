@@ -1,8 +1,8 @@
 // One Google sign-in for every Google service that is on. Each service is its own URL MCP server entry (so bots, each
 // bot's server selection and every engine treat it like any other), but Google signs a person in once per app: the
 // entries share one sign-in, kept under GOOGLE_ACCOUNT_KEY, and a service counts as signed in only when Google granted
-// every scope it needs. Turning on another service later asks Google for that service's scopes alone.
-import { GOOGLE_ACCOUNT_KEY, GOOGLE_ACCOUNT_URL, GOOGLE_SERVICES, type GoogleService } from "../shared/google-mcp.ts";
+// every scope it needs. Only the default profile asks incrementally when a service is added.
+import { GOOGLE_ACCOUNT_KEY, GOOGLE_ACCOUNT_URL, GOOGLE_SERVICES, googleReadScopes, type GoogleService } from "../shared/google-mcp.ts";
 import { builtInGoogleCacheFile, cloudRelayAccess, createBuiltInGoogleSource, GOOGLE_SIGN_IN_TOKEN_PATH, type BuiltInGoogleApp, type BuiltInGoogleSource, type RelayAccess } from "./google-sign-in-relay.ts";
 import type { McpAuthMetadata } from "./mcp-oauth-discovery.ts";
 import type { McpOAuthRecord, McpOAuthTokens } from "./mcp-oauth-store.ts";
@@ -106,12 +106,34 @@ export function googleScopesFor(google: GoogleSignIn, service: GoogleService, cl
  * the consent screen; a service the built-in app does not offer is never signed in with it. A built-in sign-in counts as the
  * built-in app's even after the relay's client id changed (it still refreshes there); while the relay can't say what the
  * app offers (a Cloud before its first answer, or one the relay stopped serving), it counts with what it was granted. */
-export function googleServiceGranted(google: GoogleSignIn, service: GoogleService, record: { clientId?: string; tokenEndpoint?: string; tokens?: { scope?: string } }): boolean {
+export function googleServiceGranted(google: GoogleSignIn, service: GoogleService, record: { clientId?: string; tokenEndpoint?: string; googleReadOnly?: true; tokens?: { scope?: string } }): boolean {
   const held = scopeSet(record.tokens?.scope);
+  if (record.googleReadOnly) {
+    const needed = googleReadScopes(service);
+    return needed.length > 0 && needed.every((scope) => held.has(scope)) && googleReadGrant(record.tokens?.scope);
+  }
   const app = google.builtIn.current();
   const needed = !isRelayRecord(google, GOOGLE_ACCOUNT_KEY, record) ? googleScopesFor(google, service, record.clientId)
     : app ? app.services[service.id] ?? null : service.scopes.filter((scope) => held.has(scope));
   return needed !== null && needed.length > 0 && needed.every((scope) => held.has(scope));
+}
+
+const IDENTITY = ["openid", "email"];
+const GOOGLE_IDENTITY = new Set([...IDENTITY, "https://www.googleapis.com/auth/userinfo.email"]);
+const READS = new Set(GOOGLE_SERVICES.flatMap(googleReadScopes));
+
+/** Whether Google named a non-identity scope outside the catalog or the supplied comparison set. */
+export function googleReadScopeViolation(answer: unknown, requested?: readonly string[]): boolean {
+  if (typeof answer !== "string") return false;
+  return [...scopeSet(answer)].some((scope) => !GOOGLE_IDENTITY.has(scope)
+    && (!READS.has(scope) || (requested !== undefined && !requested.includes(scope))));
+}
+
+/** Google returns userinfo.email for email. Require an explicit answer, with no scope beyond the requested reads. */
+export function googleReadGrant(answer: unknown, requested?: readonly string[]): boolean {
+  if (typeof answer !== "string") return false;
+  const reads = [...scopeSet(answer)].filter((scope) => !GOOGLE_IDENTITY.has(scope));
+  return reads.length > 0 && !googleReadScopeViolation(answer, requested);
 }
 
 export interface GoogleRequest {
@@ -127,13 +149,20 @@ export interface GoogleRequest {
 /** What a sign-in asks Google for. Without a refresh token for this app, everything that is on, with consent asked again
  * (Google hands out a refresh token only then); with one, only the scopes not granted yet, and the earlier ones kept. */
 export function googleRequest(
-  google: GoogleSignIn, clients: Clients, held: { clientId?: string; refresh?: string; scope?: string; account?: string } | undefined,
+  google: GoogleSignIn, clients: Clients, held: { clientId?: string; refresh?: string; scope?: string; account?: string; googleReadOnly?: true } | undefined,
 ): GoogleRequest | { error: "nothing-on" | "no-app" } {
   const app = googleClient(google, clients);
   // A service the built-in app does not offer is left out of its sign-in: the card says it needs the person's own app.
   const chosen = chosenGoogleServices(google, clients).filter((service) => !app || googleScopesFor(google, service, app.clientId));
   if (!chosen.length) return { error: "nothing-on" };
   if (!app) return { error: "no-app" };
+  if (held?.googleReadOnly) {
+    if (app.relay || isBuiltInApp(google, app.clientId)) return { error: "no-app" };
+    // Incremental grants could bring back write access from an earlier consent.
+    const scopes = [...new Set(chosen.flatMap(googleReadScopes)), ...IDENTITY];
+    return { discoveryUrl: chosen[0]!.url, client: { ...app, scopes },
+      authorize: [...googleIssuerAuthorize, ...(held.account ? [["login_hint", held.account] as [string, string]] : [])] };
+  }
   const wanted = [...new Set(chosen.flatMap((service) => googleScopesFor(google, service, app.clientId)!))];
   const continuing = Boolean(held?.refresh) && held?.clientId === app.clientId;
   const granted = continuing ? scopeSet(held?.scope) : new Set<string>();
@@ -157,8 +186,6 @@ export function googleRequest(
 /** A sign-in to some other server whose authorization server is Google's: each one replaces the last, so consent is
  * asked every time, or Google would leave out the refresh token. */
 export const googleIssuerAuthorize: Array<[string, string]> = [["access_type", "offline"], ["prompt", "consent"]];
-
-const IDENTITY = ["openid", "email"];
 
 /** What Google granted after a sign-in. The list it answers with is the whole grant: with include_granted_scopes it names
  * the earlier scopes too, and leaves out any the person took back at Google since. Only an answer that names none keeps

@@ -11,7 +11,7 @@ The services on the card are Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks
 ## How it works
 
 - **One sign-in.** When you connect, Google asks once for everything the services you turned on need.
-- **Turning on another service later** asks Google only for what that service adds. The services you already use keep working.
+- **Turning on another service later** normally asks Google only for what that service adds. The services you already use keep working.
 - **Disconnect** signs every Google service out and tells Google to end the sign-in. If Google can't be reached, the card says so: remove the app yourself at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
 - **Untick a box on Google's consent screen**, and the service it belongs to stays signed out. The card names it, so you can connect again and allow it, or turn it off.
 - The card shows which Google account is signed in.
@@ -33,7 +33,21 @@ Google checks every permission an app asks for, so the built-in app asks only fo
 - **Chat** can see your spaces and send messages, but can't read message history.
 - **Gmail** isn't offered with the built-in app for now. Use the **Email** card with a Gmail app password (made with 2-step verification on), or set up your own Google app.
 
-Your own Google app always asks for each service's full set of permissions. To switch, choose **Use your own Google app** on the card, and **Use MausBot's Google app** to switch back.
+By default, your own Google app asks for each service's full set of permissions. To switch, choose **Use your own Google app** on the card, and **Use MausBot's Google app** to switch back.
+
+## Read-only access
+
+With your own Google app, turn on **Read only for all Google services** before connecting. If you already signed in, choose **Disconnect** first. Use a dedicated Google Cloud project. [Revoking access](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke) also signs you out of other clients in that project.
+
+This choice covers every service on the Google card. Google may still list tools that change data, but this sign-in lacks the permissions to use them. Separate connections, including Composio and the Email card, keep their own permissions.
+
+Adding a service asks Google again for all selected reads. Turning a service off stops using it. To remove its permissions at Google, disconnect and reconnect with the services you want.
+
+Google's scope answer is checked at sign-in and refresh. An exact or narrower valid read subset is accepted, and each service missing a required read stays signed out. A rejected answer removes the local tokens. An explicit write, unknown or other out-of-set answer also starts one best-effort revocation without waiting for its result; remote success is not confirmed. After every rejected read-only answer, follow the manual-removal step under **If Google turns down the sign-in** before reconnecting.
+
+If **Read only** persists after another computer chooses standard access, disconnect on that copy, switch **Read only** off while no tokens are held, then move or reconnect again.
+
+Before downgrading to a version without this switch, disconnect every affected Google record and reauthorize afterward. The older version does not retain the read-only preference and can request write permissions.
 
 ## Set up your own Google app
 
@@ -55,6 +69,8 @@ Google's own guide is at [Configure the Google MCP servers](https://developers.g
 
 If the sign-in works but the bots' requests are refused, the card says so. The usual cause is an OAuth client without **Use this client for an AI-powered agent** ticked. Edit the client in Google Cloud and tick it, or create a new client if Google won't let you, then paste its ID and secret and connect again.
 
+After a rejected read-only answer, **remove this app’s access in your Google Account, then reconnect**. The sign-in error shows this instruction; after a refresh rejection, follow it here before reconnecting. It applies when Google omitted the scope answer, returned only identity scopes, or named a write, unknown or other out-of-set scope, including when revocation was attempted but could not be confirmed.
+
 When you sign in from another device, such as a phone or a MausBot Cloud you reach through a browser, Google can't send you back to MausBot by itself. Copy the address of the page Google leaves you on and paste it into the card.
 
 ## Limits
@@ -63,4 +79,4 @@ When you sign in from another device, such as a phone or a MausBot Cloud you rea
 - **One Google account.** The card connects one Google account at a time. To switch accounts, disconnect and connect again.
 - **Google's daily limits.** Google limits how many requests each Google Cloud project can make per day. Every bot that uses your Google app shares that project's limits.
 - **Test users must sign in again.** With an External consent screen in testing, Google ends the sign-in after 7 days. Connect again when the card asks. A Personal app doesn't have this limit.
-- **Chat.** Sending messages in Google Chat may need a Chat app set up in the same project.
+- **Chat.** Sending messages in Google Chat may need a Chat app set up in the same project. Read-only access excludes `chat.users.readstate` and `chat.users.spacesettings`, so Chat read coverage is reduced rather than full read parity.

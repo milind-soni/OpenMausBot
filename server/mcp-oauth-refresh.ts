@@ -5,8 +5,8 @@
 import { isDeepStrictEqual } from "node:util";
 
 import type { RelayBackoff } from "./google-sign-in-relay.ts";
-import { neverSent, postForm, tokensFrom, type ClientAuth } from "./mcp-oauth-form.ts";
-import { GOOGLE_ACCOUNT_KEY, isRelayRecord, type GoogleSignIn } from "./mcp-oauth-google.ts";
+import { neverSent, postForm, revokeTokens, tokensFrom, type ClientAuth } from "./mcp-oauth-form.ts";
+import { GOOGLE_ACCOUNT_KEY, googleReadGrant, googleReadScopeViolation, isRelayRecord, type GoogleSignIn } from "./mcp-oauth-google.ts";
 import type { McpOAuthRecord, McpOAuthStore } from "./mcp-oauth-store.ts";
 
 /** What a refresh did, told to the cards that show it. */
@@ -125,6 +125,15 @@ export async function renewSignIn({ name, record, forced, store, google, backoff
     }
     markNeedsSignIn(record.url);
     return { token: null, outcome: "rejected" };
+  }
+  if (name === GOOGLE_ACCOUNT_KEY && record.googleReadOnly) {
+    const held = (tokens.scope ?? "").split(/\s+/).filter(Boolean);
+    const violation = googleReadScopeViolation(answer.body.scope, held);
+    if (!googleReadGrant(answer.body.scope) || violation) {
+      markNeedsSignIn(record.url);
+      if (violation) void revokeTokens(record.revocationEndpoint, next, client, post);
+      return { token: null, outcome: "rejected" };
+    }
   }
   // The server answered and kept the same refresh token: it is still valid (RFC 6749 section 6), so it may be
   // presented again later. A rotated token leaves its mark: the one that was sent is dead for good.
