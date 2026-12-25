@@ -23,7 +23,11 @@ export function forWorker(
   return port - (port % slots) + ((inLane ? base + id - 1 : id - 1) % (slots / 2)) * 2;
 }
 
+/** Linux lends the ports from here up to outgoing connections, so one a suite picks there may be taken. */
+const LENT_FROM = 32_768;
+
 /** A random port of this worker in `from`..`from + span`, for a suite that has no time to probe. */
 export function workerPort(from: number, span: number): number {
+  if (from + span > LENT_FROM) throw new Error(`pick test ports below ${LENT_FROM}, not up to ${from + span}`);
   return forWorker(from + Math.floor(Math.random() * span));
 }
