@@ -1,6 +1,6 @@
 import "../testing/scrub-ambient-omb-env.ts";
 
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -68,6 +68,9 @@ describe("saved servers", () => {
     const file = join(home, "linux", ".config", "openmausbot", "sessions", "box");
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(saved.token("box")).toBe("omb_sess_file_value");
+    // fetch's refusal of a damaged one would show it.
+    writeFileSync(file, "omb_sess_file_value\nomb_sess_other_value\n");
+    expect(saved.token("box")).toBeNull();
     expect(saved.at("https://maus.example.com")?.name).toBe("box");
     expect(saved.at("https://maus.example.com.evil.test")).toBeNull();
   });
