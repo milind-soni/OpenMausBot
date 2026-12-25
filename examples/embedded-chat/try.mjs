@@ -126,10 +126,10 @@ if (!existsSync(installed) || readFileSync(installed, "utf8") !== SERVER) {
   console.log("Installing the SDK and the server from npm (about 200 MB)");
   rmSync(join(folder, "node_modules"), { recursive: true, force: true });
   // --omit=optional leaves out what this demo does not use: AI programs, the Data engine and picture drawing. --no-save keeps the example's own package.json.
-  const install = ["install", "--no-save", "--omit=optional", "--no-audit", "--no-fund", "--no-update-notifier", SERVER];
-  // npm runs with your own settings. On Windows it is a script and needs a shell; every word above is fixed.
-  const windows = process.platform === "win32";
-  const npm = start(windows ? `npm ${install.join(" ")}` : "npm", windows ? [] : install, { env: process.env, shell: windows, stdio: ["ignore", "ignore", "inherit"] });
+  const install = ["npm", "install", "--no-save", "--omit=optional", "--no-audit", "--no-fund", "--no-update-notifier", SERVER];
+  // npm runs with your own settings. On Windows it is a script, which only cmd can start.
+  const [command, ...args] = process.platform === "win32" ? ["cmd", "/c", ...install] : install;
+  const npm = start(command, args, { env: process.env, stdio: ["ignore", "ignore", "inherit"] });
   if (await npm.done || stopping) await stop("npm could not install them.");
   writeFileSync(installed, SERVER);
 }
