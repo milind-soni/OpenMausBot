@@ -2,7 +2,7 @@
 import { readFileSync, mkdirSync, existsSync, renameSync } from "node:fs";
 import { dataHome, defaultDataDir } from "./data-dir.ts";
 import { signInFromEnv } from "./sign-in-env.ts";
-export { signInFromEnv }; import { boatSignInUsed } from "./boat-sign-in-use.ts";
+import { boatSignInUsed } from "./boat-sign-in-use.ts";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -39,6 +39,7 @@ import { ttsConfigSchema, type TtsConfig } from "./tts/config.ts";
 import { browserEngineConfigSchema, browserEnginePatchSchema, browserProfileSchema, isValidCdpTarget, legacyBrowserProfileSchema, type BrowserEngineConfig, type BrowserProfile } from "./browser/config.ts";
 export type { BrowserProfile } from "./browser/config.ts";
 import { roomContextSettings } from "./room-context-settings.ts"; import { usageCapsSchema, type UsageCapsConfig } from "./usage-caps-config.ts";
+import { sellPricesSchema, storedSellPricesSchema, type SellPrices } from "./prices.ts";
 import { localVmConfigSchema } from "./local-vm-settings.ts"; import { configSwitchesPatchShape, configSwitchesStoredShape } from "./config-switches.ts"; import { postTurnHookSchema } from "./post-turn-hook.ts";
 export * from "./local-vm-settings.ts";
 export * from "./vps-config.ts";
@@ -307,22 +308,8 @@ const appConfigSchema = z.object({
       warnAtPercent: z.number().int().min(1).max(100).optional(),
     })
     .optional(), /** Caps on a day's and a month's usage, for the server and for each bot; none by default (usage-caps.ts). */ usageCaps: usageCapsSchema.optional(),
-  /** Operator sell prices per million tokens by model id, `driver/model` or `default`; read only with the `billing` entitlement. */
-  billing: z
-    .object({
-      currency: z.string().regex(/^[A-Z]{3}$/).optional(),
-      prices: z
-        .record(
-          z.string().min(1).max(160),
-          z.object({
-            inputPerMillion: z.number().min(0).max(1_000_000),
-            outputPerMillion: z.number().min(0).max(1_000_000),
-            cachedInputPerMillion: z.number().min(0).max(1_000_000).optional(),
-          }),
-        )
-        .optional(),
-    })
-    .optional(),
+  /** Operator sell prices; read only with the `billing` entitlement. */
+  billing: sellPricesSchema.optional(),
   /** `model` seeds the default selection; `provider` pins an OpenRouter upstream (e.g. "fireworks"). */
   openaiCompat: z.object({ key: secretText, url: optionalText, model: optionalText, provider: optionalText, customHeaders: openAiCompatConfigHeadersSchema.optional() }).optional(),
   /** Composio project key (`ak_`), or personal key (`uak_`) with `personal`, the Composio For You organization and project it opens; `userId`/`sessionId` reuse one Composio Session. */
@@ -375,6 +362,7 @@ const appConfigSchema = z.object({
   mcpServers: z.record(z.string(), z.unknown()).optional(),
 });
 const storedAppConfigSchema = appConfigSchema.extend(helperStoredShape).extend({
+  billing: storedSellPricesSchema.optional(),
   vpsServers: storedVpsServersSchema,
   browserProfiles: storedBrowserProfilesSchema.optional(),
   /** Loose like mcpServers: a bad provider key is dropped later, never the whole file. */
@@ -423,7 +411,7 @@ export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigS
   decisions?: { retentionDays?: number };
   loopGuard?: LoopGuardConfig;
   safetyFloor?: { enabled?: boolean }; privacy?: PrivacyConfig;
-  billing?: { currency?: string; prices?: Record<string, { inputPerMillion: number; outputPerMillion: number; cachedInputPerMillion?: number }> };
+  billing?: Partial<SellPrices>;
   openaiCompat?: { key?: string; url?: string; model?: string; provider?: string; customHeaders?: OpenAICompatCustomHeadersConfig };
   composio?: { apiKey?: string; userId?: string; sessionId?: string; personal?: { orgId?: string; orgName?: string; projectId?: string } };
   /** Boat token (ascii.dev renamed Box to Boat); config key "box", env BOX_TOKEN. */

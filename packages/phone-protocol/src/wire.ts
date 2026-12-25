@@ -276,8 +276,8 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   mainThreadId?: string;
   /** newest first */
   tasks?: WireTask[];
-  /** Only on `GET /api/bots?threads=page`: how many conversations each list holds for this viewer, and how many settled
-   * ones `tasks` leaves out. `runs` are an automation's run conversations, which are in none of the lists. */
+  /** `tasks` is not the whole list: how many conversations each list holds for this viewer. `runs` are an automation's run conversations; the
+   * finished ones are left out. `settledMore`: settled ones left out. On `?threads=page`, and with `?runs=active` (the stream's bot frames too) when a run was. */
   threadCounts?: { open: number; settled: number; archived: number; runs: number; settledMore: number };
   projects?: BotProject[];
   name: string;
@@ -988,7 +988,7 @@ export type ServerFrame =
   /** A bot's data sheet changed. Whole sheet each time. */
   | DataBroadcast
   | { kind: "bot.deleted"; botId: string }
-  /** Only on a stream opened with `?threads=page`: these conversations of the bot were deleted. A room's are not sent. */
+  /** Only on a stream opened with `?threads=page` or `?runs=active`: these conversations of the bot were deleted. A room's are not sent. */
   | { kind: "thread.deleted"; botId: string; threadIds: string[] }
   /** The whole fleet (PUT /api/bots/order) or every room (PUT /api/groups/order) in its new order; a member is sent only the ones they see. */
   | { kind: "bots.order"; botIds: string[] } | { kind: "groups.order"; groupIds: string[] } | WindowPrefFrame | { kind: "theme"; skin?: string } | /** The Apps page's catalog changed; the list is read again. */ { kind: "apps-catalog" }

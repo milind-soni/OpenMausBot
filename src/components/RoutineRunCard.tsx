@@ -8,6 +8,7 @@ import { useShowThreads } from "@/lib/thread-preferences";
 import { liveCardKind } from "../../shared/live-approval";
 import type { AutomationLine, RoutineRunCardData } from "../../shared/routine-run";
 import { formatTime, openThread, type Message } from "@/state/store";
+import { useLeftOutThread } from "@/state/use-left-out-threads";
 import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 
@@ -135,6 +136,7 @@ export function RoutineRunRow({ message, botId }: { message: Message; botId: str
   const store = useStoreRef();
   const showThreads = useShowThreads();
   const executionThreadId = message.routineRun?.executionThreadId;
+  useLeftOutThread(message.from?.botId ?? botId, executionThreadId);
   const canOpen = useStoreSelector((state) => Boolean(executionThreadId && state.bots.some((candidate) =>
     candidate.threadId === executionThreadId || hasRoutineExecutionTask(candidate.tasks, executionThreadId)
   )));
@@ -152,6 +154,7 @@ export function RoutineRunRow({ message, botId }: { message: Message; botId: str
 export function AutomationCaption({ message, line, botId }: { message: Message; line: AutomationLine; botId: string }) {
   const store = useStoreRef();
   const showThreads = useShowThreads();
+  useLeftOutThread(message.from?.botId ?? botId, line.executionThreadId);
   const { canOpen, asking } = useStoreSelector((state) => ({
     canOpen: state.bots.some((bot) => bot.threadId === line.executionThreadId || hasRoutineExecutionTask(bot.tasks, line.executionThreadId)),
     asking: line.needsYou === true && (message.card ? liveCardKind(message.card) !== null : line.copyOf !== undefined ||

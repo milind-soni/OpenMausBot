@@ -160,4 +160,17 @@ describe("GET /api/bots with a tail for the rooms not open", () => {
     const mine = await reader(own)(query);
     expect(mine.groups[0]!.messages.map((row) => row.id)).toContain(cursor);
   });
+
+  it("answers the app's whole question: short rooms, and bots without their finished runs", async () => {
+    const { store, groups } = rooms(2);
+    const wireBot = (bot: BotRecord) => ({ id: bot.id, threadId: bot.threadId, name: bot.name, tasks: [
+      { threadId: bot.threadId, title: "Main" }, { threadId: `${bot.id}-run`, title: "Run", routineRunId: "run-1", activity: "idle" },
+    ] });
+    const get = reader(await serve(store, { wireBot: wireBot as unknown as ThreadRouteDeps["wireBot"] }));
+    const app = await get(`messages=200&tail=20&runs=active&rooms=tail&open=${groups[1]!.id}`);
+    expect(app.groups.map((room) => room.messages.length).sort()).toEqual([20, 200]);
+    for (const bot of app.bots) expect(bot).toMatchObject({ tasks: [{ title: "Main" }], threadCounts: { runs: 1 } });
+    expect(app.groups).toEqual((await get(`messages=200&tail=20&rooms=tail&open=${groups[1]!.id}`)).groups);
+    expect(app.bots).toEqual((await get("messages=200&tail=20&runs=active")).bots);
+  });
 });

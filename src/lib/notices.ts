@@ -1,4 +1,5 @@
 import { hintSeen, hintSeenPatch, type OnboardingStatus } from "@/lib/onboarding";
+import { lacksRuns } from "@/state/held-runs";
 
 /** "MausBot is better with your team": once per person whom What's new has nothing for (a Team Cloud's members), on every
  * surface but a branded build or an organization's desktop. On a Team Cloud its record is each person's (TEAM_PERSONAL_HINTS). */
@@ -239,8 +240,8 @@ export function homeLineShown(record: OnboardingStatus | undefined, now: number)
 export const LAUNCHED_AT = Date.now();
 
 export function usedBefore(
-  bots: ReadonlyArray<{ tasks?: ReadonlyArray<{ createdAt?: number; usage?: { turns: number } }> }>,
+  bots: ReadonlyArray<{ tasks?: ReadonlyArray<{ createdAt?: number; usage?: { turns: number }; routineRunId?: string }>; threadCounts?: { runs: number } }>,
   launchedAt = LAUNCHED_AT,
 ): boolean {
-  return bots.some(bot => bot.tasks?.some(task => (task.createdAt ?? Infinity) < launchedAt && (task.usage?.turns ?? 0) > 0) ?? false);
+  return bots.some(bot => lacksRuns(bot) || bot.tasks?.some(task => (task.createdAt ?? Infinity) < launchedAt && (task.usage?.turns ?? 0) > 0));
 }

@@ -17,8 +17,8 @@ import { saveXmindUpload, XMIND_MIME } from "../xmind.ts";
 import { deliveredCopy } from "../bot-attachment.ts";
 import { memberGroup, type Viewer, type VisibleSet } from "../bot-visibility.ts";
 import { readDepartmentMeta } from "../section-context.ts";
-import { pageBotTasks } from "../thread-paging.ts";
-import { asksForThreadPages, narrowedBot } from "./thread-pages.ts";
+import { pageBotTasks, withoutFinishedRuns } from "../thread-paging.ts";
+import { asksForActiveRuns, asksForThreadPages, narrowedBot } from "./thread-pages.ts";
 import type { ComputerControl } from "../computer-control.ts";
 import { speakerOf, type PersonName } from "../replies.ts";
 import type { Coordinator } from "../coordinator.ts";
@@ -82,7 +82,7 @@ export interface ThreadRouteDeps {
   opensOwnChats?(): boolean;
   /** A Team Cloud: gives a member their own MausBot once, before their first list of bots. */
   memberDefaultBot?(email: string): unknown;
-  /** `?threads=page`: what keeps an idle conversation of this bot in the first page, beyond what each one says of itself. */
+  /** `?threads=page` and `?runs=active`: what keeps an idle conversation of this bot in the first page, beyond what each one says of itself. */
   threadGuards?(botId: string): ThreadListGuards;
   /** The live events stream's cursor now: a stream opened with it as `since` carries every frame after this moment. */
   streamCursor?(): string;
@@ -140,7 +140,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       if (tail === null) return json(res, 400, { error: "tail must be a non-negative whole number" });
       const open = new Set(url.searchParams.get("open")?.split(",") ?? []);
       const roomTail = url.searchParams.get("rooms") === "tail" ? tail : undefined;
-      const pageThreads = asksForThreadPages(url);
+      const pageThreads = asksForThreadPages(url), activeRuns = asksForActiveRuns(url);
       const onOwnChat = url.searchParams.get("own") === "1" && visible.filtersThreads && deps.opensOwnChats?.() === true;
       const shownBots = (deps.botOrderFor?.(auth, store.bots) ?? store.bots).filter((bot) => visible.bot(bot.id));
       const home = onOwnChat && member ? shownBots.find((bot) => defaultBotPerson(bot) === member.trim().toLowerCase())?.id : undefined;
@@ -150,9 +150,9 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
         ...(cursor === undefined ? {} : { cursor }), ...(home ? { home } : {}),
         bots: shownBots.map((bot) => {
           const shown = shownBot(bot, visible, limit, open.has(bot.id) ? undefined : tail, onOwnChat);
-          if (!pageThreads || !shown.tasks) return shown;
-          const paged = pageBotTasks(shown.tasks, { keep: [shown.threadId, shown.mainThreadId], guards: deps.threadGuards?.(bot.id) });
-          return { ...shown, tasks: paged.tasks, threadCounts: paged.threadCounts };
+          if (!(pageThreads || activeRuns) || !shown.tasks) return shown;
+          const options = { keep: [shown.threadId, shown.mainThreadId], guards: deps.threadGuards?.(bot.id) };
+          return { ...shown, ...(pageThreads ? pageBotTasks(shown.tasks, options) : withoutFinishedRuns(shown.tasks, options)) };
         }),
         botQueuedMessages: visible.everything ? queued : Object.fromEntries(Object.entries(queued).filter(([threadId]) => visible.thread(threadId))),
         sections: visible.sections(store.sections),
