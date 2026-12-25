@@ -80,7 +80,7 @@ export interface BotMessageRouteDeps extends RequestAnswers {
   skipBotForPersonMention?(bot: BotRecord, threadId: string, text: string, mentions?: readonly string[]): boolean;
   routines(): RoutineManager | null;
   reviewSkillsNow?(botId: string, threadId: string, focus?: string, later?: (report: ReviewReport) => void): Promise<ReviewReport> | null;
-  reviewSkillsLine?(botId: string, threadId: string, state: "started" | "nothing" | "queued" | "failed"): void;
+  /** On a Team Cloud: why this person may not have a bot's skills reviewed, which changes them for everyone. */ reviewRefusal?(auth: RequestAuth, bot: BotRecord): { error: string } | null; reviewSkillsLine?(botId: string, threadId: string, state: "started" | "nothing" | "queued" | "failed"): void;
   handoffs: Pick<Handoffs, "current" | "steered">;
   queuedSteers?: Pick<ReturnType<typeof createQueuedSteers>, "beforeSteer" | "beforeStopAndSend">;
   /** The turn running in a thread now, as its runtime events name it. */
@@ -364,6 +364,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         const line = reviewLineState(report);
         if (line) deps.reviewSkillsLine?.(bot.id, threadId, line);
       };
+      const mayNot = refine !== null ? deps.reviewRefusal?.(auth, bot) : null; if (mayNot) return json(res, 403, mayNot);
       const review = refine !== null && !retried ? deps.reviewSkillsNow?.(bot.id, threadId, refine || undefined, reviewLine) ?? null : null;
       if (review) {
         const message = store.appendMessage(threadId, {

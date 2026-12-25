@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { changedAccess, type BotAccessChange } from "../../../shared/bot-access";
 import type { AppState, Bot } from "@/state/store";
 
 const links = vi.hoisted(() => ({ opened: [] as string[] }));
@@ -87,6 +88,7 @@ beforeEach(() => {
     "PATCH /api/usage/caps": (body: { server?: object }) => ({ ...caps(), ...body, server: { ...caps().server, ...body.server } }),
     "GET /api/admin-activity": { entries: [] },
     ...Object.fromEntries(BOTS.map((each) => [`PUT /api/bots/${each.id}/access`, (access: unknown) => ({ bot: { ...each, access } })])),
+    ...Object.fromEntries(BOTS.map((each) => [`PATCH /api/bots/${each.id}/access`, (change: BotAccessChange) => ({ bot: { ...each, access: changedAccess(each.access!, change) } })])),
     "PUT /api/team/reports-to": { bots: [{ ...BOTS[1], reportsTo: DAN.email }] },
   } });
   links.opened.length = sent.length = 0;
@@ -117,15 +119,15 @@ it("lists the people with what they use and spent, and every bot of the team wit
   expect(one('[data-team-bot="inbox"]').textContent).toContain("Bob");
 });
 
-it("changes one person's level on a bot and sends back everyone else's as it was", async () => {
+it("changes one person's level on a bot and names nobody else", async () => {
   await draw();
   await press(`[data-team-person="${BOB.email}"]`);
   await press('[data-team-person-bot="payroll"] button');
   await press(item("chat")!);
-  expect(writes()).toEqual([{ method: "PUT", path: "/api/bots/payroll/access", body: { everyone: "none", people: { [CARA.email]: "edit", [BOB.email]: "chat" } } }]);
+  expect(writes()).toEqual([{ method: "PATCH", path: "/api/bots/payroll/access", body: { people: { [BOB.email]: "chat" } } }]);
   await press('[data-team-person-bot="payroll"] button');
   await press(item("remove")!);
-  expect(writes().at(-1)!.body).toEqual({ everyone: "none", people: { [CARA.email]: "edit" } });
+  expect(writes().at(-1)!.body).toEqual({ people: { [BOB.email]: null } });
   expect(document.querySelector('[data-team-person-bot="payroll"]')).toBeNull();
 });
 

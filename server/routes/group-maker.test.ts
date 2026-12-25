@@ -34,7 +34,7 @@ async function start(team: boolean): Promise<void> {
   store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
   starters = new ThreadStarters(join(dir, "thread-starters.json"));
   const visibleFor = (auth: RequestAuth) => new VisibleSet(store.bots, store.groups, auth.scopes.includes("admin") ? { kind: "all", email: "ada@acme.test" } : { kind: "member", email: auth.kind === "session" ? auth.session.email : undefined }, undefined, { of: () => undefined, person: null });
-  makers = createGroupMakers({ dataDir: dir, bot: (id) => store.bot(id), group: (id) => store.group(id), visibleFor, sessionLive: () => true, announce: refreshed });
+  makers = createGroupMakers({ dataDir: dir, bot: (id) => store.bot(id), group: (id) => store.group(id), visibleFor, starter: (threadId) => starters.get(threadId), sessionLive: () => true, announce: refreshed });
   const actorKey = (auth: RequestAuth & { kind: "session" }) => personKey(auth.session);
   const shared = { store, actorKey, threadStarters: starters, publicGroupState: (group: object) => ({ ...group }) };
   const routes = [

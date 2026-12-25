@@ -104,6 +104,8 @@ export interface PersonInboxDeps {
   person(key: string): Teammate | undefined;
   /** What one person may read, as their own session would. */
   sees(person: string, threadId: string): boolean;
+  /** Whether one person sees this bot at all. */
+  seesBot(person: string, botId: string): boolean;
   /** Whether one person may write in a room thread, as their own session would; absent: whoever sees it. */
   posts?(person: string, threadId: string): boolean;
   /** Sends a notification as it is, past `route`. */
@@ -285,6 +287,19 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     return asks.filter((item) => askWaits(item, copies.get(item.id)));
   }
   const openAsks = (threadId: string): number => waitingAsks(threadId).length;
+
+  /** "Bob shared Lent with you" goes for good once its reader no longer sees that bot: in one person's inbox as it is
+   * read, or in everyone's, whose open lists are then read again. */
+  function dropUnshared(reader?: string): void {
+    const gone = items.filter((item) => (!reader || item.person === reader) && item.kind === "notice" && item.origin && !deps.seesBot(item.person, item.origin.botId) && line(item)?.inbox?.reason === "shared");
+    if (!gone.length) return;
+    items = items.filter((item) => !gone.includes(item));
+    save();
+    for (const item of gone) {
+      if (!item.seen && store.messagesFor(item.threadId).at(-1)?.id === item.id) store.patchTask(item.botId, item.threadId, { unread: false });
+      if (!reader) touch(item.threadId);
+    }
+  }
 
   function notifyItem(item: Item, title: string, kind: Notification["kind"], body: string): void {
     const bot = store.bot(item.botId);
@@ -529,6 +544,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     },
     openAsks,
     waitingAsks,
+    dropUnshared: () => dropUnshared(),
     /** Whose inboxes hold this person's open request for this bot. */
     accessAsked(botId: string, person: string): string[] {
       return items.filter((item) => item.kind === "ask" && !item.origin && item.fromEmail && deps.personKeyOf(item.fromEmail) === person
@@ -542,6 +558,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     },
     /** This person's inbox as it lists its lines; null for someone without one. */
     view(person: string): InboxView | null {
+      dropUnshared(person);
       const at = homes[person];
       if (!at || personOf(at.threadId) !== person) {
         const bot = team && deps.person(person) ? representativeOf(person) : null;
@@ -594,6 +611,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     },
     /** What arrived in this person's inbox that they have not opened yet and still waits on them, newest first. */
     unseen(person: string): Item[] {
+      dropUnshared(person);
       return items.filter((item) => item.person === person && !item.seen && !settled(item)).sort((a, b) => b.at - a.at);
     },
     /** The person opened or wrote in this conversation: what waited there for them is seen. */

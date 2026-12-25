@@ -220,6 +220,7 @@ describe("a team bot shared with a level per person", () => {
       ["PATCH", `/api/bots/${payroll.id}`, { composio: true }],
       ["PATCH", `/api/bots/${payroll.id}/profile`, { soul: "Be brief." }],
       ["PUT", `/api/bots/${payroll.id}/access`, { everyone: "chat", people: {} }],
+      ["PATCH", `/api/bots/${payroll.id}/access`, { everyone: "chat" }],
       ["PATCH", `/api/routines/${adaRoutine}`, { enabled: false }],
       ["DELETE", `/api/routines/${adaRoutine}`],
     ] as const) {
@@ -242,6 +243,12 @@ describe("a team bot shared with a level per person", () => {
     expect((await as("dan", "PATCH", `/api/routines/${adaRoutine}`, { enabled: false })).status).toBe(200);
     expect((await as("dan", "PUT", `/api/bots/${payroll.id}/access`, { everyone: "none", people: { [BOB.email]: "view", [CARA.email]: "chat", [DAN.email]: "edit", "stranger@elsewhere.test": "chat" } })).status).toBe(400);
     expect((await botOf("dan", payroll.id))?.soul).toBe("Answer pay questions briefly.");
+    const share = (who: string, people: Record<string, string | null>) => as(who, "PATCH", `/api/bots/${payroll.id}/access`, { people });
+    const before = (await botOf("ada", payroll.id))!.access!, added = { "eve@acme.test": "view" as const };
+    expect((await Promise.all([share("dan", added), share("ada", { [BOB.email]: "chat" })])).map((answer) => answer.status)).toEqual([200, 200]);
+    expect((await botOf("ada", payroll.id))?.access).toEqual({ ...before, people: { ...before.people, ...added, [BOB.email]: "chat" } });
+    await Promise.all([share("ada", { "eve@acme.test": null }), share("dan", { [BOB.email]: before.people[BOB.email]! })]);
+    expect((await botOf("ada", payroll.id))?.access).toEqual(before);
   });
 
   it("lets Admins and the bot's editors manage its Bot API, and its calls run as outside work the team can read", async () => {

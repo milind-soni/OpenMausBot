@@ -77,6 +77,7 @@ describe("what a request needs", () => {
     expect(levelNeeded("GET", "/api/threads/t1/messages")).toBe("view");
     expect(levelNeeded("POST", "/api/bots/b1/read")).toBe("view");
     expect(levelNeeded("POST", "/api/bots/b1/bot-api")).toBe("edit");
+    expect(levelNeeded("POST", "/api/bots/b1/skill-review")).toBe("edit");
     expect(levelNeeded("POST", "/api/bots/b1/bot-api/new-key")).toBe("edit");
     expect(levelNeeded("GET", "/api/bots/b1/bot-api")).toBe("view");
     expect(levelNeeded("POST", "/api/groups/g1/read")).toBe("view");
