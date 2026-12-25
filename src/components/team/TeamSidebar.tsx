@@ -131,6 +131,10 @@ export const TeamSidebar = memoInLocale(function TeamSidebar({ open, ready = tru
     return person && <PersonRow key={row.key} person={person} direct={row.direct} selected={state.activeView === "direct" && !state.pluginsOpen && state.directPeer === person.email} compact={compact} actions={actions} />;
   };
 
+  const lastBot = rows.findLastIndex((row) => row.kind === "bot");
+  const moreBots = <button key="more" type="button" data-team-more={more} onClick={() => setEverything(true)}
+    className="flex h-9 items-center rounded-xl ps-[57px] text-start text-[14px] leading-5 text-ink-tertiary outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:h-11">{t("teamList.more", { count: more })}</button>;
+
   const target = menu?.kind === "bot" ? state.bots.find((bot) => bot.id === menu.id) : undefined;
   const room = menu?.kind === "group" ? state.groups.find((group) => group.id === menu.id) : undefined;
   const asked = deleting && ("bot" in deleting
@@ -164,9 +168,7 @@ export const TeamSidebar = memoInLocale(function TeamSidebar({ open, ready = tru
         </GlassBar>
         <GlassScroller className="overscroll-y-none px-3 [scrollbar-width:none]">
           <nav aria-label={t("palette.bots")} data-team-list="" className="flex flex-col gap-1 pb-3">
-            {ready && rows.map(draw)}
-            {ready && more > 0 && !compact && <button type="button" data-team-more={more} onClick={() => setEverything(true)}
-              className="flex h-9 items-center rounded-xl ps-[57px] text-start text-[14px] leading-5 text-ink-tertiary outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus touch:h-11">{t("teamList.more", { count: more })}</button>}
+            {ready && rows.flatMap((row, at) => (at === lastBot && more > 0 && !compact ? [draw(row), moreBots] : [draw(row)]))}
           </nav>
         </GlassScroller>
         <GlassBar edge="bottom">

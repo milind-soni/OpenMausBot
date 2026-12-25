@@ -88,6 +88,19 @@ describe("a team's list", () => {
     expect(host.querySelectorAll("h2, h3, [data-section]")).toHaveLength(0);
   });
 
+  it("offers the other bots right after the bots, before what the team said without the person", async () => {
+    const came = { ...MAUS, tasks: [task("maus-t", 80, { createdAt: 80 })] };
+    const bots = ["A", "B", "C", "D", "E", "F", "G"].map((name) => bot(name, name, [task(`${name}-t`, 1, { private: undefined, sharedChat: true })]));
+    await draw({ bots: [came, ...bots] });
+    const more = q("[data-team-more]")!;
+    expect(more.textContent).toBe("3 more");
+    expect(more.previousElementSibling).toBe(q('[data-sidebar-bot-row="D"]'));
+    expect(more.nextElementSibling).toBe(q('[data-sidebar-group-row="launch"]'));
+    await press(more);
+    expect(q("[data-team-more]")).toBeNull();
+    expect(q('[data-sidebar-group-row="launch"]')!.previousElementSibling).toBe(q('[data-sidebar-bot-row="G"]'));
+  });
+
   it("comes at once and whole, never a few rows first", async () => {
     await draw({}, false, true, false);
     expect(rows()).toEqual([]);
