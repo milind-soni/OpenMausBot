@@ -758,7 +758,11 @@ jobs:
       - name: Prove overlay-free X11 input routing
         run: dbus-run-session -- xvfb-run -a pnpm smoke:cua-x11-input
       - name: Package from the verified offline CUA stage
-        run: pnpm package:linux:offline
+        # The smokes below use these packages once, on this runner, so they are gzipped at the fastest level (FPMOPTS is
+        # fpm's own). A release keeps electron-builder's xz, which is smaller and takes minutes.
+        env:
+          FPMOPTS: --deb-compression-level 1 --rpm-compression-level 1
+        run: pnpm package:linux:offline -c.deb.compression=gz -c.rpm.compression=gzip
       - run: node scripts/verify-linux-package.mjs
       - name: Match a normal Ubuntu package parent on the ephemeral runner
         run: |
