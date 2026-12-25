@@ -85,7 +85,12 @@ meeting gets one more 90-second wait for that beat; a meeting caught while
 ending finishes ending, and an ended meeting whose work or record was not
 finished is taken up again. A line spoken after the end is refused
 (`meeting_over`).
-Meetings run on This computer only; a Cloud refuses with `meetings_local_only`.
+Meetings run on This computer and personal My Cloud. On My Cloud the Mac
+app asks for permission to send speech to the selected meeting. Team Cloud
+and hosted team workspaces still refuse with `meetings_local_only`.
+
+Run `pnpm exec vitest run server/cloud-home-server.test.ts server/cloud-team-bot-access.e2e.test.ts`
+to check the personal Cloud meeting, its speech audience and the team restriction.
 
 ```sh
 pnpm exec vitest run server/room-meetings.test.ts server/meeting-turn.test.ts server/meeting-router.test.ts server/meeting-work.test.ts

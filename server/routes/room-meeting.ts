@@ -23,7 +23,7 @@ export interface MeetingLineHandlers {
 export interface RoomMeetingRouteDeps {
   meetings: RoomMeetings;
   group(id: string): GroupRecord | null | undefined;
-  /** Why no meeting starts here now (a Cloud, the spend limit, a restart), or null. */
+  /** Why no meeting starts here now (a shared workspace, the spend limit, a restart), or null. */
   refusal(group: GroupRecord): MeetingRefusal | null;
   /** Who is asking, the same for each of their requests. */
   actor(auth: RequestAuth): string;

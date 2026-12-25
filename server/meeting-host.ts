@@ -45,7 +45,7 @@ export interface MeetingHostDeps {
   decision?: () => Decider | null;
   dataDir: string;
   store: Pick<Store, "group" | "groupByThread" | "groupTaskByThread" | "groupTasks" | "createGroupTask" | "createTask" | "messagesFor" | "activePath" | "botByThread" | "appendMessage" | "patchMessage" | "bot">;
-  /** Why no meeting starts in this room now: a Cloud, the spend limit, a restart. */
+  /** Why no meeting starts in this room now: a shared workspace, the spend limit, a restart. */
   startRefusal(group: GroupRecord): MeetingRefusal | null;
   actor(auth: RequestAuth): string;
   sender(auth: RequestAuth): MeetingRecord["starter"]["sender"];

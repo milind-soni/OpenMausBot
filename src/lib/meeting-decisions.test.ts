@@ -42,8 +42,12 @@ describe("whose Jev decides in a meeting", () => {
     }
   });
 
+  it("offers the included Jev switch on My Cloud without a separate desktop plan", () => {
+    expect(meetingDecisionsView(config({ by: "plan", enabled: false }, { cloudHome: true }), null)).toEqual({ ready: true, line: "decider.meetings.byPlan" });
+  });
+
   it("is left out where meetings don't run and with an older server", () => {
-    expect(meetingDecisionsView(config({ by: "plan", enabled: false }, { cloudHome: true }), null)).toBeNull();
+    expect(meetingDecisionsView(config({ by: "plan", enabled: false }, { cloudHome: true, team: { id: "team", name: "Team" } }), null)).toBeNull();
     expect(meetingDecisionsView(config({ by: "plan", enabled: false }, { hostedWorkspace: true }), null)).toBeNull();
     expect(meetingDecisionsView(config(undefined), null)).toBeNull();
     expect(meetingDecisionsView(null, null)).toBeNull();

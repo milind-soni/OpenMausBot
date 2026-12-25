@@ -111,6 +111,14 @@ describe("a team bot shared with a level per person", () => {
     await until(idle);
   });
 
+  it("keeps room meetings unavailable on Team Cloud", async () => {
+    const result = await as("ada", "POST", `/api/groups/${room}/meetings`, {
+      client: "team-meeting-window", title: "Meeting", sendId: "team-meeting-start",
+    });
+    expect(result.status).toBe(409);
+    expect(result.body.code).toBe("meetings_local_only");
+  });
+
   it("checks chat access and refuses remote speech into the hosted room feed", async () => {
     const path = `/api/groups/${room}/speech`;
     const descriptor = await fetch(team.base + "/.well-known/openmausbot/environment", { headers: fx.edge });

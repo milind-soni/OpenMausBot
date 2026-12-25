@@ -472,6 +472,32 @@ it("tells the Admin's signed health read a failed turn's code, never its words, 
   expect((await api("GET", "/api/cloud/health?after=0", { remote: true })).status).toBe(401);
 });
 
+it("lets the My Cloud owner enable included meeting routing and hold a room meeting", async () => {
+  const settings = await api("PUT", "/api/config", { body: { decider: { jobs: { meetingRouting: true } } } });
+  expect(settings.body.decider?.meetings).toEqual({ by: "plan", enabled: true });
+  const created = await api("POST", "/api/bots", { body: {
+    name: "Meeting fixture", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, requireAvailableModel: true,
+  } });
+  expect(created.status, JSON.stringify(created.body)).toBe(201);
+  const room = await api("POST", "/api/groups", { body: {
+    memberIds: [created.body.bot.id], name: "Standup", setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
+  } });
+  expect(room.status, JSON.stringify(room.body)).toBe(201);
+  const path = `/api/groups/${room.body.group.id}/meetings`;
+  const client = "cloud-meeting-window";
+  const started = await api("POST", path, { body: { client, title: "Meeting", sendId: "cloud-meeting-start" } });
+  expect(started.status, JSON.stringify(started.body)).toBe(201);
+  const target = { threadId: started.body.meeting.threadId, meetingId: started.body.meeting.id };
+  const speech = `/api/groups/${room.body.group.id}/speech`;
+  const audience = await api("POST", speech, { body: target });
+  expect(audience.status, JSON.stringify(audience.body)).toBe(200);
+  expect(audience.body).toMatchObject({ ...target, members: [{ id: created.body.bot.id }] });
+  const end = `${path}/${target.meetingId}/end`;
+  expect((await api("POST", end, { body: { client: "other-window" } })).status).toBe(403);
+  expect((await api("POST", end, { body: { client } })).status).toBe(200);
+  expect((await api("POST", speech, { body: target })).status).toBe(409);
+});
+
 it("streams a bot's 30 MB video to a browser signed in from the Cloud page, in ranges a player and a Save As both get", async () => {
   const created = await api("POST", "/api/bots", { body: {
     name: "Video fixture", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, requireAvailableModel: true,

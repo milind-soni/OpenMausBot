@@ -380,7 +380,20 @@ describe("calling a bot off the Mac", () => {
     expect(desktopApp("darwin", "this-computer", true).bridge.roomSpeech).toBeUndefined();
   });
 
-  it("shows a room's call button only on this computer's own page, and asks for a Fish Audio key on Linux", () => {
+  it("keeps the call button hidden on Team Cloud even with a Mac room bridge", () => {
+    open(desktopApp("darwin", "my-cloud", true));
+    roomHeader({ ...CLOUD, team: { id: "team", name: "Team" } } as AppState["config"]);
+    expect(callButton()).toBeNull();
+  });
+
+  it("starts a personal My Cloud meeting through the Mac room bridge", async () => {
+    open(desktopApp("darwin", "my-cloud", true));
+    roomHeader(CLOUD);
+    press(callButton());
+    await vi.waitFor(() => expect(requests.filter(r => r.path === "/api/groups/room/meetings")).toHaveLength(1));
+  });
+
+  it("hides remote room calls without a speech bridge and asks for a Fish Audio key on Linux", () => {
     roomHeader(CLOUD);
     expect(callButton()).toBeNull();
     for (const platform of ["darwin", "win32", "linux"] as const) {
