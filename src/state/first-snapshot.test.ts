@@ -27,12 +27,18 @@ class FixtureEventSource {
   send(frame: object, id?: string) { this.onmessage?.({ data: JSON.stringify(frame), lastEventId: id }); }
 }
 
+const theme = vi.hoisted(() => ({ applied: [] as Array<string | undefined> }));
+vi.mock("@/lib/theme/runtime", async (original) => ({
+  ...await original<typeof import("@/lib/theme/runtime")>(), applyThemeFrame: (frame: { skin?: string }) => { theme.applied.push(frame.skin); },
+}));
+
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
 let requests: string[] = [];
 let answer: (path: string) => unknown;
 
 beforeEach(() => {
   requests = [];
+  theme.applied = [];
   FixtureEventSource.opened = [];
   localStorage.clear();
   vi.stubGlobal("EventSource", FixtureEventSource);
@@ -399,6 +405,28 @@ describe("a store opened with a started snapshot", () => {
         expect(snapshotReads()).toBe(1);
         finish();
         await vi.waitFor(() => expect(shown(store)).toEqual(["a-1", "a-2", "a-3"]));
+        expect(snapshotReads()).toBe(2);
+      } finally { store.unmount(); }
+    });
+
+    const notification = { id: "n-1", kind: "reply", botId: "a", botName: "a", threadId: "a-t", title: "a", body: "Done", at: 1, read: false };
+
+    it.each([
+      { drop: "the server can't resume", cursor: "new:3" },
+      { drop: "more events wait than it holds", cursor: `run:${HELD_FRAMES_MAX + 9}` },
+    ])("still applies what no snapshot holds when $drop", async ({ cursor }) => {
+      const { store, stream } = await opened({ cursor, bots: [bot("a")], groups: [] });
+      try {
+        stream.send({ kind: "hello", resumed: true, cursor: "run:7" });
+        stream.send({ kind: "notify", notification }, "run:8");
+        stream.send({ kind: "theme", skin: "midnight" }, "run:9");
+        if (cursor === "new:3") stream.send({ kind: "hello", resumed: false, cursor });
+        else for (let sent = 0; sent < HELD_FRAMES_MAX; sent++) stream.send({ kind: "groups.order", groupIds: [] }, `run:${sent + 10}`);
+        await settle();
+        expect(theme.applied).toEqual([]);
+        finish();
+        await vi.waitFor(() => expect(store.seen().notifications.map((entry) => entry.id)).toEqual(["n-1"]));
+        expect(theme.applied).toEqual(["midnight"]);
         expect(snapshotReads()).toBe(2);
       } finally { store.unmount(); }
     });

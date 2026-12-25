@@ -1,8 +1,14 @@
+import type { ServerFrame } from "../../shared/wire";
+
 /** Live frames held while a snapshot loads; past it they are dropped for a newer snapshot. */
 export const HELD_FRAMES_MAX = 10_000;
+const KEPT_FRAMES_MAX = 1_000;
+
+/** Frames whose effect no snapshot restores. */
+const ONLY_LIVE: ReadonlySet<string> = new Set<ServerFrame["kind"]>(["notify", "theme", "window-pref", "apps-catalog"]);
 
 /** Loads snapshots one at a time and holds the live frames that come in meanwhile, to apply them on top. */
-export function createHydration<Frame>(options: {
+export function createHydration<Frame extends { kind: string }>(options: {
   alive: () => boolean;
   load: () => Promise<boolean>;
   loaded: () => void;
@@ -13,7 +19,8 @@ export function createHydration<Frame>(options: {
   let hydrated = false;
   let running: Promise<boolean> | null = null;
   let loadAgain = false;
-  const held: Frame[] = [];
+  let held: Frame[] = [];
+  const forgetHeld = () => { held = held.filter((frame) => ONLY_LIVE.has(frame.kind)).slice(-KEPT_FRAMES_MAX); };
 
   const run = async (): Promise<boolean> => {
     let ok = false;
@@ -43,11 +50,12 @@ export function createHydration<Frame>(options: {
     receive(frame: Frame, now: boolean): void {
       if (hydrated) return enqueue(frame, now);
       if (held.length >= HELD_FRAMES_MAX) {
-        held.splice(0);
+        forgetHeld();
         loadAgain = true;
       }
       held.push(frame);
     },
-    forgetHeld(): void { held.splice(0); },
+    /** Drops the held frames that the next snapshot makes up for. */
+    forgetHeld,
   };
 }
