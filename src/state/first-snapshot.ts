@@ -18,28 +18,69 @@ export const firstChatSnapshotPath = () => chatSnapshotPath([readLastConversatio
 
 type Body = Record<string, unknown>;
 let started: { path: string; body: Promise<Body | null> } | null = null;
-const FIRST_SNAPSHOT_TIMEOUT_MS = 5_000;
+const SILENCE_TIMEOUT_MS = 5_000;
+
+const arrivingListeners = new Set<(arriving: boolean) => void>();
+let arriving = false;
+
+function setArriving(next: boolean): void {
+  if (arriving === next) return;
+  arriving = next;
+  for (const listener of arrivingListeners) listener(next);
+}
+
+/** The server has answered the started snapshot and its body is still coming in. The live events wait for it. */
+export function firstSnapshotArriving(): boolean {
+  return arriving;
+}
+
+export function onFirstSnapshotArriving(listener: (arriving: boolean) => void): () => void {
+  arrivingListeners.add(listener);
+  return () => { arrivingListeners.delete(listener); };
+}
+
+async function readJson(body: ReadableStream<Uint8Array>, onChunk: () => void): Promise<unknown> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return JSON.parse(text + decoder.decode());
+    onChunk();
+    text += decoder.decode(value, { stream: true });
+  }
+}
 
 /** Asks for the first snapshot while the app's scripts are still loading. An answer that isn't a 200 with a JSON object
- * is dropped, and the store reads the snapshot again itself. */
+ * is dropped, as is one that sends nothing for SILENCE_TIMEOUT_MS, and the store reads the snapshot again itself. */
 export function startFirstSnapshot(): void {
   const path = firstChatSnapshotPath();
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<null>((resolve) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      resolve(null);
-    }, FIRST_SNAPSHOT_TIMEOUT_MS);
+    controller.signal.addEventListener("abort", () => resolve(null), { once: true });
   });
+  const restartTimer = () => {
+    clearTimeout(timer);
+    if (!controller.signal.aborted) timer = setTimeout(() => controller.abort(), SILENCE_TIMEOUT_MS);
+  };
+  restartTimer();
   const response = serverFetch(path, { headers: { "content-type": "application/json" }, signal: controller.signal })
     .then(async (res) => {
-      if (!res.ok) return null;
-      const parsed: unknown = await res.json();
+      if (!res.ok || !res.body || controller.signal.aborted) return null;
+      setArriving(true);
+      restartTimer();
+      const parsed = await readJson(res.body, restartTimer);
       return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Body : null;
     })
     .catch(() => null);
-  started = { path, body: Promise.race([response, timeout]).finally(() => clearTimeout(timer)) };
+  started = {
+    path,
+    body: Promise.race([response, timeout]).finally(() => {
+      clearTimeout(timer);
+      setArriving(false);
+    }),
+  };
 }
 
 /** The live events cursor of the started snapshot, once it lands: null when none was started, it failed, or the server

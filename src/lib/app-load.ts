@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { track } from "@/lib/analytics";
 import { allow, APP_LOAD_WAITING } from "@/lib/analytics-allowlist";
 import { LIVE_PHASES, livePhase } from "@/lib/live-events";
+import { firstSnapshotArriving } from "@/state/first-snapshot";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 
 export const SLOW_LOAD_MS = 30_000;
@@ -37,7 +38,8 @@ export function useAppLoadSignal(): void {
     const timer = setTimeout(() => {
       if (sent.current.ready || sent.current.slow) return;
       sent.current.slow = true;
-      track("app_load", { stage: "slow", waiting: allow(waiting, APP_LOAD_WAITING), phase: allow(livePhase(), LIVE_PHASES) });
+      const waitingFor = waiting === "server" && firstSnapshotArriving() ? "data" : waiting;
+      track("app_load", { stage: "slow", waiting: allow(waitingFor, APP_LOAD_WAITING), phase: allow(livePhase(), LIVE_PHASES) });
     }, Math.max(0, SLOW_LOAD_MS - performance.now()));
     return () => clearTimeout(timer);
   }, [waiting]);
