@@ -164,9 +164,11 @@ describe("live frames the store does not keep", () => {
 
     gone.add("/api/bots/bot/threads/open-run");
     answers["/api/bots/bot?messages=0"] = { bot };
+    answers["/api/threads/thread/messages?limit=200"] = { messages: [], hasMore: false };
     stream().send({ kind: "hello", resumed: false, cursor: "run:60" });
     await settle();
     expect(open()).toEqual({ on: "thread", title: undefined });
+    expect(seen.bots[0]!.awaitingThreadSnapshot).toBe(false);
     listed = bot;
     await send({ kind: "bot", bot } as ServerFrame);
   });
