@@ -271,7 +271,7 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
     /** Small files in one answer, each exactly as `download` would serve it now and only while it still is what the desktop
      * asked for (`sha256`); null: not here, the desktop asks for it alone. Once `gone` no further file is read. */
     async downloadTogether(id: string, body: unknown, gone: () => boolean = () => false): Promise<Array<Buffer | null>> {
-      const folder = folderOf(id);
+      folderOf(id);
       const asked = (body as { files?: unknown } | null)?.files;
       if (!Array.isArray(asked) || asked.length > TOGETHER_FILES) throw new SyncError(400, { error: "invalid download" });
       const found: Array<Buffer | null> = [];
@@ -281,6 +281,7 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
         let bytes: Buffer | null = null;
         const most = Math.min(left, TOGETHER_FILE_BYTES);
         try {
+          const folder = folderOf(id);
           fileOf(folder, wanted?.path);
           bytes = await store.content(folder, wanted?.path as string, most);
           if (bytes && createHash("sha256").update(bytes).digest("hex") !== wanted?.sha256) bytes = null;

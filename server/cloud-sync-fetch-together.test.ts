@@ -105,6 +105,18 @@ it("reads no file that is too large to give", async () => {
   expect(read).toEqual(["quarter0.md", "quarter1.md", "quarter2.md", "quarter3.md"]);
 });
 
+it("gives nothing more of a folder that stops being shared, or goes away, meanwhile", async () => {
+  for (const end of ["not shared", "removed"]) {
+    const sync = service();
+    const shared = sync.register({ computerId: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93", computerName: "Studio", name: "Papers", pcPath: `/Users/me/${end}` });
+    for (const name of ["a.md", "b.md"]) writeFileSync(join(shared.cloudPath, name), name);
+    disk.opened = () => { if (end === "removed") rmSync(shared.cloudPath, { recursive: true, force: true }); else sync.unregister(shared.id, true); };
+    const [first, second] = await sync.downloadTogether(shared.id, { files: ["a.md", "b.md"].map((path) => ({ path, sha256: sha(path) })) });
+    if (end === "not shared") expect(first?.toString()).toBe("a.md");
+    expect(second).toBeNull();
+  }
+});
+
 it("a file rewritten or cut short while it is read is left out, one that grows is read no further, and the others stay whole", async () => {
   const sync = service();
   for (const path of ["a.md", "b.md", "c.md", "d.md"]) make(path, `as listed ${path}`);
