@@ -120,8 +120,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
     instanceId: string, fresh?: boolean, allowEnv?: readonly string[],
   ): ModelCatalog | Promise<ModelCatalog>; resolveModelVariants?: AcpModelVariantResolver<AcpConfig>;
   /** Some managed agents are not probed at app startup; their Refresh is the only lookup. */
-  resolveModelsOnCreate?: boolean;
-  /** A saved catalog read by an older build stands in for no read at all: this build's stock list replaces it, so retired stock ids (a default the provider now refuses) do not linger past an upgrade; drivers whose saved list is the person's own configuration leave this unset. */ savedCatalogFollowsBuild?: boolean;
+  resolveModelsOnCreate?: boolean; /** A saved catalog read by an older build stands in for no read at all: this build's stock list replaces it, so retired stock ids (a default the provider now refuses) do not linger past an upgrade; drivers whose saved list is the person's own configuration leave this unset. */ savedCatalogFollowsBuild?: boolean;
   /** Lifetime of the account whose last-good models may stand in for a failed read. */
   modelCatalogContext?(environment: Record<string, string | undefined>): CatalogContext;
   modelConfigMtimeMs?(environment: Record<string, string | undefined>): number | undefined;
