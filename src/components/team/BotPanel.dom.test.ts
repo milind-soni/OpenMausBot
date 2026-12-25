@@ -246,6 +246,11 @@ describe("Approvals", () => {
     await draw(bot({ approvalMode: "custom" } as Partial<Bot>));
     expect([...host.querySelectorAll('[role="radio"]')].map((each) => each.getAttribute("data-bot-choice"))).toEqual(["custom"]);
   });
+  it("leave a conversation on Custom as it is, which the server would refuse to change", async () => {
+    await page("approvals", bot({ approvalMode: "ask", tasks: [{ threadId: "mine", title: "Rollback", createdAt: 1, updatedAt: 9, approvalMode: "custom" } as unknown as Task] }));
+    await click(choice("full"));
+    expect(patched()).toEqual([{ approvalMode: "full" }]);
+  });
   it("take back what the bot was always allowed", async () => {
     await page("approvals", bot({ alwaysAllow: ["Bash(git push:*)", "WebFetch"] } as Partial<Bot>));
     const group = q('[data-bot-group="always"]')!;

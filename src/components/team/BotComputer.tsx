@@ -26,7 +26,7 @@ function Sites({ bot }: { bot: Bot }) {
       {sharedBy.length > 1 && Boolean(sites?.length) && <RowNote>{t("settings.sites.shared", { names: sharedBy.join(", ") })}</RowNote>}
       {sites?.map(({ site }) => (
         <StillRow key={site} label={site} data-bot-item={`site:${site}`}>
-          <button type="button" disabled={working || Boolean(bot.busy)} aria-label={t("settings.sites.signOutOf", { site })} onClick={() => void signOut(site)} className={`${ROW_BUTTON} -me-2`}>{t("settings.sites.signOut")}</button>
+          <button type="button" disabled={working || Boolean(bot.busy)} aria-label={t("settings.sites.signOutOf", { site })} onClick={() => void signOut(site)} className={ROW_BUTTON}>{t("settings.sites.signOut")}</button>
         </StillRow>
       ))}
     </>

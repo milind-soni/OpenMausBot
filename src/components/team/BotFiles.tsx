@@ -36,7 +36,7 @@ function Folder({ bot }: { bot: Bot }) {
   return (
     <RowGroup label={t("computer.files.folder")} data-bot-group="folder">
       <StillRow label={shortPath(bot.cwd!, undefined)}>
-        <button type="button" disabled={saving} onClick={() => void save(null)} className={`${ROW_BUTTON} -me-2`}>{t("botPanel.files.ownFolder")}</button>
+        <button type="button" disabled={saving} onClick={() => void save(null)} className={ROW_BUTTON}>{t("botPanel.files.ownFolder")}</button>
       </StillRow>
       {error && <RowNote wrong>{error}</RowNote>}
     </RowGroup>

@@ -66,7 +66,7 @@ export function SkillsPage({ bot }: BotPageContext) {
           {offered.skills.map((skill) => (
             <StillRow key={`${skill.installId}:${skill.name}`} label={skill.name} line={skill.description}>
               {skill.added ? <span className="text-ink-tertiary">{t("orgLibrary.added")}</span>
-                : <button type="button" disabled={offered.working !== ""} aria-label={t("orgLibrary.skillAddAria", { name: skill.name })} onClick={() => void offered.add(skill)} className={cn(ROW_BUTTON, "-me-2")}>{t("orgLibrary.add")}</button>}
+                : <button type="button" disabled={offered.working !== ""} aria-label={t("orgLibrary.skillAddAria", { name: skill.name })} onClick={() => void offered.add(skill)} className={ROW_BUTTON}>{t("orgLibrary.add")}</button>}
             </StillRow>
           ))}
           {offered.error && <RowNote wrong>{offered.error}</RowNote>}
@@ -76,7 +76,7 @@ export function SkillsPage({ bot }: BotPageContext) {
         <form data-bot-form="skill" className="relative mb-1" onSubmit={(event) => { event.preventDefault(); void add.submit("url"); }}>
           <input value={add.source} disabled={Boolean(add.importing)} placeholder={t("botPanel.skills.importPlaceholder")} aria-label={t("skills.import.label")} autoCapitalize="off" spellCheck={false} className={cn(WIDE_FIELD, add.source.trim() && "pe-20")}
             onChange={(event) => add.setSource(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && imeComposing(event.nativeEvent)) event.preventDefault(); }} />
-          {add.source.trim() && <button type="submit" disabled={Boolean(add.importing)} className={cn(ROW_BUTTON, "absolute end-0 top-0 touch:min-h-11")}>{t(add.importing === "url" ? "skills.import.importing" : "common.add")}</button>}
+          {add.source.trim() && <button type="submit" disabled={Boolean(add.importing)} className={cn(ROW_BUTTON, "absolute end-0 top-0 m-0")}>{t(add.importing === "url" ? "skills.import.importing" : "common.add")}</button>}
         </form>
         {add.imported?.map((line) => <RowNote key={line}>{line}</RowNote>)}
         {add.canPick && <PanelRow data-bot-action="skill-folder" label={t("templateImport.chooseFolder")} opens={false} disabled={Boolean(add.importing)} onClick={() => void add.submit("folder")} />}

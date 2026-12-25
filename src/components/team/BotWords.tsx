@@ -109,7 +109,7 @@ export function MemoryPage({ bot }: BotPageContext) {
         <RowGroup label={t("botPanel.memory.shared", { name: bot.name })}>
           {team.entries.map((entry) => (
             <StillRow key={entry.id} label={entry.text} whole line={entry.yours ? t("botPanel.memory.savedByYou") : undefined} data-bot-item={`memory:${entry.id}`}>
-              <button type="button" aria-label={t("botPanel.memory.forget")} title={t("botPanel.memory.forget")} onClick={() => void team.remove(entry.id)} className={cn(ROW_BUTTON, "-me-2")}><X size={16} aria-hidden="true" /></button>
+              <button type="button" aria-label={t("botPanel.memory.forget")} title={t("botPanel.memory.forget")} onClick={() => void team.remove(entry.id)} className={ROW_BUTTON}><X size={16} aria-hidden="true" /></button>
             </StillRow>
           ))}
         </RowGroup>

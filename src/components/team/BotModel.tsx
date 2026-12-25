@@ -94,16 +94,16 @@ function Backups({ bot, onChange }: { bot: Bot; onChange: (fallback: NonNullable
       {chain.map((entry, index) => {
         const { instance, name, short, problem } = describe(entry);
         return (
-          <StillRow key={index} label={short} data-bot-item={`backup:${entry.instanceId}`} icon={instance && <InstanceProviderMark instance={instance} size={16} subtle />}
+          <StillRow key={index} label={short} data-bot-item={`backup:${entry.instanceId}`} icon={instance ? <InstanceProviderMark instance={instance} size={16} subtle /> : <span />}
             line={!instance ? t("model.simple.unavailable") : problem ? t("botPanel.backups.incompatible") : undefined} wrong={!instance || Boolean(problem)}>
-            <button type="button" aria-label={t("botPanel.backups.remove", { model: name })} className={cn(ROW_BUTTON, "-me-2")}
+            <button type="button" aria-label={t("botPanel.backups.remove", { model: name })} className={ROW_BUTTON}
               onClick={() => { onChange(chain.filter((_, at) => at !== index)); add.current?.focus({ preventScroll: true }); }}><X size={16} aria-hidden="true" /></button>
           </StillRow>
         );
       })}
       {chain.length < MAX_BACKUPS && (
         <BackupChooser bot={bot} current={null} exclude={others(null)} onPick={(picked) => onChange([...chain, picked])} label={t("model.fallback.add")} buttonRef={add} className={COLUMN_ROW}>
-          <Plus size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
+          <span className="flex w-7 shrink-0 justify-center"><Plus size={16} aria-hidden="true" className="text-ink-secondary" /></span>
           <span className="min-w-0 flex-1 truncate">{t("model.fallback.add")}</span>
         </BackupChooser>
       )}

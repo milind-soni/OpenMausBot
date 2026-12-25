@@ -12,7 +12,7 @@ export const ROW_VALUE = "min-w-0 truncate text-ink-tertiary";
 export const WIDE_FIELD = cn(FIELD, "px-2 touch:text-[16px]");
 export const WRITING_FIELD = "block w-full resize-none overflow-hidden rounded-lg border border-ink/10 bg-app px-2 py-2 text-[15px] leading-5 text-ink [overflow-wrap:anywhere] placeholder:text-ink-tertiary focus:border-ink/30 focus:outline-none touch:text-[16px]";
 /** What a row holds at its end besides its own press. */
-export const ROW_BUTTON = "flex h-9 shrink-0 items-center justify-center rounded-lg px-2 text-[15px] leading-5 text-ink-secondary outline-none hover:bg-ink/[0.06] hover:text-ink aria-expanded:bg-ink/[0.06] focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50 touch:min-h-11 touch:min-w-11";
+export const ROW_BUTTON = "-my-1 -me-2 flex h-9 shrink-0 items-center justify-center rounded-lg px-2 text-[15px] leading-5 text-ink-secondary outline-none hover:bg-ink/[0.06] hover:text-ink aria-expanded:bg-ink/[0.06] focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50 touch:min-h-11 touch:min-w-11";
 const STILL_ROW = cn(COLUMN_ROW, "hover:bg-transparent");
 
 interface Words {
