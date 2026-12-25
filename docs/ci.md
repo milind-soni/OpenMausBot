@@ -25,7 +25,7 @@ too) into areas, and runs only the jobs some area can affect:
 | web shared | `src/locales/en.json`, `src/locales/index.ts`, `src/testing/all-locales.ts` | the build, the eight Linux shards, the renderer smoke |
 | script tests | `scripts/**/*.test.*` | the Linux tests (and Windows', see Windows), and a job that runs the changed test itself (`JOB_TESTS`: the renderer smoke, browser identity) |
 | CI selection | `scripts/ci-scope.mjs`, `scripts/ci-import-graph.mjs`, `scripts/ci-linux-lanes.mjs` | the Linux tests, and Windows only for a changed line of `ci-scope.mjs`'s code (Windows below); `static` runs their own tests |
-| server | `server/`, `shared/`, `enterprise/`, `companion/`, `evals/`, `skills/`, `deploy/`, the composio broker, the Dockerfile, and the renderer files the server or a smoke loads | the build, the Linux tests the change reaches (Affected tests below; Windows', see Windows), packaged server, open-source edition, the macOS smokes; behavior evals, browser identity and the browser driver only when the change touches a file their tests load (below) |
+| server | `server/`, `shared/`, `enterprise/`, `companion/`, `evals/`, `skills/`, `deploy/`, the composio broker, the Dockerfile, and the renderer files the server or a smoke loads | the build, the Linux tests the change reaches (Affected tests below; Windows', see Windows), packaged server, open-source edition, the macOS smokes; browser identity and the browser driver only when the change touches a file their tests load (below) |
 | Windows computer control | the `electron/` modules that start computer control and lend a PC's screen: `cua`, `cua-failure`, `cua-connection`, `capabilities`, `screen-status`, `shared-cua-connection`, `shared-computer-access`, `lent-screen-tools`, `lent-screen-failures`, `paced-typing` | the same as desktop, and Windows CUA |
 | desktop | the rest of `electron/`, `build/`, `electron-builder.yml`, `index.html` | the same as server, and the Linux package and the renderer smoke |
 | control plane | `cloudflare/control-plane/` | the control-plane job |
@@ -49,32 +49,25 @@ run the union of their jobs. Why the mapping is what it is:
 - A renderer change runs no Windows or macOS shard: the renderer's tests read
   the platform from the desktop bridge, never the host. The full lane still
   runs both.
-- Behavior evals, browser identity and the browser driver run on a server
-  change only when it touches a file their tests load. The browser jobs count
-  only what their tests load themselves: the closure stops at `server/index.ts`,
-  so a change that reaches them only through the server a fixture starts leaves
-  them to main and the full lane. `jobReach` in
-  `scripts/ci-scope.mjs` follows the import graph from each job's test files
-  (and every test's setup) at the PR's commit, with the paths code names
-  beside it (`new URL("./x", import.meta.url)`, `join(ROOT, ...)`): a change
-  runs the job when it touches a file they load, a file other than code beside
-  one (something read by its path), `evals/` and `skills/` (the bundled skills
-  the server reads when it starts) for the evals, or the Dockerfile for the
-  driver's container leg. The evals job also typechecks `evals/`, which no
-  other job does, so its graph follows type-only imports and declaration files
-  as tsc does. The browser driver loads about a fifth of
-  the server and browser identity the launcher and its harness; the evals start
-  the server, so they skip only a server change outside the server's own graph.
-  The evals job runs the tiers (`pnpm eval`); the `evals/**/*.test.ts` files run
-  once, in the vitest shards (`vite.config.ts`'s include), not again in that job.
-  `scripts/ci-scope.test.ts` fails when the driver's code starts a new Node
-  process the graph has not been checked to follow. A test file a job runs
-  selects that job whatever its area. The macOS smokes, the packaged server
-  and the open-source edition start the whole server, so every server change
-  runs them. The packaged Linux app and the renderer smoke run on a pull request
-  for a desktop or renderer change (or a change to the renderer smoke's own
-  tests); a server change leaves them to main's push run (the renderer smoke) and
-  the nightly run and release lane (both).
+- Browser identity and the browser driver run on a server change only when it
+  touches a file their tests load. They count only what their tests load
+  themselves: the closure stops at `server/index.ts`, so a change that reaches
+  them only through the server a fixture starts leaves them to main and the full
+  lane. `jobReach` in `scripts/ci-scope.mjs` follows the import graph from each
+  job's test files (and every test's setup) at the PR's commit, with the paths
+  code names beside it (`new URL("./x", import.meta.url)`, `join(ROOT, ...)`): a
+  change runs the job when it touches a file they load, a file other than code
+  beside one (something read by its path), or the Dockerfile for the driver's
+  container leg. The browser driver loads about a fifth of the server and
+  browser identity the launcher and its harness. `scripts/ci-scope.test.ts`
+  fails when the driver's code starts a new Node process the graph has not been
+  checked to follow. A test file a job runs selects that job whatever its area.
+  The macOS smokes, the packaged server and the open-source edition start the
+  whole server, so every server change runs them. The packaged Linux app and the
+  renderer smoke run on a pull request for a desktop or renderer change (or a
+  change to the renderer smoke's own tests); a server change leaves them to
+  main's push run (the renderer smoke) and the nightly run and release lane
+  (both).
 - A renderer change runs the renderer's tests on two shards instead of the
   whole suite on eight. Every test loads `src/testing/all-locales.ts` and
   `src/locales/index.ts` (vite.config.ts's setup), and tests across the server
@@ -101,7 +94,7 @@ sets (`laneOf` in `scripts/ci-scope.mjs`):
 | Event | Lane | What runs |
 | --- | --- | --- |
 | `pull_request` | its areas | the table above, with the Linux tests its change reaches (Affected tests below), and Windows jobs only for a change that can break Windows (Windows below) |
-| `push` to main, `merge_group` | main | static (lint and the CI checks), the build, the eight Linux and four Windows shards with the Electron node tests, every test file, the macOS smokes job, behavior evals, the Linux and Windows packaged server smokes, the open-source edition, the renderer smoke and Linux and Windows browser identity; the control plane and the broker deploy when the push changes what they read (below) |
+| `push` to main, `merge_group` | main | static (lint and the CI checks), the build, the eight Linux and four Windows shards with the Electron node tests, every test file, the macOS smokes job, the Linux and Windows packaged server smokes, the open-source edition, the renderer smoke and Linux and Windows browser identity; the control plane and the broker deploy when the push changes what they read (below) |
 | `schedule` (nightly, 21:17 UTC), `workflow_dispatch` (manual runs, the release branch's CI that `prepare-release.yml` starts, and the release lane) | full | every job on every platform: also the Windows and macOS shards, the Windows packaged server and Windows CUA smokes, Windows and macOS browser identity, the browser driver on all three, the Linux package and the Linux ARM64 installer |
 
 The main lane runs Linux, Windows and one macOS job. The macOS shards, the
@@ -337,21 +330,23 @@ PR's running checks.
 ## Affected tests on a pull request
 
 A pull request whose areas select the Linux tests runs only the test files its
-change reaches, plus a short core set, instead of every file
-(`prAffectedTests` in `scripts/ci-scope.mjs`). A test file runs when the change
-touches its own code: the test file; what it loads (`scripts/ci-import-graph.mjs`),
-without following the server its fixture starts (`server/index.ts` loads nearly
-all of it); any file but code beside those; or a file named for it
-(`limit-resets.ts` for `limit-reset.e2e.test.ts`, the name eight letters or more
-unless it is the whole name). The core set (`PR_CORE_TESTS`) always runs: fast e2e
-files over a turn, a thread, a failed turn, Cloud send and a Team, and the slow
-files that caught a real break on a pull request in December 2026
-(`delta-context.e2e` #8713, `direct-coordination.e2e` #8708,
-`context-compaction.e2e` #8696, `cloud-team.e2e` #8780). The files run as one
-"affected tests" entry of the vitest matrix, in as many shards as their
-recorded seconds need at about six minutes each (one, for most pull requests),
-with the Electron node tests on the first, and each test subset the scope also
-selects (docs, renderer, locale) beside it.
+change reaches, plus a short core set, instead of every file (`prAffectedTests`
+in `scripts/ci-scope.mjs`). A test file runs when the change touches its own
+code: the test file; what it loads (`scripts/ci-import-graph.mjs`), without
+following the server its fixture starts (`server/index.ts` loads nearly all of
+it); any file but code beside those; or a file named for it (`limit-resets.ts`
+for `limit-reset.e2e.test.ts`, the name eight letters or more unless it is the
+whole name). The core set (`PR_CORE_TESTS`) always runs: fast e2e files over a
+turn, a thread, a failed turn, Cloud send and a Team, and the slow files that
+caught a real break on a pull request in December 2026 (`delta-context.e2e`
+#8713, `direct-coordination.e2e` #8708, `context-compaction.e2e` #8696,
+`cloud-team.e2e` #8780). The behavior evals (`EVAL_TESTS`) check what a whole
+server does, so they also run for any file that server loads and for what they
+read by path: their scenarios in `evals/` and the bundled skills in `skills/`.
+The files run as one "affected tests" entry of the vitest matrix, in as many
+shards as their recorded seconds need at about six minutes each (one, for most
+pull requests), with the Electron node tests on the first, and each test subset
+the scope also selects (docs, renderer, locale) beside it.
 
 Every Linux file runs (eight shards, less the slow files below) when the change
 touches what every e2e fixture and every test's setup load (`E2E_HARNESS`:
@@ -596,17 +591,18 @@ instead (Settings → Secrets and variables → Actions → Variables; anything 
   platform's shards by name). To give a teammate Boat too, add them to Boat's
   list and to the condition in `ci.yml`'s `static` job. To run Windows on a PR
   as well, label it `windows` (Windows above).
-- **What changes.** `static` runs on `boat-xlarge` (16 vCPU, 32 GB) and is
-  named "preflight + Linux tests (Boat)". After its usual checks it
-  runs the Linux vitest shards, behavior evals and the Linux packaged server
-  smoke side by side as lanes of that VM (`scripts/ci-linux-lanes.mjs`, the
-  same commands as their GitHub jobs), and prints each lane's log in a group
-  when it ends. GitHub keeps only 10 error annotations per step, so when many
-  tests fail, the lane groups in the log are the full record. `ci-scope.mjs` leaves those jobs out of the selection, so the
-  `CI` gate reads them as skipped by design and `static`'s result covers
-  them. The Windows jobs, the macOS smokes, the advisory Linux jobs (open-source
-  edition, control plane, renderer smoke, browser identity and driver, Linux
-  package, ARM installer) and the `CI` gate stay on GitHub's runners.
+- **What changes.** `static` runs on `boat-xlarge` (16 vCPU, 32 GB) and is named
+  "preflight + Linux tests (Boat)". After its usual checks it runs the Linux
+  vitest shards and the Linux packaged server smoke side by side as lanes of
+  that VM (`scripts/ci-linux-lanes.mjs`, the same commands as their GitHub
+  jobs), and prints each lane's log in a group when it ends. GitHub keeps only
+  10 error annotations per step, so when many tests fail, the lane groups in the
+  log are the full record. `ci-scope.mjs` leaves those jobs out of the
+  selection, so the `CI` gate reads them as skipped by design and `static`'s
+  result covers them. The Windows jobs, the macOS smokes, the advisory Linux
+  jobs (open-source edition, control plane, renderer smoke, browser identity and
+  driver, Linux package, ARM installer) and the `CI` gate stay on GitHub's
+  runners.
 - **The VM made like a GitHub runner.** Boat's runner gives its processes
   `cap_dac_read_search`, and its image has a desktop (`DISPLAY`), the
   coding agents (Claude, Codex, Hermes, …) and a working `bwrap`. The lanes run

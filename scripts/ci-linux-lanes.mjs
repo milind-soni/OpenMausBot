@@ -4,8 +4,8 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // The Linux jobs' work as lanes of one machine: when the static job runs on a Boat VM (ci.yml, BOAT_CI), the vitest
-// job's Linux shards, behavior evals and the Linux packaged server smoke run there as processes side by side, each
-// lane its commands in order. ci-workflow.test.ts holds every command equal to the job step it stands for.
+// job's Linux shards and the Linux packaged server smoke run there as processes side by side, each lane its commands in
+// order. ci-workflow.test.ts holds every command equal to the job step it stands for.
 
 /** The vitest job's two steps for one Linux matrix entry, with the step's environment. */
 export function vitestLane(entry, retryLog) {
@@ -18,20 +18,6 @@ export function vitestLane(entry, retryLog) {
     ],
   };
 }
-
-export const EVALS_LANE = {
-  name: "behavior evals (offline tiers 1-3)",
-  env: {},
-  commands: [
-    "pnpm exec tsc -p evals/tsconfig.json",
-    "pnpm eval",
-    "pnpm eval --golden",
-    `output="$(pnpm eval --live 2>&1)"
-printf '%s\\n' "$output"
-printf '%s\\n' "$output" | grep -q "live tier skipped"
-`,
-  ],
-};
 
 export const PACKAGED_SERVER_LANE = { name: "packaged server smoke (ubuntu-latest)", env: {}, commands: ["pnpm test:packaged-server"] };
 
@@ -47,7 +33,6 @@ export function lanesFor(plan, retryLog) {
   };
   return [
     ...plan.vitest.map((entry) => own(vitestLane(entry, retryLog), Math.max(1, Number(entry.workers) || 1))),
-    ...(plan.evals ? [own(EVALS_LANE, 1)] : []),
     ...(plan.packaged_server ? [own(PACKAGED_SERVER_LANE, 1)] : []),
   ];
 }

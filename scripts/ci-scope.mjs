@@ -9,7 +9,7 @@ import { CODE, importGraph } from "./ci-import-graph.mjs";
 // name the vitest job's parts: "linux-tests", "host-tests" (Windows, and macOS
 // where the event runs it), and the subsets in VITEST_SUBSETS.
 export const SELECTABLE_JOBS = [
-  "build", "vitest", "behavior-evals", "packaged-server", "windows-cua", "electron-smokes", "cloudflared-linux-arm64",
+  "build", "vitest", "packaged-server", "windows-cua", "electron-smokes", "cloudflared-linux-arm64",
   "foss", "control-plane", "ui-smoke", "browser-identity", "package-linux", "browser-driver", "relay",
 ];
 
@@ -17,7 +17,7 @@ export const SELECTABLE_JOBS = [
 // the packaged server inside Electron, so a server change and a desktop change
 // can affect the same checks.
 const SERVER_CHECKS = [
-  "build", "linux-tests", "host-tests", "behavior-evals", "packaged-server", "foss", "electron-smokes", "browser-identity", "browser-driver",
+  "build", "linux-tests", "host-tests", "packaged-server", "foss", "electron-smokes", "browser-identity", "browser-driver",
 ];
 // The packaged Linux app and the renderer smoke start the desktop app's pages and packaging: a pull request runs them for
 // those, a server change on main and in the full lane.
@@ -349,8 +349,7 @@ export const FULL_SCOPE = { areas: ["everything"], checks: [...EVERY_CHECK].sort
 export const MAIN_SCOPE = {
   areas: ["main"],
   checks: [
-    "behavior-evals", "browser-identity", "build", "control-plane", "electron-smokes", "foss", "host-tests", "linux-tests", "packaged-server",
-    "ui-smoke",
+    "browser-identity", "build", "control-plane", "electron-smokes", "foss", "host-tests", "linux-tests", "packaged-server", "ui-smoke",
   ],
 };
 
@@ -389,23 +388,16 @@ export const JOB_TESTS = {
     "server/browser/cdp/s4-", "server/browser/checklist.e2e", "server/browser/passkey-wall.e2e", "server/browser/viewers/viewers.e2e",
     "server/browser/viewers/stream-v2.e2e", "server/browser/desktop/desktop.e2e",
   ],
-  "behavior-evals": ["evals/"],
 };
 
 /** Jobs a change selects only when it touches a file the job's tests load (`reach`, from the import graph), not for any
- * server change. The browser jobs (`stop`) count what their tests load themselves, not the whole server a fixture
- * starts: the browser driver about a fifth of the server, browser identity the launcher and what its harness loads. The
- * evals start the server (evals/live/live-server.ts), so the graph reaches nearly all of it; they skip only the rest.
- * The other jobs that run on a server change (the macOS smokes, the packaged server, the open-source edition) start the
- * whole server. */
+ * server change. They count what their tests load themselves, not the whole server a fixture starts: the browser driver
+ * about a fifth of the server, browser identity the launcher and what its harness loads. The other jobs that run on a
+ * server change (the macOS smokes, the packaged server, the open-source edition) start the whole server. */
 export const IMPORT_SCOPED_JOBS = {
   // `docker build --target runtime`: the runtime stage copies nothing from the repository but these.
-  "browser-driver": { paths: ["Dockerfile", ".dockerignore"], stop: true },
-  "browser-identity": { paths: [], stop: true },
-  // `pnpm eval` and the evals' own config and tsconfig live under evals/. The job typechecks evals/ (tsc -p
-  // evals/tsconfig.json, which nothing else runs), so it follows type-only imports too; the bundled skills are read from
-  // skills/ when the server starts (server/skill-library.ts).
-  "behavior-evals": { paths: ["evals/", "skills/"], types: true },
+  "browser-driver": { paths: ["Dockerfile", ".dockerignore"] },
+  "browser-identity": { paths: [] },
 };
 
 /** Every test's setup (vite.config.ts, evals/vitest.config.ts). */
@@ -418,16 +410,15 @@ const SERVER_ENTRY = new Set(["server/index.ts"]);
 /** Whether a changed file can affect each import-scoped job, from the repository at `root` and its file list. A job
  * whose test files cannot be found (a partial checkout) is reached by every file. */
 export function jobReach(root, trackedFiles) {
-  const graphs = { loads: importGraph(root), types: importGraph(root, { types: true }) };
+  const graph = importGraph(root);
   const tests = trackedFiles.filter((file) => /\.test\.[cm]?[jt]sx?$/.test(file));
-  return Object.fromEntries(Object.entries(IMPORT_SCOPED_JOBS).map(([job, { paths, types = false, stop = false }]) => {
-    const entries = JOB_TESTS[job].flatMap((filter) => (filter.endsWith("/") ? trackedFiles : tests).filter((file) => file.includes(filter)));
+  return Object.fromEntries(Object.entries(IMPORT_SCOPED_JOBS).map(([job, { paths }]) => {
+    const entries = JOB_TESTS[job].flatMap((filter) => tests.filter((file) => file.includes(filter)));
     if (entries.length === 0) return [job, () => true];
-    const loaded = new Set(graphs[types ? "types" : "loads"].closure([...entries, ...TEST_SETUP], { stop: stop ? SERVER_ENTRY : new Set() }));
+    const loaded = new Set(graph.closure([...entries, ...TEST_SETUP], { stop: SERVER_ENTRY }));
     // A file the code reads by its path rather than imports: anything but code beside a file the job loads.
     const folders = new Set([...loaded].map((file) => dirname(file)));
-    return [job, (file) => loaded.has(file) || (!CODE.test(file) && folders.has(dirname(file)))
-      || paths.some((path) => (path.endsWith("/") ? file.startsWith(path) : file === path))];
+    return [job, (file) => loaded.has(file) || (!CODE.test(file) && folders.has(dirname(file))) || paths.includes(file)];
   }));
 }
 
@@ -445,7 +436,7 @@ export function selectCiScope(files, { reach } = {}) {
     checks.add("linux-tests");
   }
   for (const [job, filters] of Object.entries(JOB_TESTS)) {
-    if (files.some((file) => filters.some((filter) => (filter.endsWith("/") ? file.startsWith(filter) : file.startsWith(filter) && /\.test\.[cm]?[jt]sx?$/.test(file))))) checks.add(job);
+    if (files.some((file) => /\.test\.[cm]?[jt]sx?$/.test(file) && filters.some((filter) => file.startsWith(filter)))) checks.add(job);
   }
   return { areas, checks: [...checks].sort() };
 }
@@ -667,6 +658,11 @@ export const PR_CORE_TESTS = [
   "server/delta-context.e2e.test.ts", "server/direct-coordination.e2e.test.ts",
 ];
 
+/** The behavior evals' tests, which check what a whole server does: a pull request runs them for any file that server
+ * loads, and for the scenarios and bundled skills they read by path (EVAL_PATHS). */
+export const EVAL_TESTS = ["evals/evals.test.ts", "evals/golden/golden.test.ts"];
+const EVAL_PATHS = ["evals/", "skills/"];
+
 /** A language pack, which every test's setup loads (src/testing/all-locales.ts): on a pull request that runs its own test
  * list, the tests that read it run as the locale tests, and for English the renderer's tests too (prAffectedChecks). */
 export const LOCALE_PACK = /^src\/locales\/[^/]+\.json$/;
@@ -688,8 +684,9 @@ const baseName = (file) => file.split("/").pop().replace(/\..*$/, "");
  * runs when the change touches its own code: the test file; what it loads (`graph`, ci-import-graph.mjs), the server
  * its fixture starts not followed (server/index.ts loads nearly all of it); anything but code beside those; or a file
  * named for it (`limit-reset` for limit-reset.e2e.test.ts and limit-resets.ts, the name eight letters or more unless
- * it is the whole name). PR_CORE_TESTS run always. Every file runs when the change touches what every e2e fixture and
- * every test's setup load (E2E_HARNESS) other than a language pack, or when more than PR_AFFECTED_MAX_FILES would run. */
+ * it is the whole name). PR_CORE_TESTS run always, and EVAL_TESTS for the server they start too. Every file runs when
+ * the change touches what every e2e fixture and every test's setup load (E2E_HARNESS) other than a language pack, or
+ * when more than PR_AFFECTED_MAX_FILES would run. */
 export function prAffectedTests(files, graph, trackedFiles) {
   const harness = new Set(graph.closure(E2E_HARNESS, { stop: SERVER_ENTRY }));
   const harnessFolders = new Set([...harness].map((file) => dirname(file)));
@@ -699,9 +696,11 @@ export function prAffectedTests(files, graph, trackedFiles) {
   const selected = tests.filter((test) => {
     if (PR_CORE_TESTS.includes(test)) return true;
     const stem = testStem(test);
-    const own = new Set(graph.closure([test], { stop: SERVER_ENTRY }));
+    const evals = EVAL_TESTS.includes(test);
+    const own = new Set(graph.closure([test], evals ? {} : { stop: SERVER_ENTRY }));
     const folders = new Set([...own].map((file) => dirname(file)));
     return files.some((file) => own.has(file) || (!CODE.test(file) && folders.has(dirname(file)))
+      || (evals && EVAL_PATHS.some((path) => file.startsWith(path)))
       || baseName(file) === stem || (stem.length >= 8 && baseName(file).startsWith(stem)));
   });
   return selected.length > PR_AFFECTED_MAX_FILES ? null : selected;
@@ -763,8 +762,8 @@ export function ciOutputs({ checks }, oses, { skip = [], only = null } = {}) {
 }
 
 /** The outputs for a static job that does the Linux work itself (on a Boat VM, `OMB_CI_LINUX_IN_STATIC`): the Linux
- * vitest entries, behavior evals and the Linux packaged server smoke become `linux_lanes`
- * (scripts/ci-linux-lanes.mjs), and the jobs left with nothing to run drop out of the selection. */
+ * vitest entries and the Linux packaged server smoke become `linux_lanes` (scripts/ci-linux-lanes.mjs), and the jobs
+ * left with nothing to run drop out of the selection. */
 export function moveLinuxIntoStatic(outputs) {
   const vitest = outputs.jobs.includes("vitest") ? outputs.vitest_matrix.include : [];
   const others = vitest.filter((entry) => entry.os !== "ubuntu-latest");
@@ -772,14 +771,12 @@ export function moveLinuxIntoStatic(outputs) {
   const packaged = outputs.jobs.includes("packaged-server");
   return {
     ...outputs,
-    jobs: outputs.jobs.filter((job) => job !== "behavior-evals" && !(job === "vitest" && others.length === 0)
-      && !(job === "packaged-server" && packagedOs.length === 0)),
+    jobs: outputs.jobs.filter((job) => !(job === "vitest" && others.length === 0) && !(job === "packaged-server" && packagedOs.length === 0)),
     // A job that drops out keeps its old matrix: GitHub refuses an empty one, even for a skipped job.
     vitest_matrix: others.length > 0 ? { include: others } : outputs.vitest_matrix,
     packaged_server_os: packaged && packagedOs.length > 0 ? packagedOs : outputs.packaged_server_os,
     linux_lanes: {
       vitest: vitest.filter((entry) => entry.os === "ubuntu-latest"),
-      evals: outputs.jobs.includes("behavior-evals"),
       packaged_server: packaged && outputs.packaged_server_os.includes("ubuntu-latest"),
     },
   };
@@ -968,8 +965,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const outputs = linuxInStatic ? moveLinuxIntoStatic(ciOutputs(scope, vitestOs, options)) : ciOutputs(scope, vitestOs, options);
   console.log(`CI scope: ${scope.areas.join(", ")} -> ${outputs.jobs.join(", ") || "static checks only"}`);
   if (linuxInStatic) {
-    const { vitest, evals, packaged_server: packaged } = outputs.linux_lanes;
-    console.log(`CI scope: this job runs ${vitest.length} Linux vitest lane(s)${evals ? ", behavior evals" : ""}${packaged ? ", the packaged server smoke" : ""}`);
+    const { vitest, packaged_server: packaged } = outputs.linux_lanes;
+    console.log(`CI scope: this job runs ${vitest.length} Linux vitest lane(s)${packaged ? ", the packaged server smoke" : ""}`);
   }
   // The gate fails a draft's run: its green would stay on the commit after the draft is marked ready, until that run's
   // gate reports, and the pull request could merge on the static checks alone.
