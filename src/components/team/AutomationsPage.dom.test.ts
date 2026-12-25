@@ -173,6 +173,15 @@ describe("one automation", () => {
     expect(sheet()!.textContent).toContain("do pay");
     expect([...sheet()!.querySelectorAll("button")].map((each) => each.textContent)).toEqual(["Done"]);
   });
+  it("says why it does not run: its bot is paused, or what the app itself paused it for", async () => {
+    const past = 5, once = auto("pay", { botId: "payroll", mayChange: false, schedule: { type: "once", at: past }, nextRunAt: past });
+    await open(once, { config: { heldBots: ["payroll"] } });
+    const why = () => sheet()!.querySelector("[data-automation-reason]")?.textContent;
+    expect([why(), sheet()!.textContent!.includes(" at ")], "and no time that is over").toEqual(["Waiting for payroll to resume", false]);
+    await press(button("Done", sheet()!));
+    await open(auto("digest", { enabled: false }), { routines: [{ id: "digest", botId: "triage", enabled: false, heldFor: "no_engine" }] });
+    expect(why()).toContain("none of your AI accounts is signed in");
+  });
   it("shows why a run failed, opens it, and counts it as seen", async () => {
     await open(auto("digest", { runs: [run("failed", { error: "The site is down.", threadId: "t1" })] }));
     expect(f.dispatch).toHaveBeenCalledWith({ type: "markRoutineRunSeen", runId: "run-failed" });

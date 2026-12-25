@@ -26,8 +26,22 @@ describe("the line under an automation", () => {
     expect(line({ runs }).act).toBe(true);
     expect(line({ runs: [runs[0]!, { ...runs[1]!, seenAt: 3 }] })).toEqual({ line: "Every Monday at 9 AM", act: false });
   });
-  it("says that its bot is paused, since it will not run then", () => {
-    expect(line({}, { heldBots: ["b"], pausedByPerson: { bots: ["b"], departments: [] } } as never).line).toContain("Prod triage");
+  it("says that its bot is paused, and that a one-time one whose time came waits for it", () => {
+    const once = (when: number) => ({ schedule: { type: "once", at: when } as RoutineSchedule, nextRunAt: when }), held = { heldBots: ["b"] };
+    expect(line({ nextRunAt: Date.now() + 60_000 }, held)).toEqual({ line: "Prod triage is paused", act: false });
+    expect(line(once(at(1, 9)), held)).toEqual({ line: "Waiting for Prod triage to resume", act: false });
+  });
+  it("says that the team's limit is what a one-time one was moved for", () => {
+    const resetsAt = Date.UTC(2099, 0, 1), limit = { teamLimit: { resetsAt } };
+    expect(line({ schedule: { type: "once", at: resetsAt }, nextRunAt: resetsAt }, limit).line).toBe("The team's limit is reached. Bots start again on Jan 1.");
+    expect(line({}, limit).line).toBe("Every Monday at 9 AM");
+  });
+  it("follows a one-time one until it is over, which is off from the moment it starts", () => {
+    const once = (...runs: RoutineRun[]) => line({ enabled: false, schedule: { type: "once", at: at(1, 9) }, runs });
+    expect([once(run("queued")), once(run("running"))]).toEqual([{ line: "Running now", act: false }, { line: "Running now", act: false }]);
+    expect(once(run("waiting"))).toEqual({ line: "It's waiting for your answer.", act: true });
+    expect(once(run("completed"))).toEqual({ line: "Done", act: false });
+    expect(once(run("cancelled"))).toEqual({ line: "Didn't finish", act: true });
   });
   it("names what sends to a webhook, and a call", () => {
     expect(line({ kind: "webhook", schedule: undefined, name: "Status page form" }).line).toBe("When your status page form sends something");

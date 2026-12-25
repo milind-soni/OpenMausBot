@@ -4,6 +4,7 @@ import { plainWhen } from "@/lib/automations";
 import { t } from "@/lib/i18n";
 import { routineFinished, routineHeldNote, routineScheduleState } from "@/lib/routine-display";
 import type { Routine } from "@/lib/routines";
+import { automationHold } from "@/lib/team-automations";
 import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import { openBotThread, type Bot } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -41,8 +42,8 @@ function Pending({ bot }: { bot: Bot }) {
 export function AutomationsPage({ bot, derived, reach }: BotPageContext) {
   const [editing, setEditing] = useState<Routine | "new" | null>(null);
   const toggle = useToggleRoutine();
-  const loading = useStoreSelector((state) => state.routinesLoadState === "loading"), unreadable = useStoreSelector((state) => Boolean(state.config?.routinesUnreadable));
-  const failed = useStoreSelector((state) => state.routinesLoadState === "error"), held = useStoreSelector((state) => Boolean(state.config?.heldBots?.includes(bot.id)));
+  const loading = useStoreSelector((state) => state.routinesLoadState === "loading"), failed = useStoreSelector((state) => state.routinesLoadState === "error");
+  const config = useStoreSelector((state) => state.config), unreadable = config?.routinesUnreadable;
   const routines = [...derived.botRoutines].sort(soonestFirst);
   if (loading && !routines.length) return null;
   return (
@@ -53,7 +54,7 @@ export function AutomationsPage({ bot, derived, reach }: BotPageContext) {
           const wrong = trouble(routine), finished = routineFinished(routine);
           const row = {
             label: routine.name, "data-bot-item": `routine:${routine.id}`, wrong: Boolean(wrong), onOpen: routine.readOnly ? undefined : () => setEditing(routine),
-            line: wrong ?? routineHeldNote(routine) ?? (held && routine.enabled ? t("botPanel.automations.held") : plainWhen(routine.schedule)),
+            line: wrong ?? routineHeldNote(routine) ?? automationHold(routine, bot, config) ?? plainWhen(routine.schedule),
           };
           return finished || routine.readOnly
             ? <StillRow key={routine.id} {...row}><span className={ROW_VALUE}>{routineScheduleState(routine)}</span></StillRow>
