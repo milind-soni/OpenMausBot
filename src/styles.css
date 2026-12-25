@@ -2663,6 +2663,70 @@ body {
   max-width: calc(var(--chat-column-max) + 2rem);
 }
 
+/* Setup steps that Settings draws small and wide, on the team's own page: in the middle, at the team's sizes, and
+   without blue, which means unread there. */
+[data-team-steps] {
+  text-align: center;
+}
+[data-team-steps] .flex-wrap {
+  justify-content: center;
+}
+[data-team-steps] :is(form, [data-device-sign-in] > div) {
+  text-align: start;
+}
+[data-team-steps] [data-device-sign-in] > div {
+  border-radius: var(--radius-xl);
+  padding: 1rem;
+}
+[data-team-steps] :is(p, label) {
+  font-size: 13px;
+  line-height: 1.25rem;
+}
+[data-team-steps] :is(.ui-button, .bg-accent, .bg-control) {
+  min-height: 2.25rem;
+  padding-inline: 1rem;
+  border-radius: 9999px;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.25rem;
+}
+[data-team-steps] .bg-accent {
+  background: var(--color-ink);
+  color: var(--color-app);
+}
+[data-team-steps] .bg-accent > svg:not(.animate-spin) {
+  display: none;
+}
+[data-team-steps] .bg-control {
+  background: color-mix(in srgb, var(--color-ink) 7%, transparent);
+}
+[data-team-steps] .w-full {
+  width: fit-content;
+  margin-inline: auto;
+}
+[data-team-steps] label {
+  padding-inline-start: 0.5rem;
+  font-weight: 400;
+  color: var(--color-ink-secondary);
+}
+[data-team-steps] input {
+  height: 2.25rem;
+  font-size: 15px;
+}
+@media (hover: none), (pointer: coarse) {
+  [data-team-steps] :is(.ui-button, .bg-accent, .bg-control) {
+    min-height: 2.75rem;
+  }
+  [data-team-steps] input {
+    height: 2.75rem;
+    font-size: 16px;
+  }
+  [data-team-steps] [data-device-sign-in] button {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+}
+
 /* A chat in the team layout: `data-team-chat` on its <main>. The column fills the chat to 16px from its edges, a short
    conversation rests on the composer, and only bubbles stand out. */
 :root:not([data-chat-width]) [data-team-chat] {
