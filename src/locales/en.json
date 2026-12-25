@@ -15178,5 +15178,22 @@
   "teamChat.pinned": "Pinned message",
   "teamChat.delete": "Delete",
   "teamChat.deleteConfirm": "Delete this conversation?",
-  "teamChat.deleteBody": "“{title}” will be deleted for good."
+  "teamChat.deleteBody": "“{title}” will be deleted for good.",
+  "share.add": "Add people",
+  "share.level.none": "No access",
+  "share.level.view": "Can view",
+  "share.level.chat": "Can use",
+  "share.level.edit": "Can edit",
+  "share.admin": "Admin",
+  "share.remove": "Remove",
+  "share.makeOwner": "Make owner",
+  "share.makeOwnerTitle": "Make {name} the owner?",
+  "share.wants": "Wants to use this",
+  "share.private": "Each person's conversations with it are private.",
+  "share.notHere": "Not on {team} yet.",
+  "share.already": "{name} already has access.",
+  "share.alreadyEveryone": "Everyone in {team} already has access.",
+  "share.oneGroup": "Remove {current} first to add {name}.",
+  "share.failed": "That did not save.",
+  "share.loadFailed": "Could not load your team."
 }
