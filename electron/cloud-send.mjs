@@ -20,6 +20,7 @@ import { collectConnections, releaseConnections, sendConnections } from "./cloud
 import { createMoveKinds, mergeRoutines } from "./cloud-send-kinds.mjs";
 import { createCredentialSends } from "./cloud-send-credentials.mjs";
 import { createMadeProof } from "./cloud-send-made.mjs";
+import { BYTES_AT_ONCE, together } from "./cloud-send-together.mjs";
 import { moveCheck, patientSession, rowIdChunks, unanswered } from "./cloud-send-check.mjs";
 import { addCounts, countsOf, parseSendState } from "./cloud-send-state.mjs";
 import nativeText from "./native-text.cjs";
@@ -442,7 +443,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
         progress = null;
         publish();
         try {
-          await sendChatRows(origin, session, latest, result, { everything: move && !job.copy });
+          await sendChatRows(origin, session, latest, result, { everything: move && !job.copy, sizes: ctx.attachmentSizes });
           if (move) await stampHeld(origin, session, latest);
         } catch (error) { result.failed.push({ key: "chats", kind: "chats", label: "Chats", error: sentence(error?.message) ?? "The chats could not be added." }); }
       }
@@ -524,7 +525,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
    * what My Cloud took, and once My Cloud did not take a page, the conversation's later pages wait for the next send too.
    * The attachments those rows name go first, unless My Cloud has them. `result.chats.left`: the conversations that did
    * not all go (a bot answering in one, or My Cloud not taking a page), for the next send. */
-  async function sendChatRows(origin, session, theirs, result, { everything = false } = {}) {
+  async function sendChatRows(origin, session, theirs, result, { everything = false, sizes = new Map() } = {}) {
     const { dataDir, ready, busy, owner: from } = await chatsWaiting(origin, theirs, { everything });
     const kept = entry(origin);
     const total = ready.length;
@@ -540,18 +541,17 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
         const asked = names.slice(i, i + ATTACHMENT_NAMES);
         const checked = await session.call("POST", "/api/cloud-send/chats/attachments", { names: asked });
         if (!checked.ok) throw refusedError("refused", checked, "My Cloud could not take the chats' attachments.");
-        for (const name of Array.isArray(checked.body?.missing) ? checked.body.missing.filter((name) => asked.includes(name)) : []) {
+        const missing = Array.isArray(checked.body?.missing) ? [...new Set(checked.body.missing)].filter((name) => asked.includes(name)) : [];
+        await together(missing, (name) => sizes.get(name) ?? BYTES_AT_ONCE, async (name) => {
           const file = await localBytes(`/api/cloud-send/chats/attachment/${name}`);
-          if (!file) continue;
+          if (!file) return;
           const stored = await session.upload(`/api/cloud-send/chats/attachment/${name}`, file, "application/octet-stream");
           if (stored.status === 413 || stored.status === 507) {
             result.failed.push({ key: `attachment:${name}`, kind: "chats", label: "Attachment", error: stored.status === 507
               ? "My Cloud's room for attachments is full, so an attachment did not go. Its chat went without it."
               : "An attachment is bigger than My Cloud takes, so it did not go. Its chat went without it.", ...(stored.status === 413 ? { final: true } : {}) });
-            continue;
-          }
-          if (!stored.ok) throw refusedError("refused", stored, "My Cloud could not take an attachment of the chats.");
-        }
+          } else if (!stored.ok) throw refusedError("refused", stored, "My Cloud could not take an attachment of the chats.");
+        });
       }
       // Into a team: whose lines on My Cloud become the mover's there.
       const answer = await session.call("POST", "/api/cloud-send/chats", { v: 1, dataDir, ...(from ? { owner: from } : {}),

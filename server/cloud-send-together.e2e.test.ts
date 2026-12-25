@@ -1,0 +1,123 @@
+// A move whose uploads go several at a time, between two real servers, with some of them getting no answer.
+import { randomBytes } from "node:crypto";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
+
+let fx: CloudSendFixture;
+beforeAll(async () => { fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-together-${randomBytes(8).toString("hex")}` }); }, hostTimeout(90_000));
+afterAll(async () => { await fx?.close(); });
+
+const folder = (side: "desktop" | "cloud", ...parts: string[]) => join(fx.root, side, ".openmausbot", ...parts);
+const idle = async () => (await fx.local("GET", "/api/bots")).body.bots.every((entry: { activity?: string; busy?: boolean }) => entry.activity !== "working" && !entry.busy);
+
+const under = (side: "desktop" | "cloud", ...parts: string[]) => readdirSync(folder(side, ...parts), { recursive: true }).map((name) => String(name).replaceAll("\\", "/"));
+
+/** Starts a move and kills the app at the first file upload `at` names: what was asked before it still reaches My Cloud,
+ * nothing after it does, and the app comes back with the state file as it was at that moment. */
+async function killedAt(at: (path: string, offset: number) => boolean) {
+  const state = join(fx.root, "cloud-send.json"), atKill = join(fx.root, "cloud-send.at-kill.json"), asked: string[] = [];
+  let killed = false;
+  fx.intercept = (url, init) => {
+    const { pathname, searchParams } = new URL(url), path = searchParams.get("path");
+    if (killed) throw new TypeError("fetch failed");
+    if (init.method !== "POST" || pathname !== "/api/cloud-send/files" || !path) return null;
+    if (at(path, Number(searchParams.get("offset")))) {
+      killed = true;
+      copyFileSync(state, atKill);
+      throw new TypeError("fetch failed");
+    }
+    asked.push(path);
+    return null;
+  };
+  const ended = await fx.move().then((outcome) => JSON.stringify(outcome.result.failed), String);
+  fx.intercept = null;
+  expect(killed, `the move ended first: ${ended}`).toBe(true);
+  copyFileSync(atKill, state);
+  await fx.relaunch();
+  return asked;
+}
+
+it("files, same and empty ones among them, and pictures arrive byte for byte; after lost requests the next pass sends only what is missing", async () => {
+  const bot = (await fx.local("POST", "/api/bots", { name: "Ivy", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as { id: string; threadId: string };
+  const pictures: string[] = [];
+  for (let i = 0; i < 8; i++) pictures.push((await fx.picture(randomBytes(2048))).split("/").pop()!);
+  const text = pictures.map((name) => `<attached-image path="${folder("desktop", "attachments", name)}" name="${name}" />`).join("\n");
+  expect((await fx.local("POST", `/api/bots/${bot.id}/messages`, { text: `Eight pictures.\n\n${text}`, threadId: bot.threadId })).status).toBe(202);
+  await expect.poll(idle, { timeout: 60_000, interval: 100 }).toBe(true);
+
+  const files = new Map<string, Buffer>();
+  const same = randomBytes(300_000);
+  for (let i = 0; i < 40; i++) files.set(`d${i % 5}/f${i}.bin`, i < 10 ? Buffer.alloc(0) : i < 20 ? same : randomBytes(1_000 + i));
+  for (const [path, bytes] of files) {
+    mkdirSync(folder("desktop", "workspaces", bot.id, path, ".."), { recursive: true });
+    writeFileSync(folder("desktop", "workspaces", bot.id, path), bytes);
+  }
+
+  const asked: string[] = [];
+  let lose = new Set([`workspaces/${bot.id}/d2/f27.bin`, `workspaces/${bot.id}/d3/f33.bin`, pictures[5]]);
+  fx.intercept = (url, init) => {
+    const { pathname, searchParams } = new URL(url);
+    if (init.method !== "POST" || !/^\/api\/cloud-send\/(?:files$|chats\/attachment\/)/u.test(pathname)) return null;
+    const what = searchParams.get("path") ?? pathname.split("/").pop()!;
+    asked.push(what);
+    if (lose.has(what)) throw new TypeError("fetch failed");
+    return null;
+  };
+  try {
+    const first = await fx.move();
+    expect(first.result.failed.map((entry) => entry.key).sort()).toEqual(["chats", `file:workspaces/${bot.id}/d2/f27.bin`, `file:workspaces/${bot.id}/d3/f33.bin`]);
+    expect(first.result.files).toEqual({ sent: 38, kept: 0 });
+    const lostFiles = [...lose].filter((what) => what.includes("/"));
+    const arrived = new Set(readdirSync(folder("cloud", "attachments")));
+    const picturesLeft = pictures.filter((name) => !arrived.has(name));
+    expect(picturesLeft).toContain(pictures[5]);
+
+    asked.length = 0;
+    lose = new Set();
+    const second = await fx.move({ final: true });
+    expect(second.result.failed).toEqual([]);
+    expect([...asked].sort()).toEqual([...lostFiles, ...picturesLeft].sort());
+  } finally { fx.intercept = null; }
+
+  for (const [path, bytes] of files) expect(readFileSync(folder("cloud", "workspaces", bot.id, path)).equals(bytes), path).toBe(true);
+  for (const name of pictures) expect(readFileSync(folder("cloud", "attachments", name)).equals(readFileSync(folder("desktop", "attachments", name))), name).toBe(true);
+  expect(under("cloud").filter((name) => name.endsWith(".partial"))).toEqual([]);
+  expect((await fx.check()).ok).toBe(true);
+}, hostTimeout(180_000));
+
+it("the app killed with several files under way, and again half way through a big one, goes on where My Cloud is: nothing stored goes twice", async () => {
+  const bot = (await fx.local("POST", "/api/bots", { name: "Oak" })).body.bot as { id: string };
+  expect((await fx.local("PATCH", `/api/bots/${bot.id}`, { soul: "You are Oak." })).status).toBe(200);
+  const files = new Map([["big.bin", randomBytes(9 * 1024 * 1024)], ...Array.from({ length: 40 }, (_, i): [string, Buffer] => [`small-${i}.bin`, randomBytes(500 + i)])]);
+  mkdirSync(folder("desktop", "workspaces", bot.id), { recursive: true });
+  for (const [path, bytes] of files) writeFileSync(folder("desktop", "workspaces", bot.id, path), bytes);
+  const stored = () => under("cloud", "workspaces", bot.id).filter((name) => files.has(name)).map((name) => `workspaces/${bot.id}/${name}`);
+
+  let small = 0;
+  const first = await killedAt((path) => path.includes("/small-") && ++small === 20);
+  const afterFirst = stored();
+  expect(afterFirst.filter((path) => path.includes("/small-")).length).toBe(19);
+  expect(first).toEqual(expect.arrayContaining(afterFirst));
+
+  writeFileSync(folder("desktop", "workspaces", bot.id, "big-2.bin"), files.set("big-2.bin", randomBytes(9 * 1024 * 1024)).get("big-2.bin")!);
+  const second = await killedAt((path, offset) => path.endsWith("/big-2.bin") && offset > 0);
+  expect(second.filter((path) => afterFirst.includes(path))).toEqual([]);
+  expect(under("cloud").filter((name) => name.endsWith(".partial")).length, "a part waits on My Cloud").toBe(1);
+  const afterSecond = stored();
+
+  const last: string[] = [];
+  fx.intercept = (url, init) => {
+    const { pathname, searchParams } = new URL(url);
+    if (init.method === "POST" && pathname === "/api/cloud-send/files") last.push(searchParams.get("path")!);
+    return null;
+  };
+  try { expect((await fx.move({ final: true })).result.failed).toEqual([]); } finally { fx.intercept = null; }
+  expect(last.filter((path) => afterSecond.includes(path))).toEqual([]);
+  for (const [path, bytes] of files) expect(readFileSync(folder("cloud", "workspaces", bot.id, path)).equals(bytes), path).toBe(true);
+  expect(under("cloud").filter((name) => name.endsWith(".partial"))).toEqual([]);
+  expect(under("cloud", "workspaces", bot.id).filter((name) => name.includes("(")), "nothing is kept beside itself").toEqual([]);
+  expect((await fx.check()).ok).toBe(true);
+}, hostTimeout(180_000));

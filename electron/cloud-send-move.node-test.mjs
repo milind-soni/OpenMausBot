@@ -6,6 +6,7 @@ import { EMPTY, itemKey } from "./cloud-send-parts.mjs";
 import { createCloudSend, sendNotice } from "./cloud-send.mjs";
 import { manifestGaps, noGaps } from "./cloud-send-check.mjs";
 import { installCloudSend, openOwnerSession } from "./cloud-send-main.mjs";
+import { AT_ONCE } from "./cloud-send-together.mjs";
 import { CLOUD, LOCAL, bot, json, reply, sides, stored, summary } from "./cloud-send-sides.mjs";
 
 test("a move carries everything: what was once kept here goes, what was removed on My Cloud stays removed, and apps and keys go before the bots", async () => {
@@ -422,4 +423,48 @@ test("a move sends a workspace file that differs, including under .git; a pass t
     "workspaces/ember/.git/refs/heads/main (Amit's Mac)",
     "workspaces/ember/notes (Amit's Mac).md",
   ]);
+});
+
+test("a chat's missing attachments go several at a time, each once and before the chat; one with no answer leaves the chat for the next pass, which sends only what is missing", async () => {
+  const names = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(8, "0")}.png`), lost = names[9];
+  const arrived = new Set(), started = [], arrivedAtPost = [];
+  let underWay = 0, most = 0, down = true;
+  const moving = sides({ here: [bot("ember", { soul: "s1" })], bots: { ember: { soul: "s1" } }, conversations: [{ bot: "ember", threadId: "t-ember", last: 1, lastId: "t-ember-1", busy: false }],
+    onCall: (method, route, body) => {
+      if (route === "/api/cloud-send/chats/attachments") return reply(200, { missing: body.names.filter((name) => !arrived.has(name)) });
+      if (method === "POST" && route === "/api/cloud-send/chats") arrivedAtPost.push(arrived.size);
+      return null;
+    } });
+  const { local, cloud } = moving.deps;
+  moving.deps.store = stored();
+  moving.deps.local = async (route, init) => {
+    if (route === "/api/cloud-send/chats?attachments=1") return json({ v: 1, attachments: names.map((name) => ({ name, size: 1000 })) });
+    if (route.startsWith("/api/cloud-send/chats/attachment/")) return new Response(new Uint8Array(1000));
+    const answer = await local(route, init);
+    return route.startsWith("/api/cloud-send/chats/rows?") ? json({ ...await answer.json(), attachments: [...names, names[0]] }) : answer;
+  };
+  moving.deps.cloud = { ...cloud, open: async (options) => ({ ...await cloud.open(options), upload: async (route) => {
+    const name = route.split("/").pop();
+    started.push(name);
+    most = Math.max(most, ++underWay);
+    await new Promise((resolve) => setImmediate(resolve));
+    underWay--;
+    if (down && name === lost) throw new TypeError("fetch failed");
+    arrived.add(name);
+    return reply(201, {});
+  } }) };
+  const send = createCloudSend(moving.deps);
+  const first = await send.send({ reason: "move" });
+  assert.equal(most, AT_ONCE);
+  assert.equal(underWay, 0, "the pass does not end while an upload is under way");
+  assert.deepEqual(first.result.failed.map((entry) => entry.key), ["chats"]);
+  assert.deepEqual(arrivedAtPost, [], "no chat goes before the attachments it names");
+  assert.ok(started.length < names.length, "nothing more starts once one failed");
+  const missing = names.filter((name) => !arrived.has(name));
+  down = false;
+  started.length = 0;
+  const second = await send.send({ reason: "move", final: true });
+  assert.deepEqual(second.result.failed, []);
+  assert.deepEqual(started, missing);
+  assert.deepEqual(arrivedAtPost, [names.length]);
 });
