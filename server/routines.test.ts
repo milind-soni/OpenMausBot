@@ -748,6 +748,23 @@ describe("a run waiting on an approval nobody is there to give", () => {
     expect(JSON.parse(readFileSync(h.options.file!, "utf8")).runs[0]).toMatchObject({ status: "failed", error: stopped });
   });
 
+  it("uses its run limit beside a question its engine does not wait for, whose answer ends no other wait", async () => {
+    const h = harness();
+    const at = await started(h);
+    h.manager.handleRuntimeEvent({ ...opened("thread-1", "q1", "ask_user", "Which?", "question"), blocking: false });
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "running" });
+    expect(h.manager.listRuns()[0]).not.toHaveProperty("asked");
+    h.manager.handleRuntimeEvent(opened("thread-1", "r1", "Bash"));
+    h.manager.handleRuntimeEvent({ ...resolved("thread-1", "q1", "user", "answer"), blocking: false });
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "waiting" });
+    h.manager.handleRuntimeEvent(resolved("thread-1", "r1", "user"));
+    h.manager.handleRuntimeEvent({ ...opened("thread-1", "q2", "ask_user", "Which?", "question"), blocking: false });
+
+    h.setNow(at + minutes(12)); await h.manager.tick();
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "failed" });
+    await vi.waitFor(() => expect(h.interruptedTurns).toEqual([{ botId: "maus-1", threadId: "thread-1" }]));
+  });
+
   it("counts only the time it worked toward the limit once the person answers", async () => {
     const h = harness();
     const at = await started(h);
