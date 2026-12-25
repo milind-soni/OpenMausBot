@@ -69,7 +69,7 @@ const POWERSHELL = `Register-ArgumentCompleter -Native -CommandName openmausbot 
         if ($_ -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $_.Value } else { $_.Extent.Text }
     })
     $count = if ($typed) { $words.Count } else { $words.Count + 1 }
-    openmausbot __complete powershell $count -- @words 2>$null | Where-Object { $_ -notlike ':*' } | ForEach-Object {
+    openmausbot __complete powershell $count @words 2>$null | Where-Object { $_ -notlike ':*' } | ForEach-Object {
         $value, $about = $_ -split "\`t", 2
         $text = if ($value -match '^[\\w./:-]+$') { $value } else { "'" + $value.Replace("'", "''") + "'" }
         [System.Management.Automation.CompletionResult]::new($text, $value, 'ParameterValue', $(if ($about) { $about } else { $value }))

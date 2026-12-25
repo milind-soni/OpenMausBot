@@ -44,9 +44,9 @@ describe("what Tab offers", () => {
     expect(out.join("")).toBe("");
   });
 
-  it("counts an empty last word for a shell that cannot pass one", async () => {
+  it("takes the number of words from PowerShell, which passes neither an empty last one nor a -- to a script", async () => {
     const out: string[] = [];
-    await answerTab(["powershell", "2", "--", "completion"], {}, (text) => out.push(text));
+    await answerTab(["powershell", "2", "completion"], {}, (text) => out.push(text));
     expect(out.join("").split("\n").map((line) => line.split("\t")[0])).toEqual([...SHELLS, ""]);
   });
 });
@@ -100,7 +100,7 @@ describe("the script for a shell", () => {
       writeFileSync(join(bin, "openmausbot"), `#!/bin/sh\nprintf '%s\\n' "$@" > '${asked}'\nprintf 'Scout Two\\tResearch\\n'\n`, { mode: 0o755 });
       const { stdout, stderr } = spawnSync(program, press(script), { encoding: "utf8", env: { ...process.env, HOME: folder, PATH: `${bin}${delimiter}${process.env.PATH}` } });
       expect([stdout.trim(), stderr]).toEqual([offered, ""]);
-      expect(readFileSync(asked, "utf8").trim().split("\n")).toEqual(["__complete", shell, ...(count ? [count] : []), "--", "run", "Sc"]);
+      expect(readFileSync(asked, "utf8").trim().split("\n")).toEqual(["__complete", shell, count ?? "--", "run", "Sc"]);
     });
   }
 

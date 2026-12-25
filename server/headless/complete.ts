@@ -140,12 +140,11 @@ function knownHere(env: NodeJS.ProcessEnv): Known {
   };
 }
 
-/** `__complete SHELL [COUNT] -- WORD…`, which the shell scripts call on Tab: an offer a line, or nothing at all. COUNT is
- * how many words there are when a shell cannot pass an empty last one. */
+/** `__complete SHELL -- WORD…`, which the shell scripts call on Tab: an offer a line, or nothing at all. PowerShell says
+ * how many words there are instead, because it passes neither an empty last one nor a -- to a script. */
 export async function answerTab(argv: readonly string[], env: NodeJS.ProcessEnv = process.env, write: (text: string) => void = (text) => { process.stdout.write(text); }): Promise<number> {
   const [shell, ...rest] = argv;
-  const split = rest.indexOf("--");
-  const typed = rest.slice(split + 1);
+  const typed = rest.slice(shell === "powershell" ? 1 : rest.indexOf("--") + 1);
   while (typed.length < Number(rest[0])) typed.push("");
   const words = shell === "zsh" || shell === "bash" ? typed.map(unquoted) : typed;
   let timer: NodeJS.Timeout | undefined;
