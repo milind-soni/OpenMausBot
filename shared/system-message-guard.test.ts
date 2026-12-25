@@ -68,6 +68,35 @@ Anything else?`;
     expect(isPureLeakedSystemHarnessMessage(echoed)).toBe(false);
   });
 
+  it("strips paraphrased turn digest lines", () => {
+    const variants = [
+      "[What Arcadia did in this turn: no tool activity observed]",
+      "[What Jenny did in this run: checked the inbox]",
+      "[What Sally did this run: checked the log]",
+      "[What Guardian did in earlier turns: tools: Bash ×2]",
+      "[What this run did: files_list_directory ×3]",
+    ].join("\n");
+
+    expect(stripLeakedSystemHarnessMessages(variants)).toBe("");
+    expect(isPureLeakedSystemHarnessMessage(variants)).toBe(true);
+    expect(stripLeakedSystemHarnessMessages(`~~~text\n${variants}\n~~~`)).toBe(`~~~text\n${variants}\n~~~`);
+  });
+
+  it("keeps first-person bracketed prose that merely looks like a digest", () => {
+    const prose = "[What I did this run: I ran five miles]";
+    expect(stripLeakedSystemHarnessMessages(prose)).toBe(prose);
+    expect(isPureLeakedSystemHarnessMessage(prose)).toBe(false);
+    const mixed = `Done, the retry now waits.\n\n${prose}\n\n[What Scout did in an earlier turn: tools: Bash ×3]`;
+    expect(stripLeakedSystemHarnessMessages(mixed)).toBe("Done, the retry now waits.\n\n[What I did this run: I ran five miles]");
+  });
+
+  it("still strips digests whose bot name starts with I (e.g. I.T.)", () => {
+    const echoed = "[What I.T. did in an earlier turn: no tool calls]";
+    expect(stripLeakedSystemHarnessMessages(echoed)).toBe("");
+    const mixed = `Working on it.\n\n${echoed}\n\n[What we did this run: nothing useful]`;
+    expect(stripLeakedSystemHarnessMessages(mixed)).toBe("Working on it.\n\n\n[What we did this run: nothing useful]");
+  });
+
   it("treats a reply of only echoed digest lines as leaked", () => {
     const echoed = `[What Scout did in an earlier turn: tools: Bash ×3]
 [What Atlas did in an earlier turn: reply: Done.]`;
