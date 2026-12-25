@@ -3,11 +3,12 @@
 // instructions or a group no further than she could herself; Ada and Dan change them as before. The engine is the synthetic
 // Claude CLI, and every turn makes the tool calls named beforehand.
 import { randomBytes } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { PublishedPagesStore } from "./pages/store.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const ENGINE = `process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/calls.json";`;
@@ -149,6 +150,29 @@ it("what someone automated stops and waits, switched off, once the bot is no lon
   await ok("eve", "PATCH", `/api/routines/${made[0]!.id}`, { enabled: true });
   expect(await states()).toEqual([true, false]);
 }, hostTimeout(120_000));
+
+it("a page is taken down by asking only for someone who could themselves, or whose own chats it came from, and replaced through no other bot", async () => {
+  const data = (...path: string[]) => join(team.home, ".openmausbot", ...path);
+  const pages = () => new PublishedPagesStore(data("owner-pages.json")).list().map(({ pageId, title }) => ({ pageId, title }));
+  for (const [bot, folder] of [[helpdesk, "adas"], [helpdesk, "eves"], [clive, "clives"]] as const) {
+    mkdirSync(data("workspaces", bot.id, folder), { recursive: true });
+    writeFileSync(data("workspaces", bot.id, folder, "index.html"), `<h1>${folder}</h1>`);
+  }
+  const publish = (path: string, page_id?: string) => call("publish_page", { path, title: path, visibility: "owner", ...(page_id ? { page_id } : {}) });
+  const said = await ask("ada", helpdesk, [publish("adas")]);
+  expect(pages(), said).toEqual([{ pageId: expect.any(String), title: "adas" }]);
+  const adas = pages()[0]!;
+  expect(await ask("eve", helpdesk, [call("unpublish_page", { page_id: adas.pageId })])).toContain(ONLY_EDITORS("Helpdesk"));
+  expect(await ask("eve", clive, [publish("clives", adas.pageId)])).toContain(ONLY_EDITORS("Helpdesk"));
+  expect(pages()).toEqual([adas]);
+
+  await ask("eve", helpdesk, [publish("eves")]);
+  expect(pages().map(({ title }) => title).sort()).toEqual(["adas", "eves"]);
+  await ask("eve", helpdesk, [call("unpublish_page", { path: "eves" })]);
+  expect(pages()).toEqual([adas]);
+  await ask("dan", helpdesk, [call("unpublish_page", { page_id: adas.pageId })]);
+  expect(pages()).toEqual([]);
+}, hostTimeout(240_000));
 
 it("says why in the sentence the app itself uses", async () => {
   expect(await ask("eve", helpdesk, [make("eves")])).toContain(ONLY_EDITORS("Helpdesk"));

@@ -33,7 +33,7 @@ export interface PagesInternalContext {
   signal: AbortSignal;
   /** The bot's own folders for this turn, and its Local VM's workspace on this computer when it has one. */
   folders: () => Promise<{ roots: readonly string[]; vmWorkspace: string | null }>;
-  /** Why the people behind this turn may not take a page down or replace it, or null. */
+  /** Why the people behind this turn may not take a page down or replace another bot's, or null. */
   pageRefusal?(page: PublishedPageRecord): string | null;
   /** Puts a card in the conversation the tool was called from; null when that conversation is gone. A live card comes
    * with the files published, so it can show the page itself. */
