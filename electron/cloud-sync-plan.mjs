@@ -34,23 +34,23 @@ export function planShare({ base, pc, cloud, keptDirs = [] }) {
   return { uploads, records, deletes, forgets, ask };
 }
 
-/** Uploads as requests, in the order given: small files share one while `room` (bytes My Cloud has free for them) lasts. */
-export function groupUploads(uploads, room) {
+/** Files as requests, in the order given: small files share one while `room` (bytes free where they go) lasts. */
+export function groupTogether(files, room) {
   const groups = [];
   let open = null, bytes = 0;
-  for (const upload of uploads) {
-    if (upload.size > TOGETHER_FILE_BYTES || upload.size >= room) {
-      groups.push({ together: false, uploads: [upload] });
+  for (const file of files) {
+    if (file.size > TOGETHER_FILE_BYTES || file.size >= room) {
+      groups.push({ together: false, files: [file] });
       open = null;
       continue;
     }
-    if (!open || open.uploads.length === TOGETHER_FILES || bytes + upload.size > TOGETHER_BYTES) {
-      groups.push(open = { together: true, uploads: [] });
+    if (!open || open.files.length === TOGETHER_FILES || bytes + file.size > TOGETHER_BYTES) {
+      groups.push(open = { together: true, files: [] });
       bytes = 0;
     }
-    open.uploads.push(upload);
-    bytes += upload.size;
-    room -= upload.size;
+    open.files.push(file);
+    bytes += file.size;
+    room -= file.size;
   }
   return groups;
 }

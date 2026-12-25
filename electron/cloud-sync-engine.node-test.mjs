@@ -31,6 +31,11 @@ function setup(t, options = {}) {
   return { dir, state, local, cloud, folder, share, outputs, write, read, trashed, marked };
 }
 
+/** A bot's work comes down by the same rules whether files share a request or go one at a time. */
+function bothWays(name, work) {
+  for (const together of [true, false]) test(`bots' work, ${together ? "files together" : "one at a time"}: ${name}`, (t) => work(t, setup(t, { together })));
+}
+
 test("shared: this computer's files go to My Cloud, a second pass sends nothing, and a bot's change there is replaced", async (t) => {
   const s = setup(t);
   s.write("brief.docx", "v1");
@@ -111,8 +116,7 @@ test("shared: a full My Cloud leaves the rest waiting, smallest first", async (t
   assert.equal(s.cloud.get("f1", "small.txt"), "12345");
 });
 
-test("bots' work: new files come down marked as downloaded; nothing here is deleted, and agent configs never come", async (t) => {
-  const s = setup(t);
+bothWays("new files come down marked as downloaded; nothing here is deleted, and agent configs never come", async (t, s) => {
   s.cloud.put("f1", "report.md", "v1");
   s.cloud.put("f1", ".mcp.json", "{\"mcpServers\":{}}");
   s.cloud.put("f1", ".Claude/settings.json", "{}");
@@ -127,8 +131,7 @@ test("bots' work: new files come down marked as downloaded; nothing here is dele
   assert.equal(s.read("report.md"), "v1");
 });
 
-test("bots' work: waits for the local disk reserve, then downloads when it fits", async (t) => {
-  const s = setup(t);
+bothWays("waits for the local disk reserve, then downloads when it fits", async (t, s) => {
   s.cloud.put("f1", "report.md", "v1");
   const waiting = await s.outputs({ freeBytes: () => GB + 1 });
   assert.equal(waiting.status, "waiting");
@@ -143,8 +146,7 @@ test("bots' work: waits for the local disk reserve, then downloads when it fits"
   assert.deepEqual(s.cloud.calls.filter(([kind]) => kind === "download"), [["download", "report.md"]]);
 });
 
-test("bots' work: a newer version replaces an untouched file (the old one to the Recycle Bin), and lands beside the person's edit", async (t) => {
-  const s = setup(t);
+bothWays("a newer version replaces an untouched file (the old one to the Recycle Bin), and lands beside the person's edit", async (t, s) => {
   s.cloud.put("f1", "report.md", "v1");
   s.cloud.put("f1", "draft.md", "d1");
   await s.outputs();
@@ -163,8 +165,7 @@ test("bots' work: a newer version replaces an untouched file (the old one to the
   assert.equal(readdirSync(s.local).filter((name) => name.startsWith("draft (new")).length, 1);
 });
 
-test("bots' work: a damaged download is thrown away, and a path from My Cloud never leaves the folder", async (t) => {
-  const s = setup(t);
+bothWays("a damaged download is thrown away, and a path from My Cloud never leaves the folder", async (t, s) => {
   s.cloud.put("f1", "ok.md", "fine");
   const download = s.cloud.client.download;
   s.cloud.client.download = async (folderId, path, temporary, size) => { const sent = await download(folderId, path, temporary, size); writeFileSync(temporary, "tampered"); return sent; };
@@ -178,8 +179,7 @@ test("bots' work: a damaged download is thrown away, and a path from My Cloud ne
   assert.equal(existsSync(join(s.dir, "escape.md")), false);
 });
 
-test("bots' work: a repeatedly failing file is a problem rather than endless copying", async (t) => {
-  const s = setup(t);
+bothWays("a repeatedly failing file is a problem rather than endless copying", async (t, s) => {
   s.cloud.put("f1", "report.md", "the report");
   const download = s.cloud.client.download;
   s.cloud.client.download = async () => { throw new Error("File is locked"); };
