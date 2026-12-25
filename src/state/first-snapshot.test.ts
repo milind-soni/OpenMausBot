@@ -404,7 +404,7 @@ describe("a store opened with a started snapshot", () => {
     });
 
     it("reads a newer one when more events wait than it holds", async () => {
-            const { store, stream } = await opened({ cursor: `run:${HELD_FRAMES_MAX + 7}`, bots: [withMessages("a-2")], groups: [] });
+      const { store, stream } = await opened({ cursor: `run:${HELD_FRAMES_MAX + 7}`, bots: [withMessages("a-2")], groups: [] });
       try {
         stream.send({ kind: "hello", resumed: true, cursor: "run:7" });
         stream.send(text("a-2", 8, "a-1"), "run:8");
