@@ -1,0 +1,200 @@
+// Settings → Customers on a real server: who may read and change its tenants, and one tenant from adding to removing it.
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { launchVerificationServer } from "../scripts/control-omb.ts";
+import { createPlatformClient } from "../packages/mausbot-sdk/src/index.ts";
+import type { CustomerTest } from "../shared/customers.ts";
+import { removeTempDir } from "./testing/cleanup.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
+import { tenantLicence } from "./testing/tenant-licence.ts";
+
+const layer = existsSync(join(import.meta.dirname, "..", "enterprise", "server", "index.ts"));
+const context = { subject: "staff-27", resource: "case-18" };
+type Answer = { status: number; body: any; text: string };
+
+async function setup(licence?: ReturnType<typeof tenantLicence>, mode = "happy") {
+  const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_MODE: mode }, undefined, undefined, undefined, licence);
+  const { url, dataDir } = fixture.info;
+  const ask = async (method: string, path: string, headers: Record<string, string>, body?: object): Promise<Answer> => {
+    const response = await fetch(url + path, { method, headers: { "content-type": "application/json", ...headers }, body: body && JSON.stringify(body) });
+    const text = await response.text();
+    return { status: response.status, text, body: text ? JSON.parse(text) : undefined };
+  };
+  const shell = { host: new URL(url).host };
+  /** Signs a browser in with a code `asked` for. */
+  const browser = async (asked: Record<string, string> = shell, scopes = ["admin", "client"]) => {
+    const { body } = await ask("POST", "/api/auth/pairing", asked, { label: "Chrome", scopes });
+    const response = await fetch(url + "/api/auth/pair", { method: "POST", headers: { "content-type": "application/json", origin: url }, body: JSON.stringify({ code: body.code, label: "Chrome", cookie: true }) });
+    expect(response.status).toBe(200);
+    return { origin: url, cookie: response.headers.get("set-cookie")!.split(";")[0]! };
+  };
+  const script = async () => {
+    const { body } = await ask("POST", "/api/auth/pairing", shell, { label: "Script", scopes: ["admin", "client"], tokenTtlMs: 3_600_000 });
+    const { body: paired } = await ask("POST", "/api/auth/pair", shell, { code: body.code, label: "Script" });
+    return { authorization: "Bearer " + paired.token };
+  };
+  const instanceId = (await ask("GET", "/api/bots?messages=0", shell)).body.bots[0].modelSelection.instanceId as string;
+  const model = (await ask("GET", "/api/bots?messages=0", shell)).body.bots[0].modelSelection.model as string;
+  const add = (who: Record<string, string>, customer: string) => ask("POST", "/api/customers", who, { customer, name: "Piper", instructions: "Be brief.", modelSelection: { instanceId, model } });
+  const change = (who: Record<string, string>, body: object) => ask("POST", "/api/customers/change", who, body);
+  return { url, dataDir, ask, shell, browser, script, add, change,
+    list: async (who: Record<string, string>) => (await ask("GET", "/api/customers", who)).body,
+    close: async () => { try { await fixture.close(); } finally { if (licence) await removeTempDir(licence.dir); } } };
+}
+
+/** Every file under `dir`, as text. */
+function kept(dir: string): string {
+  return readdirSync(dir).map((name) => {
+    const path = join(dir, name);
+    const info = statSync(path, { throwIfNoEntry: false });
+    return !info ? "" : info.isDirectory() ? kept(path) : info.isFile() ? readFileSync(path, "latin1") : "";
+  }).join("\n");
+}
+
+it("shows nothing on a server that serves no tenants, and refuses a change there", async () => {
+  const s = await setup();
+  try {
+    const admin = await s.browser();
+    expect(await s.list(admin)).toEqual({ shown: false });
+    expect(await s.add(admin, "north")).toMatchObject({ status: 404, body: { error: "not_used_here" } });
+  } finally { await s.close(); }
+}, hostTimeout(120_000));
+
+it("takes changes only from a browser signed in with a link made on the server", async () => {
+  const licence = layer ? tenantLicence(3) : undefined;
+  const s = await setup(licence);
+  try {
+    const { bot } = (await s.ask("POST", "/api/bots", s.shell, { name: "First" })).body;
+    await s.ask("POST", `/api/bots/${bot.id}/bot-api`, s.shell, { enabled: true });
+    expect((await s.ask("POST", `/api/bots/${bot.id}/bot-api/platform`, s.shell, { action: "enable", tenant: "first" })).status).toBe(200);
+    const admin = await s.browser(), token = await s.script();
+    const changes = [["POST", "/api/customers", { customer: "north", name: "Piper", modelSelection: { instanceId: "claude", model: "sonnet" } }],
+      ["POST", "/api/customers/change", { action: "keys", customer: "first", botId: bot.id }],
+      ["POST", "/api/customers/change", { action: "pause", customer: "first" }],
+      ["POST", "/api/customers/change", { action: "remove", customer: "first", confirm: "first" }],
+      ["POST", "/api/customers/test", { customer: "first", botId: bot.id, message: "Hello" }]] as const;
+    const refused = async (who: Record<string, string>, error?: string) => {
+      for (const [method, path, body] of changes) {
+        const answer = await s.ask(method, path, who, body);
+        expect(answer.status, `${path} ${answer.text}`).toBe(403);
+        if (error) expect(answer.body.error).toBe(error);
+        expect(answer.text).not.toMatch(/om(?:p|w|mon)_/);
+      }
+    };
+    const member = await s.browser(s.shell, ["client"]);
+    await refused(member);
+    expect((await s.ask("GET", "/api/customers", member)).status).toBe(403);
+    await refused(token, "confirm_on_server");
+    await refused({ origin: s.url, cookie: admin.cookie.split("=")[0] + "=" + token.authorization.slice(7) }, "confirm_on_server");
+    await refused({ ...admin, origin: "https://elsewhere.example" });
+    await refused(s.shell, "confirm_on_server");
+    await refused({ ...s.shell, origin: s.url }, "confirm_on_server");
+    const outside = { "x-forwarded-for": "203.0.113.9", "x-forwarded-host": new URL(s.url).host, "x-forwarded-proto": "http" };
+    await refused(await s.browser({ ...token, ...outside }), "confirm_on_server");
+    await refused(await s.browser({ ...admin, ...outside }), "confirm_on_server");
+    expect(await s.list(token)).toMatchObject({ shown: true, locked: "confirm_on_server", customers: [{ id: "first", bots: [{ state: "on" }] }] });
+    expect(await s.list(admin)).toMatchObject({ shown: true, locked: null });
+    // The installation route still answers only on the server itself, whoever asks.
+    expect(await s.ask("POST", `/api/bots/${bot.id}/bot-api/platform`, { ...admin, ...outside }, { action: "rotate", tenant: "first" })).toMatchObject({ status: 403, body: { error: "admin_origin_required" } });
+  } finally { await s.close(); }
+}, hostTimeout(120_000));
+
+it.skipIf(!layer)("adds, tests, stops, reopens and removes a tenant, and shows its keys once", async () => {
+  const s = await setup(tenantLicence(2));
+  try {
+    const admin = await s.browser();
+    expect(await s.list(admin)).toMatchObject({ shown: true, locked: null, used: 0, limit: 2, licensed: true, customers: [] });
+    const added = await s.add(admin, "north");
+    expect(added, added.text).toMatchObject({ status: 201, body: { view: { used: 1, customers: [{ id: "north", bots: [{ name: "Piper", state: "on", answers: 0 }] }] } } });
+    const [keys] = added.body.keys;
+    expect(Object.keys(keys).sort()).toEqual(["botId", "endpoint", "id", "key", "monitorKey", "tenant", "workerKey"]);
+    const profile = (await s.ask("GET", "/api/bots?messages=0", s.shell)).body.bots.find((one: any) => one.id === keys.botId);
+    expect(profile).toMatchObject({ name: "Piper", soul: "Be brief.", approvalMode: "ask", computer: "off", browser: false, visibility: "admins" });
+    expect(await s.add(admin, "north")).toMatchObject({ status: 409, body: { error: "customer_exists" } });
+    expect((await s.add(admin, "south")).status).toBe(201);
+    const bots = async () => (await s.ask("GET", "/api/bots?messages=0", s.shell)).body.bots.length;
+    const before = await bots();
+    expect(await s.add(admin, "east")).toMatchObject({ status: 409, body: { error: "tenant_limit", limit: 2, used: 2 } });
+    expect(await bots(), "the bot made for the refused tenant goes again").toBe(before);
+    expect(await s.ask("POST", "/api/customers", admin, { customer: "a b", name: "Piper", modelSelection: { instanceId: "x", model: "y" } })).toMatchObject({ status: 400 });
+
+    const client = createPlatformClient({ endpoint: keys.endpoint, token: keys.key, tenant: "north" });
+    const run = await client.send({ ...context, message: "Hello" }, { idempotencyKey: "first" });
+    await expect.poll(() => client.get(run.id), { timeout: hostTimeout(20_000), interval: 100 }).toMatchObject({ status: "completed" });
+    const north = async () => (await s.list(admin)).customers.find((one: any) => one.id === "north").bots[0];
+    expect(await north()).toMatchObject({ answers: 1, failures: 0, lastActivityAt: expect.any(Number) });
+
+    const test = await s.ask("POST", "/api/customers/test", admin, { customer: "north", botId: keys.botId, message: "Are you there?" });
+    expect(test.status, test.text).toBe(202);
+    const result = async () => (await s.ask("GET", "/api/customers/test/" + test.body.id, admin)).body as CustomerTest;
+    await expect.poll(result, { timeout: hostTimeout(20_000), interval: 100 }).toMatchObject({ status: "answered", reply: expect.stringContaining("hello from fake claude") });
+    expect((await client.list()).runs, "a test is not the tenant's").toHaveLength(1);
+    expect(await north()).toMatchObject({ answers: 1 });
+
+    expect(await s.change(admin, { action: "pause", customer: "north" })).toMatchObject({ status: 200, body: { keys: [] } });
+    expect(await north()).toMatchObject({ state: "off", answers: 1 });
+    await expect(client.list()).rejects.toMatchObject({ status: 403 });
+    expect(await s.ask("POST", "/api/customers/test", admin, { customer: "north", botId: keys.botId, message: "Hi" })).toMatchObject({ status: 409, body: { error: "customer_off" } });
+    expect(await s.change(admin, { action: "resume", customer: "north" })).toMatchObject({ status: 200, body: { keys: [] } });
+    expect((await client.list()).runs).toHaveLength(1);
+
+    const replaced = await s.change(admin, { action: "keys", customer: "north", botId: keys.botId });
+    expect(replaced.body.keys).toMatchObject([{ id: keys.id, botId: keys.botId, tenant: "north", key: expect.not.stringMatching(keys.key) }]);
+    await expect(client.list()).rejects.toMatchObject({ status: 401 });
+    const renewed = createPlatformClient({ endpoint: keys.endpoint, token: replaced.body.keys[0].key, tenant: "north" });
+    expect((await renewed.list()).runs).toHaveLength(1);
+
+    await s.ask("POST", `/api/bots/${keys.botId}/bot-api/platform`, s.shell, { action: "pause", tenant: "north" });
+    expect(await s.change(admin, { action: "remove", customer: "north", confirm: "nort" })).toMatchObject({ status: 400, body: { error: "confirm_mismatch" } });
+    expect(await s.change(admin, { action: "remove", customer: "north", confirm: "north" })).toMatchObject({ status: 200, body: { view: { used: 1 } } });
+    await expect(renewed.list()).rejects.toMatchObject({ status: 401 });
+    expect(await bots(), "its bot and chats stay").toBe(before);
+    expect(await s.change(admin, { action: "resume", customer: "north" })).toMatchObject({ status: 404, body: { error: "no_such_customer" } });
+
+    await expect.poll(() => kept(join(s.dataDir, "admin-activity")).match(/bot-api\.platform\.[a-z]+/g) ?? [], { timeout: hostTimeout(5_000) }).toEqual(["bot-api.platform.enable", "bot-api.platform.enable", "bot-api.platform.test", "bot-api.platform.pause", "bot-api.platform.resume",
+      "bot-api.platform.rotate", "bot-api.platform.pause", "bot-api.platform.disable"]);
+    const everything = kept(s.dataDir) + JSON.stringify(await s.list(admin));
+    for (const issued of [keys, replaced.body.keys[0]]) for (const name of ["key", "workerKey", "monitorKey"]) expect(everything).not.toContain(issued[name]);
+  } finally { await s.close(); }
+}, hostTimeout(180_000));
+
+it("lets one tenant in without a licence and says what a second needs", async () => {
+  const s = await setup();
+  try {
+    const { bot } = (await s.ask("POST", "/api/bots", s.shell, { name: "First" })).body;
+    await s.ask("POST", `/api/bots/${bot.id}/bot-api`, s.shell, { enabled: true });
+    await s.ask("POST", `/api/bots/${bot.id}/bot-api/platform`, s.shell, { action: "enable", tenant: "first" });
+    const admin = await s.browser();
+    expect(await s.list(admin)).toMatchObject({ shown: true, licensed: false, used: 1, limit: 1 });
+    expect(await s.add(admin, "north")).toMatchObject({ status: 409, body: { error: "tenant_licence_required", limit: 1, used: 1 } });
+    expect((await s.change(admin, { action: "pause", customer: "first" })).status).toBe(200);
+  } finally { await s.close(); }
+}, hostTimeout(120_000));
+
+it.skipIf(!layer)("keeps every tenant manageable after the licence has expired, and adds none", async () => {
+  const s = await setup(tenantLicence(5, "2026-02-01"));
+  try {
+    const { bot } = (await s.ask("POST", "/api/bots", s.shell, { name: "First" })).body;
+    await s.ask("POST", `/api/bots/${bot.id}/bot-api`, s.shell, { enabled: true });
+    await s.ask("POST", `/api/bots/${bot.id}/bot-api/platform`, s.shell, { action: "enable", tenant: "first" });
+    const admin = await s.browser();
+    expect(await s.list(admin)).toMatchObject({ shown: true, licensed: false, used: 1, limit: 1 });
+    expect(await s.add(admin, "north")).toMatchObject({ status: 409, body: { error: "tenant_licence_required" } });
+    expect((await s.change(admin, { action: "keys", customer: "first", botId: bot.id })).body.keys).toHaveLength(1);
+  } finally { await s.close(); }
+}, hostTimeout(120_000));
+
+it("says plainly why a test message failed", async () => {
+  const s = await setup(undefined, "not-logged-in");
+  try {
+    const { bot } = (await s.ask("POST", "/api/bots", s.shell, { name: "First" })).body;
+    await s.ask("POST", `/api/bots/${bot.id}/bot-api`, s.shell, { enabled: true });
+    await s.ask("POST", `/api/bots/${bot.id}/bot-api/platform`, s.shell, { action: "enable", tenant: "first" });
+    const admin = await s.browser();
+    const { body } = await s.ask("POST", "/api/customers/test", admin, { customer: "first", botId: bot.id, message: "Hello" });
+    const result = async () => (await s.ask("GET", "/api/customers/test/" + body.id, admin)).body;
+    await expect.poll(async () => (await result()).status, { timeout: hostTimeout(30_000), interval: 100 }).toBe("failed");
+    expect(await result()).toEqual({ status: "failed", reason: "engine_auth" });
+  } finally { await s.close(); }
+}, hostTimeout(120_000));

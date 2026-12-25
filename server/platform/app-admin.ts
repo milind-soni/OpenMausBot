@@ -42,12 +42,13 @@ export function ownAddressMatcher(origins: () => readonly (string | null | undef
 export type AppChangeRefusal = "forbidden" | "confirm_on_server" | "own_page_required" | "admin_origin_required";
 
 /** Why this request may not change tenants from the app, or null when it may. Never a bearer token, a paired phone, a
- * member, another site, or a local program: a bot's shell is one, and gets no second way in beside the installation route. */
-export function appChangeRefusal(req: IncomingMessage, auth: RequestAuth, options: { ownAddress(url: string): boolean; adminOrigin?: string }): AppChangeRefusal | null {
+ * member, another site, or a local program: a bot's shell is one, and gets no second way in beside the installation route.
+ * `reading`: a GET, which changes nothing and where a browser does not always prove its page. */
+export function appChangeRefusal(req: IncomingMessage, auth: RequestAuth, options: { ownAddress(url: string): boolean; adminOrigin?: string; reading?: boolean }): AppChangeRefusal | null {
   if (!auth.scopes.includes("admin")) return "forbidden";
   const atThisComputer = auth.kind === "loopback" && auth.desktopViewer === true;
   if (auth.kind === "loopback" ? !atThisComputer : !confirmedSession(auth)) return "confirm_on_server";
-  if (!provesSameOrigin(req)) return "own_page_required";
+  if (!options.reading && !provesSameOrigin(req)) return "own_page_required";
   const adminOrigin = (options.adminOrigin ?? process.env.OMB_PLATFORM_ADMIN_ORIGIN)?.trim();
   if (adminOrigin && !platformAdminReachable(req, adminOrigin)) return "admin_origin_required";
   const origin = requestOrigin(req);

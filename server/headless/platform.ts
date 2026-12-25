@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { isatty } from "node:tty";
 
+import { platformKeysText } from "../../shared/platform-keys.ts";
 import { EXIT, flag, HeadlessError, usageError } from "./args.ts";
 import type { HeadlessClient } from "./client.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
@@ -77,8 +78,7 @@ function dropKeys(keys: Keys): void {
 /** The issued keys, written where `openKeys` settled. If that fails now, after the server issued them, they go to a new
  * private file in the temporary folder and the error names it; if even that fails, it says how to issue new ones. */
 function writeKeys(keys: Keys, botId: string, issued: Issued): void {
-  const text = JSON.stringify({ botId, id: issued.id, tenant: issued.tenant, endpoint: issued.endpoint,
-    key: issued.key, workerKey: issued.workerKey, monitorKey: issued.monitorKey }, null, 2) + "\n";
+  const text = platformKeysText({ botId, ...issued });
   if (keys.stdout) {
     writeSync(1, text);
     return;

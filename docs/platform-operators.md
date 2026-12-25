@@ -44,6 +44,14 @@ To make these calls from your provisioning service with the SDK instead, add `OM
 
 With the setting on, three limits remain. Do not add a site to the Caddyfile that answers every host, such as `:80 { … }`: a request to it naming `Host: 127.0.0.1:8798` would reach the route from the internet. Other containers on the install's Compose network can reach the listener too; by default only the server and Caddy are on it. And use Docker 28 or later with the provider's firewall closed to everything but 80 and 443, since some older Docker versions on Linux let machines on the same network segment reach ports published on the loopback address. Every call there still needs an admin token.
 
+## From the app
+
+From the next release, an admin of the server can do this in the app too: **Settings → Customers** lists each customer (a tenant) with its bots, state, last activity and the chats answered and failed over seven days. It adds a customer and downloads its keys once, in the format of `--out`; sends a test message; replaces keys; stops a customer's access and turns it on again; and removes a customer. It appears for admins only, and only where the licence includes tenants or a tenant is installed.
+
+Reading needs an admin. Changes work only in a browser signed in with a link made on the server itself, once per browser: run `openmausbot pair` there (`sudo /opt/openmausbot/openmausbot pair` on a server made by the installer) and open its link in that browser. The installer's first sign-in link is one. A sign-in made any other way, an admin token, a member, another site and a bot's tools are refused, because an admin token can make sign-in codes from anywhere and new keys are shown on this page. Such a browser can make keys until you sign it out in Settings → Devices, so treat it like SSH access. Where `OMB_PLATFORM_ADMIN_ORIGIN` is set, changes work only at that address. On a server with tenants, its bots cannot open, read or use this server's own pages in the Chrome you lent them.
+
+A test message runs the way the customer's messages do and shows in the bot's chats, but the customer's backend does not see it and it is not counted.
+
 ## Connect tools
 
 - For native bot tasks, use `admin.connections.apps()` to show account status. Start `authorize("gmail", "sales")`, show the returned consent URL to the authorised operator, then refresh the inventory. Disconnect a specific account with `disconnect("gmail", accountId)`.

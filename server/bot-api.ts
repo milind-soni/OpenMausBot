@@ -263,6 +263,11 @@ export class BotApiManager {
     return this.bots.flatMap(record => record.platform ? [record.platform.tenant ?? null] : []);
   }
 
+  /** Every installation in bot-api.json, held ones included. */
+  installations() {
+    return this.bots.flatMap(({ botId, platform }) => platform ? [{ botId, platform }] : []);
+  }
+
   platform(botId: string) {
     const record = this.bots.find(candidate => candidate.botId === botId);
     return record?.actsAsOwner ? undefined : record?.platform;

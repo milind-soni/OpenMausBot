@@ -10,7 +10,7 @@
 import { z } from "zod";
 import { DATA_DIR } from "./config.ts";
 import { runFailure } from "./platform/failure.ts";
-import { createPlatformHost } from "./platform/host.ts";
+import { createPlatformHost, type PlatformDeps } from "./platform/host.ts";
 import { registerTenantSources } from "./license-tenants.ts";
 import { PlatformError, refuse } from "./platform/actions.ts";
 import { platformAdminReachable } from "./platform/app-admin.ts";
@@ -44,6 +44,10 @@ const POLL_MS = 250;
 const BOT_API_IMAGE_LIMIT = 5 * 1024 * 1024;
 const PUBLIC_PATH = /^\/hooks\/api\/bots\/([\w-]{1,128})\/messages$/;
 const APP_PATH = /^\/api\/bots\/([\w-]{1,128})\/bot-api(?:\/(new-key|acts-as-owner|platform))?$/;
+
+/** `reopen`: whichever of resume, recover or rotate the installation needs to work again. */
+const INSTALLATION_CHANGE = z.strictObject({ action: z.enum(["enable", "rotate", "disable", "recover", "pause", "resume", "reopen"]),
+  tenant: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional() });
 
 const callSchema = z.object({
   message: z.string().min(1).max(BOT_API_MAX_MESSAGE_CHARS),
@@ -402,6 +406,23 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     return userMessage;
   }
 
+  function platformReady(botId: string) {
+    if (pendingFor(botId) >= BOT_API_MAX_PENDING) refuse(409, "busy");
+    if (!manager.admit(botId)) refuse(429, "rate_limited");
+  }
+
+  function inspectPlatform(botId: string, thread: string, messageId: string): ReturnType<PlatformDeps["inspect"]> {
+    const task = deps.store.taskByThread(botId, thread);
+    if (!task?.botApiPlatform || task.botApiAsOwner) return { status: "failed" };
+    const lines = deps.store.messagesFor(thread);
+    if (!lines.some(line => line.id === messageId && line.via === "api" && line.role === "user")) return { status: "failed" };
+    const segment = replySegment(lines, messageId);
+    if (pendingCard(segment)) return { status: "operator_required" };
+    if (deps.threadBusy(botId, thread) && lines.findLast(line => line.role === "user")?.id === messageId) return { status: "running" };
+    const reply = replyText(segment);
+    return reply ? { status: "completed", reply } : { status: "failed", failure: runFailure(segment) };
+  }
+
   const platform = createPlatformHost({
     home: deps.platformHome ?? DATA_DIR, manager, claim: deps.claimRequest,
     sameAudience(a, b) {
@@ -409,10 +430,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       return !!left && !!right && sameAudience(audienceOf(left), audienceOf(right));
     },
     available: botId => included() && !!deps.store.bot(botId) && deps.canConfine(botId),
-    ready(botId) {
-      if (pendingFor(botId) >= BOT_API_MAX_PENDING) refuse(409, "busy");
-      if (!manager.admit(botId)) refuse(429, "rate_limited");
-    },
+    ready: platformReady,
     async dispatch(botId, message, thread, bind) {
       try {
         const answer = await runCall(botId, { message, thread, wait: 0 }, () => {}, false, bind);
@@ -429,17 +447,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         deps.store.activePath(thread).findLast(line => line.role === "user")?.id === messageId &&
         deps.store.messagesFor(thread).findLast(line => line.role === "user")?.id === messageId;
     },
-    inspect(botId, thread, messageId) {
-      const task = deps.store.taskByThread(botId, thread);
-      if (!task?.botApiPlatform || task.botApiAsOwner) return { status: "failed" };
-      const lines = deps.store.messagesFor(thread);
-      if (!lines.some(line => line.id === messageId && line.via === "api" && line.role === "user")) return { status: "failed" };
-      const segment = replySegment(lines, messageId);
-      if (pendingCard(segment)) return { status: "operator_required" };
-      if (deps.threadBusy(botId, thread) && lines.findLast(line => line.role === "user")?.id === messageId) return { status: "running" };
-      const reply = replyText(segment);
-      return reply ? { status: "completed", reply } : { status: "failed", failure: runFailure(segment) };
-    },
+    inspect: inspectPlatform,
     async cancel(botId, thread, messageId) {
       if (!deps.stopPlatformTurn || deps.store.messagesFor(thread).findLast(line => line.role === "user")?.id !== messageId) {
         refuse(409, "not_cancellable");
@@ -610,6 +618,51 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       mayActAsOwner: canManage && ownerRefusal(auth) === null, calls: canManage ? manager.callsSinceOn(botId).slice(-10).reverse() : [] };
   };
 
+  /** One change to a bot's tenant installation, answered as the installation route answers it. The caller has settled who
+   * asks and from where (platform/app-admin.ts). */
+  function installation(auth: RequestAuth, botId: string, body: unknown): { status: number; body: Record<string, unknown> } {
+    const bot = deps.store.bot(botId);
+    if (!bot) return { status: 404, body: { error: "no such bot" } };
+    const parsed = INSTALLATION_CHANGE.safeParse(body);
+    if (!parsed.success) return { status: 400, body: { error: "invalid_request" } };
+    const { action, tenant } = parsed.data;
+    const ends = action === "disable" || action === "pause";
+    if (!ends && !included()) return { status: 403, body: { error: "unavailable" } };
+    if (!ends && !deps.canConfine(botId)) return { status: 403, body: { error: "unavailable", message: CANNOT_CONFINE } };
+    try {
+      const result = action === "pause" || action === "resume" ? platform.pause(botId, action === "pause", tenant)
+        : action === "reopen" ? platform.reopen(botId, minter(auth), tenant ?? refuse(400, "invalid_request"))
+          : platform.configure(botId, action, minter(auth), tenant);
+      deps.record?.(auth, { category: "bot-api", action: "bot-api.platform." + (action === "reopen" ? "resume" : action), target: { kind: "bot", id: bot.id, name: bot.name } });
+      const endpoint = deps.hooksBaseUrl().replace(/\/+$/, "") + "/hooks/platform/v1/" + botId;
+      return { status: 200, body: { ...result, endpoint } };
+    } catch (error) {
+      return { status: statusOf(error), body: error instanceof PlatformError ? { error: error.message, ...error.detail } : { error: "platform_unavailable" } };
+    }
+  }
+
+  /** An admin's own message to a tenant's bot, answered the way the tenant's are: confined, as outside work, in a thread
+   * the app shows. It never enters the tenant's journal, so its backend does not see it and it is not counted. */
+  async function sendTest(auth: RequestAuth, botId: string, message: string): Promise<{ thread: string; messageId: string }> {
+    platformReady(botId);
+    let bound: { thread: string; messageId: string } | undefined;
+    const bot = deps.store.bot(botId);
+    if (bot) deps.record?.(auth, { category: "bot-api", action: "bot-api.platform.test", target: { kind: "bot", id: bot.id, name: bot.name } });
+    try {
+      const answer = await runCall(botId, { message, wait: 0 }, () => {}, false, (thread, messageId) => { bound = { thread, messageId }; });
+      if (answer.status === 409) refuse(409, "busy");
+    } catch (error) {
+      // A turn that started and failed leaves its own line in the thread, and `inspectTest` reads the reason from it. One
+      // that never started left no thread.
+      if (!bound || !deps.store.taskByThread(botId, bound.thread)) {
+        if (error instanceof PlatformError) throw error;
+        const status = statusOf(error);
+        refuse(status === 429 || status === 409 ? status : 502, status === 429 ? "spend_cap" : status === 409 ? "busy" : "not_started");
+      }
+    }
+    return bound ?? refuse(502, "not_started");
+  }
+
   const routes: RouteHandler = async ({ req, res, path, method, auth, json: answer, readBody }) => {
     const match = APP_PATH.exec(path);
     if (!match) return PASS;
@@ -627,22 +680,9 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           return answer(res, 403, { error: "admin_origin_required" });
         }
         if (!auth.scopes.includes("admin")) return answer(res, 403, { error: "forbidden" });
-        const parsed = z.strictObject({ action: z.enum(["enable", "rotate", "disable", "recover", "pause", "resume"]), tenant: z.string().regex(/^[A-Za-z0-9_-]{1,96}$/).optional() }).safeParse(await readBody(req));
-        if (!parsed.success) return answer(res, 400, { error: "invalid_request" });
-        const { action } = parsed.data;
-        const ends = action === "disable" || action === "pause";
-        if (!ends && !included()) return answer(res, 403, { error: "unavailable" });
-        if (!ends && !deps.canConfine(botId)) return answer(res, 403, { error: "unavailable", message: CANNOT_CONFINE });
         res.setHeader("Cache-Control", "no-store");
-        try {
-          const result = action === "pause" || action === "resume" ? platform.pause(botId, action === "pause", parsed.data.tenant)
-            : platform.configure(botId, action, minter(auth), parsed.data.tenant);
-          deps.record?.(auth, { category: "bot-api", action: "bot-api.platform." + action, target });
-          const endpoint = deps.hooksBaseUrl().replace(/\/+$/, "") + "/hooks/platform/v1/" + botId;
-          return answer(res, 200, { ...result, endpoint });
-        } catch (error) {
-          return answer(res, statusOf(error), error instanceof PlatformError ? { error: error.message, ...error.detail } : { error: "platform_unavailable" });
-        }
+        const { status, body } = installation(auth, botId, await readBody(req));
+        return answer(res, status, body);
       }
       if (manager.platform(botId)?.tenant) {
         if (!auth.scopes.includes("admin")) return answer(res, 403, { error: "forbidden" });
@@ -693,5 +733,5 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
   };
 
-  return { manager, door, routes, retry, working, rememberReply, close: platform.close };
+  return { manager, door, routes, installation, overview: platform.overview, sendTest, inspectTest: inspectPlatform, retry, working, rememberReply, close: platform.close };
 }

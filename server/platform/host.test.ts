@@ -898,3 +898,48 @@ it("keeps a paused tenant paused through new keys, and refuses to pause what it 
   f.restart(true);
   expect(() => f.host.pause("bot", true, "north")).toThrow("missing_journal");
 });
+
+it("lists what each installation is doing without making a journal, and reopens one with whatever it needs", async () => {
+  const f = await fixture("north");
+  const since = Date.now() - 7 * 86_400_000;
+  const listed = () => f.host.overview(since).installations;
+  expect(listed()).toEqual([{ bot: "bot", tenant: "north", state: "on", answers: 0, failures: 0, executing: false, waiting: 0 }]);
+  f.dispatch.mockImplementation(async (_bot, _message, _thread, bind) => bind("thread", "message"));
+  f.inspect.mockReturnValue({ status: "running" });
+  for (const [index, name] of ["a", "b", "c"].entries()) await f.client.send({ ...scope, resource: "order-" + index, message: "Hello" }, key(name));
+  expect(listed()[0]).toMatchObject({ answers: 0, failures: 0, lastActivityAt: expect.any(Number) });
+  // Nobody asked for these again: the list settles them as the backend's next read would.
+  f.inspect.mockReturnValueOnce({ status: "completed", reply: "Hi" }).mockReturnValueOnce({ status: "failed", failure: "engine_auth" }).mockReturnValueOnce({ status: "operator_required" });
+  expect(listed()[0]).toMatchObject({ answers: 1, failures: 1, lastFailure: "engine_auth", waiting: 1 });
+  await f.client.propose(f.proposal, key("step"));
+  expect(listed()[0], "a step is not a chat").toMatchObject({ answers: 1, failures: 1 });
+  expect(f.host.overview(Date.now() + 60_000).installations[0]).toMatchObject({ answers: 0, failures: 0 });
+
+  f.host.pause("bot", true, "north");
+  expect(listed()[0]).toMatchObject({ state: "off" });
+  expect(f.host.reopen("bot", "admin", "north")).toEqual({ id: f.installed.id, tenant: "north" });
+  expect((await f.client.list()).runs).toHaveLength(4);
+  f.manager.setActsAsOwner("bot", true);
+  expect(listed()[0]).toMatchObject({ state: "hold", blocked: "recovery_required", detached: true });
+  f.manager.setActsAsOwner("bot", false);
+  expect(listed()[0]).toMatchObject({ state: "hold", blocked: "recovery_required" });
+  const issued = f.host.reopen("bot", "admin", "north");
+  expect(issued).toMatchObject({ id: f.installed.id, key: expect.stringMatching(/^omp_/) });
+  expect(listed()[0]).toMatchObject({ state: "on", answers: 1 });
+  f.restart(true);
+  expect(listed()[0]).toMatchObject({ state: "hold", blocked: "missing_journal", answers: 0 });
+  expect(existsSync(join(f.home, "platform-v1", "runs.db"))).toBe(false);
+  f.manager.disable("bot");
+});
+
+it("names an installation whose keys are gone only while another one names its tenant", async () => {
+  const f = await fixture("north");
+  f.manager.enable("other");
+  f.host.configure("other", "enable", "admin", "north");
+  f.manager.disable("bot");
+  const gone = () => f.host.overview(0).installations.find(one => one.bot === "bot");
+  expect(gone()).toMatchObject({ tenant: "north", state: "hold", detached: true });
+  f.manager.disable("other");
+  expect(gone()).toMatchObject({ nameLost: true, state: "hold", detached: true });
+  expect(gone()).not.toHaveProperty("tenant");
+});

@@ -34,6 +34,19 @@ type Grant = Session & { installation: string; generation: string; limit: Window
 type Credential = NonNullable<ReturnType<BotApiManager["platform"]>>;
 const generation = (c: Credential) => hash(JSON.stringify([c.keyHash, c.workerHash, c.monitorHash, c.tenant]));
 
+/** Why every call to an installation is refused until an admin reopens it, as the code its caller gets; null when none is.
+ * `recovery_required`: its keys were revoked; `missing_journal`: the workspace came here without its platform history;
+ * `credential_mismatch`: its keys and its history are from different backups. */
+export type InstallationBlock = "recovery_required" | "missing_journal" | "credential_mismatch";
+
+function journalBlock(db: Journal | undefined, bot: string, credential: Credential): InstallationBlock | null {
+  if (credential.held) return "recovery_required";
+  if (!db?.exists(bot, credential.id)) return "missing_journal";
+  const protection = db.protection(credential.id);
+  if (protection?.held === 1) return "recovery_required";
+  return (credential.monitorHash || protection) && protection?.generation !== generation(credential) ? "credential_mismatch" : null;
+}
+
 function admit(window: Window, max: number, at: number) {
   if (at - window.start >= 60_000) {
     window.start = at;
@@ -41,6 +54,31 @@ function admit(window: Window, max: number, at: number) {
   }
   if (++window.count > max) refuse(429, "request_limit");
 }
+const SETTLED_AT_ONCE = 25;
+
+export interface InstallationView {
+  bot: string;
+  /** Absent for one made without a tenant, and with `nameLost`. */
+  tenant?: string;
+  /** Only a hash of its tenant is left: the operator's own records have the ID. */
+  nameLost?: true;
+  /** `off`: paused by an admin; `hold`: `blocked` says why. */
+  state: "on" | "off" | "hold";
+  blocked?: InstallationBlock;
+  /** Its Bot API is off or acts as the owner: only the server's own commands bring it back. */
+  detached?: true;
+  /** The bot's AI or this server's plan can't take platform calls. */
+  unavailable?: true;
+  lastActivityAt?: number;
+  answers: number;
+  failures: number;
+  lastFailure?: FailureCode;
+  /** Replies stopped at an approval that only someone in the app can give. */
+  waiting: number;
+  /** A step is running at the destination now, so the installation cannot be removed. */
+  executing: boolean;
+}
+
 type AgentState = { status: Status; reply?: string; failure?: FailureCode };
 
 export interface PlatformDeps {
@@ -166,8 +204,60 @@ export function createPlatformHost(deps: PlatformDeps) {
     return result;
   }
 
+  const present = () => closed ? undefined : storage ?? (journalPresent(deps.home) ? journal() : undefined);
   /** The tenants with an installation here; counting them never makes a journal. */
-  const tenants = () => tenantsHeld(manager, closed ? undefined : storage ?? (journalPresent(deps.home) ? journal() : undefined));
+  const tenants = () => tenantsHeld(manager, present());
+
+  /** Records the chat runs that ended while no backend asked, as its next read would, so they are counted. Answers how many
+   * wait for an approval in the app. */
+  function settleEnded(db: Journal, installation: string, bot: string) {
+    let waiting = 0;
+    for (const entry of db.active(installation).slice(-SETTLED_AT_ONCE)) {
+      if (entry.run.kind !== "message" || entry.run.delegation || !entry.thread || !entry.messageId || dispatching.has(entry.run.id)) continue;
+      const { status, failure } = deps.inspect(bot, entry.thread, entry.messageId);
+      if (status === "operator_required") waiting++;
+      if (status !== "completed" && status !== "failed") continue;
+      if (status === "failed") entry.failure = failure ?? "internal";
+      db.update(installation, entry, status, now());
+    }
+    return waiting;
+  }
+
+  /** Every installation here with its state and what it did since `since`, for the admin's list. Reading it never makes a
+   * journal. */
+  function overview(since: number): { installations: InstallationView[]; backupAt?: number } {
+    const db = present();
+    const known = manager.installations();
+    const waiting = new Map(known.map(({ botId, platform }) => [platform.id, db?.exists(botId, platform.id) ? settleEnded(db, platform.id, botId) : 0]));
+    const rows = db?.activity(since) ?? [];
+    const did = (row: typeof rows[number] | undefined) => ({ answers: row?.answers ?? 0, failures: row?.failures ?? 0, executing: row?.executing === true,
+      ...(row?.lastActivityAt === undefined ? {} : { lastActivityAt: row.lastActivityAt }), ...(row?.failures ? { lastFailure: db?.lastFailure(row.id) ?? "internal" } : {}) });
+    const listed = known.map(({ botId, platform }): InstallationView => {
+      const detached = manager.actsAsOwner(botId);
+      const blocked = detached ? "recovery_required" : journalBlock(db, botId, platform);
+      return { bot: botId, ...(platform.tenant ? { tenant: platform.tenant } : {}), state: blocked ? "hold" : platform.paused ? "off" : "on",
+        ...(blocked ? { blocked } : {}), ...(detached ? { detached: true as const } : {}), ...(deps.available(botId) ? {} : { unavailable: true as const }),
+        waiting: waiting.get(platform.id) ?? 0, ...did(rows.find(one => one.id === platform.id && one.bot === botId)) };
+    });
+    // The journal keeps a tenant's ID hashed, so one whose keys are gone is named only while another installation names it.
+    const names = new Map(known.flatMap(({ platform }) => platform.tenant ? [[hash(platform.tenant), platform.tenant] as const] : []));
+    const lost = rows.filter(row => !known.some(({ botId }) => botId === row.bot)).map((row): InstallationView => {
+      const tenant = row.tenantHash && names.get(row.tenantHash);
+      return { bot: row.bot, ...(tenant ? { tenant } : {}), ...(row.tenantHash && !tenant ? { nameLost: true as const } : {}),
+        state: "hold", blocked: "recovery_required", detached: true, waiting: 0, ...did(row) };
+    });
+    const backupAt = db?.backupAt();
+    return { installations: [...listed, ...lost], ...(backupAt === undefined ? {} : { backupAt }) };
+  }
+
+  /** Switches a tenant's installation on again. One on hold gets new keys, which are returned; a paused one keeps its own. */
+  function reopen(bot: string, actor: string | undefined, tenant: string) {
+    const existing = manager.platform(bot) ?? refuse(409, "not_installed");
+    const blocked = journalBlock(journal(), bot, existing);
+    const issued = blocked ? configure(bot, blocked === "credential_mismatch" ? "rotate" : "recover", actor, tenant) : undefined;
+    if (manager.platform(bot)?.paused) pause(bot, false, tenant);
+    return issued ?? { id: existing.id, tenant };
+  }
 
   const door: IngressDoor = async (req, res, url) => {
     const matched = pathPattern.exec(url.pathname);
@@ -216,10 +306,8 @@ export function createPlatformHost(deps: PlatformDeps) {
       }
       release = deps.claim?.();
       const db = journal();
-      if (!db.exists(bot, installation)) refuse(503, "missing_journal");
-      const protection = db.protection(installation);
-      if (protection?.held === 1) refuse(503, "recovery_required");
-      if ((credential.monitorHash || protection) && protection?.generation !== generation(credential)) refuse(503, "credential_mismatch");
+      const blocked = journalBlock(db, bot, credential);
+      if (blocked) refuse(503, blocked);
       const permit = (permission?: Permission) => {
         if (session && (!permission || !session.permissions.includes(permission))) refuse(403, "forbidden");
       };
@@ -273,7 +361,7 @@ export function createPlatformHost(deps: PlatformDeps) {
       if (!post && path === "/health") {
         permit();
         const summary = db.summary(installation, at);
-        const lastBackup = protection?.backupAt;
+        const lastBackup = db.protection(installation)?.backupAt;
         const workerIdleMs = stats.poll === undefined ? null : Math.max(0, at - stats.poll);
         const backupAgeMs = typeof lastBackup === "number" ? Math.max(0, at - lastBackup) : null;
         const alerts: string[] = [];
@@ -472,6 +560,6 @@ export function createPlatformHost(deps: PlatformDeps) {
       sessions.clear();
       metrics.clear();
     },
-    tenants,
+    tenants, overview, reopen,
   };
 }

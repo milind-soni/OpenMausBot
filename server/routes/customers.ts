@@ -1,0 +1,209 @@
+// Settings → Customers: an admin of a server that uses the SDK sees its tenants, adds one, and stops, reopens or removes
+// one. Provisioning is the SDK's own `bots.provision`, run in this process against this server's routes.
+//
+// Security: reading is an admin's; every change asks platform/app-admin.ts first, because it can hand out a tenant's keys
+// or end its access. New keys are in one answer and nowhere else: never a log, an event, an address or a file.
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+
+import { AdminError, createAdminClient, TenantLimitError } from "../../packages/mausbot-sdk/src/admin.ts";
+import type { Customer, CustomerChanged, CustomersView, CustomerTest } from "../../shared/customers.ts";
+import type { PlatformKeys } from "../../shared/platform-keys.ts";
+import type { createBotApiHost } from "../bot-api-host.ts";
+import { tenantAllowance, tenantsInUse, tenantsUsedHere } from "../license-tenants.ts";
+import { PlatformError, refuse } from "../platform/actions.ts";
+import { appChangeRefusal } from "../platform/app-admin.ts";
+import { dispatchRoutes, PASS, type RouteContext, type RouteHandler } from "./pass.ts";
+
+const PATH = "/api/customers";
+const WEEK_MS = 7 * 86_400_000;
+const TEST_KEPT_MS = 15 * 60_000;
+const TESTS_KEPT = 64;
+
+const customerId = z.string().regex(/^[A-Za-z0-9_-]{1,96}$/);
+const botId = z.string().regex(/^[\w-]{1,128}$/);
+const addSchema = z.strictObject({
+  customer: customerId,
+  name: z.string().trim().min(1).max(120),
+  instructions: z.string().trim().max(100_000).optional(),
+  modelSelection: z.strictObject({ instanceId: z.string().min(1).max(128), model: z.string().min(1).max(256) }),
+});
+const changeSchema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.enum(["pause", "resume"]), customer: customerId }),
+  z.strictObject({ action: z.literal("keys"), customer: customerId, botId }),
+  z.strictObject({ action: z.literal("remove"), customer: customerId, confirm: z.string().max(96) }),
+]);
+const testSchema = z.strictObject({ customer: customerId, botId, message: z.string().trim().min(1).max(2000) });
+
+/** A refusal with what the screen says beside its code. */
+class Refused extends Error {
+  readonly status: number;
+  readonly more: Readonly<Record<string, unknown>>;
+  constructor(status: number, code: string, more: Record<string, unknown>) {
+    super(code);
+    this.status = status;
+    this.more = more;
+  }
+}
+
+export interface CustomersRouteDeps {
+  botApi: Pick<ReturnType<typeof createBotApiHost>, "installation" | "overview" | "sendTest" | "inspectTest">;
+  botName(botId: string): string | undefined;
+  /** The AIs of this server that run a turn with no shell and no tools. */
+  engines(): string[];
+  /** This server's own routes: the SDK's provisioning calls them here. */
+  routes(): readonly RouteHandler[];
+  ownAddress(url: string): boolean;
+  now?: () => number;
+}
+
+export function createCustomersRoutes(deps: CustomersRouteDeps): RouteHandler {
+  const now = deps.now ?? Date.now;
+  const adding = new Set<string>();
+  const tests = new Map<string, { botId: string; thread: string; messageId: string; at: number }>();
+
+  const installed = () => deps.botApi.overview(now() - WEEK_MS).installations;
+
+  function view(ctx: Pick<RouteContext, "req" | "auth">): CustomersView {
+    if (!tenantsUsedHere()) return { shown: false };
+    const { installations, backupAt } = deps.botApi.overview(now() - WEEK_MS);
+    const customers = new Map<string, Customer>();
+    for (const { bot, tenant, nameLost, executing: _executing, ...did } of installations) {
+      const place = tenant ? "id:" + tenant : nameLost ? "lost" : "unnamed";
+      const customer = customers.get(place) ?? { id: tenant ?? null, ...(nameLost ? { nameLost } : {}), bots: [] };
+      customers.set(place, customer);
+      customer.bots.push({ botId: bot, name: deps.botName(bot) ?? bot, ...did });
+    }
+    const refusal = appChangeRefusal(ctx.req, ctx.auth, { ownAddress: deps.ownAddress, reading: true });
+    const { limit, licensed } = tenantAllowance(now());
+    return {
+      shown: true, locked: refusal === "forbidden" ? "confirm_on_server" : refusal, ...(refusal === "admin_origin_required" ? { adminOrigin: process.env.OMB_PLATFORM_ADMIN_ORIGIN?.trim() } : {}), limit, licensed, used: tenantsInUse() ?? customers.size,
+      customers: [...customers.values()].sort((a, b) => a.id === null ? 1 : b.id === null ? -1 : a.id.localeCompare(b.id)),
+      engines: deps.engines(), ...(backupAt === undefined ? {} : { backupAt }),
+    };
+  }
+
+  /** The installations of `customer` this route may change. */
+  function botsOf(customer: string) {
+    const bots = installed().filter(one => one.tenant === customer);
+    return bots.length ? bots : refuse(404, "no_such_customer");
+  }
+
+  function change(ctx: RouteContext, bot: string, action: "rotate" | "reopen" | "pause", tenant: string): PlatformKeys | undefined {
+    const { status, body } = deps.botApi.installation(ctx.auth, bot, { action, tenant });
+    if (status !== 200) throw new PlatformError(status, typeof body.error === "string" ? body.error : "platform_unavailable");
+    return typeof body.key === "string" ? { ...body, botId: bot } as unknown as PlatformKeys : undefined;
+  }
+
+  /** The SDK's management client, answered by this server's own routes as the signed-in admin instead of over HTTP. The
+   * installation is changed directly: its route refuses a request from outside, and `appChangeRefusal` has settled this
+   * one. `said`: the last refusal's own words. */
+  function sdk(ctx: RouteContext) {
+    const said: { words?: string } = {};
+    const client = createAdminClient({ endpoint: "http://127.0.0.1", local: true, fetch: async (input, init) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? "GET";
+      const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      let answer: { status: number; body: unknown } | undefined;
+      const platform = /^\/api\/bots\/([\w-]+)\/bot-api\/platform$/.exec(url.pathname);
+      if (platform && method === "POST") answer = deps.botApi.installation(ctx.auth, platform[1]!, body);
+      else await dispatchRoutes(deps.routes(), { ...ctx, url, path: url.pathname, method, readBody: async () => body, json: (_res, status, sent) => { answer = { status, body: sent }; } });
+      const { status, body: sent } = answer ?? { status: 404, body: { error: "not found" } };
+      if (status >= 400) said.words = z.object({ error: z.string() }).safeParse(sent).data?.error;
+      return Response.json(sent, { status });
+    } });
+    return { client, said };
+  }
+
+  async function add(ctx: RouteContext): Promise<CustomerChanged & { bot: { id: string; name: string } }> {
+    const { customer, name, instructions, modelSelection } = addSchema.parse(await ctx.readBody(ctx.req));
+    if (adding.has(customer) || installed().some(one => one.tenant === customer)) refuse(409, "customer_exists");
+    if (!deps.engines().includes(modelSelection.instanceId)) refuse(409, "engine_cannot");
+    adding.add(customer);
+    const { client, said } = sdk(ctx);
+    try {
+      const { bot, installation } = await client.bots.provision({ id: randomUUID(), tenant: customer, name, modelSelection, ...(instructions ? { instructions } : {}) });
+      return { bot: { id: bot.id, name: bot.name }, view: view(ctx), keys: [{ ...installation, botId: bot.id }] };
+    } catch (error) {
+      if (error instanceof AdminError && error.leftBehind) throw new Refused(502, "left_behind", { bot: name });
+      if (error instanceof TenantLimitError) throw new Refused(error.status, error.code, { limit: error.limit, used: error.used });
+      if (error instanceof AdminError) throw new Refused(error.status || 502, error.code ?? "refused", error.code ? {} : { words: said.words });
+      throw error;
+    } finally { adding.delete(customer); }
+  }
+
+  async function changed(ctx: RouteContext): Promise<CustomerChanged> {
+    const input = changeSchema.parse(await ctx.readBody(ctx.req));
+    const bots = botsOf(input.customer);
+    const keys: PlatformKeys[] = [];
+    if (input.action === "keys") {
+      const bot = bots.find(one => one.bot === input.botId) ?? refuse(404, "no_such_customer");
+      if (bot.detached) refuse(409, "server_only");
+      const issued = change(ctx, bot.bot, bot.state === "hold" ? "reopen" : "rotate", input.customer);
+      if (issued) keys.push(issued);
+    } else if (input.action === "remove") {
+      if (input.confirm !== input.customer) refuse(400, "confirm_mismatch");
+      // Settled for all of them first, so a customer is never left half removed.
+      if (bots.some(one => one.state === "hold")) refuse(409, "recovery_required");
+      if (bots.some(one => one.executing)) refuse(409, "reconcile_before_disable");
+      const { client } = sdk(ctx);
+      for (const { bot } of bots) await client.bots.disable(bot, input.customer);
+    } else {
+      const { action } = input;
+      const due = bots.filter(one => action === "pause" ? one.state === "on" : one.state !== "on" && !one.detached);
+      if (!due.length) refuse(409, bots.some(one => one.detached) ? "server_only" : "nothing_to_change");
+      for (const { bot } of due) {
+        const issued = change(ctx, bot, action === "pause" ? "pause" : "reopen", input.customer);
+        if (issued) keys.push(issued);
+      }
+    }
+    return { view: view(ctx), keys };
+  }
+
+  async function startTest(ctx: RouteContext) {
+    const input = testSchema.parse(await ctx.readBody(ctx.req));
+    const bot = botsOf(input.customer).find(one => one.bot === input.botId) ?? refuse(404, "no_such_customer");
+    if (bot.state !== "on") refuse(409, "customer_off");
+    const sent = await deps.botApi.sendTest(ctx.auth, input.botId, input.message);
+    for (const [id, kept] of tests) if (tests.size >= TESTS_KEPT || kept.at < now() - TEST_KEPT_MS) tests.delete(id);
+    const id = randomUUID();
+    tests.set(id, { ...sent, botId: input.botId, at: now() });
+    return { id };
+  }
+
+  function testState(id: string): CustomerTest {
+    const test = tests.get(id) ?? refuse(404, "no_such_test");
+    const { status, reply, failure } = deps.botApi.inspectTest(test.botId, test.thread, test.messageId);
+    if (status === "completed") return { status: "answered", reply: reply ?? "" };
+    if (status === "operator_required") return { status: "needs_approval" };
+    return status === "failed" ? { status: "failed", reason: failure ?? "internal" } : { status: "running" };
+  }
+
+  return async (ctx) => {
+    const { req, res, path, method, auth, json } = ctx;
+    if (path !== PATH && !path.startsWith(PATH + "/")) return PASS;
+    res.setHeader("Cache-Control", "no-store");
+    if (!auth.scopes.includes("admin")) return json(res, 403, { error: "forbidden" });
+    try {
+      if (method === "GET" && path === PATH) return json(res, 200, view(ctx));
+      const refusal = appChangeRefusal(req, auth, { ownAddress: deps.ownAddress, reading: method === "GET" });
+      if (refusal) return json(res, 403, { error: refusal });
+      if (!tenantsUsedHere()) return json(res, 404, { error: "not_used_here" });
+      const test = /^\/api\/customers\/test\/([0-9a-f-]{36})$/.exec(path);
+      if (method === "GET" && test) return json(res, 200, testState(test[1]!));
+      if (method !== "POST") return json(res, 405, { error: "method_not_allowed" });
+      if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) return json(res, 415, { error: "expected_json" });
+      if (path === PATH) return json(res, 201, await add(ctx));
+      if (path === PATH + "/change") return json(res, 200, await changed(ctx));
+      if (path === PATH + "/test") return json(res, 202, await startTest(ctx));
+      return json(res, 404, { error: "not_found" });
+    } catch (error) {
+      if (error instanceof z.ZodError) return json(res, 400, { error: "invalid_request" });
+      if (error instanceof Refused) return json(res, error.status, { error: error.message, ...error.more });
+      if (error instanceof PlatformError) return json(res, error.status, { error: error.message, ...error.detail });
+      if ((error as { status?: unknown }).status === 413) return json(res, 413, { error: "body_too_large" });
+      console.error("Customers: a change could not be made");
+      return json(res, 500, { error: "platform_unavailable" });
+    }
+  };
+}

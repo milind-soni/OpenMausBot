@@ -16,6 +16,8 @@ export type Entry = {
   reviewAfterFinish?: boolean;
 };
 
+const KIND = "json_extract(data,'$.run.kind')";
+
 export function openJournal(home: string, notify: (installation: string, run: Run) => void) {
   const directory = join(home, "platform-v1");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -92,6 +94,29 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       const total = rows.reduce((sum, row) => sum + Number(row.n), 0);
       const pending = total - ["failed", "completed", "expired", "cancelled", "rejected"].reduce((n, state) => n + (counts[state] ?? 0), 0);
       return { counts, total, pending, failedLastHour: Number(failed?.n), oldestApprovedMs: age("approved"), oldestExecutingMs: age("executing") };
+    },
+    /** What each installation did since `since`: its latest change, the chat runs answered and failed, and whether a step is
+     * executing. Counted from indexes alone, never the runs' text. The counting index is made the first time it is asked for. */
+    activity(since: number) {
+      db.exec(`CREATE INDEX IF NOT EXISTS answered ON runs(installation,updated,state,${KIND}) WHERE state IN ('completed','failed')`);
+      const counted = db.prepare(`SELECT state,count(*) n FROM runs WHERE installation=? AND updated>=? AND state IN ('completed','failed') AND ${KIND}='message' GROUP BY state`);
+      const latest = db.prepare("SELECT max(updated) at FROM runs WHERE installation=?");
+      const executing = db.prepare("SELECT 1 FROM runs WHERE installation=? AND state='executing' LIMIT 1");
+      return db.prepare("SELECT i.id,i.bot,b.tenant FROM installations i LEFT JOIN bindings b ON b.bot=i.bot").all().map(row => {
+        const id = String(row.id), at = latest.get(id)?.at;
+        const counts = Object.fromEntries(counted.all(id, since).map(one => [String(one.state), Number(one.n)]));
+        return { id, bot: String(row.bot), tenantHash: row.tenant === null ? undefined : String(row.tenant), lastActivityAt: at === null ? undefined : Number(at),
+          answers: counts.completed ?? 0, failures: counts.failed ?? 0, executing: !!executing.get(id) };
+      });
+    },
+    lastFailure(installation: string) {
+      const row = db.prepare(`SELECT data FROM runs WHERE installation=? AND state='failed' AND ${KIND}='message' ORDER BY updated DESC LIMIT 1`).get(installation);
+      return row && decode({ data: row.data }).failure;
+    },
+    /** The latest verified backup, which covers every installation. */
+    backupAt() {
+      const at = db.prepare("SELECT max(backupAt) at FROM protection").get()?.at;
+      return typeof at === "number" ? at : undefined;
     },
     remove(bot: string) { db.prepare("DELETE FROM installations WHERE bot=?").run(bot); },
     /** The tenant (hashed) of each installation here, null for one without; a binding outlives its installation. */
