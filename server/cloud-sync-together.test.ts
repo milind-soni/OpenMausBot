@@ -221,6 +221,7 @@ it("falls back to today's calls when the request itself is refused, not understo
   const c = await cloud();
   const refusals: Array<() => Promise<Response>> = [
     async () => new Response("too big for this proxy", { status: 413 }),
+    async () => new Response("blocked by a proxy", { status: 403 }),
     async () => new Response("<html>hello</html>", { status: 200 }),
     async () => { throw new DOMException("The operation timed out.", "TimeoutError"); },
   ];
