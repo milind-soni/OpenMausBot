@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createElement } from "react";
+import { StrictMode, createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -353,5 +353,26 @@ describe("ManageDepartmentsDialog", () => {
     expect(document.querySelector("[data-manage-departments-error]")?.textContent).toBe("Timed out");
     expect(fixture.api).toHaveBeenCalledWith("/api/sidebar-sections", { timeoutMs: 10_000 });
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "sections", sections: ["Keep"] });
+  });
+
+  it("completes bulk prune cleanly under React StrictMode without staying stuck busy", async () => {
+    fixture.state = { ...initialState, sections: ["Alpha", "EmptyOne"], bots: [bot("ada", { section: "Alpha" })], groups: [] };
+    fixture.api.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/team-computers") return { computers: [] };
+      if (path === "/api/sidebar-sections/empty" && init?.method === "DELETE") {
+        return { removed: ["EmptyOne"], skipped: [], sections: ["Alpha"] };
+      }
+      return {};
+    });
+    flushSync(() => root.render(createElement(StrictMode, null, createElement(ManageDepartmentsDialog, { onClose, onRenamed }))));
+    await settle();
+
+    flushSync(() => document.querySelector<HTMLButtonElement>("[data-manage-departments-prune]")!.click());
+    flushSync(() => document.querySelector<HTMLButtonElement>("[data-manage-departments-prune-confirm]")!.click());
+    await settle();
+
+    expect(document.querySelector("[data-manage-departments-dialog]")?.getAttribute("aria-busy")).toBe("false");
+    expect(document.querySelector("[data-manage-departments-prune-preview]")).toBeNull();
+    expect(document.querySelector("[data-manage-departments-status]")?.textContent).toBe("Removed 1 empty department.");
   });
 });

@@ -61,7 +61,10 @@ export function ManageDepartmentsDialog({ onClose, onRenamed, extraBotsBySection
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
 
-  useEffect(() => () => { mountedRef.current = false; }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const editingRef = useRef(editing);
   editingRef.current = editing;
