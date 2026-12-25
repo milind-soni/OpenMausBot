@@ -7,10 +7,12 @@ import { useOnline } from "@/lib/use-online";
 import type { AppState } from "@/state/store";
 import { useTeamPeople } from "@/state/team-people";
 
+const BAR = "w-full px-5 in-data-team-layout:px-4";
+
 export function ChatNotice({ notice, threadId }: { notice: AppState["notice"]; threadId?: string }) {
   if (!notice || (threadId !== undefined && notice.threadId !== undefined && notice.threadId !== threadId)) return null;
   return (
-    <div className="w-full px-5">
+    <div className={BAR}>
       <div role="status" className="mb-2 rounded-lg border border-hairline/40 bg-panel px-3 py-2 text-[13px] text-ink-secondary">
         {notice.kind === "note"
           ? notice.text
@@ -61,7 +63,7 @@ export function ChatErrorBanner({ message, team = false, onDismiss }: { message:
   if (!message || shape === "none" || shape === "gone") return null;
   if (shape === "calm" && work) {
     return (
-      <div className="w-full px-5">
+      <div className={BAR}>
         <div role="status" data-chat-cloud-work className="mb-2 flex items-start gap-2 rounded-lg border border-hairline/40 bg-panel px-3 py-2 text-[13px] text-ink-secondary">
           <p className="min-w-0 flex-1 break-words">{`${cloudWorkTitle(work, work.name ?? null)}. ${t("cloudWork.notSent")}`}</p>
           <button type="button" onClick={onDismiss} aria-label={t("chat.error.dismiss")} title={t("chat.error.dismiss")} className="shrink-0 rounded p-0.5 hover:bg-raised">
@@ -73,7 +75,7 @@ export function ChatErrorBanner({ message, team = false, onDismiss }: { message:
   }
   const plain = unanswered ? t("handoff.error") : plainErrorLine(message) ?? (member && message.startsWith("forbidden:") ? t("serverError.chat.ownerOrAdmin") : undefined);
   return (
-    <div className="w-full px-5">
+    <div className={BAR}>
       <div role="alert" className="mb-2 flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger">
         <div className="min-w-0 flex-1 break-words">
           <p>{plain ?? message}</p>

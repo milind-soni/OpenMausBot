@@ -51,8 +51,8 @@ export function TeamDirect({ person, draft, update }: { person: TeamPerson; draf
     <main data-look="chat" data-team-chat="" data-with-people="" data-direct-messages="" className="relative flex h-full min-w-0 flex-1 flex-col bg-app text-ink">
       <ChatBackdrop />
       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
-        <GlassBar edge="top" fade className="z-[25]"><PersonHeader person={person} /></GlassBar>
-        <div ref={log} role="log" aria-label={name} onScroll={scrolled} {...composerDock.cut()}
+        <GlassBar edge="top" fade data-chathead-float="" className="z-[25]"><PersonHeader person={person} /></GlassBar>
+        <div ref={log} role="log" aria-label={name} data-top-fade="" onScroll={scrolled} {...composerDock.cut()}
           className="glass-scroller h-full overflow-x-hidden overflow-y-auto overscroll-y-contain px-4 [scrollbar-width:none]">
           <div ref={content} className="glass-scroller-content chat-column flex w-full flex-col gap-5" style={{ paddingBottom: `calc(${composerDock.pad} + ${TEAM_REST_PX}px)` }}>
             {page?.earlier && <button type="button" onClick={() => void earlier()} disabled={older} className="flex h-9 shrink-0 items-center self-center rounded-full px-3 text-[13px] leading-5 text-ink-secondary hover:text-ink touch:h-10">{t(older ? "direct.loading" : "direct.earlier")}</button>}
@@ -69,11 +69,12 @@ export function TeamDirect({ person, draft, update }: { person: TeamPerson; draf
           </div>
         </div>
         <div ref={dock} className="absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
-          <div className="px-4 pb-4">
+          <div className="relative px-4 pb-4">
+            <div aria-hidden="true" data-composer-backdrop="" className="pointer-events-none absolute inset-x-0 bottom-0 h-[38px] bg-app" />
             {failed && <p role="alert" className={cn(LINE, "pb-3")}>{t("direct.notLoaded")} <button type="button" className={AGAIN} onClick={() => void load()}>{t("common.tryAgain")}</button></p>}
             {draft?.failed && <p role="alert" className={cn(LINE, "pb-3")}>{draft.unknown ? t("direct.neverHere", { name })
               : <>{t("direct.notSent")} <button type="button" className={AGAIN} onClick={() => void send()}>{t("common.tryAgain")}</button></>}</p>}
-            <form data-look="composer" onSubmit={(event) => { event.preventDefault(); void send(); }} className={cn("flex items-end gap-1.5 rounded-[22px]", SIMPLE_COMPOSER)}>
+            <form data-look="composer" onSubmit={(event) => { event.preventDefault(); void send(); }} className={cn("relative flex items-end gap-1.5 rounded-[22px]", SIMPLE_COMPOSER)}>
               <textarea ref={field} rows={1} maxLength={8000} dir="auto" readOnly={draft?.sending} value={draft?.text ?? ""}
                 aria-label={t("direct.start", { name })} placeholder={t("direct.start", { name })}
                 className="block max-h-[9rem] min-h-7 w-full min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-1.5 py-1 text-[15px] leading-5 touch:text-[16px] placeholder:text-ink-tertiary focus:outline-none"

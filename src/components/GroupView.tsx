@@ -477,7 +477,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
         <ManageMembersPanel group={group} onClose={closeMembers} triggerRef={membersTriggerRef} />
       )}
       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
-      <GlassBar edge="top" fade={!advancedMode && !remoteClient} className="z-[25]">
+      <GlassBar edge="top" fade={!advancedMode && !remoteClient} data-chathead-float={shell ? "" : undefined} className="z-[25]">
       {bare ? null : shell ? <GroupHeader group={group} /> : <RoomHeader
         group={group}
         members={members}
@@ -528,7 +528,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
 
       <div
         ref={scrollRef}
-        className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"
+        className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]" data-top-fade={shell ? "" : undefined}
         {...composerDock.cut({ scrollPaddingBottom: composerDock.pad })}
         {...scrollHandlers}
       >
