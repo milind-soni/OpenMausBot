@@ -9,7 +9,7 @@ import { refusalBody, userError } from "../user-errors.ts";
 
 export const EMAIL_START_PATH = "/api/auth/email/start";
 export const EMAIL_VERIFY_PATH = "/api/auth/email/verify";
-/** An app's email sign-in: the session's token comes back in the body, never as a cookie. */
+/** An app's email sign-in (MausBot for Chrome, or the phone app): the session's token comes back in the body, never as a cookie. */
 export const EMAIL_APP_VERIFY_PATH = "/api/auth/email/app-verify";
 const PATHS = new Set([EMAIL_START_PATH, EMAIL_VERIFY_PATH, EMAIL_APP_VERIFY_PATH]);
 
@@ -42,8 +42,10 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
     json(res, 403, { ...userError("serverError.cloud.personal"), code: "cloud_personal" });
     return true;
   }
-  // Security: the token comes back in the body, so a web page may not spend a person's code here.
-  if (app && !deps.extensionOrigins().has(String(req.headers.origin ?? ""))) {
+  // Security: the token comes back in the body, so a web page may not spend a person's code here. A browser sends Origin
+  // on every POST; only the phone app comes without one, and a client outside a browser already gets the cookie from verify.
+  const origin = req.headers.origin;
+  if (app && origin !== undefined && !deps.extensionOrigins().has(String(origin))) {
     json(res, 403, { error: "only MausBot may use the app sign-in", code: "email_app_not_extension" });
     return true;
   }
@@ -75,7 +77,8 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
     return true;
   }
   const installation = body?.installation;
-  if (app && (!isInstallation(installation) || body?.platform !== "chrome")) {
+  const phone = app && origin === undefined && (body?.platform === "ios" || body?.platform === "android");
+  if (app && !phone && (origin === undefined || !isInstallation(installation) || body?.platform !== "chrome")) {
     json(res, 400, { error: "the app sign-in needs this copy's installation ID and its platform", code: "email_app_bad_request" });
     return true;
   }
@@ -91,7 +94,7 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
   sessions.clearFailures(source);
   const issued = sessions.issue({
     label: label.trim() || labelFromUserAgent(req.headers["user-agent"]), scopes: verified.scopes, userId: verified.userId, email: verified.email,
-    ...(app ? { installation: installation as string } : {}),
+    ...(app && !phone ? { installation: installation as string } : {}),
   });
   if (app) {
     json(res, 200, { token: issued.token, session: issued.session, environment: deps.environment(), role: verified.scopes.includes("admin") ? "admin" : "member" });
