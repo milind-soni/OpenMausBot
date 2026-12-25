@@ -542,21 +542,24 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
         const checked = await session.call("POST", "/api/cloud-send/chats/attachments", { names: asked });
         if (!checked.ok) throw refusedError("refused", checked, "My Cloud could not take the chats' attachments.");
         const missing = Array.isArray(checked.body?.missing) ? [...new Set(checked.body.missing)].filter((name) => asked.includes(name)) : [];
-        const refusedBeside = [];
-        const sendAttachment = async (name, alone) => {
+        const refusedBeside = new Set();
+        let started = 0, underWay = 0;
+        const noRoom = (name) => result.failed.push({ key: `attachment:${name}`, kind: "chats", label: "Attachment", error: "My Cloud's room for attachments is full, so an attachment did not go. Its chat went without it." });
+        const sendAttachment = async (name) => {
           const file = await localBytes(`/api/cloud-send/chats/attachment/${name}`);
-          if (!file) return;
-          const stored = await session.upload(`/api/cloud-send/chats/attachment/${name}`, file, "application/octet-stream");
-          if (stored.status === 507 && !alone) refusedBeside.push(name);
-          else if (stored.status === 413 || stored.status === 507) {
-            result.failed.push({ key: `attachment:${name}`, kind: "chats", label: "Attachment", error: stored.status === 507
-              ? "My Cloud's room for attachments is full, so an attachment did not go. Its chat went without it."
-              : "An attachment is bigger than My Cloud takes, so it did not go. Its chat went without it.", ...(stored.status === 413 ? { final: true } : {}) });
+          if (!file) return void (refusedBeside.has(name) && noRoom(name));
+          const others = underWay++, turn = ++started;
+          const stored = await session.upload(`/api/cloud-send/chats/attachment/${name}`, file, "application/octet-stream").finally(() => { underWay--; });
+          if (stored.status === 507) {
+            if (others || started !== turn) refusedBeside.add(name);
+            else noRoom(name);
+          } else if (stored.status === 413) {
+            result.failed.push({ key: `attachment:${name}`, kind: "chats", label: "Attachment", error: "An attachment is bigger than My Cloud takes, so it did not go. Its chat went without it.", final: true });
           } else if (!stored.ok) throw refusedError("refused", stored, "My Cloud could not take an attachment of the chats.");
         };
-        await together(missing, (name) => sizes.get(name) ?? BYTES_AT_ONCE, (name) => sendAttachment(name, false));
+        await together(missing, (name) => sizes.get(name) ?? BYTES_AT_ONCE, sendAttachment);
         // My Cloud counts an upload that is ending twice against its room, so one refused beside others may fit alone.
-        for (const name of refusedBeside) await sendAttachment(name, true);
+        for (const name of refusedBeside) await sendAttachment(name);
       }
       // Into a team: whose lines on My Cloud become the mover's there.
       const answer = await session.call("POST", "/api/cloud-send/chats", { v: 1, dataDir, ...(from ? { owner: from } : {}),

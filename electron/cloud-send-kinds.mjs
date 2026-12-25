@@ -317,9 +317,11 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
       progress({ done: ++done, total: plan.length });
     };
     // A name beside My Cloud's file can also be another file's own: only the other one can still take a new name.
-    for (const file of plan) if (file.kept) await sendOne(file);
+    const paths = new Set(plan.map((file) => file.path));
+    const namesFirst = (file) => file.kept || paths.has(keptBoth(file.path, label));
+    for (const file of plan.filter(namesFirst).sort((a, b) => a.path.length - b.path.length)) await sendOne(file);
     // My Cloud gathers a file's parts by its bytes' hash, not its path: two files of the same bytes at once would mix.
-    const sameBytes = [...Map.groupBy(plan.filter((file) => !file.kept), (file) => file.sha256).values()];
+    const sameBytes = [...Map.groupBy(plan.filter((file) => !namesFirst(file)), (file) => file.sha256).values()];
     await together(sameBytes, ([file]) => file.size, async (files) => { for (const file of files) await sendOne(file); });
   }
 

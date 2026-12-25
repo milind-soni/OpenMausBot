@@ -426,8 +426,8 @@ test("a move sends a workspace file that differs, including under .git; a pass t
 });
 
 /** A move of one chat naming `names`, and a My Cloud that takes each attachment once nothing else can start.
- * `answer(name, underWay)`: its answer for one in place of taking it, or a throw. */
-function movingAttachments(names, answer) {
+ * `answer(name, underWay)`: its answer for one in place of taking it, or a throw. `unreadable(name)`: gone from here. */
+function movingAttachments(names, answer, unreadable = () => false) {
   const arrived = new Set(), started = [], arrivedAtPost = [], seen = { underWay: 0, most: 0 };
   const moving = sides({ here: [bot("ember", { soul: "s1" })], bots: { ember: { soul: "s1" } }, conversations: [{ bot: "ember", threadId: "t-ember", last: 1, lastId: "t-ember-1", busy: false }],
     onCall: (method, route, body) => {
@@ -439,7 +439,7 @@ function movingAttachments(names, answer) {
   moving.deps.store = stored();
   moving.deps.local = async (route, init) => {
     if (route === "/api/cloud-send/chats?attachments=1") return json({ v: 1, attachments: names.map((name) => ({ name, size: 1000 })) });
-    if (route.startsWith("/api/cloud-send/chats/attachment/")) return new Response(new Uint8Array(1000));
+    if (route.startsWith("/api/cloud-send/chats/attachment/")) return unreadable(route.split("/").pop()) ? json({}, 404) : new Response(new Uint8Array(1000));
     const answered = await local(route, init);
     return route.startsWith("/api/cloud-send/chats/rows?") ? json({ ...await answered.json(), attachments: [...names, names[0]] }) : answered;
   };
@@ -485,4 +485,17 @@ test("an attachment My Cloud has no room for beside others goes once more alone;
   assert.deepEqual(names.filter((name) => !arrived.has(name)), [names[7]]);
   assert.deepEqual(started.slice(names.length), [names[3], names[7]]);
   assert.deepEqual(arrivedAtPost, [names.length - 1], "the chat goes after the second try");
+});
+
+test("an attachment refused beside others and gone from here since is still reported; one refused with nothing beside it is not sent again", async () => {
+  const names = Array.from({ length: 6 }, (_, i) => `${String(i).padStart(8, "0")}.png`), full = reply(507, { error: "full", full: true });
+  let refused = false;
+  const gone = movingAttachments(names, (name) => (name === names[2] ? ((refused = true), full) : null), (name) => refused && name === names[2]);
+  const { result } = await gone.send.send({ reason: "move" });
+  assert.deepEqual(result.failed.map((entry) => entry.key), [`attachment:${names[2]}`]);
+  assert.deepEqual(gone.started, names);
+
+  const lone = movingAttachments([names[0]], () => full);
+  assert.deepEqual((await lone.send.send({ reason: "move" })).result.failed.map((entry) => entry.key), [`attachment:${names[0]}`]);
+  assert.deepEqual(lone.started, [names[0]]);
 });

@@ -248,6 +248,16 @@ test("a file kept beside My Cloud's takes that name before the file here that ha
   }
 });
 
+test("a file My Cloud turns out to have when it lands takes its name beside it before the file here that has that name", async () => {
+  const mine = textFile("workspaces/b1/notes.md", "mine"), other = textFile("workspaces/b1/notes (Mac).md", "other");
+  const sides = filesSides({ here: [other, mine], conflictAt: [mine.path] });
+  watchUploads(sides);
+  await sides.kinds.moveFiles(sides.ctx, [{ id: "b1", name: "Nova" }], "Mac");
+  assert.deepEqual(sides.failed, []);
+  assert.equal(sides.stored.get(other.path).sha256, mine.sha256);
+  assert.equal(sides.stored.get(keptBoth(other.path, "Mac")).sha256, other.sha256);
+});
+
 test("a file that gets no answer fails alone, also among others of its bytes; the next pass sends only the files that did not arrive", async () => {
   const here = Array.from({ length: 12 }, (_, i) => textFile(`workspaces/b1/f${i}.md`, i < 3 ? "the same" : `file ${i}`));
   const sides = filesSides({ here });
