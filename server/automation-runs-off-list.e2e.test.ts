@@ -164,6 +164,7 @@ it("the app keeps a run it saw work after the run finishes, and drops it only wh
 
 it("a stream that comes back after a long drop hears what was deleted and still gets no finished run", async () => {
   const [kept, gone] = [await runOnce(), await runOnce()];
+  const { runs: counted } = (await listed("&runs=active")).threadCounts;
   const both = "/api/events?screens=off&frames=thread&runs=active&replay=merged";
   const first = await openSse(`${url}${both}`, { origin: url });
   await first.until((frame) => frame.kind === "hello");
@@ -199,6 +200,6 @@ it("a stream that comes back after a long drop hears what was deleted and still 
     expect(words(cut.frames).length).toBeGreaterThan(1);
     const deleted = ours.findIndex((frame) => frame.kind === "thread.deleted" && frame.threadIds.includes(gone));
     expect(deleted).toBeGreaterThanOrEqual(0);
-    expect(whole(ours.slice(deleted))[0].bot.threadCounts.runs, "its own frame comes after").toBe(whole(ours.slice(0, deleted)).at(-1).bot.threadCounts.runs - 1);
+    expect(whole(ours.slice(deleted))[0].bot.threadCounts.runs, "its own frame comes after").toBe(counted - 1);
   } finally { back.close(); }
 }, 120_000);
