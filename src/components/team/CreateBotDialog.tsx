@@ -33,7 +33,7 @@ function Face({ look, onColor }: { look: NewBotLook; onColor: (color: MausColor)
         <FaceToEdit bot={{ mascotMaterial: "matte", ...look, color: look.color ?? "green" }} animated={false} />
       </button>
       {open && (
-        <div role="dialog" aria-label={t("newBot.kind.look")} className="popover-surface absolute top-full z-10 mt-2 rounded-xl border border-hairline/50 p-3"
+        <div role="dialog" aria-label={t("newBot.kind.look")} className="popover-surface absolute top-full z-10 mt-1 rounded-xl border border-hairline/50 p-3"
           onKeyDown={(event) => { if (event.key === "Escape" && !imeComposing(event.nativeEvent)) { event.preventDefault(); close(); } }}
           onBlur={(event) => { if (event.relatedTarget instanceof Node && !root.current?.contains(event.relatedTarget)) setOpen(false); }}>
           <div ref={swatches} role="radiogroup" aria-label={t("newBot.kind.look")} className="grid grid-cols-6 gap-2">
