@@ -39,7 +39,11 @@ export function groupUploads(uploads, room) {
   const groups = [];
   let open = null, bytes = 0;
   for (const upload of uploads) {
-    if (upload.size > TOGETHER_FILE_BYTES || upload.size >= room) { groups.push({ together: false, uploads: [upload] }); continue; }
+    if (upload.size > TOGETHER_FILE_BYTES || upload.size >= room) {
+      groups.push({ together: false, uploads: [upload] });
+      open = null;
+      continue;
+    }
     if (!open || open.uploads.length === TOGETHER_FILES || bytes + upload.size > TOGETHER_BYTES) {
       groups.push(open = { together: true, uploads: [] });
       bytes = 0;

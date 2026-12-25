@@ -96,6 +96,7 @@ it("refuses a body that is malformed or past its bounds before any file lands", 
   expect(await refused(bodyOf([good]), Buffer.from("more"))).toBe(400);
   expect(await refused(bodyOf([{ ...good, size: -1 }]))).toBe(400);
   expect(await refused(bodyOf(Array.from({ length: TOGETHER_FILES + 1 }, (_, n) => ({ path: `${n}.md`, text: "" }))))).toBe(400);
+  expect(await refused(bodyOf([{ path: "a.md", text: "a".repeat(TOGETHER_BYTES + 1) }]))).toBe(413);
   expect(await refused(...Array.from({ length: 9 }, () => Buffer.alloc(TOGETHER_BYTES / 2, 32)))).toBe(413);
   await expect(sync.uploadTogether("nope", stream(bodyOf([good])))).rejects.toMatchObject({ status: 404 });
   rmSync(folder.cloudPath, { recursive: true });
@@ -152,8 +153,8 @@ it("after a restart mid-file, carries on with what that upload had received", as
 
 type Send = (url: string, init: RequestInit) => Promise<Response>;
 /** The desktop's own Files service over HTTP to the real routes. */
-async function cloud({ older = false, freeBytes = 9 * GB } = {}) {
-  const routes = createCloudSyncRoutes({ dataDir: join(home, "cloud"), root: join(home, "Synced"), cloudHome: () => true, statfs: () => ({ totalBytes: 10 * GB, freeBytes }) });
+async function cloud({ older = false, freeBytes = 9 * GB, eachFile = () => {} }: { older?: boolean; freeBytes?: number; eachFile?: () => void } = {}) {
+  const routes = createCloudSyncRoutes({ dataDir: join(home, "cloud"), root: join(home, "Synced"), cloudHome: () => true, statfs: () => { eachFile(); return { totalBytes: 10 * GB, freeBytes }; } });
   let auth = owner;
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
@@ -178,7 +179,7 @@ async function cloud({ older = false, freeBytes = 9 * GB } = {}) {
   closing.push(() => service.close());
   const shared = () => ({ ...service.state().shared[0]!, phase: service.state().phase });
   return {
-    routes, folder: { cloudPath } as SyncFolder, origin, calls, shared,
+    routes, server, folder: { cloudPath } as SyncFolder, origin, calls, shared,
     as: (next: RequestAuth) => { auth = next; },
     write(path: string, text: string) {
       const file = join(local, ...path.split("/"));
@@ -259,6 +260,21 @@ it("a connection lost mid-request leaves nothing half written, and the next pass
   expect(await c.pass()).toMatchObject({ status: "synced", done: 150 });
   expect(requests).toBe(150 - landed);
   expect(readdirSync(c.folder.cloudPath)).toHaveLength(150);
+});
+
+it("starts no further file once the desktop's connection is gone", async () => {
+  let drop = () => {};
+  const c = await cloud({ eachFile: () => drop() });
+  const { id } = await c.pass();
+  let files = 0;
+  const ended = new Promise<void>((resolve) => { drop = () => { if (++files === 2) { c.server.closeAllConnections(); resolve(); } }; });
+  const entries = ["a.md", "b.md", "c.md", "d.md"].map((path) => ({ path, text: path }));
+  await expect(fetch(`${c.origin}/api/sync/folders/${id}/together`, { method: "POST", body: bodyOf(entries) })).rejects.toThrow("fetch failed");
+  await ended;
+  drop = () => {};
+  expect((await fetch(`${c.origin}/api/sync/folders/${id}/together`, { method: "POST", body: bodyOf(entries.slice(3)) })).status).toBe(200);
+  expect(readdirSync(c.folder.cloudPath)).toEqual(["a.md", "b.md", "d.md"]);
+  expect(files).toBe(2);
 });
 
 it("an answer lost after the files landed sends nothing twice", async () => {

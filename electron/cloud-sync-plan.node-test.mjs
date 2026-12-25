@@ -72,6 +72,7 @@ test("uploads as requests: small files share one up to its bounds, in order; lar
   const quarters = Array.from({ length: 5 }, (_, n) => upload(`${n}`, TOGETHER_BYTES / 4));
   assert.deepEqual(shape(quarters, 1e9), [[true, 4], [true, 1]]);
   assert.deepEqual(shape([upload("small", 1), upload("large", TOGETHER_FILE_BYTES + 1)], 1e9), [[true, 1], [false, 1]]);
+  assert.deepEqual(shape([upload("a", 1), upload("large", TOGETHER_FILE_BYTES + 1), upload("b", 1)], 1e9), [[true, 1], [false, 1], [true, 1]]);
   assert.deepEqual(shape([upload("a", 4), upload("b", 4), upload("c", 4)], 9), [[true, 2], [false, 1]]);
   assert.deepEqual(shape(many, 0), many.map(() => [false, 1]));
   assert.deepEqual(groupUploads(many, 1e9).flatMap((group) => group.uploads), many);

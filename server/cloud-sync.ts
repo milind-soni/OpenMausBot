@@ -35,15 +35,19 @@ interface Upload { id: string; folderId: string; path: string; size: number; sha
 
 const text = (value: unknown, max: number): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= max && !value.includes("\0");
 
+/** One file's entry at its longest: a path of 4,096 characters, each escaped to six bytes in JSON, and its hashes. */
+const TOGETHER_ENTRY_BYTES = 25_000;
+
 async function readTogether(body: AsyncIterable<Buffer>): Promise<{ files: Array<{ size: number }>; content: Buffer }> {
   const chunks: Buffer[] = [];
   let length = 0;
   for await (const chunk of body) {
     length += chunk.length;
-    if (length > 4 * TOGETHER_BYTES) throw new SyncError(413, { error: "too much in one request" });
+    if (length > TOGETHER_BYTES + TOGETHER_FILES * TOGETHER_ENTRY_BYTES) throw new SyncError(413, { error: "too much in one request" });
     chunks.push(chunk);
   }
   const whole = Buffer.concat(chunks), end = whole.indexOf("\n");
+  if (length - end - 1 > TOGETHER_BYTES) throw new SyncError(413, { error: "too much in one request" });
   let files: unknown;
   try { files = JSON.parse(whole.toString("utf8", 0, end)); } catch { throw new SyncError(400, { error: "invalid upload" }); }
   if (!Array.isArray(files) || files.length > TOGETHER_FILES || !files.every((file) => Number.isSafeInteger(file?.size) && file.size >= 0)
@@ -233,13 +237,15 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
       });
     },
     /** Small files in one body: a line of JSON (what `beginUpload` takes, for each), then their content back to back. Each
-     * lands or fails alone and gets the answer its own calls would; null: not decided here, the desktop sends it alone. */
-    async uploadTogether(id: string, body: AsyncIterable<Buffer>): Promise<{ results: Array<{ status: number; body: unknown } | null> }> {
+     * lands or fails alone and gets the answer its own calls would; null: not decided here, the desktop sends it alone. Once
+     * `gone` (nobody waits for the answers) no further file is started. */
+    async uploadTogether(id: string, body: AsyncIterable<Buffer>, gone: () => boolean = () => false): Promise<{ results: Array<{ status: number; body: unknown } | null> }> {
       folderOf(id);
       const { files, content } = await readTogether(body);
       const results: Array<{ status: number; body: unknown } | null> = [];
       let start = 0;
       for (const file of files) {
+        if (gone()) break;
         const bytes = content.subarray(start, start += file.size);
         try {
           const { uploadId, received } = this.beginUpload(id, file);
