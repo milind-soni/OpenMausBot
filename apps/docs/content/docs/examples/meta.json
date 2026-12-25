@@ -1,0 +1,20 @@
+{
+  "title": "Examples",
+  "root": true,
+  "pages": [
+    "index",
+    "---Every day---",
+    "morning-brief",
+    "inbox-triage",
+    "watch-a-page",
+    "plan-a-trip",
+    "---Work---",
+    "research-report",
+    "writer-and-checker",
+    "weekly-numbers",
+    "meeting-to-tasks",
+    "---Build---",
+    "small-app",
+    "fix-a-bug"
+  ]
+}

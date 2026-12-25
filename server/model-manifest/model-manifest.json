@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-22T00:00:00Z",
+  "updatedAt": "2026-12-25T09:00:00Z",
   "engines": {
     "claude": {
       "default": "claude-sonnet-5-5",
@@ -737,5 +737,67 @@
       "asOf": "2026-11-20",
       "source": "https://cursor.com/docs/models-and-pricing"
     }
-  }
+  },
+  "retired": [
+    {
+      "on": "2026-07-23",
+      "models": ["gpt-5-chat-latest", "gpt-5.1-chat-latest", "gpt-5-codex", "gpt-5.1-codex", "gpt-5.1-codex-max", "gpt-5.2-codex"],
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "on": "2026-07-23",
+      "models": ["gpt-5.1-codex-mini"],
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "on": "2026-08-10",
+      "models": ["gpt-5.2-chat-latest", "gpt-5.3-chat-latest"],
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "on": "2026-09-28",
+      "models": ["gpt-3.5-turbo-1106"],
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "on": "2026-10-23",
+      "models": ["gpt-3.5-turbo", "gpt-3.5-turbo-0125", "o4-mini", "o4-mini-2025-04-16"],
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "on": "2026-10-23",
+      "models": ["gpt-4", "gpt-4-0613", "gpt-4-1106-preview", "gpt-4-turbo", "gpt-4-turbo-2024-04-09", "gpt-4o-2024-05-13", "o1", "o1-2024-12-17", "o1-pro", "o1-pro-2025-03-19", "o3-mini", "o3-mini-2025-01-31"],
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "on": "2026-10-23",
+      "models": ["gpt-4.1-nano", "gpt-4.1-nano-2025-04-14"],
+      "replacement": "gpt-5.6-luna",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "on": "2026-12-11",
+      "models": ["gpt-5", "gpt-5-2025-08-07", "gpt-5-pro", "gpt-5-pro-2025-10-06", "o3", "o3-2025-04-16", "o3-pro", "o3-pro-2025-06-10"],
+      "replacement": "gpt-6.2-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "on": "2026-12-11",
+      "models": ["gpt-5-mini", "gpt-5-mini-2025-08-07"],
+      "replacement": "gpt-6.1-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "on": "2026-12-11",
+      "models": ["gpt-5-nano", "gpt-5-nano-2025-08-07"],
+      "replacement": "gpt-6-luna",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    }
+  ]
 }

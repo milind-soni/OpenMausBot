@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { heldTail } from "../../server/host/snapshot-tail.ts";
-import { lastLine } from "@/components/sidebar-preview";
+import { groupPreview, lastLine } from "@/components/sidebar-preview";
 import { endedOnFailure, stateForBot } from "@/lib/mascot";
 import { lastNonReceipt } from "@/lib/receipts";
 import { unreadDividerFor } from "@/lib/unread-divider";
 import { SNAPSHOT_TAIL } from "./chat-snapshot";
 import { MESSAGE_PAGE_SIZE } from "./message-history";
 import { visibleMessages } from "./snapshot-navigation";
-import type { Bot, Message } from "./store";
+import type { Bot, Group, Message } from "./store";
 
 type Row = Message & { parentId: string | null };
 type Page = { messages: Row[]; hasMore: boolean; activeLeafId: string | null };
@@ -56,6 +56,17 @@ function reads(page: Page, cursor: string | undefined) {
   };
 }
 
+/** Everything a client reads from a room it holds but does not show: every row, since a room draws no branches. */
+function roomReads(page: Page, cursor: string | undefined) {
+  const room = { id: "r", name: "Room", threadId: "t", memberIds: [], messages: page.messages, activeLeafId: page.activeLeafId, hasMore: page.hasMore } as unknown as Group;
+  return {
+    simplePreview: groupPreview(room, [], [], false),
+    advancedPreview: groupPreview(room, [], [], true),
+    divider: unreadDividerFor("t", page.messages, cursor, page.hasMore)?.messageId ?? null,
+    newest: page.messages.at(-1)?.id,
+  };
+}
+
 describe("a snapshot's tail of a conversation nobody has open", () => {
   const mixes = [{ person: 0.1, tool: 0.5 }, { person: 0.01, tool: 0.7 }, { person: 0, tool: 0.3 }, { person: 0.3, tool: 0 }, { person: 0.02, tool: 0 }];
 
@@ -72,6 +83,7 @@ describe("a snapshot's tail of a conversation nobody has open", () => {
         expect(page.messages.slice(-tail.messages.length)).toEqual(tail.messages);
         expect(tail.messages.length).toBeGreaterThanOrEqual(Math.min(SNAPSHOT_TAIL, thread.rows.length));
         expect(reads(tail, cursor), `seed ${seed}, cursor ${cursor}`).toEqual(reads(page, cursor));
+        expect(roomReads(tail, cursor), `room, seed ${seed}, cursor ${cursor}`).toEqual(roomReads(page, cursor));
         if (tail.messages.length < page.messages.length) {
           tailed++;
           expect(tail.hasMore).toBe(true);

@@ -1,6 +1,6 @@
 // /setup coaching rewrites only this turn's text and adds a prompt block; it grants no authority (the services still check the caller).
 
-const SETUP_COMMAND = /^\/setup(?:\s+|$)([\s\S]*)$/i;
+import { SETUP_COMMAND } from "../shared/turn-command.ts";
 
 export function parseSetupCommand(text: string): { request: string } | null {
   const match = text.trim().match(SETUP_COMMAND);

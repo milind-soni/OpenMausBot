@@ -533,6 +533,9 @@ describe("MCP tool execution", () => {
     expect(result.instances[0]).not.toHaveProperty("cliCandidates");
     expect(result.instances[0]).not.toHaveProperty("install");
     expect(result.instances[0].snapshot).toEqual({ state: "available" });
+    // A refused key or a missing sign-in is said, but not the reason, which can name a path.
+    const refused: any = await handleToolCall("list_available_models", {}, async () => ({ instances: [{ instanceId: "openai", snapshot: { state: "available", authenticated: false, reason: "/secret/path" } }] }));
+    expect(refused.instances[0].snapshot).toEqual({ state: "available", authenticated: false });
   });
 });
 

@@ -19,6 +19,8 @@ let proc = null;
 // New for each sidecar launch and held only by main and the sidecar, so a page served from the control port cannot drive it.
 let controlToken = "";
 let lastError = null;
+/** The sidecar died on its own and none has come up since: the panel says so instead of "off". */
+let crashed = false;
 let advertisedHostedUrl = null;
 let originTarget = null;
 let lifecycleListener = () => {};
@@ -90,10 +92,49 @@ export function rememberCompanionKeepAwake(keepAwake) {
 export async function rememberCompanionRoute(route, on, extra) {
   const next = setRoute(companionSettings(), route, on, extra);
   writeCompanionSettings(next);
-  if (proc && (route === "wifi" || route === "tailscale")) {
-    await control("PUT", "/routes", { ...directRoutesOn(next), tailnetName: next.routes.tailscale.name ?? null }).catch(() => {});
-  }
+  if (proc && (route === "wifi" || route === "tailscale")) await tellRoutes(proc);
   return next;
+}
+
+/** The direct ways in the running sidecar was last told to listen on, and its launch's log. */
+let listening = { wifi: false, tailscale: false };
+let sidecarLog = null;
+let telling = Promise.resolve();
+
+/** Tells a running sidecar which direct ways in to listen on, one call at a time so it keeps the latest choice. One
+ * that can't be told would leave open what the person switched off, so it is ended: that counts as a crash, and the
+ * restart begins with what is set now. */
+function tellRoutes(child) {
+  const tell = async () => {
+    for (let attempt = 0; attempt < 3 && proc === child; attempt++) {
+      const settings = companionSettings();
+      const wanted = directRoutesOn(settings);
+      try {
+        await control("PUT", "/routes", { ...wanted, tailnetName: settings.routes.tailscale.name ?? null }, { timeoutMs: 2_000 });
+        if (proc === child) listening = wanted;
+        return;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+    }
+    const wanted = directRoutesOn(companionSettings());
+    if (proc !== child || !Object.keys(listening).some((route) => listening[route] && !wanted[route])) return;
+    sidecarLog?.("the companion could not be told that a way in is off; ending it");
+    const signal = (send) => {
+      try {
+        send();
+      } catch {
+      }
+    };
+    await new Promise((resolve) => {
+      child.once("exit", resolve);
+      signal(() => child.kill());
+      // The sidecar handles that signal itself, which a stuck one never gets to.
+      setTimeout(() => proc === child && signal(() => process.kill(child.pid, "SIGKILL")), 2_000).unref?.();
+      setTimeout(resolve, 5_000).unref?.();
+    });
+  };
+  return (telling = telling.then(tell, tell));
 }
 
 /** The person saw the update's note about a route kept on. */
@@ -219,7 +260,8 @@ async function start({ resourcesPath, harnessPort, mutationToken, hostedUrl = nu
   childEnvironment.OMB_APP_VERSION = app.getVersion();
   const settings = companionSettings();
   const direct = directRoutesOn(settings);
-  childEnvironment.OMB_COMPANION_ROUTES = Object.keys(direct).filter((route) => direct[route]).join(",");
+  // Never empty: a utility process does not get an empty variable, and an unset one means Same Wi-Fi.
+  childEnvironment.OMB_COMPANION_ROUTES = Object.keys(direct).filter((route) => direct[route]).join(",") || "none";
   if (direct.tailscale && settings.routes.tailscale.name) childEnvironment.OMB_COMPANION_TAILNET_NAME = settings.routes.tailscale.name;
   if (hostedUrl) childEnvironment.OMB_COMPANION_HOSTED_URL = hostedUrl;
   childEnvironment.OMB_COMPANION_INTERNAL_ORIGIN = allocatedOrigin.socketPath;
@@ -271,16 +313,20 @@ async function start({ resourcesPath, harnessPort, mutationToken, hostedUrl = nu
   child.stderr?.on("data", (d) => log?.(`[companion err] ${String(d).trimEnd()}`));
 
   let exited = false;
+  let readyAt = 0;
   child.once("exit", (code) => {
     exited = true;
     if (proc === child) {
       proc = null;
       advertisedHostedUrl = null;
       originTarget = null;
+      const expected = expectedStops.has(child);
+      crashed = !expected;
       lifecycleListener({
         type: "exit",
-        expected: expectedStops.has(child),
+        expected,
         pid: child.pid,
+        uptimeMs: performance.now() - readyAt,
       });
     }
     cleanupOrigin();
@@ -308,9 +354,20 @@ async function start({ resourcesPath, harnessPort, mutationToken, hostedUrl = nu
       }
       const target = { pid: child.pid, socketPath: allocatedOrigin.socketPath };
       if (!(await companionOriginHealth(target))) throw new Error("private origin not ready");
+      if (exited) continue; // it answered and died: a dead process must never count as the running one
       proc = child;
+      crashed = false;
+      readyAt = performance.now();
       advertisedHostedUrl = hostedUrl;
       originTarget = Object.freeze(target);
+      listening = direct;
+      sidecarLog = log;
+      // The person may have switched a way in off while this process came up: it still has what was on at the fork.
+      const latest = e2eHooks.initialMessage();
+      if (latest) postCompanionMessage(latest);
+      const wanted = directRoutesOn(companionSettings());
+      if (wanted.wifi !== direct.wifi || wanted.tailscale !== direct.tailscale) await tellRoutes(child);
+      if (exited) continue;
       return companionState();
     } catch {
       await new Promise((r) => setTimeout(r, 150));
@@ -331,6 +388,7 @@ async function stop() {
   advertisedHostedUrl = null;
   originTarget = null;
   lastError = null;
+  crashed = false;
   if (!child) return companionState();
   expectedStops.add(child);
   try {
@@ -383,6 +441,7 @@ export async function companionState() {
       pairing: null,
     };
     if (lastError) state.error = lastError;
+    else if (crashed && anyRouteOn(rest)) state.error = "the companion stopped unexpectedly — check the log";
     return state;
   }
   try {

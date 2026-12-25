@@ -58,7 +58,7 @@ async function serve(visible = new VisibleSet([], [], { kind: "all" }), authors:
     withRoutineWriter: (_writer, work) => work(), actorKey: () => "person",
     cloudHome: false, cloudTeam: false, cloudOwnerKey: authors ? "p_" + "a".repeat(22) : null, cloudOutsideKey: "outside", cloudNobodyKey: "nobody",
     cloudOwnerSession: () => Boolean(authors), cloudOwnerPerson: () => false, ownerOrAdmin: () => true,
-    cloudRoutineAuthors: authors, phonesRoutineAuthors: null, phonesRoutineEdited: () => {}, moveFrozen: () => false,
+    cloudRoutineAuthors: authors, phonesRoutineAuthors: null, phonesRoutineEdited: () => {}, moveFrozen: () => false, botsWorking: () => false,
     recordOwnerStartedRun: (runId) => { started.push(runId); },
   })];
   const server = createServer(async (req, res) => {

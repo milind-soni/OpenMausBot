@@ -13,7 +13,7 @@ import { buildNotification, type Notification } from "../notify.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { serverLine } from "../server-lines.ts";
 import type { Message, Store } from "../store.ts";
-import { turnWaitedOnPerson } from "../waiting-on-person.ts";
+import { turnRequestSettled, turnWaitsOnPerson, type TurnWaitStore } from "../waiting-on-person.ts";
 import { workspaceDir } from "../workspace.ts";
 
 const TOOL = "lending_lift";
@@ -57,7 +57,7 @@ export function handedInSince(nodes: Iterable<{ id: string; rootId: string; thre
 }
 
 export interface LendingLiftDeps {
-  store: Pick<Store, "appendMessage" | "messagesFor" | "patchMessage" | "activePath" | "bot" | "botByThread" | "groupByThread" | "projectBotForTask" | "setTaskActivity" | "taskByThread">;
+  store: TurnWaitStore & Pick<Store, "appendMessage" | "patchMessage" | "activePath" | "bot" | "botByThread" | "groupByThread">;
   /** The bot's memory review (server/lending-memory.ts): what changed, under the token that accepts exactly that. */
   memory: { info(botId: string): { token: string; changed: string[] }; accept(botId: string, token: string): boolean };
   /** What a changed file now says, for the card; undefined when there's nothing to show. */
@@ -158,7 +158,7 @@ export function createLendingLifts(deps: LendingLiftDeps) {
         card: { title, subtitle: subtitle(threadId, botId, memory, outside, botOpened, checkBack !== undefined), options: [serverLine(language, "server.lendingLift.allow"), serverLine(language, "server.lendingLift.notNow")], requestId, requestType: "permission", tool: TOOL, lendingLift: lift },
       });
       deps.decide({ threadId, requestId, botId, botName: bot?.name, tool: TOOL, summary: title, decision: "card-shown", source: "question" });
-      if (store.projectBotForTask(botId, threadId)?.busy) store.setTaskActivity(botId, threadId, "waiting-on-you");
+      turnWaitsOnPerson(store, botId, threadId, requestId);
       if (bot) deps.notify(buildNotification("approval", bot, threadId, title));
       return "open";
     },
@@ -211,7 +211,7 @@ export function createLendingLifts(deps: LendingLiftDeps) {
       // When they allowed it: work handed in after this shuts it again.
       store.patchMessage(threadId, message.id, { card: { ...card, answered: allowed ? "allow" : "deny", ...(allowed ? { lendingLift: { ...lift, allowedAt: now() } } : {}) } });
       deps.decide({ threadId, requestId, botId, botName: bot?.name, tool: TOOL, summary: card.title, decision: allowed ? "user-approved" : "user-denied", source: "user" });
-      if (turnWaitedOnPerson(store.taskByThread(botId, threadId))) store.setTaskActivity(botId, threadId, "working");
+      turnRequestSettled(store, botId, threadId, requestId);
       if (allowed && store.groupByThread(threadId)) {
         store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(deps.language(threadId), "server.lendingLift.askAgain"), ok: true } });
       } else if (allowed) carryOn(botId, threadId, lift, now());
