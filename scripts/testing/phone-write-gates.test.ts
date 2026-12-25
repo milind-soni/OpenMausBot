@@ -184,7 +184,7 @@ const BOT_FIELDS = [
   "connectorScopes", "computer", "cloudBackend", "visibility", "checkWork", "memoryModel", "cacheKeepWarm", "maxThreads", "mainThreadChoice",
   "name", "title", "description", "soul", "notifications", "modelSelection", "requireAvailableModel", "projects", "playbooks", "assignedSkills",
   "threadId", "connectorTools", "toolsOff", "speakReplies", "voiceNotes", "voiceNoteEveryReply", "liveOverride", "liveVoice", "phoneApps",
-  "browserProfile", "teamFilesEdit", "vpsAlias", "autoStartVps", "outbound", "chiefOfStaff", "reportsTo", "imageModelSelection",
+  "browserProfile", "teamFilesEdit", "vpsAlias", "autoStartVps", "outbound", "chiefOfStaff", "managedSections", "acknowledgePeerScope", "reportsTo", "imageModelSelection",
   "memoryUpkeep", "memoryLearnAboutMe", "departmentId", "archived", "isDefault", "instructions",
   "toString", "constructor", "__proto__", "Computer", "computer ", "",
 ];
