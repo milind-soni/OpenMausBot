@@ -121,6 +121,12 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/bots$/ },
   // Read-only starting points for a new bot: names, descriptions and skill names, never a file.
   { method: "GET", path: /^\/api\/bot-presets$/ },
+  // Settings › Bots on a phone: remove a saved preset (the harness refuses an organization's), read the New bot defaults
+  // (saved through PUT /api/config, which checks them), and the person's own away-email switch on a Team Cloud.
+  { method: "DELETE", path: /^\/api\/bot-presets\/[\w-]+$/ },
+  { method: "GET", path: /^\/api\/bot-defaults$/ },
+  { method: "GET", path: /^\/api\/me\/away-emails$/ },
+  { method: "PUT", path: /^\/api\/me\/away-emails$/ },
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+$/ },
   // The desktop's own delete. A paired phone can remove one bot it can see,
   // including through a public tunnel. The harness still refuses the default bot.

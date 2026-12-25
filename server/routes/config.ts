@@ -164,7 +164,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       const body = await readBody(req);
       const pairedDevice = fromPairedDevice(req, auth);
       if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneSettingsPatch(body)) {
-        return json(res, 403, { error: "From a phone, only API keys, your profile photo, About me, privacy, Hindsight, optional features and the image and video models can be changed. Change other settings on your computer." });
+        return json(res, 403, { error: "From a phone, only API keys and the settings your phone shows can be changed. Change other settings on your computer." });
       }
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);

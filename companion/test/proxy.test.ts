@@ -492,7 +492,7 @@ describe("the sidecar in front of an unmodified harness", () => {
     expect(smuggled.status).toBe(400);
   });
 
-  it("creates a bot through companion pairing without host defaults or settings access", async () => {
+  it("creates a bot through companion pairing, reads the New bot defaults and changes no bot setting it may not", async () => {
     const before = (await device("GET", "/api/bots")).body.bots;
     const created = await device("POST", "/api/bots");
     expect(created.status).toBe(201);
@@ -501,7 +501,8 @@ describe("the sidecar in front of an unmodified harness", () => {
     const after = (await device("GET", "/api/bots")).body.bots;
     expect(after).toHaveLength(before.length + 1);
     expect(after.some((bot: { id: string }) => bot.id === id)).toBe(true);
-    expect((await device("GET", "/api/bot-defaults")).status).toBe(404);
+    expect((await device("GET", "/api/bot-defaults")).status).toBe(200);
+    expect((await device("PUT", "/api/bot-defaults")).status).toBe(404);
     expect((await device("PATCH", `/api/bots/${id}`, { body: { soul: "not permitted" } })).status).toBe(403);
   });
 

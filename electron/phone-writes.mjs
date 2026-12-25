@@ -13,17 +13,29 @@ const any = () => true;
 const oneOf = (...choices) => (value) => choices.includes(value);
 /** A provider and model for an image slot, or null for none: never an address or a key. */
 const imageSlot = (value) => value === null || (isRecord(value) && Object.keys(value).every((field) => field === "provider" || field === "model"));
+// Security: This computer is chosen at the desktop only, so New bot defaults from a phone never start a bot on it.
+const botDefaults = (value) => isRecord(value) && !(isRecord(value.profile) && value.profile.computer === "local");
 
-/** The settings a paired phone may write with `PUT /api/config`, as `section: { field: check }`. One body stays inside
- * one `set`; a field outside its section's list refuses the whole body. */
+/** The settings a paired phone may write with `PUT /api/config`, as `section: { field: check }`, or `section: { value:
+ * check }` for a setting that is one value. One body stays inside one `set`; a field outside its section's list refuses
+ * the whole body. */
 export const PHONE_CONFIG = Object.freeze({
-  profile: { set: "profile", fields: { avatarUrl: text, aboutMe: text } },
+  profile: { set: "profile", fields: { avatarUrl: text, aboutMe: text, name: text, email: text } },
   privacy: { set: "switches", fields: { offTheGrid: bool, usageData: bool, dailyCheckin: bool } },
   features: { set: "switches", fields: { skillBurger: bool, threadTabs: bool, suggestedReplies: bool, skillsLibrary: bool, promotions: bool } },
   // `provider` only as null, which puts Automatic back: a choice reaches only an address the computer already holds.
   imageGen: { set: "media", fields: { primary: imageSlot, fallback: imageSlot, provider: onlyNull, maxPerTurn: any, complexity: any } },
   videoGen: { set: "media", fields: { provider: any, model: any, maxPerTurn: any, dailyUsd: any } },
   hindsight: { set: "hindsight", fields: { enabled: bool } },
+  // Settings › Bots: what every bot follows and starts with, and the workspace's limits.
+  everyBotRules: { set: "workspace", value: text },
+  newBots: { set: "workspace", fields: { effort: any } },
+  newBotDefaults: { set: "workspace", value: botDefaults },
+  rooms: { set: "workspace", fields: { turnTimeoutMinutes: any } },
+  mcp: { set: "workspace", fields: { callTimeoutMinutes: any } },
+  threads: { set: "workspace", fields: { maxConcurrentPerBot: any } },
+  cacheKeepWarm: { set: "workspace", fields: { enabled: bool, windowMinutes: any } },
+  teammateSkills: { set: "workspace", value: oneOf("apply", "ask", "off", null) },
 });
 
 /** The API keys a paired phone may save, by config path. `credential`: the desktop's credential:set name for it.
@@ -112,8 +124,10 @@ export function isPhoneKeyPatch(body) {
 }
 
 function settingsPass(section, value) {
-  if (!Object.hasOwn(PHONE_CONFIG, section) || !isRecord(value)) return false;
-  const { fields } = PHONE_CONFIG[section];
+  if (!Object.hasOwn(PHONE_CONFIG, section)) return false;
+  const { fields, value: check } = PHONE_CONFIG[section];
+  if (check) return check(value);
+  if (!isRecord(value)) return false;
   const entries = Object.entries(value);
   return entries.length > 0 && entries.every(([field, given]) => Object.hasOwn(fields, field) && fields[field](given));
 }
@@ -153,7 +167,7 @@ export function phoneBotPatchViolation(body) {
 export function phoneWriteLists(desktopSave) {
   const refused = desktopSave ? "harness" : "desktop";
   return {
-    configPaths: Object.entries(PHONE_CONFIG).flatMap(([section, { fields }]) => Object.keys(fields).map((field) => `${section}.${field}`)),
+    configPaths: Object.entries(PHONE_CONFIG).flatMap(([section, { fields }]) => fields ? Object.keys(fields).map((field) => `${section}.${field}`) : [section]),
     keyKinds: Object.entries(PHONE_KEYS).filter(([, row]) => row.only !== refused).map(([path]) => path),
     botFields: [...PHONE_BOT_FIELD_NAMES],
   };
