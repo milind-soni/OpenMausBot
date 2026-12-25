@@ -24,7 +24,7 @@ function stripDigests(text: string): string {
     // First-person subjects ("I did this run: I ran five miles") are ordinary prose, not digests.
     // The subject is compared as a whole so names like "I.T." (a bot profile name) stay digests:
     // \b would match inside them (between "I" and ".").
-    if (/^this run did: /.test(digest)) return false;
+    if (digest.startsWith("this run did: ")) return false;
     const subject = /([^:\n]*?) did (?:in an earlier turn|in this turn|this run|in this run|in earlier turns): /.exec(digest)?.[1];
     if (subject === undefined) return true;
     // Only an exact first-person subject is ordinary prose; anything else (names
