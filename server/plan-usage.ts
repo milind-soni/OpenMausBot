@@ -1,16 +1,17 @@
 // Plan usage comes only from each engine's own CLI: Grok through ACP billing, Claude through the Agent SDK's `get_usage`, Codex
 // through `codex app-server`'s `account/rateLimits/read`, OpenCode Go through `opencode api --standalone GET
-// /api/experimental/usage/limits`, Antigravity through `agy usage`. Security: nothing here reads a provider's stored login
-// (a credentials file, the keychain, an auth.json) or sends its token anywhere; OpenCode Go is also read with the key
-// saved in OpenMausBot's own settings.
+// /api/experimental/usage/limits`, Antigravity through `agy usage`, GitHub Copilot through its SDK's `account.getQuota`.
+// Security: nothing here reads a provider's stored login (a credentials file, the keychain, an auth.json) or sends its
+// token anywhere; OpenCode Go is also read with the key saved in OpenMausBot's own settings.
 import { createGrokUsageCache } from "./plan-usage-cache.ts";
 import type { InstanceConfigMap, ProviderInstance } from "./contracts.ts";
 import { chatgptAccountHome, chatgptAccountSignsInByDevice } from "./drivers/codex-account-home.ts";
+import type { AccountReading } from "./drivers/copilot/account.ts";
 import { codexHasCredits } from "./codex-credits.ts";
 import { claudeExtraLabel, claudeModelWindow, claudeScopedWeekly } from "./claude-usage-models.ts";
 import { AntigravityUsageSignedOut, readAntigravityUsage } from "./antigravity-usage.ts";
 
-export type PlanDriver = "claude" | "codex" | "opencode" | "antigravity" | "grok";
+export type PlanDriver = "claude" | "codex" | "opencode" | "antigravity" | "grok" | "copilot";
 
 export interface PlanWindow {
   available: boolean;
@@ -75,7 +76,7 @@ export interface PlanAccount {
   driver: PlanDriver;
   environment: Record<string, string | undefined>;
   configDir?: string;
-  /** Antigravity and Grok only: the account's saved CLI path, resolved as its turns resolve it. */
+  /** The account's saved CLI path, resolved as its turns resolve it; left out for Claude and Codex. */
   cli?: string;
   /** No usage reading: a ChatGPT plan signed in through OpenMausBot has no CLI login of its own, a Claude instance that runs on its own API key has no plan to read, and a Claude instance whose config sets `usageMeter: false` is never asked (a refused turn still fails over). */
   noUsage?: true;
@@ -146,7 +147,7 @@ const FIVE_HOUR_MAX_SECONDS = 8 * 3600;
 const WEEK_MIN_SECONDS = 5 * 86400;
 const WEEK_MAX_SECONDS = 9 * 86400;
 
-const DRIVER_OF: Record<string, PlanDriver> = { claudeAgent: "claude", codex: "codex", opencodeGo: "opencode", antigravityAgent: "antigravity", grokAgent: "grok" };
+const DRIVER_OF: Record<string, PlanDriver> = { claudeAgent: "claude", codex: "codex", opencodeGo: "opencode", antigravityAgent: "antigravity", grokAgent: "grok", copilotAgent: "copilot" };
 
 const PRODUCT_NAME: Record<PlanDriver, string> = {
   claude: "Claude",
@@ -154,6 +155,7 @@ const PRODUCT_NAME: Record<PlanDriver, string> = {
   opencode: "OpenCode",
   antigravity: "Antigravity",
   grok: "Grok",
+  copilot: "GitHub Copilot",
 };
 
 export function planAccountsFromInstances(instances: InstanceConfigMap, env: NodeJS.ProcessEnv = process.env): PlanAccount[] {
@@ -170,7 +172,7 @@ export function planAccountsFromInstances(instances: InstanceConfigMap, env: Nod
       driver,
       environment: { ...entry.environment, ...(ownCodexHome ? { CODEX_HOME: chatgptAccountHome(id) } : {}) },
       ...(configDir ? { configDir } : {}),
-      ...((driver === "antigravity" || driver === "grok" || driver === "opencode") && typeof config?.cli === "string" ? { cli: config.cli } : {}),
+      ...((driver === "antigravity" || driver === "grok" || driver === "opencode" || driver === "copilot") && typeof config?.cli === "string" ? { cli: config.cli } : {}),
       // A browser-signed ChatGPT plan has no Codex login of its own: the shared one's limit would be another account's.
       ...((config?.authMode === "chatgpt-plan" && !ownCodexHome) || (driver === "claude" && (config?.usageMeter === false || config?.requireApiKey === true)) ? { noUsage: true as const } : {}),
     });
@@ -647,7 +649,8 @@ async function fetchProvider(account: PlanAccount, deps: PlanUsageDeps, now: num
     return errorRow(account, couldNotReach(account.driver));
   }
   if (!reading) return errorRow(account, NOT_READ_YET);
-  const row = account.driver === "claude" ? claudeRow(account, reading.body) : account.driver === "codex" ? codexRow(account, reading.body) : openCodeCliRow(account, reading.body);
+  const row = account.driver === "claude" ? claudeRow(account, reading.body) : account.driver === "codex" ? codexRow(account, reading.body)
+    : account.driver === "copilot" ? copilotRow(account, reading.body) : openCodeCliRow(account, reading.body);
   if (signedOut) {
     if (!row?.ok) return errorRow(account, CLAUDE_ACCESS_EXPIRED);
     await deps.signIn!.renewed(account.id, reading.at);
@@ -696,6 +699,14 @@ async function fetchGrok(account: PlanAccount, deps: PlanUsageDeps): Promise<Pla
 function openCodeCliRow(account: PlanAccount, body: unknown): PlanProviderRow | null {
   const windows = parseOpenCodeUsage(body);
   return windows.plan ? okRow(account, windows) : null;
+}
+
+/** Copilot counts by the month; its driver has named each limit already (drivers/copilot/account.ts). */
+function copilotRow(account: PlanAccount, body: unknown): PlanProviderRow | null {
+  const reading = body as Pick<AccountReading, "plan" | "limits"> | null;
+  if (!reading) return null;
+  const extra = reading.limits.map(({ label, usedPercent, resetsAt }) => extraLine(label, openWindow(usedPercent, resetsAt)));
+  return okRow(account, { plan: reading.plan ?? null, fiveHour: closedWindow(), weekly: closedWindow(), extra, models: [] });
 }
 
 /** Antigravity has no usage endpoint of its own to call: its CLI prints the report. */

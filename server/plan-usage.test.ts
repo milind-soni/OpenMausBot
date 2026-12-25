@@ -467,10 +467,10 @@ describe("plan usage fetcher", () => {
     ]);
   });
 
-  it("rereads an OpenCode login after the selected executable changes", async () => {
+  it.each(["opencodeGo", "copilotAgent"])("rereads a %s login after the selected executable changes", async (driver) => {
     const cli = vi.fn(async () => null);
     for (const path of ["first", "first", "second"]) {
-      const accounts = planAccountsFromInstances({ open: { driver: "opencodeGo", config: { cli: path } } });
+      const accounts = planAccountsFromInstances({ engine: { driver, config: { cli: path } } });
       await loadPlanUsage({ accounts, cli, now: NOW, env: {} });
     }
     expect(cli).toHaveBeenCalledTimes(2);
@@ -535,6 +535,22 @@ describe("plan usage fetcher", () => {
     expect((await fetchPlanUsage([account("opencode", { id: "go-none" })], { fetch: fetchImpl, cli: noGo, now: () => NOW, env: {} })).providers).toEqual([]);
     const unsupported = vi.fn<PlanUsageCli>(async () => null);
     expect((await fetchPlanUsage([account("opencode", { id: "go-old" })], { fetch: fetchImpl, cli: unsupported, now: () => NOW, env: {} })).providers).toEqual([]);
+  });
+
+  it("reads a Copilot plan's monthly limits, and leaves out an account with none", async () => {
+    const accounts = planAccountsFromInstances({ githubCopilot: { driver: "copilotAgent" } });
+    const limits = [{ label: "Monthly", usedPercent: 60, resetsAt: "2026-12-01T00:00:00.000Z" }];
+    const cli = vi.fn<PlanUsageCli>(async () => ({ login: "octo", plan: "Copilot Business", limits }));
+    const read = (reply = cli) => fetchPlanUsage(accounts, { fetch: noFetch, cli: reply, now: () => NOW });
+    const report = await read();
+    expect(report.providers).toEqual([{
+      id: "githubCopilot", name: "GitHub Copilot", driver: "copilot", plan: "Copilot Business", ok: true, error: null, models: [],
+      fiveHour: expect.objectContaining({ available: false }), weekly: expect.objectContaining({ available: false }),
+      extra: [{ label: "Monthly", usedPercent: 60, remainingPercent: 40, resetsAt: "2026-12-01T00:00:00.000Z" }],
+    }]);
+    expect(JSON.stringify(report)).not.toContain("octo");
+    clearPlanUsageCache();
+    expect((await read(vi.fn(async () => null))).providers).toEqual([]);
   });
 
   /** A 200 that carries no meter is an unreadable answer, not an empty allowance. */

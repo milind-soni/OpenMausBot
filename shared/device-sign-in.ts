@@ -85,8 +85,8 @@ const RULES: Record<DeviceSignInProvider, {
     label: /^(?:open|code):\s+/i,
   },
   copilot: {
-    // github.com, or a GitHub Enterprise Cloud address with its own sign-in (<name>.ghe.com, picked with GH_HOST).
-    // Copilot CLI 1.0.129 prints "To authenticate, visit <page> and enter code <code>".
+    // github.com, or a GitHub Enterprise Cloud address with its own sign-in (<name>.ghe.com, picked with GH_HOST). The
+    // engine process prints both in the words of `copilot login` (server/drivers/copilot/bridge.ts).
     page: (value) => {
       const url = providerPage(value, /^(github\.com|[a-z0-9-]+\.ghe\.com)$/);
       return url && url.pathname === "/login/device" && !url.search ? url.href : null;

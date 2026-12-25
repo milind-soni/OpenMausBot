@@ -43,6 +43,12 @@ const SELF_UPDATE: Readonly<Record<string, readonly string[]>> = {
   codex: ["update"],
 };
 
+/** An app whose own update command is only for the vendor's program: a copy from a package manager is that manager's.
+ * GitHub Copilot's leaves the program alone when it runs as a newer copy it downloaded for itself (CLI 1.0.129). */
+const PROGRAM_UPDATE: Readonly<Record<string, readonly string[]>> = {
+  copilotAgent: ["--no-auto-update", "update"],
+};
+
 /** The npm package whose `latest` tag follows an app's releases, where its install descriptor is a script instead. */
 const RELEASE_PACKAGE: Readonly<Record<string, string>> = {
   qwenAgent: "@qwen-code/qwen-code",
@@ -64,6 +70,8 @@ export interface CliPlan {
   /** Packages an older release of this app was published as: a copy installed from one updates under that name. */
   formerNpm?: readonly string[];
   selfUpdate?: readonly string[];
+  /** The same, for a copy no package manager installed. */
+  programUpdate?: readonly string[];
   /** The vendor's install command for this platform, offered to copy when nothing else fits. */
   installer?: string;
 }
@@ -85,6 +93,7 @@ export function cliPlans(drivers: readonly AnyProviderDriver[], platform: NodeJS
       driverKind: driver.driverKind, name: NAMES[driver.driverKind] ?? driver.metadata.displayName, cli, npm,
       ...(formerNpm?.length ? { formerNpm } : {}),
       ...(SELF_UPDATE[driver.driverKind] ? { selfUpdate: SELF_UPDATE[driver.driverKind] } : {}),
+      ...(PROGRAM_UPDATE[driver.driverKind] ? { programUpdate: PROGRAM_UPDATE[driver.driverKind] } : {}),
       ...(installer ? { installer } : {}),
     }];
   });
@@ -152,6 +161,10 @@ export function cliInstallOf(plan: CliPlan, found: string, real: string, custom:
   if (/\/\.bun\/install\/global\//.test(path)) return { kind: "manual", command: `bun add -g ${pkg}@latest` };
   if (/\/yarn\/global\//.test(path)) return { kind: "manual", command: `yarn global add ${pkg}@latest` };
   if (plan.selfUpdate) return { kind: "manual", command: `${quoted(found)} ${plan.selfUpdate.join(" ")}` };
+  if (plan.programUpdate && !path.includes("/node_modules/")) {
+    const command = `${custom ? quoted(found) : plan.cli} ${plan.programUpdate.join(" ")}`;
+    return custom ? { kind: "manual", command } : { kind: "self", program: found, args: plan.programUpdate, command };
+  }
   if (new RegExp(`/node_modules/${escape(pkg)}/`).test(path)) return { kind: "manual", command: npmCommand };
   return { kind: "manual", command: plan.installer && !plan.installer.startsWith("npm ") ? plan.installer : npmCommand };
 }
@@ -552,7 +565,7 @@ export function cliUpdatesFor(deps: {
     plans: cliPlans(deps.drivers),
     instances: () => deps.registry.instances().map(({ instanceId, driverKind }) => {
       const snapshot = deps.registry.lastSnapshot(instanceId);
-      return { instanceId, driverKind, cli: deps.registry.cliTarget(instanceId)?.cli ?? null, version: snapshot?.state === "available" ? snapshot.version ?? null : null };
+      return { instanceId, driverKind, cli: deps.registry.cliTarget(instanceId)?.cli ?? null, version: snapshot?.version ?? null };
     }),
     ...(sealedFixture() ? { latest: async () => null } : {}),
     busy: (instanceIds) => busyProviderSelections(deps.busy).find(({ selection }) => instanceIds.includes(selection.instanceId))?.botName ?? null,

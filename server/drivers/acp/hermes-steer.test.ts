@@ -13,7 +13,6 @@ import { publishedMessages } from "../../harness/text-items.testkit.ts";
 import { AntigravityDriver } from "../antigravity.ts";
 import { ClineAgentDriver } from "./cline.ts";
 import { CommandCodeAgentDriver } from "./command-code.ts";
-import { CopilotAgentDriver } from "./copilot.ts";
 import { CustomAcpDriver } from "./custom.ts";
 import { DeepSeekAgentDriver } from "./deepseek.ts";
 import { DroidAgentDriver } from "./droid.ts";
@@ -208,7 +207,7 @@ describe("other ACP engines", () => {
   // Each runs against an agent that offers /steer: an engine whose own support is unproven still never steers.
   it.each([
     GeminiAgentDriver, KimiAgentDriver, DroidAgentDriver, QwenAgentDriver, ClineAgentDriver,
-    CopilotAgentDriver, CommandCodeAgentDriver, KiroAgentDriver, CustomAcpDriver,
+    CommandCodeAgentDriver, KiroAgentDriver, CustomAcpDriver,
   ] as AnyProviderDriver[])("$driverKind does not steer", async (driver) => {
     await start(driver);
     expect(instance!.adapter.capabilities.queueing).toBeUndefined();

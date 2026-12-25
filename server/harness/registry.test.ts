@@ -503,6 +503,31 @@ describe("ProviderRegistry", () => {
     expect(fake.probes).toHaveLength(4);
   });
 
+  it("tells an engine that keeps answers of its own when none of them does any more", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const fake = makeFakeDriver();
+      const registry = new ProviderRegistry([fake.driver]);
+      const created = vi.spyOn(fake.driver, "create"), asked: unknown[] = [];
+      created.mockImplementation(async (input) => {
+        created.mockRestore();
+        const instance = await fake.driver.create(input), { snapshot } = instance;
+        return Object.assign(instance, { snapshot: (options?: { fresh?: boolean }) => { asked.push(options?.fresh); return snapshot(); } });
+      });
+      await registry.load({ a: { driver: "fake" } });
+      await registry.describe();
+      vi.setSystemTime(Date.now() + SNAPSHOT_REUSE_MS);
+      await registry.describe();
+      registry.forgetSnapshots();
+      await registry.describe();
+      vi.setSystemTime(Date.now() + SNAPSHOT_REUSE_MS);
+      await registry.describe();
+      expect(asked).toEqual([false, false, true, false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("answers the engine list from earlier reads, reads again in the background once they are old, and never after forgetSnapshots() or a reload", async () => {
     vi.useFakeTimers();
     try {

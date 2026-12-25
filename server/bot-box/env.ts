@@ -38,7 +38,7 @@ export const BOX_ENV_OMB_NAMES: ReadonlySet<string> = new Set([
   "OMB_GATE_DIRECTORY", "OMB_GATE_SEARCH", "OMB_GATE_RECORD", "OMB_GATE_APPS", "OMB_REMOTE_MCP_SERVER", "OMB_REMOTE_MCP_DIRECTORY", "OMB_REMOTE_MCP_APPS",
   "OMB_CONTROL_URL", "OMB_CONTROL_TOKEN", "OMB_VM_DISCOVERY", "OMB_COMPUTER_JOURNAL", "OMB_CUA_ARGS", "OMB_CUA_COMMAND", "OMB_CUA_PLATFORM", "OMB_HOST_FILES",
   "OMB_PHONE_TOKEN", "OMB_ADB_PATH", "OMB_RESOURCES_PATH", "OMB_CODEX_AUTH_SOCKET", "OMB_CODEX_AUTH_SECRET",
-  "OMB_COPILOT_MCP_CONFIG", "OMB_BROWSER_PROFILE", "OMB_BOX_PROBE", "OMB_EXTRA_PATH", "OMB_TEST_SEALED_PATH",
+  "OMB_BROWSER_PROFILE", "OMB_BOX_PROBE", "OMB_EXTRA_PATH", "OMB_TEST_SEALED_PATH",
 ]);
 /** Families of the same, one variable per server or kind: a harness MCP server's token, a gated or remote server's config,
  * and a saved Skill Burger's inputs, which its shell steps read as OMB_ARG_<NAME> (set per step, never from the server's own environment). */

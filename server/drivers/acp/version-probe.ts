@@ -1,5 +1,6 @@
 // Reading an engine CLI's `--version` probe and comparing dotted versions.
 import { execCliProbe } from "../../cli-probe-cache.ts";
+import { INSTALLED_COPY_ENV } from "../../engine-versions.ts";
 import { inconclusiveMark } from "../../harness/probe-hold.ts";
 import type { AcpConfig, AcpSupport } from "./core.ts";
 import type { EngineCliReason } from "../../../shared/engine-cli-reason.ts";
@@ -14,7 +15,7 @@ export function probeAcpVersion(
   const label = versionCommand === undefined ? `\`${cli}\`` : "The executable in `config.versionCommand`";
   const checkOverride = "Check the configured version command in a terminal on the server, then try again.";
   return new Promise((resolve) => {
-    execCliProbe(versionCommand ?? cli, versionCommand === undefined ? ["--version"] : [], { timeout: 8000, env }, (err, stdout, stderr) => {
+    execCliProbe(versionCommand ?? cli, versionCommand === undefined ? ["--version"] : [], { timeout: 8000, env: { ...env, ...INSTALLED_COPY_ENV } }, (err, stdout, stderr) => {
       if (err) {
         const failure = err as NodeJS.ErrnoException & { killed?: boolean };
         const reason = failure.code === "ENOENT"

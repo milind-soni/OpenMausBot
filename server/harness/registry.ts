@@ -291,11 +291,13 @@ export class ProviderRegistry {
    */
   private shareSnapshot(instance: ProviderInstance): void {
     const read = instance.snapshot.bind(instance);
-    let held: SharedRead | undefined;
+    let held: SharedRead | undefined, readFor = this.snapshotGeneration;
     instance.snapshot = () => {
       if (held && held.generation === this.snapshotGeneration
         && (held.settledAt === undefined || Date.now() - held.settledAt < SNAPSHOT_REUSE_MS)) return held.read;
-      const current: SharedRead = { generation: this.snapshotGeneration, read: this.probeSlot(instance.instanceId, () => withinDeadline(read)) };
+      const generation = this.snapshotGeneration, fresh = readFor !== generation;
+      readFor = generation;
+      const current: SharedRead = { generation, read: this.probeSlot(instance.instanceId, () => withinDeadline(() => read({ fresh }))) };
       held = current;
       current.read.then(() => { current.settledAt = Date.now(); }, () => { if (held === current) held = undefined; });
       return current.read;

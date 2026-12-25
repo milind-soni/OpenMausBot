@@ -23,6 +23,8 @@ export function canonicalPath(path: string): string {
 }
 
 type Env = Record<string, string | undefined>;
+/** Worked out as the command runs, where they depend on what is installed then. */
+type CommandArgs = readonly string[] | ((env: Env) => readonly string[]);
 
 /** `other` is a sign-in by another method, never replaced from here. */
 export type DeviceSignInState = "signed-in" | "signed-out" | "other" | "unknown";
@@ -34,7 +36,9 @@ export interface DeviceSignIn {
   /** Where the CLI keeps its sign-in: `$homeEnv`, else `~/homeDir`; one sign-in per home at a time. */
   homeEnv: string;
   homeDir: string;
-  loginArgs: readonly string[];
+  /** The program its commands run, when that is not the engine's own CLI. */
+  cli?: string;
+  loginArgs: CommandArgs;
   /** Set for every command of this sign-in, such as a CLI's switch that keeps it from opening a browser on the server. */
   env?: Readonly<Record<string, string>>;
   install: string;
@@ -42,18 +46,18 @@ export interface DeviceSignIn {
   failure(output: string): string;
   /** The same as a fixed code (shared/sign-in-outcome.ts); unset: `exited`. */
   failureReason?(output: string): SignInOutcome;
-  /** Runs before the login command, for a CLI that needs a setting first; a failure is the sentence it throws. */
-  prepare?(env: Env): void;
   /** Checked before a sign-in, so a working one is never replaced, and after it to confirm. */
   status?: { args: readonly string[]; read(code: number | null, output: string): DeviceSignInState };
   /** Without a status command: whether the sign-in a turn uses is now there. */
   signedIn?(env: Env, cli: string): boolean | Promise<boolean>;
   /** The sign-out probe when a plain boolean is not enough: a credential folder that cannot be read is `unknown`,
    * and sign-out refuses instead of reporting a removal that never happened. */
-  signInState?(env: Env): DeviceSignInState;
-  logoutArgs?: readonly string[];
+  signInState?(env: Env): DeviceSignInState | Promise<DeviceSignInState>;
+  logoutArgs?: CommandArgs;
   /** Sign-out without a CLI command: remove the stored credential files the CLI reads. */
   removeCredentials?(env: Env): void | Promise<void>;
+  /** How long its commands may take to answer; unset: 30 seconds. */
+  startupTimeoutMs?: number;
 }
 
 /** The instance surface an ACP driver exposes for its device sign-in: start/get/cancel, plus `signOut` when the spec
@@ -100,10 +104,12 @@ export class DeviceAuthController {
   private disposed = false;
   private readonly spec: DeviceSignIn;
   private readonly options: DeviceAuthOptions;
+  private readonly startupTimeoutMs: number;
 
   constructor(spec: DeviceSignIn, options: DeviceAuthOptions) {
     this.spec = spec;
     this.options = options;
+    this.startupTimeoutMs = options.startupTimeoutMs ?? spec.startupTimeoutMs ?? 30_000;
   }
 
   private home(env: Env, action: "signing in" | "signing out"): { home: string; homeKey: string } {
@@ -138,23 +144,19 @@ export class DeviceAuthController {
           expiresAt: new Date(Date.now() + (this.options.lifetimeMs ?? 15 * 60_000)).toISOString(),
         },
         child: null, ready: false, resolve: resolveStart, reject, homeKey,
-        startupTimer: setTimeout(() => this.finish(flow, "failed", `${product} did not provide a sign-in code in time. Check the server connection and update ${product}, then try again.`, "timed_out"), this.options.startupTimeoutMs ?? 30_000),
+        startupTimer: setTimeout(() => this.finish(flow, "failed", `${product} did not provide a sign-in code in time. Check the server connection and update ${product}, then try again.`, "timed_out"), this.startupTimeoutMs),
         expiryTimer: setTimeout(() => this.finish(flow, "expired", `The ${account} sign-in code expired. Start sign-in again.`, "expired"), this.options.lifetimeMs ?? 15 * 60_000),
       };
       flow.startupTimer.unref();
       flow.expiryTimer.unref();
       this.flow = flow;
       const login = () => {
-        try { this.spec.prepare?.(env); } catch (error) {
-          this.finish(flow, "failed", (error as Error).message, "failed");
-          return;
-        }
-        this.run(flow, [...this.spec.loginArgs], env, home, (loginCode, loginOutput) => {
+        this.run(flow, this.spec.loginArgs, env, home, (loginCode, loginOutput) => {
           if (loginCode !== 0 || !flow.ready) {
             this.finish(flow, "failed", this.spec.failure(loginOutput), this.spec.failureReason?.(loginOutput) ?? "exited");
             return;
           }
-          flow.startupTimer = setTimeout(() => this.finish(flow, "failed", `${product} finished sign-in but could not confirm the account. Refresh Settings and try again.`, "timed_out"), this.options.startupTimeoutMs ?? 30_000);
+          flow.startupTimer = setTimeout(() => this.finish(flow, "failed", `${product} finished sign-in but could not confirm the account. Refresh Settings and try again.`, "timed_out"), this.startupTimeoutMs);
           flow.startupTimer.unref();
           this.confirm(flow, env, home, (signedIn) => this.finish(flow, signedIn ? "succeeded" : "failed",
             `${product} finished sign-in but did not confirm a ${account} account. Refresh Settings and try again.`, signedIn ? undefined : "failed"));
@@ -162,7 +164,7 @@ export class DeviceAuthController {
       };
       // Never overwrite a working login; one the provider refused is not working, whatever status says.
       if (!status) { login(); return; }
-      this.run(flow, [...status.args], env, home, (code, output) => {
+      this.run(flow, status.args, env, home, (code, output) => {
         const state = status.read(code, output);
         if (state === "signed-in" && !this.options.signInRejected?.()) this.finish(flow, "succeeded");
         else if (state === "signed-in" || state === "signed-out") login();
@@ -224,7 +226,7 @@ export class DeviceAuthController {
       const held = async (): Promise<DeviceSignInState> => {
         if (signInState) return signInState(env);
         if (!status) return await signedIn!(env, this.options.cli) ? "signed-in" : "signed-out";
-        const probe = await this.exec([...status.args], env, home);
+        const probe = await this.exec(status.args, env, home);
         return status.read(probe.code, probe.output);
       };
       const state = await held();
@@ -233,7 +235,7 @@ export class DeviceAuthController {
         throw new Error(`${product} did not confirm a ${account} sign-in. Other authentication methods will not be removed; ask the server administrator to check the account.`);
       }
       if (logoutArgs) {
-        const logout = await this.exec([...logoutArgs], env, home);
+        const logout = await this.exec(logoutArgs, env, home);
         if (logout.code !== 0) throw new Error(`${product} could not remove the sign-in on this server. Check the server's ${product} installation and try again.`);
       } else {
         try {
@@ -257,7 +259,7 @@ export class DeviceAuthController {
   private confirm(flow: Flow, env: Env, home: string, done: (signedIn: boolean) => void): void {
     const status = this.spec.status;
     if (status) {
-      this.run(flow, [...status.args], env, home, (code, output) => done(status.read(code, output) === "signed-in"));
+      this.run(flow, status.args, env, home, (code, output) => done(status.read(code, output) === "signed-in"));
       return;
     }
     void (async () => await this.spec.signedIn?.(env, this.options.cli) === true)().catch(() => false).then(done);
@@ -270,8 +272,13 @@ export class DeviceAuthController {
       : `${product} could not start on this server. Check the configured CLI path and its executable permissions.`;
   }
 
+  private spawn(args: CommandArgs, env: Env, cwd: string) {
+    return spawnCli(this.spec.cli ?? this.options.cli, [...typeof args === "function" ? args(env) : args],
+      { env: { ...env, NO_COLOR: "1", ...this.spec.env }, cwd, stdio: ["pipe", "pipe", "pipe"] });
+  }
+
   /** Callers see an exit code and a status-line match, never the output. */
-  private exec(args: string[], env: Env, cwd: string): Promise<{ code: number | null; output: string }> {
+  private exec(args: CommandArgs, env: Env, cwd: string): Promise<{ code: number | null; output: string }> {
     const { product } = this.spec;
     return new Promise((resolveExec, rejectExec) => {
       if (this.disposed) {
@@ -280,7 +287,7 @@ export class DeviceAuthController {
       }
       let child: ReturnType<typeof spawnCli>;
       try {
-        child = spawnCli(this.options.cli, args, { env: { ...env, NO_COLOR: "1", ...this.spec.env }, cwd, stdio: ["pipe", "pipe", "pipe"] });
+        child = this.spawn(args, env, cwd);
       } catch {
         rejectExec(new Error(`${product} could not start on this server. Install or update the configured ${product} CLI, then try again.`));
         return;
@@ -298,7 +305,7 @@ export class DeviceAuthController {
         void this.stopChild(child).catch(() => false).then((stopped) => {
           if (!stopped) rejectExec(new Error(`${product} could not be stopped on this server. Ask the server administrator to stop the account command before trying again.`));
         });
-      }, this.options.startupTimeoutMs ?? 30_000);
+      }, this.startupTimeoutMs);
       timer.unref();
       child.once("error", (error: NodeJS.ErrnoException) => {
         clearTimeout(timer);
@@ -312,15 +319,16 @@ export class DeviceAuthController {
     });
   }
 
-  private run(flow: Flow, args: string[], env: Env, cwd: string,
+  private run(flow: Flow, args: CommandArgs, env: Env, cwd: string,
     done: (code: number | null, output: string) => void, parsePrompt = false): void {
     const { product, provider } = this.spec;
     if (flow.status.phase !== "waiting") return;
     let child: ReturnType<typeof spawnCli>;
     try {
-      child = spawnCli(this.options.cli, args, { env: { ...env, NO_COLOR: "1", ...this.spec.env }, cwd, stdio: ["pipe", "pipe", "pipe"] });
-    } catch {
-      this.finish(flow, "failed", `${product} could not start on this server. Install or update the configured ${product} CLI, then try again.`, "failed");
+      child = this.spawn(args, env, cwd);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") this.finish(flow, "failed", this.startFailure(error as Error), "not_installed");
+      else this.finish(flow, "failed", `${product} could not start on this server. Install or update the configured ${product} CLI, then try again.`, "failed");
       return;
     }
     flow.child = child;

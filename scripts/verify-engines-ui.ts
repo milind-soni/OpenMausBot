@@ -34,7 +34,7 @@ const instances: InstanceInfo[] = [
   ["omp", "ompAgent", "OMP", false, ""],
   ["mistralVibe", "mistralVibeAgent", "Mistral (Vibe)", false, ""],
   ["deepseek", "deepseekAgent", "DeepSeek Harness", false, ""],
-  ["githubCopilot", "copilotAgent", "GitHub Copilot", true, "1.0.103"],
+  ["githubCopilot", "copilotAgent", "GitHub Copilot", true, "1.0.120"],
   ["commandCode", "commandCodeAgent", "Command Code", true, "1.88.4"],
   ["minimaxCode", "minimaxCodeAgent", "MiniMax Code", true, "0.8.2"],
   ["qoderCli", "qoderAgent", "Qoder", true, "1.1.107"],
@@ -59,7 +59,7 @@ instances[3].snapshot.update = { title: "OpenCode update available", message: "A
 instances.push({ ...instances[0], instanceId: "claude-local", displayName: "Claude · Local", access: "custom", claudeAccount: undefined, snapshot: { state: "available", authenticated: false } });
 const sampleCliUpdates: CliUpdateRow[] = [
   { key: "claudeAgent-preview", driverKind: "claudeAgent", name: "Claude Code", instanceIds: ["claude"], current: "2.1.8", latest: "2.1.9", state: "available", command: "claude update" },
-  { key: "copilotAgent-preview", driverKind: "copilotAgent", name: "GitHub Copilot CLI", instanceIds: ["githubCopilot"], current: "1.0.103", latest: "1.0.106", state: "available", command: "bun add -g @github/copilot@latest", manual: true },
+  { key: "copilotAgent-preview", driverKind: "copilotAgent", name: "GitHub Copilot CLI", instanceIds: ["githubCopilot"], current: "1.0.120", latest: "1.0.129", state: "available", command: "bun add -g @github/copilot@latest", manual: true },
 ];
 const chatgptPlan: InstanceInfo = {
   instanceId: "chatgpt", driverKind: "codex", displayName: "ChatGPT plan", cliDefault: "codex", access: "subscription",
