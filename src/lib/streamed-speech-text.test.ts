@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { toUtterances, VOICE_FIRST_BLOCK_MAX_CHARS } from "../../server/tts/speech-text.ts";
+import { stripLeakedSystemHarnessMessages } from "../../shared/system-message-guard";
 import { settledBlocks, settledStreamText } from "./streamed-speech-text";
 
 const split = (text: string) => toUtterances(text, { firstBlockMaxChars: VOICE_FIRST_BLOCK_MAX_CHARS });
@@ -34,7 +35,7 @@ function random(seed: number) {
 
 /** The first block closed on the way that the whole reply would not have said there, if any. */
 function firstWrong(text: string): { after: string; said: string | undefined; whole: string | undefined } | null {
-  const whole = split(text);
+  const whole = split(stripLeakedSystemHarnessMessages(text));
   for (let length = 1; length < text.length; length += 1) {
     const written = text.slice(0, length);
     const closed = settledBlocks(split(settledStreamText(written)));

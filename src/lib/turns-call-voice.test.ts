@@ -97,6 +97,43 @@ describe("TurnsCallVoice", () => {
     expect(voice.writing).toBe(false);
   });
 
+  it("goes on past a message the engine never finished, and says nothing of what it leaked", async () => {
+    const { voice, said } = call();
+    const leak = "<SYSTEM_MESSAGE>Task 4 is done. Read it before you answer. Then go on.</SYSTEM_MESSAGE>";
+    for (let length = 1; length <= leak.length; length += 1) voice.streamed([item("leak", leak.slice(0, length))]);
+    voice.streamed([item("after-leak", "It is all done now. And here is what comes next.")]);
+    voice.message({ id: "m", itemId: "after-leak", turnId: "t1", text: "It is all done now. And here is what comes next." });
+    await settle();
+    expect(said).toEqual(["It is all done now.", "And here is what comes next."]);
+    expect(voice.speaking || voice.writing).toBe(false);
+  });
+
+  it.each([
+    ["its stream was lost", [[]]],
+    ["it was saved and the page has not drawn it yet", [[item("late", "It is all done now. And here is what comes next.", { savedAs: "m" })]]],
+  ])("waits for a message although the next one has begun, when %s", async (_, between) => {
+    const { voice, said } = call();
+    const key = `late-${between[0]!.length}`;
+    voice.streamed([item(key, "It is all done now. And here is what comes")]);
+    await settle();
+    for (const items of between) voice.streamed(items.map((one) => ({ ...one, itemId: key })));
+    voice.streamed([item(`${key}-next`, "This is the next one. It goes on for a while.")]);
+    await settle();
+    expect(said).toEqual(["It is all done now."]);
+    voice.message({ id: "m", itemId: key, turnId: "t1", text: "It is all done now. And here is what comes next." });
+    await settle();
+    expect(said).toEqual(["It is all done now.", "And here is what comes next.", "This is the next one."]);
+  });
+
+  it("asks nothing again when it is told the same text twice", async () => {
+    const { voice, asked } = call();
+    for (let time = 0; time < 5; time += 1) {
+      voice.streamed([item("same", "It is all done now. And here is")]);
+      await settle();
+    }
+    expect(asked).toHaveLength(1);
+  });
+
   it("says a message from a server that names no items, once", async () => {
     const { voice, said } = call();
     voice.streamed([{ ...item("", "It is all done now. And here is more."), itemId: undefined }]);

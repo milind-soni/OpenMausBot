@@ -1,5 +1,6 @@
 // What may be said of a reply that is still being written.
 import { redactSecretsInText } from "../../shared/redact";
+import { stripLeakedSystemHarnessMessages } from "../../shared/system-message-guard";
 
 export function speakableStreamText(buffer: string): string {
   const redacted = redactSecretsInText(buffer);
@@ -18,9 +19,9 @@ const OPEN_MARK = /(?<![\w\\*_~`])([*_]{1,3}|~~|`+)(?=\S)(?:(?!\1|\n\n)[^])*$/;
 const LAST_MARK = /[*_~`]+$/;
 
 /** The same, without the end of the text whose sound its next characters can still change: markdown that is not
- * finished yet. */
+ * finished yet, and the harness's own messages an engine leaks into a reply. */
 export function settledStreamText(buffer: string): string {
-  return speakableStreamText(buffer).replace(OPEN_TABLE_ROW, "").replace(OPEN_LINK, "").replace(LAST_MARK, "").replace(OPEN_MARK, "");
+  return speakableStreamText(stripLeakedSystemHarnessMessages(buffer)).replace(OPEN_TABLE_ROW, "").replace(OPEN_LINK, "").replace(LAST_MARK, "").replace(OPEN_MARK, "");
 }
 
 /** The splitter joins a shorter sentence to the one before it. */

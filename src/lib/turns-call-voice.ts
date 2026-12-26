@@ -2,6 +2,7 @@
 // their turn behind it, so nothing it says cuts off anything else it says.
 import type { SpeechStream } from "@/lib/tts";
 import type { LiveReplyItem } from "@/state/live-reply";
+import { stripLeakedSystemHarnessMessages } from "../../shared/system-message-guard";
 import { settledBlocks, settledStreamText } from "./streamed-speech-text";
 
 /** The Speaker surface this voice drives. */
@@ -27,6 +28,8 @@ interface Part {
   text: string;
   /** No more text comes after `text`. */
   final: boolean;
+  /** Its saved message is coming, or may be: it was saved, or its stream was lost. */
+  awaited: boolean;
   /** The blocks of the final text are known. */
   split: boolean;
   splitting: boolean;
@@ -96,10 +99,18 @@ export class TurnsCallVoice {
   /** The replies as they stream. One saved as a message is left to `message`. */
   streamed(items: readonly LiveReplyItem[]): void {
     if (!this.onCall()) return;
+    const writing = items.some((item) => item.savedAs === undefined);
+    for (const part of this.parts) {
+      if (part.final || part.awaited) continue;
+      const item = items.find((one) => one.itemId === part.key);
+      // The bot went on to its next message without finishing this one, so it is never saved.
+      if (!item && writing) this.drop(part);
+      else part.awaited = item?.savedAs !== undefined || !item;
+    }
     for (const item of items) {
       if (item.itemId === undefined || item.savedAs !== undefined || heard.has(item.itemId)) continue;
       const part = this.replyOf(item.itemId, item.turnId);
-      if (part.final || !mayCloseBlock(part.text, item.text)) continue;
+      if (part.final || part.text === item.text || !mayCloseBlock(part.text, item.text)) continue;
       part.text = item.text;
       this.split(part);
     }
@@ -113,7 +124,7 @@ export class TurnsCallVoice {
     const part = this.replyOf(key, message.turnId);
     if (part.final) return;
     part.final = true;
-    part.text = message.text;
+    part.text = stripLeakedSystemHarnessMessages(message.text);
     this.split(part);
     this.tell();
   }
@@ -165,7 +176,7 @@ export class TurnsCallVoice {
   }
 
   private add(kind: Kind, more: { key?: string; turnId?: string }): Part {
-    const part: Part = { kind, ...more, text: "", final: false, split: false, splitting: false, closed: [], blocks: [], failure: null, controller: new AbortController() };
+    const part: Part = { kind, ...more, text: "", final: false, awaited: false, split: false, splitting: false, closed: [], blocks: [], failure: null, controller: new AbortController() };
     this.parts.push(part);
     return part;
   }
