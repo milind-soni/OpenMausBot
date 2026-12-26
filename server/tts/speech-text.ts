@@ -89,7 +89,8 @@ function shortenPaths(text: string, limit = Infinity): string {
 function linkEnd(text: string, start: number): number | undefined {
   let depth = 1;
   let literalEnd = "";
-  for (let at = start; at < text.length; at++) {
+  const stop = Math.min(text.length, start + 2_000);
+  for (let at = start; at < stop; at++) {
     const char = text.charAt(at);
     if (char === "\\") {
       at++;
@@ -99,6 +100,9 @@ function linkEnd(text: string, start: number): number | undefined {
       literalEnd = ">";
     } else if (at > start && depth === 1 && (char === '"' || char === "'") && /\s/.test(text.charAt(at - 1))) {
       literalEnd = char;
+    } else if (/\s/.test(char)) {
+      // Only a title may follow the address: anything else means the link was never closed.
+      if (!/[\s"'()]/.test(text.charAt(at + 1))) return undefined;
     } else if (char === "(") {
       depth++;
     } else if (char === ")") {
@@ -114,8 +118,8 @@ function speakLinks(text: string, kind: "image" | "link"): string {
   let cursor = 0;
   for (let match; (match = labels.exec(text));) {
     if (!match[2]) continue;
-    const end = linkEnd(text, labels.lastIndex);
-    if (end === undefined) break;
+    const end = linkEnd(text, labels.lastIndex) ?? text.indexOf(")", labels.lastIndex) + 1;
+    if (!end) break;
     result += text.slice(cursor, match.index);
     const label = match[1]!;
     if (kind === "image") {
