@@ -4,7 +4,7 @@
 // other room, and whose each conversation of the bot and its rooms is. A difference in the latter, a reading that
 // failed, or one used outside the write's own synchronous call ends every member's stream. The readings only pick which
 // streams end: what anyone may read is never taken from them.
-import { memberBot, type StreamSeen, type Viewer, type VisibleSet } from "../bot-visibility.ts";
+import { memberBot, readingEachListOnce, type StreamSeen, type Viewer, type VisibleSet } from "../bot-visibility.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
 
 export interface MemberStream {
@@ -86,12 +86,12 @@ export function createSharingChange<Stream extends MemberStream>(deps: SharingCh
 
   /** Called right before the write; what it returns is called right after, in the same synchronous call. */
   return function sharingChange(botId: string): () => void {
-    let before = attempt(() => read(botId));
+    let before = attempt(() => readingEachListOnce(() => read(botId)));
     queueMicrotask(() => { before = null; });
     return () => {
       const was = before;
       before = null;
-      deps.audienceChanged((was && attempt(() => unchanged(was, read(botId)))) ?? undefined);
+      deps.audienceChanged((was && attempt(() => unchanged(was, readingEachListOnce(() => read(botId))))) ?? undefined);
     };
   };
 }

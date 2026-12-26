@@ -433,6 +433,9 @@ describe("a team bot shared with a level per person", () => {
     const conversation = started.body.task.threadId as string;
     const between = await as("cara", "POST", `/api/bots/${payroll.id}/tasks/${conversation}/share`, { with: { email: DAN.email } });
     expect(between.status, JSON.stringify(between.body)).toBe(200);
+    const desk = await as("ada", "POST", "/api/groups", { memberIds: [payroll.id, mirror.id], name: "Pay desk 2", setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
+    expect(desk.status, JSON.stringify(desk.body)).toBe(201);
+    const deskThread = desk.body.group.threadId as string;
     const reads = async (who: string, threadId: string) => (await as(who, "GET", `/api/threads/${threadId}/messages`)).status;
 
     const windows = [["ada", "ada"], ["bob", "bob"], ["bob's phone", "bob"], ["cara", "cara"], ["dan", "dan"], ["eve", "eve"]] as const;
@@ -450,10 +453,10 @@ describe("a team bot shared with a level per person", () => {
       return windows.map(([name]) => name).filter((name) => open.get(name)!.ended());
     };
     try {
-      expect(await reads("bob", roomThread)).toBe(200);
+      expect(await reads("bob", deskThread)).toBe(200);
       expect(await ended(people({ [CARA.email]: "chat", [DAN.email]: "chat" })), "Bob loses it and its room").toEqual(["bob", "bob's phone"]);
       expect(await botOf("bob", payroll.id)).toBeUndefined();
-      expect(await reads("bob", roomThread)).toBe(404);
+      expect(await reads("bob", deskThread)).toBe(404);
 
       expect(await ended(people({ [BOB.email]: "view", [CARA.email]: "chat", [DAN.email]: "chat" })), "Bob gains it").toEqual(["bob", "bob's phone"]);
       expect(await botOf("bob", payroll.id)).toMatchObject({ yourAccess: "view" });
