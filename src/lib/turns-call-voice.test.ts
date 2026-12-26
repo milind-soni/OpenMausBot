@@ -112,6 +112,24 @@ describe("TurnsCallVoice", () => {
     expect(said).toEqual(split(reply));
   });
 
+  it("ignores what the splitter answers after a lost reply ended, so its late message repeats nothing", async () => {
+    let answer = () => {};
+    let held = false;
+    const { voice, said } = call(async (text) => { if (held) await new Promise<void>((resolve) => { answer = resolve; }); return split(text); });
+    const reply = "It is all done now. And here is what comes next. This is the last of it, for now.";
+    voice.streamed([item("lost-split", reply.slice(0, 40))]);
+    await settle();
+    held = true;
+    voice.streamed([item("lost-split", reply.slice(0, 75))]);
+    voice.streamed([], true);
+    voice.turnOver();
+    held = false;
+    answer();
+    voice.message({ id: "m", itemId: "lost-split", turnId: "t1", text: reply });
+    await settle();
+    expect(said).toEqual(split(reply));
+  });
+
   it("goes on past a message the engine never finished, and says nothing of what it leaked", async () => {
     const { voice, said } = call();
     const leak = "<SYSTEM_MESSAGE>Task 4 is done. Read it before you answer. Then go on.</SYSTEM_MESSAGE>";

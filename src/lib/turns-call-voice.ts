@@ -218,7 +218,7 @@ export class TurnsCallVoice {
   }
 
   private close(part: Part, closed: string[], final: boolean): void {
-    if (!this.parts.includes(part)) return;
+    if (!this.parts.includes(part) || (part.split && !final)) return;
     let same = 0;
     while (same < closed.length && closed[same] === part.closed[same]) same += 1;
     if (!final && same < part.closed.length) return;
