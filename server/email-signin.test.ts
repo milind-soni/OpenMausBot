@@ -81,8 +81,8 @@ async function signIn(email: string): Promise<string> {
   return cookieOf(reply);
 }
 
-async function openEvents(cookie: string) {
-  const stream = await openSse(`http://127.0.0.1:${PORT}/api/events`, {
+async function openEvents(cookie: string, query = "") {
+  const stream = await openSse(`http://127.0.0.1:${PORT}/api/events${query}`, {
     "x-forwarded-for": "203.0.113.7", "x-forwarded-proto": "https", cookie,
   });
   await stream.until((frame) => frame.kind === "hello");
@@ -258,6 +258,52 @@ describe("sign in with your email on a hosted server", () => {
       })).status).toBe(200);
       expect((await call("/api/auth/session", { headers: { cookie: member } })).body.scopes).toEqual(["client"]);
     } finally { for (const stream of streams) stream.close(); }
+  });
+
+  it("sends an admin's app only the conversation that changed, and nothing more of an admins' bot once the role is gone", async () => {
+    const APP = "?window=1&screens=off&frames=thread&changes=any&runs=active&replay=merged";
+    const owner = await signIn("her@example.test"), email = "anyone@agentada.test";
+    const asOwner = async (method: string, path: string, body: object) => {
+      const answer = await call(path, { method, body, headers: { cookie: owner } });
+      expect(answer.status, `${method} ${path}: ${JSON.stringify(answer.body)}`).toBeLessThan(300);
+      return answer.body;
+    };
+    const lists = (admins: string[], members: string[]) => asOwner("PUT", "/api/config", { signIn: { admins: ["her@example.test", ...admins], members: ["staff@example.test", ...members] } });
+    const board = (await asOwner("POST", "/api/bots", { name: "Board notes", visibility: "admins" })).bot.id as string;
+    const desk = (await asOwner("POST", "/api/bots", { name: "Front desk", visibility: "everyone" })).bot.id as string;
+    const opened = async (bot: string) => (await asOwner("POST", `/api/bots/${bot}/tasks`, { title: "Opened", select: false })).task.threadId as string;
+    const [secret, open] = [await opened(board), await opened(desk)];
+    const renamed = (bot: string, thread: string, title: string) => asOwner("PATCH", `/api/bots/${bot}/tasks/${thread}`, { title });
+    const told = (stream: Awaited<ReturnType<typeof openEvents>>, title: string) => stream.until((frame) => frame.kind === "bot" && frame.bot.tasks.some((task: { title: string }) => task.title === title));
+
+    const admin = await openEvents(await signIn(email), APP);
+    let member: typeof admin | undefined;
+    try {
+      const { cursor } = admin.frames.find((frame) => frame.kind === "hello");
+      await renamed(board, secret, "While an admin");
+      const frame = await told(admin, "While an admin");
+      expect([frame.tasksPartial, frame.bot.id, frame.bot.tasks.map((task: { threadId: string }) => task.threadId)]).toEqual([true, board, [secret]]);
+
+      await lists([], ["@agentada.test"]);
+      await renamed(board, secret, "After the role");
+      await expect.poll(() => admin.closed).toBe(true);
+      expect(JSON.stringify(admin.frames)).not.toContain("After the role");
+
+      // Back as a member, from where the admin's app was: the whole of what a member may see, and of the rest nothing.
+      const cookie = await signIn(email);
+      member = await openEvents(cookie, `${APP}&since=${cursor}`);
+      await renamed(board, secret, "While a member");
+      await renamed(desk, open, "For everyone");
+      const whole = await told(member, "For everyone");
+      expect([whole.tasksPartial, whole.bot.id, whole.bot.tasks.length]).toEqual([undefined, desk, 2]);
+      const listed = (await call("/api/bots", { headers: { cookie } })).body;
+      expect(listed.bots.map((bot: { id: string }) => bot.id)).toContain(desk);
+      for (const word of [board, secret, "Board notes", "While an admin", "After the role", "While a member"]) expect(JSON.stringify([listed, member.frames]), word).not.toContain(word);
+    } finally {
+      admin.close();
+      member?.close();
+      await lists(["@agentada.test"], []);
+    }
   });
 
   it("ends an idle email stream after an external allow-list removal and never revives the old cookie", async () => {

@@ -11,7 +11,7 @@ export { SNAPSHOT_TAIL } from "./first-snapshot";
 
 type ThreadPage = { messages: Message[]; hasMore?: boolean; activeLeafId?: string | null };
 type Hydrate = Extract<Action, { type: "hydrate" }>;
-export type ChatSnapshot = { home?: string; bots: Bot[]; groups?: Group[]; sections?: string[]; departmentMeta?: DepartmentMetaSnapshot; computerControl?: Hydrate["computerControl"]; botQueuedMessages?: Hydrate["botQueuedMessages"] };
+export type ChatSnapshot = { cursor?: string; home?: string; bots: Bot[]; groups?: Group[]; sections?: string[]; departmentMeta?: DepartmentMetaSnapshot; computerControl?: Hydrate["computerControl"]; botQueuedMessages?: Hydrate["botQueuedMessages"] };
 type Read = <T>(path: string) => Promise<T>;
 type Open = Pick<AppState, "selectedId"> & Partial<Pick<AppState, "groups" | "pendingQueued">>;
 

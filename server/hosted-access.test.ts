@@ -77,7 +77,7 @@ async function refuseFullTask(cookie?: string) {
   const denied = await call(`/api/bots/${botId}/tasks`, { method: "POST", ...(cookie ? { cookie } : { local: true }),
     body: { title: "Must not become Full", approvalMode: "full" } });
   expect(denied.status, JSON.stringify(denied.body)).toBe(403);
-  expect((await bots()).find((bot: any) => bot.id === botId)).toEqual(before);
+  expect((await bots()).find((bot: any) => bot.id === botId)).toEqual({ ...before, asOf: expect.any(String) });
   policyEvidence.push({ deniedFullTask: denied.body, status: denied.status, authenticatedAs: cookie ? "portal session" : "loopback" });
 }
 async function login() {
@@ -262,7 +262,7 @@ describe("hosted bridge in the full server", () => {
       expect(refusedFull.status, `${method} ${path}`).toBe(403);
       expect(refusedFull.body.error).toContain("operator's dedicated policy");
     }
-    expect((await call("/api/bots?messages=0", { local: true })).body.bots.find((bot: any) => bot.id === botId)).toEqual(before);
+    expect((await call("/api/bots?messages=0", { local: true })).body.bots.find((bot: any) => bot.id === botId)).toEqual({ ...before, asOf: expect.any(String) });
     let existingTasks = before.tasks;
     for (const approvalMode of ["full", "ask"] as const) {
       const created = await call(`/api/bots/${botId}/tasks`, { method: "POST", local: true,

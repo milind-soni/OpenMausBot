@@ -301,7 +301,7 @@ describe("hosted model policy in the full runtime", () => {
       const denied = await api(method, path, body);
       expect(denied.status, `${method} ${path}: ${JSON.stringify(denied.body)}`).toBe(403);
     }
-    expect(await bots()).toEqual(before);
+    expect(await bots()).toEqual(before.map((bot) => ({ ...bot, asOf: expect.any(String) })));
     expect(readFileSync(join(fixture!.info.dataDir, "config.json"), "utf8")).toBe(configBefore);
     const selected = { instanceId: "codex", model: INITIAL.openai[1] };
     expect((await api("PUT", "/api/config", { defaultModelSelection: selected })).status).toBe(200);
@@ -353,7 +353,7 @@ describe("hosted model policy in the full runtime", () => {
     validTask.lastInstanceId = "codex";
     writeRegistry(fixture!.info.dataDir, { bots: persisted });
     await restart(changed);
-    expect(await bots()).toEqual(first);
+    expect(await bots()).toEqual(first.map((bot) => ({ ...bot, asOf: expect.any(String) })));
     const restarted = readRegistry(fixture!.info.dataDir).bots as SavedBot[];
     expect(restarted.find((bot) => bot.id === ids["Valid choice"])!.tasks[0]).toMatchObject({
       resumeCursors: { codex: "synthetic-current-managed-session" }, lastInstanceId: "codex",

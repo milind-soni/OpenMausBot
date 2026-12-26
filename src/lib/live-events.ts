@@ -76,7 +76,8 @@ export interface LiveEventsHandlers {
 }
 
 /** `screens: false` asks the server to leave out live screen frames; `window=1` tells it an app window is open;
- * `frames=thread` that this client keeps a bot's other threads when a bot frame says `tasksPartial`; `runs=active` that it asks for an
+ * `frames=thread` that this client keeps a bot's other threads when a bot frame says `tasksPartial`; `changes=any` that such a frame may
+ * stand for any change, since an older answer does not undo it here (src/state/older-copies.ts); `runs=active` that it asks for an
  * automation's finished run by id, so whole bot frames leave those out, and that it hears of deleted threads; `replay=merged` that it
  * hands each event's id back as it got it, so the server may merge the words of several replies it missed. */
 export function liveEventsUrl(options?: { since?: string | null; screens?: boolean }): string {
@@ -85,6 +86,7 @@ export function liveEventsUrl(options?: { since?: string | null; screens?: boole
   if (options?.screens === false) params.set("screens", "off");
   params.set("window", "1");
   params.set("frames", "thread");
+  params.set("changes", "any");
   params.set("runs", "active");
   params.set("replay", "merged");
   return `${LIVE_EVENTS_PATH}?${params}`;

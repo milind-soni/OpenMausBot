@@ -31,7 +31,7 @@ it("a bot template carries its skills, which arrive disabled; originals stay; a 
   };
   try {
     expect(await command("doctor")).toMatchObject({ ok: true });
-    const before = await request("/api/bots", {}, url);
+    const listed = await request("/api/bots", {}, url), before = { ...listed, cursor: expect.any(String), bots: listed.bots.map((bot: any) => ({ ...bot, asOf: expect.any(String) })) };
     const workspaces = join(fixture.info.dataDir, "workspaces");
     const beforeWorkspaces = existsSync(workspaces) ? readdirSync(workspaces).sort() : [];
     // Fail the protected skill write after bot creation, using only this fixture's disposable filesystem.
@@ -41,9 +41,7 @@ it("a bot template carries its skills, which arrive disabled; originals stay; a 
     await expect(post("/api/teams/import", document)).rejects.toThrow();
     unlinkSync(obstacle);
     // The live events cursor moves with every frame, even one a rolled-back import sent; everything else is unchanged.
-    const { cursor: _afterCursor, ...afterFailedImport } = await request("/api/bots", {}, url);
-    const { cursor: _before, ...unchanged } = before;
-    expect(afterFailedImport).toEqual(unchanged);
+    expect(await request("/api/bots", {}, url)).toEqual(before);
     expect(existsSync(workspaces) ? readdirSync(workspaces).sort() : []).toEqual(beforeWorkspaces);
 
     const imported = await post("/api/teams/import", document);

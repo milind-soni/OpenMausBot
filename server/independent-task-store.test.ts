@@ -525,7 +525,7 @@ describe("independent bot task state", () => {
     const changes: unknown[] = [];
     store.onChange((change) => changes.push(change));
     expect(store.reorderProjects(bot.id, [legacy.id, second.id, first.id])).toEqual([legacy, second, first]);
-    expect(changes).toEqual([{ type: "bot", botId: bot.id }]);
+    expect(changes).toEqual([{ type: "bot", botId: bot.id, threadIds: [] }]);
     let reloaded = new Store(selection);
     expect(reloaded.bot(bot.id)?.projects).toEqual([legacy, second, first]);
     expect(reloaded.tasks(bot.id)).toEqual(originalTasks);

@@ -301,7 +301,7 @@ describe("live frames for a member", () => {
     // Bob was shown "pub"; now an admin restricts it to Ada.
     const restricted = bots.map((bot) => (bot.id === "pub" ? { ...bot, visibility: { people: ["ada@example.test"] } } : bot));
     const after = new VisibleSet(restricted, groups, BOB);
-    expect(frameForMember({ kind: "bot", bot: { id: "pub" } }, context(after), state)).toEqual({ kind: "bot.deleted", botId: "pub" });
+    expect(frameForMember({ kind: "bot", bot: { id: "pub" }, asOf: "run:7" }, context(after), state)).toEqual({ kind: "bot.deleted", botId: "pub", asOf: "run:7" });
     expect(frameForMember({ kind: "bot", bot: { id: "pub" } }, context(after), state)).toBeUndefined();
     expect(frameForMember({ kind: "bot", bot: { id: "pub", name: "Pub" } }, context(before), state))
       .toEqual({ kind: "bot", bot: { id: "pub", name: "Pub", messages: [{ id: "m1" }] } });

@@ -31,6 +31,14 @@ describe("ReplayBuffer", () => {
     expect(seqs(buffer)).toEqual([4]);
   });
 
+  it("keeps a bot's two forms in one place, both counted in its size", () => {
+    const both = (seq: number): ReplayFrame => ({ ...frame(seq), whole: { ...frame(seq, 200) } });
+    const byCount = new ReplayBuffer(3, 1_000_000), bySize = new ReplayBuffer(500, 1_000);
+    for (let seq = 1; seq <= 5; seq++) { byCount.push(both(seq)); bySize.push(both(seq)); }
+    expect(seqs(byCount)).toEqual([3, 4, 5]);
+    expect(seqs(bySize)).toEqual([4, 5]);
+  });
+
   it("keeps the newest frame even when it alone is over the size", () => {
     const buffer = new ReplayBuffer(500, 1_000);
     buffer.push(frame(1));
@@ -154,7 +162,7 @@ describe("resuming a stream", () => {
       ["message", event(2, { kind: "message", threadId: "elsewhere" })],
       ["tool", event(2, { kind: "runtime", event: { type: "item.started", threadId: "thread-a", eventId: "x" } })],
       ["one person's", delta(2, "a", "2 ", { person: "ada" })],
-      ["one bot frame form's", delta(2, "a", "2 ", { frames: "whole" })],
+      ["one bot frame form's", delta(2, "a", "2 ", { whole: null })],
       ["admins'", delta(2, "a", "2 ", { clientJson: null })],
       ["reasoning", delta(2, "a", "2 ", {}, { streamKind: "reasoning_text" })],
       ["a next item", delta(2, "a", "2 ", {}, { itemId: "a2" })],
@@ -169,12 +177,12 @@ describe("resuming a stream", () => {
   });
 
   it("asks what the stream may have of every frame, so one person's or one form's frames stay theirs", () => {
-    const frames = [delta(1, "a", "1 "), delta(2, "a", "2 ", { person: "ada" }), delta(3, "a", "3 ", { frames: "whole" }), delta(4, "b", "4 "), delta(5, "a", "5 ")];
+    const frames = [delta(1, "a", "1 "), delta(2, "a", "2 ", { person: "ada" }), delta(3, "a", "3 ", { whole: null }), delta(4, "b", "4 "), delta(5, "a", "5 ")];
     const reader = (person: string | undefined, form: string) => (one: ReplayFrame) =>
-      (one.person && one.person !== person) || (one.frames && one.frames !== form) || one.json!.includes("thread-b") ? null : one.json;
-    expect(texts(filled(frames).resume({ seq: 0 }, 5, true, reader("ada", "thread"))!)).toEqual({ a: "1 2 5 " });
-    expect(texts(filled(frames).resume({ seq: 0 }, 5, true, reader("bob", "whole"))!)).toEqual({ a: "1 3 5 " });
-    expect(texts(filled(frames).resume({ seq: 0 }, 5, true, reader(undefined, "thread"))!)).toEqual({ a: "1 5 " });
+      (one.person && one.person !== person) || (one.whole === null && form === "whole") || one.json!.includes("thread-b") ? null : one.json;
+    expect(texts(filled(frames).resume({ seq: 0 }, 5, true, reader("ada", "thread"))!)).toEqual({ a: "1 2 3 5 " });
+    expect(texts(filled(frames).resume({ seq: 0 }, 5, true, reader("bob", "whole"))!)).toEqual({ a: "1 5 " });
+    expect(texts(filled(frames).resume({ seq: 0 }, 5, true, reader(undefined, "thread"))!)).toEqual({ a: "1 3 5 " });
   });
 
   it("sends nothing more of a conversation hidden from the stream while its replay was cut, and the rest whole", () => {

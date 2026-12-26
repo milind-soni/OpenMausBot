@@ -64,7 +64,7 @@ function harness(over: Partial<HandoffStatusDeps> = {}, dir = mkdtempSync(join(t
       messagesFor: (() => [...rows.values()]) as never,
       patchMessage: ((_threadId: string, id: string, patch: Record<string, unknown>) => { rows.set(id, { ...rows.get(id)!, ...patch }); }) as never,
     },
-    republish: (botId) => republished.push(botId),
+    republish: (botId, threadId) => republished.push(`${botId} ${threadId}`),
     log: () => {},
     ...over,
   });
@@ -92,7 +92,7 @@ describe("createHandoffStatus", () => {
     seen.push(h.rows.get("m1")!.handoff!.state);
     expect(seen).toEqual(["claimed", "working", "waiting", "done"]);
     expect(h.status.tracking()).toEqual([]);
-    expect(h.republished.every((botId) => botId === "coder")).toBe(true);
+    expect(new Set(h.republished)).toEqual(new Set(["coder work"]));
     expect(h.rows.get("m1")!.threadRef!.title).toBe("Build the page");
   });
 

@@ -244,15 +244,18 @@ export function applyChatMerge(store: ChatStore, plan: ChatMergePlan): void {
     const added = tasks.get(`group:${group.id}`);
     if (added) { group.tasks = [...group.tasks ?? [], ...added as GroupTaskRecord[]]; store.patchGroup(group.id, {}); }
   }
-  const touched = new Map<string, Owner>();
+  const touched = new Map<string, Owner>(), merged = new Map<string, string[]>();
   for (const thread of plan.threads) {
     store.importTranscript(thread.threadId, thread.added, thread.leaf, thread.task ? undefined : thread.relinked);
-    if (!thread.task) touched.set(ownerKey(thread.owner), thread.owner);
+    const key = ownerKey(thread.owner), threadIds = merged.get(key);
+    if (threadIds) threadIds.push(thread.threadId);
+    else merged.set(key, [thread.threadId]);
+    if (!thread.task) touched.set(key, thread.owner);
     if (thread.outside && thread.owner.kind === "bot") { const task = store.bot(thread.owner.id)?.tasks?.find((one) => one.threadId === thread.threadId); if (task) { task.outside = true; store.threadChangedInPlace(thread.owner.id, thread.threadId); } }
   }
   // Saves the conversations' new activity times and tells open apps about them; no message frame, so nothing is read aloud or notified.
-  for (const owner of touched.values()) {
-    if (owner.kind === "bot") store.patchBot(owner.id, {});
+  for (const [key, owner] of touched) {
+    if (owner.kind === "bot") store.patchBot(owner.id, {}, merged.get(key));
     else store.patchGroup(owner.id, {});
   }
 }

@@ -1634,6 +1634,19 @@ memory.
     stays on. That one is asked for again whenever a list lacks it, because its bot may have changed or it may be gone;
     when it is, the chat moves to the one the server has open.
   - With `threads=page` as well, the snapshot is the page.
+- **Frames with only what a change touched** (`/api/events?frames=thread&changes=any`). With `frames=thread` alone, a
+  change of one conversation comes as the bot with that conversation alone (`tasksPartial`) and any other as the whole
+  bot, which is over a megabyte for one with thousands of conversations. With `changes=any` too, a frame carries the
+  conversations the change touched, new ones first, or none when only the bot itself changed. It is still whole when one
+  is gone or any may have changed.
+  - **`asOf`.** Whole bots repair a client that lets an older answer overwrite a newer frame, so only a client that
+    compares the two may ask. Every answer with a bot says how far the live events were when it was read, and every
+    `bot`, `bot.deleted` and `thread.deleted` frame says where it stands. The app does this in `src/state/older-copies.ts`.
+  - **Who.** As for `frames=thread`, only a viewer who sees every conversation. Everyone else gets whole bots, cut to
+    what they may read.
+  - **Coming back.** For a bot with more than 200 conversations, the whole form of such a change is made only while a
+    stream is open that gets it and for five minutes after one closed. A stream that missed one that was not made is told
+    `resumed: false`.
 - **Size.** About 100 files under `src/` read a bot's threads. Most render what they are given and keep working on a
   partial list. Server M, clients L. It does not depend on the flip.
 
