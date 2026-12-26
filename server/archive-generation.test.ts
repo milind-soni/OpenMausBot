@@ -46,3 +46,32 @@ it("commits the archive before a batched caller can apply reads and invalidates 
   store.setTaskAskedAt(bot.id, bot.threadId, 21, { reopen: true });
   expect(new Store(selection).taskByThread(bot.id, bot.threadId)).not.toHaveProperty("archiveReadId");
 });
+
+it("invalidates archive recovery when the same bot message is marked unread again", () => {
+  const store = new Store(selection);
+  const bot = store.createBot({ name: "Test" });
+  const mark = { unread: true, heldUnread: "same" };
+  store.patchTask(bot.id, bot.threadId, mark);
+  store.patchTask(bot.id, bot.threadId, { archivedAt: 20, archiveReadId: "old" });
+  batchSaves(() => {
+    store.patchTask(bot.id, bot.threadId, mark);
+    expect(readFileSync(DATA_DIR + "/bots.json", "utf8")).not.toContain('"archiveReadId"');
+  });
+  const task = new Store(selection).taskByThread(bot.id, bot.threadId);
+  expect(task).toMatchObject(mark);
+  expect(task?.archiveReadId).toBeUndefined();
+});
+
+it("invalidates room recovery on a repeat manual mark but not an incoming message", () => {
+  const store = new Store(selection);
+  const bot = store.createBot({ name: "Test" });
+  const room = store.createGroup("Room", [bot.id]);
+  store.markGroupThreadUnread(room.id, room.threadId, true, undefined, true);
+  store.patchGroupTask(room.id, room.threadId, { archivedAt: 20, archiveReadId: "old" });
+  store.markGroupThreadUnread(room.id, room.threadId, true);
+  expect(store.groupTaskByThread(room.id, room.threadId)?.archiveReadId).toBe("old");
+  store.markGroupThreadUnread(room.id, room.threadId, true, undefined, true);
+  const task = new Store(selection).groupTaskByThread(room.id, room.threadId);
+  expect(task).toMatchObject({ unread: true, manualUnread: true });
+  expect(task?.archiveReadId).toBeUndefined();
+});

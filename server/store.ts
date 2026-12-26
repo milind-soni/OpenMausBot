@@ -927,7 +927,10 @@ export class Store {
     if (group?.dm && group.threadId === threadId) return this.patchGroup(groupId, { unread, ...(!unread && lastReadMessageId ? { lastReadMessageId } : {}) });
     const task = this.groupTaskByThread(groupId, threadId);
     if (!group || !task) return null;
-    this.commitGroupChange(group, "the thread's read state", threadChanged(task), () => setGroupTaskRead(group, task, unread, lastReadMessageId, manual));
+    this.commitGroupChange(group, "the thread's read state", threadChanged(task), () => {
+      if (manual && unread) delete task.archiveReadId;
+      setGroupTaskRead(group, task, unread, lastReadMessageId, manual);
+    });
     this.emit({ type: "group", groupId });
     return group;
   }
@@ -1984,8 +1987,9 @@ export class Store {
     if (!bot || !task) return null;
     if (patch.projectId !== undefined && !this.project(botId, patch.projectId)) return null;
     const revocation = keptRevocation(threadApproval(task, bot), threadApproval({ ...task, ...patch }, bot), patch);
+    const supersedesArchive = task.archiveReadId !== undefined && patch.unread === true && patch.heldUnread !== undefined;
     this.commitBotChange(bot, "the thread change", threadChanged(task), () => {
-      if (Object.hasOwn(patch, "archivedAt") && patch.archivedAt === undefined) delete task.archiveReadId;
+      if (supersedesArchive || (Object.hasOwn(patch, "archivedAt") && patch.archivedAt === undefined)) delete task.archiveReadId;
       else if (patch.archivedAt !== undefined && task.archivedAt === undefined && patch.archiveReadId) task.archiveReadId = patch.archiveReadId;
       if (options.botAlwaysAllow && patch.alwaysAllow) bot.alwaysAllow = structuredClone(options.botAlwaysAllow); for (const key of TASK_PATCH_FIELDS) if (Object.hasOwn(patch, key)) Object.assign(task, { [key]: structuredClone(patch[key]) });
       if (patch.title !== undefined) { task.titleMode = patch.titleMode ?? "manual"; this.taskTitleChanges.set(task, Symbol()); }
@@ -1996,7 +2000,7 @@ export class Store {
       if (task.routineRunId) task.unread = false;
       if (bot.threadId === threadId) this.mirrorActiveTask(bot, task);
       bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
-    }, revocation && (() => Object.assign(task, revocation)), patch.archiveReadId || touchesPermissions(patch) ? false : deferrablePatch(patch, options.turnEnd) && !(task.snoozedUntil === 0 && patch.unread === true) ? "later" : true);
+    }, revocation && (() => Object.assign(task, revocation)), supersedesArchive || patch.archiveReadId || touchesPermissions(patch) ? false : deferrablePatch(patch, options.turnEnd) && !(task.snoozedUntil === 0 && patch.unread === true) ? "later" : true);
     this.emit({ type: "bot", botId, threadId });
     return task;
   }
