@@ -261,8 +261,8 @@ describe("harness HTTP API", () => {
     }
   });
 
-  async function withConnectCard(run: (at: Awaited<ReturnType<typeof connectCard>>) => Promise<void>) {
-    const at = await connectCard();
+  async function withConnectCard(run: (at: Awaited<ReturnType<typeof connectCard>>) => Promise<void>, aliases = ["work"]) {
+    const at = await connectCard(aliases);
     try {
       await run(at);
     } finally {
@@ -273,21 +273,25 @@ describe("harness HTTP API", () => {
     }
   }
 
-  async function connectCard() {
+  async function connectCard(aliases: string[]) {
     expect((await api("PUT", "/api/config", { composio: { apiKey: "ak_good" } })).status).toBe(200);
     const { id: botId, threadId } = (await api("POST", "/api/bots")).body.bot;
     const token = await mintTestCapability(BASE, botId, threadId, { kind: "connectors" });
     const requested = await fetch(`${BASE}/api/internal/connectors/request`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-      body: JSON.stringify({ botId, threadId, resumeKey: "connect-card-races", items: [{ slug: "gmail", alias: "work" }] }),
+      body: JSON.stringify({ botId, threadId, resumeKey: "connect-card-races", items: aliases.map((alias) => ({ slug: "gmail", alias })) }),
     });
-    const [cardId] = ((await requested.json()) as { messageIds: string[] }).messageIds;
+    const [cardId, otherCardId] = ((await requested.json()) as { messageIds: string[] }).messageIds;
     const card = `/api/bots/${botId}/connector-cards/${cardId}`;
-    const composioSays = (status: string) => { fx.connectorAccounts = [{ id: "ca_work", alias: "work", status, toolkit: { slug: "gmail" } }]; };
+    const composioSays = (status: string, alias = "work") => {
+      fx.connectorAccounts = [...fx.connectorAccounts.filter((account) => account.alias !== alias), { id: `ca_${alias}`, alias, status, toolkit: { slug: "gmail" } }];
+    };
     return {
       botId, cardId, composioSays,
       check: () => api("GET", `${card}/status?threadId=${threadId}`),
+      checkOther: () => api("GET", `/api/bots/${botId}/connector-cards/${otherCardId}/status?threadId=${threadId}`),
+      resume: () => api("POST", `${card}/resume`, { threadId }),
       authorize: (alias?: string) => api("POST", `${card}/authorize`, { threadId, alias }),
       dismiss: () => api("POST", `${card}/dismiss`, { threadId }),
       connector: async () => ((await api("GET", `/api/threads/${threadId}/messages`)).body.messages as any[]).find((message) => message.id === cardId).connector,
@@ -314,17 +318,29 @@ describe("harness HTTP API", () => {
     expect(await at.connector()).toMatchObject({ status: "authorizing", dismissed: true });
   }));
 
-  it("keeps a connect card connected when an older check answers after the one that connected it", () => withConnectCard(async (at) => {
+  it.each(["INITIATED", "FAILED"])("keeps a connect card connected when an older check answers %s after the one that connected it", (older) => withConnectCard(async (at) => {
     expect((await at.authorize()).status).toBe(200);
-    for (const older of ["INITIATED", "FAILED"]) {
-      await at.whileWaiting(at.check, async () => {
-        at.composioSays("ACTIVE");
-        expect((await at.check()).body.connected).toBe(true);
-        at.composioSays(older);
-      });
-      expect((await at.connector()).status).toBe("connected");
-    }
+    await at.whileWaiting(at.check, async () => {
+      at.composioSays("ACTIVE");
+      expect((await at.check()).body.connected).toBe(true);
+      at.composioSays(older);
+    });
+    expect((await at.connector()).status).toBe("connected");
   }));
+
+  it("does not continue the task on a connect card whose account was revoked before the other card connected", () => withConnectCard(async (at) => {
+    at.composioSays("ACTIVE");
+    expect((await at.check()).body.connected).toBe(true);
+    at.composioSays("REVOKED");
+    expect((await at.check()).body).toEqual({ connected: false, pending: false, status: "REVOKED" });
+    expect(await at.connector()).toMatchObject({ status: "failed", error: "Connection REVOKED" });
+    at.composioSays("ACTIVE", "personal");
+    expect((await at.checkOther()).body.connected).toBe(true);
+    expect((await at.resume()).status).toBe(409);
+    at.composioSays("ACTIVE");
+    expect((await at.check()).body.connected).toBe(true);
+    expect((await at.resume()).body).toEqual({ resumed: true });
+  }, ["work", "personal"]));
 
   it("keeps a connect card dismissed when the sign-in it was starting fails", () => withConnectCard(async (at) => {
     at.composioSays("ACTIVE");
@@ -341,8 +357,11 @@ describe("harness HTTP API", () => {
       expect((await at.authorize("personal")).status).toBe(200);
       at.composioSays("ACTIVE");
     });
-    expect(checked.body.connected).toBe(true);
+    expect(checked).toMatchObject({ status: 200, body: { connected: false, pending: true, status: "authorizing" } });
     expect(await at.connector()).toMatchObject({ alias: "personal", status: "authorizing" });
+    at.composioSays("ACTIVE", "personal");
+    expect((await at.check()).body.connected).toBe(true);
+    expect(await at.connector()).toMatchObject({ alias: "personal", status: "connected" });
   }));
 
   it("tells clients about a connect card only when a check changed it", () => withConnectCard(async (at) => {

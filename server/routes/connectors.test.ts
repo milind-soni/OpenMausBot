@@ -59,9 +59,11 @@ function cardSetup(connector: Partial<ConnectorCardData> = {}) {
     patchMessage, connectCardSettle: { card: settled },
     maybeResumeConnectors: () => { if (card?.status === "connected" && !card.dismissed && !card.stopped) change({ resumed: true }); return true; },
   } as unknown as ConnectorRouteDeps);
-  const call = (method: string, action: string, body = {}) => {
+  const call = async (method: string, action: string, body = {}) => {
     const path = `/api/bots/iris/connector-cards/card-1/${action}`;
-    return route({ req: {}, res: {}, path, method, auth, json: () => {}, readBody: async () => ({ threadId: "t1", ...body }), url: new URL(`http://localhost${path}?threadId=t1`) } as unknown as RouteContext);
+    const json = vi.fn();
+    await route({ req: {}, res: {}, path, method, auth, json, readBody: async () => ({ threadId: "t1", ...body }), url: new URL(`http://localhost${path}?threadId=t1`) } as unknown as RouteContext);
+    return json.mock.calls[0]?.[2];
   };
   return { asked, change, patchMessage, settled, call, card: () => card, remove: () => { card = null; } };
 }
@@ -86,6 +88,27 @@ it.each([["stopped", { stopped: true }], ["superseded", { superseded: true }], [
     expect(patchMessage).not.toHaveBeenCalled();
     expect(card()).toMatchObject({ status: "authorizing", ...during });
     expect(settled).toHaveBeenCalledWith("gmail", undefined);
+  });
+
+it.each([
+  ["authorizing", { connected: false, pending: true, status: "authorizing" }],
+  ["failed", { connected: false, pending: false, status: "failed" }],
+  ["connected", { connected: true, pending: false, status: "connected" }],
+] as const)("answers a check for the old label with the relabelled connect card, now %s", async (status, answer) => {
+  const { asked, call, change } = cardSetup();
+  const checking = call("GET", "status");
+  change({ alias: "work", status });
+  asked[0]!.answer("ACTIVE");
+  expect(await checking).toEqual(answer);
+});
+
+it.each([["REVOKED", "failed"], ["not_connected", "authorizing"]] as const)(
+  "moves a connected connect card off connected when a later check answers %s", async (answer, status) => {
+    const { asked, call, card } = cardSetup({ status: "connected", resumed: true });
+    const checking = call("GET", "status");
+    asked[0]!.answer(answer);
+    await checking;
+    expect(card()).toMatchObject({ status, resumed: true });
   });
 
 it("writes nothing for a connect card deleted during a check", async () => {

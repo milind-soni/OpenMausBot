@@ -48,7 +48,8 @@ export interface ConnectorRouteDeps {
 function changedByAnswer(cardWhenAsked: ConnectorCardData, now: ConnectorCardData | undefined, answer: Pick<ConnectorCardData, "status" | "error">): ConnectorCardData | null {
   if (!now || now.dismissed || now.superseded || now.alias !== cardWhenAsked.alias) return null;
   if (now.stopped && !cardWhenAsked.stopped) return null;
-  if (now.status === "connected" && answer.status !== "connected") return null;
+  const connectedMeanwhile = now.status === "connected" && cardWhenAsked.status !== "connected";
+  if (connectedMeanwhile && answer.status !== "connected") return null;
   if (now.status === answer.status && now.error === answer.error) return null;
   return { ...now, status: answer.status, error: answer.error };
 }
@@ -168,7 +169,8 @@ export function createConnectorRoutes(deps: ConnectorRouteDeps): RouteHandler {
         status: account?.status ?? "not_connected",
       } : service;
       const failed = /failed|expired|revoked|error/i.test(state?.status ?? "");
-      const next = changedByAnswer(connector, cardNow(), {
+      const now = cardNow();
+      const next = changedByAnswer(connector, now, {
         status: state?.connected ? "connected" : failed ? "failed" : "authorizing",
         error: failed ? `Connection ${state?.status ?? "failed"}` : undefined,
       });
@@ -177,6 +179,7 @@ export function createConnectorRoutes(deps: ConnectorRouteDeps): RouteHandler {
         deps.maybeResumeConnectors(threadId, connector.resumeKey);
         deps.connectCardSettle.card(connector.slug, connector.alias);
       }
+      if (now && now.alias !== connector.alias) return json(res, 200, { connected: now.status === "connected", pending: now.status === "authorizing", status: now.status });
       return json(res, 200, { connected: Boolean(state?.connected), pending: Boolean(state?.pending), status: state?.status });
     }
     if (m[3] === "resume" && method === "POST") {
