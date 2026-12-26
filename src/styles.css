@@ -4657,6 +4657,9 @@ button:disabled.bg-danger {
   [data-look="app"][data-linux-csd-left] [data-app-content] > main [data-window-drag]:not([data-window-drag-strip]) {
     padding-left: calc(var(--linux-csd-left) + 44px);
   }
+  [data-look="app"][data-linux-csd-left] [data-app-content] > aside:is([data-room-panel], [aria-labelledby="bot-settings-title"]) [data-window-drag]:not([data-window-drag-strip]) {
+    padding-left: var(--linux-csd-left);
+  }
 }
 
 .linux-csd-group {

@@ -121,6 +121,9 @@ describe("caption chrome", () => {
     const meetingSource = readFileSync(new URL("./MeetingStage.tsx", import.meta.url), "utf8");
     expect(meetingSource).toContain("<WindowCaptionButtons");
     expect(meetingSource).toContain("calc(var(--rail-beside, 0px) + ${captionLeft}px)");
+    const teamGroupPanelSource = readFileSync(new URL("./team/TeamGroupPanel.tsx", import.meta.url), "utf8");
+    expect(teamGroupPanelSource).toContain('data-csd-overlay={overlay ? "" : undefined}');
+    expect(css).toContain('[data-look="app"][data-linux-csd-left] [data-app-content] > aside:is([data-room-panel], [aria-labelledby="bot-settings-title"]) [data-window-drag]:not([data-window-drag-strip])');
   });
 
   it("splits NotificationsPanel actions below its draggable title row when Linux CSD has right-side buttons", () => {

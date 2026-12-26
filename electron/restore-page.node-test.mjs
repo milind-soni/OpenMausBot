@@ -124,5 +124,22 @@ test("main shows this page wherever a window would wait blank on a restore", () 
   assert.match(source, /installing: line => \{ startupScreen\?\.status\(`\$\{nativeT\("native\.restore\.title"\)\} \$\{line\}`\); if \(mainWindow && !mainWindow\.isDestroyed\(\)\) restorePage\.coverIfWaiting\(mainWindow, pageOf\(mainWindow\)\); else if \(startupScreen && !hiddenStart\) createWindow\(\{ deferNavigation: true \}\); \}/, "at launch the window comes at once, with the way to other places, rather than a splash for half an hour");
   // Only places that don't need this computer's one server: a workspace of its own would wait for the restore.
   assert.match(source, /others: \(\) => railList\(\)\.filter\(place => place\.opens && !place\.restoring && !place\.account && place\.kind !== "computer"\)/);
-  assert.match(source, /open: id => rail\.open\(id\), waiting: serverUnavailableWindows/);
+  assert.match(source, /open: id => rail\.open\(id\), waiting: serverUnavailableWindows, frameless: isLinuxCsdEnabled/);
+});
+
+test("in frameless Linux CSD mode the restoring page adds a top drag bar and a close button", () => {
+  const plain = html(restoringPageUrl({ title: "T", line: "L", othersLabel: "O", token: "tok" }));
+  const frameless = html(restoringPageUrl({ title: "T", line: "L", othersLabel: "O", token: "tok", frameless: true, closeLabel: "Close" }));
+  assert.ok(!plain.includes("-webkit-app-region:drag"));
+  assert.ok(frameless.includes("-webkit-app-region:drag"));
+  assert.ok(frameless.includes("-webkit-app-region:no-drag"));
+  assert.ok(frameless.includes('aria-label="Close"'));
+  assert.ok(frameless.includes("window.ogb?.windowControls?.close?.()||window.close()"));
+
+  const page = fakePage("");
+  const restoring = createRestoringPage({ t, line: () => "Keep it open.", localOrigin: () => LOCAL, others: () => [], open: () => {}, frameless: () => true });
+  restoring.cover({}, page, "Keep it open.");
+  const loaded = html(page.loads[0]);
+  assert.ok(loaded.includes("-webkit-app-region:drag"));
+  assert.ok(loaded.includes('aria-label="Close"'));
 });
