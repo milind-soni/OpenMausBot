@@ -70,7 +70,7 @@ test("workspace bounds reject malformed values and clamp to owner content", () =
   );
 });
 
-function managerFixture() {
+function managerFixture(page) {
   const notifications = [];
   const views = [];
   const children = [];
@@ -117,7 +117,7 @@ function managerFixture() {
     isDestroyed: () => false,
   };
   const manager = createDesktopWorkspaceManager({
-    owner,
+    owner, page,
     createView: (options) => new FakeView(options),
     notify: (state) => notifications.push(state),
     partitionPrefix: "openmausbot-test",
@@ -131,6 +131,20 @@ function managerFixture() {
     });
   return { children, manager, notifications, open, views };
 }
+
+test("workspace open and layout scale each edge before clipping and applying the page offset", async () => {
+  let zoom = 1.5;
+  const { manager, open, views } = managerFixture({
+    zoom: () => zoom,
+    size: () => [600, 800],
+    toWindow: (box) => ({ ...box, y: box.y + 20 }),
+  });
+  await open("left", 6080);
+  assert.deepEqual(views[0].bounds, { x: 15, y: 50, width: 585, height: 600 });
+  zoom = 0.5;
+  manager.layout([{ contextId: "left", bounds: { x: 701, y: 40, width: 201, height: 300 }, visible: true }]);
+  assert.deepEqual(views[0].bounds, { x: 351, y: 40, width: 100, height: 150 });
+});
 
 test("manager keeps two isolated watch-only views and rejects duplicates or a third", async () => {
   const { children, manager, open, views } = managerFixture();
