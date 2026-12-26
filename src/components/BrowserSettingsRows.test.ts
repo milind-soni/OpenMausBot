@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
-import { BrowserIdleTimeoutRow, BrowserProxyRow, BuiltInBrowserRow, NewBrowserSettings, ServerSitesRow } from "./BrowserSettingsRows";
+import { BotBrowserRow, BrowserIdleTimeoutRow, BrowserProxyRow, BuiltInBrowserRow, NewBrowserSettings, ServerSitesRow } from "./BrowserSettingsRows";
 
 const fixture = vi.hoisted(() => ({
   config: undefined as Record<string, unknown> | undefined,
@@ -240,5 +240,37 @@ describe("BrowserIdleTimeoutRow", () => {
     });
     show();
     expect(select()?.value).toBe("0");
+  });
+});
+
+describe("BotBrowserRow", () => {
+  const show = () => flushSync(() => root.render(createElement(BotBrowserRow)));
+  const select = () => host.querySelector<HTMLSelectElement>('select[aria-label="Bots browse with"]');
+  const config = (brave?: { chosen: boolean; installed: boolean }) => ({ features: { browser: true }, browserEngine: { kind: "engine", ...(brave ? { brave } : {}) } });
+
+  it("shows only where Brave can be chosen, and saves the choice", async () => {
+    fixture.config = config();
+    show();
+    expect(select()).toBeNull();
+    fixture.config = config({ chosen: false, installed: true });
+    show();
+    expect(select()?.value).toBe("auto");
+    const saved = config({ chosen: true, installed: true });
+    fixture.api.mockResolvedValue(saved);
+    flushSync(() => {
+      select()!.value = "brave";
+      select()!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() => expect(fixture.dispatch).toHaveBeenCalledWith({ type: "configStatus", config: saved }));
+    expect(fixture.api).toHaveBeenCalledExactlyOnceWith("/api/config", { method: "PATCH", body: JSON.stringify({ browserEngine: { browser: "brave" } }) });
+    show();
+    expect(select()?.value).toBe("brave");
+  });
+
+  it("says when the chosen Brave is not installed", () => {
+    fixture.config = config({ chosen: true, installed: false });
+    show();
+    expect(host.textContent).toContain("Brave isn't installed here");
+    expect(select()?.value).toBe("brave");
   });
 });

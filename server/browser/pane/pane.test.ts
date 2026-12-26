@@ -489,6 +489,7 @@ describe("the pane partition", () => {
     folders.push(one, two);
     expect(panePartition(one, "bot:a")).toMatch(/^persist:omb-pane-[0-9a-f]{24}$/);
     expect(panePartition(one, "bot:a")).toBe(panePartition(one, "bot:a"));
+    expect(panePartition(one, "bot:a@brave"), "a pane is the app's Chromium with either browser").toBe(panePartition(one, "bot:a"));
     expect(panePartition(one, "bot:a")).not.toBe(panePartition(one, "bot:b"));
     expect(panePartition(one, "bot:a")).not.toBe(panePartition(two, "bot:a"));
     expect(panePartition(one, "temp:guest-1", () => "0a1b2c3d")).toMatch(/^omb-pane-[0-9a-f]{24}-0a1b2c3d$/);

@@ -9,6 +9,9 @@ export function browserRoot(dataDir: string): string {
 
 const KEY = /^(bot|shared|temp|mychrome|cdp):[A-Za-z0-9._:@-]{1,200}$/;
 
+/** Ends the key of the profile a bot has in Brave, beside the one it has in Chrome. */
+export const BRAVE_PROFILE = "@brave";
+
 export type ProfileKind = "bot" | "shared" | "temp" | "mychrome" | "cdp";
 
 export function profileKind(key: string): ProfileKind {
