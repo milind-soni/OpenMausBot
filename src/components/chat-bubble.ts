@@ -90,7 +90,7 @@ const tailAnchor = (showTools: boolean, room = false) => (message: Message) => {
   if (room && message.kind === "activity" && !roomActivityVisible(message, showTools)) return false;
   if (message.kind === "text" && message.role !== "user" && !message.attachments?.length &&
       !message.template && !message.publishedPage && (room || !message.media) && isPureLeakedSystemHarnessMessage(message.text)) return false;
-  return !foldable(message) || isPlanStep(message);
+  return !foldable(message) || (!room && isPlanStep(message));
 };
 
 export const transcriptTailAnchor = {

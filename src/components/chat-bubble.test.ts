@@ -175,10 +175,13 @@ describe("transcript tail anchors", () => {
     }
   });
 
-  it("keeps the chat plan card but skips hidden room plans", () => {
+  it("keeps chat plan cards and pending room tools but skips folded room plans", () => {
     const row: Message = { id: "m", role: "bot", kind: "activity", at: 1, tool: { name: "TodoWrite" } };
     expect(transcriptTailAnchor.withoutTools(row)).toBe(true);
     expect(transcriptTailAnchor.roomWithoutTools(row)).toBe(false);
     expect(transcriptTailAnchor.roomWithTools(row)).toBe(true);
+    const completed = { ...row, tool: { name: "TodoWrite", ok: true } };
+    expect(transcriptTailAnchor.withTools(completed)).toBe(true);
+    expect(transcriptTailAnchor.roomWithTools(completed)).toBe(false);
   });
 });
