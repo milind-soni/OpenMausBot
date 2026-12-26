@@ -402,7 +402,7 @@ describe("what it may not", () => {
     });
   });
 
-  it("reaches MCP servers only to list, add, switch, test and sign in", () => {
+  it("reaches MCP servers only to list, add, switch, test, sign in, edit, remove and sign out", () => {
     expect(ask("GET", "/api/bots/bot_123/mcp-servers", false)?.status).toBe(401);
     expect(ask("GET", "/api/mcp/servers", false)?.status).toBe(401);
     for (const [method, path] of [
@@ -413,16 +413,22 @@ describe("what it may not", () => {
       ["GET", "/api/bots/bot_123/mcp-servers/warehouse"],
       ["GET", "/api/bots/bot_123/../mcp-servers"],
       ["POST", "/api/mcp/servers/import"],
-      ["PUT", "/api/mcp/servers/warehouse"],
-      ["DELETE", "/api/mcp/servers/warehouse"],
-      ["POST", "/api/mcp/servers/warehouse/sign-out"],
+      ["PUT", "/api/mcp/servers/Warehouse"],
+      ["DELETE", "/api/mcp/servers/warehouse/extra"],
+      ["GET", "/api/mcp/servers/warehouse/sign-out"],
+      ["POST", "/api/mcp/servers/import/sign-out/x"],
       ["DELETE", "/api/mcp/servers/Warehouse/sign-in"],
       ["POST", "/api/mcp/servers/Warehouse/test"],
       ["POST", "/api/mcp/servers/warehouse/sign-in/not-a-flow"],
       ["GET", "/api/mcp/servers/../config"],
-      ["GET", "/api/mcp/google"],
+      ["PATCH", "/api/mcp/google"],
+      ["POST", "/api/mcp/google/sign-in"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+    for (const [method, path] of [["PUT", "/api/mcp/servers/warehouse"], ["DELETE", "/api/mcp/servers/warehouse"], ["POST", "/api/mcp/servers/warehouse/sign-out"]]) {
+      expect(ask(method, path, false)?.status, `${method} ${path}`).toBe(401);
+      expect(allowed(method, path), `${method} ${path}`).toBe(true);
     }
   });
 
@@ -1234,5 +1240,45 @@ it("opens an Only you page through a one-time link, and nothing else of the page
   expect(allowed("POST", `${page}/open`)).toBe(true);
   for (const [method, path] of [["GET", `${page}/open`], ["POST", `${page}/unpublish`], ["GET", `${page}/`], ["POST", "/api/published-pages/short/open"], ["POST", `${page}/open/extra`], ["POST", `${page}/../open`]]) {
     expect(allowed(method, path)).toBe(false);
+  }
+});
+
+it("sets up the built-in app connections with a password, but never reuses a saved one at a new address", () => {
+  for (const [method, path] of [
+    ["GET", "/api/email"],
+    ["POST", "/api/email/accounts"],
+    ["DELETE", "/api/email/accounts/me%40example.com"],
+    ["POST", "/api/email/accounts/me%40example.com/test"],
+    ["GET", "/api/icloud-calendar"],
+    ["POST", "/api/icloud-calendar"],
+    ["DELETE", "/api/icloud-calendar"],
+    ["GET", "/api/telegram"],
+    ["POST", "/api/telegram"],
+    ["DELETE", "/api/telegram"],
+    ["GET", "/api/mcp/google"],
+    ["PUT", "/api/mcp/google"],
+    ["DELETE", "/api/mcp/google"],
+    ["POST", "/api/mcp/google/check"],
+    ["GET", "/api/x/status"],
+    ["GET", "/api/postiz"],
+    ["DELETE", "/api/postiz"],
+    ["POST", "/api/postiz/check"],
+  ]) {
+    expect(ask(method, path, false)?.status, `${method} ${path}`).toBe(401);
+    expect(allowed(method, path), `${method} ${path}`).toBe(true);
+  }
+  for (const [method, path] of [
+    ["POST", "/api/email/accounts/me%40example.com/outgoing"],
+    ["GET", "/api/email/accounts"],
+    ["POST", "/api/email/accounts/me%40example.com"],
+    ["PUT", "/api/icloud-calendar"],
+    ["PUT", "/api/telegram"],
+    ["POST", "/api/postiz/key-check"],
+    ["POST", "/api/postiz/sign-in"],
+    ["PUT", "/api/postiz"],
+    ["POST", "/api/x/status"],
+    ["GET", "/api/telegram/../config"],
+  ]) {
+    expect(allowed(method, path), `${method} ${path}`).toBe(false);
   }
 });

@@ -59,6 +59,8 @@ export interface CompanionEndpointsSnapshot {
     botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: number; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1; botAccess?: 1; botLifecycle?: 1; planUsage?: 1; vault?: number; pause?: 1; roomMeetings?: 1; rooms?: 1; roomUnread?: 1; files?: 1; departments?: 1;
     /** 1: a phone may reorder a bot's queued messages (`PATCH /api/bots/:id/queue/reorder`). */
     composer?: 1;
+    /** Built-in app connections (mailboxes, iCloud Calendar, Telegram, Google with your own app, X and Postiz keys) and MCP server edit, removal and sign-out. */
+    connections?: 1;
     configPaths?: readonly string[]; keyKinds?: readonly string[]; botFields?: readonly string[];
   };
 }

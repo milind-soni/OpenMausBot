@@ -103,6 +103,9 @@ export const PHONE_KEYS = Object.freeze({
   "decider.workersAiToken": { credential: "workersAiToken" },
   // The custom gateway's address is the one the computer saved; a phone never names one.
   "decider.customKey": { credential: "customDeciderKey" },
+  // The X research and Postiz keys (phone-parity F8): the key only; Postiz's address stays as the desktop set it.
+  "treg.key": { credential: "tregApiKey" },
+  "postiz.key": { credential: "postizApiKey" },
   // Security: the address comes only with the key that goes there, so a saved key never follows an address a phone chose.
   "openaiCompat.key": { credential: "openaiCompatApiKey", with: { url: "string", model: "string" } },
   "tts.key": { credential: "ttsKey" },
