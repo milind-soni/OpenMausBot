@@ -1197,3 +1197,12 @@ it("opens trigger recipes and the owner's automation folders, and nothing beside
     expect(allowed("GET", `${path}/x`)).toBe(false);
   }
 });
+
+it("opens an Only you page through a one-time link, and nothing else of the page routes", () => {
+  const page = "/api/published-pages/abcdefghij0123456789";
+  expect(ask("POST", `${page}/open`, false)?.status).toBe(401);
+  expect(allowed("POST", `${page}/open`)).toBe(true);
+  for (const [method, path] of [["GET", `${page}/open`], ["POST", `${page}/unpublish`], ["GET", `${page}/`], ["POST", "/api/published-pages/short/open"], ["POST", `${page}/open/extra`], ["POST", `${page}/../open`]]) {
+    expect(allowed(method, path)).toBe(false);
+  }
+});

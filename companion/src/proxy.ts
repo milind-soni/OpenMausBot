@@ -336,9 +336,10 @@ export function createProxyHandler(options: ProxyOptions) {
     // planUsage: each subscription's 5-hour and weekly window (GET /api/plan-usage).
     // vault: 2 the masked words' list and adding one.
     // roomUnread: POST /api/groups/:id/read takes {unread: true, threadId}; older desktops mark that thread read.
+    // files: an "Only you" page opens signed in, through a one-time link (`POST /api/published-pages/:id/open`).
     // automations: 1 the scheduled-call routes (no attachments from a phone); 2 making an app-event automation; 3 webhooks;
     // 4 trigger recipes and the owner's automation folders.
-    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 2, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 4, templates: 1, botAccess: 1, botLifecycle: 1, planUsage: 1, vault: 2, composer: 1, pause: 1, roomMeetings: 1, rooms: 1, roomUnread: 1, ...writeLists } };
+    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 2, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 4, templates: 1, botAccess: 1, botLifecycle: 1, planUsage: 1, vault: 2, composer: 1, pause: 1, roomMeetings: 1, rooms: 1, roomUnread: 1, files: 1, ...writeLists } };
   };
   const handle = function handle(req: IncomingMessage, res: ServerResponse, listener: ProxyListener = "lan", settings?: string): void {
     const target = requestTarget(req.url);
