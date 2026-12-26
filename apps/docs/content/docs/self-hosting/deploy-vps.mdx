@@ -150,6 +150,7 @@ Almost everything is set in the app. These few settings are in the file `/opt/op
 | `OMB_SIGNIN_MEMBER_EMAILS` | The same for users, who chat and answer approvals |
 | `OMB_SIGNIN_SMTP_URL`, `OMB_SIGNIN_SMTP_FROM` | [Your own mail server](/docs/self-hosting/networking#let-people-sign-in-by-email) for the sign-in codes |
 | `OMB_MAX_WORKSPACE_BOTS` | The most bots, from 100 (the default) to 10,000 |
+| `OMB_LOOPBACK_TRUST` | `service` makes commands that talk to the running server sign in too, for example `openmausbot pair --token-file FILE` with an admin’s token |
 | `OMB_LICENSE_KEY` | The licence of [the Server plan](/docs/self-hosting/server-plan) |
 | `OMB_PHONE_RELAY` | `1` lets phones connect through MausBot’s relay. First run `sudo /opt/openmausbot/openmausbot account login --relay` once. |
 

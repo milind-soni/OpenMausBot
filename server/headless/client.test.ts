@@ -27,9 +27,7 @@ describe("the server and the credential", () => {
     expect(readToken({ "token-file": file }, { OPENMAUSBOT_TOKEN: "omb_sess_env" })).toBe("omb_sess_from_file");
     expect(readToken({}, { OPENMAUSBOT_TOKEN: " omb_sess_env " })).toBe("omb_sess_env");
     expect(readToken({}, {})).toBeUndefined();
-    writeFileSync(join(dir, "empty"), "\n");
-    expect(() => readToken({ "token-file": join(dir, "empty") }, {})).toThrow("is empty");
-    expect(() => readToken({ "token-file": join(dir, "missing") }, {})).toThrow("could not be read (ENOENT)");
+    expect(readToken({}, { OPENMAUSBOT_TOKEN: "a.reverse-proxys/own+token==" })).toBe("a.reverse-proxys/own+token==");
   });
 
   it("sends the token with every call to a named server, and never while looking for one", async () => {

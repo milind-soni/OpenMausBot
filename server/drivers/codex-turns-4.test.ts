@@ -915,6 +915,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     const opened = await fx.recorder.until((e) => e.type === "request.opened");
     expect(opened).toMatchObject({
       requestType: "question",
+      blocking: false,
       tool: "ask_user",
       summary: "Which source should I use?",
       choices: ["Directly in OpenMausBot", "The official server in Executor"],
@@ -926,7 +927,7 @@ describe("CodexDriver turns (fake app-server)", () => {
 
     const answer = "The user answered your questions.\n\nQ: Which source should I use?\nA: Directly in OpenMausBot";
     await expect(fx.instance.adapter.respondToRequest("t-async-question", opened.requestId!, { behavior: "answer", message: answer })).resolves.toBe("answered");
-    expect(await fx.recorder.until((e) => e.type === "request.resolved")).toMatchObject({ requestId: opened.requestId, behavior: "answer", source: "user" });
+    expect(await fx.recorder.until((e) => e.type === "request.resolved")).toMatchObject({ requestId: opened.requestId, blocking: false, behavior: "answer", source: "user" });
     expect(JSON.parse(readFileSync(dump, "utf8")).calls.find((c: any) => c.method === "turn/steer")?.params?.input).toEqual([{ type: "text", text: answer }]);
 
     writeFileSync(gate, "");
@@ -940,7 +941,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     await fx.instance.adapter.sendTurn({ threadId: "t-async-late", text: "which source?" });
     const opened = await fx.recorder.until((e) => e.type === "request.opened");
     await fx.recorder.until((e) => e.type === "turn.completed");
-    expect(fx.recorder.events.find((e) => e.type === "request.resolved")).toMatchObject({ requestId: opened.requestId, behavior: "deny", source: "system" });
+    expect(fx.recorder.events.find((e) => e.type === "request.resolved")).toMatchObject({ requestId: opened.requestId, blocking: false, behavior: "deny", source: "system" });
     await expect(fx.instance.adapter.respondToRequest("t-async-late", opened.requestId!, { behavior: "answer", message: "Directly" })).resolves.toBe("unavailable");
   });
 
