@@ -2083,6 +2083,10 @@ call. Set `teammateSkills` in `config.json` to decide how:
 Any other value leaves `"apply"`, with one line in the log. The refusal and
 the card apply from the lead bot's next call, without a restart; the lead bot's
 list of tools drops the action from its next conversation or engine restart.
+Approved skills from the shared Skills Library follow the same setting one at
+a time: a lead bot can turn one on or off for a teammate who has it assigned
+or opted out, without replacing the rest of the teammate's assignments. A
+later change by the person in that bot's Skills settings takes precedence.
 In Advanced mode, the owner or an admin also finds it as "Lead bot can change
 teammates' skills" under Settings → You and your bots → Limits, and can ask a
 bot to change it (`bots.teammateSkills`). On a Team Cloud the same team admin

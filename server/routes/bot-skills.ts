@@ -10,7 +10,7 @@ import { fetchSkillFromSource, skillImportToken } from "../skill-fetch.ts";
 import { readDepartmentSkills } from "../department-skills.ts";
 import { planSkillFolder, SKILL_FOLDER_LIMITS, skillImportSummary } from "../skill-folder.ts";
 import { skillBurgerEnabled, workflowSkillListings } from "../skill-burger/store.ts";
-import { installLibrarySkill, libraryGrantFor, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillDepartments, setLibrarySkillEveryBot, setLibrarySkillOptOut, setLibrarySkillReviewState, renameLibrarySkill, skillsLibraryEnabled, skillsLibraryRoot, unassignLibrarySkill } from "../skill-library.ts";
+import { clearLibraryChiefChoices, installLibrarySkill, libraryGrantFor, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillDepartments, setLibrarySkillEveryBot, setLibrarySkillOptOut, setLibrarySkillReviewState, renameLibrarySkill, skillsLibraryEnabled, skillsLibraryRoot, unassignLibrarySkill } from "../skill-library.ts";
 import { archiveOrphanSkillDir, listBotOrphanSkillDirs, reimportOrphanSkillDir, type OrphanSkillSummary } from "../skill-orphans.ts";
 import {
   formatSkillScanWarning, installSkill, listBotSkillsWithOrigin, listSkills, listStagedSkillWrites, parseSkillMd, removeSkill,
@@ -322,6 +322,8 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       const names = [...new Set(parsed.data.skills)];
       const unknown = names.filter((name) => !index[name]);
       if (unknown.length) return json(res, 422, { error: "not in the library: " + unknown.join(", ") });
+      const previous = store.bot(m[1]!)!.assignedSkills ?? [];
+      clearLibraryChiefChoices(m[1]!, new Set([...previous, ...names]));
       for (const name of names) setLibrarySkillOptOut(m[1]!, name, false);
       store.patchBot(m[1]!, { assignedSkills: names });
       return json(res, 200, { assignedSkills: names });

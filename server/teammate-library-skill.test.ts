@@ -63,23 +63,35 @@ describe("a Chief switching library skills for a teammate", () => {
     expect(existsSync(join(DATA_DIR, "skill-state", "ada", "library-opt-out.json"))).toBe(false);
   });
 
-  it("lets the person's own choice win, and leaves it to the person from then on", () => {
+  it("lets a later choice by the person win over the Chief, and the Chief toggle it again under policy", () => {
     add("brief");
     const ada = bot("ada");
     turnTeammateLibrarySkill(ada, "brief", true);
     expect(teammateLibrarySkill(ada, "brief", undefined)).toMatchObject({ kind: "library", enabled: true });
 
-    // The person takes it off this bot in its Skills settings: off, whatever the Chief chose, and the Chief can't turn it back.
+    // The person takes it off this bot in its Skills settings: off, and the Chief's earlier choice is gone.
     setLibrarySkillOptOut("ada", "brief", true);
     expect(has(ada, "brief")).toBe(false);
     const optedOut = teammateLibrarySkill(ada, "brief", undefined);
-    expect(optedOut).toMatchObject({ kind: "fixed", enabled: false });
-    expect(skillSwitchTarget("brief", "enable", optedOut)).toMatchObject({ error: expect.stringContaining("only the person can change it") });
+    expect(optedOut).toMatchObject({ kind: "library", enabled: false });
+    expect(skillSwitchTarget("brief", "enable", optedOut)).not.toHaveProperty("error");
 
-    // The person assigns it: on, and the Chief can't turn it off.
-    const assigned = bot("ada", { assignedSkills: ["brief"] });
+    // The Chief turns it back on, overriding the opt-out; turning it back off restores the opt-out.
+    turnTeammateLibrarySkill(ada, "brief", true);
+    expect(has(ada, "brief")).toBe(true);
+    turnTeammateLibrarySkill(ada, "brief", false);
+    expect(has(ada, "brief")).toBe(false);
+    expect(JSON.parse(readFileSync(join(DATA_DIR, "skill-state", "ada", "library-opt-out.json"), "utf8"))).toEqual(["brief"]);
+
+    // The person assigns it: on, and the Chief can turn it off without replacing the assignment, then back on.
+    const assigned = bot("bea", { assignedSkills: ["brief"] });
+    const before = teammateLibrarySkill(assigned, "brief", { kind: "fixed", enabled: true, text: null });
+    expect(before).toMatchObject({ kind: "library", enabled: true });
+    expect(skillSwitchTarget("brief", "disable", before)).not.toHaveProperty("error");
     turnTeammateLibrarySkill(assigned, "brief", false);
+    expect(has(assigned, "brief")).toBe(false);
+    expect(assigned.assignedSkills).toEqual(["brief"]);
+    turnTeammateLibrarySkill(assigned, "brief", true);
     expect(has(assigned, "brief")).toBe(true);
-    expect(skillSwitchTarget("brief", "disable", teammateLibrarySkill(assigned, "brief", { kind: "fixed", enabled: true, text: null }))).toMatchObject({ error: expect.stringContaining("only the person can change it") });
   });
 });
