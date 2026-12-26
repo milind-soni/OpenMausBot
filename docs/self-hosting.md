@@ -1921,11 +1921,16 @@ million tokens by model id, `driver/model`, or `default`, and History and the
 CSV export gain a **billable** column next to the provider's cost. In the CSV
 that column is always called `billable_usd`, so that imports keep working; the
 last column, `billable_currency`, says which currency it is in. For an
-engine that reports no cost, a price you set for that exact model also
-replaces the list price in its estimate; `default` is used only for models
-the list does not know. Both are plain settings in `config.json` (`budgets`,
-`billing`) and through `PUT /api/config`. `billing.currency` is a three-letter
-code such as `INR`; without it, your prices are in US dollars.
+engine that reports no cost, the cost stays the estimate from the vendor's
+list price, so you can compare what you pay with what you charge. A price you
+set for a model at or below its list price counts as the cost instead, because
+nobody charges less than they pay: use it for a negotiated rate, or `0` for a
+model on your own server. If only its input or only its output rate is below
+the list, the list price counts. For a model the list does not know, your
+price for it, or `default`, is the cost. Both are plain settings in
+`config.json` (`budgets`, `billing`) and through `PUT /api/config`.
+`billing.currency` is a three-letter code such as `INR`; without it, your
+prices are in US dollars.
 
 Costs, the spend limit and the usage caps are in US dollars. So sell prices
 in another currency only fill the billable column: estimates keep to the list

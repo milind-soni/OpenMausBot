@@ -582,6 +582,8 @@ export interface ModelCatalog {
     needsCliUpdate?: string;
     /** A newer model of the same line exists: the picker leaves it out of its suggested models. */
     older?: true;
+    /** The vendor's small model where its name doesn't say so, and the level short replies run at on it. */
+    quick?: { variant: string };
     imageInput?: false;
     local?: LocalModelFacts;
   }>;
