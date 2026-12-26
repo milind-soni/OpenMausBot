@@ -4632,12 +4632,98 @@ button:disabled.bg-danger {
    takes its clicks, so the room is cut out and the tabs' page draws its own. */
 [data-window-drag] :has(> :is(select, input)),
 [data-window-drag] :is(button, a[href], input, select, textarea, label, summary, [role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="combobox"], [role="slider"], [role="separator"], [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"])),
+[data-page-frame-content] :is(button, a[href], input, select, textarea, label, summary, [role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="combobox"], [role="slider"], [role="separator"], [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"])),
 :is([role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="tooltip"]),
 .fixed:has(> :is([role="dialog"], [role="alertdialog"], [aria-modal="true"])),
 [data-browser-transport],
 [data-live-desktop][data-expanded],
 [data-window-drag] [data-frame-tabs-room] {
   -webkit-app-region: no-drag;
+}
+
+/* Integrated GNOME/Adwaita CSD headerbar on Linux: no extra WindowFrameBar is
+   drawn above the app, so whichever pane touches the top-right window corner
+   (the rightmost main/side pane, an overlay side panel, or a paged full-window
+   sheet) clears the right-aligned window control buttons. */
+[data-look="app"][data-linux-csd-right] [data-app-content] > :is(main, aside:not([data-notification-rail])):not(:has(~ aside:not([data-notification-rail]))) [data-window-drag]:not([data-window-drag-strip]),
+[data-look="app"][data-linux-csd-right] [data-app-content] > aside:is([data-csd-overlay], [data-inbox-overlay]) [data-window-drag]:not([data-window-drag-strip]),
+[data-look="app"][data-linux-csd-right] :is([data-settings-paged], [data-plugins-paged]) [data-window-drag]:not([data-window-drag-strip]) {
+  padding-right: var(--linux-csd-right);
+}
+[data-look="app"][data-linux-csd-right] [data-app-content] > aside[data-thread-panel] main [data-window-drag] {
+  padding-right: revert-layer;
+}
+@media (max-width: 767.98px) {
+  [data-look="app"][data-linux-csd-left] [data-app-content] > main [data-window-drag]:not([data-window-drag-strip]) {
+    padding-left: calc(var(--linux-csd-left) + 44px);
+  }
+  [data-look="app"][data-linux-csd-left] [data-app-content] > aside:is([data-room-panel], [aria-labelledby="bot-settings-title"]) [data-window-drag]:not([data-window-drag-strip]) {
+    padding-left: var(--linux-csd-left);
+  }
+}
+
+.linux-csd-group {
+  gap: 3px;
+  padding-inline: 12px;
+}
+.linux-csd-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: default;
+}
+.linux-csd-btn:focus-visible {
+  outline: none;
+}
+.linux-csd-btn:focus-visible .linux-csd-btn-disc {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+.linux-csd-btn-disc {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: color-mix(in sRGB, currentColor 10%, transparent);
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+.linux-csd-btn:hover .linux-csd-btn-disc {
+  background-color: color-mix(in sRGB, currentColor 15%, transparent);
+}
+.linux-csd-btn:active .linux-csd-btn-disc {
+  background-color: color-mix(in sRGB, currentColor 30%, transparent);
+}
+.linux-csd-btn-icon {
+  width: 16px;
+  height: 16px;
+  display: block;
+  background-color: currentColor;
+  mask-size: 16px 16px;
+  -webkit-mask-size: 16px 16px;
+  mask-repeat: no-repeat;
+  -webkit-mask-repeat: no-repeat;
+  mask-position: center;
+  -webkit-mask-position: center;
+}
+.linux-csd-group[data-window-backdrop] .linux-csd-btn {
+  opacity: 0.5;
+}
+.linux-csd-group[data-window-backdrop] .linux-csd-btn:hover {
+  opacity: 0.78;
+}
+@media (prefers-reduced-motion: reduce) {
+  .linux-csd-btn-disc {
+    transition: none;
+  }
 }
 
 /* Simple's sidebar in the window frame: the rail's button, Inbox, Search and New sit in its top corner

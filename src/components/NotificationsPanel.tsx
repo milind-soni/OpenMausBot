@@ -10,6 +10,7 @@ import { setNotificationTrayPinned } from "@/lib/notification-preferences";
 import { useShowThreads } from "@/lib/thread-preferences";
 import type { LocaleKey } from "@/locales";
 import { BotAvatar, type BotAvatarProps } from "./Avatar";
+import { useCaptionChrome } from "./DesktopCapabilities";
 import { threadUpdatedLabel } from "./SidebarThreadRow";
 import type { NotificationLogEntry, NotifyKind } from "../../shared/notification";
 import { plainPreviewText } from "../../shared/plain-preview";
@@ -103,7 +104,7 @@ export function NotificationRail() {
   const notificationsOpen = useStoreSelector((s) => s.notificationsOpen);
   if (notificationsOpen) return null;
   return (
-    <aside aria-label={t("notifications.title")} className="absolute right-0 top-1/2 z-20 -translate-y-1/2 rounded-l-lg border border-r-0 border-hairline/40 bg-panel p-1 shadow-sm">
+    <aside data-notification-rail="" aria-label={t("notifications.title")} className="absolute right-0 top-1/2 z-20 -translate-y-1/2 rounded-l-lg border border-r-0 border-hairline/40 bg-panel p-1 shadow-sm">
       <NotificationBell />
     </aside>
   );
@@ -126,6 +127,8 @@ export async function postNotificationRead(path: string, dispatch: (action: Acti
 }
 
 export function NotificationsPanel() {
+  const { dragProps, linuxCsd, captionRight } = useCaptionChrome();
+  const splitHeaderActions = linuxCsd && captionRight > 0;
   const state = useStoreSelector((s) => ({
     notifications: s.notifications,
     notificationsPinned: s.notificationsPinned,
@@ -201,51 +204,62 @@ export function NotificationsPanel() {
     });
   };
 
+  const headerActions = (
+    <>
+      <button type="button" onClick={markAllRead} className="shrink-0 whitespace-nowrap text-[12px] text-accent hover:underline">
+        {t("notifications.markAllRead")}
+      </button>
+      <button
+        type="button"
+        onClick={clearAll}
+        aria-label={t("notifications.clearAll")}
+        title={t("notifications.clearAll")}
+        className="flex size-[26px] shrink-0 items-center justify-center rounded-md text-ink-secondary hover:bg-raised hover:text-ink"
+      >
+        <Trash2 size={14} />
+      </button>
+      <button
+        type="button"
+        onClick={togglePinned}
+        aria-label={state.notificationsPinned ? t("notifications.unpin") : t("notifications.pin")}
+        aria-pressed={state.notificationsPinned}
+        title={state.notificationsPinned ? t("notifications.unpin") : t("notifications.pin")}
+        className={cn(
+          "flex size-[26px] shrink-0 items-center justify-center rounded-md text-ink-secondary hover:bg-raised hover:text-ink",
+          state.notificationsPinned && "text-accent",
+        )}
+      >
+        <Pin size={14} />
+      </button>
+      <button
+        type="button"
+        onClick={() => dispatch({ type: "toggleNotifications", open: false })}
+        aria-label={t("notifications.close")}
+        title={t("notifications.close")}
+        className="flex size-[26px] shrink-0 items-center justify-center rounded-md text-ink-secondary hover:bg-raised hover:text-ink"
+      >
+        <X size={14} />
+      </button>
+    </>
+  );
+
   return (
     <aside
       aria-label={t("notifications.title")}
       className="animate-panel-in flex h-full w-[300px] max-w-full shrink-0 flex-col border-l border-hairline/40 bg-panel max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30"
     >
-      <div className="flex items-center gap-1.5 border-b border-hairline/40 px-3.5 py-2.5">
-        <span className="flex-1 text-[13px] font-medium text-ink">
+      <div {...dragProps} className={cn("flex items-center gap-1.5 border-b border-hairline/40 px-3.5 py-2.5", splitHeaderActions && "min-h-[60px]")}>
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">
           {t("notifications.title")}
           {unreadCount > 0 && <span className="ml-1.5 text-[12px] font-normal text-accent">· {t("notifications.unread", { count: unreadCount })}</span>}
         </span>
-        <button type="button" onClick={markAllRead} className="shrink-0 whitespace-nowrap text-[12px] text-accent hover:underline">
-          {t("notifications.markAllRead")}
-        </button>
-        <button
-          type="button"
-          onClick={clearAll}
-          aria-label={t("notifications.clearAll")}
-          title={t("notifications.clearAll")}
-          className="flex size-[26px] shrink-0 items-center justify-center rounded-md text-ink-secondary hover:bg-raised hover:text-ink"
-        >
-          <Trash2 size={14} />
-        </button>
-        <button
-          type="button"
-          onClick={togglePinned}
-          aria-label={state.notificationsPinned ? t("notifications.unpin") : t("notifications.pin")}
-          aria-pressed={state.notificationsPinned}
-          title={state.notificationsPinned ? t("notifications.unpin") : t("notifications.pin")}
-          className={cn(
-            "flex size-[26px] shrink-0 items-center justify-center rounded-md text-ink-secondary hover:bg-raised hover:text-ink",
-            state.notificationsPinned && "text-accent",
-          )}
-        >
-          <Pin size={14} />
-        </button>
-        <button
-          type="button"
-          onClick={() => dispatch({ type: "toggleNotifications", open: false })}
-          aria-label={t("notifications.close")}
-          title={t("notifications.close")}
-          className="flex size-[26px] shrink-0 items-center justify-center rounded-md text-ink-secondary hover:bg-raised hover:text-ink"
-        >
-          <X size={14} />
-        </button>
+        {!splitHeaderActions && headerActions}
       </div>
+      {splitHeaderActions && (
+        <div data-notifications-actions="" className="flex items-center justify-end gap-1.5 border-b border-hairline/40 px-3.5 py-1.5">
+          {headerActions}
+        </div>
+      )}
       <div className="border-b border-hairline/40 px-3.5 py-2">
         <Select size="sm" className="w-full"
           aria-label={t("notifications.filter")}

@@ -28,7 +28,7 @@ import { SidebarThreadLabels, ThreadFoldChevron, useFillOnLabel } from "./Sideba
 import { RoomMark, StackedMauses } from "./StackedMauses";
 import { LocalComputerAutoWarning } from "./LocalComputerAutoWarning";
 import { nextRename } from "@/lib/rename";
-import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
+import { captionChrome, useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
 import { MIN_QUERY } from "@/lib/search-hit";
 import { useDepartmentManageCheck, useDepartmentOpenCheck } from "@/lib/use-department-lead"; import { departmentRoomShown, openDepartmentRoom, SidebarDepartmentDialogs, TeamHubDefaultRow, type DefaultGroupRowDraw } from "./DefaultGroupRow"; import { ImportDialog, ShareTemplateDialog, TeamDialog, TeamLibraryPanel, TeamSettingsDialog } from "./lazy-screens";
 import { SidebarNewChatPanel } from "./SidebarNewChatPanel";
@@ -1035,20 +1035,10 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
     }
   };
 
-  // A framed window (WindowFrameBar) holds the traffic lights in its top bar, and the rail's button unless Simple's corner
-  // holds it, beside the bot tiles. With the frame off on macOS, the traffic lights sit in the top row's corner.
   const framed = windowFramed(capabilities), corner = sidebarCorner({ framed, advanced, phone, icons: density === "icons" });
-  const lights = capabilities.windowChrome === "mac-inset" && !framed;
-  const draggableChrome = capabilities.windowChrome !== "native";
-  // SAFETY: Electron's -webkit-app-region is not in React's CSSProperties type; the renderer accepts it as an inline
-  // style.
-  const windowDragStyle = draggableChrome
-    ? ({ WebkitAppRegion: "drag" } as React.CSSProperties)
-    : undefined;
-  // SAFETY: interactive buttons must opt out of the draggable title-bar region.
-  const windowNoDragStyle = draggableChrome
-    ? ({ WebkitAppRegion: "no-drag" } as React.CSSProperties)
-    : undefined;
+  const caption = captionChrome(capabilities.windowChrome, capabilities.windowControlsLayout);
+  const lights = capabilities.windowChrome === "mac-inset" && !framed, linuxLeft = caption.linuxCsd ? caption.captionLeft : 0, leftInset = lights || linuxLeft > 0;
+  const windowDragStyle = caption.dragStyle, windowNoDragStyle = caption.noDragStyle;
 
   const q = query.trim().toLowerCase();
   const sections = useSidebarSections({ simple, rail, density, query: q, label: sectionLabel, sidebarRef, departments: useDepartmentOrder(state.sections, dispatch) });
@@ -1108,7 +1098,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const inboxRunning = showAttention ? attentionHasRunningWork(attention) : hasCrossBotRunningWork(state.bots, state.pendingQueued, state.groups);
   const restoreBot = teamFeedback?.restoreBot, pendingUndo = teamFeedback?.undo ?? (restoreBot ? () => void undoBotArchive(restoreBot) : undefined);
   const botRow = (bot: Bot) => isPlacedBot(bot) ? botRowProps(state, otherPlaceDispatch(bot, dispatch), bot, { density, query: q, onMenu: openPlacedMenu, placeHere, ...(!filterOpen && drops.row(bot.id)) }) : botRowProps(state, dispatch, bot, { density, query: q, onMenu: setMenu, placeHere, renameRequest: renameRequest?.botId === bot.id ? renameRequest.nonce : 0, ...(!filterOpen && drops.row(bot.id)) });
-  const inlineSearch = advanced && !phone && density !== "icons" && !lights && (placeList?.coversRail || (!window.ogb?.workspaces && !state.config?.cloudHome));
+  const inlineSearch = advanced && !phone && density !== "icons" && !leftInset && (placeList?.coversRail || (!window.ogb?.workspaces && !state.config?.cloudHome));
   const plusItem = cn(MENU_ITEM, "text-ink hover:bg-menu-hover touch:min-h-10"), plusBot = state.activeView === "chat" ? state.bots.find((candidate) => candidate.id === state.selectedId) : undefined, plusRoom = state.activeView === "chat" ? state.groups.find((candidate) => candidate.id === state.selectedId && !candidate.dm) : undefined, plusRoomBusy = Boolean(plusRoom && !roomFeedShows(state.config, plusRoom) && (plusRoom.busyBotId || plusRoom.working));
   const plusControl = (
     <div ref={plusMenuRef} className="contents" onKeyDown={(event) => {
@@ -1206,7 +1196,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
         // The phone's list covers the whole screen: choosing the bot that is already open has to dismiss it too.
         if (phone && open && event.target instanceof Element && !(event.target instanceof HTMLInputElement) && event.target.closest("[data-sidebar-bot-row], [data-sidebar-hero]")) onClose();
       }}
-      style={{ "--sidebar-width": `${sizing.width}px`, "--sidebar-max": sidePanelOpen ? "280px" : "calc(100vw - 320px)" } as CSSProperties}
+      style={{ "--sidebar-width": `${sizing.width}px`, "--sidebar-max": sidePanelOpen ? "280px" : "calc(100vw - 320px)", ...(density === "icons" && linuxLeft > 0 ? { minWidth: linuxLeft } : null) } as CSSProperties}
       className={cn(
         "relative flex h-full shrink-0 flex-col border-r-[0.5px] border-edge bg-panel max-md:[--scroll-fade-surface:var(--color-app)]",
         sizing.resizing && !sizing.snapping ? "transition-none" : "transition-[width] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none",
@@ -1225,19 +1215,19 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
         data-sidebar-top-row={corner ? "corner" : simpleDesk ? "simple" : true}
         className={cn(
           "flex items-center",
-          density === "icons" ? "flex-col gap-1 px-2 pt-3.5 pb-1" : corner ? "relative h-12 ps-5 pe-3" : simpleDesk ? "relative h-[60px] px-4 py-3" : inlineSearch ? "relative gap-2 px-3 py-3" : "relative pl-4 pr-2",
-          density !== "icons" && !simpleDesk && !lights && !inlineSearch && "h-12 max-md:h-16",
+          density === "icons" ? "flex-col gap-1 px-2 pt-3.5 pb-1" : corner ? "relative h-12 ps-5 pe-3" : simpleDesk ? (linuxLeft > 0 ? "relative min-h-[60px] flex-wrap gap-y-1.5 px-4 py-3" : "relative h-[60px] px-4 py-3") : inlineSearch ? "relative gap-2 px-3 py-3" : "relative pl-4 pr-2",
+          density !== "icons" && !simpleDesk && !lights && !inlineSearch && (linuxLeft > 0 ? "min-h-[60px] flex-wrap gap-y-1 py-2" : "h-12 max-md:h-16"),
         )}
         style={corner ? undefined : density !== "icons" && lights && !simpleDesk ? { ...windowDragStyle, height: MAC_TRAFFIC_LIGHT_CENTER_Y * 2 } : windowDragStyle}
       >
         {phone ? (
           <div className="shrink-0" style={windowNoDragStyle}><SidebarProfileMenu iconOnly circle /></div>
         ) : lights ? (
-          // The traffic lights span 16-76px of the window; nothing clickable starts before 88px, with the window's rail
-          // beside the page or not.
           <div aria-hidden="true" data-traffic-light-space className={density === "icons" ? "h-5 w-full" : "w-[72px] shrink-0 md:w-[calc(72px_-_var(--rail-beside,0px))]"} />
+        ) : linuxLeft > 0 ? (
+          <div aria-hidden="true" data-linux-caption-space className={density === "icons" ? "h-12 w-full shrink-0" : "shrink-0"} style={density === "icons" ? undefined : { width: Math.max(0, linuxLeft - 16) }} />
         ) : null}{!phone && !framed && <ChromeRailToggle advanced={advanced} icons={density === "icons"} style={windowNoDragStyle} />}
-        {density !== "icons" && (simpleDesk ? <div data-sidebar-top-slot className={cn("me-2 min-w-0 flex-1", !framed && "ms-2.5")} style={windowNoDragStyle}>{!lights && searchPill}</div> : (
+        {density !== "icons" && (simpleDesk ? <div data-sidebar-top-slot className={cn("me-2 min-w-0 flex-1", !framed && "ms-2.5")} style={windowNoDragStyle}>{!leftInset && searchPill}</div> : (
           <div data-sidebar-top-slot className={cn("@container/sidebar-top flex min-w-0 flex-1 items-center", simple && "justify-end")}>
             {inlineSearch ? <div className="min-w-0 flex-1" style={windowNoDragStyle}>{searchPill}</div> : !simple && <div data-sidebar-top-spacer className="min-w-0 flex-1 @min-[96px]/sidebar-top:min-w-6" />}
             <div data-sidebar-top-switcher className={simple ? "flex min-w-0 items-center" : "flex min-w-0 max-w-[140px] items-center"}>
@@ -1247,9 +1237,9 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
         ))}
         {!rail && <div
           data-sidebar-top-buttons
-          className={cn("relative flex shrink-0 items-center", density === "icons" ? "flex-col gap-1" : simpleDesk ? "gap-2" : simple ? "gap-1 pl-0.5" : inlineSearch ? "gap-1" : "ms-0.5 gap-0.5")}
+          className={cn("relative flex shrink-0 items-center", density === "icons" ? "flex-col gap-1" : simpleDesk ? "gap-2" : simple ? "gap-1 pl-0.5" : inlineSearch ? "gap-1" : "ms-0.5 gap-0.5", density !== "icons" && linuxLeft > 0 && "ms-auto")}
           style={windowNoDragStyle}
-        >{focus && <KeepOpen edge="left" />}{!phone && !framed && density !== "icons" && !(simpleDesk && !lights) && <ViewHistoryButtons button={simpleDesk ? SIMPLE_DESK_BUTTON : undefined} />}
+        >{focus && <KeepOpen edge="left" />}{!phone && !framed && density !== "icons" && !(simpleDesk && !leftInset) && <ViewHistoryButtons button={simpleDesk ? SIMPLE_DESK_BUTTON : undefined} />}
           {simpleDesk && <SidebarInboxButton className={SIMPLE_DESK_BUTTON} iconSize={16} running={inboxRunning} />}
           {density === "icons" && <SidebarIconsSearch onClick={openCommandPalette} />}
           {advanced && inboxSupport === "no" && <SidebarActiveThreads entries={attention} icons={density === "icons"} phone={phone} dispatch={dispatch} />}
@@ -1259,7 +1249,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
 
       {density === "icons" && !rail && !placeList?.coversRail && <DesktopWorkspaceSwitcher compact cloudHome={state.config?.cloudHome === true} place={state.config?.team?.name} owner={cloudOwner} howTo={state.cloudHowTo} onMenuClosed={endHowTo} />}
       <OrganizationIdentity compact={density === "icons"} />
-      {!phone && density !== "icons" && !inlineSearch && (!simple || lights) && (
+      {!phone && density !== "icons" && !inlineSearch && (!simple || leftInset) && (
         <div className={simple ? "px-4 pb-2" : "px-3 pb-2 pt-1"}>{searchPill}</div>
       )}
       {!q && <TeamSideSwitch compact={density === "icons"} listOnly={phone} />}{!q && !simpleDesk && !rail && <SidebarInboxRow icons={density === "icons"} large={!advanced} running={inboxRunning} onOpened={phone ? onClose : undefined} />}

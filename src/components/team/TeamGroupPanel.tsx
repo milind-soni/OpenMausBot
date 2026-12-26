@@ -148,7 +148,7 @@ export function TeamGroupPanel({ group, overlay = false }: { group: Group; overl
   const readers = groupReaders(group.defaultKind === "team" || members.length < group.memberIds.length ? [] : members, team);
   const about = group.description?.trim() ?? "";
   return (
-    <aside ref={panel} role="dialog" aria-label={title} tabIndex={-1} data-room-panel="" className={sidePanelCls(overlay, "team")}>
+    <aside ref={panel} role="dialog" aria-label={title} tabIndex={-1} data-room-panel="" data-csd-overlay={overlay ? "" : undefined} className={sidePanelCls(overlay, "team")}>
       <TeamHeader end={<>
         {edits && <SidebarPopoverMenu ariaLabel={t("chat.more")} triggerTitle={t("chat.more")} triggerClassName="rounded-full" align="end"
           renderTrigger={() => <span data-group-more="" className={ROUND_BUTTON}><MoreHorizontal size={16} aria-hidden="true" /></span>}

@@ -3,10 +3,16 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const fixture = vi.hoisted(() => ({ platform: "darwin" as "darwin" | "win32" | "linux" }));
+const fixture = vi.hoisted(() => ({
+  platform: "darwin" as "darwin" | "win32" | "linux",
+  windowFrameSupported: undefined as boolean | undefined,
+}));
 vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   ...await importOriginal<typeof import("./DesktopCapabilities")>(),
-  useDesktopCapabilities: () => ({ capabilities: { host: { platform: fixture.platform } }, ready: true }),
+  useDesktopCapabilities: () => ({
+    capabilities: { host: { platform: fixture.platform }, windowFrameSupported: fixture.windowFrameSupported },
+    ready: true,
+  }),
 }));
 
 import { setLocale } from "@/lib/i18n";
@@ -15,12 +21,13 @@ import { WindowFrameRow } from "./WindowFrameRow";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement, root: Root | null = null;
 let saved: { on: boolean; restart: boolean };
-const set = vi.fn(async (on: boolean) => { saved = { on, restart: fixture.platform === "win32" }; return saved; });
+const set = vi.fn(async (on: boolean) => { saved = { on, restart: fixture.platform === "win32" || fixture.platform === "linux" }; return saved; });
 const relaunch = vi.fn(async () => true);
 
 beforeEach(() => {
   setLocale("en");
   fixture.platform = "darwin";
+  fixture.windowFrameSupported = undefined;
   saved = { on: true, restart: false };
   set.mockClear(); relaunch.mockClear();
   Object.assign(window, { ogb: { windowFrame: { state: async () => saved, set }, relaunch } });
@@ -49,9 +56,17 @@ describe("Settings' switch for the window's frame", () => {
     expect(note(), "macOS moves its traffic lights at once").toBeNull();
   });
 
-  it("on Windows says the change waits for the app to start again, with Restart now where this page may restart it", async () => {
-    fixture.platform = "win32";
+  it.each(["win32", "linux"] as const)("on %s says the change waits for the app to start again, with Restart now where this page may restart it", async (platform) => {
+    fixture.platform = platform;
+    fixture.windowFrameSupported = true;
     await mount();
+    if (platform === "linux") {
+      expect(host.textContent).toContain("Places GNOME window buttons directly in the top bar without a separate title bar.");
+      expect(host.textContent).not.toContain("rounded card");
+    } else {
+      expect(host.textContent).toContain("A thin bar across the top that says where you are");
+    }
+    expect(toggle()?.getAttribute("aria-checked")).toBe("true");
     await act(async () => { toggle()!.click(); await Promise.resolve(); });
     expect(note()?.textContent).toContain("Takes effect when");
     expect(note()?.textContent).toContain("restarts.");
@@ -64,8 +79,15 @@ describe("Settings' switch for the window's frame", () => {
     expect(note()?.querySelector("button")).toBeNull();
   });
 
-  it("is nowhere a window has its own title bar for good: Linux, a browser, or an older app", async () => {
+  it("hides the switch on non-GNOME Linux desktops", async () => {
     fixture.platform = "linux";
+    fixture.windowFrameSupported = false;
+    await mount();
+    expect(toggle()).toBeNull();
+  });
+
+  it("is nowhere without a desktop windowFrame bridge: a browser, an older app, or an unsupported platform", async () => {
+    fixture.platform = "other" as never;
     await mount();
     expect(toggle()).toBeNull();
     await act(async () => root!.unmount());

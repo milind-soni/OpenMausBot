@@ -14,10 +14,13 @@ export const RESTORE_LINK_HOST = "restore.openmausbot.invalid";
 const PREFIX = "data:text/html;charset=utf-8,";
 
 /** The page: its title, the line saying what happens and for how long, and the other places as links. */
-export function restoringPageUrl({ title, line, othersLabel, others = [], token, lang = "en" }) {
+export function restoringPageUrl({ title, line, othersLabel, others = [], token, lang = "en", frameless = false, closeLabel = "Close" }) {
   const links = others.map((place) => `<li><a href="https://${RESTORE_LINK_HOST}/${token}/${encodeURIComponent(place.id)}" style="color:#fcfcfc">${escapeHtml(place.name)}</a></li>`).join("");
+  const framelessBar = frameless
+    ? `<div data-window-drag style="position:fixed;top:0;left:0;right:0;height:48px;-webkit-app-region:drag;display:flex;align-items:center;justify-content:flex-end;padding:0 12px"><button type="button" aria-label="${escapeHtml(closeLabel)}" title="${escapeHtml(closeLabel)}" onclick="window.ogb?.windowControls?.close?.()||window.close()" style="-webkit-app-region:no-drag;width:30px;height:30px;border:0;border-radius:9999px;background:#fcfcfc1a;color:#fcfcfc;font:16px/1 system-ui;cursor:pointer;display:inline-flex;align-items:center;justify-content:center">&times;</button></div>`
+    : "";
   return PREFIX + encodeURIComponent(`<!doctype html><html lang="${escapeHtml(lang)}"><meta charset="utf-8"><meta name="color-scheme" content="dark"><title>${escapeHtml(title)}</title>`
-    + `<body data-restoring style="margin:0;display:flex;align-items:center;justify-content:center;height:100vh;background:#121212;color:#fcfcfc;font:15px -apple-system,system-ui,sans-serif">`
+    + `<body data-restoring style="margin:0;display:flex;align-items:center;justify-content:center;height:100vh;background:#121212;color:#fcfcfc;font:15px -apple-system,system-ui,sans-serif">${framelessBar}`
     + `<main style="text-align:center;max-width:420px;padding:24px"><div style="width:18px;height:18px;margin:0 auto 14px;border-radius:50%;border:2px solid #ffffff21;border-top-color:#a6c9ff;animation:s .9s linear infinite"></div>`
     + `<h2 style="font-weight:600;margin:0 0 8px">${escapeHtml(title)}</h2><p style="color:#fcfcfc99;line-height:1.5;margin:0">${escapeHtml(line)}</p>`
     + (links ? `<p style="color:#fcfcfc99;margin:20px 0 6px">${escapeHtml(othersLabel)}</p><ul style="list-style:none;padding:0;margin:0;line-height:1.9">${links}</ul>` : "")
@@ -42,7 +45,7 @@ export function restoreLinkPlace(url, token) {
  * `line()`: while a restore installs, what to say; null otherwise. `waiting`: the windows that load this computer's page
  * once its server answers; a window that goes to another place leaves it.
  */
-export function createRestoringPage({ t, lang = () => "en", others, open, line = () => null, localOrigin = () => "", waiting = null, log = () => {} }) {
+export function createRestoringPage({ t, lang = () => "en", others, open, line = () => null, localOrigin = () => "", waiting = null, frameless = () => false, log = () => {} }) {
   /** Each page's token while this page is the one on screen. */
   const tokens = new WeakMap();
   const watched = new WeakSet();
@@ -75,7 +78,7 @@ export function createRestoringPage({ t, lang = () => "en", others, open, line =
     tokens.set(page, token);
     watch(win, page);
     waiting?.add(win);
-    void page.loadURL(restoringPageUrl({ title: t("native.restore.title"), line: said, othersLabel: t("native.restore.others"), others: others(), token, lang: lang() })).catch(() => {});
+    void page.loadURL(restoringPageUrl({ title: t("native.restore.title"), line: said, othersLabel: t("native.restore.others"), others: others(), token, lang: lang(), frameless: Boolean(frameless()), closeLabel: t("native.common.close") })).catch(() => {});
   }
   return {
     /** Watches a window's page from its start, so a load of this computer's page that fails while a restore installs shows

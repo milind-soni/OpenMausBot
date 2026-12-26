@@ -14,8 +14,9 @@ import { StoreProvider } from "@/state/store";
 const fixture = vi.hoisted(() => ({
   density: "comfortable" as SidebarDensity,
   advanced: true,
-  windowChrome: undefined as "mac-inset" | "win-caption" | "native" | undefined,
+  windowChrome: undefined as "mac-inset" | "win-caption" | "linux-csd" | "native" | undefined,
   windowFrame: undefined as boolean | undefined,
+  windowControlsLayout: undefined as WindowControlsLayout | undefined,
   hostLabel: undefined as string | undefined,
   rail: null as { available: boolean; hidden: boolean } | null,
   updater: null as UpdaterState | null,
@@ -42,7 +43,7 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   useDesktopCapabilities: () => {
     const capabilities = initialDesktopCapabilities();
     const host = { ...capabilities.host, label: fixture.hostLabel ?? capabilities.host.label };
-    return { capabilities: { ...capabilities, host, windowChrome: fixture.windowChrome, windowFrame: fixture.windowFrame }, ready: true };
+    return { capabilities: { ...capabilities, host, windowChrome: fixture.windowChrome, windowFrame: fixture.windowFrame, windowControlsLayout: fixture.windowControlsLayout }, ready: true };
   },
 }));
 
@@ -57,6 +58,7 @@ beforeEach(() => {
   fixture.advanced = true;
   fixture.windowChrome = undefined;
   fixture.windowFrame = undefined;
+  fixture.windowControlsLayout = undefined;
   fixture.hostLabel = undefined;
   fixture.rail = null;
   fixture.updater = null;
@@ -294,6 +296,42 @@ describe("sidebar top row", () => {
     expect(row).not.toContain("data-traffic-light-space");
     expect(classesOf(row, "data-sidebar-top-buttons")).toEqual(["relative", "flex", "shrink-0", "items-center", "flex-col", "gap-1"]);
     expect(html.match(/Switch server:/g)).toHaveLength(1);
+  });
+
+  it("on Linux CSD uses an integrated draggable headerbar without WindowFrameBar and clears left-aligned GNOME buttons", () => {
+    fixture.windowChrome = "linux-csd";
+    fixture.hostLabel = "Linux";
+    fixture.rail = { available: true, hidden: false };
+    desktop();
+
+    // Right-only buttons (:minimize,maximize,close): no left spacer needed in Sidebar top row.
+    fixture.windowControlsLayout = { left: [], right: ["minimize", "maximize", "close"] };
+    const rightOnly = topRow(render());
+    expect(rightOnly).toContain("-webkit-app-region:drag");
+    expect(rightOnly).not.toContain("data-linux-caption-space");
+    expect(rightOnly).toContain("data-rail-toggle");
+
+    // Left-aligned buttons (close,minimize,maximize:): reserves horizontal space, wraps cleanly in 280px, and moves search below in Simple.
+    fixture.windowControlsLayout = { left: ["close", "minimize", "maximize"], right: [] };
+    const leftAdv = topRow(render());
+    expect(leftAdv).toContain('data-linux-caption-space="true"');
+    expect(leftAdv).toContain("width:112px");
+    expect(classesOf(leftAdv, "data-sidebar-top-row")).toEqual(expect.arrayContaining(["min-h-[60px]", "flex-wrap"]));
+    expect(classesOf(leftAdv, "data-sidebar-top-buttons")).toContain("ms-auto");
+    fixture.advanced = false;
+    const leftSimpleHtml = render();
+    const leftSimple = topRow(leftSimpleHtml);
+    expect(leftSimple).toMatch(/^data-sidebar-top-row="simple"/);
+    expect(leftSimple).toContain('data-linux-caption-space="true"');
+    expect(classesOf(leftSimple, "data-sidebar-top-row")).toEqual(expect.arrayContaining(["min-h-[60px]", "flex-wrap"]));
+    expect(leftSimple).not.toContain("data-sidebar-search-pill");
+    expect(leftSimpleHtml.slice(leftSimpleHtml.indexOf('aria-label="New or share"'))).toContain("data-sidebar-search-pill");
+
+    // Collapsed icons density with left buttons adds vertical clearance and min-width so 3 buttons never spill out.
+    fixture.density = "icons";
+    const iconsHtml = render();
+    expect(iconsHtml).toContain("min-width:128px");
+    expect(classesOf(iconsHtml, "data-linux-caption-space")).toEqual(["h-12", "w-full", "shrink-0"]);
   });
 });
 

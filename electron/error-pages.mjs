@@ -21,15 +21,19 @@ function around(template, name) {
 /** The page the main window shows when the background server never came up, in `text`'s language. */
 /** `keepTrying`: this computer is an always-on home, so the app tries again by itself; the page says so in one line. */
 /** `restore`: the start was installing a restored backup and did not finish; said in place of the usual reason. */
-export function buildErrorPage({ allPortsOccupied, logDir, keepTrying = false, restore = null }, text = nativeText.englishText) {
+export function buildErrorPage({ allPortsOccupied, logDir, keepTrying = false, restore = null, frameless = false }, text = nativeText.englishText) {
   const serverLogPath = path.join(logDir, "server.log");
   const serverLogHref = pathToFileURL(serverLogPath).href;
   const reason = restore ?? text.t(allPortsOccupied ? "native.dialog.serverFailed.portsTaken" : "native.dialog.serverFailed.slow");
   const [before, after] = around(text.t("native.dialog.serverFailed.keepsHappening"), "log");
+  const closeLabel = escapeText(text.t("native.common.close"));
+  const framelessBar = frameless
+    ? `<div data-window-drag style="position:fixed;top:0;left:0;right:0;height:48px;-webkit-app-region:drag;display:flex;align-items:center;justify-content:flex-end;padding:0 12px"><button type="button" aria-label="${closeLabel}" title="${closeLabel}" onclick="window.ogb?.windowControls?.close?.()||window.close()" style="-webkit-app-region:no-drag;width:30px;height:30px;border:0;border-radius:9999px;background:#fcfcfc1a;color:#fcfcfc;font:16px/1 system-ui;cursor:pointer;display:inline-flex;align-items:center;justify-content:center">&times;</button></div>`
+    : "";
   return (
     "data:text/html;charset=utf-8," +
     encodeURIComponent(
-      `<body style="margin:0;display:flex;align-items:center;justify-content:center;height:100vh;background:#121212;color:#fcfcfc;font:15px -apple-system,system-ui"><div style="text-align:center;max-width:360px"><div style="font-size:40px">🐭</div><h2 style="font-weight:600;margin:12px 0 6px">${escapeText(text.t("native.dialog.serverFailed.title"))}</h2><p style="color:#fcfcfc99;line-height:1.5">${escapeHtml(reason)} ${escapeText(before)}<a target="_blank" rel="noopener" href="${serverLogHref}" style="color:#fcfcfc">${escapeHtml(serverLogPath)}</a>${escapeText(after)}</p>${keepTrying ? `<p style="color:#fcfcfc99;line-height:1.5">${escapeText(text.t("native.dialog.serverFailed.keepTrying"))}</p>` : ""}</div></body>`,
+      `<body style="margin:0;display:flex;align-items:center;justify-content:center;height:100vh;background:#121212;color:#fcfcfc;font:15px -apple-system,system-ui">${framelessBar}<div style="text-align:center;max-width:360px"><div style="font-size:40px">🐭</div><h2 style="font-weight:600;margin:12px 0 6px">${escapeText(text.t("native.dialog.serverFailed.title"))}</h2><p style="color:#fcfcfc99;line-height:1.5">${escapeHtml(reason)} ${escapeText(before)}<a target="_blank" rel="noopener" href="${serverLogHref}" style="color:#fcfcfc">${escapeHtml(serverLogPath)}</a>${escapeText(after)}</p>${keepTrying ? `<p style="color:#fcfcfc99;line-height:1.5">${escapeText(text.t("native.dialog.serverFailed.keepTrying"))}</p>` : ""}</div></body>`,
     )
   );
 }

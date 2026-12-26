@@ -3,7 +3,7 @@ import { closeInbox, openInboxWork } from "@/state/inbox";
 import { Share, ArrowLeft, ArrowUp, AtSign, Lock, MessageCircle, Search, UserPlus, X } from "lucide-react";
 import type { DirectChat, DirectMessage } from "../../shared/direct-messages";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
-import { WindowDragStrip } from "./DesktopCapabilities";
+import { useCaptionChrome, WindowDragStrip } from "./DesktopCapabilities";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useTeamShell } from "@/lib/team-shell";
@@ -179,6 +179,7 @@ function Directory({ people, open }: { people: TeamPerson[]; open: (peer: string
 }
 
 function Conversations({ people, active }: { people: TeamPerson[]; active: boolean }) {
+  const { dragProps } = useCaptionChrome();
   const [drafts, setDrafts] = useState<Record<string, DirectDraft | undefined>>({});
   const peer = useStoreSelector(s => s.directPeer);
   const dispatch = useStoreDispatch(), shell = useTeamShell();
@@ -196,7 +197,7 @@ function Conversations({ people, active }: { people: TeamPerson[]; active: boole
       }
     }}>
     <WindowDragStrip />
-    <header className="flex min-h-16 shrink-0 items-center gap-2.5 px-5 py-2 max-md:ps-14">
+    <header {...dragProps} className="flex min-h-16 shrink-0 items-center gap-2.5 px-5 py-2 max-md:ps-14">
       {selected ? <>
         <button type="button" className={icon + " max-md:hidden"} aria-label={t("direct.title")} onClick={back}><ArrowLeft className="rtl:rotate-180" size={18} /></button>
         <PersonFace person={selected} size={32} />
