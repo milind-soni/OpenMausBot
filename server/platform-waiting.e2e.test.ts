@@ -107,6 +107,26 @@ it("answers twelve users who write at the same moment, never more at once than t
   expect(shop.asked().sort()).toEqual(users);
 }, hostTimeout(90_000));
 
+it("answers a user who came after an app event first, then starts the event's run", async () => {
+  const stall = await bot("stall");
+  const { credential } = await api("POST", "/api/webhooks", { name: "Orders", prompt: "I am user stallEvent", botId: stall.id });
+  for (let at = 1; at <= PLACES; at++) await stall.send(`Busy${at}`);
+  await expect.poll(() => ai.waiting(), patient).toBe(PLACES);
+  const delivered = await fetch(credential.url, { method: "POST", body: "{}", headers: { authorization: `Bearer ${credential.secret}`, "content-type": "application/json", "idempotency-key": "order-1" } });
+  expect(delivered.status).toBe(202);
+  const eventRun = async () => (await api("GET", "/api/routines?from=0")).runs.find((run: { botId: string }) => run.botId === stall.id);
+  await expect.poll(async () => (await eventRun())?.deferredAt, patient).toEqual(expect.any(Number));
+  const last = await stall.send("Last");
+  expect(last.status).toBe("starting");
+  for (const next of ["Last", "Event"]) {
+    ai.answer();
+    await expect.poll(() => stall.asked().at(-1), patient).toBe(next);
+  }
+  while (ai.waiting()) ai.answer();
+  await stall.status(last).toBe("completed");
+  await expect.poll(async () => (await eventRun()).status, patient).toBe("completed");
+}, hostTimeout(90_000));
+
 it("lets twelve messages wait for three places, and more once the bot has shown that it answers quickly", async () => {
   const dock = await bot("dock");
   const crowd = (first: number, count: number) => Promise.all(Array.from({ length: count }, (_, at) => dock.send(`Ann${first + at}`)));
@@ -220,24 +240,4 @@ it("says after a restart that a waiting message never started, and never sends i
   // The answers the restart cut off are carried on as well, and take their places back.
   await expect.poll(async () => { ai.answer(); return (await gate.client.get(again.id)).status; }, patient).toBe("completed");
   expect(gate.asked().filter(user => user === "Last")).toHaveLength(1);
-}, hostTimeout(90_000));
-
-it("answers a user who came after an app event first, then starts the event's run", async () => {
-  const desk = await bot("desk");
-  const { credential } = await api("POST", "/api/webhooks", { name: "Orders", prompt: "I am user deskEvent", botId: desk.id });
-  for (let at = 1; at <= PLACES; at++) await desk.send(`Busy${at}`);
-  await expect.poll(() => ai.waiting(), patient).toBe(PLACES);
-  const delivered = await fetch(credential.url, { method: "POST", body: "{}", headers: { authorization: `Bearer ${credential.secret}`, "content-type": "application/json", "idempotency-key": "order-1" } });
-  expect(delivered.status).toBe(202);
-  const eventRun = async () => (await api("GET", "/api/routines?from=0")).runs.find((run: { botId: string }) => run.botId === desk.id);
-  await expect.poll(async () => (await eventRun())?.deferredAt, patient).toEqual(expect.any(Number));
-  const last = await desk.send("Last");
-  expect(last.status).toBe("starting");
-  for (const next of ["Last", "Event"]) {
-    ai.answer();
-    await expect.poll(() => desk.asked().at(-1), patient).toBe(next);
-  }
-  while (ai.waiting()) ai.answer();
-  await desk.status(last).toBe("completed");
-  await expect.poll(async () => (await eventRun()).status, patient).toBe("completed");
 }, hostTimeout(90_000));
