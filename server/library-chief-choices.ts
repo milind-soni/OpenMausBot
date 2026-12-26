@@ -11,6 +11,9 @@ import { DATA_DIR } from "./config.ts";
  * "on" or "off": over the person's opt-out or assignment, until the person changes the skill on this bot. */
 export type ChiefChoice = boolean | "on" | "off";
 
+/** The Chief gave the bot this skill, whatever the person chose before. */
+export const chiefTurnsOn = (choice: ChiefChoice | undefined): boolean => choice === true || choice === "on";
+
 const choicesSchema = z.record(z.string(), z.union([z.boolean(), z.enum(["on", "off"])]));
 
 const choicesPath = (botId: string, dataDir: string): string | null =>
