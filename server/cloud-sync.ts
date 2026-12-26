@@ -2,11 +2,13 @@
 // in resumable parts, serves them back, and keeps what it replaces or removes in the trash. A folder shared from the
 // person's computer is a read-only copy for bots; a bot's own folder goes the other way. A bot's turn ending says its
 // folder changed (`noteBotTurn`), so nothing watches the disk.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statfsSync, writeSync, existsSync } from "node:fs";
 import { dirname, join, posix, sep, win32 } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { Readable } from "node:stream";
 import { writeFileAtomic } from "./atomic.ts";
-import { clashPath, cloudReserveBytes, validWirePath } from "../electron/cloud-sync-rules.mjs";
+import { TOGETHER_BYTES, TOGETHER_FILES, TOGETHER_FILE_BYTES, clashPath, cloudReserveBytes, validWirePath } from "../electron/cloud-sync-rules.mjs";
 
 /** What My Cloud keeps free for itself, for other servers' writes that must leave it free too (app-file-space.ts). */
 export { cloudReserveBytes };
@@ -32,6 +34,28 @@ export class SyncError extends Error {
 interface Upload { id: string; folderId: string; path: string; size: number; sha256: string; baseSha256: string | null; received: number; updatedAt: number }
 
 const text = (value: unknown, max: number): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= max && !value.includes("\0");
+
+/** One file's entry at its longest: a path of 4,096 characters, each escaped to six bytes in JSON, and its hashes. */
+const TOGETHER_ENTRY_BYTES = 25_000;
+/** The longest list of files one `downloadTogether` may be asked for. */
+export const TOGETHER_LIST_BYTES = TOGETHER_FILES * TOGETHER_ENTRY_BYTES;
+
+async function readTogether(body: AsyncIterable<Buffer>): Promise<{ files: Array<{ size: number }>; content: Buffer }> {
+  const chunks: Buffer[] = [];
+  let length = 0;
+  for await (const chunk of body) {
+    length += chunk.length;
+    if (length > TOGETHER_BYTES + TOGETHER_LIST_BYTES) throw new SyncError(413, { error: "too much in one request" });
+    chunks.push(chunk);
+  }
+  const whole = Buffer.concat(chunks), end = whole.indexOf("\n");
+  if (length - end - 1 > TOGETHER_BYTES) throw new SyncError(413, { error: "too much in one request" });
+  let files: unknown;
+  try { files = JSON.parse(whole.toString("utf8", 0, end)); } catch { throw new SyncError(400, { error: "invalid upload" }); }
+  if (!Array.isArray(files) || files.length > TOGETHER_FILES || !files.every((file) => Number.isSafeInteger(file?.size) && file.size >= 0)
+    || files.reduce((sum, file) => sum + file.size, 0) !== length - end - 1) throw new SyncError(400, { error: "invalid upload" });
+  return { files, content: whole.subarray(end + 1) };
+}
 
 export function createCloudSync(options: { dataDir: string; root?: string; now?: () => number; statfs?: (path: string) => { totalBytes: number; freeBytes: number } }) {
   const store = new CloudSyncStore(options);
@@ -214,12 +238,59 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
         });
       });
     },
+    /** Small files in one body: a line of JSON (what `beginUpload` takes, for each), then their content back to back. Each
+     * lands or fails alone and gets the answer its own calls would; null: not decided here, the desktop sends it alone. Once
+     * `gone` (nobody waits for the answers) no further file is started. */
+    async uploadTogether(id: string, body: AsyncIterable<Buffer>, gone: () => boolean = () => false): Promise<{ results: Array<{ status: number; body: unknown } | null> }> {
+      folderOf(id);
+      const { files, content } = await readTogether(body);
+      const results: Array<{ status: number; body: unknown } | null> = [];
+      let start = 0;
+      for (const file of files) {
+        if (gone()) break;
+        const bytes = content.subarray(start, start += file.size);
+        try {
+          const { uploadId, received } = this.beginUpload(id, file);
+          await nextTurn();
+          if (received < file.size) await this.writePart(uploadId, received, Readable.from([bytes.subarray(received)]));
+          results.push({ status: 200, body: await this.commit(uploadId) });
+        } catch (error) {
+          const resumable = error instanceof SyncError && "received" in error.body;
+          results.push(error instanceof SyncError && !resumable ? { status: error.status, body: error.body } : null);
+        }
+      }
+      return { results };
+    },
     async download(id: string, path: unknown): Promise<{ file: string; size: number; sha256: string }> {
       const folder = folderOf(id);
       const file = fileOf(folder, path);
       const current = await store.current(folder, path as string);
       if (!current) throw new SyncError(404, { error: "no such file" });
       return { file, size: current.size, sha256: current.sha256 };
+    },
+    /** Small files in one answer, each exactly as `download` would serve it now and only while it still is what the desktop
+     * asked for (`sha256`); null: not here, the desktop asks for it alone. Once `gone` no further file is read. */
+    async downloadTogether(id: string, body: unknown, gone: () => boolean = () => false): Promise<Array<Buffer | null>> {
+      folderOf(id);
+      const asked = (body as { files?: unknown } | null)?.files;
+      if (!Array.isArray(asked) || asked.length > TOGETHER_FILES) throw new SyncError(400, { error: "invalid download" });
+      const found: Array<Buffer | null> = [];
+      let left = TOGETHER_BYTES;
+      for (const wanted of asked as Array<{ path?: unknown; sha256?: unknown } | null>) {
+        if (gone()) break;
+        let bytes: Buffer | null = null;
+        const most = Math.min(left, TOGETHER_FILE_BYTES);
+        try {
+          const folder = folderOf(id);
+          fileOf(folder, wanted?.path);
+          const found = store.upTo(folder, wanted?.path as string, most);
+          left -= found?.size ?? 0;
+          bytes = await found?.read() ?? null;
+          if (bytes && createHash("sha256").update(bytes).digest("hex") !== wanted?.sha256) bytes = null;
+        } catch {}
+        found.push(bytes);
+      }
+      return found;
     },
     async ops(id: string, body: unknown): Promise<{ results: Array<{ ok: true } | { conflict: true; current: SyncFile | null }> }> {
       const folder = folderOf(id);

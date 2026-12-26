@@ -257,6 +257,18 @@ describe("the switch follows the conversation by the message box", () => {
     expect(stored.get("omb.team-side.team-acme.ada@acme.test")).not.toBe("team");
   });
 
+  it("stays in a conversation that is shared while it is on screen, and shows its new side", () => {
+    const own = bot({ threadId: "ada-own" });
+    box(acme({ bots: [own, MINE] }), { bot: own });
+    expect(checked()).toBe("me");
+    const shared = bot({ threadId: "ada-own", tasks: [MAIN, task("ada-own", "Pricing notes", { shared: true, sharedWith: { name: "Bob", byYou: true } })] });
+    box(acme({ bots: [shared, MINE] }), { bot: shared });
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    expect(fixture.calls, "no new private chat in its place").toEqual([]);
+    expect(checked()).toBe("team");
+    expect(savedTeamSide(), "following it is not the person's own choice").toBe("me");
+  });
+
   it("does not take the shared chat the app opened as it started, before it knew this is a team, for the person's choice", () => {
     setTeamChats(null);
     const starting = { ...initialState, bots: [bot({ threadId: "ada-own", switchingTo: "scout-main" }), MINE], revealThread: { threadId: "scout-main", nonce: 7 } } as unknown as AppState;

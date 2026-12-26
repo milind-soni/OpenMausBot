@@ -1,18 +1,21 @@
 // The real CLI starts the real server in a disposable home with OMB_LOOPBACK_TRUST=service.
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { SessionRegistry } from "./sessions.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const ENTRY = join(SERVER_DIR, "openmausbot.ts");
 const run = promisify(execFile);
+const ADMIN_ORIGIN = "https://admin.example.test";
 
 let home: string;
 let PORT: number;
@@ -23,6 +26,7 @@ const environment = () => ({
   ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
   ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
   HOME: home, USERPROFILE: home, OMB_WEBHOOK_PORT: String(PORT + 1), OMB_LOOPBACK_TRUST: "service",
+  OMB_PLATFORM_ADMIN_ORIGIN: ADMIN_ORIGIN,
 });
 const cli = async (args: string[]) => {
   try {
@@ -38,6 +42,13 @@ describe.skipIf(process.platform === "win32")("openmausbot serve under service l
   beforeAll(async () => {
     home = mkdtempSync(join(tmpdir(), "omb-cli-service-"));
     PORT = await freePortBlock([0, 1]);
+    // An admin's token from before the server stopped trusting its own machine.
+    mkdirSync(join(home, "data"));
+    const sessions = new SessionRegistry({ file: join(home, "data", "sessions.json") });
+    const token = sessions.exchange({ code: sessions.openPairing({ tokenTtlMs: 3_600_000 }).code, label: "Server commands", source: "test" });
+    sessions.close();
+    if (!token.ok) throw new Error(token.error);
+    writeFileSync(join(home, "admin-token"), `${token.token}\n`, { mode: 0o600 });
     serve = spawn(process.execPath, ["--experimental-strip-types", ENTRY, "serve", "--port", String(PORT), "--data-dir", join(home, "data")], {
       env: environment(), stdio: ["ignore", "pipe", "pipe"],
     });
@@ -71,11 +82,41 @@ describe.skipIf(process.platform === "win32")("openmausbot serve under service l
     }
   });
 
+  it("makes a sign-in that may change tenants for an admin's token, on a host of its own and only where its cookie is safe", async () => {
+    const pair = async () => {
+      const made = await cli(["pair", "--label", "First admin", "--token-file", join(home, "admin-token")]);
+      expect(made.code, made.stderr).toBe(0);
+      expect(made.stdout + made.stderr).not.toContain("omb_sess_");
+      expect(made.stdout).toMatch(new RegExp(`^SDK customers {2}${ADMIN_ORIGIN}/pair\\?connect=customers#code=[-A-Z0-9]{14} `, "m"));
+      return /#code=([-A-Z0-9]{14})/.exec(made.stdout)![1]!;
+    };
+    /** Signs a browser in at `origin`, through the server's edge unless that is this machine. */
+    const signIn = (origin: string, code: string) => new Promise<number>((resolve, reject) => {
+      const { host, protocol } = new URL(origin), body = JSON.stringify({ code, label: origin, cookie: true });
+      const edge = host.startsWith("127.") ? {} : { "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": protocol.slice(0, -1) };
+      const call = request({ host: "127.0.0.1", port: PORT, method: "POST", path: "/api/auth/pair", headers: { ...edge, host, origin, "sec-fetch-site": "same-origin", "content-type": "application/json", "content-length": Buffer.byteLength(body) } },
+        (res) => { res.resume().on("end", () => resolve(res.statusCode!)); });
+      call.on("error", reject).end(body);
+    });
+    const places = [ADMIN_ORIGIN, `http://127.0.0.1:${PORT}`, "http://maus.example.test", `http://192.168.1.20:${PORT}`];
+    for (const origin of places) expect(await signIn(origin, await pair()), origin).toBe(200);
+    const kept = JSON.parse(readFileSync(join(home, "data", "sessions.json"), "utf8")) as { sessions: { label: string; madeOnServer?: true }[] };
+    expect(places.map((origin) => kept.sessions.find((one) => one.label === origin)?.madeOnServer)).toEqual([true, true, undefined, undefined]);
+    const token = readFileSync(join(home, "admin-token"), "utf8").trim();
+    writeFileSync(join(home, "noted-token"), `${token}\n# for the server\n`);
+    for (const command of ["pair", "devices"]) for (const given of [join(home, "noted-token"), token]) {
+      const { code, stdout, stderr } = await cli([command, "--token-file", given]);
+      expect({ code, stderr }).toEqual({ code: 2, stderr: expect.stringContaining("the file given with --token-file") });
+      expect(stdout + stderr).not.toContain(token);
+    }
+  }, 60_000);
+
   it("explains itself to separate CLI commands instead of printing an empty answer", async () => {
     for (const args of [["sessions"], ["sessions", "revoke", "sess-1"], ["pair", "--label", "Kitchen iPad"]]) {
       const result = await cli(args);
       expect(result.code, args.join(" ")).toBe(1);
       expect(result.stderr, args.join(" ")).toContain("does not treat commands on this computer as its owner");
+      expect(result.stderr, args.join(" ")).toContain("--token-file FILE");
       expect(result.stdout).not.toContain("no paired devices yet");
     }
   }, 60_000);

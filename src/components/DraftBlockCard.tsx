@@ -45,7 +45,7 @@ export function DraftBlockCard({ botId, threadId, message, viewOnly }: { botId: 
   const button = "ui-button ui-button-sm";
   return (
     <div data-draft-block={message.id}
-      className="flex w-full max-w-[600px] flex-col gap-2 rounded-2xl border border-hairline/45 bg-card px-3.5 py-3 shadow-sm">
+      className="flex w-full max-w-[600px] team-look:max-w-[560px] flex-col gap-2 rounded-2xl border border-hairline/45 bg-card px-3.5 py-3 shadow-sm">
       <div className="flex items-center gap-2 text-[12px] font-medium text-ink-tertiary">
         <bdi dir="auto" className="min-w-0 truncate">{block.title || t("chat.draftBlock.title")}</bdi>
         {block.editedAt && <span className="shrink-0 font-normal">{t("chat.draftBlock.edited")}</span>}

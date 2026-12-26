@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { HELD_SECRET_MASK } from "./redact.ts";
+import { expectLinearGrowth } from "./testing/growth.ts";
 import { COMMAND_SUMMARY_MAX, TOOL_TITLE_MAX, askInputSummary, commandSummary, previewIsPartial, toolDetailPreview, toolTitleSummary } from "./tool-summary.ts";
 
 describe("toolDetailPreview", () => {
@@ -178,5 +179,17 @@ describe("toolTitleSummary", () => {
     expect(fromTitle.length).toBeLessThanOrEqual(TOOL_TITLE_MAX);
     expect(toolTitleSummary("   ")).toBe("tool");
     expect(toolTitleSummary(undefined)).toBe("tool");
+  });
+});
+
+describe("a command with a long run of spaces", () => {
+  it("takes time in proportion to it", () => {
+    const command = (size: number) => `echo a${" ".repeat(size)}b`;
+    expectLinearGrowth((text) => commandSummary({ command: text }), command, 5_000);
+    expectLinearGrowth((text) => toolTitleSummary(text), command, 5_000);
+  });
+
+  it("joins lines and keeps spaces that hold no line break", () => {
+    expect(commandSummary({ command: "a  b \t\r\n\n  c\td  \n" })).toBe("a  b c\td");
   });
 });

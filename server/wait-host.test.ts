@@ -42,7 +42,7 @@ describe("the store side of waits", () => {
   let notify: ReturnType<typeof vi.fn<(n: Notification | null) => void>>;
   let enqueue: ReturnType<typeof vi.fn<WaitHostDeps["enqueue"]>>;
   let host: ReturnType<typeof createWaitHost>;
-  let cloudHost: ReturnType<typeof createWaitHost>;
+  let elsewhere: ReturnType<typeof createWaitHost>;
 
   beforeEach(() => {
     store = fakeStore();
@@ -50,11 +50,11 @@ describe("the store side of waits", () => {
     wrote = vi.fn<WaitHostDeps["wrote"]>();
     notify = vi.fn();
     enqueue = vi.fn<WaitHostDeps["enqueue"]>(() => ({ id: "run-1" }));
-    const deps = (cloudHome: boolean): WaitHostDeps => ({
-      store: store as unknown as WaitHostDeps["store"], directChat: () => true, threadBusy: () => busy, wrote, notify, enqueue, cloudHome, now: () => NOW,
+    const deps = (staysInChat: boolean): WaitHostDeps => ({
+      store: store as unknown as WaitHostDeps["store"], directChat: () => true, threadBusy: () => busy, wrote, notify, enqueue, staysInChat: () => staysInChat, now: () => NOW,
     });
-    host = createWaitHost(deps(false));
-    cloudHost = createWaitHost(deps(true));
+    host = createWaitHost(deps(true));
+    elsewhere = createWaitHost(deps(false));
   });
 
   it("posts a wait's line once, marks the chat unread and notifies only when it fired", () => {
@@ -96,27 +96,37 @@ describe("the store side of waits", () => {
     expect(store.message(id).card).not.toHaveProperty("undone");
   });
 
-  it("queues the follow-up as an outside event that joins the chat, except on a Cloud home", () => {
+  it("queues the follow-up as an outside event that joins the chat, except where it may not stay there", () => {
     host.followUp({ ...wait, followUp: "Deploy it." });
     expect(enqueue).toHaveBeenLastCalledWith({ webhookId: "wait:w1", webhookName: "the build", prompt: "[Wait finished: the build] Deploy it.",
       botId: "bot-1", runOn: "maus", deliveryId: "w1", receivedAt: NOW, eventSource: "wait", resultsThreadId: "t-1" });
     host.followUp({ ...wait, followUp: "Deploy it.", lends: true });
     expect(enqueue.mock.lastCall![0]).toMatchObject({ eventSource: "wait", waitLends: true });
+    host.followUp({ ...wait, followUp: "Deploy it.", tenant: "north" });
+    expect(enqueue.mock.lastCall![0]).toMatchObject({ eventSource: "wait", waitTenant: "north" });
     host.followUp({ ...wait, followUp: "Deploy it." });
-    expect(enqueue.mock.lastCall![0]).not.toHaveProperty("waitLends");
-    cloudHost.followUp({ ...wait, followUp: "Deploy it." });
+    for (const kept of ["waitLends", "waitTenant"]) expect(enqueue.mock.lastCall![0]).not.toHaveProperty(kept);
+    elsewhere.followUp({ ...wait, followUp: "Deploy it." });
     expect(enqueue.mock.lastCall![0]).not.toHaveProperty("resultsThreadId");
-    expect(waitRunChat({ botId: "bot-1", resultsThreadId: "t-1" }, () => true, false)).toBe("t-1");
-    expect(waitRunChat({ botId: "bot-1", resultsThreadId: "t-1" }, () => true, true)).toBeNull();
-    expect(waitRunChat({ botId: "bot-1", resultsThreadId: "room" }, () => false, false)).toBeNull();
+    expect(waitRunChat({ botId: "bot-1", resultsThreadId: "t-1" }, () => true, (threadId) => threadId === "t-1")).toBe("t-1");
+    expect(waitRunChat({ botId: "bot-1", resultsThreadId: "t-1" }, () => true, () => false)).toBeNull();
+    expect(waitRunChat({ botId: "bot-1", resultsThreadId: "room" }, () => false, () => true)).toBeNull();
+  });
+
+  it("keeps the customer a wait was for, and lets that follow-up join the chat only where any other may", () => {
+    host.followUp({ ...wait, followUp: "Deploy it.", tenant: "north", setBy: "person" });
+    expect(enqueue.mock.lastCall![0]).toMatchObject({ waitTenant: "north", waitSetBy: "person", resultsThreadId: "t-1" });
+    elsewhere.followUp({ ...wait, followUp: "Deploy it.", tenant: "north", setBy: "person" });
+    expect(enqueue.mock.lastCall![0]).toMatchObject({ waitTenant: "north", waitSetBy: "person" });
+    expect(enqueue.mock.lastCall![0]).not.toHaveProperty("resultsThreadId");
   });
 
   it("hands the follow-up whose turn set the wait, and nothing when no record says", () => {
     host.followUp({ ...wait, followUp: "Deploy it.", setBy: "owner" });
     expect(enqueue.mock.lastCall![0]).toMatchObject({ eventSource: "wait", waitSetBy: "owner" });
-    cloudHost.followUp({ ...wait, followUp: "Deploy it.", setBy: "person" });
+    elsewhere.followUp({ ...wait, followUp: "Deploy it.", setBy: "person" });
     expect(enqueue.mock.lastCall![0]).toMatchObject({ eventSource: "wait", waitSetBy: "person" });
-    cloudHost.followUp({ ...wait, followUp: "Deploy it." });
+    elsewhere.followUp({ ...wait, followUp: "Deploy it." });
     expect(enqueue.mock.lastCall![0]).not.toHaveProperty("waitSetBy");
   });
 

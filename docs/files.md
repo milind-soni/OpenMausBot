@@ -65,6 +65,7 @@ Folders shared from the Files page before lent folders keep working. Once this c
   - If 10 or more files go at once and they are at least a fifth of the folder, or the folder is now empty, the folder waits: "{n} files were removed from this folder here. Remove them from My Cloud too?" The person chooses **Remove from My Cloud** or **Keep them**.
   - A folder that is gone from this computer (moved, renamed, a drive unplugged) is "missing". Nothing changes on My Cloud, and the person chooses **Find it** (the picker) or **Stop sharing**.
   - A file that is still being written, a link, a hard-linked file, or anything under a linked folder is "kept": it is not carried, and it never reads as deleted.
+- **Small files travel together.** A Cloud whose `GET /api/sync` says `together: true` takes several files in one request, up to 64 files or 512 KB; the app sends files of up to 256 KB this way (`POST /api/sync/folders/<id>/together`: a line of JSON, then their content). Each lands or fails on its own, by the same checks and with the same answer as a file sent alone. With an older Cloud, one that already says it is full, or a request that failed as a whole, files go one by one: begin, parts, commit. A file that My Cloud answers has no room for waits, as below.
 - **Full.** My Cloud always keeps max(2 GB, 15% of its disk) free (`cloudReserveBytes`). Files that don't fit wait, smallest first, and Files shows **Get more space**. The disk grows by itself, 10 GB at a time, up to the plan's size; past that, files keep waiting.
 
 ## Bots' work (My Cloud → this computer)
@@ -79,6 +80,7 @@ Folders shared from the Files page before lent folders keep working. Once this c
   - anything sync skips, such as `.git` and `node_modules`;
   - a name with a direction override character;
   - on Windows, a name Windows can't hold.
+- **Small files travel together.** A Cloud whose `GET /api/sync` says `fetchTogether: true` gives several files in one answer, up to 64 files or 512 KB; the app asks for files of up to 256 KB this way (`POST /api/sync/folders/<id>/fetch-together`: each file's path and the sha256 it was listed with; the answer is a line of JSON saying which are there, then their content). Each file lands as soon as it has arrived. One that changed since the listing, a single new file, a larger one, and everything with an older Cloud or after a refused or broken answer in that pass, is downloaded on its own. Files this computer has no room for are not asked for.
 - **Every download** is checked against its sha256, then marked as downloaded from the internet, the way a browser marks a download: Mark of the Web on Windows, the quarantine flag on macOS.
 
 ## On My Cloud

@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { createPlatformClient, createSessionClient, MausBotError, type Permission, type Run } from "../../packages/mausbot-sdk/src/index.ts";
+import { createMonitorClient, createPlatformClient, createSessionClient, MausBotError, type Permission, type Run } from "../../packages/mausbot-sdk/src/index.ts";
 import { createWorkflowWorker, mcpAction, type Handler, type StepContext } from "../../packages/mausbot-sdk/src/index.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -13,7 +13,8 @@ import { z } from "zod";
 import { BotApiManager } from "../bot-api.ts";
 import { randomBytes } from "node:crypto";
 import { backupPlatform, readPlatformBackup } from "./snapshot.ts";
-import { createPlatformHost } from "./host.ts";
+import { createPlatformHost, SESSIONS_PER_BOT } from "./host.ts";
+import { WATCHERS_PER_BOT, WATCH_RETRY_S } from "./watchers.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 
 const scope = { subject: "u42", resource: "order-77" };
@@ -31,17 +32,20 @@ async function fixture(tenant?: string, keyMinter?: string) {
   });
   const inspect = vi.fn((): ReturnType<Parameters<typeof createPlatformHost>[0]["inspect"]> => ({ status: "completed" }));
   let manager = new BotApiManager({ file });
-  const create = () => createPlatformHost({ home, manager, available: () => available, now: () => clock, ready() {},
+  const create = () => createPlatformHost({ home, manager, available: () => available, now: () => clock, placeFree: () => true, places: () => 3,
     dispatch, current: () => true, inspect, cancel: async () => {} });
   let host = create();
   manager.enable("bot", keyMinter);
   const installed = host.configure("bot", "enable", "admin", tenant);
   const token = installed.key!;
-  let started!: () => void;
+  let started!: () => void, waits = 0;
   const watching = new Promise<void>(resolve => { started = resolve; });
   const http = createServer((req, res) => {
     void host.door(req, res, new URL(req.url!, "http://localhost"));
-    if (req.url?.includes("wait=20")) started();
+    if (req.url?.includes("wait=20")) {
+      waits++;
+      started();
+    }
   });
   await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
   cleanup.push(async () => {
@@ -58,7 +62,7 @@ async function fixture(tenant?: string, keyMinter?: string) {
     const grant = await client.createSession({ ...scope, permissions, ttlSeconds: 30 });
     return { grant, user: createSessionClient({ endpoint, token: grant.token, tenant }) };
   }
-  return { endpoint, token, client, session, watching, get host() { return host; }, get manager() { return manager; }, dispatch, inspect,
+  return { endpoint, token, client, session, watching, waits: () => waits, get host() { return host; }, get manager() { return manager; }, dispatch, inspect,
     installed, worker, home, file,
     proposal: { ...scope, action, expiresAt: clock + 86_400_000 },
     async restore(key: string, archive: string) {
@@ -114,6 +118,55 @@ it("recovers an event wait, deduplicates deliveries, serializes claims and recon
   expect((await client.events()).events.map(e => e.status)).toEqual(["waiting", "review", "approved", "executing", "completed"]);
   expect(f.dispatch).not.toHaveBeenCalled();
 });
+
+it("tells the backend and its worker about approved work at once while chat pages hold every place of the bot", async () => {
+  const f = await fixture("north");
+  const run = await f.client.propose(f.proposal, key("note"));
+  const { user: reviewer } = await f.session();
+  const { cursor } = await f.worker.work();
+  const pages = await Promise.all(Array.from({ length: Math.ceil(WATCHERS_PER_BOT / 100) }, () =>
+    f.client.createSession({ subject: "visitor", resource: "chat", permissions: ["read"] })));
+  const leave = new AbortController();
+  const ask = (index: number, wait: number) => fetch(`${f.endpoint}/events?wait=${wait}`, { signal: leave.signal,
+    headers: { authorization: `Bearer ${pages[index % pages.length]!.token}`, "x-omb-tenant": "north" } });
+  const open: Promise<unknown>[] = [];
+  while (open.length < WATCHERS_PER_BOT) {
+    // An operating system drops part of a burst of new connections and takes it seconds later.
+    for (let some = 0; some < 64; some++) open.push(ask(open.length, 20).catch(() => "left"));
+    await vi.waitFor(() => expect(f.waits()).toBe(open.length), { timeout: 10_000, interval: 5 });
+  }
+  const refused = await ask(0, 20);
+  expect([refused.status, refused.headers.get("retry-after"), await refused.json()]).toEqual([429, String(WATCH_RETRY_S), { error: "watch_limit" }]);
+  expect(await (await ask(0, 0)).json()).toEqual({ events: [] });
+
+  const told = Promise.all([f.worker.work({ after: cursor, wait: 20 }), f.client.events(cursor, { wait: 20 })]);
+  await vi.waitFor(() => expect(f.waits()).toBe(open.length + 3), { interval: 5 });
+  await reviewer.decide(run.id, "approve", "rev3");
+  expect(await told).toMatchObject([{ runs: [{ id: run.id, status: "approved" }] }, { events: [{ runId: run.id, status: "approved" }] }]);
+  leave.abort();
+  expect(new Set(await Promise.all(open))).toEqual(new Set(["left"]));
+}, 30_000);
+
+it("keeps so many sessions of a bot, and opens another once one is revoked", async () => {
+  const f = await fixture("north");
+  const open = () => f.client.createSession({ ...scope, permissions: ["read"] });
+  const { id } = await open();
+  for (let made = 1; made < SESSIONS_PER_BOT;) made += (await Promise.all(Array.from({ length: Math.min(64, SESSIONS_PER_BOT - made) }, open))).length;
+  await expect(open()).rejects.toMatchObject({ status: 429, code: "session_limit" });
+  await f.client.revokeSession(id);
+  expect(await open()).toMatchObject({ ...scope, permissions: ["read"] });
+}, 30_000);
+
+it("opens sessions at a quiet bot while four busy ones hold as many as they get", async () => {
+  const f = await fixture("north");
+  const open = (client: typeof f.client) => client.createSession({ ...scope, permissions: ["read"] });
+  for (const bot of ["busy-1", "busy-2", "busy-3", "busy-4"]) {
+    f.manager.enable(bot);
+    const client = createPlatformClient({ endpoint: f.endpoint.replace(/bot$/, bot), tenant: "north", token: f.host.configure(bot, "enable", "admin", "north").key! });
+    for (let refused = false; !refused;) refused = (await Promise.allSettled(Array.from({ length: 64 }, () => open(client)))).some(made => made.status === "rejected");
+  }
+  expect(await open(f.client)).toMatchObject(scope);
+}, 60_000);
 
 it("advances scheduled reviews, expires unused approvals and enforces the live session and entitlement", async () => {
   const f = await fixture();
@@ -178,6 +231,19 @@ it("wakes a waiting subscriber on a committed change and rechecks revocation", a
   await second.watching;
   await second.client.revokeSession(grant.id);
   await expect(pending).rejects.toMatchObject({ status: 401 });
+});
+
+it("tells who waits that the server stops, not that their key is wrong", async () => {
+  const f = await fixture("north");
+  const { cursor } = await f.worker.work();
+  const { user } = await f.session();
+  const waiting = [f.client.events(0, { wait: 20 }), user.events(0, { wait: 20 }), f.worker.work({ after: cursor, wait: 20 })]
+    .map(request => request.catch((error: unknown) => error));
+  await vi.waitFor(() => expect(f.waits()).toBe(3), { interval: 5 });
+  f.host.close();
+  for (const answer of [...await Promise.all(waiting), await f.client.list().catch((error: unknown) => error)]) {
+    expect(answer).toMatchObject({ status: 503, code: "unavailable" });
+  }
 });
 
 it.each([
@@ -319,7 +385,7 @@ it("still refuses a backup naming an installation bot-api.json does not, unless 
 it("opens no journal to forget a deleted bot on a server that has none", async () => {
   const home = mkdtempSync(join(tmpdir(), "omb-platform-"));
   const host = createPlatformHost({ home, manager: new BotApiManager({ file: join(home, "bot-api.json") }), available: () => true,
-    ready() {}, dispatch: async () => {}, current: () => true, inspect: () => ({ status: "completed" }), cancel: async () => {} });
+    placeFree: () => true, places: () => 3, dispatch: async () => {}, current: () => true, inspect: () => ({ status: "completed" }), cancel: async () => {} });
   host.forget("bot");
   host.close();
   expect(existsSync(join(home, "platform-v1"))).toBe(false);
@@ -480,6 +546,27 @@ it("rejects unsafe transport, credentials in URLs and invalid SDK paths", async 
   expect(() => client.events(-1)).toThrow();
   await expect(client.list()).rejects.toBeInstanceOf(MausBotError);
   expect(mock).toHaveBeenCalledTimes(1);
+});
+
+it("says what to do about a refusal in the error's message, and keeps status and code as they are", async () => {
+  const f = await fixture("north");
+  const refusal = (connection: Partial<Parameters<typeof createPlatformClient>[0]>) =>
+    createPlatformClient({ endpoint: f.endpoint, token: f.token, tenant: "north", ...connection }).list().then(() => null, (error: unknown) => error);
+  expect(await refusal({ token: "omp_wrong" })).toMatchObject({ status: 401, code: "unauthorized",
+    message: "MausBot 401 (unauthorized): the key or session token is wrong, was replaced or has ended, or the bot was deleted or turned off. Check the endpoint and that the bot still exists, then use the current key or open a new session" });
+  expect(await refusal({ tenant: "south" })).toMatchObject({ status: 403, code: "tenant_mismatch",
+    message: "MausBot 403 (tenant_mismatch): this key was issued for another tenant. Send the tenant that came with it" });
+  const answered = (code: string, status: number) => refusal({ fetch: async () => Response.json({ error: code, message: "private words" }, { status }) });
+  for (const status of [403, 503]) {
+    expect(await answered("unavailable", status)).toMatchObject({ status, code: "unavailable", message: expect.stringMatching(/^MausBot \d+ \(unavailable\): the bot can't take calls now\. Its AI must be Claude, Codex or one with an API key\. If the server has just started/) });
+  }
+  // A wrong bot id and an installation that was turned off have no key to compare with: the same answer as a wrong key.
+  expect(await refusal({ endpoint: f.endpoint + "-gone" })).toMatchObject({ status: 401, code: "unauthorized", message: expect.stringContaining("Check the endpoint and that the bot still exists") });
+  f.host.configure("bot", "disable", "admin", "north");
+  expect(await refusal({})).toMatchObject({ status: 401, code: "unauthorized" });
+  // A code without a sentence, even one that is a name every object has, stays the bare code.
+  expect(await answered("not_latest", 409)).toMatchObject({ message: "MausBot 409 (not_latest)" });
+  expect(await answered("constructor", 400)).toMatchObject({ message: "MausBot 400 (constructor)" });
 });
 
 async function approved(steps = 1, keyMinter?: string) {
@@ -851,4 +938,172 @@ it("rejects corrupted and wrong-key snapshots, foreign installations, and any ex
   await expect(readPlatformBackup(store.key, store.archive, target.dir)).rejects.toThrow();
   expect(existsSync(join(target.dir, "platform-v1", "runs.db"))).toBe(false);
   expect((await f.client.list()).runs).toEqual([]);
+});
+
+it("pauses a tenant with its keys, history and place kept, and lets a step already running report its result", async () => {
+  const f = await fixture("north");
+  const { client, worker, host } = f;
+  const { user } = await f.session();
+  const monitor = createMonitorClient({ endpoint: f.endpoint, token: f.installed.monitorKey!, tenant: "north" });
+  const running = await client.propose(f.proposal, key("running"));
+  await user.decide(running.id, "approve", "rev3");
+  await worker.claim(running.id, "rev3", key("worker1"));
+  const waiting = await client.propose(f.proposal, key("waiting"));
+
+  expect(host.pause("bot", true, "north")).toEqual({ id: f.installed.id, tenant: "north", paused: true });
+  expect(host.pause("bot", true, "north").paused).toBe(true);
+  await expect(client.list()).rejects.toMatchObject({ status: 403, code: "paused" });
+  await expect(client.send({ ...scope, message: "hello" }, key("chat"))).rejects.toMatchObject({ code: "paused" });
+  await expect(client.createSession({ ...scope, permissions: ["read"] })).rejects.toMatchObject({ code: "paused" });
+  await expect(worker.work()).rejects.toMatchObject({ code: "paused" });
+  await expect(worker.claim(waiting.id, "rev3", key("worker2"))).rejects.toMatchObject({ code: "paused" });
+  await expect(user.get(waiting.id)).rejects.toMatchObject({ status: 401 });
+  expect((await monitor.health()).total).toBe(2);
+  expect(await worker.finish(running.id, "completed", "note-1", key("worker1"))).toMatchObject({ status: "completed", receipt: "note-1" });
+  expect(host.tenants().size).toBe(1);
+  expect(f.dispatch).not.toHaveBeenCalled();
+
+  f.restart();
+  await expect(client.list()).rejects.toMatchObject({ code: "paused" });
+  expect(f.host.pause("bot", false, "north").paused).toBe(false);
+  expect((await client.list()).runs.map(run => run.id).sort()).toEqual([running.id, waiting.id].sort());
+  await expect(user.get(waiting.id)).rejects.toMatchObject({ status: 401 });
+});
+
+it("keeps a paused tenant paused through new keys, and refuses to pause what it cannot", async () => {
+  const f = await fixture("north");
+  expect(() => f.host.pause("other", true, "north")).toThrow("not_installed");
+  expect(() => f.host.pause("bot", true, "south")).toThrow("tenant_mismatch");
+  f.host.pause("bot", true, "north");
+  const rotated = f.host.configure("bot", "rotate", "admin", "north");
+  const client = createPlatformClient({ endpoint: f.endpoint, token: rotated.key!, tenant: "north" });
+  await expect(client.list()).rejects.toMatchObject({ code: "paused" });
+  expect(rotated).toMatchObject({ paused: true });
+  f.manager.revokeMintedBy("admin");
+  expect(() => f.host.pause("bot", false, "north")).toThrow("recovery_required");
+  expect(f.host.configure("bot", "recover", "admin", "north")).toMatchObject({ paused: true, key: expect.stringMatching(/^omp_/) });
+  f.host.pause("bot", false, "north");
+  f.restart(true);
+  expect(() => f.host.pause("bot", true, "north")).toThrow("missing_journal");
+});
+
+it("starts a bot added for a paused tenant paused, so it does not give access back", async () => {
+  const f = await fixture("north");
+  const add = (bot: string, tenant: string) => { f.manager.enable(bot); return f.host.configure(bot, "enable", "admin", tenant); };
+  expect(add("second", "north")).not.toHaveProperty("paused");
+  f.host.pause("bot", true, "north");
+  expect(add("third", "north"), "one of its bots is still on").not.toHaveProperty("paused");
+  for (const bot of ["second", "third"]) f.host.pause(bot, true, "north");
+  expect(add("fourth", "north")).toMatchObject({ paused: true, key: expect.stringMatching(/^omp_/) });
+  expect(f.manager.platform("fourth")?.paused).toBe(true);
+  for (const bot of ["bot", "second", "third", "fourth"]) f.host.pause(bot, false, "north");
+  expect(add("fifth", "north")).not.toHaveProperty("paused");
+});
+
+it("pauses an installation on hold, so its new keys do not give access back", async () => {
+  const f = await fixture("north");
+  const recovered = () => f.host.configure("bot", "recover", "admin", "north");
+  const listed = () => f.host.overview(0).installations.find(one => one.bot === "bot");
+  f.manager.revokeMintedBy("admin");
+  expect(f.host.pause("bot", true, "north")).toMatchObject({ paused: true });
+  expect(listed()).toMatchObject({ state: "hold", blocked: "recovery_required", paused: true });
+  const issued = recovered();
+  expect(issued).toMatchObject({ paused: true });
+  expect(listed()).toMatchObject({ state: "off", paused: true });
+  await expect(createPlatformClient({ endpoint: f.endpoint, token: issued.key!, tenant: "north" }).list()).rejects.toMatchObject({ code: "paused" });
+
+  // Held after its tenant's other bot was paused, and never paused itself.
+  f.host.pause("bot", false, "north");
+  expect(recovered).toThrow("not_restored");
+  f.manager.enable("other");
+  f.host.configure("other", "enable", "someone", "north");
+  f.host.pause("other", true, "north");
+  f.manager.revokeMintedBy("admin");
+  expect(listed()).not.toHaveProperty("paused");
+  expect(recovered()).toMatchObject({ paused: true });
+  f.host.pause("other", false, "north");
+  f.host.pause("bot", false, "north");
+  f.manager.revokeMintedBy("admin");
+  expect(recovered(), "its tenant was on").not.toHaveProperty("paused");
+});
+
+it("ends an installation on hold only when asked to, and never one with a step under way", async () => {
+  const f = await fixture("north");
+  const { id } = await f.client.propose(f.proposal, key("step"));
+  const { user } = await f.session();
+  await user.decide(id, "approve", "rev3");
+  await f.worker.claim(id, "rev3", key("worker1"));
+  f.manager.revokeMintedBy("admin");
+  expect(() => f.host.configure("bot", "disable", "admin", "north")).toThrow("recovery_required");
+  expect(() => f.host.configure("bot", "disable", "admin", "north", true)).toThrow("reconcile_before_disable");
+  const other = await fixture("north");
+  other.manager.revokeMintedBy("admin");
+  other.host.configure("bot", "disable", "admin", "north", true);
+  expect(other.host.overview(0).installations).toEqual([]);
+  expect(other.host.tenants().size).toBe(0);
+});
+
+it("indexes an existing history when the server starts, and none is made for a server without one", async () => {
+  const f = await fixture("north");
+  const file = join(f.home, "platform-v1", "runs.db");
+  const read = (sql: string) => { const db = new DatabaseSync(file); try { return db.prepare(sql).all(); } finally { db.close(); } };
+  const indexed = () => read("SELECT name FROM sqlite_master WHERE type='index' AND name='answered'").length;
+  const db = new DatabaseSync(file);
+  try { db.exec("DROP INDEX answered"); } finally { db.close(); }
+  expect(indexed()).toBe(0);
+  f.restart();
+  expect(indexed(), "before any request").toBe(1);
+  f.restart(true);
+  expect(existsSync(file)).toBe(false);
+});
+
+it("lists what each installation is doing without making a journal", async () => {
+  const f = await fixture("north");
+  const since = Date.now() - 7 * 86_400_000;
+  const listed = () => f.host.overview(since).installations;
+  expect(listed()).toEqual([{ bot: "bot", tenant: "north", state: "on", answers: 0, failures: 0, executing: false, waiting: 0 }]);
+  f.dispatch.mockImplementation(async (_bot, _message, _thread, bind) => bind("thread", "message"));
+  f.inspect.mockReturnValue({ status: "running" });
+  for (const [index, name] of ["a", "b", "c"].entries()) await f.client.send({ ...scope, resource: "order-" + index, message: "Hello" }, key(name));
+  expect(listed()[0]).toMatchObject({ answers: 0, failures: 0, lastActivityAt: expect.any(Number) });
+  // Nobody asked for these again: the list settles them as the backend's next read would.
+  f.inspect.mockReturnValueOnce({ status: "completed", reply: "Hi" }).mockReturnValueOnce({ status: "failed", failure: "engine_auth" }).mockReturnValueOnce({ status: "operator_required" });
+  expect(listed()[0]).toMatchObject({ answers: 1, failures: 1, lastFailure: "engine_auth", waiting: 1 });
+  await f.client.propose(f.proposal, key("step"));
+  expect(listed()[0], "a step is not a chat").toMatchObject({ answers: 1, failures: 1 });
+  expect(f.host.overview(Date.now() + 60_000).installations[0]).toMatchObject({ answers: 0, failures: 0 });
+
+  f.host.pause("bot", true, "north");
+  expect(listed()[0]).toMatchObject({ state: "off", paused: true });
+  f.host.pause("bot", false, "north");
+  expect((await f.client.list()).runs).toHaveLength(4);
+  f.manager.setActsAsOwner("bot", true);
+  expect(listed()[0]).toMatchObject({ state: "hold", blocked: "recovery_required", detached: true });
+  f.manager.setActsAsOwner("bot", false);
+  expect(listed()[0]).toMatchObject({ state: "hold", blocked: "recovery_required" });
+  expect(f.host.configure("bot", "recover", "admin", "north")).toMatchObject({ id: f.installed.id, key: expect.stringMatching(/^omp_/) });
+  expect(listed()[0]).toMatchObject({ state: "on", answers: 1 });
+  f.restart(true);
+  expect(listed()[0]).toMatchObject({ state: "hold", blocked: "missing_journal", answers: 0 });
+  expect(existsSync(join(f.home, "platform-v1", "runs.db"))).toBe(false);
+  f.manager.disable("bot");
+});
+
+it("names an installation whose keys are gone only while another one names its tenant", async () => {
+  const f = await fixture("north");
+  f.manager.enable("other");
+  f.host.configure("other", "enable", "admin", "north");
+  f.manager.disable("bot");
+  const gone = () => f.host.overview(0).installations.find(one => one.bot === "bot");
+  expect(gone()).toMatchObject({ tenant: "north", state: "hold", detached: true });
+  f.manager.disable("other");
+  expect(gone()).toMatchObject({ nameLost: true, state: "hold", detached: true });
+  expect(gone()).not.toHaveProperty("tenant");
+});
+
+it("refuses to pause an installation without a tenant, whose ordinary Bot API key would go on starting turns", async () => {
+  const f = await fixture();
+  expect(() => f.host.pause("bot", true)).toThrow("tenant_required");
+  expect(f.manager.platform("bot")?.paused).toBeUndefined();
+  await expect(f.client.list()).resolves.toMatchObject({ runs: [] });
 });

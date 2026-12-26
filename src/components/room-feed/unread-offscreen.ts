@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 
 export type Band = { top: number; bottom: number };
 export type HiddenMark = { dir: "above" | "below"; index: number };
@@ -17,13 +18,15 @@ export function hiddenMark(view: Band, rows: readonly Band[]): HiddenMark | null
   return best;
 }
 
-const MARKED = "li[data-feed-thread]:has([data-feed-mark])";
+const MARKED = "li[data-feed-thread]:is([data-feed-mark], :has([data-feed-mark]))";
 
 /** The feed's nearest hidden marked row, kept up to date as it scrolls, resizes and changes; `jump` brings it into
- * view. The band under the room's header (its glass bar) and the one behind the composer count as out of sight. */
-export function useHiddenMark(scrollRef: RefObject<HTMLElement | null>, { changed, bottomInset, beforeJump }: {
-  changed: unknown; bottomInset: number; beforeJump: () => void;
+ * view. The band under the room's header (its glass bar) and the one behind the composer count as out of sight.
+ * `drawEarlier`: given while a marked row lies above the rows drawn; it draws that row and answers its thread, for the jump to land on. */
+export function useHiddenMark(scrollRef: RefObject<HTMLElement | null>, { changed, bottomInset, beforeJump, drawEarlier }: {
+  changed: unknown; bottomInset: number; beforeJump: () => void; drawEarlier?: () => string | undefined;
 }) {
+  const earlier = drawEarlier !== undefined;
   const [dir, setDir] = useState<HiddenMark["dir"] | null>(null);
   const find = useCallback(() => {
     const scroller = scrollRef.current;
@@ -32,9 +35,12 @@ export function useHiddenMark(scrollRef: RefObject<HTMLElement | null>, { change
     const frame = scroller.closest<HTMLElement>("[data-glass-frame]");
     const header = frame ? Number.parseFloat(getComputedStyle(frame).getPropertyValue("--glass-top")) || 0 : 0;
     const rows = [...scroller.querySelectorAll<HTMLElement>(MARKED)];
-    const hit = hiddenMark({ top: box.top + header, bottom: box.bottom - bottomInset }, rows.map((row) => row.getBoundingClientRect()));
-    return hit ? { dir: hit.dir, row: rows[hit.index]! } : null;
-  }, [scrollRef, bottomInset]);
+    const bands: Band[] = rows.map((row) => row.getBoundingClientRect());
+    const oldest = earlier ? scroller.querySelector("ol > li")?.getBoundingClientRect().top : undefined;
+    if (oldest !== undefined) bands.push({ top: oldest, bottom: oldest });
+    const hit = hiddenMark({ top: box.top + header, bottom: box.bottom - bottomInset }, bands);
+    return hit ? { dir: hit.dir, row: rows[hit.index] } : null;
+  }, [scrollRef, bottomInset, earlier]);
   const measure = useCallback(() => setDir(find()?.dir ?? null), [find]);
   useLayoutEffect(() => {
     measure();
@@ -49,8 +55,13 @@ export function useHiddenMark(scrollRef: RefObject<HTMLElement | null>, { change
     const hit = find();
     if (!hit) return;
     beforeJump();
-    hit.row.scrollIntoView({ block: "center" });
+    let row: HTMLElement | undefined = hit.row;
+    if (!row && drawEarlier) {
+      const threadId = flushSync(drawEarlier);
+      row = [...(scrollRef.current?.querySelectorAll<HTMLElement>(MARKED) ?? [])].find((each) => each.dataset.feedThread === threadId);
+    }
+    row?.scrollIntoView({ block: "center" });
     measure();
-  }, [find, measure, beforeJump]);
+  }, [find, measure, beforeJump, drawEarlier, scrollRef]);
   return { dir, measure, jump };
 }

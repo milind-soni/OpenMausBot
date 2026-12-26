@@ -89,6 +89,8 @@ describe("the ?desktop-settings=phone request", () => {
     expect(pairedDestination("?desktop-settings=phone")).toBe("/?desktop-settings=phone");
     expect(pairedDestination("?desktop-settings=phone&next=https://evil.example")).toBe("/?desktop-settings=phone");
     expect(pairedDestination("?desktop-settings=workspaces")).toBe("/");
+    expect(pairedDestination("?connect=customers")).toBe("/?connect=customers");
+    expect(pairedDestination("?connect=keys")).toBe("/");
     expect(pairedDestination("?next=//evil.example")).toBe("/");
     expect(pairedDestination("")).toBe("/");
   });

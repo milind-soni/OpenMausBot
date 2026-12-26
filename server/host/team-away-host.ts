@@ -19,6 +19,7 @@ export interface TeamAwayHostDeps {
   /** Whether this person has the team open now: the one place that decides "away". */
   here(person: string): boolean;
   people(): readonly { email: string; leftAt?: number | string }[];
+  joinedAt(person: string): number | undefined;
   language(person: string): string | undefined;
   audienceOf(threadId: string): Audience;
   store: Pick<Store, "bot" | "groupByThread" | "activePath" | "messagesFor">;
@@ -47,7 +48,7 @@ export function createTeamAwayHost(deps: TeamAwayHostDeps): TeamAwayHost {
     log: (line) => console.log(`team cloud: ${line}`), ...(windowMs > 0 ? { windowMs } : {}),
   });
   const events = createTeamAwayEvents({ audienceOf: deps.audienceOf, store: deps.store, unseen: deps.unseen, noticed: away.noticed,
-    unread: (person, threadId, groupId) => roomUnreadFor(deps.store.activePath(threadId), deps.readUpTo(groupId ?? threadReadKey(threadId), person), true) });
+    unread: (person, threadId, groupId) => roomUnreadFor(deps.store.activePath(threadId), deps.readUpTo(groupId ?? threadReadKey(threadId), person), true, { joinedAt: deps.joinedAt(person) }) });
   return {
     delivered: events.delivered,
     notified: (original, routed, how) => { if (original) events.notified(original, routed, how); },

@@ -2723,3 +2723,28 @@ describe("the MausBot Cloud popup where the server lets it come back", () => {
     expect(await relaunch().then(quiet)).toContain(TITLE);
   });
 });
+
+describe("a team's own layout", () => {
+  const POPUPS = [TEAM_NEWS_NOTICE, WHATS_NEW_NOTICE, TEAMS_NOTICE, MODELGO_CARD_NOTICE, ADPLUG_CARD_NOTICE, HINDSIGHT_CARD_NOTICE];
+  const open = (role: "owner" | "admin" | "member", teamLayout: boolean) => {
+    for (const id of POPUPS) storage.delete(id);
+    desk = desktopMachine(); setAdvancedMode(false);
+    vi.stubGlobal("window", { addEventListener: vi.fn(), removeEventListener: vi.fn(), open: vi.fn() });
+    viewer = { hosted: true, canSave: role !== "member", cloudHome: true, teamRole: role };
+    f.state.config = { ...f.state.config, cloudHome: true, team: { id: "team-acme", name: "Acme" }, features: { teamLayout }, hindsight: { enabled: false, configured: false } };
+    vi.mocked(api).mockResolvedValue(f.state.config);
+    return relaunch();
+  };
+
+  it.each(["owner", "admin", "member"] as const)("shows the %s none of the app's news or its sponsors, launch after launch", async (role) => {
+    if (role !== "owner") expect(await open(role, false), "with the layout off").not.toBe("");
+    for (let time = 0; time < 3; time++) expect(await open(role, true)).toBe("");
+  });
+
+  it("still says a Cloud trial has ended", async () => {
+    setAdvancedMode(false);
+    snapshot = { status: "none", trial: trial("ended", { deleteAt: NOW + 3 * DAY, keep: "checkout" }), notice: "ended" };
+    f.state.config = { ...f.state.config, team: { id: "team-acme", name: "Acme" }, features: { teamLayout: true } };
+    expect(await launch()).toContain('data-notice="cloud-trial-ended"');
+  });
+});

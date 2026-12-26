@@ -1,6 +1,6 @@
 import { isSettingsPage } from "./settings-pages";
 import {
-  Archive, ArrowLeftRight, AudioLines, Bot, Coins, CreditCard, HardDrive, LockKeyhole, Monitor, Network, Palette, Server, ShieldCheck, SlidersHorizontal, Sparkles, ToggleRight, Users,
+  Archive, ArrowLeftRight, AudioLines, Bot, Building2, Coins, CreditCard, HardDrive, LockKeyhole, Monitor, Network, Palette, Server, ShieldCheck, SlidersHorizontal, Sparkles, ToggleRight, UserRound, Users,
   type LucideIcon,
 } from "lucide-react";
 import type { LocaleKey } from "@/locales";
@@ -31,6 +31,8 @@ export interface SettingsContext {
   organization: boolean;
   environments: boolean;
   installations: boolean;
+  /** this place's server serves customers (SDK tenants); only its admins hear of it */
+  customers?: boolean;
   skills: boolean;
   advanced: boolean;
   /** this place's server answers with a storage report (a Cloud home), read only by an owner or admin */
@@ -41,6 +43,8 @@ export interface SettingsContext {
   ownSignIn?: boolean;
   /** this Mac can hear speech with a local model (Apple Silicon, this computer's own app) */
   voice?: boolean;
+  /** a team's Cloud in the simple team layout: one short list, the person's own pages first */
+  teamLayout?: boolean;
 }
 
 export interface SettingsPage {
@@ -90,15 +94,17 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   { id: "people", owner: "place", labelKey: "settings.section.people", icon: Users,
     when: (ctx) => !ctx.client && ctx.admin && (ctx.team || (!ctx.desktop && !ctx.cloud)),
     synonyms: ["people", "members", "invite", "roles", "bot access", "sharing", "team"] },
+  { id: "customers", owner: "place", labelKey: "customers.title", icon: Building2, when: (ctx) => ctx.customers === true && !ctx.client && ctx.admin,
+    synonyms: ["customers", "customer", "tenants", "tenant", "sdk", "keys", "platform", "stop access"] },
   { id: "installations", owner: "place", labelKey: "settings.section.workspaces", icon: Server, when: (ctx) => !ctx.client && ctx.installations,
     synonyms: ["installations", "fleet", "clients", "tenants"] },
   { id: "features", owner: "place", labelKey: "settings.page.features", icon: ToggleRight, when: adminPage,
     synonyms: ["features", "turn off", "turn on", "hide", "skill burger", "skill burgers", "tabs", "thread tabs"] },
-  { id: "account", owner: "account", labelKey: "settings.page.account", when: () => true,
+  { id: "account", owner: "account", labelKey: "settings.page.account", icon: UserRound, when: () => true,
     synonyms: ["account", "sign in", "log in", "log out", "sign out", "email", "organization", "mausbot cloud"] },
   { id: "plan", owner: "account", labelKey: "settings.page.plan", icon: CreditCard, when: (ctx) => !ctx.client && ctx.plan,
     synonyms: ["plan", "billing", "subscription", "invoice", "receipt", "payment", "card", "upgrade", "trial", "cancel", "refund", "usage & billing", "mausbot cloud", "weekly", "limits"] },
-  { id: "app", owner: "app", labelKey: "settings.page.app", when: () => true,
+  { id: "app", owner: "app", labelKey: "settings.page.app", icon: SlidersHorizontal, when: () => true,
     synonyms: ["this app", "updates", "update", "version", "help", "about", "servers", "your computers", "environments", "diagnostics", "logs", "tour"] },
   { id: "general", owner: "app", labelKey: "settings.section.general", icon: SlidersHorizontal, when: advancedOnly(() => true),
     synonyms: ["general", "language", "typing", "send", "enter", "notifications", "sounds", "startup", "login", "talk"] },
@@ -114,7 +120,21 @@ export const OWNERS: readonly SettingsOwner[] = ["place", "account", "app"];
 
 export const pageById = (id: SettingsPageId): SettingsPage => SETTINGS_PAGES.find((page) => page.id === id)!;
 
+const OWN_PAGES: readonly SettingsPageId[] = ["app", "account", "appearance", "devices", "ai", "vault", "voice", "plan", "privacy"];
+const TEAM_PAGES: readonly SettingsPageId[] = ["ai", "vault", "transfer", "storage", "customers", "installations", "features"];
+
+/** The team layout's list: what is the person's own, then what its admins look after for everyone. */
+export function teamLayoutPages(ctx: SettingsContext): { own: SettingsPage[]; team: SettingsPage[] } {
+  const shown = (ids: readonly SettingsPageId[]) => ids.map(pageById).filter((page) => page.when(ctx));
+  const team = ctx.admin ? shown(TEAM_PAGES) : [];
+  return { own: shown(OWN_PAGES).filter((page) => !team.includes(page)), team };
+}
+
+/** Pages the team layout has no use for: its Team page and its list show what they hold. */
+const NOT_IN_TEAM_LAYOUT: ReadonlySet<SettingsPageId> = new Set(["overview", "people", "usage"]);
+
 export function visiblePages(ctx: SettingsContext): SettingsPage[] {
+  if (ctx.teamLayout) { const { own, team } = teamLayoutPages(ctx); return [...own, ...team]; }
   return SETTINGS_PAGES.filter((page) => page.when(ctx));
 }
 
@@ -158,14 +178,15 @@ export function needsAdvanced(target: SettingsTarget, ctx: SettingsContext): boo
   return Boolean(target.anchor && SETTINGS_INDEX.some((entry) => entry.page === target.page && entry.anchor === target.anchor && entry.advanced));
 }
 
-/** Where a request for Settings lands here: its page (or Overview when that page can't exist on this place) and the
+/** Where a request for Settings lands here: its page (or the first page when that one can't exist on this place) and the
  * section to scroll to. A page or row only Advanced mode shows comes back with `advanced`: Simple shows it there,
  * marked, without turning Advanced mode on. */
 export function resolveSettingsTarget(requested: AppSettingsSection, ctx: SettingsContext): SettingsTarget & { missing?: SettingsPageId; advanced?: true } {
   const target = isSettingsPage(requested) ? { page: requested } : LEGACY_SETTINGS[requested](ctx);
+  if (ctx.teamLayout && target.page === "overview") return { page: "app" };
   if (needsAdvanced(target, ctx)) return { ...target, advanced: true };
   if (pageById(target.page).when(ctx)) return target;
-  return { page: "overview", missing: target.page };
+  return { page: ctx.teamLayout ? "app" : "overview", missing: target.page };
 }
 
 /** A context with every page showing (Advanced mode), for tests and previews to narrow down. */
@@ -193,6 +214,8 @@ export interface SettingsIndexEntry {
   jump?: "apps" | "automations" | "shortcuts" | "bot";
   /** where Simple mode shows this row, when that is another page than Advanced's (General's language on This app) */
   simple?: { page: SettingsPageId; anchor?: string };
+  /** the same for the team layout */
+  teamLayout?: { page: SettingsPageId; anchor?: string };
   /** for bots only, in English: what the row is and the state it depends on, when its path alone would mislead */
   note?: string;
 }
@@ -201,7 +224,7 @@ const desk = (ctx: SettingsContext) => ctx.desktop && !ctx.client;
 const hereOnly = (ctx: SettingsContext) => ctx.here;
 
 export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
-  { id: "add-device", page: "devices", anchor: "add", labelKey: "devicesPage.add", topFor: ["add a device", "add device", "new device"], synonyms: ["add a computer", "add a server", "add a phone", "connect a device"] },
+  { id: "add-device", page: "devices", anchor: "add", labelKey: "devicesPage.add", when: (ctx) => !ctx.teamLayout, topFor: ["add a device", "add device", "new device"], synonyms: ["add a computer", "add a server", "add a phone", "connect a device"] },
   { id: "office-network", page: "devices", anchor: "office-network", labelKey: "officeNetwork.title", when: (ctx) => ctx.team && ctx.admin && !ctx.client, synonyms: ["office network", "connector", "office", "intranet", "internal sites"] },
   { id: "private-network", page: "devices", anchor: "network", labelKey: "devicesPage.network.title", when: hereOnly, synonyms: ["tailscale", "tailnet", "private network", "vpn"] },
   { id: "pair", page: "devices", anchor: "phones", labelKey: "devicesPage.addGroup.phone", sectionKey: "devicesPage.group.phonesTablets", topFor: ["phone", "pair", "pairing", "qr", "iphone", "android", "this server", "pair a device", "connect your phone"],
@@ -228,11 +251,11 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "backup-model", page: "ai", anchor: "backup-model", labelKey: "settings.recovery.title", sectionKey: "settings.ai.backupModel", advanced: true, synonyms: ["backup model", "fallback", "recovery"] },
   { id: "continue-after-limit", page: "ai", anchor: "backup-model", labelKey: "settings.continueAfterLimit.title", sectionKey: "settings.continueAfterLimit.group", advanced: true, synonyms: ["usage limit", "limit reset", "continue", "resume", "quota"] },
   { id: "routing", page: "ai", anchor: "routing", labelKey: "settings.ai.routing", advanced: true, synonyms: ["decision and extraction", "decision", "extraction", "routing", "who answers", "jev", "typesafe", "cloudflare", "workers ai"] },
-  { id: "meeting-decisions", page: "ai", anchor: "meeting-decisions", labelKey: "decider.meetings.title", sectionKey: "settings.ai.routing", advanced: true, when: (ctx) => !ctx.cloud && !ctx.team, synonyms: ["meeting", "voice meeting", "jev"] },
+  { id: "meeting-decisions", page: "ai", anchor: "meeting-decisions", labelKey: "decider.meetings.title", sectionKey: "settings.ai.routing", advanced: true, when: (ctx) => !ctx.team, synonyms: ["meeting", "voice meeting", "jev"] },
   { id: "images", page: "ai", anchor: "images", labelKey: "settings.ai.images", advanced: true, synonyms: ["image generation", "images", "generate", "picture"] },
   { id: "videos", page: "ai", anchor: "videos", labelKey: "settings.ai.videos", advanced: true, synonyms: ["video generation", "videos", "video", "clip", "clips"] },
-  { id: "about-you", page: "bots", anchor: "about-you", labelKey: "settings.bots.aboutYou", topFor: ["name", "my name", "photo", "avatar", "picture", "profile", "profile picture", "about me"], synonyms: ["rules", "rules for every bot"] },
-  { id: "away-emails", page: "bots", anchor: "about-you", labelKey: "settings.profile.awayEmails", sectionKey: "settings.bots.aboutYou", synonyms: ["away", "emails", "email me"] },
+  { id: "about-you", page: "bots", anchor: "about-you", labelKey: "settings.bots.aboutYou", teamLayout: { page: "account", anchor: "about-you" }, topFor: ["name", "my name", "photo", "avatar", "picture", "profile", "profile picture", "about me"], synonyms: ["rules", "rules for every bot"] },
+  { id: "away-emails", page: "bots", anchor: "about-you", labelKey: "settings.profile.awayEmails", sectionKey: "settings.bots.aboutYou", teamLayout: { page: "account", anchor: "away-emails" }, synonyms: ["away", "emails", "email me"] },
   { id: "new-bots", page: "bots", anchor: "new-bots", labelKey: "settings.bots.newBots", synonyms: ["defaults", "effort", "reasoning", "preset", "share as preset"] },
   { id: "remote-teammates", page: "bots", anchor: "remote-teammates", labelKey: "settings.remoteTeammates.title", advanced: true, when: adminPage, synonyms: ["other servers", "remote", "another server", "bot api key", "teammates"] },
   { id: "limits", page: "bots", anchor: "limits", labelKey: "settings.simple.more.limits", advanced: true, synonyms: ["group turns", "timeout", "tool time limit", "parallel threads", "concurrency", "keep warm"] },
@@ -249,11 +272,11 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "masked-words", page: "vault", anchor: "masked-words", labelKey: "settings.vault.masked.title", when: adminPage,
     synonyms: ["masked", "mask", "masked words", "hidden words", "••••••", "redact", "scrub", "unmask", "reveal"] },
   { id: "spending", page: "usage", labelKey: "settings.page.spending", topFor: ["spending", "cost", "costs", "tokens", "money"], synonyms: ["usage"] },
-  { id: "mausbot-mcp", page: "transfer", anchor: "mausbot-mcp", labelKey: "grokMove.connector.title", sectionKey: "grokMove.connector.group",
+  { id: "mausbot-mcp", page: "transfer", anchor: "mausbot-mcp", labelKey: "grokMove.connector.title", sectionKey: "grokMove.connector.group", when: (ctx) => !ctx.teamLayout,
     note: "The link comes from the desktop app, on this computer's own page. On any other page the row says to open This computer's Settings there.",
     topFor: ["mcp", "mausbot mcp", "claude code", "agent", "connector"], synonyms: ["agents", "codex", "cursor", "chatgpt", "grok bot", "mcp link", "mcp server", "hand off", "tasks from"] },
   { id: "grok-move", page: "transfer", anchor: "grok-move", labelKey: "settings.import.grokTitle", sectionKey: "settings.data.bringIn", topFor: ["grok", "grok bot", "move from"], synonyms: ["import", "bring", "another app"] },
-  { id: "ai-apps", page: "transfer", anchor: "bring-in", labelKey: "settings.import.appsTitle", sectionKey: "settings.data.bringIn", synonyms: ["import", "bring", "skills", "mcp", "claude code", "codex", "cursor", "gemini", "hermes", "openclaw"] },
+  { id: "ai-apps", page: "transfer", anchor: "bring-in", labelKey: "settings.import.appsTitle", sectionKey: "settings.data.bringIn", when: (ctx) => !ctx.teamLayout, synonyms: ["import", "bring", "skills", "mcp", "claude code", "codex", "cursor", "gemini", "hermes", "openclaw"] },
   { id: "backup-import", page: "transfer", anchor: "bring-in", labelKey: "backup.import", sectionKey: "settings.data.bringIn", topFor: ["restore"], synonyms: ["import", "bring", "backup", "backups", "bring back"] },
   { id: "bring-in", page: "transfer", anchor: "bring-in", labelKey: "settings.data.bringIn", synonyms: ["import", "move from", "bring"] },
   { id: "backup-export", page: "transfer", anchor: "take-out", labelKey: "backup.export", sectionKey: "settings.data.takeOut", topFor: ["backup", "backups", "export"], synonyms: ["full backup", "download"] },
@@ -294,10 +317,11 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "bubbles", page: "appearance", anchor: "look", labelKey: "settings.userBubbles.simpleTitle", synonyms: ["message color", "my messages", "bubbles"] },
   { id: "tool-calls", page: "appearance", anchor: "chat", labelKey: "settings.appearance.chat", synonyms: ["tool calls", "this run", "chat width", "font", "typeface", "text size", "font size", "larger text"] },
   { id: "layout", page: "appearance", anchor: "appearance", labelKey: "settings.appearance.layout", advanced: true, synonyms: ["show your computers", "rail", "window frame", "title bar", "threads", "tools layout", "pinned", "circles", "universal pins", "pinned panels"] },
-  { id: "skill-burger-switch", page: "features", anchor: "features", labelKey: "settings.features.skillBurger", topFor: ["skill burger", "skill burgers"], synonyms: ["burger", "saved runs", "workflows"] },
-  { id: "thread-tabs", page: "features", anchor: "features", labelKey: "settings.features.threadTabs", synonyms: ["tabs", "threads"] },
+  { id: "skill-burger-switch", page: "features", anchor: "features", labelKey: "settings.features.skillBurger", when: (ctx) => !ctx.teamLayout, topFor: ["skill burger", "skill burgers"], synonyms: ["burger", "saved runs", "workflows"] },
+  { id: "thread-tabs", page: "features", anchor: "features", labelKey: "settings.features.threadTabs", when: (ctx) => !ctx.teamLayout, synonyms: ["tabs", "threads"] },
+  { id: "team-layout", page: "features", anchor: "features", labelKey: "settings.features.teamLayout", when: (ctx) => ctx.team, synonyms: ["team layout", "sidebar", "earlier layout"] },
   { id: "suggested-replies", page: "features", anchor: "features", labelKey: "settings.features.suggestedReplies", synonyms: ["suggestions", "autocomplete", "next reply", "tab"] },
-  { id: "promotions", page: "features", anchor: "features", labelKey: "settings.features.promotions", synonyms: ["ads", "offers", "upgrade messages", "sponsor"] },
+  { id: "promotions", page: "features", anchor: "features", labelKey: "settings.features.promotions", when: (ctx) => !ctx.teamLayout, synonyms: ["ads", "offers", "upgrade messages", "sponsor"] },
   { id: "apps", page: "overview", labelKey: "settings.search.apps", jump: "apps", synonyms: ["apps", "gmail", "slack", "calendar", "notion", "connect app", "integrations"] },
   { id: "bot-settings", page: "overview", labelKey: "settings.search.bot", jump: "bot", synonyms: ["approvals", "safety", "routines", "memory", "bot's notifications"] },
   { id: "shortcuts", page: "app", labelKey: "sidebar.menu.shortcuts", jump: "shortcuts", synonyms: ["keyboard shortcuts", "hotkeys", "cheat sheet"] },
@@ -343,7 +367,9 @@ export function searchSettings(rawQuery: string, ctx: SettingsContext, label: (e
   // Search finds everything Advanced mode would show; what Simple leaves out comes back marked `advanced`.
   const every = { ...ctx, advanced: true };
   const simpleHides = (page: SettingsPageId) => !pageById(page).when(ctx);
-  for (const page of visiblePages(every)) {
+  const leftOut = (page: SettingsPageId) => ctx.teamLayout === true && NOT_IN_TEAM_LAYOUT.has(page);
+  for (const page of visiblePages({ ...every, teamLayout: false })) {
+    if (leftOut(page.id)) continue;
     // A place with no Same Wi-Fi of its own doesn't offer its Devices page for "wifi": This computer's row does.
     if (page.id === "devices" && !ctx.here && LOCAL_ONLY_WORDS.includes(query)) continue;
     // A page named by the word itself ("phone", "pair") comes before its own rows, open at the section the word means.
@@ -356,7 +382,9 @@ export function searchSettings(rawQuery: string, ctx: SettingsContext, label: (e
   }
   for (const listed of SETTINGS_INDEX) {
     // Simple shows some of an Advanced page's rows on a page of its own: search lands there instead.
-    const entry = !ctx.advanced && listed.simple ? { ...listed, ...listed.simple } : listed;
+    const moved = (ctx.teamLayout && listed.teamLayout) || (!ctx.advanced && listed.simple);
+    const entry = moved ? { ...listed, ...moved } : listed;
+    if (!entry.jump && leftOut(entry.page)) continue;
     const value = score(query, label(entry), entry.synonyms ?? [], entry.topFor ?? []);
     if (!value) continue;
     const pageHere = pageById(entry.page).when(every);
