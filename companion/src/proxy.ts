@@ -336,7 +336,7 @@ export function createProxyHandler(options: ProxyOptions) {
     // planUsage: each subscription's 5-hour and weekly window (GET /api/plan-usage).
     // vault: 2 the masked words' list and adding one.
     // automations: 1 the scheduled-call routes (no attachments from a phone); 2 making an app-event automation; 3 webhooks.
-    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 2, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, botAccess: 1, botLifecycle: 1, planUsage: 1, vault: 2, ...writeLists } };
+    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 2, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, botAccess: 1, botLifecycle: 1, planUsage: 1, vault: 2, composer: 1, ...writeLists } };
   };
   const handle = function handle(req: IncomingMessage, res: ServerResponse, listener: ProxyListener = "lan", settings?: string): void {
     const target = requestTarget(req.url);

@@ -43,6 +43,8 @@ export interface CompanionEndpointsSnapshot {
    * versions: a phone then offers only what the markers above open. */
   capabilities?: {
     botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: number; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1; botAccess?: 1; botLifecycle?: 1; planUsage?: 1; vault?: number;
+    /** 1: a phone may reorder a bot's queued messages (`PATCH /api/bots/:id/queue/reorder`). */
+    composer?: 1;
     configPaths?: readonly string[]; keyKinds?: readonly string[]; botFields?: readonly string[];
   };
 }

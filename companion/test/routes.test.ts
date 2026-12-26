@@ -79,6 +79,7 @@ describe("what the app may do", () => {
     ["POST", "/api/draft-block"],
     ["POST", "/api/bots/bot_123/turns/turn_1/put-back-files"],
     ["DELETE", "/api/bots/bot_123/queue/queue_1"],
+    ["PATCH", "/api/bots/bot_123/queue/reorder"],
     ["POST", "/api/bots/bot_123/queue/queue_1/steer"],
     ["POST", "/api/bots/bot_123/read"],
     ["POST", "/api/bots/bot_123/always-allow"],
