@@ -25,6 +25,17 @@ it("takes one caller after another, and each is told when its own is read", asyn
   expect(log.filter((line) => line !== "pause")).toEqual(["a1", "a2", "a done", "b1", "b done"]);
 });
 
+it("reads no further for a caller who is gone, nor at all when they went before their turn", async () => {
+  const { log, readAhead, steps } = reader();
+  const over = (after: string) => () => log.includes(after);
+  await Promise.all([
+    readAhead(steps("a", [30, 30, 30]), over("a2")),
+    readAhead(steps("b", [1]), over("a1")),
+    readAhead(steps("c", [1]), over("never")),
+  ]);
+  expect(log.filter((line) => line !== "pause")).toEqual(["a1", "a2", "c1"]);
+});
+
 it("leaves a step that fails to the answer, and goes on with the next caller", async () => {
   const { log, readAhead, steps } = reader();
   await readAhead(function* () { log.push("fails"); yield; throw new Error("unreadable"); }());

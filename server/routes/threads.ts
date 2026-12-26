@@ -1,4 +1,4 @@
-import { userError } from "../user-errors.ts";
+import { userError, userErrorFields } from "../user-errors.ts";
 import { basename, join } from "node:path";
 import { buffer as readWhole } from "node:stream/consumers";
 import { pipeline } from "node:stream/promises";
@@ -40,6 +40,7 @@ import type { BotRecord, GroupRecord, Message, Store } from "../store.ts";
 import { answerAsleep, backgroundWhileAsleep } from "../cloud-power.ts";
 import { heldTail } from "../host/snapshot-tail.ts";
 import { createReadAhead } from "../read-ahead.ts";
+import type { WorkspaceBackupMaintenance } from "../workspace-backup-maintenance.ts";
 import { createJobRoutes } from "./jobs.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
@@ -81,6 +82,8 @@ export interface ThreadRouteDeps {
   groupFor?(auth: RequestAuth, group: WireGroup): WireGroup;
   /** A Team Cloud: judges this person's marks on everything they see, a conversation at a time (host/room-reads.ts). */
   marksOf?(auth: RequestAuth, sees: VisibleSet): Iterable<unknown>;
+  /** What a request holds up while it is answered, and a page only waiting does not. */
+  maintenance: Pick<WorkspaceBackupMaintenance, "active" | "aside">;
   /** The bots in this person's own order (a Team Cloud's User); the team's order anywhere else. */
   botOrderFor?(auth: RequestAuth, bots: readonly BotRecord[]): readonly BotRecord[];
   visibleTo(viewer: Viewer): VisibleSet;
@@ -147,6 +150,12 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       }
       return sessions.isLive(auth.session.id) ? null : { status: 401, body: userError("serverError.auth.sessionRevoked") };
     };
+    /** Who asks, as this request would be judged were it new. */
+    const authNow = () => resolveRequestAuth(req, {
+      sessions, cookieName: SESSION_COOKIE, streamPath: "/api/events", url,
+      loopbackMutationToken: desktopMutationToken, companionMutationToken,
+      features: { sharedComputers: lendingEnabled() }, loopbackTrust: LOOPBACK.trust, cliOwnerToken, trustLocalBrowser: LOOPBACK.localBrowsers,
+    });
     if (method === "GET" && path === "/api/bots") {
       if (backgroundWhileAsleep(path, req.headers)) return answerAsleep(res, json);
       try { groupUsageReader.refresh(); } catch { }
@@ -165,14 +174,16 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       };
       if (deps.marksOf) {
         const marks = deps.marksOf(auth, visible), bots = store.bots.filter((bot) => visible.bot(bot.id)), rooms = store.groups.filter((room) => visible.group(room.id));
-        await readAhead(function* () {
+        await deps.maintenance.aside(() => readAhead(function* () {
           yield* marks;
           for (const bot of bots) yield botShown(bot);
           for (const room of rooms) yield roomShown(room);
-        }());
+        }(), () => res.destroyed || deps.maintenance.active));
+        if (res.destroyed) return;
         // Access may have been changed or revoked meanwhile: the page is made for who they are now.
-        if (auth.kind === "session" && !sessions.isLive(auth.session.id)) return json(res, 401, userError("serverError.auth.sessionExpired"));
-        visible = visibleTo(viewerFor(auth));
+        const current = authNow();
+        if (!current.auth) return json(res, current.status, { error: current.error, ...userErrorFields(current), ...(current.code ? { code: current.code } : {}) });
+        visible = visibleTo(viewerFor(current.auth));
       }
       const shownBots = (deps.botOrderFor?.(auth, store.bots) ?? store.bots).filter((bot) => visible.bot(bot.id));
       const home = onOwnChat() && member ? shownBots.find((bot) => defaultBotPerson(bot) === member.trim().toLowerCase())?.id : undefined;
@@ -655,11 +666,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
           : { status: 503, error: "Workspace sign-in is unavailable." };
         if (failure) return json(res, failure.status, { error: failure.error });
       }
-      const current = resolveRequestAuth(req, {
-        sessions, cookieName: SESSION_COOKIE, streamPath: "/api/events", url,
-        loopbackMutationToken: desktopMutationToken, companionMutationToken,
-        features: { sharedComputers: lendingEnabled() }, loopbackTrust: LOOPBACK.trust, cliOwnerToken, trustLocalBrowser: LOOPBACK.localBrowsers,
-      });
+      const current = authNow();
       if (!current.auth) return json(res, current.status, { error: current.error });
       const currentVisible = visibleTo(viewerFor(current.auth));
       if (threadId && !currentVisible.thread(threadId)) return json(res, 404, { error: "no such conversation" });
