@@ -4,7 +4,8 @@ import test from "node:test";
 import vm from "node:vm";
 
 const mainSource = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
-const builderSource = readFileSync(new URL("../electron-builder.yml", import.meta.url), "utf8");
+// A Windows checkout of it can have CRLF line endings.
+const builderSource = readFileSync(new URL("../electron-builder.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 
 // The one runtime dock-icon call; the packaged bundle's icon comes from Info.plist.
 function dockIconCalls({ platform, isPackaged }) {
