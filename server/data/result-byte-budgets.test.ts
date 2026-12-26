@@ -14,6 +14,21 @@ describe("Data tool UTF-8 budgets", () => {
     expect(bounded.rows).toEqual(rows.slice(0, bounded.rows.length));
   });
 
+  it("trims in tenths of the row-limited preview even when another row would fit", () => {
+    const rows = Array.from({ length: 12 }, (_, i) => [i, "汉😀\"\n"]);
+    const budget = bytes(rows.slice(0, 10));
+    expect(boundRows(rows, 11, budget)).toEqual({ rows: rows.slice(0, 9), truncated: true });
+    expect(boundRows(rows, 10, budget)).toEqual({ rows: rows.slice(0, 10), truncated: true });
+    expect(boundRows(rows, 10, budget - 1)).toEqual({ rows: rows.slice(0, 9), truncated: true });
+  });
+
+  it("measures a long cell after clipping it without changing the source", () => {
+    const rows = [["a".repeat(2_500)], [null]];
+    const clipped = [[`${"a".repeat(2_000)}…`], [null]];
+    expect(boundRows(rows, 2, bytes(clipped))).toEqual({ rows: clipped, truncated: true });
+    expect(rows[0]![0]).toHaveLength(2_500);
+  });
+
   it("bounds Unicode column names even after statistics have been removed", () => {
     const columns = Array.from({ length: 4 }, (_, index) => ({ name: `${"列".repeat(40)}${index}`, type: "VARCHAR" }));
     const bounded = boundColumns(columns, 400);
