@@ -337,7 +337,7 @@ export class BrowserRuntime {
   private clients = new Map<string, ClientEntry>();
   private recoveries = new Map<string, Promise<string | null>>();
   private idleCloseListeners = new Set<(session: string) => void>();
-  private options: { requestTimeoutMs: number; takeoverTimeoutMs: number; idleMs: number; maxPending: number; resultBudget: number; recoveryCheckMs: number; laneWaitMs: number; callBudgetMs: number; followUpReserveMs: number };
+  private options: { requestTimeoutMs: number; takeoverTimeoutMs: number; idleMs: number; maxPending: number; resultBudget: number; recoveryCheckMs: number; laneWaitMs: number; callBudgetMs: number; followUpReserveMs: number; platform: NodeJS.Platform };
   private closeBrowser: CloseBrowser;
   private applyViewport?: ApplyViewport;
   private launch?: BrowserLaunch;
@@ -358,7 +358,7 @@ export class BrowserRuntime {
   private onTiming?: (timing: BrowserTiming) => void;
 
   constructor({ closeBrowser, applyViewport, launch, room, relayCommand, remote, steps, scrub, onTiming, ...options }: Partial<BrowserRuntime["options"]> & { closeBrowser?: CloseBrowser; applyViewport?: ApplyViewport; launch?: BrowserLaunch; room?: BrowserRoom; relayCommand?: RelayCommand; remote?: RemoteOf; steps?: BrowserRuntime["steps"]; scrub?: (text: string, botId?: string) => string; onTiming?: (timing: BrowserTiming) => void } = {}) {
-    this.options = { ...BROWSER_CALL_DEFAULTS, takeoverTimeoutMs: 15_000, idleMs: 60_000, maxPending: 16, resultBudget: DEFAULT_BROWSER_RESULT_BUDGET, recoveryCheckMs: 30_000, ...options };
+    this.options = { ...BROWSER_CALL_DEFAULTS, takeoverTimeoutMs: 15_000, idleMs: 60_000, maxPending: 16, resultBudget: DEFAULT_BROWSER_RESULT_BUDGET, recoveryCheckMs: 30_000, platform: process.platform, ...options };
     this.closeBrowser = closeBrowser ?? (async () => false);
     this.applyViewport = applyViewport;
     this.launch = launch; this.room = room;
@@ -919,13 +919,12 @@ export class BrowserRuntime {
     }
   }
 
-  /** The bot's own calls still running (a step its script no longer waits for, a call its program gave up on) end with the
-   * browser and never hold its restart off. A person's hold is never taken, and a failed close leaves no owner behind to
-   * lock a person out. */
+  /** Never takes a person's hold, and a failed close leaves no owner behind to lock a person out. On Windows the bot's own
+   * calls still running (a step its script no longer waits for, a call its program gave up on) end with the browser. */
   async agentRestart(session: string, closeBrowser: () => Promise<boolean>): Promise<void> {
     const gate = this.gate(session);
-    if (gate.owner !== null || gate.humans) throw new Error(BROWSER_CONTROL_REFUSAL);
-    if (gate.closing) throw new Error("The browser is already closing. Try again in a moment.");
+    if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+    if (gate.closing || gate.releasing || gate.humans || (gate.agents && this.options.platform !== "win32")) throw new Error("The browser is busy. Wait for current work to finish before restarting.");
     gate.ready = false;
     gate.closing = true;
     this.changed(gate);

@@ -4,7 +4,7 @@ import { delimiter, join, posix, win32 } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../shared/redact.ts";
 import { BROWSER_VIEWPORT } from "./browser-page-size.ts";
-import { BROWSER_CALL_DEFAULTS, BROWSER_HOVER_TOOL, BROWSER_RESTART_TOOL, BROWSER_UPLOAD_TOOL, BrowserRuntime, TransportError, browserRuntimeEnv, formatBrowserTiming, type BrowserSpawnSpec, type BrowserTiming } from "./browser-runtime.ts";
+import { BROWSER_CALL_DEFAULTS, BROWSER_CONTROL_REFUSAL, BROWSER_HOVER_TOOL, BROWSER_RESTART_TOOL, BROWSER_UPLOAD_TOOL, BrowserRuntime, TransportError, browserRuntimeEnv, formatBrowserTiming, type BrowserSpawnSpec, type BrowserTiming } from "./browser-runtime.ts";
 import { launchSettingsKey } from "./browser-launch-key.ts";
 import { BrowserRoom } from "./browser-room.ts";
 import { HARNESS_CALL_BUDGET_MS, HARNESS_PROXY_TIMEOUT_MS } from "./harness-budget.ts";
@@ -686,9 +686,9 @@ describe("server-owned browser MCP runtime", () => {
     }
   });
 
-  it("restarts the browser for the bot while a call of its own still runs, and tells that call", async () => {
+  it("restarts the browser for the bot on Windows while a call of its own still runs, and tells that call", async () => {
     const closeBrowser = vi.fn(async () => true);
-    const value = runtime({ closeBrowser });
+    const value = runtime({ closeBrowser, platform: "win32" });
     const daemon = daemonSpec();
     try {
       // A step whose script answered without it looks like this: nobody waits for it, and the engine still runs it.
@@ -707,8 +707,8 @@ describe("server-owned browser MCP runtime", () => {
     }
   });
 
-  it("restarts the browser for the bot while it only waits to learn whether its lost call ended", async () => {
-    const value = runtime({ closeBrowser: async () => true, requestTimeoutMs: 250, recoveryCheckMs: 5_000 });
+  it("restarts the browser for the bot on Windows while it only waits to learn whether its lost call ended", async () => {
+    const value = runtime({ closeBrowser: async () => true, requestTimeoutMs: 250, recoveryCheckMs: 5_000, platform: "win32" });
     const daemon = daemonSpec();
     try {
       await value.agentRpc("s", daemon.spec, "tools/call", { name: "hang" });
@@ -725,13 +725,36 @@ describe("server-owned browser MCP runtime", () => {
     }
   });
 
-  it("says a browser is already closing when the bot restarts it twice at once", async () => {
-    const closing = deferred<boolean>();
-    const value = runtime({ closeBrowser: () => closing.promise });
-    const first = value.agentRpc("s", spec(), "tools/call", { name: BROWSER_RESTART_TOOL });
-    await expect(value.agentRpc("s", spec(), "tools/call", { name: BROWSER_RESTART_TOOL })).rejects.toThrow(/already closing/);
-    closing.resolve(true);
-    await expect(first).resolves.toMatchObject({ content: [{ text: expect.stringContaining("Browser restarted") }] });
+  it.each(["darwin", "linux"] as const)("keeps the bot's restart waiting for a call of its own on %s", async (platform) => {
+    const closeBrowser = vi.fn(async () => true);
+    const value = runtime({ closeBrowser, platform });
+    const daemon = daemonSpec();
+    try {
+      void value.agentRpc("s", daemon.spec, "tools/call", { name: "hang" }).catch(() => undefined);
+      await vi.waitFor(() => expect(daemon.calls()).toContain("hang"), { timeout: 10_000 });
+      await expect(value.agentRpc("s", daemon.spec, "tools/call", { name: BROWSER_RESTART_TOOL }))
+        .rejects.toThrow(new Error("The browser is busy. Wait for current work to finish before restarting."));
+      expect(closeBrowser).not.toHaveBeenCalled();
+    } finally {
+      await value.closeAll();
+      daemon.cleanup();
+    }
+  });
+
+  it.each(["win32", "darwin", "linux"] as const)("never takes the browser from a person for the bot's restart on %s", async (platform) => {
+    const closeBrowser = vi.fn(async () => true);
+    const value = runtime({ closeBrowser, platform });
+    const work = deferred();
+    const action = value.withAgentAction("s", () => work.promise).catch((error: Error) => error);
+    // The person asked while the bot's call still ran: from then on the browser is theirs.
+    const taking = value.take("s", "person");
+    await expect(value.agentRpc("s", spec(), "tools/call", { name: BROWSER_RESTART_TOOL })).rejects.toThrow(new Error(BROWSER_CONTROL_REFUSAL));
+    work.resolve();
+    await action;
+    await taking;
+    await expect(value.agentRpc("s", spec(), "tools/call", { name: BROWSER_RESTART_TOOL })).rejects.toThrow(new Error(BROWSER_CONTROL_REFUSAL));
+    expect(closeBrowser).not.toHaveBeenCalled();
+    expect(value.heldBy("s")).toBe("person");
   });
 
   it("stays uncertain without holding the browser when the agent's restart cannot close it", async () => {
