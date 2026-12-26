@@ -137,7 +137,7 @@ describe("measuring a recording", () => {
 describe("unpacking a recording", () => {
   it("refuses one over the limit from its packets, and one it cannot read", async () => {
     await expect(oggOpusWav(oggSilence(3), 2, live())).rejects.toThrow(new UnreadableRecording("Voice limit"));
-    await expect(oggOpusWav(Buffer.from("OggS"), 2, live())).rejects.toThrow(new UnreadableRecording("Invalid voice data"));
+    await expect(oggOpusWav(Buffer.from("OggS"), 2, live())).rejects.toThrow(UnreadableRecording);
   });
 
   it("stops when the person does", async () => {

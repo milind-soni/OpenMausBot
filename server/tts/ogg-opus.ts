@@ -10,7 +10,7 @@ export function oggOpusFits(input: Uint8Array, maxSeconds: number): boolean | un
   return seconds === undefined ? undefined : seconds <= maxSeconds + ENCODER_PADDING_SECONDS;
 }
 
-/** An Ogg Opus recording as 16 kHz mono 16-bit WAV. Its length is checked before anything is decoded. */
+/** An Ogg Opus recording as 16 kHz mono 16-bit WAV. One measured over the limit is refused before anything is decoded, any other as soon as its sound passes the limit. */
 export async function oggOpusWav(input: Uint8Array, maxSeconds: number, signal: AbortSignal): Promise<Buffer> {
   try {
     return await unpack(input, maxSeconds, signal);
@@ -20,9 +20,7 @@ export async function oggOpusWav(input: Uint8Array, maxSeconds: number, signal: 
 }
 
 async function unpack(input: Uint8Array, maxSeconds: number, signal: AbortSignal): Promise<Buffer> {
-  const fits = oggOpusFits(input, maxSeconds);
-  if (fits === undefined) throw new Error("Invalid voice data");
-  if (!fits) throw new Error("Voice limit");
+  if (oggOpusFits(input, maxSeconds) === false) throw new Error("Voice limit");
   const { OggOpusDecoder } = await import("ogg-opus-decoder");
   const decoder = new OggOpusDecoder();
   await decoder.ready;

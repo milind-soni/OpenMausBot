@@ -262,6 +262,14 @@ it("sends a voice note as it came, unpacked only where it must be, and none over
   refuse = true;
   expect(await fish.hear(oggSilence(2), signal)).toBe("hello");
   expect(heard.splice(0)).toEqual(["speech.ogg", "speech.wav"]);
+  refuse = false;
+  const oddNote = oggSilence(2);
+  oddNote[22]! ^= 1;
+  expect(await fish.hear(oddNote, signal)).toBe("hello");
+  expect(heard.splice(0)).toEqual(["speech.wav"]);
+  const longOddNote = oggSilence(125);
+  longOddNote[22]! ^= 1;
+  await expect(fish.hear(longOddNote, signal)).rejects.toThrow("Voice limit");
   await expect(fish.hear(oggSilence(120.1), signal)).rejects.toThrow("Voice limit");
   await expect(fish.hear(oggSilence(125), signal)).rejects.toThrow("Voice limit");
   expect(heard).toEqual([]);
