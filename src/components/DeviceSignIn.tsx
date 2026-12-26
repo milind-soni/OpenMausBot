@@ -44,6 +44,8 @@ export function deviceSignInProvider(driverKind: string): DeviceSignInProvider {
     case "grokBuild": return "grokBuild";
     case "grokAgent": return "grok";
     case "kimiAgent": return "kimi";
+    case "minimaxCodeAgent": return "minimax";
+    case "copilotAgent": return "copilot";
     default: return "codex";
   }
 }
@@ -81,6 +83,28 @@ export const DEVICE_SIGN_IN_COPY: Record<DeviceSignInProvider, Record<"descripti
     connectedAccount: "engineSetup.kimi.connectedAccount",
     failed: "engineSetup.kimi.failed",
     invalidChallenge: "engineSetup.kimi.invalidChallenge",
+  },
+  minimax: {
+    description: "engineSetup.minimaxCode.description",
+    start: "engineSetup.minimaxCode.start",
+    enterCode: "engineSetup.minimaxCode.enterCode",
+    open: "engineSetup.minimaxCode.open",
+    security: "engineSetup.minimaxCode.security",
+    connected: "engineSetup.minimaxCode.connected",
+    connectedAccount: "engineSetup.minimaxCode.connectedAccount",
+    failed: "engineSetup.minimaxCode.failed",
+    invalidChallenge: "engineSetup.minimaxCode.invalidChallenge",
+  },
+  copilot: {
+    description: "engineSetup.copilot.description",
+    start: "engineSetup.copilot.start",
+    enterCode: "engineSetup.copilot.enterCode",
+    open: "engineSetup.copilot.open",
+    security: "engineSetup.copilot.security",
+    connected: "engineSetup.copilot.connected",
+    connectedAccount: "engineSetup.copilot.connectedAccount",
+    failed: "engineSetup.copilot.failed",
+    invalidChallenge: "engineSetup.copilot.invalidChallenge",
   },
   grokBuild: {
     description: "engineSetup.grokBuild.description",
@@ -126,7 +150,7 @@ export function chatgptPlanLink(value: string | null): string | null {
 
 const chatgptButton = "flex w-full items-center justify-center gap-2 rounded-lg border border-black/20 bg-white px-3 py-2 text-[13px] font-semibold text-black hover:opacity-85 disabled:opacity-50";
 
-export function DeviceSignInProgress({ auth, browserPkce = false, provider = "codex" }: { auth: DeviceSignInStatus; browserPkce?: boolean; provider?: DeviceSignInProvider }) {
+export function DeviceSignInProgress({ auth, browserPkce = false, provider = "codex", stepsOnly = false }: { auth: DeviceSignInStatus; browserPkce?: boolean; provider?: DeviceSignInProvider; stepsOnly?: boolean }) {
   const { state: codeCopy, copy: copyCode } = useCopyFeedback(auth.userCode ?? "");
   // On another place's page the provider's page opens in this computer's browser; the link can go to another one.
   const remotePlace = useRemoteSignInPlace();
@@ -180,17 +204,19 @@ export function DeviceSignInProgress({ auth, browserPkce = false, provider = "co
       {auth.expiresAt && Number.isFinite(Date.parse(auth.expiresAt)) && (
         <p className="text-[11px] text-ink-secondary">{t(!codeShown ? "engineSetup.chatgpt.expires" : "engineSetup.device.expires", { time: new Date(auth.expiresAt).toLocaleTimeString(intlLocale(), { hour: "2-digit", minute: "2-digit" }) })}</p>
       )}
-      <p className="text-[11px] leading-relaxed text-ink-secondary">{t(browserPkce ? "engineSetup.chatgpt.security" : copy.security)}</p>
+      {!stepsOnly && <p className="text-[11px] leading-relaxed text-ink-secondary">{t(browserPkce ? "engineSetup.chatgpt.security" : copy.security)}</p>}
     </div>
   );
 }
 
 /** `autoStart` begins at once; `onDone` hears the outcome so an account list can close the panel. */
-export function DeviceSignIn({ instanceId, browserPkce = false, provider = "codex", autoStart = false, onDone, onStart }: {
+export function DeviceSignIn({ instanceId, browserPkce = false, provider = "codex", autoStart = false, stepsOnly = false, onDone, onStart }: {
   instanceId: string;
   browserPkce?: boolean;
   provider?: DeviceSignInProvider;
   autoStart?: boolean;
+  /** Without the small print. */
+  stepsOnly?: boolean;
   onDone?: (signedIn: boolean) => void;
   /** A sign-in is starting. */
   onStart?: () => void;
@@ -206,7 +232,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
 
   // The sign-in already succeeded: a failed catalog refresh must not read as a failed sign-in.
   const refresh = async () => {
-    engineSignedIn(provider === "grokBuild" ? "grok_build" : provider, browserPkce ? "browser" : "device_code");
+    engineSignedIn(provider === "grokBuild" ? "grok_build" : provider === "minimax" ? "minimax_code" : provider, browserPkce ? "browser" : "device_code");
     try { await refreshInstances(); } catch {}
     try { await refreshModels(instanceId); } catch {}
     onDone?.(true);
@@ -289,7 +315,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
   return (
     <div className="mt-3 space-y-2" data-device-sign-in={provider} data-chatgpt-plan-sign-in={browserPkce || undefined}>
       {!browserPkce && auth?.phase !== "succeeded" && <SignInPlaceNote />}
-      {auth && <DeviceSignInProgress auth={auth} browserPkce={browserPkce} provider={provider} />}
+      {auth && <DeviceSignInProgress auth={auth} browserPkce={browserPkce} provider={provider} stepsOnly={stepsOnly} />}
       {auth?.phase === "waiting" ? (
         <button type="button" disabled={busy} onClick={() => void cancel()} className="w-full rounded-lg bg-control px-3 py-2 text-[12px] font-medium text-ink disabled:opacity-50">
           {busy ? t("engineSetup.device.cancelling") : t("engineSetup.device.cancel")}
@@ -301,7 +327,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
         </button>
       )}
       {error && <p role="alert" className="text-[12px] text-danger">{error}</p>}
-      {!browserPkce && provider === "codex" && auth?.phase !== "waiting" && auth?.phase !== "succeeded" && (
+      {!browserPkce && provider === "codex" && (auth || !stepsOnly) && auth?.phase !== "waiting" && auth?.phase !== "succeeded" && (
         <p data-device-enable-note className="text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.device.enableNote")}</p>
       )}
     </div>

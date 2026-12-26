@@ -36,6 +36,9 @@ export class McpRpcError extends McpHttpError {
   }
 }
 
+/** What a bot hears when a server's address does not answer (mcp-failure.ts knows it). */
+export const SERVER_UNREACHED = "Could not reach this MCP server. Check its URL and that it is online.";
+
 /** Whop's official server lists 425 tools in 1.2 MB of JSON (one tool ~51 KB), so a 1 MB cap refused it. */
 export const MAX_REMOTE_MCP_BYTES = 32 * 1024 * 1024;
 const PROTOCOL_VERSION = "2025-11-25";
@@ -297,6 +300,8 @@ async function readHttpErrorDetail(response: Response, signal?: AbortSignal): Pr
   }
 }
 
+/** Every request this client sends carries the server's configured headers, so a redirect is never followed: the
+ * headers would go to whatever address the server names. A 3xx answer is read as a plain HTTP status. */
 export class RemoteMcpClient {
   private readonly target: RemoteMcpSpec;
   private readonly fetchImpl: typeof fetch;
@@ -346,6 +351,13 @@ export class RemoteMcpClient {
     return result;
   }
 
+  /** A discovery exchange opens the session on a later revision than `initialize` may negotiate, and the
+   * Streamable HTTP rules refuse a request whose `MCP-Protocol-Version` header disagrees with its `_meta`. */
+  adoptDiscoveryVersion(version: string): void {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(version) || (this.protocolVersion !== null && this.protocolVersion >= version)) return;
+    this.protocolVersion = version;
+  }
+
   request(method: string, params: unknown, signal: AbortSignal): Promise<unknown> {
     if (this.closed) return Promise.reject(new McpHttpError("protocol", "client closed"));
     if (signal.aborted) return Promise.reject(new McpHttpError("network", "aborted"));
@@ -381,7 +393,7 @@ export class RemoteMcpClient {
       try {
         const headers = this.headers();
         headers.set("mcp-session-id", this.sessionId);
-        const response = await this.fetchImpl(this.target.url, { method: "DELETE", headers, signal: AbortSignal.timeout(2_000) });
+        const response = await this.fetchImpl(this.target.url, { method: "DELETE", headers, signal: AbortSignal.timeout(2_000), redirect: "manual" });
         drain(response);
       } catch {
       }
@@ -402,7 +414,7 @@ export class RemoteMcpClient {
     headers.set("content-type", "application/json");
     let response: Response;
     try {
-      response = await this.fetchImpl(url, { method: "POST", headers, body: JSON.stringify(frame), signal });
+      response = await this.fetchImpl(url, { method: "POST", headers, body: JSON.stringify(frame), signal, redirect: "manual" });
     } catch (error) {
       if (signal.aborted) throw error;
       throw new McpHttpError("network", "request failed");
@@ -466,7 +478,7 @@ export class RemoteMcpClient {
       signal.addEventListener("abort", abortOpening, { once: true });
       if (signal.aborted) abortOpening();
       const streamSignal = AbortSignal.any([opening.signal, this.sseAbort.signal]);
-      this.fetchImpl(this.target.url, { method: "GET", headers, signal: streamSignal })
+      this.fetchImpl(this.target.url, { method: "GET", headers, signal: streamSignal, redirect: "manual" })
         .then(async (response) => {
           if (!response.ok) {
             const detail = await readHttpErrorDetail(response, streamSignal);

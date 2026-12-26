@@ -93,6 +93,8 @@ so each service bills you directly and OpenMausBot pays for none of it.
 | **AgentMail**, email inboxes | `https://mcp.agentmail.to/mcp` | Browser sign-in |
 | **AgentPhone**, US and Canadian numbers, texts and calls | `https://mcp.agentphone.ai/mcp` | Browser sign-in |
 | **Higgsfield**, AI images and videos | `https://mcp.higgsfield.ai/mcp` | Browser sign-in |
+| **Kling AI (Global)**, AI videos, images and audio | `https://kling.ai/mcp/plugin` | Browser sign-in |
+| **Kling AI (China)**, AI videos, images and audio | `https://klingai.com/mcp/plugin` | Browser sign-in |
 | **Vapi**, phone calls | `https://mcp.vapi.ai/mcp` | A private API key from the Vapi dashboard |
 | **Telnyx**, numbers in many countries, texts and calls | `https://api.telnyx.com/v2/mcp` | An API key from the Telnyx portal |
 
@@ -126,6 +128,66 @@ key named **MCP Client** under **Settings → API Keys**, where revoking it ends
 the connection. The key lasts one year, then the card asks you to sign in
 again. See [BubblaV's OpenMausBot guide](https://docs.bubblav.com/user-guide/integrations/openmausbot).
 
+### Hindsight
+
+Hindsight is not an MCP server in MausBot. It uses Hindsight's HTTP API only, set
+up in **Settings → Features → External memory**: switch Hindsight on and paste a
+Hindsight Cloud key from [ui.hindsight.ai/connect](https://ui.hindsight.ai/connect).
+
+For an unauthenticated Hindsight server on the same machine, remove the saved
+Hindsight key, set `OMB_HINDSIGHT_LOCAL_URL=http://127.0.0.1:8888` in the
+server environment, restart MausBot and enable Hindsight. Use your local port.
+Only loopback origins are accepted. An invalid value or a saved key disables
+this mode. Unset the variable and restart to use Cloud again.
+
+Every bot with memory on then gets its own bank, `mausbot-<bot id>` (or one
+shared bank, `mausbot_shared`, if you switch that on): MausBot recalls from it
+before a reply and adds each exchange to it afterwards. The bot also gets three
+built-in tools in a one-to-one chat or a room, `hindsight_recall`, `hindsight_reflect` and
+`hindsight_retain`, that call the same API with the same key on the same bank,
+including when Hindsight is used instead of the bot's own memory. No Hindsight server is added to any bot's tools. See
+[Hindsight](../apps/docs/content/docs/connected-apps/hindsight.mdx).
+
+Plugins has no Hindsight card. If you connected the old card, its entry
+(`https://api.hindsight.ai/mcp`) is not removed: it stays in your MCP server list
+as one of your own servers, keeps working, and you can **Disconnect** or delete
+it there. Bots that were given it keep it until you do.
+
+### Poppy
+
+Poppy is a partner, so its card is labelled **Partner** and also shows under
+**Marketing**, with a **No account? Sign up** link until it connects. In
+Plugins, find **Poppy** and click **Connect**. The card uses Poppy's
+official hosted MCP endpoint, `https://api.getpoppy.ai/api/mcp`, and opens
+Poppy's browser sign-in. No API key is needed, but Poppy refuses the sign-in
+without an active Poppy plan. **Disconnect** and **Bot access** work as they do
+for Whop.
+
+A bot that can use Poppy searches viral posts on Instagram, TikTok, YouTube and
+LinkedIn, reads a post's transcript and numbers, writes scripts, captions and
+carousels, and reads your posts' stats. It can also schedule and publish posts
+to your linked social accounts and change Facebook and Instagram ads, which
+spends your ad budget, so choose which bots get it under **Bot access**. See
+[Poppy's MCP page](https://getpoppy.ai/mcp).
+
+### Kling AI
+
+In Plugins, find **Kling AI (Global)** (`https://kling.ai/mcp/plugin`) or
+**Kling AI (China)** (`https://klingai.com/mcp/plugin`, 可灵) and click
+**Connect**. Each card uses Kling AI's official Streamable HTTP remote MCP
+endpoint and opens Kling AI's browser sign-in (OAuth 2.1 with PKCE S256 and
+Dynamic Client Registration; no API key is needed). After sign-in and tool
+discovery it enables the connection, and **Disconnect** and **Bot access** work
+as they do for Whop.
+
+A bot that can use Kling AI can start video, image and audio generations
+(including Elements and motion control) that spend credits on your Kling AI
+account, so choose which bots get it under **Bot access**. See the [Kling AI MCP guide](https://kling.ai/app/mcp/guide)
+(Global) or [可灵 MCP 指南](https://klingai.com/app/mcp/guide) (China). Existing
+custom entries at these exact HTTP endpoints are recognized on their
+corresponding Kling AI card rather than duplicated; alternative paths stay in
+**Plugins → MCP servers**.
+
 ### Servers that ask you to sign in
 
 Some URL servers take no token; they want you to sign in with your browser
@@ -157,13 +219,21 @@ has nothing to work on. Background checks never do this.
   turn until someone signs in from this page. A signed-in server gets
   `Authorization: Bearer …` in place of any `Authorization` header you set,
   so every engine that reaches URL servers can use it.
-- **Tokens are kept apart.** They live in `~/.openmausbot/mcp-oauth.json`
-  (owner-only), never in `config.json` or an API response, and are left out of
-  workspace backups. They belong to the server's address: changing the
+- **Tokens are kept apart.** The desktop app keeps them encrypted in
+  `~/.openmausbot/mcp-oauth.sealed`, under a key held in the operating
+  system's protected credential store. From source, on a server, in a Cloud
+  and on Linux without a keyring they live in `~/.openmausbot/mcp-oauth.json`
+  (owner-only). Either way they are never in `config.json` or an API
+  response, and are left out of workspace backups. They belong to the server's address: changing the
   address or removing the server drops them. **Sign out** revokes them when
   the server offers that, then forgets them.
-- **Refresh.** A token is refreshed shortly before it expires. If the server
-  refuses the refresh, the server goes back to **Needs sign-in**.
+- **Refresh.** A token is refreshed shortly before it expires, and when the
+  server stops taking it, also in the middle of a long task: a bot reaches a
+  server you signed in to through OpenMausBot, which adds the token to each
+  call. The AI engine never gets the token itself. If the server refuses the
+  refresh, the server goes back to **Needs sign-in**. A sign-in that came
+  without a refresh token goes to the engine as it is and works until it
+  ends; then sign in again.
 
 #### Signing in from another computer
 
@@ -427,6 +497,9 @@ through the box's credential broker, and so does Test (docs/bot-box.md). Some se
 engines' own MCP clients add such fields: a bot connecting by itself got "Tool
 not found" for every tool of a server that passed Test. Claude Code still
 connects by itself, since its handshake has only fields the MCP spec defines.
+Its calls and the connector's to a server you signed in to pass through
+OpenMausBot's own address, where the sign-in is added and renewed (see
+Refresh above).
 
 Through the connector, a server's own error for a call (a missing argument,
 an unknown id) reaches the bot with its code and words, so it can fix the
@@ -434,9 +507,9 @@ call; the server's address and header values are removed from it first, and
 connection failures stay generic. A tool call may take as long as the
 engine allows (the connector adds no deadline of its own, except for the
 tool search used by bots that cannot search tools themselves, two minutes).
-An HTTP 401 tells the bot to send the message again (a sign-in is refreshed
-when a message starts) and, if that fails, to sign in again or check the
-server's header values in Plugins → MCP servers.
+After an HTTP 401 a sign-in is renewed and the call sent once more. If the
+server refuses that one too, or refuses a key, the bot is told to sign in
+again or to check the server's header values in Plugins → MCP servers.
 
 ### Which bot made a call, on a server that runs on a lent computer
 
@@ -620,7 +693,9 @@ engine can mount custom MCP servers gets the enabled tools on its next task.
   (Node's own env-proxy switch stays off, `NODE_USE_ENV_PROXY=0`, since
   Node 24's fetch hangs on a plain http request sent through it); loopback
   and `NO_PROXY` hosts are reached directly. Proxies set only in macOS
-  System Settings are not read.
+  System Settings are not read. A server you signed in to is reached the way
+  its sign-in was: through `HTTPS_PROXY` where OpenMausBot itself runs with
+  `NODE_USE_ENV_PROXY=1`, directly otherwise.
 - **Testing is bounded.** A command is stopped after the handshake (or eight
   seconds), its output is capped, and its stderr is never sent to the UI. It
   inherits none of OpenMausBot's workspace or provider credentials; only the

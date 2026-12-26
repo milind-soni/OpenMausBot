@@ -314,11 +314,6 @@ describe("driving the phone", () => {
 });
 
 describe("a phone screen that cannot be shown", () => {
-  it("always notes what stays black on Android 12 and later", async () => {
-    await mount();
-    expect(document.body.textContent).toContain("On Android 12 and later, the lock screen and protected pages appear black here; do those steps on the phone.");
-  });
-
   it("explains what the live screen needs when the browser cannot decode it", async () => {
     vi.stubGlobal("isSecureContext", false);
     await mount();

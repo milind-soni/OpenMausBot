@@ -11,6 +11,7 @@ import {
   type ShortcutItem,
 } from "@/lib/keyboard-shortcuts";
 import { useSendKey } from "@/lib/send-key";
+import { useBackLayer } from "@/hooks/use-back-layer";
 import { t } from "@/lib/i18n";
 
 export interface KeyboardShortcutsModalProps {
@@ -44,6 +45,7 @@ export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModal
   const inputRef = useRef<HTMLInputElement>(null);
   const isMac = isMacPlatform();
   const sendKey = useSendKey();
+  useBackLayer(open ? 1 : 0, onClose);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -117,7 +119,7 @@ export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModal
           ) : (
             groups.map((group) => (
               <div key={group.category} className="space-y-1">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-tertiary">
+                <div className="text-[12px] font-medium text-ink-tertiary">
                   {shortcutCategory(group)}
                 </div>
                 <div className="divide-y divide-hairline/20 rounded-xl bg-card/40 px-3 py-1 border border-hairline/30">

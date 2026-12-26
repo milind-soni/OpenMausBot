@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { productName } from "@/lib/brand";
+import { setAdvancedMode } from "@/lib/interface-mode";
 import { FEEDBACK_URL, HELP_CENTER_URL, desktopAppVersion, openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
 import { useStoreDispatch } from "@/state/store-select";
@@ -19,14 +20,16 @@ import { CustomThemesSettings } from "../../CustomThemesSettings";
 import { DiagnosticsRow } from "../../DiagnosticsRow";
 import { NotificationRows } from "../../NotificationSettingsRows";
 import { OpenAtLoginRow } from "../../OpenAtLoginRow";
+import { PointAndAskRow } from "../../PointAndAskRow";
 import { PinnedPanelsSettings } from "../../PinnedPanelsSettings";
 import { RemoteComputerSection } from "../../RemoteComputerSection";
 import { SettingRow, SettingsGroup, SettingsLinkRow, SettingsRows, Switch } from "../../SettingsPrimitives";
 import { SkinPicker } from "../../SkinPicker";
 import { TalkShortcutRow } from "../../TalkShortcutRow";
-import { useSkinChoice, ThemeRow } from "../../ThemeRow";
+import { skinName, useSkinChoice, ThemeRow } from "../../ThemeRow";
 import { WindowFrameRow } from "../../WindowFrameRow";
-import { resolveSkin, SKINS } from "@/lib/skins";
+import { SIMPLE_ONLY } from "@/lib/simple-only";
+import { resolveSkin } from "@/lib/skins";
 import { versionLine } from "../settings-context";
 import { useSettingsShell } from "../settings-shell";
 import { PlaceBadge } from "../SettingsNav";
@@ -61,10 +64,11 @@ export function AppPage() {
     )}
     {/* Simple keeps language and notifications here, since General is an Advanced page. */}
     {!ctx.advanced && (
-      <SettingsGroup label={t("settings.app.languageNotifications")} block="typing">
+      <SettingsGroup label={ctx.teamLayout ? undefined : t("settings.app.languageNotifications")} block="typing">
         <SettingsRows selectWidth={208}>
           <LanguageRow simple />
           <NotificationRows simple />
+          <PointAndAskRow />
         </SettingsRows>
       </SettingsGroup>
     )}
@@ -87,9 +91,20 @@ export function AppPage() {
         </div>
       </SettingsRows>
     </SettingsGroup>
+    {ctx.teamLayout && !SIMPLE_ONLY && (
+      <SettingsGroup block="advanced-mode">
+        <SettingsRows>
+          <SettingRow title={t("settings.advancedMode.title")} subtitle={t("settings.advancedMode.tooltip")}>
+            <Switch checked={false} aria-label={t("settings.advancedMode.title")} data-settings-advanced-switch="" onClick={() => setAdvancedMode(true)} />
+          </SettingRow>
+        </SettingsRows>
+      </SettingsGroup>
+    )}
     <AboutDialog open={about} onClose={() => setAbout(false)} />
   </>;
 }
+
+const LOOPBACK = /^(localhost|127\.\d+\.\d+\.\d+|\[?::1\]?)$/i;
 
 /** A Cloud's page in the desktop window: the places list reads the rail through the workspaces bridge, which works on
  * every page; only the environments on this computer need This computer's own page. */
@@ -104,13 +119,13 @@ function PlacesFromHere() {
   return <>
     <SettingsGroup label={t("settings.app.computers")} description={t("settings.app.computersLine")} block="your-computers">
       <SettingsRows icons>
-        <SettingRow title={place.name} leading={<PlaceBadge place={place} size={24} />} subtitle={t("servers.managed")}>
+        <SettingRow title={place.name} leading={<PlaceBadge place={place} size={24} />} subtitle={place.kind !== "server" ? t("servers.managed") : LOOPBACK.test(location.hostname) ? undefined : location.host}>
           <span className="text-[13px] leading-5 text-ink-secondary">{t("servers.current")}</span>
         </SettingRow>
         {/* On a server's own page: the same switch its row has on This computer's page. */}
         {lend && <LendComputerSwitch id={null} className="mx-4 mb-3 ms-[60px]" onChoose={choose && (() => void choose(null).catch(() => {}))} />}
         {/* Make … my home is This computer's to start: it moves that computer's bots here. */}
-        {place.kind === "server" && !ctx.home && computer.open && <SettingsLinkRow title={t("rail.makeHome", { name: place.name })} leading={<span aria-hidden="true" />}
+        {place.kind === "server" && !ctx.home && !window.ogb?.app?.ownHomePage && computer.open && <SettingsLinkRow title={t("rail.makeHome", { name: place.name })} leading={<span aria-hidden="true" />}
           value={t("settings.account.onPlace", { place: computer.name })} external onClick={computer.open} data={{ "data-make-home-elsewhere": "" }} />}
         {others.map((other) => (
           <SettingRow key={other.key} title={other.name} leading={<PlaceBadge place={{ kind: other.kind === "computer" ? "computer" : "cloud", name: other.name, color: other.color }} size={24} />}
@@ -137,6 +152,7 @@ export function GeneralPage() {
         <SendKeyRow simple />
         <FollowUpRow simple />
         {window.ogb?.talkShortcut ? <TalkShortcutRow /> : elsewhere(window.ogb?.talkShortcut, ctx) && ctx.cloud ? <InertRow title={t("settings.search.talk")} control={<span className="text-[13px] leading-5 text-ink-secondary">{t("settings.general.talkOff")}</span>} /> : null}
+        <PointAndAskRow />
       </SettingsRows>
     </SettingsGroup></AdvancedPagePart>
     <AdvancedPagePart anchor="notifications"><SettingsGroup label={t("notifications.title")} block="notifications"
@@ -152,14 +168,15 @@ export function GeneralPage() {
 }
 
 export function PrivacyPage() {
-  return <SettingsGroup label={t("settings.general.privacy")} block="privacy">
-    <SettingsRows><OffTheGridRow /><UsageDataRow /><DailyCheckinRow /></SettingsRows>
+  const { ctx } = useSettingsShell();
+  return <SettingsGroup label={ctx.teamLayout ? undefined : t("settings.general.privacy")} block="privacy">
+    <SettingsRows>{(ctx.admin || !ctx.teamLayout) && <OffTheGridRow />}<UsageDataRow /><DailyCheckinRow /></SettingsRows>
   </SettingsGroup>;
 }
 
 function ThemePickerRow({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const choice = useSkinChoice();
-  const current = SKINS.find((skin) => skin.id === resolveSkin(choice))?.name;
+  const current = skinName(resolveSkin(choice));
   return (
     <SettingRow title={t("settings.theme.title")} subtitle={choice === "system" ? t("settings.simple.themes.followHint") : current}>
       <button type="button" className="ui-button" aria-expanded={open} data-settings-themes="" onClick={onToggle}>{t(open ? "settings.appearance.hideThemes" : "settings.simple.themes.browse")}</button>
@@ -171,16 +188,16 @@ export function AppearancePage() {
   const { ctx, place, go, anchor } = useSettingsShell();
   const [themes, setThemes] = useState(anchor === "themes");
   return <>
-    <SettingsGroup label={t("settings.appearance.look")} block="look">
+    <SettingsGroup label={ctx.teamLayout ? undefined : t("settings.appearance.look")} block="look">
       <SettingsRows>
         <ThemeRow simple />
         <ThemePickerRow open={themes} onToggle={() => setThemes((open) => !open)} />
         {themes && <div data-settings-block="themes" className="p-4"><SkinPicker /></div>}
         <ColorUserBubblesRow simple />
-        {!ctx.client && <SettingsLinkRow title={t("placeLook.sidebarColor")} value={place.name} badge={<PlaceBadge place={place} size={14} />} onClick={() => go("overview", "sidebar")} data={{ "data-settings-door": "sidebar-color" }} />}
+        {!ctx.client && !ctx.teamLayout && <SettingsLinkRow title={t("placeLook.sidebarColor")} value={place.name} badge={<PlaceBadge place={place} size={14} />} onClick={() => go("overview", "sidebar")} data={{ "data-settings-door": "sidebar-color" }} />}
       </SettingsRows>
     </SettingsGroup>
-    <CustomThemesSettings />
+    {!ctx.teamLayout && <CustomThemesSettings />}
     <SettingsGroup label={t("settings.appearance.chat")} block="chat">
       <SettingsRows>
         {!ctx.client && <ToolCallsRow />}

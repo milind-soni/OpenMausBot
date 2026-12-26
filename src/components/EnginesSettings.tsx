@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { finishEngineFocus, useEngineFocus } from "@/lib/engine-focus";
+import { imeComposing } from "@/lib/send-key";
 import { Check, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 
 import { api, type InstanceInfo } from "@/state/store";
@@ -32,7 +34,8 @@ import { GEMINI_PRESET, GeminiServer, hasGeminiServer } from "./OpenAiCompatServ
 import { HiddenEngines, HiddenProviderRows, useHiddenProviders } from "./HiddenProviders";
 import { AdminOnly } from "./AdminOnly";
 import { modelgoOfferable, sponsorRowRaised } from "@/lib/modelgo-offer";
-import { sameFields, useStoreActions, useStoreSelector } from "@/state/store-select";
+import { sameFields, sameIds, useStoreActions, useStoreSelector } from "@/state/store-select";
+import { warnedInstanceIds } from "@/lib/engine-rail";
 
 export { HiddenEngines };
 
@@ -139,6 +142,7 @@ function CustomPicker({ instance, cliDefault, onClose, onSaved }: {
         onKeyDown={(e) => {
           if (e.key !== "Enter") return;
           e.preventDefault();
+          if (e.nativeEvent && imeComposing(e.nativeEvent)) return;
           if (!value || !dirty) return;
           save();
         }}
@@ -464,25 +468,36 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
   );
 }
 
-/** "Ready", "Not set up", "Needs attention": the status first, with its 6 px dot. */
-function simpleStatus(instance: InstanceInfo, ready: boolean): { tone: "success" | "warning" | null; text: string } {
+/** Installed but not signed in. Most people never signed in to this one, so it reads as a quiet fact with Sign in beside
+ * it, not as a warning. */
+const signedOut = (instance: InstanceInfo): boolean => instance.snapshot.state === "available" && instance.snapshot.authenticated === false;
+
+/** "Ready", "Not signed in", "Not set up": the status first, with its 6 px dot. */
+function simpleStatus(instance: InstanceInfo, ready: boolean, inUse: boolean): { tone: "success" | "warning" | null; text: string } {
+  if (inUse && brokenService(instance)) return { tone: "warning", text: t("settings.ai.noModels") };
   if (ready) {
     const email = instance.snapshot.authenticated === true ? instance.snapshot.account?.email : undefined;
     return { tone: "success", text: email ? `${t("settings.ai.ready")} · ${email}` : t("settings.ai.ready") };
   }
   if (instance.snapshot.ollama) return { tone: null, text: ollamaShortStatus(instance.snapshot.ollama) };
-  if (instance.snapshot.state === "available" && instance.snapshot.authenticated === false) return { tone: "warning", text: t("settings.ai.attention") };
+  if (signedOut(instance)) return { tone: null, text: t("settings.account.notSignedIn") };
   // What it still needs, in a few plain words: an account sign-in or a key.
   const needs = instance.authentication !== undefined ? t("settings.ai.needsAccountOrKey") : t("settings.ai.needsKey");
   return { tone: null, text: `${t("settings.ai.notSetUp")} · ${needs}` };
 }
 
+/** Installed, but it offers no models: its key or its service broke. An account a person signs in to says that it is signed out. */
+function brokenService(instance: InstanceInfo): boolean {
+  return instance.authentication === undefined && instance.snapshot.state === "available" && instance.snapshot.unverified !== true && !instance.snapshot.ollama
+    && instance.models.options.length === 0;
+}
+
 /** One provider: its mark in the 32 px slot, the status under the name, and one Set up / Manage that opens its fold
  * inside the same card. */
-function ProviderRow({ instance, ready, open, onToggle, compact, children }: {
-  instance: InstanceInfo; ready: boolean; open: boolean; onToggle: () => void; compact: boolean; children: ReactNode;
+function ProviderRow({ instance, ready, inUse, open, onToggle, compact, children }: {
+  instance: InstanceInfo; ready: boolean; inUse: boolean; open: boolean; onToggle: () => void; compact: boolean; children: ReactNode;
 }) {
-  const status = simpleStatus(instance, ready);
+  const status = simpleStatus(instance, ready, inUse);
   const cli = useCliUpdate(instance);
   const cliStatus = ready && cli ? cliUpdateStatus(cli.row) : null;
   return <>
@@ -493,7 +508,7 @@ function ProviderRow({ instance, ready, open, onToggle, compact, children }: {
         {!(compact && !ready && !status.tone) && <span className="truncate text-[13px] leading-[18px] text-ink-secondary"><StatusDot tone={status.tone} />{status.text}{cliStatus && <span data-cli-update-status="">{` · ${cliStatus}`}</span>}</span>}
       </span>
       <button type="button" aria-expanded={open} className="ui-button ml-3 shrink-0" onClick={onToggle}>
-        {t(open ? "common.close" : ready ? "settings.simple.ai.manage" : "settings.simple.ai.setUp")}
+        {t(open ? "common.close" : ready ? "settings.simple.ai.manage" : signedOut(instance) ? "accounts.signIn" : "settings.simple.ai.setUp")}
       </button>
     </div>
     {open && <div data-provider-fold={instance.instanceId} className="pb-4 pl-[60px] pr-4 pt-3">{children}</div>}
@@ -532,19 +547,37 @@ function SimpleEngines({ rows, isReady, renderEngine, more, accountsOnly = false
   offerModelgo?: boolean;
 }) {
   const [opened, setOpened] = useState<string | null>(null);
+  const focus = useEngineFocus();
+  useEffect(() => {
+    if (!focus) return;
+    const asked = rows.find((instance) => instance.instanceId === focus.instanceId);
+    // An AI with no row here (hidden, or an account its provider's row stands for) is not asked for again later.
+    if (!asked) return finishEngineFocus(focus);
+    setOpened(asked.instanceId);
+    if (!more.open && !main.includes(asked)) more.onToggle();
+    // Only a new request opens a provider: the person's own folding afterwards stands.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus]);
   // A hidden provider is gone from the instance list, so without these rows nothing in Settings brings it back.
   const allHidden = useHiddenProviders(), hidden = accountsOnly ? [] : allHidden;
-  const featured = rows.filter((instance) => accountsOnly || isReady(instance) || instance.authentication !== undefined || hasGeminiServer([instance]));
+  // A provider bots are set to run on stays in view while it is broken, never folded away as if it were never set up.
+  const relied = useStoreSelector(warnedInstanceIds, sameIds);
+  const featured = rows.filter((instance) => accountsOnly || isReady(instance) || relied.has(instance.instanceId) || instance.authentication !== undefined || hasGeminiServer([instance]));
   const modelgo = offerModelgo && !accountsOnly ? rows.find((instance) => instance.driverKind === "modelgo") : undefined;
   const others = rows.filter((instance) => !featured.includes(instance) && instance !== modelgo);
   // A hidden Gemini server comes back through its own hidden row; adding another would only make a second one.
   const gemini = offerGemini && !hidden.some((provider) => provider.driverKind === "openai-compat" && provider.displayName === GEMINI_PRESET.name);
-  const main = sponsorRowRaised<InstanceInfo | "google-ai-studio">([...featured, ...(gemini ? ["google-ai-studio" as const] : []),
+  const placed = sponsorRowRaised<InstanceInfo | "google-ai-studio">([...featured, ...(gemini ? ["google-ai-studio" as const] : []),
     ...(modelgo && !featured.includes(modelgo) ? [modelgo] : [])], modelgo, (entry) => entry !== "google-ai-studio" && entry.driverKind === "grokBuild");
+  // The ones in use come first, each half in its own order. The sponsor's row keeps the place its own rule gave it.
+  const inUse = (entry: InstanceInfo | "google-ai-studio") => entry !== "google-ai-studio" && isReady(entry);
+  const sponsorAt = modelgo ? placed.indexOf(modelgo) : -1, rest = placed.filter((entry) => entry !== modelgo);
+  const main = [...rest.filter(inUse), ...rest.filter((entry) => !inUse(entry))];
+  if (modelgo && sponsorAt >= 0) main.splice(sponsorAt, 0, modelgo);
   const folded = others.length + hidden.length;
   const row = (instance: InstanceInfo, compact: boolean) => {
     const open = opened === instance.instanceId;
-    return <ProviderRow key={instance.instanceId} instance={instance} ready={isReady(instance)} open={open} compact={compact}
+    return <ProviderRow key={instance.instanceId} instance={instance} ready={isReady(instance)} inUse={relied.has(instance.instanceId)} open={open} compact={compact}
       onToggle={() => setOpened(open ? null : instance.instanceId)}>{renderEngine(instance, true)}</ProviderRow>;
   };
   return (

@@ -68,6 +68,12 @@ export function teamRuleWall(from: ReachBot, target: ReachBot, rules: TeamCoordi
 export const worksAlsoWith = (from: ReachBot, target: ReachBot, rules: TeamCoordinationRules | null | undefined): boolean =>
   botRules(rules, from.id)?.also?.includes(target.id) === true;
 
+/** Whom the other bots hand work to while the Chief coordinates: a Chief of Staff, or a person's own MausBot. */
+export const coordinates = (bot: Pick<ReachBot, "chiefOfStaff" | "defaultBot">): boolean => bot.chiefOfStaff === true || Boolean(bot.defaultBot);
+
+/** While the Chief coordinates: a hand-off with no Chief at either end. */
+export const skipsChief = (from: ReachBot, target: ReachBot): boolean => !coordinates(from) && !coordinates(target);
+
 /** Why a department rule stops `from` reaching `target` on its own, or null when it does not. `no-chief`: neither
  * department has a Chief, and two departments only meet through one. */
 export type DepartmentWall = "closed" | "through-own-chief" | "through-their-chief" | "no-chief";

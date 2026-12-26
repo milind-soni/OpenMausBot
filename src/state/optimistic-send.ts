@@ -63,7 +63,10 @@ export async function sendReconciled<T>(
       return { body: await post() };
     } catch (error) {
       const lost = !(error instanceof ApiError) && (error as { name?: unknown } | null)?.name !== "AbortError";
-      if (!lost) throw error;
+      if (!lost) {
+        if (attempt > 0 && arrived()) return { arrived: true };
+        throw error;
+      }
       if (arrived()) return { arrived: true };
       const delay = LOST_SEND_RETRY_MS[attempt];
       if (delay === undefined) throw error;

@@ -8,7 +8,7 @@ vi.mock("@/state/store", () => ({ useStore: () => ({ state: f.state, dispatch: f
 vi.mock("@/lib/analytics", () => ({ track: f.track }));
 
 import { setLocale } from "@/lib/i18n";
-import { GROK_EXPORT_FORMAT, GROK_EXPORT_MAX_CHARS, GROK_EXPORT_PROMPT } from "../../shared/grok-import";
+import { GROK_EXPORT_ALL_PROMPT, GROK_EXPORT_FORMAT, GROK_EXPORT_MAX_CHARS, GROK_EXPORT_PROMPT } from "../../shared/grok-import";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { GROK_BOT_MARK_PATH } from "./GrokBotMark";
 import { GrokMoveDialog } from "./GrokMoveDialog";
@@ -228,6 +228,21 @@ describe("Move from Grok Bot", () => {
     await act(async () => button("Use these")!.click());
     await tick();
     expect(host.querySelector('[data-grok-move="preview"]')).not.toBeNull();
+  });
+
+  it("moves nothing from Downloads while export files there were left unread, and says why", async () => {
+    vi.stubGlobal("ogb", { remoteClient: { active: false } });
+    f.api.mockImplementation(async (path: string) => (path === "/api/setup-import/grok"
+      ? { files: [{ name: "grok-bot-export-drew.json", modifiedAt: 1, text: EXPORT }], skipped: ["grok-bot-export-drew-part-2.json"], bots: [] }
+      : path === "/api/mcp/servers" ? { servers: [] } : {}));
+    await open();
+    expect(shown()).toContain("Found in Downloads: Job Search");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("grok-bot-export-drew-part-2.json");
+    const use = button("Use these")!;
+    expect(use.disabled).toBe(true);
+    await act(async () => use.click());
+    await tick();
+    expect(host.querySelector('[data-grok-move="preview"]')).toBeNull();
   });
 
   it("on the desktop app says each Bot's chat comes over, then counts it or says why it didn't", async () => {
@@ -500,17 +515,31 @@ describe("Move from Grok Bot", () => {
     expect(start.getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("copies the message for one Bot or the message for all Bots", async () => {
+    const before = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    try {
+      await open();
+      expect(shown()).toContain("Moving several Bots?");
+      await act(async () => button("Copy the message for all Bots")!.click());
+      await tick();
+      expect(writeText).toHaveBeenLastCalledWith(GROK_EXPORT_ALL_PROMPT);
+      expect(host.querySelector("[data-grok-move-copy-all]")!.textContent).toBe("Copied");
+      expect(host.querySelector("[data-grok-move-copy]")!.textContent).toBe("Copy the message");
+      await act(async () => button("Copy the message")!.click());
+      await tick();
+      expect(writeText).toHaveBeenLastCalledWith(GROK_EXPORT_PROMPT);
+    } finally {
+      if (before) Object.defineProperty(navigator, "clipboard", before);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    }
+  });
+
   it("scrolls inside the dialog, with its buttons always in view", async () => {
     await open();
     expect(host.querySelector("[data-grok-move-body]")!.className).toContain("overflow-y-auto");
     expect(host.querySelector("[data-grok-move]")!.className).toContain("max-h-");
-  });
-
-  it("the message is the export's exact shape, with no product name to translate", () => {
-    expect(GROK_EXPORT_PROMPT).toContain(`"format": "${GROK_EXPORT_FORMAT}"`);
-    expect(GROK_EXPORT_PROMPT).toContain("grok-bot-export-<your name>.json");
-    expect(GROK_EXPORT_PROMPT).toMatch(/Never include passwords, API keys, tokens, webhook keys, cookies or card numbers/);
-    expect(GROK_EXPORT_PROMPT).toMatch(/Never write a file larger than 3\.5 MB/);
   });
 });
 

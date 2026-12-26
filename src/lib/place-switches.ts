@@ -1,6 +1,6 @@
-// Settings' switches for the person's own places, while every place is listed (`features.allPlaces`): each place's name
-// and the one line under it, and the call that turns one place off or back on by itself.
-import { intlLocale, t } from "./i18n";
+// Settings' switches for the person's own places: each place's name and the one line under it, and the call that turns
+// one place off or back on by itself.
+import { t } from "./i18n";
 import { relativeTime } from "./memory";
 import type { CommandsBetween, PlacesTogetherState } from "./places-together";
 
@@ -9,13 +9,6 @@ export type { CommandsBetween };
 
 export function ownPlaceName(place: Pick<OwnPlace, "kind" | "name">): string {
   return place.kind === "my-cloud" ? t("cloudSetup.myCloud") : place.kind === "this-computer" ? t("rail.thisComputer") : place.name ?? "";
-}
-
-/** The places the one switch's line names: every listed place that is on, or this computer and My Cloud while main
- * lists none (the switch is off). */
-export function placeNames(places: readonly OwnPlace[] | undefined): string {
-  const named = places?.length ? places.filter((place) => !place.off).map(ownPlaceName).filter(Boolean) : [t("rail.thisComputer"), t("cloudSetup.myCloud")];
-  return new Intl.ListFormat(intlLocale(), { type: "conjunction" }).format(named);
 }
 
 /** The line under a place's own switch: off, how it is doing when its bots can't be read now, else that they are listed. */
@@ -39,8 +32,8 @@ export async function setOwnPlace(key: string, on: boolean): Promise<void> {
   await page.setPlace(key, on);
 }
 
-/** The line under a server's own switch while the person's places work together (`features.placesWorkTogether`): how
- * its bots work with the other places, once it is on and answering. Anything else says what `placeSwitchLine` says. */
+/** The line under a server's own switch: how its bots work with the other places, once it is on and answering. Anything
+ * else says what `placeSwitchLine` says. */
 export function placeLinkLine(place: OwnPlace, now = Date.now()): string {
   const link = place.link;
   if (place.off || place.state !== "ready" || !link || place.kind !== "own-server") return placeSwitchLine(place, now);

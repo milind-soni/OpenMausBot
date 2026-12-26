@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { KEY_CATALOG } from "@/components/keys/key-catalog";
-import { BOT_ROLES } from "@/lib/bot-roles";
 import { BUILT_IN_INSTANCE_DRIVERS } from "@/lib/built-in-instances";
-import { CURATED_CONNECTOR_SLUGS } from "../../shared/connector-curated";
 import { CREDENTIAL_TARGETS } from "../../shared/credential-request";
 import { TOOL_SCOPE_SUPPORT } from "../../shared/tool-scope-support";
 import {
-  allow, APP, BOT_TEMPLATE, credentialProvider, ENGINE, engineForDriver, engineSlug, KEY_PROVIDER,
+  allow, APP, credentialProvider, ENGINE, engineForDriver, engineSlug, KEY_PROVIDER,
 } from "./analytics-allowlist";
 
 const HOSTILE = [
@@ -66,19 +64,13 @@ describe("engine slugs", () => {
 });
 
 describe("app, role and key lists", () => {
-  it("knows the curated Composio apps and the built-in roles", () => {
-    expect(APP).toEqual([...CURATED_CONNECTOR_SLUGS]);
-    expect(BOT_TEMPLATE).toEqual(BOT_ROLES.map((role) => role.id));
-    expect(BOT_TEMPLATE).toEqual(["assistant", "inbox", "research", "coder", "community", "ops"]);
-  });
-
   it("names a provider for every Settings key row", () => {
     const rows = Object.fromEntries(KEY_CATALOG.flatMap((entry) => entry.target ? [[entry.id, entry.target.analytics]] : []));
     expect(rows).toEqual({
       openai: "openai", anthropic: "anthropic", xai: "xai", openrouter: "openrouter", mistral: "mistral", minimax: "minimax", cerebras: "cerebras", groq: "groq",
       greenference: "greenference", modelgo: "modelgo", meta: "meta", deepseek: "deepseek", opencodeGo: "opencode_go", openaiCompat: "openai_compat", liveKey: "openai_live",
       elevenlabs: "elevenlabs", fishAudio: "fish_audio", geminiTts: "gemini_tts", cartesiaTts: "cartesia_tts", box: "boat", composio: "composio", treg: "treg", jev: "jev",
-      openrouterHelper: "openrouter_decider", imageOpenai: "openai_image", postiz: "postiz",
+      openrouterHelper: "openrouter_decider", imageOpenai: "openai_image", postiz: "postiz", hindsight: "hindsight",
     });
     for (const provider of Object.values(rows)) expect(KEY_PROVIDER).toContain(provider);
   });

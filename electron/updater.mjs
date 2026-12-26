@@ -18,6 +18,7 @@ import { openBlankTerminal } from "./terminal-launch.mjs";
 import { UPDATE_TEXT } from "./update-errors.mjs";
 import { createUpdaterCoordinator } from "./updater-coordinator.mjs";
 import { createQuietInstall, installFailed, launchAfter, LOOK_EVERY_MS, updateSeen } from "./update-when-quiet.mjs";
+import { pageOf } from "./place-page.mjs";
 
 export { quietSignals } from "./update-when-quiet-main.mjs";
 
@@ -204,7 +205,7 @@ function setState(patch) {
     try { listener(view()); } catch {}
   }
   try {
-    const contents = win?.webContents;
+    const contents = pageOf(win);
     if (contents && pageAllowed({ sender: contents, senderFrame: contents.mainFrame })) contents.send("update:state", view());
   } catch {
   }
@@ -275,7 +276,7 @@ export function appUpdater() {
   return {
     state: () => (updaterCoordinator ? view() : null),
     check: () => updaterCoordinator?.check(true) ?? Promise.resolve(),
-    install: () => updaterCoordinator?.install(),
+    install: (holdUntil) => updaterCoordinator?.install(holdUntil),
     onState: (listener) => {
       stateListeners.add(listener);
       return () => stateListeners.delete(listener);
@@ -296,11 +297,16 @@ export function attachUpdaterWindow(mainWindow) {
   win = mainWindow;
 }
 
+// electron-builder 26 writes app-update.yml for every installer target, never for a `--dir` build.
+function releaseBuild() {
+  return app.isPackaged && existsSync(join(process.resourcesPath, "app-update.yml"));
+}
+
 /** `signals` (quietSignals): what tells a quiet moment; without them a downloaded update installs only on Restart or quit.
  * `given`: desktop-prefs.mjs's record, which keeps the automatic-updates switch. */
 export function startUpdater(signals = null, given = null) {
   prefs = given;
-  if (!app.isPackaged) {
+  if (!releaseBuild()) {
     updaterCoordinator = null;
     setState({ status: "idle" });
     return;

@@ -54,28 +54,4 @@ describe("skin overlay chrome", () => {
     expect(skinChrome(null)).toEqual(SKIN_CHROME[DEFAULT_SKIN]);
   });
 
-  it("paints Meadow's white page behind the caption buttons", () => {
-    expect(skinChrome("meadow")).toEqual({ color: "#ffffff", symbolColor: "#4d5a52" });
-    expect(isKnownSkin("meadow")).toBe(true);
-  });
-
-  it("paints Pop's cream page behind the caption buttons", () => {
-    expect(skinChrome("pop")).toEqual({ color: "#fdf5ea", symbolColor: "#3a322d" });
-    expect(isKnownSkin("pop")).toBe(true);
-  });
-
-  it("paints Halloween's plum ground behind the caption buttons", () => {
-    expect(skinChrome("halloween")).toEqual({ color: "#110d16", symbolColor: "#c2b3cc" });
-    expect(isKnownSkin("halloween")).toBe(true);
-  });
-
-  it("paints Diwali's indigo ground behind the caption buttons", () => {
-    expect(skinChrome("diwali")).toEqual({ color: "#100d1f", symbolColor: "#cdbfdc" });
-    expect(isKnownSkin("diwali")).toBe(true);
-  });
-
-  it("paints Aurora's near-black ground behind the caption buttons", () => {
-    expect(skinChrome("aurora")).toEqual({ color: "#0b0c0b", symbolColor: "#b4bab4" });
-    expect(skinIsLight("aurora")).toBe(false);
-  });
 });

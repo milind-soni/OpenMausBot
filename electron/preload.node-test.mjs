@@ -57,6 +57,12 @@ test("desktopNotices keeps shown() for a Cloud page on an older release, and ask
   assert.deepEqual(invocations.slice(before), []);
 });
 
+test("hidden reconnects request a delay from main", async () => {
+  const before = invocations.length;
+  await exposed.api.retryDelay(500);
+  assert.deepEqual(invocations.slice(before), [["desktop:retry-delay", 500]]);
+});
+
 test("openLogsFolder asks main for its own logs folder and names no path", async () => {
   const before = invocations.length;
   await exposed.api.openLogsFolder("C:\\Windows\\System32");

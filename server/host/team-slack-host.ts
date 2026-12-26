@@ -54,8 +54,7 @@ export interface TeamSlackHostDeps {
   actor(auth: RequestAuth): Actor;
   audienceOf(threadId: string): Audience;
   starters: { set(threadId: string, person: string): void };
-  /** Shares a conversation its person just opened with the team, as one from Slack. */
-  shareFromSlack(threadId: string, person: string): void;
+  shareFromChat(threadId: string, person: string, app: "slack" | "msteams"): void;
   /** The app's own deletion of a conversation. */
   discard(botId: string, threadId: string): void;
   /** The composer's own send (index.ts acceptDirectSend). */
@@ -240,9 +239,14 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
 
   function title(input: TeamSlackMessage, person: string): string {
     const text = oneLine(input.text, 40);
-    if (input.audience === "member") return serverLine(deps.language(person), "server.teamSlack.direct", { text });
+    const language = deps.language(input.audience === "member" || personal ? person : undefined);
+    if (input.v === 2 && input.platform === "msteams") {
+      if (input.audience === "member") return serverLine(language, "server.teamMsTeams.direct", { text });
+      const { teamName: team, channelName: channel } = input.msteams;
+      return team && channel ? serverLine(language, "server.teamMsTeams.channel", { team, channel, text }) : serverLine(language, "server.teamMsTeams.channelUnnamed", { text });
+    }
+    if (input.audience === "member") return serverLine(language, "server.teamSlack.direct", { text });
     const channel = input.slack?.channelName?.replace(/^#/, "");
-    const language = deps.language(personal ? person : undefined);
     return channel ? serverLine(language, "server.teamSlack.channel", { channel, text }) : serverLine(language, "server.teamSlack.channelUnnamed", { text });
   }
 
@@ -276,15 +280,27 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
 
     const created = threadId === undefined;
     if (threadId === undefined) {
-      const task = store.createTask(bot.id, title(input, person), false, undefined, undefined, undefined, undefined, undefined, (made) => {
-        deps.starters.set(made.threadId, person);
-        if (input.audience === "team") { if (personal) messages.channel(made.threadId, true); else deps.shareFromSlack(made.threadId, person); }
-      });
-      if (!task) return refusal(503, "unavailable", "The conversation could not be opened.");
-      threadId = task.threadId;
+      const unavailable = refusal(503, "unavailable", "The conversation could not be opened.");
+      let committed: string | undefined;
+      try {
+        const task = store.createTask(bot.id, title(input, person), false, undefined, undefined, undefined, undefined, undefined, (made) => {
+          committed = made.threadId;
+          deps.starters.set(made.threadId, person);
+          if (input.audience !== "team") return;
+          if (personal) messages.channel(made.threadId, true);
+          else deps.shareFromChat(made.threadId, person, input.v === 2 ? input.platform : "slack");
+        });
+        if (!task) return unavailable;
+        threadId = task.threadId;
+      } catch (error) {
+        if (!committed) throw error;
+        deps.discard(bot.id, committed);
+        if (personal) messages.channel(committed, false);
+        return unavailable;
+      }
       if (!personal && deps.audienceOf(threadId) !== wanted) {
         deps.discard(bot.id, threadId);
-        return refusal(503, "unavailable", "The conversation could not be opened.");
+        return unavailable;
       }
     }
     let receipt: DirectSendReceipt;
@@ -315,6 +331,8 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
     message(auth: RequestAuth, input: TeamSlackMessage): Promise<TeamSlackAnswer> {
       const who = member(auth);
       if (!who) return Promise.resolve(refusal(404, "not_a_member", "Not found."));
+      if (personal && input.v === 2 && input.platform === "msteams" && input.audience !== "member")
+        return Promise.resolve(refusal(400, "invalid_message", "Send a message as docs/team-slack.md says."));
       const notYours = refusal(403, "not_yours", "That message is someone else's.");
       const known = messages.get(input.id);
       if (known) return Promise.resolve(known.person === who.person ? { status: 202, body: { ...accepted(known) } } : notYours);

@@ -5,6 +5,7 @@ import vm from "node:vm";
 import localOrigin from "./local-origin.cjs";
 import environments from "./environments.cjs";
 import nativeText from "./native-text.cjs";
+import { withPlacePage } from "./place-page-test-fixture.mjs";
 
 const ORIGIN = "http://127.0.0.1:48994";
 const source = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
@@ -24,7 +25,7 @@ function fixture(response = 0) {
     localOnly: localOrigin.localOnly, workspaceSenderAllowed: environments.workspaceSenderAllowed,
     mainWindow, rendererOrigin: () => ORIGIN, environmentsState: { activeId: "local", environments: [] },
     dialog: { showMessageBox: async (...args) => { calls.push(args); return { response }; } }, nativeT: nativeText.englishText.t,
-  });
+  }); withPlacePage(context);
   vm.runInContext(section("const workspaceOnly =", 'ipcMain.handle("organization:settings-opened"')
     + section('ipcMain.handle("dialog:confirm"', 'ipcMain.handle("environments:state"'), context);
   return { confirm: handlers.get("dialog:confirm"), calls, mainWindow, context, event: { sender: contents, senderFrame: frame } };
@@ -56,7 +57,8 @@ test("untrusted windows and subframes cannot open a confirmation", () => {
 test("invalid messages and closed windows fail closed without opening a dialog", async () => {
   const f = fixture();
   for (const message of [null, {}, "", " ", "x".repeat(4097)]) assert.equal(await f.confirm(f.event, message), false);
+  // A closed window's page is no place page: the sender check refuses before the dialog's own check.
   f.mainWindow.isDestroyed = () => true;
-  assert.equal(await f.confirm(f.event, "Delete?"), false);
+  assert.throws(() => f.confirm(f.event, "Delete?"), /only available/);
   assert.equal(f.calls.length, 0);
 });

@@ -3,12 +3,14 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { NATIVE_DIR } from "../config.ts";
-import { CodexDriver } from "./codex.ts";
+import { flushNativeLog } from "./native.ts";
 import { CODEX_SIGN_IN_EXPIRED, codexLimitFacts, codexNotSignedIn, codexSignInRefused, codexThreadBusyHelp, codexUserError } from "./codex-errors.ts";
 import { CODEX_USAGE_LIMIT_REACHED } from "../../shared/codex-usage-limit.ts";
 import * as codexProcess from "./codex-process.ts";
 import * as procs from "../procs.ts";
+import * as windowsCliTree from "../windows-cli-tree.ts";
 import { useCodexTurns } from "../testing/codex-driver-turns.ts";
+import { hostTimeout } from "../testing/host-timeout.ts";
 
 vi.mock("./codex-release.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./codex-release.ts")>(),
@@ -93,7 +95,8 @@ describe("CodexDriver turns (fake app-server)", () => {
       await fx.create({ environment });
       expect(fx.instance.quickModelsUsable?.()).toBe(false);
       writeFileSync(join(environment.CODEX_HOME, "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "sk-fixture", tokens: null }));
-      expect(fx.instance.quickModelsUsable?.()).toBe(true);
+      // Codex is asked who the changed login is, and its answer stands from then on.
+      await vi.waitFor(() => expect(fx.instance.quickModelsUsable?.()).toBe(true), { timeout: 10_000 });
       await fx.instance.dispose();
       await fx.create({ managed: true });
       expect(fx.instance.quickModelsUsable?.()).toBe(true);
@@ -287,6 +290,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       threadId: "t-instruction-retry", text: "continue", system: "Updated rules.", resumeCursor: "old-session",
     });
     await fx.recorder.until((e) => e.type === "turn.completed" && e.ok === true);
+    await flushNativeLog("t-instruction-retry");
     const outgoing = readFileSync(join(NATIVE_DIR, "t-instruction-retry.ndjson"), "utf8")
       .trim().split("\n").map((line) => JSON.parse(line)).filter((entry) => entry.dir === "out");
     expect(outgoing.filter((entry) => entry.msg.method === "thread/inject_items")).toHaveLength(1);
@@ -529,9 +533,6 @@ describe("CodexDriver turns (fake app-server)", () => {
       }
     },
   );
-  it("uses the explicit login command from the official Codex flow", () => {
-    expect(CodexDriver.install?.signInCommand).toBe("codex login");
-  });
 
   it("declares the effort levels the app-server accepts", async () => {
     await fx.create();
@@ -608,18 +609,51 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(ultraTurnStart.params).not.toHaveProperty("serviceTier");
   });
 
-  it("sends no service tier for a plain row", async () => {
-    await fx.create();
+  it.each(["start", "resume"] as const)("runs a plain row at Standard after thread/%s", async (mode) => {
+    await fx.create({ mode: mode === "resume" ? "resume" : undefined });
     const dump = join(fx.scratch, "plain.json");
     process.env.FAKE_CODEX_DUMP = dump;
 
-    await fx.instance.adapter.sendTurn({ threadId: "t-plain", text: "hi", model: "gpt-5.5" });
+    await fx.instance.adapter.sendTurn({
+      threadId: "t-plain", text: "hi", model: "gpt-6.2-sol",
+      ...(mode === "resume" ? { resumeCursor: "codex-thread-1" } : {}),
+    });
     await fx.recorder.until((e) => e.type === "turn.completed");
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
+    const threadRequest = seen.calls.find((c: any) => c.method === `thread/${mode}`);
     const turnStart = seen.calls.find((c: any) => c.method === "turn/start");
-    expect(seen.calls.find((c: any) => c.method === "thread/start").params.model).toBe("gpt-5.5");
-    expect(turnStart.params).not.toHaveProperty("serviceTierForTurn");
+    expect(threadRequest.params).toMatchObject({ model: "gpt-6.2-sol", modelProvider: "openai" });
+    expect(threadRequest.params).not.toHaveProperty("serviceTier");
+    expect(turnStart.params).toMatchObject({ serviceTierForTurn: "default" });
     expect(turnStart.params).not.toHaveProperty("serviceTier");
   });
+  it("waits for a pending Windows worker capture before any Stop terminates the process", async () => {
+    await fx.create({ mode: "approval" });
+    await fx.instance.adapter.sendTurn({ threadId: "t-codex-capture-race", text: "one" });
+    await fx.recorder.until((e) => e.type === "request.opened");
+    let release!: () => void;
+    const captured = new Promise<void>((resolve) => { release = resolve; });
+    const capture = vi.spyOn(windowsCliTree, "captureWindowsChildren").mockReturnValue(captured);
+    vi.spyOn(windowsCliTree, "windowsCaptureSettled").mockImplementation(() => capture.mock.calls.length ? captured : Promise.resolve());
+    const kill = vi.spyOn(procs, "killCliTree");
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    let stops: Promise<void>[];
+    try {
+      const first = fx.instance.adapter.interruptTurn("t-codex-capture-race");
+      await vi.waitFor(() => expect(capture).toHaveBeenCalledOnce());
+      // A second Stop while the capture is pending skips the protocol interrupt and goes straight to termination.
+      const second = fx.instance.adapter.interruptTurn("t-codex-capture-race");
+      stops = [first, second];
+      await new Promise((wake) => setTimeout(wake, 100));
+      expect(kill).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+      release();
+    }
+    await Promise.all(stops!);
+    expect(kill).toHaveBeenCalled();
+    await expect(fx.recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ ok: false, stopReason: "interrupted" });
+  }, hostTimeout(20_000));
 });

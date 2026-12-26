@@ -75,6 +75,29 @@ describe("Check before done rounds in the chat", () => {
     }
   });
 
+  it("hides a fix's list of changes spread over three messages, and leaves the same tag in any other answer alone", () => {
+    vi.stubGlobal("fetch", () => new Promise(() => {}));
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const line = (id: string, parentId: string, text: string): Message => ({ id, parentId, at, role: "bot", kind: "text", text });
+    const spread: Bot = { ...bot, activeLeafId: "plain", messages: [...messages.slice(0, 3),
+      line("l1", "found", "Fixed summary.\n<what-changed>\n- alpha"), line("l2", "l1", "- bravo"), line("l3", "l2", "- charlie\n</what-changed>"),
+      { id: "next", parentId: "l3", at, role: "user", kind: "text", text: "Which tag closes it?" }, line("plain", "next", "Close it with `</what-changed>` at the end.")] };
+    const value = { state: { ...state, bots: [spread] }, dispatch: vi.fn(), flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
+    try {
+      flushSync(() => root.render(createElement(BotEditorStore, { value, children: createElement(ChatView, { bot: spread }) })));
+      const shown = container.textContent;
+      expect(shown).toContain("Fixed summary.");
+      for (const hidden of ["alpha", "bravo", "charlie"]) expect(shown).not.toContain(hidden);
+      expect(shown).toContain("Close it with </what-changed> at the end.");
+    } finally {
+      root.unmount();
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     ["a citation jump", undefined],
     ["a search hit", "dusk"],

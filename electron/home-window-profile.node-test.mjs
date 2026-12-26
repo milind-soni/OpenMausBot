@@ -150,3 +150,24 @@ test("My Cloud clicked, then a workspace before My Cloud's page arrived: the wor
   assert.deepEqual(w.local, [true], "a load of its own, never left to the Cloud's page on its way");
   assert.equal(w.home.profile(), "default");
 });
+
+// Show and tell and the talk shortcut run where this computer's own bots are on screen: they hear when a profile opens,
+// once its server runs, and when the window goes back to My Cloud.
+test("opening This Mac and going back to My Cloud each tell `rehomed`, the first only once the profile's server runs", async () => {
+  const clean = profiles(), w = world({ clean });
+  await w.home.show();
+  const first = w.rehomes.length, running = () => clean.profile();
+  w.url = `${CLOUD}/`;
+  const opened = clean.open;
+  const at = [];
+  clean.open = async (id) => { const done = await opened(id); at.push(w.rehomes.length); return done; };
+  await w.home.openProfile("default");
+  assert.equal(w.rehomes.length, first + 1);
+  assert.deepEqual(at, [first], "not before the profile's server runs");
+  assert.equal(running(), "default");
+  await w.home.show();
+  assert.equal(w.rehomes.length, first + 1, "showing the same profile again tells nothing");
+  await w.home.show({ place: "cloud" });
+  assert.equal(w.rehomes.length, first + 2);
+  assert.equal(w.home.profile(), null);
+});

@@ -16,6 +16,7 @@ export interface RoutineRequestIntervalWindow {
 }
 
 export type RoutineRequestSchedule =
+  | { type: "event" }
   | { type: "once"; at: number }
   /** The time is the engine's, derived when the routine is saved. */
   | { type: "limit_reset"; engine: string; repeat: LimitResetRepeat }
@@ -56,6 +57,7 @@ export interface RoutineRequestDefinition {
   durationMinutes: number;
   /** Optional limit on a run, 5 to 1,440 minutes. Missing means the default limit on its work (ROUTINE_RUN_LIMIT_MINUTES). */
   timeoutMinutes?: number;
+  maxAiRunsPerDay?: number;
   /** Carry the previous run's report into the next run. */
   continuity?: boolean;
   /** Skip by default, or keep at most one scheduled run waiting. */
@@ -69,11 +71,12 @@ export interface RoutineRequestDefinition {
 }
 
 export type RoutineRequestChanges =
-  & Omit<Partial<RoutineRequestDefinition>, "schedule" | "timeoutMinutes" | "script">
+  & Omit<Partial<RoutineRequestDefinition>, "schedule" | "timeoutMinutes" | "maxAiRunsPerDay" | "script">
   & {
     schedule?: RoutineRequestScheduleChanges;
     /** `null` removes an existing safety cap. */
     timeoutMinutes?: number | null;
+    maxAiRunsPerDay?: number | null;
     /** `null` removes the script. */
     script?: RoutineScript | null;
   };
@@ -101,6 +104,8 @@ export type RoutineRequestOperation =
  * a routine that has any is not offered an Undo for its update or delete. */
 export interface RoutineRequestSnapshot extends RoutineRequestDefinition {
   enabled: boolean;
+  /** The person's own push line. A bot never sets it; kept so that undoing a delete brings it back. */
+  pushLine?: string;
   target?: "room-goal";
   groupId?: string;
   resultsThreadId?: string;

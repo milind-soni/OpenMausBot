@@ -1,10 +1,15 @@
 // @vitest-environment happy-dom
+import { PERSON_STOPPED_TURN_NAME } from "../../../shared/client-cancel";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Message, Task } from "@/state/store";
 import { setAdvancedMode } from "@/lib/interface-mode";
+
+const draft = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/drafts", async (original) => ({ ...await original<typeof import("@/lib/drafts")>(), startComposerDraft: draft }));
+vi.mock("@/lib/cloud-guest", async (original) => ({ ...await original<typeof import("@/lib/cloud-guest")>(), useCanWriteIn: (_id: string, level?: string) => level !== "view", useReactor: () => "user" }));
 
 const fixture = vi.hoisted(() => ({
   dispatch: vi.fn(),
@@ -79,6 +84,7 @@ const type = (input: HTMLInputElement, value: string) => {
 };
 
 beforeEach(() => {
+  draft.mockReset();
   fixture.dispatch.mockReset();
   fixture.wide = true;
   fixture.api.mockReset();
@@ -113,6 +119,22 @@ describe("a bot's conversations in its panel", () => {
       expect(buttons.some((button) => button.textContent === "Copy link")).toBe(true);
       click(buttons.find((button) => button.textContent === "Copy link (HTTPS)")!);
       expect(writeText).toHaveBeenCalledWith("https://chat.example/?thread=launch&bot=research");
+    } finally { vi.unstubAllGlobals(); setAdvancedMode(false); }
+  });
+
+  it("names this server's public address in the app link, so a phone opens it on the right saved server", async () => {
+    setAdvancedMode(true);
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const previous = fixture.api.getMockImplementation()!;
+    fixture.api.mockImplementation((path: string) => path === "/api/settings/custom-domain"
+      ? Promise.resolve({ publicUrl: "https://chat.example:8443/" }) : previous(path));
+    try {
+      page(research());
+      click(host.querySelector('[aria-label="Actions for Translate the launch post"]'));
+      await vi.waitFor(() => expect(document.querySelector("[data-thread-overlay]")?.textContent).toContain("Copy link (HTTPS)"));
+      click([...document.querySelector("[data-thread-overlay]")!.querySelectorAll("button")].find((button) => button.textContent === "Copy link")!);
+      expect(writeText).toHaveBeenCalledWith("openmausbot://thread/launch?bot=research&server=chat.example%3A8443");
     } finally { vi.unstubAllGlobals(); setAdvancedMode(false); }
   });
 
@@ -199,12 +221,6 @@ describe("a bot's conversations in its panel", () => {
     page(research());
     expect(host.querySelector("[data-conversations-query]")).not.toBeNull();
     expect(document.activeElement).not.toBe(host.querySelector("[data-conversations-query]"));
-  });
-
-  it("sets the page's rows in the panel's type: never bolder than medium, a 12px time and a larger unread dot", () => {
-    page(research());
-    const list = host.querySelector('[role="list"]')!.className.split(" ");
-    expect(list).toEqual(expect.arrayContaining(["[&_.font-semibold]:font-medium", "[&_time]:text-[12px]", "[&_time]:text-ink-tertiary", "[&_span.bg-accent]:size-2"]));
   });
 
   it("puts search, then a New thread icon button, on the section's label line, above the rows", () => {
@@ -347,16 +363,74 @@ describe("a bot's conversations in its panel", () => {
     expect(fixture.dispatch).not.toHaveBeenCalled();
   });
 
+  it("renames a card row from its context menu or double-click, and skips view-only bots", () => {
+    render(research());
+    const ctx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 50, clientY: 90 });
+    flushSync(() => { row("launch").dispatchEvent(ctx); });
+    expect(ctx.defaultPrevented).toBe(true);
+    const rename = document.querySelector<HTMLButtonElement>('[data-thread-context-menu] [role="menuitem"]')!;
+    expect(rename.textContent).toBe("Rename");
+    click(rename);
+    let input = host.querySelector<HTMLInputElement>('input[aria-label="Rename thread"]')!;
+    type(input, "Launch announcement");
+    flushSync(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "renameTask", botId: "research", threadId: "launch", title: "Launch announcement" });
+
+    fixture.dispatch.mockReset();
+    flushSync(() => { row("launch").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    input = host.querySelector<HTMLInputElement>('input[aria-label="Rename thread"]')!;
+    type(input, "Launch recap");
+    flushSync(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "renameTask", botId: "research", threadId: "launch", title: "Launch recap" });
+
+    fixture.dispatch.mockReset();
+    render(research({ yourAccess: "view" }));
+    const viewCtx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    flushSync(() => { row("launch").dispatchEvent(viewCtx); });
+    expect(viewCtx.defaultPrevented).toBe(false);
+    expect(document.querySelector("[data-thread-context-menu]")).toBeNull();
+  });
+
   it("opens a conversation from the Threads page", () => {
     page(research());
     click(row("pricing").querySelector('[data-sidebar-thread-row="pricing"]'));
     expect(fixture.dispatch.mock.calls).toEqual([[{ type: "switchTask", botId: "research", threadId: "pricing" }]]);
   });
 
+  it("keeps the phone panel open through both clicks of a rename gesture", () => {
+    vi.useFakeTimers();
+    try {
+      fixture.wide = false;
+      render(research());
+      const target = row("launch");
+      for (const [type, detail] of [["click", 1], ["click", 2], ["dblclick", 2]] as const) {
+        flushSync(() => { target.dispatchEvent(new MouseEvent(type, { bubbles: true, detail })); });
+        expect(fixture.dispatch).not.toHaveBeenCalled();
+      }
+      flushSync(() => vi.advanceTimersByTime(400));
+      expect(fixture.dispatch).not.toHaveBeenCalled();
+      expect(host.querySelector('input[aria-label="Rename thread"]')).not.toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("still opens a conversation on a single phone click", () => {
+    vi.useFakeTimers();
+    try {
+      fixture.wide = false;
+      render(research());
+      flushSync(() => { row("launch").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
+      flushSync(() => vi.advanceTimersByTime(400));
+      expect(fixture.dispatch.mock.calls).toEqual([
+        [{ type: "switchTask", botId: "research", threadId: "launch" }],
+        [{ type: "toggleSettings", open: false }],
+      ]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("closes the panel after opening or starting a conversation at phone width", () => {
     fixture.wide = false;
     render(research());
-    click(row("launch"));
+    flushSync(() => { row("launch").dispatchEvent(new PointerEvent("click", { pointerType: "touch", detail: 1, bubbles: true })); });
     expect(fixture.dispatch.mock.calls).toEqual([
       [{ type: "switchTask", botId: "research", threadId: "launch" }],
       [{ type: "toggleSettings", open: false }],
@@ -488,4 +562,57 @@ describe("a bot's conversations in its panel", () => {
     type(host.querySelector<HTMLInputElement>("[data-conversations-query]")!, "board");
     expect(listed()).toEqual(["deck"]);
   });
+});
+
+describe("unfinished jobs", () => {
+  it("lists a stopped conversation, a stalled one and one needing an answer, without restarting any of them", () => {
+    const stopped: Message = { id: "stop", at: now, role: "bot", kind: "activity", tool: { name: PERSON_STOPPED_TURN_NAME, ok: true }, turnId: "attempt" };
+    page(research({ messages: [stopped], tasks: [
+      task("who", "Review the outline", 1),
+      task("slow", "Draw the plan", 2, { activity: "no-signal", busy: true }),
+      task("ask", "Choose a title", 3, { activity: "waiting-on-you" }),
+      task("done", "Completed work", 4),
+    ] }));
+    const jobs = host.querySelector('[data-panel-card="jobs"]');
+    expect(jobs).not.toBeNull();
+    expect(jobs!.textContent).toContain("Review the outline");
+    expect(jobs!.textContent).toContain("Draw the plan");
+    expect(jobs!.textContent).toContain("Choose a title");
+    expect(jobs!.textContent).not.toContain("Completed work");
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+  });
+});
+
+it("drafts in the stopped thread and opens it, never sending on the reader's behalf", async () => {
+  fixture.api.mockResolvedValue({ messages: [{ id: "stop", at: now, role: "bot", kind: "activity", tool: { name: PERSON_STOPPED_TURN_NAME } }] });
+  const bot = research({ tasks: tasks.slice(0, 2) });
+  page(bot);
+  await vi.waitFor(() => expect(host.querySelector('[data-panel-card="jobs"]')).not.toBeNull());
+  click(host.querySelector('[data-panel-card="jobs"] div.flex button:last-child'));
+  expect(draft).toHaveBeenCalledWith("bot:research:launch", "Continue where you left off.", []);
+  expect(fixture.dispatch.mock.calls).toEqual([[{ type: "switchTask", botId: "research", threadId: "launch" }]]);
+  page({ ...bot, switchingTo: "launch" });
+  expect(host.querySelector('[data-panel-card="jobs"]')).toBeNull();
+});
+
+it("requires a kept version and a second click before redoing a failed job", () => {
+  const request: Message = { id: "ask", at: now, role: "user", kind: "text", text: "Summarise" };
+  const failed: Message = { id: "last", at: now, role: "bot", kind: "digest", turnId: "v", requestMessageId: "ask",
+    digest: { turnId: "v", threadId: "who", botId: "research", at: now, durationMs: 100, error: "failed",
+      files: { changed: ["a.txt"], deleted: [], added: [], kept: true }, tools: [], memory: [], reply: "", hookCoverage: "full" } };
+  const bot = research({ messages: [request, failed] });
+  page({ ...bot, yourAccess: "view" });
+  const redo = () => host.querySelector('[data-testid="redo-step"]');
+  expect(redo()).toBeNull();
+  page(bot);
+  click(redo());
+  expect(fixture.dispatch).not.toHaveBeenCalled();
+  click(host.querySelector('[data-testid="redo-step-confirm"]'));
+  expect(fixture.dispatch).toHaveBeenCalledWith({ type: "editMessage", botId: "research", threadId: "who", messageId: "ask", text: "Summarise", redoTurnId: "v" });
+  page(research({ messages: [request, { ...failed, digest: { ...failed.digest!, files: undefined } }] }));
+  expect(redo()).toBeNull();
+  page(research({ messages: [request, failed, { id: "new", at: now, turnId: "next", role: "bot", kind: "activity", tool: { name: PERSON_STOPPED_TURN_NAME } }] }));
+  expect(redo()).toBeNull();
+  page(research({ messages: [request, failed, { ...request, id: "later" }] }));
+  expect(host.querySelector('[data-panel-card="jobs"]')).toBeNull();
 });

@@ -173,7 +173,7 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     for (const entry of order) {
       const needs = [...entry.needIds, ...entry.needKeys.map((key) => made.get(key)!.threadId)];
       try {
-        const item = deps.board.create({ groupId: room.id, title: entry.title, needs, labels: entry.labels, ...(entry.forBotId ? { forBotId: entry.forBotId } : {}),
+        const item = deps.board.create({ groupId: room.id, title: entry.title, text: entry.brief, needs, labels: entry.labels, ...(entry.forBotId ? { forBotId: entry.forBotId } : {}),
           ...(entry.forPerson ? { forPerson: entry.forPerson } : {}), ...(entry.forDepartment ? { forDepartment: entry.forDepartment } : {}), createdBy: creator },
           (title) => deps.openThread(room.id, title, entry.brief, botId));
         made.set(entry.key, item);
@@ -245,7 +245,7 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     if (move !== undefined && !Object.hasOwn(moves, move)) return { status: 400, text: `move is one of done, failed, ask, later, resume or release. ${UPDATE_EXAMPLE}` };
     const changed = deps.board.patch(item.threadId, { ...(move ? { move: moves[move]!() } : {}), ...(body.labels !== undefined ? { labels: body.labels } : {}) }, actor);
     const after: Record<string, string> = {
-      done: "Marked done; items waiting on it are ready now. End your turn with a short summary.",
+      done: changed.handoff?.phase === "review" ? "Submitted for human review. Dependent work waits for approval. End your turn." : "Marked done; items waiting on it are ready now. End your turn with a short summary.",
       failed: "Marked failed. End your turn with one line on why.",
       resume: "Your question is withdrawn and the item is yours again. Carry on and settle it.",
       release: "Handed back; another free bot of the room may take it. End your turn.",

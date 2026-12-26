@@ -66,6 +66,18 @@ describe("compareTexts on prose", () => {
     expect(splitSentences("\"Late again,\" he said\n\"Sorry\"").map((unit) => unit.key)).toEqual(["\"Late again,\" he said", "\"Sorry\""]);
   });
 
+  it.each([
+    ["The price is $100.", "The price is €100."],
+    ["Accept when value < 10.", "Accept when value > 10."],
+    ["The formula is a+b.", "The formula is ab+."],
+    ["Status 🙂 is recorded.", "Status 🙁 is recorded."],
+  ])("reports a symbol change as substantive: %s", (before, after) => {
+    const result = changes(before, after);
+    expect(result.counts).toMatchObject({ changed: 1, added: 0, removed: 0 });
+    expect(result.segments).toContainEqual(expect.objectContaining({ kind: "changed", before, after, minor: false }));
+    expect(formatTextChanges(result)).not.toContain("punctuation or case only");
+  });
+
   it("handles scripts without spaces and characters outside the basic plane", () => {
     const result = changes("我走进了酒吧。外面在下雨。🙂 Done.", "我跑进了酒吧。外面在下雨。🙃 Done.");
     expect(result.counts.unchanged).toBeGreaterThanOrEqual(1);

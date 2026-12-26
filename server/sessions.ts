@@ -21,6 +21,10 @@ import { inferSessionDeviceKind, type SessionClientPlatform, type SessionDeviceK
 import { INSTALLATION_PATTERN, isInstallation, type SessionEndCode, type SessionEndReason } from "../shared/session-end.ts";
 import { EndedSessions, endedSchema, installationGroup, InstallationRemovals, personEmail, removedSchema } from "./session-ends.ts";
 export { ENDED_KEEP_MS, ENDED_MAX } from "./session-ends.ts";
+import { SessionTickets, type TicketPurpose } from "./session-tickets.ts";
+import { generatePairingCode, generatePairingCredential, isPairingCredential } from "./pairing-secret.ts";
+export { generatePairingCode, generatePairingCredential, isPairingCredential } from "./pairing-secret.ts";
+import { isPkceChallenge, pkceChallengeOf, sameText } from "./pkce.ts";
 
 export type Scope = "admin" | "client";
 export const SCOPES: readonly Scope[] = ["admin", "client"];
@@ -45,7 +49,6 @@ const TEAM_ACTIVE_MS = 60 * 60_000;
 export function cookieMaxAgeSeconds(session: { expiresAt: number }, now = Date.now()): number {
   return Math.max(1, Math.floor((session.expiresAt - now) / 1000));
 }
-export const STREAM_TICKET_TTL_MS = 5 * 60_000;
 type Lockout = { readonly failures: number; readonly windowMs: number; readonly lockMs: number };
 /** Slow-down only: a 60-bit code cannot be guessed online in a day, and sources are shared (NAT), so the lock stays short. */
 export const PAIRING_LOCKOUT: Lockout = { failures: 5, windowMs: 5 * 60_000, lockMs: 5 * 60_000 };
@@ -60,7 +63,7 @@ function unnamedSource(source: string): boolean {
 }
 /** A consumed code re-presented with the same client-made attempt id gets the same answer; sharing an address is not enough. */
 export const EXCHANGE_REPLAY_MS = 60_000;
-export const MAX_STREAM_TICKETS_PER_SESSION = 5;
+export { MAX_STREAM_TICKETS_PER_SESSION, STREAM_TICKET_TTL_MS, type TicketPurpose } from "./session-tickets.ts";
 const LAST_SEEN_WRITE_INTERVAL_MS = 60_000;
 
 const scopeSchema = z.enum(["admin", "client"]);
@@ -86,8 +89,9 @@ const sessionSchema = z.object({
   /** A team session the Admin's roster check (cloud-team-roster.ts) last found its member in the team, at this role: it ends
    * within the hour of that, so a browser or app in use stays signed in with no new pairing. */
   vouchedAt: z.number().optional(),
-  /** A browser sign-in (PairingCode `browser`): accepted only as its browser's cookie, never as a bearer token. */
-  cookieOnly: z.literal(true).optional(),
+  /** A browser sign-in (PairingCode `browser`): accepted only as its browser's cookie, never as a bearer token.
+   * `bearer`: its token was handed over in an answer (a script, a terminal, a phone), not set as a cookie. */
+  cookieOnly: z.literal(true).optional(), bearer: z.literal(true).optional(),
   owner: z.string().max(254).optional(),
   /** A Team Cloud's sign-in for moving one bot in (server/team-move-in.ts): it reaches that bot's move routes only. */
   moveIn: z.string().regex(/^[\w-]{1,128}$/).optional(),
@@ -104,6 +108,10 @@ const sessionSchema = z.object({
    * someone else. Security: a `guest` session never holds admin, and while one lives this server is no single-owner
    * home (own-home.ts `guests`). */
   audience: z.enum(["own", "guest"]).optional().catch(undefined),
+  /** Security: opened by a browser, straight into an HttpOnly cookie no other port of its host is sent, with an admin code
+   * asked for by someone who could already be issued a platform tenant's keys (platform/app-admin.ts). Only such a sign-in
+   * changes tenants from the app. */
+  madeOnServer: z.literal(true).optional().catch(undefined),
   /** The same device paired again (it presented its previous session's cookie): that session ended for this one. */
   pairedAgainAt: z.number().optional(),
   /** The copy of MausBot this session belongs to, from the code it redeemed. */
@@ -170,6 +178,8 @@ export interface PairingCode {
   renewal?: true;
   /** A member's own code (from their email session): the session it opens is that member's, under the live sign-in list. */
   account?: { email: string; userId?: string };
+  /** Asked for by someone who could be issued a platform tenant's keys: see SessionRecord. */
+  madeOnServer?: true;
   /** The one-click page's S256 PKCE challenge: only an exchange that presents its verifier redeems the code. */
   challenge?: string;
 }
@@ -193,8 +203,6 @@ export type ExchangeResult =
 export type IssuedSession = Pick<SessionRecord, "id" | "scopes" | "email" | "teamRole" | "membershipAuthority"> & { pairingLabel: string };
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
-const PKCE = /^[A-Za-z0-9_-]{43}$/;
-const pkceChallengeOf = (verifier: string) => createHash("sha256").update(verifier).digest("base64url");
 /** The English fallback's clock; a client words `until` in its own time zone. */
 const utcClock = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`;
 
@@ -202,38 +210,10 @@ function deviceLabel(value: string | undefined): string {
   return (value ?? "").replace(/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "").trim();
 }
 
-function sameText(a: string, b: string): boolean {
-  const left = Buffer.from(a), right = Buffer.from(b);
-  return left.length === right.length && timingSafeEqual(left, right);
-}
-
 function sameDigest(a: string, b: string): boolean {
   const left = Buffer.from(a, "hex");
   const right = Buffer.from(b, "hex");
   return left.length === right.length && timingSafeEqual(left, right);
-}
-
-/** 12 symbols, rejection-sampled so every symbol is equally likely. */
-export function generatePairingCode(): string {
-  const limit = Math.floor(256 / PAIRING_CODE_ALPHABET.length) * PAIRING_CODE_ALPHABET.length;
-  let code = "";
-  while (code.length < PAIRING_CODE_LENGTH) {
-    for (const byte of randomBytes(PAIRING_CODE_LENGTH)) {
-      if (byte >= limit) continue;
-      code += PAIRING_CODE_ALPHABET[byte % PAIRING_CODE_ALPHABET.length];
-      if (code.length === PAIRING_CODE_LENGTH) break;
-    }
-  }
-  return code;
-}
-
-/** 9 + 43 characters: the Android companion checks that length exactly. */
-export function generatePairingCredential(): string {
-  return `${PAIRING_CREDENTIAL_PREFIX}${randomBytes(32).toString("base64url")}`;
-}
-
-export function isPairingCredential(value: string): boolean {
-  return value.startsWith(PAIRING_CREDENTIAL_PREFIX);
 }
 
 /** `listed`: for a session listing, where a copy of MausBot shows by its group key only (never its installation ID). */
@@ -278,10 +258,10 @@ export class SessionRegistry {
   private readonly ended: EndedSessions;
   private readonly removals: InstallationRemovals;
   private pairings: PairingCode[] = [];
-  private tickets = new Map<string, { sessionId: string; expiresAt: number }>();
+  private readonly tickets: SessionTickets;
   private failures: Failures = new Map();
   private codeFailures: Failures = new Map();
-  private replays: Array<{ codeHash: string; attemptId: string; browser: boolean; result: ExchangeResult; expiresAt: number }> = [];
+  private replays: Array<{ codeHash: string; attemptId: string; browser: boolean; cookie: boolean | "guarded"; result: ExchangeResult; expiresAt: number }> = [];
   private readonly onRevoked = new Set<(sessionId: string, reason: SessionEndReason) => void>();
   private readonly onIssued = new Set<(session: IssuedSession) => void>();
   private lastSeenWrites = new Map<string, number>();
@@ -298,6 +278,7 @@ export class SessionRegistry {
     this.now = options.now ?? Date.now;
     this.ended = new EndedSessions(this.now);
     this.removals = new InstallationRemovals(this.now);
+    this.tickets = new SessionTickets(this.now);
     this.openMarker = `${options.file}.open`;
     const unclean = existsSync(this.openMarker);
     try {
@@ -362,7 +343,7 @@ export class SessionRegistry {
     const now = this.now();
     this.pairings = this.pairings.filter((p) => p.expiresAt > now);
     this.replays = this.replays.filter((r) => r.expiresAt > now);
-    for (const [hash, ticket] of this.tickets) if (ticket.expiresAt <= now) this.tickets.delete(hash);
+    this.tickets.prune();
     for (const [failures, policy] of [[this.failures, LOCKOUT], [this.codeFailures, PAIRING_LOCKOUT]] as const) {
       for (const [source, entry] of failures) {
         if (entry.lockedUntil <= now && now - entry.windowStart > policy.windowMs) failures.delete(source);
@@ -412,7 +393,7 @@ export class SessionRegistry {
 
   private forget(sessionId: string, reason: SessionEndReason): void {
     this.lastSeenWrites.delete(sessionId);
-    for (const [hash, ticket] of this.tickets) if (ticket.sessionId === sessionId) this.tickets.delete(hash);
+    this.tickets.sessionGone(sessionId);
     for (const listener of this.onRevoked) listener(sessionId, reason);
   }
 
@@ -432,7 +413,7 @@ export class SessionRegistry {
     }
   }
 
-  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; homeAddress?: string; audience?: ShareAudience; installation?: string; renewal?: true; account?: { email: string; userId?: string }; challenge?: string; restore?: true } = {}): { id: string; code: string; credential: string; expiresAt: number } {
+  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; homeAddress?: string; audience?: ShareAudience; installation?: string; renewal?: true; account?: { email: string; userId?: string }; challenge?: string; restore?: true; madeOnServer?: boolean } = {}): { id: string; code: string; credential: string; expiresAt: number } {
     this.prune();
     const now = this.now();
     this.copyRemoved(input.installation, input.member?.email ?? input.account?.email, input.restore === true && input.renewal !== true);
@@ -451,9 +432,10 @@ export class SessionRegistry {
       ...(input.browser ? { browser: true as const, ...(input.owner ? { owner: input.owner } : {}) } : {}),
       ...(input.member ? { member: input.member, ...(input.memberCheckedAt !== undefined ? { memberCheckedAt: input.memberCheckedAt } : {}) } : {}),
       ...(input.tokenTtlMs !== undefined && !input.browser && !input.member ? { tokenTtlMs: input.tokenTtlMs } : {}),
+      ...(input.madeOnServer ? { madeOnServer: true as const } : {}),
       ...(input.homeAddress ? { homeAddress: input.homeAddress } : {}), ...(input.audience ? { audience: input.audience } : {}),
       ...(isInstallation(input.installation) && !input.browser ? { installation: input.installation, ...(input.renewal ? { renewal: true as const } : {}) } : {}),
-      ...(input.challenge && PKCE.test(input.challenge) && !input.browser ? { challenge: input.challenge } : {}),
+      ...(input.challenge && isPkceChallenge(input.challenge) && !input.browser ? { challenge: input.challenge } : {}),
       ...(input.account?.email && !input.browser && !input.member ? { account: { email: input.account.email, ...(input.account.userId ? { userId: input.account.userId } : {}) } } : {}),
     };
     this.pairings.push(pairing);
@@ -567,7 +549,7 @@ export class SessionRegistry {
     source: string;
     fallbackLabel?: string;
     attemptId?: string;
-    browser?: boolean;
+    browser?: boolean; /** The caller sets the token as this browser's cookie (`guarded`: one no other port of this host is sent); without it the session is marked `bearer`. */ cookie?: boolean | "guarded";
     userAgent?: string;
     platform?: SessionClientPlatform;
     /** The copy of MausBot presenting the code. A code bound to another installation is a wrong code. */
@@ -584,9 +566,9 @@ export class SessionRegistry {
     if (read.kind === "wrong" && read.problem !== "notACode") return { ok: false, status: 400, code: PAIRING_INPUT_PROBLEM_CODE[read.problem], ...userError(PAIRING_INPUT_PROBLEM_KEY[read.problem]) };
     // A credential is hashed as presented: normalizePairingCode folds 0 to O and 1 to I, which would merge distinct secrets.
     const presented = sha256(read.kind === "credential" ? read.credential : read.kind === "code" ? read.code : normalizePairingCode(input.code));
-    const browser = input.browser === true;
+    const browser = input.browser === true, cookie = input.cookie ?? false;
     const attemptId = typeof input.attemptId === "string" && /^[\w-]{8,64}$/.test(input.attemptId) ? input.attemptId : null;
-    const replay = attemptId ? this.replays.find((r) => r.attemptId === attemptId && r.browser === browser && sameDigest(r.codeHash, presented)) : undefined;
+    const replay = attemptId ? this.replays.find((r) => r.attemptId === attemptId && r.browser === browser && r.cookie === cookie && sameDigest(r.codeHash, presented)) : undefined;
     if (replay) return replay.result;
     const unnamed = unnamedSource(input.source);
     const lock = unnamed ? { locked: false, retryAfterMs: 0 } : this.lockState(this.codeFailures, input.source);
@@ -631,12 +613,14 @@ export class SessionRegistry {
       createdAt: now,
       lastSeenAt: now,
       expiresAt: pairing.member ? teamSessionExpiresAt(checkedAt, now + SESSION_TTL_MS) : now + Math.min(pairing.tokenTtlMs ?? SESSION_TTL_MS, SESSION_MAX_AGE_MS),
-      ...(pairing.tokenTtlMs !== undefined ? { token: true as const } : {}),
+      ...(pairing.tokenTtlMs !== undefined ? { token: true as const } : {}), ...(cookie ? {} : { bearer: true as const }),
       ...(pairing.browser ? { cookieOnly: true as const, ...(pairing.owner ? { owner: pairing.owner } : {}) } : {}),
       ...(pairing.member ? { email: pairing.member.email, teamRole: pairing.member.role, membershipAuthority: "team" as const } : {}),
       ...(pairing.member && pairing.memberCheckedAt !== undefined ? { memberCheckedAt: pairing.memberCheckedAt } : {}),
       ...(pairing.homeAddress ? { homeAddress: pairing.homeAddress } : {}), ...(pairing.audience ? { audience: pairing.audience } : {}),
       ...(installation ? { installation } : {}),
+      ...(pairing.madeOnServer && cookie === "guarded" && pairing.scopes.includes("admin") && !installation && !pairing.member && !pairing.account
+        && pairing.tokenTtlMs === undefined && pairing.audience !== "guest" ? { madeOnServer: true as const } : {}),
       ...(pairing.account ? { email: pairing.account.email, ...(pairing.account.userId ? { userId: pairing.account.userId } : {}) } : {}),
     };
     if (pairing.member && pairing.memberCheckedAt === undefined) this.memberChecked(pairing.member, now);
@@ -645,7 +629,7 @@ export class SessionRegistry {
     this.persist();
     for (const listener of this.onIssued) listener({ ...record, pairingLabel: record.token ? "" : pairing.label });
     const result: ExchangeResult = { ok: true, token, session: publicSession(record) };
-    if (attemptId) this.replays.push({ codeHash: presented, attemptId, browser, result, expiresAt: now + EXCHANGE_REPLAY_MS });
+    if (attemptId) this.replays.push({ codeHash: presented, attemptId, browser, cookie, result, expiresAt: now + EXCHANGE_REPLAY_MS });
     return result;
   }
 
@@ -961,38 +945,44 @@ export class SessionRegistry {
     return record?.installation ? this.revokeInstallation(record.installation, record.email) > 0 : this.revoke(sessionId);
   }
 
-  /** Refuses a code for a copy of MausBot removed here for this person, unless `restore`: a fresh sign-in this place trusts
-   * (the Admin's signed pairing, this place's own Connect page or the desktop's card), which lifts that removal. */
+  /** Refuses a code for a copy of MausBot removed here for this person, unless `restore` (InstallationRemovals.admit). */
   private copyRemoved(installation: string | undefined, email: string | undefined, restore: boolean): void {
-    if (!isInstallation(installation) || !this.removals.removed(installation, email)) return;
-    if (restore) { this.removals.lift(installation, email); this.persist(); return; }
-    throw Object.assign(new Error(userError("serverError.auth.installationRemoved").error), { status: 403, code: "installation_removed" });
+    const admitted = isInstallation(installation) ? this.removals.admit(installation, email, restore) : "ok";
+    if (admitted === "lifted") this.persist();
+    if (admitted === "removed") throw Object.assign(new Error(userError("serverError.auth.installationRemoved").error), { status: 403, code: "installation_removed" });
   }
 
-  issueStreamTicket(sessionId: string): { ticket: string; expiresAt: number } {
+  issueStreamTicket(sessionId: string): { ticket: string; expiresAt: number } { return this.issueTicket(sessionId, "events"); }
+
+  /** A single-use ticket for one connection of `purpose` (session-tickets.ts). `bind.installation`: only a session of that
+   * copy of MausBot redeems it. */
+  issueTicket(sessionId: string, purpose: TicketPurpose, bind?: { installation: string }): { ticket: string; expiresAt: number } {
     this.prune();
-    const mine = [...this.tickets].filter(([, t]) => t.sessionId === sessionId).sort((a, b) => a[1].expiresAt - b[1].expiresAt);
-    for (const [hash] of mine.slice(0, Math.max(0, mine.length - (MAX_STREAM_TICKETS_PER_SESSION - 1)))) this.tickets.delete(hash);
-    const ticket = `omb_tick_${randomBytes(24).toString("base64url")}`;
-    const expiresAt = this.now() + STREAM_TICKET_TTL_MS;
-    this.tickets.set(sha256(ticket), { sessionId, expiresAt });
-    return { ticket, expiresAt };
+    return this.tickets.issue({ id: sessionId, tokenHash: this.sessions.find((s) => s.id === sessionId)?.tokenHash }, purpose, bind);
   }
 
   /** Whose a stream ticket is, without spending it. */
-  ticketOwner(ticket: string): string | null {
-    const entry = this.tickets.get(sha256(ticket));
-    return entry && entry.expiresAt > this.now() ? entry.sessionId : null;
+  ticketOwner(ticket: string): string | null { return this.tickets.peek(ticket, "events")?.sessionId ?? null; }
+
+  /** Spends a ticket of `purpose` whose session is live. Never renews the session. A ticket of another purpose stays unspent. */
+  redeemTicket(ticket: string, purpose: TicketPurpose): { session: SessionRecord; installation?: string } | null {
+    this.prune();
+    const now = this.now();
+    const live = (sessionId: string) => this.sessions.find((s) => s.id === sessionId && s.expiresAt > now);
+    const entry = this.tickets.take(ticket, purpose, (found) => live(found.sessionId) !== undefined);
+    const record = entry ? live(entry.sessionId) : undefined;
+    if (!entry || !record || this.personal(record.scopes)) return null;
+    return { session: record, ...(entry.installation ? { installation: entry.installation } : {}) };
   }
 
-  redeemStreamTicket(ticket: string): SessionRecord | null {
+  /** Why a ticket `redeemTicket` refused no longer opens anything because its session ended; null for one that is unknown,
+   * spent, expired or of another purpose, whose session may still be live. Spends it. */
+  ticketEnd(ticket: string, purpose: TicketPurpose): SessionEndCode | null {
     this.prune();
-    const hash = sha256(ticket);
-    const entry = this.tickets.get(hash);
-    if (!entry) return null;
-    this.tickets.delete(hash);
-    const now = this.now();
-    const record = this.sessions.find((s) => s.id === entry.sessionId);
-    return record && record.expiresAt > now && !this.personal(record.scopes) ? record : null;
+    const entry = this.tickets.take(ticket, purpose, () => true);
+    if (!entry || this.sessions.some((s) => s.id === entry.sessionId && s.expiresAt > this.now())) return null;
+    return this.ended.reason(entry.tokenHash) ?? "session_unknown";
   }
+
+  redeemStreamTicket(ticket: string): SessionRecord | null { return this.redeemTicket(ticket, "events")?.session ?? null; }
 }

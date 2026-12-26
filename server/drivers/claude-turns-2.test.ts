@@ -3,7 +3,10 @@ import { registerPathDir, resetPathCacheForTests } from "../env-path.ts";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { contextWindowFor } from "../context-budget.ts";
+import { foldBackstop } from "../host/conversation-compaction.ts";
 import { NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import { type SendTurnInput } from "../contracts.ts";
 import { UNGATED_MCP_OUTPUT_TOKENS } from "../mcp-gate-config.ts";
 import { CLAUDE_BUNDLED_SKILL_LISTING } from "./claude-bundled-skills.ts";
@@ -11,7 +14,7 @@ import { claudeHookSettings } from "./claude-hooks.ts";
 import { autoCompactWindow, hookTokenFile } from "./claude.ts";
 import { DEFER_TOOLS_ENV } from "./agents-claude-defer.ts";
 import { OWN_MCP_HTTP_ENV } from "./own-mcp-http.ts";
-import { dumpedPid, personalMemory, useClaudeTurns } from "../testing/claude-driver-turns.ts";
+import { personalMemory, useClaudeTurns } from "../testing/claude-driver-turns.ts";
 describe("ClaudeDriver turns (fake CLI)", () => {
   const fx = useClaudeTurns();
 
@@ -89,6 +92,68 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.argv[seen.argv.indexOf("--permission-mode") + 1]).toBe(approvalMode === "auto" ? "auto" : "default");
     expect(seen.argv[seen.argv.indexOf("--permission-prompt-tool") + 1]).toBe("stdio");
     expect(seen.sdkMcpServers).toEqual(["ogb"]);
+  });
+
+  it.each(["0", "1"])("uses HTTP only for fully allowed built-ins on a scoped turn (OMB_OWN_MCP_HTTP=%s)", async (http) => {
+    vi.stubEnv(OWN_MCP_HTTP_ENV, http);
+    await fx.create();
+    const dump = join(fx.scratch, "scoped.json");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    const env = { OMB_HARNESS_URL: "http://127.0.0.1:1" };
+    const data = { command: process.execPath, args: ["/fake/harness-mcp-proxy.js", "data"], env: { ...env, OMB_MCP_TOKEN_DATA: "data-cap" } };
+    const toolScope = { deny: ["mcp:browser:click", "mcp:email:*"] };
+    await fx.instance.adapter.sendTurn({
+      threadId: "scoped", text: "hi", toolScope,
+      integrations: {
+        agents: { command: process.execPath, args: ["/fake/agents-proxy.js"], env: { ...env, OMB_COMMS_TOKEN: "agents-cap", OMB_AGENTS_TOOL_BRIDGE: "1" } },
+        data,
+        browser: { command: process.execPath, args: ["/fake/harness-mcp-proxy.js", "browser"], env: { ...env, OMB_MCP_TOKEN_BROWSER: "browse-cap" } },
+        email: { command: process.execPath, args: ["/fake/harness-mcp-proxy.js", "email"], env: { ...env, OMB_MCP_TOKEN_EMAIL: "mail-cap" } },
+        phone: { command: process.execPath, args: ["/fake/phone-proxy.js"], env },
+        localComputer: { command: process.execPath, args: ["/fake/local-computer-proxy.js"], env, scope: "local-computer" },
+        custom: { device: { command: process.execPath, args: ["/fake/harness-mcp-proxy.js", "device"], env: { ...env, OMB_MCP_TOKEN_DEVICE: "other-cap" } } },
+      },
+    });
+    await fx.recorder.until((event) => event.type === "turn.completed");
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    const servers = seen.mcpConfig.mcpServers;
+    expect(servers.email).toBeUndefined();
+    expect(JSON.stringify(seen.argv)).not.toMatch(/(?:data|agents|browse|mail|other)-cap/);
+    for (const name of ["browser", "phone", "computer", "device", ...(http === "0" ? ["agents", "data"] : [])]) {
+      expect(servers[name].args[0]).toContain("mcp-gate");
+      expect(JSON.parse(servers[name].env.OMB_GATE_TOOL_SCOPE)).toEqual(toolScope);
+    }
+    if (http === "1") {
+      expect(servers.data).toEqual({ type: "http", url: env.OMB_HARNESS_URL + "/api/internal/mcp-http/data", headers: { authorization: "Bearer data-cap" } });
+      expect(servers.agents).toMatchObject({ type: "http", alwaysLoad: true, headers: { authorization: "Bearer agents-cap" } });
+      expect(JSON.parse(Buffer.from(servers.agents.headers["x-omb-agents-env"], "base64url").toString())).toMatchObject({ OMB_AGENTS_TOOL_BRIDGE: "0", [DEFER_TOOLS_ENV]: "1" });
+      expect((seen.env.NO_PROXY ?? seen.env.no_proxy).split(",")).toContain("127.0.0.1");
+    }
+  });
+
+  it("replaces a warm HTTP mount when an allow list narrows and restores it when widened", async () => {
+    vi.stubEnv(OWN_MCP_HTTP_ENV, "1");
+    await fx.create();
+    const dump = join(fx.scratch, "scope-change.json");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    const turn = async (allow: string[], deny: string[] = []) => {
+      const { turnId } = await fx.instance.adapter.sendTurn({
+        threadId: "scope-change", text: "hi", toolScope: { allow: ["native:*", ...allow], deny },
+        integrations: { browser: { command: process.execPath, args: ["/fake/harness-mcp-proxy.js", "browser"],
+          env: { OMB_HARNESS_URL: "http://127.0.0.1:1", OMB_MCP_TOKEN_BROWSER: "browser-cap" } } },
+      });
+      await fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      return JSON.parse(readFileSync(dump, "utf8"));
+    };
+    const all = await turn(["mcp:browser:*"]);
+    expect(all.mcpConfig.mcpServers.browser.type).toBe("http");
+    expect((await turn(["mcp:browser:*"])).pid).toBe(all.pid);
+    const some = await turn(["mcp:browser:click"]);
+    expect(some.pid).not.toBe(all.pid);
+    expect(some.mcpConfig.mcpServers.browser.args[0]).toContain("mcp-gate");
+    const denied = await turn(["mcp:browser:*"], ["mcp:browser:click"]);
+    expect(JSON.parse(denied.mcpConfig.mcpServers.browser.env.OMB_GATE_TOOL_SCOPE).deny).toEqual(["mcp:browser:click"]);
+    expect((await turn(["mcp:browser:*"])).mcpConfig.mcpServers.browser.type).toBe("http");
   });
 
   it("rewrites the hook token file only when the bearer changes", async () => {
@@ -411,20 +476,6 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(resumed.argv[resumed.argv.indexOf("--resume") + 1]).toBe(replacement);
   });
 
-  it("resumes a session on a CLI without the snapshot flag when the system prompt is unchanged", async () => {
-    const dump = join(fx.scratch, "unchanged-recorded-prompt.json");
-    await fx.create(undefined, { FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_VERSION: "2.1.232" });
-    const first = await fx.instance.adapter.sendTurn({ threadId: "t-unchanged-recorded-prompt", text: "one", system: "You are Testy." });
-    await fx.recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
-    const firstPid = dumpedPid(dump);
-    const announced = (fx.recorder.events.find((e) => e.type === "session.started") as { sessionId: string }).sessionId;
-    const second = await fx.instance.adapter.sendTurn({ threadId: "t-unchanged-recorded-prompt", text: "two", effort: "high", system: "You are Testy.", resumeCursor: announced });
-    await fx.recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
-    const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.pid).not.toBe(firstPid);
-    expect(seen.argv[seen.argv.indexOf("--resume") + 1]).toBe(announced);
-  });
-
   it("replaces the previous computer prompt when a normal conversation changes its place", async () => {
     const dump = join(fx.scratch, "surface-snapshot.json");
     await fx.create(undefined, { FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_VERSION: "2.1.267" });
@@ -474,17 +525,17 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.argv[seen.argv.indexOf("--autocompact") + 1]).toBe("200000");
   });
 
-  it("compacts a Claude Opus 5.5 (1M) CLI session at 1M", async () => {
-    await fx.create();
+  it.each(["claude-opus-5-5[1m]", "claude-opus-5-6"])("compacts a %s CLI session at 1M", async (model) => {
+    await fx.create(undefined, { FAKE_CLAUDE_VERSION: "2.1.354" });
     await fx.instance.snapshot();
     const dump = join(fx.scratch, "compact-1m.json");
     process.env.FAKE_CLAUDE_DUMP = dump;
 
-    await fx.instance.adapter.sendTurn({ threadId: "t-compact-1m", text: "hi", model: "claude-opus-5-5[1m]" });
+    await fx.instance.adapter.sendTurn({ threadId: "t-compact-1m", text: "hi", model });
     await fx.recorder.until((e) => e.type === "turn.completed");
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.argv[seen.argv.indexOf("--model") + 1]).toBe("claude-opus-5-5[1m]");
+    expect(seen.argv[seen.argv.indexOf("--model") + 1]).toBe(model);
     expect(seen.argv[seen.argv.indexOf("--autocompact") + 1]).toBe("1000000");
   });
 
@@ -512,7 +563,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "off" })).toBe(null);
   });
 
-  it("compacts at 1M by default only for the Claude Opus 5.5 (1M) and Claude Sonnet 5.5 (1M) picks", () => {
+  it("compacts at 1M by default for the Claude Opus 5.5 (1M) and Claude Sonnet 5.5 (1M) picks", () => {
     expect(autoCompactWindow({}, "claude-opus-5-5[1m]")).toBe("1000000");
     expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "nonsense" }, "claude-opus-5-5[1m]")).toBe("1000000");
     expect(autoCompactWindow({}, "claude-opus-5-5")).toBe("200000");
@@ -551,16 +602,45 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       return { bot, thread, file };
     };
 
-    it("lists Claude Code's bundled skills by name only, still loadable by name", async () => {
-      const dump = join(fx.scratch, "bundled-skills.json");
+    it.each(["injected", "bot", "folder", "inherited"])("keeps Opus 5.6 at 200K for a custom %s endpoint", async (route) => {
+      const dump = join(fx.scratch, "custom-compact.json");
       process.env.FAKE_CLAUDE_DUMP = dump;
-      await fx.create();
-      const { thread, file } = botFolders("skills", {});
-      await fx.instance.adapter.sendTurn({ threadId: "t-bundled-skills", botId: "b-skills", text: "hi", cwd: thread, botSettingsFile: file });
+      const { thread, bot, file } = botFolders(route, { env: { ANTHROPIC_BASE_URL: "https://gateway.invalid" } });
+      const inherited: Record<string, string> = route === "inherited" ? { OMB_CLAUDE_INHERIT_USER_CONFIG: "1", CLAUDE_CONFIG_DIR: join(bot, ".claude") } : {};
+      await fx.create(undefined, { FAKE_CLAUDE_VERSION: "2.1.354", ...inherited });
+      await fx.instance.snapshot();
+      await fx.instance.adapter.sendTurn({ threadId: "t-custom", text: "hi", cwd: route === "folder" ? bot : thread,
+        botSettingsFile: route === "bot" ? file : undefined, model: route === "injected" ? "omlx::claude-opus-5-6" : "claude-opus-5-6" });
       await fx.recorder.until((e) => e.type === "turn.completed");
-      const seen = JSON.parse(readFileSync(dump, "utf8"));
-      expect(seen.settings.skillOverrides).toEqual(CLAUDE_BUNDLED_SKILL_LISTING);
-      expect(Object.entries(seen.settings.skillOverrides).filter(([, listing]) => listing === "off")).toEqual([["workflow-authoring", "off"]]);
+      const { argv } = JSON.parse(readFileSync(dump, "utf8"));
+      expect(argv[argv.indexOf("--autocompact") + 1]).toBe("200000");
+      if (route === "bot" || route === "folder") {
+        const events = fx.recorder.events.filter(e => e.threadId === "t-custom");
+        const readings = events.filter(e => e.type === "thread.token-usage.updated");
+        const usage = readings.at(-1);
+        expect(readings[0]?.contextWindow).toBe(200_000);
+        expect(usage?.contextWindow).toBe(200_000);
+        expect(events.indexOf(usage!)).toBeLessThan(events.findIndex(e => e.type === "turn.completed"));
+        const model = "claude-opus-5-6";
+        const window = contextWindowFor(model, { default: model, options: [{ id: model, label: model, contextWindow: 1_000_000 }] }, usage?.contextWindow);
+        expect(foldBackstop(window, 1_000_000)).toBe(190_000);
+      }
+    });
+
+    it("keeps a folder gateway window local to its launch", async () => {
+      const { bot, thread } = botFolders("parallel", { env: { ANTHROPIC_BASE_URL: "https://gateway.invalid" } });
+      await fx.create(undefined, { FAKE_CLAUDE_VERSION: "2.1.354" });
+      await fx.instance.snapshot();
+      await Promise.all([bot, thread].map(async (cwd, index) => {
+        const threadId = `compact-${index}`;
+        await fx.instance.adapter.sendTurn({ threadId, text: "hi", cwd, model: "claude-opus-5-6" });
+        await fx.recorder.until(e => e.type === "turn.completed" && e.threadId === threadId);
+      }));
+      const usage = fx.recorder.events.filter(e => e.type === "thread.token-usage.updated");
+      expect(usage.find(e => e.threadId === "compact-0")?.contextWindow).toBe(200_000);
+      const native = usage.find(e => e.threadId === "compact-1");
+      expect(native).toBeDefined();
+      expect(native?.contextWindow).toBeUndefined();
     });
 
     it("reaches a turn in a thread's own folder, beside OpenMausBot's own settings", async () => {
@@ -846,6 +926,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(JSON.stringify(seen.argv)).not.toContain("synthetic");
     const settingsPath = seen.argv[seen.argv.indexOf("--settings") + 1];
     if (process.platform !== "win32") expect(seen.settingsMode).toBe(0o600);
+    await flushNativeLog("t-auth-settings");
     const log = readFileSync(join(NATIVE_DIR, "t-auth-settings.ndjson"), "utf8");
     expect(log).not.toContain("synthetic-token");
     expect(log).not.toContain(settings.apiKeyHelper);

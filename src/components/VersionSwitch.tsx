@@ -9,12 +9,13 @@ export function VersionSwitch({ versions, index, onSwitch }: { versions: readonl
   const busy = use(ChatBusyContext);
   const go = (version: Message | undefined) => { if (version && !busy) onSwitch(version); };
   return (
-    <div className="mt-1 flex items-center gap-0.5 pr-1 text-[12px] text-ink-secondary">
+    <div data-message-versions="" className="mt-1 flex items-center gap-0.5 pr-1 text-[12px] text-ink-secondary">
       <button
         onClick={() => go(versions[index - 1])}
         disabled={index <= 0 || busy}
-        className="rounded p-0.5 hover:bg-raised hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent"
+        className="flex items-center justify-center rounded p-0.5 hover:bg-raised hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent"
         title={t("chat.previousVersion")}
+        aria-label={t("chat.previousVersion")}
       >
         <ChevronLeft size={14} />
       </button>
@@ -24,8 +25,9 @@ export function VersionSwitch({ versions, index, onSwitch }: { versions: readonl
       <button
         onClick={() => go(versions[index + 1])}
         disabled={index >= versions.length - 1 || busy}
-        className="rounded p-0.5 hover:bg-raised hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent"
+        className="flex items-center justify-center rounded p-0.5 hover:bg-raised hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent"
         title={t("chat.nextVersion")}
+        aria-label={t("chat.nextVersion")}
       >
         <ChevronRight size={14} />
       </button>

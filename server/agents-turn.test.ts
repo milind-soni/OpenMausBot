@@ -73,6 +73,8 @@ describe("one conversation's agents tools", () => {
     const chat = await names(CHAT), room = await names(ROOM);
     expect(chat).toEqual(expect.arrayContaining(["select_computer", "wait_until", "list_waits", "cancel_wait"]));
     for (const tool of ["select_computer", "wait_until", "list_waits", "cancel_wait"]) expect(room).not.toContain(tool);
+    expect(chat).not.toContain("room_plan");
+    expect(room).toContain("room_plan");
     for (const tools of [chat, room]) expect(tools).toEqual(expect.arrayContaining(["skills_list", "skill_manage", "usage_limits"]));
     expect(await names({ ...CHAT, host: { ...HOST, skillAuthoring: false } })).not.toContain("skill_manage");
   });
@@ -84,6 +86,21 @@ describe("one conversation's agents tools", () => {
     expect(await names({ ...CHAT, host: { ...HOST, research: false } })).toEqual(["x_search"]);
     expect(await names({ ...CHAT, host: { ...HOST, x: false } })).toEqual([]);
     expect(await names({ ...CHAT, bot: { ...CHAT.bot, xResearch: false } })).toEqual([]);
+  });
+
+  it("lists the Hindsight tools in a direct chat while Hindsight is the bot's memory, including when it replaces the built-in memory, and in a room too", async () => {
+    const names = async (conversation: AgentsConversation) =>
+      (JSON.parse((await everyTurn(conversation))[0]!.wire) as { tools: Array<{ name: string }> }).tools.map((tool) => tool.name).filter((tool) => tool.startsWith("hindsight_"));
+    const on = { ...HOST, hindsight: true };
+    const all = ["hindsight_recall", "hindsight_reflect", "hindsight_retain"];
+    expect(await names({ ...CHAT, host: on })).toEqual(all);
+    // Replace mode hands the turn a bot whose memoryEnabled is false because the built-in memory is off, not because the bot's memory is.
+    expect(await names({ ...CHAT, bot: { ...CHAT.bot, memoryEnabled: false }, host: on })).toEqual(all);
+    // A room gets them too: the host alone decides (no Team Cloud, no other person's thread, memory on, a key).
+    expect(await names({ ...ROOM, host: on })).toEqual(all);
+    expect(await names({ ...ROOM, bot: { ...CHAT.bot, memoryEnabled: false }, host: on })).toEqual(all);
+    expect(await names({ ...ROOM, host: HOST })).toEqual([]);
+    expect(await names(CHAT)).toEqual([]);
   });
 
   it("leaves out the tool groups the bot's person turned off, on every kind of turn, and only for that bot", async () => {

@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { deliverLiveCodexProgress, deliverSseFrame, openSseHeartbeat, SSE_MAX_BUFFERED_BYTES, subscribeHeartbeat, type SseFanoutClient } from "./sse-fanout.ts";
+import { LONG_TEXT, slowStream } from "./testing/slow-stream.ts";
 
 type TestClient = SseFanoutClient & { drains: (() => void)[] };
 
@@ -41,8 +42,8 @@ describe("deliverSseFrame", () => {
   it("drops a replaceable screen frame once backpressured, but never drops a durable event", () => {
     const written: string[] = [];
     const client = fakeClient({
-      write: (chunk: string) => {
-        written.push(chunk);
+      write: (chunk: Uint8Array) => {
+        written.push(String(chunk));
         return false;
       },
     });
@@ -74,6 +75,22 @@ describe("deliverSseFrame", () => {
     expect(deliverSseFrame(client, "screen", "screen-3")).toBe("sent");
   });
 
+  it("resumes screen frames once a slow reader has taken long text outside ASCII", async () => {
+    const stream = await slowStream();
+    try {
+      stream.res.writeHead(200, { "content-type": "text/event-stream" });
+      const client: SseFanoutClient = { res: stream.res, backpressured: false, close: () => {}, abort: vi.fn() };
+      await stream.fill(() => deliverSseFrame(client, "message", `data: ${LONG_TEXT}\n\n`));
+      expect(deliverSseFrame(client, "screen", "data: too soon\n\n")).toBe("dropped");
+      await stream.read();
+      await vi.waitFor(() => expect(deliverSseFrame(client, "screen", "data: screen\n\n")).toBe("sent"), 5_000);
+      await vi.waitFor(() => expect(stream.text()).toContain("data: screen\n\n"), 5_000);
+      expect(client.abort).not.toHaveBeenCalled();
+    } finally {
+      await stream.close();
+    }
+  }, 15_000);
+
   it("queues one drain listener per backpressure episode, not per frame", () => {
     const client = fakeClient({ write: () => false });
 
@@ -96,16 +113,22 @@ describe("deliverSseFrame", () => {
   });
 });
 
-it("delivers ephemeral Codex progress to local admin windows", () => {
+it("delivers ephemeral Codex progress only to the caller's own admin app window, local or a signed-in remote browser", () => {
   const window = (overrides: Partial<{ admin: boolean; appWindow: boolean; sessionId: string; pushKey: string }> = {}) => ({
     send: vi.fn(() => true), admin: true, appWindow: true, ...overrides,
   });
-  const local = window();
-  const other = [window({ admin: false }), window({ appWindow: false }), window({ sessionId: "remote" }), window({ pushKey: "companion:phone" })];
   const frame = { kind: "live.codex.progress", callId: "call", text: "Checking the result" } as const;
-  deliverLiveCodexProgress([local, ...other], frame);
+  const local = window();
+  const localOthers = [window({ admin: false }), window({ appWindow: false }), window({ sessionId: "remote" }), window({ pushKey: "companion:phone" })];
+  deliverLiveCodexProgress([local, ...localOthers], frame);
   expect(local.send).toHaveBeenCalledWith("live.codex.progress", JSON.stringify(frame));
-  for (const client of other) expect(client.send).not.toHaveBeenCalled();
+  for (const client of localOthers) expect(client.send).not.toHaveBeenCalled();
+
+  const remote = window({ sessionId: "remote" });
+  const remoteOthers = [window(), window({ sessionId: "another-admin" }), window({ sessionId: "remote", admin: false }), window({ sessionId: "remote", pushKey: "session:remote" })];
+  deliverLiveCodexProgress([remote, ...remoteOthers], frame, "remote");
+  expect(remote.send).toHaveBeenCalledWith("live.codex.progress", JSON.stringify(frame));
+  for (const client of remoteOthers) expect(client.send).not.toHaveBeenCalled();
 });
 
 describe("openSseHeartbeat", () => {

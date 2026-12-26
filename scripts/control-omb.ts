@@ -192,12 +192,20 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   for (const key of ["OMB_TAILNET_NAME", "OMB_TAILNET_ADDRESSES", "OMB_TEST_TAILNET_STAND_IN"]) if (parentEnv[key]) childEnv[key] = parentEnv[key];
   // The limits of a turn nobody is watching (server/host/unattended-turns.ts), brought within a test's reach.
   for (const key of ["OMB_UNATTENDED_TURN_MAX_MS", "OMB_UNATTENDED_TURN_MAX_REQUESTS", "OMB_UNATTENDED_TURN_MAX_DENIALS", "OMB_LOOP_GUARD_UNATTENDED_STOP_AT"]) if (parentEnv[key]) childEnv[key] = parentEnv[key];
+  if (parentEnv.OMB_GOAL_WAIT_MAX_MS) childEnv.OMB_GOAL_WAIT_MAX_MS = parentEnv.OMB_GOAL_WAIT_MAX_MS;
+  // Hindsight at a stand-in on this machine (server/hindsight/hindsight.ts accepts only https or loopback http).
+  if (parentEnv.OMB_HINDSIGHT_LOCAL_URL) childEnv.OMB_HINDSIGHT_LOCAL_URL = parentEnv.OMB_HINDSIGHT_LOCAL_URL;
+  if (parentEnv.OMB_HINDSIGHT_API_URL) childEnv.OMB_HINDSIGHT_API_URL = parentEnv.OMB_HINDSIGHT_API_URL;
   // Warm summaries' minutes as seconds (server/warm-summary.ts), and the switch that turns them off.
   for (const key of ["OMB_WARM_SUMMARY_TIME_SCALE", "OMB_WARM_SUMMARY"]) if (parentEnv[key]) childEnv[key] = parentEnv[key];
   // A headless server's usage caps (server/usage-caps.ts).
   for (const key of ["OMB_USAGE_CAP_DAILY_USD", "OMB_USAGE_CAP_MONTHLY_USD", "OMB_USAGE_CAP_DAILY_TOKENS", "OMB_USAGE_CAP_MONTHLY_TOKENS", "OMB_USAGE_CAP_STOPS"]) if (parentEnv[key]) childEnv[key] = parentEnv[key];
+  // Engines started ahead whatever this machine's free memory (server/drivers/session-idle.ts).
+  if (parentEnv.OMB_ENGINE_PRESTART === "unmetered") childEnv.OMB_ENGINE_PRESTART = "unmetered";
   // The bots' sandbox required where it cannot start (server/bot-box/box.ts): a test sees a bot's turn refused, not run.
   if (parentEnv.OMB_BOT_BOX === "required") childEnv.OMB_BOT_BOX = "required";
+  // The extension whose browser link the server takes: a test stands in for it.
+  if (parentEnv.OMB_EXTENSION_IDS) childEnv.OMB_EXTENSION_IDS = parentEnv.OMB_EXTENSION_IDS;
   // Claude Code's tool search (server/drivers/claude-tool-search.ts): a test turns it off to see a bridged Claude turn.
   if (parentEnv.ENABLE_TOOL_SEARCH) childEnv.ENABLE_TOOL_SEARCH = parentEnv.ENABLE_TOOL_SEARCH;
   // A loopback fake only: the key never reaches a real provider.
@@ -219,6 +227,11 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   if (/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(brokerUrl)) {
     childEnv.OMB_COMPOSIO_BROKER_URL = brokerUrl;
     if (parentEnv.OMB_COMPOSIO_BROKER_TOKEN) childEnv.OMB_COMPOSIO_BROKER_TOKEN = parentEnv.OMB_COMPOSIO_BROKER_TOKEN;
+  }
+  // A loopback stand-in for Composio itself only, which a server with a key of its own asks directly.
+  for (const key of ["OMB_COMPOSIO_API", "OMB_COMPOSIO_TOOLKITS_API"]) {
+    const api = parentEnv[key]?.trim() ?? "";
+    if (/^http:\/\/127\.0\.0\.1:\d{1,5}(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/.test(api)) childEnv[key] = api;
   }
   // Research against loopback stubs only (server/x-research.e2e.test.ts): the relay token crosses only with its stub,
   // and a treg stand-in replaces treg.to, so no test reaches a real relay or treg.
@@ -252,6 +265,8 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   if (parentEnv.OMB_TEST_APPROVAL_CLOCK === "1") childEnv.OMB_TEST_APPROVAL_CLOCK = "1";
   // The stall watchdog fires on a marker file, not after 20 minutes of silence.
   if (parentEnv.OMB_TEST_STALL_CLOCK === "1") childEnv.OMB_TEST_STALL_CLOCK = "1";
+  // How long a stalled turn then keeps its conversation, in ms, not 6 s.
+  if (/^\d{1,6}$/.test(parentEnv.OMB_TEST_STALL_RELEASE_MS ?? "")) childEnv.OMB_TEST_STALL_RELEASE_MS = parentEnv.OMB_TEST_STALL_RELEASE_MS;
   // Date.now() jumps when a marker file says so, as it does when a suspended machine wakes; timers don't.
   if (parentEnv.OMB_TEST_RESUME_CLOCK === "1") childEnv.OMB_TEST_RESUME_CLOCK = "1";
   if (parentEnv.OMB_TEST_KEEPWARM_CLOCK === "1") childEnv.OMB_TEST_KEEPWARM_CLOCK = "1";
@@ -259,6 +274,7 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   if (parentEnv.OMB_TEST_CHECK_BACK_CLOCK === "1") childEnv.OMB_TEST_CHECK_BACK_CLOCK = "1";
   // The memory gate runs here too, on the memory a fixture file says this machine has.
   if (parentEnv.OMB_TEST_MEMORY_GATE === "1") childEnv.OMB_TEST_MEMORY_GATE = "1";
+  if (parentEnv.OMB_TEST_TELEGRAM === "1") childEnv.OMB_TEST_TELEGRAM = "1";
   // Gemini's, OpenAI's and OpenRouter's image and clip addresses answered in the fixture (server/testing/fake-media-hooks.mjs).
   if (parentEnv.OMB_TEST_FAKE_MEDIA === "1") childEnv.OMB_TEST_FAKE_MEDIA = "1";
   // A limit-reset automation starts a second after the reset, and a due routine is retried every 250 ms
@@ -267,6 +283,10 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   if (parentEnv.OMB_TEST_PLAN_USAGE_FILE) childEnv.OMB_TEST_PLAN_USAGE_FILE = parentEnv.OMB_TEST_PLAN_USAGE_FILE;
   // A routine's automatic second start waits a second, not 15 (server/testing/retry-clock-hooks.mjs).
   if (parentEnv.OMB_TEST_RETRY_CLOCK === "1") childEnv.OMB_TEST_RETRY_CLOCK = "1";
+  // How long an engine stays up after its turn, down to a second with the clock (server/testing/idle-clock-hooks.mjs), and
+  // whether engines start ahead of a message (server/drivers/session-idle.ts).
+  if (parentEnv.OMB_TEST_IDLE_CLOCK === "1") childEnv.OMB_TEST_IDLE_CLOCK = "1";
+  for (const key of ["OMB_SESSION_IDLE_MS", "OMB_ENGINE_PRESTART"]) if (parentEnv[key]) childEnv[key] = parentEnv[key];
   if (/^\d{1,6}$/.test(parentEnv.OMB_TEST_FAKE_MEDIA_DELAY_MS ?? "")) childEnv.OMB_TEST_FAKE_MEDIA_DELAY_MS = parentEnv.OMB_TEST_FAKE_MEDIA_DELAY_MS;
   // The first-reply rescue's delay in ms, so a check need not sit through 20 s of silence.
   if (/^\d{1,6}$/.test(parentEnv.OMB_FIRST_REPLY_NOTICE_MS ?? "")) childEnv.OMB_FIRST_REPLY_NOTICE_MS = parentEnv.OMB_FIRST_REPLY_NOTICE_MS;
@@ -297,16 +317,19 @@ export function verificationServerArgs(childEnv: NodeJS.ProcessEnv): string[] {
   const hook = (file: string) => ["--import", pathToFileURL(join(ROOT, "server", "testing", file)).href];
   return [
     "--experimental-strip-types",
+    ...hook("exit-with-parent.mjs"),
     ...(childEnv.OMB_TEST_FAIL_AUDIO_APPEND_ONCE === "1" ? hook("fail-audio-append-once.mjs") : []),
     ...(childEnv.OMB_TEST_DESKTOP_OWNER_TOKEN || childEnv.OMB_TEST_DESKTOP_CUA_CONNECTION ? hook("desktop-parent.mjs") : []),
     ...(childEnv.OMB_TEST_APPROVAL_CLOCK === "1" ? hook("approval-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_STALL_CLOCK === "1" ? hook("stall-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_LIMIT_CLOCK === "1" ? hook("limit-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_RETRY_CLOCK === "1" ? hook("retry-clock-hooks.mjs") : []),
+    ...(childEnv.OMB_TEST_IDLE_CLOCK === "1" ? hook("idle-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_RESUME_CLOCK === "1" ? hook("resume-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_KEEPWARM_CLOCK === "1" ? hook("keepwarm-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_CHECK_BACK_CLOCK === "1" ? hook("check-back-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_MEMORY_GATE === "1" ? hook("memory-gate-hooks.mjs") : []),
+    ...(childEnv.OMB_TEST_TELEGRAM === "1" ? hook("fake-telegram.mjs") : []),
     ...(childEnv.OMB_TEST_FAKE_MEDIA === "1" ? hook("fake-media-hooks.mjs") : []),
     join(ROOT, "server", "index.ts"),
   ];
@@ -457,8 +480,8 @@ export async function launchVerificationServer(
         const response = await fetch(`${url}/api/health`, {
           signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         });
-        const body = response.ok ? await response.json() as { app?: string } : null;
-        if (body?.app === "openmausbot") break;
+        const body = response.ok ? await response.json() as { app?: string; pid?: number } : null;
+        if (body?.app === "openmausbot" && body.pid === child.pid) break;
       } catch {
       }
       if (Date.now() >= deadline) throw new Error(`verification server did not become ready; see ${logPath}${logTail()}`);

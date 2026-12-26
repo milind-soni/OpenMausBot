@@ -1,5 +1,22 @@
 import { serverFetch } from "@/lib/relay-server";
-import type { LinkedSkillFolder, SkillScope, WorkspaceSkillItem, WorkspaceSkillsSnapshot } from "../../../shared/workspace-skills";
+import type {
+  LinkedSkillFolder,
+  PluginReview,
+  SkillCollisionPolicy,
+  SkillImportConflict,
+  SkillScope,
+  WorkspaceSkillItem,
+  WorkspaceSkillsSnapshot,
+} from "../../../shared/workspace-skills";
+
+export class SkillImportConflictError extends Error {
+  readonly conflicts: SkillImportConflict[];
+  constructor(message: string, conflicts: SkillImportConflict[]) {
+    super(message);
+    this.name = "SkillImportConflictError";
+    this.conflicts = conflicts;
+  }
+}
 
 async function parseJson<T>(res: Response, fallback: string): Promise<T> {
   const body = (await res.json().catch(() => ({}))) as T & { error?: string };
@@ -32,16 +49,22 @@ export async function createWorkspaceSkillApi(
   return body.skill;
 }
 
+export interface ImportSkillsInput {
+  source?: string;
+  text?: string;
+  filename?: string;
+  archiveBase64?: string;
+  files?: Array<{ path: string; base64: string; executable?: boolean }>;
+  scope?: Partial<SkillScope>;
+  onCollision?: SkillCollisionPolicy;
+  /** The digest of the plugin review the person accepted. */
+  pluginDigest?: string;
+}
+
+/** A plugin answers with `plugin`, its review, and adds nothing until the same files come back with its digest. */
 export async function importWorkspaceSkillsApi(
-  input: {
-    source?: string;
-    text?: string;
-    filename?: string;
-    archiveBase64?: string;
-    files?: Array<{ path: string; base64: string; executable?: boolean }>;
-    scope?: Partial<SkillScope>;
-  },
-): Promise<{ skills: WorkspaceSkillItem[]; errors: string[] }> {
+  input: ImportSkillsInput,
+): Promise<{ skills: WorkspaceSkillItem[]; errors: string[]; plugin?: PluginReview }> {
   const res = await serverFetch(
     "/api/workspace-skills/import",
     {
@@ -50,7 +73,36 @@ export async function importWorkspaceSkillsApi(
       body: JSON.stringify(input),
     },
   );
-  return parseJson<{ skills: WorkspaceSkillItem[]; errors: string[] }>(res, "Could not import skill.");
+  const body = (await res.json().catch(() => ({}))) as {
+    skills?: WorkspaceSkillItem[];
+    errors?: string[];
+    plugin?: PluginReview;
+    error?: string;
+    conflicts?: SkillImportConflict[];
+  };
+  if (res.status === 409 && Array.isArray(body.conflicts) && body.conflicts.length > 0) {
+    throw new SkillImportConflictError(body.error || "A skill with this name already exists.", body.conflicts);
+  }
+  if (!res.ok) throw new Error(body.error || "Could not import skill.");
+  return {
+    skills: body.skills ?? [],
+    errors: body.errors ?? [],
+    ...(body.plugin ? { plugin: body.plugin } : {}),
+  };
+}
+
+export async function togglePluginApi(name: string, botId: string, enabled: boolean): Promise<void> {
+  const res = await serverFetch(`/api/workspace-skills/plugins/${encodeURIComponent(name)}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ botId, enabled }),
+  });
+  await parseJson(res, "Could not update plugin.");
+}
+
+export async function deletePluginApi(name: string): Promise<void> {
+  const res = await serverFetch(`/api/workspace-skills/plugins/${encodeURIComponent(name)}`, { method: "DELETE" });
+  await parseJson(res, "Could not remove plugin.");
 }
 
 export async function copyExternalSkillApi(

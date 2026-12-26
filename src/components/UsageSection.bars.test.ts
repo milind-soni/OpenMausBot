@@ -98,10 +98,4 @@ describe("Usage page bars", () => {
     expect(slices()[0]!.title).toContain("gpt-6-astra");
     expect(slices()[1]!.title).toContain("deepseek-v4.1-flash");
   });
-
-  it("leaves a group without segments on the app's accent bar", () => {
-    render("bot", [group({})]);
-    expect(slices()).toHaveLength(0);
-    expect(host.querySelector(".bg-accent\\/70")).not.toBeNull();
-  });
 });

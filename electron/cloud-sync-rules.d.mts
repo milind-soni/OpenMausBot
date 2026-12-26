@@ -1,6 +1,9 @@
 export declare const RESERVE_BYTES: number;
 export declare const CHUNK_BYTES: number;
 export declare const MIN_CHUNK_BYTES: number;
+export declare const TOGETHER_FILES: number;
+export declare const TOGETHER_BYTES: number;
+export declare const TOGETHER_FILE_BYTES: number;
 export declare const QUIET_MS: number;
 export declare const TRASH_DAYS: number;
 export declare function skipped(name: string, directory: boolean): boolean;

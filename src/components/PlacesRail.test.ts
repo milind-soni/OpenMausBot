@@ -168,6 +168,20 @@ it("on the window's own rail the new place's shell covers the page at once and s
   await act(async () => { main.resolve(undefined); await main.promise; });
 });
 
+it("a place whose server installs a restored backup says so on its shell, its tile and its label; a second click waits for the same start", async () => {
+  await mount(createElement(PlacesRail, { chrome: true }));
+  Object.assign(window, { ogb: { workspaces, cloudAdd, rail: { expand: vi.fn(async () => {}) } } });
+  const main = openWaits();
+  await click(tile("a"));
+  await act(async () => { rail = { ...rail, places: rail.places.map((entry) => (entry.id === "a" ? { ...entry, restoring: true } : entry)) }; await refreshPlaces(); });
+  expect(host.querySelector("[data-rail-veil]")?.textContent).toContain("Restoring your backup…");
+  expect(tile("a")?.getAttribute("title")).toBe("Restoring your backup…");
+  await click(tile("a"));
+  expect(workspaces.open.mock.calls, "the click under way is the one that waits").toEqual([["a"]]);
+  await act(async () => { main.resolve(undefined); await main.promise; });
+  expect(placeLabel(place("local", "This computer", { kind: "computer", restoring: true }))).toBe("Restoring your backup…");
+});
+
 it("a rail drawn on a page draws no shell of its own: its page is the one going away", async () => {
   await mount(createElement(PlacesRail));
   const main = openWaits();
@@ -191,6 +205,15 @@ it("beside the rail, the switcher at the top of the sidebar steps aside on a wid
   expect(host.querySelector("[data-switcher-beside-rail]")?.className).toContain("md:hidden");
 });
 
+async function compose(input: HTMLInputElement, key: string) {
+  for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+    await act(async () => { input.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(false);
+    expect(input.isConnected).toBe(true);
+  }
+}
+
 it("past eight places, ⋯ opens every place, searchable; the place on screen stays among the circles", async () => {
   const many = Array.from({ length: 11 }, (_, n) => place(`p${n}`, `Client ${String.fromCharCode(65 + n)}`, n === 9 ? { active: true } : {}));
   rail = { places: many, add: { cloud: true, link: true, address: false } };
@@ -208,6 +231,9 @@ it("past eight places, ⋯ opens every place, searchable; the place on screen st
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   expect([...list.querySelectorAll("li")].map((row) => row.textContent)).toEqual(["CKClient K"]);
+  await compose(input, "Escape");
+  await compose(input, "Enter");
+  expect(workspaces.open).not.toHaveBeenCalled();
   await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
   expect(workspaces.open.mock.calls).toEqual([["p10"]]);
   expect(matchingPlaces(many, "zzz")).toEqual([]);
@@ -872,6 +898,8 @@ it("a workspace's menu: Rename (Enter saves, Escape leaves it), its colour, and 
   const field = menu.querySelector<HTMLInputElement>("[data-rail-rename-form] input")!;
   expect(field.value).toBe("Work");
   await type(field, "Office");
+  await compose(field, "Escape");
+  expect(field.value).toBe("Office");
   await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   expect(menu.querySelector("[data-rail-rename-form]"), "Escape leaves the name as it was").toBeNull();
   expect(host.querySelector("[data-rail-menu]"), "and the menu stays").toBeTruthy();

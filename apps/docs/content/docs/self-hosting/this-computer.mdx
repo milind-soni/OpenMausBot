@@ -1,0 +1,60 @@
+---
+title: Lend this computer
+description: Let bots on your server use the computer in front of you.
+---
+
+Some work needs an app or a file that is only on your own computer. Turn on one switch, and the bots on your server can use this computer while the MausBot app is open on it.
+
+## Turn it on
+
+You need the desktop app, [connected to your server](/docs/self-hosting/networking#connect-a-computer).
+
+<Steps>
+<Step>
+Open **Settings** → **This app** and find your server under **Your computers**.
+</Step>
+<Step>
+Turn on **Let studio-server’s bots use this computer**. It shows your own server’s name.
+</Step>
+<Step>
+On a Mac, choose **Open System Settings** the first time, and allow MausBot under **Accessibility** and **Screen Recording**. Windows and Linux need nothing more.
+</Step>
+</Steps>
+
+Then say what you want, and where:
+
+<Prompt to="any bot">On my PC, open the label printer’s app and print name labels for the 12 people in Saturday’s class.</Prompt>
+
+A bot uses your real screen and the apps you are signed in to, with the same control you have. What it sees goes to your server and to the AI it uses.
+
+## Choose what it can use
+
+The switch gives bots your screen and apps. Folders and commands stay off until you add them: press **Choose what it can use** next to the switch, then **Save access**.
+
+| Access | What bots can do |
+|---|---|
+| **Shared folders** | Read the folders you pick. With **Allow edits**, change files there too. |
+| **Unrestricted terminal** | Run commands as you. They can reach every file you can, not only the shared folders. |
+| **Computer control** | See your screen and use your apps. |
+
+**Activity on this computer**, at the end of the same panel, lists everything bots did or tried to do.
+
+## Pause or stop
+
+- For a break, choose **Pause** in the menu of the MausBot icon, in the menu bar on a Mac or the tray on Windows. It stops every server and the Cloud until you choose **Resume**.
+- To stop for good, turn the switch off.
+- Closing the app stops it until you open the app again.
+
+## When it works
+
+- The server is yours alone. If other people sign in to it, its bots can’t use your computer.
+- The app is connected to it with full access, not with a phone’s code.
+- You are signed in to this computer and its screen is unlocked.
+- You started the conversation yourself. Webhooks and other bots’ requests can’t use your computer. An automation you made can, if you turn on **May use my lent computer** in it.
+- This is a Mac with macOS 15 or newer, or a computer with an Intel or AMD processor and Windows or Linux. On Linux, bots can use the screen in an Xorg session, not in Wayland.
+
+## Move your bots to the server
+
+Bots that live on this computer stop when it does. To keep them running, press **Make studio-server my home** under the server in **Your computers**. This computer’s bots, chats, memory and automations move there. Tables your bots loaded in Data stay behind.
+
+From then on this computer works for the server without a switch, and **Pause** still stops it. To go back, remove the server from the list of places at the left edge. This computer’s own bots open again, as they were before the move.

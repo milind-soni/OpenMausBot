@@ -70,6 +70,8 @@ const SKILL_APPLIED_LINE = {
   delete: "approval.applied.skill.delete",
 } as const;
 
+/** What a new bot is given by the first sentence that says what it is for. */
+const JOB = ["title", "description", "soul"] as const;
 const PROFILE_FIELD_LABEL: Record<ProfileRequestField, LocaleKey> = {
   name: "approval.applied.field.name",
   title: "approval.applied.field.title",
@@ -204,7 +206,8 @@ export function appliedChange(card: OptionCardData, name: string): { line: strin
   if (profile) {
     const title = PROFILE_REQUEST_FIELDS.filter((field) => profile.changes[field] !== undefined)
       .map((field) => t(PROFILE_FIELD_LABEL[field])).join(", ");
-    const line = profile.targetBotId === profile.botId
+    const own = profile.targetBotId === profile.botId, firstJob = own && JOB.every((field) => profile.changes[field] && !profile.before[field]);
+    const line = firstJob ? t("approval.applied.firstJob", { name, title: profile.changes.title! }) : own
       ? t("approval.applied.profileOwn", { name, title })
       : t("approval.applied.profileOther", { name, target: `@${profile.targetName}`, title });
     return { line, canUndo: Boolean(profile.undo) };
@@ -296,10 +299,10 @@ function AppliedChangeLine({
       .finally(() => setUndoing(false));
   };
   return (
-    <div className="w-full max-w-[840px] text-[13px] text-ink-tertiary" data-applied-change={name}>
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 leading-5">
-        {undone ? <Undo2 size={13} className="shrink-0 self-center" /> : <Check size={13} className="shrink-0 self-center text-success/80" />}
-        <span className="min-w-0 break-words">
+    <div className="w-full max-w-[840px] text-[13px] text-ink-secondary" data-applied-change={name}>
+      <div className="flex items-center gap-x-2 leading-5">
+        {undone ? <Undo2 size={13} className="shrink-0 self-center" /> : <Check size={13} data-change-mark="" className="shrink-0 self-center text-success/80" />}
+        <span className="min-w-0 truncate" title={summary.line}>
           {summary.line}
           {shared && !undone && (
             <span> · {sharedNames.length ? t("approval.applied.sharedSkill", { names: sharedNames.join(", ") }) : t("approval.applied.sharedSkillNobody")}</span>
@@ -308,29 +311,29 @@ function AppliedChangeLine({
         </span>
         {!undone && canUndo && threadId && (
           <button
-            type="button"
+            type="button" data-change-action=""
             onClick={undo}
             disabled={undoing}
-            className={cn(TEXT_ACTION, "text-accent disabled:opacity-60")}
+            className={cn(TEXT_TAG, "disabled:opacity-60")}
           >
             {cancels ? t(undoing ? "approval.applied.cancelling" : "common.cancel") : t(undoing ? "approval.applied.undoing" : "approval.applied.undo")}
           </button>
         )}
         {canShare && (
           <button
-            type="button"
+            type="button" data-change-action=""
             onClick={share}
             disabled={sharing}
-            className="rounded-md px-1.5 py-0.5 font-medium text-accent hover:bg-inset disabled:opacity-60"
+            className={cn(TEXT_TAG, "disabled:opacity-60")}
           >
             {sharing ? t("approval.applied.sharingSkill") : t("approval.applied.shareSkill")}
           </button>
         )}
         <button
-          type="button"
+          type="button" data-change-action=""
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
-          className={cn(TEXT_ACTION, "text-ink-tertiary hover:text-ink-secondary")}
+          className={TEXT_TAG}
         >
           {open ? t("approval.applied.hideDetails") : t("approval.applied.details")}
         </button>
@@ -357,6 +360,9 @@ function AppliedChangeLine({
 
 export const APPROVAL_CODE_CHIP =
   "inline-flex min-w-0 max-w-full items-baseline rounded-full bg-inset px-2 pb-px pt-[3px] font-mono text-[13px] leading-5 text-ink";
+
+const TEXT_TAG =
+  "inline-flex h-6 shrink-0 items-center rounded-full px-2 text-[12px] text-ink-secondary ring-[0.5px] ring-edge hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
 
 const TEXT_ACTION =
   "inline-flex h-6 items-center rounded-full px-2 hover:bg-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";

@@ -56,6 +56,6 @@ export async function waitUntil<T>(
     const value = await readWithDeadline(read, what, deadline);
     if (accept(value)) return value;
     if (Date.now() > deadline) throw new Error(what + " (waited " + timeoutMs + "ms); last value: " + JSON.stringify(value));
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }

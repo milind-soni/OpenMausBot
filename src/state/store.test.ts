@@ -1060,6 +1060,8 @@ describe("notification routing", () => {
       groups,
       forkPanel: null,
     })).toBeNull();
+    const covered = { activeView: "chat" as const, selectedId: "room-1", bots, groups, skillsFinder: {}, forkPanel: { kind: "group", ownerId: "room-1", threadId: "fork-thread" } as AppState["forkPanel"] };
+    expect([visibleNotificationThread(covered), visibleNotificationThread(covered, "fork-thread")], "both are behind the Skills window").toEqual([null, null]);
   });
 });
 
@@ -2364,6 +2366,18 @@ describe("thread ordering stamps", () => {
     expect(state.bots[0].tasks?.[0]?.lastThreadOrderAt).toBe(expected);
   });
 
+  it.each(["bot", "group"] as const)("leaves an empty %s thread as it was when its first send fails", owner => {
+    const task = { threadId: "first", createdAt: 1, updatedAt: 1 };
+    const bot = { id: "b", threadId: "first", messages: [], tasks: [task] } as never as Bot;
+    const group = { id: "g", threadId: "first", createdAt: 1, messages: [], tasks: [task] } as never as Group;
+    let state = { ...initialState, bots: owner === "bot" ? [bot] : [], groups: owner === "group" ? [group] : [] };
+    state = reducer(state, owner === "bot"
+      ? { type: "send", botId: "b", text: "Pending", sendId: "send" }
+      : { type: "sendGroup", groupId: "g", text: "Pending", sendId: "send" });
+    state = reducer(state, { type: "optimisticMessageRemoved", threadId: "first", sendId: "send" });
+    expect((owner === "bot" ? state.bots[0] : state.groups[0]).tasks?.[0]).toEqual(task);
+  });
+
   it("restores a channel stamp when rollback history is incomplete", () => {
     const group = { id: "g", threadId: "room", createdAt: 1, messages: [], hasMore: true,
       tasks: [{ threadId: "room", createdAt: 1, lastThreadOrderAt: 25 }] } as never as Group;
@@ -2841,6 +2855,23 @@ describe("conversation model variant discoveries", () => {
     expect(state.modelVariantSessions.second).toBeUndefined();
   });
 
+  it("keeps discoveries for an engine that is not local, and prunes them once a local copy lacks variants", () => {
+    const placedSelection = { instanceId: "placed-engine", model: "placed/model", variant: "minimal" };
+    const placedOwner: Bot = { ...owner, modelSelection: placedSelection,
+      tasks: owner.tasks!.map((task) => ({ ...task, modelSelection: placedSelection })) };
+    const placedBase = { ...base(), providerInstanceId: "placed-engine" };
+    let state: AppState = { ...start(), instancesLoaded: true, bots: [placedOwner] };
+    state = run(state, { ...placedBase, type: "turn.started" });
+    state = run(state, { ...placedBase, type: "session.model-variants", model: placedSelection.model,
+      variants: { options: [{ id: "minimal", label: "Minimal" }], currentValue: "minimal" } });
+    expect(state.modelVariantSessions.first.variants?.currentValue).toBe("minimal");
+    const localInstances = start().instances;
+    state = reducer(state, { type: "instances", instances: localInstances });
+    expect(state.modelVariantSessions.first.variants?.currentValue).toBe("minimal");
+    state = reducer(state, { type: "instances", instances: [{ ...localInstances[0], instanceId: "placed-engine", capabilities: { modelVariants: false } }] });
+    expect(state.modelVariantSessions.first).toBeUndefined();
+  });
+
   it("clears runtime capabilities on reload while preserving the saved variant", () => {
     let state = run(start(), { ...base(), type: "turn.started" });
     state = run(state, discovery());
@@ -2930,6 +2961,15 @@ describe("restoring the open conversation", () => {
 
   it("hydrate falls back to the first bot when the resumed bot is hidden", () => {
     expect(hydrating(initialState, "bot-9", [first, bot("bot-9", { hidden: true })], []).selectedId).toBe("bot-1");
+  });
+
+  it("hydrate falls back to the person's own MausBot where the server names it, and so does deleting what is open", () => {
+    const home = (state: AppState, id: string) => reducer(state, { type: "hydrate", bots: [first, second], groups: [room], computerControl: {}, home: id });
+    const started = home(initialState, "bot-2");
+    expect(started.selectedId).toBe("bot-2");
+    expect(home(initialState, "gone").selectedId).toBe("bot-1");
+    expect(reducer({ ...started, selectedId: "room-1" }, { type: "groupDeleted", groupId: "room-1" }).selectedId).toBe("bot-2");
+    expect(reducer({ ...started, selectedId: "bot-1" }, { type: "deleteBot", botId: "bot-1" }).selectedId).toBe("bot-2");
   });
 
   it("hydrate without a resume id behaves as today", () => {
@@ -3098,9 +3138,25 @@ describe("restoring the open conversation", () => {
         "/api/bots/bot-1/queue/q-image/steer": { ok: true, queued: true, threadId: "bot-1-thread", blockedBy: "images" },
         "/api/groups/room-1/queue/q-room/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "images" },
         "/api/groups/room-1/queue/q-room-plain/steer": { ok: true, queued: true, threadId: "room-thread" },
+        "/api/groups/room-1/queue/q-room-addressee/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "addressee" },
+        "/api/groups/room-1/queue/q-room-engine/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "engine" },
+        "/api/groups/room-1/queue/q-room-ahead/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "ahead" },
+        "/api/groups/room-1/queue/q-room-pending/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "pending" },
+        "/api/groups/room-1/queue/q-room-interrupted/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "interrupted" },
+        "/api/groups/room-1/queue/q-room-pointed/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "pointed" },
+        "/api/groups/room-1/queue/q-room-unconfirmed/steer": {
+          ok: true, steered: false, unconfirmed: true, threadId: "room-thread",
+          messages: [{ id: "m-unconfirmed", role: "user", kind: "text", text: "unconfirmed line", at: 1, steered: true }],
+          queueIds: ["q-room-unconfirmed"],
+        },
         "/api/bots/bot-1/queue/q-plain/steer": { ok: true, queued: true, threadId: "bot-1-thread" },
       };
-      vi.stubGlobal("fetch", (path: string) => Promise.resolve(new Response(JSON.stringify(answers[path.replace(/\?since=[^&]*$/, "")] ?? {}))));
+      const bodies: Array<{ path: string; body: unknown }> = [];
+      vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+        const clean = path.replace(/\?since=[^&]*$/, "");
+        if (typeof init?.body === "string" && clean.endsWith("/steer")) bodies.push({ path: clean, body: JSON.parse(init.body) });
+        return Promise.resolve(new Response(JSON.stringify(answers[clean] ?? {})));
+      });
 
       const settled = vi.fn();
       flushSync(() => dispatch({ type: "steerQueued", botId: "bot-1", queueId: "q-plain", onSettled: settled }));
@@ -3125,6 +3181,35 @@ describe("restoring the open conversation", () => {
       await settle();
       expect(settled).toHaveBeenCalledTimes(4);
       expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("Nothing was stopped"), threadId: "room-thread" });
+
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-addressee", force: true, onSettled: settled }));
+      await settle();
+      expect(bodies.at(-1)).toEqual({ path: "/api/groups/room-1/queue/q-room-addressee/steer", body: { force: true } });
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("for another bot"), threadId: "room-thread" });
+
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-engine", onSettled: settled }));
+      await settle();
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("cannot take a message mid-turn"), threadId: "room-thread" });
+
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-ahead", onSettled: settled }));
+      await settle();
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("ahead of this one"), threadId: "room-thread" });
+
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-pending", onSettled: settled }));
+      await settle();
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("already in progress"), threadId: "room-thread" });
+
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-interrupted", onSettled: settled }));
+      await settle();
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("Review the result"), threadId: "room-thread" });
+
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-pointed", onSettled: settled }));
+      await settle();
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("points to a page"), threadId: "room-thread" });
+
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-unconfirmed", onSettled: settled }));
+      await settle();
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("could not be confirmed"), threadId: "room-thread" });
     });
 
     it("a room send with the steer follow-up hands its fresh queue head to the running turn", async () => {
@@ -3132,13 +3217,15 @@ describe("restoring the open conversation", () => {
       stream.send(hello());
       await settle();
       const steered: string[] = [];
-      vi.stubGlobal("fetch", (path: string) => {
+      const steerBodies: unknown[] = [];
+      vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
         const clean = path.replace(/\?since=[^&]*$/, "");
         if (clean === "/api/groups/room-1/messages") {
           return Promise.resolve(new Response(JSON.stringify({ ok: true, queued: true, threadId: "room-thread", queueId: "q-fresh" })));
         }
         if (clean === "/api/groups/room-1/queue/q-fresh/steer") {
           steered.push(clean);
+          steerBodies.push(JSON.parse(String(init?.body)));
           return Promise.resolve(new Response(JSON.stringify({ ok: true, steered: true, threadId: "room-thread", messages: [], queueIds: ["q-fresh"] })));
         }
         return Promise.resolve(new Response(JSON.stringify({})));
@@ -3147,6 +3234,7 @@ describe("restoring the open conversation", () => {
       flushSync(() => dispatch({ type: "sendGroup", groupId: "room-1", text: "join in", sendId: "s-steer", followUp: "steer" }));
       await settle();
       expect(steered).toEqual(["/api/groups/room-1/queue/q-fresh/steer"]);
+      expect(steerBodies).toEqual([{ threadId: "room-thread" }]);
 
       steered.length = 0;
       flushSync(() => dispatch({ type: "sendGroup", groupId: "room-1", text: "just queue it", sendId: "s-queue", followUp: "queue" }));
@@ -3154,10 +3242,36 @@ describe("restoring the open conversation", () => {
       expect(steered).toEqual([]);
     });
 
-    it("a room's Enter steer says nothing when it cannot steer, and never reaches past a message queued ahead", async () => {
+    it("a room Enter steer that waits for another addressee says why instead of vanishing", async () => {
       const { stream } = await boot();
       stream.send(hello());
       await settle();
+      flushSync(() => dispatch({ type: "select", id: "room-1" }));
+      const steerBodies: unknown[] = [];
+      vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+        const clean = path.replace(/\?since=[^&]*$/, "");
+        if (clean === "/api/groups/room-1/messages") {
+          return Promise.resolve(new Response(JSON.stringify({ ok: true, queued: true, threadId: "room-thread", queueId: "q-addressee" })));
+        }
+        if (clean === "/api/groups/room-1/queue/q-addressee/steer") {
+          steerBodies.push(JSON.parse(String(init?.body)));
+          return Promise.resolve(new Response(JSON.stringify({ ok: true, queued: true, threadId: "room-thread", blockedBy: "addressee" })));
+        }
+        return Promise.resolve(new Response(JSON.stringify({})));
+      });
+
+      flushSync(() => dispatch({ type: "sendGroup", groupId: "room-1", text: "leave the job running", sendId: "s-addressee", followUp: "steer" }));
+      await settle();
+      expect(steerBodies).toEqual([{ threadId: "room-thread" }]);
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("for another bot"), threadId: "room-thread" });
+      expect(seen.pendingQueued["room-thread"]?.map((entry) => entry.queueId)).toEqual(["q-addressee"]);
+    });
+
+    it("a room's Enter steer says why it could not steer, and never reaches past a message queued ahead", async () => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      flushSync(() => dispatch({ type: "select", id: "room-1" }));
       const steered: string[] = [];
       let queueId = "q-refused";
       vi.stubGlobal("fetch", (path: string) => {
@@ -3169,23 +3283,26 @@ describe("restoring the open conversation", () => {
         if (clean === "/api/groups/room-1/queue/q-refused/steer") {
           return Promise.resolve(new Response(JSON.stringify({ error: "only the first queued message can steer" }), { status: 409 }));
         }
+        if (clean === "/api/groups/room-1/queue/q-behind/steer") {
+          return Promise.resolve(new Response(JSON.stringify({ ok: true, queued: true, threadId: "room-thread", blockedBy: "ahead" })));
+        }
         return Promise.resolve(new Response(JSON.stringify({ ok: true, queued: true, threadId: "room-thread" })));
       });
 
       flushSync(() => dispatch({ type: "sendGroup", groupId: "room-1", text: "first", sendId: "s-1", followUp: "steer" }));
       await settle();
       expect(steered).toEqual(["/api/groups/room-1/queue/q-refused/steer"]);
-      expect(seen.error).toBeFalsy();
-      expect(seen.notice).toBeNull();
+      expect(seen.error).toContain("only the first queued message can steer");
 
+      flushSync(() => dispatch({ type: "error", message: null }));
       steered.length = 0;
       queueId = "q-behind";
       flushSync(() => dispatch({ type: "sendGroup", groupId: "room-1", text: "second", sendId: "s-2", followUp: "steer" }));
       await settle();
-      expect(steered, "q-refused is still queued ahead of it").toEqual([]);
+      expect(steered, "the server decides that q-behind waits behind q-refused").toEqual(["/api/groups/room-1/queue/q-behind/steer"]);
       expect(seen.pendingQueued["room-thread"]?.map((entry) => entry.queueId)).toEqual(["q-refused", "q-behind"]);
       expect(seen.error).toBeFalsy();
-      expect(seen.notice).toBeNull();
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("ahead of this one"), threadId: "room-thread" });
     });
 
     it("a Steer send that stays queued because of pictures says why", async () => {
@@ -3289,6 +3406,58 @@ describe("restoring the open conversation", () => {
       await settle();
       expect(settled).toHaveBeenCalledOnce();
       expect(seen.notice).toEqual(current);
+    });
+
+    it("acknowledges a room steer whose line already joined a turn", async () => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      flushSync(() => dispatch({ type: "select", id: "room-1" }));
+      vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ ok: true, threadId: "room-thread" }))));
+      const settled = vi.fn();
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-drained", onSettled: settled }));
+      await settle();
+      expect(settled).toHaveBeenCalledOnce();
+      expect(seen.notice).toMatchObject({ kind: "note", threadId: "room-thread", text: expect.stringContaining("already joined a turn") });
+      flushSync(() => dispatch({ type: "notice", notice: null }));
+      vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ ok: true, started: true, threadId: "room-thread" }))));
+      const restarted = vi.fn();
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-started", onSettled: restarted }));
+      await settle();
+      expect(restarted).toHaveBeenCalledOnce();
+      expect(seen.notice).toBeNull();
+    });
+
+    it("shows notices for the side-panel thread and clears them when that panel leaves", async () => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      flushSync(() => dispatch({ type: "select", id: "room-1" }));
+      vi.stubGlobal("fetch", (path: string) => Promise.resolve(new Response(JSON.stringify(
+        path.includes("/messages?") ? { messages: [], activeLeafId: null, hasMore: false } : {},
+      ))));
+      flushSync(() => dispatch({ type: "openForkPanel", kind: "group", ownerId: "room-1", threadId: "panel-thread" }));
+      await settle();
+      flushSync(() => dispatch({ type: "notice", notice: { kind: "note", botName: null, text: "panel note", threadId: "panel-thread" } }));
+      expect(seen.notice).toMatchObject({ text: "panel note", threadId: "panel-thread" });
+      flushSync(() => dispatch({ type: "openForkPanel", kind: "group", ownerId: "room-1", threadId: "other-panel-thread" }));
+      expect(seen.notice).toBeNull();
+      flushSync(() => dispatch({ type: "notice", notice: { kind: "note", botName: null, text: "other panel note", threadId: "other-panel-thread" } }));
+      expect(seen.notice?.threadId).toBe("other-panel-thread");
+      flushSync(() => dispatch({ type: "closeForkPanel" }));
+      expect(seen.notice).toBeNull();
+      flushSync(() => dispatch({ type: "notice", notice: { kind: "note", botName: null, text: "hidden panel note", threadId: "panel-thread" } }));
+      expect(seen.notice).toBeNull();
+      flushSync(() => dispatch({ type: "notice", notice: { kind: "note", botName: null, text: "main thread note", threadId: "room-thread" } }));
+      expect(seen.notice?.threadId).toBe("room-thread");
+      flushSync(() => dispatch({ type: "select", id: "unknown" }));
+      expect(seen.notice).toBeNull();
+      flushSync(() => dispatch({ type: "openForkPanel", kind: "group", ownerId: "room-1", threadId: "panel-thread" }));
+      await settle();
+      flushSync(() => dispatch({ type: "notice", notice: { kind: "note", botName: null, text: "panel note without main thread", threadId: "panel-thread" } }));
+      expect(seen.notice?.threadId).toBe("panel-thread");
+      flushSync(() => dispatch({ type: "closeForkPanel" }));
+      expect(seen.notice).toBeNull();
     });
 
     it("the provider restores the conversation remembered on this device", async () => {
@@ -3491,6 +3660,15 @@ describe("notifications feed", () => {
       bots: [{ id: "bot-1", threadId: "t-1", switchingTo: "t-2" }] as AppState["bots"] };
     expect(reducer(open, { type: "switchTask", botId: "bot-1", threadId: "t-2" }).notificationsOpen).toBe(true);
     expect(reducer(open, { type: "switchTask", botId: "bot-1", threadId: "t-3" }).notificationsOpen).toBe(false);
+  });
+
+  it("opening a new chat drops the bot's pending switch, so menus guarded by it come back", () => {
+    const switching = { ...initialState, selectedId: "bot-1", bots: [{ id: "bot-1", threadId: "t-1", switchingTo: "t-2" }, { id: "bot-2", threadId: "u-1", switchingTo: "u-2" }] as AppState["bots"] };
+    for (const action of [{ type: "newTask", botId: "bot-1" }, { type: "newTask", botId: "bot-1", cwd: "/work" }] as const) {
+      const next = reducer(switching, action);
+      expect(next.bots.find((bot) => bot.id === "bot-1")?.switchingTo).toBeUndefined();
+      expect(next.bots.find((bot) => bot.id === "bot-2")?.switchingTo).toBe("u-2");
+    }
   });
 
   it("re-selecting the open chat or its open thread leaves the tray as it is", () => {

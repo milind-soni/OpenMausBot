@@ -1,0 +1,56 @@
+---
+title: Android phone
+description: Let a bot tap through apps on a real Android phone.
+---
+
+Plug an Android phone into your computer and a bot can use it: open apps, tap, scroll, type, and send you pictures of the screen. That helps with things that exist only as an app, and with trying your own app on a real phone.
+
+<Prompt to="Scout" face="scout">On my phone, open the parking app and tell me what a whole Saturday costs near the Old Mill. Don’t pay for anything.</Prompt>
+
+## Connect the phone
+
+<Steps>
+<Step>
+Plug the phone in with a USB cable that carries data, and unlock it.
+</Step>
+<Step>
+On the phone, open Settings → About phone and tap **Build number** seven times. Then turn on **USB debugging** in Developer options.
+</Step>
+<Step>
+Accept **Allow USB debugging** on the phone.
+</Step>
+</Steps>
+
+There is nothing to install on the phone or the computer. Say “on my phone” in a message, and the bot uses it.
+
+To use the phone from your computer yourself, click the monitor icon in a chat and choose **Phone**. Click to tap, drag to scroll, and type.
+
+## What a bot won’t do
+
+- Unlock a phone that has a PIN, pattern or password.
+- Type passwords, payment details or ID numbers.
+- Send, post, buy, book or delete anything, or change a setting, unless you asked for exactly that.
+
+## Watch and take over
+
+<Tag>Early</Tag> With **Watch and take over the USB phone** on, you see the phone’s screen live while a bot works, and can step in. In [Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced), it’s in **Settings** → **You and your bots** → **Early features**.
+
+## Good to know
+
+- The bot must use Claude, ChatGPT or Pi, and run on the computer the phone is plugged into. Bots in MausBot Cloud can’t reach it.
+- One conversation uses the phone at a time.
+- From Android 12, the lock screen and protected pages look black to the bot. Do those steps on the phone.
+- A bot can type letters, digits, spaces and `_ . , @ -`. For accents, emoji or `+`, install [ADBKeyBoard](https://github.com/senzhk/ADBKeyBoard) on the phone and turn it on in the keyboard list.
+
+<Accordions>
+<Accordion title="Connect without a cable">
+
+This needs Android 11 or later, both devices on the same Wi-Fi, and Android’s own `adb` tool on your computer.
+
+1. On the phone, open Developer options, turn on Wireless debugging, and choose Pair device with pairing code.
+2. On your computer, run `adb pair HOST:PORT` with the address the phone shows, and type the code.
+3. Run `adb devices -l` and copy the name that ends in `._adb-tls-connect._tcp`.
+4. Quit MausBot. Set `PH_ANDROID_SERIAL` to that name in a terminal, and start MausBot from the same terminal.
+
+</Accordion>
+</Accordions>

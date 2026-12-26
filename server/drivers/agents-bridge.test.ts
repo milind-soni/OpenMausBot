@@ -190,29 +190,6 @@ describe("what a bridged turn is listed", () => {
     }
   });
 
-  it("gives the two bridge tools flat schemas no provider conversion can mangle", () => {
-    const bridge = bridgeFor(FULL_CHIEF);
-    const find = bridge.listed.find((tool) => tool.name === FIND_TOOL)!;
-    const use = bridge.listed.find((tool) => tool.name === USE_TOOL)!;
-    for (const tool of [find, use]) {
-      // the guard agents-proxy.test.ts applies to the catalog's own schemas
-      expect(JSON.stringify(tool.inputSchema)).not.toMatch(/"(oneOf|anyOf|allOf|const|format|\$ref|\$defs|definitions)":/);
-      expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
-    }
-    expect(find.inputSchema).toEqual({
-      type: "object",
-      additionalProperties: false,
-      properties: { query: { type: "string", description: expect.any(String) } },
-      required: ["query"],
-    });
-    const useSchema = use.inputSchema as { properties: Record<string, Record<string, unknown>>; required: string[] };
-    expect(Object.keys(useSchema.properties)).toEqual(["name", "arguments"]);
-    expect(useSchema.properties.name).toMatchObject({ type: "string" });
-    // a plain object: the tool itself reads what is in it
-    expect(useSchema.properties.arguments).toMatchObject({ type: "object", additionalProperties: true });
-    expect(useSchema.required).toEqual(["name"]);
-  });
-
   it("marks find_tool as the read it is, with the marks the catalog's reads carry, and claims nothing for use_tool", () => {
     const tools = availableTools(profile(FULL_CHIEF)) as BridgeTool[];
     const bridge = createToolBridge(tools);

@@ -64,7 +64,7 @@ async function listOrganizations(key: string): Promise<ComposioOrganization[]> {
   let cursor: string | undefined;
   for (let page = 0; page < ORGANISATION_PAGES; page += 1) {
     const params = cursor ? `?${new URLSearchParams({ cursor })}` : "";
-    const res = await fetch(`${apiBase()}/org/list${params}`, { headers: personalKeyHeaders(key), signal: AbortSignal.timeout(15_000) });
+    const res = await fetch(`${apiBase()}/org/list${params}`, { headers: personalKeyHeaders(key), redirect: "error", signal: AbortSignal.timeout(15_000) });
     const body = organizationsPageSchema.parse(await readJson(res, "organizations"));
     found.push(...body.organizations.map((org) => ({ id: org.id, name: org.name?.trim() || org.id })));
     const next = body.next_cursor || undefined;
@@ -81,7 +81,7 @@ async function listOrganizations(key: string): Promise<ComposioOrganization[]> {
  * https://docs.composio.dev/docs/consumer-agents#run-sessions-in-your-organizations-consumer-project */
 export async function resolvePersonalKey(key: string, orgId?: string): Promise<ResolvedPersonalKey | { choose: ComposioOrganization[] }> {
   const trimmed = key.trim();
-  const info = sessionInfoSchema.parse(await readJson(await fetch(`${apiBase()}/auth/session/info`, { headers: personalKeyHeaders(trimmed), signal: AbortSignal.timeout(15_000) }), "session"));
+  const info = sessionInfoSchema.parse(await readJson(await fetch(`${apiBase()}/auth/session/info`, { headers: personalKeyHeaders(trimmed), redirect: "error", signal: AbortSignal.timeout(15_000) }), "session"));
   const organizations = await listOrganizations(trimmed);
   if (!organizations.length) {
     throw keyError("This personal key's Composio account belongs to no organization yet. Open composio.dev once to make one, then paste the key again.", 400, "composio_no_organization");
@@ -90,7 +90,7 @@ export async function resolvePersonalKey(key: string, orgId?: string): Promise<R
   if (!wanted) return { choose: organizations };
   const chosen = organizations.find((org) => org.id === wanted);
   if (!chosen) throw keyError("That Composio organization is not one this personal key belongs to.", 400, "composio_unknown_organization");
-  const res = await fetch(`${apiBase()}/org/consumer/project/resolve`, { method: "POST", headers: personalKeyHeaders(trimmed, chosen.id), signal: AbortSignal.timeout(15_000) });
+  const res = await fetch(`${apiBase()}/org/consumer/project/resolve`, { method: "POST", headers: personalKeyHeaders(trimmed, chosen.id), redirect: "error", signal: AbortSignal.timeout(15_000) });
   const parsed = consumerProjectSchema.safeParse(await readJson(res, "For You project"));
   if (!parsed.success || !COMPOSIO_USER_ID.test(parsed.data.consumer_user_id)) {
     throw keyError("Composio did not say which Composio For You user holds your apps, so nothing was saved. Try again later.", 502, "composio_for_you_unresolved");

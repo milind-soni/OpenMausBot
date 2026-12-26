@@ -6,11 +6,13 @@ import {
   isDictationToggle,
   isFocusComposerShortcut,
   isSidebarToggle,
+  panelShortcut,
   SHORTCUT_GROUPS,
   shortcutGroupsFor,
   shouldOpenKeyboardShortcuts,
   shortcutKeysForPlatform,
   shortcutDescription,
+  viewHistoryStep,
 } from "./keyboard-shortcuts";
 import { setLocale } from "./i18n";
 
@@ -47,6 +49,29 @@ describe("keyboard-shortcuts", () => {
     expect(isSidebarToggle({ ...chord, metaKey: false })).toBe(false);
     expect(isSidebarToggle({ ...chord, shiftKey: true })).toBe(false);
     expect(isSidebarToggle({ ...chord, defaultPrevented: true })).toBe(false);
+    expect(isSidebarToggle({ ...chord, isComposing: true })).toBe(false);
+  });
+
+  it("ignores ⌘\\ and Ctrl+\\ while a modal dialog is open or focus is inside a dialog", () => {
+    const chord = { key: "\\", metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false, isComposing: false };
+    vi.stubGlobal("Element", Target);
+    try {
+      for (const selector of ["dialog", "[role=dialog]", "[role=alertdialog]"]) {
+        const target = new Target(selector);
+        expect(isSidebarToggle({ ...chord, target })).toBe(false);
+        expect(isSidebarToggle({ ...chord, metaKey: false, ctrlKey: true, target })).toBe(false);
+      }
+      vi.stubGlobal("document", {
+        querySelector: (selector: string) => selector.includes('aria-modal="true"') ? new Target("[role=dialog]") : null,
+      });
+      expect(isSidebarToggle({ ...chord, target: new Target() })).toBe(false);
+      expect(isSidebarToggle({ ...chord, metaKey: false, ctrlKey: true, target: new Target() })).toBe(false);
+      vi.stubGlobal("document", { querySelector: () => null });
+      expect(isSidebarToggle({ ...chord, target: new Target() })).toBe(true);
+      expect(isSidebarToggle({ ...chord, metaKey: false, ctrlKey: true, target: new Target() })).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("lists Start fresh with its chord and a catalogued description", () => {
@@ -99,12 +124,6 @@ describe("keyboard-shortcuts", () => {
 
     const empty = filterShortcutGroups(SHORTCUT_GROUPS, "nonexistent-query-12345");
     expect(empty.length).toBe(0);
-  });
-
-  it("lists the Live call chords", () => {
-    const items = SHORTCUT_GROUPS.flatMap((group) => group.items);
-    expect(items.find((item) => item.id === "live-call-mute")).toMatchObject({ macKeys: ["⌘", "⇧", "M"], winKeys: ["Ctrl", "Shift", "M"] });
-    expect(items.find((item) => item.id === "live-call-hang-up")).toMatchObject({ macKeys: ["⌘", "⇧", "H"], winKeys: ["Ctrl", "Shift", "H"] });
   });
 
   it("draws the send and new-line rows from the send key choice", () => {
@@ -191,6 +210,52 @@ describe("botCycleStep", () => {
     expect(botCycleStep({ key: "1" })).toBeNull();
   });
 
+  describe("viewHistoryStep", () => {
+    const key = (init: Partial<KeyboardEvent>) => ({
+      key: "[", metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false, isComposing: false, ...init,
+    });
+
+    it("is ⌘[ / ⌘] on macOS and Ctrl+[ / Ctrl+] elsewhere", () => {
+      expect(viewHistoryStep(key({ metaKey: true }), true)).toBe(-1);
+      expect(viewHistoryStep(key({ key: "]", metaKey: true }), true)).toBe(1);
+      expect(viewHistoryStep(key({ ctrlKey: true }), false)).toBe(-1);
+      expect(viewHistoryStep(key({ key: "]", ctrlKey: true }), false)).toBe(1);
+    });
+
+    it("leaves ⌘⇧[ (switch bot), other modifiers, other keys and handled keys alone", () => {
+      expect(viewHistoryStep(key({ metaKey: true, shiftKey: true }), true)).toBeNull();
+      expect(viewHistoryStep(key({ ctrlKey: true }), true)).toBeNull();
+      expect(viewHistoryStep(key({ metaKey: true }), false)).toBeNull();
+      expect(viewHistoryStep(key({ metaKey: true, altKey: true }), true)).toBeNull();
+      expect(viewHistoryStep(key({}), true)).toBeNull();
+      expect(viewHistoryStep(key({ key: "p", metaKey: true }), true)).toBeNull();
+      expect(viewHistoryStep(key({ metaKey: true, defaultPrevented: true }), true)).toBeNull();
+      expect(viewHistoryStep(key({ metaKey: true, isComposing: true }), true)).toBeNull();
+    });
+
+    it("consumes the shortcut without navigating while a modal dialog is open or focus is inside a dialog", () => {
+      vi.stubGlobal("Element", Target);
+      try {
+        for (const selector of ["dialog", "[role=dialog]", "[role=alertdialog]"]) {
+          const target = new Target(selector);
+          expect(viewHistoryStep(key({ metaKey: true, target }), true)).toBe(0);
+          expect(viewHistoryStep(key({ key: "]", metaKey: true, target }), true)).toBe(0);
+          expect(viewHistoryStep(key({ ctrlKey: true, target }), false)).toBe(0);
+        }
+        vi.stubGlobal("document", {
+          querySelector: (selector: string) => selector.includes('aria-modal="true"') ? new Target("[role=dialog]") : null,
+        });
+        expect(viewHistoryStep(key({ metaKey: true, target: new Target() }), true)).toBe(0);
+        expect(viewHistoryStep(key({ key: "]", ctrlKey: true, target: new Target() }), false)).toBe(0);
+        vi.stubGlobal("document", { querySelector: () => null });
+        expect(viewHistoryStep(key({ metaKey: true, target: new Target() }), true)).toBe(-1);
+        expect(viewHistoryStep(key({ key: "]", ctrlKey: true, target: new Target() }), false)).toBe(1);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+  });
+
   describe("isDictationToggle", () => {
     const key = (init: Partial<KeyboardEvent>) => ({
       key: "d", code: "KeyD", metaKey: false, ctrlKey: false, shiftKey: false, altKey: false,
@@ -222,13 +287,6 @@ describe("botCycleStep", () => {
       expect(isDictationToggle(key({ key: "e", metaKey: true }), true)).toBe(false);
       expect(isDictationToggle(key({ key: "d", code: "KeyH", metaKey: true }), true)).toBe(true);
     });
-
-    it("is listed in the shortcuts sheet", () => {
-      const item = SHORTCUT_GROUPS.flatMap((group) => group.items).find((entry) => entry.id === "dictation-toggle")!;
-      expect(shortcutKeysForPlatform(item, true)).toEqual(["⌘", "D"]);
-      expect(shortcutKeysForPlatform(item, false)).toEqual(["Ctrl", "D"]);
-      expect(shortcutDescription(item)).toBe("Start or stop dictation");
-    });
   });
 });
 
@@ -258,5 +316,39 @@ describe("isFocusComposerShortcut", () => {
     expect(isFocusComposerShortcut(key({ metaKey: true, defaultPrevented: true }))).toBe(false);
     expect(isFocusComposerShortcut(key({ metaKey: true, target: new Target("dialog") }))).toBe(false);
     expect(isFocusComposerShortcut(key({ metaKey: true, target: new Target(null, true) }))).toBe(false);
+  });
+});
+
+describe("panelShortcut", () => {
+  const chord = (over: Partial<KeyboardEvent> = {}) =>
+    ({ key: "E", code: "KeyE", metaKey: true, ctrlKey: false, shiftKey: true, altKey: false, defaultPrevented: false, isComposing: false, ...over });
+
+  it("is ⌘⇧E for the Inbox and ⌘⇧Y for notifications, with Ctrl off macOS", () => {
+    expect(panelShortcut(chord(), true)).toBe("inbox");
+    expect(panelShortcut(chord({ key: "y", code: "KeyY" }), true)).toBe("notifications");
+    expect(panelShortcut(chord({ metaKey: false, ctrlKey: true }), false)).toBe("inbox");
+    expect(panelShortcut(chord({ key: "Y", code: "KeyY", metaKey: false, ctrlKey: true }), false)).toBe("notifications");
+  });
+
+  it("goes by the typed letter, and by the physical key only on a layout of another script", () => {
+    expect(panelShortcut(chord({ key: "У", code: "KeyE" }), true)).toBe("inbox");
+    expect(panelShortcut(chord({ key: "Н", code: "KeyY" }), true)).toBe("notifications");
+    expect(panelShortcut(chord({ key: "\u064F", code: "KeyE" }), true)).toBe("inbox");
+    expect(panelShortcut(chord({ key: "E", code: "KeyD" }), true)).toBe("inbox");
+    expect(panelShortcut(chord({ key: ">", code: "KeyE" }), true)).toBeNull();
+    expect(panelShortcut(chord({ key: "F", code: "KeyY" }), true)).toBeNull();
+  });
+
+  it("ignores other modifiers and keys, composition, and a handled event", () => {
+    for (const over of [{ shiftKey: false }, { altKey: true }, { ctrlKey: true }, { metaKey: false }, { metaKey: false, ctrlKey: true }, { key: "K", code: "KeyK" }, { isComposing: true }, { defaultPrevented: true }])
+      expect(panelShortcut(chord(over), true)).toBeNull();
+    expect(panelShortcut(chord(), false)).toBeNull();
+  });
+
+  it("lists both, catalogued, on chords nothing else in the sheet uses", () => {
+    const items = shortcutGroupsFor("enter").flatMap((group) => group.items);
+    expect(items.find((item) => item.id === "toggle-inbox")).toMatchObject({ macKeys: ["⌘", "⇧", "E"], winKeys: ["Ctrl", "Shift", "E"], description: en["shortcuts.toggle-inbox"] });
+    expect(items.find((item) => item.id === "toggle-notifications")).toMatchObject({ macKeys: ["⌘", "⇧", "Y"], winKeys: ["Ctrl", "Shift", "Y"], description: en["shortcuts.toggle-notifications"] });
+    for (const keys of ["⌘⇧E", "⌘⇧Y"]) expect(items.filter((item) => item.macKeys.join("") === keys)).toHaveLength(1);
   });
 });

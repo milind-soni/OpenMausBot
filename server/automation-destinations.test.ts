@@ -4,17 +4,17 @@ import { createAutomationDestinations, type AutomationDestinationDeps } from "./
 import { CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
 import type { Routine } from "./routines.ts";
 
-function world(writer: string, cloud = true, earlier: ReturnType<AutomationDestinationDeps["runs"]> = []) {
-  const tasks = new Map([["person-chat", { threadId: "person-chat", title: "Person" }], ["hook-chat", { threadId: "hook-chat", title: "Hook · Results" }]]);
+function world(writer: string, cloud = true, earlier: ReturnType<AutomationDestinationDeps["runs"]> = [], choice?: string) {
+  const tasks = new Map<string, { threadId: string; title: string; archivedAt?: number }>([["person-chat", { threadId: "person-chat", title: "Person" }], ["hook-chat", { threadId: "hook-chat", title: "Hook · Results" }], ["main", { threadId: "main", title: "Main" }], ["fallback", { threadId: "fallback", title: "Fallback" }]]);
   const opened: Array<[string, string]> = [];
   let made = 0;
   const store = {
-    bot: () => ({ id: "bot" }),
+    bot: () => ({ id: "bot", mainThreadChoice: choice }),
     createTask: (_botId: string, title: string, ...rest: unknown[]) => { const task = { threadId: `made-${++made}`, title }; tasks.set(task.threadId, task); (rest[6] as ((made: { threadId: string }) => void) | undefined)?.(task); return task; },
     messagesFor: () => [],
     taskByThread: (_botId: string, threadId: string) => tasks.get(threadId),
   } as unknown as AutomationDestinationDeps["store"];
-  const destinations = createAutomationDestinations({ store, mainThread: () => "main", runs: () => earlier,
+  const destinations = createAutomationDestinations({ store, mainThread: () => (tasks.get("main")?.archivedAt === undefined ? "main" : "fallback"), runs: () => earlier,
     cloud: cloud ? { owner: "owner", opener: () => writer, reportFromOthers: () => false, opened: (threadId, person) => { opened.push([threadId, person]); } } : null });
   return { destinations, opened, tasks };
 }
@@ -42,6 +42,27 @@ describe("personal routine report destinations", () => {
     tasks.delete("person-chat");
     expect(destinations.routine(remembered, false)).toEqual({ threadId: "main", main: true });
     expect(destinations.routine(automatic, false)).toEqual({ threadId: "main", main: true });
+  });
+
+  it("follows a pinned main thread instead of the chat the routine last used", () => {
+    const remembered = { ...automatic, lastReportedThreadId: "person-chat" };
+    const { destinations } = world("owner", false, [{ routineId: "r", botId: "bot", report: { state: "posted", threadId: "person-chat", messageId: "message" } }], "main");
+    expect(destinations.routine(remembered, false)).toEqual({ threadId: "main", main: true });
+    expect(destinations.routine(automatic, false)).toEqual({ threadId: "main", main: true });
+  });
+  it("follows a pinned main thread even while it is closed, not archived", () => {
+    const remembered = { ...automatic, lastReportedThreadId: "person-chat" };
+    const { destinations, tasks } = world("owner", false, [{ routineId: "r", botId: "bot", report: { state: "posted", threadId: "person-chat", messageId: "message" } }], "main");
+    Object.assign(tasks.get("main")!, { closedBy: {} });
+    expect(destinations.routine(remembered, false)).toEqual({ threadId: "main", main: true });
+  });
+  it("keeps the previous destination once the pinned choice is archived and the resolver falls back elsewhere", () => {
+    const remembered = { ...automatic, lastReportedThreadId: "person-chat" };
+    const { destinations, tasks } = world("owner", false, [{ routineId: "r", botId: "bot", report: { state: "posted", threadId: "person-chat", messageId: "message" } }], "main");
+    Object.assign(tasks.get("main")!, { archivedAt: 5 });
+    expect(destinations.routine(remembered, false)).toEqual({ threadId: "person-chat", previous: true });
+    expect(destinations.routine(automatic, false), "known from the run history").toEqual({ threadId: "person-chat", previous: true });
+    expect(destinations.routine({ ...automatic, id: "never-ran" }, false)).toEqual({ threadId: "fallback", main: true });
   });
 });
 

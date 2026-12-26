@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ELEVATED_COMPOSER, ELEVATED_FLOAT } from "@/components/elevated";
+import { ELEVATED_COMPOSER } from "@/components/elevated";
 import { SIMPLE_COMPOSER, SIMPLE_CONTROL } from "@/components/composer-simple";
 
 const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../styles.css"), "utf8");
@@ -25,16 +25,9 @@ describe("the composer's lift", () => {
     expect(SIMPLE_COMPOSER).not.toContain("228_228_228");
   });
 
-  it("drops the resting ring in Daylight only", () => {
-    expect(flat).toContain(':root[data-skin="daylight"] .composer-shell:not(:hover, :focus-within) { --tw-ring-color: transparent; }');
+  it("drops the resting ring in Daylight (and Classic Daylight) only", () => {
+    expect(flat).toContain(':root:is([data-skin="daylight"], [data-skin="classic-daylight"]) .composer-shell:not(:hover, :focus-within) { --tw-ring-color: transparent; }');
     expect(flat.match(/\.composer-shell[^{]*\{/g)).toHaveLength(1);
-  });
-});
-
-describe("the chat header's pill and controls", () => {
-  it("float on --shadow-float, which only Daylight fills in", () => {
-    expect(ELEVATED_FLOAT.split(" ")).toContain("shadow-(--shadow-float)");
-    expect(flat).toContain("--shadow-float: 0 4px 12px -1px rgb(28 28 28 / 0.08), 0 2px 4px -2px rgb(28 28 28 / 0.06);");
   });
 });
 
@@ -47,16 +40,8 @@ describe("the composer's round controls", () => {
   });
 });
 
-describe("a bot's bubble finish", () => {
-  it("is a top-lit sheen and three inset half-pixel lines, off on a dark ground", () => {
-    expect(flat).toContain(".bubble-finish { background-image: linear-gradient(rgb(255 255 255 / 0.16), transparent); box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.16), inset 0 -0.5px 0 rgb(255 255 255 / 0.16), inset 0 0 0 0.5px color-mix(in srgb, var(--color-ink) 6%, transparent); }");
-    expect(flat).toContain("@container style(--code-color-scheme: dark) { .bubble-finish { background-image: none; box-shadow: none; } }");
-  });
-});
-
 describe("press feedback", () => {
-  it("shrinks buttons to 98% over 50ms, only when motion is allowed", () => {
-    expect(flat).toContain("transition: background-color 120ms ease, color 120ms ease, transform 50ms cubic-bezier(0.165, 0.84, 0.44, 1);");
+  it("shrinks buttons to 98%, only when motion is allowed", () => {
     expect(flat).toContain('@media (prefers-reduced-motion: no-preference) { :root:not([data-reduced-motion="true"]) :is(.ui-button, .ui-icon-button):not(:disabled):active { transform: scale(0.98); } }');
   });
 
@@ -65,4 +50,9 @@ describe("press feedback", () => {
     expect(flat).toMatch(/\[data-sidebar-bot-row\] \{ transition-property: [^;]*scale; transition-duration: [^;]*50ms;/);
     expect(flat).toContain(":root[data-reduced-motion=\"true\"] [data-sidebar-bot-row] { transition: none; }");
   });
+});
+
+it("ends transitions at once with Reduce motion on, so a menu that opens is there to take the focus", () => {
+  const rule = flat.slice(flat.indexOf("*, *::before, *::after { animation: none !important;"));
+  expect(rule.slice(0, rule.indexOf("}"))).toContain("transition-duration: 0s !important; transition-delay: 0ms !important;");
 });

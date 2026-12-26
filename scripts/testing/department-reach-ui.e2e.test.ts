@@ -59,7 +59,7 @@ async function openApp(token: string, session = "r0") {
     throw new Error(`${js} never held`, { cause });
   });
   const skin = async (name: string) => {
-    await evaluate(`import('/src/lib/skins.ts').then(({ applySkin }) => { applySkin(${JSON.stringify(name)}); return true; })`);
+    await evaluate(`document.documentElement.dataset.skin = ${JSON.stringify(name)}; true`);
     await new Promise((resolve) => setTimeout(resolve, 700));
   };
   return {
@@ -110,7 +110,7 @@ async function openApp(token: string, session = "r0") {
     olive = (await team.pair(OLIVE)).token!;
     firstReach = await reachNow();
     const onboarding = { completedAt: new Date().toISOString(), version: WELCOME_VERSION, hintsSeen: [...TOUR_STEPS.map((step) => step.id), ...SPOTLIGHTS, "cloud-welcome-done", "cloud-setup-hidden"] };
-    expect((await team.as(olive, "PATCH", "/api/config", { onboarding, language: "en" })).status).toBe(200);
+    expect((await team.as(olive, "PATCH", "/api/config", { onboarding, language: "en", features: { teamLayout: false } })).status).toBe(200);
     await team.as(olive, "PUT", "/api/me/welcome", { welcomed: true });
 
     // A department's Chief is one nobody owns, and every bot a member makes on a Team Cloud is that member's: the team's
@@ -182,7 +182,7 @@ async function openApp(token: string, session = "r0") {
     await app.until(DIALOG);
     const checked = () => app!.evaluate<string[]>(`${RADIOS}.filter((radio) => radio.getAttribute('aria-checked') === 'true').map((radio) => radio.dataset.departmentReach)`);
     expect(await app.evaluate<string[]>(`${RADIOS}.map((radio) => radio.dataset.departmentReach + ':' + radio.querySelector('.font-medium').textContent.trim())`))
-      .toEqual(["open:All bots", "chiefs:Only through Chiefs", "closed:Not at all"]);
+      .toEqual(["open:All bots", "chiefs:Only through Chiefs", "closed:Not at all", "coordinator:Chief coordinates"]);
     expect(await checked()).toEqual(["chiefs"]);
     expect(await app.evaluate<number>(`${DIALOG}.querySelectorAll('[role="switch"]').length`)).toBe(0);
     expect(await app.evaluate<string[]>(`[...${DIALOG}.querySelectorAll('button')].map((button) => button.textContent.trim())`)).not.toContain("Save");
@@ -196,7 +196,7 @@ async function openApp(token: string, session = "r0") {
       await app!.until(`!${DIALOG}.querySelector('[data-department-reach="${reach}"]').disabled`);
       await app!.evaluate(`${DIALOG}.querySelector('[data-department-reach="${reach}"]').click(); true`);
       await expect.poll(reachNow, { timeout: 20_000 }).toBe(reach);
-      const settled = ["open", "chiefs", "closed"].map((one) => one === reach ? `${one}*` : one).join(" ");
+      const settled = ["open", "chiefs", "closed", "coordinator"].map((one) => one === reach ? `${one}*` : one).join(" ");
       await expect.poll(shown, { timeout: 20_000, interval: 400 }).toBe(settled);
     };
     await pick("closed");
@@ -247,7 +247,7 @@ async function openApp(token: string, session = "r0") {
     await app.until(`${DIALOG}?.querySelector('[data-department-floor]')`);
     expect(await app.evaluate<string>(`${DIALOG}.querySelector('[data-department-floor]').textContent`)).toBe("Your admin portal turns off choices looser than Not at all.");
     expect(await app.evaluate<string[]>(`${RADIOS}.map((radio) => radio.dataset.departmentReach + (radio.getAttribute('aria-checked') === 'true' ? '*' : '') + (radio.disabled ? '(off)' : ''))`))
-      .toEqual(["open(off)", "chiefs(off)", "closed*"]);
+      .toEqual(["open(off)", "chiefs(off)", "closed*", "coordinator"]);
     await app.pictures("05-departments-dialog-floor");
   }, hostTimeout(240_000));
 });

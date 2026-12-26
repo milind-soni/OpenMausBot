@@ -1,0 +1,38 @@
+---
+title: Weekly numbers, charted
+description: Turn a spreadsheet into a chart and one clear next step.
+---
+
+Every Friday you open the same spreadsheet, scroll through it, and close it again. A bot can read it, draw it, and tell you what to do about it.
+
+<ChatDemo scene="numbers" />
+
+## Set it up
+
+<Steps>
+<Step>
+Drop the spreadsheet into the chat and send this. **Data analyst** in [Templates](/docs/bots/create#start-from-a-template) is made for it.
+
+<Prompt to="Sigma" face="sigma">How did workshop sign-ups go this week? Chart them by day, compare with last week, and tell me the one thing to do next.</Prompt>
+</Step>
+<Step>
+Like what you see? Make it weekly.
+
+<Prompt to="Sigma" face="sigma">Do this every Friday at 4.</Prompt>
+</Step>
+</Steps>
+
+<Shot name="example-numbers" alt="Sigma’s chart of sign-ups by day, with 46 people this week and what to do next" />
+
+## Make it yours
+
+<Prompts>
+<Prompt>Which weekday brings the most sign-ups over the whole year?</Prompt>
+<Prompt>Show me the rows behind Thursday’s number.</Prompt>
+<Prompt>Tell me on Wednesday if any class has fewer than six people.</Prompt>
+</Prompts>
+
+## Good to know
+
+- A weekly chart needs numbers that stay current: a Google Sheet ([connect it](/docs/connected-apps) first) or a file you keep updating in the bot’s folder.
+- If a number is missing, it tells you. It won’t fill the gap with a guess.

@@ -521,7 +521,7 @@ describe("phones through MausBot Relay on a server", () => {
   });
 
   it("ends a stream that stalls in its request headers or body", async () => {
-    const server = await startServer({ streamDeadlines: { headersMs: 300, requestMs: 600 } });
+    const server = await startServer({ streamDeadlines: { headersMs: 300, requestMs: 600, requestBytes: 1_024 } });
     await connected(server);
     const phone = await pairPhone(server);
     const ended = (stream: ReturnType<E2ESession<never>["openStream"]>) => new Promise<number>((resolve) => {

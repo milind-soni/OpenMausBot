@@ -6,6 +6,7 @@ import type { AppConfig } from "../config.ts";
 import { addHeldSecretScrubber } from "../redact.ts";
 import { VOICE_FIRST_BLOCK_MAX_CHARS } from "../tts/speech-text.ts";
 import { PASS } from "./table.ts";
+import * as openai from "../tts/openai.ts";
 import { createTtsRoutes, TRANSCRIBE_MAX_BYTES } from "./tts.ts";
 
 async function call(method: string, path: string, body: unknown = {}, cfg = {} as AppConfig, req = {} as never) {
@@ -50,6 +51,28 @@ describe("voice routes", () => {
     }
   });
 
+  it("speaks a line with held secrets masked, as prepare already does", async () => {
+    const remove = addHeldSecretScrubber((text) => text.replaceAll("correct-horse-battery", "••••••"));
+    const spoke = vi.spyOn(openai, "synthesize").mockResolvedValue({ mime: "audio/wav", bytes: Buffer.from("fake-wav") });
+    try {
+      const out: { status?: number; bytes?: Buffer } = {};
+      const res = {
+        writableEnded: false, on() {}, off() {},
+        writeHead(status: number) { out.status = status; },
+        end(bytes: Buffer) { out.bytes = bytes; res.writableEnded = true; },
+      };
+      await createTtsRoutes({ config: () => ({ openai: { key: "fixture-key" }, tts: { provider: "openai", voice: "marin" } } as AppConfig) })({
+        req: {} as never, res: res as never, url: new URL("http://x/api/tts/speak"), path: "/api/tts/speak", method: "POST",
+        auth: { kind: "loopback", scopes: ["admin", "client"] }, json: (() => {}) as never, readBody: (async () => ({ text: "Say correct-horse-battery out loud" })) as never,
+      });
+      expect(out.status).toBe(200);
+      expect(spoke).toHaveBeenCalledWith("Say •••••• out loud", "marin", "fixture-key", expect.anything());
+    } finally {
+      spoke.mockRestore();
+      remove();
+    }
+  });
+
   it("prepares configuration instructions without changing their literal names", async () => {
     const { answers } = await call("POST", "/api/tts/prepare", { text: "Set **API_KEY** and `API_URL` in my_config_file.json." });
     expect(answers[0]![0]).toBe(200);
@@ -73,7 +96,7 @@ describe("voice routes", () => {
 });
 
 describe("transcribe route", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
   const withKey = { tts: { fishKey: "fish-key" } } as AppConfig;
   const upload = (bytes: Buffer, type = "audio/wav") =>
     Object.assign(Readable.from([bytes]), { headers: { "content-type": type, "content-length": String(bytes.byteLength) } }) as never;
@@ -137,6 +160,35 @@ describe("transcribe route", () => {
     await call("POST", "/api/tts/transcribe", {}, { tts: { key: "el-own", hearWith: "elevenlabs", hearLanguage: "" } } as AppConfig, upload(Buffer.from("RIFF")));
     await call("POST", "/api/tts/transcribe", {}, { tts: { key: "el-own", hearLanguage: "es" } } as AppConfig, upload(Buffer.from("RIFF")));
     expect(languages).toEqual([null, null]);
+  });
+
+  it("asks Scribe to leave out filler words only when OMB_HEAR_NO_VERBATIM is 1", async () => {
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      sent.push((init.body as FormData).get("no_verbatim"));
+      return new Response(JSON.stringify({ text: "hi" }), { status: 200 });
+    }));
+    const cfg = { tts: { key: "el-own" } } as AppConfig;
+    vi.stubEnv("OMB_HEAR_NO_VERBATIM", undefined);
+    await call("POST", "/api/tts/transcribe", {}, cfg, upload(Buffer.from("RIFF")));
+    vi.stubEnv("OMB_HEAR_NO_VERBATIM", "0");
+    await call("POST", "/api/tts/transcribe", {}, cfg, upload(Buffer.from("RIFF")));
+    vi.stubEnv("OMB_HEAR_NO_VERBATIM", "1");
+    await call("POST", "/api/tts/transcribe", {}, cfg, upload(Buffer.from("RIFF")));
+    expect(sent).toEqual([null, null, "true"]);
+  });
+
+  it("sends Fish Audio nothing extra when OMB_HEAR_NO_VERBATIM is 1", async () => {
+    const fields: string[][] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      fields.push([...(init.body as FormData).keys()]);
+      return new Response(JSON.stringify({ text: "from fish" }), { status: 200 });
+    }));
+    await call("POST", "/api/tts/transcribe", {}, withKey, upload(Buffer.from("RIFF")));
+    vi.stubEnv("OMB_HEAR_NO_VERBATIM", "1");
+    await call("POST", "/api/tts/transcribe", {}, withKey, upload(Buffer.from("RIFF")));
+    expect(fields[1]).toEqual(fields[0]);
+    expect(fields[1]).not.toContain("no_verbatim");
   });
 
   it("keeps Fish Audio when ElevenLabs was picked but no own ElevenLabs key is saved", async () => {
@@ -350,5 +402,67 @@ describe("speaking a reply through a one-clip-at-a-time local server", () => {
     releaseHold();
     await Promise.all(hold);
   }
+  });
+});
+function wav(seconds: number, rate = 16_000, bits = 16): Buffer {
+  const data = Math.round(seconds * rate) * (bits / 8);
+  const out = Buffer.alloc(44 + data);
+  out.write("RIFF", 0);
+  out.writeUInt32LE(36 + data, 4);
+  out.write("WAVEfmt ", 8);
+  out.writeUInt32LE(16, 16);
+  out.writeUInt16LE(1, 20);
+  out.writeUInt16LE(1, 22);
+  out.writeUInt32LE(rate, 24);
+  out.writeUInt32LE(rate * (bits / 8), 28);
+  out.writeUInt16LE(bits / 8, 32);
+  out.writeUInt16LE(bits, 34);
+  out.write("data", 36);
+  out.writeUInt32LE(data, 40);
+  return out;
+}
+
+describe("phone voice memos", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const config = () => ({ tts: { fishKey: "test" } } as AppConfig);
+  const memo = async (data?: Buffer, provider = "fish", canTranscribeMemo = () => true, settings = config) => {
+    const answers: Array<[number, unknown]> = [];
+    const path = "/api/tts/voice-memo";
+    await createTtsRoutes({ config: settings, canTranscribeMemo })({
+      req: Object.assign(Readable.from(data ? [data] : []), { headers: { "content-type": "audio/wav" } }) as never,
+      res: { setHeader() {}, on() {}, off() {}, writableEnded: false } as never,
+      method: data ? "POST" : "GET", path, url: new URL(`http://x${path}?provider=${provider}`),
+      auth: { kind: "loopback", companionDevice: "device", scopes: ["admin", "client"] },
+      json: ((_res: unknown, status: number, value: unknown) => { answers.push([status, value]); }) as never,
+      readBody: (async () => ({})) as never,
+    });
+    return answers[0];
+  };
+
+  it("discloses only the selected provider and limit, then returns editable text", async () => {
+    const send = vi.fn(async () => new Response(JSON.stringify({ text: "hello" })));
+    vi.stubGlobal("fetch", send);
+    expect(await memo()).toEqual([200, { provider: "fish", maxBytes: TRANSCRIBE_MAX_BYTES }]);
+    expect(send).not.toHaveBeenCalled();
+    expect(await memo(wav(1))).toEqual([200, { text: "hello" }]);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses revoked, changed, malformed or oversized uploads before any provider call", async () => {
+    const send = vi.fn();
+    vi.stubGlobal("fetch", send);
+    expect((await memo(undefined, "", () => false))?.[0]).toBe(403);
+    expect((await memo(wav(1), ""))?.[0]).toBe(409);
+    let active = true;
+    expect((await memo(wav(1), "fish", () => { const was = active; active = false; return was; }))?.[0]).toBe(403);
+    let first = true;
+    expect((await memo(wav(1), "fish", () => true, () => {
+      if (!first) return { tts: { key: "other" } } as AppConfig;
+      first = false;
+      return config();
+    }))?.[0]).toBe(409);
+    expect((await memo(Buffer.from("invalid")))?.[0]).toBe(400);
+    expect((await memo(Buffer.alloc(TRANSCRIBE_MAX_BYTES + 1)))?.[0]).toBe(413);
+    expect(send).not.toHaveBeenCalled();
   });
 });

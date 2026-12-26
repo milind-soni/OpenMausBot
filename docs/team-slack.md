@@ -36,7 +36,7 @@ The request names an audience; the Cloud checks it against the conversation and 
 
 | `audience` | From | The conversation |
 |---|---|---|
-| `team` | a Slack channel thread | A conversation the member opens and shares with the team at once: audience `team`, on the Team side for everyone who sees the bot. Its turns read the bot's team notes and the team's connected apps only, never the member's private layer, About you, own connections or own secrets. |
+| `team` | a Slack channel thread | A conversation the member opens and shares with the team at once: audience `team`, readable by everyone who sees the bot. Its turns read the bot's team notes and the team's connected apps only, never the member's private layer, About you, own connections or own secrets. |
 | `member` | a Slack direct message | The member's private chat with that bot, `member:<person>`: theirs alone, as any conversation they open in the app. No other member and no admin reads it. |
 
 - A bot private to its owner, and a member's own MausBot, is refused for the `team` audience (`bot_private`): nobody
@@ -53,8 +53,10 @@ The request names an audience; the Cloud checks it against the conversation and 
 
 A conversation started from Slack is named for it, in the language of the person it is for: *"Slack #sales: What ships
 on Friday?"* for a channel whose name the Admin sent (`slack.channelName`, optional), *"Slack channel: …"* without one,
-*"Slack DM: …"* for a direct message. It is an ordinary title: its person can rename it. It is listed under Just me or
-Team by the same answer as every conversation.
+*"Slack DM: …"* for a direct message. It is an ordinary title: its person can rename it. In Advanced
+mode, or with the team layout off, it is listed under Just me or Team by the same answer as every conversation. The
+[team layout](team-cloud.md#the-team-layout) lists it in the menu behind the bot's name, a channel's marked as shared;
+older ones are under *Conversations* in the bot's settings.
 
 A channel's conversation is also recorded as from Slack where its sharing is (`conversation-shares.json`, `from:
 "slack"`). It is never the chat its bot opens to: the bot's shared chat stays the shared chat, however often Slack
@@ -80,6 +82,42 @@ ones on this page. What differs, because there is one person and no team:
   not move the chat the bot opens to.
 - **Nobody leaves.** Nothing is forgotten for a person; the record keeps its week, month and 2,000.
 
+## Microsoft Teams
+
+The Cloud accepts Microsoft Teams messages from the Admin on the same three routes.
+The Admin first calls `GET /api/slack/team/capabilities` in the member session. It requires `chatVersion: 2`
+and uses the returned bots for setup. Upgrade the Cloud before activating Teams. An older Cloud cannot accept v2 messages. It needs no Microsoft
+credentials. Only the Admin talks to Microsoft. The signed session determines who is asking.
+
+For example, a channel request to `POST /api/slack/team/messages` looks like this.
+
+```json
+{
+  "v": 2,
+  "platform": "msteams",
+  "id": "6f0c1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b",
+  "audience": "team",
+  "bot": { "id": "bot_1" },
+  "conversationId": null,
+  "text": "What ships on Friday?",
+  "msteams": { "scope": "channel", "teamName": "Sales", "channelName": "General" }
+}
+```
+
+- A channel uses `scope: "channel"` and `audience: "team"`. Only a Team Cloud accepts it. The title uses
+  both names when available, for example *Teams Sales / General: What ships on Friday?*. With either name
+  missing, the title starts with *Teams channel*. The Admin supplies “General” for an unnamed General channel.
+- A one-to-one chat uses `scope: "personal"` and `audience: "member"`. The title starts with *Teams chat*.
+  On a Team Cloud only the member can read it. On a personal Cloud it is an ordinary conversation of the owner.
+- Both names are optional and limited to 80 characters each. The Cloud rejects extra Teams fields, including
+  Microsoft tenant and user IDs. A malformed v2 message returns `400 invalid_message`.
+- v2 also accepts `platform: "slack"` with the original Slack metadata. Slack continues to send v1.
+  Stop and signed reports stay at v1 for both platforms. The message ledger keeps the same format.
+
+A Teams channel share carries `from: "slack"` and `app: "msteams"`. The first field marks conversations
+opened from a chat channel. Older Clouds ignore the extra field, so they still read every share and keep
+these conversations out of the bot’s main chat.
+
 ## The routes
 
 Each takes the member's session, as a bearer. `server/routes/team-slack.ts`; the wire shapes are in
@@ -103,7 +141,8 @@ Each takes the member's session, as a bearer. `server/routes/team-slack.ts`; the
 | `409 { code: "no_such_conversation" }` | `conversationId` names nothing this member may continue with this audience |
 | `409`, `423`, `429`, `5xx` with the app's own `code` | The send was refused for now, in the app's words (`no_ai`, `spend_cap`, …): the Admin tries again |
 | `422` with the app's own `code` | The send was refused for good (a team rule, a typed stop that is not theirs) |
-| `400 { code: "bad_request" }` | Not the contract's message |
+| `400 { code: "bad_request" }` | Invalid v1 message or unknown version |
+| `400 { code: "invalid_message" }` | Invalid v2 message |
 | `403 { code: "not_yours" }` | The id is one another member's message already has |
 | `404 { code: "not_a_member" }` | The session carries no member's claim |
 

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { skillCalls, skillCommandTurnText } from "../../shared/skill-command.ts";
 import { isSkillSwitchAction, type SkillRequestCardData, type SkillShareRecord } from "../../shared/skill-request.ts";
@@ -19,6 +19,7 @@ import { redactSecretsInText } from "../redact.ts";
 import { readSectionContext } from "../section-context.ts";
 import { LEARN_SOURCE_PREFIX } from "../skill-learn.ts";
 import { readDepartmentSkills } from "../department-skills.ts";
+import { assignmentsChanged, endChiefOverrides } from "../library-chief-choices.ts";
 import { libraryGrantFor, librarySkillFilePath, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, renameLibrarySkill, skillsLibraryEnabled, skillsLibraryRoot } from "../skill-library.ts";
 import { findWorkflowSkill, skillBurgerEnabled, workflowSkillsPrompt } from "../skill-burger/store.ts";
 import { librarySkillFiles, ownSkillFiles, type StoredSkillFiles } from "../skill-side-files.ts";
@@ -37,7 +38,7 @@ import { modelInvocableSkills } from "../skill-model-invocation.ts";
 import { enabledSkillFiles, listSkills, readSkillFile, resolveBotSkills, type SkillListing } from "../skills.ts";
 import { skillsSystemPrompt } from "../skills-index.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
-import { claudeUserSkillsEnabled, settingsTurnFields } from "../turn-settings.ts";
+import { claudeUserSkillsEnabled, codexUserSkillsEnabled, settingsTurnFields } from "../turn-settings.ts";
 import { typedWords } from "../typed-sends.ts";
 import {
   readWorkspaceSkillForBot, toggleWorkspaceSkillForBot, workspaceSkillListingsForBot, workspaceSkillsForBot, workspaceSkillsPrompt,
@@ -82,6 +83,8 @@ export interface SkillsLibraryHostDeps {
   projectVmWorkspace?(bot: BotRecord, threadId: string): string | undefined;
   /** The computers and clouds a bot runs on by default, which device-scoped workspace skills follow. */
   skillDeviceIds?(bot: BotRecord): string[];
+  /** False for a folder on a drive macOS would ask about first: a listing never reads it until a turn has asked. */
+  driveReady?(folder: string): boolean;
 }
 
 /** The engine instance a turn runs on. */
@@ -159,6 +162,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   const shareBotsNow = (): ShareBot[] =>
     store.bots.map((bot) => ({ id: bot.id, name: bot.name, section: bot.section, assignedSkills: bot.assignedSkills, visibility: audienceOf(bot) }));
   const patchAssigned = (botId: string, assignedSkills: string[]) => {
+    endChiefOverrides(botId, assignmentsChanged(store.bot(botId)?.assignedSkills, assignedSkills));
     store.patchBot(botId, { assignedSkills });
   };
   /** The bot's audience, narrowed to the room's (its bots and its floor) when the conversation is a room. */
@@ -190,6 +194,15 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       ...importsFor(bot, assigned, instance).map((skill) => skill.file)])];
   };
 
+  /** The folders of the bot's enabled library skills: what turnSkillFiles offers, less its own and imported ones. */
+  const skillReadRoots = (bot: BotRecord): { skillReadRoots?: string[] } => {
+    if (!skillsLibraryEnabled(cfg)) return {};
+    const assigned = liveAssigned(bot), library = join(skillsLibraryRoot(), "skills");
+    const names = resolveBotSkills(liveBot(bot), assigned).filter((skill) => skill.enabled).map((skill) => skill.name);
+    const roots = [...enabledSkillFiles(liveBot(bot), names, assigned).values()].map(dirname).filter((folder) => dirname(folder) === library).sort();
+    return roots.length ? { skillReadRoots: roots } : {};
+  };
+
   const engineOf = (instance: TurnInstance | undefined): SkillTurnEngine | undefined => {
     if (!instance) return undefined;
     const saved = deps.engineConfig?.(instance.instanceId);
@@ -203,7 +216,10 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
    * engine already loads from the same folder. */
   const importsFor = (bot: BotRecord, assigned: readonly string[] | undefined, instance: TurnInstance | undefined): ImportedSkillView[] =>
     importedSkillsFor(bot.id, new Set(resolveBotSkills(liveBot(bot), assigned).map((skill) => skill.name)),
-      nativeSkillFolders(engineOf(instance), { claudeUserSkills: claudeUserSkillsEnabled(cfg) }));
+      nativeSkillFolders(engineOf(instance), {
+        claudeUserSkills: claudeUserSkillsEnabled(cfg),
+        codexUserSkills: codexUserSkillsEnabled(cfg),
+      }));
   /** The ones of those the turn's prompt lists and links into its task folder; it searches for the rest. */
   const listedImports = (bot: BotRecord, available: readonly ImportedSkillView[]) => listedImportedSkills(bot.id, available, aboutBot(bot));
 
@@ -212,16 +228,21 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
    * resume. */
   const threadFolder = (bot: BotRecord, threadId: string, privateOnly = false): string | null => {
     const task = store.taskByThread(bot.id, threadId);
-    if (task?.cwd !== undefined) return task.cwd;
+    const ready = (folder: string | null) => (folder && deps.driveReady?.(folder) === false ? null : folder);
+    if (task?.cwd !== undefined) return ready(task.cwd);
     const own = join(TASK_WORKSPACES_DIR, bot.id, threadId);
     if (privateOnly) return own;
     if (task && Object.keys(task.resumeCursors ?? {}).length > 0) return null;
-    return bot.cwd ?? own;
+    return ready(bot.cwd ?? own);
   };
   /** Outside a turn, what the bot's main conversation would load. */
   const nativesFor = (bot: BotRecord, threadId = bot.threadId, instance = deps.instanceOf?.(bot.modelSelection.instanceId), cwd?: string | null) => {
     const engine = engineOf(instance);
-    return engine ? nativeSkills(engine, { claudeUserSkills: claudeUserSkillsEnabled(cfg), cwd: cwd === undefined ? threadFolder(bot, threadId) : cwd }) : [];
+    return engine ? nativeSkills(engine, {
+      claudeUserSkills: claudeUserSkillsEnabled(cfg),
+      codexUserSkills: codexUserSkillsEnabled(cfg),
+      cwd: cwd === undefined ? threadFolder(bot, threadId) : cwd,
+    }) : [];
   };
 
   /** What the project a turn works in ships for any agent; none for an engine that cannot read files. `cwd` undefined:
@@ -365,6 +386,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       to: change.to,
       expectSha256: entry.sha256,
       bots: store.bots,
+      botsLoaded: !store.botsUnreadable,
       patchAssigned,
     });
     if ("stale" in renamed) return { error: `skill "${change.name}" changed since it was read — read it again first` };
@@ -423,7 +445,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       const thread = threadId ?? bot.threadId;
       const project = thread ? projectInUse(bot, thread, cwd, instance, assigned) : [];
       return skillsSystemPrompt(liveBot(bot), assigned, threadId === undefined ? undefined : conversationStartedAt(threadId)) +
-        workspaceSkillsPrompt(ws) +
+        workspaceSkillsPrompt(modelInvocableSkills(ws)) +
         importedSkillsPrompt(listed, available.length - listed.length) + projectSkillsPrompt(project) +
         (skillsLibraryEnabled(cfg) || !skillBurgerEnabled(cfg) ? "" : workflowSkillsPrompt(bot.id, undefined, new Set(listSkills(bot.id).map((skill) => skill.name)))); // with the library on, saved workflows are every-bot library skills already
     },
@@ -434,7 +456,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       const assigned = conversationSkills(bot, threadId);
       const ws = workspaceSkillsForBot(wsBot(bot), new Set(resolveBotSkills(liveBot(bot), assigned).map((skill) => skill.name)));
       const imported = listedImports(bot, modelInvocableSkills(importsFor(bot, assigned, instance))).filter((skill) => !ws.some((one) => one.name === skill.name));
-      return [...ws, ...imported];
+      return [...modelInvocableSkills(ws), ...imported];
     },
 
     turnSkillFiles,
@@ -443,7 +465,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     turnSettings(bot: BotRecord, threadId: string, instance: TurnInstance, restrictsMcp: boolean, cwd?: string) {
       return {
         ...settingsTurnFields(cfg, DATA_DIR, restrictsMcp, undefined, cwd),
-        ...(instance.driverKind === "antigravityAgent" ? { skillFiles: turnSkillFiles(bot, threadId, instance) } : {}),
+        ...(instance.driverKind === "antigravityAgent" ? { skillFiles: turnSkillFiles(bot, threadId, instance) } : skillReadRoots(bot)),
       };
     },
 
@@ -613,6 +635,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
         to: request.from,
         expectSha256: request.sha256,
         bots: store.bots,
+        botsLoaded: !store.botsUnreadable,
         patchAssigned,
       });
       if ("stale" in renamed) return { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };

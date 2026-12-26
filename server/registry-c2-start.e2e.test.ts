@@ -16,6 +16,7 @@ import { readRegistryStop, REGISTRY_STOP_EXIT_CODE, REGISTRY_STOP_FILE } from ".
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { handFlip, rowsOf } from "./testing/flipped-folder.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { cliEntry } from "./testing/server-bundle.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const FAKE_CLI = join(ROOT, "server/testing/fake-claude-cli.ts");
@@ -44,12 +45,23 @@ async function boot(home: string, extra: NodeJS.ProcessEnv = {}) {
   });
   children.push(child);
   let output = "";
+  let lastHealth = "not requested";
   child.stdout!.on("data", (chunk) => { output += chunk; });
   child.stderr!.on("data", (chunk) => { output += chunk; });
   await expect.poll(async () => {
     if (child.exitCode !== null) return "exited";
-    try { return (await fetch(`${base}/api/health`)).ok ? "ready" : "waiting"; } catch { return "waiting"; }
-  }, { timeout: 60_000, interval: 50 }).not.toBe("waiting");
+    try {
+      lastHealth = "requesting";
+      const response = await fetch(`${base}/api/health`);
+      lastHealth = `HTTP ${response.status}`;
+      return response.ok ? "ready" : "waiting";
+    } catch (error) {
+      lastHealth = error instanceof Error ? error.name : "request failed";
+      return "waiting";
+    }
+  }, { timeout: 60_000, interval: 50 }).not.toBe("waiting").catch((cause: unknown) => {
+    throw new Error(`Server startup did not settle (pid=${child.pid}, code=${child.exitCode}, signal=${child.signalCode}, health=${lastHealth}).\n${output}`, { cause });
+  });
   const bots = async () => {
     const response = await fetch(`${base}/api/bots?messages=0`, { headers: { origin: base } });
     expect(response.status).toBe(200);
@@ -59,7 +71,7 @@ async function boot(home: string, extra: NodeJS.ProcessEnv = {}) {
 }
 
 function doctor(home: string, ...args: string[]) {
-  const done = spawnSync(process.execPath, ["--experimental-strip-types", join(ROOT, "server/openmausbot.ts"), "doctor", "--data", "--json", ...args], {
+  const done = spawnSync(process.execPath, ["--experimental-strip-types", cliEntry(), "doctor", "--data", "--json", ...args], {
     cwd: ROOT, env: verificationServerEnvironment(process.env, home, 1), encoding: "utf8", timeout: 120_000,
   });
   return { code: done.status, report: JSON.parse(done.stdout) as { checks: { id: string; status: string; summary: string }[]; fix: { ran: boolean } } };

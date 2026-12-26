@@ -62,10 +62,28 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         winKeys: ["Ctrl", "Tab / Shift+Tab"],
       },
       {
+        id: "view-history",
+        description: "Go back / forward to where you were",
+        macKeys: ["⌘", "[ / ]"],
+        winKeys: ["Ctrl", "[ / ]"],
+      },
+      {
         id: "find-conversation",
         description: "Find in conversation",
         macKeys: ["⌘", "F"],
         winKeys: ["Ctrl", "F"],
+      },
+      {
+        id: "toggle-inbox",
+        description: "Open or close the Inbox",
+        macKeys: ["⌘", "⇧", "E"],
+        winKeys: ["Ctrl", "Shift", "E"],
+      },
+      {
+        id: "toggle-notifications",
+        description: "Open or close notifications (when the notification feed is on)",
+        macKeys: ["⌘", "⇧", "Y"],
+        winKeys: ["Ctrl", "Shift", "Y"],
       },
     ],
   },
@@ -202,8 +220,21 @@ export function shortcutGroupsFor(sendKey: SendKey): readonly ShortcutGroup[] {
   }));
 }
 
-export function isSidebarToggle(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented">): boolean {
-  return !event.defaultPrevented && event.key === "\\" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey;
+const MODAL_OPEN = 'dialog[open], [aria-modal="true"]';
+const IN_DIALOG = "dialog, [role=dialog], [role=alertdialog]";
+
+export function isSidebarToggle(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented"> & {
+    isComposing?: boolean;
+    target?: EventTarget | null;
+  },
+): boolean {
+  if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey) return false;
+  if (event.key !== "\\" || (!event.metaKey && !event.ctrlKey)) return false;
+  const target = event.target;
+  if (typeof Element !== "undefined" && target instanceof Element && target.closest(IN_DIALOG)) return false;
+  if (typeof document !== "undefined" && document.querySelector(MODAL_OPEN)) return false;
+  return true;
 }
 
 /**
@@ -215,6 +246,20 @@ export function botCycleStep(event: Pick<KeyboardEvent, "key">): 1 | -1 | null {
   if (event.key === "]" || event.key === "}") return 1;
   if (event.key === "[" || event.key === "{") return -1;
   return null;
+}
+
+/** ⌘[ / ⌘] on macOS, Ctrl+[ / Ctrl+] elsewhere: back (-1) or forward (1) through the places opened, 0 to consume it inside a dialog, or null for other keys. */
+export function viewHistoryStep(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented" | "isComposing"> & { target?: EventTarget | null },
+  isMac: boolean = isMacPlatform(),
+): 1 | -1 | 0 | null {
+  if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey) return null;
+  if (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return null;
+  if (event.key !== "]" && event.key !== "[") return null;
+  const target = event.target;
+  if (typeof Element !== "undefined" && target instanceof Element && target.closest(IN_DIALOG)) return 0;
+  if (typeof document !== "undefined" && document.querySelector(MODAL_OPEN)) return 0;
+  return event.key === "]" ? 1 : -1;
 }
 
 /** Ctrl on macOS too: ⌘Tab belongs to the system. keyCode 229 is a composing key in browsers that leave isComposing unset. */
@@ -251,6 +296,18 @@ export function isFocusComposerShortcut(
   const target = event.target;
   if (typeof HTMLElement !== "undefined" && target instanceof HTMLElement && (target.isContentEditable || target.closest("dialog, [role=dialog], [role=alertdialog]"))) return false;
   return event.key.toLowerCase() === "l";
+}
+
+/** ⌘⇧E / ⌘⇧Y on macOS, Ctrl+Shift elsewhere. On a layout of another script, the physical key counts. */
+export function panelShortcut(
+  event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented" | "isComposing">,
+  isMac: boolean = isMacPlatform(),
+): "inbox" | "notifications" | null {
+  if (event.defaultPrevented || event.isComposing || !event.shiftKey || event.altKey) return null;
+  if (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return null;
+  const otherScript = /^[\p{L}\p{M}]$/u.test(event.key) && !/\p{Script=Latin}/u.test(event.key);
+  const key = otherScript ? event.code : `Key${event.key.toUpperCase()}`;
+  return key === "KeyE" ? "inbox" : key === "KeyY" ? "notifications" : null;
 }
 
 export function shouldOpenKeyboardShortcuts(event: KeyboardEvent): boolean {

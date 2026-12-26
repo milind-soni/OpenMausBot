@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { IMAGE_DEFAULT_MODELS } from "../shared/image-generation.ts";
 import { keepKeysOutOfImageModels } from "./image-generation-config.ts";
 import { generateImage, imageGenerationReady, imageProviderKey, imageSlots, markupProblem } from "./image-generation.ts";
+import { clearImageCatalogCache } from "./image-model-capabilities.ts";
 import { fakeModelgo } from "./testing/fake-modelgo.ts";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
@@ -28,14 +29,23 @@ describe("image slots", () => {
     expect(imageSlots({ imageGen: { provider: "custom", customModel: "local/image" } })).toEqual({
       primary: { provider: "custom", model: "local/image" }, fallback: null,
     });
-    expect(imageSlots({})).toEqual({ primary: { provider: "openai", model: "gpt-image-2" }, fallback: null });
+    expect(imageSlots({})).toEqual({ primary: { provider: "openai", model: IMAGE_DEFAULT_MODELS.openai }, fallback: null });
   });
 
   it("prefers the saved base over the older provider field and fills each provider's default model", () => {
-    expect(imageSlots({ imageGen: { provider: "custom", primary: { provider: "xai" }, fallback: { provider: "openai", model: "gpt-image-1" } } })).toEqual({
+    expect(imageSlots({ imageGen: { provider: "custom", primary: { provider: "xai" }, fallback: { provider: "openai", model: "gpt-image-2" } } })).toEqual({
       primary: { provider: "xai", model: "grok-imagine-image-2.0" },
-      fallback: { provider: "openai", model: "gpt-image-1" },
+      fallback: { provider: "openai", model: "gpt-image-2" },
     });
+  });
+
+  it("replaces a saved shut-down OpenAI image model with the current default", () => {
+    expect(imageSlots({ imageGen: { primary: { provider: "openai", model: "gpt-image-1" } } }).primary).toEqual({ provider: "openai", model: IMAGE_DEFAULT_MODELS.openai });
+    expect(imageSlots({ imageGen: { primary: { provider: "xai" }, fallback: { provider: "openai", model: "gpt-image-1-mini" } } })).toEqual({
+      primary: { provider: "xai", model: "grok-imagine-image-2.0" },
+      fallback: { provider: "openai", model: IMAGE_DEFAULT_MODELS.openai },
+    });
+    expect(imageSlots({ imageGen: { primary: { provider: "modelgo", model: "gpt-image-1" } } }).primary.model).toBe("gpt-image-1");
   });
 
   it("ignores a backup identical to the base", () => {
@@ -171,10 +181,54 @@ describe("image edits", () => {
     expect(form.has("size")).toBe(false);
   });
 
-  it("refuses models that are not GPT-Image-2.6 before any request", async () => {
+  it("refuses markup edits on models that are not GPT-Image-2.6 before any request", async () => {
     const fetchMock = vi.fn(async () => imageResponse());
-    await expect(generateImage(cfg("gpt-image-2"), { prompt: "x", edit: { image: png(8, 8, 2) } }, { fetchImpl: fetchMock })).rejects.toThrow(/GPT-Image-2.6/);
+    await expect(generateImage(cfg("gpt-image-2"), { prompt: "x", edit: { image: png(8, 8, 2), markup: png(8, 8, 6) } }, { fetchImpl: fetchMock })).rejects.toThrow(/GPT-Image-2.6/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a shape override for a native edit before sending an image", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    await expect(generateImage(cfg("gpt-image-2.6-sunburst"), { prompt: "owl", aspect: "16:9", edit: { image: png(64, 64, 2) } }, { fetchImpl: fetchMock })).rejects.toThrow(/shape/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("routes plain edits without markup through reference-capable providers", async () => {
+    clearImageCatalogCache();
+    const fetchMock = vi.fn<typeof fetch>(async (url) => String(url).includes("/images/models")
+      ? new Response(JSON.stringify({ data: [{ id: "meta/muse-image-2", supported_parameters: { input_references: { max: 10 } } }] }))
+      : imageResponse());
+    const image = png(64, 64, 2);
+    await generateImage(
+      { openrouter: { key: "or-key" }, imageGen: { primary: { provider: "openrouter", model: "meta/muse-image-2" } } },
+      { prompt: "make the sky dusk", edit: { image }, params: { seed: 7, model: "evil", prompt: "evil" } },
+      { fetchImpl: fetchMock },
+    );
+    const [url, init] = fetchMock.mock.calls.at(-1)!;
+    const sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    expect(String(url)).toBe("https://openrouter.ai/api/v1/images");
+    expect(sent.model).toBe("meta/muse-image-2");
+    expect(sent.prompt).toBe("make the sky dusk");
+    expect(sent.seed).toBe(7);
+    expect(Array.isArray(sent.input_references)).toBe(true);
+    expect((sent.input_references as unknown[]).length).toBe(1);
+  });
+
+  it("uses model-specific aspect ratios for Gemini image models", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => geminiResponse());
+    await expect(generateImage(
+      { tts: { geminiKey: "g" }, imageGen: { primary: { provider: "gemini", model: "gemini-2.5-flash-image" } } },
+      { prompt: "tall banner", aspect: "1:4" },
+      { fetchImpl: fetchMock },
+    )).rejects.toThrow(/does not take the shape 1:4/);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await generateImage(
+      { tts: { geminiKey: "g" }, imageGen: { primary: { provider: "gemini", model: "gemini-3.1-flash-image" } } },
+      { prompt: "tall banner", aspect: "1:4" },
+      { fetchImpl: fetchMock },
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("explains a markup that cannot be used", () => {
@@ -192,9 +246,9 @@ describe("reference images", () => {
   const references = [orb, arena];
   const dataUrl = (image: typeof orb) => `data:${image.mime};base64,${image.bytes.toString("base64")}`;
   const sent = async (cfg: Parameters<typeof generateImage>[0], answer = imageResponse()) => {
-    const fetchMock = vi.fn<typeof fetch>(async () => answer);
+    const fetchMock = vi.fn<typeof fetch>(async () => answer.clone());
     const made = await generateImage(cfg, { prompt: "orb gladiators in the colosseum", aspect: "16:9", references }, { fetchImpl: fetchMock });
-    const [url, init] = fetchMock.mock.calls[0]!;
+    const [url, init] = fetchMock.mock.calls.at(-1)!;
     return { made, url, init: init!, fetchMock };
   };
 
@@ -204,7 +258,7 @@ describe("reference images", () => {
     expect(url).toBe("https://api.openai.com/v1/images/edits");
     expect(init.headers).toEqual({ authorization: "Bearer openai-secret" });
     expect(form.get("model")).toBe("gpt-image-2");
-    expect(form.get("size")).toBe("1536x1024");
+    expect(form.get("size")).toBe("1536x864");
     const parts = form.getAll("image[]") as Blob[];
     expect(await Promise.all(parts.map(async (part) => [part.type, Buffer.from(await part.arrayBuffer()).toString()]))).toEqual([["image/png", "orb"], ["image/jpeg", "arena"]]);
   });
@@ -297,10 +351,80 @@ describe("provider requests", () => {
     expect(JSON.parse(String(init?.body))).toEqual({ model: "black-forest-labs/flux.2-pro", prompt: "owl", aspect_ratio: "16:9" });
   });
 
+  it("sends OpenRouter the resolution and file type the model's catalog offers", async () => {
+    clearImageCatalogCache();
+    const catalog = { data: [{ id: "meta/muse-image-2", supported_parameters: { aspect_ratio: { type: "enum", values: ["1:1", "3:4"] }, resolution: { type: "enum", values: ["2K", "4K"] }, output_format: { type: "enum", values: ["png", "webp"] } } }] };
+    const fetchMock = vi.fn<typeof fetch>(async (input) => String(input) === "https://openrouter.ai/api/v1/images/models" ? new Response(JSON.stringify(catalog)) : imageResponse());
+    const cfg = { openrouter: { key: "or-secret" }, imageGen: { primary: { provider: "openrouter" as const, model: "meta/muse-image-2" } } };
+    await generateImage(cfg, { prompt: "owl", aspect: "3:4", resolution: "4K", outputFormat: "png" }, { fetchImpl: fetchMock });
+    const [url, init] = fetchMock.mock.calls.at(-1)!;
+    expect(url).toBe("https://openrouter.ai/api/v1/images");
+    expect(JSON.parse(String(init?.body))).toEqual({ model: "meta/muse-image-2", prompt: "owl", aspect_ratio: "3:4", resolution: "4K", output_format: "png" });
+  });
+
+  it("refuses a shape the model's catalog does not list, before the image request", async () => {
+    clearImageCatalogCache();
+    const catalog = { data: [{ id: "meta/muse-image-2", supported_parameters: { aspect_ratio: { type: "enum", values: ["1:1"] } } }] };
+    const fetchMock = vi.fn<typeof fetch>(async (input) => String(input) === "https://openrouter.ai/api/v1/images/models" ? new Response(JSON.stringify(catalog)) : imageResponse());
+    const cfg = { openrouter: { key: "or-secret" }, imageGen: { primary: { provider: "openrouter" as const, model: "meta/muse-image-2" } } };
+    await expect(generateImage(cfg, { prompt: "owl", aspect: "3:4" }, { fetchImpl: fetchMock })).rejects.toThrow("This model does not take the shape 3:4. It takes: 1:1.");
+    expect(fetchMock.mock.calls.filter(([url]) => String(url) === "https://openrouter.ai/api/v1/images")).toHaveLength(0);
+  });
+
+  it("refuses a resolution or file type on a provider that maps three fixed shapes", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    const openaiOnly = { imageGen: { key: "openai-secret", primary: { provider: "openai" as const, model: "dall-e-3" } } };
+    await expect(generateImage(openaiOnly, { prompt: "owl", resolution: "4K" }, { fetchImpl: fetchMock })).rejects.toMatchObject({ status: 400 });
+    await expect(generateImage(openaiOnly, { prompt: "owl", aspect: "3:4" }, { fetchImpl: fetchMock })).rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("gives xAI the shapes and resolution tiers it documents, in its own spelling", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    const cfg = { xai: { key: "xai-secret" }, imageGen: { primary: { provider: "xai" as const } } };
+    await generateImage(cfg, { prompt: "owl", aspect: "3:4", resolution: "2K" }, { fetchImpl: fetchMock });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ aspect_ratio: "3:4", resolution: "2k" });
+  });
+
+  it("gives a Gemini 3 image model its shape and size tier on native generateContent", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => geminiResponse());
+    const cfg = { imageGen: { geminiKey: "gemini-secret", primary: { provider: "gemini" as const, model: "gemini-3-pro-image" } } };
+    await generateImage(cfg, { prompt: "owl", aspect: "3:4", resolution: "4K" }, { fetchImpl: fetchMock });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ generationConfig: { imageConfig: { aspectRatio: "3:4", imageSize: "4K" } } });
+  });
+
+  it("refuses a size tier on the Gemini image model fixed at 1K", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => geminiResponse());
+    const cfg = { imageGen: { geminiKey: "gemini-secret", primary: { provider: "gemini" as const, model: "gemini-2.5-flash-image" } } };
+    await expect(generateImage(cfg, { prompt: "owl", resolution: "4K" }, { fetchImpl: fetchMock })).rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("sends OpenAI the file type asked for", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    await generateImage(BOTH, { prompt: "owl", outputFormat: "png" }, { fetchImpl: fetchMock });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ output_format: "png" });
+  });
+
+  it("refuses an output_format with an animated GIF, which is a GIF whatever was asked", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    await expect(generateImage(BOTH, { prompt: "owl", gif: { frames: 4 }, outputFormat: "png" }, { fetchImpl: fetchMock })).rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps explicit image quality and blocks extra wire keys", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    await generateImage(BOTH, { prompt: "owl", params: { quality: "high", aspect_ratio: "invalid", webhook: "ignored" } }, { fetchImpl: fetchMock });
+    const body = JSON.parse(String(fetchMock.mock.calls[0]![1]?.body));
+    expect(body.quality).toBe("high");
+    expect(body).not.toHaveProperty("aspect_ratio");
+    expect(body).not.toHaveProperty("webhook");
+  });
+
   it("maps a wide request to OpenAI's landscape size at the provider's normal quality", async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
     await generateImage(BOTH, { prompt: "owl", aspect: "16:9" }, { fetchImpl: fetchMock });
-    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ size: "1536x1024", quality: "auto" });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ size: "1536x864", quality: "auto" });
   });
 
   it("accepts a Custom provider that sends url and revised_prompt as null next to the image", async () => {
@@ -328,7 +452,7 @@ describe("generateImage with a backup", () => {
   it("uses only the base when it succeeds", async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
     await expect(generateImage(BOTH, { prompt: "owl" }, { fetchImpl: fetchMock })).resolves.toMatchObject({
-      mime: "image/png", provider: "openai", model: "gpt-image-2", usedFallback: false,
+      mime: "image/png", provider: "openai", model: IMAGE_DEFAULT_MODELS.openai, usedFallback: false,
     });
     expect(fetchMock.mock.calls.map(hostOf)).toEqual(["api.openai.com"]);
   });
@@ -367,7 +491,7 @@ describe("generateImage with a backup", () => {
     ["a refused request, such as a moderation block", 400],
   ])("stays on the base after %s", async (_why, status) => {
     const fetchMock = vi.fn<typeof fetch>(async () => new Response("{}", { status }));
-    await expect(generateImage(BOTH, { prompt: "owl" }, { fetchImpl: fetchMock })).rejects.toThrow(`OpenAI image generation failed (HTTP ${status}, model gpt-image-2)`);
+    await expect(generateImage(BOTH, { prompt: "owl" }, { fetchImpl: fetchMock })).rejects.toThrow(`OpenAI image generation failed (HTTP ${status}, model ${IMAGE_DEFAULT_MODELS.openai})`);
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
@@ -382,7 +506,7 @@ describe("generateImage with a backup", () => {
   it("reports the base's own error when there is no backup", async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => new Response("{}", { status: 429 }));
     await expect(generateImage({ imageGen: { key: "openai-secret" } }, { prompt: "owl" }, { fetchImpl: fetchMock }))
-      .rejects.toThrow("OpenAI image generation failed (HTTP 429, model gpt-image-2)");
+      .rejects.toThrow(`OpenAI image generation failed (HTTP 429, model ${IMAGE_DEFAULT_MODELS.openai})`);
   });
 
   it("uses only the backup when the caller asks for it", async () => {
@@ -400,13 +524,6 @@ describe("generateImage with a backup", () => {
 });
 
 describe("what the person learns when a provider fails", () => {
-  it("passes a wide Gemini request on as Google's landscape aspect", async () => {
-    const fetchMock = vi.fn<typeof fetch>(async () => geminiResponse());
-    const cfg = { imageGen: { geminiKey: "gemini-secret", primary: { provider: "gemini" as const } } };
-    await generateImage(cfg, { prompt: "owl", aspect: "16:9" }, { fetchImpl: fetchMock });
-    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ generationConfig: { imageConfig: { aspectRatio: "16:9" } } });
-  });
-
   it("uses the backup when the base has no such model, and never when the base refused the prompt", async () => {
     const answer = (status: number, body: unknown) => vi.fn<typeof fetch>(async (url) => String(url).includes("api.x.ai") ? imageResponse() : new Response(JSON.stringify(body), { status }));
     for (const [status, body] of [[404, {}], [400, { error: { code: "model_not_found" } }], [400, { error: { message: "The model gpt-image-9 does not exist or is not supported." } }]] as const) {
@@ -428,13 +545,13 @@ describe("what the person learns when a provider fails", () => {
   it("keeps the base's reason when the backup made the image", async () => {
     const fetchMock = vi.fn<typeof fetch>(async (input) => new URL(String(input)).host === "api.openai.com" ? new Response("{}", { status: 401 }) : imageResponse());
     const made = await generateImage(BOTH, { prompt: "owl" }, { fetchImpl: fetchMock });
-    expect(made).toMatchObject({ provider: "xai", usedFallback: true, baseError: "OpenAI image generation failed (HTTP 401, model gpt-image-2)" });
+    expect(made).toMatchObject({ provider: "xai", usedFallback: true, baseError: `OpenAI image generation failed (HTTP 401, model ${IMAGE_DEFAULT_MODELS.openai})` });
   });
 
   it("reports both reasons when the base and the backup fail", async () => {
     const fetchMock = vi.fn<typeof fetch>(async (input) => new Response("{}", { status: new URL(String(input)).host === "api.openai.com" ? 402 : 429 }));
     await expect(generateImage(BOTH, { prompt: "owl" }, { fetchImpl: fetchMock })).rejects.toThrow(
-      "xAI image generation failed (HTTP 429, model grok-imagine-image-2.0); the base first failed: OpenAI image generation failed (HTTP 402, model gpt-image-2)",
+      `xAI image generation failed (HTTP 429, model grok-imagine-image-2.0); the base first failed: OpenAI image generation failed (HTTP 402, model ${IMAGE_DEFAULT_MODELS.openai})`,
     );
   });
 
@@ -603,5 +720,79 @@ describe("images on a ModelGo key", () => {
     const xai = vi.fn<typeof fetch>(async () => imageResponse());
     const made = await generateImage(both, { prompt: "owl" }, { fetchImpl: async (input, init) => new URL(String(input)).host === "api.x.ai" ? xai(input, init) : fake.fetch(input, init) });
     expect(made).toMatchObject({ provider: "xai", usedFallback: true, baseError: expect.stringContaining("ModelGo does not offer gpt-image-2") });
+  });
+});
+
+describe("shapes, sizes and qualities as each provider documents them", () => {
+  const openai = { imageGen: { key: "openai-secret", primary: { provider: "openai" as const } } };
+  const gemini = (model: string) => ({ imageGen: { geminiKey: "image-key", primary: { provider: "gemini" as const, model } } });
+  const xai = { xai: { key: "xai-secret" }, imageGen: { primary: { provider: "xai" as const } } };
+  const source = { bytes: PNG, mime: "image/png" };
+  const sentJson = async (cfg: Parameters<typeof generateImage>[0], request: Parameters<typeof generateImage>[1], answer = imageResponse) => {
+    const fetchMock = vi.fn<typeof fetch>(async () => answer());
+    await generateImage(cfg, request, { fetchImpl: fetchMock });
+    return JSON.parse(String(fetchMock.mock.calls.at(-1)![1]?.body));
+  };
+
+  it.each([
+    [undefined, "1K", "1024x1024"],
+    ["16:9", "4K", "3840x2160"],
+    ["9:16", "4K", "2160x3840"],
+    ["1:1", "4K", "2880x2880"],
+    ["3:2", undefined, "1536x1024"],
+    ["3:1", "4K", "3840x1280"],
+    ["3:1", "1K", "1728x576"],
+    ["1:3", "2K", "1168x3504"],
+  ])("sizes an OpenAI image for %s at %s as %s", async (aspect, resolution, size) => {
+    expect((await sentJson(openai, { prompt: "owl", aspect, resolution })).size).toBe(size);
+  });
+
+  it("keeps the source's shape on a plain edit when none is asked", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    await generateImage({ imageGen: { key: "openai-secret", primary: { provider: "openai", model: "gpt-image-2" } } }, { prompt: "blue", edit: { image: source } }, { fetchImpl: fetchMock });
+    expect((fetchMock.mock.calls[0]![1]!.body as FormData).get("size")).toBe("auto");
+    expect(await sentJson(xai, { prompt: "blue", edit: { image: source } })).not.toHaveProperty("aspect_ratio");
+    expect((await sentJson(gemini("gemini-2.5-flash-image"), { prompt: "blue", edit: { image: source } }, geminiResponse)).generationConfig).not.toHaveProperty("imageConfig");
+  });
+
+  it("asks for the shape of an OpenAI edit that names only a resolution, and for neither on one that keeps the input's size", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    const edit = (model: string, request: { aspect?: string; resolution?: string }) =>
+      generateImage({ imageGen: { key: "openai-secret", primary: { provider: "openai", model } } }, { prompt: "blue", edit: { image: source }, ...request }, { fetchImpl: fetchMock });
+    await expect(edit("gpt-image-2", { resolution: "2K" })).rejects.toThrow("needs an aspect too");
+    await expect(edit("gpt-image-2.6-flare", { resolution: "2K" })).rejects.toThrow("Omit resolution");
+    expect(fetchMock).not.toHaveBeenCalled();
+    await edit("gpt-image-2", { aspect: "3:2", resolution: "2K" });
+    expect((fetchMock.mock.calls[0]![1]!.body as FormData).get("size")).toBe("2496x1664");
+  });
+
+  it("sends xAI one source as image and several as images", async () => {
+    const one = await sentJson(xai, { prompt: "blue", references: [source] });
+    expect(one).toHaveProperty("image.url");
+    expect(one).not.toHaveProperty("images");
+    expect((await sentJson(xai, { prompt: "blue", references: [source, source] })).images).toHaveLength(2);
+  });
+
+  it("puts Gemini's seed in generationConfig, not imageConfig, and refuses a quality it has no field for", async () => {
+    const body = await sentJson(gemini("gemini-3-pro-image"), { prompt: "owl", params: { seed: 7 } }, geminiResponse);
+    expect(body.generationConfig).toMatchObject({ seed: 7, imageConfig: { aspectRatio: "1:1" } });
+    expect(body.generationConfig.imageConfig).not.toHaveProperty("seed");
+    await expect(generateImage(gemini("gemini-3-pro-image"), { prompt: "owl", params: { quality: "high" } }, { fetchImpl: vi.fn<typeof fetch>() })).rejects.toThrow("takes no quality choice");
+    expect((await sentJson(gemini("gemini-3-pro-image"), { prompt: "owl", params: { quality: "auto" } }, geminiResponse)).generationConfig).not.toHaveProperty("quality");
+  });
+
+  it.each([
+    ["gemini-nano-banana-3", "21:9", "8K"],
+    ["gemini-nano-banana-2.1", "1:8", "4K"],
+    ["gemini-3.1-flash-image-preview", "4:1", "512"],
+    ["gemini-9-future-image", "7:5", "2K"],
+  ])("asks %s for %s at %s", async (model, aspect, resolution) => {
+    expect((await sentJson(gemini(model), { prompt: "owl", aspect, resolution }, geminiResponse)).generationConfig.imageConfig).toEqual({ aspectRatio: aspect, imageSize: resolution });
+  });
+
+  it("refuses a quality xAI does not take before any request", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    await expect(generateImage(xai, { prompt: "owl", params: { quality: "high" } }, { fetchImpl: fetchMock })).rejects.toThrow("It takes: auto, low, medium.");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

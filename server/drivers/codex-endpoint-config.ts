@@ -20,10 +20,18 @@ export function managedCodexArgs(config: CodexEndpointConfig): string[] {
   return providerCodexArgs(config.url, "openmaus_company", "Company", "OPENMAUSBOT_COMPANY_API_KEY");
 }
 
-export function endpointCodexArgs(config: CodexEndpointConfig): string[] {
+/** `webSearch: false` once the endpoint has refused Codex's native web search tool (Amazon Bedrock Ergo does). */
+export function endpointCodexArgs(config: CodexEndpointConfig, webSearch = true): string[] {
   return [...providerCodexArgs(config.url, "openmaus_endpoint", "Direct API", "OPENMAUSBOT_CODEX_API_KEY"),
     "-c", "model_providers.openmaus_endpoint.supports_websockets=false",
-    "-c", "features.tool_search=false"];
+    "-c", "features.tool_search=false",
+    ...(webSearch ? [] : ["-c", 'web_search="disabled"'])];
+}
+
+/** The provider refused the request because of Codex's web_search tool, e.g. Bedrock's
+ * `{"error":{"message":"The 'web_search' tool is not supported…"}}`; any other failure stays a failure. */
+export function codexWebSearchRefused(raw: string): boolean {
+  return /\bweb_search(?:_preview)?\b\W{0,3}(?:tool\b)?[^.\n]{0,40}?\b(?:not supported|unsupported|not allowed|not available)\b|\bunsupported tool(?: type)?\W{0,3}web_search(?:_preview)?\b/i.test(raw);
 }
 
 function providerCodexArgs(url: string, provider: string, name: string, key: string): string[] {

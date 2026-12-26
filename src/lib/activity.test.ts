@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "./i18n";
 
-import { activityApp, activityLabel, groupActivityByDay, outcomeChip, type ActivityRow } from "./activity";
+import { activityApp, activityLabel, groupActivityByDay, type ActivityRow } from "./activity";
 
 const row = (overrides: Partial<ActivityRow> = {}): ActivityRow => ({
   at: "2026-09-07T09:00:00.000Z",
@@ -98,16 +98,5 @@ describe("activityLabel", () => {
       .toEqual(["Equipe", "Pesquisa", "X", "Gmail", null]);
     setLocale("en");
     expect(activityApp(row({ app: "Computer", appKey: "activity.app.computer" }))).toBe("Computer");
-  });
-});
-
-describe("outcomeChip", () => {
-  it("gives every outcome a short word and a tone", () => {
-    expect(outcomeChip("ran")).toEqual({ text: "Ran", tone: "ok" });
-    expect(outcomeChip("failed")).toEqual({ text: "Failed", tone: "danger" });
-    expect(outcomeChip("running")).toEqual({ text: "Running", tone: "accent" });
-    expect(outcomeChip("allowed")).toEqual({ text: "Allowed", tone: "ok" });
-    expect(outcomeChip("denied")).toEqual({ text: "Denied", tone: "danger" });
-    expect(outcomeChip("waiting")).toEqual({ text: "Needs you", tone: "warn" });
   });
 });

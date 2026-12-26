@@ -6,19 +6,23 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { json, onJsonBody, readBody } from "../harness/http.ts";
 import { recordMemoryChange } from "../memory-journal.ts";
 import { commitLearned, planLearned } from "../profile-learned.ts";
-import { requiredScope } from "../request-auth.ts";
+import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import { launchVerificationServer, type VerificationServer } from "../../scripts/control-omb.ts";
 import { createBotMemoryRoutes, type BotMemoryRouteDeps } from "./bot-memory.ts";
 import { dispatchRoutes } from "./table.ts";
 
-const BOTS: Record<string, { id: string }> = { "bot-123": { id: "bot-123" } };
+const BOTS: Record<string, { id: string }> = { "bot-123": { id: "bot-123" }, "bot-open": { id: "bot-open" } };
 const servers: Server[] = [];
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
 });
 
 /** As index.ts runs the table: hooks may be installed before dispatchRoutes, and anything passed on falls to a stand-in. */
-async function serve(deps: Partial<BotMemoryRouteDeps> = {}, beforeDispatch?: (res: import("node:http").ServerResponse) => void): Promise<string> {
+async function serve(
+  deps: Partial<BotMemoryRouteDeps> = {},
+  beforeDispatch?: (res: import("node:http").ServerResponse) => void,
+  auth: RequestAuth = { kind: "loopback", scopes: ["admin"] },
+): Promise<string> {
   const routes = [createBotMemoryRoutes({
     bot: (id) => BOTS[id], taskByThread: () => undefined,
     upkeep: { status: () => ({ modelSteps: false }), tidy: async () => { throw new Error("unexpected tidy"); } },
@@ -31,7 +35,7 @@ async function serve(deps: Partial<BotMemoryRouteDeps> = {}, beforeDispatch?: (r
     try {
       const handled = await dispatchRoutes(routes, {
         req, res, url, path: url.pathname, method: req.method ?? "GET",
-        auth: { kind: "loopback", scopes: ["admin"] }, json, readBody,
+        auth, json, readBody,
       });
       if (!handled) json(res, 404, { from: "inline routes" });
     } catch (error) {
@@ -54,6 +58,41 @@ describe("the bot-memory module through the route table", () => {
     const file = await fetch(`${base}/api/bots/bot-123/memory/file`);
     expect(file.status).toBe(200);
     expect(await file.json()).toMatchObject({ path: "MEMORY.md", exists: false, text: "" });
+  });
+
+  const atComputer: RequestAuth = { kind: "loopback", scopes: ["admin"], desktopViewer: true };
+
+  it("says in the overview whether this request may open the memory folder on the server's computer", async () => {
+    const canOpen = async (auth: RequestAuth) => {
+      const base = await serve({}, undefined, auth);
+      return ((await (await fetch(`${base}/api/bots/bot-123/memory`)).json()) as { canOpenHere: boolean }).canOpenHere;
+    };
+    expect(await canOpen(atComputer)).toBe(true);
+    expect(await canOpen({ kind: "loopback", scopes: ["admin"], companionDevice: "phone-1" })).toBe(false);
+    expect(await canOpen({ kind: "session", session: {} as never, via: "cookie", scopes: ["admin"] })).toBe(false);
+  });
+
+  it("keeps saying it in the overview that answers a change", async () => {
+    const base = await serve({
+      upkeep: { status: () => ({ modelSteps: false }), tidy: async () => ({}) as never },
+      bot: (id) => ({ ...BOTS[id], memory: true }) as never,
+    }, undefined, atComputer);
+    const at = `${base}/api/bots/bot-open/memory`;
+    const overviewOf = async (answer: Response) => {
+      expect(answer.status).toBe(200);
+      return (await answer.json()) as { overview: { canOpenHere?: boolean }; entry: { id: string } };
+    };
+    const send = (method: string, url: string, body?: unknown) =>
+      fetch(url, { method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const file = `${at}/file?path=memory%2Fopen-here.md`;
+
+    const saved = await overviewOf(await send("PUT", `${at}/file`, { path: "memory/open-here.md", text: "one" }));
+    expect(saved.overview.canOpenHere).toBe(true);
+    const undone = await overviewOf(await send("POST", `${at}/journal/${saved.entry.id}/revert`));
+    expect(undone.overview.canOpenHere).toBe(true);
+    await send("PUT", `${at}/file`, { path: "memory/open-here.md", text: "two" });
+    expect((await overviewOf(await send("DELETE", file))).overview.canOpenHere).toBe(true);
+    expect((await overviewOf(await send("POST", `${at}/tidy`))).overview.canOpenHere).toBe(true);
   });
 
   it("names the chat in a journal row through the taskByThread seam, and keeps the prior text server-side", async () => {

@@ -1,17 +1,18 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { flushAdminActivity, readAdminActivityRange } from "./admin-activity.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { requiredScope } from "./request-auth.ts";
 import { mayUpdateServer } from "./routes/update-check.ts";
+import { runServiceCommand } from "./service-cli.ts";
 import {
   createServerUpdater, parseRun, parseRunner, readHostFacts, REQUEST_GAP_MS, runOf, serverUpdateStatus, START_WAIT_MS,
   type HostFacts, type PendingUpdate,
 } from "./server-update.ts";
-import type { UpdateCheck } from "./update-check.ts";
+import { createUpdateChecker, installKind, STABLE_CHANNEL_URL, type UpdateCheck } from "./update-check.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -131,6 +132,56 @@ describe("the button's state", () => {
 });
 
 describe("a request", () => {
+  it.runIf(process.platform === "linux" || process.platform === "darwin").each([
+    { version: undefined, folder: ".openmausbot" },
+    { version: "0.1.199", folder: "Maus owner's data" },
+  ])("updates the service's installed copy in $folder, including when its release check fails", async ({ version, folder }) => {
+    const root = mkdtempSync(join(tmpdir(), "omb-service-update-"));
+    dirs.push(root);
+    const dataDir = join(root, folder);
+    const cachedPackage = join(root, ".npm", "_npx", "fixture", "node_modules", "openmausbot");
+    mkdirSync(join(cachedPackage, "dist-server"), { recursive: true });
+    if (version) writeFileSync(join(cachedPackage, "package.json"), JSON.stringify({ version }));
+    const prefix = join(dataDir, "app", version ?? "latest");
+    const errors: string[] = [];
+    expect(runServiceCommand({
+      action: "install", dataDir, port: 8799, script: join(cachedPackage, "dist-server", "openmausbot.js"),
+      node: "/usr/bin/node", platform: "linux", home: root, user: "maus",
+      installCopy: (destination, requested) => {
+        expect(destination).toBe(prefix);
+        expect(requested).toBe(version ?? "latest");
+        const script = join(destination, "node_modules", "openmausbot", "dist-server", "openmausbot.js");
+        mkdirSync(dirname(script), { recursive: true });
+        writeFileSync(script, "");
+        writeFileSync(join(destination, "package.json"), JSON.stringify({ dependencies: { openmausbot: "^0.1.199" } }));
+        return true;
+      },
+    }, { log: () => {}, error: (line) => errors.push(line) })).toBe(0);
+    expect(errors).toEqual([]);
+    const unit = readFileSync(join(dataDir, "openmausbot.service"), "utf8");
+    const scriptArg = /^ExecStart=\/usr\/bin\/node ("(?:\\.|[^"])*"|\S+) serve /m.exec(unit)![1]!;
+    const serverRoot = dirname(scriptArg.startsWith('"') ? JSON.parse(scriptArg) as string : scriptArg);
+    const install = installKind({ desktopManaged: false, managed: false, serverRoot, exists: () => false, env: {} });
+    expect(install).toBe("npm");
+    const quoted = `'${prefix.replaceAll("'", "'\"'\"'")}'`;
+    for (const channel of ["stable", "newest"] as const) {
+      const check = createUpdateChecker({
+        current: "0.1.199", install, serverRoot, channel,
+        fetch: async (url) => new Response(JSON.stringify(String(url) === STABLE_CHANNEL_URL ? { version: "0.1.200" } : { tag_name: "v0.1.201" })),
+      });
+      const target = channel === "stable" ? "0.1.200" : "0.1.201";
+      const command = `npm install --prefix ${quoted} openmausbot@${target}`;
+      expect(await check()).toMatchObject({ available: true, channel, latest: target, command, restart: true });
+      const updater = createServerUpdater({ dir: undefined, dataDir, install, serverRoot, version: "0.1.199", check, activeTurns: () => 0 });
+      expect(await updater.status()).toMatchObject({ mode: "command", command });
+    }
+    const offline = createServerUpdater({
+      dir: undefined, dataDir, install, serverRoot, version: "0.1.199", activeTurns: () => 0,
+      check: async () => { throw new Error("release lookup unavailable"); },
+    });
+    expect(await offline.status()).toMatchObject({ mode: "command", command: `npm install --prefix ${quoted} openmausbot@latest` });
+  });
+
   it("leaves a file the host only needs to see, records it for after the restart, and logs who asked", async () => {
     const box = host();
     const done = await updater(box).request(admin);

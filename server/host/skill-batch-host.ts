@@ -68,7 +68,7 @@ export function createSkillBatchHost(deps: {
       return Boolean(store.patchMessage(threadId, message.id, { card: { ...latest, skillBatch: { ...latest.skillBatch, resumed: true } } }));
     }
     const request = card.skillRequest;
-    if (!request || request.allBots || request.teammates || (request.action !== "create" && request.action !== "update") || request.resumed || (!card.answered && !card.dismissed)) return false;
+    if (!request || request.postTurnReview || request.allBots || request.teammates || (request.action !== "create" && request.action !== "update") || request.resumed || (!card.answered && !card.dismissed)) return false;
     const outcome = card.answered === "allow" ? "approved and applied" : "rejected";
     const text = `Skill "${request.name}" was ${outcome}. Continue the original request without repeating this write; verify any applied skill is enabled and its SKILL.md matches the approved content.`;
     if (!deps.answerCardNode(threadId, message.id, text, true)) return false;
@@ -172,7 +172,7 @@ export function createSkillBatchHost(deps: {
   function resumeSettledBatch(threadId: string, requestId: string): { pending?: true; message?: string } {
     const card = store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId)?.card;
     if (!card || card.skillBatch?.items.some((item) => item.status === "pending" && !item.decision)) return {};
-    if (card.skillBatch?.resumed || card.skillRequest?.resumed) return {};
+    if (card.skillBatch?.resumed || card.skillRequest?.resumed || card.skillRequest?.postTurnReview) return {};
     try {
       return resumeRequest(threadId, requestId) ? {} : { pending: true, message: "The skill request settled, but its continuation could not be sent yet." };
     } catch (error) {

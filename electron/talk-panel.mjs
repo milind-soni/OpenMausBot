@@ -23,6 +23,11 @@ export function isTalkPanel(win) {
   return panels.has(win);
 }
 
+/** A window of this app's own beside the talk box (the Point and ask input), left out of every list of app windows. */
+export function addTalkPanel(win) {
+  panels.add(win);
+}
+
 export function talkPanelBounds(workArea, height) {
   const h = Math.min(TALK_PANEL.maxHeight, Math.max(TALK_PANEL.minHeight, Math.round(height)));
   return {

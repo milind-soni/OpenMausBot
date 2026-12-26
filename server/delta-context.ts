@@ -43,6 +43,8 @@ export interface HandedState {
   config?: string;
   /** Codex: the effort last sent; the thread keeps it until sent another, and no turn can clear one. */
   effort?: string | null;
+  /** Codex: the model selection last sent on this session. */
+  model?: string | null;
   /** The newest context message left out of the session's starting history: it and everything before were never received. */
   omitted?: string;
   /** Received: everything after `omitted` through this, plus `ids`; a message withdrawn by stopping its turn counts too. */
@@ -132,14 +134,16 @@ export function withUnseenMessages(block: string, text: string, continuation = f
   return `${block}\n\n${end}\n\n${text}`;
 }
 
-export function recordHanded(state: HandedState, order: readonly string[], received: Iterable<string>): HandedState {
+export function recordHanded(state: HandedState, order: readonly string[], received: Iterable<string>, outsideWindow: readonly string[] = []): HandedState {
   const position = new Map(order.map((id, index) => [id, index]));
   const known = (state.omitted === undefined || position.has(state.omitted)) && (state.through === undefined || position.has(state.through));
   let floor = floorOf(state, position);
+  const explicit = new Set(outsideWindow);
   let through = state.through;
   const ids = new Set<string>();
   for (const id of [...state.ids, ...received]) {
-    if (!position.has(id) || (known && position.get(id)! <= floor)) continue;
+    const index = position.get(id);
+    if (index === undefined || (known && index <= floor && !state.ids.includes(id) && !explicit.has(id))) continue;
     ids.add(id);
   }
   while (known && floor + 1 < order.length && ids.has(order[floor + 1])) {
@@ -153,6 +157,7 @@ export function recordHanded(state: HandedState, order: readonly string[], recei
     ...(state.session === undefined ? {} : { session: state.session }),
     ...(state.config === undefined ? {} : { config: state.config }),
     ...(state.effort === undefined ? {} : { effort: state.effort }),
+    ...(state.model === undefined ? {} : { model: state.model }),
     ...(state.omitted === undefined ? {} : { omitted: state.omitted }),
     ...(through === undefined ? {} : { through }),
     ids: sorted,
@@ -162,10 +167,11 @@ export function recordHanded(state: HandedState, order: readonly string[], recei
 export interface SessionStart {
   omitted?: string;
   sent: string[];
+  outsideWindow?: string[];
 }
 
-export function sessionStart(order: readonly string[], window: readonly string[], carried: readonly string[]): SessionStart {
-  const sent = new Set([...window, ...carried]);
+export function sessionStart(order: readonly string[], window: readonly string[], carried: readonly string[], outsideWindow: readonly string[] = []): SessionStart {
+  const sent = new Set([...window, ...carried, ...outsideWindow]);
   let omitted: string | undefined;
   if (!window.length) {
     omitted = order.findLast((id) => !sent.has(id));
@@ -180,13 +186,18 @@ export function sessionStart(order: readonly string[], window: readonly string[]
       if (!sent.has(order[i]!)) { omitted = order[i]; break; }
     }
   }
-  return { ...(omitted === undefined ? {} : { omitted }), sent: [...sent] };
+  return {
+    ...(omitted === undefined ? {} : { omitted }),
+    sent: [...sent],
+    ...(outsideWindow.length ? { outsideWindow: [...new Set(outsideWindow.filter((id) => sent.has(id)))] } : {}),
+  };
 }
 
 export interface HandoffStore {
   order(threadId: string): string[];
   read(botId: string, threadId: string, instanceId: string): HandedState | undefined;
   write(botId: string, threadId: string, instanceId: string, state: HandedState): void;
+  invalidate?(botId: string, threadId: string, instanceId: string, session: string): void;
   replies(threadId: string, turnId: string): string[];
 }
 
@@ -197,6 +208,7 @@ export interface Handoff {
   resumeCursor: string | undefined;
   config: string;
   effort?: string | null;
+  model?: string | null;
   started: SessionStart;
   recovery: SessionStart;
   resumed: SessionStart;
@@ -305,7 +317,9 @@ export class Handoffs {
     if (!pending?.dispatched || event.providerInstanceId !== pending.instanceId) return;
     if (pending.turnId && event.turnId && event.turnId !== pending.turnId) return;
     if (event.type === "session.started") {
-      if (!event.sessionId || event.sessionId === pending.session || pending.accepted) return;
+      if (!event.sessionId || pending.accepted) return;
+      if (event.selectedModel) pending.model = event.selectedModel;
+      if (event.sessionId === pending.session) return;
       pending.session = event.sessionId;
       pending.replaced = event.sessionId !== pending.resumeCursor;
       pending.rebuilt = event.rebuilt === true;
@@ -320,6 +334,11 @@ export class Handoffs {
     }
     if (event.type !== "turn.completed") return;
     this.pending.delete(event.threadId);
+    if (!event.ok && event.invalidatedSessionId && (pending.session ?? pending.resumeCursor) === event.invalidatedSessionId) {
+      this.store.write(pending.botId, event.threadId, pending.instanceId, { ids: [] });
+      this.store.invalidate?.(pending.botId, event.threadId, pending.instanceId, event.invalidatedSessionId);
+      return;
+    }
     const turnId = event.turnId ?? pending.turnId;
     if (pending.accepted) this.add(event.threadId, pending, [...(turnId ? this.store.replies(event.threadId, turnId) : []), ...pending.authored]);
     this.settle(event.threadId, pending);
@@ -342,16 +361,25 @@ export class Handoffs {
       ? pending.resumeCursor === undefined ? pending.started : pending.recovery
       : existing === undefined ? pending.resumed : undefined;
     if (!start) {
-      if (typeof pending.effort === "string" && existing?.session === session && existing.effort !== pending.effort) {
-        this.store.write(pending.botId, threadId, pending.instanceId, { ...existing, effort: pending.effort });
+      if (existing?.session === session) {
+        const effortChanged = typeof pending.effort === "string" && existing.effort !== pending.effort;
+        const modelChanged = typeof pending.model === "string" && pending.model.length > 0 && existing.model !== pending.model;
+        if (effortChanged || modelChanged) {
+          this.store.write(pending.botId, threadId, pending.instanceId, {
+            ...existing,
+            ...(effortChanged ? { effort: pending.effort } : {}),
+            ...(modelChanged ? { model: pending.model } : {}),
+          });
+        }
       }
       this.add(threadId, pending, [...pending.placed, ...pending.carried]);
       return;
     }
     this.store.write(pending.botId, threadId, pending.instanceId, recordHanded(
       { session, config: pending.config, ...(pending.effort === undefined ? {} : { effort: pending.effort }),
+        ...(pending.model === undefined ? {} : { model: pending.model }),
         ...(start.omitted === undefined ? {} : { omitted: start.omitted }), ids: [] },
-      this.store.order(threadId), start.sent));
+      this.store.order(threadId), start.sent, start.outsideWindow));
   }
 
   private add(threadId: string, pending: PendingHandoff, received: readonly string[]): void {

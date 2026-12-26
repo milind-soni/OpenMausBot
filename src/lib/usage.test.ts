@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 
-import { botUsage, cachedInput, cachedUsageNote, headlineTokens, tokensColumnLabel, contextChip, contextDetail, contextShare, costCaption, formatTaskTokens, formatTokens, formatUsd, uncachedInput, lastTurnDetail, sumUsage, usageChip, usageDetail } from "./usage";
+import { botUsage, cachedInput, headlineTokens, tokensColumnLabel, contextDetail, contextShare, costCaption, formatTaskTokens, formatTokens, formatUsd, uncachedInput, lastTurnDetail, moneyText, sumUsage, usageChip, usageDetail } from "./usage";
 
 describe("usage formatting", () => {
   it("keeps output independent of the input headline, including a fully cached turn", () => {
@@ -43,6 +43,12 @@ describe("usage formatting", () => {
     expect(formatTaskTokens(999_949)).toBe("999.9k");
     expect(formatTaskTokens(999_950)).toBe("1M");
     expect(formatTaskTokens(123_456_789)).toBe("123.5M");
+  });
+
+  it("prints an amount in the operator's currency, and only the number when that currency can't be read", () => {
+    expect([702.5, 0.0042, 0].map((amount) => moneyText(amount, "INR"))).toEqual(["₹702.50", "₹0.0042", "₹0.00"]);
+    expect(moneyText(702.5, "JPY")).toBe("¥703");
+    expect([1702.5, 0.0042, 0].map((amount) => moneyText(amount, "XXX"))).toEqual(["1,702.50", "0.0042", "0.00"]);
   });
 
   it("keeps small dollar amounts visible", () => {
@@ -103,12 +109,6 @@ describe("usage formatting", () => {
     expect(cachedInput({ input: 100, output: 0, cachedInput: Number.NaN, costUsd: null, turns: 1 })).toBe(0);
   });
 
-  it("builds the chip: tokens always, cost only when known, nothing when unused", () => {
-    expect(usageChip({ input: 0, output: 0, costUsd: null, turns: 0 })).toBe("");
-    expect(usageChip({ input: 10_000, output: 2_400, costUsd: null, turns: 3 })).toBe("10k input");
-    expect(usageChip({ input: 10_000, output: 2_400, costUsd: 0.06, turns: 3 })).toBe("$0.06");
-  });
-
   it("sums across tasks and leaves cost null until one reports it", () => {
     expect(sumUsage([{ input: 1, output: 1, costUsd: null, turns: 1 }, undefined, { input: 2, output: 2, costUsd: null, turns: 1 }])).toEqual({
       input: 3,
@@ -129,8 +129,21 @@ describe("usage formatting", () => {
 
   it("captions cost by billing", () => {
     expect(costCaption("subscription")).toMatch(/not billed/);
+    expect(costCaption("local")).toMatch(/local model, not billed/);
     expect(costCaption("metered")).toMatch(/API key/);
+    expect(costCaption("mixed")).toMatch(/reported/);
     expect(costCaption(undefined)).toMatch(/reported/);
+  });
+
+  it("preserves billing in sumUsage when uniform and marks mixed across differing cost-bearing tasks", () => {
+    expect(sumUsage([
+      { input: 5, output: 5, costUsd: 0.05, turns: 1, billing: "metered" },
+      { input: 5, output: 5, costUsd: null, turns: 1, billing: "local" },
+    ]).billing).toBe("metered");
+    expect(sumUsage([
+      { input: 5, output: 5, costUsd: 0.05, turns: 1, billing: "metered" },
+      { input: 5, output: 5, costUsd: 0.02, turns: 1, billing: "local" },
+    ]).billing).toBe("mixed");
   });
 
   it("keeps aggregate token counters distinct from input-only chat chips", () => {
@@ -146,14 +159,9 @@ describe("usage formatting", () => {
     ]);
     expect(formatTokens(headlineTokens(total))).toBe("2.1M");
     expect(tokensColumnLabel(total)).toBe("New tokens");
-    const note = cachedUsageNote(total)!;
-    expect(note).toContain("498M");
-    expect(note).toContain("500M went through the model");
-    expect(note).not.toMatch(/count everything/i);
 
     const uncached = { input: 1_900_000, output: 12_000, costUsd: null, turns: 12 };
     expect(tokensColumnLabel(uncached)).toBe("Tokens");
-    expect(cachedUsageNote(uncached)).toBeNull();
   });
 
   it("headlines cost, otherwise input without mixing in output", () => {
@@ -172,8 +180,6 @@ describe("usage formatting", () => {
     expect(contextShare({ ...base, context: { tokens: 142_000, window: 272_000 } })).toMatchObject({ percent: 52, tone: "warning" });
     expect(contextShare({ ...base, context: { tokens: 230_000, window: 272_000 } })).toMatchObject({ percent: 85, tone: "danger" });
     expect(contextShare({ ...base, context: { tokens: 40_000, window: 200_000 } })).toMatchObject({ percent: 20, tone: "quiet" });
-    expect(contextChip({ ...base, context: { tokens: 142_000, window: 272_000 } })).toBe("52% context used");
-    expect(contextChip({ ...base, context: { tokens: 142_000 } })).toBe("142k context used");
     expect(contextDetail({ ...base, context: { tokens: 142_000, window: 272_000 } })).toBe("Context 142k (52% of 272k)");
     expect(contextDetail({ ...base, context: { tokens: 142_000 } })).toBe("Context 142k");
   });

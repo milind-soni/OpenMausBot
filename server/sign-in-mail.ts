@@ -54,15 +54,26 @@ export function smtpOptions(url: string) {
 
 const digest = (code: string) => createHash("sha256").update(code).digest();
 
-export function createSignInMail(options: { url: string; from?: string; now?: () => number; transport?: MailTransport }): SignInMail {
-  const now = options.now ?? Date.now;
-  const pending = new Map<string, { hash: Buffer; sentAt: number; tries: number }>();
+export function createSmtpSender(options: { url: string; from?: string; transport?: MailTransport }) {
   let transport: Promise<MailTransport> | undefined = options.transport ? Promise.resolve(options.transport) : undefined;
   const from = (): string => {
     const named = options.from?.trim() || smtpOptions(options.url).auth?.user || "";
     if (!named.includes("@")) throw new SignInMailError("set OMB_SIGNIN_SMTP_FROM to the address sign-in codes come from");
     return named;
   };
+  return {
+    from,
+    async sendMail(message: MailMessage) {
+      transport ??= import("nodemailer").then(({ createTransport }) => createTransport(smtpOptions(options.url)));
+      await (await transport).sendMail(message);
+    },
+  };
+}
+
+export function createSignInMail(options: { url: string; from?: string; now?: () => number; transport?: MailTransport }): SignInMail {
+  const now = options.now ?? Date.now;
+  const pending = new Map<string, { hash: Buffer; sentAt: number; tries: number }>();
+  const smtp = createSmtpSender(options);
   const prune = () => {
     for (const [email, entry] of pending) if (now() - entry.sentAt >= SIGNIN_CODE_TTL_MS) pending.delete(email);
   };
@@ -72,13 +83,12 @@ export function createSignInMail(options: { url: string; from?: string; now?: ()
       const open = pending.get(email);
       if (open && now() - open.sentAt < SIGNIN_CODE_RESEND_MS) return "tooSoon";
       if (!open && pending.size >= MAX_PENDING) return "tooSoon";
-      const sender = from();
-      transport ??= import("nodemailer").then(({ createTransport }) => createTransport(smtpOptions(options.url)));
+      const sender = smtp.from();
       const code = String(randomInt(0, 100_000_000)).padStart(8, "0");
       const entry = { hash: digest(code), sentAt: now(), tries: 0 };
       pending.set(email, entry);
       try {
-        await (await transport).sendMail({
+        await smtp.sendMail({
           from: sender, to: email, subject: target ? `Your MausBot sign-in code for ${target}` : "Your MausBot sign-in code",
           text: `Your code to sign in to ${target ?? "MausBot"} is\n\n    ${code.slice(0, 4)} ${code.slice(4)}\n\nIt works once, for the next ten minutes.\n`
             + "If you did not ask to sign in, ignore this email: nobody gets in without the code.\n",

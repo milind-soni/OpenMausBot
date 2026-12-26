@@ -37,6 +37,7 @@ vi.mock("@/state/store", async (original) => ({
 }));
 const { ModelPicker, ModelVariantRow, modelSelectionForPick } = await import("./ModelPicker");
 const { SimpleModelMenu } = await import("./SimpleModelMenu");
+import type { SimpleThinking } from "./SimpleModelMenu";
 let nativeDirectory: string;
 let discovered: InstanceInfo["models"];
 beforeAll(async () => {
@@ -88,7 +89,8 @@ function openPicker(selected: Bot) {
   return renderPicker(selected);
 }
 
-it.each(["zcode", "codebuddy", "qoder", "qodercn"])("offers discovered models in the complete %s picker and saves model then thinking for that bot", (instanceId) => {
+it("offers a custom engine's discovered models in the complete picker and saves model then thinking for that bot", () => {
+  const instanceId = "zcode";
   fixture.instances = [{ ...engine(instanceId), models: discovered }];
   const selected = bot(instanceId, "agent-default");
   const opened = openPicker(selected);
@@ -96,8 +98,10 @@ it.each(["zcode", "codebuddy", "qoder", "qodercn"])("offers discovered models in
   const listed = pane.props.menu.groups.flatMap((group) => group.body.kind === "models" ? group.body.rows.map((row) => row.option.id) : []);
   expect(pane.props.menu.current?.label).toBe("Agent default");
   expect(listed).toEqual(expect.arrayContaining(["glm-5.3", "glm-5.3-flash"]));
-  expect(opened.html).toContain(">GLM-5.3-Flash</span>");
-  expect(opened.html).toContain(">GLM-5.3</span>");
+  pane.props.onPage("model", false);
+  const models = renderPicker(selected).html;
+  expect(models).toContain(">GLM-5.3-Flash</span>");
+  expect(models).toContain(">GLM-5.3</span>");
   pane.props.onPick(fixture.instances[0]!, "glm-5.3-flash");
   expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "setModel", botId: selected.id, threadId: selected.threadId,
     updateBotDefault: false, selection: { instanceId, model: "glm-5.3-flash" } });
@@ -105,20 +109,20 @@ it.each(["zcode", "codebuddy", "qoder", "qodercn"])("offers discovered models in
   // A model with thinking choices keeps the menu open, so its thinking row is offered right away.
   const stillOpen = renderPicker(saved);
   const savedPane = stillOpen.nodes.find((entry) => entry.type === SimpleModelMenu) as unknown as ReactElement<ComponentProps<typeof SimpleModelMenu>>;
-  const variants = (savedPane.props.thinking as { variants: ReactElement<ComponentProps<typeof ModelVariantRow>> }).variants;
-  expect(variants.type).toBe(ModelVariantRow);
-  const nativeRow = ModelVariantRow(variants.props);
-  const thinking = elements(nativeRow).find((entry) => entry.type === Select)!;
-  expect(stillOpen.html).toContain(">high</option>");
-  expect(stillOpen.html).not.toContain(">Max</option>");
-  thinking.props.onChange!({ target: { value: "1" } } as ChangeEvent<HTMLSelectElement>);
+  const thinking = savedPane.props.thinking as Extract<SimpleThinking, { variants: readonly { id: string; label: string }[] }>;
+  expect(thinking.variants.map((option) => option.id)).toContain("high");
+  expect(stillOpen.html).toContain(">high</button>");
+  expect(stillOpen.html).not.toContain(">Max</button>");
+  thinking.onPick("high");
   expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "setModel", botId: selected.id, threadId: selected.threadId,
     selection: { instanceId, model: "glm-5.3-flash", variant: "high" } });
   fixture.values = []; fixture.index = 0; fixture.own = 0;
-  expect(openPicker({ ...saved, modelSelection: { ...saved.modelSelection, variant: "high" } }).html).toContain('selected="">high</option>');
+  expect(openPicker({ ...saved, modelSelection: { ...saved.modelSelection, variant: "high" } }).html)
+    .toMatch(/aria-pressed="true"[^>]*>high<\/button>/);
 });
 
-it.each(["zcode", "codebuddy", "qoder", "qodercn"])("uses model-specific thinking choices and saves only the selected %s bot", (instanceId) => {
+it("uses a custom engine's model-specific thinking choices and saves only the selected bot", () => {
+  const instanceId = "zcode";
   fixture.instances = [engine(instanceId), engine("other-custom")];
   const selected = bot(instanceId, "full", "low");
   const row = ModelVariantRow({ bot: selected, threadId: selected.threadId, compact: true });

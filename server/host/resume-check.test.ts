@@ -9,7 +9,7 @@ const messages: Message[] = ["ask one", "answer one", "ask two", "answer two"].m
   ({ id: `m${index}`, at: index, role: index % 2 ? "bot" : "user", kind: "text", text }) as Message);
 const handedAll = (extra: Partial<HandedState> = {}): HandedState => ({ session: "session-1", config: "config", through: "m3", ids: [], ...extra });
 
-function setup(task: Partial<TaskRecord> = {}, options: { record?: Record<string, unknown>; folder?: string; strict?: boolean; keep?: string[]; rules?: string; selection?: Record<string, unknown> } = {}) {
+function setup(task: Partial<TaskRecord> = {}, options: { record?: Record<string, unknown>; folder?: string; strict?: boolean; keep?: string[]; rules?: string; selection?: Record<string, unknown>; codexRoute?: { routedProvider?: string; plan?: boolean } } = {}) {
   const bot = { id: "b1", name: "Bot", soul: "soul", modelSelection: options.selection ?? { instanceId: "claude", model: "model" } } as unknown as BotRecord;
   const live = { threadId: "t1", resumeCursors: { claude: "session-1" }, lastInstanceId: "claude", handedMessages: { claude: handedAll() }, ...task } as unknown as TaskRecord;
   const check = createResumeCheck({
@@ -22,6 +22,7 @@ function setup(task: Partial<TaskRecord> = {}, options: { record?: Record<string
     folderToFollow: () => options.folder,
     externalMarker: (id) => id?.startsWith("__external__") ? id : undefined,
     strictResume: () => options.strict ?? true,
+    codexRoute: () => options.codexRoute,
     currentBot: () => bot,
   });
   const input = (over: Partial<CompactConversationInput> = {}) => ({ bot, threadId: "t1",
@@ -89,6 +90,25 @@ describe("whether the next turn carries on a session", () => {
     const codex = { lastInstanceId: "codex", resumeCursors: { codex: "session-1" }, handedMessages: { codex: handedAll({ effort: "high" }) } };
     expect(setup(codex, { selection: { instanceId: "codex", model: "model" } }).resumes()).toBe(false);
     expect(setup(codex, { selection: { instanceId: "codex", model: "model", effort: "high" } }).resumes()).toBe(true);
+  });
+
+  it("does not when a Codex thread switched to another model, but does for a Fast tier change or an older record with no model", () => {
+    const codexWith = (model?: string) => ({
+      lastInstanceId: "codex",
+      resumeCursors: { codex: "session-1" },
+      handedMessages: { codex: handedAll(model === undefined ? {} : { model }) },
+    });
+    expect(setup(codexWith("gw::model-a"), { selection: { instanceId: "codex", model: "gw::model-b" } }).resumes()).toBe(false);
+    expect(setup(codexWith("gpt-5.5"), { selection: { instanceId: "codex", model: "gpt-5.6-sol" } }).resumes()).toBe(false);
+    expect(setup(codexWith("gpt-5.5"), { selection: { instanceId: "codex", model: "gpt-5.5+priority" } }).resumes()).toBe(true);
+    expect(setup(codexWith("vendor/model"), {
+      selection: { instanceId: "codex", model: "vendor/model+preview" },
+      codexRoute: { routedProvider: "openmaus_endpoint" },
+    }).resumes()).toBe(false);
+    expect(setup(codexWith(undefined), { selection: { instanceId: "codex", model: "gw::model-b" } }).resumes()).toBe(true);
+    expect(setup({ handedMessages: { claude: handedAll({ model: "claude-sonnet-4" }) } }, {
+      selection: { instanceId: "claude", model: "claude-opus-4" },
+    }).resumes()).toBe(true);
   });
 
   it("asks about the selection as it is now, not as it was when the compaction began", () => {

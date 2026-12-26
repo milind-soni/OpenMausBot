@@ -1,5 +1,14 @@
 import { routineLineText } from "@/lib/activity-text";
-import { useStoreDispatch } from "@/state/store-select";
+import { useCloudFilesReady } from "@/lib/cloud-files";
+import { hiddenFromSidebar, useViewerEmail, useWelcomingBot } from "@/lib/default-bot";
+import { isPlaceId } from "@/lib/place-chat";
+import { sameJson } from "@/state/same-json";
+import { onceLoaded } from "@/state/left-out-runs";
+import { useStoreRef } from "@/state/store-ref";
+import { OpenFilesButton } from "./OpenFilesButton";
+import { attentionJump, AttentionThreadRows, crossBotAttentionThreads } from "./SidebarBotActivity";
+import { threadStatus } from "./inbox/thread-filter";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ListChecks, RefreshCw, X } from "lucide-react";
 import { type Bot } from "@/state/store";
@@ -15,7 +24,7 @@ import {
   type ChipTone,
 } from "@/lib/activity";
 import { listenLiveFrames } from "@/lib/live-events";
-import { useActivityFocus } from "@/lib/activity-focus";
+import { type ActivityFocus, useActivityFocus } from "@/lib/activity-focus";
 import { t } from "@/lib/i18n";
 import { serverFetch } from "@/lib/relay-server";
 
@@ -28,8 +37,34 @@ const TONE_CLASS: Record<ChipTone, string> = {
   warn: "bg-warning/15 text-warning",
 };
 
+function ActivityLinks() {
+  const files = useCloudFilesReady();
+  const viewer = useViewerEmail();
+  const welcoming = useWelcomingBot();
+  const store = useStoreRef();
+  const entries = useStoreSelector((state) => crossBotAttentionThreads(
+    state.bots.filter((bot) => !isPlaceId(bot.id) && !hiddenFromSidebar(bot, viewer)),
+    state.pendingQueued, welcoming ?? undefined, state.groups,
+  ).filter(({ task }) => threadStatus(task) !== "finished"), sameJson);
+  if (!files && !entries.length) return null;
+  return (
+    <div className="border-b border-hairline/40 px-4 py-2">
+      {files && <OpenFilesButton label={t("sidebar.nav.files")} />}
+      {entries.length > 0 && (
+        <section className="py-1" aria-label={t("attention.title")}>
+          <h3 className="py-1 text-[12px] font-medium text-ink-secondary">{t("attention.title")}</h3>
+          <AttentionThreadRows inset entries={entries} onJump={(entry) => {
+            store.dispatch({ type: "toggleActivity", open: false });
+            attentionJump(store.dispatch, entry, store.state());
+          }} />
+        </section>
+      )}
+    </div>
+  );
+}
+
 export function ActivityPanel({ bot }: { bot: Bot }) {
-  const dispatch = useStoreDispatch();
+  const dispatch = useStoreDispatch(), store = useStoreRef();
   const { dragProps } = useCaptionChrome();
   const [rows, setRows] = useState<ActivityRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +111,8 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
           runtime.type === "runtime.error" ||
           runtime.type === "request.opened" ||
           runtime.type === "request.resolved" ||
-          runtime.type === "item.completed"
+          runtime.type === "item.completed" ||
+          (runtime.type === "item.updated" && runtime.itemType === "tool")
         ) {
           if (settle) clearTimeout(settle);
           settle = setTimeout(() => void load(), 400);
@@ -92,15 +128,22 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
   const days = useMemo(() => (rows ? groupActivityByDay(rows, new Date()) : []), [rows]);
   const focus = useActivityFocus(bot.id);
   const list = useRef<HTMLDivElement>(null);
+  const revealedFocus = useRef<ActivityFocus | null>(null);
   const focused = (row: ActivityRow) => Boolean(focus?.turnId && row.turnId === focus.turnId && row.threadId === focus.threadId);
   useEffect(() => {
-    list.current?.querySelector("[data-activity-focused]")?.scrollIntoView({ block: "nearest" });
+    if (!focus || revealedFocus.current === focus) return;
+    const row = list.current?.querySelector("[data-activity-focused]");
+    if (!row) return;
+    revealedFocus.current = focus;
+    row.scrollIntoView({ block: "nearest" });
   }, [rows, focus]);
 
   const jump = (row: ActivityRow) => {
-    if (row.threadId !== bot.threadId && threadIds.has(row.threadId)) {
-      dispatch({ type: "switchTask", botId: bot.id, threadId: row.threadId });
-    }
+    if (row.threadId === bot.threadId) return;
+    onceLoaded(dispatch, store.state(), { botId: bot.id, threadId: row.threadId }, () => {
+      const now = store.state().bots.find((candidate) => candidate.id === bot.id);
+      if (now?.tasks?.some((task) => task.threadId === row.threadId)) dispatch({ type: "switchTask", botId: bot.id, threadId: row.threadId });
+    });
   };
 
   return (
@@ -134,6 +177,7 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
       </p>
 
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto">
+        <ActivityLinks />
         {error && <div className="px-4 py-3 text-[13px] text-danger">{t("activity.panel.error", { message: error })}</div>}
         {rows && rows.length === 0 && !error && (
           <div className="px-4 py-6 text-[13px] text-ink-secondary">
@@ -143,7 +187,7 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
         {!rows && !error && <div className="px-4 py-6 text-[13px] text-ink-secondary">{t("activity.panel.loading")}</div>}
         {days.map((day) => (
           <section key={day.key}>
-            <h3 className="sticky top-0 bg-panel px-4 pt-3 pb-1 text-[11px] font-semibold tracking-wide text-ink-secondary uppercase">
+            <h3 className="sticky top-0 bg-panel px-4 pt-3 pb-1 text-[12px] font-medium text-ink-secondary">
               {day.label}
             </h3>
             {day.rows.map((row) => (

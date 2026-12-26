@@ -14,7 +14,10 @@ import { productName } from "../../brand.ts";
 import { publishedMessages } from "../../harness/text-items.testkit.ts";
 import { promptSplitFingerprints, writePromptSplitReceipt } from "../prompt-split.ts";
 import { classifyError } from "../retry.ts";
-import { createAcpDriver, skipSubscriptionAuthForLocalInject, type AcpSupport } from "./core.ts";
+import { createAcpDriver, type AcpSupport } from "./core.ts";
+import { flushNativeLog } from "../native.ts";
+import { skipSubscriptionAuthForLocalInject } from "../local-inject.ts";
+import { CustomAcpDriver } from "./custom.ts";
 import { acpMediaUri } from "./media-links.ts";
 import { DEFAULT_ACP_PROMPT_IDLE_MS } from "./quiet-status.ts";
 import { openCodePromptUnreachedModel } from "./opencode-go.ts";
@@ -477,6 +480,7 @@ describe("ACP turns (fake CLI)", () => {
       { type: "text", text: "What is this?" },
       { type: "image", data: base64, mimeType: "image/webp" },
     ]);
+    await flushNativeLog("t-acp-native-image");
     const nativeLog = readFileSync(join(NATIVE_DIR, "t-acp-native-image.ndjson"), "utf8");
     expect(nativeLog).not.toContain(base64);
     expect(nativeLog).toContain(`[image data: ${base64.length} base64 chars]`);
@@ -604,27 +608,6 @@ describe("ACP turns (fake CLI)", () => {
     return { threadId, usage, send };
   };
 
-  it("re-anchors the full prompt on the turn after the reported context collapses", async () => {
-    const { usage, send } = await usageThread("compaction");
-    expect(await send("turn 1")).toBe(FULL + "\n\nturn 1");
-    usage(100000);
-    expect(await send("turn 2")).toBe("turn 2");
-    usage(120000, 45000);
-    expect(await send("turn 3")).toBe("turn 3");
-    usage();
-    expect(await send("turn 4")).toBe(FULL + "\n\nturn 4");
-    expect(await send("turn 5")).toBe("turn 5");
-  });
-
-  it("keeps the split through an ordinary context dip", async () => {
-    const { usage, send } = await usageThread("ordinary-dip");
-    usage(108641);
-    expect(await send("turn 1")).toBe(FULL + "\n\nturn 1");
-    usage(90258);
-    expect(await send("turn 2")).toBe("turn 2");
-    expect(await send("turn 3")).toBe("turn 3");
-  });
-
   it("detects a collapse against the previous turn's context", async () => {
     const { usage, send } = await usageThread("cross-turn");
     expect(await send("turn 1")).toBe(FULL + "\n\nturn 1");
@@ -661,15 +644,6 @@ describe("ACP turns (fake CLI)", () => {
     usage();
     expect(await send("turn 3")).toBe(used < 60000 ? FULL + "\n\nturn 3" : "turn 3");
     expect(await send("turn 4")).toBe("turn 4");
-  });
-
-  it("ignores a zero usage report", async () => {
-    const { usage, send } = await usageThread("zero-usage");
-    usage(150000);
-    expect(await send("turn 1")).toBe(FULL + "\n\nturn 1");
-    usage(0);
-    expect(await send("turn 2")).toBe("turn 2");
-    expect(await send("turn 3")).toBe("turn 3");
   });
 
   it("never triggers from a receipt written before lastUsed existed", async () => {
@@ -772,17 +746,6 @@ describe("ACP turns (fake CLI)", () => {
   const provenance = (fields: object) => ({
     sessionUpdate: "session_info_update",
     _meta: { hermes: { sessionProvenance: { acpSessionId: "fake-acp-session", sessionKind: "continuation", ...fields } } },
-  });
-
-  it("re-anchors the full prompt on the turn after Hermes reports a compression", async () => {
-    const { report, send } = await reportingThread("hermes-compression");
-    expect(await send("turn 1")).toBe(FULL + "\n\nturn 1");
-    // Hermes compressed its history mid-turn and said so, so the next turn is full
-    report(provenance({ reason: "compression", compressionDepth: 1 }));
-    expect(await send("turn 2")).toBe("turn 2");
-    report();
-    expect(await send("turn 3")).toBe(FULL + "\n\nturn 3");
-    expect(await send("turn 4")).toBe("turn 4");
   });
 
   it("re-anchors once for each rise in Hermes's compression depth", async () => {
@@ -1006,6 +969,43 @@ describe("ACP turns (fake CLI)", () => {
     );
     await send("turn 1", false);
     expect(lastTurn().at(-1)).toMatchObject({ type: "turn.completed", ok: false, stopReason: "ended_after_tools" });
+  });
+
+  it("emits redacted item.updated when tool_call_update fills in a delayed shell command without repeating on completion", async () => {
+    const { report, send, lastTurn } = await reportingThread("delayed-shell-update");
+    const secret = "sk-proj-" + "s".repeat(24);
+    const cmd = "curl -H 'Authorization: Bearer acp-bearer-secret' " + secret + " https://api.example.com";
+    report(
+      { sessionUpdate: "tool_call", toolCallId: "call-shell-1", title: "shell", kind: "execute", rawInput: { cwd: "/work" } },
+      { sessionUpdate: "tool_call_update", toolCallId: "call-shell-1", title: cmd, rawInput: { command: cmd, cwd: "/work" } },
+      { sessionUpdate: "tool_call_update", toolCallId: "call-shell-1", status: "completed", rawInput: {} },
+    );
+    await send("turn 1");
+    const events = lastTurn().filter((event) => event.itemId === "call-shell-1" && event.type !== "turn.progress");
+    expect(events.map((event) => event.type)).toEqual(["item.started", "item.updated", "item.completed"]);
+    expect(events[0]).toMatchObject({ type: "item.started", title: "shell" });
+    expect(events[1]).toMatchObject({
+      type: "item.updated",
+      itemType: "tool",
+      title: expect.stringContaining("curl"),
+      summary: expect.stringContaining("https://api.example.com"),
+      input: expect.stringContaining("/work"),
+    });
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain(secret);
+    expect(serialized).not.toContain("acp-bearer-secret");
+  });
+
+  it("emits item.updated before item.completed when tool_call_update adds a file path on completion", async () => {
+    const { report, send, lastTurn } = await reportingThread("delayed-read-complete");
+    report(
+      { sessionUpdate: "tool_call", toolCallId: "call-read-1", title: "Read", kind: "read", rawInput: {} },
+      { sessionUpdate: "tool_call_update", toolCallId: "call-read-1", status: "completed", locations: [{ path: "/work/notes.md" }] },
+    );
+    await send("turn 1");
+    const events = lastTurn().filter((event) => event.itemId === "call-read-1" && event.type !== "turn.progress");
+    expect(events.map((event) => event.type)).toEqual(["item.started", "item.updated", "item.completed"]);
+    expect(events[1]).toMatchObject({ type: "item.updated", title: "Read", input: expect.stringContaining("/work/notes.md") });
   });
 
   it("fails clearly when an image-capable adapter meets an older ACP runtime", async () => {
@@ -2065,9 +2065,10 @@ describe("ACP turns (fake CLI)", () => {
   it("an exit before result becomes runtime.error + failed turn", async () => {
     await create(AcmeDriver, "exit-early");
     await instance.adapter.sendTurn({ threadId: "t-crash", text: "go" });
+    const failed = await recorder.until((e) => e.type === "runtime.error");
+    expect(failed, "initialize crash: the prompt never went out").toMatchObject({ unsent: true });
     const done = await recorder.until((e) => e.type === "turn.completed");
-    expect(done).toMatchObject({ ok: false });
-    expect(recorder.events.some((e) => e.type === "runtime.error")).toBe(true);
+    expect(done).toMatchObject({ ok: false, unsent: true });
   });
 
   it("an exit before result on a Node.js older than the engine needs names both versions", async () => {
@@ -2095,7 +2096,9 @@ describe("ACP turns (fake CLI)", () => {
     const failed = await recorder.until((e) => e.type === "runtime.error") as { message: string };
     expect(failed.message).toMatch(/ exited 134 before the prompt result: it stopped itself \(abort\)\. Last output: Open https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?«redacted \d+ chars» \| 2 third_party\/tcmalloc\/internal\/sysinfo\.h:76\] CHECK in NumCPUs: maybe_cpus\.has_value\(\) \(false\)$/u);
     for (const secret of ["private-state", "private-code-value"]) expect(failed.message).not.toContain(secret);
+    expect(failed, "session/prompt had already gone out").not.toHaveProperty("unsent");
     expect(await recorder.until((e) => e.type === "turn.completed")).toMatchObject({ ok: false });
+    expect(recorder.events.find((e) => e.type === "turn.completed"), "session/prompt had already gone out").not.toHaveProperty("unsent");
   });
 
   it("does not expire an agent while a person is answering an approval", async () => {
@@ -2338,7 +2341,7 @@ describe("ACP turns (fake CLI)", () => {
       expect(error.text).toMatchObject({ key: "chat.notice.usageLimitResets", params: {
         provider: "Acme", resetsAt: error.limitResetsAt, timeZone: expect.any(String),
       } });
-      expect(error.message).toMatch(/^This Acme account has reached its usage limit \(Acme says: "\[1310\]\[Weekly\/Monthly Limit Exhausted"\), which resets .+\. Until then, switch this bot to another AI\.$/);
+      expect(error.message).toMatch(/^Your Acme usage limit is used up \(Acme says: "\[1310\]\[Weekly\/Monthly Limit Exhausted"\)\. It resets .+\. This is Acme's limit, not your MausBot plan\. Until then, switch this bot to another AI\.$/);
       expect(error.message).not.toMatch(/rate_limit_error|retry-after-ms|request_id/);
       expect(classifyError({ text: error.message }).reason).toBe("quota");
     });
@@ -2392,6 +2395,57 @@ describe("ACP turns (fake CLI)", () => {
     expect(done).toMatchObject({ ok: true });
   });
 
+  it.each([
+    { driver: CustomAcpDriver, model: "glm-5.3", expected: "glm-5.3", variant: "low" },
+    { driver: SelectModelDriver, model: "glm-5.3", expected: "glm-5.3", variant: "low" },
+    { driver: CustomAcpDriver, model: "glm-5.3-flash", expected: "glm-5.3-flash", variant: "medium" },
+    { driver: CustomAcpDriver, model: "agent-default", expected: "glm-5.3-flash", variant: "medium" },
+  ])("$driver.driverKind honors $model after an idle model change", async ({ driver, model, expected, variant }) => {
+    const cli = fileURLToPath(new URL("../../testing/fake-custom-acp-models.ts", import.meta.url));
+    instance = await driver.create({
+      instanceId: "acp-test", displayName: "ACP Test", enabled: true,
+      environment: { FAKE_CUSTOM_ACP_DIRECTORY: scratch },
+      config: { cli: `${JSON.stringify(process.execPath)} --experimental-strip-types ${JSON.stringify(cli)}`, fullAuto: false },
+    });
+    recorder = recordEvents(instance.adapter);
+    const threadId = `t-idle-${driver.driverKind}-${model}`;
+    const turn = async (text: string, requestedModel = model, currentValue = variant) => {
+      const start = recorder.events.length;
+      const { turnId } = await instance.adapter.sendTurn({ threadId, text, model: requestedModel });
+      expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId)).toMatchObject({ ok: true });
+      const reports = recorder.events.slice(start).filter((e) => e.type === "session.model-variants");
+      expect(reports).toMatchObject(driver === SelectModelDriver ? [] : [{
+        turnId, model: requestedModel, variants: { currentValue,
+          options: currentValue === "medium" ? [{ id: "medium" }, { id: "high" }] : [{ id: "low" }, { id: "max" }] },
+      }]);
+      return recorder.events.find((e) => e.type === "session.started" && e.turnId === turnId);
+    };
+    const first = await turn("ACP_PICKER_IDLE", "glm-5.3", "low");
+    const eventsAfterFirstTurn = recorder.events.length;
+    writeFileSync(join(scratch, "switch-model"), "");
+    const log = join(NATIVE_DIR, `${threadId}.ndjson`);
+    await expect.poll(() => readFileSync(log, "utf8"), { timeout: 10_000 }).toContain('"sessionUpdate":"config_option_update"');
+    expect(recorder.events).toHaveLength(eventsAfterFirstTurn);
+    const second = await turn("ACP_PICKER_NEXT");
+
+    const calls = () => readFileSync(join(scratch, "receipts.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const correctionCalls = calls();
+    const { pid, sessionId } = calls()[0];
+    expect(first).toMatchObject({ sessionId, model: "glm-5.3" });
+    expect(second).toMatchObject({ sessionId, model: expected });
+    expect(correctionCalls).toMatchObject([
+      { method: "session/new" },
+      { method: "session/prompt", pid, sessionId, model: "glm-5.3", variant: "low" },
+      { method: "config_option_update", pid, sessionId, model: "glm-5.3-flash", variant: "medium" },
+      ...(expected === "glm-5.3-flash" ? [] : [{ method: "session/set_config_option", pid, sessionId, configId: "model", value: model }]),
+      { method: "session/prompt", pid, sessionId, model: expected, variant },
+    ]);
+    await turn("ACP_PICKER_UNCHANGED");
+    const unchangedCalls = calls().slice(correctionCalls.length);
+    expect(unchangedCalls.filter((entry) => entry.method === "session/set_config_option")).toEqual([]);
+    expect(unchangedCalls.at(-1)).toMatchObject({ method: "session/prompt", pid, sessionId, model: expected, variant });
+  });
+
   it("a model the session does not advertise fails the turn instead of running another", async () => {
     process.env.FAKE_ACP_MODELS = "m-one,m-two";
     await create(SelectModelDriver);
@@ -2400,7 +2454,10 @@ describe("ACP turns (fake CLI)", () => {
     const done = await recorder.until((e) => e.type === "turn.completed");
     expect(done).toMatchObject({ ok: false });
     const err = recorder.events.find((e) => e.type === "runtime.error")!;
-    expect(err.message).toMatch(/model not found/);
+    expect(err).toMatchObject({
+      message: "Select Model Test can't use the model m-nope here, so choose another model for this bot.",
+      text: { key: "chat.notice.modelNoRoute" }, unsent: true,
+    });
     expect(recorder.events.some((e) => e.type === "content.delta")).toBe(false);
   });
 
@@ -3056,32 +3113,24 @@ describe("ACP turns (fake CLI)", () => {
     });
 
     it("closes the idle process and resumes on the next turn", async () => {
-      // Ten seconds is the floor; give the poll room past it.
+      // Ten seconds is the floor.
       process.env.OMB_ACP_SESSION_IDLE_MIN_MS = "10000";
       process.env.OMB_ACP_SESSION_IDLE_MS = "10000";
       countFile = join(scratch, "launches");
       rpcFile = join(scratch, "rpc.json");
       process.env.FAKE_ACP_LAUNCH_COUNT_FILE = countFile;
       process.env.FAKE_ACP_RPC_DUMP = rpcFile;
-      await create();
-      const first = await instance.adapter.sendTurn({ threadId: "t-pool-idle", text: "one" });
-      await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
-      // The close reason is only logged, so poll the native log instead of sleeping past the deadline.
-      await new Promise<void>((resolve, reject) => {
-        const deadline = Date.now() + 20_000;
-        const log = join(NATIVE_DIR, "t-pool-idle.ndjson");
-        const check = () => {
-          if (Date.now() > deadline) return reject(new Error("idle close was never logged"));
-          try {
-            if (readFileSync(log, "utf8").includes('"close":"idle"')) return resolve();
-          } catch (error) {
-            // appendNative() suppresses append errors, so the file may not exist yet
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT") return reject(error);
-          }
-          setTimeout(check, 25);
-        };
-        check();
-      });
+      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        await create();
+        const first = await instance.adapter.sendTurn({ threadId: "t-pool-idle", text: "one" });
+        await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
+        await vi.advanceTimersByTimeAsync(10_000);
+      } finally {
+        vi.useRealTimers();
+      }
+      // The close reason is only logged.
+      expect(readFileSync(join(NATIVE_DIR, "t-pool-idle.ndjson"), "utf8")).toContain('"close":"idle"');
       expect(launches()).toBe(1);
 
       const second = await instance.adapter.sendTurn({

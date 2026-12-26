@@ -21,10 +21,15 @@ You'll get a response as soon as possible, normally within a few days.
   (service loopback trust, see `docs/self-hosting.md`) a session-less loopback caller — which
   includes every bot's shell — may use only the routes in `SERVICE_ALLOW`
   (`server/request-auth.ts`); reaching an admin route or approving a card that way is a
-  vulnerability. Known and documented, not yet closed: that caller keeps the Slack worker's
-  guarded routes, so a bot's shell can post into an existing Full-access thread, or open one while
-  shared Full access is on, and get Full-access work done without a card. A worker-only relay token
-  is the planned fix.
+  vulnerability. The Slack worker's five mutation routes (open a thread, the guarded send, stopping
+  a request, withdrawing a queued line, declining a card) can also be put behind a relay token only
+  the worker holds: with `OMB_SLACK_RELAY_TOKEN` set on the server, a session-less loopback caller
+  reaches them only with the matching `x-openmausbot-relay-token` header, and the server removes the
+  variable from its own environment after reading it so engines it starts do not inherit it. It is
+  off by default and changes nothing until set; the worker must be updated to send the header before
+  the server enables it, or its calls start answering 403. Without it, those routes stay open to
+  that caller: a bot's shell can post into an existing Full-access thread, or open one while shared
+  Full access is on, and get Full-access work done without a card.
 - `openmausbot login` asks through `POST /api/auth/cli-login`, which needs no session and grants
   nothing: only Allow in the owner's or an admin's window (an admin route behind the same gate)
   mints a session, and the terminal collects it once with a secret only it holds. A way to get a
@@ -35,9 +40,11 @@ You'll get a response as soon as possible, normally within a few days.
 - API keys live in `~/.openmausbot/config.json` and are write-only through the API (`configured`
   booleans out, never values). The packaged desktop app keeps AI provider and service keys in an
   OS-encrypted store (`credentials.bin`) instead; OpenCode provider keys, per-engine `environment`
-  or `key` values, MCP env and header values and `mcp-oauth.json` stay plaintext on every install,
+  or `key` values and MCP env and header values stay plaintext on every install,
   except a key a bot set from a secret card, which `config.json` holds only as a `vault:<id>` pointer
-  into the sealed Vault. Any path
+  into the sealed Vault. MCP sign-in tokens are sealed (`mcp-oauth.sealed`, AES-256-GCM) on the
+  packaged desktop app, under a key kept in `credentials.bin`; from source, on a server, in a Cloud
+  and on Linux without a keyring they stay in the owner-only plaintext `mcp-oauth.json`. Any path
   that echoes a stored secret back — API response, SSE event,
   log line, argv visible in `ps` — is a vulnerability.
 - Agents run real CLIs (`claude`, `codex`) with the user's own privileges, and the permission broker
@@ -51,4 +58,10 @@ You'll get a response as soon as possible, normally within a few days.
   non-https address, loads a picture from outside the repository's `announcements/` folder, or makes the download carry
   anything identifying the install or the person is a vulnerability.
 - Spawning must never route user-influenced strings through a shell. Report any `shell: true` /
-  `cmd.exe` string-building you find.
+  `cmd.exe` string-building you find. Two deliberate exceptions exist, both on a shared computer and both behind a
+  person's explicit `terminal` grant: the desktop's shared-computer `run_command`
+  (`electron/shared-computer-access.mjs`), which needs a shell because running the Cloud bot's own command is the
+  operation, and a lent MCP server whose configured launch is a `.cmd` or `.bat` shim, which Windows alone starts
+  through `cmd.exe` (`electron/lent-mcp.mjs`). A shell sees a bot's text at those two points only while the person
+  lends the terminal. A guard test (`scripts/testing/no-shell-spawn.test.ts`) fails on any `shell: true` spawn option in
+  product code, whether the value is a literal, a ternary, or read from the environment or platform.
