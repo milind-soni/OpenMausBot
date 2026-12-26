@@ -26,3 +26,9 @@ it("rejects manual, outside, stale and mixed runs", () => {
     expect(archiveOwner(turn, request, { ...run, ...change }, routine, "ada", "ada")).toBeUndefined();
   }
 });
+
+it("accepts the scheduler's recorded revision but rejects a later edit", () => {
+  const scheduled = { ...run, routineRevision: 21 };
+  expect(archiveOwner(turn, request, scheduled, { ...routine, updatedAt: 21 }, "ada", "ada")).toBe("ada");
+  expect(archiveOwner(turn, request, scheduled, { ...routine, updatedAt: 22 }, "bob", "bob")).toBeUndefined();
+});

@@ -2,7 +2,7 @@ import type { Routine, RoutineRun } from "../routines.ts";
 
 type ArchiveTurn = { threadId: string; botId: string; generation: string };
 type Request = { generation: string; generations: ReadonlySet<string>; automationRunId?: string; stopped?: boolean; personLine?: true };
-type Run = Pick<RoutineRun, "id" | "threadId" | "botId" | "status" | "routineId" | "manual" | "triggerSource" | "createdAt" | "scriptArgsProvided" | "eventSource" | "webhookId">;
+type Run = Pick<RoutineRun, "id" | "threadId" | "botId" | "status" | "routineId" | "manual" | "triggerSource" | "createdAt" | "routineRevision" | "scriptArgsProvided" | "eventSource" | "webhookId">;
 
 export function archiveOwner(turn: ArchiveTurn, request: Request | undefined, run: Run | undefined,
   routine: Pick<Routine, "id" | "updatedAt"> | undefined, writer: string | undefined, author: string | null): string | undefined {
@@ -10,7 +10,8 @@ export function archiveOwner(turn: ArchiveTurn, request: Request | undefined, ru
   if (!run || run.id !== request.automationRunId || run.threadId !== turn.threadId || run.botId !== turn.botId || run.status !== "running") return;
   if (run.manual || run.eventSource || run.webhookId || run.scriptArgsProvided || (run.triggerSource !== "schedule" && run.triggerSource !== "startup")) return;
   // The recorded writer can change on edit. It must still be the person behind this run.
-  if (!routine || routine.id !== run.routineId || !(routine.updatedAt < run.createdAt)) return;
+  if (!routine || routine.id !== run.routineId) return;
+  if (run.routineRevision === undefined ? !(routine.updatedAt < run.createdAt) : routine.updatedAt !== run.routineRevision) return;
   return writer && writer === author ? writer : undefined;
 }
 

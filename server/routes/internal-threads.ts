@@ -248,7 +248,7 @@ export function createInternalThreadRoutes(deps: {
     }
     const threadId = closeMatch[1]!;
     function archive(write: (patch: { archivedAt: number; archiveReadId?: string }) => unknown, at: number, closeLine?: string) {
-      const read = deps.prepareArchiveRead?.(threadId, closeLine);
+      const read = closeLine === undefined ? undefined : deps.prepareArchiveRead?.(threadId, closeLine);
       if (write({ archivedAt: at, ...(read && { archiveReadId: read.archiveReadId }) })) read?.();
     }
     const closeBody = await deps.readBody() as { archive?: unknown } | null;

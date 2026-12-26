@@ -4895,3 +4895,15 @@ describe("one routine as it is held (server/routines.ts)", () => {
     expect(h.manager.routineHeld("missing")).toBeUndefined();
   });
 });
+
+it("records the revision after allocating results and consuming a one-shot schedule", async () => {
+  const at = Date.parse("2026-10-01T21:26:00Z");
+  const h = harness(at);
+  h.options.resolveResultsThread = () => ({ threadId: "results" });
+  h.manager.create({ name: "Brief", prompt: "Summarize", botId: "maus-1", schedule: { type: "once", at: at + 1000 } });
+  h.setNow(at + 1000);
+  await h.manager.tick();
+  const saved = h.manager.listRoutines()[0]!;
+  expect(saved.enabled).toBe(false);
+  expect(h.manager.listRuns()[0]).toMatchObject({ resultsThreadId: "results", routineRevision: saved.updatedAt });
+});

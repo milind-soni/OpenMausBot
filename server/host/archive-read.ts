@@ -15,7 +15,7 @@ interface ArchiveReadDeps {
   teamViewer(person: string, threadId: string): boolean;
   shared(threadId: string): boolean;
   store: Pick<Store, "activePath" | "newestMessageId" | "groupByThread" | "groupTaskByThread" | "markGroupThreadUnread" | "botByThread" | "taskByThread" | "patchTask">;
-  personRooms: Pick<ReturnType<typeof createPersonRooms>, "personMarkRoom" | "personMarkThread" | "reads">;
+  personRooms: Pick<ReturnType<typeof createPersonRooms>, "broadcastRead" | "personMarkRoom" | "personMarkThread" | "reads">;
   team: boolean;
   live(id: string): boolean;
   soleViewer(auth: RequestAuth): boolean;
@@ -72,6 +72,7 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
       if (!auth) {
         if (!personRooms.reads) throw new Error("Team read storage unavailable");
         personRooms.reads.markRead(room?.id, viewer.person, threadId, saved.cursor);
+        personRooms.broadcastRead(viewer.person, threadId, room ?? undefined);
       } else if (room) {
         if (!personRooms.personMarkRoom?.(auth, room, false, threadId, "archive")) return;
       } else if (!personRooms.personMarkThread?.(auth, threadId, false, "archive")) return;
