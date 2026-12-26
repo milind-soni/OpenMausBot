@@ -389,6 +389,8 @@ describe("providerRetryDelay", () => {
     expect(providerRetryDelay(429, headers({}), now)).toBeUndefined();
     expect(providerRetryDelay(429, headers({ "retry-after": "soon" }), now)).toBeUndefined();
     expect(providerRetryDelay(429, headers({ "retry-after": "-5" }), now)).toBeUndefined();
+    expect(providerRetryDelay(429, headers({ "retry-after": "-2030" }), now)).toBeUndefined();
+    expect(providerRetryDelay(429, headers({ "retry-after": "2030-01-01" }), now)).toBeUndefined();
     expect(providerRetryDelay(429, headers({ "retry-after": "Tue, 15 Dec 2026 11:00:00 GMT" }), now)).toBeUndefined();
     expect(providerRetryDelay(500, headers({ "retry-after": "20" }), now)).toBeUndefined();
   });
