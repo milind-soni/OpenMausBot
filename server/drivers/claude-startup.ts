@@ -23,14 +23,20 @@ export function claudeStartup(spawnedAt: number, clockDir: string | null, now: (
 /** How long a message waits for the launch of the turn it was sent into. One that takes longer is stuck: the queue takes the message. */
 const LAUNCH_WAIT_MS = 5_000;
 
-/** The launches of turns under way, by thread: a launch reads the turn's folder, and messages and a Stop arrive meanwhile. */
-export function turnLaunches(waitMs = LAUNCH_WAIT_MS) {
-  const launches = new Map<string, { launch: Promise<unknown>; stopped: boolean }>();
+/** The launches of turns under way, by thread: a launch reads the turn's folder, and messages and a Stop arrive meanwhile.
+ * A turn stopped by then is ended through `stopTurn` once it has its process. */
+export function turnLaunches(stopTurn: (threadId: string, turnId: string) => void, waitMs = LAUNCH_WAIT_MS) {
+  const launches = new Map<string, { launch: Promise<{ turnId: string }>; stopped: boolean }>();
   return {
-    track<T>(threadId: string, launch: Promise<T>): Promise<T> {
-      const over = () => { if (launches.get(threadId)?.launch === launch) launches.delete(threadId); };
-      launches.set(threadId, { launch, stopped: false });
-      void launch.then(over, over);
+    track(threadId: string, launch: Promise<{ turnId: string }>): Promise<{ turnId: string }> {
+      const under = { launch, stopped: false };
+      const over = () => { if (launches.get(threadId) === under) launches.delete(threadId); };
+      launches.set(threadId, under);
+      // Not at once: whoever started the turn takes its id first, as before any other Stop.
+      void launch.then(({ turnId }) => setImmediate(() => {
+        if (under.stopped) stopTurn(threadId, turnId);
+        over();
+      }), over);
       return launch;
     },
     stop(threadId: string): void {

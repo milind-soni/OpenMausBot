@@ -550,7 +550,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
      * a resumed one only when the CLI refreshed it (snapshot off); an older CLI's resume keeps what it started with. */
     const recordedPrompts = new Map<string, { session: string; prompt: string }>();
     const warmHolds = new Map<string, number>();
-    const spares = new Map<string, Promise<unknown>>(), spareTools = claudePrestartTools(), launches = turnLaunches();
+    const spares = new Map<string, Promise<unknown>>(), spareTools = claudePrestartTools(), launches = turnLaunches((threadId, turnId) => { const turn = active.get(threadId); if (turn?.turnId === turnId) turn.stop(); });
     const sessionIdle = sessionIdlePolicy("CLAUDE");
 
     const stopSession = (session: Session) => {
@@ -1698,7 +1698,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         },
         sendTurn: (turn) => authRecovery.send(turn, (input) => launches.track(input.threadId, sendTurn(input))),
         steer: async (threadId, text, images) => await launches.settled(threadId) ? steer(threadId, text, images) : "refused",
-        interruptTurn: async (threadId) => { launches.stop(threadId); active.get(threadId)?.stop(); },
+        interruptTurn: async (threadId, turnId) => { if (!turnId) launches.stop(threadId); active.get(threadId)?.stop(); }, // a turn whose id is known has its process
         respondToRequest: async (threadId, requestId, decision) => {
           const elicited = sessions.get(threadId)?.elicit.answer(requestId, decision.behavior, decision.message);
           if (elicited) return elicited === "declined" || decision.behavior === "deny" ? "rejected" : decision.behavior === "allow" ? "allowed-once" : "answered";

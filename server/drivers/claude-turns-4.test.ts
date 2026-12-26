@@ -422,14 +422,15 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(await fx.recorder.until((e) => e.type === "turn.completed")).toMatchObject({ turnId: (await started).turnId, ok: true });
   });
 
-  it("leaves a message for the next turn when the turn it was sent into is stopped before it has its process", async () => {
+  it("ends a turn that is stopped before it has its process, and leaves the messages sent into it for the next one", async () => {
     await fx.create("hang");
     const started = fx.instance.adapter.sendTurn({ threadId: "t-early-stop", text: "first" });
     const sentBefore = fx.instance.adapter.steer!("t-early-stop", "second");
     await fx.instance.adapter.interruptTurn("t-early-stop");
     const sentAfter = fx.instance.adapter.steer!("t-early-stop", "third");
-    await started;
+    const { turnId } = await started;
     await expect(Promise.all([sentBefore, sentAfter])).resolves.toEqual(["refused", "refused"]);
+    expect(await fx.recorder.until((e) => e.type === "turn.completed")).toMatchObject({ turnId, ok: false, stopReason: "interrupted" });
   });
 
   it("refuses a message sent into a turn that then could not start", async () => {
