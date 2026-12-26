@@ -205,6 +205,7 @@ describe("finding Brave", () => {
       spawnSync.mockClear();
       const mac = chromeHost({ dataDir: "/data", env: {}, platform: "darwin" });
       const ask = () => mac.appForBundleId("com.brave.Browser", true);
+      spawnSync.mockReturnValueOnce({ status: 0, stdout: "" });
       ask(); ask();
       expect(spawnSync).toHaveBeenCalledOnce();
       vi.advanceTimersByTime(60_000);

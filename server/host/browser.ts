@@ -631,7 +631,6 @@ export function createBrowserHost(deps: BrowserHostDeps) {
       if (!bot || bot.browser === false || bot.browserProfile === "guest" || !onChrome(bot.browserProfile)) return null;
       const { session, spec } = chromeSpec(botId, bot.browserProfile, browserAudience(threadId ?? undefined));
       const target = chromeTarget(session, spec);
-      if (target) usedBrowserSessions.set(session, spec);
       return target ? chromeEngine.cookieSink(target) : null;
     },
     log: (line) => console.warn(line),
@@ -759,7 +758,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
   function browserEngineSwitched(): void {
     followBotBrowser();
     browserLive.closeAll();
-    for (const [session, spec] of usedBrowserSessions) {
+    for (const [session, spec] of [...chromeEngine.open(), ...usedBrowserSessions]) {
       if (attachesToChrome(spec.env)) continue;
       usedBrowserSessions.delete(session);
       retirement.retire(session, spec);
@@ -957,10 +956,10 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     await retirement.settled(session, () => true);
     const chosen = chromeLauncher.choice(), spec = browserSessionSpec(engine.binaryPath, session, profile, await browserEgress.open(session));
     const current = () => chromeLauncher.choice() === chosen && !onChrome(profile);
-    return { binaryPath: engine.binaryPath, session, env: spec.env, encryptionKey: browserEngineEncryptionKey(), ready: () => chromeLauncher.ready(spec), current, opening: () => {
-      usedBrowserSessions.set(session, spec);
-      return (closed) => { if (!closed && !current()) retirement.retire(session, spec); };
-    } };
+    return { binaryPath: engine.binaryPath, session, env: spec.env, encryptionKey: browserEngineEncryptionKey(), ready: () => chromeLauncher.ready(spec), current, alone: (work) => retirement.signOut(session, () => {
+      if (current() && !usedBrowserSessions.has(session)) usedBrowserSessions.set(session, spec);
+      return work();
+    }) };
   }
   /** What Settings shows of the engine that runs bots' browsers here; My Chrome stays on agent-browser. */
   function engineSummary<T extends { kind: "engine" | "unavailable"; myChrome: boolean }>(agentBrowser: T): (T | (ReturnType<ChromeEngine["summary"]> & { myChrome: boolean })) & { engine: BrowserEngineKind; mausbot?: { connected: boolean }; pane?: true; cookieImport?: true; noChrome?: true; serverSites?: boolean; proxyConfigured?: boolean; proxySaved?: boolean; idleTimeoutMinutes?: number; brave?: { chosen: boolean; installed: boolean } } {

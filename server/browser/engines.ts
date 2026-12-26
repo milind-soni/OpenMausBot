@@ -162,9 +162,20 @@ export class ChromeEngine {
     return this.launcher.startsBrave() ? key + BRAVE_PROFILE : key;
   }
 
-  /** Whether a call's target is still the profile its session gets: a switch while the call waited gives it another. */
-  current({ session, key }: BrowserTarget): boolean {
-    return this.browserKey(session, key.endsWith(BRAVE_PROFILE) ? key.slice(0, -BRAVE_PROFILE.length) : key) === key;
+  /** The profile a target's session gets now, which a switch changes. */
+  #now({ session, key }: BrowserTarget): BrowserTarget {
+    return { session, key: this.browserKey(session, key.endsWith(BRAVE_PROFILE) ? key.slice(0, -BRAVE_PROFILE.length) : key) };
+  }
+
+  /** Whether a call's target is still the profile its session gets, after the call waited. */
+  current(target: BrowserTarget): boolean {
+    return this.#now(target).key === target.key;
+  }
+
+  /** Every browser it has open or is starting, also one no bot's turn used: a sign-in import or a login starts one too. */
+  open(): Array<[session: string, spec: { command: string; args: string[]; env: Record<string, string> }]> {
+    return this.service.profiles().filter((profile) => (profile.run || profile.starting) && !profile.stopping)
+      .map((profile) => [profile.session, { command: CHROME_ENGINE, args: [profile.key], env: {} }]);
   }
 
   /** The spec a session gets on the new engine, remembered so its live view finds the profile. */
@@ -177,7 +188,7 @@ export class ChromeEngine {
   cookieSink(target: BrowserTarget): CookieSink {
     const pane = this.#options.pane;
     if (pane && pane.wanted() && pane.backend.available) return pane.backend.cookieSink(target.key);
-    return cdpSink(async (method, params) => (await this.service.running(this.service.profile(target))).browser.connection.root.send(method, params));
+    return cdpSink(async (method, params) => (await this.service.running(this.service.profile(this.#now(target)))).browser.connection.root.send(method, params));
   }
 
   /** Whether a session's browser runs as desktop panes now. */

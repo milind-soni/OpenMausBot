@@ -85,4 +85,27 @@ describe("browsers closing after a switch", () => {
     retirement.retire("bot-a", spec);
     expect(await retirement.settled("bot-a", () => shares)).toBe(false);
   });
+
+  it("closes a browser being signed out only after the sign-out, and keeps the next one of its name waiting until then", async () => {
+    const events: string[] = [];
+    const { retirement } = setup(async () => { events.push("closed"); return true; });
+    let finish!: () => void;
+    const signOut = retirement.signOut("bot-a", () => new Promise<void>((resolve) => { finish = () => { events.push("signed out"); resolve(); }; }));
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    retirement.retire("bot-a", spec);
+    const next = retirement.settled("bot-a", yes).then(() => { events.push("next"); });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(events).toEqual([]);
+    finish();
+    await Promise.all([signOut, next]);
+    expect(events).toEqual(["signed out", "closed", "next"]);
+  });
+
+  it("starts no sign-out while an old browser of the session does not close", async () => {
+    const { retirement } = setup(async () => false);
+    const work = vi.fn(async () => undefined);
+    retirement.retire("bot-a", spec);
+    await expect(retirement.signOut("bot-a", work)).rejects.toThrow("still closing");
+    expect(work).not.toHaveBeenCalled();
+  });
 });

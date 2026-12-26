@@ -211,11 +211,13 @@ async function closeOnce(binaryPath: string, env: NodeJS.ProcessEnv, session: st
   return tree ? stopBrowserProcesses(tree) : false;
 }
 
-/** Starts a session's browser with its launch settings in `env`, or keeps the running one on its page: `open` without a URL. */
-export async function startBrowserSession(binaryPath: string, env: NodeJS.ProcessEnv, timeoutMs = 30_000): Promise<boolean> {
+/** Starts a session's browser with its launch settings in `env`, or keeps the running one on its page: `open` without a URL.
+ * Not once `current` is false: the launcher then starts another browser than the one `env`'s profile is for. */
+export async function startBrowserSession(binaryPath: string, env: NodeJS.ProcessEnv, { timeoutMs = 30_000, current }: { timeoutMs?: number; current?: () => boolean } = {}): Promise<boolean> {
   const session = env.AGENT_BROWSER_SESSION;
   if (!session || !/^[A-Za-z0-9_.-]{1,96}$/.test(session)) return false;
   await releaseBrowserProfile(env.AGENT_BROWSER_PROFILE, binaryPath, env.AGENT_BROWSER_EXECUTABLE_PATH);
+  if (current?.() === false) return false;
   return (await runBrowserCommand(binaryPath, env, ["open", "--json", "--no-webmcp"], Date.now() + timeoutMs)).ok;
 }
 

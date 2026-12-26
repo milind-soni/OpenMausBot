@@ -692,6 +692,21 @@ describe("the bots' browser host with Brave", () => {
     }
   });
 
+  it("closes a browser no turn used, as a login or an import starts one, when the browser is switched", async () => {
+    const backend = new FakeBackend();
+    const open = vi.spyOn(LocalBackend.prototype, "open").mockImplementation((request) => backend.open(request));
+    try {
+      const fx = setup("chrome");
+      const { session, spec } = (await fx.host.currentBrowserSpec("scout", undefined))!;
+      await fx.host.browserRuntime.agentRpc(session, spec as never, "tools/call", { name: "agent_browser_open", arguments: { url: "https://login.example/" } });
+      expect(fx.host.usedBrowserSessions.has(session)).toBe(false);
+      choose(fx, "brave");
+      expect((await fx.host.currentBrowserSpec("scout", undefined))?.spec.args).toEqual(["bot:scout@brave"]);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   it("keeps a session on the profile it has open when Brave is given up meanwhile", async () => {
     const backend = new FakeBackend();
     const open = vi.spyOn(LocalBackend.prototype, "open").mockImplementation((request) => backend.open(request));

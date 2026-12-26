@@ -10,10 +10,13 @@ export function browserRetirement<Spec>(deps: {
   switchBrowser(): void;
 }) {
   const retiring = new Set<Retired<Spec>>();
+  /** Sign-outs under way: the browser of one is closed after it, so no other of its name starts meanwhile. */
+  const signingOut = new Map<string, Promise<unknown>>();
   const of = (session: string) => [...retiring].filter((entry) => entry.session === session);
 
   function close(entry: Retired<Spec>): Promise<boolean> {
-    entry.closed = deps.close(entry.session, entry.spec).catch(() => false).then((closed) => {
+    const now = () => deps.close(entry.session, entry.spec);
+    entry.closed = (signingOut.get(entry.session)?.then(now) ?? now()).catch(() => false).then((closed) => {
       if (closed) retiring.delete(entry);
       else console.warn(`browser ${entry.session}: could not close it after the browser engine changed`);
       return closed;
@@ -46,5 +49,14 @@ export function browserRetirement<Spec>(deps: {
       if (sharesName() === shares && of(session).every((entry) => waited.includes(entry))) return shares;
     }
   }
-  return { retire, settled };
+  /** Runs a sign-out once the session's old browsers are gone, and keeps its next one away until it ends. */
+  async function signOut<T>(session: string, work: () => Promise<T>): Promise<T> {
+    await settled(session, () => true);
+    const run = work();
+    const ended = run.then(() => undefined, () => undefined);
+    signingOut.set(session, ended);
+    try { return await run; }
+    finally { if (signingOut.get(session) === ended) signingOut.delete(session); }
+  }
+  return { retire, settled, signOut };
 }

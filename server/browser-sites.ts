@@ -35,8 +35,8 @@ export interface BrowserSitesTarget {
   encryptionKey: string;
   /** Resolves once the browser that opens this profile can start. */
   ready?(): Promise<void>;
-  /** Called before a sign-out starts this browser; the answer is told whether it closed again. */
-  opening?(): (closed: boolean) => void;
+  /** Runs a sign-out while no other browser can take the session's name. */
+  alone?<T>(work: () => Promise<T>): Promise<T>;
   /** False once another browser was chosen: the session then names that one's. */
   current?(): boolean;
 }
@@ -411,7 +411,7 @@ async function signOutLive(cdp: Cdp, site: string | null, live: SavedState): Pro
 
 const sessionEnv = (target: BrowserSitesTarget) => browserRuntimeEnv({ ...target.env, AGENT_BROWSER_SESSION: target.session });
 const defaultEngine = (target: BrowserSitesTarget, args: string[]) => inRunningBrowser(target.binaryPath, sessionEnv(target), args);
-const defaultStart = (target: BrowserSitesTarget) => startBrowserSession(target.binaryPath, sessionEnv(target));
+const defaultStart = (target: BrowserSitesTarget) => startBrowserSession(target.binaryPath, sessionEnv(target), { current: target.current });
 const defaultStop = (target: BrowserSitesTarget) => closeBrowserSession(target.binaryPath, sessionEnv(target));
 
 function keptProfile(target: BrowserSitesTarget): boolean {
@@ -464,7 +464,8 @@ export function listSignedInSites(target: BrowserSitesTarget, deps: BrowserSites
 
 /** The running browser first, then the saved state, so the next launch restores neither. */
 export function signOutOfSites(target: BrowserSitesTarget, site: string | null, deps: BrowserSitesDeps = {}): Promise<SignedInSites> {
-  return serially(target.session, async () => {
+  const alone = target.alone ?? ((work) => work());
+  return serially(target.session, () => alone(async () => {
     const refuseAfterSwitch = () => { if (target.current?.() === false) throw new Error("The browser was changed during the sign-out. Try again."); };
     refuseAfterSwitch();
     const result = await visit(target, deps, site, true);
@@ -473,7 +474,7 @@ export function signOutOfSites(target: BrowserSitesTarget, site: string | null, 
     const other = otherBrowserProfileDirectory(target.env.AGENT_BROWSER_PROFILE ?? "");
     if (other) rmSync(other, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
     return result;
-  });
+  }));
 }
 
 async function visit(target: BrowserSitesTarget, deps: BrowserSitesDeps, site: string | null, signOut: boolean): Promise<SignedInSites> {
@@ -489,25 +490,19 @@ async function visit(target: BrowserSitesTarget, deps: BrowserSitesDeps, site: s
   };
   let live = await runningState(target, deps);
   const starting = !live && signOut && keptProfile(target);
-  let opened: ((closed: boolean) => void) | undefined;
-  if (starting) {
-    await target.ready?.();
-    opened = target.opening?.();
-  }
+  if (!starting) return live ? signOutLiveState(target, deps, site, signOut, live, stopped) : stopped();
+  await target.ready?.();
+  const stop = async () => await (deps.stop ?? defaultStop)(target).catch(() => false) || !await runningState(target, deps).catch(() => EMPTY_STATE);
+  let result: SignedInSites;
   try {
-    if (starting) {
-      if (!await (deps.start ?? defaultStart)(target)) throw new Error("The browser could not start to sign out. Try again.");
-      live = await runningState(target, deps);
-    }
-    if (!live) return stopped();
-    const result = await signOutLiveState(target, deps, site, signOut, live, stopped);
-    return starting ? { ...result, running: false } : result;
-  } finally {
-    if (starting) {
-      const closed = await (deps.stop ?? defaultStop)(target).catch(() => false);
-      opened?.(closed);
-    }
+    if (!await (deps.start ?? defaultStart)(target)) throw new Error("The browser could not start to sign out. Try again.");
+    live = await runningState(target, deps);
+    result = live ? await signOutLiveState(target, deps, site, signOut, live, stopped) : stopped();
+  } catch (error) {
+    await stop();
+    throw error;
   }
+  return { ...result, running: !await stop() };
 }
 
 async function signOutLiveState(target: BrowserSitesTarget, deps: BrowserSitesDeps, site: string | null, signOut: boolean, live: SavedState, stopped: () => SignedInSites): Promise<SignedInSites> {
