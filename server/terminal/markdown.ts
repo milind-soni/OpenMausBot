@@ -13,8 +13,10 @@ const MIN_COLUMN = 6;
 const GAP = "  ";
 /** Characters of an address beside the words of a link. */
 const ADDRESS = 48;
+/** Columns that a list or a quote leaves its words; one that has no room for that is shown as it was written. */
+const MIN_ROOM = 12;
 
-interface Context { theme: Theme; definitions: Map<string, string> }
+interface Context { theme: Theme; definitions: Map<string, string>; text: string }
 
 const bare = (address: string): string => address.replace(/^(?:https?:\/\/|mailto:)/i, "").replace(/\/$/, "");
 
@@ -136,10 +138,12 @@ function blocks(nodes: readonly RootContent[], columns: number, context: Context
     const drawn = block(node, columns, context);
     if (!drawn.length) continue;
     if (lines.length && !tight) lines.push([]);
-    lines.push(...drawn);
+    for (const line of drawn) lines.push(line);
   }
   return lines;
 }
+
+const written = ({ position }: RootContent, columns: number, { text }: Context): Line[] => flow([span(text.slice(position!.start.offset, position!.end.offset))], columns);
 
 function block(node: RootContent, columns: number, context: Context): Line[] {
   const { theme } = context;
@@ -148,16 +152,19 @@ function block(node: RootContent, columns: number, context: Context): Line[] {
     case "heading": return flow(inline(node.children, theme.strong, context), columns);
     case "thematicBreak": return [[span("─".repeat(Math.min(columns, 32)), theme.rule)]];
     case "code": return codeBlock(node.value, (node.lang ?? "").toLowerCase(), columns, context);
-    case "blockquote": return blocks(node.children, Math.max(1, columns - 2), context).map((line) => [span("▎ ", theme.rule), ...restyle(line, theme.muted)]);
+    case "blockquote":
+      if (columns - 2 < MIN_ROOM) return written(node, columns, context);
+      return blocks(node.children, columns - 2, context).map((line) => [span("▎ ", theme.rule), ...restyle(line, theme.muted)]);
     case "table": return table(node, columns, context);
     case "html": return node.value.startsWith("<!--") ? [] : plainLines(node.value).flatMap((text) => wrap([span(text, theme.muted)], columns));
     case "list": {
       const first = node.start ?? 1;
       const wide = node.ordered ? String(first + node.children.length - 1).length + 2 : 2;
+      if (columns - wide < MIN_ROOM) return written(node, columns, context);
       return node.children.flatMap((item, at) => {
         const mark = item.checked === true ? "☑ " : item.checked === false ? "☐ " : node.ordered ? `${first + at}. `.padStart(wide) : "• ";
         const inset = " ".repeat(textWidth(mark));
-        const body = blocks(item.children as RootContent[], Math.max(1, columns - inset.length), context, !item.spread);
+        const body = blocks(item.children as RootContent[], columns - inset.length, context, !item.spread);
         const rows = (body.length ? body : [[]]).map((line, index): Line => [span(index === 0 ? mark : inset, index === 0 ? theme.muted : undefined), ...line]);
         return at > 0 && node.spread ? [[], ...rows] : rows;
       });
@@ -173,8 +180,23 @@ function definitionsIn(node: Nodes, found = new Map<string, string>()): Map<stri
   return found;
 }
 
-/** A bot's Markdown as lines at most `columns` wide. */
+const DEEP = /^(?:(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])[ \t])){100}|[ \t>]{200,}[^\s>])/m;
+const count = (text: string, mark: RegExp): number => text.match(mark)?.length ?? 0;
+
+/** Lists and quotes a hundred deep, or more marks than anyone writes, in one part or in all: the parser takes minutes for those, and then all of the stack. */
+const tangled = (text: string): boolean => DEEP.test(text)
+  || count(text, /[*_~[\]|>]|[-+.)][ \t]/g) > 15_000
+  || text.split(/\n[ \t]*\n/).some((part) => count(part, /[*_~[\]]/g) > 2_000);
+
+/** A bot's Markdown as lines at most `columns` wide. A text that cannot be drawn is shown as it was written, and takes no conversation down with it. */
 export function markdown(source: string, columns: number, theme: Theme): Line[] {
-  const root = fromMarkdown(plainLines(source).join("\n"), EXTENSIONS);
-  return blocks(root.children, Math.max(1, columns), { theme, definitions: definitionsIn(root) });
+  const text = plainLines(source).join("\n");
+  const width = Math.max(1, columns);
+  if (!tangled(text)) {
+    try {
+      const root = fromMarkdown(text, EXTENSIONS);
+      return blocks(root.children, width, { theme, definitions: definitionsIn(root), text });
+    } catch {}
+  }
+  return flow([span(text)], width);
 }

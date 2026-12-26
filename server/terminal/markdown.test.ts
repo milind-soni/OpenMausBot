@@ -107,6 +107,39 @@ describe("a reply in the terminal", () => {
     expect(drawn("\u001b[31mred\u001b[0m \u202etxt", 80)).toBe("red txt");
   });
 
+  it("shows a text as it was written when the parser would need minutes for it", () => {
+    const tangled = {
+      lists: "- ".repeat(20_000), quotes: ">".repeat(20_000), numbers: "1. ".repeat(20_000), both: "- > ".repeat(20_000),
+      emphasis: `${"*a ".repeat(20_000)}b${"*".repeat(20_000)}`, strong: `${"**a ".repeat(20_000)}b${" a**".repeat(20_000)}`,
+      pictures: `${"![".repeat(20_000)}a${"](b)".repeat(20_000)}`, footnotes: "[^a]: ".repeat(20_000), cells: `${"|a".repeat(20_000)}|\n${"|-".repeat(20_000)}|`,
+      steps: Array.from({ length: 60 }, (_, at) => `${" ".repeat(80 * at)}${"- ".repeat(40)}x`).join("\n"),
+      tables: `|a|b|\n|-|-|\n${"|c|d|\n".repeat(200)}\n`.repeat(160), lines: `${"- ".repeat(99)}x\n`.repeat(1_000),
+    };
+    for (const [name, text] of Object.entries(tangled)) {
+      const lines = markdown(`${text}x`, 80, BASE_THEME);
+      expect(lines.map(lineText).join("").replace(/\s/g, ""), name).toBe(`${text}x`.replace(/\s/g, ""));
+      expect(Math.max(...lines.map(lineWidth)), name).toBeLessThanOrEqual(80);
+    }
+  });
+
+  it("shows a text that cannot be drawn as it was written", () => {
+    const broken = { ...BASE_THEME, get link(): never { throw new RangeError("Maximum call stack size exceeded"); } };
+    expect(markdown("**See** [this](https://a.example)", 80, broken).map(lineText)).toEqual(["**See** [this](https://a.example)"]);
+  });
+
+  it("leaves words room in lists and quotes that have none left to stand in", () => {
+    const nested = (mark: string) => Array.from({ length: 12 }, (_, at) => `${mark.trim() === ">" ? mark.repeat(at) : " ".repeat(mark.length * at)}${mark}level ${at + 1} has its words`).join("\n");
+    for (const mark of ["- ", "> ", "1. "]) {
+      for (const columns of [8, 20, 24, 40, 80]) {
+        const lines = markdown(nested(mark), columns, BASE_THEME);
+        expect(Math.max(...lines.map(lineWidth)), `${mark}${columns}`).toBeLessThanOrEqual(columns);
+        const words = lines.map(lineText).join(" ").replace(/[^a-z0-9]+/g, " ");
+        for (let level = 1; level <= 12; level++) expect(words, `${mark}${columns}`).toContain(`level ${level} has its words`);
+      }
+    }
+    expect(drawn("- a\n  - b\n    - c", 40)).toBe("\u2022 a\n  \u2022 b\n    \u2022 c");
+  });
+
   it("keeps code as it was written, indentation and all", () => {
     expect(drawn("```py\ndef f(x):\n    return x\n```", 40)).toBe(" py\n def f(x):\n     return x");
     expect(drawn("```diff\n-old\n+new\n```", 40)).toBe(" diff\n -old\n +new");
