@@ -84,6 +84,18 @@ describe("mausbot.data.query on the rpc route", () => {
     } });
   });
 
+  it("keeps explicit aliases before and after repeated names, including __proto__", async () => {
+    const { show, rpc } = await fixture();
+    const id = show({ uses: ["data"] });
+    const sql = "SELECT 1 AS a_3, 2 AS a, 3 AS a, 4 AS a, 5 AS a_2, 6 AS __proto__";
+    const answer = await rpc(id, "mausbot/data/query", { sql });
+    expect(answer).toEqual({ status: 200, body: {
+      columns: ["a_3", "a", "a_4", "a_5", "a_2", "__proto__"].map((name) => ({ name, type: "INTEGER" })),
+      rows: [{ a_3: 1, a: 2, a_4: 3, a_5: 4, a_2: 5, ["__proto__"]: 6 }],
+      truncated: false,
+    } });
+  });
+
   it("refuses writes, files and anything but one SELECT, and the table is unchanged", async () => {
     const { bot, show, rpc } = await fixture();
     const id = show({ uses: ["data"] });
