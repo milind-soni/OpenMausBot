@@ -1,7 +1,8 @@
 // Opt-in size cap for per-thread NDJSON logs: keep the newest half, cut on a line boundary, same filename.
 // Asynchronous throughout: the log target can be a stalled or unreachable filesystem, and a synchronous
 // stat or open of it would freeze the server's event loop (a symlinked file on a hung external volume did).
-import { open, rename, rm, stat } from "node:fs/promises";
+import { unlinkSync } from "node:fs";
+import { appendFile, open, rename, rm, stat } from "node:fs/promises";
 
 /** Where no limit is set, each conversation's event log is still trimmed (to its newest half) past this: one runaway
  * conversation, or hundreds of long ones across many bots, cannot fill the disk. Transcripts are never trimmed. */
@@ -28,6 +29,37 @@ const knownSizes = new Map<string, number>();
 
 export function forgetThreadLogSize(file: string): void {
   knownSizes.delete(file);
+}
+
+export type ThreadLogAppend = (path: string, data: string, options?: { mode?: number }) => void | Promise<void>;
+
+/** The logs being written: an append, and the trim that may follow it. `removed` once the log was deleted meanwhile. */
+const writing = new Map<string, { removed: boolean }>();
+
+/** Appends to a conversation's log and keeps the log within its cap. The caller makes one append to a log at a time. */
+export async function appendThreadLog(file: string, payload: string, append: ThreadLogAppend = appendFile): Promise<void> {
+  const write = { removed: false };
+  writing.set(file, write);
+  try {
+    await append(file, payload, { mode: 0o600 });
+    await capThreadLog(file, currentThreadLogCap(), Buffer.byteLength(payload));
+  } catch (error) {
+    knownSizes.delete(file);
+    throw error;
+  } finally {
+    writing.delete(file);
+    if (write.removed) await rm(file, { force: true }).catch(() => {});
+  }
+}
+
+/** Deletes a conversation's log. One being written is deleted again when that write is over, so it does not come back. */
+export function removeThreadLog(file: string): void {
+  knownSizes.delete(file);
+  const write = writing.get(file);
+  if (write) write.removed = true;
+  try {
+    unlinkSync(file);
+  } catch {}
 }
 
 export async function capThreadLog(file: string, maxBytes: number | null, appendedBytes?: number): Promise<void> {

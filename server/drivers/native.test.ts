@@ -4,11 +4,12 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ensureDirs, NATIVE_DIR } from "../config.ts";
 import type { RuntimeEvent } from "../contracts.ts";
 import { EventBus } from "../harness/bus.ts";
+import { removeThreadLog } from "../thread-log-rotation.ts";
 import { appendNative, discardNativeLog, flushNativeLog, flushNativeLogs, streamedFragment } from "./native.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -112,11 +113,28 @@ const rows = (threadId: string) => existsSync(file(threadId))
   ? readFileSync(file(threadId), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { dir: string; msg: Record<string, unknown> })
   : [];
 
+const stuck: Array<() => void> = [];
+
+/** The next append waits, as on a disk that does not answer, until the returned function is called or the test ends. */
+async function stuckAppend(): Promise<() => void> {
+  const real = await vi.importActual<typeof fsp>("node:fs/promises");
+  let answer!: () => void;
+  const answered = new Promise<void>((resolve) => { answer = resolve; });
+  vi.mocked(fsp.appendFile).mockImplementationOnce((...args) => answered.then(() => real.appendFile(...args)));
+  stuck.push(answer);
+  return answer;
+}
+
 describe("the native tee", () => {
   beforeEach(async () => {
     await flushNativeLogs();
     rmSync(NATIVE_DIR, { recursive: true, force: true });
     ensureDirs();
+    vi.mocked(fsp.appendFile).mockReset();
+  });
+
+  afterEach(() => {
+    for (const answer of stuck.splice(0)) answer();
   });
 
   it("keeps whole messages and drops the fragments a later record carries whole", () => {
@@ -143,6 +161,7 @@ describe("the native tee", () => {
       expect(rows("t-held").map((row) => row.msg.n)).toEqual([1, 2, 3]);
       appendNative("t-held", { dir: "in", source: "claude.sdk.message", msg: { type: "result", n: 4 } });
       vi.advanceTimersByTime(300);
+      expect(fsp.appendFile).toHaveBeenCalledTimes(2);
       await flushNativeLogs();
       expect(rows("t-held").map((row) => row.msg.n)).toEqual([1, 2, 3, 4]);
     } finally {
@@ -151,22 +170,67 @@ describe("the native tee", () => {
   });
 
   it("writes an out line through the async fs API, never on the caller's stack", async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    const real = await vi.importActual<typeof fsp>("node:fs/promises");
-    vi.mocked(fsp.appendFile).mockClear().mockImplementationOnce((...args) => gate.then(() => real.appendFile(...args)));
+    const answer = await stuckAppend();
     appendNative("t-offloop", { dir: "out", source: "acp", msg: { n: 1 } });
-    // A synchronous write would still be parked inside `gate`; a stalled log target cannot freeze this stack.
-    await vi.waitFor(() => { expect(vi.mocked(fsp.appendFile)).toHaveBeenCalledOnce(); });
-    release();
+    expect(fsp.appendFile).toHaveBeenCalledOnce();
+    answer();
     await flushNativeLog("t-offloop");
     expect(rows("t-offloop").map((row) => row.msg.n)).toEqual([1]);
+  });
+
+  it("goes on with the other logs while one does not answer, and holds back only so much of that one", async () => {
+    const answer = await stuckAppend();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      appendNative("t-stuck", { dir: "out", source: "acp", msg: { n: 0 } });
+      appendNative("t-fine", { dir: "out", source: "acp", msg: { n: 1 } });
+      await flushNativeLog("t-fine");
+      expect(rows("t-fine").map((row) => row.msg.n)).toEqual([1]);
+
+      const text = "word ".repeat(40_000);
+      appendNative("t-stuck", { dir: "out", source: "acp", msg: { n: 1, text } });
+      vi.setSystemTime(Date.now() + 60_000);
+      for (let n = 2; n <= 20; n++) appendNative("t-stuck", { dir: "in", source: "acp", msg: { n, text } });
+      expect(rows("t-stuck")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+    answer();
+    await flushNativeLog("t-stuck");
+    const [first, gap, ...rest] = rows("t-stuck").map((row) => row.msg);
+    expect(first!.n).toBe(0);
+    const dropped = Number(gap!.droppedLines);
+    expect(dropped).toBeGreaterThan(0);
+    expect(rest.map((msg) => msg.n)).toEqual(Array.from({ length: 20 - dropped }, (_, i) => dropped + 1 + i));
+    expect(rest.length).toBeLessThan(8);
+  });
+
+  it("takes two appends at once at most, so stuck logs leave the rest of libuv's pool to the server", async () => {
+    const answers = [await stuckAppend(), await stuckAppend()];
+    for (const threadId of ["t-one", "t-two", "t-three"]) appendNative(threadId, { dir: "out", source: "acp", msg: { n: 1 } });
+    expect(fsp.appendFile).toHaveBeenCalledTimes(2);
+    for (const answer of answers) answer();
+    await flushNativeLogs();
+    for (const threadId of ["t-one", "t-two", "t-three"]) expect(rows(threadId).map((row) => row.msg.n)).toEqual([1]);
+  });
+
+  it("is part of what a stop waits for and of what makes a conversation's logs quiet", async () => {
+    const bus = new EventBus(() => {});
+    const answer = await stuckAppend();
+    appendNative("t-stop", { dir: "out", source: "acp", msg: { n: 1 } });
+    expect(bus.logQuiet("t-stop")).toBe(false);
+    expect(await bus.flushWithin(20)).toBe(false);
+    answer();
+    expect(await bus.flushWithin(30_000)).toBe(true);
+    expect(rows("t-stop").map((row) => row.msg.n)).toEqual([1]);
+    expect(bus.logQuiet("t-stop")).toBe(true);
   });
 
   it("writes a thread's held lines when its turn ends on the bus", async () => {
     const bus = new EventBus(() => {});
     appendNative("t-turn-end", { dir: "in", source: "claude.sdk.message", msg: { type: "assistant", n: 1 } });
     bus.publish({ eventId: "e1", provider: "claudeAgent", threadId: "t-turn-end", createdAt: new Date().toISOString(), type: "turn.completed", ok: true } as unknown as RuntimeEvent);
+    expect(fsp.appendFile).toHaveBeenCalledOnce();
     await flushNativeLog("t-turn-end");
     expect(rows("t-turn-end").map((row) => row.msg.n)).toEqual([1]);
   });
@@ -179,14 +243,28 @@ describe("the native tee", () => {
     expect(existsSync(file("t-deleted"))).toBe(false);
   });
 
-  it("writes every held line when the process exits", () => {
+  it("leaves no log behind a thread deleted while its log was being written", async () => {
+    const answer = await stuckAppend();
+    appendNative("t-gone", { dir: "out", source: "acp", msg: { n: 1 } });
+    appendNative("t-gone", { dir: "out", source: "acp", msg: { n: 2 } });
+    discardNativeLog("t-gone");
+    removeThreadLog(file("t-gone"));
+    answer();
+    await flushNativeLogs();
+    expect(existsSync(file("t-gone"))).toBe(false);
+  });
+
+  it.each([
+    { left: "every held line", threadId: "t-exit", dir: "in" },
+    { left: "the line an append had not written yet, and those after it", threadId: "t-exit-cut", dir: "out" },
+  ])("writes $left when the process exits", ({ threadId, dir }) => {
     const script = `const { appendNative } = await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, "native.ts")).href)});
-      for (let n = 0; n < 5; n++) appendNative("t-exit", { dir: "in", source: "claude.sdk.message", msg: { type: "assistant", n } });
+      for (let n = 0; n < 5; n++) appendNative(${JSON.stringify(threadId)}, { dir: n ? "in" : ${JSON.stringify(dir)}, source: "claude.sdk.message", msg: { type: "assistant", n } });
       process.exit(0);`;
     const child = spawnSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", script], {
       env: { ...process.env, OMB_DATA_DIR: dirname(NATIVE_DIR) }, encoding: "utf8",
     });
     expect(child.status, child.stderr).toBe(0);
-    expect(rows("t-exit").map((row) => row.msg.n)).toEqual([0, 1, 2, 3, 4]);
+    expect(rows(threadId).map((row) => row.msg.n)).toEqual([0, 1, 2, 3, 4]);
   });
 });

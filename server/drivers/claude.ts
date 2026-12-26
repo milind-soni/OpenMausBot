@@ -695,7 +695,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const injected = config.managed || config.endpointModels ? { model: turnModel ?? null, injected: false } : applyClaudeInject({ ...turnEnvironment }, turnModel);
       const launchCli = findCliCandidates(config.cli, turnEnvironment.PATH ?? "")[0]; await ensureCliVersion(turnEnvironment);
       for (let tries = 0; tries < 2 && cliVersionChecked && cliProbedAt !== launchCli; tries++) await ensureCliVersion(turnEnvironment); // another copy's late check landed while this turn waited
-      const ownCli = cliProbedAt === launchCli, turnCliVersion = ownCli ? cliVersion : null; // still another copy's state: none of its flags, its version counts as unknown
+      const ownCli = cliProbedAt === launchCli, turnCliVersion = ownCli ? cliVersion : null, takesAutocompact = ownCli && cliHasAutocompact === true; // still another copy's state: none of its flags, its version counts as unknown
       if (shellOff(turn) && !claudeCliSupports(turnCliVersion, "--restricted")) {
         throw new Error(withWhy("This Claude Code is too old to run this turn without a shell. Update Claude Code.", turn.confinedWhy));
       }
@@ -840,7 +840,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const contextWindow = endpoint && !env.ANTHROPIC_BASE_URL && compactWindow !== autoCompactWindow(env, injected.model)
         ? Math.min(Number(compactWindow), knownContextWindow(injected.model ?? undefined, models) ?? Infinity)
         : undefined;
-      const passedAutocompact = Boolean(compactWindow) && ownCli && cliHasAutocompact === true; if (compactWindow && passedAutocompact) extraArgs.autocompact = compactWindow;
+      const passedAutocompact = Boolean(compactWindow) && takesAutocompact; if (compactWindow && passedAutocompact) extraArgs.autocompact = compactWindow;
       const commandCwd = permissionLaunchCwd(cwd);
       const executable = launchCli ?? executableFor(turnEnvironment);
       // The query's options that the process is started with; callbacks, session and private files are added at launch.

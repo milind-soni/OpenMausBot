@@ -1,12 +1,13 @@
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setImmediate as nextTick } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ensureDirs, EVENTS_DIR, NATIVE_DIR } from "./config.ts";
 import type { RuntimeEvent } from "./contracts.ts";
 import { appendNative, flushNativeLog } from "./drivers/native.ts";
 import { EventBus } from "./harness/bus.ts";
-import { bindThreadLogCapProvider, capThreadLog, currentThreadLogCap, forgetThreadLogSize } from "./thread-log-rotation.ts";
+import { appendThreadLog, bindThreadLogCapProvider, capThreadLog, currentThreadLogCap, forgetThreadLogSize, removeThreadLog } from "./thread-log-rotation.ts";
 import { readThreadEvents } from "./thread-events.ts";
 
 const THREAD = "t-rotate";
@@ -106,6 +107,20 @@ describe("thread log rotation", () => {
     expect(lines.length).toBeLessThan(30);
     expect(lines.at(-1)).toContain('"ev-29"');
     expect(readFileSync(file, "utf8")).not.toContain('"eventId":"ev-0"');
+  });
+
+  it("does not bring back a log deleted at any moment of an append and its trim", async () => {
+    const file = join(EVENTS_DIR, `${THREAD}.ndjson`);
+    bindThreadLogCapProvider(() => 2000);
+    for (let ticks = 0; ticks < 40; ticks++) {
+      writeLines(EVENTS_DIR, 80);
+      forgetThreadLogSize(file);
+      const written = appendThreadLog(file, log(81));
+      for (let tick = 0; tick < ticks; tick++) await nextTick();
+      removeThreadLog(file);
+      await written;
+      expect(readdirSync(EVENTS_DIR), `deleted after ${ticks} ticks`).toEqual([]);
+    }
   });
 
   it("the native tee caps its log after appending", async () => {
