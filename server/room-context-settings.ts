@@ -3,7 +3,7 @@ import { z } from "zod";
 export const roomContextSettings = {
   /** Start a fresh session before a room turn once context reaches this (fraction or tokens); default 0.9. */
   roomCompactAt: z.number().positive().max(10_000_000).optional(),
-  /** Send a Claude Code room member whose session already holds the room only the lines it has not seen. Off unless true. */
+  /** Let each room member keep its own engine session and send only the lines it has not seen. Off unless true. */
   roomSessions: z.boolean().optional(),
 };
 
