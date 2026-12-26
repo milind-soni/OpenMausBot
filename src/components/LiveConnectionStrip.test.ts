@@ -17,6 +17,7 @@ let container: HTMLDivElement;
 beforeEach(() => {
   vi.useFakeTimers();
   session.noteRefusedRequest.mockClear();
+  at("https://office.example/");
   container = document.createElement("div");
   root = createRoot(container);
 });
@@ -26,6 +27,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
+const at = (url: string) => (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(url);
 const draw = (connected: boolean, hydrated = true, brief = false) => act(() => root.render(createElement(LiveConnectionStrip, { connected, hydrated, brief })));
 
 it("says the app is reconnecting once the live stream has been down for a moment, and goes when it is back", async () => {
@@ -116,4 +118,16 @@ it("cancels delayed help when an initial connection recovers", async () => {
   draw(true);
   await act(async () => { await vi.advanceTimersByTimeAsync(CONNECTION_HELP_AFTER_MS); });
   expect(container.textContent).toBe("");
+});
+
+it("a page whose server is on this computer never says it is offline, and still says when its stream is down", async () => {
+  at("http://127.0.0.1:8799/");
+  vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+  draw(true);
+  expect(container.textContent).toBe("");
+  act(() => { window.dispatchEvent(new Event("offline")); });
+  expect(container.textContent).toBe("");
+  draw(false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(RECONNECTING_AFTER_MS); });
+  expect(container.textContent).toContain(t("liveConnection.reconnecting"));
 });

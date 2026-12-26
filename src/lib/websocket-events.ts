@@ -3,9 +3,14 @@ import { relayLink, type LiveEventSourceLike } from "./relay-server";
 /** The server takes the event socket only from a cookie-signed-in browser; a page on this computer's own address is not one, so it keeps the event stream. */
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
+/** Browsers set `navigator.onLine` to false once only loopback is left, and loopback still reaches this page's server. */
+export function serverOnThisComputer(): boolean {
+  return !relayLink() && LOOPBACK_HOSTS.has(globalThis.window?.location?.hostname ?? "");
+}
+
 export function isDirectWebBrowser(): boolean {
   return typeof window !== "undefined" && typeof WebSocket === "function" && !window.ogb?.platform && !relayLink()
-    && !LOOPBACK_HOSTS.has(window.location?.hostname ?? "");
+    && !serverOnThisComputer();
 }
 
 export function websocketEvents(url: string): LiveEventSourceLike {

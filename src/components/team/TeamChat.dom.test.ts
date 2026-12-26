@@ -261,6 +261,7 @@ describe("a chat in the team layout", () => {
     expect(q('[role="alert"]')?.textContent).toContain("Couldn't rename it.");
   });
   it("says that something did not go through in one plain line, and nothing while the browser is offline", async () => {
+    (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://team.example/");
     const chat = triage([says("m1", "bot", "Done.")]), lost = "TypeError: Failed to fetch", said = () => q('[role="alert"]')?.textContent;
     await draw(chat, true, {}, lost);
     expect(said()).toBe("That didn't work. Try again.");
