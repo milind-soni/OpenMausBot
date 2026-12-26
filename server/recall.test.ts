@@ -195,6 +195,25 @@ describe("recall from memory files", () => {
     }
   });
 
+  it("keeps complete characters at the cutoff of a query", () => {
+    const query = "Mosaic travel ".padEnd(499, "x");
+    expect(recallQuery(query + "😀more")).toBe(query);
+    expect(recallQuery(query.slice(1) + "😀more")).toBe(query.slice(1) + "😀");
+  });
+
+  it("keeps complete characters at the cutoff of a named topic", () => {
+    const body = "Details ".padEnd(599, "x");
+    writeMemoryTopic(BOT, "mosaic.md", body + "😀more");
+    expect(topicPassages(BOT, "Mosaic")[0]?.snippet).toBe(body + "…");
+  });
+
+  it("keeps complete characters on both edges of an archived passage", () => {
+    const middle = "a".repeat(38) + " Mosaic Travel " + "b".repeat(225);
+    const note = "x".repeat(50) + "😀" + middle + "😀" + "z".repeat(50);
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · " + note + " · moved 2026-09-15\n");
+    expect(archivePassages([BOT], "Mosaic Travel")[0]?.snippet).toBe("…" + middle + "…");
+  });
+
   it("brings back a live entry MEMORY.md moved to the archive, never a struck, expired or retired one", () => {
     writeMemoryFile(BOT, "- 2026-09-20 · Office: Lisbon\n");
     writeMemoryTopic(BOT, "archive.md",
