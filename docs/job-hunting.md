@@ -19,7 +19,7 @@ You need Docker and about 4 GB of free memory. Choose a key once and keep it:
 
 ```sh
 cd deploy/job-hunt
-[ -e .env ] || (umask 077 && echo "JOB_HUNT_KEY=$(openssl rand -hex 32)" > .env)
+[ -s .env ] || { key=$(openssl rand -hex 32) && (umask 077 && echo "JOB_HUNT_KEY=$key" > .env); }
 docker compose up -d --build
 ```
 
@@ -55,6 +55,14 @@ Open **Plugins → MCP servers → Add server** and paste this, with your key fr
 
 `CAMOFOX_USER_ID` names the browser profile. Keep it the same so that sign-ins last. Under **Bot access**, give these servers only to
 the bot that does your job search: whoever uses CamoFox can use the accounts signed in there.
+
+### If your bots run in the sandbox
+
+CamoFox doesn't work from inside the [bot sandbox](bot-box.md), at either address on this page: its MCP server runs in the
+sandbox, which can't reach other programs on this computer or in other containers. MausBot's Docker image turns the sandbox on
+where it can. To use CamoFox there, add
+`OMB_BOT_BOX: "0"` to the server's `environment` in `compose.yaml` (`.env` alone doesn't set it). This turns the sandbox off for **every** bot. To keep the sandbox, use
+Obscura and the built-in browser without CamoFox.
 
 ### When MausBot runs in Docker too
 
