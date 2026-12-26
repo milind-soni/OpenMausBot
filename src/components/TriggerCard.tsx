@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from "react";
 import { createPortal } from "react-dom";
 import { Undo2, Zap } from "lucide-react";
 
-import { automationFor, automationSentence, automationStatus, capital, cardAutomation, firstRunLine, lastWhen, latestRun, nextWhen, runLine, statusWord } from "@/lib/automations";
+import { automationFor, automationSentence, automationStatus, capital, cardAutomation, firstRunLine, isDue, lastWhen, latestRun, nextWhen, runLine, statusWord } from "@/lib/automations";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { saveWebhookCredential, webhookCredentialStore } from "@/lib/webhook-credentials";
@@ -11,6 +11,9 @@ import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-se
 import { appWaitingLine } from "@/lib/app-automations";
 import { useAppTriggers } from "@/lib/app-triggers";
 import { useMinuteTick } from "@/lib/minute-tick";
+import { automationNow } from "@/lib/team-automations";
+import { useTeamShell } from "@/lib/team-shell";
+import { useFailedWords } from "./automations/actions";
 import { useAllAutomationActions } from "./automations/app-actions";
 
 // The editors live with the Automations page; a chat only loads one when Edit is pressed.
@@ -23,7 +26,7 @@ const ACTION = "rounded-md px-1.5 py-0.5 font-medium hover:bg-inset focus-visibl
 /** What a chat-made automation leaves in the conversation: one sentence, what happens next or what happened last. */
 export function TriggerCard({ card, threadId }: { card: OptionCardData; threadId?: string }) {
   const dispatch = useStoreDispatch();
-  const actions = useAllAutomationActions();
+  const actions = useAllAutomationActions(), failedWords = useFailedWords(), shell = useTeamShell();
   useMinuteTick();
   const appTriggers = useAppTriggers();
   const [editing, setEditing] = useState(false);
@@ -31,30 +34,28 @@ export function TriggerCard({ card, threadId }: { card: OptionCardData; threadId
   const [error, setError] = useState<string>();
   const ref = cardAutomation(card);
   const appTrigger = ref?.kind === "app" ? appTriggers.triggers.find((trigger) => trigger.id === ref.id) : undefined;
-  const { routine, webhook, routineRuns, routinesLoadState, botExists, targetBotName, visibleBots } = useStoreSelector((state) => {
-    if (!ref) return { routine: undefined, webhook: undefined, routineRuns: state.routineRuns, routinesLoadState: state.routinesLoadState, botExists: false, targetBotName: undefined, visibleBots: undefined };
+  const { routine, webhook, routineRuns, routinesLoadState, targetBot, config, visibleBots } = useStoreSelector((state) => {
+    if (!ref) return { routine: undefined, webhook: undefined, routineRuns: state.routineRuns, routinesLoadState: state.routinesLoadState, targetBot: undefined, config: state.config, visibleBots: undefined };
     const foundRoutine = ref.kind === "schedule" ? state.routines.find((entry) => entry.id === ref.id) : undefined;
     const foundWebhook = ref.kind === "webhook" ? state.webhooks.find((entry) => entry.id === ref.id) : undefined;
     const targetBotId = foundRoutine?.botId ?? foundWebhook?.botId ?? appTrigger?.botId;
-    const targetBot = targetBotId ? state.bots.find((bot) => bot.id === targetBotId) : undefined;
     return {
       routine: foundRoutine,
       webhook: foundWebhook,
       routineRuns: state.routineRuns,
       routinesLoadState: state.routinesLoadState,
-      botExists: Boolean(targetBot),
-      targetBotName: targetBot?.name,
+      targetBot: targetBotId ? state.bots.find((bot) => bot.id === targetBotId) : undefined,
+      config: state.config,
       visibleBots: editing ? state.bots.filter((bot) => !bot.hidden) : undefined,
     };
   }, sameFields);
   if (!ref) return null;
-  const targetBotId = routine?.botId ?? webhook?.botId ?? appTrigger?.botId;
   const automation = automationFor(ref, {
     routines: routine ? [routine] : [],
     webhooks: webhook ? [webhook] : [],
     appTriggers: appTrigger ? [appTrigger] : [],
     runs: routineRuns,
-    bots: botExists && targetBotId ? [{ id: targetBotId }] : [],
+    bots: targetBot ? [targetBot] : [],
   });
   const fallbackName = card.routineRequest?.undo?.name ?? card.webhookRequest?.undo?.name ?? card.appTriggerRequest?.undo?.name ?? card.title;
 
@@ -69,14 +70,16 @@ export function TriggerCard({ card, threadId }: { card: OptionCardData; threadId
     );
   }
 
-  const botName = targetBotName ?? t("routines.unavailableBot");
+  const botName = targetBot?.name ?? t("routines.unavailableBot");
   const sentence = automationSentence(automation, botName);
   const status = automationStatus(automation);
   const last = latestRun(automation);
-  const next = automation.nextRunAt != null ? nextWhen(automation.nextRunAt) : null;
+  const next = automation.nextRunAt != null && !isDue(automation) ? nextWhen(automation.nextRunAt) : null;
   const lastRan = last && `${t("automations.card.lastRan", { when: lastWhen(last.startedAt ?? last.scheduledFor) })} ${runLine(last).mark} ${runLine(last).text}`;
+  const now = shell ? automationNow(automation, targetBot, config) : null;
   let line: string;
-  if (status.state === "paused") line = t("automations.status.paused");
+  if (now) line = now;
+  else if (status.state === "paused") line = t("automations.status.paused");
   else if (status.state === "done") line = [statusWord(status), lastRan].filter(Boolean).join(" · ");
   else if (status.state === "needs-you") line = t("automations.needsYou", { reason: status.reason ?? "" });
   else if (lastRan) line = [lastRan, next && t("automations.next", { when: next })].filter(Boolean).join(" · ");
@@ -88,8 +91,7 @@ export function TriggerCard({ card, threadId }: { card: OptionCardData; threadId
     setError(undefined);
     api(`/api/threads/${threadId}/undo`, { method: "POST", body: JSON.stringify({ requestId: card.requestId }) })
       .catch((failure: unknown) => setError(failure instanceof ApiError && failure.body?.code === "changed-since"
-        ? t("automations.card.changedSince")
-        : failure instanceof Error ? failure.message : String(failure)))
+        ? t("automations.card.changedSince") : failedWords(failure)))
       .finally(() => setUndoing(false));
   };
 

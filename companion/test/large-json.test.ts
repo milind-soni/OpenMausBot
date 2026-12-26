@@ -11,6 +11,7 @@ import { scrub } from "../src/wire.ts";
 const TOKEN = "omb_test_token";
 const MiB = 1024 * 1024;
 const LOW_CEILING = 256 * 1024;
+const TINY_CEILING = 4 * 1024;
 
 /** Multi-byte characters, quotes and escapes, so chunk edges land inside all of them. */
 const LINE = 'A long reply with "quotes", a back\\slash, é, 😀 and a\nnew line. ';
@@ -37,7 +38,7 @@ const SCRUBBED = JSON.stringify(scrub(SMALL));
 
 let harness: Server;
 const servers: Server[] = [];
-const ports = { real: 0, lan: 0, origin: 0 };
+const ports = { real: 0, lan: 0, origin: 0, tinyLan: 0, tinyOrigin: 0 };
 let respond: (res: ServerResponse) => void = (res) => res.end();
 
 /** Written in odd-sized slices, as a socket would deliver them. */
@@ -106,6 +107,9 @@ beforeAll(async () => {
   ports.real = await make(real);
   ports.lan = await make(lowered);
   ports.origin = await make(gzipTunnelReplies(lowered));
+  const tiny = createProxyHandler(options({ harnessPort, wholeJsonBodyBytes: TINY_CEILING }));
+  ports.tinyLan = await make(tiny);
+  ports.tinyOrigin = await make(gzipTunnelReplies(tiny));
 });
 
 afterAll(async () => {
@@ -177,6 +181,22 @@ describe("a JSON reply past the whole-body ceiling", () => {
     expect(complete).toBe(true);
     expect(raw.equals(notJson)).toBe(true);
   });
+
+  it.each([["JSON", "tinyLan"], ["JSON", "tinyOrigin"], ["not JSON", "tinyLan"]] as const)(
+    "is finished when the harness's %s reply ended before its start had reached the device (%s)", async (kind, port) => {
+      // Small enough to arrive in one piece with its own end, which is then read while the start is being written.
+      const body = Buffer.from(kind === "JSON" ? JSON.stringify(snapshot(1, 4, 20)) : `not JSON ${"x".repeat(20_000)}`);
+      expect(body.length).toBeGreaterThan(TINY_CEILING);
+      expect(body.length).toBeLessThan(60_000);
+      respond = (res) => {
+        res.writeHead(200, { "content-type": "application/json" }).write(body); // chunked: only its end says it is whole
+        res.end();
+      };
+      const { status, headers, raw, complete } = await device(ports[port]);
+      expect([status, complete]).toEqual([200, true]);
+      const text = (headers["content-encoding"] === "gzip" ? gunzipSync(raw) : raw).toString("utf8");
+      expect(text === (kind === "JSON" ? JSON.stringify(scrub(JSON.parse(body.toString("utf8")))) : body.toString("utf8"))).toBe(true);
+    });
 
   it("is cut off, never finished unscrubbed, when it stops being JSON after its start went out", async () => {
     const tail = Buffer.from(' {"resumeCursors":{"agent":"late-cursor"}}');

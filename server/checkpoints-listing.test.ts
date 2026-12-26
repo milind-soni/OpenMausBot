@@ -7,7 +7,7 @@ import { CHECKPOINTS_DIR, diffWorkingTree, prime, release, snapshot } from "./ch
 import { isKept, keep, putBack } from "./checkpoints-keep.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
-const hooks = vi.hoisted(() => ({ mode: "large", target: "untracked", checked: 0, listings: 0, onListing: null as null | (() => void), onStat: null as null | ((path: string) => Promise<void>), active: 0, peak: 0, scanSpawned: false, scanTimeout: null as null | (() => void) }));
+const hooks = vi.hoisted(() => ({ mode: "real", target: "untracked", checked: 0, listings: 0, onListing: null as null | (() => void), onStat: null as null | ((path: string) => Promise<void>), active: 0, peak: 0, scanSpawned: false, scanTimeout: null as null | (() => void) }));
 const paddingPath = Array.from({ length: 12 }, () => "x".repeat(249)).join("/");
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -55,7 +55,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 
 const scratch: string[] = [];
 afterAll(async () => { for (const cwd of scratch) await removeTempDir(cwd); });
-afterEach(() => { hooks.mode = "large"; hooks.target = "untracked"; hooks.checked = 0; hooks.listings = 0; hooks.onListing = null; hooks.onStat = null; hooks.active = 0; hooks.peak = 0; hooks.scanSpawned = false; hooks.scanTimeout = null; vi.restoreAllMocks(); });
+afterEach(() => { hooks.mode = "real"; hooks.target = "untracked"; hooks.checked = 0; hooks.listings = 0; hooks.onListing = null; hooks.onStat = null; hooks.active = 0; hooks.peak = 0; hooks.scanSpawned = false; hooks.scanTimeout = null; vi.restoreAllMocks(); });
 
 function workspace() {
   const cwd = mkdtempSync(join(tmpdir(), "omb-listing-"));
@@ -71,6 +71,7 @@ function workspace() {
 describe("streamed untracked paths", () => {
   it("checks entries beyond 16 MiB on first and later captures without disabling checkpoints", async () => {
     expect(Buffer.byteLength(paddingPath + "\0") * 6000).toBeGreaterThan(16 * 1024 * 1024);
+    hooks.mode = "large";
     const { cwd, bot, sparse } = workspace();
     sparse("large-模型");
     const first = await snapshot(bot, cwd, "first");
@@ -93,7 +94,7 @@ describe("streamed untracked paths", () => {
     hooks.mode = "held";
     hooks.onListing = () => controller.abort();
     expect(await snapshot(bot, cwd, "cancelled", controller.signal)).toBeNull();
-    hooks.mode = "large";
+    hooks.mode = "real";
     hooks.onListing = null;
     expect(await snapshot(bot, cwd, "after cancellation")).toMatch(/^[0-9a-f]{40}$/);
     await release(bot, cwd, "drain");
@@ -101,7 +102,6 @@ describe("streamed untracked paths", () => {
 
   it.each(["snapshot", "prime", "diff", "putBack"])("keeps history usable after a scan timeout during %s", async (operation) => {
     const { cwd, bot } = workspace();
-    hooks.mode = "large";
     const hash = await snapshot(bot, cwd, "saved");
     expect(await keep(bot, cwd, "saved", hash!)).toBe(true);
     const realTimeout = globalThis.setTimeout;
@@ -119,7 +119,7 @@ describe("streamed untracked paths", () => {
     if (operation === "diff") expect(await diffWorkingTree(bot, cwd, hash!)).toBeNull();
     if (operation === "putBack") expect(await putBack(bot, "saved", "undo", ["source.txt"])).toEqual({ ok: false, reason: "failed" });
     expect(await isKept(bot, "saved")).toBe(true);
-    hooks.mode = "large";
+    hooks.mode = "real";
     hooks.onListing = null;
     writeFileSync(join(cwd, "source.txt"), "edited");
     expect(await putBack(bot, "saved", "after-timeout", ["source.txt"])).toEqual({ ok: true });
@@ -163,7 +163,7 @@ describe("streamed untracked paths", () => {
     sparse("large");
     hooks.mode = mode;
     expect(await snapshot(bot, cwd, mode)).toBeNull();
-    hooks.mode = "large";
+    hooks.mode = "real";
     expect(await snapshot(bot, cwd, "retry")).toMatch(/^[0-9a-f]{40}$/);
     await release(bot, cwd, "drain");
   });

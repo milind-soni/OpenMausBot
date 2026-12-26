@@ -5,7 +5,7 @@
 // transcript or a delegation would otherwise carry a restricted bot's words to people who cannot see it.
 import { z } from "zod";
 
-import { accessFromVisibility, entryMatches, higherLevel, sharedLevel, type BotAccess, type BotAccessLevel } from "../shared/bot-access.ts";
+import { accessFromVisibility, atLeast, entryMatches, higherLevel, sharedLevel, type BotAccess, type BotAccessChange, type BotAccessLevel } from "../shared/bot-access.ts";
 import { botOwner, type OwnedBot } from "../shared/bot-owner.ts";
 import { defaultBotPerson } from "../shared/default-bot.ts";
 import { filterDepartmentMeta, type DepartmentMetaSnapshot } from "../shared/departments.ts";
@@ -23,11 +23,15 @@ export interface ThreadAudiences {
   ownTask?<T extends { threadId: string; unread?: boolean; lastReadMessageId?: string }>(task: T): T;
   /** The person whose private chat a routine lives in (routine-home.ts), else null. */
   routineHome?(routine: RoutineRef): string | null;
+  /** The person key of who wrote a routine, when the server knows it. */
+  routineWriter?(id: string): string | undefined;
   /** The two people a conversation shared with one person is read by (host/conversation-shares.ts), else null. */
   readers?(threadId: string): readonly string[] | null;
+  /** The names of who this person asked to let them use the bot, while nobody answered. */
+  accessAsked?(botId: string): readonly string[];
 }
 
-export type RoutineRef = { botId?: unknown; groupId?: unknown; name?: unknown; sourceThreadId?: unknown; resultsThreadId?: unknown };
+export type RoutineRef = { id?: unknown; botId?: unknown; groupId?: unknown; name?: unknown; sourceThreadId?: unknown; resultsThreadId?: unknown };
 
 /** `all`: every bot and room. On a Team Cloud an admin session is `all` with its address, and still sees only the
  * conversations its person may (audience.ts): its own private chats, never another person's. */
@@ -86,18 +90,35 @@ const accessSchema = z.object({
   people: z.record(z.string().max(320), z.enum(["view", "chat", "edit"])),
 }).strict();
 
+const accessChangeSchema = z.object({
+  everyone: accessSchema.shape.everyone.optional(),
+  people: z.record(z.string().max(320), z.enum(["view", "chat", "edit"]).nullable()).optional(),
+}).strict();
+
+function byAddress<T>(people: Record<string, T>): { ok: true; people: Record<string, T> } | { ok: false; error: string } {
+  const read: Record<string, T> = {};
+  for (const [raw, level] of Object.entries(people)) {
+    const entry = raw.trim().toLowerCase();
+    if (!ENTRY.test(entry)) return { ok: false, error: `"${raw.slice(0, 80)}" is not an email address` };
+    read[entry] = level;
+  }
+  return Object.keys(read).length > MAX_VISIBILITY_PEOPLE ? { ok: false, error: `at most ${MAX_VISIBILITY_PEOPLE} people` } : { ok: true, people: read };
+}
+
 /** A bot's sharing as a request sends it: every entry an address or @domain, at most MAX_VISIBILITY_PEOPLE of them. */
 export function parseBotAccess(value: unknown): { ok: true; access: BotAccess } | { ok: false; error: string } {
   const parsed = accessSchema.safeParse(value);
   if (!parsed.success) return { ok: false, error: 'access must be { "everyone": "none" | "view" | "chat" | "edit", "people": { email: "view" | "chat" | "edit" } }' };
-  const people: Record<string, "view" | "chat" | "edit"> = {};
-  for (const [raw, level] of Object.entries(parsed.data.people)) {
-    const entry = raw.trim().toLowerCase();
-    if (!ENTRY.test(entry)) return { ok: false, error: `"${raw.slice(0, 80)}" is not an email address` };
-    people[entry] = level;
-  }
-  if (Object.keys(people).length > MAX_VISIBILITY_PEOPLE) return { ok: false, error: `at most ${MAX_VISIBILITY_PEOPLE} people` };
-  return { ok: true, access: { everyone: parsed.data.everyone, people } };
+  const read = byAddress(parsed.data.people);
+  return read.ok ? { ok: true, access: { everyone: parsed.data.everyone, people: read.people } } : read;
+}
+
+/** One change to a bot's sharing as a request sends it; a person given null is taken out. */
+export function parseBotAccessChange(value: unknown): { ok: true; change: BotAccessChange } | { ok: false; error: string } {
+  const parsed = accessChangeSchema.safeParse(value);
+  if (!parsed.success) return { ok: false, error: 'a change is { "everyone"?: "none" | "view" | "chat" | "edit", "people"?: { email: "view" | "chat" | "edit" | null } }' };
+  const read = byAddress(parsed.data.people ?? {});
+  return read.ok ? { ok: true, change: { ...parsed.data, people: read.people } } : read;
 }
 
 export type AccessBot = OwnedBot & { visibility?: unknown; access?: unknown };
@@ -108,6 +129,14 @@ export function accessOf(bot: AccessBot): BotAccess {
   if (bot.access === undefined) return accessFromVisibility(storedVisibility(bot.visibility));
   const parsed = parseBotAccess(bot.access);
   return parsed.ok ? parsed.access : { everyone: "none", people: {} };
+}
+
+/** Whether a Team Cloud bot is for more people than whoever looks after it: shared with someone, or filed in a department,
+ * whose people it is for. A person's own MausBot never is. */
+export function isTeamsBot(bot: AccessBot): boolean {
+  if (bot.defaultBot) return false;
+  const { everyone, people } = accessOf(bot), owner = botOwner(bot);
+  return everyone !== "none" || Boolean(bot.section?.trim()) || Object.keys(people).some((entry) => entry !== owner);
 }
 
 /** What a Team Cloud member may do with the bot. Seeing it is still its visibility's to decide, which an access change
@@ -293,6 +322,11 @@ export class VisibleSet {
     return viewerSees(this.viewer, group.audienceFloor) || (group.defaultKind === "department" && this.department?.member(this.viewer.email, group.section) === true);
   }
 
+  /** Who this viewer asked to let them use a bot they can only view, while nobody answered. */
+  accessAsked(id: string): readonly string[] {
+    return this.audiences?.accessAsked?.(id) ?? [];
+  }
+
   /** A conversation's unread mark and read line as this viewer read it; the task as it is where everyone reads alike. */
   ownTask<T extends { threadId: string; unread?: boolean; lastReadMessageId?: string }>(task: T): T {
     return this.audiences?.ownTask ? this.audiences.ownTask(task) : task;
@@ -377,6 +411,15 @@ export class VisibleSet {
     return referenced;
   }
 
+  /** Whether the request gate lets this viewer change the routine: on a Team Cloud a member who can edit its bots, or who
+   * wrote it and can chat with them. */
+  mayChangeRoutine(routine: RoutineRef): boolean {
+    if (!this.audiences || !this.member) return true;
+    const wrote = typeof routine.id === "string" && this.audiences.person !== null && this.audiences.routineWriter?.(routine.id) === this.audiences.person;
+    const bots = typeof routine.groupId === "string" && routine.groupId ? this.groups.get(routine.groupId)?.memberIds ?? [] : typeof routine.botId === "string" ? [routine.botId] : [];
+    return bots.map((id) => this.level(id)).every((level) => level === "none" || atLeast(level, wrote ? "chat" : "edit"));
+  }
+
   /** Refused only when everything referencing it is hidden; an unreferenced one (a member's own upload) is served, its name is random. */
   attachment(name: string, threadsReferencing: (name: string) => readonly string[]): boolean {
     if (this.everything) return true;
@@ -399,9 +442,13 @@ export type PathSubject =
   | { kind: "routine-run"; id: string }
   | { kind: "attachment"; name: string };
 
+/** Routes under `/api/bots/` that name no bot in their path: each checks the bots its body names itself. Whole paths, so
+ * nothing else under the same word goes unchecked. */
+const NO_BOT_IN_PATH: ReadonlySet<string> = new Set(["/api/bots/order", "/api/bots/access/bulk-apply", "/api/bots/access/bulk-undo"]);
+
 export function pathSubject(path: string): PathSubject | null {
   let m = /^\/api\/bots\/([\w-]+)(?:\/|$)/.exec(path);
-  if (m && m[1] !== "order") return { kind: "bot", id: m[1]! };
+  if (m && !NO_BOT_IN_PATH.has(path)) return { kind: "bot", id: m[1]! };
   m = /^\/api\/threads\/([\w-]+)(?:\/|$)/.exec(path);
   if (m) return { kind: "thread", id: m[1]! };
   m = /^\/api\/groups\/([\w-]+)(?:\/|$)/.exec(path);
@@ -485,7 +532,9 @@ function withLevel<T extends object>(bot: T, visible: VisibleSet): T {
   const yourAccess = visible.level(record.id);
   const { access: _access, ...rest } = record;
   const audience = { ...(isRestricted(record.visibility) ? { onlyPeopleAdded: true as const } : {}), ...(visible.departmentShared(record.id) ? { departmentShared: true as const } : {}), ...(visible.departmentPlusPeople(record.id) ? { departmentPlusPeople: true as const } : {}) };
-  return (yourAccess === "edit" ? { ...rest, access: accessOf(record), yourAccess, ...audience } : { ...rest, yourAccess, ...audience }) as T;
+  if (yourAccess === "edit") return { ...rest, access: accessOf(record), yourAccess, ...audience } as T;
+  const asked = yourAccess === "view" ? visible.accessAsked(record.id) : [];
+  return { ...rest, yourAccess, ...audience, ...(asked.length ? { accessAsked: asked } : {}) } as T;
 }
 
 /** What only the bot's selected conversation carries, dropped when that conversation is someone else's. */
@@ -740,11 +789,12 @@ export function hasHiddenRoutineBots(routine: { botIds?: unknown }, visible: Vis
 }
 
 /** A partial view must never replace the stored assignment list on save. */
-export function routineForViewer<T extends { botIds?: unknown; sourceThreadId?: unknown; resultsThreadId?: unknown }>(routine: T, visible: VisibleSet): T {
+export function routineForViewer<T extends RoutineRef & { botIds?: unknown }>(routine: T, visible: VisibleSet): T {
   const hidden = (["sourceThreadId", "resultsThreadId"] as const).filter((key) => visible.filtersThreads && typeof routine[key] === "string" && visible.hides(routine[key] as string));
   const partial = hasHiddenRoutineBots(routine, visible);
-  if (!partial && !hidden.length) return routine;
-  const shown = { ...routine };
+  const fixed = !visible.mayChangeRoutine(routine);
+  if (!partial && !hidden.length && !fixed) return routine;
+  const shown = { ...routine, ...(fixed ? { mayChange: false } : {}) };
   for (const key of hidden) delete shown[key];
   if (partial && Array.isArray(routine.botIds)) {
     return { ...shown, botIds: routine.botIds.filter((id) => visible.bot(id)), readOnly: true };

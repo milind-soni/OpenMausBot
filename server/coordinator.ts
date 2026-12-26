@@ -229,6 +229,9 @@ export interface Coordinator {
   poll(owner: Owner): { items: StatusView["inbox"]; assignments: HandoffView[] };
   /** Non-terminal work the conversation in this thread is waiting on, rooms included. */
   outstandingFor(threadId: string): HandoffView[];
+  /** The conversation waits on work it handed out, or its own direct turn will be resumed. Cheap to ask for thousands of
+   * conversations in a row. */
+  workPending(threadId: string): boolean;
   /** Running assignments whose turn happens in this thread; reads only that thread's rows, so it stays cheap to ask often. */
   runningIn(threadId: string): HandoffView[];
   beginTurn(req: BeginTurnRequest): HandoffView;
@@ -286,8 +289,9 @@ export interface Coordinator {
 /** A plan's limit on handing out work. */
 export interface HandoffLimit {
   /** Why handing work to this bot is refused now, in words for the model that asked; null when it may go. `open` counts the
-   * hand-offs not yet ended; `origin` is whether the work traces to a person's own typed line. */
-  refusal(botId: string, open: () => number, origin?: "user" | "outside"): string | null;
+   * hand-offs not yet ended; `origin` is whether the work traces to a person's own typed line, `from` the conversation it is
+   * handed from. */
+  refusal(botId: string, open: () => number, origin?: "user" | "outside", from?: string): string | null;
 }
 
 export interface CoordinatorOptions {

@@ -206,7 +206,7 @@ describe("scopes", () => {
       ["PATCH", "/api/bots/x"], ["PATCH", "/api/bots/x/profile"], ["POST", "/api/attachments"], ["PUT", "/api/bots/order"],
       ["GET", "/api/attachments/a.png"], ["POST", "/api/routines"], ["POST", "/api/routines/r/run"],
       ["POST", "/api/routine-runs/seen-all"], ["POST", "/api/inbox/read-all"],
-      ["GET", "/api/bots"], ["GET", "/api/threads/t/messages"], ["GET", "/api/threads/t/goals"], ["GET", "/api/search"], ["GET", "/api/events"],
+      ["GET", "/api/bots"], ["GET", "/api/bots/x/threads/t"], ["GET", "/api/threads/t/messages"], ["GET", "/api/threads/t/goals"], ["GET", "/api/search"], ["GET", "/api/events"],
       ["GET", "/api/config"], ["GET", "/api/webhooks"], ["POST", "/api/tts/speak"],
       ["GET", "/api/auth/session"], ["POST", "/api/auth/stream-ticket"], ["POST", "/api/auth/logout"],
       ["GET", "/api/bots/x/slack-management"], ["GET", "/api/bots/x/library"],
@@ -231,7 +231,7 @@ describe("scopes", () => {
       ["POST", "/api/live/session"], ["POST", "/api/live/call/end"], ["GET", "/api/live/call"], ["PATCH", "/api/live/settings"],
       ["POST", "/api/live/device-revoked"],
       ["POST", "/api/auth/pair"],
-      ["GET", "/api/something-new"],
+      ["GET", "/api/something-new"], ["GET", "/api/bots/x/threads"], ["GET", "/api/bots/x/threads/unread"], ["GET", "/api/bots/x/threads/t/more"], ["DELETE", "/api/bots/x/threads/t"],
       ["POST", "/api/bots/x/sign-in-cards/m/provide"], ["POST", "/api/browser-engine/install"],
       ["GET", "/api/logins"], ["POST", "/api/logins"], ["PATCH", "/api/logins/l1"], ["DELETE", "/api/logins/l1"],
       ["POST", "/api/logins/1password"], ["POST", "/api/logins/1password/refresh"], ["DELETE", "/api/logins/1password"],
@@ -340,6 +340,9 @@ describe("scopes", () => {
       cwd: "/tmp", browser: true, recordBrowserSteps: true, xResearch: true, composio: true, connectorScopes: null,
       computer: "cloud", cloudBackend: "box", visibility: "admins", checkWork: null, memoryModel: null, cacheKeepWarm: null, maxThreads: 2,
     })).toBeNull();
+    // Set as main conversation: the bot route takes only one of this bot's open conversations, or null for the oldest.
+    expect(pairedDeviceBotPatchViolation({ mainThreadChoice: "th_1" })).toBeNull();
+    expect(pairedDeviceBotPatchViolation({ mainThreadChoice: null })).toBeNull();
     expect(pairedDeviceBotPatchViolation({ computer: null })).toBe("computer");
     expect(pairedDeviceBotPatchViolation({ cloudBackend: ["vps"] })).toBe("cloudBackend");
     expect(pairedDeviceBotPatchViolation({ computer: "local" })).toBe("computer");

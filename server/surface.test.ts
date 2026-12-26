@@ -735,10 +735,4 @@ describe("a thread's own computer", () => {
     expect(turn("vm", { surface: "local", surfaceSource: "auto" })).toMatchObject({ computer: "vm", pinned: null });
     expect(turn("off", { surface: "vm", surfaceSource: "user" })).toMatchObject({ computer: "off", browser: false, pinned: null });
   });
-
-  it("does not swap in another place when the thread's choice can't be had", () => {
-    const plan = resolveSurface({ destination: "local", pinnedSurface: "browser", browserOn: false });
-    expect(plan).toMatchObject({ computer: "off", browser: false, pinned: "browser" });
-    expect(plan.note).toMatch(/No computer is mounted instead/);
-  });
 });

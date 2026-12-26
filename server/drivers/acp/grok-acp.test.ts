@@ -13,6 +13,7 @@ import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { GeminiAgentDriver } from "./gemini.ts";
 import { GrokAgentDriver, grokAcceptsUnadvertisedImages } from "./grok.ts";
+import { flushNativeLog } from "../native.ts";
 import { KimiAgentDriver } from "./kimi.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
@@ -136,6 +137,7 @@ describe("Grok CLI turns (fake CLI)", () => {
     const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
     expect(done).toMatchObject({ ok: true });
     expect(JSON.parse(readFileSync(`${dump}.prompt.json`, "utf8"))).toContainEqual({ type: "image", data: bytes.toString("base64"), mimeType: "image/png" });
+    await flushNativeLog("t-grok-image");
     expect(readFileSync(join(NATIVE_DIR, "t-grok-image.ndjson"), "utf8")).not.toContain(bytes.toString("base64"));
   });
 
@@ -317,6 +319,7 @@ describe("Grok CLI turns (fake CLI)", () => {
           "agent", "-m", model, "--reasoning-effort", "high", "stdio",
         ]);
         const sessionMethod = resumeCursor ? "session/load" : "session/new";
+        await flushNativeLog(threadId);
         const sent = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8")
           .trim().split("\n").map((line) => JSON.parse(line))
           .find((entry) => entry.dir === "out" && entry.msg.method === sessionMethod);

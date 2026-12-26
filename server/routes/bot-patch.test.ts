@@ -757,13 +757,18 @@ describe("PATCH /api/bots/:id mainThreadChoice", () => {
     expect(store.bot(bot.id)?.mainThreadChoice).toBeUndefined();
   });
 
-  it("refuses a client session and a paired device", async () => {
+  it("refuses a client session and a member's paired device; the owner's paired phone sets it", async () => {
     const { store, bot, patch } = fixture();
-    const client = await patch(bot.id, { mainThreadChoice: bot.threadId }, { auth: { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s-member", email: "member@example.com", label: "Front desk" } } as unknown as RequestAuth });
-    const paired = await patch(bot.id, { mainThreadChoice: bot.threadId }, { headers: { "x-openmausbot-companion": "1" } });
+    const member = { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s-member", email: "member@example.com", label: "Front desk" } } as unknown as RequestAuth;
+    const client = await patch(bot.id, { mainThreadChoice: bot.threadId }, { auth: member });
+    const memberPhone = await patch(bot.id, { mainThreadChoice: bot.threadId }, { auth: member, headers: { "x-openmausbot-companion": "1" } });
     expect(client.status).toBe(403);
-    expect(paired.status).toBe(403);
+    expect(memberPhone.status).toBe(403);
     expect(store.bot(bot.id)?.mainThreadChoice).toBeUndefined();
+
+    const ownerPhone = await patch(bot.id, { mainThreadChoice: bot.threadId }, { headers: { "x-openmausbot-companion": "1" } });
+    expect(ownerPhone.status).toBe(200);
+    expect(store.bot(bot.id)?.mainThreadChoice).toBe(bot.threadId);
   });
 });
 
@@ -774,7 +779,7 @@ describe("PATCH /api/bots/:id unread", () => {
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Thanks.", at: 1 });
     store.insertMessageAfter(bot.threadId, first.id, { role: "bot", kind: "text", text: "A late note under the first answer." });
     expect((await patch(bot.id, { unread: true })).status).toBe(200);
-    const held = () => stillHeldUnread(store.activePath(bot.threadId), store.taskByThread(bot.id, bot.threadId)?.heldUnread, store.messagesFor(bot.threadId));
+    const held = () => stillHeldUnread(store.branchEnd(bot.threadId), store.taskByThread(bot.id, bot.threadId)?.heldUnread);
     expect(held(), "the inserted reply was there when the person marked").toBe(true);
     store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "A new answer.", at: 0 });
     expect(store.taskByThread(bot.id, bot.threadId)?.heldUnread, "a reply written after it ends it, whatever its clock").toBeUndefined();

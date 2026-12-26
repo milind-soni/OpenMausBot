@@ -61,6 +61,13 @@ const local = vi.fn(async (sent: CoordinateBotsCall) => ({ status: 200, body: { 
 const reply = (text: string, thread = "t-1"): RemoteResult => ({ ok: true, answer: { reply: text, thread } });
 const working = (status: "working" | "needs_approval" = "working", thread = "t-1"): RemoteResult => ({ ok: true, requestId: "m1", answer: { thread, status } });
 
+/** A clock that only waiting moves. */
+function clock() {
+  let at = 1_000_000;
+  const waits: number[] = [];
+  return { now: () => at, wait: async (ms: number) => { waits.push(ms); at += ms; }, waits, passed: () => at - 1_000_000 };
+}
+
 /** Hands Ada the work and returns her node, as the coordinator would run it. */
 function handed(s: ReturnType<typeof setup>, more: Partial<CoordinateBotsCall> = {}) {
   const { node } = s.coordinator.enqueue(s.context.address, "gen-1", undefined, { botId: REMOTE, threadId: `${REMOTE}:chief-chat` }, "Check the staging site",
@@ -179,18 +186,23 @@ describe("remote teammate hand-off: the teammate's turn", () => {
     expect((send.mock.calls[0] as unknown as [RemoteTeammate, { message: string }])[1].message).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
   });
 
-  it("reads the thread at a widening pause while the teammate works, keeping the turn alive, until the reply is there", async () => {
+  it.each([
+    { minutes: 1, late: 3_000, reads: 20 },
+    { minutes: 5, late: 15_000, reads: 60 },
+    { minutes: 30, late: 90_000, reads: 100 },
+    { minutes: 240, late: 120_000, reads: 210 },
+  ])("has the reply to $minutes min of work within $late ms, in at most $reads reads, and keeps the turn alive", async ({ minutes, late, reads }) => {
+    const time = clock(), doneAt = minutes * 60_000;
     const send = vi.fn(async () => working());
-    const read = vi.fn<() => Promise<RemoteResult>>().mockResolvedValueOnce(working()).mockResolvedValueOnce(working()).mockResolvedValueOnce(reply("Done."));
-    const wait = vi.fn(async () => {});
-    const s = setup({ send, read, wait });
-    const result = await run(s, handed(s));
-    expect(result).toMatchObject({ ok: true, text: expect.stringContaining("Done.") });
+    const read = vi.fn(async (_teammate: RemoteTeammate, _thread: string) => (time.passed() >= doneAt ? reply("Done.") : working()));
+    const s = setup({ send, read, now: time.now, wait: time.wait });
+    expect(await run(s, handed(s))).toMatchObject({ ok: true, text: expect.stringContaining("Done.") });
     expect(send).toHaveBeenCalledTimes(1);
-    expect(read).toHaveBeenCalledTimes(3);
-    expect(read.mock.calls.every((args) => (args as unknown[])[1] === "t-1")).toBe(true);
-    expect(wait.mock.calls.map((args) => (args as unknown[])[0])).toEqual([30_000, 60_000, 120_000]);
-    expect(s.progress).toHaveBeenCalledTimes(3);
+    expect(read.mock.calls.every((args) => args[1] === "t-1")).toBe(true);
+    expect(time.passed() - doneAt).toBeLessThanOrEqual(late);
+    expect(read.mock.calls.length).toBeLessThanOrEqual(reads);
+    expect(Math.min(...time.waits)).toBeGreaterThanOrEqual(3_000);
+    expect(s.progress).toHaveBeenCalledTimes(time.waits.length);
   });
 
   it("ends with a plain result when the teammate waits on its owner's approval", async () => {
@@ -198,6 +210,39 @@ describe("remote teammate hand-off: the teammate's turn", () => {
     const result = await run(s, handed(s));
     expect(result.ok).toBe(true);
     expect(result.text).toContain("stopped to ask its owner for an approval");
+  });
+
+  it("keeps the hand-off while its owner answers an approval within a minute", async () => {
+    const answered = clock();
+    const quick = setup({ send: async () => working(), now: answered.now, wait: answered.wait,
+      read: async () => (answered.passed() < 30_000 ? working("needs_approval") : answered.passed() < 100_000 ? working() : reply("Done.")) });
+    expect((await run(quick, handed(quick))).text).toContain("Done.");
+  });
+
+  it.each([0, 60, 600])("ends the hand-off one minute after it first finds an approval waiting, %i minutes into the work", async (minutes) => {
+    const time = clock();
+    let seenAt: number | undefined;
+    const read = async () => {
+      if (time.passed() < minutes * 60_000) return working();
+      seenAt ??= time.passed();
+      return working("needs_approval");
+    };
+    const s = setup({ send: async () => working(), read, now: time.now, wait: time.wait });
+    expect((await run(s, handed(s))).text).toContain("stopped to ask its owner for an approval");
+    expect(time.passed() - seenAt!).toBe(60_000);
+  });
+
+  it("counts an approval's minute from when it was first found, through reads that fail", async () => {
+    const time = clock();
+    let seenAt: number | undefined;
+    const read = async (): Promise<RemoteResult> => {
+      if (seenAt !== undefined && time.passed() - seenAt < 50_000) return { ok: false, problem: "unreachable", detail: "no answer" };
+      seenAt ??= time.passed();
+      return working("needs_approval");
+    };
+    const s = setup({ send: async () => working(), read, now: time.now, wait: time.wait });
+    expect((await run(s, handed(s))).text).toContain("stopped to ask its owner for an approval");
+    expect(time.passed() - seenAt!).toBe(60_000);
   });
 
   it("does not wait for a one-way notice", async () => {
@@ -234,12 +279,27 @@ describe("remote teammate hand-off: the teammate's turn", () => {
     expect(wrongKey).toHaveBeenCalledTimes(1);
   });
 
-  it("gives up on a thread it cannot read after five misses in a row", async () => {
-    const read = vi.fn(async (): Promise<RemoteResult> => ({ ok: false, problem: "unreachable" }));
-    const s = setup({ send: vi.fn(async () => working()), read });
-    const result = await run(s, handed(s));
-    expect(result.ok).toBe(false);
-    expect(read).toHaveBeenCalledTimes(6);
+  it.each(["unreachable", "failed"] as const)("outlasts eleven minutes of a server that is %s, and gives up when it stays so", async (problem) => {
+    const restarted = clock();
+    const back = setup({ send: async () => working(), now: restarted.now, wait: restarted.wait,
+      read: async () => (restarted.passed() < 11 * 60_000 ? { ok: false, problem } : reply("Done.")) });
+    expect((await run(back, handed(back))).text).toContain("Done.");
+
+    const gone = clock();
+    const away = setup({ send: async () => working(), read: async () => ({ ok: false, problem }), now: gone.now, wait: gone.wait });
+    expect((await run(away, handed(away))).ok).toBe(false);
+    expect(gone.passed()).toBeLessThanOrEqual(15 * 60_000);
+  });
+
+  it("reads a server that has no room for it no sooner than it asks, or every 30 seconds when it names no time", async () => {
+    const time = clock();
+    const read = vi.fn<() => Promise<RemoteResult>>()
+      .mockResolvedValueOnce({ ok: false, problem: "rate_limited", status: 429, retryAfterSeconds: 42 })
+      .mockResolvedValueOnce({ ok: false, problem: "rate_limited", status: 429 })
+      .mockResolvedValueOnce(reply("ok"));
+    const s = setup({ send: async () => working(), read, now: time.now, wait: time.wait });
+    expect((await run(s, handed(s))).ok).toBe(true);
+    expect(time.waits.slice(1)).toEqual([42_000, 30_000]);
   });
 
   it("never guesses which reply a legacy working response meant", async () => {

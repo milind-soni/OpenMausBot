@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ensureDirs, NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import type { ProviderInstance, SendTurnInput } from "../contracts.ts";
 import { forgetKey, keyRejected } from "../key-rejections.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -507,6 +508,7 @@ describe("tool rounds over Responses", () => {
     });
     const { events: seen } = await f.turn();
     expect(JSON.stringify(seen)).not.toContain("sealed-");
+    await flushNativeLog(f.threadId);
     expect(readFileSync(join(NATIVE_DIR, `${f.threadId}.ndjson`), "utf8")).not.toContain("sealed-");
     expect(JSON.stringify(f.calls[2]!.body)).toContain("sealed-rs_1");
     expect(JSON.stringify(f.calls[2]!.body)).not.toContain("partial");

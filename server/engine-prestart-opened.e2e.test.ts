@@ -1,18 +1,26 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { launchVerificationServer, runControlOmb, verificationServerArgs, verificationServerEnvironment } from "../scripts/control-omb.ts";
-import { waitForExit } from "./testing/cleanup.ts";
+import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
+import { jsonLines } from "./testing/json-lines.ts";
 
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 it("opening a conversation whose engine has closed starts it from the bot's last launch in another conversation, resuming its own session, and the next message runs in it; an archived one starts nothing", async () => {
-  const fixture = await launchVerificationServer();
+  // Run as the desktop app runs its server (only there does opening a conversation start its engine): every request
+  // carries the app's owner capability.
+  const owner = randomBytes(32).toString("base64url");
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (input, init = {}) => realFetch(input, { ...init, headers: { ...Object.fromEntries(new Headers(init.headers)), "x-openmausbot-desktop-owner": owner } });
+  // An idle time short enough to see the engine close, and no free-memory reading, so the runner's free memory does not
+  // decide the outcome.
+  const fixture = await launchVerificationServer({ ...process.env, OMB_TEST_DESKTOP_OWNER_TOKEN: owner, OMB_TEST_IDLE_CLOCK: "1", OMB_SESSION_IDLE_MS: "1000", OMB_ENGINE_PRESTART: "unmetered" },
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, (config, dataDir) => {
+      config.instances.claude.environment = { FAKE_CLAUDE_LAUNCHES: join(dataDir, "launches.jsonl"), FAKE_CLAUDE_PROMPTS: join(dataDir, "prompts.jsonl"),
+        FAKE_CLAUDE_MCP_RECONNECT: join(dataDir, "relists.jsonl") };
+    });
   const { dataDir, url, logPath } = fixture.info;
-  let server: ChildProcess | undefined;
   const launchesFile = join(dataDir, "launches.jsonl"), promptsFile = join(dataDir, "prompts.jsonl");
   const evidence: unknown[] = [{ url, dataDir }];
   const api = async (method: string, path: string, body?: unknown) => {
@@ -29,26 +37,8 @@ it("opening a conversation whose engine has closed starts it from the bot's last
     evidence.push({ command: args, result });
     return result;
   };
-  const jsonLines = (file: string): any[] => existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
   const launches = () => (jsonLines(launchesFile) as Array<{ pid: number; argv: string[] }>).filter((launch) => launch.argv.includes("--input-format"));
-  // Run as the desktop app runs its server (only there does opening a conversation start its engine): every request
-  // carries the app's owner capability.
-  const owner = randomBytes(32).toString("base64url");
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = (input, init = {}) => realFetch(input, { ...init, headers: { ...Object.fromEntries(new Headers(init.headers)), "x-openmausbot-desktop-owner": owner } });
   try {
-    // Restarted with an idle time short enough to see the engine close, and without the free-memory reading so the
-    // runner's free memory does not decide the outcome.
-    await waitForExit(fixture.child, { signal: "SIGTERM" });
-    const log = openSync(logPath, "a", 0o600);
-    const env = { ...verificationServerEnvironment({ OMB_TEST_DESKTOP_OWNER_TOKEN: owner }, dataDir, Number(new URL(url).port)), OMB_SESSION_IDLE_MS: "10000",
-      OMB_ENGINE_PRESTART: "unmetered", FAKE_CLAUDE_LAUNCHES: launchesFile, FAKE_CLAUDE_PROMPTS: promptsFile, FAKE_CLAUDE_MCP_RECONNECT: join(dataDir, "relists.jsonl") };
-    server = spawn(process.execPath, verificationServerArgs(env), { cwd: fileURLToPath(new URL("..", import.meta.url)), env, stdio: ["ignore", log, log] });
-    closeSync(log);
-    await expect.poll(async () => {
-      try { return (await fetch(url + "/api/health", { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
-    }, { timeout: 30_000 }).toBe(true);
-
     const { bot } = await control("new-bot", "--name", "Prestart bot");
     const first = bot.activeTaskId as string;
     const second = (await api("POST", `/api/bots/${bot.id}/tasks`, { select: false })).task.threadId as string;
@@ -73,7 +63,11 @@ it("opening a conversation whose engine has closed starts it from the bot's last
     const spare = launches().at(-1)!;
     expect(spare.argv).toContain("--resume");
     expect(spare.argv.join(" ")).not.toContain(second);
+    // One wait for both: the engine just started keeps waiting, and the archived conversation opened after it starts none.
+    await api("PATCH", `/api/bots/${bot.id}/tasks/${second}`, { archivedAt: Date.now() });
+    await open(second);
     await settle();
+    expect(launches(), "an archived conversation starts nothing").toHaveLength(launched + 1);
     expect(alive(spare.pid)).toBe(true);
     // Started, and nothing said: no prompt reached the engine, nothing was written to the conversation.
     expect(jsonLines(promptsFile)).toHaveLength(2);
@@ -84,16 +78,10 @@ it("opening a conversation whose engine has closed starts it from the bot's last
     expect(jsonLines(promptsFile)).toHaveLength(3);
     expect((await messages(first)).filter((message) => message.role === "user").map((message) => message.text)).toEqual(["FIRST_PRESTART_1", "FIRST_PRESTART_2"]);
     expect((await messages(first)).findLast((message) => message.role === "bot" && message.kind === "text")?.turnSucceeded).toBe(true);
-
-    await api("PATCH", `/api/bots/${bot.id}/tasks/${second}`, { archivedAt: Date.now() });
-    await open(second);
-    await settle();
-    expect(launches(), "an archived conversation starts nothing").toHaveLength(launched + 1);
     evidence.push({ launches: launches(), first: await messages(first) });
   } finally {
     globalThis.fetch = realFetch;
     writeFileSync(`${logPath}.prestart-opened.json`, JSON.stringify(evidence, null, 2));
-    await waitForExit(server, { signal: "SIGTERM" });
     await fixture.close();
   }
 }, 120_000);

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { openSse } from "./testing/sse.ts";
 import { workerPort } from "./testing/worker-port.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -117,6 +118,17 @@ posixOnly("bulk delete tasks e2e", () => {
     expect(remaining).toHaveLength(1);
     expect(all).not.toContain(remaining[0]);
     expect((await getBot(bot.id)).threadId).toBe(remaining[0]);
+  });
+
+  it("sends the waiting messages once for one delete, however many conversations it removes", async () => {
+    const bot = await newBot("Bulk K");
+    const many = await Promise.all(Array.from({ length: 12 }, () => newTask(bot.id)));
+    const stream = await openSse(`${BASE}/api/events`);
+    try {
+      expect((await api("POST", `/api/bots/${bot.id}/tasks/delete`, { threadIds: many })).body.deleted).toHaveLength(12);
+      await stream.until((frame) => frame.kind === "bot" && frame.bot.id === bot.id);
+      expect(stream.frames.filter((frame) => frame.kind === "bot.queued")).toHaveLength(1);
+    } finally { stream.close(); }
   });
 
   it("refuses a running task per id but still deletes the others", async () => {

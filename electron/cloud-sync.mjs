@@ -10,7 +10,7 @@ import { SyncAuthError, createSyncClient } from "./cloud-sync-client.mjs";
 import { CloudAsleepError, createCloudPowerGate } from "./cloud-power.mjs";
 import { fetchOutputs, newReport, passStopper, shareFolder } from "./cloud-sync-engine.mjs";
 import { openSyncState } from "./cloud-sync-state.mjs";
-import { watchFolder } from "./cloud-sync-scan.mjs";
+import { watchSettledFolder } from "./cloud-sync-scan.mjs";
 import { RECHECK_MS, copiedLent, folderKey as pathKey, lentReport, planLentCopies, reconcileLent, sameFolderOn } from "./lent-folders.mjs";
 import { applyStaged } from "./lent-staged.mjs";
 import { lentGit } from "./lent-git.mjs";
@@ -49,6 +49,10 @@ const noted = (what) => (error) => {
 };
 const KEPT_MAX = 5;
 
+/** What lentGit says of each lent folder with a copy: My Cloud clones the GitHub repositories among them, and bots return
+ * code work there as pull requests. */
+const copiedGit = (folders, plan) => new Map(folders.filter((folder) => plan.get(folder.id)?.copy).map((folder) => [folder.id, lentGit(folder.path)]));
+
 const sleep = (ms, signal) => new Promise((resolve) => {
   const timer = setTimeout(resolve, ms);
   timer.unref?.();
@@ -58,8 +62,8 @@ const sleep = (ms, signal) => new Promise((resolve) => {
 export function createCloudFilesService({
   settingsFile, stateFile, documentsDir, localDataDir, homeDir = os.homedir(), platform = process.platform, hostname = os.hostname(),
   cloudOrigin, fetch: fetchImpl, trashItem, markDownloaded, openDashboard = async () => {},
-  t, createClient = createSyncClient, watch = watchFolder, freeBytes, now = Date.now, onChange = () => {}, power = createCloudPowerGate(),
-  lending = null, planDisk = () => null,
+  t, createClient = createSyncClient, watch = watchSettledFolder, freeBytes, now = Date.now, onChange = () => {}, power = createCloudPowerGate(),
+  lending = null, planDisk = () => null, step = () => () => {},
 }) {
   let settings = readSettings(settingsFile);
   const state = openSyncState(stateFile);
@@ -70,6 +74,8 @@ export function createCloudFilesService({
   const watchers = new Map();
   /** Lent folders without a copy, as last counted: { at, path, check }. */
   const lentChecks = new Map();
+  /** What lentGit said of each copied lent folder when My Cloud last confirmed it, as JSON; none while that is unknown. */
+  const toldGit = new Map();
 
   const save = (next) => { settings = next; writeSettings(settingsFile, next); };
   if (!settings.computerId || !settings.outputs) save({ ...settings, computerId: settings.computerId ?? randomUUID(), outputs: settings.outputs ?? { enabled: true, since: now() } });
@@ -158,7 +164,9 @@ export function createCloudFilesService({
     for (const folder of settings.shared) {
       if (watchers.has(folder.key) || !folder.id || !fs.existsSync(folder.pcPath)) continue;
       // By key: a folder shared again on My Cloud gets a new id.
-      watchers.set(folder.key, watch(folder.pcPath, () => { const id = sharedBy(folder.key)?.id; void pass(id ? new Set([id]) : null); }));
+      watchers.set(folder.key, watch(folder.pcPath, () => { const id = sharedBy(folder.key)?.id; void pass(id ? new Set([id]) : null); }, {
+        gitMoved: () => { const { lentId, pcPath } = sharedBy(folder.key) ?? {}; return Boolean(lentId) && toldGit.get(lentId) !== JSON.stringify(lentGit(pcPath)); },
+      }));
     }
   }
 
@@ -172,7 +180,8 @@ export function createCloudFilesService({
     const entry = { only, promise: null };
     entry.promise = chain.then(() => {
       if (pending === entry) pending = null;
-      return runPass(entry.only);
+      const over = step("files-pass");
+      return runPass(entry.only).finally(over);
     });
     pending = entry;
     chain = entry.promise.catch(() => {});
@@ -188,6 +197,7 @@ export function createCloudFilesService({
     if (settings.origin !== origin) {
       state.reset();
       results.clear();
+      toldGit.clear();
       save({ ...settings, origin, unregister: [], shared: settings.shared.map((folder) => ({ ...folder, id: null, deletes: null })) });
     }
     const cloud = createClient({ origin, fetch: fetchImpl, power });
@@ -262,8 +272,7 @@ export function createCloudFilesService({
           outputsProblem = String(error?.message ?? error);
         }
       }
-      if (lent) await cloud.lent(lentReport({ computerId: settings.computerId, lendingId: lent.lendingId, name: hostname, platform, folders: lent.folders, plan: lent.plan, shared: settings.shared, git: lent.git }))
-        .catch(noted("saying what is lent"));
+      if (lent) await tellLent(cloud, lent);
       watchShared();
       const disk = summary.disk;
       const usedBytes = disk.totalBytes - disk.freeBytes;
@@ -275,6 +284,18 @@ export function createCloudFilesService({
     } catch (error) {
       publish({ phase: error instanceof SyncAuthError ? "signed-out" : error instanceof CloudAsleepError ? "asleep" : "offline" });
       if (!passStopper(error)) console.error(`[files] pass stopped: ${error?.message ?? error}`);
+    }
+  }
+
+  /** Says what is lent, with each repository's branch and commit as they are now: a pass can outlast a checkout. */
+  async function tellLent(cloud, lent) {
+    const git = copiedGit(lent.folders, lent.plan);
+    toldGit.clear();
+    try {
+      await cloud.lent(lentReport({ computerId: settings.computerId, lendingId: lent.lendingId, name: hostname, platform, folders: lent.folders, plan: lent.plan, shared: settings.shared, git }));
+      for (const [id, found] of git) toldGit.set(id, JSON.stringify(found));
+    } catch (error) {
+      noted("saying what is lent")(error);
     }
   }
 
@@ -322,9 +343,7 @@ export function createCloudFilesService({
     }
     save({ ...settings, shared, unregister: [...(settings.unregister ?? []), ...dropped.filter((entry) => entry.id).map((entry) => entry.id)] });
     if (dropped.length) await unregisterDropped(cloud);
-    // GitHub repositories among the copied ones: My Cloud clones them, and bots return code work as pull requests.
-    const git = new Map(folders.filter((folder) => plan.get(folder.id)?.copy).map((folder) => [folder.id, lentGit(folder.path)]).filter(([, found]) => found));
-    return { ...lendingNow, folders, plan, git };
+    return { ...lendingNow, folders, plan, git: copiedGit(folders, plan) };
   }
 
   async function pollLoop(signal) {

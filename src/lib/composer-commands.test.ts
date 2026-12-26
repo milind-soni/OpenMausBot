@@ -10,7 +10,8 @@ import {
   newThreadPrompt,
   threadCommandFromComposer,
   sideQuestionFromComposer, SIDE_QUESTION_ALIASES,
-  type ComposerSlashCommandId, builtInCommandText } from "./composer-commands";
+  builtInCommandText,
+} from "./composer-commands";
 import { enabledSlashSkills, sharedSlashSkills } from "./use-slash-skills";
 
 describe("composer slash commands", () => {
@@ -98,14 +99,6 @@ describe("composer slash commands", () => {
     expect(newThreadPrompt("/new")).toBe("");
     expect(threadCommandFromComposer("/newer")).toBeNull();
     expect(threadCommandFromComposer("please /new")).toBeNull();
-  });
-
-  it("offers setup as a slash command id and keeps the typed token", () => {
-    const id: ComposerSlashCommandId = "setup";
-    expect(id).toBe("setup");
-    expect(
-      replaceComposerSlashTrigger("/se", { query: "se", start: 0, end: 3 }, "/setup "),
-    ).toEqual({ text: "/setup ", caret: 7 });
   });
 
   it("opens on a skill name with digits", () => {

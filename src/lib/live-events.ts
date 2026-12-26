@@ -1,5 +1,5 @@
 // EventSource hides SSE comment keepalives, so liveness comes from the server's visible `ping` frame.
-import { isDirectWebBrowser, websocketEvents } from "./websocket-events";
+import { isDirectWebBrowser, serverOnThisComputer, websocketEvents } from "./websocket-events";
 import type { ServerFrame } from "../../shared/wire";
 import { cloudAsleep, markCloudAsleep, markCloudResumed, onCloudPower, sleepingFrame } from "./cloud-power";
 import { relayEventSource, relayLink, type LiveEventSourceLike } from "./relay-server";
@@ -11,6 +11,10 @@ export const LIVE_EVENTS_PATH = "/api/events";
 export const LIVE_EVENTS_STALE_MS = 40_000;
 export const LIVE_EVENTS_RETRY_MIN_MS = 500;
 export const LIVE_EVENTS_RETRY_MAX_MS = 10_000;
+const HELLO_BUDGET_MS = 3_000;
+/** When a busy page is free again, browsers may run an overdue timer before the socket messages that came in meanwhile.
+ * Counted in slices, each stretch the page was busy costs a waiting hello one slice at most. */
+const HELLO_SLICE_MS = 250;
 const RETRY_LIVE_EVENTS = "omb:retry-live-events";
 
 /** What the page's live connection is doing, by a fixed word: the app's 30-second "still waiting" event names it. */
@@ -72,13 +76,17 @@ export interface LiveEventsHandlers {
 }
 
 /** `screens: false` asks the server to leave out live screen frames; `window=1` tells it an app window is open;
- * `frames=thread` that this client keeps a bot's other threads when a bot frame says `tasksPartial`. */
+ * `frames=thread` that this client keeps a bot's other threads when a bot frame says `tasksPartial`; `runs=active` that it asks for an
+ * automation's finished run by id, so whole bot frames leave those out, and that it hears of deleted threads; `replay=merged` that it
+ * hands each event's id back as it got it, so the server may merge the words of several replies it missed. */
 export function liveEventsUrl(options?: { since?: string | null; screens?: boolean }): string {
   const params = new URLSearchParams();
   if (options?.since) params.set("since", options.since);
   if (options?.screens === false) params.set("screens", "off");
   params.set("window", "1");
   params.set("frames", "thread");
+  params.set("runs", "active");
+  params.set("replay", "merged");
   return `${LIVE_EVENTS_PATH}?${params}`;
 }
 
@@ -231,7 +239,7 @@ function browserPlatform(overrides: Partial<LiveEventsPlatform>): LiveEventsPlat
         : undefined),
     isVisible:
       overrides.isVisible ?? (() => !browserDocument || browserDocument.visibilityState === "visible"),
-    isOnline: overrides.isOnline ?? (() => globalThis.navigator?.onLine !== false),
+    isOnline: overrides.isOnline ?? (() => serverOnThisComputer() || globalThis.navigator?.onLine !== false),
     now: overrides.now ?? Date.now,
     asleepElsewhere: overrides.asleepElsewhere ?? ((recent?: boolean) => {
       const power = browserWindow?.ogb?.home?.power;
@@ -272,13 +280,14 @@ export function openLiveEvents(
     }
   };
   let helloReceived = false;
-  let helloBudget = 3_000;
+  let helloBudget = HELLO_BUDGET_MS;
   let stopped = false;
   let source: LiveEventSourceLike | null = null;
   let sourceScreens = screensWanted();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let helloTimer: ReturnType<typeof setTimeout> | undefined;
   let helloStartedAt = 0;
+  let helloSlice = 0;
   let retryAttempt = 0;
   let cursor: string | null = handlers.since ?? null;
   let lastHeardAt = platform.now();
@@ -398,17 +407,21 @@ export function openLiveEvents(
     if (!source || helloReceived || !sourceIsSocket) return;
     if (holdReason(platform)) {
       if (helloTimer !== undefined) {
-        helloBudget = Math.max(0, helloBudget - (platform.now() - helloStartedAt));
+        helloBudget -= Math.min(helloSlice, platform.now() - helloStartedAt);
         clearTimeout(helloTimer);
         helloTimer = undefined;
       }
     } else if (helloTimer === undefined) {
       const current = source;
       helloStartedAt = platform.now();
+      helloSlice = Math.min(HELLO_SLICE_MS, helloBudget);
       helloTimer = setTimeout(() => {
         helloTimer = undefined;
-        if (!holdReason(platform)) connectionLost(current);
-      }, helloBudget);
+        if (holdReason(platform)) return;
+        helloBudget -= helloSlice;
+        if (helloBudget > 0) updateHelloDeadline();
+        else connectionLost(current);
+      }, helloSlice);
     }
   };
 
@@ -419,7 +432,7 @@ export function openLiveEvents(
     try {
       sourceScreens = screensWanted();
       helloReceived = false;
-      helloBudget = 3_000;
+      helloBudget = HELLO_BUDGET_MS;
       sourceIsSocket = socketFeed;
       current = createSource(liveEventsUrl({ since: cursor, screens: sourceScreens }));
     } catch {

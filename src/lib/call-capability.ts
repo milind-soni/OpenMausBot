@@ -1,4 +1,5 @@
 import { t } from "@/lib/i18n";
+import type { ConfigStatus } from "@/state/store";
 
 export type CallCapabilityHelp = {
   label: string;
@@ -29,6 +30,13 @@ const turnsOnThisComputer = (): CallCapabilityHelp => ({
   label: t("call.capability.turnsOnThisComputer"),
   reason: t("call.capability.turnsOnThisComputerReason"),
 });
+
+/** On the person's own My Cloud, an older Mac app asks for an approval that Cloud can't give, and its call closes. */
+export function turnsNeedNewerApp(config: ConfigStatus | null | undefined): CallCapabilityHelp | null {
+  const bridge = globalThis.window?.ogb?.roomSpeech;
+  if (!bridge || bridge.ownCloud || !config?.cloudHome || config.team || config.hostedWorkspace) return null;
+  return { label: t("call.capability.updateMacApp"), reason: t("call.capability.updateMacAppReason") };
+}
 
 export function callCapabilityHelp(
   capabilities: DesktopCapabilities,

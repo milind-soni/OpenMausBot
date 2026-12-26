@@ -26,7 +26,7 @@ test("Files channels answer this computer's own window only, and share only a fo
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const picked = join(dir, "home", "Clients");
   mkdirSync(picked, { recursive: true });
-  const handlers = new Map(), guards = [], opened = [];
+  const handlers = new Map(), guards = [], opened = [], steps = [];
   let pick = { canceled: false, filePaths: [picked] };
   const installed = installCloudFiles({
     app: { getPath: (name) => join(dir, name) },
@@ -37,7 +37,7 @@ test("Files channels answer this computer's own window only, and share only a fo
     fetch: async () => { throw new Error("offline"); },
     localWorkspaceOnly: (channel, handler) => { guards.push(channel); return handler; },
     send: () => {}, cloudOrigin: () => null, cloudAccount: () => ({ openDashboard: async () => {} }),
-    localDataDir: join(dir, "home", ".openmausbot"),
+    localDataDir: join(dir, "home", ".openmausbot"), step: (name) => { steps.push(name); return () => steps.push("over"); },
   });
   t.after(() => installed.close());
   assert.deepEqual(guards, ["files:state", "files:pick", "files:check", "files:share", "files:stop", "files:deletes", "files:locate", "files:outputs", "files:open", "files:more-space"]);
@@ -48,6 +48,7 @@ test("Files channels answer this computer's own window only, and share only a fo
   await assert.rejects(handlers.get("files:share")({}, "not-a-token"), /Choose the folder again/);
   const state = await handlers.get("files:share")({}, checked.token);
   assert.deepEqual(state.shared.map((folder) => folder.pcPath), [picked]);
+  assert.deepEqual(steps, ["files-pass", "over"]);
   await assert.rejects(handlers.get("files:share")({}, checked.token), /Choose the folder again/);
   // A refused folder gets no token that shares it.
   pick = { canceled: false, filePaths: [join(dir, "home")] };

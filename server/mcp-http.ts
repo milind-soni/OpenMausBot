@@ -36,6 +36,9 @@ export class McpRpcError extends McpHttpError {
   }
 }
 
+/** What a bot hears when a server's address does not answer (mcp-failure.ts knows it). */
+export const SERVER_UNREACHED = "Could not reach this MCP server. Check its URL and that it is online.";
+
 /** Whop's official server lists 425 tools in 1.2 MB of JSON (one tool ~51 KB), so a 1 MB cap refused it. */
 export const MAX_REMOTE_MCP_BYTES = 32 * 1024 * 1024;
 const PROTOCOL_VERSION = "2025-11-25";

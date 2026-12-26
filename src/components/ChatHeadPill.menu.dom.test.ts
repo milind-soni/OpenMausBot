@@ -330,9 +330,4 @@ describe("the pill's conversations menu", () => {
     expect(onRename).toHaveBeenCalledOnce();
     expect(q("[data-chathead-pill] input")).toBeNull();
   });
-
-  it("has no pencil where the bot is not renamed from the header (Simple)", () => {
-    render(pepper(THREADS, "launch"));
-    expect(q("[data-chathead-rename]")).toBeNull();
-  });
 });

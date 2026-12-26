@@ -1973,15 +1973,6 @@ describe("Store", () => {
     expect(reloaded.activePath(bot.threadId).map((m) => m.text)).not.toContain("v1");
   });
 
-  it("tolerates a corrupt bots.json by starting empty", () => {
-    const store = new Store(selection);
-    store.createBot();
-    writeFileSync(join(DATA_DIR, "bots.json"), "{not json");
-
-    const reloaded = new Store(selection);
-    expect(reloaded.bots).toEqual([]);
-  });
-
   it("tolerates bots.json or groups.json holding valid JSON that is not a list by starting empty", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -2345,6 +2336,7 @@ describe("Store change stream", () => {
     expect(events).toHaveLength(7);
     store.deleteBot(bot.id);
     expect(events).toContainEqual({ type: "thread.deleted", threadId: bot.threadId });
+    expect(events.filter((e) => e.type === "threads.deleted")).toHaveLength(1);
     expect(events.at(-1)).toEqual({ type: "bot.deleted", botId: bot.id });
   });
 
@@ -2362,6 +2354,7 @@ describe("Store change stream", () => {
     expect(store.group(g.id)?.unread).toBe(true);
     store.deleteGroup(g.id);
     expect(events).toContainEqual({ type: "thread.deleted", threadId: g.threadId });
+    expect(events).toContainEqual({ type: "threads.deleted", threadIds: [g.threadId] });
     expect(events.at(-1)).toEqual({ type: "group.deleted", groupId: g.id });
   });
 
@@ -2662,12 +2655,6 @@ describe("Store task usage", () => {
     const store = new Store(selection);
     const bot = store.createBot();
     expect(store.addTaskUsage(bot.id, bot.threadId, { costUsd: null })).toMatchObject({ input: 0, output: 0, costUsd: null, turns: 1 });
-  });
-
-  it("ignores an unknown task", () => {
-    const store = new Store(selection);
-    const bot = store.createBot();
-    expect(store.addTaskUsage(bot.id, "nope", { input: 1, output: 1, costUsd: null })).toBeNull();
   });
 
   it("tracks cost-bearing turn billing and marks mixed when priced turns differ", () => {

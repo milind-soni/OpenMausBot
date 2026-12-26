@@ -208,8 +208,8 @@ export function createRoomSessions(deps: RoomSessionsDeps): RoomSessions {
 
   function nearCompaction(context: Reading): boolean {
     const tokens = usable(context?.tokens);
-    const threshold = usable(context?.compactAt) ?? usable(context?.window);
-    return tokens !== undefined && threshold !== undefined && tokens >= NEAR_COMPACTION * threshold;
+    const threshold = Math.min(usable(context?.compactAt) ?? Infinity, usable(context?.window) ?? Infinity);
+    return tokens !== undefined && tokens >= NEAR_COMPACTION * threshold;
   }
 
   function contextFell(trace: Trace | undefined, context: () => Reading): boolean {

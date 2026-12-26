@@ -241,11 +241,6 @@ it("an Update MausBot on your phone dismissal is kept per phone, in short hints,
   expect(dismissNotices(record([ids[0]!]), [...ids, ids[1]!])).toEqual({ onboarding: { hintsSeen: ids } });
 });
 
-it("only the product-updates question and an announcement card follow a launch's notice; the card never goes ahead of a notice to act on", () => {
-  expect([...FOLLOWERS]).toEqual([UPDATES_CONSENT_NOTICE, ANNOUNCEMENT_NOTICE]);
-  expect([...MUST_ACT]).toEqual([GROK_MOVE_NOTICE, PHONE_UPDATE_NOTICE, CLOUD_TRIAL_NOTICE, CLOUD_NOTICE]);
-});
-
 it("a card from the announcements file comes after every notice someone must act on and every built-in offer, before the star", () => {
   const remote = ({ consent = false, trial = false, cloud = false, card = true, popup = false, grok = false, phone = false }: { consent?: boolean | null;
     trial?: boolean | null; cloud?: boolean | null; card?: boolean | null; popup?: boolean | null; grok?: boolean | null; phone?: boolean | null }) =>

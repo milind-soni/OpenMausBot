@@ -26,6 +26,12 @@ export function originUrl(config) {
   return null;
 }
 
+/** Reading a pipe or a device left in .git could block for good. */
+function textOf(file) {
+  if (!fs.statSync(file).isFile()) throw new Error("not a file");
+  return fs.readFileSync(file, "utf8");
+}
+
 /**
  * `{ repo, branch, head }` when `folder` is a git repository (its own .git folder, not a worktree's or submodule's link)
  * whose origin is on GitHub, else null. `branch` is null when HEAD is detached, `head` when its commit can't be read.
@@ -34,19 +40,19 @@ export function lentGit(folder) {
   const dir = path.join(folder, ".git");
   try {
     if (!fs.lstatSync(dir).isDirectory()) return null;
-    const repo = githubRepo(originUrl(fs.readFileSync(path.join(dir, "config"), "utf8")));
+    const repo = githubRepo(originUrl(textOf(path.join(dir, "config"))));
     if (!repo) return null;
-    const headText = fs.readFileSync(path.join(dir, "HEAD"), "utf8").trim();
+    const headText = textOf(path.join(dir, "HEAD")).trim();
     const ref = /^ref:\s*(refs\/heads\/\S+)$/.exec(headText)?.[1] ?? null;
     const branch = ref ? ref.slice("refs/heads/".length) : null;
     if (branch !== null && (!BRANCH.test(branch) || branch.split("/").some((part) => part === "" || part === "." || part === ".."))) return { repo, branch: null, head: null };
     let head = ref ? null : SHA.test(headText) ? headText : null;
     if (ref) {
-      try { head = fs.readFileSync(path.join(dir, ...ref.split("/")), "utf8").trim(); } catch {}
+      try { head = textOf(path.join(dir, ...ref.split("/"))).trim(); } catch {}
       if (!head || !SHA.test(head)) {
         head = null;
         try {
-          for (const line of fs.readFileSync(path.join(dir, "packed-refs"), "utf8").split(/\r?\n/)) {
+          for (const line of textOf(path.join(dir, "packed-refs")).split(/\r?\n/)) {
             const [sha, name] = line.trim().split(" ");
             if (name === ref && SHA.test(sha ?? "")) { head = sha; break; }
           }

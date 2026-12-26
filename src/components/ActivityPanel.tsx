@@ -3,6 +3,7 @@ import { useCloudFilesReady } from "@/lib/cloud-files";
 import { hiddenFromSidebar, useViewerEmail, useWelcomingBot } from "@/lib/default-bot";
 import { isPlaceId } from "@/lib/place-chat";
 import { sameJson } from "@/state/same-json";
+import { onceLoaded } from "@/state/left-out-runs";
 import { useStoreRef } from "@/state/store-ref";
 import { OpenFilesButton } from "./OpenFilesButton";
 import { attentionJump, AttentionThreadRows, crossBotAttentionThreads } from "./SidebarBotActivity";
@@ -23,7 +24,7 @@ import {
   type ChipTone,
 } from "@/lib/activity";
 import { listenLiveFrames } from "@/lib/live-events";
-import { useActivityFocus } from "@/lib/activity-focus";
+import { type ActivityFocus, useActivityFocus } from "@/lib/activity-focus";
 import { t } from "@/lib/i18n";
 import { serverFetch } from "@/lib/relay-server";
 
@@ -63,7 +64,7 @@ function ActivityLinks() {
 }
 
 export function ActivityPanel({ bot }: { bot: Bot }) {
-  const dispatch = useStoreDispatch();
+  const dispatch = useStoreDispatch(), store = useStoreRef();
   const { dragProps } = useCaptionChrome();
   const [rows, setRows] = useState<ActivityRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -127,15 +128,22 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
   const days = useMemo(() => (rows ? groupActivityByDay(rows, new Date()) : []), [rows]);
   const focus = useActivityFocus(bot.id);
   const list = useRef<HTMLDivElement>(null);
+  const revealedFocus = useRef<ActivityFocus | null>(null);
   const focused = (row: ActivityRow) => Boolean(focus?.turnId && row.turnId === focus.turnId && row.threadId === focus.threadId);
   useEffect(() => {
-    list.current?.querySelector("[data-activity-focused]")?.scrollIntoView({ block: "nearest" });
+    if (!focus || revealedFocus.current === focus) return;
+    const row = list.current?.querySelector("[data-activity-focused]");
+    if (!row) return;
+    revealedFocus.current = focus;
+    row.scrollIntoView({ block: "nearest" });
   }, [rows, focus]);
 
   const jump = (row: ActivityRow) => {
-    if (row.threadId !== bot.threadId && threadIds.has(row.threadId)) {
-      dispatch({ type: "switchTask", botId: bot.id, threadId: row.threadId });
-    }
+    if (row.threadId === bot.threadId) return;
+    onceLoaded(dispatch, store.state(), { botId: bot.id, threadId: row.threadId }, () => {
+      const now = store.state().bots.find((candidate) => candidate.id === bot.id);
+      if (now?.tasks?.some((task) => task.threadId === row.threadId)) dispatch({ type: "switchTask", botId: bot.id, threadId: row.threadId });
+    });
   };
 
   return (

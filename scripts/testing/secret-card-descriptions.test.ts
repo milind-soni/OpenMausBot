@@ -12,8 +12,9 @@ import "../../server/server-line-packs.ts";
 import { SecretRequestCard } from "../../src/components/SecretRequestCard";
 import { setLocale } from "../../src/lib/i18n";
 import type { Message } from "../../src/state/store";
+import { inStore } from "../../src/testing/in-store";
 
-vi.mock("@/state/store", () => ({ api: vi.fn(), useStore: () => ({ dispatch: vi.fn() }) }));
+vi.mock("@/state/store", () => ({ api: vi.fn() }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 
 beforeEach(() => vi.stubGlobal("window", {}));
@@ -45,7 +46,7 @@ async function producedCard(target: CredentialTargetId, reason: string, language
   return store.messagesFor(bot.threadId).find((message) => message.id === response.body.messageId)! as Message;
 }
 
-const render = (message: Message) => renderToStaticMarkup(createElement(SecretRequestCard, { botId: "bot-1", threadId: "thread-1", message }));
+const render = (message: Message) => renderToStaticMarkup(inStore(createElement(SecretRequestCard, { botId: "bot-1", threadId: "thread-1", message })));
 const escapedText = (text: string) => renderToStaticMarkup(createElement("span", null, text)).slice(6, -7);
 
 const localizedTargets = [

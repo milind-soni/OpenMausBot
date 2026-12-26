@@ -22,6 +22,13 @@ const subscribe = (watch: () => void) => {
   return () => { watchers.delete(watch); };
 };
 
+const stopListeners = new Set<(threadId: string) => void>();
+/** Calls `listener` as soon as Stop is pressed here, before the server has answered. */
+export function onStopPressed(listener: (threadId: string) => void): () => void {
+  stopListeners.add(listener);
+  return () => { stopListeners.delete(listener); };
+}
+
 /** Follows turn.started and turn.completed frames; a thread between turns has no live turn to name. */
 export function noteRuntimeTurn(event: Pick<RuntimeEvent, "type" | "threadId" | "turnId">): void {
   if (!event.turnId) return;
@@ -58,7 +65,8 @@ export function forgetStops(): void {
   turnStarts.clear();
 }
 
-type StopAction = { type: "interrupt"; botId: string; threadId?: string; onError?: () => void };
+/** `sendQueued`: "Stop and send", which also sends what was steered in and is still unread. */
+type StopAction = { type: "interrupt"; botId: string; threadId?: string; sendQueued?: true; onError?: () => void };
 type Api = (path: string, init?: RequestInit) => Promise<unknown>;
 
 export function sendStop(api: Api, action: StopAction, showError: (error: unknown) => void): void {
@@ -67,11 +75,14 @@ export function sendStop(api: Api, action: StopAction, showError: (error: unknow
   const last = lastStops.get(key);
   if (last !== undefined && now - last < STOP_REPEAT_MS) return;
   lastStops.set(key, now);
-  if (action.threadId) stopLiveReply(action.threadId);
+  if (action.threadId) {
+    stopLiveReply(action.threadId);
+    for (const listener of Array.from(stopListeners)) listener(action.threadId);
+  }
   const turnId = action.threadId ? liveTurns.get(action.threadId) : undefined;
   api(`/api/bots/${action.botId}/interrupt`, {
     method: "POST",
-    body: action.threadId ? JSON.stringify({ threadId: action.threadId, ...(turnId ? { turnId } : {}) }) : undefined,
+    body: action.threadId ? JSON.stringify({ threadId: action.threadId, ...(turnId ? { turnId } : {}), ...(action.sendQueued ? { sendQueued: true } : {}) }) : undefined,
   }).then((result) => {
     // That turn was over: this client missed its end. Name none next time, so the next press reaches what runs.
     const over = (result as { outcome?: unknown } | null)?.outcome === "already-stopped";

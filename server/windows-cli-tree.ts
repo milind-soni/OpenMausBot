@@ -4,7 +4,15 @@ import { win32 } from "node:path";
 interface Identity { pid: number; started: string }
 interface Row extends Identity { parent: number }
 
-const captures = new WeakMap<ChildProcess, Promise<Identity[] | null>>();
+// PowerShell and its process query can take several seconds to start on a busy PC. An interrupt waits only this long for
+// the snapshot; the snapshot itself may go on, and every stop waits for it (windowsCaptureSettled) before it ends the CLI.
+// A closing server has no such time: past its own deadline (graceful-shutdown.ts, or a crash's 5 s) nothing ends the CLI, so
+// there the snapshot too gets only CAPTURE_WAIT_MS.
+const CAPTURE_WAIT_MS = 3_000;
+const SNAPSHOT_TIMEOUT_MS = 10_000;
+
+interface Capture { startedAt: number; taken: Promise<Identity[] | null>; giveUp(): void }
+const captures = new WeakMap<ChildProcess, Capture>();
 const powershell = win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
 function run(script: string, env: NodeJS.ProcessEnv, timeout: number): Promise<string | null> {
@@ -53,25 +61,42 @@ export function windowsChildren(output: string, root: number, owner: number, not
   return tree.slice(1).reverse();
 }
 
+/** Starts the snapshot of a CLI's workers; returns once it is taken, or after CAPTURE_WAIT_MS with it still under way. */
 export async function captureWindowsChildren(child: ChildProcess): Promise<void> {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   if (!captures.has(child)) {
     const pid = child.pid;
     const asked = ticksAt(Date.now());
-    captures.set(child, run(snapshot, {}, 3000).then(output =>
+    let giveUp!: () => void;
+    const givenUp = new Promise<null>(resolve => { giveUp = () => resolve(null); });
+    const taken = run(snapshot, {}, SNAPSHOT_TIMEOUT_MS).then(output =>
       output ? windowsChildren(output, pid, process.pid, asked) : null,
-    ).catch(() => null));
+    ).catch(() => null);
+    captures.set(child, { startedAt: performance.now(), taken: Promise.race([taken, givenUp]), giveUp });
   }
-  await captures.get(child);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([captures.get(child)!.taken, new Promise<void>(resolve => { timer = setTimeout(resolve, CAPTURE_WAIT_MS); })]);
+  clearTimeout(timer);
 }
 
 export function hasWindowsCapture(child: ChildProcess): boolean {
   return captures.has(child);
 }
 
-/** Settles once the snapshot already started for this child, if any, has finished. */
-export function windowsCaptureSettled(child: ChildProcess): Promise<unknown> {
-  return captures.get(child) ?? Promise.resolve();
+/** Settles once the snapshot already started for this child, if any, has finished. Once `closing` is aborted, also while
+ * this waits, a snapshot older than CAPTURE_WAIT_MS is given up and the CLI is stopped without it. */
+export async function windowsCaptureSettled(child: ChildProcess, closing?: AbortSignal): Promise<void> {
+  const capture = captures.get(child);
+  if (!capture) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const hurry = () => { timer = setTimeout(capture.giveUp, Math.max(0, capture.startedAt + CAPTURE_WAIT_MS - performance.now())); };
+  if (closing?.aborted) hurry();
+  else closing?.addEventListener("abort", hurry, { once: true });
+  try { await capture.taken; }
+  finally {
+    clearTimeout(timer);
+    closing?.removeEventListener("abort", hurry);
+  }
 }
 
 // Security invariant: retain an open process handle while comparing creation times and stopping it.
@@ -103,7 +128,7 @@ function running(pid: number): boolean {
 export async function stopCapturedWindowsChildren(child: ChildProcess, timeout = 10_000): Promise<boolean> {
   const capture = captures.get(child);
   if (!capture) return true;
-  const tree = (await capture)?.filter(row => running(row.pid));
+  const tree = (await capture.taken)?.filter(row => running(row.pid));
   if (!tree?.length) return true;
   const ids = tree.map(row => row.pid + "=" + row.started).join(" ");
   if (ids.length > 24000) return false;

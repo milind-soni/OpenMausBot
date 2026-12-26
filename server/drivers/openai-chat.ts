@@ -25,7 +25,7 @@ import { TextCallHoldback, textToolCalls } from "./chat-text-tool-calls.ts";
 import { createModelRoutes, isOpenAIAddress, ModelRouteRefused, noRouteLeft, readResponsesStream, responsesRequest, routeRefusal, selectedReasoningEffort, type ModelRoute, type ResponseItem } from "./openai-responses.ts";
 import { appendNative } from "./native.ts";
 import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
-import { plainFailure } from "./engine-errors.ts";
+import { plainFailure } from "./engine-errors.ts"; import { retiredModelFailure } from "./model-not-found.ts";
 import { noticeFailure } from "../chat-notices.ts";
 import { toolFailureMessage } from "./tool-failure.ts";
 import { refusedWindow, refusesRequestSize, RequestTooLargeError, resendsAllowed, shareThatFits, sizeChange, smallerResend, type TextHistoryTrim } from "./chat-size-limit.ts";
@@ -644,10 +644,10 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 continue;
               }
               if (!streamed && !abort.signal.aborted && dropRefusedImages(error, messages, request, record)) { imagesRefused = true; continue; }
-              // A provider refuses an oversized request before running anything, so a smaller copy may go again.
+              // A provider refuses an oversized request before running anything, so a smaller copy may go again, but not once the reply streamed.
               if (error instanceof RequestTooLargeError && !abort.signal.aborted) {
                 if (error.window) refusedWindows.set(model, error.window);
-                const resend = resends < resendsAllowed(error) ? smallerResend(messages, request, error.bytes, error.fits) : null;
+                const resend = !streamed && resends < resendsAllowed(error) ? smallerResend(messages, request, error.bytes, error.fits) : null;
                 native("out", { refused: "request_too_large", bytes: error.bytes, ...(resend ? { before: resend.before, after: resend.after } : {}) });
                 console.warn(`${options.driverKind}: ${model} refused a ${error.bytes}-byte request as too large; ${resend ? `resending smaller (${sizeChange(resend.before, resend.after)})` : "not resending"}`);
                 if (!resend) throw new ChatProtocolError(requestTooLargeMessage(options.models().options.find((option) => option.id === model)?.label ?? model));
@@ -866,8 +866,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         }
       } catch (value) {
         stopReason = abort.signal.aborted ? "interrupted" : stopReason ?? "error";
-        failure = safeText(asError(value).message).slice(0, 2_000);
-        failureText = runtimeErrorText(value);
+        const said = safeText(asError(value).message).slice(0, 2_000);
+        ({ message: failure, text: failureText } = retiredModelFailure(value, said, { apiUrl: options.apiUrl, model, catalog: options.models() }) ?? { message: said, text: runtimeErrorText(value) });
       } finally {
         turnEntry.ending = true;
         approval.close();

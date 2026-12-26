@@ -30,8 +30,8 @@ async function query(args: string, deps: Partial<Parameters<typeof createBotUsag
   const path = "/api/internal/engine-limits";
   const json = vi.fn();
   const route = createBotUsageRoute({ dataDir, env: {}, now: () => now, guestDriven: () => false, caps: () => undefined,
-    readableFrom, crossThreadReads: () => true, knownThread: (_botId, threadId) => audiences.has(threadId),
-    canReadCapTotals: () => false, onPlan: () => false, ...deps });
+    readableFrom, crossThreadReads: () => true, knownThread: (_botId, threadId) => audiences.has(threadId), openedAt: () => undefined,
+    canReadCapTotals: () => false, customerCapped: () => false, onPlan: () => false, ...deps });
   const url = new URL(`http://localhost${path}${args}`);
   url.searchParams.set("scope", "bot");
   await route({ method: "GET", path, url, res: {} as ServerResponse, json, botId, threadId: "here", requireActive() {} });
@@ -77,6 +77,13 @@ it("uses enforcement's cap totals for a reply authorized to read the entire cap 
   expect(own.result.totals).toMatchObject({ turns: 1, costUsd: 0.01 });
 });
 
+it("says that its list of caps leaves out the one of the bot's own customer", async () => {
+  for (const canReadCapTotals of [() => true, () => false]) {
+    expect((await query("", { canReadCapTotals, customerCapped: (botId) => botId === "scout" })).result).toMatchObject({ caps: [], capsComplete: false });
+    expect((await query("", { canReadCapTotals, customerCapped: (botId) => botId === "scout" }, "other")).result).toMatchObject({ caps: [], capsComplete: true });
+  }
+});
+
 it("keeps cap output stable for hidden usage until the cap that would block work is reached", async () => {
   await appendUsage(dataDir, row({ costUsd: 0.01 }));
   const caps = () => ({ bots: { scout: { dailyTokens: 20, monthlyTokens: 28 } } });
@@ -103,6 +110,14 @@ it("keeps the current conversation's latest context across the UTC month boundar
   const expected = { totals: { turns: 0 }, context: { contextTokens: 53, contextWindow: 120 } };
   expect((await query("", deps)).result).toMatchObject(expected);
   expect((await query("?period=month&thread=this", deps)).result).toMatchObject(expected);
+});
+
+it("looks for the latest context only as far back as the conversation goes", async () => {
+  await appendUsage(dataDir, row({ at: "2026-09-30T12:00:00Z", contextTokens: 18, contextWindow: 120 }));
+  const context = async (openedAt: number | undefined) => (await query("", { openedAt: () => openedAt })).result.context;
+  expect(await context(Date.parse("2026-09-29T12:00:00Z"))).toEqual({ contextTokens: 18, contextWindow: 120 });
+  expect(await context(undefined)).toEqual({ contextTokens: 18, contextWindow: 120 });
+  expect(await context(Date.parse("2026-10-02T12:00:00Z"))).toBeNull();
 });
 
 it("refuses guest turns and unbounded filters", async () => {

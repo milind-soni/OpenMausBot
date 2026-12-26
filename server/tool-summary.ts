@@ -105,20 +105,24 @@ function fieldsOf(input: unknown): Record<string, unknown> | undefined {
 
 const cut = (text: string, limit: number) => redactSecretsInText(text).trim().slice(0, limit);
 
+/** Each stretch of whitespace that holds a line break becomes one space. Takes whole stretches, so a long run of spaces
+ * is read once and not again from each of its spaces. */
+const oneLine = (text: string) => text.replace(/\s+/g, (space) => (/[\r\n]/.test(space) ? " " : space));
+
 export const TOOL_TITLE_MAX = 80;
 
 export function commandSummary(input: unknown): string | undefined {
   const fields = fieldsOf(input);
   const command = fields?.command ?? fields?.CommandLine;
   if (typeof command !== "string") return undefined;
-  return cut(command.replace(/\s*[\r\n]+\s*/g, " "), LIMIT);
+  return cut(oneLine(command), LIMIT);
 }
 
 export function toolTitleSummary(title: unknown, rawInput?: unknown): string {
   const summary = commandSummary(rawInput);
   if (summary) return summary.slice(0, TOOL_TITLE_MAX);
   if (title !== undefined && title !== null) {
-    const clean = cut(String(title).replace(/\s*[\r\n]+\s*/g, " "), TOOL_TITLE_MAX);
+    const clean = cut(oneLine(String(title)), TOOL_TITLE_MAX);
     if (clean) return clean;
   }
   return "tool";

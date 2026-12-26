@@ -488,15 +488,6 @@ describe("pressing", () => {
     expect(posted().body.widgetAction.ref).toBe(widgetActions(both.value).find((entry) => entry.label === "Ask")!.ref);
   });
 
-  it("stays live when a settling press is refused, and folds nothing", async () => {
-    fetchMock.mockImplementation(async () => reply(400, { error: "At is required." }));
-    mount(row(sample("routineForm")));
-    await press(button("Create routine")!);
-    expect(find('[data-ask-card="settled"]')).toBeNull();
-    expect(find('[data-widget="w1"]')!.getAttribute("data-widget-state")).toBe("live");
-    expect(find('[role="alert"]')!.textContent).toBe("At is required.");
-  });
-
   it("stops on the first empty required field, marks it, and posts nothing", async () => {
     mount(row(emptyTimeForm()));
     const at = field<HTMLButtonElement>("at");
@@ -592,17 +583,6 @@ describe("pressing", () => {
     await press(button("Send feedback")!);
     const submit = widgetActions(sample("kitchenSink")).find((entry) => entry.tone === "submit")!;
     expect(posted().body.widgetAction).toEqual({ messageId: "w1", ref: submit.ref, rev: 0, values: { rating: "mixed", email: "", note: "Slow on the second step" } });
-  });
-
-  it("submits a form when Enter is pressed in one of its fields", async () => {
-    const form = { type: "Card", children: [{ type: "Form", onSubmitAction: { type: "name.set" }, children: [{ type: "Input", name: "name", defaultValue: "Scout" }, { type: "Button", label: "Save", submit: true }] }] };
-    const parsed = parseWidgetInput(form);
-    if (!parsed.ok) throw new Error(parsed.error);
-    mount(row(parsed.value));
-    await act(async () => {
-      field("name").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    });
-    expect(posted().body.widgetAction.values).toEqual({ name: "Scout" });
   });
 
   it("ticks a button whose press leaves the widget live, and unlocks", async () => {

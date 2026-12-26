@@ -9,7 +9,7 @@ vi.mock("node:child_process", async (importOriginal) => ({
 }));
 
 import { killCliTree } from "./procs.ts";
-import { captureWindowsChildren, windowsChildren } from "./windows-cli-tree.ts";
+import { captureWindowsChildren, windowsCaptureSettled, windowsChildren } from "./windows-cli-tree.ts";
 
 function child(): ChildProcess {
   return Object.assign(new EventEmitter(), {
@@ -156,6 +156,30 @@ it("keeps a snapshot taken while the parent was alive when it exits before the s
   mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => callback(null, "stopped", ""));
   await expect(killCliTree(proc)).resolves.toBe(true);
   expect(mocks.execFile.mock.calls[1]![2].env.OMB_CAPTURED_WORKERS).toBe("12346=" + stamp);
+});
+
+it("stops the workers a slow snapshot names, without holding the interrupt for it", async () => {
+  vi.useFakeTimers();
+  try {
+    const proc = child();
+    const stamp = "638000000000000002";
+    // PowerShell answers after 6 s; like execFile, it is cut off at the timeout it was given.
+    mocks.execFile.mockImplementationOnce((_file, _args, options, callback) => {
+      setTimeout(() => options.timeout < 6_000 ? callback(new Error("timed out"), "", "")
+        : callback(null, "12345 " + process.pid + " " + stamp + "\n12346 12345 " + stamp, ""), Math.min(options.timeout, 6_000));
+    });
+    const interrupted = vi.fn();
+    void captureWindowsChildren(proc).then(interrupted);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(interrupted).toHaveBeenCalled();
+    const settled = windowsCaptureSettled(proc);
+    await vi.advanceTimersByTimeAsync(3_000);
+    await settled;
+    Object.assign(proc, { exitCode: 0 });
+    mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => callback(null, "stopped", ""));
+    await expect(killCliTree(proc)).resolves.toBe(true);
+    expect(mocks.execFile.mock.calls[1]?.[2].env.OMB_CAPTURED_WORKERS).toBe("12346=" + stamp);
+  } finally { vi.useRealTimers(); }
 });
 
 it("keeps the root's stop result when the snapshot could not be taken", async () => {

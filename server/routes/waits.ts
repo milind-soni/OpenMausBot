@@ -214,6 +214,8 @@ export interface WaitRouteContext {
   /** Whose turn this provably is, kept on the wait it sets (wait-host.ts waitSetBy); absent or undefined, nobody's. */
   setBy?: () => WaitSetBy | undefined;
   lends?: () => boolean;
+  /** The SDK tenant this turn works for. */
+  tenant?: string;
   automationAllowed?: (id: string) => boolean;
   threadTarget?: (threadId: string, messageId?: string) => Omit<ThreadWaitTarget, "kind" | "outcome"> | null;
   peer: (nameOrId: string) => { id: string; name: string } | "self" | null;
@@ -324,6 +326,7 @@ export function createWaitRoutes(deps: { waits: Pick<WaitManager, "create" | "li
       ...(assignmentId ? { assignmentId } : {}),
       ...(ctx.setBy ? { setBy: ctx.setBy } : {}),
       ...(ctx.lends ? { lends: ctx.lends } : {}),
+      ...(ctx.tenant ? { tenant: ctx.tenant } : {}),
       ...(assignmentId || continuation ? {
         stillAllowed: () => {
           if (assignmentId && ctx.assignmentId?.() !== assignmentId) return WAIT_MESSAGES.notPerson;

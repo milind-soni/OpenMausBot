@@ -10,7 +10,7 @@ import { AUTHORIZATION_LINK_MS, reserveConnectionPage, reusableConnectionUrl, ty
 import { accountAliasTaken, requiresAccountAlias } from "@/lib/connector-status";
 import { mcpSignInLink } from "@/lib/mcp-sign-in";
 import { cn } from "@/lib/cn";
-import { askPrimary, ASK_QUIET_BUTTON, AskCard, AskSettledLine } from "./AskCard";
+import { useAskPrimary, ASK_QUIET_BUTTON, AskCard, AskSettledLine } from "./AskCard";
 import { CardHint } from "./CardHint";
 import { ConnectorAlsoUseful } from "./ConnectorAlsoUseful";
 import { GithubChatCard } from "./github/GithubChatCard";
@@ -31,6 +31,7 @@ function AppConnectorCard({ botId, color, threadId, message, onSettled }: Connec
   const isMcp = connector.source === "mcp";
   const [busy, setBusy] = useState(false);
   const [dismissing, setDismissing] = useState(false);
+  const primary = useAskPrimary(color);
   const [localError, setLocalError] = useState<string | { key: LocaleKey } | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [authorization, setAuthorization] = useState<(PendingAuthorization & { target: string }) | null>(null);
@@ -233,7 +234,7 @@ function AppConnectorCard({ botId, color, threadId, message, onSettled }: Connec
             type="button"
             onClick={() => void connect(labelNeeded ? label.trim() : undefined)}
             disabled={busy || dismissing || (labelNeeded && !label.trim())}
-            {...askPrimary(color)}
+            {...primary}
           >
             {busy ? <Loader2 size={14} className="animate-spin" /> : authorizing ? <RefreshCw size={14} /> : <PlugZap size={14} />}
             {authorizing

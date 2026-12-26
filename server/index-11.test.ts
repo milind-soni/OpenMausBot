@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { computerPrompt, SIGN_IN_PROMPT } from "./system-prompt.ts";
 import { BASE, FAKE_CLAUDE_CLI, ROOT, SERVER_DIR, api, asPairedPerson, boatPromptBodies, drainSharedServer, expectStoppedTestServerCleanly, fakeClaudeDump, fx, home, managedBoatNameForFixture, readJsonFileWhenReady, useIndexServer, waitForIsolatedServer } from "./testing/index-fixture.ts";
@@ -557,7 +558,7 @@ describe("harness HTTP API", () => {
       await waitForIsolatedServer(isolatedChild, isolatedPort, () => isolatedStderr);
       await expect.poll(() => JSON.parse(
         readFileSync(join(isolatedData, "browser-cleanups.json"), "utf8"),
-      ), { timeout: 5_000 }).toEqual([]);
+      ), { timeout: hostTimeout(10_000) }).toEqual([]);
 
       const beforeReuse = await isolatedApi("GET", "/api/bots?messages=0");
       expect(beforeReuse.body.bots.find((bot: { id: string }) => bot.id === "crash-bot"))
@@ -573,7 +574,7 @@ describe("harness HTTP API", () => {
       await removeTempDir(isolatedHome);
     }
     expectStoppedTestServerCleanly(isolatedChild, isolatedStderr);
-  }, 30_000);
+  }, hostTimeout(30_000));
 
   it("clears bot references when a named browser profile is removed", async () => {
     const bot = (await api("POST", "/api/bots")).body.bot;

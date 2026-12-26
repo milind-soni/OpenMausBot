@@ -3,6 +3,7 @@ import { callKey, callThread, currentCall, deferCallCleanup, endCall } from "@/l
 import { t } from "@/lib/i18n";
 import { desktopShowsOtherServer } from "@/lib/other-server";
 import { speaker } from "@/lib/tts";
+import { useStoreDispatch } from "@/state/store-select";
 import type { Group, Message } from "@/state/store";
 
 function remoteMacCall() {
@@ -40,6 +41,7 @@ interface Props {
 }
 
 export function TurnsCallGuard({ name, id, threadId, room, messages, children }: Props) {
+  const dispatch = useStoreDispatch();
   const remoteMac = remoteMacCall();
   const destination = remoteMac ? JSON.stringify([
     id, threadId, room?.name, room?.memberIds,
@@ -64,7 +66,9 @@ export function TurnsCallGuard({ name, id, threadId, room, messages, children }:
 
   useLayoutEffect(() => {
     if (changed) {
+      if (currentCall() !== id) return;
       endCall(id);
+      dispatch({ type: "error", message: t("call.turns.conversationChanged") });
       return;
     }
     if (!pending && !paused) return;
@@ -77,7 +81,7 @@ export function TurnsCallGuard({ name, id, threadId, room, messages, children }:
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [changed, id, paused, pending]);
+  }, [changed, dispatch, id, paused, pending]);
 
   if (changed) return null;
 
