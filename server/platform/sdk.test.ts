@@ -122,6 +122,16 @@ it.each([
   expect(asked).toHaveLength(answers.length);
 });
 
+it("stops watching between changes from the same response when aborted", async () => {
+  const leave = new AbortController();
+  const { client, asked } = server(news(change(1, "running"), change(2, "completed")));
+  const changes = client.watch(0, { signal: leave.signal });
+  expect(await changes.next()).toEqual({ done: false, value: change(1, "running") });
+  leave.abort();
+  expect((await changes.next()).done).toBe(true);
+  expect(asked).toHaveLength(1);
+});
+
 it("ends at once when it is aborted while the server lets it wait", async () => {
   const leave = new AbortController();
   let asked = 0;
