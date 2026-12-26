@@ -81,6 +81,8 @@ describe("an agent-browser page a person watches in a narrow panel", () => {
     // Unix socket paths must stay short (macOS temp paths are long).
     sockets = mkdtempSync(join(posix ? "/tmp" : tmpdir(), "omb-fill-"));
     mkdirSync(join(home, "tmp"), { recursive: true });
+    // Chrome on Windows opens no debugging port under a home without this folder.
+    if (!posix) mkdirSync(join(home, "AppData", "Local"), { recursive: true });
     gate = await openGate({ decide: (destination, addresses) => refusalFor(destination, addresses, {
       host: "desktop", ownPort: () => false, botPort: async () => false, localNetwork: true, allowed: () => false,
     }) });
