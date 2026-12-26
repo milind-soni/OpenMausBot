@@ -63,6 +63,7 @@ export const PHONE_BOT_FIELDS = Object.freeze({
   computer: oneOf("cloud", "vm", "browser", "off"),
   cloudBackend: oneOf("box", "vps"),
   visibility: any, checkWork: any, memoryModel: any, cacheKeepWarm: any, maxThreads: any, mainThreadChoice: any,
+  mayCallPhone: bool,
 });
 
 const KEYS_BY_SECTION = {};

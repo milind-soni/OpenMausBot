@@ -183,14 +183,14 @@ const BOT_FIELDS = [
   "hidden", "approvalMode", "acknowledgeLocalAuto", "fallback", "mcpServers", "cwd", "browser", "recordBrowserSteps", "xResearch", "composio",
   "connectorScopes", "computer", "cloudBackend", "visibility", "checkWork", "memoryModel", "cacheKeepWarm", "maxThreads", "mainThreadChoice",
   "name", "title", "description", "soul", "notifications", "modelSelection", "requireAvailableModel", "projects", "playbooks", "assignedSkills",
-  "threadId", "connectorTools", "toolsOff", "speakReplies", "voiceNotes", "voiceNoteEveryReply", "liveOverride", "liveVoice", "phoneApps",
+  "threadId", "connectorTools", "toolsOff", "speakReplies", "voiceNotes", "voiceNoteEveryReply", "mayCallPhone", "liveOverride", "liveVoice", "phoneApps",
   "browserProfile", "teamFilesEdit", "vpsAlias", "autoStartVps", "outbound", "chiefOfStaff", "reportsTo", "imageModelSelection",
   "memoryUpkeep", "memoryLearnAboutMe", "departmentId", "archived", "isDefault", "instructions",
   "toString", "constructor", "__proto__", "Computer", "computer ", "",
 ];
 const BOT_VALUES: unknown[] = ["cloud", "vm", "browser", "off", "local", "this", "box", "vps", "", null, true, 0, ["vps"], { kind: "vm" }];
 const BOT_BODIES: Body[] = [
-  null, "x", 5, [], [{ unread: true }], {},
+  null, "x", 5, [], [{ unread: true }], {}, own([["mayCallPhone", false]]),
   ...BOT_FIELDS.flatMap((field) => (/^(?:computer|cloudBackend)\s*$/i.test(field) ? BOT_VALUES : ["x", null]).map((value) => own([[field, value]]))),
   ...[["computer", "local"], ["cloudBackend", "aws"], ["toolsOff", ["browser"]], ["vpsAlias", "gamma"]].flatMap((first, index, bad) =>
     [...bad, ["unread", true], ["computer", "vm"], ["cloudBackend", "vps"], ["name", "n"]].filter((second) => second[0] !== first[0])

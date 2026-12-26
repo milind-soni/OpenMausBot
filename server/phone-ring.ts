@@ -28,6 +28,8 @@ export interface PhoneRingsOptions {
   push: Pick<PhonePush, "ringable" | "sendRing">;
   /** Whether the phone behind a key is the owner's own: the push stream's audience rule, owner and admins only. */
   ownerPhone: (key: string) => boolean;
+  /** The bot's own May call your phone switch (`mayCallPhone`, absent = on). */
+  botMayRing: (botId: string) => boolean;
   now?: () => number;
   waitMs?: number;
   newId?: () => string;
@@ -57,9 +59,10 @@ export class PhoneRings {
     return this.options.push.ringable().find((key) => this.options.ownerPhone(key));
   }
 
-  /** Whether the owner has a phone a bot could ring now: what decides whether `call_phone` is listed. */
-  available(): boolean {
-    return this.phone() !== undefined;
+  /** Whether the owner has a phone a bot could ring now, and, given a bot, whether that bot may ring it: what decides
+   * whether `call_phone` is listed. */
+  available(botId?: string): boolean {
+    return this.phone() !== undefined && (botId === undefined || this.options.botMayRing(botId));
   }
 
   private prune(now: number): void {
@@ -76,6 +79,7 @@ export class PhoneRings {
   async ring(input: { botId: string; botName: string; threadId: string }): Promise<RingResult> {
     const now = this.now();
     this.prune(now);
+    if (!this.options.botMayRing(input.botId)) return { outcome: "unavailable", why: "Your owner turned off May call your phone for you." };
     const key = this.phone();
     if (!key) return { outcome: "unavailable", why: "No phone of the owner's lets bots call it (Settings → Notifications → Let bots call me in the MausBot app)." };
     if ([...this.records.values()].some((record) => record.phoneKey === key && record.state === "ringing")) return { outcome: "unavailable", why: "The phone is already ringing." };
