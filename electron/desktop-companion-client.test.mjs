@@ -412,8 +412,12 @@ describe("desktop companion loopback relay", () => {
       const relay = await startDesktopCompanionRelay({
         access, session: { openStream: async () => stream, shutdown() {} }, ports: [0],
       });
+      let begin;
+      const begun = new Promise((resolve) => { begin = resolve; });
       const answer = new Promise((resolve, reject) => {
         const request = http.request(`${relay.speech.origin}/api/attachments`, { method: "POST" }, async (response) => {
+          response.on("error", reject);
+          begin();
           let text = "";
           for await (const chunk of response) text += chunk;
           resolve({ status: response.statusCode, text });
@@ -422,7 +426,7 @@ describe("desktop companion loopback relay", () => {
         request.end(file);
       });
       return {
-        answer, relay, stream,
+        answer, begun, relay, stream,
         /** The bytes of one write, taken. */
         async take() {
           await until(() => writes.length);
@@ -449,6 +453,20 @@ describe("desktop companion loopback relay", () => {
         vi.advanceTimersByTime(100_000);
         stream.push("HTTP/1.1 201 Created\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}");
         await expect(answer).resolves.toEqual({ status: 201, text: "{}" });
+      } finally {
+        relay.close();
+      }
+    });
+
+    it("leaves an answer that has begun as long as it takes", async () => {
+      const { answer, begun, relay, stream, take } = await upload(Buffer.from("hello"));
+      try {
+        await take();
+        stream.push("HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 10\r\n\r\nfirst");
+        await begun;
+        vi.advanceTimersByTime(300_000);
+        stream.push(" last");
+        await expect(answer).resolves.toEqual({ status: 200, text: "first last" });
       } finally {
         relay.close();
       }

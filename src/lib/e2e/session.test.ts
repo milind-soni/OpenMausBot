@@ -10,6 +10,7 @@ import { b64u, concat, fromB64u, utf8, type Bytes } from "./bytes.ts";
 import { admission, credentialHash, keyId, psk } from "./credentials.ts";
 import type { SessionKeys } from "./noise.ts";
 import { dial, dialRelay, PhoneSession, RELAY_PROTOCOL, SessionClosed, type E2EStream } from "./session.ts";
+import { acceptFrame, dataFrame, encodeFrame } from "./yamux.ts";
 
 const SERVER = fileURLToPath(new URL("../../../companion/src/e2e/interop-server.ts", import.meta.url));
 const BOUND_MS = 10_000;
@@ -468,6 +469,8 @@ const GO_AWAY_PROTOCOL = [0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
 /** A WindowUpdate {SYN} on stream 2: the computer may not open streams. */
 const COMPUTER_OPEN = [0, 1, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0];
 const COMPUTER_PING = [0, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 9];
+/** The computer's answer to this end's nth ping. */
+const pong = (nth: number) => [0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, nth];
 
 describe("PhoneSession records and closes", () => {
   it("keeps a GoAway(3) still being opened when the socket closes 4001 and the pong deadline passes meanwhile", async () => {
@@ -550,6 +553,58 @@ describe("PhoneSession records and closes", () => {
       await vi.advanceTimersByTimeAsync(10);
       expect(session.state).toBe("closed");
       expect(await session.closed).toBe(1001);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits longer for an answer while a download stands still", async () => {
+    vi.useFakeTimers();
+    try {
+      const { session } = fakeSession(undefined, { pingIntervalMs: 10, pingTimeoutMs: 40 });
+      const { id } = session.open();
+      const piece = () => dataFrame(id, new Uint8Array(30_000));
+      for (const frame of [acceptFrame(id), piece(), piece(), piece()]) session.receive({ data: encodeFrame(frame).buffer } as MessageEvent);
+      await vi.advanceTimersByTimeAsync(80);
+      expect(session.state).toBe("open");
+      await vi.advanceTimersByTimeAsync(20);
+      expect(session.state).toBe("closed");
+      expect(await session.closed).toBe(1001);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives no more time for a file once a ping after it was answered", async () => {
+    vi.useFakeTimers();
+    try {
+      const { session, record } = fakeSession(undefined, { pingIntervalMs: 10, pingTimeoutMs: 40 });
+      void session.open().write(new Uint8Array(200_000)).catch(() => {});
+      await vi.advanceTimersByTimeAsync(12);
+      record(...pong(1));
+      // The next ping, at 20 ms, is the one without an answer.
+      await vi.advanceTimersByTimeAsync(44);
+      expect(session.state).toBe("open");
+      await vi.advanceTimersByTimeAsync(12);
+      expect(session.state).toBe("closed");
+      expect(await session.closed).toBe(1001);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads what came in while its page was held up before it ends the session", async () => {
+    vi.useFakeTimers();
+    try {
+      const { session, record } = fakeSession(undefined, { pingIntervalMs: 10, pingTimeoutMs: 40 });
+      await vi.advanceTimersByTimeAsync(30);
+      // The clock went on while nothing ran. Then the timers that are due run first, and what came in is read after them.
+      vi.setSystemTime(Date.now() + 1_000);
+      await vi.advanceTimersByTimeAsync(17);
+      record(...COMPUTER_PING);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(session.state).toBe("open");
+      session.close(1000);
     } finally {
       vi.useRealTimers();
     }

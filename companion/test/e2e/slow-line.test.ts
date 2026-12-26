@@ -156,6 +156,31 @@ describe("a session on a slow line", () => {
     expect([phone.state, computer.state]).toEqual(["open", "open"]);
   }, 60_000);
 
+  it("stays open when many pictures are asked for right after a phone app's ping", async () => {
+    // Its next ping goes out half a minute later, and until then the computer has to go on without a word from it.
+    const phonePingMs = PING_INTERVAL_MS + PING_TIMEOUT_MS + 500;
+    const { phone, computer, pass, ask } = connect({ down: MB / 16, relay: true, phonePingMs });
+    await pass(phonePingMs + STEP_MS);
+    const pictures = Array.from({ length: 10 }, () => ask("GET 800000"));
+    await pass(150_000);
+    expect(pictures.map(({ answer }) => answer.length)).toEqual(pictures.map(() => 800_000));
+    expect([phone.state, computer.state]).toEqual(["open", "open"]);
+  }, 60_000);
+
+  it("goes on with a file after the line stood still for a while", async () => {
+    const { phone, computer, toComputer, pass, ask } = connect({ up: MB / 16 });
+    await pass(1_000);
+    const file = randomBytes(3 * MB);
+    const got = ask(file);
+    await pass(PING_INTERVAL_MS);
+    toComputer.rate = 0;
+    await pass(2.5 * PING_TIMEOUT_MS);
+    toComputer.rate = MB / 16;
+    await pass(50_000);
+    expect(got.answer.toString()).toBe(`got ${file.length}`);
+    expect([phone.state, computer.state]).toEqual(["open", "open"]);
+  }, 60_000);
+
   it.each([
     ["while the phone sends", { up: MB / 16 }, true],
     ["while the phone sends through the relay", { up: MB / 16, relay: true }, true],
