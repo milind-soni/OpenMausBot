@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Speaker, type SpeechStream } from "@/lib/tts";
 import type { LiveReplyItem } from "@/state/live-reply";
 import { toUtterances, VOICE_FIRST_BLOCK_MAX_CHARS } from "../../server/tts/speech-text.ts";
-import { heardOnCall, turnsPhase, TurnsCallVoice, type TurnsVoiceSink } from "./turns-call-voice";
+import { heardOnCall, SAVED_REPLY_WAIT_MS, turnsPhase, TurnsCallVoice, type TurnsVoiceSink } from "./turns-call-voice";
 
 const split = (text: string) => toUtterances(text, { firstBlockMaxChars: VOICE_FIRST_BLOCK_MAX_CHARS });
 const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); };
@@ -106,6 +106,46 @@ describe("TurnsCallVoice", () => {
     voice.end();
     expect(heardOnCall({ itemId: "begun" })).toBe(true);
     expect(heardOnCall({ itemId: "waits" })).toBe(false);
+  });
+
+  describe("a saved reply the page never draws", () => {
+    afterEach(() => { vi.useRealTimers(); });
+    const waiting = async (id: string, text: string) => {
+      vi.useFakeTimers();
+      const made = call();
+      made.voice.streamed([item(id, text)]);
+      await vi.advanceTimersByTimeAsync(10);
+      made.voice.streamed([item(id, text, { savedAs: "m" })]);
+      made.voice.turnOver();
+      made.voice.streamed([]);
+      expect(made.voice.writing).toBe(true);
+      return made;
+    };
+
+    it.each([
+      ["undrawn-short", "Short one. Next", []],
+      ["undrawn-begun", "Here is what I found. The report is ready for you. And then there is something", ["Here is what I found."]],
+    ])("%s is waited for only a while, and said once if it comes after all", async (id, text, begun) => {
+      const { voice, said } = await waiting(id, text);
+      await vi.advanceTimersByTimeAsync(SAVED_REPLY_WAIT_MS - 100);
+      expect(voice.writing).toBe(true);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(voice.speaking || voice.writing).toBe(false);
+      expect(said.slice(0, begun.length)).toEqual(begun);
+      const whole = `${text} comes the end of it.`;
+      voice.message({ id: "m", itemId: id, turnId: "t1", text: whole });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(said).toEqual(split(whole));
+    });
+
+    it("is not waited for once the person presses Space after the turn", async () => {
+      const { voice, said } = await waiting("undrawn-space", "Short one. Next");
+      voice.silence();
+      expect(voice.writing).toBe(true);
+      voice.silence(true);
+      expect(voice.writing).toBe(false);
+      expect(said).toEqual([]);
+    });
   });
 
   it("says the whole reply when the splitter was out of reach only while it was written", async () => {

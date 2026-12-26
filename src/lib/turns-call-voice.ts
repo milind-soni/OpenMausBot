@@ -34,6 +34,7 @@ interface Part {
   closedBlocks: string[];
   waiting: string[];
   failure: string | null;
+  waitingForRow?: ReturnType<typeof setTimeout>;
   controller: AbortController;
 }
 
@@ -41,6 +42,9 @@ interface Part {
 const said = (part: Part) => part.closedBlocks.length - part.waiting.length;
 
 export type TurnsPhase = "listening" | "sending" | "working" | "speaking";
+
+/** How long after the turn a call still waits for a saved reply the page has not drawn. */
+export const SAVED_REPLY_WAIT_MS = 5_000;
 
 /** What a call does once it has nothing else to do. The microphone opens only here: never over the voice, nor while the
  * bot may say more, and always once neither holds. */
@@ -146,24 +150,30 @@ export class TurnsCallVoice {
     this.say(text, "prompt");
   }
 
-  /** Silence now: what was being said or waiting is dropped, and the rest of a reply already begun is not said. */
-  silence(): void {
-    this.remove((part) => part.final || part.closedBlocks.length > 0);
+  /** Silence now: what was being said or waiting is dropped, and the rest of a reply already begun is not said. After the
+   * turn nothing is waited for either. */
+  silence(turnIsOver = false): void {
+    this.remove((part) => turnIsOver || part.final || part.closedBlocks.length > 0);
     this.next();
   }
 
-  /** The bot's turn is over: a reply whose stream was lost ends with what was closed, unless its message still comes. */
+  /** The bot's turn is over: a reply whose stream was lost ends with what was closed, unless its message still comes. So
+   * does a saved one the page does not draw in time. */
   turnOver(): void {
     for (const part of this.parts) {
-      if (part.final || part.stream !== "lost") continue;
-      if (!part.closedBlocks.length) this.drop(part);
-      else {
-        part.final = part.split = true;
-        this.unfinished.set(part.key!, part.closedBlocks);
-        if (this.playing?.part === part) this.finish();
-      }
+      if (part.final) continue;
+      if (part.stream === "lost") this.endEarly(part);
+      else if (part.stream === "saved") part.waitingForRow ??= setTimeout(() => { this.endEarly(part); this.next(); }, SAVED_REPLY_WAIT_MS);
     }
     this.next();
+  }
+
+  private endEarly(part: Part): void {
+    if (part.final || !this.parts.includes(part)) return;
+    if (!part.closedBlocks.length) return this.drop(part);
+    part.final = part.split = true;
+    this.unfinished.set(part.key!, part.closedBlocks);
+    if (this.playing?.part === part) this.finish();
   }
 
   /** The person stopped the turn (every turn, without an id): nothing it wrote is said any more. A question being asked
@@ -319,6 +329,7 @@ export class TurnsCallVoice {
     this.parts = this.parts.filter((other) => other !== part);
     if (part.key !== undefined && isOver) over(part.key);
     part.controller.abort();
+    clearTimeout(part.waitingForRow);
     if (this.playing?.part !== part) return;
     const { stream } = this.playing;
     this.playing = null;

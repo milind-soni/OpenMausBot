@@ -330,6 +330,21 @@ describe("the microphone opens again", () => {
     expect(mics()).toBe(2);
   });
 
+  it("with Space when a saved reply never shows on the page", async () => {
+    await start();
+    await write("a", "Short one. Next");
+    noteLiveReplyMessage(THREAD, saved("a", "Short one. Next."));
+    const space = () => flushSync(() => window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", key: " ", cancelable: true })));
+    space();
+    expect(phase()).toBe("working");
+    await finish();
+    expect(phase()).toBe("working");
+    space();
+    await settle();
+    expect(phase()).toBe("listening");
+    expect(mics()).toBe(2);
+  });
+
   it("not while the person is muted, whom the bot still answers", async () => {
     await start();
     await write("a", ONE);

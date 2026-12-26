@@ -899,7 +899,7 @@ function Call({ bot }: { bot: Bot }) {
     sayGeneration.current += 1;
     speaker.stop();
     if (!voice) return listen();
-    voice.silence();
+    voice.silence(!busy.current);
     settle.current();
   }, [listen, voice]);
 
@@ -909,14 +909,14 @@ function Call({ bot }: { bot: Bot }) {
       if (key === "hang-up") {
         e.preventDefault();
         endCall(bot.id);
-      } else if (key === "stop-reading" && speaker.isSpeaking()) {
+      } else if (key === "stop-reading" && (speaker.isSpeaking() || (voice?.writing && !busy.current))) {
         e.preventDefault();
         stopReading();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [bot.id, stopReading]);
+  }, [bot.id, stopReading, voice]);
 
   const toggleMute = () => {
     const next = !mutedRef.current;
