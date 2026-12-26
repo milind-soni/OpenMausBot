@@ -29,6 +29,9 @@ Put your resume in `deploy/job-hunt/files`. Forms can attach files only from the
 
 Both browsers listen on this computer only, and each asks for its key. CamoFox's crash reports, which it sends by default, are turned off.
 
+Unlike MausBot's own browser, neither is limited by MausBot's rules on which addresses a bot may open. They may reach other
+devices on your network, so run them only where that is fine.
+
 ## Connect them to your bots
 
 Open **Plugins → MCP servers → Add server** and paste this, with your keys from `.env`:
@@ -83,6 +86,10 @@ It works the same for a server set up by the installer, and doesn't change MausB
 folder's `.env` to its network, which `docker network ls` shows.
 
 ## Ask for it
+
+Your MausBot version needs the Job Applications skill, which holds the rules about asking you first. Before you give a bot
+CamoFox, check that the version you run has it. A bot gets the skill when a message is about a job search or an application, so
+say that in each request and automation.
 
 > Find me jobs as a backend developer in Berlin or remote in the EU. Shortlist the five best matches for my resume.
 
