@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 
+import { didYouMean } from "./closest.ts";
+
 /** What the process exits with. Scripts and CI branch on these. A refusal from the server maps the same way for every verb:
  * needsLogin (401), notAllowed (403), conflict (409, busy) and notFound (404). `run`/`wait` keep 4 for a timeout,
  * `team apply --check` 6 for changes and `doctor --host` 7, as they always have. */
@@ -84,7 +86,7 @@ const VERBS: Record<string, { options: ParseArgsOptionsConfig; positionals: numb
   whoami: { options: {}, positionals: 0 },
   use: { options: {}, positionals: 1 },
   servers: { options: {}, positionals: 0 },
-  status: { options: {}, positionals: 0 },
+  status: { options: { watch: { type: "boolean", short: "w" } }, positionals: 0 },
   "bots list": { options: {}, positionals: 0 },
   "bots get": { options: {}, positionals: 1 },
   "bots delete": { options: { ...SELECT, ...CAREFUL }, positionals: MANY },
@@ -151,6 +153,7 @@ const VERBS: Record<string, { options: ParseArgsOptionsConfig; positionals: numb
     positionals: 1,
   },
   mcp: { options: {}, positionals: 0 },
+  completion: { options: {}, positionals: 1 },
   "token create": { options: { out: { type: "string" }, scope: { type: "string" }, expires: { type: "string" }, force: { type: "boolean" } }, positionals: 1 },
   "platform provision": {
     options: { tenant: { type: "string" }, out: { type: "string" }, force: { type: "boolean" }, name: { type: "string" }, title: { type: "string" },
@@ -165,7 +168,10 @@ const VERBS: Record<string, { options: ParseArgsOptionsConfig; positionals: numb
   "token revoke": { options: {}, positionals: 1 },
 };
 
-export const HEADLESS_VERBS: ReadonlySet<string> = new Set(Object.keys(VERBS).map((verb) => verb.split(" ")[0]!));
+export const COMMAND_NAMES: readonly string[] = Object.keys(VERBS);
+/** The options a command takes, each with whether a value follows it. */
+export const optionsOf = (verb: string): ReadonlyMap<string, boolean> => new Map(VERBS[verb] ? Object.entries({ ...VERBS[verb].options, ...GLOBAL }).map(([name, option]) => [name, option.type === "string"]) : []);
+export const HEADLESS_VERBS: ReadonlySet<string> = new Set(COMMAND_NAMES.map((verb) => verb.split(" ")[0]!));
 
 /** Verbs that change something; control-omb refuses them on a discovered server. */
 export const MUTATING_VERBS: ReadonlySet<string> = new Set([
@@ -194,31 +200,39 @@ export function parseCommand(argv: readonly string[]): ParsedCommand {
   if (!head) throw usageError("name a verb", "run openmausbot help");
   let verb = head;
   let args = rest;
-  if (OPTIONAL_SUBCOMMANDS.get(head)?.includes(rest[0] ?? "")) {
+  const optional = OPTIONAL_SUBCOMMANDS.get(head);
+  if (optional?.includes(rest[0] ?? "")) {
     verb = `${head} ${rest[0]}`;
     args = rest.slice(1);
+  } else if (optional && rest[0] && !rest[0].startsWith("-")) {
+    throw usageError(`${head} takes one of: ${optional.join(", ")}`, didYouMean(rest[0], optional, `run openmausbot help ${head}`, (action) => `openmausbot ${head} ${action}`));
   }
   const actions = SUBCOMMANDS.get(head);
   if (actions) {
     const action = rest[0];
     if (!action || !actions.includes(action)) {
       if (action === "--help" || action === "-h") return { verb: head, flags: { help: true }, positionals: [] };
-      throw usageError(`${head} needs one of: ${actions.join(", ")}`, `run openmausbot help ${head}`);
+      throw usageError(`${head} needs one of: ${actions.join(", ")}`, didYouMean(action ?? "", actions, `run openmausbot help ${head}`, (known) => `openmausbot ${head} ${known}`));
     }
     verb = `${head} ${action}`;
     args = rest.slice(1);
   }
   const spec = VERBS[verb];
-  if (!spec) throw usageError(`unknown verb "${head}"`, "run openmausbot help");
+  if (!spec) throw usageError(`unknown verb "${head}"`, didYouMean(head, HEADLESS_VERBS, "run openmausbot help", (known) => `openmausbot ${known}`));
+  const options = { ...GLOBAL, ...spec.options };
   let parsed: { values: Flags; positionals: string[] };
   try {
-    parsed = parseArgs({ args: [...args], options: { ...GLOBAL, ...spec.options }, strict: true, allowPositionals: true }) as typeof parsed;
+    parsed = parseArgs({ args: [...args], options, strict: true, allowPositionals: true }) as typeof parsed;
   } catch (error) {
-    throw usageError(error instanceof Error ? error.message.replace(/^Unknown option/, "unknown option") : String(error), `run openmausbot help ${head}`);
+    const message = error instanceof Error ? error.message : String(error);
+    const unknown = /^Unknown option '(-+)([^']*)'/.exec(message);
+    if (!unknown) throw usageError(message.replace(/^Option '(--[\w-]+) <value>' argument missing$/, "$1 needs a value"), `run openmausbot help ${verb}`);
+    throw usageError(`${verb} has no option ${unknown[1]}${unknown[2]}`,
+      didYouMean(unknown[2]!, Object.keys(options), `run openmausbot help ${verb}, or put -- before text that starts with a dash`, (known) => `--${known}`));
   }
   if (!parsed.values.help && parsed.positionals.length > spec.positionals) {
-    throw usageError(`${verb} takes at most ${spec.positionals} value${spec.positionals === 1 ? "" : "s"} besides its flags; put text with spaces in quotes`,
-      `run openmausbot help ${head}`);
+    throw usageError(spec.positionals ? `${verb} takes at most ${spec.positionals} value${spec.positionals === 1 ? "" : "s"} besides its flags; put text with spaces in quotes` : `${verb} takes no values, only flags`,
+      `run openmausbot help ${verb}`);
   }
   return { verb, flags: parsed.values, positionals: parsed.positionals };
 }

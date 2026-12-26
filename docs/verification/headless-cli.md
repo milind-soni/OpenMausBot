@@ -34,6 +34,23 @@ prints each JSON result; a verb that changes something needs the explicit
 `--url`. The job a wait watches is the server's own read,
 `GET /api/threads/:id/job`; keep its JSON with the run's result as evidence.
 
+What a script reads and what a person sees are pinned apart:
+`server/headless/machine-output.test.ts` holds the exact plain bytes, and
+`server/headless/drawn-output.test.ts` the drawn screens, through a small
+terminal (`server/testing/screen.ts`) that throws on an escape sequence it does
+not know. Look at a drawn command in a real one too, on its own tmux socket so
+no other session is touched:
+
+```sh
+tmux -L omb-check new-session -d -x 100 -y 30 "openmausbot status --watch --url http://127.0.0.1:PORT"
+tmux -L omb-check capture-pane -p          # add -e for the colours
+tmux -L omb-check send-keys C-c
+```
+
+Tab: `source <(openmausbot completion zsh)` in a shell of its own, then press
+it. The tests check the zsh, bash, fish and PowerShell scripts with each shell
+the computer has.
+
 The fake engine is scripted (`FAKE_CLAUDE_ROOM_PLAN`), so this proves the
 command line, the job read and the export, not real model behaviour or a real
 browser's screenshots.

@@ -1,4 +1,6 @@
 // Model names as people type them: whether the server's list for an engine has one, and the listed names closest to it.
+import { slips } from "./closest.ts";
+
 type Rec = Record<string, any>;
 
 /** What to show for an engine: `available` says nothing about a key the provider refused, or a missing sign-in. */
@@ -22,22 +24,12 @@ export function modelIds(instance: Rec | undefined): string[] {
   return Array.isArray(options) ? options.map((option: Rec) => option?.id).filter((id): id is string => typeof id === "string" && id !== "") : [];
 }
 
-function distance(a: string, b: string): number {
-  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= b.length; j++) next[j] = Math.min(next[j - 1]! + 1, row[j]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
-    row = next;
-  }
-  return row[b.length]!;
-}
-
 /** Up to three listed names close to `typed`, the closest first. */
 export function closeNames(typed: string, names: readonly string[]): string[] {
   const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
   const wanted = plain(typed);
   if (!wanted) return [];
-  return names.map((name) => ({ name, far: distance(wanted, plain(name)), within: plain(name).includes(wanted) || wanted.includes(plain(name)) }))
+  return names.map((name) => ({ name, far: slips(wanted, plain(name)), within: plain(name).includes(wanted) || wanted.includes(plain(name)) }))
     .filter(({ far, within }) => within || far <= Math.max(2, Math.floor(wanted.length / 4)))
     .sort((a, b) => a.far - b.far).slice(0, 3).map(({ name }) => name);
 }

@@ -10,6 +10,7 @@ import { EXIT, flag, HeadlessError, parseCount, parseSize, usageError } from "./
 import { readJob, type HeadlessClient } from "./client.ts";
 import { resolveTarget, type VerbContext, type VerbOutcome } from "./context.ts";
 import { redactDeep, type Output } from "./output.ts";
+import { changed } from "./view.ts";
 
 type Rec = Record<string, any>;
 
@@ -215,6 +216,7 @@ export async function exportJob(client: HeadlessClient, options: ExportOptions, 
   };
 
   for (const [threadId, label] of threads) {
+    output.working(`Saving ${label === "conversation" ? "the conversation" : label}…`);
     let transcript: Rec;
     try {
       transcript = await client.json(`/api/threads/${enc(threadId)}/export?format=json`);
@@ -269,6 +271,8 @@ export async function exportJob(client: HeadlessClient, options: ExportOptions, 
   return manifest;
 }
 
+const counted = (count: number, noun: string): string => (count ? `${count} ${noun}${count === 1 ? "" : "s"}` : "");
+
 export async function exportVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const out = flag(ctx.flags, "out")?.trim();
   if (!out) throw usageError("--out is required (the folder to write)");
@@ -296,5 +300,8 @@ export async function exportVerb(ctx: VerbContext): Promise<VerbOutcome> {
     result: manifest, exitCode: EXIT.done,
     human: [`Exported to ${manifest.out}: ${manifest.transcripts.length} transcripts, ${manifest.files.length} files, ${manifest.screens.length} screen captures.`,
       ...(manifest.skipped.length ? [`Skipped ${manifest.skipped.length} (see manifest.json).`] : [])],
+    view: changed(`Saved to ${manifest.out}`, [
+      [counted(manifest.transcripts.length, "conversation"), counted(manifest.files.length, "file"), counted(manifest.screens.length, "screen capture")].filter(Boolean).join(", "),
+      ...(manifest.skipped.length ? [`${manifest.skipped.length} left out; manifest.json says why`] : [])]),
   };
 }

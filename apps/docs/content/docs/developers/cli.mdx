@@ -12,11 +12,10 @@ openmausbot run Vera "Check this line: the spring workshop is on 14 March and co
 ```
 
 ```text
-Done: Vera finished
+ ▐••▌ The date is right. The price is wrong: the workshop costs £45, not £40.
 
-The date is right. The price is wrong: the workshop costs £45, not £40.
-
-Thread: e2ee6869-a086-4027-8c11-82678fd5b0e8
+ ✓ Done in 9s
+   Reply with openmausbot run --thread e2ee6869 "…"
 ```
 
 `login` shows a card in MausBot: **A terminal wants to control MausBot**. If its code matches the one in your terminal, press **Allow**. You do this once.
@@ -37,6 +36,14 @@ openmausbot doctor --wait 2m --port 8799
 ```
 
 This starts MausBot on this computer and waits until it is ready. It uses the Claude Code or Codex you are signed in to here. For an API key instead, run `openmausbot engine set claude --key-env ANTHROPIC_API_KEY --install`. Commands on the same computer need no `login`.
+
+## Type less
+
+**Tab** finishes commands, options and the names of your bots, group chats and conversations. Run `openmausbot completion` once and add the line it shows to your shell: zsh, bash, fish or PowerShell.
+
+- `openmausbot status --watch` keeps every bot on screen, with what each one is doing now.
+- The start of a conversation’s ID is enough: `openmausbot run --thread e2ee6869 "And the venue?"`
+- `openmausbot help` fits on one screen, and `openmausbot help run` explains one command.
 
 ## Describe a team in a file
 
@@ -92,17 +99,17 @@ openmausbot team apply studio.yaml
 ```
 
 ```text
-team "Studio": create · brief set (2 lines)
-bot "Nib": create (Chief of Studio · claude/claude-sonnet-5-5 · Accept edits · computer browser)
-bot "Vera": create (team Studio · claude/claude-sonnet-5-5 · Accept edits · computer browser)
-bot "Scout": create (team Studio · claude/claude-sonnet-5-5 · Accept edits · computer browser)
-room "Workshop": create (3 members, team Studio)
-routine "Monday sign-ups" for "Scout": create (0 9 * * 1 Europe/London, on)
-Plan: 6 to create, 0 to change, 0 unchanged, 0 to delete.
-Applied: 6 created, 0 changed, 0 deleted.
+ + team "Studio": create · brief set (2 lines)
+ + bot "Nib": create (Chief of Studio · claude/claude-sonnet-5-5 · Accept edits · computer browser)
+ + bot "Vera": create (team Studio · claude/claude-sonnet-5-5 · Accept edits · computer browser)
+ + bot "Scout": create (team Studio · claude/claude-sonnet-5-5 · Accept edits · computer browser)
+ + room "Workshop": create (3 members, team Studio)
+ + routine "Monday sign-ups" for "Scout": create (0 9 * * 1 Europe/London, on)
+
+ ✓ 6 created
 ```
 
-Apply it again and it prints `No changes.` Edit a line, and only that line is updated. If a step is refused, it stops and says what is done so far. Fix the cause and apply again.
+Apply it again and nothing changes. Edit a line, and only that line is updated. If a step is refused, it stops and says what is done so far. Fix the cause and apply again.
 
 - **What you leave out** stays as it is. A new bot without `approval` gets Full access.
 - **Bots are matched by name.** To rename one, write its old name in `was`.
@@ -196,16 +203,15 @@ openmausbot run Nib --message-file brief.md --timeout 45m --export ./out
 When a bot needs a person, `run` stops with exit code 3 and says how to pick the job up again:
 
 ```text
-Needs you: Dev needs you: an approval is waiting in its conversation
-Dev asks: An approval is waiting in its conversation
-Thread: b8b1118c-166b-4359-953d-1e0ba51cc378 (wait again: openmausbot wait --thread b8b1118c-166b-4359-953d-1e0ba51cc378 --since 1798150527593)
+ ! Dev asks: An approval is waiting in its conversation
+   Answer it in MausBot, then openmausbot wait --thread b8b1118c-166b-4359-953d-1e0ba51cc378 --since 1798150527593
 ```
 
 Answer in the app. No command can approve for you.
 
 ## Read the result in a script
 
-`--json` prints one JSON document. Progress goes to stderr, one JSON object per line, and `--quiet` turns it off.
+`--json` prints one JSON document. Progress goes to stderr, one JSON object per line, and `--quiet` turns it off. Without `--json`, a pipe, a file, CI and a bot's own shell get plain lines with no colours or drawings.
 
 ```sh
 openmausbot run Vera "Check this line: the workshop costs £40." --json --quiet | jq -r .reply.text
@@ -298,7 +304,7 @@ CI then needs two variables, `OPENMAUSBOT_URL` and `OPENMAUSBOT_TOKEN`. This tok
 | `--token-file FILE` | A token to use. Also `OPENMAUSBOT_TOKEN`. There is no `--token`, because other programs can read a command line. |
 | `--json`, `--quiet` | One JSON document; no progress |
 
-`TARGET` is the name or ID of a bot or group chat, or `--bot ID`, `--channel ID` or `--thread ID`. Add `--task ID` for one of its conversations. `BOTS` is one or more names, `--team NAME` or `--all`. Times look like `90s`, `5m`, `2h` or `30d`.
+`TARGET` is a bot or group chat by name or ID, or a conversation with `--thread ID`. Add `--task ID` for one of a bot’s conversations. `BOTS` is one or more names, `--team NAME` or `--all`. Times look like `90s`, `5m`, `2h` or `30d`.
 
 ### Work
 
@@ -317,7 +323,7 @@ CI then needs two variables, `OPENMAUSBOT_URL` and `OPENMAUSBOT_TOKEN`. This tok
 
 | Command | What it does |
 |---|---|
-| `status` | Every bot at a glance: working, waiting on you, paused, failed or idle |
+| `status` | Every bot at a glance: working, waiting on you, paused, failed or idle. `--watch` keeps it up to date. |
 | `bots`, `bots get BOT` | Your bots, or everything about one |
 | `bots pause BOTS`, `bots resume BOTS` | Stops them and starts nothing new until you resume. `--dry-run`. |
 | `stop BOTS` | Stops what they do now. New messages start them again. `--dry-run`, `--yes`. |
@@ -336,8 +342,8 @@ CI then needs two variables, `OPENMAUSBOT_URL` and `OPENMAUSBOT_TOKEN`. This tok
 |---|---|
 | `team apply FILE` | Makes your bots match the file. `--dry-run` shows the plan, `--check` also exits with 6 if something would change. `--prune`, `--rotate-secrets`, `--wait-idle 2m`. |
 | `team export --out FILE` | Writes the file from what you have. `--team NAME`, more than once if you like. |
-| `models` | The AIs, whether each is ready, and their models |
-| `engine set KIND` | Saves a key: `--key-env NAME` or `--key-file FILE`, `--base-url URL`, `--only-claude-api`, `--install`, `--rotate`, `--dry-run`. `KIND` is `claude`, `openai`, `openrouter`, `openai-compatible`, `xai`, `groq`, `greenference`, `modelgo`, `mistral` or `cerebras`. |
+| `models`, `models claude` | The AIs, whether each is ready, and their models; or every model of one |
+| `engine set KIND` | Saves a key: `--key-env NAME` or `--key-file FILE`, `--base-url URL`, `--only-claude-api`, `--install`, `--rotate`, `--dry-run`. It tries the key first and doesn’t save one the AI company refuses, unless you add `--no-check`. `KIND` is `claude`, `openai`, `openrouter`, `openai-compatible`, `xai`, `groq`, `greenference`, `modelgo`, `mistral` or `cerebras`. |
 | `engine list` | The AIs and which keys are set |
 | `login [SERVER]` | Signs in for 30 days, renewed while you use it. `--scope chat`, `--name NAME`. |
 | `logout`, `whoami`, `servers`, `use NAME` | Sign out, see who you are, list the servers you signed in to, switch |
@@ -361,9 +367,11 @@ CI then needs two variables, `OPENMAUSBOT_URL` and `OPENMAUSBOT_TOKEN`. This tok
 | `doctor --host` | Can this Linux machine run MausBot? `--data-dir`, `--port`, `--domain`. |
 | `doctor --data` | Checks the data folder. `--fix` makes the safe repairs, `--recover CHOICE` one you choose, `--data-dir`. |
 | `sentinel` | Watches a server’s health without changing it. `--data-dir`, `--out DIR`, `--once`, `--json`. |
-| `fleet …` | Many separate workspaces on one Linux server. `openmausbot --help` lists it all. |
+| `fleet …` | Many separate workspaces on one Linux server. `openmausbot help fleet` explains it. |
 | `mcp` | [An MCP server for other agents](/docs/developers/mcp-server) |
-| `--version`, `--help` | |
+| `completion` | How to finish commands and names with Tab. `completion zsh`, `bash`, `fish` or `powershell` prints the script. |
+| `help`, `help COMMAND`, `help all` | The commands on one screen, one command, or everything |
+| `--version` | |
 
 <Accordions>
 <Accordion title="Inside a bot’s own shell">

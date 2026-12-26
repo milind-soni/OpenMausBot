@@ -33,11 +33,11 @@ function harness(channelReceipt: Rec = { messageId: "m1" }) {
 
 describe("send", () => {
   it.each(["send", "run"])("%s stops before sending and identifies the conversation on an older server", async (verb) => {
-    const request = vi.fn(async () => ({ task: { threadId: "legacy-thread" } }));
+    const request = vi.fn(async (_path: string, _init?: RequestInit) => ({ task: { threadId: "legacy-thread" } }));
     await expect(runHeadlessCommand([verb, "--bot", "lead", "Hello", "--task", "new", "--send-id", "retry-new-task-01"], {
       env: { OPENMAUSBOT_URL: "http://127.0.0.1:19999" }, request,
     })).rejects.toThrow(/--task legacy-thread/);
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls.filter(([, init]) => init?.method === "POST").map(([path]) => path)).toEqual(["/api/bots/lead/tasks"]);
   });
 
   it("starts a new conversation in a room with --task new, titled by the message's first line, and names it", async () => {
