@@ -148,14 +148,11 @@ describe("Apps pop-up", () => {
     fixture.overrides.set(HOSTED_CONNECTED, { ...everyApp(false), [HOSTED_MCP_APPS[0].id]: true });
     expect(render().html).toContain("2 connected");
   });
-  it.each(HOSTED_MCP_APPS)("finds $label by its own name and only where its search words match", (app) => {
+  it.each(HOSTED_MCP_APPS)("finds $label by its own name and shows no other hosted card", (app) => {
     fixture.overrides.set(SEARCH, app.label.toLowerCase());
     const html = render().html;
-    const shown = [...html.matchAll(/data-hosted-app="([^"]*)"/g)].map((match) => match[1]!);
-    const matching = HOSTED_MCP_APPS
-      .filter((candidate) => `${candidate.label} ${candidate.keywords}`.toLowerCase().includes(app.label.toLowerCase()))
-      .map((candidate) => candidate.id);
-    expect(shown).toEqual(matching);
+    expect(html).toContain(`data-hosted-app="${app.id}"`);
+    expect(html.match(/data-hosted-app="/g)).toHaveLength(1);
   });
   it("shows a hosted card under Connected only while it is not known to be disconnected", () => {
     fixture.overrides.set(TAB, "connected");
@@ -642,7 +639,7 @@ describe("Apps pop-up", () => {
 
   const MCP_SERVERS = 25, SUGGESTIONS = 29;
   const headings = (html: string) => [...html.matchAll(/<h3 id="[^"]*"[^>]*>([^<]*)/g)].map((match) => match[1]);
-  const tiles = (html: string) => [...html.matchAll(/data-app-tile="([^"]*)"/g)].map((match) => match[1]!);
+  const tiles = (html: string) => [...html.matchAll(/data-app-tile="([^"]*)"/g)].map((match) => match[1]).filter((slug) => !HOSTED_MCP_APPS.some((app) => app.id === slug));
   const server = (name: string, extra: Record<string, unknown> = {}) => ({ name, type: "http", url: `https://${name}.example/mcp`, headerKeys: [], enabled: true, ...extra });
   const suggestedAction = (tree: Node[]) => tree.find((node) => node.props.id === "apps-section-suggested")!.props.viewAll as { label: string; onClick: () => void } | undefined;
 
@@ -709,6 +706,16 @@ describe("Apps pop-up", () => {
     fixture.overrides.set(CATEGORY, "Productivity");
     ({ html } = render());
     expect(html).not.toContain("data-hosted-app=");
+  });
+
+  it("shares Postiz's Social category with Zernio without duplicating the filter when the catalog is empty", () => {
+    fixture.overrides.set(CARDS, []);
+    const { nodes: tree } = render();
+    const categories = tree.filter((node) => node.props["data-apps-category"]).map((node) => node.props["data-apps-category"]);
+    expect(categories.filter((name) => String(name).toLowerCase() === "social")).toEqual(["Social"]);
+    tree.find((node) => node.props["data-apps-category"] === "Social")!.props.onClick!();
+    const { html } = render();
+    expect([...html.matchAll(/data-hosted-app="([^"]*)"/g)].map((match) => match[1])).toEqual(["zernio"]);
   });
 
   it("drops an app from Suggested once it is connected, and leaves the section out when nothing is left", () => {

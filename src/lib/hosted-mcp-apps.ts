@@ -249,13 +249,13 @@ export const HOSTED_MCP_APPS = [
     keywords: "hubspot crm contacts companies deals pipelines lifecycle stages lists segments workflows marketing emails reports leads sales revenue portals agency clients",
   },
   {
-    id: "notion",
-    label: "Notion",
+    id: "notion-mcp",
+    label: "Notion MCP",
     url: "https://mcp.notion.com/mcp",
     icon: { glyph: NotebookText },
     description: "notion.description",
     notice: "notion.notice",
-    keywords: "notion pages databases docs documents wiki notes comments knowledge base productivity mcp",
+    keywords: "notion mcp pages databases docs documents wiki notes comments knowledge base productivity direct",
   },
   {
     id: "lovable",
@@ -271,7 +271,7 @@ export const HOSTED_MCP_APPS = [
     label: "Zernio",
     url: "https://mcp.zernio.com/v2/mcp",
     icon: { glyph: Share2 },
-    category: "social",
+    category: "Social",
     description: "zernio.description",
     notice: "zernio.notice",
     keywords: "zernio social media posts scheduling publish dm dms inbox comments ads campaigns analytics whatsapp instagram linkedin x twitter facebook tiktok threads bluesky youtube pinterest mcp",
@@ -328,11 +328,6 @@ export function hostedEntry<T extends HostedEntry>(app: HostedApp, servers: read
   const matches = servers.filter(server => hostedMcpApp(server) === app);
   const pending = signingIn ? matches.find(server => server.name === signingIn) : undefined;
   return pending ?? matches.find(server => activeEntry(app, server)) ?? matches[0];
-}
-
-/** Every server of this app that counts as connected: a card's Disconnect has to clear all of them, not only the first. */
-export function hostedActiveEntries<T extends HostedEntry>(app: HostedApp, servers: readonly T[]): T[] {
-  return servers.filter(server => hostedMcpApp(server) === app && activeEntry(app, server));
 }
 
 /** The one rule for "connected", shared by the cards, the Connected filter and the count: the server is on and signed

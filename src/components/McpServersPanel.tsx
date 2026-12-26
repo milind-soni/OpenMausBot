@@ -35,7 +35,7 @@ import type { McpMessage } from "./McpResultBudgetField";
 import { McpServerEditor, type McpServerSubmission } from "./McpServerEditor";
 import { SavedKeysReset } from "./SavedKeysReset";
 import { isRemoteMcpListing, type McpServerListing } from "./mcp-draft";
-import { HOSTED_KEY_HEADER, HOSTED_MCP_APPS, hostedActiveEntries, hostedConnections, hostedEntry, hostedMcpApp, hostedServerName, mcpServerConnected, ownMcpServer, PARTNER_APPS, type HostedApp, type HostedConnections, type HostedMcpAppId } from "@/lib/hosted-mcp-apps";
+import { HOSTED_KEY_HEADER, HOSTED_MCP_APPS, hostedConnections, hostedEntry, hostedMcpApp, hostedServerName, mcpServerConnected, ownMcpServer, PARTNER_APPS, type HostedApp, type HostedConnections, type HostedMcpAppId } from "@/lib/hosted-mcp-apps";
 import { CHAT_TOOL_LIMIT, chatToolBudgetFit } from "../../shared/tool-budget";
 import { openBotSettings } from "./bot-panel/panel-link";
 
@@ -150,7 +150,6 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
   const [keys, setKeys] = useState<Partial<Record<HostedMcpAppId, string>>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
   const [signInsLocked, setSignInsLocked] = useState<"keys" | "read" | null>(null);
-  const [pendingSignOuts, setPendingSignOuts] = useState<Partial<Record<HostedMcpAppId, string[]>>>({});
   const loadGeneration = useRef(0);
   const mounted = useRef(true);
   const hostedOf = (server: McpServerListing) => isRemoteMcpListing(server) ? hostedMcpApp(server) : undefined;
@@ -471,102 +470,32 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
     }
   };
 
-  const clearPendingSignOut = (name: string) => setPendingSignOuts((current) => {
-    let changed = false;
-    const next: Partial<Record<HostedMcpAppId, string[]>> = {};
-    for (const [id, names] of Object.entries(current) as Array<[HostedMcpAppId, string[] | undefined]>) {
-      if (!names?.length) continue;
-      const filtered = names.filter((entry) => entry !== name);
-      if (filtered.length !== names.length) changed = true;
-      if (filtered.length > 0) next[id] = filtered;
-    }
-    return changed ? next : current;
-  });
-
-  const pendingSignOutEntries = (app: HostedApp, active: readonly McpServerListing[]) => {
-    if ("key" in app) return [];
-    const pendingNames = pendingSignOuts[app.id];
-    if (!pendingNames?.length) return [];
-    return (servers ?? []).filter((entry) =>
-      pendingNames.includes(entry.name)
-      && isRemoteMcpListing(entry)
-      && hostedOf(entry) === app
-      && entry.auth !== "needs-sign-in"
-      && !active.some((item) => item.name === entry.name),
-    );
-  };
-
-  const disconnectEntry = async (server: McpServerListing, card?: HostedApp) => {
-    forgetProbe(server.name);
-    // A key card's server is the key, so disconnecting removes it and the key with it.
-    if (card && "key" in card) {
-      listed((await api(`/api/mcp/servers/${server.name}`, { method: "DELETE" })).servers);
-      return;
-    }
-    let disabled = !server.enabled;
-    if (hostedOf(server) && server.enabled) {
-      listed((await api(`/api/mcp/servers/${server.name}`, { method: "PATCH", body: JSON.stringify({ enabled: false }) })).servers);
-      disabled = true;
-    }
-    try {
-      listed((await api(`/api/mcp/servers/${server.name}/sign-out`, { method: "POST" })).servers);
-    } catch (cause) {
-      if (card && disabled && mounted.current) {
-        setPendingSignOuts((current) => {
-          const prev = current[card.id] ?? [];
-          return prev.includes(server.name) ? current : { ...current, [card.id]: [...prev, server.name] };
-        });
-      }
-      throw cause;
-    }
-    if (mounted.current) clearPendingSignOut(server.name);
-  };
-
-  const signOut = async (server: McpServerListing) => {
+  const signOut = async (server: McpServerListing, card?: HostedApp) => {
     setBusy(`signout:${server.name}`);
     loadGeneration.current += 1;
     setError(null);
     setCardFailure(null);
     setNotice(null);
+    forgetProbe(server.name);
     try {
-      await disconnectEntry(server);
+      // A key card's server is the key, so disconnecting removes it and the key with it.
+      if (card && "key" in card) {
+        listed((await api(`/api/mcp/servers/${server.name}`, { method: "DELETE" })).servers);
+        return;
+      }
+      if (hostedOf(server)) {
+        listed((await api(`/api/mcp/servers/${server.name}`, { method: "PATCH", body: JSON.stringify({ enabled: false }) })).servers);
+      }
+      listed((await api(`/api/mcp/servers/${server.name}/sign-out`, { method: "POST" })).servers);
     } catch (cause) {
-      if (mounted.current) setError(cause instanceof Error ? cause.message : String(cause));
+      const message = cause instanceof Error ? cause.message : String(cause);
+      if (card) setCardFailure({ id: card.id, message }); else setError(message);
     } finally {
-      if (mounted.current) setBusy(null);
+      setBusy(null);
     }
   };
 
   useEffect(() => () => signInAbort.current?.abort(), []);
-
-  const disconnectHosted = async (app: HostedApp) => {
-    const active = hostedActiveEntries(app, servers ?? []);
-    const entries = [...active, ...pendingSignOutEntries(app, active)];
-    if (!entries.length) return;
-    setBusy(`hosted:${app.id}`);
-    loadGeneration.current += 1;
-    setError(null);
-    setCardFailure(null);
-    setNotice(null);
-    const failures: Array<{ name: string; message: string }> = [];
-    try {
-      for (const entry of entries) {
-        try {
-          await disconnectEntry(entry, app);
-        } catch (cause) {
-          failures.push({ name: entry.name, message: cause instanceof Error ? cause.message : String(cause) });
-        }
-      }
-      if (mounted.current && failures.length > 0) {
-        const message = entries.length === 1
-          ? failures[0]!.message
-          : failures.map((failure) => `${failure.name}: ${failure.message}`).join("; ");
-        setCardFailure({ id: app.id, message });
-      }
-    } finally {
-      if (mounted.current) setBusy(null);
-    }
-  };
 
   const remove = async (server: McpServerListing) => {
     if (!window.confirm(t("mcp.removeConfirm", { name: server.name }))) return;
@@ -576,7 +505,6 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
     try {
       listed((await api(`/api/mcp/servers/${server.name}`, { method: "DELETE" })).servers);
       forgetProbe(server.name);
-      clearPendingSignOut(server.name);
       if (editing === server.name) closeEditor();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -633,14 +561,11 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
   /** `suggested`: the partner's second copy, in the Suggested section, which leaves `data-app-tile` to the list's. */
   function renderHostedCard(app: HostedApp, suggested = false) {
     const server = hostedEntry(app, servers ?? [], signingIn);
-    const active = hostedActiveEntries(app, servers ?? []);
-    const retrySignOuts = pendingSignOutEntries(app, active);
     const connected = Boolean(connections?.[app.id]);
-    const canDisconnect = connected || retrySignOuts.length > 0;
     const result = server && probe[server.name];
     const failed = error || (cardFailure?.id === app.id ? cardFailure.message : null) || (result && !result.ok ? result.error : null);
     const pending = busy !== null || signingIn !== null;
-    const mine = busy === `hosted:${app.id}` || (server !== undefined && signingIn === server.name) || [...active, ...retrySignOuts].some((entry) => busy === `signout:${entry.name}`);
+    const mine = busy === `hosted:${app.id}` || (server !== undefined && (signingIn === server.name || busy === `signout:${server.name}`));
     return <div data-app-tile={suggested ? undefined : app.id} data-suggested-app={suggested ? app.id : undefined} className="flex min-w-0 flex-col rounded-xl px-2 py-2 transition-colors hover:bg-raised/40">
       <div className="flex items-center gap-3">
         <HostedMcpIcon app={app} />
@@ -653,11 +578,11 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
           <p className="truncate text-[13px] leading-[18px] text-ink-secondary" title={t(app.description)}>{t(app.description)}</p>
         </div>
         {server && signingIn === server.name ? <button type="button" onClick={() => signInAbort.current?.abort()} className="inline-flex h-7 shrink-0 items-center rounded-full bg-control/80 px-3 text-[13px] font-medium leading-5 text-ink">{t("mcp.auth.cancel")}</button> :
-          <button type="button" aria-label={t(canDisconnect ? "hostedMcp.disconnect" : "hostedMcp.connect", { service: app.label })}
-            disabled={pending || (servers !== null && !canDisconnect && (Boolean(server?.managedBy) || (restricted && !policy?.mcp.allowlist.length) || ("key" in app && !keys[app.id]?.trim())))}
-            onClick={() => void (servers === null ? load() : canDisconnect ? disconnectHosted(app) : connectHosted(app))}
+          <button type="button" aria-label={t(connected ? "hostedMcp.disconnect" : "hostedMcp.connect", { service: app.label })}
+            disabled={pending || (servers !== null && !connected && (Boolean(server?.managedBy) || (restricted && !policy?.mcp.allowlist.length) || ("key" in app && !keys[app.id]?.trim())))}
+            onClick={() => void (servers === null ? load() : connected && server ? signOut(server, app) : connectHosted(app))}
             className="inline-flex h-7 min-w-[64px] shrink-0 items-center justify-center gap-2 rounded-full bg-control/80 px-3 text-[13px] font-medium leading-5 text-ink hover:bg-raised-hover disabled:opacity-40">
-            {pending && (mine || busy === "load") ? <Loader2 size={14} className="animate-spin" /> : servers === null ? t("connectors.action.retry") : t(canDisconnect ? "connectors.disconnect" : "connectors.action.connect")}
+            {pending && (mine || busy === "load") ? <Loader2 size={14} className="animate-spin" /> : servers === null ? t("connectors.action.retry") : t(connected ? "connectors.disconnect" : "connectors.action.connect")}
           </button>}
       </div>
       <div className="ps-[52px]">
