@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -13,20 +13,26 @@ import { CONSENT_RULE } from "./peer-provenance.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { jsonLines } from "./testing/json-lines.ts";
+import { onOwnServer, sharedServer, type ServerTurn } from "./testing/shared-server.ts";
 import { openSse, type SseRecorder } from "./testing/sse.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SETTLED = "Your downstream room requests have settled.";
-const jsonl = (path: string) => existsSync(path)
-  ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 const terminal = (status: string | undefined) => status === "completed" || status === "failed" || status === "cancelled";
 
 type ModelAnswer = { say: string } | { call: true } | { hold: Promise<void>; after: ModelAnswer };
 type ModelRequest = { lastUser: string; toolsSinceUser: number };
 
-async function chiefJob(test: (f: any) => Promise<void>) {
-  // The approval deadline and the stall window elapse only on marker files, never on their own.
-  const parentEnv = { ...process.env, OMB_TEST_APPROVAL_CLOCK: "1", OMB_TEST_STALL_CLOCK: "1" };
+// The approval deadline and the stall window elapse only on marker files, never on their own.
+const parentEnv = { ...process.env, OMB_TEST_APPROVAL_CLOCK: "1", OMB_TEST_STALL_CLOCK: "1" };
+const launch = () => launchVerificationServer(parentEnv, undefined, undefined, undefined, undefined, { scripted: true });
+const onSharedServer = sharedServer(launch);
+const chiefJob = (test: (f: any) => Promise<void>) => onSharedServer((turn) => runChiefJob(turn, test));
+/** For a test that restarts its server or changes one of its settings. */
+const chiefJobOnOwnServer = (test: (f: any) => Promise<void>) => onOwnServer(launch, (turn) => runChiefJob(turn, test));
+
+async function runChiefJob({ session, dir, own }: ServerTurn, test: (f: any) => Promise<void>) {
   const requests: ModelRequest[] = [];
   let answer: (request: ModelRequest) => ModelAnswer = () => ({ say: "OK" });
   let callSerial = 0;
@@ -57,7 +63,6 @@ async function chiefJob(test: (f: any) => Promise<void>) {
     await reply(res, answer(request)).catch(() => {});
   });
   await new Promise<void>((resolve) => model.listen(0, "127.0.0.1", resolve));
-  const session = await launchVerificationServer(parentEnv, undefined, undefined, undefined, undefined, { scripted: true });
   const url = session.info.url;
   const dataDir = session.info.dataDir;
   let server: ChildProcess = session.child;
@@ -107,6 +112,7 @@ async function chiefJob(test: (f: any) => Promise<void>) {
       writeFileSync(planPath, JSON.stringify(plan));
     };
     writeFileSync(planPath, JSON.stringify(plan));
+    rmSync(`${planPath}.evidence.jsonl`, { force: true });
     await listen();
 
     const newJob = async (title: string) => (await api("POST", `/api/bots/${clive.id}/tasks`, { title })).body.task.threadId as string;
@@ -126,7 +132,7 @@ async function chiefJob(test: (f: any) => Promise<void>) {
     const root = (threadId: string) => tree(threadId).find((node) => !node.parentId);
     const child = (threadId: string, botId: string, marker: string) =>
       tree(threadId).find((node) => node.parentId && node.botId === botId && String(node.text).includes(marker));
-    const turns = (botId?: string): any[] => jsonl(`${planPath}.evidence.jsonl`).filter((turn) => !botId || turn.botId === botId);
+    const turns = (botId?: string): any[] => jsonLines(`${planPath}.evidence.jsonl`).filter((turn) => own(turn) && (!botId || turn.botId === botId));
     const turn = (key: string) => turns().find((candidate) => candidate.planKey === key);
     const prompt = (record: any) => {
       const content = record?.prompt?.message?.content;
@@ -144,7 +150,7 @@ async function chiefJob(test: (f: any) => Promise<void>) {
     const respond = async (botId: string, threadId: string, card: any, behavior: "allow" | "deny") =>
       expect((await api("POST", `/api/bots/${botId}/respond`, { threadId, requestId: card.card.requestId, behavior })).status).toBe(200);
     const tasks = async (botId: string): Promise<any[]> => ((await api("GET", "/api/bots?messages=0")).body.bots as any[]).find((candidate) => candidate.id === botId)?.tasks ?? [];
-    const gate = (name: string) => join(dataDir, `${name}.gate`);
+    const gate = (name: string) => join(dir, `${name}.gate`);
     const open = (name: string) => writeFileSync(gate(name), "open");
     const expireApprovals = async (until: () => boolean | Promise<boolean>) => {
       writeFileSync(join(dataDir, "expire-approvals"), "now");
@@ -174,7 +180,6 @@ async function chiefJob(test: (f: any) => Promise<void>) {
   } finally {
     events?.close();
     if (restarted) await waitForExit(server, { signal: "SIGTERM" });
-    await session.close();
     model.closeAllConnections();
     await new Promise<void>((resolve) => model.close(() => resolve()));
   }
@@ -319,7 +324,7 @@ it("tells the Chief what happened to each approval: allowed or denied, and parks
   expect(f.notifications.filter((notification: any) => notification.kind === "done").map((notification: any) => notification.body)).toEqual([expect.stringContaining("APPROVALS-FINAL")]);
 }), hostTimeout(120_000));
 
-it.each(["SIGTERM", "SIGKILL"] as const)("wakes the Chief after a restart cuts its teammates mid-job, and it reports (%s)", (signal) => chiefJob(async (f) => {
+it.each(["SIGTERM", "SIGKILL"] as const)("wakes the Chief after a restart cuts its teammates mid-job, and it reports (%s)", (signal) => chiefJobOnOwnServer(async (f) => {
   f.script(f.clive.id,
     { key: "R0", match: ["PHASE-RESTART-JOB"], steps: [
       { arguments: { bot_ids: [f.mira.id], message: "CONSULT-SCHEMA: consult on the export schema." } },
@@ -431,7 +436,7 @@ it("tells the Chief a teammate's turn stalled, in the watchdog's words", () => c
     ["done", expect.stringContaining("STALL-FINAL")]]);
 }), hostTimeout(90_000));
 
-it("lets a card hold only its own job: other jobs run beside it, or say once whose card they wait behind", () => chiefJob(async (f) => {
+it("lets a card hold only its own job: other jobs run beside it, or say once whose card they wait behind", () => chiefJobOnOwnServer(async (f) => {
   f.script(f.clive.id,
     { key: "G0", match: ["PHASE-G-JOB"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "SHIP-CHECK: run the test suite and say whether the export can ship." } }], reply: "G0: Mira is checking." },
     { key: "G1", match: [SETTLED, "PHASE-G-JOB"], reply: "G-FINAL: the export can ship." },
@@ -516,7 +521,7 @@ it("tells a teammate the person's job is its task, and a routine's handoff is no
 }), hostTimeout(90_000));
 
 // Auto reaches the person's own desktop only on macOS and Windows.
-(process.platform === "linux" ? it.skip : it)("holds a teammate's screen call while another job has the computer, and both jobs finish", () => chiefJob(async (f) => {
+(process.platform === "linux" ? it.skip : it)("holds a teammate's screen call while another job has the computer, and both jobs finish", () => chiefJobOnOwnServer(async (f) => {
   const userData = join(f.dataDir, "user-data");
   mkdirSync(userData, { recursive: true });
   writeFileSync(join(userData, "cua-connection.json"), JSON.stringify({ mode: "embedded", status: "ready", socketPath: join(f.dataDir, "cua.sock"),

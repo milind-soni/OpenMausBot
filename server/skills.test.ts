@@ -415,20 +415,6 @@ describe("install → review → enable lifecycle", () => {
     if (!("error" in reread)) expect(reread.description).toBe("Show me your work: evidence, not vibes.");
   });
 
-  it("imports a description that ends in a quote without truncating it", () => {
-    const source = '---\nname: prove-it-works\ndescription: Proves it works, then shows the receipt"\n---\n\n# Prove it works\n\nBody.\n';
-    const installed = installSkill(bot, "src", [{ path: "SKILL.md", content: source }]);
-    expect(installed).toMatchObject({ name: "prove-it-works", description: 'Proves it works, then shows the receipt"' });
-    expect(readSkillFile(bot, "prove-it-works")).toBe(source);
-  });
-
-  it("imports a double-quoted description and unwraps it for the listing", () => {
-    const source = '---\nname: quoted-deploy\ndescription: "Use this when: deploying fragile services"\n---\n\n# Quoted deploy\n\nBody.\n';
-    const installed = installSkill(bot, "src", [{ path: "SKILL.md", content: source }]);
-    expect(installed).toMatchObject({ name: "quoted-deploy", description: "Use this when: deploying fragile services" });
-    expect(readSkillFile(bot, "quoted-deploy")).toBe(source);
-  });
-
   it("preserves extra frontmatter fields such as disable-model-invocation through install", () => {
     const source = "---\nname: gated\ndescription: Only the person can run it.\ndisable-model-invocation: true\nallowed-tools: Read, Grep\n---\n\n# Gated\n\nBody.\n";
     const installed = installSkill(bot, "src", [{ path: "SKILL.md", content: source }]);

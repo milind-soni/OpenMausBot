@@ -24,9 +24,12 @@ let box: Box;
 let answers = true;
 let resumeFixes = false;
 let requests: string[] = [];
+/** Requests the code under test sent and has not read the whole answer to yet. */
+let underWay = 0;
 
 const send = (res: ServerResponse, status: number, body: unknown) => {
-  res.writeHead(status, { "content-type": "application/json" });
+  // A connection kept open has idle timers of its own, which a clock moved by hand upsets.
+  res.writeHead(status, { "content-type": "application/json", connection: "close" });
   res.end(JSON.stringify(body));
 };
 
@@ -66,9 +69,22 @@ let close: (() => void) | null = null;
 afterEach(() => {
   close?.();
   close = null;
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
-beforeEach(() => { answers = true; resumeFixes = false; requests = []; });
+beforeEach(() => {
+  answers = true; resumeFixes = false; requests = [];
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: new Date(2026, 10, 14, 8, 0, 0) });
+  const fetched = fetch;
+  vi.stubGlobal("fetch", async (...request: Parameters<typeof fetch>) => {
+    underWay += 1;
+    try {
+      const answer = await fetched(...request);
+      return new Response(await answer.arrayBuffer(), answer);
+    } finally { underWay -= 1; }
+  });
+});
 
 async function world(watched = false) {
   vi.resetModules();
@@ -84,21 +100,15 @@ async function world(watched = false) {
   const dir = mkdtempSync(join(tmpdir(), "omb-unattended-"));
   dirs.push(dir);
   box = { id: BOX_ID, name: await boat.boatNameFor(BOT), state: "idle", health: "ok", hydrated: true, lastSnapshotStatus: "completed" };
-  let at = new Date(2026, 10, 14, 8, 0, 0).getTime();
-  const now = () => at;
+  const now = () => Date.now();
   const health = createBoatHealth(now);
   const counters = createCloudComputerCounters(now);
-  const readiness = createBoatReadiness({ health, counters, now, 
-    // A little real time passes with each wait, so the test's clock cannot run through the run's twenty minutes while
-    // the recovery's own steps (real requests, a real pause between two reads of a waking computer) are still under way.
-    // A longer wait (the gaps grow after a wake) takes a little longer, so the ratio stays about the same.
-    sleep: async (ms) => { at += ms; await new Promise((resolve) => setTimeout(resolve, Math.max(25, Math.ceil(ms / 120)))); },
-  });
+  const readiness = createBoatReadiness({ health, counters, now, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) });
   const told: string[] = [];
   const logged: string[] = [];
   const recovery = createBoatRecovery({
     cfg: () => cfg, tell: (_owner, line) => told.push(line), log: (line) => logged.push(line), file: join(dir, "boat-replacements.json"),
-    now, health, pollMs: 5, recheckMs: 20, readiness, autoReplace: () => false, personActive: () => watched,
+    now, health, readiness, autoReplace: () => false, personActive: () => watched,
   });
   const lifecycle = createCloudComputerLifecycle({ cfg: () => cfg, log: (line) => logged.push(line), file: join(dir, "cloud-computer-lifecycle.json") });
   let manager: InstanceType<typeof RoutineManager>;
@@ -120,15 +130,21 @@ async function world(watched = false) {
   close = () => { recovery.close(); manager.close?.(); };
   const event = (threadId: string, body: Record<string, unknown>) =>
     manager.handleRuntimeEvent({ eventId: `event-${Math.random()}`, provider: "fake", threadId, createdAt: new Date(0).toISOString(), ...body } as RuntimeEvent);
-  const routine = manager.create({ name: "Fix bugs", prompt: "Fix the next bug on the cloud computer", botId: BOT, runOn: "cloud", schedule: { type: "interval", everyMinutes: 60, anchorAt: at } });
-  const until = async (check: () => boolean, what: string, ms = 80_000) => {
-    for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 10))) if (check()) return;
+  const routine = manager.create({ name: "Fix bugs", prompt: "Fix the next bug on the cloud computer", botId: BOT, runOn: "cloud", schedule: { type: "interval", everyMinutes: 60, anchorAt: now() } });
+  /** Lets the clock run a second at a time, and one second for each request however long that really takes: so on a slow
+   * machine too, the run's twenty minutes do not pass while the recovery is still at work. */
+  const until = async (check: () => boolean, what: string) => {
+    for (const end = now() + 60 * 60_000; now() < end; vi.advanceTimersByTime(1_000)) {
+      const before = requests.length;
+      do await new Promise((resolve) => setImmediate(resolve)); while (underWay > 0 && requests.length === before);
+      if (check()) return;
+    }
     throw new Error(`timed out waiting for ${what}\n${logged.join("\n")}\n${JSON.stringify(manager.listRuns().map(({ status, error, attention }) => ({ status, error, attention })))}`);
   };
   /** The next scheduled occurrence comes due. */
   const occurrence = async () => {
     const before = new Set(manager.listRuns().map((run) => run.id));
-    at = manager.listRoutines().find((candidate) => candidate.id === routine.id)!.nextRunAt!;
+    vi.setSystemTime(manager.listRoutines().find((candidate) => candidate.id === routine.id)!.nextRunAt!);
     await manager.tick();
     return manager.listRuns().find((run) => run.routineId === routine.id && !before.has(run.id))!;
   };
@@ -143,7 +159,7 @@ async function world(watched = false) {
     event(threadId, { type: "turn.completed", ok: true });
   };
   const routineNow = () => manager.listRoutines().find((candidate) => candidate.id === routine.id)!;
-  return { notes, boat, manager, gate, recovery, health, counters, restarts: () => cloudComputerCounters.snapshot(BOX_ID)?.restarts ?? 0, started, told, logged, occurrence, run, finishTurn, until, routineNow, advance: (ms: number) => { at += ms; }, now };
+  return { notes, boat, manager, gate, recovery, health, counters, restarts: () => cloudComputerCounters.snapshot(BOX_ID)?.restarts ?? 0, started, told, logged, occurrence, run, finishTurn, until, routineNow, now };
 }
 
 /** Each scenario makes a few hundred loopback requests; this leaves room on a busy machine. */

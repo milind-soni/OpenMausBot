@@ -44,7 +44,7 @@ async function answeredThread(who: string, text: string): Promise<string> {
 }
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-close", name: "Acme" } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-close", name: "Acme", alone: true } });
   team = fx.team!;
   for (const [who, member] of Object.entries({ ada: ADA, bob: BOB, vic: VIC, eve: EVE })) {
     const paired = await team.pair(member);

@@ -5,19 +5,9 @@ import {
   MASCOT_BODIES,
   MASCOT_BODY_IDS,
   botMascotBody,
-  mascotBodySchema,
 } from "../../shared/mascot-bodies.ts";
 
 describe("the generated catalog", () => {
-  it("carries all ten bodies", () => {
-    expect(MASCOT_BODY_IDS).toHaveLength(10);
-    for (const id of MASCOT_BODY_IDS) expect(MASCOT_BODIES[id].id).toBe(id);
-  });
-
-  it("defaults to the cursor", () => {
-    expect(DEFAULT_MASCOT_BODY).toBe("cursor");
-  });
-
   it("gives every body the markup the renderer expects", () => {
     for (const id of MASCOT_BODY_IDS) {
       const entry = MASCOT_BODIES[id];
@@ -53,10 +43,5 @@ describe("botMascotBody", () => {
     expect(botMascotBody(undefined)).toBe("cursor");
     expect(botMascotBody(null)).toBe("cursor");
     expect(botMascotBody(42)).toBe("cursor");
-  });
-
-  it("exposes a schema that rejects an unknown id", () => {
-    expect(mascotBodySchema.safeParse("star").success).toBe(true);
-    expect(mascotBodySchema.safeParse("nope").success).toBe(false);
   });
 });

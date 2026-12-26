@@ -27,7 +27,7 @@ async function until(done: () => Promise<boolean> | boolean, timeoutMs = 60_000)
 }
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme" } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme", alone: true } });
   team = fx.team!;
   for (const [who, member] of Object.entries({ ada: ADA, bob: BOB, eve: EVE })) {
     const paired = await team.pair(member);

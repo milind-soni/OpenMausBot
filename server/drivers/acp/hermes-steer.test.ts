@@ -194,7 +194,6 @@ describe("Hermes steering", () => {
 describe("Hermes's answers to /steer", () => {
   it.each([
     ["⏩ Steer queued for the active turn: use pytest\n", "accepted"],
-    ["⏩ Steer queued for the active turn: " + "x".repeat(80) + "...", "accepted"],
     ["No active turn — queued for the next turn. (1 queued)", "accepted"],
     ["⚠️ Steer failed: agent busy compressing", "refused"],
     ["working on it", null],

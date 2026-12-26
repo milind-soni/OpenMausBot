@@ -1,6 +1,6 @@
 // The real sidecar process in front of a fake harness, reached through a relay (the real relay process, or the fake
 // one for attacks), driven by the reference phone.
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess, type StdioOptions } from "node:child_process";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { request } from "node:http";
@@ -18,6 +18,14 @@ import { startFakeHarness, type FakeHarness } from "./fake-harness.ts";
 
 const ENTRY = fileURLToPath(new URL("../../src/index.ts", import.meta.url));
 const RELAY_MAIN = fileURLToPath(new URL("../../../relay/src/main.ts", import.meta.url));
+
+/** A `movable` process runs on a clock that `passing` moves on (server/testing/movable-clock.mjs). */
+const clock = (movable: boolean) => (movable ? ["--import", new URL("../../../server/testing/movable-clock.mjs", import.meta.url).href] : []);
+const stdio = (movable: boolean): StdioOptions => ["ignore", "pipe", "pipe", ...(movable ? (["ipc"] as const) : [])];
+const passing = (child: ChildProcess) => (ms: number) => new Promise<void>((resolve) => {
+  child.once("message", () => resolve());
+  child.send(ms);
+});
 
 /** Distinct ports: each is held until all are found, so two calls can't hand back the same one. */
 export async function freePorts(count: number): Promise<number[]> {
@@ -38,14 +46,16 @@ export interface RelayProcess {
   url: string;
   port: number;
   pid: number;
+  /** Lets `ms` pass at once for the relay, when its clock is movable. */
+  pass(ms: number): Promise<void>;
   stop(): Promise<void>;
 }
 
 /** `relay/src/main.ts` as a child process, as on the boxes, holding only the public token key. */
-export async function spawnRelay(publicKey: Buffer, port: number): Promise<RelayProcess> {
-  const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", RELAY_MAIN], {
+export async function spawnRelay(publicKey: Buffer, port: number, movable = false): Promise<RelayProcess> {
+  const child = spawn(process.execPath, [...clock(movable), "--disable-warning=ExperimentalWarning", RELAY_MAIN], {
     env: { PATH: process.env.PATH ?? "", RELAY_HOST: "127.0.0.1", RELAY_PORT: String(port), RELAY_NODE: "relay1", RELAY_TOKEN_KEYS: JSON.stringify({ k1: b64u(publicKey) }) },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: stdio(movable),
   });
   let err = "";
   child.stderr!.on("data", (chunk: Buffer) => (err += chunk));
@@ -62,6 +72,7 @@ export async function spawnRelay(publicKey: Buffer, port: number): Promise<Relay
     url: `ws://127.0.0.1:${port}`,
     port,
     pid: child.pid ?? 0,
+    pass: passing(child),
     async stop() {
       if (child.exitCode === null) child.kill("SIGKILL");
       await exited;
@@ -92,11 +103,13 @@ export interface Rig {
   relayToken(): string;
   viaRelay(state: State, token: string): Promise<E2ESession<never>>;
   direct(state: State, token: string): Promise<E2ESession<never>>;
+  /** Lets `ms` pass at once for the sidecar, when its clock is movable. */
+  pass(ms: number): Promise<void>;
   stop(): Promise<void>;
 }
 
 /** `relayUrl` is where the sidecar's relay client dials, for every node. */
-export async function startRig(relayUrl: (signingPublicKey: Buffer) => Promise<string>): Promise<Rig> {
+export async function startRig(relayUrl: (signingPublicKey: Buffer) => Promise<string>, movable = false): Promise<Rig> {
   const harness = await startFakeHarness();
   const signingKey = generateKeyPairSync("ed25519").privateKey;
   const signingPublicKey = ed25519RawPublicKey(signingKey);
@@ -106,7 +119,7 @@ export async function startRig(relayUrl: (signingPublicKey: Buffer) => Promise<s
   const controlToken = randomBytes(32).toString("base64url");
   const [companionPort, controlPort, webhookPort] = await freePorts(3);
   const dir = mkdtempSync(join(tmpdir(), "omb-e2e-sidecar-"));
-  const sidecar: ChildProcess = spawn(process.execPath, [ENTRY], {
+  const sidecar: ChildProcess = spawn(process.execPath, [...clock(movable), ENTRY], {
     env: {
       PATH: process.env.PATH,
       HOME: dir,
@@ -121,7 +134,7 @@ export async function startRig(relayUrl: (signingPublicKey: Buffer) => Promise<s
       OMB_COMPANION_BONJOUR: "0",
       OMB_COMPANION_RELAY_URL: url,
     },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: stdio(movable),
   });
   if (process.env.OMB_E2E_DEBUG) for (const stream of [sidecar.stdout!, sidecar.stderr!]) stream.on("data", (chunk: Buffer) => process.stderr.write(`[sidecar] ${chunk}`));
   await new Promise<void>((resolve, reject) => {
@@ -173,6 +186,7 @@ export async function startRig(relayUrl: (signingPublicKey: Buffer) => Promise<s
       const k = transportKey(state);
       return dial({ url: `ws://127.0.0.1:${companionPort}/v1/e2e`, transportByte: TRANSPORT_DIRECT, remoteStatic: k, psk: psk(credentialHash(token), keyId(k)), app: "test/1" });
     },
+    pass: passing(sidecar),
     async stop() {
       sidecar.kill("SIGTERM");
       await harness.close();

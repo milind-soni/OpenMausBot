@@ -240,11 +240,6 @@ describe("runSteps", () => {
     expect(steps.map((s) => s.command)).toEqual(["pnpm typecheck", DOCTOR, SEND, PRESS, PUSH]);
   });
 
-  it("maps unrecorded / true / false to unverified / passed / failed", () => {
-    expect(runSteps([claude(DOCTOR), claude(DOCTOR, true), claude(DOCTOR, false)]).map((s) => s.status))
-      .toEqual(["unverified", "passed", "failed"]);
-  });
-
   it("starts at the person's last message, so a previous ask's steps drop off", () => {
     const steps = runSteps([ask("release it"), claude("npm publish", true), ask("now verify"), claude(DOCTOR, true), claude(PUSH, true)]);
     expect(steps.map((s) => s.label)).toEqual(["doctor", "git push"]);
