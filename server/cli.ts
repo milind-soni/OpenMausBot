@@ -766,7 +766,8 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
   let exited: number | null = null;
   const childExit = new Promise<number>((done) => {
     child.once("error", () => { exited = 1; done(1); });
-    child.once("exit", (code, signal) => { exited = code ?? (signal === "SIGTERM" || signal === "SIGINT" ? 0 : crashed(null, signal) ? CRASH_EXIT_CODE : 1); done(exited); });
+    // However it ends during a stop, that is the stop: a server killed over a log it cannot finish is not started again.
+    child.once("exit", (code, signal) => { exited = stopping ? 0 : code ?? (signal === "SIGTERM" || signal === "SIGINT" ? 0 : crashed(null, signal) ? CRASH_EXIT_CODE : 1); done(exited); });
   });
   let tunnel: RunningTunnel | null = null;
   let caddy: RunningCaddy | null = null;
