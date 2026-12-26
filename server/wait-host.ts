@@ -1,3 +1,4 @@
+import { conversationLanguage, serverLine } from "./server-lines.ts";
 import { waitNoticeText } from "./wait-notice-text.ts";
 import { redactParams } from "../shared/redact.ts";
 import type { Notification } from "../shared/notification.ts";
@@ -14,17 +15,20 @@ export interface WaitHostDeps {
   wrote(bot: BotRecord, threadId: string): void;
   notify(notification: Notification | null): void;
   enqueue(input: Parameters<RoutineManager["enqueueWebhook"]>[0]): { id: string };
-  cloudHome: boolean;
+  enqueueEvent?(automationId: string, event: unknown, botId: string): void;
+  /** Whether a follow-up goes on in the conversation its wait was set in. Security invariant: on a team it does in one
+   * the team can't read, one person's or two people's, since a conversation made for it would be the team's to read. */
+  staysInChat(threadId: string): boolean;
   now?: () => number;
 }
 
-/** The chat a wait's follow-up run works in: the one it was asked in, never on a Cloud home or in a room. */
+/** The chat a wait's follow-up run works in, never a room; null: it starts one of its own. */
 export function waitRunChat(
   run: Pick<RoutineRun, "botId" | "resultsThreadId">,
   directChat: (botId: string, threadId: string) => boolean,
-  cloudHome: boolean,
+  staysInChat: (threadId: string) => boolean,
 ): string | null {
-  if (cloudHome || !run.resultsThreadId) return null;
+  if (!run.resultsThreadId || !staysInChat(run.resultsThreadId)) return null;
   return directChat(run.botId, run.resultsThreadId) ? run.resultsThreadId : null;
 }
 
@@ -53,7 +57,7 @@ export function waitLineFields(
 
 /**
  * Security invariant: whose turn sets a wait, from the harness's records only, so its follow-up is that person's work
- * and not an outside event's. A person's own request, in a conversation no outside work has reached, proves it; so
+ * and not an outside event's. A person's own request, in a turn no outside event drove, proves it; so
  * does the verified follow-up of a wait that carried it, which keeps what that wait had, however many waits deep. A
  * guest's turn, a routine's run, an outside event's run and a follow-up of any of them prove nothing.
  */
@@ -149,35 +153,42 @@ export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "so
       return true;
     },
     followUp(wait) {
+      if (wait.automationId) {
+        if (!deps.enqueueEvent) throw new Error("Event automations are unavailable");
+        return deps.enqueueEvent(wait.automationId, { id: `wait:${wait.id}`, type: "wait.fired", data: { waitId: wait.id, label: wait.label, condition: { ...wait.condition }, result: wait.ending?.text ?? null } }, wait.botId);
+      }
       deps.enqueue({
         webhookId: `wait:${wait.id}`,
         webhookName: wait.label,
-        prompt: `[Wait finished: ${wait.label}] ${wait.followUp}`,
+        prompt: `[Wait finished: ${wait.label}] ${wait.followUp ?? "run the saved automation"}`,
         botId: wait.botId,
         runOn: "maus",
         deliveryId: wait.id,
         receivedAt: now(),
         eventSource: "wait",
         ...(wait.setBy ? { waitSetBy: wait.setBy } : {}),
-        ...(deps.cloudHome ? {} : { resultsThreadId: wait.threadId }),
+        ...(wait.lends ? { waitLends: true } : {}),
+        ...(wait.tenant ? { waitTenant: wait.tenant } : {}),
+        ...(deps.staysInChat(wait.threadId) ? { resultsThreadId: wait.threadId } : {}),
       });
     },
     showCard(wait) {
       const bot = store.bot(wait.botId);
       if (!bot) return undefined;
+      const action = wait.followUp ?? serverLine(conversationLanguage(wait.threadId), "server.routines.card.savedAction");
       const message = store.appendMessage(wait.threadId, {
         role: "bot",
         kind: "options",
         card: {
           title: `Waiting: ${wait.label}`,
-          subtitle: `Then ${bot.name} will: ${wait.followUp}`,
+          subtitle: `Then ${bot.name} will: ${action}`,
           options: [],
           answered: "allow",
           dismissed: true,
           autoApplied: true,
           requestId: wait.id,
           tool: "wait_until",
-          waitRequest: { waitId: wait.id, label: wait.label, followUp: wait.followUp },
+          waitRequest: { waitId: wait.id, label: wait.label, followUp: action },
         },
       });
       return message.id;

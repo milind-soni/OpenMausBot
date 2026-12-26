@@ -290,15 +290,21 @@ how chat routine proposals failed in the field hours after 0.1.38 shipped (#544)
 ## Adding a language
 
 The renderer's strings live in JSON catalogs under `src/locales/`. English
-(`src/locales/en.json`) is the source of truth (typing still flows from it). A
-language is one file plus a one-line registration, exactly like a provider
-driver:
+(`src/locales/en.json`) is the source of truth (typing still flows from it).
+Adding a language is a catalog file, one registration and its word lists:
 
 1. Copy `src/locales/en.json` to `src/locales/<code>.json`. Filenames use a
    lowercase BCP-47 tag (`de.json`, `pt-br.json`). Translate the values; keys
    you leave out fall back to English, so partial community packs are fine.
 2. Register it in `src/locales/index.ts`.
-3. Run `pnpm i18n:check`, then select the language in **Settings → General**.
+3. Add the language's word lists: `FINAL_ACTIONS` and `SECRET_FIELDS` in
+   `server/saved-steps/screen-words.ts` for the words saved steps look for on
+   another app's screen, and a `WORDS` entry in `electron/lending-words.mjs`
+   with every `lending.activity.*` and `lending.action.*` key: copy the pack's
+   value, or the English one from `en.json` where the partial pack leaves it out.
+4. Run `pnpm i18n:check`, `pnpm vitest run src/locales/` and
+   `node --test electron/lend-automatically.node-test.mjs`, then select the
+   language in **Settings → General**.
 
 An authenticated local Claude CLI can produce a first draft; it never runs in
 CI and its output still needs human review:
@@ -393,7 +399,7 @@ changes select broader tests and smokes.
 
 - **preflight** — the static job always runs the checks above, in under a minute, before the dependent jobs.
 - **typecheck + build** — when selected, typecheck, Electron syntax checks and a production UI build, beside the shards.
-- **vitest (os, part)** — full platform suites use eight Linux or Windows shards and four macOS shards; subset jobs have their own file lists and shard counts. Windows jobs run on PRs whose changes can affect Windows or carry the `windows` label. macOS Vitest shards run in the nightly/manual full lane. Files run serially within each shard, balanced by recorded platform time. Use the [reproduction steps](docs/ci.md#vitest-shards) for the failing job.
+- **vitest (os, part)** — full platform suites use eight Linux, four Windows or five macOS shards; subset jobs have their own file lists and shard counts. Windows jobs run on PRs whose changes can affect Windows or carry the `windows` label. macOS Vitest shards run in the nightly/manual full lane. A Linux or Windows shard runs four files at once, a macOS shard one, balanced by recorded platform time. Use the [reproduction steps](docs/ci.md#vitest-shards) for the failing job.
 - **packaged server smoke (os)** — when selected, the server bundle is copied out of the repo and started with no `node_modules` in reach.
 - **Windows CUA host smoke**, **macOS smokes (packaged server + Electron)** — when selected, real Electron utility processes run against disposable homes; never the live app.
 - **CI** — the required aggregate gate checks that selected jobs passed and unselected jobs were skipped. Its log names any failing dependency.

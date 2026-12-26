@@ -232,7 +232,8 @@ readline.createInterface({input: process.stdin}).on("line", (line) => {
         const startedAt = Date.now();
         const second = await rpc(2);
         expect(posts).toHaveLength(2);
-        expect(second.at - startedAt).toBeLessThan(1_500);
+        // The journal gets a second. The rest is room for a slow machine.
+        expect(second.at - startedAt).toBeLessThan(5_000);
         expect(second.message.id).toBe(2);
       });
       posts.length = 0;

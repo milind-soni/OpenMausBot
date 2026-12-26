@@ -5,6 +5,7 @@ import { MAX_TEAM_BACKUP_BYTES, parseTeamBackup, type BackupTask, type TeamBacku
 import { helperModelAllowed, type BotVisibility } from "../shared/wire.ts";
 import type { BotRecord, GroupRecord, Message, Store, TaskRecord } from "./store.ts";
 import type { Routine, RoutineManager } from "./routines.ts";
+import { scriptsRefused } from "./routine-script-place.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { exportedGoalWords, restoredGoalWords } from "./team-backup-words.ts";
 import {
@@ -105,7 +106,7 @@ export function createTeamBackup(store: Store, routines: Routine[], name: string
   });
   const validRoutines = routines.filter((routine) => {
     const room = groups.find((group) => group.key === routine.groupId);
-    const valid = botIds.has(routine.botId) && (routine.target !== "room-goal" || !routine.groupId || (room && !room.dm && room.memberIds.includes(routine.botId)));
+    const valid = botIds.has(routine.botId) && (routine.target === "bot" || !routine.groupId || (room && !room.dm && room.memberIds.includes(routine.botId))) && (routine.target !== "room-message" || routine.groupId !== undefined);
     if (!valid) warnings.push(`Routine “${routine.name}” is not included because its bot, room or coordinator was deleted.`);
     return valid;
   });
@@ -135,6 +136,8 @@ export function createTeamBackup(store: Store, routines: Routine[], name: string
       groupId: routine.groupId, runOn: routine.runOn, schedule: routine.schedule,
       durationMinutes: routine.durationMinutes, timeoutMinutes: routine.timeoutMinutes,
       ...(routine.checks ? { checks: routine.checks } : {}), ...(routine.access ? { access: routine.access } : {}), ...(routine.deliver ? { deliver: routine.deliver } : {}),
+      // Without its script a script routine would start the AI on every tick.
+      ...(routine.script ? { script: { code: routine.script.code, ...(routine.script.args === undefined ? {} : { args: routine.script.args }) } } : {}),
     })),
   });
   if (Buffer.byteLength(JSON.stringify(document)) > MAX_TEAM_BACKUP_BYTES) {
@@ -257,8 +260,10 @@ export function importTeamBackup(store: Store, routines: RoutineManager, input: 
       }
     }
     for (const source of backup.routines) {
+      // Where scripts don't run (a Team Cloud), a script routine is left out rather than made one that wakes the AI each tick.
+      if (source.script && scriptsRefused()) continue;
       createdRoutines.push(routines.create({ ...source, botId: botIds.get(source.botId)!, botIds: source.botIds?.map((botId) => botIds.get(botId)!),
-        groupId: source.target === "room-goal" && source.groupId ? groupIds.get(source.groupId) : undefined, enabled: false }));
+        groupId: source.target !== "bot" && source.groupId ? groupIds.get(source.groupId) : undefined, enabled: false }));
     }
     return { name: backup.name, bots, groups, routines: createdRoutines };
   } catch (error) {

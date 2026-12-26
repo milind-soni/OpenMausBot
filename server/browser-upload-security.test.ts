@@ -2,7 +2,6 @@ import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { FILE_MAX_BYTES } from "../shared/upload-limits.ts";
 
 const hooks = vi.hoisted(() => ({
   beforeRead: null as ((input: number) => void) | null,
@@ -31,7 +30,7 @@ vi.mock("node:fs", async (importOriginal) => {
   };
 });
 
-const { namedUploadPaths, uploadableFiles } = await import("./browser-upload.ts");
+const { namedUploadPaths, STAGED_UPLOAD_MAX_BYTES, uploadableFiles } = await import("./browser-upload.ts");
 const dirs: string[] = [];
 afterEach(() => {
   hooks.beforeRead = null;
@@ -123,26 +122,41 @@ it.skipIf(process.platform === "win32")("rejects an oversized sparse file before
   dirs.push(base);
   const source = join(base, "large.bin");
   fs.writeFileSync(source, "");
-  fs.truncateSync(source, FILE_MAX_BYTES + 1);
+  fs.truncateSync(source, STAGED_UPLOAD_MAX_BYTES + 1);
   let read = false;
   hooks.beforeRead = () => { read = true; };
   await expect(async () => namedUploadPaths([{ file: source, name: "Large.bin" }], join(base, "uploads"))).rejects.toThrow(/limit/i);
   expect(read).toBe(false);
 });
 
-it.skipIf(process.platform === "win32")("rejects a batch over 100 MiB before reading any file", async () => {
-  const base = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "omb-upload-batch-")));
-  dirs.push(base);
-  const files = Array.from({ length: 5 }, (_, i) => {
-    const file = join(base, `${i}.bin`);
+function sparseFiles(base: string, sizes: readonly number[], prefix = "") {
+  return sizes.map((size, i) => {
+    const file = join(base, `${prefix}${i}.bin`);
     fs.writeFileSync(file, "");
-    fs.truncateSync(file, 21 * 1024 * 1024);
+    fs.truncateSync(file, size);
     return { file, name: `Upload-${i}.bin` };
   });
+}
+
+it.skipIf(process.platform === "win32")("rejects a batch over the staging cap before reading any file", async () => {
+  const base = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "omb-upload-batch-")));
+  dirs.push(base);
+  const files = sparseFiles(base, [STAGED_UPLOAD_MAX_BYTES / 2, STAGED_UPLOAD_MAX_BYTES / 2 + 1]);
   let read = false;
   hooks.beforeRead = () => { read = true; };
   await expect(async () => namedUploadPaths(files, join(base, "uploads"))).rejects.toThrow(/limit/i);
   expect(read).toBe(false);
+});
+
+it.skipIf(process.platform === "win32")("accepts a video of several GB and a batch over 100 MiB for staging", async () => {
+  const base = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "omb-upload-video-")));
+  dirs.push(base);
+  const reading = new Error("size accepted, copy started");
+  hooks.beforeRead = () => { throw reading; };
+  const [video] = sparseFiles(base, [3_550_000_000], "video-");
+  await expect(async () => namedUploadPaths([video!], join(base, "uploads"))).rejects.toBe(reading);
+  const batch = sparseFiles(base, [60 * 1024 * 1024, 60 * 1024 * 1024], "batch-");
+  await expect(async () => namedUploadPaths(batch, join(base, "uploads"))).rejects.toBe(reading);
 });
 
 it.skipIf(process.platform === "win32")("lets the event loop run while an accepted upload copies", async () => {

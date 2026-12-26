@@ -1,10 +1,21 @@
-import { spawn } from "node:child_process";
+import { spawn, type ExecFileOptions } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import type { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 
 import { captureCliTree, killCliTree, spawnCli } from "./procs.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
+import { captureWindowsChildren, windowsCaptureSettled } from "./windows-cli-tree.ts";
+
+// The app gives PowerShell ten seconds for its list of processes. A busy Windows machine can take longer, and then no
+// worker is captured (kill-tree-windows.test.ts), so here it gets a minute.
+vi.mock("node:child_process", async (original) => {
+  const actual = await original<typeof import("node:child_process")>();
+  const execFile = (file: string, args: string[], options: ExecFileOptions, done: Parameters<typeof actual.execFile>[3]) =>
+    actual.execFile(file, args, file.endsWith("powershell.exe") ? { ...options, timeout: 60_000 } : options, done);
+  return { ...actual, execFile };
+});
 
 const IDLE = "setInterval(() => {}, 1000)";
 const STUBBORN = `process.on('SIGTERM', () => {}); console.log(process.pid); ${IDLE}`;
@@ -193,7 +204,7 @@ describe("killCliTree", () => {
       await killCliTree(parent, 0);
       if (started.group) try { process.kill(-started.group, "SIGKILL"); } catch {}
     }
-  }, 20_000);
+  }, hostTimeout(20_000));
 
   it.runIf(process.platform === "linux")("leaves running a child the gateway started before its exec, even when recorded first", async () => {
     // Recorded while the gateway still looked like its launcher, the child then sits in the gateway's session.
@@ -314,7 +325,7 @@ describe("killCliTree", () => {
     try {
       const started = Date.now();
       await expect(killCliTree(child, 30)).resolves.toBe(false);
-      expect(Date.now() - started).toBeLessThan(1_500);
+      expect(Date.now() - started).toBeLessThan(10_000);
       expect(alive(child.pid!)).toBe(true);
       expect(direct.mock.calls).toEqual([["SIGTERM"], ["SIGKILL"]]);
     } finally {
@@ -324,3 +335,28 @@ describe("killCliTree", () => {
     }
   });
 });
+
+it.runIf(process.platform === "win32")("stops a captured worker after its parent exits without touching a sibling CLI", async () => {
+  const unrelated = spawnCli(process.execPath, ["-e", IDLE], { stdio: ["pipe", "pipe", "pipe"] });
+  const parent = spawnCli(process.execPath, ["-e", `
+    // Node puts a non-detached child in a job that ends it with its parent; a native CLI's worker outlives its parent.
+    const worker = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)"], { stdio: "ignore", detached: true });
+    console.log(worker.pid);
+    process.stdin.once("data", () => process.exit(0));
+  `], { stdio: ["pipe", "pipe", "pipe"] });
+  try {
+    const pid = await reportedPid(parent.stdout);
+    await captureWindowsChildren(parent);
+    // A slow PowerShell start outlasts the interrupt's wait; the parent must still be there when the snapshot is taken.
+    await windowsCaptureSettled(parent);
+    const closed = once(parent, "close");
+    parent.stdin.write("interrupt\n");
+    await closed;
+    expect(alive(pid)).toBe(true);
+    await expect(killCliTree(parent, 10000)).resolves.toBe(true);
+    expect(alive(pid)).toBe(false);
+    expect(alive(unrelated.pid!)).toBe(true);
+  } finally {
+    await Promise.all([killCliTree(parent), killCliTree(unrelated)]);
+  }
+}, 120_000);

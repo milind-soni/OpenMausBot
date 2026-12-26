@@ -7,8 +7,12 @@ the hour, so it fails on any invalid edit), the CI-selection tests, the
 verification-documentation checks and the source guards always run. Selection never skips the entire
 workflow. The source guards are the tests that only read the source (the
 vocabulary and locale checks, the size and route ratchets, and the like): they
-take seconds, and they run in `static` as well as in the shards, so a change
-that breaks one fails before the run asks for its runners.
+take seconds, and they run in `static` only, so a change that breaks one fails
+before the run asks for its runners. The vitest shards and subsets leave out
+exactly those files and the CI-selection tests (`SOURCE_GUARDS` and `CI_TESTS`
+in `scripts/ci-scope.mjs`, given to `vite.config.ts`'s exclude as
+`OMB_VITEST_SKIP`); `scripts/ci-workflow.test.ts` holds the static steps' lists
+equal to them.
 
 `scripts/ci-scope.mjs` sorts a pull request's changed files (a local
 merge-base diff, rename detection off, so a moved file selects its old path
@@ -20,13 +24,15 @@ too) into areas, and runs only the jobs some area can affect:
 | locales | `src/locales/*.json` except `en.json`, `src/locales/*.test.ts` | the build, the locale tests: every `src/` test and `scripts/generate-locale.test.mjs` in two Linux shards, with the Electron node tests |
 | web | the rest of `src/`, `public/`, the root `*-preview.html` pages | the build, the renderer tests (every `src/`, `scripts/` and `electron/` test, the `*.ui.e2e` journeys, and the tests elsewhere that load or read a renderer file, `RENDERER_TESTS_ELSEWHERE`) in two Linux shards with the Electron node tests, the renderer smoke |
 | web shared | `src/locales/en.json`, `src/locales/index.ts`, `src/testing/all-locales.ts` | the build, the eight Linux shards, the renderer smoke |
-| script tests | `scripts/**/*.test.*` | the Linux shards (and Windows', see Windows), and a job that runs the changed test itself (`JOB_TESTS`: the renderer smoke, browser identity) |
-| server | `server/`, `shared/`, `enterprise/`, `companion/`, `evals/`, `skills/`, `deploy/`, the composio broker, the Dockerfile, and the renderer files the server or a smoke loads | the build, Linux shards (and Windows', see Windows), packaged server, open-source edition, the macOS smokes, renderer smoke, Linux package; behavior evals, browser identity and the browser driver only when the change touches a file their tests load (below) |
-| Windows computer control | the `electron/` modules that start computer control and lend a PC's screen: `cua`, `cua-failure`, `cua-connection`, `capabilities`, `screen-status`, `shared-cua-connection`, `shared-computer-access`, `lent-screen-tools`, `lent-screen-failures`, `paced-typing` | the same as server, and Windows CUA |
-| desktop | the rest of `electron/`, `build/`, `electron-builder.yml`, `index.html` | the same as server |
+| script tests | `scripts/**/*.test.*` | the Linux tests (and Windows', see Windows), and a job that runs the changed test itself (`JOB_TESTS`: the renderer smoke, browser identity) |
+| CI selection | `scripts/ci-scope.mjs`, `scripts/ci-import-graph.mjs` | the Linux tests, and Windows only for a changed line of `ci-scope.mjs`'s code (Windows below); `static` runs their own tests |
+| server | `server/`, `shared/`, `enterprise/`, `companion/`, `evals/`, `skills/`, `deploy/`, the composio broker, the Dockerfile, and the renderer files the server or a smoke loads | the build, the Linux tests the change reaches (Affected tests below; Windows', see Windows), packaged server, open-source edition, the macOS smokes; browser identity and the browser driver only when the change touches a file their tests load (below) |
+| Windows computer control | the `electron/` modules that start computer control and lend a PC's screen: `cua`, `cua-failure`, `cua-connection`, `capabilities`, `screen-status`, `shared-cua-connection`, `shared-computer-access`, `lent-screen-tools`, `lent-screen-failures`, `paced-typing` | the same as desktop, and Windows CUA |
+| desktop | the rest of `electron/`, `build/`, `electron-builder.yml`, `index.html` | the same as server, and the Linux package and the renderer smoke |
 | control plane | `cloudflare/control-plane/` | the control-plane job |
 | announcements | `announcements/`: the cards file, its JSON Schema and pictures | nothing beyond `static`, which validates them |
-| everything | anything else: `.github/` workflows, `package.json`, the lockfile and workspace, tsconfig, vite and vitest config, `third_party/`, `scripts/` code, unknown paths | every job |
+| GitHub | `.github/` workflows other than `ci.yml`, `CODEOWNERS`, the issue and pull request templates, `.github/release.yml` | nothing beyond `static`: no CI job runs them, the other workflows run on their own paths, and `static`'s tests read the ones CI depends on |
+| everything | anything else: `.github/workflows/ci.yml`, `package.json`, the lockfile and workspace, tsconfig, vite and vitest config, `third_party/`, other `scripts/` code, unknown paths | every job |
 
 `static` also validates `server/model-manifest/model-manifest.json` with `scripts/check-model-manifest.mjs`: installs
 download that file from main within hours of a change, so it is checked on every event and fails on any invalid edit.
@@ -42,26 +48,32 @@ run the union of their jobs. Why the mapping is what it is:
 - The macOS smokes run the packaged server inside Electron (approval modes,
   app frames, phone relay, login handoff), so a server change runs them.
 - A renderer change runs no Windows or macOS shard: the renderer's tests read
-  the platform from the desktop bridge, never the host. The full lane still
-  runs both.
-- Behavior evals, browser identity and the browser driver run on a server
-  change only when it touches a file their tests load. `jobReach` in
-  `scripts/ci-scope.mjs` follows the import graph from each job's test files
-  (and every test's setup) at the PR's commit, with the paths code names
-  beside it (`new URL("./x", import.meta.url)`, `join(ROOT, ...)`): a change
-  runs the job when it touches a file they load, a file other than code beside
-  one (something read by its path), `evals/` and `skills/` (the bundled skills
-  the server reads when it starts) for the evals, or the Dockerfile for the
-  driver's container leg. The evals job also typechecks `evals/`, which no
-  other job does, so its graph follows type-only imports and declaration files
-  as tsc does. The browser driver loads about a fifth of
-  the server; browser identity's fixture and the evals start the server, so
-  they skip only a server change outside the server's own graph.
-  `scripts/ci-scope.test.ts` fails when the driver's code starts a new Node
-  process the graph has not been checked to follow. A test file a job runs
-  selects that job whatever its area. The packaged Linux app, the macOS smokes,
-  the open-source edition and the renderer smoke start the whole server, so
-  every server change runs them.
+  the platform from the desktop bridge, never the host. Neither do the behavior
+  evals and the mascots' shapes, so the Windows shards of a pull request and of
+  main leave all three out (`WINDOWS_FULL_LANE_TESTS`), which was a fifth of
+  their time. In the 30 days before December 25 2026 those tests failed 47
+  times on Windows alone, and found nothing the server's tests there did not
+  find in the same run. The full lane (nightly, and before every release) runs
+  them on Windows and macOS.
+- Browser identity and the browser driver run on a server change only when it
+  touches a file their tests load. They count only what their tests load
+  themselves: the closure stops at `server/index.ts`, so a change that reaches
+  them only through the server a fixture starts leaves them to main and the full
+  lane. `jobReach` in `scripts/ci-scope.mjs` follows the import graph from each
+  job's test files (and every test's setup) at the PR's commit, with the paths
+  code names beside it (`new URL("./x", import.meta.url)`, `join(ROOT, ...)`): a
+  change runs the job when it touches a file they load, a file other than code
+  beside one (something read by its path), or the Dockerfile for the driver's
+  container leg. The browser driver loads about a fifth of the server and
+  browser identity the launcher and its harness. `scripts/ci-scope.test.ts`
+  fails when the driver's code starts a new Node process the graph has not been
+  checked to follow. A test file a job runs selects that job whatever its area.
+  The macOS smokes, the packaged server and the open-source edition start the
+  whole server, so every server change runs them. The packaged Linux app and the
+  renderer smoke run on a pull request for a desktop or renderer change (or a
+  change to the renderer smoke's own tests); a server change leaves them to
+  main's push run (the renderer smoke) and the nightly run and release lane
+  (both).
 - A renderer change runs the renderer's tests on two shards instead of the
   whole suite on eight. Every test loads `src/testing/all-locales.ts` and
   `src/locales/index.ts` (vite.config.ts's setup), and tests across the server
@@ -87,8 +99,8 @@ sets (`laneOf` in `scripts/ci-scope.mjs`):
 
 | Event | Lane | What runs |
 | --- | --- | --- |
-| `pull_request` | its areas | the table above, with Linux shards, and Windows jobs only for a change that can break Windows (Windows below) |
-| `push` to main, `merge_group` | main | static (lint and the CI checks), the build, the eight Linux and eight Windows shards with the Electron node tests, the macOS smokes job, behavior evals, the Linux and Windows packaged server smokes, the open-source edition, the control plane, the renderer smoke and Linux and Windows browser identity |
+| `pull_request` | its areas | the table above, with the Linux tests its change reaches (Affected tests below), and Windows jobs only for a change that can break Windows (Windows below) |
+| `push` to main, `merge_group` | main | static (lint and the CI checks), the build, the eight Linux and four Windows shards with the Electron node tests (every test file on Linux; Windows leaves out the renderer's, the evals' and the mascots'), the macOS smokes job, the Linux and Windows packaged server smokes, the open-source edition, the renderer smoke and Linux and Windows browser identity; the control plane and the broker deploy when the push changes what they read (below) |
 | `schedule` (nightly, 21:17 UTC), `workflow_dispatch` (manual runs, the release branch's CI that `prepare-release.yml` starts, and the release lane) | full | every job on every platform: also the Windows and macOS shards, the Windows packaged server and Windows CUA smokes, Windows and macOS browser identity, the browser driver on all three, the Linux package and the Linux ARM64 installer |
 
 The main lane runs Linux, Windows and one macOS job. The macOS shards, the
@@ -105,6 +117,15 @@ lane, which only an emergency `ship_without_ci` release skips.
   CI run of its own. Main's waiting run is replaced by each push, so without
   that check a replaced run's code would never be tested. Every other push runs
   the main lane.
+- A push to main runs the control-plane job, and so the composio broker deploy
+  after it, only when its own commits change what they read (`deployReach`):
+  a file under `cloudflare/`, a file the broker or the control plane loads
+  (typecheck included: `shared/grok-link.ts`, the E2E vectors and the like), any
+  file but code beside one, or `package.json`, the lockfile or the workspace.
+  About one main commit in fifteen did in December 2026. Every other push leaves
+  them to the nightly run, which checks and deploys the broker whatever changed,
+  so the Worker is at most a day behind a change the graph missed, as it already
+  was for a main run cancelled before the deploy.
 - A push whose commit already passed the `CI` gate in a merge group runs only
   the control-plane job (the broker deploy needs it). The merge queue lands
   its group's own commit, so the merge group's run tested exactly what the push
@@ -127,21 +148,43 @@ run in the Windows Vitest/Electron jobs.
 
 ## Vitest shards
 
-The slowest shard sets how long a PR and a release wait. Linux and Windows run
-eight shards each, macOS five (the full lane only); `scripts/ci-scope.mjs`
-builds the matrix.
+Linux runs eight shards, Windows four and macOS five (the full lane only);
+`scripts/ci-scope.mjs` builds the matrix. GitHub runs 40 of this account's
+jobs at once, and that queue, not the slowest shard, is most of what a run
+waits for: in December 2026 a push to main waited up to 90 minutes (median)
+for a runner, for shards of at most 18. So the number to keep down is a run's
+runner minutes. Every job also spends 40 seconds (Linux) to 90 (Windows)
+setting up, which more, shorter shards only add to.
 
-**Files at once.** A Linux shard runs four files at a time (`VITEST_WORKERS`,
-`OMB_VITEST_WORKERS` in `vite.config.ts`), one for each of the runner's vCPUs.
-Most of a shard's time is waiting on real servers and fake engines: one file at
-a time it took 16 minutes with the machine 70% idle, and four at a time 5.
-A Windows shard runs two files at a time: one at a time it took 9 to 14
-minutes and was the last job of every run that had one. macOS shards, and
-every local run, still run one file at a time. So
-that files side by side never share a port, each worker picks from its own
+**Files at once.** A Linux or Windows shard runs four files at a time
+(`VITEST_WORKERS`, `OMB_VITEST_WORKERS` in `vite.config.ts`), one for each of
+the runner's vCPUs. macOS shards, and every local run, run one file at a time.
+So that files side by side never share a port, each worker picks from its own
 (`server/testing/worker-port.ts`); a test that picks a port some other way can
 meet another file's. Files share the runner's CPU, so test and hook
 timeouts double there, as on Windows (`server/testing/host-timeout.ts`).
+
+**One server bundle.** More than 500 test files start a real server, and
+loading its thousand source files was half the processor time of each start, on
+runners whose processor is the limit. The shards set
+`OMB_TEST_SERVER_BUNDLE=1`: `server/testing/build-server-bundle.ts` bundles the
+server once per run, as the app's is bundled, and
+`server/testing/server-bundle.ts` starts that bundle wherever a test starts
+`server/index.ts`. The bundle lives in a folder nothing packages, and where the
+server asks whether it runs from its sources
+(`import.meta.url.endsWith(".ts")`, the one way to ask),
+`scripts/bundle-server.mjs` answers yes in it: a built server counts itself as
+an install and registers with live services.
+`server/testing/test-server-contacts.e2e.test.ts` fails when a test's server
+asks for anything but two public files. A server started with a hook that
+rewrites one of its modules, or with a prelude that imports one, runs from the
+sources. So does every server of a run without the variable, which is what a
+local run wants: its stack traces name the source files.
+
+**Temp folder on Windows.** Tests write many small files and flush databases.
+A flush takes about 3 ms on a Windows runner's `C:`, where its temp folder is,
+and 0.2 ms on `D:`, so the job moves the temp folder there and keeps the short
+(8.3) form of its path, which product code has to cope with.
 
 **Which files run where.** Linux runs every file. Most e2e files drive
 OMB's own logic through a real server and fake engines, which is the same on
@@ -152,9 +195,11 @@ them: the Windows and macOS shards set `OMB_VITEST_E2E=host`, and
 it has a test that never runs on Linux (Auto on the person's own desktop, the
 built-in Mac voices) or depends on the OS (PowerShell and Windows process
 trees, junctions, a running process's folder, Windows paths, Chrome behind the
-egress gate). Every unit and API test file runs on every host. A new e2e file
-with a test Linux skips fails `scripts/testing/host-e2e.test.ts` until it is
-listed. The packaged-server, Windows CUA host, browser identity and browser
+egress gate). A new e2e file with a test Linux skips fails
+`scripts/testing/host-e2e.test.ts` until it is listed. Every unit and API test
+file runs on every host too, but for the renderer's, the evals' and the
+mascots' (`WINDOWS_FULL_LANE_TESTS`), which Windows runs in the full lane
+only. The packaged-server, Windows CUA host, browser identity and browser
 driver jobs are separate and unchanged.
 
 **Balance.** Vitest's own `--shard` deals out equal numbers of files, and in
@@ -166,13 +211,20 @@ times are `scripts/testing/vitest-shard-weights.json`: for each platform
 runners, for every file over five seconds and every e2e file. A file not in it
 counts one second, or the median e2e time if it is an e2e file. In a full run,
 shard 1 also runs the `node --test` suites after vitest. The sequencer reserves
-their measured time (`NODE_TESTS_SECONDS`), about 90 seconds on Linux and two
-minutes on macOS and Windows, and gives that shard less vitest work.
+their measured time (`NODE_TESTS_SECONDS`, just under two minutes on Linux and
+two minutes on macOS and Windows) once for each file the shard runs at a time,
+since all of them wait while it runs, and gives that shard less vitest work.
+Within a Linux or macOS shard the slowest files start first, so none is left
+running alone at the end. A Windows shard keeps Vitest's own order: its slowest
+files start servers and write databases, and several at once ran past their
+timeouts.
 Every file still runs exactly once, and each shard job logs a
 `duration-sequencer:` line with its share.
 
-Refresh the times from a few recent nightly or manual runs (they have all
-three platforms) when shards drift apart:
+Refresh the times when shards drift apart, from about three recent nightly or
+manual runs. They run every file on all three platforms; a push to main leaves
+some out on Windows, and a PR on Linux too, and a file no given run has loses
+its time:
 
 ```sh
 node scripts/testing/update-shard-weights.mjs --run <run id> --run <run id> --run <run id>
@@ -187,23 +239,23 @@ To reproduce a failing Vitest job locally:
    and Linux shard 3 do not contain the same files.
 3. Copy the expanded command from **Run tests**, including any file filters
    and the complete `--shard=n/count` fraction. Copy its `OMB_VITEST_E2E`,
-   `OMB_VITEST_SUBSET` and `OMB_VITEST_WORKERS` environment values too. On Boat, the static job
-   contains each shard's output in a `vitest (ubuntu-latest, ...)` lane's
-   log group; the lane uses the same matrix values.
+   `OMB_VITEST_SUBSET`, `OMB_VITEST_WORKERS` and `OMB_TEST_SERVER_BUNDLE`
+   environment values too.
 
-For example, a full Windows shard 3/8 uses PowerShell syntax:
+For example, a full Windows shard 3/4 uses PowerShell syntax:
 
 ```powershell
 $env:OMB_VITEST_E2E = "host"
 $env:OMB_VITEST_SUBSET = ""
-$env:OMB_VITEST_WORKERS = "2"
-pnpm exec vitest run --shard=3/8
+$env:OMB_VITEST_WORKERS = "4"
+$env:OMB_TEST_SERVER_BUNDLE = "1"
+pnpm exec vitest run --shard=3/4
 ```
 
 The full Linux shard 3/8 uses a POSIX shell:
 
 ```sh
-OMB_VITEST_E2E=all OMB_VITEST_SUBSET= OMB_VITEST_WORKERS=4 pnpm exec vitest run --shard=3/8
+OMB_VITEST_E2E=all OMB_VITEST_SUBSET= OMB_VITEST_WORKERS=4 OMB_TEST_SERVER_BUNDLE=1 pnpm exec vitest run --shard=3/8
 ```
 
 Docs and locale jobs select smaller file lists and have their own shard
@@ -229,13 +281,18 @@ half hours. Now:
   full lane adds five macOS shards, which run the host e2e files only. Only a
   couple of test blocks are macOS-only.
 - Every PR's, push's and merge group's macOS checks are one job: the
-  packaged-server smoke and the Electron smokes.
+  packaged-server smoke and the Electron smokes. The job ends with the Pointer
+  helper's Swift tests and universal build, about six of its ten minutes in
+  December 2026 even on a cache hit. A PR runs them only when it changes
+  `native/pointer/` or `electron/build-pointer-helper.mjs`, selects every
+  check, or carries the `full-ci` label (`skipsPointerHelper` in
+  `scripts/ci-scope.mjs`); main, merge groups and the full lane always do.
 - `ci-stop-closed.yml` cancels a PR's CI run when the PR is merged or closed. PR runs share a group named by the PR number (`ci-pr-<n>`), never by `github.ref`: a merged PR's closed event reports the base branch as `github.ref`, which made every merge cancel main's CI (fixed Oct 3 2026).
 
 ## Windows
 
 Windows runners are slow to get and a Windows shard takes as long as a Linux
-one, so a pull request runs the Windows jobs (the eight shards, the packaged
+one, so a pull request runs the Windows jobs (four shards, the packaged
 server smoke, browser identity, the browser driver and, for a change that can
 affect anything or to the Electron modules it starts, the CUA smoke) only when
 its change can break Windows first
@@ -243,29 +300,116 @@ its change can break Windows first
 
 - the PR carries the `windows` label;
 - a path names Windows (`win`, `win32`, `windows`, `nsis`, `powershell` as a
-  word of the path, `.ps1`, `.cmd`, `.bat`, `.exe`), or is the desktop app and
-  its installer (`electron/`, `build/`, `electron-builder.yml`), the
-  dependencies (`package.json`, the lockfile and workspace, `.npmrc`,
-  `third_party/`), `.gitattributes`, `vite.config.ts`, a script that builds,
-  bundles, prepares, packages, stages or smokes the app, or what decides how
-  the Windows shards run (`ci.yml`, `ci-scope.mjs`, the host e2e list, the
-  shard weights, the retry list and runner, `server/testing/host-timeout.ts`);
+  word of the path, outside `.github/`, whose other workflows the Windows jobs
+  never run; `.ps1`, `.cmd`, `.bat`, `.exe`), or is the installer (`build/`,
+  `electron-builder.yml`), the dependencies (the lockfile and workspace,
+  `.npmrc`, `third_party/`), `.gitattributes`, `vite.config.ts`, a script that
+  builds, bundles, packages or stages the app, the packaged server smoke the
+  Windows jobs run, or what decides how the Windows shards run (`ci.yml`, the
+  host e2e list, the shard weights, the retry list and runner,
+  `server/testing/host-timeout.ts`). The rest of the desktop app
+  (`electron/`, except the computer-control modules the Windows CUA smoke
+  starts, the Windows computer control area above), a `package.json` change
+  without a lockfile change and the macOS-only smokes no longer count by path:
+  a changed line of Windows code in them still does (below);
 - it changes one of the e2e files the Windows shards also run
   (`scripts/testing/host-e2e.ts`);
-- an added or removed line of its code (not docs or translations) names
-  Windows: `win32`, `Windows`, `windows-latest`, PowerShell, `cmd.exe`,
-  `.exe`, `path.win32`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `PATHEXT`,
-  `ComSpec`, `windowsHide` or `windowsVerbatimArguments`.
+- an added or removed line of its code (not docs or translations), its
+  comments left out (`codeOfLine`), uses Windows: `win32`, `windows-latest`,
+  `powershell`, `pwsh`, `cmd.exe`, `.exe`, `path.win32`, `USERPROFILE`,
+  `APPDATA`, `LOCALAPPDATA`, `PATHEXT`, `ComSpec`, `windowsHide` or
+  `windowsVerbatimArguments`. The word "Windows" or "PowerShell" in a comment
+  or in a message a person reads does not count;
+- a changed line of `scripts/ci-scope.mjs`'s code, unless it only adds or
+  removes quoted file names in one of its lists (a new e2e file in the locale
+  tests, say). Seventeen of December 1-8's merges changed `ci-scope.mjs`,
+  nearly all of them a list, and each ran Windows for it.
 
 The static job's log says which one (`CI scope: Windows runs for …`). Every
 other PR leaves Windows to main's push run after it merges, the nightly run and
 the release lane. Over October 2026's last 300 merges this ran Windows on 37%
-of PRs instead of 81%.
+of PRs instead of 81%. Of 61 PR runs on December 5-6 2026 it ran Windows on 14;
+the narrower paths and lines of December 2026 leave four of those to main (a
+desktop module and a `.d.mts` with no Windows code, a macOS-only smoke, and
+`package-win.yml`, a workflow the Windows jobs never run).
 
 To run Windows on any PR, add the `windows` label, then re-run the CI workflow
 (or push): the static job reads the PR's labels when it runs. Adding the label
 alone starts nothing, because a run for every label change would cancel the
 PR's running checks.
+
+## Affected tests on a pull request
+
+A pull request whose areas select the Linux tests runs only the test files its
+change reaches, plus a short core set, instead of every file (`prAffectedTests`
+in `scripts/ci-scope.mjs`). A test file runs when the change touches its own
+code: the test file; what it loads (`scripts/ci-import-graph.mjs`), without
+following the server its fixture starts (`server/index.ts` loads nearly all of
+it); any file but code beside those; or a file named for it (`limit-resets.ts`
+for `limit-reset.e2e.test.ts`, the name eight letters or more unless it is the
+whole name). The core set (`PR_CORE_TESTS`) always runs: fast e2e files over a
+turn, a thread, a failed turn, Cloud send and a Team, and the slow files that
+caught a real break on a pull request in December 2026 (`delta-context.e2e`
+#8713, `direct-coordination.e2e` #8708, `context-compaction.e2e` #8696,
+`cloud-team.e2e` #8780). The behavior evals (`EVAL_TESTS`) check what a whole
+server does, so they also run for any file that server loads and for what they
+read by path: their scenarios in `evals/` and the bundled skills in `skills/`.
+The files run as one "affected tests" entry of the vitest matrix, in as many
+shards as their recorded seconds need at about six minutes each (one, for most
+pull requests), with the Electron node tests on the first, and each test subset
+the scope also selects (docs, renderer, locale) beside it.
+
+Every Linux file runs (eight shards, less the slow files below) when the change
+touches what every e2e fixture and every test's setup load (`E2E_HARNESS`:
+`scripts/control-omb.ts`, the Cloud-send and own-home fixtures, what bundles
+the tests' server, `server/testing/setup.ts`, `src/testing/all-locales.ts` and
+what they load, `server/index.ts` itself among them), when it touches a test
+helper that fixtures name in a string, which the import graph cannot see
+(`TEST_HELPER`: the preludes, `server/testing/*.mjs`, and any that no test
+imports), when more than `PR_AFFECTED_MAX_FILES` (400) would run, for the
+`full-ci` label, when the change selects every check, or when the import graph
+cannot be read. A language pack, which every test's setup loads, instead adds
+the locale tests, and for English the renderer's tests too
+(`prAffectedChecks`). Over the 336 merges of December 1-8 2026 that ran Linux
+tests, 125 would have run one shard of about 74 files and 211 every file.
+
+What stops running on a pull request: a test whose own code the change does not
+touch, though it may exercise the changed code through the server it starts.
+Main's push run (every main commit gets its own), the nightly run and the
+release lane run every file, so such a break shows up on main, in the commit
+that caused it, rather than in the pull request. To run every file on a pull
+request, add the `full-ci` label and re-run. The static job's log says which it
+did (`CI scope: Linux runs the N test file(s) this change reaches …`).
+
+## Slow e2e files on a pull request
+
+On a pull request that runs every Linux file (above), these still wait for main
+unless the change reaches them.
+
+Nine e2e files still took more than about two minutes each on a Linux shard
+once the slow tests were made faster (December 7 2026), together about 12% of
+the suite (`PR_DEFERRED_E2E` in `scripts/ci-scope.mjs`). A pull request runs one of them
+only when its change reaches that file's own code (`prDeferredE2e`): the test
+file itself; any file whose name starts with the test's (`electron/own-home-main.mjs`
+for `own-home.e2e`, `server/incidents.ts` for `incidents.e2e`); the paths
+listed with it, for the code it reaches only through the server it starts or
+its fixture (`server/routine-recovery.ts` for the retries an incident reports,
+`server/container-` for the Local VM files); and what it loads (`scripts/ci-import-graph.mjs`) without
+following the server it starts (`server/index.ts` loads nearly all of the
+server) and less what every e2e fixture loads (`scripts/control-omb.ts`,
+`scripts/testing/cloud-send-fixture.ts`, `scripts/testing/own-home-fixture.ts`
+and the tests' setup), with any file but code beside those. A change to
+`server/move-freeze.ts` runs `server/own-home.e2e.test.ts`; a change to
+`server/index.ts` alone does not. The rest wait for main's push run, the
+nightly run and the release lane, which run every file; so a break only they
+catch shows up there instead of in the PR. The static job's log lists the
+files it left out (`CI scope: … slow e2e file(s) …`), and the shards get them
+as `OMB_VITEST_SKIP`, which `vite.config.ts` leaves out. A PR labelled
+`full-ci`, or whose change selects every check, runs them all.
+The slow files that caught a real break on a pull request in December 2026
+stay on every one (`delta-context.e2e` caught #8713, `direct-coordination.e2e`
+#8708, `context-compaction.e2e` #8696), as do `server/cloud-team.e2e.test.ts`
+(#8780) and every other e2e file.
 
 ## Drafts and the `full-ci` label
 
@@ -278,7 +422,7 @@ checks its change selects. The static job reads the draft state and labels
 from GitHub when it runs, so a re-run after marking it ready sees it.
 
 To run every check a pull request can run (every job, the eight Linux and
-eight Windows shards) whatever it changes, a draft or not, add the `full-ci`
+four Windows shards) whatever it changes, a draft or not, add the `full-ci`
 label and re-run the CI workflow (or push). As with `windows`, adding the label
 alone starts nothing.
 
@@ -347,13 +491,14 @@ to it, the page's cursor and copied text).
 
 ## Main and releases
 
-Main's pushes keep one CI run going and one waiting. Each merge replaces the
-waiting run, and the running one always finishes, so a burst of merges costs
-two runs instead of one per merge (fifteen queued behind each other in October
-2026, with the release waiting behind them). Every other run has a group no
-push can join, so nothing a merge does cancels it: a merge group is named by
-its own ref, and the nightly run and each manual run (the release branch's CI
-and the release lane among them) by their event and branch.
+Every push to main gets its own whole CI run: a push's concurrency group is its
+commit, so no merge cancels or replaces another merge's run, and a red main
+names the merge that broke it. A burst of merges queues runs rather than
+skipping them, so it costs a run per merge; Boat (`BOAT_CI`) keeps that queue
+short. Every other run has a group no push can join, so nothing a merge does
+cancels it: a merge group is named by its own ref, and the nightly run and each
+manual run (the release branch's CI and the release lane among them) by their
+event and branch.
 
 `release.yml` ships only a commit whose code passed CI
 (`scripts/release-ci.mjs`, overlapping the platform builds). A run counts only
@@ -382,10 +527,34 @@ waiting release picks up the new attempt. A red where every failed job never sta
 script re-runs the failed jobs once itself
 (`POST /actions/runs/<id>/rerun-failed-jobs`, which the job's
 `actions: write` allows) and keeps waiting. Main's run is never re-run that
-way: a re-run joins main's concurrency group, where it would cancel the
-newest merge's waiting run and re-run main-only deploys from an older tree.
+way: a re-run would repeat main-only deploys from an older tree.
 The script starts CI in the lane instead. A manual release can skip the
 wait with `ship_without_ci`, for emergencies only.
+
+## Other workflows on a pull request and on main
+
+Every job takes one of the roughly 35 runners GitHub gives this repository at
+once, so the other workflows keep to what their change needs:
+
+- **Docker image** (`docker.yml`) runs on a pull request that touches the
+  bots' sandbox or what runs in it, and on every main push that touches the
+  server, the renderer or the image. A new push to a pull request cancels that
+  pull request's older run. Main's pushes keep one run going and one waiting, so
+  a burst of merges builds, smokes and publishes the newest commit (`latest` and
+  its `sha-` tag) rather than each in turn; the running one always finishes,
+  since cancelling it could stop a publish halfway. Each tag and each manual
+  run (the release's publish among them) has a group of its own.
+- **Server installer** (`server-installer.yml`) installs on Ubuntu 24.04 for a
+  pull request, and on 24.04 and 22.04 every night on main and when run by hand.
+  A break only 22.04 shows reaches the nightly run instead of the pull request.
+- Neither runs for a change to only test files, which `.dockerignore` keeps out
+  of the image. The installer still runs for its own test.
+- **contributors** (`contributors.yml`, the CLA for outside changes to
+  `enterprise/`) takes no runner: its `pull_request_target` runs have ended in
+  `startup_failure` with no job since December 2 2026, though the file has not
+  changed since September, and its comment runs skip their job. The cause is
+  outside the file, so the CLA check has not run since then.
+- Vercel and CodeRabbit report from their own apps and take no Actions runner.
 
 ## Flaky tests and Windows timeouts
 
@@ -420,58 +589,42 @@ reserves failed with `listen EACCES 127.0.0.1:497xx`.
 
 ## Linux on Boat
 
-GitHub runs a limited number of jobs at once for the whole account, and each
-PR's run used to be about thirty of them, so with twenty agents opening PRs a
-run waited hours for runners. While the repository variable **`BOAT_CI`** is
-`on`, a run's Linux work goes to one [Boat](https://docs.boat.dev/ci) VM
-instead (Settings → Secrets and variables → Actions → Variables; anything but
-`on` switches it off, and CI runs as it always has).
+GitHub runs at most 40 jobs at once for the whole account, so with twenty
+agents opening PRs a run waits hours for runners. While the repository variable
+**`BOAT_CI`** is `on`, a run's required Linux jobs go to
+[Boat](https://docs.boat.dev/ci) VMs instead (Settings → Secrets and variables
+→ Actions → Variables; anything but `on` switches it off, and CI runs on
+GitHub's runners).
 
 - **Which runs.** A push to main, a merge group, and a PR whose branch is in
   this repository, when the repository owner authored the PR and both pushed
   and started the run (`github.actor`, `github.triggering_actor`). Boat runs a
   public repository's job only for the users on its allow-list
   (`boat ci public milind-soni on --users "milind-soni"`) and fails any
-  other job at once (a teammate's PR got nine failed Boat jobs that way), so
-  every other run stays on GitHub: forks, teammates, bots, re-runs by anyone
-  else, the nightly run and manual runs (the release lane needs every
-  platform's shards by name). To give a teammate Boat too, add them to Boat's
-  list and to the condition in `ci.yml`'s `static` job. To run Windows on a PR
-  as well, label it `windows` (Windows above).
-- **What changes.** `static` runs on `boat-xlarge` (16 vCPU, 32 GB) and is
-  named "preflight + Linux tests (Boat)". After its usual checks it
-  runs the Linux vitest shards, behavior evals and the Linux packaged server
-  smoke side by side as lanes of that VM (`scripts/ci-linux-lanes.mjs`, the
-  same commands as their GitHub jobs), and prints each lane's log in a group
-  when it ends. GitHub keeps only 10 error annotations per step, so when many
-  tests fail, the lane groups in the log are the full record. `ci-scope.mjs` leaves those jobs out of the selection, so the
-  `CI` gate reads them as skipped by design and `static`'s result covers
-  them. The Windows jobs, the macOS smokes, the advisory Linux jobs (open-source
-  edition, control plane, renderer smoke, browser identity and driver, Linux
-  package, ARM installer) and the `CI` gate stay on GitHub's runners.
+  other job at once, so every other run stays on GitHub: forks, teammates,
+  bots, re-runs by anyone else, the nightly run and manual runs (the release
+  lane among them). To give a teammate Boat too, add them to Boat's list and to
+  the conditions in `ci.yml`.
+- **Which jobs.** The static job, the build, every Linux vitest shard, the
+  Linux packaged server smoke, the open-source edition, the control plane and
+  the `CI` gate: the same jobs with the same names and commands, each
+  on a `boat` VM of its own (4 vCPU, 8 GB), and the build on a `boat-large` one
+  (8 vCPU, 16 GB), since Node's default heap on 8 GB is too small for it. The
+  Windows and macOS jobs, and the Linux jobs that need GitHub's image (renderer
+  smoke, browser identity and driver, Linux package, ARM installer), stay on
+  GitHub's runners, which they no longer share with the shards.
 - **The VM made like a GitHub runner.** Boat's runner gives its processes
-  `cap_dac_read_search`, and its image has a desktop (`DISPLAY`), the
-  coding agents (Claude, Codex, Hermes, …) and a working `bwrap`. The lanes run
-  under `setpriv` without the capability, with `DISPLAY` unset, `C.UTF-8` and
-  UTC, and the step before them deletes the agents, `bwrap` and `ffmpeg`.
-  Otherwise permission tests read files set to mode 000, the server starts
-  Boat's Hermes in every test home, Team Cloud turns run in boxes they never
-  get on GitHub, and the tests that skip without `ffmpeg` on GitHub run
-  against Boat's older one.
-- **One loopback for every lane.** On GitHub each shard has a machine; here
-  eight shards' workers are all numbered 1 to 4, so they picked the same test
-  ports, and servers of one shard answered another's tests (403 "came through
-  a proxy", pairing 401s, `EADDRINUSE`, a different suite each run).
-  `ci-linux-lanes.mjs` gives each lane `OMB_TEST_WORKER_BASE`, which numbers
-  its workers after the lanes before it, and `server/testing/worker-port.ts`
-  then splits ports among all of them. All those lanes' outgoing connections
-  also draw local ports from Linux's range (32768-60999), where the tests' own
-  ports sit, so the Boat step moves that range to 50000-65000, above every
-  port the tests pick.
-- **Cost.** One Boat start per run, and the account's daily start limit is
-  shared with customers' Cloud computers: keep it to one job. The job takes
-  about 25 minutes: 4 for setup and the checks, 21 for the lanes, whose
-  slowest shard sets the time.
+  `cap_dac_read_search`, and its image has a desktop (`DISPLAY`), the coding
+  agents (Claude, Codex, Hermes, …), a working `bwrap` and `ffmpeg`. The test
+  jobs' steps run under `setpriv` without the capability, with `DISPLAY` unset,
+  `C.UTF-8` and UTC (static's `linux_shell`), and `scripts/ci-boat-vm.sh`
+  deletes the programs. Otherwise permission tests read files set to mode 000,
+  the server starts Boat's Hermes in every test home, Team Cloud turns run in
+  boxes they never get on GitHub, and the tests that skip without `ffmpeg` on
+  GitHub run against Boat's older one.
+- **Cost.** $0.0035 a minute for a `boat` VM and $0.007 for `boat-large`, from the plan's included VM
+  time first. Boat counts a CI job against the plan's concurrent VMs, and not
+  against the start limits that customers' Cloud computers share.
 - **Where to look.** `boat ci` (setup, problems, the last jobs), `boat ci job
   <job id>` and `boat ci logs <job id> --follow`, or the CI on Boat VMs tab
   of the Boat dashboard. The job id is the GitHub job's id.

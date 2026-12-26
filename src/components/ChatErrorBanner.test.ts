@@ -48,16 +48,10 @@ describe("ChatErrorBanner", () => {
     expect(markup).not.toContain("<details");
   });
 
-  it("wraps a long message instead of widening the banner", () => {
-    const markup = renderToStaticMarkup(createElement(ChatErrorBanner, { message: "Failed to fetch", onDismiss: () => undefined }));
-    expect(markup).toContain('class="min-w-0 flex-1 break-words"');
-  });
-
   it("is the banner both the chat and the room render", () => {
     for (const file of ["components/ChatView.tsx", "components/GroupView.tsx"]) {
       const text = source(file);
-      expect(text).toContain("<ChatErrorBanner");
-      expect(text).toContain('message={state.error}');
+      expect(text).toMatch(/<ChatErrorBanner message=\{state\.error\b/);
       expect(text).toContain('dispatch({ type: "error", message: null })');
     }
     const store = source("state/store.tsx");
@@ -89,9 +83,19 @@ describe("ChatNotice", () => {
     expect(text).toContain('role="status"');
   });
 
-  it("shows in the room as well as the chat", () => {
-    for (const file of ["components/ChatView.tsx", "components/GroupView.tsx"]) {
-      expect(source(file)).toContain("<ChatNotice notice={state.notice} />");
-    }
+  it("shows in the room as well as the chat, scoped to the conversation's thread", () => {
+    expect(source("components/ChatView.tsx")).toContain("<ChatNotice notice={state.notice} threadId={bot.threadId} />");
+    expect(source("components/GroupView.tsx")).toContain("<ChatNotice notice={state.notice} threadId={group.threadId} />");
+    expect(source("components/room-feed/RoomFeedView.tsx")).toContain("<ChatNotice notice={notice} threadId={group.threadId} />");
+  });
+
+  it("keeps a thread-scoped notice out of another conversation", () => {
+    const scoped = { kind: "note" as const, botName: null, text: "for thread B", threadId: "thread-b" };
+    expect(renderToStaticMarkup(createElement(ChatNotice, { notice: scoped, threadId: "thread-a" }))).toBe("");
+    expect(renderToStaticMarkup(createElement(ChatNotice, { notice: scoped, threadId: "thread-b" }))).toContain("for thread B");
+    expect(renderToStaticMarkup(createElement(ChatNotice, { notice: scoped }))).toContain("for thread B");
+    expect(renderToStaticMarkup(createElement(ChatNotice, {
+      notice: { kind: "note", botName: null, text: "for any thread" }, threadId: "thread-a",
+    }))).toContain("for any thread");
   });
 });

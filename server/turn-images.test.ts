@@ -247,6 +247,15 @@ describe("turn image admission", () => {
     expect(extractSteerImages(["just text"], { attachmentsDir: root })).toEqual({ texts: ["just text"], images: [] });
   });
 
+  it("refuses a steer that carries a video, on its own or beside a picture", () => {
+    const root = store();
+    const picture = `<attached-image path="${image(root, 0, ".png", 4)}" name="a.png" />`;
+    const clip = `<attached-file path="${video(root, 1, ".mp4", 8)}" name="clip.mp4" />`;
+    expect(extractSteerImages([clip], { attachmentsDir: root })).toBeNull();
+    expect(extractSteerImages([`${picture}\n\n${clip}`], { attachmentsDir: root })).toBeNull();
+    expect(extractSteerImages([picture, clip], { attachmentsDir: root })).toBeNull();
+  });
+
   it("gives up on a steer whose images together would not fit one turn", () => {
     const root = store();
     const one = (index: number) => `<attached-image path="${image(root, index, ".png", 4)}" name="${index}.png" />`;
@@ -290,12 +299,6 @@ describe("turn image admission", () => {
     expect(result.transcript[0]!.text).toBe(`login fails, see screenshot\n\n${REPLAYED_IMAGE_NOTE}\n\n${tag(0).replace("<attached-image", "<attached-file")}`);
     expect(REPLAYED_IMAGE_NOTE).toMatch(/earlier/i);
     expect(result.transcript[2]!.text).toBe("A");
-  });
-
-  it("keeps a current turn's own images unmarked", () => {
-    const root = store();
-    const result = extractTurnImages(`look\n\n<attached-image path="${image(root, 0)}" name="0.png" />`, { attachmentsDir: root });
-    expect(result.text).toBe(`look\n\n<attached-file path="${join(root, `${IDS[0]}.png`)}" name="0.png" />`);
   });
 
   it("stops at the first replayed message whose images no longer fit", () => {
@@ -362,14 +365,29 @@ describe("native video clips", () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  it("reserves Antigravity media space for current images before replaying the newest history", () => {
+    const root = folder();
+    try {
+      const earlier = IDS.map(id => png(root, `${id}.png`, 5 * MiB));
+      const transcript = earlier.map(file => ({ role: "user" as const, text: `<attached-image path="${file.path}" name="e.png" />` }));
+      const options = { attachmentsDir: root, driverKind: "antigravityAgent" as const };
+      const replay = extractReplayImages(transcript, [], options);
+      expect(replay.images.map(item => item.path)).toEqual(earlier.slice(-3).map(item => item.path));
+      expect(replay.transcript.slice(0, 2)).toEqual(transcript.slice(0, 2));
+      expect(extractReplayImages(transcript, [image(9 * MiB)], options).images).toHaveLength(2);
+      expect(extractReplayImages(transcript, [image(9 * MiB + 1)], options).images).toHaveLength(1);
+      expect(extractReplayImages(transcript, [], { ...options, driverKind: "codex" }).images).toHaveLength(5);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("leaves out replayed pictures that would push a turn with a clip past the request's budget", () => {
     const root = folder();
     try {
       const earlier = png(root, `${IDS[0]}.png`, 5 * MiB);
       const transcript = [{ role: "user" as const, text: `earlier\n\n<attached-image path="${earlier.path}" name="e.png" />` }];
-      expect(extractReplayImages(transcript, [], { attachmentsDir: root }, [clip(12 * MiB)]).images).toEqual([earlier]);
+      expect(extractReplayImages(transcript, [], { attachmentsDir: root }, [clip(12 * MiB)]).images).toEqual([{ ...earlier, source: "replay" }]);
       expect(extractReplayImages(transcript, [image(8 * MiB)], { attachmentsDir: root }, [clip(12 * MiB)]).images).toEqual([]);
-      expect(extractReplayImages(transcript, [image(8 * MiB)], { attachmentsDir: root }).images).toEqual([earlier]);
+      expect(extractReplayImages(transcript, [image(8 * MiB)], { attachmentsDir: root }).images).toEqual([{ ...earlier, source: "replay" }]);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 

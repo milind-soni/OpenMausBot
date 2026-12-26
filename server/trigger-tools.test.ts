@@ -51,6 +51,19 @@ describe("listTriggers", () => {
     } finally { remove(); }
   });
 
+  it("gives a script's code and args with their secrets hidden, saying so, and keeps the saved script whole", () => {
+    const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789AB";
+    const code = `const r = await fetch("https://api.github.com/x", { headers: { authorization: "Bearer ${secret}" } }); return;`;
+    const scripted = { ...routine("r1", "bot-a"), script: { code, args: { token: secret, repo: "web" }, sha256: "a".repeat(64), uses: ["fetch"] } };
+    const full = listTriggers({ botId: "bot-a", routines: [scripted], webhooks: [], runs: [], timeZone: "UTC", now, triggerId: "r1" }).trigger! as unknown as { script: { code: string; args: { repo: string }; redacted?: string } };
+    expect(JSON.stringify(full)).not.toContain(secret);
+    expect(full.script).toMatchObject({ args: { repo: "web" }, redacted: expect.stringContaining("hidden here") });
+    expect(full.script.code).toContain("https://api.github.com/x");
+    expect(scripted.script.code).toContain(secret);
+    const plain = listTriggers({ botId: "bot-a", routines: [{ ...scripted, script: { ...scripted.script, code: "return;", args: { repo: "web" } } }], webhooks: [], runs: [], timeZone: "UTC", now, triggerId: "r1" }).trigger! as unknown as { script: object };
+    expect(plain.script).not.toHaveProperty("redacted");
+  });
+
   it("scrubs a stored run for its own bot only", () => {
     const remove = addHeldSecretScrubber((text, botId) => botId === "bot-a" ? text.replaceAll("cherry", HELD_SECRET_MASK) : text);
     try {

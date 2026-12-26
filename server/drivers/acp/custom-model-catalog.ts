@@ -8,6 +8,7 @@ import type { AcpConfig } from "./core.ts";
 import { killCliTree, spawnCli } from "../../procs.ts";
 import { acpModelOption, acpVariantOption } from "./config-options.ts";
 import { deleteAcpSessions, deletesAcpSessions } from "./session-delete.ts";
+import type { AcpModelVariantRead } from "./targeted-model-variant-discovery.ts";
 
 const REQUEST_TIMEOUT_MS = 8_000;
 const DISCOVERY_TIMEOUT_MS = 60_000;
@@ -26,12 +27,18 @@ export interface AcpDiscoveryOptions {
   variants?: boolean;
   /** Above this catalog size, read only the current model's variants and skip per-model switches. */
   variantLimit?: number;
+  /** One additional model whose variants are read even when the catalog is above variantLimit. */
+  variantModel?: string;
   /** Maximum advertised models accepted before discovery refuses the catalog. */
   maxModels?: number;
   /** The catalog default when the agent offers it; otherwise the session's current model. */
   default?: string;
   /** Sent as `clientCapabilities._meta` in initialize, as a turn session sends it, so both see the same model list. */
   clientCapabilitiesMeta?: Record<string, unknown>;
+  /** The keys this engine's own spawn vouches for in the bot box, so a token only it may get reaches discovery too. */
+  allowEnv?: readonly string[];
+  /** The driver kind whose sign-in the bot box leaves readable; without it an engine that signs in with a file looks signed out. */
+  engine?: string;
   /** Some CLIs refuse session/new until authenticate ran with a method they advertised. */
   authMethod?(methods: Array<{ id?: string }>, env: Record<string, string | undefined>): string | null;
   authMeta?(env: Record<string, string | undefined>): Record<string, unknown> | undefined;
@@ -127,6 +134,20 @@ export function resolveCustomAcpModels(
   return discoverAcpModels(env, config.cli, [], { passthrough: AGENT_DEFAULT, custom: true });
 }
 
+/** Reads one advertised model's variant choices without surveying the rest of the catalog. */
+export async function discoverAcpModelVariants(
+  env: Record<string, string | undefined>,
+  cli: string,
+  args: string[],
+  model: string,
+  discovery: AcpDiscoveryOptions = {},
+): Promise<AcpModelVariantRead> {
+  const catalog = await discoverAcpModels(env, cli, args, { ...discovery, variants: false, variantModel: model });
+  const option = catalog.options.find((candidate) => candidate.id === model);
+  if (!option) return null;
+  return option.variants === undefined ? { state: "unconfirmed" } : { state: "confirmed", variants: option.variants };
+}
+
 /** Reads the models an ACP agent advertises in an empty folder, without a prompt, tool, MCP server or permission. */
 export async function discoverAcpModels(
   env: Record<string, string | undefined>,
@@ -134,6 +155,30 @@ export async function discoverAcpModels(
   args: string[],
   discovery: AcpDiscoveryOptions = {},
 ): Promise<ModelCatalog> {
+  return runDiscovery(env, cli, args, discovery, (_request, readModels) => readModels(), discovery.engine);
+}
+
+type Request = (method: string, params: unknown) => Promise<unknown>;
+
+/** One initialized, bounded ACP process; no session, prompt, tools or filesystem requests. */
+export function probeAcpAccount(
+  env: Record<string, string | undefined>,
+  cli: string,
+  engine: string,
+  allowEnv: readonly string[] | undefined,
+  probe: (request: Request) => Promise<boolean>,
+): Promise<boolean> {
+  return runDiscovery(env, cli, [], { timeoutMs: 10_000, allowEnv }, probe, engine);
+}
+
+async function runDiscovery<T>(
+  env: Record<string, string | undefined>,
+  cli: string,
+  args: string[],
+  discovery: AcpDiscoveryOptions,
+  run: (request: Request, readModels: () => Promise<ModelCatalog>) => Promise<T>,
+  engine?: string,
+): Promise<T> {
   const cwd = await mkdtemp(join(tmpdir(), "omb-acp-models-"));
   let child: ReturnType<typeof spawnCli> | undefined;
   let globalTimer: ReturnType<typeof setTimeout> | undefined;
@@ -150,7 +195,7 @@ export async function discoverAcpModels(
   let outputBytes = 0;
   let buffer = "";
   const decoder = new StringDecoder("utf8");
-  let catalog: ModelCatalog | undefined;
+  let result: T;
   let thrown: unknown;
   const fail = (message: string, timedOut = false) => {
     failure ??= timedOut ? new AcpDiscoveryTimeoutError(message) : new Error(message);
@@ -225,7 +270,9 @@ export async function discoverAcpModels(
     });
   };
   try {
-    child = spawnCli(cli, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] }, "bot");
+    const box = engine ? { engine, allowEnv: discovery.allowEnv } : discovery.allowEnv?.length ? { allowEnv: discovery.allowEnv } : undefined;
+    child = spawnCli(cli, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], ...(box ? { box } : {}) }, "bot");
+    child.stdin.on("error", () => fail("Could not write to the ACP agent."));
     child.on("error", () => fail("Could not start the ACP agent for model discovery."));
     child.on("close", () => fail("ACP agent closed during model discovery."));
     child.stdout.on("data", (chunk: Buffer) => {
@@ -251,6 +298,27 @@ export async function discoverAcpModels(
         ...(discovery.clientCapabilitiesMeta ? { _meta: discovery.clientCapabilitiesMeta } : {}),
       },
     });
+    result = await run(request, readModels);
+  } catch (error) {
+    thrown = error;
+  } finally {
+    if (globalTimer) clearTimeout(globalTimer);
+    const deleted = sessionId && deletesAcpSessions(initialized) ? (await deleteAcpSessions(request, [sessionId])).length > 0 : false;
+    fail("ACP model discovery finished.");
+    let stopped = false;
+    try {
+      stopped = await stopDiscovery(child, discovery.exitGraceMs);
+      if (stopped && sessionId && !deleted) await discovery.forgetSession?.({ sessionId, cwd, env }).catch(() => undefined);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+    // The discovery's own failure says more than a process that would not stop.
+    if (!stopped) thrown ??= new Error("The ACP discovery process could not be stopped.");
+  }
+  if (thrown !== undefined) throw thrown;
+  return result!;
+
+  async function readModels(): Promise<ModelCatalog> {
     const advertised = record(initialized);
     const methods: Array<{ id?: string }> = Array.isArray(advertised?.authMethods) ? advertised.authMethods as Array<{ id?: string }> : [];
     const methodId = discovery.authMethod?.(methods, env);
@@ -281,7 +349,8 @@ export async function discoverAcpModels(
       if (!usableDiscoveredId(model.id)) continue;
       discovered++;
       let confirmed: unknown;
-      const switches = discovery.variants !== false && modelOption.options.length <= (discovery.variantLimit ?? Number.POSITIVE_INFINITY);
+      const switches = model.id === discovery.variantModel
+        || (discovery.variants !== false && modelOption.options.length <= (discovery.variantLimit ?? Number.POSITIVE_INFINITY));
       if (model.id === modelOption.currentValue) {
         confirmed = catalogSource;
       } else if (switches && failure) {
@@ -298,16 +367,18 @@ export async function discoverAcpModels(
           if (failure || error instanceof AcpDiscoveryTimeoutError) stoppedEarly = true;
         }
       }
-      const variants = confirmed ? acpVariantOption(confirmed)?.options.flatMap((variant) => usableDiscoveredId(variant.id)
+      const variants = confirmed ? (acpVariantOption(confirmed)?.options.flatMap((variant) => usableDiscoveredId(variant.id)
         ? [{ ...variant, label: usableDiscoveredLabel(variant.label) ? variant.label : variant.id }]
-        : []) : undefined;
+        : []) ?? []) : undefined;
       const named = discovery.label ? discovery.label(model, initial) : model.label;
       const label = usableDiscoveredLabel(named) ? named : model.id;
       const provider = usableDiscoveredLabel(model.provider) ? model.provider : undefined;
       options.push({
         id: model.id, label,
         ...(provider ? { provider } : {}), ...mark,
-        ...(variants?.length ? { variants } : {}),
+        // A read that confirmed the model keeps its ladder even when empty: undefined would read as
+        // "never looked" and a later refresh would resurrect the ladder an earlier read had replaced.
+        ...(variants !== undefined ? { variants } : {}),
       });
     }
     // Only the passthrough default left means every advertised model was unusable: keeping the previous catalog
@@ -315,24 +386,8 @@ export async function discoverAcpModels(
     if (!discovered) throw new Error("The ACP agent did not advertise any usable models. The previous catalog was kept.");
     const preferred = discovery.default && options.some((option) => option.id === discovery.default) ? discovery.default : undefined;
     const current = usableDiscoveredId(modelOption.currentValue) ? modelOption.currentValue : undefined;
-    catalog = { default: passthrough?.id ?? preferred ?? current ?? options[0].id, options };
+    const catalog = { default: passthrough?.id ?? preferred ?? current ?? options[0].id, options };
     if (stoppedEarly) cutShort.add(catalog);
-  } catch (error) {
-    thrown = error;
-  } finally {
-    if (globalTimer) clearTimeout(globalTimer);
-    const deleted = sessionId && deletesAcpSessions(initialized) ? (await deleteAcpSessions(request, [sessionId])).length > 0 : false;
-    fail("ACP model discovery finished.");
-    let stopped = false;
-    try {
-      stopped = await stopDiscovery(child, discovery.exitGraceMs);
-      if (stopped && sessionId && !deleted) await discovery.forgetSession?.({ sessionId, cwd, env }).catch(() => undefined);
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
-    // The discovery's own failure says more than a process that would not stop.
-    if (!stopped) thrown ??= new Error("The ACP discovery process could not be stopped.");
+    return catalog;
   }
-  if (thrown !== undefined) throw thrown;
-  return catalog!;
 }

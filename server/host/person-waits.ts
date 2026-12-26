@@ -2,19 +2,20 @@
 // The state follows the card rows, so every way a card opens or closes (saved, declined, replaced, stopped, answered in
 // the chat, a restart, another branch) reads the same. A card a person isn't looking at reaches them by notification,
 // and a turn that ends resting on them says so instead of "finished".
-import { openPersonWait, personWait, personWrote, restingOnPerson, type PersonWait } from "../../shared/person-wait.ts";
+import { openPersonWait, outlivesTurn, personWait, personWrote, restingOnPerson, type PersonWait } from "../../shared/person-wait.ts";
 import { isHandoff } from "../../shared/sign-in-request.ts";
 import type { Notification } from "../../shared/notification.ts";
 import { NEEDS_YOU_WINDOW_MS } from "../../shared/today.ts";
 import { buildNotification } from "../notify.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
+import type { JudgedRow } from "../open-card-path.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 
 export interface PersonWaitsDeps {
-  store: Pick<Store, "activePath" | "bot" | "botByThread" | "groups" | "groupByThread" | "groupTaskByThread" | "patchGroupTask" | "setTaskActivity" | "taskByThread" | "onChange">;
+  store: Pick<Store, "activePath" | "activePathBackTo" | "bot" | "botByThread" | "groups" | "groupByThread" | "groupTaskByThread" | "patchGroupTask" | "setTaskActivity" | "taskByThread" | "onChange">;
   notify(notification: Notification | null): void;
-  /** The conversations that may hold an open card asked since then. */
-  threadsWithCards(since: number): readonly string[];
+  /** The conversations that may hold an open card asked since then, each with every such card in it. */
+  cardsSince(since: number): ReadonlyMap<string, readonly Message[]>;
   now?: () => number;
   /** A card left open in handed-off work: the conversation that handed it on links to it. */
   waitingElsewhere?(threadId: string, wait: PersonWait, asker: BotRecord): void;
@@ -30,14 +31,22 @@ const NOTIFIED_ELSEWHERE: ReadonlySet<PersonWait["kind"]> = new Set(["question",
 const CARD_ROWS: ReadonlySet<Message["kind"]> = new Set(["secret", "signin", "connector", "options"]);
 
 /** A routine's report that ended on a NEEDS INPUT question (automation-reports.ts) asks the person in words, not on a card. */
-const routineReport = (row: Message): boolean =>
+const routineReport = (row: JudgedRow): boolean =>
   row.role === "bot" && row.kind === "text" && row.automation !== undefined && row.automation.copyOf === undefined;
-const routineAsk = (row: Message): boolean => routineReport(row) && row.automation?.needsYou === true;
+const routineAsk = (row: JudgedRow): boolean => routineReport(row) && row.automation?.needsYou === true;
+
+const mayRest = (row: Message): boolean => {
+  const wait = personWait(row);
+  return wait ? outlivesTurn(wait) : routineAsk(row);
+};
+
+/** A report from before `AutomationLine.question` ended on its question: its last paragraph says what was asked. */
+const lastParagraph = (text: string): string => text.trim().split(/\n\s*\n/).at(-1)!.trim();
 
 /** The newest routine question on this branch the person has not written past since `since`: it rests on them as a card
  * would, so its chat shows under Needs you instead of among the chats to review. A later report from the same routine
  * that asks nothing settles it: that routine is no longer stuck. */
-export function restingRoutineAsk(path: readonly Message[], since: number): PersonWait | undefined {
+export function restingRoutineAsk(path: readonly JudgedRow[], since: number): PersonWait | undefined {
   const settled = new Set<string>();
   for (let index = path.length - 1; index >= 0; index -= 1) {
     const row = path[index]!;
@@ -45,7 +54,7 @@ export function restingRoutineAsk(path: readonly Message[], since: number): Pers
     const line = row.automation;
     if (!line || !routineReport(row)) continue;
     if (!routineAsk(row)) settled.add(line.routineId);
-    else if (!settled.has(line.routineId)) return { kind: "question", messageId: row.id, at: row.at, label: row.text ?? "" };
+    else if (!settled.has(line.routineId)) return { kind: "question", messageId: row.id, at: row.at, label: line.question ?? lastParagraph(row.text ?? "") };
   }
   return undefined;
 }
@@ -56,17 +65,25 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
   const resting = new Map<string, PersonWait>();
   const withCards = new Set<string>();
   const ownedActivity = new Set<string>();
+  let startCards: ReadonlyMap<string, readonly Message[]> | null = null;
 
   const askerOf = (threadId: string, wait: Pick<PersonWait, "botId">): BotRecord | null => (wait.botId ? store.bot(wait.botId) : null) ?? store.botByThread(threadId);
 
   const pastWindow = (wait: PersonWait): boolean => now() - wait.at >= NEEDS_YOU_WINDOW_MS;
 
+  const pathToCards = (threadId: string): readonly JudgedRow[] => {
+    const cards = startCards?.get(threadId);
+    return cards ? store.activePathBackTo(threadId, cards.filter(mayRest).map((row) => row.id)) : store.activePath(threadId);
+  };
+
   /** What this conversation rests on: a card older than the Needs you window has been left, and no longer asks. */
   const restsOn = (threadId: string): PersonWait | undefined => {
     const owner = store.botByThread(threadId);
     if (owner && store.taskByThread(owner.id, threadId)?.closedBy) return undefined;
-    const path = store.activePath(threadId);
-    const card = restingOnPerson(path, Boolean(store.groupByThread(threadId)));
+    const group = store.groupByThread(threadId);
+    if (group && store.groupTaskByThread(group.id, threadId)?.closedBy) return undefined;
+    const path = pathToCards(threadId);
+    const card = restingOnPerson(path, Boolean(group));
     const ask = restingRoutineAsk(path, now() - NEEDS_YOU_WINDOW_MS);
     const wait = card && !pastWindow(card) ? card : undefined;
     return wait && (!ask || wait.at >= ask.at) ? wait : ask;
@@ -99,6 +116,17 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     if (before && before.messageId !== wait?.messageId) deps.waitSettled?.(threadId, before.messageId);
     if (wait && wait.messageId !== before?.messageId) deps.waitResumed?.(threadId, wait.messageId);
     show(threadId, wait, Boolean(before) && !wait);
+  }
+
+  function settleAtStart(threadId: string): void {
+    withCards.add(threadId);
+    refresh(threadId);
+    const bot = store.botByThread(threadId);
+    const task = bot ? store.taskByThread(bot.id, threadId) : null;
+    if (!bot || !task || task.busy || task.activity !== "waiting-on-you") return;
+    if (deps.heldElsewhere?.(threadId)) ownedActivity.delete(threadId);
+    else if (resting.has(threadId)) ownedActivity.add(threadId);
+    else store.setTaskActivity(bot.id, threadId, "idle");
   }
 
   function announce(threadId: string, messageId: string): void {
@@ -139,7 +167,9 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
         return;
       }
       if (!CARD_ROWS.has(change.message.kind)) {
-        if (withCards.has(change.threadId) && (routineReport(change.message) || (change.type === "message" && personWrote(change.message)))) refresh(change.threadId);
+        const botSettled = change.type === "message" && change.message.role === "bot"
+          && (change.message.kind === "text" || (change.message.kind === "digest" && change.message.turnSucceeded === true));
+        if (withCards.has(change.threadId) && (routineReport(change.message) || (change.type === "message" && personWrote(change.message)) || botSettled)) refresh(change.threadId);
         return;
       }
       withCards.add(change.threadId);
@@ -161,6 +191,11 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
         if (pastWindow(wait)) refresh(threadId);
         else show(threadId, wait);
       }
+    } else if (change.type === "group") {
+      const group = store.groups.find((one) => one.id === change.groupId);
+      if (group) {
+        for (const task of group.tasks ?? []) if (withCards.has(task.threadId)) refresh(task.threadId);
+      }
     }
   });
 
@@ -170,16 +205,8 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
      * one with no open card and no sign-in wait behind it is stale and clears now. */
     boot(): void {
       for (const group of store.groups) for (const task of group.tasks ?? []) if (task.activity) store.patchGroupTask(group.id, task.threadId, { activity: null });
-      for (const threadId of deps.threadsWithCards(now() - NEEDS_YOU_WINDOW_MS)) {
-        withCards.add(threadId);
-        refresh(threadId);
-        const bot = store.botByThread(threadId);
-        const task = bot ? store.taskByThread(bot.id, threadId) : null;
-        if (!bot || !task || task.busy || task.activity !== "waiting-on-you") continue;
-        if (deps.heldElsewhere?.(threadId)) ownedActivity.delete(threadId);
-        else if (resting.has(threadId)) ownedActivity.add(threadId);
-        else store.setTaskActivity(bot.id, threadId, "idle");
-      }
+      startCards = deps.cardsSince(now() - NEEDS_YOU_WINDOW_MS);
+      try { for (const threadId of startCards.keys()) settleAtStart(threadId); } finally { startCards = null; }
     },
     /** Every conversation resting on the person, newest first, by its card's kind: what an inbox lists beside the questions
      * and approvals a running turn waits on. */
@@ -204,5 +231,3 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     },
   };
 }
-
-export type PersonWaits = ReturnType<typeof createPersonWaits>;

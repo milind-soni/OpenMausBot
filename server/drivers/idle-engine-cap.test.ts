@@ -60,6 +60,8 @@ const startClaude = async () => {
 };
 const codexProcess = () => {
   const child = spawn(process.execPath, ["-e", "process.stdin.pipe(process.stdout); setInterval(() => {}, 1000);"], { stdio: ["pipe", "pipe", "pipe"] });
+  // As spawnCli does: a write racing the child's end is no failure.
+  child.stdin.on("error", () => {});
   children.push(child);
   return new CodexConnection(child);
 };

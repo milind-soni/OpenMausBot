@@ -7,9 +7,11 @@ import { onWorkspaceServer, operatorEnvKey } from "../credential-env.ts";
 import { isLoopback } from "../provider-key-check.ts";
 import { isGlmOrigin } from "../../shared/glm-provider.ts";
 import { lmStudioV1Catalog } from "./local-inject.ts";
+import { openAIReplacement } from "./model-not-found.ts";
 import { isContextName, isOllama, pickedName, serveWithWindow } from "./ollama-context.ts";
 import { isOllamaServer, OLLAMA_PLACEHOLDER_KEY, ollamaOrigin, ollamaUnavailable, onOllamaPort, probeOllama, thinkingEffort, type OllamaModel, type OllamaStatus } from "./ollama.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
+import { readBoundedJson, JSON_BODY_LIMIT_BYTES } from "./openai-chat-fetch.ts";
 import { decodeCustomHeaders, type OpenAICompatCustomHeadersConfig } from "./openai-compat-headers.ts";
 import { decodeReasoningEfforts, reasoningBody, reasoningCatalog, reasoningChoices, rememberReasoning, waitForCatalog, type ReasoningChoices } from "./compat-reasoning.ts";
 import {
@@ -31,9 +33,18 @@ const livenessEveryMs = () => {
   return Number.isSafeInteger(value) && value >= 100 ? value : LIVENESS_EVERY_MS;
 };
 /** Ollama, LM Studio or llama.cpp on this machine or a home or office network: asking it for its models is free. */
+function unwrapMappedIpv4(host: string): string {
+  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(host);
+  if (dotted && isIP(dotted[1]!) === 4) return dotted[1]!;
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
+  if (!hex) return host;
+  const hi = Number.parseInt(hex[1]!, 16), lo = Number.parseInt(hex[2]!, 16);
+  return `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+}
+
 export function onThisNetwork(url: string): boolean {
   let host: string;
-  try { host = new URL(url).hostname.replace(/^\[|\]$/g, ""); } catch { return false; }
+  try { host = unwrapMappedIpv4(new URL(url).hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase()); } catch { return false; }
   if (isLoopback(host) || host.endsWith(".local")) return true;
   // A name is not an address: `10.example.com` is someone else's server, and only a literal in these ranges is ours.
   if (isIP(host) === 0) return false;
@@ -71,12 +82,13 @@ const DEFAULT_KEY_ENV = "OPENAI_COMPAT_API_KEY";
  * model or routing. */
 const OWN_KEY_ENVS = new Set(["OMB_OPENAI_API_KEY", "OMB_OPENROUTER_API_KEY"]);
 
+/** OpenAI's small models since GPT-5.6. They reason at medium unless told not to, and Chat Completions takes their tool
+ * calls only at `none`: https://developers.openai.com/api/docs/models/gpt-6-luna */
+const openAIQuick = (id: string) => /^gpt-[\d.]+-luna\b/i.test(id) ? { quick: { variant: "none" } } : {};
+
 const OPENAI_MODELS: ModelCatalog = {
-  default: "gpt-5",
-  options: [
-    { id: "gpt-5", label: "gpt-5" },
-    { id: "gpt-5-mini", label: "gpt-5-mini" },
-  ],
+  default: "gpt-6.2-sol",
+  options: ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"].map((id) => ({ id, label: id, ...openAIQuick(id) })),
 };
 
 /** Gemini takes a clip inline in the request; a larger one keeps going as sampled frames. */
@@ -149,6 +161,11 @@ export function advertisedContextWindow(row: Record<string, unknown>): number | 
   const limits = ["context_length", "context_window", "max_model_len", "max_context_length", "contextWindow"].map((key) => positiveTokens(row[key]));
   const provider = row.top_provider;
   if (provider && typeof provider === "object") limits.push(positiveTokens((provider as Record<string, unknown>).context_length));
+  const metadata = row.metadata;
+  if (metadata && typeof metadata === "object" && !Array.isArray(metadata)) {
+    const nested = metadata as Record<string, unknown>;
+    limits.push(positiveTokens(nested.context_window), positiveTokens(nested.context_length));
+  }
   const valid = limits.filter((value): value is number => value !== undefined);
   return valid.length ? Math.min(...valid) : undefined;
 }
@@ -163,6 +180,10 @@ function isOpenRouterUrl(url: string): boolean {
 }
 
 const isClaudeModel = (model: string) => /^anthropic\//iu.test(model);
+/** A Claude model has no chat template, so a gateway on this network (LiteLLM, say) that passes template options on to
+ * Bedrock or Anthropic gets the request refused for its unknown field. Matches `claude-…`, `anthropic/claude-…` and
+ * Bedrock's `us.anthropic.claude-…`, but not an open model distilled from Claude (`Qwen3-14B-Claude-…`). */
+const hasNoChatTemplate = (model: string) => /(?:^|[/.:])claude[-_.]/iu.test(model);
 
 /** OpenRouter caches a Claude prompt only when asked; `session_id` keeps one thread on the provider that holds its cache.
  * https://openrouter.ai/docs/features/prompt-caching */
@@ -185,6 +206,7 @@ function loopbackLmStudioV1Url(baseUrl: string): string | null {
 function decodeConfig(raw: unknown): OpenAICompatConfig {
   const config = (raw ?? {}) as Record<string, unknown>;
   const reasoningEfforts = decodeReasoningEfforts(config.reasoningEfforts);
+  const localConcurrency = positiveTokens(config.localConcurrency);
   if (config.tools !== undefined && typeof config.tools !== "boolean") throw new Error("tools must be a boolean");
   if (config.managedModels !== undefined && (!Array.isArray(config.managedModels) || !config.managedModels.length || config.managedModels.some(model => typeof model !== "string" || !model.trim()))) throw new Error("Invalid managed models.");
   const ownKey = typeof config.apiKeyEnv === "string" && OWN_KEY_ENVS.has(config.apiKeyEnv);
@@ -199,6 +221,7 @@ function decodeConfig(raw: unknown): OpenAICompatConfig {
     ...(reasoningEfforts ? { reasoningEfforts } : {}),
     ...(isReplyWait(config.replyWaitMinutes) ? { replyWaitMinutes: config.replyWaitMinutes } : {}),
     ...(config.local === true ? { local: true } : {}),
+    ...(localConcurrency !== undefined ? { localConcurrency } : {}),
     ...(config.customHeaders !== undefined ? { customHeaders: decodeCustomHeaders(config.customHeaders) } : {}),
     url: (typeof config.url === "string" && config.url ? config.url : envUrl || "https://openrouter.ai/api/v1")
       .replace(/\/+$/, ""),
@@ -215,6 +238,12 @@ function decodeConfig(raw: unknown): OpenAICompatConfig {
       ? config.provider || undefined
       : inherits ? process.env.OPENAI_COMPAT_PROVIDER || undefined : undefined,
   };
+}
+
+/** `openmausbot setup` saves the model a connection was made on: once OpenAI shuts it down, its replacement stands in. */
+function withLiveModel(config: OpenAICompatConfig): OpenAICompatConfig {
+  const replacement = config.model ? openAIReplacement(config.url, config.model) : null;
+  return replacement ? { ...config, model: replacement } : config;
 }
 
 export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
@@ -234,7 +263,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
   defaultConfig: () => decodeConfig({}),
 
   async create(input) {
-    const { config } = input;
+    const config = withLiveModel(input.config);
     // An instance naming its own key variable reads only that one: the workspace key must not reach its host.
     const ownKeyVariable = config.apiKeyEnv !== DEFAULT_KEY_ENV;
     const savedKey =
@@ -303,8 +332,10 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
     const takesEffort = (id: string, row: OpenRouterModelRow) => config.catalog === "openai" ? OPENAI_REASONING.test(id)
       : openRouter && Array.isArray(row.supported_parameters) && row.supported_parameters.includes("reasoning");
     const apiEffort = (model: string, variant: string | undefined) => {
+      const option = catalog.options.find((option) => option.id === model);
+      if (variant && variant === option?.quick?.variant) return { reasoning_effort: variant };
       const selected = reasoningFor(model);
-      const listed = catalog.options.find((option) => option.id === model)?.variants;
+      const listed = option?.variants;
       // An OpenAI or OpenRouter level the model no longer lists is left out, as before, so a saved level never fails the turn.
       if (variant && (config.catalog === "openai" || openRouter) && !(selected?.choices ?? listed ?? []).some((choice) => choice.id === variant)) return {};
       const explicit = reasoningBody(selected, variant);
@@ -323,18 +354,22 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
         if (nativeUrl) {
           try {
             const native = await fetch(nativeUrl, {
+              redirect: "error",
               headers: { authorization: `Bearer ${apiKey}` },
               signal: AbortSignal.timeout(8_000),
             });
             if (native.ok) {
               let parsed: ReturnType<typeof lmStudioV1Catalog> = null;
               try {
-                parsed = lmStudioV1Catalog(await native.json());
+                parsed = lmStudioV1Catalog(await readBoundedJson(native, JSON_BODY_LIMIT_BYTES));
               } catch {
                 parsed = null;
               }
               if (parsed?.ids.length) {
-                const options = parsed.ids.map((id) => ({ id, label: id, custom: true as const }));
+                const options: ModelCatalog["options"] = parsed.ids.map((id) => {
+                  const contextWindow = positiveTokens(parsed.windows.get(id));
+                  return { id, label: id, custom: true, ...(contextWindow ? { contextWindow } : {}) };
+                });
                 if (config.model && !options.some((model) => model.id === config.model)) {
                   options.unshift({ id: config.model, label: config.model, custom: true });
                 }
@@ -350,12 +385,13 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           }
         }
         const response = await fetch(`${config.url}/models`, {
+          redirect: "error",
           headers: { authorization: `Bearer ${apiKey}` },
           signal: AbortSignal.timeout(8_000),
         });
         if (!response.ok) return;
         type Row = OpenRouterModelRow & Record<string, unknown> & { name?: unknown; created?: unknown; owned_by?: unknown };
-        const json = await response.json() as { data?: Row[] } | Row[];
+        const json = await readBoundedJson(response, JSON_BODY_LIMIT_BYTES) as { data?: Row[] } | Row[];
         let rows = Array.isArray(json) ? json : Array.isArray(json.data) ? json.data : [];
         rememberReasoning(reasoningMetadata, rows, (id) => gemini ? geminiChatModelId(id) : id);
         // OpenAI lists its catalog unordered and mixed with non-chat models.
@@ -379,10 +415,14 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
             ...(contextWindow ? { contextWindow } : {}),
             ...(takesEffort(id, row) ? { variants: EFFORT_CHOICES } : {}),
             ...(config.catalog === "openai" || glm ? {} : { custom: true }),
+            ...(config.catalog === "openai" ? openAIQuick(id) : {}),
           });
         }
         if (!options.length) return;
-        if (openRouter) textOnly = new Set(textOnlyModels(rows));
+        if (openRouter) {
+          textOnly = new Set(textOnlyModels(rows));
+          for (const option of options) if (textOnly.has(option.id)) option.imageInput = false;
+        }
         // llama.cpp serves its configured slot size, which can be below the model's training window; never autoload.
         const servingWindows = new Map<string, number>();
         for (const selected of rows.filter((row) => row.owned_by === "llamacpp" && typeof row.id === "string")) {
@@ -393,7 +433,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
             url.searchParams.set("autoload", "false");
             const props = await fetch(url, { redirect: "error", headers: { authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(3_000) });
             if (!props.ok) continue;
-            const json = await props.json() as { default_generation_settings?: { n_ctx?: unknown } };
+            const json = await readBoundedJson(props, JSON_BODY_LIMIT_BYTES) as { default_generation_settings?: { n_ctx?: unknown } };
             const window = positiveTokens(json.default_generation_settings?.n_ctx);
             const option = options.find((option) => option.id === selected.id);
             if (window && option) {
@@ -472,7 +512,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           ? { provider: { order: [config.provider], allow_fallbacks: false } }
           : {}),
         ...(isOpenRouterUrl(config.url) && isClaudeModel(model) ? openRouterPromptCache(threadId) : {}),
-        ...(onThisNetwork(config.url) ? { chat_template_kwargs: KEEP_EARLIER_THINKING } : {}),
+        ...(onThisNetwork(config.url) && !hasNoChatTemplate(model) ? { chat_template_kwargs: KEEP_EARLIER_THINKING } : {}),
       }),
       httpErrorLabel: "upstream",
       missingKeyError: missingKey,
@@ -481,7 +521,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       ...(config.customHeaders ? { customHeaders: config.customHeaders } : {}),
       ...(servesLocalModel(config) ? { livenessEveryMs: livenessEveryMs(), localModel: true, ...(config.localConcurrency ? { localConcurrency: config.localConcurrency } : {}) } : {}),
       reasoning: true,
-      billing: "metered",
+      billing: servesLocalModel(config) ? "local" : "metered",
       includeUsageInCompleted: true,
       retryScale: Number(process.env.FAKE_OPENAI_COMPAT_RETRY_SCALE ?? "1"),
       nativeLog: {

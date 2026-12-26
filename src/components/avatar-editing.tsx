@@ -1,14 +1,13 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 
 import { type Bot } from "@/state/store";
-import { imageAttachmentFromFile } from "@/lib/composer-attachments";
+import { uploadAvatarPicture } from "@/lib/avatar-picture";
 import { useOrganizationBranding } from "@/lib/use-organization-branding";
 import { t } from "@/lib/i18n";
 import {
   AVATAR_FOCUS_CENTER,
   AVATAR_ZOOM_MAX,
   AVATAR_ZOOM_MIN,
-  botAvatarUrlFromStoredPath,
   clampAvatarFocus,
   clampAvatarZoom,
 } from "../../shared/bot-avatar";
@@ -74,7 +73,7 @@ export function AvatarFraming({
         <BotAvatar bot={bot} size={FRAME_SIZE} animated={false} label={t("botIdentity.framing.preview", { name: bot.name })} />
       </div>
       <div className="mb-1.5 mt-4 flex items-baseline justify-between">
-        <span className="text-[12px] font-medium uppercase tracking-[0.08em] text-ink-secondary">{t("settings.profile.avatar.zoom")}</span>
+        <span className="text-[12px] font-medium text-ink-secondary">{t("settings.profile.avatar.zoom")}</span>
         <span className="tabular-nums text-[12px] text-ink-secondary">{Math.round(zoom * 100)}%</span>
       </div>
       <input
@@ -140,8 +139,7 @@ export function useAvatarImage(bot: Bot, onPatch: (patch: AvatarPatch) => void) 
     setUploading(true);
     setError(null);
     try {
-      const saved = uploadAvatar ? null : await imageAttachmentFromFile(file);
-      const avatarUrl = uploadAvatar ? await uploadAvatar(file) : saved ? botAvatarUrlFromStoredPath(saved.path) : null;
+      const avatarUrl = await (uploadAvatar ?? uploadAvatarPicture)(file);
       if (!avatarUrl) throw new Error(t("botIdentity.uploadUnusable"));
       const latestCrop = cropRef.current;
       onPatch({

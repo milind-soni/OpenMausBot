@@ -11,7 +11,7 @@ import { codexVersionBehind, readLatestCodexRelease } from "./codex-release.ts";
 const CODEX_NPM_PACKAGE = "@openai/codex";
 
 function shellQuote(token: string, platform: NodeJS.Platform): string {
-  return platform === "win32" ? `'${token.replaceAll("'", "''")}'` : `'${token.replaceAll("'", `'\\''`)}'`;
+  return platform === "win32" ? `'${token.replace(/['‘’‚‛]/gu, "$&$&")}'` : `'${token.replaceAll("'", `'\\''`)}'`;
 }
 
 /** Ask the configured executable to update itself, so a non-PATH Codex is the one updated. */
@@ -29,7 +29,13 @@ export function codexUpdateCommand(cli: string, platform: NodeJS.Platform = proc
  * update npm's global copy instead, so the command installs the release into the app's folder. */
 export function codexAppCopyUpdateCommand(version: string, prefix = enginesPrefix(), platform: NodeJS.Platform = process.platform): string {
   const args = npmInstallArgs(prefix, CODEX_NPM_PACKAGE, version);
-  return ["npm", ...args.map((arg) => /^[\w.=-]+$/u.test(arg) ? arg : shellQuote(arg, platform))].join(" ");
+  const windows = platform === "win32";
+  const quote = (arg: string) => {
+    if (/^[\w.=-]+$/u.test(arg)) return arg;
+    if (windows && !/[$`"%!\r\n“”„]/u.test(arg)) return `"${arg}"`;
+    return shellQuote(arg, platform);
+  };
+  return [windows ? "npm.cmd" : "npm", ...args.map(quote)].join(" ");
 }
 
 function runsAppCopy(cli: string): boolean {

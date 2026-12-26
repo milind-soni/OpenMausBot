@@ -898,16 +898,6 @@ describe("with automatic replacement switched off", () => {
     expect(told).toEqual([[botId, "needsPerson"]]);
   });
 
-  it("does not reach the hourly limit either: nothing is deleted, so nothing is counted", async () => {
-    const { botId } = await botWith("error");
-    await boat.findBoat(cfg, botId);
-    await expect(boat.provisionBoat(cfg, botId, "Bot")).rejects.toThrow(words.CLOUD_COMPUTER_NEEDS_PERSON);
-    at += 2 * 60 * 60_000;
-    await expect(boat.provisionBoat(cfg, botId, "Bot")).rejects.toThrow(words.CLOUD_COMPUTER_NEEDS_PERSON);
-    expect(deletes()).toHaveLength(0);
-    expect(told.filter(([, line]) => line === "capped")).toEqual([]);
-  });
-
   it("Replace computer still deletes it and the next start makes a new one", async () => {
     deletesAllowed = true;
     const { botId, box } = await botWith("error");

@@ -5,6 +5,8 @@ import { stopListening } from "./speech";
 import { speaker } from "./tts";
 
 let current: string | null = null;
+/** The room thread a room's call is held in: only that thread's view shows it. */
+let thread: string | null = null;
 const watchers = new Set<() => void>();
 
 function notify() {
@@ -15,13 +17,24 @@ export function currentCall(): string | null {
   return current;
 }
 
-export function startCall(targetId: string) {
-  if (current === targetId) return;
+export function callThread(): string | null {
+  return thread;
+}
+
+export function startCall(targetId: string, threadId?: string) {
+  if (current === targetId && thread === (threadId ?? null)) return;
   // Silence both halves before ownership changes: the old overlay may not unmount until React's next render.
   speaker.stop();
   stopListening();
   current = targetId;
+  thread = threadId ?? null;
   notify();
+}
+
+/** Called after every start and end; returns its unsubscribe. */
+export function onCallChange(fn: () => void): () => void {
+  watchers.add(fn);
+  return () => { watchers.delete(fn); };
 }
 
 /** A targetId keeps an async teardown from call A from hanging up a newer call B. */
@@ -29,6 +42,7 @@ export function endCall(targetId?: string): boolean {
   if (targetId && current !== targetId) return false;
   if (current === null) return false;
   current = null;
+  thread = null;
   speaker.stop();
   stopListening();
   notify();
@@ -43,14 +57,11 @@ export function deferCallCleanup(targetId: string, isMounted: () => boolean): vo
 }
 
 export function useOnCall(): string | null {
-  return useSyncExternalStore(
-    (fn) => {
-      watchers.add(fn);
-      return () => watchers.delete(fn);
-    },
-    () => current,
-    () => current,
-  );
+  return useSyncExternalStore(onCallChange, () => current, () => current);
+}
+
+export function useCallThread(): string | null {
+  return useSyncExternalStore(onCallChange, () => thread, () => thread);
 }
 
 const KEEPS_ESCAPE = "[role=menu], [role=listbox], [role=dialog], dialog";
@@ -63,7 +74,8 @@ export function callKey(event: KeyboardEvent): "hang-up" | "stop-reading" | null
   const target = event.target instanceof HTMLElement ? event.target : null;
   if (event.key === "Escape") return target?.closest(KEEPS_ESCAPE) ? null : "hang-up";
   if (event.code !== "Space") return null;
-  if (target?.closest(KEEPS_SPACE) || target?.closest(KEEPS_ESCAPE)) return null;
+  const popup = target?.closest(KEEPS_ESCAPE);
+  if (target?.closest(KEEPS_SPACE) || (popup && !popup.hasAttribute("data-meeting-stage"))) return null;
   const typed = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
     ? target.value
     : target?.isContentEditable ? target.textContent ?? "" : "";

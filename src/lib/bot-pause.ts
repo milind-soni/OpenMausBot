@@ -26,6 +26,14 @@ export const isEveryBotPaused = (config: Pick<ConfigStatus, "pausedByPerson"> | 
 /** Taking no new work, by itself, with its department or with every bot. */
 export const isBotHeld = (config: Pick<ConfigStatus, "heldBots"> | null | undefined, botId: string): boolean => config?.heldBots?.includes(botId) === true;
 
+/** What holds a paused bot, and what lets it go again: the bot itself, its department or every bot. */
+export function holdOf(config: Pick<ConfigStatus, "heldBots" | "pausedByPerson"> | null | undefined, bot: { id: string; section?: string }): { by: PauseKind | "all"; resume: () => Promise<unknown> } | null {
+  if (!isBotHeld(config, bot.id)) return null;
+  if (isEveryBotPaused(config)) return { by: "all", resume: () => setEveryBotPaused(false) };
+  if (isPausedHere(config, "bot", bot.id)) return { by: "bot", resume: () => setPaused("bot", bot.id, false) };
+  return { by: "department", resume: () => setPaused("department", bot.section?.trim() ?? "", false) };
+}
+
 export async function setPaused(kind: PauseKind, id: string, paused: boolean): Promise<{ stopped: number }> {
   return api<{ stopped: number }>("/api/paused", { method: "POST", body: JSON.stringify({ kind, id, paused }), timeoutMs: 60_000 });
 }

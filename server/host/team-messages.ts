@@ -58,7 +58,7 @@ export interface TeamMessagesDeps {
   team: CloudTeam | null;
   dataDir: string;
   store: Pick<Store, "bot" | "bots" | "botByThread" | "groupByThread" | "groupTaskByThread" | "taskByThread" | "tasks" | "createTask" | "appendMessage" | "patchTask" | "patchGroup"
-    | "patchMessage" | "messagesFor" | "activePath" | "onChange">;
+    | "patchMessage" | "messagesFor" | "newestMessageId" | "activePath" | "onChange">;
   people: Pick<TeamPeople, "everyone"> | null;
   /** The name a member chose on this team, by their person key; their address or nothing when they chose none. */
   personName(person: string): string | undefined;
@@ -123,6 +123,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     notes: (botId) => loadMemory(botId)?.text ?? "", ...wiring, ...(deps.confined ? { confined: deps.confined } : {}), team, dataDir: deps.dataDir, store, starters: deps.starters, audienceOf: deps.audienceOf, personKeyOf: keyOf,
     send: deps.notify, now, person: (key) => byKey(key),
     sees: (key, threadId) => { const one = byKey(key); return one ? deps.sees(one).thread(threadId) : false; },
+    seesBot: (key, botId) => { const one = byKey(key); return one ? deps.sees(one).bot(botId) : false; },
     posts: (key, threadId) => { const one = byKey(key); return one ? postsIn(one, threadId) : false; },
     ...(representative ? { representative: createRepresentative({ now, timeZone: () => currentTimeZone(), ...representative }) } : {}),
   });
@@ -339,7 +340,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     const thread = store.groupTaskByThread(spot.group.id, threadId)?.title || spot.name;
     const by = byKey(actor?.id);
     const name = by?.name ?? actor?.name ?? serverLine(language, "server.threads.someone");
-    const newest = store.messagesFor(threadId).at(-1)?.id;
+    const newest = store.newestMessageId(threadId);
     const told = new Set<string>(by ? [by.key] : []);
     const tell = (key: string | undefined, text: string) => {
       const to = byKey(key);
@@ -471,6 +472,14 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     inbox,
     noteReach,
     ownerChoices,
+    workCandidates(threadId: string) {
+      return current().filter(person => postsIn(person, threadId)).map(({ key, email, name }) => ({ key, email, name }));
+    },
+    notifyWork(threadId: string, key: string, title: string) {
+      const spot = spotOf(threadId), to = byKey(key);
+      if (!spot?.group || !to || !postsIn(to, threadId) || deps.confined?.(threadId)) return;
+      inbox.deliver(key, { kind: "message", work: true, from: { name: spot.name }, origin: spot.origin(store.newestMessageId(threadId)), text: title, title, notify: "mention" });
+    },
     threadChanged,
     /** A teammate by name or address who can see this room, for a piece of work that is theirs; or why not. */
     personFor(raw: string, roomThreadId: string): { key: string; name: string } | { error: string } {
@@ -586,5 +595,3 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     },
   };
 }
-
-export type TeamMessages = ReturnType<typeof createTeamMessages>;

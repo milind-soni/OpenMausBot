@@ -37,6 +37,12 @@ without another discovery call. Native session receipts
 must show that each saved thought level was applied using
 `session/set_config_option` before its prompt.
 
+Between two turns, the fixture also changes one live ACP session to
+`glm-5.3-flash` and `medium` and sends its complete config snapshot while idle.
+The next turn keeps the same process and native session, sets the saved model
+and thinking level back before prompting, and reports the selected model. An
+`agent-default` turn follows the updated native model without a model setter.
+
 Evidence is retained alongside the server log as
 `*.custom-acp-models.json`, including control command outcomes, read-back
 selections, the discovered catalog and sanitized ACP receipts. The test prints

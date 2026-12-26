@@ -6,11 +6,14 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writ
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { shipAboutDocs } from "../server/self-help.ts";
+import { makeBundlesAscii } from "./bundle-ascii.mjs";
 import { serverLocalePlugin } from "./server-locale-plugin.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const server = join(root, "server");
-const outdir = join(root, "dist-server");
+// The tests name a folder of their own (server/testing/build-server-bundle.ts): theirs is not a build to ship.
+const testFolder = process.argv[2];
+const outdir = join(root, testFolder ?? "dist-server");
 
 // Clear stale bundles and hashed chunks from earlier builds so Docker and
 // desktop packages only ship the current entry points and chunks.
@@ -24,6 +27,21 @@ const yamlEsmPlugin = {
     build.onResolve({ filter: /^yaml$/ }, () => ({
       path: join(root, "node_modules", "yaml", "browser", "index.js"),
     }));
+  },
+};
+
+// The tests' bundle stands in for the sources, so where the server asks whether it runs from them, it says yes. A built
+// server counts itself as an install, registers with OpenMausBot's live connected-apps service, refuses a browser on this
+// machine that a development server lets in, and signs ChatGPT accounts in another way.
+const RUNS_FROM_SOURCES = 'import.meta.url.endsWith(".ts")';
+const standsInForSources = {
+  name: "stands-in-for-sources",
+  setup(build) {
+    if (!testFolder) return;
+    build.onLoad({ filter: /[\\/]server[\\/].+\.ts$/ }, ({ path }) => {
+      const source = readFileSync(path, "utf8");
+      return source.includes(RUNS_FROM_SOURCES) ? { contents: source.replaceAll(RUNS_FROM_SOURCES, "true"), loader: "ts" } : undefined;
+    });
   },
 };
 
@@ -48,16 +66,23 @@ const ENTRY_POINTS = [
   "message-search.worker.ts",
   "text-changes.worker.ts",
   "lending-memory.worker.ts",
+  "pictures/small-picture-process.ts",
+  // Files' walks of many folders (cloud-sync-walk-thread.ts)
+  "cloud-sync-walk.worker.ts",
   // the `openmausbot` command
   "openmausbot.ts",
   "pair-cli.ts",
   "workspace-backup.worker.ts",
+  "workspace-backup-job.worker.ts",
   // the stall watch's thread (perf/stall-watch.ts)
   "stall-watch.worker.ts",
   // the doctor's check of messages.db once a server listens (doctor/quick-check-thread.ts)
   "doctor-quick-check.worker.ts",
+  // one run of a routine's script, in a thread of its own (routine-script.ts)
+  "routine-script.worker.ts",
   // a Cloud server's backup runs it in the home before it packs the volume (cloud-backup-stage.ts)
   "cloud-backup-db-snapshot.ts",
+  "platform-backup.ts",
   // the container image's entry point
   "server-launcher.ts",
   // Imported directly by the packaged smoke probes.
@@ -110,7 +135,7 @@ await build({
   ...MINIFY_OPTIONS,
   allowOverwrite: true,
   logLevel: "info",
-  plugins: [yamlEsmPlugin, serverLocalePlugin],
+  plugins: [yamlEsmPlugin, serverLocalePlugin, standsInForSources],
   banner: NODE_REQUIRE,
 });
 
@@ -125,7 +150,7 @@ await build({
   ...MINIFY_OPTIONS,
   allowOverwrite: true,
   logLevel: "info",
-  plugins: [yamlEsmPlugin, serverLocalePlugin],
+  plugins: [yamlEsmPlugin, serverLocalePlugin, standsInForSources],
   banner: NODE_REQUIRE,
 });
 
@@ -199,7 +224,7 @@ if (existsSync(join(root, "enterprise", "server", "index.ts"))) {
     ...MINIFY_OPTIONS,
     allowOverwrite: true,
     logLevel: "info",
-    plugins: [serverLocalePlugin],
+    plugins: [serverLocalePlugin, standsInForSources],
   });
   copyFileSync(join(root, "enterprise", "LICENSE"), join(outdir, "enterprise", "LICENSE"));
 }
@@ -218,6 +243,12 @@ copyFileSync(join(server, "model-catalog", "models-dev.snapshot.json"), catalogS
 // The starter apps' pages (server/local-apps/starters.ts), read from local-apps/starters/ beside the bundle.
 cpSync(join(server, "local-apps", "starters"), join(outdir, "local-apps", "starters"), { recursive: true });
 
+// Qwen loads this with NODE_OPTIONS=--require before its own code (server/drivers/acp/stdio-write-guard.ts).
+// Copied, not bundled: Node's --require loads CommonJS, and the path has to exist inside the bot box.
+const stdioGuard = join(outdir, "drivers", "acp", "stdio-write-guard.cjs");
+mkdirSync(dirname(stdioGuard), { recursive: true });
+copyFileSync(join(server, "drivers", "acp", "stdio-write-guard.cjs"), stdioGuard);
+
 // The docs pages app_settings about answers from (server/self-help.ts), read from docs/ beside the bundle.
 shipAboutDocs(readFileSync(join(root, "skills", "openmausbot-docs", "SKILL.md"), "utf8"), join(root, "docs"), join(outdir, "docs"));
 
@@ -229,6 +260,8 @@ const piMcpExtDest = join(outdir, "drivers", "pi-mcp-extension.ts");
 mkdirSync(dirname(piMcpExtDest), { recursive: true });
 await build({ entryPoints: [piMcpExtSrc], outfile: piMcpExtDest, bundle: true,
   platform: "node", target: "node24", format: "esm", external: ["typebox"], });
+
+makeBundlesAscii(outdir);
 
 // Desktop resources live outside app.asar, so its package.json cannot mark
 // these .js bundles as ESM. Do not inherit a user's CommonJS package scope.

@@ -1,5 +1,5 @@
 // propose_team_memory: a bot's fact for its team, or its removal, applies at once, shown as a one-line notice with Undo.
-// In a Cloud turn its owner did not drive, the owner confirms it on a card instead (direct-apply.ts).
+// It waits on a card instead when the team reviews bot notes, or in a Cloud turn its owner did not drive (direct-apply.ts).
 import { newId } from "./contracts.ts";
 import type { DecisionRow } from "./decision-log.ts";
 import { UNDO_STALE, type DirectApply } from "./direct-apply.ts";
@@ -12,7 +12,7 @@ type Speaker = { id: string; name: string; color: string; section?: string };
 type Card = OptionCardData;
 
 export interface TeamMemoryRequestDeps {
-  teamMemory: Pick<TeamMemory, "propose" | "resolve" | "resolveProposal" | "undoAccept" | "list" | "findAccepted" | "remove" | "undoRemove">;
+  teamMemory: Pick<TeamMemory, "propose" | "resolve" | "resolveProposal" | "undoAccept" | "list" | "findAccepted" | "remove" | "undoRemove" | "sectionOf">;
   store: {
     messagesFor(threadId: string): Array<{ id: string; card?: Card; from?: { botId: string } }>;
     appendMessage(threadId: string, message: { role: "bot"; kind: "options"; card: Card; from?: { botId: string; name: string; color: string } }): { id: string };
@@ -21,6 +21,7 @@ export interface TeamMemoryRequestDeps {
     botByThread(threadId: string): { id: string; name: string } | null | undefined;
   };
   sectionKey(section: string | undefined): string;
+  reviewsNotes(section: string | undefined): boolean;
   language(threadId: string): string | undefined;
   decide(row: Omit<DecisionRow, "at">): void;
 }
@@ -47,7 +48,7 @@ export function createTeamMemoryRequests(deps: TeamMemoryRequestDeps) {
     const allowed = behavior === "allow";
     let removed = false;
     if (allowed) {
-      try { removed = teamMemory.remove(request.section, request.entryId, request.revision); }
+      try { removed = teamMemory.remove(teamMemory.sectionOf(request.entryId) ?? request.section, request.entryId, request.revision); }
       catch (error) { if (!(error instanceof TeamMemoryConflict)) throw error; }
       if (!removed) {
         store.patchMessage(threadId, messageId, { card: { ...card, answered: "unavailable", dismissed: true } });
@@ -62,7 +63,8 @@ export function createTeamMemoryRequests(deps: TeamMemoryRequestDeps) {
 
   return {
     /** Throws on invalid input; a conflict with an accepted fact comes back as `error` and saves nothing. */
-    submit(from: Speaker, threadId: string, inRoom: boolean, input: TeamMemoryInput, direct: DirectApply | null) {
+    submit(from: Speaker, threadId: string, inRoom: boolean, input: TeamMemoryInput, level: DirectApply | null) {
+      const direct = deps.reviewsNotes(from.section) ? null : level;
       const proposed = teamMemory.propose(from.section, input, { botId: from.id, botName: from.name, threadId, at: Date.now() });
       const entry = proposed.entry;
       let revision: string | undefined;
@@ -96,7 +98,8 @@ export function createTeamMemoryRequests(deps: TeamMemoryRequestDeps) {
     },
 
     /** Removes an accepted entry of the bot's own team. Nothing is removed when no accepted entry matches. */
-    forget(from: Speaker, threadId: string, inRoom: boolean, ref: { key?: string; kind?: string; name?: string }, reason: string, direct: DirectApply | null) {
+    forget(from: Speaker, threadId: string, inRoom: boolean, ref: { key?: string; kind?: string; name?: string }, reason: string, level: DirectApply | null) {
+      const direct = deps.reviewsNotes(from.section) ? null : level;
       const entry = teamMemory.findAccepted(from.section, ref);
       if (!entry) {
         const named = ref.key ? `key ${JSON.stringify(ref.key)}` : `${ref.kind ?? "kind"} ${JSON.stringify(ref.name ?? "")}`;
@@ -158,11 +161,24 @@ export function createTeamMemoryRequests(deps: TeamMemoryRequestDeps) {
         if (!message.card.answered) store.patchMessage(threadId, message.id, { card: { ...message.card, answered: "unavailable", dismissed: true } });
         return { ok: true, outcome: "unavailable" };
       }
-      if (result.state === "already_settled") return { ok: true, outcome: "allowed-once", alreadySettled: true };
+      if (result.state === "already_settled") {
+        if (!message.card.answered) store.patchMessage(threadId, message.id, { card: { ...message.card, answered: "allow" } });
+        return { ok: true, outcome: "allowed-once", alreadySettled: true };
+      }
       store.patchMessage(threadId, message.id, { card: { ...message.card, answered: result.state === "accepted" ? "allow" : "deny" } });
       deps.decide({ threadId, requestId, botId: proposer?.id, botName: proposer?.name, tool: TOOL, summary: message.card.subtitle,
         decision: result.state === "accepted" ? "user-approved" : "user-denied", source: "user" });
       return { ok: true, outcome: result.state === "accepted" ? "allowed-once" : "rejected" };
+    },
+
+    /** Closes the chat card of a held note that a person answered in the department memory instead. */
+    settle(entry: Pick<TeamMemoryEntry, "id" | "source">, answered: "allow" | "deny") {
+      const threadId = entry.source.threadId;
+      const message = threadId ? find(threadId, entry.id) : undefined;
+      if (!message?.card || message.card.answered) return;
+      store.patchMessage(threadId, message.id, { card: { ...message.card, answered } });
+      deps.decide({ threadId, requestId: entry.id, botId: entry.source.botId, botName: entry.source.botName, tool: TOOL, summary: message.card.subtitle,
+        decision: answered === "allow" ? "user-approved" : "user-denied", source: "user" });
     },
 
     undo(threadId: string, requestId: string): TeamMemoryUndo {
@@ -174,8 +190,9 @@ export function createTeamMemoryRequests(deps: TeamMemoryRequestDeps) {
       if (!card.autoApplied || card.answered !== "allow" || !request.revision) {
         return { claimed: true, state: "invalid", error: "Only a change that applied on its own can be undone here.", status: 409 };
       }
-      const undone = request.forget ? teamMemory.undoRemove(request.section, request.entryId, request.revision)
-        : teamMemory.undoAccept(request.section, request.entryId, request.revision);
+      const section = teamMemory.sectionOf(request.entryId) ?? request.section;
+      const undone = request.forget ? teamMemory.undoRemove(section, request.entryId, request.revision)
+        : teamMemory.undoAccept(section, request.entryId, request.revision);
       if (!undone) {
         return { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };
       }

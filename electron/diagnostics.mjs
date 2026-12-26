@@ -2,6 +2,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { MAIN_STEPS } from "./main-stalls.mjs";
+
 // Mirrors WORKSPACE_CREDENTIAL_ENV in server/credential-env.ts; a test asserts the two lists never drift apart.
 export const CREDENTIAL_ENV_NAMES = [
   "XAI_API_KEY",
@@ -21,7 +23,7 @@ export const CREDENTIAL_ENV_NAMES = [
   "OPENAI_COMPAT_URL",
   "OMB_OPENAI_API_KEY",
   "OMB_OPENROUTER_API_KEY",
-  "BOX_TOKEN", "OMB_BOAT_SIGN_IN",
+  "BOX_TOKEN", "OMB_BOAT_SIGN_IN", "OMB_MCP_SIGN_IN_KEY",
   "OPENCODE_API_KEY",
   "OMB_TTS_KEY",
   "OMB_FISH_AUDIO_API_KEY",
@@ -37,6 +39,7 @@ export const CREDENTIAL_ENV_NAMES = [
   "OMB_OPENAI_LIVE_KEY",
   "OMB_TREG_KEY",
   "OMB_POSTIZ_API_KEY",
+  "OMB_HINDSIGHT_API_KEY",
   "COMPOSIO_API_KEY",
   "OMB_COMPOSIO_BROKER_TOKEN",
   "OMB_CLOUD_BOAT_TOKEN",
@@ -208,6 +211,10 @@ export function formatDesktopCrashRecord(event = {}) {
     if (event.kind === "main") {
       const origin = known(event.origin, MAIN_FAILURE_ORIGINS, "uncaughtException");
       return `event=main-process-failure origin=${origin} error=${safeErrorName(event.error)}`;
+    }
+    if (event.kind === "stall") {
+      const steps = (Array.isArray(event.steps) ? event.steps : []).filter((step) => MAIN_STEPS.includes(step)).join("+") || "none";
+      return `event=main-stall ms=${exitCode(event.ms)} cpuMs=${exitCode(event.cpuMs)} steps=${steps}`;
     }
   } catch {
   }

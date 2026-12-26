@@ -6,9 +6,11 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 // Shadow repos live under DATA_DIR, which server/testing/setup.ts points at a disposable home before config.ts loads.
-import { CHECKPOINTS_DIR, GC_EVERY_COMMITS, diffWorkingTree, prime, quiet, refusalReason, release, serializeWorktree, snapshot } from "./checkpoints.ts";
+import { KEEP_MS, KEEP_PER_FOLDER, isKept, keep, keepable, putBack } from "./checkpoints-keep.ts";
+import { CHECKPOINTS_DIR, GC_EVERY_COMMITS, diffWorkingTree, prime, quiet, refusalReason, release, serialize, serializeWorktree, snapshot } from "./checkpoints.ts";
 import { deferYielded, dropYielded, hasForeground, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 const scratchDirs: string[] = [];
 afterAll(async () => {
@@ -40,14 +42,18 @@ async function drain(bot: string, cwd: string): Promise<void> {
   await release(bot, cwd, "test-drain");
 }
 
-/** GC_EVERY_COMMITS changed snapshots make a collection due; a later snapshot or the last settled diff releases it. */
+/** Gives the shadow the longer history of an old version: the next snapshot compacts it, which makes a collection due
+ * without GC_EVERY_COMMITS snapshots. */
+function makeCollectionDue(bot: string, cwd: string): void {
+  userGit(shadowOf(bot, cwd), "commit", "--allow-empty", "-m", "a commit on top of the last snapshot");
+}
+
+/** The settled diff releases the collection the snapshot before it made due. */
 async function churnUntilCollected(bot: string, cwd: string): Promise<void> {
-  let hash: string | null = null;
-  for (let turn = 0; turn < GC_EVERY_COMMITS; turn += 1) {
-    writeFileSync(join(cwd, "churn.txt"), `churn ${turn}`);
-    hash = await snapshot(bot, cwd, `churn ${turn}`);
-    expect(hash).toMatch(/^[0-9a-f]{40}$/);
-  }
+  makeCollectionDue(bot, cwd);
+  writeFileSync(join(cwd, "churn.txt"), "churn");
+  const hash = await snapshot(bot, cwd, "churn");
+  expect(hash).toMatch(/^[0-9a-f]{40}$/);
   await diffWorkingTree(bot, cwd, hash!);
   await drain(bot, cwd);
 }
@@ -216,7 +222,6 @@ describe("snapshot", () => {
     expect(tree(await snapshot(bot, cwd, "plain again"))).toEqual(["100644 a.txt", "100644 lib/b.txt"]);
   });
 
-  // A full 25-commit GC cycle with real git subprocesses: Windows process startup can exhaust the default limit.
   it("keeps a pinned pre-turn commit through a sibling turn's snapshot until it is released", async () => {
     const { bot, cwd } = workspace();
     const shadow = shadowOf(bot, cwd);
@@ -640,32 +645,33 @@ describe("a restart in the middle of a snapshot", () => {
   }, 60_000);
 
   it("clears the locks a git ended by force left on the shadow's refs and config, once they are too old to be held", async () => {
-    for (const lock of ["HEAD.lock", join("refs", "heads", "main.lock"), "packed-refs.lock", "config.lock"]) {
-      const { bot, cwd } = workspace();
-      const shadow = shadowOf(bot, cwd);
-      writeFileSync(join(cwd, "a.txt"), "one");
-      const leaked = await snapshot(bot, cwd, "turn X", undefined, { pin: "dispatch-X" });
-      await drain(bot, cwd);
-      userGit(shadow, "pack-refs", "--all", "--prune");
-      const path = join(shadow, ".git", lock);
-      writeFileSync(path, "");
-      const longAgo = new Date(Date.now() - 60_000);
-      utimesSync(path, longAgo, longAgo);
-      vi.resetModules();
-      const fresh = await import("./checkpoints.ts");
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      writeFileSync(join(cwd, "a.txt"), "next start");
-      const next = await fresh.snapshot(bot, cwd, "turn Y", undefined, { pin: "dispatch-Y" });
-      expect(next, lock).toMatch(/^[0-9a-f]{40}$/);
-      // The pin the last process left was swept, and this turn's pin is released.
-      expect(userGit(shadow, "for-each-ref", "--format=%(objectname)", "refs/omb-live/").trim(), lock).toBe(next);
-      expect(next).not.toBe(leaked);
-      await fresh.release(bot, cwd, "dispatch-Y");
-      expect(userGit(shadow, "for-each-ref", "refs/omb-live/").trim(), lock).toBe("");
-      expect(existsSync(path), lock).toBe(false);
-      expect(warn, lock).not.toHaveBeenCalled();
-      warn.mockRestore();
+    const { bot, cwd } = workspace();
+    const shadow = shadowOf(bot, cwd);
+    writeFileSync(join(cwd, "a.txt"), "one");
+    const leaked = await snapshot(bot, cwd, "turn X", undefined, { pin: "dispatch-X" });
+    await drain(bot, cwd);
+    userGit(shadow, "pack-refs", "--all", "--prune");
+    const locks = ["HEAD.lock", join("refs", "heads", "main.lock"), "packed-refs.lock", "config.lock"];
+    const longAgo = new Date(Date.now() - 60_000);
+    for (const lock of locks) {
+      writeFileSync(join(shadow, ".git", lock), "");
+      utimesSync(join(shadow, ".git", lock), longAgo, longAgo);
     }
+    vi.resetModules();
+    const fresh = await import("./checkpoints.ts");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    writeFileSync(join(cwd, "a.txt"), "next start");
+    const next = await fresh.snapshot(bot, cwd, "turn Y", undefined, { pin: "dispatch-Y" });
+    expect(locks.filter((lock) => existsSync(join(shadow, ".git", lock)))).toEqual([]);
+    expect(next).toMatch(/^[0-9a-f]{40}$/);
+    // The pin the last process left was swept, and this turn's pin is released.
+    expect(userGit(shadow, "for-each-ref", "--format=%(objectname)", "refs/omb-live/").trim()).toBe(next);
+    expect(next).not.toBe(leaked);
+    await fresh.release(bot, cwd, "dispatch-Y");
+    expect(userGit(shadow, "for-each-ref", "refs/omb-live/").trim()).toBe("");
+    expect(locks.filter((lock) => existsSync(join(shadow, ".git", lock)))).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   }, 60_000);
 
   it("writes nothing while a collection its last server left running could still prune it", async () => {
@@ -741,7 +747,8 @@ describe("a collection cut short", () => {
     }
     const running = await snapshot(bot, cwd, "a turn still running", undefined, { pin: "dispatch-S" });
     let last: string | null = null;
-    for (let turn = 0; turn < GC_EVERY_COMMITS; turn += 1) {
+    for (let turn = 0; turn < 2; turn += 1) {
+      if (turn === 1) makeCollectionDue(bot, cwd);
       for (let f = 0; f < 50; f += 1) writeFileSync(join(cwd, "dir0", `file${f}.txt`), `turn ${turn} file ${f}\n`.repeat(20));
       last = await snapshot(bot, cwd, `churn ${turn}`);
     }
@@ -761,7 +768,7 @@ describe("a collection cut short", () => {
     expect(() => userGit(shadow, "cat-file", "-e", `${last}^{commit}`)).toThrow();
     expect(() => userGit(shadow, "fsck", "--connectivity-only", "--no-dangling")).not.toThrow();
     await release(bot, cwd, "dispatch-S");
-  }, process.platform === "win32" ? 120_000 : 60_000);
+  }, hostTimeout(90_000));
 });
 
 describe("shared workspace serialization", () => {
@@ -909,14 +916,12 @@ describe("shared workspace serialization", () => {
     const shadowC = shadowOf(bot, cwd);
     expect(deferYielded(shadowC, cwd)).toBe(false);
 
-    // Build enough churn on bot C with a pinned turn so a collection becomes pending on release().
+    // A pinned turn of bot C holds a collection, which becomes pending on release().
     writeFileSync(join(cwd, "f.txt"), "initial");
     const oldCommit = await snapshot(bot, cwd, "old commit");
-    for (let i = 0; i < GC_EVERY_COMMITS; i += 1) {
-      writeFileSync(join(cwd, "f.txt"), `turn ${i}`);
-      const opts = i === GC_EVERY_COMMITS - 1 ? { pin: "pin-c" } : undefined;
-      await snapshot(bot, cwd, `turn ${i}`, undefined, opts);
-    }
+    makeCollectionDue(bot, cwd);
+    writeFileSync(join(cwd, "f.txt"), "turn");
+    await snapshot(bot, cwd, "turn", undefined, { pin: "pin-c" });
     await drain(bot, cwd);
 
     // Hold the worktree queue briefly so bot B's snapshot holds foreground while C calls release().
@@ -945,4 +950,264 @@ describe("shared workspace serialization", () => {
     await quiet(bot);
     expect(takeYielded(cwd)).toEqual([]);
   }, 60_000);
+});
+
+describe("keep and putBack", () => {
+  const keptRefs = (bot: string, cwd: string) => userGit(shadowOf(bot, cwd), "for-each-ref", "--format=%(refname)", "refs/omb-keep/").split("\n").filter(Boolean);
+
+  it("puts a turn's files back as before it: changed and deleted files return, added ones go, and it can be undone", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "edited.txt"), "before");
+    writeFileSync(join(cwd, "removed.txt"), "keep me");
+    mkdirSync(join(cwd, "dir"));
+    writeFileSync(join(cwd, "dir", "nested.txt"), "nested before");
+    const before = await snapshot(bot, cwd, "turn", undefined, { pin: "turn-1" });
+    writeFileSync(join(cwd, "edited.txt"), "after");
+    rmSync(join(cwd, "removed.txt"));
+    writeFileSync(join(cwd, "added.txt"), "new");
+    writeFileSync(join(cwd, "dir", "nested.txt"), "nested after");
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    await release(bot, cwd, "turn-1");
+    expect(await isKept(bot, "turn-1")).toBe(true);
+
+    expect(await putBack(bot, "turn-1", "undo-1", ["edited.txt", "removed.txt", "added.txt", "dir/nested.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "edited.txt"), "utf8")).toBe("before");
+    expect(readFileSync(join(cwd, "removed.txt"), "utf8")).toBe("keep me");
+    expect(readFileSync(join(cwd, "dir", "nested.txt"), "utf8")).toBe("nested before");
+    expect(existsSync(join(cwd, "added.txt"))).toBe(false);
+
+    expect(await putBack(bot, "undo-1", "undo-2", ["edited.txt", "removed.txt", "added.txt", "dir/nested.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "edited.txt"), "utf8")).toBe("after");
+    expect(existsSync(join(cwd, "removed.txt"))).toBe(false);
+    expect(readFileSync(join(cwd, "added.txt"), "utf8")).toBe("new");
+    expect(readFileSync(join(cwd, "dir", "nested.txt"), "utf8")).toBe("nested after");
+    expect(existsSync(join(cwd, ".git"))).toBe(false);
+  });
+
+  it("keeps the version through collections, where an unkept pin's commit is pruned", async () => {
+    const { bot, cwd } = workspace();
+    const shadow = shadowOf(bot, cwd);
+    writeFileSync(join(cwd, "a.txt"), "before");
+    const before = await snapshot(bot, cwd, "turn", undefined, { pin: "turn-1" });
+    writeFileSync(join(cwd, "a.txt"), "after");
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    await release(bot, cwd, "turn-1");
+    await churnUntilCollected(bot, cwd);
+    expect(() => userGit(shadow, "cat-file", "-e", `${before}^{commit}`)).not.toThrow();
+    expect(await putBack(bot, "turn-1", "undo-1", ["a.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("before");
+    expect(existsSync(join(cwd, "churn.txt"))).toBe(true);
+  }, process.platform === "win32" ? 60_000 : 20_000);
+
+  it("never touches ignored files or a nested repo's own files", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, ".gitignore"), "secret.txt\n");
+    writeFileSync(join(cwd, "a.txt"), "before");
+    const nested = join(cwd, "lib");
+    mkdirSync(nested);
+    userGit(nested, "init");
+    writeFileSync(join(nested, "inner.txt"), "inner");
+    userGit(nested, "add", "-A");
+    userGit(nested, "commit", "-m", "inner commit");
+    const before = await snapshot(bot, cwd, "turn");
+    writeFileSync(join(cwd, "a.txt"), "after");
+    writeFileSync(join(cwd, "secret.txt"), "written during the turn");
+    writeFileSync(join(nested, "inner.txt"), "inner edited");
+    writeFileSync(join(nested, "more.txt"), "inner added");
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    expect(await putBack(bot, "turn-1", "undo-1", ["a.txt", "secret.txt", "lib", "lib/inner.txt", "lib/more.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("before");
+    expect(readFileSync(join(cwd, "secret.txt"), "utf8")).toBe("written during the turn");
+    expect(readFileSync(join(nested, "inner.txt"), "utf8")).toBe("inner edited");
+    expect(readFileSync(join(nested, "more.txt"), "utf8")).toBe("inner added");
+  });
+
+  it("keeps at most KEEP_PER_FOLDER versions, none older than KEEP_MS, and says when one is gone", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "one");
+    const hash = await snapshot(bot, cwd, "turn");
+    const start = 1_800_000_000_000;
+    for (let i = 0; i < KEEP_PER_FOLDER + 2; i += 1) expect(await keep(bot, cwd, `turn-${i}`, hash!, () => start + i)).toBe(true);
+    expect(keptRefs(bot, cwd)).toHaveLength(KEEP_PER_FOLDER);
+    const then = () => start + KEEP_PER_FOLDER + 2;
+    expect(await isKept(bot, "turn-0", then)).toBe(false);
+    expect(await isKept(bot, "turn-1", then)).toBe(false);
+    expect(await isKept(bot, "turn-2", then)).toBe(true);
+    expect(await putBack(bot, "turn-0", "undo", ["a.txt"], { now: then })).toEqual({ ok: false, reason: "gone" });
+
+    expect(await keep(bot, cwd, "later", hash!, () => start + KEEP_MS + 1_000)).toBe(true);
+    expect(keptRefs(bot, cwd)).toHaveLength(1);
+    expect(await isKept(bot, "later", () => start + KEEP_MS + 1_000)).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")("puts back a file whose name holds a tab", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a\tb.txt"), "before");
+    const before = await snapshot(bot, cwd, "turn");
+    writeFileSync(join(cwd, "a\tb.txt"), "after");
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    expect(await putBack(bot, "turn-1", "undo-1", ["a\tb.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a\tb.txt"), "utf8")).toBe("before");
+  });
+
+  it("leaves a path inside a repo made since the turn alone", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "before");
+    mkdirSync(join(cwd, "lib"));
+    writeFileSync(join(cwd, "lib", "old.txt"), "old");
+    const before = await snapshot(bot, cwd, "turn");
+    writeFileSync(join(cwd, "a.txt"), "after");
+    rmSync(join(cwd, "lib", "old.txt"));
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    userGit(join(cwd, "lib"), "init");
+    writeFileSync(join(cwd, "lib", "inner.txt"), "inner");
+    userGit(join(cwd, "lib"), "add", "-A");
+    userGit(join(cwd, "lib"), "commit", "-m", "inner commit");
+    expect(await putBack(bot, "turn-1", "undo-1", ["a.txt", "lib/old.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("before");
+    expect(existsSync(join(cwd, "lib", "old.txt"))).toBe(false);
+  });
+
+  it("brings back a deleted file only while it is not ignored", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "A");
+    writeFileSync(join(cwd, "b.txt"), "B");
+    const before = await snapshot(bot, cwd, "turn");
+    rmSync(join(cwd, "a.txt"));
+    rmSync(join(cwd, "b.txt"));
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    writeFileSync(join(cwd, ".gitignore"), "a.txt\n");
+    expect(await putBack(bot, "turn-1", "undo-1", ["a.txt", "b.txt"])).toEqual({ ok: true });
+    expect(existsSync(join(cwd, "a.txt"))).toBe(false);
+    expect(readFileSync(join(cwd, "b.txt"), "utf8")).toBe("B");
+  });
+
+  it.skipIf(process.platform === "win32")("skips a deleted file that now sits under a link and still puts the rest back", async () => {
+    const { bot, cwd } = workspace();
+    mkdirSync(join(cwd, "lib"));
+    writeFileSync(join(cwd, "lib", "old.txt"), "old");
+    writeFileSync(join(cwd, "a.txt"), "A");
+    const before = await snapshot(bot, cwd, "turn");
+    rmSync(join(cwd, "lib"), { recursive: true });
+    mkdirSync(join(cwd, "other"));
+    symlinkSync("other", join(cwd, "lib"));
+    writeFileSync(join(cwd, "a.txt"), "B");
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    expect(await putBack(bot, "turn-1", "undo-1", ["lib/old.txt", "a.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("A");
+    expect(existsSync(join(cwd, "other", "old.txt"))).toBe(false);
+  });
+
+  it("leaves a file swapped for a folder, or a folder for a file, as it is with everything under it", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "A");
+    mkdirSync(join(cwd, "d"));
+    writeFileSync(join(cwd, "d", "x.txt"), "X");
+    writeFileSync(join(cwd, "b.txt"), "B1");
+    const before = await snapshot(bot, cwd, "turn");
+    rmSync(join(cwd, "a.txt"));
+    mkdirSync(join(cwd, "a.txt"));
+    writeFileSync(join(cwd, "a.txt", "child.txt"), "child");
+    rmSync(join(cwd, "d"), { recursive: true });
+    writeFileSync(join(cwd, "d"), "now a file");
+    writeFileSync(join(cwd, "b.txt"), "B2");
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    expect(await putBack(bot, "turn-1", "undo-1", ["a.txt", "a.txt/child.txt", "d/x.txt", "d", "b.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt", "child.txt"), "utf8")).toBe("child");
+    expect(readFileSync(join(cwd, "d"), "utf8")).toBe("now a file");
+    expect(readFileSync(join(cwd, "b.txt"), "utf8")).toBe("B1");
+  });
+
+  it("puts back on Undo only the files the put-back changed", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "A");
+    const before = await snapshot(bot, cwd, "turn");
+    writeFileSync(join(cwd, "a.txt"), "B");
+    writeFileSync(join(cwd, ".gitignore"), "n.txt\n");
+    writeFileSync(join(cwd, "n.txt"), "new");
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    expect(await putBack(bot, "turn-1", "turn-1-undo", ["a.txt", "n.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("A");
+    rmSync(join(cwd, ".gitignore"));
+    expect(await putBack(bot, "turn-1-undo", "turn-1-redo", ["a.txt", "n.txt"], { replaceUndo: true, dropSource: true })).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("B");
+    expect(readFileSync(join(cwd, "n.txt"), "utf8")).toBe("new");
+  });
+
+  it("answers gone when the kept version expires while the put-back waits for the folder", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "A");
+    const before = await snapshot(bot, cwd, "turn");
+    writeFileSync(join(cwd, "a.txt"), "B");
+    const start = Date.now();
+    expect(await keep(bot, cwd, "turn-1", before!, () => start)).toBe(true);
+    const clock = [start + KEEP_MS];
+    expect(await putBack(bot, "turn-1", "undo-1", ["a.txt"], { now: () => clock.shift() ?? start + KEEP_MS + 1 })).toEqual({ ok: false, reason: "gone" });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("B");
+  });
+
+  it("keeps the first undo version across a retry, leaves the turn's version for Undo, and changes nothing while busy", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "A");
+    const before = await snapshot(bot, cwd, "turn");
+    writeFileSync(join(cwd, "a.txt"), "B");
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    expect(await putBack(bot, "turn-1", "turn-1-undo", ["a.txt"], { idle: () => false })).toEqual({ ok: false, reason: "busy" });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("B");
+    expect(await putBack(bot, "turn-1", "turn-1-undo", ["a.txt"])).toEqual({ ok: true });
+    writeFileSync(join(cwd, "a.txt"), "half put back");
+    expect(await putBack(bot, "turn-1", "turn-1-undo", ["a.txt"])).toEqual({ ok: true });
+    writeFileSync(join(cwd, "a.txt"), "C");
+    expect(await putBack(bot, "turn-1-undo", "turn-1-redo", ["a.txt"], { replaceUndo: true, dropSource: true })).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("B");
+    expect(await isKept(bot, "turn-1-undo")).toBe(false);
+    expect(await putBack(bot, "turn-1", "turn-1-undo", ["a.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("A");
+  });
+
+  it("gives up keeping when the shadow stays busy, so the end of a turn is never held up", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "one");
+    const hash = await snapshot(bot, cwd, "turn");
+    let free!: () => void, started!: () => void;
+    const holding = new Promise<void>((resolve) => { started = resolve; });
+    const held = serialize(shadowOf(bot, cwd), () => new Promise<void>((resolve) => { free = resolve; started(); }));
+    // The shadow's queue may still be finishing the snapshot: the hold must have begun before keep waits behind it.
+    await holding;
+    expect(await keep(bot, cwd, "turn-1", hash!, Date.now, 50)).toBe(false);
+    free();
+    await held;
+  });
+
+  it("keeps only a whole list of short, nameable paths from a turn that had its folder to itself", () => {
+    const files = (paths: string[]) => ({ changed: paths, added: [], deleted: [] });
+    expect(keepable(files(["a.txt"]), false)).toBe(true);
+    expect(keepable(files(["a.txt"]), true)).toBe(false);
+    expect(keepable(files([]), false)).toBe(false);
+    expect(keepable(files(["a\nb.txt"]), false)).toBe(false);
+    expect(keepable(files(["a.txt\r"]), false)).toBe(false);
+    expect(keepable(files(["x".repeat(513)]), false)).toBe(false);
+    expect(keepable(files(Array.from({ length: 21 }, (_, index) => `${index}.txt`)), false)).toBe(false);
+  });
+
+  it("refuses what it cannot keep: no shadow yet, a bad hash, a protected folder", async () => {
+    const { bot, cwd } = workspace();
+    expect(await keep(bot, cwd, "turn-1", "0".repeat(40))).toBe(false);
+    expect(await putBack(bot, "turn-1", "undo", ["a.txt"])).toEqual({ ok: false, reason: "gone" });
+    await snapshot(bot, cwd, "turn");
+    expect(await keep(bot, cwd, "turn-1", "not-a-hash")).toBe(false);
+    expect(await keep(bot, homedir(), "turn-1", "0".repeat(40))).toBe(false);
+    expect(await isKept(bot, "turn-1")).toBe(false);
+  });
+
+  it("ignores a shadow whose recorded folder is not the folder it belongs to", async () => {
+    const { bot, cwd } = workspace();
+    const other = workspace().cwd;
+    writeFileSync(join(cwd, "a.txt"), "one");
+    const hash = await snapshot(bot, cwd, "turn");
+    expect(await keep(bot, cwd, "turn-1", hash!)).toBe(true);
+    writeFileSync(join(shadowOf(bot, cwd), "folder"), realpathSync(other));
+    expect(await isKept(bot, "turn-1")).toBe(false);
+    expect(await putBack(bot, "turn-1", "undo", ["a.txt"])).toEqual({ ok: false, reason: "gone" });
+  });
 });

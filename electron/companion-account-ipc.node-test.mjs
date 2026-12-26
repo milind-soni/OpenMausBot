@@ -144,7 +144,7 @@ test("starting the phone link checks a stored address first and waits on it only
   const starts = [];
   const routesOn = new Set();
   const context = vm.createContext({
-    managedRemoteAccessRefusal: () => null,
+    managedRemoteAccessRefusal: () => null, companionRecovery: { cancel: () => {} },
     companionDesiredThisLaunch: false,
     companionLaunchGeneration: 0,
     startCompanion: async () => ({ enabled: true }),
@@ -152,6 +152,7 @@ test("starting the phone link checks a stored address first and waits on it only
     rememberCompanionRoute: async (route, on) => { if (on) routesOn.add(route); },
     phoneLinkRoutes: { touched: () => {} },
     companionRouteOn: (route) => routesOn.has(route),
+    companionSettings: () => ({ routes: { wifi: { on: routesOn.has("wifi") }, relay: { on: routesOn.has("relay") } } }),
     managedCompanionTunnelAccess: () => ({ endpoint: "https://c-fixture.example.test", token: "fixture" }),
     secureCredentials: {},
     companionAccountService: { checkStoredAddress: async () => null },

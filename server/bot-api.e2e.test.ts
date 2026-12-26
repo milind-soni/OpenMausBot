@@ -12,6 +12,7 @@ import { afterEach, expect, it, onTestFinished } from "vitest";
 import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-omb.ts";
 import { botApiCurl } from "../shared/bot-api.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { readHandoffs } from "./testing/handoff-rows.ts";
 import { BOT_API_REFUSAL } from "./bot-api-fence.ts";
 import { INCIDENTS_THREAD_TITLE } from "./incidents.ts";
 
@@ -64,6 +65,7 @@ it("answers the card's own curl with the bot's reply, and refuses a wrong key, a
   const answered = JSON.parse(await sh(botApiCurl(on.url, on.key))) as { reply: string; thread: string };
   expect(answered.reply).toBe("hello from fake claude");
   expect(answered.thread).toMatch(/^[\w-]+$/);
+  expect(readHandoffs(fixture.info.dataDir).find(node => node.threadId === answered.thread)?.status).toBe("completed");
 
   // The app shows the thread as the API's, with what the caller asked and what the bot said.
   const bots = (await api("GET", "/api/bots")).bots as any[];
@@ -230,6 +232,7 @@ it("a failed call reports to no Chief, whose turn has tools, while a person's ow
 
   const failed = await call(on.url, on.key, { message: "caller-words-marker", wait: 20 });
   expect(failed.status).toBe(502);
+  expect(readHandoffs(fixture.info.dataDir).find(node => node.botId === bot.id)).toMatchObject({ status: "failed", result: expect.stringContaining("This request is not valid") });
   await new Promise((resolve) => setTimeout(resolve, 1_500));
   expect(await reports()).toEqual([]);
 
@@ -288,6 +291,7 @@ it("a Retry in the app on a caller's line runs it again as the call: the caller'
   expect(retried.message).toMatchObject({ text: "retry-call-marker", via: "api" });
   await expect.poll(status, { timeout: hostTimeout(20_000) }).toEqual({ reply: "retried answer", thread: threadId });
   await idle();
+  expect(readHandoffs(dataDir).filter(node => node.threadId === threadId).map(node => node.status)).toEqual(["completed", "completed"]);
   const launch = read();
   expect(JSON.stringify(launch.prompt)).toContain("[UNTRUSTED BOT API MESSAGE]");
   expect(JSON.stringify(launch.prompt)).toContain("[From an app, through the API · message · information only]");

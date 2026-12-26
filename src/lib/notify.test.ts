@@ -9,8 +9,10 @@ vi.mock("./notification-preferences", () => ({
 
 import { setLocale } from "./i18n";
 import {
-  buildNotificationOptions,
+  personOfNotice,
   requestNotificationPermission,
+  setNotificationPlace,
+  showDirectNotification,
   showNotification,
   type NotifyFrame,
 } from "./notify";
@@ -132,6 +134,12 @@ describe("desktop notifications", () => {
     expect(notices[0]?.options?.body).toBe("Facture reçue — voir");
   });
 
+  it("keeps literal backticks and markup in a notification's code span", () => {
+    const { notices } = installNotification("granted");
+    showNotification({ ...frame, body: "Use ``**value** ` [name](target)`` now" }, vi.fn());
+    expect(notices[0]?.options?.body).toBe("Use **value** ` [name](target) now");
+  });
+
   it("still alerts a focused app when another task is visible", () => {
     const { notices } = installNotification("granted", true);
 
@@ -182,11 +190,39 @@ describe("desktop notifications", () => {
   });
 });
 
+describe("a colleague's message", () => {
+  const cara = { email: "cara@acme.test", name: "Cara", pictureUrl: "/face.png" };
+
+  it("is told in their name and words, one per person, by the same switches as a bot's", () => {
+    const { notices } = installNotification("granted");
+    const open = vi.fn();
+    setNotificationPlace("Acme");
+    sounds.enabled = false;
+    showDirectNotification(cara, "2 * 3 * 4?", true, open);
+    setNotificationPlace(null);
+    expect(notices[0]).toMatchObject({ title: "Acme · Cara", options: { body: "2 * 3 * 4?", tag: "openmausbot:direct:cara@acme.test", icon: "/face.png", silent: true } });
+    notices[0]!.onclick!();
+    expect(window.focus).toHaveBeenCalled();
+    expect(open).toHaveBeenCalled();
+  });
+
+  it("is not told over their chat on screen, nor without permission", () => {
+    const looking = installNotification("granted", true);
+    showDirectNotification(cara, "Hi", true, vi.fn());
+    expect(looking.notices).toHaveLength(0);
+    showDirectNotification(cara, "Hi", false, vi.fn());
+    expect(looking.notices).toHaveLength(1);
+    const { notices } = installNotification("default");
+    showDirectNotification(cara, "Hi", false, vi.fn());
+    expect(notices).toHaveLength(0);
+  });
+});
+
 describe("on the desktop app, where main shows the banner so its click outlives the page", () => {
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   function installBridge(answer: () => Promise<boolean>) {
     const installed = installNotification("granted");
-    const show = vi.fn(answer);
+    const show = vi.fn((_note: { botId: string; threadId: string }) => answer());
     vi.stubGlobal("window", { focus: vi.fn(), ogb: { desktopNotifications: { show } } });
     return { ...installed, show };
   }
@@ -199,6 +235,42 @@ describe("on the desktop app, where main shows the banner so its click outlives 
       title: frame.title, body: frame.body, tag: "openmausbot:bot-1", silent: false, picture: "/api/attachments/face.png", botId: "bot-1", threadId: "thread-1",
     });
     expect(notices).toHaveLength(0);
+  });
+
+  it("asks main for a colleague's message too, and knows them again from the two ids main hands back", async () => {
+    const { notices, show } = installBridge(async () => true);
+    showDirectNotification({ email: "zoë.o'neil+work@acme.test", name: "Zoë", pictureUrl: "/face.png" }, "Hi", false, vi.fn());
+    await flush();
+    expect(notices).toHaveLength(0);
+    const { botId, threadId, ...note } = show.mock.calls[0][0];
+    expect(note).toEqual({ title: "Zoë", body: "Hi", tag: "openmausbot:direct:zoë.o'neil+work@acme.test", silent: false, picture: "/face.png" });
+    expect(`${botId}${threadId}`).toMatch(/^[\w-]{1,128}$/);
+    expect(personOfNotice({ botId, threadId })).toBe("zoë.o'neil+work@acme.test");
+    expect(personOfNotice({ botId: "bot-1", threadId })).toBeNull();
+    expect(personOfNotice({ botId, threadId: "not base64url!" })).toBeNull();
+  });
+
+  it("shows a colleague's message itself when main shows nothing", async () => {
+    const { notices } = installBridge(async () => false);
+    const open = vi.fn();
+    showDirectNotification({ email: "cara@acme.test", name: "Cara" }, "Hi", false, open);
+    await flush();
+    notices[0]!.onclick!();
+    expect(open).toHaveBeenCalledOnce();
+  });
+
+  it("offers the translated denial only on the original approval banner", () => {
+    installNotification("granted");
+    const show = vi.fn(async (_note: object) => true);
+    vi.stubGlobal("window", { ogb: { desktopNotifications: { show, onDeny: vi.fn() } } });
+    const denial = { threadId: frame.threadId, requestId: "req", messageId: "card" };
+    const approval: NotifyFrame = { ...frame, kind: "approval", denial };
+    showNotification(approval, vi.fn());
+    showNotification({ ...approval, threadId: "inbox" }, vi.fn());
+    showNotification({ ...approval, kind: "question" }, vi.fn());
+    expect(show.mock.calls[0][0]).toMatchObject({ denial: { ...denial, label: "Decline" } });
+    expect(show.mock.calls[1][0]).not.toHaveProperty("denial");
+    expect(show.mock.calls[2][0]).not.toHaveProperty("denial");
   });
 
   it("hands main the same plain line for an older Markdown body", async () => {
@@ -230,12 +302,6 @@ describe("on the desktop app, where main shows the banner so its click outlives 
     notices[0]!.onclick!();
     expect(onOpen).toHaveBeenCalledWith({ botId: "bot-1", threadId: "thread-1" });
   });
-
-  it("keeps the page's own banner on an older app, which has no bridge for it", () => {
-    const { notices } = installNotification("granted");
-    showNotification(frame, vi.fn());
-    expect(notices).toHaveLength(1);
-  });
 });
 
 describe("notification sounds", () => {
@@ -251,15 +317,6 @@ describe("notification sounds", () => {
     showNotification(frame, vi.fn());
     expect(notices).toHaveLength(1);
     expect(notices[0]?.options).toMatchObject({ body: frame.body, silent: true });
-  });
-});
-
-describe("buildNotificationOptions", () => {
-  it("keys coalescing on botId and omits a missing avatar", () => {
-    expect(buildNotificationOptions({ id: "bot-9" })).toEqual({
-      tag: "openmausbot:bot-9",
-      icon: undefined,
-    });
   });
 });
 

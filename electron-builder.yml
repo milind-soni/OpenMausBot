@@ -26,6 +26,8 @@ directories:
 # Linux CUA trust boundary requires root-owned package ancestors to be 0755.
 afterPack: ./scripts/after-pack.mjs
 artifactBuildCompleted: ./scripts/appimage-update.mjs
+# The Mac's desktop widget goes in after signing; the script says why.
+afterSign: ./scripts/after-sign-widgets.mjs
 
 # The app is three self-contained pieces, none needing node_modules at
 # runtime: the Electron main/preload (plain .mjs/.cjs), the built UI
@@ -39,6 +41,7 @@ files:
   - "!electron/resources/speech-helper.swift"
   - "!electron/resources/speech-helper-Info.plist"
   - "!electron/resources/OpenMausBot Speech.app/**"
+  - "!electron/resources/OpenMausBot Pointer.app/**"
   # The Teach a skill recorder is gone, but a machine that once ran
   # `pnpm build:recorder` may still hold its helper build; never ship it.
   - "!electron/resources/recorder-helper"
@@ -69,6 +72,8 @@ extraResources:
     to: licenses/hpke-core-LICENSE.txt
   - from: third_party/hpke-js/common-LICENSE.txt
     to: licenses/hpke-common-LICENSE.txt
+  - from: third_party/jpeg-js/LICENSE.txt
+    to: licenses/jpeg-js-LICENSE.txt
   # The model provider catalog: models.dev data and OpenCode's refresh logic.
   - from: third_party/models-dev/LICENSE
     to: licenses/models-dev-LICENSE.txt
@@ -118,6 +123,9 @@ mac:
   extraResources:
     - from: electron/resources/OpenMausBot Speech.app
       to: OpenMausBot Speech.app
+    # the Point and ask helper: started directly by the app, so it shares the app's Accessibility grant
+    - from: electron/resources/OpenMausBot Pointer.app
+      to: OpenMausBot Pointer.app
     # CUA must live outside ASAR. prepare-cua stages the signed executable and
     # a self-contained JS/native SDK bundle selected for macOS arm64.
     # ${arch} resolves per built arch — each bundle carries its own natives
@@ -137,6 +145,7 @@ mac:
     - from: dist-native/duckdb/darwin-${arch}/node_modules
       to: duckdb/node_modules
   extendInfo:
+    NSLocationWhenInUseUsageDescription: OpenMausBot shares this Mac’s location with the bot you approve for one request.
     NSMicrophoneUsageDescription: OpenMausBot uses the microphone for voice dictation into the composer.
     NSSpeechRecognitionUsageDescription: OpenMausBot transcribes your voice on-device to type messages for you.
     NSAccessibilityUsageDescription: OpenMausBot uses Accessibility when you let a bot control this Mac.
@@ -202,6 +211,7 @@ win:
   # and new in publisherName) or you strand already-installed users.
 
 nsis:
+  include: build/installer.nsh
   oneClick: true
   perMachine: false
   shortcutName: OpenMausBot
@@ -212,6 +222,9 @@ nsis:
 
 linux:
   target:
+    # CI's x64 job stages natives for the host arch only (prepare-cloudflared.mjs), so the
+    # target list must stay single-arch; arm64 packages come from `electron-builder --linux
+    # --arm64` on an arm64 host, whose CLI arch overrides this list.
     - target: AppImage
       arch: x64
     - target: deb
@@ -231,13 +244,13 @@ linux:
   # The reviewed x64 CLI runtime is staged before packaging and remains
   # outside ASAR so executable modes and adjacent sidecars are preserved.
   extraResources:
-    - from: dist-native/cua-linux-x64
-      to: cua-linux-x64
-    - from: dist-native/cloudflared/linux-x64/cloudflared
+    - from: dist-native/cua-linux-${arch}
+      to: cua-linux-${arch}
+    - from: dist-native/cloudflared/linux-${arch}/cloudflared
       to: cloudflared/cloudflared
-    - from: dist-native/browser/linux-x64
+    - from: dist-native/browser/linux-${arch}
       to: browser-engine
-    - from: dist-native/duckdb/linux-x64/node_modules
+    - from: dist-native/duckdb/linux-${arch}/node_modules
       to: duckdb/node_modules
     - from: build/linux-openmausbot-browser.apparmor
       to: openmausbot-browser.apparmor

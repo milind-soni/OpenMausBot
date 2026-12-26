@@ -9,6 +9,7 @@ import { peerKey } from "./bot-link/protocol.ts";
 import { arrivalMark, botMoveRefusal, COMPUTER_TEAM_PREFIX, createBotMoves, MY_CLOUD_TEAM, NOT_ONE_OWNER, personalTeam, serverTeam, SERVER_TEAM_PREFIX } from "./bot-moves.ts";
 import { arrivalsFile } from "./move-back.ts";
 import type { BotRecord } from "./store.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -122,7 +123,7 @@ describe("a server of the person's own as a place a bot moves to and from", () =
     expect(live(garage)).toBe(true);
   });
 
-  it("takes part in a move only while nobody else can sign in, read at every ask; My Cloud takes a computer's bot as before and no server's yet", () => {
+  it("takes part in a move only while nobody else can sign in, read at every ask; My Cloud takes a computer's bot as before, and a server's only while it is the person's alone", () => {
     for (const kind of ["computer", "server"] as const) {
       const here = place(kind, { takesMove: false });
       expect([here.moves.refusal(), here.moves.arrivalRefusal(TEAMS.cloud.id), here.moves.arrivalRefusal(kind === "server" ? TEAMS.computer.id : TEAMS.server.id)]).toEqual([NOT_ONE_OWNER, NOT_ONE_OWNER, NOT_ONE_OWNER]);
@@ -130,7 +131,9 @@ describe("a server of the person's own as a place a bot moves to and from", () =
       expect([here.moves.refusal(), here.moves.arrivalRefusal(TEAMS.cloud.id)]).toEqual([null, null]);
     }
     const cloud = place("cloud", { takesMove: false });
-    expect([cloud.moves.arrivalRefusal(TEAMS.computer.id), cloud.moves.arrivalRefusal(TEAMS.server.id), cloud.moves.refusal()]).toEqual([null, "My Cloud does not take a bot from a server yet.", NOT_ONE_OWNER]);
+    expect([cloud.moves.arrivalRefusal(TEAMS.computer.id), cloud.moves.arrivalRefusal(TEAMS.server.id), cloud.moves.refusal()]).toEqual([null, NOT_ONE_OWNER, NOT_ONE_OWNER]);
+    cloud.open.takesMove = true;
+    expect([cloud.moves.arrivalRefusal(TEAMS.computer.id), cloud.moves.arrivalRefusal(TEAMS.server.id), cloud.moves.refusal()]).toEqual([null, null, null]);
     const bare = createBotMoves({ store: { bot: () => null, patchBot: () => null }, routines: () => null, webhooks: () => null, appEvents: () => null, waits: () => null, busy: () => false });
     expect(bare.refusal(), "a place that was never told it is one person's takes none").toBe(NOT_ONE_OWNER);
   });
@@ -276,4 +279,4 @@ it("the invariant, three places: one live copy at every point of any sequence of
     expect(KINDS.filter((kind) => live(places[kind])), said()).toEqual([going]);
     for (const kind of KINDS) if (kind !== going && scoutOf(places[kind])) expect(scoutOf(places[kind]), `${said()}: ${kind}`).toMatchObject({ hidden: true, movedTo: { state: "moved", team: TEAMS[going] } });
   }
-});
+}, hostTimeout(60_000));

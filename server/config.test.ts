@@ -6,13 +6,14 @@ import { pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { botThreadLimitText, defaultBotThreads, maxConcurrentBotThreads, maxConcurrentChildThreads } from "./bot-thread-limits.ts";
-import type { JsonValue } from "./schema.ts";
+import type { JsonObject, JsonValue } from "./schema.ts";
 import { imageSlots } from "./image-generation.ts";
 
 import { cacheUntilConfigChanges,
   changedInstanceIds,
   customMcpServers,
   engineLaunches,
+  CONFIG_PATCH_FIELDS,
   DATA_DIR,
   ensureDirs,
   instanceConfigs,
@@ -62,11 +63,19 @@ describe("configuration boundaries", () => {
     expect(parseConfigPatch({ features: { promotions: true } }).features).toEqual({ promotions: true });
     expect(() => parseConfigPatch({ features: { promotions: "off" } })).toThrow();
   });
+  it("keeps a team's choice of layout", () => {
+    expect(parseStoredConfig({ features: { teamLayout: false } }).features).toEqual({ teamLayout: false });
+    expect(parseConfigPatch({ features: { teamLayout: true } }).features).toEqual({ teamLayout: true });
+    expect(() => parseConfigPatch({ features: { teamLayout: "simple" } })).toThrow();
+  });
   it("loads and takes a retired features.teamBoard without keeping it: the Team Board has no switch", () => {
     expect(parseStoredConfig({ features: { teamBoard: true, threadTabs: true } }).features).toEqual({ threadTabs: true });
-    expect(parseStoredConfig({ features: { allPlaces: true } }).features).toEqual({ allPlaces: true });
-    expect(parseStoredConfig({ features: { placesWorkTogether: true } }).features).toEqual({ placesWorkTogether: true });
     expect(parseConfigPatch({ features: { teamBoard: false } }).features).toEqual({});
+  });
+  it("loads and takes the places keys without keeping them: a person's places always work together", () => {
+    const stale = { allPlaces: true, placesWorkTogether: false, moveBetweenPlaces: true };
+    expect(parseStoredConfig({ features: { ...stale, threadTabs: true } }).features).toEqual({ threadTabs: true });
+    expect(parseConfigPatch({ features: stale }).features).toEqual({});
   });
 
   it("requires an explicit backup to opt into automatic recovery without reloading engines", () => {
@@ -172,6 +181,14 @@ describe("configuration boundaries", () => {
     expect(() => parseConfigPatch({ tts: { playbackRate: 1.1 } })).toThrow("playbackRate");
   });
 
+  it("accepts only a call pause between half a second and five seconds", () => {
+    for (const callPauseMs of [500, 1_700, 5_000]) {
+      expect(parseConfigPatch({ tts: { callPauseMs } }).tts).toEqual({ callPauseMs });
+      expect(parseStoredConfig({ tts: { callPauseMs } }).tts).toEqual({ callPauseMs });
+    }
+    for (const callPauseMs of [499, 5_001, 1_700.5]) expect(() => parseConfigPatch({ tts: { callPauseMs } })).toThrow("callPauseMs");
+  });
+
   it("validates optional Fish Audio synthesis settings", () => {
     const tts = { fishSynthesis: { temperature: 0, topP: 1, speed: 0.5, mp3Bitrate: 128 } };
     expect(parseConfigPatch({ tts }).tts).toEqual(tts);
@@ -205,6 +222,12 @@ describe("configuration boundaries", () => {
     expect(maxConcurrentChildThreads({ threads: { maxConcurrentPerBot: 2 } }, desktop(64)), "only a plan's limit lets children through").toBe(2);
     expect(botThreadLimitText({}, starter)).toContain("Starter runs one thread at a time per bot");
     expect(botThreadLimitText({ threads: { maxConcurrentPerBot: 5 } }, desktop(16))).toBe("this bot has reached its limit of 5 parallel threads — wait for one to finish");
+    expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 2 } }, desktop(64), { maxThreads: 5 }), "a bot's own number beats the saved one").toBe(5);
+    expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 8 } }, desktop(64), { maxThreads: 1 })).toBe(1);
+    expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 2 } }, desktop(64), {}), "a bot without one follows Settings").toBe(2);
+    expect(maxConcurrentBotThreads({}, starter, { maxThreads: 8 }), "a plan's limit beats a bot's own number").toBe(1);
+    expect(maxConcurrentChildThreads({ threads: { maxConcurrentPerBot: 8 } }, desktop(64), { maxThreads: 2 })).toBe(2);
+    expect(botThreadLimitText({ threads: { maxConcurrentPerBot: 8 } }, desktop(16), { maxThreads: 4 })).toContain("limit of 4 parallel threads");
     expect(parseStoredConfig({ threads: { maxConcurrentPerBot: 16 } })).toEqual({ threads: { maxConcurrentPerBot: 16 } });
     expect(maxConcurrentBotThreads(parseConfigPatch({ threads: { maxConcurrentPerBot: 1 } }))).toBe(1);
     for (const value of [0, -1, 17, 1.5, "10", null]) {
@@ -264,6 +287,9 @@ describe("configuration boundaries", () => {
     expect(parseStoredConfig({ customDomain: "https://bots.example.com" })).toEqual({ customDomain: "https://bots.example.com" });
     expect(parseConfigPatch({ customDomain: "https://unverified.example.com", language: "en" })).toEqual({ language: "en" });
     expect(parseStoredConfig({ customDomain: "" })).toEqual({ customDomain: "" });
+  });
+  it("keeps SDK customers' caps out of generic config patches", () => {
+    expect(parseConfigPatch({ customerCaps: { north: { monthlyUsd: 1 } }, language: "en" })).toEqual({ language: "en" });
   });
   it("keeps supported stored settings and drops unrelated top-level data", () => {
     expect(
@@ -849,6 +875,19 @@ describe("a config.json saved with a byte order mark", () => {
     }
   });
 
+  it("removes a post-turn hook when a patch sends null", () => {
+    const path = join(DATA_DIR, "config.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(path, JSON.stringify({ postTurnHook: { url: "https://hooks.example.test/usage" } }, null, 2));
+    try {
+      expect(parseConfigPatch({ postTurnHook: null })).toEqual({ postTurnHook: null });
+      saveConfig(parseConfigPatch({ postTurnHook: null }));
+      expect(JSON.parse(readFileSync(path, "utf8"))).not.toHaveProperty("postTurnHook");
+    } finally {
+      rmSync(path, { force: true });
+    }
+  });
+
   it("keeps the browser's allow-list when the owner flips its local-sites switch", () => {
     const path = join(DATA_DIR, "config.json");
     mkdirSync(DATA_DIR, { recursive: true });
@@ -971,6 +1010,114 @@ describe("saving the newer sections", () => {
       });
       expect(disk.billing.prices.default).toBeUndefined();
     } finally {
+      rmSync(path, { force: true });
+    }
+  });
+
+  it("reads the sell prices' currency in any case, and never takes an unreadable one for US dollars", () => {
+    const prices = { default: { inputPerMillion: 540, outputPerMillion: 1_620 } };
+    const stored = (billing: JsonObject) => parseStoredConfig({ billing: { ...billing, prices } }).billing;
+    expect(stored({})).toEqual({ prices });
+    for (const [written, currency] of [["inr", "INR"], [" Usd ", "USD"], ["", "XXX"], [null, "XXX"], ["rupees", "XXX"], [91, "XXX"]] as const) {
+      expect(stored({ currency: written }), JSON.stringify(written)).toEqual({ currency, prices });
+    }
+    expect(parseConfigPatch({ billing: { currency: "inr", prices } })).toEqual({ billing: { currency: "INR", prices } });
+    for (const currency of ["", null, "rupees"]) expect(() => parseConfigPatch({ billing: { currency, prices } }), JSON.stringify(currency)).toThrow("billing.currency");
+  });
+
+  it("persists the swarm parallelism so a reload reads it back", () => {
+    const path = join(DATA_DIR, "config.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(path, JSON.stringify({ language: "en" }));
+    try {
+      saveConfig({ burst: { maxParallel: 5 } });
+      const disk = JSON.parse(readFileSync(path, "utf8"));
+      expect(disk).toEqual({ language: "en", burst: { maxParallel: 5 } });
+      expect(loadConfig().burst).toEqual({ maxParallel: 5 });
+      saveConfig({ burst: { maxParallel: 7 } });
+      expect(loadConfig().burst).toEqual({ maxParallel: 7 });
+      expect(JSON.parse(readFileSync(path, "utf8")).language).toBe("en");
+    } finally {
+      rmSync(path, { force: true });
+    }
+  });
+
+  it("persists every patchable section so a reload reads it back, whatever else the file holds", () => {
+    // One sample per field a config patch may carry, keyed by the patch schema itself: a new section
+    // has no sample here until someone adds one, and a section the save path forgets to write (burst
+    // was one) fails below instead of silently dropping what a person saved.
+    const samples: Record<keyof typeof CONFIG_PATCH_FIELDS, unknown> = {
+      signIn: { admins: ["admin@example.com"] },
+      defaultModelSelection: { instanceId: "codex", model: "fixture-model" },
+      automaticRecovery: { enabled: false },
+      postTurnHook: { url: "https://hooks.example.test/usage" },
+      cacheKeepWarm: { enabled: true, windowMinutes: 30 },
+      newBotDefaults: { profile: { name: "Fixture Bot" } },
+      newBots: { effort: "high" },
+      mistral: { key: "mistral-fixture" }, minimax: { key: "minimax-fixture" },
+      cerebras: { key: "cerebras-fixture" }, treg: { key: "treg-fixture" },
+      postiz: { key: "postiz-fixture" }, hindsight: { key: "hindsight-fixture" }, groq: { key: "groq-fixture" },
+      greenference: { key: "greenference-fixture" }, modelgo: { key: "modelgo-fixture" },
+      meta: { key: "meta-fixture" }, deepseek: { key: "deepseek-fixture" },
+      xai: { key: "xai-fixture" }, anthropic: { key: "anthropic-fixture" },
+      openai: { key: "openai-fixture" }, openrouter: { key: "openrouter-fixture" },
+      budgets: { monthlyUsd: 25 },
+      usageCaps: { server: { dailyUsd: 5 } },
+      billing: { currency: "EUR" },
+      openaiCompat: { key: "compat-fixture" },
+      composio: { apiKey: "composio-fixture" },
+      box: { token: "box-fixture" },
+      vps: { sshAlias: "fixture-vps" },
+      vpsServers: [{ name: "Fixture VPS", sshAlias: "fixture-vps" }],
+      opencodeGo: { apiKey: "opencode-fixture" },
+      tts: { key: "tts-fixture" },
+      decider: { key: "decider-fixture" },
+      live: { key: "live-fixture" },
+      imageGen: { key: "image-fixture" },
+      videoGen: { maxPerTurn: 2 },
+      everyBotRules: "Be kind.",
+      profile: { name: "Fixture Person" },
+      language: "fr",
+      computerName: "fixture-box",
+      rooms: { turnTimeoutMinutes: 7 },
+      mcp: { callTimeoutMinutes: 12 },
+      context: { compactAt: 123456 },
+      memory: { tidyHour: 3 },
+      threads: { maxConcurrentPerBot: 3 },
+      burst: { maxParallel: 5 },
+      threadTitles: { followUp: true },
+      decisions: { retentionDays: 90 },
+      loopGuard: { enabled: true },
+      safetyFloor: { enabled: true },
+      privacy: { usageData: false },
+      teammateSkills: "review",
+      maxTurnToolCalls: 42,
+      attachmentsMaxBytes: 1073741824,
+      vpsIdle: { timeoutMinutes: 30 },
+      localVm: { maxInstances: 2 },
+      features: { showToolCalls: true },
+      onboarding: { version: 3 },
+      browserEngine: { attachCdpUrl: "http://127.0.0.1:9222" },
+      browserProfiles: [{ id: "fixture", name: "Fixture" }],
+    };
+    const path = join(DATA_DIR, "config.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    // Env wins over the file for credentials and a few settings, so clear the ambient ones while
+    // checking what the file alone reloads to, and put them back after.
+    const ambient = Object.entries(process.env).filter(([name]) =>
+      name.startsWith("OMB_") || name.startsWith("OPENAI_COMPAT_") || name.endsWith("_API_KEY") || name === "BOX_TOKEN");
+    for (const [name] of ambient) delete process.env[name];
+    try {
+      for (const key of Object.keys(CONFIG_PATCH_FIELDS) as Array<keyof typeof CONFIG_PATCH_FIELDS>) {
+        expect(samples[key], key).toBeDefined();
+        const seed = key === "language" ? { computerName: "seed-box" } : { language: "en" };
+        writeFileSync(path, JSON.stringify(seed));
+        saveConfig({ [key]: samples[key] } as Parameters<typeof saveConfig>[0]);
+        expect(JSON.parse(readFileSync(path, "utf8")), key).toMatchObject({ ...seed, [key]: samples[key] });
+        expect(loadConfig(), key).toMatchObject({ ...seed, [key]: samples[key] });
+      }
+    } finally {
+      for (const [name, value] of ambient) process.env[name] = value;
       rmSync(path, { force: true });
     }
   });
@@ -1857,6 +2004,16 @@ describe("credential env preference", () => {
     expect(loadConfig()).toMatchObject({ customDomain: "", language: "en", profile: { name: "Workspace owner" } });
   });
 
+  it("saves SDK customers' caps whole, and neither they nor the app's own caps replace the other", () => {
+    const north = { monthlyUsd: 50 }, south = { dailyTokens: 10 };
+    saveConfig({ customerCaps: { north, south }, usageCaps: { server: { dailyUsd: 5 } } });
+    saveConfig({ usageCaps: { stops: "everything" } });
+    expect(loadConfig()).toMatchObject({ customerCaps: { north, south }, usageCaps: { stops: "everything" } });
+    saveConfig({ customerCaps: { north } });
+    expect(loadConfig().customerCaps).toEqual({ north });
+    expect(loadConfig().usageCaps).toEqual({ stops: "everything" });
+  });
+
   it("saves, trims and clears the computer name a paired phone shows", () => {
     expect(parseConfigPatch({ computerName: "  AdamPC  " })).toEqual({ computerName: "AdamPC" });
     expect(() => parseConfigPatch({ computerName: "x".repeat(64) })).toThrow();
@@ -1938,6 +2095,20 @@ describe("credential env preference", () => {
     expect(loadConfig().defaultModelSelection).toEqual(replacement);
     expect(loadConfig().profile).toEqual({ name: "Ada", email: "ada@example.com" });
     expect(loadConfig().instances).toEqual(existing.instances);
+  });
+
+  it("keeps persistent on the global model across template edits until a different effort is chosen", () => {
+    const modelSelection = { instanceId: "codex", model: "astra" };
+    const defaults = { profile: { modelSelection }, memory: {}, skills: [], routines: [] };
+    saveConfig({ newBotDefaults: defaults });
+    const persistent = { ...modelSelection, effort: "persistent" as const };
+    saveConfig({ defaultModelSelection: persistent });
+    expect(loadConfig().newBotDefaults).toEqual(defaults);
+    saveConfig({ newBotDefaults: { ...defaults, profile: { modelSelection, name: "Scout" } } });
+    expect(loadConfig().defaultModelSelection).toEqual(persistent);
+    const high = { ...modelSelection, effort: "high" as const };
+    saveConfig({ newBotDefaults: { ...defaults, profile: { modelSelection: high } } });
+    expect(loadConfig().defaultModelSelection).toEqual(high);
   });
 
   it("rejects oversized default model changes before writing the template", () => {
@@ -2274,10 +2445,6 @@ describe("customMcpServers", () => {
     expect(customMcpServers(all, ["off"])).toEqual({});
   });
 
-  it("skips disabled entries silently", () => {
-    expect(customMcpServers(cfg({ off: { command: "x", enabled: false } }))).toEqual({});
-  });
-
   it("skips reserved names — a custom entry can never shadow a built-in", () => {
     const out = customMcpServers(
       cfg({
@@ -2478,6 +2645,11 @@ describe("loadConfig with an unusable config.json", () => {
     const message = String(warn.mock.calls[0]?.[0]);
     expect(message).toContain("threads (unknown key)");
     expect(message).not.toContain("extra");
+  });
+
+  it("drops one SDK customer's bad cap, and keeps every other", () => {
+    writeFileSync(path, JSON.stringify({ customerCaps: { north: { monthlyUsd: "lots", dailyTokens: 5 }, "two words": { dailyUsd: 1 }, south: { dailyUsd: 2 } } }));
+    expect(loadConfig().customerCaps).toEqual({ north: { dailyTokens: 5 }, south: { dailyUsd: 2 } });
   });
 
   it("drops a browser profile with a bad endpoint, and keeps the others", () => {

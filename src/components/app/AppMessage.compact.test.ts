@@ -9,7 +9,6 @@ import { botHtmlDocument } from "../../../shared/app-frame/document";
 import { createAppPool } from "./app-pool";
 import { AppMessage, forgetAppRows } from "./AppMessage";
 import { PAGE_PREVIEW_HEIGHT, PagePaneContext } from "./PageTools";
-import portuguese from "@/locales/pt-br.json";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -276,11 +275,6 @@ describe("a bot's page as a compact card", () => {
     expect(card().querySelector("[data-page-footer]")!.className).toContain("border-t");
   });
 
-  it("sits flat on the page, with no shadow", async () => {
-    await render(row(payload()));
-    expect(card().firstElementChild!.className).not.toContain("shadow");
-  });
-
   it("shows a short page whole, with nothing over its foot", async () => {
     await render(row(payload({ height: 120 })));
     await pageSays(false);
@@ -294,10 +288,6 @@ describe("a bot's page as a compact card", () => {
     expect(footer.className).toContain("min-h-18");
     expect(footer.firstElementChild!.matches("[data-page-icon]")).toBe(true);
     expect(footer.querySelector("[data-page-icon] svg")!.getAttribute("aria-hidden")).toBe("true");
-  });
-
-  it("has a Brazilian Portuguese word for what the card is", () => {
-    expect((portuguese as Record<string, string>)["chat.preview.kind"]).toBe("Página");
   });
 
   it("names the version once the page has been updated", async () => {

@@ -78,7 +78,7 @@ async function streamOf(token: string): Promise<string> {
 }
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-holes", name: "Acme" } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-holes", name: "Acme", alone: true } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
   admin = (await team.pair(ADMIN)).token!;
@@ -114,7 +114,7 @@ afterAll(async () => {
 
 it("usage tells an Admin and the Owner how much Rui used, never on what", async () => {
   for (const [who, token] of [["an Admin", admin], ["the Owner", owner]] as const) {
-    for (const groupBy of ["bot", "model", "user", "day", "engine", "routine", "department"]) {
+    for (const groupBy of ["bot", "model", "user", "day", "engine", "routine", "department", "customer"]) {
       const answer = await team.as(token, "GET", `/api/usage?groupBy=${groupBy}`);
       expect(answer.status).toBe(200);
       expect(leaksIn(JSON.stringify(answer.body)), `${who}: usage by ${groupBy}`).toEqual([]);
@@ -122,9 +122,9 @@ it("usage tells an Admin and the Owner how much Rui used, never on what", async 
     const csv = await text(token, "/api/usage.csv");
     expect(csv.status).toBe(200);
     expect(leaksIn(csv.text), `${who}: the export`).toEqual([]);
-    const ruiRows = csv.text.trim().split("\n").filter((line) => line.endsWith(`,${RUI.email}`));
+    const ruiRows = csv.text.trim().split("\n").filter((line) => line.endsWith(`,${RUI.email},`));
     expect(ruiRows, "each of his turns is still a row with his address").toHaveLength(3);
-    for (const row of ruiRows) expect(row.split(",").at(-3), "and names no conversation").toBe("");
+    for (const row of ruiRows) expect(row.split(",").at(-4), "and names no conversation").toBe("");
     expect(ruiRows.filter((row) => row.includes(",Private routine,")), "his routine's run says only that").toHaveLength(1);
 
     const byRoutine = await usage(token, "routine");
@@ -153,7 +153,7 @@ const SUFFIXES = ["", "/tasks", "/tasks/t1", "/tasks/t1/title", "/tasks/delete",
   "/access", "/access-request", "/reports-to", "/bot-api", "/bot-api/new-key", "/profile", "/model", "/always-allow", "/soul", "/soul/apply-file",
   "/soul/discard-file", "/system-prompt", "/skills", "/skills/abc", "/skills/abc/share", "/skills-library", "/skill-template", "/history", "/history/rollback",
   "/activity", "/overview", "/projects", "/projects/p1", "/projects/order", "/queue/q1", "/queue/q1/steer", "/read", "/respond", "/interrupt", "/compact",
-  "/active-branch", "/start-fresh", "/setup-request", "/helper-followup", "/tool-budget", "/threads/follow-model", "/mcp-servers", "/data", "/data/x", "/computer",
+  "/active-branch", "/turns/t1/put-back-files", "/start-fresh", "/setup-request", "/helper-followup", "/tool-budget", "/threads/follow-model", "/mcp-servers", "/data", "/data/x", "/computer",
   "/computer/exec", "/computer/control", "/computer/viewer-close", "/local-computer", "/local-computer/run", "/local-computer/join", "/local-computer/screenshot",
   "/browser/live", "/browser/action", "/browser/upload", "/browser/download/d1", "/browser/stream", "/browser/desktop", "/cards/c1", "/command-allowlist", "/command-allowlist/x",
   "/connector-cards/c1/status", "/connector-cards/c1/authorize", "/secret-cards/c1/provide", "/secret-cards/c1/save", "/sign-in-cards/c1/done", "/saved-steps/s1",

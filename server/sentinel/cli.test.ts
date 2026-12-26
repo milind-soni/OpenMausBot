@@ -6,11 +6,12 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { removeTempDir } from "../testing/cleanup.ts";
+import { cliEntry } from "../testing/server-bundle.ts";
 import { parseSentinelArgs, runSentinelCli } from "./cli.ts";
 import { runScan } from "./scan.ts";
 import { fixtureDataDir, turnCompleted, type FixtureDataDir } from "./testing.ts";
 
-const ENTRY = join(dirname(fileURLToPath(import.meta.url)), "..", "openmausbot.ts");
+const ENTRY = cliEntry();
 const PRIVATE = "Example Client Ltd";
 
 function sentinel(...args: string[]): { status: number | null; stdout: string; stderr: string } {

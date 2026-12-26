@@ -17,8 +17,6 @@ export interface AutomationDestinationDeps {
     opener(routineId: string, routine?: Routine): string;
     reportFromOthers(line: Message): boolean;
     opened(threadId: string, person: string): void;
-    /** This chat holds what an outside event's run reported. */
-    outside(threadId: string): void;
   } | null;
 }
 
@@ -59,11 +57,6 @@ export function createAutomationDestinations(deps: AutomationDestinationDeps) {
     canChooseEventThread(botId: string, threadId: string): boolean {
       return !cloud && isAvailable(botId, threadId);
     },
-    /** The chat of its own an outside event's run reports into on a Cloud: never the person's, and never a wait's, which reports to the chat that set it. */
-    eventChat(run: Pick<RoutineRun, "botId" | "routineName" | "resultsThreadId" | "eventSource">): string | undefined {
-      const task = cloud && run.eventSource !== "wait" && run.resultsThreadId ? store.taskByThread(run.botId, run.resultsThreadId) : undefined;
-      return task && legacyResultsThread(run.routineName, task) ? task.threadId : undefined;
-    },
     routine(routine: Routine, forceNew: boolean): { threadId: string; main?: true; previous?: true } | undefined {
       const bot = store.bot(routine.botId);
       const opener = cloud?.opener(routine.id, routine);
@@ -76,13 +69,15 @@ export function createAutomationDestinations(deps: AutomationDestinationDeps) {
       if (personal && !forceNew && !routine.resultsThreadId && bot && !bot.hidden) {
         const id = routine.lastReportedThreadId ?? lastPostedThread(deps.runs(), routine.id, bot.id);
         const task = id ? store.taskByThread(bot.id, id) : undefined;
-        if (available(task)) return { threadId: task.threadId, previous: true };
+        // A main thread someone set takes the reports, for as long as the bot's main thread is still that one.
+        const pinned = bot.mainThreadChoice && main === bot.mainThreadChoice ? main : undefined;
+        if (available(task) && !(pinned && pinned !== task.threadId)) return { threadId: task.threadId, previous: true };
       }
       if (mainAllowed) return { threadId: main, main: true };
       const threadId = cloud ? chatOfItsOwn(routine.botId, routine.name, opener!) : undefined;
       return threadId ? { threadId } : undefined;
     },
-    event({ webhookId, webhookName, botId, eventSource, waitSetBy }: { webhookId: string; webhookName: string; botId: string; eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person" }): string | undefined {
+    event({ webhookId, webhookName, botId }: { webhookId: string; webhookName: string; botId: string; eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person" }): string | undefined {
       const bot = store.bot(botId);
       if (!bot || bot.hidden) return undefined;
       const history = deps.runs().filter((run) => run.webhookId === webhookId && run.botId === botId);
@@ -90,10 +85,7 @@ export function createAutomationDestinations(deps: AutomationDestinationDeps) {
       const kept = earlier ? store.taskByThread(botId, earlier) : undefined;
       const lines = available(kept) ? store.messagesFor(kept.threadId) : undefined;
       const stillItsOwn = kept && lines && (cloud ? lines.length === 0 || lines.some(cloud.reportFromOthers) : legacyResultsThread(webhookName, kept) || lines.some((line) => line.automation?.routineId === webhookId));
-      const threadId = stillItsOwn ? kept.threadId : chatOfItsOwn(botId, webhookName, cloud?.owner);
-      // The follow-up of a wait a person's own turn set reports that person's work, not an outside event's.
-      if (threadId && !(eventSource === "wait" && waitSetBy)) cloud?.outside(threadId);
-      return threadId;
+      return stillItsOwn ? kept.threadId : chatOfItsOwn(botId, webhookName, cloud?.owner);
     },
   };
 }

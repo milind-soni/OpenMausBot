@@ -26,6 +26,8 @@ export interface CheckpointSeedsDeps<Bot extends SeedBot = SeedBot> {
   worksInFolders(bot: Bot): boolean;
   /** Why a folder is never snapshotted, or null. */
   refusal(cwd: string): string | null;
+  /** False for a folder on a drive macOS would ask about first: a turn asks, this never does (drive-access.ts). */
+  ready?(cwd: string): boolean;
   /** Reads the folder into the bot's shadow without taking a snapshot. */
   prime(botId: string, cwd: string, signal: AbortSignal): Promise<unknown>;
   onChange(listener: (change: SeedChange) => void): unknown;
@@ -70,7 +72,7 @@ export function createCheckpointSeeds<Bot extends SeedBot>(deps: CheckpointSeeds
   const key = (botId: string, folder: string) => `${botId}\0${folder}`;
 
   const qualifies = (folder: string): boolean => {
-    if (!isAbsolute(folder) || deps.refusal(folder) !== null) return false;
+    if (!isAbsolute(folder) || deps.ready?.(folder) === false || deps.refusal(folder) !== null) return false;
     try {
       const real = realpathSync(resolve(folder));
       if (deps.ownRoots.some((root) => inside(resolve(root), resolve(folder)) || inside(realpathSync(resolve(root)), real))) return false;

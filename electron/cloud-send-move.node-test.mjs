@@ -6,93 +6,8 @@ import { EMPTY, itemKey } from "./cloud-send-parts.mjs";
 import { createCloudSend, sendNotice } from "./cloud-send.mjs";
 import { manifestGaps, noGaps } from "./cloud-send-check.mjs";
 import { installCloudSend, openOwnerSession } from "./cloud-send-main.mjs";
-
-const CLOUD = "https://omb-u-1.fly.dev";
-const LOCAL = "http://127.0.0.1:4100";
-const summary = (items, extra = {}) => ({ v: 1, appVersion: "0.1.120", items, chats: 1, ...extra });
-const bot = (id, parts) => ({ key: itemKey.bot(id), kind: "bot", label: id, id, parts });
-const json = (value, status = 200) => new Response(JSON.stringify(value), { status });
-const reply = (status, body) => ({ status, ok: status < 400, body });
-const stored = (value = null) => ({ read: () => value, write(next) { value = structuredClone(next); }, get value() { return value; } });
-
-/**
- * This computer (`here`: its items, bots, connections and conversations) and a My Cloud that keeps what it is sent
- * (`there`: items by key, so a bot it makes takes its defaults until its fields arrive). `takesMove`: My Cloud says it
- * takes a move. `rowIds`: how many rows each of this computer's conversations has (one by default). Every call to My Cloud
- * is in `calls`.
- */
-function sides({ here = [], bots = {}, there = [], connections = [], secrets = {}, takesMove = true, conversations = [], rowIds = {}, onCall = () => {} } = {}) {
-  const calls = [];
-  const cloud = new Map(there.map((item) => [item.key, structuredClone(item)]));
-  const session = {
-    call: async (method, route, body) => {
-      calls.push(`${method} ${route}`);
-      const intercepted = await onCall(method, route, body, cloud);
-      if (intercepted) return intercepted;
-      if (route === "/.well-known/openmausbot/environment") return reply(200, { capabilities: takesMove ? { cloudHome: true, move: 1 } : { cloudHome: true } });
-      if (route.startsWith("/api/cloud-send?item=")) {
-        const key = decodeURIComponent(route.slice("/api/cloud-send?item=".length).replace(/&move=1$/u, ""));
-        return reply(200, summary([...cloud.values()].filter((item) => item.key === key || (item.kind === "skill" && key === itemKey.bot(item.bot)))));
-      }
-      if (route === "/api/cloud-send" || route === "/api/cloud-send?move=1") return reply(200, summary([...cloud.values()]));
-      if (method === "GET" && route === "/api/cloud-send/files") return reply(200, { v: 1, files: [], space: { freeBytes: 1e12, volumeBytes: 1e12 } });
-      if (method === "GET" && route === "/api/cloud-send/chats") return reply(200, { v: 1, conversations: [] });
-      if (route === "/api/cloud-connections") return reply(200, { computer: { environmentId: "env-cloud", label: "My Cloud" }, connections: [], engines: ["claude"], commands: ["node"] });
-      if (method === "POST" && route === "/api/bots") {
-        cloud.set(itemKey.bot(body.id), bot(body.id, { soul: "starter", title: EMPTY, name: "n" }));
-        return reply(201, { bot: { id: body.id } });
-      }
-      const patched = /^\/api\/bots\/([\w-]+)$/u.exec(route);
-      if (method === "PATCH" && patched) {
-        const item = cloud.get(itemKey.bot(patched[1]));
-        if (body.soul) item.parts.soul = `h:${body.soul}`;
-        return reply(200, {});
-      }
-      if (route === "/api/cloud-send/chats") return reply(200, { conversations: 0, messages: 0, accepted: body.conversations.map((entry) => entry.threadId), waiting: [], removed: [] });
-      return reply(200, {});
-    },
-    upload: async (route) => { calls.push(`UPLOAD ${route}`); return reply(201, { path: "/data/attachments/x.png" }); },
-    close: async () => { calls.push("logout"); },
-  };
-  const opened = [];
-  const asked = [];
-  const deps = {
-    local: async (route, init) => {
-      if (init?.method && init.method !== "GET") { calls.push(`HERE ${init.method} ${route}`); return json({ v: 1, removed: true }); }
-      if (route === "/api/cloud-send" || route === "/api/cloud-send?move=1") return json(summary(here));
-      if (route.startsWith("/api/cloud-send/memory?bot=")) return json({ v: 1, files: [], journal: [] });
-      if (route === "/api/cloud-send/memory") return json({ v: 1, about: { learned: [], removed: [] }, teams: [] });
-      if (route === "/api/cloud-send/files") return json({ v: 1, files: [] });
-      if (route.startsWith("/api/cloud-send/kind?key=")) return json({ v: 1, dataDir: "/desk/.openmausbot", record: route.includes("routine") ? { enabled: true } : route.includes("app-event") ? { enabled: false } : {} });
-      if (route === "/api/cloud-send/chats?attachments=1") return json({ v: 1, dataDir: "/desk/.openmausbot", conversations, attachments: [] });
-      if (route === "/api/bots?messages=0") return json({ bots: Object.entries(bots).map(([id, fields]) => ({ id, threadId: `t-${id}`, name: id, ...fields })) });
-      if (/^\/api\/bots\/[\w-]+\/skills$/u.test(route)) return json({ skills: [] });
-      if (/^\/api\/bots\/[\w-]+\/memory$/u.test(route)) return json({ topics: [] });
-      if (route.includes("/memory/file")) return json({ exists: false, text: "" });
-      if (route === "/api/cloud-connections") return json({ computer: { environmentId: "env-desk", label: "Amit's Mac" }, connections, engines: [], commands: [] });
-      if (route === "/api/cloud-send/chats") return json({ v: 1, dataDir: "/desk/.openmausbot", conversations });
-      const listed = /^\/api\/cloud-send\/chats\/ids\?thread=([\w-]+)&from=(\d+)$/u.exec(route);
-      if (listed) {
-        const all = Array.from({ length: rowIds[listed[1]] ?? 1 }, (_, i) => `${listed[1]}-${i + 1}`), from = Number(listed[2]);
-        return json({ v: 1, ids: all.slice(from, from + 5_000), path: all.slice(from, from + 5_000), leaf: all.at(-1), more: from + 5_000 < all.length });
-      }
-      const rows = /^\/api\/cloud-send\/chats\/rows\?thread=([\w-]+)&after=(\d+)/u.exec(route);
-      if (rows) return json({ rows: [{ id: `${rows[1]}-1`, at: 1 }], leaf: `${rows[1]}-1`, task: null, last: 1, lastId: `${rows[1]}-1`, more: false, restarted: false, attachments: [] });
-      return json({}, 404);
-    },
-    cloud: { origin: () => CLOUD, asleep: () => false, read: async () => json(summary([...cloud.values()])), open: async (options) => { opened.push(options ?? null); return session; } },
-    handoff: async (what) => {
-      asked.push(what);
-      if (what.kind === "connection") return secrets[what.id];
-      if (what.kind === "connection-release") return { release: { released: true } };
-      return {};
-    },
-    store: stored(),
-    engineWaitMs: 0,
-    patience: { stallMs: 0, waits: [0], blips: [] },
-  };
-  return { calls, cloud, deps, opened, asked };
-}
+import { AT_ONCE } from "./cloud-send-together.mjs";
+import { CLOUD, LOCAL, bot, json, reply, sides, stored, summary } from "./cloud-send-sides.mjs";
 
 test("a move carries everything: what was once kept here goes, what was removed on My Cloud stays removed, and apps and keys go before the bots", async () => {
   const off = { [itemKey.bot("ember")]: "you", [itemKey.bot("juno")]: "removed" };
@@ -508,4 +423,79 @@ test("a move sends a workspace file that differs, including under .git; a pass t
     "workspaces/ember/.git/refs/heads/main (Amit's Mac)",
     "workspaces/ember/notes (Amit's Mac).md",
   ]);
+});
+
+/** A move of one chat naming `names`, and a My Cloud that takes each attachment once nothing else can start.
+ * `answer(name, underWay)`: its answer for one in place of taking it, or a throw. `unreadable(name)`: gone from here. */
+function movingAttachments(names, answer, unreadable = () => false) {
+  const arrived = new Set(), started = [], arrivedAtPost = [], seen = { underWay: 0, most: 0 };
+  const moving = sides({ here: [bot("ember", { soul: "s1" })], bots: { ember: { soul: "s1" } }, conversations: [{ bot: "ember", threadId: "t-ember", last: 1, lastId: "t-ember-1", busy: false }],
+    onCall: (method, route, body) => {
+      if (route === "/api/cloud-send/chats/attachments") return reply(200, { missing: body.names.filter((name) => !arrived.has(name)) });
+      if (method === "POST" && route === "/api/cloud-send/chats") arrivedAtPost.push(arrived.size);
+      return null;
+    } });
+  const { local, cloud } = moving.deps;
+  moving.deps.store = stored();
+  moving.deps.local = async (route, init) => {
+    if (route === "/api/cloud-send/chats?attachments=1") return json({ v: 1, attachments: names.map((name) => ({ name, size: 1000 })) });
+    if (route.startsWith("/api/cloud-send/chats/attachment/")) return unreadable(route.split("/").pop()) ? json({}, 404) : new Response(new Uint8Array(1000));
+    const answered = await local(route, init);
+    return route.startsWith("/api/cloud-send/chats/rows?") ? json({ ...await answered.json(), attachments: [...names, names[0]] }) : answered;
+  };
+  moving.deps.cloud = { ...cloud, open: async (options) => ({ ...await cloud.open(options), upload: async (route) => {
+    const name = route.split("/").pop();
+    started.push(name);
+    seen.most = Math.max(seen.most, ++seen.underWay);
+    const beside = seen.underWay;
+    await new Promise((resolve) => setImmediate(resolve));
+    seen.underWay--;
+    const other = answer(name, beside);
+    if (other) return other;
+    arrived.add(name);
+    return reply(201, {});
+  } }) };
+  return { send: createCloudSend(moving.deps), arrived, started, arrivedAtPost, seen };
+}
+
+test("a chat's missing attachments go several at a time, each once and before the chat; one with no answer leaves the chat for the next pass, which sends only what is missing", async () => {
+  const names = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(8, "0")}.png`), lost = names[9];
+  let down = true;
+  const { send, arrived, started, arrivedAtPost, seen } = movingAttachments(names, (name) => { if (down && name === lost) throw new TypeError("fetch failed"); });
+  const first = await send.send({ reason: "move" });
+  assert.equal(seen.most, AT_ONCE);
+  assert.equal(seen.underWay, 0, "the pass does not end while an upload is under way");
+  assert.deepEqual(first.result.failed.map((entry) => entry.key), ["chats"]);
+  assert.deepEqual(arrivedAtPost, [], "no chat goes before the attachments it names");
+  assert.ok(started.length < names.length, "nothing more starts once one failed");
+  const missing = names.filter((name) => !arrived.has(name));
+  down = false;
+  started.length = 0;
+  const second = await send.send({ reason: "move", final: true });
+  assert.deepEqual(second.result.failed, []);
+  assert.deepEqual(started, missing);
+  assert.deepEqual(arrivedAtPost, [names.length]);
+});
+
+test("an attachment My Cloud has no room for beside others goes once more alone; one it still has no room for fails, and is asked no more", async () => {
+  const names = Array.from({ length: 12 }, (_, i) => `${String(i).padStart(8, "0")}.png`), full = reply(507, { error: "full", full: true });
+  const { send, arrived, started, arrivedAtPost } = movingAttachments(names, (name, beside) => (name === names[7] || (name === names[3] && beside > 1) ? full : null));
+  const { result } = await send.send({ reason: "move" });
+  assert.deepEqual(result.failed.map((entry) => entry.key), [`attachment:${names[7]}`]);
+  assert.deepEqual(names.filter((name) => !arrived.has(name)), [names[7]]);
+  assert.deepEqual(started.slice(names.length), [names[3], names[7]]);
+  assert.deepEqual(arrivedAtPost, [names.length - 1], "the chat goes after the second try");
+});
+
+test("an attachment refused beside others and gone from here since is still reported; one refused with nothing beside it is not sent again", async () => {
+  const names = Array.from({ length: 6 }, (_, i) => `${String(i).padStart(8, "0")}.png`), full = reply(507, { error: "full", full: true });
+  let refused = false;
+  const gone = movingAttachments(names, (name) => (name === names[2] ? ((refused = true), full) : null), (name) => refused && name === names[2]);
+  const { result } = await gone.send.send({ reason: "move" });
+  assert.deepEqual(result.failed.map((entry) => entry.key), [`attachment:${names[2]}`]);
+  assert.deepEqual(gone.started, names);
+
+  const lone = movingAttachments([names[0]], () => full);
+  assert.deepEqual((await lone.send.send({ reason: "move" })).result.failed.map((entry) => entry.key), [`attachment:${names[0]}`]);
+  assert.deepEqual(lone.started, [names[0]]);
 });

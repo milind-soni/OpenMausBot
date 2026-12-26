@@ -1,0 +1,44 @@
+{
+  "narrowBack": true,
+  "memberLink": true,
+  "searchArrows": true,
+  "keyResults": true,
+  "clearReturnsFocus": true,
+  "composition": true,
+  "nestedSelectEscape": true,
+  "paletteAboveSettings": true,
+  "advanced": true,
+  "rtl": {
+    "close": {
+      "bottom": 135,
+      "height": 32,
+      "left": 273,
+      "right": 305,
+      "top": 103,
+      "width": 32,
+      "x": 273,
+      "y": 103
+    },
+    "dialog": {
+      "bottom": 810,
+      "height": 720,
+      "left": 260,
+      "right": 1180,
+      "top": 90,
+      "width": 920,
+      "x": 260,
+      "y": 90
+    },
+    "nav": {
+      "bottom": 809,
+      "height": 718,
+      "left": 959,
+      "right": 1179,
+      "top": 91,
+      "width": 220,
+      "x": 959,
+      "y": 91
+    }
+  },
+  "errors": []
+}

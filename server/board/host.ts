@@ -1,11 +1,12 @@
 // The Team Board's items, kept in `board.json`: made, moved, changed and removed here, each change saved before it is
 // told to `onChange` listeners. An item whose room or thread is gone is dropped the next time the board is read.
+import { applyHandoff, submitDelivery, type WorkAction } from "./handoff.ts";
 import { join } from "node:path";
 
 import type { BoardItem, BoardItemCreator, BoardItemState } from "../../shared/board.ts";
 import { BOARD_LIMITS } from "../../shared/board.ts";
 import {
-  applyMove, boardLabels, boardNeeds, boardResult, boardTitle, BoardError, isOpen, promote, startState, withoutItems,
+  applyMove, boardDetails, boardLabels, boardNeeds, boardResult, boardTitle, BoardError, isOpen, promote, startState, withoutItems,
   type BoardActor, type BoardMove,
 } from "./state.ts";
 import { BOARD_FILE, readBoardFile, writeBoardFile, type BoardFile } from "./store.ts";
@@ -22,8 +23,12 @@ export interface BoardDeps {
 }
 
 export interface NewBoardItem {
+  handoff?: BoardItem["handoff"];
+  decision?: string;
   groupId: string;
   title: unknown;
+  /** What its new thread opens with. */
+  text?: string;
   needs?: unknown;
   labels?: unknown;
   forBotId?: unknown;
@@ -35,6 +40,7 @@ export interface NewBoardItem {
 }
 
 export interface BoardPatch {
+  work?: WorkAction;
   move?: BoardMove;
   title?: unknown;
   labels?: unknown;
@@ -62,7 +68,7 @@ export function createBoard(deps: BoardDeps) {
   const listeners = new Set<(change: BoardChange) => void>();
 
   const loaded = (): BoardFile => (board ??= readBoardFile(file));
-  const copy = (item: BoardItem): BoardItem => ({ ...item, needs: [...item.needs], labels: { ...item.labels } });
+  const copy = (item: BoardItem): BoardItem => structuredClone(item);
 
   /** Saves the board `next` makes of the current items, then tells listeners each item that changed. */
   function commit(next: (items: readonly BoardItem[]) => BoardItem[]): void {
@@ -111,8 +117,16 @@ export function createBoard(deps: BoardDeps) {
   function patch(threadId: string, change: BoardPatch, actor: BoardActor): BoardItem {
     const items = live();
     let item = found(threadId);
-    const at = now();
-    if (change.move) item = applyMove(item, change.move, actor, items, at);
+    const at = Math.max(now(), item.updatedAt + 1);
+    if (item.decision) throw new BoardError(409, "board_bad_move", "A decision is already recorded.");
+    if (change.work) {
+      item = applyHandoff(item, change.work, items, at);
+    } else if (change.move) {
+      if (item.handoff && actor.kind === "person") throw new BoardError(409, "board_bad_move", "Use the handoff actions for this work.");
+      const botId = item.holder?.botId;
+      item = applyMove(item, change.move, actor, items, at);
+      if (item.handoff && item.state === "done") item = submitDelivery(item, botId ?? "", at);
+    }
     if (change.title !== undefined) item = { ...item, title: boardTitle(change.title) };
     if (change.labels !== undefined) item = { ...item, labels: boardLabels(change.labels) };
     if (change.forBotId !== undefined) {
@@ -163,9 +177,11 @@ export function createBoard(deps: BoardDeps) {
       const needs = boardNeeds(input.needs, items, { threadId: input.threadId ?? "", groupId: input.groupId });
       if (!input.threadId && !openThread) throw new BoardError(400, "board_bad_input", "Name the thread the item is on.");
       const threadId = input.threadId ?? openThread!(title);
-      const at = now();
+      const at = now(), details = input.threadId || input.decision ? undefined : boardDetails(input.text, title);
       const item: BoardItem = {
-        threadId, groupId: input.groupId, title, state: startState({ needs }, items), needs, labels,
+        threadId, groupId: input.groupId, title, ...(details ? { details } : {}), state: input.decision ? "done" : startState({ needs }, items), needs, labels,
+        ...(input.handoff ? { handoff: structuredClone(input.handoff) } : {}),
+        ...(input.decision ? { decision: true, result: input.decision } : {}),
         ...(forBotId ? { forBotId } : input.forPerson ? { forPerson: { key: input.forPerson.key, name: input.forPerson.name.slice(0, 200) } }
           : input.forDepartment?.trim() ? { forDepartment: input.forDepartment.trim().slice(0, 200) } : {}), attempts: 0, createdBy: { ...input.createdBy }, createdAt: at, updatedAt: at,
       };

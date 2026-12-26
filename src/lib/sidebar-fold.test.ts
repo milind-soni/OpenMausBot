@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { anySidePanel, botPanelFloats, onlyNarrowSidePanels, panelsMovingSidebar, sidebarFoldsForPanel, type OpenSidePanels } from "./sidebar-fold";
+import { anySidePanel, onlyNarrowSidePanels, panelsMovingSidebar, sidebarFoldsForPanel, sidePanelFloats, type OpenSidePanels } from "./sidebar-fold";
 import { SIDEBAR_AND_BOT_PANEL_FIT, SIDEBAR_AND_NARROW_PANEL_FIT, SIDEBAR_AND_PANEL_FIT } from "./use-media-query";
 
 const none: OpenSidePanels = { simple: true, remoteClient: false, bot: false, room: false, inbox: false, inboxWide: false, notifications: false, wide: false };
@@ -10,10 +10,6 @@ const fitsAt = (width: number) => ({ wide: width >= minWidth(SIDEBAR_AND_PANEL_F
 const folds = (panels: Partial<OpenSidePanels>, width: number) => sidebarFoldsForPanel({ ...none, ...panels }, fitsAt(width));
 
 describe("when the sidebar folds beside a side panel", () => {
-  it("sets the narrow fit at the open sidebar, a 440 chat and a 320 panel", () => {
-    expect(minWidth(SIDEBAR_AND_NARROW_PANEL_FIT)).toBe(280 + 440 + 320);
-  });
-
   it("never folds with no side panel open, at any width", () => {
     for (const width of [800, 1039, 1040, 1279, 1280]) expect(folds({}, width)).toBe(false);
   });
@@ -46,12 +42,13 @@ describe("when the sidebar folds beside a side panel", () => {
 });
 
 describe("Simple's bot panel and the sidebar", () => {
-  it("never folds or narrows the sidebar, at any width: the chat makes the room, and below 920 the panel floats", () => {
-    expect(minWidth(SIDEBAR_AND_BOT_PANEL_FIT)).toBe(280 + 320 + 320);
-    for (const width of [760, 900, 919, 920, 1039, 1040, 1100, 1279, 1280, 1600]) {
+  it("never folds or narrows the sidebar, at any width: the chat makes the room, and below 970 the panel floats", () => {
+    expect(minWidth(SIDEBAR_AND_BOT_PANEL_FIT)).toBe(280 + 320 + 370);
+    expect(onlyNarrowSidePanels({ ...none, bot: true }), "at 370 it is wider than 320").toBe(false);
+    for (const width of [760, 900, 920, 969, 970, 1039, 1040, 1100, 1279, 1280, 1600]) {
       expect(folds({ bot: true }, width)).toBe(false);
       expect(anySidePanel(panelsMovingSidebar({ ...none, bot: true }))).toBe(false);
-      expect(botPanelFloats({ ...none, bot: true }, width >= minWidth(SIDEBAR_AND_BOT_PANEL_FIT))).toBe(width < 920);
+      expect(sidePanelFloats({ ...none, bot: true }, width >= minWidth(SIDEBAR_AND_BOT_PANEL_FIT))).toBe(width < 970);
     }
   });
 
@@ -64,6 +61,16 @@ describe("Simple's bot panel and the sidebar", () => {
   it("keeps Advanced's and a remote client's wider bot panels on the old rule", () => {
     expect(folds({ simple: false, bot: true }, 1100)).toBe(true);
     expect(folds({ remoteClient: true, bot: true }, 1100)).toBe(true);
-    expect(botPanelFloats({ ...none, simple: false, bot: true }, false)).toBe(false);
+    expect(sidePanelFloats({ ...none, simple: false, bot: true }, false)).toBe(false);
+  });
+
+  it.each([["a group's panel", { room: true }], ["the work beside the chat", { inbox: true }]])("holds in a team's layout for %s too", (_name, panels) => {
+    for (const width of [760, 969, 970, 1039, 1279, 1280]) {
+      expect(folds({ team: true, ...panels }, width)).toBe(false);
+      expect(anySidePanel(panelsMovingSidebar({ ...none, team: true, ...panels }))).toBe(false);
+      expect(sidePanelFloats({ ...none, team: true, ...panels }, width >= minWidth(SIDEBAR_AND_BOT_PANEL_FIT))).toBe(width < 970);
+    }
+    expect(sidePanelFloats({ ...none, ...panels }, false), "only in a team's layout").toBe(false);
+    expect(folds({ team: true, ...panels, wide: true }, 1100), "a wider one still folds it").toBe(true);
   });
 });

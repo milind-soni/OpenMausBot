@@ -37,6 +37,7 @@ const instances: InstanceInfo[] = [
   ["githubCopilot", "copilotAgent", "GitHub Copilot", true, "1.0.103"],
   ["commandCode", "commandCodeAgent", "Command Code", true, "1.88.4"],
   ["minimaxCode", "minimaxCodeAgent", "MiniMax Code", true, "0.8.2"],
+  ["qoderCli", "qoderAgent", "Qoder", true, "1.1.107"],
   ["kiro", "kiroAgent", "Kiro", true, "3.1.0"],
   ["devin", "devinAgent", "Devin", true, "3000.12.59"],
 ].map(([id, driver, name, ready, version]) => ({

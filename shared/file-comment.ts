@@ -49,10 +49,6 @@ export function isStoredFileComment(value: unknown): value is Omit<FileComment, 
     && ANCHOR_KINDS.includes(String(anchor?.kind));
 }
 
-export function isFileComment(item: PointedItem): item is FileComment {
-  return "kind" in item && item.kind === "file";
-}
-
 /** Security: a selection is matched by walking the text, never by a regular expression, so no file can make the
  * match backtrack. These bound the work: the copies of the first word tried, and the run of space and markup allowed
  * between two words. */

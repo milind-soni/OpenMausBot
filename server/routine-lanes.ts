@@ -27,6 +27,16 @@ export function cleanRoutineBots(botId: string, botIds: unknown): string[] | und
 export const onLane = (run: Pick<RoutineRun, "routineId" | "botId" | "laneId">, routine: Lanes & { id: string }, bot: string): boolean =>
   run.routineId === routine.id && (run.botId === bot || (run.laneId === undefined && routineBots(routine).length === 1));
 
+/** Whether another run on `run`'s lane still works there, or a stop there is not confirmed yet. Only runs that take turns
+ * (a schedule's, and those that keep one conversation) wait for the lane's work; every run waits for a stop. */
+export function laneBusy(run: RoutineRun, routine: (Lanes & { id: string }) | undefined, runs: readonly RoutineRun[],
+  turnLive: ((run: RoutineRun) => boolean | null) | undefined, stopping: (threadId: string | undefined) => boolean): boolean {
+  const mine = (other: RoutineRun) => routine ? onLane(other, routine, run.botId) : other.routineId === run.routineId;
+  const takesTurns = (run.triggerSource ?? (run.manual ? "manual" : "schedule")) === "schedule" || run.sameConversation === true;
+  return runs.some((other) => mine(other) && (stopping(other.threadId)
+    || (takesTurns && other.id !== run.id && (["running", "waiting"].includes(other.status) || turnLive?.(other) === true))));
+}
+
 /** The id its scheduled occurrences are recorded under in the occurrence ledger: the routine's own id for its own bot,
  * so a routine for one bot keeps the records it always had, and a short id from each other bot's id. */
 export function occurrenceRoutineId(routine: Lanes | undefined, routineId: string, botId: string): string {
@@ -46,6 +56,17 @@ export function dropRoutineBot(routines: Routine[], botId: string): Routine[] {
 /** The bots of `routine` whose own lane has no queued, running or waiting run. */
 export const freeLaneBots = (routine: Lanes & { id: string }, runs: readonly RoutineRun[]): string[] =>
   routineBots(routine).filter((botId) => !runs.some((run) => onLane(run, routine, botId) && ["queued", "running", "waiting"].includes(run.status)));
+
+/** Whether every bot `routine` runs for is paused, so it takes no runs now. */
+export const lanesPaused = (routine: Lanes, paused?: (botId: string) => unknown): boolean => routineBots(routine).every((botId) => Boolean(paused?.(botId)));
+
+/** `routine` as `plan` spaces it from one lane's runs, per bot it runs for (each lane by its own runs, as a tick starts them),
+ * keeping the plan whose next run comes first among bots not `paused`; one lane plans from all its runs as before. */
+export function earliestLanePlan<R extends Lanes & { id: string; nextRunAt: number | null }>(routine: R, runs: readonly RoutineRun[], plan: (runs: readonly RoutineRun[]) => R, paused?: (botId: string) => unknown): R {
+  const bots = routineBots(routine), open = bots.filter((botId) => !paused?.(botId));
+  if (bots.length < 2) return plan(runs);
+  return (open.length ? open : bots).map((botId) => plan(runs.filter((run) => onLane(run, routine, botId)))).reduce((first, next) => (next.nextRunAt ?? Infinity) < (first.nextRunAt ?? Infinity) ? next : first);
+}
 
 /** The lane a new run on `botId` is made on: its occurrence id, when the routine runs for several bots. */
 export function runLane(routine: Lanes & { id: string }, botId: string): { laneId?: string } {

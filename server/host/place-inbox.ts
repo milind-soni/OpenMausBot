@@ -16,6 +16,7 @@ import { overtakenQuestions, personWait, type PersonWait } from "../../shared/pe
 import type { OptionCardData } from "../../shared/wire.ts";
 import { ASK_NOTIFICATIONS } from "../ask-routing.ts";
 import { writeFileAtomic } from "../atomic.ts";
+import { idsByThread } from "../open-card-path.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { Message, Store, StoreChange } from "../store.ts";
@@ -67,7 +68,7 @@ export function placeInboxViewer(auth: RequestAuth, cloud: { personal: boolean; 
 
 export interface PlaceInboxDeps {
   dataDir: string;
-  store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "groupByThread" | "appendMessage" | "patchTask" | "patchGroup" | "messagesFor" | "newestMessageId" | "activePath" | "onChange">;
+  store: Pick<Store, "bot" | "botByThread" | "taskByThread" | "groupByThread" | "groupTaskByThread" | "appendMessage" | "patchMessage" | "patchTask" | "patchGroup" | "message" | "messagesFor" | "newestMessageId" | "activePathBackTo" | "onChange">;
   openCards(): OpenCardRow[];
   /** A running turn waits on this card's answer. */
   live(threadId: string, requestId: string): boolean;
@@ -146,21 +147,24 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
     if (deps.viewer(auth).kind === "nobody") return [];
     const rows = new Map<string, AskRow>();
     const passed = new Map<string, Set<string>>();
+    const openCards = deps.openCards();
+    const cardIds = idsByThread(openCards);
     const overtaken = (threadId: string, messageId: string): boolean => {
       let questions = passed.get(threadId);
-      if (!questions) passed.set(threadId, questions = overtakenQuestions(store.activePath(threadId), Boolean(store.groupByThread(threadId))));
+      if (!questions) passed.set(threadId, questions = overtakenQuestions(store.activePathBackTo(threadId, cardIds.get(threadId)!), Boolean(store.groupByThread(threadId))));
       return questions.has(messageId);
     };
-    for (const row of deps.openCards()) {
+    for (const row of openCards) {
       let card: OptionCardData | null = null;
       try { card = row.card ? JSON.parse(row.card) as OptionCardData : null; } catch { continue; }
       if (!card || !personWait({ id: row.id, at: row.at, kind: "options", card }) || !deps.sees(auth, row.threadId) || !deps.mayAnswer(auth, row.threadId, card.requestId!)) continue;
       if (overtaken(row.threadId, row.id) && !deps.live(row.threadId, card.requestId!)) continue;
       const owner = store.botByThread(row.threadId);
       if (owner && store.taskByThread(owner.id, row.threadId)?.closedBy) continue;
+      const group = store.groupByThread(row.threadId);
+      if (group && store.groupTaskByThread(group.id, row.threadId)?.closedBy) continue;
       const bot = (row.fromBotId ? store.bot(row.fromBotId) : undefined) ?? owner;
       if (!bot) continue;
-      const group = store.groupByThread(row.threadId);
       const guest = deps.guestOf(row.threadId);
       const handed = workingFor(row.threadId);
       rows.set(`${row.threadId}\u0000${card.requestId}`, {
@@ -176,7 +180,7 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
       if (listed.has(wait.messageId) || !deps.sees(auth, wait.threadId)) continue;
       const guest = deps.guestOf(wait.threadId);
       if (viewer.kind === "guest" ? guest !== viewer.key : guest !== null) continue;
-      const said = store.messagesFor(wait.threadId).find((one) => one.id === wait.messageId);
+      const said = store.message(wait.threadId, wait.messageId);
       const bot = (wait.botId ? store.bot(wait.botId) : undefined) ?? store.botByThread(wait.threadId);
       if (!said || !bot) continue;
       const card = said.kind === "options" ? said.card : undefined;
@@ -308,7 +312,15 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
         if (!line.done) { line.done = true; line.seen = true; save(); }
         return "done";
       }
-      return askRows(auth).some((row) => row.id === lineId) ? "an ask" : "unknown";
+      const ask = askRows(auth).find((row) => row.id === lineId);
+      if (!ask) return "unknown";
+      // A routine's question asks in words, not on a card: Done lets it go, as a later run with nothing new would.
+      const threadId = ask.origin?.threadId;
+      const said = threadId ? store.messagesFor(threadId).find((one) => one.id === lineId) : undefined;
+      if (!threadId || said?.kind !== "text" || !said.automation?.needsYou || said.automation.copyOf) return "an ask";
+      const { needsYou: _settled, ...automation } = said.automation;
+      store.patchMessage(threadId, said.id, { automation });
+      return "done";
     },
     /** The person opened this conversation: what waited there for them is read. */
     seen(auth: RequestAuth, threadId: string): void {

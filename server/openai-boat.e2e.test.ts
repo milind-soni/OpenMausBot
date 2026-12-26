@@ -112,7 +112,7 @@ it("keeps the selected API model for direct, group and scheduled Boat turns and 
     }
     const beforeRoutine = requests.length;
     const { routine } = await api("POST", "/api/routines", { name: "Cloud fixture", botId: bot.id,
-      prompt: "Inspect the assigned cloud desktop.", runOn: "cloud", enabled: false,
+      prompt: "Inspect the assigned cloud desktop.", runOn: "cloud", enabled: false, sameConversation: false,
       schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } });
     const readiness = pauseBoatReads();
     const { run } = await api("POST", `/api/routines/${routine.id}/run`, {});

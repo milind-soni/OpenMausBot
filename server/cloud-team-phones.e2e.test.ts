@@ -32,7 +32,7 @@ async function pairPhone(made: { code: string }, label: string): Promise<{ token
 }
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-phones-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme" } });
+  fx = await launchCloudSendFixture({ env: { OMB_BUG_REPORT_URL: "http://127.0.0.1:18999/devs-sink" }, onePasswordToken: `ops_fake-team-phones-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme" } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
   admin = (await team.pair(ADMIN)).token!;
@@ -50,6 +50,40 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await fx?.close();
+}, hostTimeout(60_000));
+
+it("permits folder changes only from an editor's paired phone and checks again after a downgrade", async () => {
+  const made = await team.as(admin, "POST", "/api/bots", { name: "Plans" });
+  expect(made.status).toBe(201);
+  const base = "/api/bots/" + made.body.bot.id;
+  const path = base + "/projects";
+  const share = async (level: "edit" | "view") => {
+    const access = { everyone: "none", people: { [MEMBER_A.email]: level, [MEMBER_C.email]: "chat" } };
+    expect((await team.as(admin, "PUT", base + "/access", access)).status).toBe(200);
+  };
+  await share("edit");
+  const editor = phones.ada.token;
+  const name = "Travel";
+  expect((await team.as(ada, "POST", path, { name })).status).toBe(403);
+  expect((await team.as(phones.cleo.token, "POST", path, { name })).status).toBe(403);
+  const created = await team.as(editor, "POST", path, { name });
+  expect(created.status).toBe(201);
+  const folder = path + "/" + created.body.project.id;
+  expect((await team.as(editor, "PATCH", path + "/order", { projectIds: [] })).status).toBe(403);
+  expect((await team.as(editor, "PATCH", folder, { name: "Trips" })).body.project.name).toBe("Trips");
+  const task = await team.as(editor, "POST", base + "/tasks", { title: "Packing" });
+  expect(task.status).toBe(201);
+  const threadId = task.body.task.threadId;
+  const moved = await team.as(editor, "PATCH", base + "/tasks/" + threadId, { projectId: created.body.project.id });
+  expect(moved.body.task.projectId).toBe(created.body.project.id);
+  await share("view");
+  expect((await team.as(editor, "DELETE", folder)).status).toBe(403);
+  await share("edit");
+  const deleted = await team.as(editor, "DELETE", folder);
+  expect(deleted.status).toBe(200);
+  const kept = deleted.body.bot.tasks.find((row: { threadId: string }) => row.threadId === threadId);
+  expect(kept).toBeDefined();
+  expect(kept.projectId).toBeUndefined();
 }, hostTimeout(60_000));
 
 it("lists a member's own phone for her, as its device and her address, and nobody else's", async () => {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createScreenFrameSource, latestTurnFrame, rememberTurnFrame, type ScreenCapture } from "./screen-frame-source.ts";
+import { createScreenFrameSource, latestTurnFrame, pollWhileWatched, rememberTurnFrame, type ScreenCapture } from "./screen-frame-source.ts";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -122,5 +122,25 @@ describe("turn frames for watchers outside the turn", () => {
     for (let index = 0; index < 64; index++) rememberTurnFrame(`computer:box:other-${index}`, publicFrame(`f${index}`), 30 + index);
     expect(latestTurnFrame("computer:box:bx_a")).toBeUndefined();
     expect(latestTurnFrame("computer:box:other-63")).toEqual({ frame: publicFrame("f63"), at: 93 });
+  });
+});
+
+describe("the preview timer", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("captures only while someone watches, and starts again when they return", () => {
+    vi.useFakeTimers();
+    const capture = vi.fn();
+    let watching = false;
+    const timer = pollWhileWatched(capture, () => watching, 6_000);
+    vi.advanceTimersByTime(60_000);
+    expect(capture).not.toHaveBeenCalled();
+    watching = true;
+    vi.advanceTimersByTime(12_000);
+    expect(capture).toHaveBeenCalledTimes(2);
+    watching = false;
+    vi.advanceTimersByTime(60_000);
+    expect(capture).toHaveBeenCalledTimes(2);
+    clearInterval(timer);
   });
 });

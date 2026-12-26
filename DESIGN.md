@@ -79,6 +79,38 @@ where they belong instead of adding new places.
 - **Don't hide everyday features.** A thing most people use must be reachable
   in two clicks from the chat in Simple mode.
 
+### The team layout
+
+A Team Cloud in Simple mode has its own layout: one list, one chat, one control.
+**Settings → Features → Simple team layout** switches it off for a team, and
+Advanced mode has the full app. Where another rule here says otherwise, this
+part wins for those screens (`src/components/team/`).
+
+- **One list.** The person's own MausBot, then everyone and every bot they talk
+  to, the newest first. No headings, tabs, filters or badges. Search and New at
+  the top, the person and Apps at the bottom.
+- **One control in a chat's header:** who can use the bot (Share or Private).
+  The name in the middle opens a menu with everything else about the chat.
+- **A new thing starts in a menu or in the bot's settings,** and only when a
+  team needs it most weeks; anything rarer stays in Advanced. Never a new button
+  at rest, and no banner, card, tip or welcome page over a chat.
+- **One dialog, one question** (`Sheet`): a centred title and at most one
+  action. Choices that can be taken back save as they are made, with Done to
+  close.
+- **Say who reads it, and never less than the truth.** Whoever else reads a
+  conversation stands beside its name. "Private" and "only you" appear only
+  where the server says so (`sideOfThread` in `src/state/team-side.ts`).
+- **What waits for a person waits in one place:** their MausBot's chat, whose
+  row says what it is.
+- **Blue means unread** and nothing else. The one filled button of a screen is
+  ink on the page's own colour.
+- **Sizes come from `look.ts`,** not from a screen: round buttons are 36px, 10px
+  apart and 16px from the edge; list rows are 54px with a 36px face, 12px before
+  the text and a 12px radius, a 15/20px name over a 14/20px grey line; the header
+  is 60px with a 40px pill; a column beside the chat is 360px with 44px rows; a
+  page is 640px wide; a dialog is 440px with a 14px radius, 30px sides and a 56px
+  foot.
+
 ## 3. Colour
 
 Every colour comes from a token in [`src/styles.css`](src/styles.css). Use
@@ -138,7 +170,7 @@ are never tracked. Titles of 17px and up keep `tracking-[-0.01em]`.
 | Body, rows, menu rows (`MENU_ROW`) | 13 / 18px | 415 | `ink` or `ink-secondary` |
 | Names in lists (bots in the sidebar 14 / 20px) | 13 / 18px | 500 | `ink` |
 | Sidebar group labels ("Bots", "Tools") | 13 / 18px | 415 | `ink-secondary` |
-| Department headings in the sidebar | 15 / 20px | 600 | `ink` |
+| Department headings in the sidebar | 13 / 18px | 415 | `ink-secondary` |
 | Sidebar places (the rows under "Tools") | 14 / 20px | 415 | `ink` |
 | Pinned bot captions | 12 / 16px | 415 | `ink` |
 | Speaker names in transcripts (people and bots) | 13px | 600 | bot colour, else `ink-secondary` |
@@ -203,10 +235,9 @@ element's job and never a pixel value:
   36px avatar; every row hovers at `bg-ink/[0.06]`. The sidebar is 280px wide
   in both modes; pinned bots are 95 × 92px tiles with a 60px avatar. Pinned
   pages never join them: a bot's pages are in its bot panel's Library tab.
-- **A department's heading is the landmark of a long list.** It leads with an
-  18px folder that is open while its rows show and closed once collapsed. In
-  Simple it is a 36px line with 12px of space above it, and the folder sits in
-  the avatar column, so the name lines up with the bot names under it.
+- **Folder headings** keep the same 13px label, 16px folder and 30px row
+  in both modes, open or closed. Touch rows grow to 40px. Show actions on
+  hover, keyboard focus and touch. Keep 4px between 54px bot rows.
 - **A room is a feed of its threads** (no switch; a home older than 0.1.181,
   which lacks the feed's routes, keeps the single transcript). Each row is a
   thread's first line, its reply count, who replied and when; a row, a room
@@ -226,13 +257,19 @@ element's job and never a pixel value:
   time; one with news stays a row, and a new line opens it again. The header is plain
   words, so the feed is masked under it. Below 768px the room is today's single
   transcript.
+  The thread beside the feed has **Topics** at the start of its header: a drawer
+  that slides in over the thread and lists the room's threads newest first, as
+  the feed's rows with only the last reply, their marks, folds and work statuses
+  but no menu. Picking one switches the thread beside the feed (its own draft
+  waits in its composer); Escape or a click outside closes it. The feed stays the
+  room's home: a room click never opens the drawer.
 - **The sidebar stays open beside a side panel** while the chat keeps 440px:
   from 1040px with a 320px panel (a room, Simple's inbox, Notifications), from
   1280px with a wider one. Narrower, it folds to its avatars.
 - **Simple's bot panel never moves the sidebar.** Opening or closing it leaves
   the sidebar's width and its pinned bots exactly as they were. The chat makes
-  the room; under 920px, where the chat would get less than 320px, the panel
-  floats over the chat's edge instead.
+  the room; under 970px, where the chat would get less than 320px beside the
+  panel's 370px, the panel floats over the chat's edge instead.
 - **Simple's chat header floats over the transcript** (see [section 8](#8-surfaces-and-depth)):
   the first message rests just below it at the top of the history, and only its
   controls take clicks.
@@ -267,8 +304,8 @@ element's job and never a pixel value:
   hand-drawn SVGs for things Lucide has. Product marks (the Maus, third-party
   logos) are the exception.
 - **Sizes:** 16px in menus, rows and toolbars, and in every 36px or 28px
-  button; 14px next to 12–13px text; 12px for disclosure chevrons; 18px for
-  the folder beside a department's 15px heading.
+  button; 14px next to 12–13px text; 14px for sidebar disclosure chevrons and
+  16px for department folders. Other disclosure chevrons are 12px.
 - **Don't set `strokeWidth`.** The stylesheet draws every Lucide icon at 1.9,
   menus included. The only exceptions are a glyph on a filled control (the
   send arrow) and deliberately heavy marks (a check, a filled badge).
@@ -435,6 +472,9 @@ on. Simple is the default for new installs.
   the field on its own line with a footer row under it, and the model and
   effort picker sits in that footer, next to the + menu both modes share.
 - **Switching modes never loses data.**
+- **A team's Simple mode is [its own layout](#the-team-layout).** What it leaves
+  out (departments, coordination, per-bot limits, tool allowlists, the team map)
+  is in Advanced, and works on underneath: a rule set there still holds.
 
 ## 14. Accessibility
 

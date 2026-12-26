@@ -27,6 +27,21 @@ describe("classifyError", () => {
     expect(classifyError({ text })).toEqual({ transient: false, reason });
   });
 
+  it("does not read a link as the failure: Groq's per-minute limit links to its billing page", () => {
+    const limited = "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_fixture` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 5511, Requested 6414. Please try again in 29.4375s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing";
+    for (const text of [limited, `Groq HTTP 429: ${limited}`, `HTTP 429: {"error":{"message":"${limited}","type":"tokens","code":"rate_limit_exceeded"}}`,
+      'HTTP 429: {"detail":"Rate limit reached, see https:\\/\\/console.groq.com\\/settings\\/billing"}']) {
+      expect(classifyError({ text }), text).toEqual({ transient: true, reason: "rate_limited" });
+    }
+    for (const text of [
+      "HTTP 429: You exceeded your current quota, please check your plan and billing details. See https://example.com/docs/errors",
+      'HTTP 429: {"error":{"message":"See https://example.com/docs","status":"quota exceeded"}}',
+      'HTTP 429: {"detail":"See https://example.com/docs\\n(quota exceeded)"}',
+      'HTTP 429: {"detail":"See https://example.com/billing\\nQuota exceeded"}',
+      "HTTP 429: See https://example.com/docs(quota exceeded)",
+    ]) expect(classifyError({ text }), text).toEqual({ transient: false, reason: "quota" });
+  });
+
   it("does not retry a provider safety block even inside a 503 or rate-limit error", () => {
     for (const text of ["HTTP 503: blocked by our safety systems", "429: safety monitoring paused this task"]) {
       expect(classifyError({ text })).toEqual({ transient: false, reason: "provider_safety" });
@@ -160,6 +175,52 @@ describe("classifyError", () => {
     });
   });
 
+  it("classes a local provider's no-model-loaded refusal as an unknown model, not a malformed request", () => {
+    const text = "upstream HTTP 400: No models loaded. Please load a model in the developer page or use the 'lms load' command.";
+    for (const error of [new Error(text), { text }, { exitCode: 1, stderr: text }]) {
+      expect(classifyError(error)).toEqual({ transient: false, reason: "unknown_model" });
+    }
+  });
+
+  it("classes a multiline no-model-loaded refusal as an unknown model", () => {
+    const text = "upstream HTTP 400: Error:\nNo models loaded. Load a model and try again.";
+    for (const error of [new Error(text), { text }, { exitCode: 1, stderr: text }]) {
+      expect(classifyError(error)).toEqual({ transient: false, reason: "unknown_model" });
+    }
+  });
+
+  it.each([
+    "upstream HTTP 404: The model `gpt-5` does not exist or you do not have access to it. (model_not_found)",
+    "upstream HTTP 400: Unknown model gpt-5 (model_not_found)",
+  ])("classes a refusal that carries the code model_not_found as an unknown model: %s", (text) => {
+    expect(classifyError({ text })).toEqual({ transient: false, reason: "unknown_model" });
+  });
+
+  it.each([
+    ["upstream HTTP 503: No available channel for model gpt-5.6-sol under group default (model_not_found)", "server_error"],
+    ["upstream HTTP 429: The upstream load is saturated (model_not_found)", "rate_limited"],
+  ])("waits out a gateway that sends that code while its model is only busy: %s", (text, reason) => {
+    expect(classifyError({ text })).toEqual({ transient: true, reason });
+  });
+
+  it("keeps a transient no-model provider response retryable", () => {
+    const text = "upstream HTTP 503: No models loaded, warming up";
+    for (const error of [new Error(text), { text }, { exitCode: 1, stderr: text }]) {
+      expect(classifyError(error)).toEqual({ transient: true, reason: "server_error" });
+    }
+  });
+
+  it("classifies repeated HTTP 400 text without rescanning it quadratically", () => {
+    const text = "HTTP 400 ".repeat(30_000);
+    expect(classifyError({ text })).toEqual({ transient: false, reason: "invalid_request" });
+  });
+
+  it("treats invalid_request_error and invalid_encrypted_content as terminal even with no 400 status", () => {
+    expect(classifyError({ text: "invalid_request_error: bad input" })).toEqual({ transient: false, reason: "invalid_request" });
+    expect(classifyError({ text: "The encrypted content for item rs_123 could not be verified. (invalid_encrypted_content)" })).toEqual({ transient: false, reason: "invalid_request" });
+    expect(classifyError({ text: "The encrypted content for item rs_123 could not be decrypted or parsed." })).toEqual({ transient: false, reason: "invalid_request" });
+  });
+
   it("treats a bare nonzero CLI exit as terminal", () => {
     expect(classifyError({ exitCode: 3 })).toEqual({ transient: false, reason: "terminal_exit" });
   });
@@ -257,5 +318,52 @@ describe("classifyError — usage limits", () => {
     for (const text of ["You've hit your rate limit, retry in 5s", "You hit your API rate limit"]) {
       expect(classifyError({ text }), text).toEqual({ transient: true, reason: "rate_limited" });
     }
+  });
+});
+
+describe("classifyError — Antigravity transient vs permanent HTTP 404", () => {
+  it.each([
+    "NOT_FOUND (code 404): Requested entity was not found.",
+    "⚠ NOT_FOUND (code 404): Requested entity was not found.",
+    "Internal error: NOT_FOUND (code 404): Requested entity was not found. (authenticate)",
+    "Error 404, Message: Requested entity was not found., Status: NOT_FOUND, Details: []",
+    'HTTP 404 Not Found\n\n{"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND"}}',
+    'Google Gemini (Antigravity) had a temporary server problem (HTTP 404; Google Gemini (Antigravity) says: "Requested entity was not found"). Try again in a few minutes.',
+  ])("classifies transient Antigravity entity-not-found as server_error: %s", (text) => {
+    for (const error of [new Error(text), { text }, { exitCode: 1, stderr: text }]) {
+      expect(classifyError(error)).toEqual({ transient: true, reason: "server_error" });
+    }
+  });
+
+  it.each([
+    ["NOT_FOUND (code 404): model not found", "unknown_model"],
+    ["HTTP 404: model not found: gemini-99", "unknown_model"],
+    ["NOT_FOUND (code 404): Requested entity was not found. model not found", "unknown_model"],
+    ["HTTP 404 Not Found: invalid endpoint URL", "not_found"],
+    ["NOT_FOUND (code 404): Requested entity was not found (invalid endpoint URL)", "not_found"],
+    ['Google Gemini (Antigravity) stopped with an error (HTTP 404; Google Gemini (Antigravity) says: "Requested entity was not found").', "not_found"],
+    ["NOT_FOUND (code 404): Requested entity was not found. no such thread", "not_found"],
+    ["NOT_FOUND (code 404): Requested entity was not found. cancelled by user", "interrupted"],
+    ["API Error: 410: NOT_FOUND (code 404): Requested entity was not found.", "invalid_request"],
+  ])("keeps permanent 404 or explicit terminal failure non-transient: %s", (text, reason) => {
+    expect(classifyError({ text })).toEqual({ transient: false, reason });
+  });
+
+  it("reads a later standalone transient 404 report after a nested 410 clause", () => {
+    expect(classifyError({ text: "API Error: 410: resource gone\nHTTP 404 NOT_FOUND: Requested entity was not found." }))
+      .toEqual({ transient: true, reason: "server_error" });
+  });
+
+  it("recognizes a transient entity-not-found body when status 404 is supplied separately while keeping terminal and contradictory statuses final", () => {
+    const body = '{"error":{"message":"Requested entity was not found.","status":"NOT_FOUND"}}';
+    expect(classifyError({ text: body, status: 404 })).toEqual({ transient: true, reason: "server_error" });
+    expect(classifyError({ text: body })).toEqual({ transient: false, reason: "unknown" });
+    expect(classifyError({ text: body, status: 410 })).toEqual({ transient: false, reason: "unknown" });
+    expect(classifyError({ text: `API Error: 410: ${body}`, status: 404 })).toEqual({ transient: false, reason: "invalid_request" });
+    expect(classifyError({ text: `HTTP 403 Forbidden: ${body}`, status: 404 })).toEqual({ transient: false, reason: "auth" });
+    expect(classifyError({ text: '{"error":{"message":"Requested entity was not found. model not found","status":"NOT_FOUND"}}', status: 404 }))
+      .toEqual({ transient: false, reason: "unknown_model" });
+    expect(classifyError({ text: '{"error":{"message":"Requested entity was not found (invalid endpoint URL)","status":"NOT_FOUND"}}', status: 404 }))
+      .toEqual({ transient: false, reason: "unknown" });
   });
 });

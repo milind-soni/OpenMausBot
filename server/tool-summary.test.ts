@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { HELD_SECRET_MASK } from "./redact.ts";
-import { COMMAND_SUMMARY_MAX, askInputSummary, commandSummary, previewIsPartial, toolDetailPreview } from "./tool-summary.ts";
+import { expectLinearGrowth } from "./testing/growth.ts";
+import { COMMAND_SUMMARY_MAX, TOOL_TITLE_MAX, askInputSummary, commandSummary, previewIsPartial, toolDetailPreview, toolTitleSummary } from "./tool-summary.ts";
 
 describe("toolDetailPreview", () => {
   it("keeps useful input and results while removing nested credentials and binary data", () => {
@@ -9,7 +10,8 @@ describe("toolDetailPreview", () => {
     expect(preview).toContain("echo hello");
     expect(preview).toContain("hello");
     for (const secret of ["short", "session=private", "Bearer secret", "private-base64"]) expect(preview).not.toContain(secret);
-    expect(preview).toContain("[redacted]");
+    // redactSecrets re-masks a secret-named key's "[redacted]", so either marker shows the value is gone.
+    expect(preview).toMatch(/\[redacted\]|«redacted \d+ chars»/);
     expect(preview).toContain("[binary content omitted]");
   });
   it("redacts before shortening and bounds recursive or oversized payloads", () => {
@@ -156,5 +158,38 @@ describe("previewIsPartial", () => {
 
   it("names the cut a command summary gets", () => {
     expect(commandSummary({ command: "x".repeat(260) })).toHaveLength(COMMAND_SUMMARY_MAX);
+    expect(commandSummary({ CommandLine: "echo hi", Cwd: "/tmp" })).toBe("echo hi");
+  });
+});
+
+describe("toolTitleSummary", () => {
+  it("prefers a redacted command summary capped at TOOL_TITLE_MAX", () => {
+    expect(toolTitleSummary("shell", { CommandLine: "echo ok" })).toBe("echo ok");
+    const token = "ghp_" + "a".repeat(36);
+    const long = toolTitleSummary("shell", { command: "x".repeat(72) + " " + token });
+    expect(long).not.toContain("ghp_");
+    expect(long.length).toBeLessThanOrEqual(TOOL_TITLE_MAX);
+  });
+
+  it("collapses newlines, redacts title secrets before cutting, and falls back to tool", () => {
+    const secret = "sk-proj-" + "b".repeat(24);
+    const fromTitle = toolTitleSummary("run\n  " + "y".repeat(72) + " " + secret);
+    expect(fromTitle).not.toContain(secret);
+    expect(fromTitle).not.toContain("\n");
+    expect(fromTitle.length).toBeLessThanOrEqual(TOOL_TITLE_MAX);
+    expect(toolTitleSummary("   ")).toBe("tool");
+    expect(toolTitleSummary(undefined)).toBe("tool");
+  });
+});
+
+describe("a command with a long run of spaces", () => {
+  it("takes time in proportion to it", () => {
+    const command = (size: number) => `echo a${" ".repeat(size)}b`;
+    expectLinearGrowth((text) => commandSummary({ command: text }), command, 5_000);
+    expectLinearGrowth((text) => toolTitleSummary(text), command, 5_000);
+  });
+
+  it("joins lines and keeps spaces that hold no line break", () => {
+    expect(commandSummary({ command: "a  b \t\r\n\n  c\td  \n" })).toBe("a  b c\td");
   });
 });

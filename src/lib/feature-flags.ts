@@ -1,7 +1,7 @@
 import { t } from "./i18n";
 
 export interface FeatureFlagConfig {
-  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; claudeUserSkills?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean; allPlaces?: boolean; placesWorkTogether?: boolean; moveBetweenPlaces?: boolean };
+  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; claudeUserSkills?: boolean; codexUserSkills?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; teamLayout?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean };
   browserEngine?: { kind: "engine" | "unavailable"; reason?: string; installable?: boolean; installing?: boolean; installError?: string };
 }
 
@@ -76,6 +76,10 @@ export function claudeUserSkillsEnabled(config: FeatureFlagConfig | null | undef
   return config?.features?.claudeUserSkills === true;
 }
 
+export function codexUserSkillsEnabled(config: FeatureFlagConfig | null | undefined): boolean {
+  return config?.features?.codexUserSkills !== false;
+}
+
 export function skillsLibraryEnabled(config: FeatureFlagConfig | null | undefined): boolean {
   return config?.features?.skillsLibrary === true;
 }
@@ -117,13 +121,14 @@ export function suggestedRepliesEnabled(config: FeatureFlagConfig | null | undef
   return config?.features?.suggestedReplies === true;
 }
 
-/** One list of every place that is the person's own (electron/own-places.mjs). Off unless this computer's server says so. */
-export function allPlacesEnabled(config: FeatureFlagConfig | null | undefined): boolean {
-  return config?.features?.allPlaces === true;
-}
-
 export function threadTabsEnabled(config: FeatureFlagConfig | null | undefined): boolean {
   return config?.features?.threadTabs === true;
+}
+
+/** A team's own layout in Simple mode: one list, one Share button. On where the server reports it, unless switched off;
+ * a server that doesn't report it can't send each person their own chats, so its team keeps the earlier layout. */
+export function teamLayoutEnabled(config: FeatureFlagConfig | null | undefined): boolean {
+  return config?.features?.teamLayout === true;
 }
 
 /** Whether this home shows rooms as their feed: one from this version on reports `features.roomFeedSince` (and

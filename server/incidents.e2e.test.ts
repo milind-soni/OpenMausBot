@@ -7,10 +7,15 @@ import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { sharedLaunch } from "./testing/shared-server.ts";
 import { openSse } from "./testing/sse.ts";
 
-async function launch(boat?: string, enterprise?: { dir: string; licenseKey: string }) {
-  const fixture = await launchVerificationServer(process.env, undefined, undefined, undefined, enterprise, undefined, [], boat);
+const shared = sharedLaunch(() => launchVerificationServer());
+
+async function launch(boat?: string, enterprise?: { dir: string; licenseKey: string }, env?: NodeJS.ProcessEnv) {
+  const fixture = boat || enterprise || env
+    ? await launchVerificationServer({ ...process.env, ...env }, undefined, undefined, undefined, enterprise, undefined, [], boat)
+    : await shared();
   const { url, dataDir } = fixture.info;
   const api = async (method: string, path: string, body?: unknown, token?: string, expectedStatus = 200) => {
     const response = await fetch(url + path, {
@@ -434,7 +439,7 @@ it("adds no push for answering reports that waited, about failures the person al
 }, 150_000);
 
 it("keeps a report that waited quiet through the work it hands on, when the person already heard of the failure", async () => {
-  const { api, control, file, dump, messages, useCli, incidentsThread, pushes, close } = await launch();
+  const { api, control, file, dump, messages, useCli, incidentsThread, pushes, close } = await launch(undefined, undefined, {});
   try {
     // One thread at a time per bot: a Chief busy anywhere makes a report wait.
     await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 1 } });
@@ -559,7 +564,8 @@ it("tells the person of a failure whose report waited and was then refused", asy
 }, 150_000);
 
 it("reports a routine that keeps failing the same way once, again when it is spaced out, and again when the failure changes", async () => {
-  const { dataDir, api, control, messages, useCli, incidentsThread, close } = await launch();
+  // A run's automatic second start a second away, not 15 (server/testing/retry-clock-hooks.mjs): whether it is retried does not change.
+  const { dataDir, api, control, messages, useCli, incidentsThread, close } = await launch(undefined, undefined, { OMB_TEST_RETRY_CLOCK: "1" });
   try {
     const chief = (await control(["new-bot", "--name", "Clive", "--section", "Ops"])).bot;
     await api("PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true });
@@ -569,11 +575,11 @@ it("reports a routine that keeps failing the same way once, again when it is spa
     const routine = (await api("POST", "/api/routines", {
       name: "Inbox brief", prompt: "Summarise my inbox.", botId: ada.id, schedule: { type: "cron", expression: "0 7 * * *", timeZone: "Europe/London" },
     }, undefined, 201)).routine;
-    // Each run fails twice: its one automatic second start comes 15 s after the first (ROUTINE_RETRY_MS), so a run takes
-    // over 15 s before it fails, and a busy machine needs room beyond that.
+    // Each run fails twice: its one automatic second start comes ROUTINE_RETRY_MS after the first (1 s under the retry
+    // clock), and a busy machine needs room beyond that.
     const runFails = async () => {
       const { id } = (await api("POST", `/api/routines/${routine.id}/run`, undefined, undefined, 201)).run;
-      await expect.poll(async () => ((await api("GET", "/api/routines")).runs as any[]).find((run) => run.id === id)?.status, { timeout: 45_000 }).toBe("failed");
+      await expect.poll(async () => ((await api("GET", "/api/routines")).runs as any[]).find((run) => run.id === id)?.status, { timeout: 30_000 }).toBe("failed");
     };
     const reports = async (incidents: string) => (await messages(incidents))
       .filter((m) => m.kind === "activity" && (m.tool?.name ?? "").startsWith("Ada hit a problem: its scheduled routine")).map((m) => m.tool.name as string);

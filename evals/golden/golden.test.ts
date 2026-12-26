@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -36,7 +36,7 @@ describe("committed golden fixtures", () => {
 const scenarios = loadGoldenScenarios();
 describe.each(scenarios.map((scenario) => [scenario.id]))("golden replay: %s", (id) => {
   const baselinePath = join(GOLDEN_BASELINES_DIR, String(id) + ".trace.json");
-  it.skipIf(!existsSync(baselinePath))(
+  it(
     "replays through the mock provider and matches the committed trace baseline",
     async () => {
       const scenario = scenarios.find((entry) => entry.id === id);

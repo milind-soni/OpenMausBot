@@ -5,9 +5,11 @@ import type { WireBot } from "../../shared/wire.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { MAX_MCP_SERVERS_TOTAL } from "../mcp-registry.ts";
-import { readDepartmentCoordination, readDepartmentMeta, writeDepartmentCoordination, writeDepartmentDefaults, writeDepartmentMembers } from "../section-context.ts";
+import { MAUS_COLOR_NAMES } from "../../shared/wire.ts";
+import { readDepartmentCoordination, readDepartmentMeta, writeDepartmentColor, writeDepartmentCoordination, writeDepartmentDefaults, writeDepartmentMembers } from "../section-context.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { TeamComputers } from "../team-computers.ts";
+import type { RuleRefusal } from "../team-rules.ts";
 import { USER_ERROR, userError, type UserErrorKey } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -33,6 +35,7 @@ const membersBodySchema = z.object({
 
 const coordinationBodySchema = z.object({
   reach: z.enum(DEPARTMENT_REACHES as [DepartmentReach, ...DepartmentReach[]]).optional(),
+  coordinator: z.boolean().optional(),
   enabled: z.boolean(),
   mode: z.enum(["all", "chiefs"]).optional(),
   links: z.array(z.tuple([z.string().min(1), z.string().min(1)])).optional(),
@@ -71,6 +74,8 @@ export interface SidebarSectionRouteDeps {
   mayManage(auth: RequestAuth, section: string): boolean;
   /** Whether this session may change the bot's setup: the owner and admins every bot, anyone else by its level. */
   mayEditBot(auth: RequestAuth, botId: string): boolean;
+  /** Why the team's rules let this person open no bot to a whole department, or null. */
+  openRefusal?(auth: RequestAuth, department: string): RuleRefusal | null;
   /** A department's people list changed: who sees its bots follows at once (department-access.ts). */
   peopleChanged?(section: string): void;
   /** Keeps existing default groups synced after department changes; one is made only when somebody opens it. */
@@ -132,10 +137,21 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
       deps.broadcastDepartmentMeta?.();
       return json(res, 200, { section, defaults, departmentMeta: departmentMetaFor(deps, auth) });
     }
+    // A department's colour, a bot palette name or null for none. Admin-scoped, like renaming it.
+    if (path === "/api/sidebar-sections/color" && method === "PUT") {
+      const section = departmentSectionKey(url.searchParams.get("section"));
+      if (!section || !store.sections.includes(section)) return json(res, 404, userError("serverError.department.notFound"));
+      const parsed = z.object({ color: z.enum(MAUS_COLOR_NAMES).nullable() }).strict().safeParse(await readBody(req));
+      if (!parsed.success) return json(res, 400, { error: "color must be a palette colour name or null" });
+      const color = writeDepartmentColor(section, parsed.data.color);
+      deps.broadcastDepartmentMeta?.();
+      return json(res, 200, { section, color, departmentMeta: departmentMetaFor(deps, auth) });
+    }
     if (path === "/api/sidebar-sections/coordination" && method === "PUT") {
       const parsed = coordinationBodySchema.safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "coordination must specify enabled, optional mode, and optional links" });
-      const coordination = writeDepartmentCoordination({ reach: readDepartmentCoordination().reach, ...parsed.data });
+      const { reach, coordinator } = readDepartmentCoordination();
+      const coordination = writeDepartmentCoordination({ reach, coordinator, ...parsed.data });
       deps.coordinationChanged?.(coordination);
       deps.broadcastDepartmentMeta?.();
       deps.syncDefaultGroups?.();
@@ -185,6 +201,8 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
       if (leadMove && [...parsed.data.addBotIds, ...parsed.data.removeBotIds].some((id) => !deps.mayEditBot(auth, id))) {
         return json(res, 403, { error: "Only people who can edit a bot can move it into or out of this department." });
       }
+      const refused = leadMove && parsed.data.addBotIds.some((id) => store.bot(id)?.section?.trim() !== section) ? deps.openRefusal?.(auth, section) : null;
+      if (refused) return json(res, 403, refused);
       for (const [botIds, destination] of [[parsed.data.addBotIds, section], [parsed.data.removeBotIds, undefined]] as const) {
         for (const id of botIds) {
           const bot = store.bot(id);
@@ -197,7 +215,7 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
           : { error: "One or more bots are unavailable" });
       deps.syncDefaultGroups?.(section);
       const visible = deps.visibleFor(auth);
-      return json(res, 200, { sections: visible.everything || !visible.member ? store.sections : visible.sections(store.sections), bots: result.bots.map(wireBot) });
+      return json(res, 200, { sections: visible.everything || !visible.member ? store.sections : visible.sections(store.sections), bots: result.bots.map((bot) => wireBot(bot)) });
     }
     if (method === "POST" && path === "/api/sidebar-sections") {
       const parsed = createSidebarSectionSchema.safeParse(await readBody(req));
@@ -229,7 +247,7 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
         deps.broadcastDepartmentMeta?.();
       }
       if (name) deps.syncDefaultGroups?.(name);
-      return json(res, 200, { section: name, sections: store.sections, bots: result.bots.map(wireBot) });
+      return json(res, 200, { section: name, sections: store.sections, bots: result.bots.map((bot) => wireBot(bot)) });
     }
     return PASS;
   };

@@ -411,11 +411,11 @@ export function openGate(options: GateOptions): Promise<EgressGate> {
     client.on("data", onData);
   });
   return new Promise((done, fail) => {
-    // A failure to listen fails this browser; once listening, a server error must not reach Node unhandled. A port that
-    // was free once but is taken now is given up for any free one.
+    // A failure to listen fails this browser; once listening, a server error must not reach Node unhandled. A port
+    // an earlier gate had but the system refuses now (in use, or reserved by Windows) is given up for any free one.
     let wanted = options.port ?? 0;
-    const failed = (error: NodeJS.ErrnoException) => {
-      if (wanted === 0 || error.code !== "EADDRINUSE") return fail(error);
+    const failed = (error: Error) => {
+      if (wanted === 0) return fail(error);
       wanted = 0;
       server.listen(0, "127.0.0.1");
     };

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { pickSessionModel, SessionModelControls } from "./session-model-controls.ts";
+import { AppliedConfig } from "./applied-config.ts";
+import { pickSessionModel, receiveConfigOptionUpdate, SessionModelControls } from "./session-model-controls.ts";
 
 const thought = (value = "low") => ({ id: "thought_level", type: "select", category: "thought_level", currentValue: value,
   options: [{ value: "low", name: "Low" }, { value: "max", name: "Max" }] });
@@ -20,6 +21,24 @@ function fixture(model = "two") {
 }
 
 describe("ACP session model controls", () => {
+  it("ignores idle updates without the live session ID, including their effect on confirmed options", () => {
+    const appliedConfig = new AppliedConfig();
+    appliedConfig.accepted("thought_level", "low");
+    const session = { sessionId: "s", current: null, appliedConfig, sessionConfigResult: modern("one") };
+    for (const id of ["other", undefined]) receiveConfigOptionUpdate(session, id, modern("two"));
+    expect(session.sessionConfigResult).toEqual(modern("one"));
+    expect(appliedConfig.holds("thought_level", "low", "low")).toBe(true);
+  });
+
+  it("replaces the entire idle option list while keeping legacy session state", () => {
+    const appliedConfig = new AppliedConfig();
+    appliedConfig.accepted("thought_level", "low");
+    const session = { sessionId: "s", current: null, appliedConfig, sessionConfigResult: legacy("one") };
+    receiveConfigOptionUpdate(session, "s", { configOptions: [] });
+    expect(session.sessionConfigResult).toEqual({ models: legacy("one").models, configOptions: [] });
+    expect(appliedConfig.holds("thought_level", "low", "low")).toBe(false);
+  });
+
   it.each([
     { acknowledged: "wire-model", shared: undefined, expected: ["local::picker-model"] },
     { acknowledged: "wire-model", shared: ["wire-model", "other"], expected: ["local::picker-model", "other"] },
@@ -36,6 +55,19 @@ describe("ACP session model controls", () => {
       ? { limit: "model", ...(shared ? { limitModels: shared } : {}) } : { limit: "engine" }))
       .toEqual({ limit: "model", limitModels: expected });
     expect(controls.usageLimit(() => ({ limit: "engine" }))).toEqual({ limit: "engine" });
+  });
+
+  it("holds the agent default as well as the model it resolves to, so the next default turn finds the hold", () => {
+    let state = modern("openai-codex/gpt-6.1");
+    const controls = new SessionModelControls({
+      selection: { configId: "model", agentDefault: "agent-default" }, variants: false, displayName: "OMP",
+      model: () => "agent-default", reportedModel: () => "openai-codex/gpt-6.1",
+      state: () => state, store: (value) => { state = value; }, report: () => {},
+    });
+    controls.receive(modern("openai-codex/gpt-6.1"), true);
+    expect(controls.usageLimit((model) => model === "openai-codex/gpt-6.1"
+      ? { limit: "model", limitModels: ["openai-codex/gpt-6.1"] } : { limit: "engine" }))
+      .toEqual({ limit: "model", limitModels: ["openai-codex/gpt-6.1", "agent-default"] });
   });
 
   it("keeps a confirmed notification when the modern setter replies with an empty acknowledgement", async () => {
@@ -141,9 +173,9 @@ describe("ACP session model controls", () => {
 
 describe("picking the session model before the setter runs", () => {
   const catalog = { default: "one", options: [{ id: "one", label: "One" }, { id: "two", label: "Two" }] };
-  const pick = (support: Parameters<typeof pickSessionModel>[0], model: string, session: any = { sessionConfigResult: modern("one") }) =>
+  const pick = (support: Parameters<typeof pickSessionModel>[0], model: string, session: any = { sessionConfigResult: modern("one") }, ownProcess = true) =>
     pickSessionModel(support, { configId: "model", session, requested: { threadId: "t", text: "hi", model }, turn: { threadId: "t", text: "hi", model },
-      variant: undefined, reportedModel: model, catalog, launchedThisTurn: true });
+      variant: undefined, reportedModel: model, catalog, ownProcess });
 
   it("maps a legacy pick onto the live catalog before the stale and fallback checks", () => {
     const normalizeSessionSelection = vi.fn((turn, offered: readonly string[]) => offered.includes("two") ? { ...turn, model: "two", variant: "max" } : turn);
@@ -158,5 +190,19 @@ describe("picking the session model before the setter runs", () => {
     expect(pick(support, "retired", session)).toMatchObject({ turn: { model: "one" }, reportedModel: "one", notice: expect.stringContaining("no longer offers retired") });
     expect(pick(support, "retired", session)).toMatchObject({ turn: { model: "one" }, notice: null });
     expect(pick({ displayName: "Agent" }, "retired", session)).toMatchObject({ turn: { model: "retired" }, notice: null });
+  });
+
+  it("names the wanted model to the driver, and keeps it when the driver puts no other in its place", () => {
+    const fallbackModel = vi.fn(() => null), session = { sessionConfigResult: modern("one") };
+    expect(pick({ displayName: "Agent", fallbackModel }, "retired", session)).toMatchObject({ turn: { model: "retired" }, reportedModel: "retired", staleProcess: false, notice: null });
+    expect(fallbackModel).toHaveBeenCalledWith(session.sessionConfigResult, "one", "retired");
+  });
+
+  it("asks a process that ran before the turn for a catalog model it lacks, instead of falling back", () => {
+    const support = { displayName: "Agent", fallbackModel: () => "one" };
+    const session = { sessionConfigResult: { configOptions: [{ id: "model", type: "select", currentValue: "one", options: [{ value: "one", name: "One" }] }] } };
+    expect(pick(support, "two", session, false)).toMatchObject({ turn: { model: "two" }, staleProcess: true, notice: null });
+    expect(pick(support, "two", session)).toMatchObject({ turn: { model: "one" }, staleProcess: false, notice: expect.stringContaining("no longer offers two") });
+    expect(pick(support, "retired", session, false)).toMatchObject({ turn: { model: "one" }, staleProcess: false });
   });
 });

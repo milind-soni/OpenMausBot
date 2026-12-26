@@ -31,7 +31,9 @@ const CONTAINER_ID = "b".repeat(64);
 /** Shortened, but past the 2 s after which the bridges' old control client told the model a person had taken control. */
 const CALL_WAIT_MS = 3_000;
 const TEST_IDLE_MINUTES = 137;
-const TEST_IDLE_MS = 4_000;
+const TEST_IDLE_MS = 2_500;
+/** How long a viewer stays open before it drops: the old window would have ended a second later, as before. */
+const VIEWER_OPEN_MS = TEST_IDLE_MS - 1_000;
 
 // the fake docker is a POSIX shell script, like every process fixture here
 const posixOnly = describe.skipIf(process.platform === "win32");
@@ -134,14 +136,12 @@ case "$*" in
       exit 1
     fi
     cat "$FAKE_DOCKER_DIR/image.json" ;;
-  *" exec "*"--version"*) echo "cua-driver ${CUA_DRIVER_VERSION}" ;;
+  *" exec "*" /bin/sh -c "*) echo '{"schema_version":"1","overall":"ok","checks":[]}' ;;
   *" exec "*"--screenshot-out-file"*)
     : > "$FAKE_DOCKER_DIR/capture-started"
     while [ -f "$FAKE_DOCKER_DIR/hold-capture" ]; do sleep 0.05; done
     if [ -f "$FAKE_DOCKER_DIR/fail-capture" ]; then echo "fixture capture failed" >&2; exit 1; fi
     echo "{}" ;;
-  *" exec "*"health_report"*) echo '{"schema_version":"1","overall":"ok","checks":[]}' ;;
-  *" exec "*"get_desktop_state"*) echo "{}" ;;
   *" exec "*"base64"*) cat "$FAKE_DOCKER_DIR/screenshot.b64" ;;
   *" exec "*"status"*) echo "running" ;;
   *" exec "*"rm -f"*) : ;;
@@ -212,7 +212,7 @@ if (!args.includes('-L')) process.exit(0);
 (await import('node:fs')).writeFileSync(process.env.FAKE_DOCKER_DIR + '/viewer.pid', String(process.pid));
 const forward = args[args.indexOf('-L') + 1];
 const port = Number(forward.split(':')[1]);
-createServer(socket => socket.end()).listen(port, '127.0.0.1');
+createServer(socket => { socket.on('error', () => {}); socket.end('HTTP/1.1 200 OK\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n'); }).listen(port, '127.0.0.1');
 `, { mode: 0o755 });
     writeFileSync(join(fakeBin, "image.json"), imageInspectJson());
     writeFileSync(join(fakeBin, "container.json.tpl"), containerInspectTemplate());
@@ -243,6 +243,7 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
     );
 
     const env: NodeJS.ProcessEnv = {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       HOME: home,
       USERPROFILE: home,
       OMB_PORT: String(PORT),
@@ -307,7 +308,7 @@ global.setTimeout = (fn, ms, ...args) => schedule(fn, ms === ${TEST_IDLE_MINUTES
         const stopAt = log.lastIndexOf(`ssh://alpha-vps stop ${CONTAINER_ID}`);
         return stopAt >= 0 && log.slice(stopAt).includes(`ssh://alpha-vps inspect ${vpsContainerName(bot.id)}`);
       };
-      await new Promise(resolve => setTimeout(resolve, 3000));
+      await new Promise(resolve => setTimeout(resolve, VIEWER_OPEN_MS));
       const droppedAt = performance.now();
       process.kill(Number(readFileSync(join(dir, "viewer.pid"), "utf8")));
       await until(async () => stopped(), "idle stop on the new server", 8000);

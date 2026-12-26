@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { TranscriptItem } from "@/lib/activity-runs";
 import type { Message } from "@/state/store";
-import { BOT_BUBBLE_FINISH, joinedCorners, plainBotBubble, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_STACKED, SIMPLE_USER_BUBBLE, simpleRowLayout } from "./chat-bubble";
+import type { SkillBatchItemStatus } from "../../shared/skill-request";
+import { BOT_BUBBLE_FINISH, joinedCorners, plainBotBubble, quietRow, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE, simpleRowLayout } from "./chat-bubble";
 
 describe("simple row layout around routine messages", () => {
   it("never tucks an automation row under the bot message or card above it and keeps bubble joins broken", () => {
@@ -22,6 +23,22 @@ describe("simple row layout around routine messages", () => {
   });
 });
 
+describe("lines that reached the person's inbox", () => {
+  it("never join in a team's own layout, so each keeps the room its caption stands in", () => {
+    const line = (id: string): TranscriptItem => ({ kind: "message", message: { id, role: "bot", kind: "text", text: id, at: 1, inbox: { kind: "message", from: { name: "Scout" } } } });
+    const joins = simpleRowLayout([line("a"), line("b")], { botId: "pepper", showToolCalls: false, unreadIds: null, speaker: () => null }).joins;
+    expect(joins).toEqual([{ above: false, below: false }, { above: false, below: false }]);
+  });
+
+  it("leave the bubbles around one that says something was shared as they are, in a team's own layout", () => {
+    const said = (id: string, inbox?: Message["inbox"]): TranscriptItem => ({ kind: "message", message: { id, role: "bot", kind: "text", text: id, at: 1, inbox } });
+    const items = [said("a"), said("b", { kind: "notice", reason: "shared", from: { name: "Cleo" } }), said("c")];
+    const inLayout = simpleRowLayout(items, { botId: "pepper", showToolCalls: false, unreadIds: null, speaker: () => null });
+    expect(inLayout.joins).toEqual([{ above: false, below: false }, { above: false, below: false }, { above: false, below: false }]);
+    expect(inLayout.tucks[1]).toBe(false);
+  });
+});
+
 describe("a run of one sender's bubbles", () => {
   it("gives each bubble in the run a 6px tail at its bottom corner on its own side, and keeps the top corners round", () => {
     for (const join of [{ above: false, below: true }, { above: true, below: true }, { above: true, below: false }]) {
@@ -33,10 +50,6 @@ describe("a run of one sender's bubbles", () => {
   it("leaves a lone bubble round all over", () => {
     expect(joinedCorners("start", { above: false, below: false })).toBe("");
     expect(joinedCorners("end", { above: false, below: false })).toBe("");
-  });
-
-  it("pulls a bubble in the same run up from the 16px between senders to 4px", () => {
-    expect(SIMPLE_STACKED).toBe("-mt-3");
   });
 });
 
@@ -51,5 +64,80 @@ describe("a bot's bubble finish", () => {
 
   it("caps Simple bubbles through the --chat-bubble-inset token so phone widths can tighten the end gutter", () => {
     expect(SIMPLE_BUBBLE_MAX).toBe("max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct),calc(100%-var(--chat-bubble-inset,82px)))]");
+  });
+});
+
+describe("the time under a run's last bubble", () => {
+  const base = new Date(2026, 11, 13, 9, 0).getTime();
+  const text = (id: string, second: number, extra: Partial<Message> = {}): Message => ({ id, role: "bot", kind: "text", text: `Line ${id}`, at: base + second * 1_000, ...extra });
+  const one = (message: Message): TranscriptItem => ({ kind: "message", message });
+
+  it("ends the run above the unread line when the first unread row is a hidden tool step", () => {
+    const step: Message = { id: "s1", role: "bot", kind: "activity", text: "Read a file", at: base + 2_000, tool: { name: "read_file" } } as Message;
+    const items: TranscriptItem[] = [one(text("b1", 1)), { kind: "run", id: "r1", messages: [step] }, one(text("b2", 3))];
+    const layout = simpleRowLayout(items, { botId: "pepper", showToolCalls: false, unreadIds: new Set(["s1", "b2"]) });
+    expect(layout.timeBelow[0]).toBe(true);
+    expect(layout.joins[0]).toEqual({ above: false, below: false });
+    expect(layout.joins[2]).toEqual({ above: false, below: false });
+  });
+
+  it("ends the run above a generated picture's card, without a time on the card's own row", () => {
+    const media = text("m1", 2, { text: "", media: { status: "done" } as Message["media"] });
+    const layout = simpleRowLayout([one(text("b1", 1)), one(media), one(text("b2", 3))], { botId: "pepper", showToolCalls: false, unreadIds: null });
+    expect(layout.timeBelow).toEqual([true, false, true]);
+  });
+
+  it("keeps one time for a run of plain bubbles", () => {
+    const layout = simpleRowLayout([one(text("b1", 1)), one(text("b2", 2))], { botId: "pepper", showToolCalls: false, unreadIds: null });
+    expect(layout.timeBelow).toEqual([false, true]);
+  });
+});
+
+describe("a run of bubbles in a chat of several people", () => {
+  it("ends where the speaker changes, only when speakers are told apart", () => {
+    const line = (id: string, sender: string): TranscriptItem => ({ kind: "message", message: { id, role: "user", kind: "text", text: id, at: 1, sender: { name: sender, id: sender } } });
+    const items = [line("a", "dan"), line("b", "dan"), line("c", "ada")];
+    const layout = (speaker?: (message: Message) => string | null) => simpleRowLayout(items, { botId: "pepper", showToolCalls: false, unreadIds: null, speaker }).joins;
+    expect(layout((message) => message.sender?.name ?? null)).toEqual([{ above: false, below: true }, { above: true, below: false }, { above: false, below: false }]);
+    expect(layout()[1]).toEqual({ above: true, below: true });
+  });
+});
+
+describe("skill-update cards with Show tool calls off", () => {
+  const skill = (answered?: string): Message => ({
+    id: "s1", role: "bot", kind: "options", at: 1,
+    card: { title: "Update weekly-report?", subtitle: "", options: ["Allow", "Deny"], requestId: "r1", tool: "stage_skill", ...(answered ? { answered } : {}),
+      skillRequest: { version: 1, requestId: "r1", botId: "b", threadId: "t", stagedId: "st", action: "update", name: "weekly-report", gist: "", warnings: [], createdAt: 1 } },
+  });
+
+  const withCard = (more: Partial<NonNullable<Message["card"]>>): Message => {
+    const message = skill("allow");
+    return { ...message, card: { ...message.card!, ...more } };
+  };
+
+  it("keeps a settled one out of the chat, and shows it with tool calls on", () => {
+    expect(quietRow(skill("allow"), false)).toBe(true);
+    expect(quietRow(skill("allow"), true)).toBe(false);
+  });
+
+  it("always shows one still waiting for an answer", () => {
+    expect(quietRow(skill(), false)).toBe(false);
+  });
+
+  it("keeps the line of one the bot applied on its own: Undo and Share are nowhere else", () => {
+    expect(quietRow(withCard({ autoApplied: true }), false)).toBe(false);
+  });
+
+  it("keeps one that says what went wrong", () => {
+    const batch = (...statuses: SkillBatchItemStatus[]) => withCard({
+      skillRequest: undefined,
+      skillBatch: {
+        version: 1, batchId: "r1", botId: "b", threadId: "t", decisionVersion: 1, createdAt: 1,
+        items: statuses.map((status) => ({ ...skill().card!.skillRequest!, status })),
+      },
+    });
+    expect(quietRow(batch("applied", "rejected"), false)).toBe(true);
+    expect(quietRow(batch("applied", "failed"), false)).toBe(false);
+    expect(quietRow(withCard({ held: "the skill changed since" }), false)).toBe(false);
   });
 });

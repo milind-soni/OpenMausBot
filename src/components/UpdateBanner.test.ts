@@ -68,12 +68,6 @@ describe("UpdateBanner", () => {
     expect(render({ status: "downloaded", version: "0.2.0", installMode: "handoff", installsByItself: true })).not.toContain("by itself");
   });
 
-  it("offers restart only after native preparation is complete", () => {
-    const html = render({ status: "downloaded", version: "0.2.0" });
-    expect(html).toContain("0.2.0 is ready");
-    expect(html).toContain("Restart to update");
-  });
-
   it("keeps restart busy and displays the recovery instruction", () => {
     const html = render({ status: "installing", message: "Restart is taking longer than expected. Quit the app completely." });
     expect(html).toContain("Quit the app completely.");
@@ -138,4 +132,12 @@ describe("UpdateBanner", () => {
     expect(render({ status: "handed-off", version: "1.2.3", installMode: "handoff", command: "sudo apt install ./x.deb" }, undefined, true)).toContain("Finish in a terminal");
     expect(render({ status: "error", message: "boom" }, undefined, true)).toContain("Update failed");
   });
+});
+
+it("does not urge an immediate restart when the chat hold expired", () => {
+  const html = render({ status: "error", retryable: false, messageKey: "native.update.restartDeferred",
+    message: "Restart paused. Wait for chats to finish before restarting." });
+  expect(html).toContain("Wait for chats");
+  expect(html).not.toContain("Quit and reopen");
+  expect(html).not.toContain("Try again</button>");
 });

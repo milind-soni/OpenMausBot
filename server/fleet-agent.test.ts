@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createAdminClient } from "../packages/mausbot-sdk/src/index.ts";
 import { readBody, startFleetAgent } from "./fleet-agent.ts";
 import { fleetAvailable, fleetRequest } from "./fleet-client.ts";
 import type { FleetDeps } from "./fleet-cli.ts";
 import { emptyRegistry, fleetLayout, MANAGED_OPENROUTER } from "./fleet.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
-import { appendUsage, flushUsageLedger, readUsage, summarizeUsage } from "./usage-ledger.ts";
+import { appendUsage, flushUsageLedger, summarizeUsage, usageFileFor } from "./usage-ledger.ts";
 
 // A machine that records what the agent does to it, with a real temp root
 // for the files the agent reads back (registry, ledgers). No systemd, nft,
@@ -29,11 +30,13 @@ function machine(root: string, options: { failing?: string[]; beforeRun?: (argv:
     pathExists: (path) => files.has(path),
     usage: (dataDir, owner, now) => {
       calls.push(`usage ${dataDir} as ${owner}`);
-      const total = summarizeUsage(readUsage(dataDir, { from: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)), to: now }), "bot").total;
+      const rows = readFileSync(usageFileFor(dataDir, now), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+      const total = summarizeUsage(rows, "bot").total;
       return { turns: total.turns, costUsd: total.costUsd, billableUsd: null };
     },
     writeText: (path, content) => { files.set(path, content); },
     mkdir: () => {},
+    append: () => {},
     appendOnce: () => {},
     remove: (path) => { files.delete(path); },
     health: async () => true,
@@ -89,6 +92,32 @@ describe.skipIf(process.platform === "win32")("fleet agent over its socket", () 
     m.files.set(path, saved!);
     expect((await fleetRequest(socketPath, "POST", "/workspaces/acme/providers", { models: [] })).status).toBe(200);
     expect(JSON.parse(m.files.get(path)!).provider[MANAGED_OPENROUTER].models).toEqual({});
+  });
+
+  it("drives an isolated enterprise fleet via the admin SDK without dropping retained data", async () => {
+    const m = machine(root);
+    const layout = fleetLayout(root);
+    m.files.set(layout.registryFile, JSON.stringify({ ...emptyRegistry("example.test"), operator: "ops" }));
+    await boot(m);
+    const { workspaces } = createAdminClient({
+      endpoint: "https://admin.example.test", token: "test-admin",
+      async fetch(input, init) {
+        const path = new URL(String(input)).pathname;
+        expect(path.startsWith("/api/fleet")).toBe(true);
+        const answer = await fleetRequest(socketPath, init!.method!, path.slice(10) || "/workspaces",
+          init!.body ? JSON.parse(String(init!.body)) : undefined);
+        return Response.json(answer.body, { status: answer.status });
+      },
+    });
+    await workspaces.create({ slug: "north", admins: ["owner@example.test"], cap: 30 });
+    await workspaces.membership("north", "sales@example.test", "add");
+    await workspaces.membership("north", "sales@example.test", "remove");
+    await workspaces.suspend("north");
+    expect((await workspaces.list()).workspaces[0]).toMatchObject({ slug: "north", status: "suspended" });
+    await workspaces.resume("north");
+    await workspaces.retire("north");
+    expect((await workspaces.list()).workspaces[0]).toMatchObject({ status: "retained" });
+    expect(m.calls.some(line => line.startsWith("userdel"))).toBe(false);
   });
 
   it("creates, lists with this month's usage, edits users, suspends, deletes, and audits every action", async () => {

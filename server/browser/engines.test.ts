@@ -112,6 +112,8 @@ describe("the runtime router", () => {
     await expect(runtime.previewFrame("s", async () => "relayed", CHROME)).resolves.toEqual({ png: "frame", format: "jpeg" });
     await expect(runtime.previewFrame("s", async () => "relayed", AGENT_BROWSER)).resolves.toBe("relayed");
     expect(chrome.service.previewFrame).toHaveBeenCalledOnce();
+    await runtime.previewFrame("s", async () => "relayed", CHROME, "room");
+    expect(chrome.service.previewFrame).toHaveBeenLastCalledWith("s", "room");
     expect(old.previewFrame).toHaveBeenCalledOnce();
   });
 
@@ -164,7 +166,7 @@ describe("the runtime router", () => {
     await expect(runtime.agentRpc("s", myChrome, "tools/call", OPENS_REDDIT[0])).resolves.toBe("agent-browser");
   });
 
-  it("refusal and afterCall see the session", async () => {
+  it("refusal and afterCall see the session, and afterCall the call", async () => {
     const refused: string[] = [];
     const afterCall = vi.fn((_session: string, _spec: unknown, result: unknown) => ({ after: result }));
     const { old, runtime } = engines({
@@ -174,7 +176,7 @@ describe("the runtime router", () => {
     });
     await expect(runtime.agentRpc("s1", AGENT_BROWSER, "tools/call", { name: "agent_browser_snapshot" })).resolves.toEqual({ after: { annotated: "agent-browser" } });
     expect(refused).toEqual(["s1"]);
-    expect(afterCall).toHaveBeenCalledWith("s1", AGENT_BROWSER, { annotated: "agent-browser" });
+    expect(afterCall).toHaveBeenCalledWith("s1", AGENT_BROWSER, { annotated: "agent-browser" }, { name: "agent_browser_snapshot" });
     await expect(runtime.agentRpc("s1", AGENT_BROWSER, "tools/list", {}), "a listing is neither refused nor passed on").resolves.toBe("agent-browser");
     expect(refused).toEqual(["s1"]);
     expect(afterCall).toHaveBeenCalledOnce();

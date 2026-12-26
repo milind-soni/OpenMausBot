@@ -23,7 +23,7 @@ vi.mock("@/state/store", async (importOriginal) => {
 vi.mock("@/state/api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/state/api")>(), api: fixture.api,
 }));
-vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => false, setAdvancedMode: vi.fn() }));
+vi.mock("@/lib/interface-mode", () => ({ readAdvancedMode: () => false, useAdvancedMode: () => false, setAdvancedMode: vi.fn() }));
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => false }));
 vi.mock("@/lib/chat-find", () => ({ requestChatFind: vi.fn(), useChatFindOpen: () => false }));
 vi.mock("./ContextWarning", () => ({ useContextAction: () => ({ pending: false, run: vi.fn() }) }));
@@ -173,7 +173,7 @@ describe("copying and downloading a paged conversation", () => {
 });
 
 describe("exporting the conversation state visible when the menu was clicked", () => {
-  for (const { kind, leaf } of [{ kind: "room", leaf: undefined }, { kind: "bot", leaf: null }, { kind: "bot", leaf: undefined }] as const) {
+  for (const { kind, leaf } of [{ kind: "room", leaf: undefined }, { kind: "bot", leaf: null }] as const) {
     for (const operation of ["copy", "download"] as const) {
       it(`${operation} excludes a new ${kind} row with ${String(leaf)} leaf while history loads`, async () => {
         const page = Promise.withResolvers<{ messages: Message[]; hasMore: boolean; activeLeafId: string }>();

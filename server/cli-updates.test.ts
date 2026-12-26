@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  CLI_UPDATE_CHECK_EVERY_MS, CLI_UPDATE_OPEN_FLOOR_MS, CLI_UPDATE_SHOW_DONE_MS, cliInstallOf, cliPlans, cliVersionOf, createCliUpdates,
-  createUpdateLock, type CliInstanceFacts, type CliPlan, type InstallFacts, type RunResult, type UpdateLock,
+  CLI_UPDATE_CHECK_EVERY_MS, CLI_UPDATE_OPEN_FLOOR_MS, CLI_UPDATE_SHOW_DONE_MS, MAX_REGISTRY_BODY_BYTES,
+  cliInstallOf, cliPlans, cliVersionOf, createCliUpdates, createUpdateLock, npmRegistryLatest,
+  type CliInstanceFacts, type CliPlan, type InstallFacts, type RunResult, type UpdateLock,
 } from "./cli-updates.ts";
 import { createEngineGate } from "./engine-gate.ts";
 import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
@@ -422,5 +423,52 @@ require("node:fs").writeFileSync(${JSON.stringify(fake.versionFile)}, "0.67.0");
     await updates.settled();
     expect(JSON.parse(readFileSync(log, "utf8"))).toEqual(["install", "-g", "--prefix", fake.prefix, "@google/gemini-cli@latest"]);
     expect((await updates.rows())[0]).toMatchObject({ state: "updated", version: "0.67.0" });
+  });
+});
+
+describe("npmRegistryLatest", () => {
+  it("cancels non-ok and oversized streams and handles BOM, JSON null, and invalid versions", async () => {
+    let errPulled = 0;
+    let errCancelled = false;
+    const errStream = new ReadableStream<Uint8Array>({
+      pull() { errPulled += 1; },
+      cancel() { errCancelled = true; },
+    }, { highWaterMark: 0 });
+    expect(await npmRegistryLatest("@example/pkg", async () => new Response(errStream, { status: 503 }))).toBeNull();
+    expect(errPulled).toBe(0);
+    expect(errCancelled).toBe(true);
+
+    let headerPulled = 0;
+    let headerCancelled = false;
+    const headerStream = new ReadableStream<Uint8Array>({
+      pull() { headerPulled += 1; },
+      cancel() { headerCancelled = true; },
+    }, { highWaterMark: 0 });
+    expect(await npmRegistryLatest("@example/pkg", async () => new Response(headerStream, {
+      status: 200,
+      headers: { "content-length": String(MAX_REGISTRY_BODY_BYTES + 1) },
+    }))).toBeNull();
+    expect(headerPulled).toBe(0);
+    expect(headerCancelled).toBe(true);
+
+    let chunkedCancelled = false;
+    let sent = 0;
+    const chunk = new Uint8Array(256 * 1024);
+    const chunkedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1;
+        controller.enqueue(chunk);
+        if (sent > 6) controller.close();
+      },
+      cancel() { chunkedCancelled = true; },
+    }, { highWaterMark: 0 });
+    expect(await npmRegistryLatest("@example/pkg", async () => new Response(chunkedStream, { status: 200 }))).toBeNull();
+    expect(chunkedCancelled).toBe(true);
+    expect(sent).toBeLessThanOrEqual(5);
+
+    const bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"version":"v2.3.4"}')]);
+    expect(await npmRegistryLatest("@example/pkg", async () => new Response(bom, { status: 200 }))).toBe("2.3.4");
+    expect(await npmRegistryLatest("@example/pkg", async () => new Response("null", { status: 200 }))).toBeNull();
+    expect(await npmRegistryLatest("@example/pkg", async () => new Response('{"version":"latest"}', { status: 200 }))).toBeNull();
   });
 });

@@ -22,7 +22,7 @@ The installer ([`deploy/install.sh`](https://github.com/milind-soni/OpenMausBot/
 |---|---|
 | Operating system | Ubuntu 22.04 or 24.04 |
 | Processor | x86-64, 2 cores or more |
-| Memory | 4 GB or more (8 GB suggested) |
+| Memory | a 4 GB server or larger (8 GB suggested); it passes from 3.5 GB, as a 4 GB server shows about 3.7 GB |
 | Free disk | 20 GB or more, where the install and Docker keep their files |
 | Docker | Docker 24 or newer with the Compose plugin, running, not rootless |
 | Ports | 80 and 443 are free |
@@ -56,7 +56,7 @@ If Docker is missing, the installer asks before installing it with Docker's offi
 
 It runs the newest release, pinned by its version; once a `stable` channel is published it follows that instead. If that version has no bots' sandbox, the checks (`--check` too) say so before anything is downloaded. It never runs `latest`, which follows every commit. It then waits until the server reports healthy and `https://maus.example.com` answers with a valid certificate, and prints the address.
 
-**The bots' sandbox.** A MausBot version with the hardened profile runs every bot in a sandbox, away from the server's settings, keys and other bots' files, and Docker's defaults do not let a container build one. For such a version the installer prepares the server (a seccomp profile in `/etc/mausbot` and an AppArmor profile in `/etc/apparmor.d`, the two the MausBot connector installs), starts the server with the four security settings in `compose.box.yaml` (no `--privileged`, no added capability), and then runs the server's own self-check, which among other things confirms that a bot cannot read `config.json`. If a check fails that means a bot could reach something it must not, or that bots would not work, the installer names it and does not report success; so does a self-check that gives no answer, or a check the installer has never heard of. Five checks that are about neither (the kernel keyring, the sandbox's host name, the CPU list, a hosting provider's address, and reaching the public internet) only print a note. For a version without the hardened profile it says the sandbox is not there yet; run the install command again after updating to one that has it. `--no-sandbox` skips all of this, for a server only you sign in to on a host without AppArmor.
+**The bots' sandbox.** A MausBot version with the hardened profile runs every bot in a sandbox, away from the server's settings, keys and other bots' files, and Docker's defaults do not let a container build one. For such a version the installer prepares the server (a seccomp profile in `/etc/mausbot` and an AppArmor profile in `/etc/apparmor.d`, the two the MausBot connector installs), starts the server with the four security settings in `compose.box.yaml` (no `--privileged`, no added capability), and then runs the server's own self-check, which among other things confirms that a bot cannot read `config.json`. If a check fails that means a bot could reach something it must not, or that bots would not work, the installer names it and does not report success; so does a self-check that gives no answer, or a check the installer has never heard of. The server is stopped then, and the installer prints what to run: `update.sh --rollback` if the last update brought this version and its copy of the data is still there, and the self-check on its own, which leaves the server stopped. Six checks that are about neither (the kernel keyring, the sandbox's host name, the CPU list, a hosting provider's address, reaching the public internet, and a bot's own user namespaces) only print a note. For a version without the hardened profile it says the sandbox is not there yet; run the install command again after updating to one that has it. `--no-sandbox` skips all of this, for a server only you sign in to on a host without AppArmor. The installer doesn't offer it on a server with SDK customers, whose keys a bot could then read.
 
 **Sign in as the first admin** with a one-time link made on the server. Run in a terminal, the installer makes one and prints it when it finishes. It does not when its output goes anywhere else, such as a log, because whoever reads the link can sign in as the admin until it is used or expires. To make one yourself:
 
@@ -68,7 +68,8 @@ Open the link it prints, or paste it into the desktop app under **＋ → Connec
 
 - **Update:** `sudo /opt/openmausbot/update.sh`, which backs the data up, checks the new version's health and puts the old one back if it fails. The installer places it once this repository has it and prints the command when it finishes; until then, running the install command again moves to the newest release. `update.sh` pins the version by digest in `.env`, and a later run of the installer keeps that pin.
 - **Repair:** run the install command again. It checks the server, rewrites its own files and leaves `.env` and `data/` alone. That also moves an install made before Caddy got its own container: Caddy then shared the server's network, and HTTPS went down whenever the server restarted without it.
-- **Stop:** `--uninstall` stops the server and removes its containers. It deletes nothing: your data stays in `/opt/openmausbot/data`.
+- **Stop:** `--uninstall` stops the server and removes its containers and the in-memory volume of its sockets. It deletes nothing else: your data stays in `/opt/openmausbot/data`, and the images stay in Docker for a later install.
+- **The `openmausbot` command:** `sudo /opt/openmausbot/openmausbot …` runs it in the server's container, for example `help`, `pair` or the [embedded platform's](platform-operators.md#on-the-server-itself) `platform provision` (from 0.1.217). An install made before the installer placed it gets it when the install command runs again. `update.sh` renews it with the server, and puts the old one back on a rollback. An `update.sh` from 0.1.219 or older doesn't: once the server runs a newer version, run the install command again, which renews both.
 - **Every other command in this guide** that starts `docker compose` for path B works from `/opt/openmausbot`.
 - **What the installer contacts:** the registries and Let's Encrypt from the table, GitHub's release list, this repository's files on `raw.githubusercontent.com`, and `cloudflare.com/cdn-cgi/trace` to learn the server's public address for the DNS check. It sends no telemetry.
 - **Behind a load balancer or NAT** that forwards ports 80 and 443 to the server, set `OMB_INSTALL_SKIP_DNS=1` to skip the DNS check.
@@ -321,6 +322,7 @@ Environment=HOME=/home/maus
 Environment=PATH=/home/maus/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/home/maus/.local/bin/openmausbot serve --tunnel
 Restart=always
+RestartPreventExitStatus=78
 RestartSec=5
 
 [Install]
@@ -333,6 +335,17 @@ journalctl -u openmausbot -f            # the server's log, including "tunnel: l
 ```
 
 Use `--tailscale` instead of `--tunnel` for path C. A service is not a terminal, so `serve` writes no pairing code into the journal; mint one with `npx openmausbot pair` when you need it. Docker (path B) restarts on its own (`restart: unless-stopped`).
+
+**A start that stops and asks for a choice (exit code 78).** The unit above does not start it again
+(`RestartPreventExitStatus=78`), and neither does the unit the Podman installer writes. Docker Compose has no setting
+that leaves one exit code alone: under `restart: unless-stopped` it starts the container again, waiting longer each
+time (up to a minute). Each of those starts changes nothing and ends with the same line. To answer it on path B:
+
+```sh
+docker compose stop omb
+docker compose run --rm omb openmausbot doctor --data --recover registry-keep-rows   # the choice the log line names
+docker compose up -d
+```
 
 Adjust the account, home, and PATH if yours differ; Node 24 must be available on
 that PATH. The service runs the installed CLI directly, so a restart uses the
@@ -731,7 +744,7 @@ Read this before putting anything else in front of the server.
 - A request that arrives through a proxy or the tunnel is treated as remote and needs a session, whatever headers it carries. A proxy of your own (nginx, Traefik, Cloudflare Tunnel) must forward the real `Host` and add `X-Forwarded-For` and `X-Forwarded-Proto`, must not buffer the event stream, and must **not** rewrite `Host` to `127.0.0.1`.
 - Pairing is the login. Caddy adds no password: a `basic_auth` block would need variables neither Compose file passes to Caddy, the installer rewrites its `Caddyfile` on every run, and a password at Caddy would also refuse clients that send their own `Authorization` header. For a second wall, use path C or a firewall.
 - The session cookie is marked `Secure`; do not serve this over plain HTTP on the public internet.
-- The one thing a stranger can read is `/.well-known/openmausbot/environment` (the server's id, label, version, capabilities) and `/api/health` (only the app name). Everything else answers "pair this device".
+- The one thing a stranger can read is `/.well-known/openmausbot/environment` (the server's id, its name only if you gave it one, its version and capabilities; never its host name or operating system, which only a signed-in device sees) and `/api/health` (only the app name). Everything else answers "pair this device".
 
 ## Troubleshooting
 
@@ -751,7 +764,7 @@ Read this before putting anything else in front of the server.
 
 **A bot says the engine is not signed in.** Sign that engine in again on the server.
 
-**What does the server think it is?** `https://<address>/.well-known/openmausbot/environment` is public and shows its id, label, version and capabilities; `npx openmausbot account status` prints the same on the server.
+**What does the server think it is?** `https://<address>/.well-known/openmausbot/environment` is public and shows its id, label, version and capabilities (to anyone not signed in, an unnamed server's label is empty and its operating system is left out); `npx openmausbot account status` prints all of it on the server.
 
 **Something else.** `journalctl -u openmausbot --since -10m` (or `docker compose logs omb --tail 100`) shows the server's startup lines. Paste them with your question in the community channel.
 

@@ -1,6 +1,5 @@
-// "Share usage data and fetch website icons" as it stands on this page: this page's own choice (the desktop app's for
-// its own page, else this page's storage), under the server's say (GET /api/config `privacy`). analytics.ts sends by
-// it; website icons and Settings read it.
+// "Share usage data" as it stands on this page: this page's own choice (the desktop app's for its own page, else this
+// page's storage), under the server's say (GET /api/config `privacy`). analytics.ts sends by it; Settings reads it.
 import type { PrivacyStatus, UsageDataForcedBy } from "../../shared/privacy";
 
 // Read before init(): an opted-out install must never call posthog.init(), so no request leaves the machine.
@@ -38,9 +37,6 @@ export const offTheGrid = (): boolean => server?.offTheGrid === true;
 
 /** The server's environment variable holding usage data off for every page of it, if one does. */
 export const usageDataForcedBy = (): UsageDataForcedBy | undefined => server?.usageDataForcedBy ?? undefined;
-
-/** Website icons may be fetched: the switch is on, and the server has said it does not hold it off. */
-export const remoteIconsAllowed = (): boolean => server !== undefined && usageDataOn();
 
 /** Called whenever the choice, the server's say or the welcome's state changes. */
 export function onUsageDataChange(listener: () => void): () => void {

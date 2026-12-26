@@ -10,12 +10,31 @@ import { weekRuns } from "./routine-recovery.ts";
 import { cloneSchedule } from "./routine-schedules.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
 
+/** A run as it is held, its own args and SDK tenant included: what a failed save rolls back to. */
+export function heldRun(run: RoutineRun): RoutineRun {
+  return {
+    ...run,
+    attachments: cloneAttachments(run.attachments),
+    denials: run.denials ? [...run.denials] : undefined,
+  };
+}
+
+export function cloneRun(run: RoutineRun): RoutineRun {
+  const { scriptArgsProvided: _provided, scriptArgs: _args, scriptArgsStarted: _started, scriptArgsDefinition: _definition, waitTenant: _tenant, ...shown } = heldRun(run);
+  return shown;
+}
+
 export function cloneRoutine(routine: Routine): Routine {
   return {
     ...routine,
     schedule: cloneSchedule(routine.schedule),
     attachments: cloneAttachments(routine.attachments),
   };
+}
+
+/** Copies of the runs that pass the test, newest first: what `listRuns()` gives. */
+export function runsNewestFirst(runs: readonly RoutineRun[], wanted: (held: Readonly<RoutineRun>) => boolean): RoutineRun[] {
+  return runs.filter(wanted).sort((a, b) => b.scheduledFor - a.scheduledFor).map(cloneRun);
 }
 
 /** Each routine's runs, in the order they are held: one pass over the runs, whatever the number of routines. A run whose

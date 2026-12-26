@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   deriveSidebarPhoneStatus,
-  phoneSettingsAction,
   SIDEBAR_PHONE_RECENT_MS,
   SidebarPhoneStatusButton,
   type SidebarPhoneStatus,
@@ -54,6 +53,12 @@ describe("sidebar phone status", () => {
     });
   });
 
+  it("reads an answer without a device list as unavailable instead of breaking the page", () => {
+    expect(deriveSidebarPhoneStatus({ enabled: true } as never, now)).toEqual({
+      kind: "unavailable", label: "Device status unavailable", pairedCount: 0, connectedCount: 0,
+    });
+  });
+
   it("turns green only for a paired device with a live authenticated stream", () => {
     const recent = device(now - SIDEBAR_PHONE_RECENT_MS);
     expect(deriveSidebarPhoneStatus({
@@ -98,15 +103,6 @@ describe("sidebar phone status", () => {
       kind: "recent",
       label: "Device active recently",
       connectedCount: 0,
-    });
-  });
-
-  it("opens Settings directly on the internal Remote access section, at the phone pairing", () => {
-    expect(phoneSettingsAction()).toEqual({
-      type: "toggleAppSettings",
-      open: true,
-      section: "phone",
-      phonePairing: true,
     });
   });
 });

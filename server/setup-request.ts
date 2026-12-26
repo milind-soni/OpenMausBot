@@ -52,7 +52,7 @@ export function askForSetup(store: SetupRequestStore, botId: string, threadId: s
   const bot = store.bot(botId);
   const task = bot ? store.taskByThread(botId, threadId) : null;
   if (!bot || !task) return { ok: false, status: 404, ...userError("serverError.setup.missingConversation") };
-  if (task.setupRequest) {
+  if (task.setupRequest && !task.setupRequest.greeted) {
     return task.setupRequest.by && task.setupRequest.by !== by ? { ok: false, status: 409, ...userError("serverError.setup.someoneElse") } : { ok: true, already: true };
   }
   const offer = openSetupOffer(store, botId, threadId);
@@ -73,7 +73,7 @@ export function cancelSetupRequest(store: SetupRequestStore, botId: string, thre
   const task = store.bot(botId) ? store.taskByThread(botId, threadId) : null;
   if (!task) return "unknown";
   if (task.setupRequest?.by && task.setupRequest.by !== by && !options.admin) return "refused";
-  if (task.setupRequest) store.patchTask(botId, threadId, { setupRequest: undefined });
+  if (task.setupRequest && !task.setupRequest.greeted) store.patchTask(botId, threadId, { setupRequest: undefined });
   const greeting = store.messagesFor(threadId)[0];
   if (greeting?.setupOffer) store.patchMessage(threadId, greeting.id, { setupOffer: undefined });
   return "cleared";
@@ -122,11 +122,11 @@ export function takeSetupRequest(store: SetupRequestStore, turn: SetupTurn): Mes
   }
   if (!turn.person || line.relayed) return null;
   const waiting = store.taskByThread(botId, threadId)?.setupRequest;
-  if (!waiting) return null;
+  if (!waiting || waiting.greeted) return null;
   // Someone else in a shared place: their line runs as typed and the presser's request keeps waiting.
   if (waiting.by && linePersonKey(line) !== waiting.by) return null;
   store.patchTask(botId, threadId, { setupRequest: undefined });
-  // A command typed instead (/learn, a skill, or /setup itself) runs as typed; so does any line once the bot has been
+  // A command typed instead (a skill, or /setup itself) runs as typed; so does any line once the bot has been
   // given instructions some other way.
   const bot = store.bot(botId);
   if (command(line) || !bot || !blankBot(bot)) return null;
