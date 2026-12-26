@@ -151,6 +151,7 @@ interface Job {
   push: PhonePushNotification;
   routine?: true;
   collapseId?: string;
+  preview?: string;
   queuedAt: number;
   notBefore: number;
   attempts: number;
@@ -387,6 +388,11 @@ export class PhonePush {
       const push = phonePushNotification(notification, this.options.room(notification));
       if (!push) return;
       const collapseId = phonePushCollapseId(push.threadId, frame.seq);
+      // A sequence restarts with the process. A reply uses its unique notification log id
+      // so a delayed alert can never fetch a later message from the same thread.
+      const id = (frame.notification as { id?: unknown }).id;
+      const reply = push.kind === "done" && !notification.routine && !notification.pushLine
+        && typeof id === "string" && z.uuidv4().safeParse(id).success ? id : undefined;
       const routine = push.kind === "done" && notification.routine ? { routine: true as const } : {};
       const now = this.now();
       for (const device of this.devices) {
@@ -394,7 +400,7 @@ export class PhonePush {
         const slot = `${device.key}|${push.kind}|${push.threadId}`;
         const waiting = this.outbox.get(slot);
         if (!waiting && now - (this.lastBySlot.get(slot) ?? -Infinity) < PUSH_COALESCE_MS) continue;
-        this.outbox.set(slot, { key: device.key, slot, push, ...routine, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });
+        this.outbox.set(slot, { key: device.key, slot, push, preview: reply, ...routine, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });
       }
       this.kick();
     } catch (error) {
@@ -472,7 +478,8 @@ export class PhonePush {
       ...(device.botChannels?.includes(job.push.botId) && this.viaInstallation() ? { botChannel: true } : {}),
       notification: job.push,
     };
-    let answer = await this.relay(PHONE_PUSH_RELAY_PATHS.send, body);
+    const preview = device.platform === "apns" && device.pairing ? job.preview : undefined;
+    let answer = await this.relay(PHONE_PUSH_RELAY_PATHS.send, body, preview);
     if (answer?.status === 404 && answer.code === PUSH_RELAY_ERRORS.unknownDevice) {
       const registered = await this.relay(PHONE_PUSH_RELAY_PATHS.register, this.registerBody(device));
       if (registered && registered.status < 300) {
@@ -480,7 +487,7 @@ export class PhonePush {
         const current = this.devices.find((candidate) => candidate.key === job.key);
         if (!current) return "gone";
         if (silenced(current, job)) return "dropped";
-        answer = await this.relay(PHONE_PUSH_RELAY_PATHS.send, body);
+        answer = await this.relay(PHONE_PUSH_RELAY_PATHS.send, body, preview);
       }
     }
     if (!answer) return "retry";
@@ -520,11 +527,11 @@ export class PhonePush {
   /** One POST to the relay; null when it could not be reached. The credential travels only in the Authorization header,
    * to the control plane's own origin, and is never logged. A Cloud home's goes to its Admin, signed with its bootstrap
    * secret, which never leaves this process: the same body, the same answers. */
-  private async relay(path: string, body: unknown): Promise<RelayAnswer | null> {
+  private async relay(path: string, body: unknown, preview?: string): Promise<RelayAnswer | null> {
     const access = this.options.access();
     if (!access) return null;
     const request = "credential" in access
-      ? { url: `${access.controlPlane}${path}`, init: { method: "POST", headers: { authorization: `Bearer ${access.credential}`, "content-type": "application/json" }, body: JSON.stringify(body) } }
+      ? { url: `${access.controlPlane}${path}`, init: { method: "POST", headers: { authorization: `Bearer ${access.credential}`, "content-type": "application/json", ...(preview ? { "x-omb-reply-preview": preview } : {}) }, body: JSON.stringify(body) } }
       : cloudHomePushRequest(access, path, body, this.now());
     if (!request) return null;
     try {

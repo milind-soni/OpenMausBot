@@ -259,17 +259,22 @@ export function pushChannel(kind: string, botId?: string): string {
 }
 
 /** `body` repeats `omb` because expo-notifications (SDK 58) hands an app only a remote notification's `body` as its data. */
-export function apnsPayload(request: PushSendRequest) {
+export function apnsPayload(request: PushSendRequest, replyId?: string) {
   const notification = request.notification;
   const omb = ombPayload(request);
+  const preview = notification.kind === "done" && request.pairing
+    ? z.uuidv4().safeParse(replyId).data
+    : undefined;
   return {
     aps: {
       alert: { title: notification.title },
+      ...(preview ? { "mutable-content": 1 } : {}),
       sound: "default",
       "thread-id": notification.threadId,
       category: pushCategory(notification.kind),
       "interruption-level": NEEDS_YOU.has(notification.kind) ? "time-sensitive" : "active",
     },
+    ...(preview ? { preview } : {}),
     omb,
     body: omb,
   };
@@ -457,18 +462,20 @@ export type PlannedDelivery =
   | { kind: "fcm"; config: FcmConfig; payload: unknown };
 
 /** An alert to an `alert` token: APNs `alert` or an FCM data message. */
-export async function planAlert(body: PushSendRequest, row: DeviceRow, config: PushConfig): Promise<PlannedDelivery | Response> {
+export async function planAlert(body: PushSendRequest, row: DeviceRow, config: PushConfig, _now: number, replyId?: string): Promise<PlannedDelivery | Response> {
   if (row.purpose !== "alert") return errorResponse(404, "push_device_unknown");
   const collapseId = await pushCollapseId(body);
   if (row.platform === "apns" && config.apns) {
-    return { kind: "apns", config: config.apns, pushType: "alert", priority: 10, expiresInSeconds: APNS_EXPIRATION_SECONDS, collapseId, payload: apnsPayload(body) };
+    return { kind: "apns", config: config.apns, pushType: "alert", priority: 10, expiresInSeconds: APNS_EXPIRATION_SECONDS, collapseId, payload: apnsPayload(body, replyId) };
   }
   if (row.platform === "fcm" && config.fcm) return { kind: "fcm", config: config.fcm, payload: fcmPayload(body, body.token, collapseId) };
   return errorResponse(503, "push_unavailable");
 }
 
 export async function sendPush(request: Request, env: Env, pushFetch: typeof fetch, requestId: string): Promise<Response> {
-  return sendToRegistered(request, env, pushFetch, requestId, sendSchema, planAlert);
+  const replyId = request.headers.get("x-omb-reply-preview") ?? undefined;
+  return sendToRegistered(request, env, pushFetch, requestId, sendSchema,
+    (body, row, config, now) => planAlert(body, row, config, now, replyId));
 }
 
 type Plan<T> = (body: T, row: DeviceRow, config: PushConfig, now: number) => Promise<PlannedDelivery | Response>;
