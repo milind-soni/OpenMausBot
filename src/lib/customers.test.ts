@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { CustomerBot } from "../../shared/customers";
 import { setLocale } from "@/lib/i18n";
 import { ApiError } from "@/state/api";
-import { activityLine, botProblem, customerAccess, failureWords, refusalWords } from "./customers";
+import { activityLine, botProblem, customerAccess, failureWords, refusalWords, withPlainNames, type ShownCustomers } from "./customers";
 
 beforeEach(() => setLocale("en"));
 
@@ -29,6 +29,18 @@ it("doesn't say that no message came while the first one waits for its answer", 
   expect(line({ waiting: 1, lastActivityAt: now - week })).toMatch(/^0 answered · 1 waiting for your OK · /);
   expect(line({ lastActivityAt: now - week + 1 })).toMatch(/^0 answered · /);
   expect(line({ lastActivityAt: now - week })).toMatch(/^No messages in 7 days · /);
+});
+
+it("tells bots with one name apart by the start of their IDs, or by all of it where that is the same", () => {
+  const names = (...bots: [id: string, name: string][]) => {
+    const view = { shown: true, customers: [{ id: "north", bots: bots.map(([botId, name]) => bot({ botId, name })) }] } as unknown as ShownCustomers;
+    return (withPlainNames(view) as ShownCustomers).customers[0]!.bots.map((one) => one.name);
+  };
+  const first = "aebe5243-ef5b-4f76-ac7a-cd10548cc010", second = "05828842-dc03-495d-90b3-e9ab4cd17c31";
+  expect(names([first, "Piper"], [second, "Piper"], ["alma", "Alma"])).toEqual(["Piper (aebe5243)", "Piper (05828842)", "Alma"]);
+  expect(names([first, "Piper"], [second, "\u200ePiper"])).toEqual(["Piper (aebe5243)", "Piper (05828842)"]);
+  expect(names([first, "Piper"], [first.replace("c010", "c011"), "Piper"])).toEqual([`Piper (${first})`, `Piper (${first.replace("c010", "c011")})`]);
+  expect(names([first, "Piper"], [second, "Alma"])).toEqual(["Piper", "Alma"]);
 });
 
 describe("why something did not work", () => {
