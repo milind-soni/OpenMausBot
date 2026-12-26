@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +11,8 @@ import * as bundle from "./bundle.ts";
 import { PagesStore, PublishedPagesStore } from "./store.ts";
 import { anotherBotsPage, createPublishedPages } from "./service.ts";
 import { createPagesInternalRoutes, createPublishedPageRoutes, type AppPages } from "../routes/published-pages.ts";
-import { PASS } from "../routes/table.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import { PASS, type RouteContext } from "../routes/table.ts";
 
 const SITE = { "index.html": "<!doctype html><h1>Bake sale</h1>", "style.css": "h1{color:red}" };
 let dir: string;
@@ -1049,3 +1051,63 @@ describe("a live published page", () => {
   });
 });
 
+describe("an owner-only page a paired phone opens", () => {
+  const PHONE = { "x-openmausbot-companion": "1", "x-openmausbot-companion-device": "phone-1" };
+  // The desktop's own companion proves itself, and the sign-in gate names its phone; the standalone one only marks it.
+  const DESKTOP: RequestAuth = { kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" };
+  const STANDALONE: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
+
+  async function owned() {
+    const f = setup();
+    writeSite(join(f.work, "report"));
+    await f.publish({ path: "report", visibility: "owner" });
+    const pageId = f.pages.store.list()[0]!.pageId;
+    const open = async (auth: RequestAuth, headers: Record<string, string>) => {
+      const sent: { status?: number; body?: any } = {};
+      const url = new URL(`/api/published-pages/${pageId}/open`, "https://cloud.example.test");
+      // SAFETY: this route reads the request's headers and the sign-in only.
+      await f.pages.routes({ req: { headers } as unknown as IncomingMessage, res: {} as ServerResponse, url, path: url.pathname, method: "POST", auth,
+        json: (_res: unknown, status: number, body: unknown) => { sent.status = status; sent.body = body; }, readBody: async () => ({}) } as unknown as RouteContext);
+      return sent;
+    };
+    const browse = (target: string, headers: Record<string, string> = {}) => {
+      const sent: { status?: number; headers: Record<string, any>; body?: unknown } = { headers: {} };
+      const res = { setHeader: (name: string, value: unknown) => { sent.headers[name.toLowerCase()] = value; },
+        writeHead: (status: number, more: Record<string, unknown> = {}) => { sent.status = status; Object.assign(sent.headers, more); },
+        end: (body?: unknown) => { sent.body = body; } } as unknown as ServerResponse;
+      const url = new URL(target, "https://cloud.example.test");
+      const answered = f.pages.serveFile({ url: url.pathname + url.search, headers } as unknown as IncomingMessage, res, url.pathname, "GET");
+      return { answered, ...sent };
+    };
+    return { ...f, open, browse, stable: `/api/published-pages/${pageId}/` };
+  }
+
+  it.each([["the desktop's companion", DESKTOP], ["the standalone companion", STANDALONE]])("stops, page and files, when the phone is removed: %s", async (_name, auth) => {
+    const f = await owned();
+    const { body } = await f.open(auth, PHONE);
+    const unspent = (await f.open(auth, PHONE)).body.url as string;
+    const spent = f.browse(body.url);
+    expect(spent).toMatchObject({ answered: true, status: 303 });
+    const cookie = String(spent.headers["set-cookie"]).split(";")[0]!;
+    const page = f.browse(f.stable, { cookie });
+    expect(page).toMatchObject({ answered: true, status: 200 });
+    const folder = /<base href="([^"]+)">/.exec(String(page.body))![1]!;
+    expect(f.browse(`${folder}style.css`).status).toBe(200);
+
+    f.pages.phoneRemoved("phone-2");
+    expect(f.browse(f.stable, { cookie }).status).toBe(200);
+
+    f.pages.phoneRemoved("phone-1");
+    expect(f.browse(f.stable, { cookie }).answered).toBe(false);
+    expect(f.browse(`${folder}style.css`).status).toBe(404);
+    expect(f.browse(unspent).answered).toBe(false);
+  });
+
+  it("is refused to a phone the companion did not name", async () => {
+    const f = await owned();
+    for (const headers of [{ "x-openmausbot-companion": "1" }, { ...PHONE, "x-openmausbot-companion-device": "not an id" }] as Record<string, string>[]) {
+      expect(await f.open(STANDALONE, headers)).toMatchObject({ status: 404 });
+    }
+    expect((await f.open(STANDALONE, {})).status).toBe(200);
+  });
+});

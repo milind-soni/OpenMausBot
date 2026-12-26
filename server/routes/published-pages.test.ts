@@ -105,7 +105,7 @@ describe("an owner-only page's stable link", () => {
 
   function ownerPage(only = true, sessionLive?: (id: string) => boolean) {
     const served: unknown[][] = [];
-    const pages: OwnerPages & { served: unknown[][] } = { served, ownerOnly: () => only, sessionLive,
+    const pages: OwnerPages & { served: unknown[][] } = { served, ownerOnly: () => only, sessionLive, phonePaired: () => true,
       servePage: (_req, _res, method, pageId, rest, search, viewer) => { served.push([method, pageId, rest, search, viewer.key, viewer.allowed()]); },
       openUrl: (pageId, viewer) => `https://cloud.example.test/api/published-pages/${pageId}/?code=for-${viewer.key}` };
     return pages;
