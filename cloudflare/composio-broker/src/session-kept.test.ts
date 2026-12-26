@@ -235,6 +235,7 @@ describe("a Session kept in the data center", () => {
     dc.h.d1.db.prepare("UPDATE installations SET disabled_at = 1 WHERE id = ?").run(me.id);
     dc.sent();
     expect([(await one.mcp(me)).status, (await (await dc.instance()).connected(me)).status]).toEqual([401, 401]);
+    expect(dc.sent()).toEqual([]);
 
     dc.h.d1.db.prepare("UPDATE installations SET disabled_at = NULL WHERE id = ?").run(me.id);
     expect((await one.request(me, "/v1/installation", { method: "DELETE" })).status).toBe(200);
