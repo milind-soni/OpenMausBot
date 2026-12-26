@@ -4,6 +4,8 @@
 // moves with the bot's owner, and bots set up before levels keep exactly the access they had. The engine is the
 // synthetic Claude CLI.
 import { randomBytes, randomUUID } from "node:crypto";
+import { chmodSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { sessionCookieName } from "./request-auth.ts";
@@ -514,6 +516,30 @@ describe("a team bot shared with a level per person", () => {
       expect(await botOf("cara", payroll.id)).toMatchObject({ yourAccess: "chat", title: "Pays two days late" });
     } finally {
       for (const stream of [laptop, phone, tablet, cara, carasPhone, ...back]) await stream!.close();
+      await share("ada", payroll.id, { everyone: "view", people: {} });
+    }
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("cuts someone taken out off although saving the change fails, and keeps everyone else connected", async () => {
+    const people = (levels: Record<string, string>) => ({ everyone: "none", people: levels });
+    expect((await share("ada", payroll.id, people({ [BOB.email]: "view", [CARA.email]: "chat" }))).status).toBe(200);
+    const [laptop, phone, cara] = await Promise.all(["bob", "bob", "cara"].map((who) => listen(who)));
+    const data = join(team.home, ".openmausbot");
+    try {
+      chmodSync(data, 0o555);
+      const refused = await share("ada", payroll.id, people({ [CARA.email]: "chat" }));
+      chmodSync(data, 0o755);
+      expect(refused.status, JSON.stringify(refused.body)).toBe(500);
+      await until(() => laptop!.ended() && phone!.ended(), 2_000);
+      expect(await botOf("bob", payroll.id)).toBeUndefined();
+      expect((await as("bob", "GET", `/api/threads/${payroll.threadId}/messages`)).status).toBe(404);
+
+      expect((await as("ada", "PATCH", `/api/bots/${payroll.id}`, { title: "Saved again" })).status).toBe(200);
+      await until(() => cara!.frames().some((frame) => frame.kind === "bot" && frame.bot?.title === "Saved again"), 10_000);
+      expect(cara!.ended()).toBe(false);
+    } finally {
+      chmodSync(data, 0o755);
+      for (const stream of [laptop, phone, cara]) await stream!.close();
       await share("ada", payroll.id, { everyone: "view", people: {} });
     }
   });
