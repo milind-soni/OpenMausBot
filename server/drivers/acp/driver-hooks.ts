@@ -12,6 +12,8 @@ import type { PromptTokenUsage } from "./prompt-usage.ts";
 export const ACP_CLIENT_INFO = { name: "openmausbot", version: "0.0.0" } as const;
 
 export interface AcpDriverHooks {
+  /** Its own tools run without approval requests: every turn below Full access is refused. */ fullAccessOnly?: boolean;
+  /** The agent ignores session/new's `mcpServers`: no MausBot tool family is advertised to it, This computer included. */ mcp?: false;
   /** Local video, image, audio and PDF files named in the turn text go to the model as `resource_link` blocks
    * the agent reads itself, for an agent whose own file tool returns media as raw bytes (Antigravity). */
   mediaLinks?: boolean;
@@ -140,5 +142,15 @@ export class SignInRequests {
     if (authFailure === "continue") return null;
     if (!this.#support.signInRequest) return new Error(this.#support.loginNote);
     return error instanceof Error ? error : new Error(String(error));
+  }
+}
+
+export function assertAcpApproval(support: AcpDriverHooks & { displayName: string; localComputerFullAccessOnly?: boolean }, controlsHost: boolean, fullAuto: boolean | undefined, mode: SendTurnInput["approvalMode"]): void {
+  if (controlsHost && (fullAuto || support.localComputerFullAccessOnly) && mode !== "full") {
+    throw new Error("local computer control requires interactive provider approvals");
+  }
+  // Security: an agent whose tools never ask would run them unreviewed at Ask or Auto, so it runs at Full access only.
+  if (support.fullAccessOnly && (mode === undefined ? !fullAuto : mode !== "full")) {
+    throw new Error(`${support.displayName} runs its tools without asking for approval, so it only runs at Full access. Set this conversation to Full access, or pick another engine.`);
   }
 }

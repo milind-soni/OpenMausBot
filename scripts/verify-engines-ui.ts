@@ -33,6 +33,7 @@ const instances: InstanceInfo[] = [
   ["pi", "piAgent", "Pi", false, ""],
   ["omp", "ompAgent", "OMP", false, ""],
   ["mistralVibe", "mistralVibeAgent", "Mistral (Vibe)", false, ""],
+  ["agentZeroLite", "a0liteAgent", "A0 Lite", false, ""],
   ["deepseek", "deepseekAgent", "DeepSeek Harness", false, ""],
   ["githubCopilot", "copilotAgent", "GitHub Copilot", true, "1.0.103"],
   ["commandCode", "commandCodeAgent", "Command Code", true, "1.88.4"],
@@ -48,6 +49,9 @@ const instances: InstanceInfo[] = [
   install: { command: { darwin: "echo 'Isolated preview — no installation'", linux: "echo 'Isolated preview — no installation'", win32: "echo Isolated preview — no installation" } },
 }));
 instances.find((instance) => instance.instanceId === "omp")!.access = "custom";
+const agentZeroLite = instances.find((instance) => instance.instanceId === "agentZeroLite")!;
+agentZeroLite.access = "custom";
+agentZeroLite.cliDefault = "a0lite";
 instances[0].snapshot.account = { email: "personal@example.test" };
 instances[0].claudeAccount = { configDir: "", isDefault: true, signInCommand: "echo 'Preview only'", signInShell: "sh" };
 instances[1].authentication = { method: "device-code", signOut: true };

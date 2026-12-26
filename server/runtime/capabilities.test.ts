@@ -32,6 +32,7 @@ const EXPECTED: Record<string, EngineCapabilities> = {
   commandCodeAgent: bare,
   minimaxCodeAgent: bare,
   qoderAgent: bare,
+  a0liteAgent: bare,
   kiroAgent: bare,
   devinAgent: bare,
   customAcp: bare,

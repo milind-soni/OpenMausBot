@@ -60,7 +60,7 @@ import { acpAnswersAlone, acpSessionOperationKey, acpShellRequest, permissionLau
 import { openQuestionRequest, questionRequestFor, type AcpQuestionRequest } from "./question-requests.ts";
 import { AcpToolTracker, acpToolEndEvents } from "./tool-items.ts"; import { isOwnScreenToolName, ownScreenMounts } from "../../mcp-tool-images.ts";
 import { AcpRetryPreparation, raceAbort, runBeforeSpawn, type AcpTurnOwner } from "./retry-preparation.ts";
-import { AcpHost } from "./host.ts"; import { withSkillReads } from "../skill-reads.ts"; import { ACP_CLIENT_INFO, LiveSwitchRefused, SignInRequests, type AcpDriverHooks } from "./driver-hooks.ts";
+import { AcpHost } from "./host.ts"; import { withSkillReads } from "../skill-reads.ts"; import { assertAcpApproval, ACP_CLIENT_INFO, LiveSwitchRefused, SignInRequests, type AcpDriverHooks } from "./driver-hooks.ts";
 import { exitBeforeResult } from "./exit-report.ts"; import { readNodeVersion } from "./node-version.ts";
 import { decodeAcpConfig } from "./config-decode.ts"; import { ToolCallDetails } from "./tool-call-details.ts";
 import { endTurn, receiveText, trackAssistantImage, trackAssistantWords, trackThoughtAfterTool, trackRunningTool, trackToolEndShown, type AcpAskFinish, type AcpSession, type AcpTurn } from "./turn-state.ts";
@@ -73,7 +73,7 @@ import { acpLimitFacts, acpRuntimeFailure, acpStopFailure, acpUsageLimit } from 
 import { toolCallLoopContinued, toolCallLoopFollowUp, toolCallLoopSteerFailure, toolCallLoopStopped } from "./tool-call-loop.ts";
 import { narrowsNativeTools, parseToolScope } from "../../../shared/tool-scope.ts"; import { assertToolScopeSupported, TOOL_SCOPE_SUPPORT } from "../../../shared/tool-scope-support.ts";
 import { acpMcpServers, type AcpMcpServer } from "../turn-mcp.ts"; import { sessionBearers } from "./session-bearers.ts"; import { acpOwnMcpTransport, acpSessionMcpServers, loopbackUnproxied } from "../own-mcp-http.ts"; import { acpToolOutput, acpToolProgress } from "../tool-progress.ts";
-import { learnedToolCountLimit, mcpToolBudget, retryUnderToolLimit } from "../../tool-count-limit.ts"; import { instanceEnvNames, spawnAllowEnv } from "../../bot-box/env.ts"; import { withEngineTelemetryChoice } from "../../privacy.ts";
+import { learnedToolCountLimit, mcpToolBudget, retryUnderToolLimit } from "../../tool-count-limit.ts"; import { BOX_ENV_ENGINE_TOKENS, instanceEnvNames, spawnAllowEnv } from "../../bot-box/env.ts"; import { withEngineTelemetryChoice } from "../../privacy.ts";
 import { learnedTextOnlyTools, learnTextOnlyTools, TEXT_ONLY_PROMPT_NOTE } from "../../mcp-text-only.ts"; import { isHermesReasoningReplay } from "./hermes-replay.ts";
 
 /** Failures fixed on the provider account, not by retrying; the reporting process stays pooled. */
@@ -334,7 +334,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         const allowedCredentials = new Set(support.credentialEnv ?? []);
         // Foreign provider keys would flip billing off the CLI's login, and workspace credentials are
         // the harness's: only credentialEnv passes.
-        stripCredentialEnv(env, [...PROVIDER_CREDENTIAL_ENV, ...WORKSPACE_CREDENTIAL_ENV], allowedCredentials);
+        // Engine-owned tokens (A0 Lite's Agent Zero key, Qoder's) skip this filter: the next keeps them out of every other engine unless this instance saved one itself.
+        stripCredentialEnv(env, [...PROVIDER_CREDENTIAL_ENV, ...WORKSPACE_CREDENTIAL_ENV].filter((name) => !BOX_ENV_ENGINE_TOKENS.includes(name)), allowedCredentials);
+        stripCredentialEnv(env, BOX_ENV_ENGINE_TOKENS, new Set([...allowedCredentials, ...Object.keys(input.environment ?? {})]));
         stripControlPlaneEnv(env);
         support.transformEnv?.(env, activeConfig, instanceId, input.environment);
         return withEngineTelemetryChoice(env);
@@ -852,9 +854,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           ? config
           : { ...config, fullAuto: turn.approvalMode === "full" && supportsApprovalMode(DRIVER_KIND, "full") };
         const controlsHost = turn.integrations?.localComputer?.scope === "local-computer";
-        if (controlsHost && (turnConfig.fullAuto || support.localComputerFullAccessOnly) && turn.approvalMode !== "full") {
-          throw new Error("local computer control requires interactive provider approvals");
-        }
+        assertAcpApproval(support, controlsHost, turnConfig.fullAuto, turn.approvalMode);
         const turnId = retryOf ?? newId();
         const clock = (retryOf !== undefined ? clocks.get(turnId) : undefined) ?? turnStartClock(DRIVER_KIND, startedAt);
         if (clocks.has(turnId)) clock.retried(); else clocks.set(turnId, clock);

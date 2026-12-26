@@ -1,6 +1,7 @@
-// Settings → engines "Test": run a CLI's `--version` with only PATH, never inherited credentials.
+// Settings → engines "Test": run a CLI's `--version` (A0 Lite's `info`) with only PATH, never inherited credentials.
 import { relative } from "node:path";
 
+import { BOX_ENV_OWN_ENGINE_ONLY } from "./bot-box/env.ts";
 import { botBox } from "./bot-box/box.ts";
 import { DATA_DIR, PROVIDER_CREDENTIAL_ENV, stripCredentialEnv, stripWorkspaceCredentialEnv } from "./config.ts";
 import { clientInstall } from "./contracts.ts";
@@ -51,14 +52,26 @@ export async function testCliBinary(
       }
     }
   }
+  if (driver?.driverKind === "a0liteAgent") {
+    // A0 Lite has no --version: the first line of `a0lite info` names its version, as its snapshot reads it.
+    const { a0liteVersionFromInfo } = await import("./drivers/acp/a0lite.ts");
+    return runVersion(cli, driver, ["info"], a0liteVersionFromInfo);
+  }
   return runVersion(cli, driver);
 }
 
-function runVersion(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | undefined): Promise<CliTestResult> {
+/** `read`: the version in the CLI's answer, or null when the answer names none (another program), for a CLI whose check is
+ * not `--version`. */
+function runVersion(
+  cli: string,
+  driver: (typeof BUILT_IN_DRIVERS)[number] | undefined,
+  args: readonly string[] = ["--version"],
+  read?: (stdout: string) => string | null,
+): Promise<CliTestResult> {
   return new Promise((resolve) => {
     execCli(
       cli,
-      ["--version"],
+      [...args],
       {
         timeout: CLI_TEST_TIMEOUT_SECONDS * 1_000,
         // SIGKILL, not SIGTERM: a child that traps TERM would never fire the callback and would pin the HTTP socket.
@@ -75,8 +88,8 @@ function runVersion(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | und
           let message: string;
           let messageCode: EngineCliReason | undefined;
           if (exceededBuffer) {
-            message = `\`${cli}\` produced more than ${CLI_TEST_MAX_OUTPUT_KIB} KiB of output during its version check. Run it with --version on the server, then try again.`;
-            messageCode = { code: "cli-test-output-limit", params: { cli, kilobytes: CLI_TEST_MAX_OUTPUT_KIB } };
+            message = `\`${cli}\` produced more than ${CLI_TEST_MAX_OUTPUT_KIB} KiB of output during its version check. Run it with ${args[0]} on the server, then try again.`;
+            messageCode = { code: "cli-test-output-limit", params: { cli, kilobytes: CLI_TEST_MAX_OUTPUT_KIB, ...(read ? { command: "info" as const } : {}) } };
           } else if (spawnFailure) {
             message = spawnFailure.message;
             messageCode = e.code === "ENOENT" ? { code: "cli-not-installed-recheck", params: { cli } }
@@ -93,7 +106,8 @@ function runVersion(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | und
           resolve({ ok: false, message, ...(messageCode ? { messageCode } : {}), ...(driver?.install && spawnFailure?.setup ? { install: clientInstall(driver.install) } : {}) });
           return;
         }
-        const version = stdout.trim().split("\n")[0];
+        const version = read ? read(stdout) : stdout.trim().split("\n")[0];
+        if (version === null) return resolve({ ok: false, message: `${cli} info did not report a ${driver?.metadata.displayName ?? cli} version.`, messageCode: { code: "cli-not-engine", params: { cli, command: "info", engineName: driver?.metadata.displayName ?? cli } } });
         // An install command pasted as the path runs curl, which answers --version too: that is not this engine.
         const expected = driver?.metadata.cliVersion;
         if (expected && !expected.test(version)) return resolve({ ok: false, message: notThisCli(cli, driver.metadata.displayName), messageCode: notThisCliCode(cli, driver.metadata.displayName) });
@@ -107,7 +121,7 @@ function runVersion(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | und
 export function cliProbeEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, PATH: augmentedPath() };
   stripWorkspaceCredentialEnv(env);
-  stripCredentialEnv(env, PROVIDER_CREDENTIAL_ENV);
+  stripCredentialEnv(env, [...PROVIDER_CREDENTIAL_ENV, ...BOX_ENV_OWN_ENGINE_ONLY]);
   return env;
 }
 
