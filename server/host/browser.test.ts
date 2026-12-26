@@ -668,6 +668,54 @@ describe("the bots' browser host with Brave", () => {
     }
   });
 
+  it("keeps Brave's own profile while desktop panes are wanted, for a browser that starts outside them", async () => {
+    const fx = setup("chrome");
+    fx.cfg.browserEngine = { engine: "chrome", surface: "pane" };
+    choose(fx, "brave");
+    expect((await fx.host.browserIntegration("scout", undefined, turn))?.spec.args).toEqual(["bot:scout@brave"]);
+  });
+
+  it("leaves a session in the browser it has open when Brave is installed meanwhile, until the next switch", async () => {
+    const backend = new FakeBackend();
+    const open = vi.spyOn(LocalBackend.prototype, "open").mockImplementation((request) => backend.open(request));
+    try {
+      const resources = new TurnResources();
+      const fx = setup("chrome", { turnResources: resources });
+      const key = async () => (await fx.host.browserIntegration("scout", undefined, turn))!.spec.args;
+      installed = false;
+      choose(fx, "brave");
+      const browser = (await fx.host.browserIntegration("scout", undefined, turn))!;
+      await fx.host.browserRuntime.agentRpc(browser.session, browser.spec, "tools/call", { name: "agent_browser_open", arguments: { url: "https://chrome.example/" } }, () => { resources.claim(`browser:${browser.session}`, turn); });
+      installed = true;
+      expect(await key()).toEqual(["bot:scout"]);
+      choose(fx, "brave");
+      expect(await key()).toEqual(["bot:scout@brave"]);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it("starts agent-browser's next browser only once the one before the switch has closed", async () => {
+    vi.mocked(browserEngineStatus).mockReturnValue({ kind: "ready", binaryPath: "/fixture/agent-browser", version: "0.37.0", managed: false });
+    try {
+      const fx = setup("agent-browser");
+      const { session, spec } = (await fx.host.currentBrowserSpec("scout", undefined))!;
+      fx.host.usedBrowserSessions.set(session, spec);
+      let closed!: (value: boolean) => void;
+      vi.mocked(closeBrowserSession).mockClear().mockResolvedValueOnce(false).mockReturnValueOnce(new Promise((resolve) => { closed = resolve; }));
+      choose(fx, "brave");
+      let started = false;
+      const next = fx.host.currentBrowserSpec("scout", undefined).then(() => { started = true; });
+      await vi.waitFor(() => expect(closeBrowserSession, "a failed close is tried again").toHaveBeenCalledTimes(2));
+      expect(started).toBe(false);
+      closed(true);
+      await next;
+      expect(started).toBe(true);
+    } finally {
+      vi.mocked(browserEngineStatus).mockRestore();
+    }
+  });
+
   it("erases a deleted bot's profile of both browsers", async () => {
     const { host } = setup("chrome");
     const erase = vi.spyOn(ChromeEngine.prototype, "erase").mockResolvedValue(true);

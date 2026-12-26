@@ -668,4 +668,30 @@ describe("switching between Chrome and Brave", () => {
     rmSync(brave);
     expect((await chrome.binary()).path).toBe(machine.chrome);
   });
+
+  it("gives up Brave's profile with Brave when it cannot start, and never runs Chrome in its place", async () => {
+    const { machine, brave, installBrave } = withBrave();
+    const calibrate = vi.fn(async (path: string) => { if (path === brave) throw new Error("no Brave today"); return identity("155"); });
+    const chrome = launcher(machine, { calibrate });
+    chrome.useBrowser("brave");
+    await chrome.prepare();
+    expect(chrome.describe()).toBe("Google Chrome 155 (installed)");
+    installBrave();
+    await chrome.prepare();
+    expect([chrome.startsBrave(), chrome.env()]).toEqual([false, {}]);
+    await expect(chrome.binary()).rejects.toThrow("no Brave today");
+    expect(calibrate.mock.calls.filter(([path]) => path === brave), "one failure is not tried again").toHaveLength(1);
+    rmSync(brave);
+    expect((await chrome.binary()).path).toBe(machine.chrome);
+  });
+
+  it("tries Brave once it is installed, after the automatic browser failed", async () => {
+    const { machine, brave, installBrave } = withBrave();
+    const chrome = launcher(machine, { calibrate: async (path) => { if (path !== brave) throw new Error("no Chrome today"); return identity("159", "Brave"); }, install: async () => { throw new Error("offline"); } });
+    chrome.useBrowser("brave");
+    await expect(chrome.binary()).rejects.toThrow();
+    installBrave();
+    expect(chrome.startsBrave()).toBe(true);
+    expect((await chrome.binary()).path).toBe(brave);
+  });
 });

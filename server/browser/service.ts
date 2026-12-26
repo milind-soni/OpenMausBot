@@ -197,6 +197,11 @@ export class BrowserService {
     return this.#profiles.get(this.#sessionKeys.get(session) ?? "");
   }
 
+  /** Several sessions can share one profile. */
+  #forgetSessions(key: string): void {
+    for (const [session, owner] of this.#sessionKeys) if (owner === key) this.#sessionKeys.delete(session);
+  }
+
   profiles(): ProfileState[] {
     return [...this.#profiles.values()];
   }
@@ -425,6 +430,7 @@ export class BrowserService {
     if (this.#profiles.get(profile.key) !== profile) return;
     this.#eraseFiles(profile.key);
     this.#profiles.delete(profile.key);
+    this.#forgetSessions(profile.key);
   }
 
   #eraseFiles(key: string): void {
@@ -440,6 +446,7 @@ export class BrowserService {
     idleTemps.sort((a, b) => a.lastUsed - b.lastUsed);
     for (const stale of idleTemps.slice(0, idleTemps.length - MAX_CLOSED_TEMP_PROFILES)) {
       this.#profiles.delete(stale.key);
+      this.#forgetSessions(stale.key);
     }
   }
 
@@ -464,6 +471,12 @@ export class BrowserService {
       if (Date.now() >= until) throw new Error(`${others.length} browsers are already open on this computer, the most it runs at once. Wait for another bot to finish with its browser, then try again.`);
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
+  }
+
+  /** The profile whose browser a session has open, unless it is closing. */
+  openKey(session: string): string | null {
+    const profile = this.#bySession(session);
+    return profile && (profile.run || profile.starting) && !profile.stopping ? profile.key : null;
   }
 
   runs(session: string): boolean {

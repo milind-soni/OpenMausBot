@@ -13,7 +13,7 @@ import { sandboxDisabled } from "./chrome/host-setup.ts";
 import type { HostKind } from "./chrome/flags.ts";
 import { ChromeLauncher } from "./chrome/launcher.ts";
 import { ProcessRegistry, sweep } from "./chrome/processes.ts";
-import { browserRoot } from "./chrome/profile.ts";
+import { BRAVE_PROFILE, browserRoot } from "./chrome/profile.ts";
 import { browserLanguage, browserTimeZone, languageList } from "./chrome/wrapper.ts";
 import { displayScreen, parseDisplay } from "./display.ts";
 import { DESKTOP_SIZE, DisplaySupervisor, findXvnc } from "./desktop/displays.ts";
@@ -150,6 +150,15 @@ export class ChromeEngine {
   /** A browser that starts now shows its window on a private display, which the panel shows as a remote desktop. */
   desktopView(): boolean {
     return this.#options.cloudDisplay?.() === true && this.#displayRefused === null && this.displays.available;
+  }
+
+  /** Brave keeps a profile of its own, as Chrome's cannot be opened by an older Chromium afterwards. Also while panes are
+   * wanted: a browser starts outside them when the app cannot show one. */
+  browserKey(session: string, key: string): string {
+    // Brave installed or removed meanwhile does not take a session away from the browser it has open.
+    const open = this.service.openKey(session);
+    if (open === key || open === key + BRAVE_PROFILE) return open;
+    return this.launcher.startsBrave() ? key + BRAVE_PROFILE : key;
   }
 
   /** The spec a session gets on the new engine, remembered so its live view finds the profile. */

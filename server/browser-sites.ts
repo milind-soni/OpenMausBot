@@ -2,12 +2,12 @@
 // it autosaves (`<restore key>-<session>.json.enc`, cli/src/native/state.rs: AES-256-GCM under SHA-256 of the key text,
 // 12-byte nonce first, 16-byte tag last); signing out clears all three. The key stays in this server process; no bot or page ever sees it.
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { browserRestoreKey, browserSessionsDirectory, closeBrowserSession, inRunningBrowser, removeSignInsBackups, signInsBackupFile, signInsBackupId, startBrowserSession } from "./browser-engine.ts";
+import { browserRestoreKey, browserSessionsDirectory, closeBrowserSession, inRunningBrowser, otherBrowserProfileDirectory, removeSignInsBackups, signInsBackupFile, signInsBackupId, startBrowserSession } from "./browser-engine.ts";
 import { browserRuntimeEnv } from "./browser-runtime.ts";
 
 export interface SignedInSite {
@@ -458,7 +458,13 @@ export function listSignedInSites(target: BrowserSitesTarget, deps: BrowserSites
 
 /** The running browser first, then the saved state, so the next launch restores neither. */
 export function signOutOfSites(target: BrowserSitesTarget, site: string | null, deps: BrowserSitesDeps = {}): Promise<SignedInSites> {
-  return serially(target.session, () => visit(target, deps, site, true));
+  return serially(target.session, async () => {
+    const result = await visit(target, deps, site, true);
+    // The browser not chosen now can hold the same sign-in, and only running it could take one site out.
+    const other = otherBrowserProfileDirectory(target.env.AGENT_BROWSER_PROFILE ?? "");
+    if (other) rmSync(other, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    return result;
+  });
 }
 
 async function visit(target: BrowserSitesTarget, deps: BrowserSitesDeps, site: string | null, signOut: boolean): Promise<SignedInSites> {

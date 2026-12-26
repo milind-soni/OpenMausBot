@@ -25,7 +25,7 @@ type State =
   | { kind: "preparing" }
   | { kind: "downloading"; pin: ChromeForTestingPin; progress: DownloadProgress }
   | Ready
-  | { kind: "failed"; reason: string; cause: unknown };
+  | { kind: "failed"; brave: boolean; reason: string; cause: unknown };
 
 type LaunchSpec = { command: string; env?: Record<string, string | undefined> };
 
@@ -143,8 +143,18 @@ export class ChromeLauncher implements BrowserLaunch {
     return browserNamedByOperator(this.options.env) ? null : installedBrave(this.host) !== null;
   }
 
-  startsBrave(): boolean {
+  private wantsBrave(): boolean {
     return this.browser === "brave" && this.braveInstalled() === true;
+  }
+
+  /** False once Brave failed to start: agent-browser then runs its own browser, which must not get Brave's profile. */
+  startsBrave(): boolean {
+    return !this.gaveUp() && this.wantsBrave();
+  }
+
+  /** The browser wanted now failed to start. One that failed before Brave was installed or removed says nothing about it. */
+  private gaveUp(): boolean {
+    return this.state.kind === "failed" && this.state.brave === this.wantsBrave();
   }
 
   plan(): ChromePlan {
@@ -174,7 +184,7 @@ export class ChromeLauncher implements BrowserLaunch {
 
   /** What agent-browser's environment gains: nothing while the engine keeps its own browser. */
   env(): Record<string, string> {
-    if (this.state.kind === "failed" || this.plan().kind === "legacy") return {};
+    if (this.gaveUp() || this.plan().kind === "legacy") return {};
     void this.prepare();
     this.followTimeZone();
     this.followLanguage();
@@ -222,7 +232,7 @@ export class ChromeLauncher implements BrowserLaunch {
 
   prepare(): Promise<void> {
     if (this.preparing) return this.preparing;
-    if (this.state.kind === "failed" || (this.state.kind === "ready" && this.fresh(this.state))) return Promise.resolve();
+    if (this.gaveUp() || (this.state.kind === "ready" && this.fresh(this.state))) return Promise.resolve();
     const plan = this.plan();
     if (plan.kind === "legacy") return Promise.resolve();
     const previous = this.state.kind === "ready" ? this.state : null;
@@ -233,8 +243,10 @@ export class ChromeLauncher implements BrowserLaunch {
       this.log(`browser: ${this.describe()}`);
     }, (error: unknown) => {
       // A launcher that already works is kept as it is: switching browsers under a running session would lose its pages.
-      this.state = previous ? { ...previous, fingerprint: this.fingerprintOr(previous) } : { kind: "failed", reason: message(error), cause: error };
-      this.log(`browser: Chrome could not be prepared (${message(error)}); ${previous ? "keeping the browser already set up" : "bots keep the engine's own browser"}`);
+      // Not one for the other browser, which would open the profile of the one chosen.
+      const kept = previous && this.wantsBrave() === (previous.chrome.source === "brave") ? previous : null;
+      this.state = kept ? { ...kept, fingerprint: this.fingerprintOr(kept) } : { kind: "failed", brave: plan.kind === "chrome" && plan.chrome.source === "brave", reason: message(error), cause: error };
+      this.log(`browser: Chrome could not be prepared (${message(error)}); ${kept ? "keeping the browser already set up" : "bots keep the engine's own browser"}`);
     }).finally(() => { this.preparing = null; });
     return this.preparing;
   }
@@ -288,7 +300,7 @@ export class ChromeLauncher implements BrowserLaunch {
   }
 
   private fresh(state: Ready): boolean {
-    if (this.launcherMissing(state) || this.startsBrave() !== (state.chrome.source === "brave")) return false;
+    if (this.launcherMissing(state) || this.wantsBrave() !== (state.chrome.source === "brave")) return false;
     try { return chromeFingerprint(state.chrome.path) === state.fingerprint; } catch { return false; }
   }
 

@@ -40,6 +40,7 @@ import type { BrowserSitesRef } from "../routes/browser-sites.ts";
 import { chromeLauncher } from "../browser/chrome/launcher.ts";
 import { LAUNCHER_SECCOMP_FD, browserLanguage } from "../browser/chrome/wrapper.ts";
 import type { HostKind } from "../browser/chrome/flags.ts";
+import { BRAVE_PROFILE } from "../browser/chrome/profile.ts";
 import { botBrowser, browserEngineKind, browserPaneWanted, cloudDisplayWanted, type BotBrowser, type BrowserEngineKind } from "../browser/config.ts";
 import { parseSocks5Proxy } from "../browser/egress/policy.ts";
 import { ChromeEngine, chromeTarget, LiveRouter, profileKey, RuntimeRouter } from "../browser/engines.ts";
@@ -108,7 +109,6 @@ export function sandboxInUse(runtime: Pick<BrowserRuntime, "working">, session: 
  * seldom further apart. */
 const BROWSER_IDLE_FLOOR_MS = 60_000;
 
-const BRAVE_PROFILE = "@brave";
 
 export function createBrowserHost(deps: BrowserHostDeps) {
   const { cfg, turnResources, activeInternalGenerationByThread, mintInternalCapability, DESKTOP_MANAGED, CLOUD_HOME, PORT } = deps;
@@ -183,7 +183,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     idleMs,
     language: deps.language,
     // The private display's lock-down policy covers Chrome's and Chromium's policy folders, not Brave's.
-    cloudDisplay: () => cloudDisplayWanted(cfg, host) && startedBrowser() === "auto",
+    cloudDisplay: () => cloudDisplayWanted(cfg, host) && startedBrowser(chromeEngine.launcher) === "auto",
     held: (session) => !turnResources.free(`browser:${session}`),
     log: (line) => console.warn(line),
   });
@@ -192,8 +192,8 @@ export function createBrowserHost(deps: BrowserHostDeps) {
   }
   followBotBrowser();
   /** What bots' browsers really run: Brave only while it is installed. */
-  function startedBrowser(): BotBrowser {
-    return chromeLauncher.startsBrave() ? "brave" : "auto";
+  function startedBrowser(launcher: Pick<typeof chromeLauncher, "startsBrave"> = chromeLauncher): BotBrowser {
+    return launcher.startsBrave() ? "brave" : "auto";
   }
   const lendRefusal = deps.lendRefusal ?? ((): LendRefusal => "unproven");
   const mayLend = (turn: TurnOwner) => lendRefusal(turn) === null;
@@ -609,16 +609,11 @@ export function createBrowserHost(deps: BrowserHostDeps) {
   function onChrome(profile: string | undefined): boolean {
     return browserEngineKind(cfg) === "chrome" && !usesMyChrome(browserProfileIdOf(profile)) && !usesMausBot(profile);
   }
-  /** Brave keeps a profile of its own, as Chrome's cannot be opened by an older Chromium afterwards. The desktop's pane is
-   * neither browser. */
-  function engineProfileKey(key: string): string {
-    return startedBrowser() === "brave" && !browserPaneWanted(cfg) ? key + BRAVE_PROFILE : key;
-  }
   function chromeSpec(botId: string, profile: string | undefined, audience: Audience): { session: string; spec: ReturnType<ChromeEngine["spec"]> } {
     const suffix = noted(audience);
     const session = sessionFor(botId, profile, suffix);
     const target = profile && profile !== "guest" ? browserProfilePartitionTarget(cfg, profile) : null;
-    return { session, spec: chromeEngine.spec(session, engineProfileKey(profileKey(botId + suffix, session, { guest: profile === "guest", partitionId: target ? target.partitionId + suffix : null }))) };
+    return { session, spec: chromeEngine.spec(session, chromeEngine.browserKey(session, profileKey(botId + suffix, session, { guest: profile === "guest", partitionId: target ? target.partitionId + suffix : null }))) };
   }
   /** The profile a bot's panel shows as desktop panes, or null when its browser is not one. */
   paneLink?.resolveWith((botId, threadId) => {
@@ -680,6 +675,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
       return null;
     }
     const session = currentBrowserSession(botId, profile, audience);
+    await retiring.get(session);
     await prepareProfileChrome(browserProfileId, session);
     const lent = lentChromeSession(browserProfileId);
     const cdpUrl = lent ? await lentChromeDoor(session) : undefined;
@@ -707,6 +703,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     const session = currentBrowserSession(botId, profile, audience);
     const used = usedBrowserSessions.get(session);
     if (used) return { session, spec: used };
+    await retiring.get(session);
     const profileId = browserProfileIdOf(profile);
     await prepareProfileChrome(profileId, session);
     const cdpUrl = lentChromeSession(profileId) ? await lentChromeDoor(session) : undefined;
@@ -757,6 +754,8 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     await chromeEngine.service.close(session);
     return true;
   }
+  /** Browsers closing after a switch. agent-browser's next one has the same session name, so it waits for the old one. */
+  const retiring = new Map<string, Promise<void>>();
   /** After browserEngine.engine or .browser changed: viewers reconnect and each bot's next call starts its browser on the engine now chosen. */
   function browserEngineSwitched(): void {
     followBotBrowser();
@@ -764,9 +763,11 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     for (const [session, spec] of usedBrowserSessions) {
       if (attachesToChrome(spec.env)) continue;
       usedBrowserSessions.delete(session);
-      void closeBrowser(session, spec).then((closed) => {
-        if (!closed) console.warn(`browser ${session}: could not close it after the browser engine changed`);
-      });
+      const closing = (async () => {
+        const close = () => closeBrowser(session, spec).catch(() => false);
+        if (!await close() && !await close()) console.warn(`browser ${session}: could not close it after the browser engine changed`);
+      })().finally(() => { if (retiring.get(session) === closing) retiring.delete(session); });
+      retiring.set(session, closing);
     }
     if (browserEngineKind(cfg) !== "chrome") void chromeEngine.service.closeAll().catch(() => undefined);
     chromeEngine.start({ inUse: browserEngineKind(cfg) === "chrome", prepare: builtInBrowserEnabled(cfg) });

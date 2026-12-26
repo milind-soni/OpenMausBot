@@ -709,6 +709,15 @@ describe("browsers on one computer", () => {
     }
   });
 
+  it("forgets a session with its erased profile", async () => {
+    const { service, call } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    const { session, key } = service.profiles()[0]!;
+    expect(service.openKey(session)).toBe(key);
+    await service.erase(key);
+    expect(service.openKey(session)).toBeNull();
+  });
+
   it("erases a deleted bot's profile folder and downloads", async () => {
     const { service, call, dataDir } = setup();
     await call("agent_browser_open", { url: "https://example.com/form" });

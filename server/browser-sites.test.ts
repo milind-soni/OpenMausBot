@@ -266,6 +266,20 @@ describe("signing a running browser out", () => {
     expect(lifecycle).toEqual(["start", "stop"]);
   });
 
+  it("clears the profile of the browser not chosen now, which could hold the same sign-in", async () => {
+    const { home, current, target } = profile();
+    writeFileSync(current, SAVED_BY_ENGINE);
+    const chrome = join(home, "a".repeat(32)), brave = `${chrome}-brave`;
+    for (const [chosen, other] of [[brave, chrome], [chrome, brave]] as const) {
+      mkdirSync(other, { recursive: true });
+      const given = { ...target, env: { ...target.env, AGENT_BROWSER_PROFILE: chosen } };
+      await listSignedInSites(given, { engine: async () => null });
+      expect(existsSync(other)).toBe(true);
+      await signOutOfSites(given, "wikipedia.org", { engine: async () => null });
+      expect(existsSync(other)).toBe(false);
+    }
+  });
+
   it("only ever connects to the engine's own Chrome on this machine", async () => {
     const { target } = profile();
     const chrome = await fakeChrome([cookie("sid", "www.example.com")]);

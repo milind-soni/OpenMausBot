@@ -76,6 +76,12 @@ export function browserProfileDirectory(session: string, dataDir = DATA_DIR, bro
   return join(browserProfilesRoot(dataDir), createHash("sha256").update(session).digest("hex").slice(0, 32) + (browser === "auto" ? "" : `-${browser}`));
 }
 
+/** The same session's profile in the browser that is not chosen now; null for a directory that is not one of these. */
+export function otherBrowserProfileDirectory(directory: string): string | null {
+  const [, own, brave] = /^(.*[\\/][0-9a-f]{32})(-brave)?$/u.exec(directory) ?? [];
+  return own ? (brave ? own : `${own}-brave`) : null;
+}
+
 /** agent-browser's saved-state dir: `~/.agent-browser[/namespaces/<name>/state]/sessions`. */
 export function browserSessionsDirectory(env: NodeJS.ProcessEnv): string {
   const namespace = env.AGENT_BROWSER_NAMESPACE;
