@@ -155,14 +155,24 @@ export async function addOwnModel(session: CopilotSession, own: OwnModels, id: s
 /** Everything a chat can run on. */
 export interface ModelCatalogue {
   choices: ModelChoice[];
-  /** Why the account's models are not among them. Any name is then tried as it is. */
+  /** Why the account's models are not among them. What a chat names is then tried as it is. */
   unlisted?: BridgeError;
   /** What a chat runs that names no model. */
   usual: ModelChoice;
   own: OwnModels;
 }
 
-const PLAIN_AUTO: ModelChoice = { id: AUTO, modelId: AUTO, label: "Auto", contextTier: "default", levels: [], images: true };
+const AUTO_LEVELS = ["efficiency", "balance", "intelligence", "hydrafusion", "hydrafusion-max"];
+
+/** A choice from before that no list confirms: Copilot says itself when it lacks the model or its level. */
+export function unlistedChoice(id: string): ModelChoice {
+  const auto = id === AUTO, long = id.endsWith(LONG_CONTEXT);
+  return {
+    id, modelId: long ? id.slice(0, -LONG_CONTEXT.length) : id, label: auto ? "Auto" : id, contextTier: long ? "long_context" : "default",
+    levels: (auto ? AUTO_LEVELS : Object.keys(EFFORT_LABELS)).map((level) => ({ id: level, label: EFFORT_LABELS[level] ?? level })), images: true,
+  };
+}
+
 /** A chat waits no longer for the account's list: it runs the model it names. */
 const LIST_WAIT_MS = 10_000;
 
@@ -179,7 +189,7 @@ export async function readCatalogue(client: CopilotClient, env: NodeJS.ProcessEn
   const choices = [...account, ...ownChoices(own)];
   // Without an account that has Copilot only the person's own models run; one whose list did not come most likely has Auto.
   const complete = !unlisted || ["signed_out", "account_refused"].includes(unlisted.data?.copilot as CopilotFailure);
-  return { choices, ...(unlisted ? { unlisted } : {}), usual: choices.find(({ id }) => id === AUTO) ?? (complete ? choices[0] : undefined) ?? PLAIN_AUTO, own };
+  return { choices, ...(unlisted ? { unlisted } : {}), usual: choices.find(({ id }) => id === AUTO) ?? (complete ? choices[0] : undefined) ?? unlistedChoice(AUTO), own };
 }
 
 /** What the person's company set for a model, for whatever the person left at its default. */

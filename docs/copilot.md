@@ -39,7 +39,9 @@ CLI.
 `@microsoft/copilot-sdk` 2.0.16 speaks protocol 4 only, which Copilot CLI has
 since 1.0.113. `server/engine-versions.ts` holds that minimum and the tested
 version, which Settings installs. An older CLI, or a later one on another
-protocol, makes the engine unavailable with the step to take.
+protocol, makes the engine unavailable with the step to take. An older copy that
+Settings installed itself is updated as soon as the server starts, also while
+bots on other engines work (`refusesOlder`).
 
 The CLI updates itself: the installed program hands over to a newer copy in its
 cache folder. Chats always run the installed one, because the SDK passes
@@ -78,6 +80,10 @@ OpenMausBot.
 - **Tokens.** `COPILOT_GITHUB_TOKEN`, then `GH_TOKEN`, then `GITHUB_TOKEN` takes
   the place of a sign-in. The last two count only when they are set on the
   engine, not on the server.
+- **The bot sandbox** passes on `COPILOT_GITHUB_TOKEN` from the server's
+  environment, to Copilot alone. Every other variable of Copilot or the GitHub
+  CLI, such as `COPILOT_PROVIDER_*`, `COPILOT_HOME` or `GH_HOST`, reaches it only
+  when it is set on the engine.
 
 ## Models
 
@@ -98,12 +104,17 @@ without a GitHub sign-in.
 | --- | --- | --- |
 | Ask | before edits, and before commands it does not consider read-only | with a card |
 | Auto-accept edits | as Ask, without edits in the chat's folder | with a card |
-| Approve for me | only what its own reviewer is unsure of (`assisted`) | with a card. Where a company forbids the reviewer the chat says so and asks as in Ask |
+| Approve for me | as Ask, with the opinion of Copilot's own reviewer (`assisted`) | yes where the reviewer is for it, otherwise with a card. Where a company forbids the reviewer the chat says so and asks as in Ask |
 | Full access | as Ask | yes to everything, except the never-run list |
 
-- Copilot's `allow-all` is never used, so the never-run list covers its shell at
-  every level. `COPILOT_ALLOW_ALL` and `COPILOT_ASSISTED_APPROVAL` never reach
-  the CLI.
+- Copilot's `allow-all` is never used, and OpenMausBot itself gives the
+  reviewer's yes. So the never-run list, where it is on, covers every command
+  Copilot asks about, at every level. `COPILOT_ALLOW_ALL` and
+  `COPILOT_ASSISTED_APPROVAL` never reach the CLI.
+- At Approve for me two things need a card even when the reviewer is for them: a
+  command that leaves Copilot's sandbox, and a send through an MCP server of the
+  person's own. Sends through OpenMausBot's own servers follow the bot's setting
+  for them.
 - Declining does not end the turn: the model is told and goes on.
 - What Copilot or a company wants a person to confirm is a question at every
   level, also in Full access. A company's managed rules are loaded in every
@@ -124,7 +135,8 @@ without a GitHub sign-in.
   credentials end with the turn. The system message tells the model to wait for
   background commands whose result it needs.
 - A plan Copilot made is a message in the chat, followed by the question whether
-  to start on it.
+  to start on it. It then works as before: never on its autopilot, which would
+  stop asking.
 - Stop ends the reply, the agents and the background commands.
 - MCP tool calls may take 960 seconds (`server/drivers/agents-tool-limit.ts`).
   Copilot's own limit is 180.

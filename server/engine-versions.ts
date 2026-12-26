@@ -18,6 +18,8 @@ export interface EngineVersionPin {
   minimum: string;
   /** The arguments that start the engine's ACP server: a new copy must answer `initialize` there before it replaces one. */
   acp?: readonly string[];
+  /** The driver runs no copy older than `minimum`: its update then waits for no turn, and does not wait after a start. */
+  refusesOlder?: true;
   /** npm packages earlier releases installed this engine as, into the app's npm folder; the app's own build replaces them. */
   formerNpm?: readonly string[];
 }
@@ -28,7 +30,7 @@ export const ENGINE_VERSIONS: Readonly<Record<string, EngineVersionPin>> = {
   geminiAgent: { target: "0.67.0", minimum: "0.67.0", acp: ["--acp"] },
   kimiAgent: { target: "2.5.2", minimum: "2.4.1", acp: ["acp"] },
   clineAgent: { target: "3.0.74", minimum: "3.0.70", acp: ["--acp", "--auto-approve", "false"] },
-  copilotAgent: { target: "1.0.129", minimum: "1.0.113", acp: ["--acp", "--stdio"] },
+  copilotAgent: { target: "1.0.129", minimum: "1.0.113", acp: ["--acp", "--stdio"], refusesOlder: true },
   commandCodeAgent: { target: "1.96.2", minimum: "1.88.4", acp: ["acp"] },
   minimaxCodeAgent: { target: "0.8.2", minimum: "0.8.2", acp: ["acp"] },
   qoderAgent: { target: "1.1.107", minimum: "1.1.107", acp: ["--acp"] },

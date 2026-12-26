@@ -12,7 +12,7 @@ import { ModelSelection, selectOption } from "./model-selection.ts";
 import { companyModel, type CompanyModel, type ModelCatalogue } from "./models.ts";
 import { addUsage, noUsage, promptMessage, type PromptResult, type TurnUsage } from "./prompt.ts";
 import { consented, consentQuestion, elicitationForm, userInputQuestion } from "./questions.ts";
-import { DECLINED, needsPerson, permissionAnswer, permissionCard, permissionOptions, type PermissionCard, type PermissionChoice } from "./requests.ts";
+import { DECLINED, needsPerson, permissionAnswer, permissionCard, permissionOptions, reviewed, type PermissionCard, type PermissionChoice } from "./requests.ts";
 import { asBridgeError, BridgeError, copilotError, errorText, within, type CopilotSdk } from "./sdk.ts";
 import { ACCESS_LEVELS, chatOptions, projectPrograms, type AccessLevel, type ChatHandlers, type ChatSetup } from "./session-options.ts";
 import { CopilotStream, planEntries, type AcpUpdate } from "./updates.ts";
@@ -38,6 +38,8 @@ interface Turn {
   readonly id: string;
   state: TurnState;
   stopping: boolean;
+  /** It ended by itself, without a failure. */
+  completed: boolean;
   /** The prompt is on its way to Copilot, so what Copilot reports can be about it. */
   handed: boolean;
   /** Agents ran in it, or a command was put aside: Copilot takes up their results by itself. */
@@ -96,7 +98,7 @@ function openTurn(): Turn {
     finish = (outcome) => outcome instanceof BridgeError ? reject(outcome) : resolve(outcome);
   });
   return {
-    id: randomUUID(), state: "unread", stopping: false, handed: false, delegated: false, steers: new Map(), noticed: new Set(),
+    id: randomUUID(), state: "unread", stopping: false, completed: false, handed: false, delegated: false, steers: new Map(), noticed: new Set(),
     usage: noUsage(),
     sent: sent.promise, markSent: sent.resolve, rested: rested.promise, markRested: rested.resolve, done, finish,
   };
@@ -176,6 +178,7 @@ export class CopilotChat {
   }
 
   async close(): Promise<void> {
+    await this.#endShellTrees();
     if (this.#turn) this.#end(this.#turn, { stopReason: "cancelled" });
     await within(this.#stopTasks(), STOP_MS, "Copilot's background commands did not stop in time.").catch(() => {});
     await this.#session.disconnect();
@@ -302,6 +305,8 @@ export class CopilotChat {
     const message = await this.#message(blocks).catch(() => promptMessage(blocks));
     // It must reach Copilot after the prompt it adds to.
     await Promise.race([turn.sent, turn.done.catch(() => {})]);
+    // A turn that was stopped or failed takes along what was sent into it.
+    if (turn.stopping || (this.#turn !== turn && !turn.completed)) return steered();
     if (this.#turn !== turn) return this.prompt(blocks);
     const id = randomUUID();
     return new Promise((resolve, reject) => {
@@ -320,7 +325,7 @@ export class CopilotChat {
     turn.stopping = true;
     this.#dropRequests();
     const stopped = (async () => {
-      if (process.platform === "win32") await within(this.#endShellTrees(), SHELL_TREES_MS, "The running commands did not end in time.").catch(() => {});
+      await this.#endShellTrees();
       await Promise.all([this.#session.abort(), this.#stopTasks()]);
       if (turn.state !== "unread") await turn.rested;
     })();
@@ -340,17 +345,19 @@ export class CopilotChat {
 
   /** Copilot ends only the shell itself. On Windows what the shell started then runs on, and nothing leads to it any more. */
   async #endShellTrees(): Promise<void> {
-    await Promise.all((await this.#runningTasks()).flatMap((task) => task.type === "shell" && task.pid ? [endProcessTree(task.pid)] : []));
+    if (process.platform !== "win32") return;
+    const ending = this.#runningTasks().then((tasks) => Promise.all(tasks.flatMap((task) => task.type === "shell" && task.pid ? [endProcessTree(task.pid)] : [])));
+    await within(ending, SHELL_TREES_MS, "The running commands did not end in time.").catch(() => {});
   }
 
   #end(turn: Turn, outcome: PromptResult | BridgeError): void {
     if (this.#turn !== turn) return;
     this.#turn = null;
+    turn.completed = !(outcome instanceof BridgeError) && outcome.stopReason === "end_turn";
     clearTimeout(turn.timer);
     this.#dropRequests();
     if (this.#stream.agentsRunning) void this.#stopTasks().catch(() => {});
     this.#stream.reset();
-    this.#allowedPaths.clear();
     if (turn.state === "unread") this.#abandoned.add(turn.id);
     for (const [id, steer] of turn.steers) {
       this.#abandoned.add(id);
@@ -552,6 +559,7 @@ export class CopilotChat {
 
   #dropRequests(): void {
     for (const drop of this.#requests.values()) drop();
+    this.#allowedPaths.clear();
   }
 
   async #ask(id: string | undefined, questions: AskQuestion[]) {
@@ -566,20 +574,21 @@ export class CopilotChat {
   }
 
   async #permission(request: PermissionRequest, invocation: PermissionHandlerInvocation): Promise<PermissionRequestResult | AttributedPermissionResult> {
-    if (invocation.canAcceptAssistedApproval === true && invocation.requiresHumanApproval !== true) return this.#sdk.acceptAssistedApproval();
+    const person = needsPerson(invocation), byReviewer = reviewed(invocation);
     const call = request.toolCallId, words = JSON.stringify(request);
     const isPath = invocation.promptRequest?.kind === "path";
-    if (call && !isPath && this.#allowedPaths.get(call) === words) {
+    if (call && !isPath && !person && this.#allowedPaths.get(call) === words) {
       this.#allowedPaths.delete(call);
-      return { kind: "approve-once" };
+      return byReviewer ? this.#sdk.acceptAssistedApproval() : { kind: "approve-once" };
     }
     const card = permissionCard(request, invocation, { cwd: this.#setup.cwd, mcpServerName: this.#mcpServerName });
-    const person = needsPerson(invocation);
     const choice = person
       ? await this.#consent(invocation.requestId, card.text).then((yes): PermissionChoice | undefined => yes === undefined ? undefined : yes ? "allow_once" : "reject_once")
       : await this.#whileOpen(invocation.requestId, () => this.#person.permission(card, permissionOptions(card)));
     const allowed = choice === "allow_once" || choice === "allow_always";
-    if (call && isPath && allowed) this.#allowedPaths.set(call, words);
+    // A yes to the reviewer's is about the folder alone: nobody read the call.
+    if (call && isPath && allowed && !byReviewer) this.#allowedPaths.set(call, words);
+    if (byReviewer && choice === "allow_once") return this.#sdk.acceptAssistedApproval();
     const answer = permissionAnswer(card, choice);
     if (person && choice) return this.#sdk.createAttributedPermissionResult(answer, BY_PERSON);
     return allowed && this.#access === "full" ? this.#sdk.createAttributedPermissionResult(answer, { source: "host_policy", surface: "sdk", outcome: "auto_approved" }) : answer;
@@ -614,10 +623,10 @@ export class CopilotChat {
   async #plan(request: ExitPlanModeRequest): Promise<ExitPlanModeResult> {
     // The chat has room for a plan and shows its Markdown; a question's card has neither.
     if (this.#turn && !this.#turn.stopping) this.#stream.say(request.planContent?.trim() || request.summary);
-    const approved = await this.#consent(request.requestId, "Start on this plan?");
-    return approved
-      ? { approved: true, selectedAction: request.recommendedAction, decisionContext: BY_PERSON }
-      : { approved: false, feedback: DECLINED };
+    if (!await this.#consent(request.requestId, "Start on this plan?")) return { approved: false, feedback: DECLINED };
+    // Copilot may recommend its autopilot, which stops asking. That is more than the question says.
+    const selectedAction = request.actions.includes("interactive") ? "interactive" : request.actions.find((action) => !action.startsWith("autopilot"));
+    return { approved: true, ...(selectedAction ? { selectedAction } : {}), decisionContext: BY_PERSON };
   }
 }
 

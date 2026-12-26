@@ -42,12 +42,22 @@ describe("the card for what Copilot asks to do", () => {
     const offered = (...more: object[]) => permissionOptions(card(asked, ...more)).map(({ optionId }) => optionId);
     expect(offered()).toEqual(["allow_once", "allow_always", "reject_once"]);
     expect(offered({}, { requiresHumanApproval: true })).toEqual(["allow_once", "reject_once"]);
+    expect(offered({}, { hostAutoApprovalAllowed: false, canAcceptAssistedApproval: true })).toEqual(["allow_once", "reject_once"]);
     // Copilot says itself which commands it cannot remember.
     expect(permissionOptions(card({ ...asked, canOfferSessionApproval: false })).map(({ optionId }) => optionId)).toEqual(["allow_once", "reject_once"]);
   });
 
   it("names the command of a request Copilot puts no words to, for the list of commands never to run", () => {
-    expect(card(undefined, { fullCommandText: "sudo reboot" }).toolCall).toMatchObject({ kind: "execute", title: "sudo reboot", rawInput: { command: "sudo reboot" } });
+    const reboot = { kind: "execute", title: "sudo reboot", rawInput: { command: "sudo reboot" } };
+    expect(card(undefined, { fullCommandText: "sudo reboot" }).toolCall).toMatchObject(reboot);
+    expect(card({ kind: "path", accessKind: "shell", paths: ["/sbin"] }, { fullCommandText: "sudo reboot" }).toolCall).toMatchObject(reboot);
+  });
+
+  it("tells OpenMausBot when Copilot's own reviewer is for it, unless only a person may decide", () => {
+    const marked = (invocation: object) => card({ kind: "memory", fact: "Uses tabs" }, {}, invocation).toolCall._meta;
+    expect(marked({ canAcceptAssistedApproval: true })).toEqual({ copilot: { reviewed: true } });
+    expect(marked({})).toBeUndefined();
+    expect(marked({ canAcceptAssistedApproval: true, requiresHumanApproval: true })).toBeUndefined();
   });
 
   it("shows a tool of Copilot's own with its input, and remembers that tool", () => {

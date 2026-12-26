@@ -207,6 +207,47 @@ describe("Copilot's approvals", () => {
     expect(calls("permission")[0].answer).toMatchObject({ kind: "attributed", result: { kind: "approve-once" }, decisionContext: { source: "human_response" } });
   });
 
+  describe("that its own reviewer is for", () => {
+    const byReviewer = { canAcceptAssistedApproval: true };
+    const list = { tool: "bash", args: {}, asks: { kind: "commands", fullCommandText: "make", commandIdentifiers: ["make"], invocation: byReviewer } };
+
+    it("still go to OpenMausBot, marked as such, and its yes is Copilot's own word for that", async () => {
+      const id = await open({ turns: { go: [list] } }, "auto");
+      answer = pick("allow_once");
+      await prompt(id, "go");
+      expect(asked()).toMatchObject([{ toolCall: { title: "make", _meta: { copilot: { reviewed: true } } } }]);
+      expect(calls("permission")[0].answer).toMatchObject({ result: { kind: "approve-once" }, decisionContext: { source: "assisted_approval" } });
+
+      answer = pick("reject_once");
+      await prompt(id, "go again");
+      expect(calls("permission")[1].answer).toEqual({ kind: "reject", feedback: "The user declined this action." });
+    });
+
+    it("need no person of their own where a company forbids OpenMausBot to answer for one", async () => {
+      const invocation = { hostAutoApprovalAllowed: false };
+      const step = { ...list, asks: { ...list.asks, invocation: { ...byReviewer, ...invocation } } };
+      const id = await open({ turns: { go: [step, { ...list, asks: { ...list.asks, invocation } }] } }, "auto");
+      answer = (method, params) => method === "_copilot/ask" ? { answers: { [params.questions[0].question]: "Allow" }, text: "Allow" } : pick("allow_once")();
+      await prompt(id, "go");
+      expect(asked()).toHaveLength(1);
+      expect(asked("_copilot/ask")).toHaveLength(1);
+      expect(calls("permission").map((entry) => entry.answer.decisionContext.source)).toEqual(["assisted_approval", "human_response"]);
+    });
+  });
+
+  it("does not take a yes to a folder for one to a command that a person must allow, or that nobody read", async () => {
+    const step = (folder: Record<string, unknown>, call: Record<string, unknown>) => ({
+      tool: "view", args: { path: "/etc/hosts" }, outside: ["/etc/hosts"], outsideInvocation: folder, asks: { kind: "read", path: "/etc/hosts", invocation: call },
+    });
+    const id = await open({ turns: { read: [step({}, { requiresHumanApproval: true }), step({ canAcceptAssistedApproval: true }, {})] } });
+    answer = (method, params) => method === "_copilot/ask" ? { answers: { [params.questions[0].question]: "Allow" }, text: "Allow" } : pick("allow_once")();
+    await prompt(id, "read");
+    // The folder, then a person for the call; then the folder and the call.
+    expect(sent.filter(({ method }) => /ask|request_permission/.test(method)).map(({ method }) => method)).toEqual([
+      "session/request_permission", "_copilot/ask", "session/request_permission", "session/request_permission",
+    ]);
+  });
+
   it("answers itself unavailable when nobody does", async () => {
     const id = await open({ turns: { go: [{ shell: "deploy" }, { say: "Nobody answered." }] } });
     await prompt(id, "go");
@@ -263,6 +304,18 @@ describe("Copilot's questions", () => {
     await prompt(id, "plan again");
     expect(asked("_copilot/ask")[0].questions[0]).toMatchObject({ question: "Start on this plan?" });
     expect(calls("plan").map((entry) => entry.answer.approved)).toEqual([false, true]);
+  });
+
+  it.each([
+    [["autopilot", "exit_only", "interactive"], "interactive"],
+    [["autopilot_fleet", "exit_only"], "exit_only"],
+    [["autopilot"], undefined],
+  ])("goes on asking for approvals on a plan Copilot offers to work off with %j", async (actions, chosen) => {
+    const id = await open({ turns: { plan: [{ plan: "1. Read", actions }] } });
+    answer = (_method, { questions }) => ({ answers: { [questions[0].question]: "Allow" }, text: "Allow" });
+    await prompt(id, "plan");
+    expect(calls("plan")[0].answer.approved).toBe(true);
+    expect(calls("plan")[0].answer.selectedAction).toBe(chosen);
   });
 });
 
@@ -380,6 +433,16 @@ describe("choosing a model", () => {
     await expect(prompt(id, "hello")).rejects.toMatchObject({ data: { copilot: "signed_out" } });
   });
 
+  it("offers any level Copilot may have while the account's list is missing, so that a saved one still runs", async () => {
+    const id = await open({ modelsFail: "Failed to list models: 502" });
+    const offered = (reply: { configOptions: any[] }) => reply.configOptions.find((option) => option.id === "reasoning_effort").options.map((option: any) => option.value);
+    expect(offered(await set(id, "model", "auto"))).toEqual(["efficiency", "balance", "intelligence", "hydrafusion", "hydrafusion-max"]);
+    expect(offered(await set(id, "model", "gpt-5.4-long-context"))).toEqual(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+    expect(current(await set(id, "reasoning_effort", "high"), "reasoning_effort")).toBe("high");
+    await prompt(id, "hello");
+    expect(calls("switchTo")).toMatchObject([{ modelId: "gpt-5.4", contextTier: "long_context", reasoningEffort: "high" }]);
+  });
+
   it("fills in what the company set for a model the person left at its default", async () => {
     const id = await open({ company: { model: "gpt-5.4", effortLevel: "low", contextTier: "long_context" } });
     await set(id, "model", "gpt-5.4");
@@ -459,11 +522,22 @@ describe("a message sent while Copilot works", () => {
     expect(calls("send").map((entry) => entry.prompt)).toEqual(["first", "second"]);
   });
 
-  it("is a turn of its own when the one before it never got to Copilot", async () => {
-    const id = await open({ commands: [{ name: "research", kind: "builtin", answer: { kind: "text", text: "Usage: /research <topic>" } }] });
-    const [first, second] = await Promise.allSettled([prompt(id, "/research"), prompt(id, "hello")]);
-    expect(first).toMatchObject({ status: "rejected" });
-    expect(second).toMatchObject({ status: "fulfilled", value: { stopReason: "end_turn", usage: { outputTokens: 34 } } });
+  it("goes down with a turn that fails or is stopped before Copilot has it, as OpenMausBot has already ended that turn", async () => {
+    const STEERED = { status: "fulfilled", value: { _meta: { copilot: { steered: true } } } };
+    const failing = await open({ commands: [{ name: "research", kind: "builtin", answer: { kind: "text", text: "Usage: /research <topic>" } }] });
+    expect(await Promise.allSettled([prompt(failing, "/research"), prompt(failing, "hello")])).toMatchObject([{ status: "rejected" }, STEERED]);
+    expect(calls("send")).toEqual([]);
+
+    await host!.closeAll();
+    const stopped = await open({ rulesTake: 200, company: { model: "gpt-5.4" } });
+    await set(stopped, "model", "gpt-5.4");
+    const turns = Promise.allSettled([prompt(stopped, "first"), prompt(stopped, "second")]);
+    host!.notified("session/cancel", { sessionId: stopped });
+    expect(await turns).toMatchObject([{ status: "fulfilled", value: { stopReason: "cancelled" } }, STEERED]);
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    expect(calls("send")).toEqual([]);
+    await expect(prompt(stopped, "third")).resolves.toMatchObject({ stopReason: "end_turn" });
+    expect(calls("send").map((entry) => entry.prompt)).toEqual(["third"]);
   });
 
   it("tells when Copilot never read that message, and ends the turn it was sent into as usual", async () => {

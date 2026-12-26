@@ -1,9 +1,41 @@
 import { describe, expect, it } from "vitest";
-import { MAX_OPTIONS, MAX_QUESTIONS } from "../../../shared/ask-question.ts";
-import { elicitationForm } from "./questions.ts";
+import { MAX_OPTIONS, MAX_QUESTION_TEXT, MAX_QUESTIONS, parseAskQuestions, type AskQuestion } from "../../../shared/ask-question.ts";
+import { consented, consentQuestion, elicitationForm, userInputQuestion } from "./questions.ts";
 
 const form = (properties: Record<string, unknown>, required: string[] = []) =>
   elicitationForm({ elicitationSource: "tracker", message: "New ticket", requestedSchema: { type: "object", properties, required } } as Parameters<typeof elicitationForm>[0]);
+
+describe("a question's card, whose answer comes back under the text it showed", () => {
+  const LONG = `  ${"Which of these? ".repeat(MAX_QUESTION_TEXT / 10)}`;
+  /** The text the chat shows: its reader trims and cuts what is too long for a card. */
+  function shown(questions: AskQuestion[]): string[] {
+    const read = parseAskQuestions({ questions })!;
+    expect(read).toEqual(questions);
+    return read.map(({ question }) => question);
+  }
+
+  it.each(["\nDeploy now?\n", LONG, "  "])("takes the answer to %j", (text) => {
+    const consent = consentQuestion(text), own = userInputQuestion({ question: text, choices: [" Yes ", "x".repeat(200), " "] });
+    expect(consented(consent, { [shown([consent])[0]!]: "Allow" })).toBe(true);
+    expect(shown([own])[0]).toBeTruthy();
+    const single = elicitationForm({ message: text, requestedSchema: { type: "object", properties: { answer: { type: "string" } } } } as Parameters<typeof elicitationForm>[0])!;
+    expect(single.content({ [shown(single.questions)[0]!]: "Oslo" })).toEqual({ answer: "Oslo" });
+  });
+
+  it("says that a text was cut", () => {
+    expect(consentQuestion(LONG).question).toMatch(/Which of these.*\n… \(too long to show in full\)$/s);
+    expect(consentQuestion("Deploy now?").question).toBe("Deploy now?");
+  });
+
+  it("tells fields with the same words apart, however long those are", () => {
+    for (const description of ["Date", LONG]) {
+      const { questions, content } = form({ from: { type: "string", description }, to: { type: "string", description }, back: { type: "string", description } })!;
+      const [from, to, back] = shown(questions);
+      expect(new Set([from, to, back]).size).toBe(3);
+      expect(content({ [from!]: "1 May", [to!]: "2 May", [back!]: "3 May" })).toEqual({ from: "1 May", to: "2 May", back: "3 May" });
+    }
+  });
+});
 
 describe("a form an MCP server asks the person to fill in", () => {
   const ticket = {

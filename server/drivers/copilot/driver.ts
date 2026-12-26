@@ -2,9 +2,10 @@
 // process of its own (bridge.ts) that speaks ACP, so OpenMausBot's ACP runtime drives it like its other engines.
 import type { ModelCatalog, ProviderDriver, ProviderInstance, ProviderSnapshot } from "../../contracts.ts";
 import { parseAskQuestions, questionAnswersByQuestion, QUESTION_DISMISS_MESSAGE } from "../../../shared/ask-question.ts";
-import { instanceEnvNames } from "../../bot-box/env.ts";
+import { spawnAllowEnv } from "../../bot-box/env.ts";
 import { noticeFailure } from "../../chat-notices.ts";
 import { describeSpawnFailure } from "../../procs.ts";
+import { sendsUnguarded } from "../../provider-tool-allow.ts";
 import { reportedConfigValue } from "../acp/applied-config.ts";
 import { offeredModels } from "../acp/config-options.ts";
 import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport } from "../acp/core.ts";
@@ -29,10 +30,12 @@ const SIGN_IN_NOTE = `${COPILOT_NAME} is not signed in. Choose Sign in to GitHub
 const tokenNote = (variable: string) =>
   `${COPILOT_NAME} did not accept the GitHub token in ${variable}. Replace it, or remove it to sign in with GitHub instead.`;
 
-/** Every token Copilot reads, first one first; any of them beats a sign-in. */
-const TOKENS = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
+/** Copilot's own token counts wherever it is set. */
+const OWN_TOKEN = "COPILOT_GITHUB_TOKEN";
 /** Set on a server for other programs as well: they count only when somebody set them on this engine. */
-const SHARED_TOKENS = TOKENS.slice(1);
+const SHARED_TOKENS = ["GH_TOKEN", "GITHUB_TOKEN"];
+/** Every token Copilot reads, first one first; any of them beats a sign-in. */
+const TOKENS = [OWN_TOKEN, ...SHARED_TOKENS];
 
 /** Names compare case-insensitively because Windows environments do. */
 function dropSharedTokens(env: Env, own: Readonly<Record<string, string>>): void {
@@ -66,6 +69,7 @@ const SUPPORT: Omit<AcpSupport, "isAuthenticated"> = {
   nativeSource: "copilot.acp",
   images: true,
   loginNote: SIGN_IN_NOTE,
+  credentialEnv: [OWN_TOKEN],
   install: {
     command: { darwin: COPILOT_INSTALL, linux: COPILOT_INSTALL, win32: COPILOT_INSTALL },
     needsNode: true,
@@ -115,6 +119,13 @@ const SUPPORT: Omit<AcpSupport, "isAuthenticated"> = {
   authFailure: "continue",
   classifyError: (error) => ACCOUNT_ERRORS[failureOf(error)!],
   sessionScopedApproval: true,
+  /** At Approve for me the yes of Copilot's own reviewer stands, except for what only a person may allow. */
+  allowsAlone(_instanceId, turn, { title, rawInput, _meta }) {
+    return (turn.approvalModeNow?.() ?? turn.approvalMode) === "auto"
+      && (_meta as { copilot?: { reviewed?: unknown } } | undefined)?.copilot?.reviewed === true
+      && (rawInput as { dangerouslyDisableSandbox?: unknown } | undefined)?.dangerouslyDisableSandbox !== true
+      && !sendsUnguarded(String(title));
+  },
   async configureSession({ request, sessionId, config, turn, configOptions, applied }) {
     const set = async (configId: string, value: string) => reportedConfigValue(
       (await request("session/set_config_option", { sessionId, configId, value }))?.configOptions, configId);
@@ -148,7 +159,7 @@ const noCopilotReason = ({ canSignUp }: NonNullable<AccountReading["noCopilot"]>
   `This GitHub account cannot use ${COPILOT_NAME}. ${canSignUp ? "Sign up at https://github.com/features/copilot, then check again." : "Check your plan, or ask your company for access."}`;
 
 /** What Settings shows, from the CLI's version and the last check of the account. */
-function statusOf(snapshot: ProviderSnapshot, outcome: Outcome | null, token: string | undefined): ProviderSnapshot {
+function statusOf({ account: _assumed, ...snapshot }: ProviderSnapshot, outcome: Outcome | null, token: string | undefined): ProviderSnapshot {
   if (snapshot.state !== "available" || !outcome) return snapshot;
   const { reading, error } = outcome;
   if (!reading) {
@@ -201,7 +212,7 @@ export const CopilotAgentDriver: ProviderDriver<AcpConfig> = {
     const environment: Env = { ...process.env, ...input.environment };
     dropSharedTokens(environment, input.environment);
     const token = tokenVariable(environment);
-    const readings = new AccountReadings((env) => checkAccount(cli, env, instanceEnvNames(input.environment, env)), savedLogins);
+    const readings = new AccountReadings((env) => checkAccount(cli, env, spawnAllowEnv(input.environment, env, SUPPORT.credentialEnv)), savedLogins);
     /** Raised with every sign-in and sign-out: a running CLI stays on the account it started with. */
     let logins = 0;
     const base = await createAcpDriver({
@@ -273,9 +284,9 @@ export const CopilotAgentDriver: ProviderDriver<AcpConfig> = {
         if (status.phase !== "succeeded" || !last?.reading?.noCopilot || canRun(last)) return status;
         return { ...status, phase: "failed" as const, reason: "plan_required" as const, message: noCopilotReason(last.reading.noCopilot) };
       } } : {}),
-      /** Offered only for a login Copilot keeps itself. */
+      /** Hidden once a check found a login that Copilot does not keep itself. */
       get signOut() {
-        if (!signOut || !readings.last?.reading?.ownLogin) return undefined;
+        if (!signOut || readings.last?.reading?.ownLogin === false) return undefined;
         return async () => {
           await signOut();
           logins += 1;

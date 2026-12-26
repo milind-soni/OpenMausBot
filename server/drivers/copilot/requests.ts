@@ -13,6 +13,8 @@ export interface PermissionCard {
     status: "pending";
     rawInput: Record<string, unknown>;
     locations?: Array<{ path: string }>;
+    /** Copilot's own reviewer is for it. */
+    _meta?: { copilot: { reviewed: true } };
   };
   /** The request in words, for a card that must be a question. */
   text: string;
@@ -50,6 +52,9 @@ function sandboxEscape(request: PermissionRequest): string | undefined {
     .filter(Boolean).join(" ");
 }
 
+/** The command behind a shell request, which the never-run list must see even where the prompt leaves it out. */
+const commandOf = (request: PermissionRequest) => request.kind === "shell" ? (request as { fullCommandText?: string }).fullCommandText : undefined;
+
 type Described = Pick<PermissionCard, "text" | "forSession"> & Omit<PermissionCard["toolCall"], "toolCallId" | "status"> & { reason?: string };
 
 function describe(invocation: PermissionHandlerInvocation, request: PermissionRequest, context: PermissionContext): Described {
@@ -82,7 +87,7 @@ function describe(invocation: PermissionHandlerInvocation, request: PermissionRe
         : { kind: "approve-for-session" };
       const reason = lines("Outside this workspace", ...paths);
       if (prompt.accessKind === "shell") {
-        const command = prompt.fullCommandText ?? paths.join("\n");
+        const command = prompt.fullCommandText ?? commandOf(request) ?? paths.join("\n");
         return { kind: "execute", title: command, text: command, rawInput: { command }, reason, forSession: allowed };
       }
       const writes = prompt.accessKind === "write";
@@ -127,8 +132,7 @@ function describe(invocation: PermissionHandlerInvocation, request: PermissionRe
       return { kind: "other", title, text: title, rawInput: {}, reason: prompt.environmentVariables.join(", ") };
     }
     default: {
-      // A shell request from a runtime that sends no prompt still names its command, which the never-run list must see.
-      const command = request.kind === "shell" ? (request as { fullCommandText?: string }).fullCommandText : undefined;
+      const command = commandOf(request);
       return command
         ? { kind: "execute", title: command, text: command, rawInput: { command } }
         : { kind: "other", title: "GitHub Copilot asks for permission", text: "GitHub Copilot asks for permission", rawInput: {} };
@@ -147,9 +151,10 @@ export function permissionCard(request: PermissionRequest, invocation: Permissio
       ...toolCall,
       status: "pending",
       rawInput: { ...rawInput, ...(reason ? { justification: reason } : {}), ...(escape ? { dangerouslyDisableSandbox: true } : {}) },
+      ...(reviewed(invocation) ? { _meta: { copilot: { reviewed: true as const } } } : {}),
     },
     text: lines(text, reason),
-    ...(remember && invocation.requiresHumanApproval !== true ? { forSession: remember } : {}),
+    ...(remember && !onlyAPerson(invocation) ? { forSession: remember } : {}),
   };
 }
 
@@ -170,7 +175,10 @@ export function permissionAnswer(card: PermissionCard, choice: unknown): Permiss
   }
 }
 
+const onlyAPerson = (invocation: PermissionHandlerInvocation) => invocation.requiresHumanApproval === true || invocation.hostAutoApprovalAllowed === false;
+
+/** Whether Copilot's own reviewer is for it and Copilot takes the reviewer's yes. */
+export const reviewed = (invocation: PermissionHandlerInvocation) => invocation.canAcceptAssistedApproval === true && invocation.requiresHumanApproval !== true;
+
 /** Whether Copilot, or a company's rules, will take only a person's own yes, at every approval level. */
-export function needsPerson(invocation: PermissionHandlerInvocation): boolean {
-  return invocation.requiresHumanApproval === true || invocation.hostAutoApprovalAllowed === false;
-}
+export const needsPerson = (invocation: PermissionHandlerInvocation) => onlyAPerson(invocation) && !reviewed(invocation);

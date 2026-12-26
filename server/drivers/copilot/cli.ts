@@ -15,7 +15,7 @@ export type Env = Record<string, string | undefined>;
 const { target, minimum } = ENGINE_VERSIONS[COPILOT_DRIVER];
 /** Why the installed CLI cannot run at all, by the engine process's word for it. */
 export const CLI_PROBLEMS: Readonly<Partial<Record<string, string>>> = {
-  old_cli: `This ${COPILOT_NAME} CLI is too old: it needs to be version ${minimum} or newer. Update it in Settings → AI → Providers, or with ${COPILOT_INSTALL}, then try again.`,
+  old_cli: `This ${COPILOT_NAME} CLI is too old: it needs to be version ${minimum} or newer. Install a newer one in Settings → AI → Providers, or with ${COPILOT_INSTALL}, then try again.`,
   new_cli: `This ${COPILOT_NAME} CLI is newer than this app can run. Update the app, or install version ${target} with ${COPILOT_INSTALL}@${target}.`,
   bad_settings: `${COPILOT_NAME} could not read its own settings. Fix or remove settings.json and config.json in its .copilot folder, then try again.`,
 };

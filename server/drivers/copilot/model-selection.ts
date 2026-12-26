@@ -1,6 +1,6 @@
 // The model and level a Copilot session is to run, as the config options OpenMausBot's ACP runtime reads and sets.
 import type { CopilotSession } from "@microsoft/copilot-sdk";
-import { addOwnModel, switchModel, type CompanyModel, type ModelCatalogue, type ModelChoice } from "./models.ts";
+import { addOwnModel, switchModel, unlistedChoice, type CompanyModel, type ModelCatalogue, type ModelChoice } from "./models.ts";
 import { BridgeError, within } from "./sdk.ts";
 
 const PROVIDER_WAIT_MS = 30_000;
@@ -47,7 +47,7 @@ export class ModelSelection {
     const choice = this.#models.choices.find((candidate) => candidate.id === id);
     if (!choice && !this.#models.unlisted) throw new BridgeError(-32602, `GitHub Copilot does not offer the model ${id}.`);
     if (id === this.#choice.id) return;
-    this.#choice = choice ?? { id, modelId: id, label: id, contextTier: "default", levels: [], images: true };
+    this.#choice = choice ?? unlistedChoice(id);
     this.#level = undefined;
   }
 

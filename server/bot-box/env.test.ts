@@ -137,8 +137,9 @@ describe("the box's environment allow-list", () => {
     expect(boxEnvironmentAllows("QODER_PERSONAL_ACCESS_TOKEN", new Set(), new Set(["QODER_PERSONAL_ACCESS_TOKEN"]))).toBe(true);
   });
 
-  it("passes Qoder's inherited token only into a spawn that vouches for it, never into another engine's box", () => {
+  it("passes Qoder's and Copilot's inherited tokens only into a spawn that vouches for them, never into another engine's box", () => {
     expect(boxEnvironmentAllows("QODER_PERSONAL_ACCESS_TOKEN")).toBe(false);
+    expect(spawnAllowEnv({}, { COPILOT_GITHUB_TOKEN: "t", GH_TOKEN: "g" }, ["COPILOT_GITHUB_TOKEN", "GH_TOKEN"])).toEqual(["COPILOT_GITHUB_TOKEN"]);
     expect(boxEnvironment({ QODER_PERSONAL_ACCESS_TOKEN: "t", QODER_CONFIG_DIR: "/q" })).toEqual({ QODER_CONFIG_DIR: "/q" });
     expect(spawnAllowEnv({ K: "k" }, { K: "k", QODER_PERSONAL_ACCESS_TOKEN: "t", CLINE_API_KEY: "c" }, ["QODER_PERSONAL_ACCESS_TOKEN", "CLINE_API_KEY"])).toEqual(["K", "QODER_PERSONAL_ACCESS_TOKEN"]);
     expect(spawnAllowEnv({}, {}, ["QODER_PERSONAL_ACCESS_TOKEN"])).toEqual([]);

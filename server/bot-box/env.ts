@@ -62,9 +62,9 @@ export const BOX_ENV_NEVER: ReadonlySet<string> = new Set([
 ]);
 export const BOX_ENV_NEVER_PREFIXES: readonly string[] = ["OMB_CLOUD_"];
 
-/** Inherited keys an engine prefix admits, but which belong to that one engine: they pass only into a spawn that lists
- * them in `allow` (its driver's credentialEnv), so a boxed Codex never gets Qoder's token. */
-export const BOX_ENV_OWN_ENGINE_ONLY: ReadonlySet<string> = new Set(["QODER_PERSONAL_ACCESS_TOKEN"]);
+/** Inherited keys that belong to one engine: they pass only into a spawn that lists them in `allow` (its driver's
+ * credentialEnv), so a boxed Codex never gets Qoder's token. */
+export const BOX_ENV_OWN_ENGINE_ONLY: ReadonlySet<string> = new Set(["QODER_PERSONAL_ACCESS_TOKEN", "COPILOT_GITHUB_TOKEN"]);
 
 
 /** `allow` is what one spawn vouches for: the keys the person saved for its engine, under whatever name that engine reads

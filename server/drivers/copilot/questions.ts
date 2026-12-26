@@ -1,6 +1,6 @@
 // Copilot's questions, its own and those an MCP server puts through it, as OpenMausBot's question card.
 import type { ElicitationContext, UserInputRequest } from "@microsoft/copilot-sdk";
-import { MAX_OPTIONS, MAX_QUESTIONS, pickedOptionLabels, type AskQuestion } from "../../../shared/ask-question.ts";
+import { MAX_OPTIONS, MAX_QUESTION_TEXT, MAX_QUESTIONS, pickedOptionLabels, type AskQuestion } from "../../../shared/ask-question.ts";
 
 const MAX_LABEL = 120;
 /** A server's form is not a place to type a credential into. */
@@ -24,6 +24,15 @@ interface Field {
 }
 
 const words = (value: unknown) => typeof value === "string" ? value.trim() : "";
+const asLabel = (text: string) => text.trim().slice(0, MAX_LABEL).trim();
+
+const CUT = "\n… (too long to show in full)";
+/** A question as its card will show it: an answer comes back under exactly the text that was shown. */
+function asShown(text: string): string {
+  const whole = text.trim();
+  return whole.length > MAX_QUESTION_TEXT ? whole.slice(0, MAX_QUESTION_TEXT - CUT.length).trimEnd() + CUT : whole || "GitHub Copilot needs your input";
+}
+
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
@@ -34,7 +43,7 @@ function choicesOf(field: Record<string, unknown>): Choice[] | null {
     ? titled.map((entry) => ({ value: record(entry)?.const, label: words(record(entry)?.title) }))
     : Array.isArray(field.enum) ? field.enum.map((value, index) => ({ value, label: words(names[index]) })) : null;
   if (!found?.length || found.some(({ value }) => typeof value !== "string")) return null;
-  const choices = (found as Choice[]).map(({ value, label }) => ({ value, label: (label || value.trim() || "(empty)").slice(0, MAX_LABEL) }));
+  const choices = (found as Choice[]).map(({ value, label }) => ({ value, label: asLabel(label || value) || "(empty)" }));
   return new Set(choices.map(({ label }) => label)).size === choices.length ? choices : null;
 }
 
@@ -76,7 +85,7 @@ function field(name: string, schema: Record<string, unknown>, ask: Omit<AskQuest
     const listed = choices.length <= MAX_OPTIONS;
     const question: AskQuestion = listed
       ? { ...ask, options: choices.map(({ label }) => ({ label })), ...(ownWords ? {} : { custom: false }) }
-      : { ...ask, question: `${ask.question}\n${choices.map(({ label }) => label).join(", ")}`, options: [] };
+      : { ...ask, question: asShown(`${ask.question}\n${choices.map(({ label }) => label).join(", ")}`), options: [] };
     return {
       name, ask: question,
       read: (answer) => choices.find(({ value, label }) => label === answer || value === answer)?.value ?? (ownWords ? answer : undefined),
@@ -106,13 +115,15 @@ export function elicitationForm(request: Pick<ElicitationContext, "message" | "r
     // Copilot writes a single question as the message, and leaves its one field without words.
     let question = only ? [message, description && description !== message ? description : ""].filter(Boolean).join("\n") || title || name : description || title || name;
     if (!only && fields.length === 0 && message && message !== question) question = `${message}\n\n${question}`;
-    if (taken.has(question)) question = `${question} (${name})`;
+    question = asShown(question);
+    // The name goes first, where a cut cannot take it away.
+    if (taken.has(question)) question = asShown(`${name}: ${question}`);
     const header = only ? "" : title;
     // Copilot leaves `required` out of its own questions, which all want an answer.
     const optional = fromServer ? !required.has(name) : required.size > 0 && !required.has(name);
-    const built = field(name, shape, { question, ...(header ? { header: header.slice(0, MAX_LABEL) } : {}), ...(optional ? { optional: true } : {}) }, !fromServer);
+    const built = field(name, shape, { question, ...(header ? { header: asLabel(header) } : {}), ...(optional ? { optional: true } : {}) }, !fromServer);
     if (!built) return null;
-    taken.add(built.ask.question);
+    taken.add(question);
     fields.push(built);
   }
   return {
@@ -135,9 +146,9 @@ export function elicitationForm(request: Pick<ElicitationContext, "message" | "r
 }
 
 export function userInputQuestion(request: Pick<UserInputRequest, "question" | "choices" | "allowFreeform">): AskQuestion {
-  const labels = [...new Set((request.choices ?? []).map((choice) => choice.trim().slice(0, MAX_LABEL)).filter(Boolean))].slice(0, MAX_OPTIONS);
+  const labels = [...new Set((request.choices ?? []).map(asLabel).filter(Boolean))].slice(0, MAX_OPTIONS);
   return {
-    question: request.question.trim() || "GitHub Copilot needs your input",
+    question: asShown(request.question),
     options: labels.map((label) => ({ label })),
     ...(labels.length && request.allowFreeform === false ? { custom: false as const } : {}),
   };
@@ -147,7 +158,7 @@ const ALLOW = "Allow";
 
 /** A yes or no only a person may give. */
 export function consentQuestion(text: string): AskQuestion {
-  return { question: text, options: [{ label: ALLOW }, { label: "Don't allow" }], custom: false };
+  return { question: asShown(text), options: [{ label: ALLOW }, { label: "Don't allow" }], custom: false };
 }
 
 export function consented(question: AskQuestion, answers: Record<string, string> | null): boolean {

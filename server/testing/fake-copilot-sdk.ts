@@ -19,8 +19,9 @@ export type FakeStep =
   | { shell: string; output?: string; exit?: number; asks?: boolean; until?: string; background?: string }
   /** The model stops every command left running. */
   | { stopsShells: true }
-  /** Any other tool. `asks` is the prompt it puts to the person first, `outside` the paths it asks about before that. */
-  | { tool: string; args?: Record<string, unknown>; server?: string; asks?: Record<string, unknown>; outside?: string[]; result?: Record<string, unknown> }
+  /** Any other tool. `asks` is the prompt it puts to the person first, `outside` the paths it asks about before that. An
+   * `invocation` says who may answer. */
+  | { tool: string; args?: Record<string, unknown>; server?: string; asks?: Record<string, unknown>; outside?: string[]; outsideInvocation?: Record<string, unknown>; result?: Record<string, unknown> }
   /** A real call of a tool on one of the session's MCP servers, whose answer the model says. Without `call`: what every
    * server offers, one line per server. */
   | { mcp: string; call: string; args?: Record<string, unknown> }
@@ -29,7 +30,8 @@ export type FakeStep =
   /** The same in the form of a session that knows no other. */
   | { question: string; choices?: string[] }
   | { elicit: Record<string, unknown> }
-  | { plan: string }
+  /** `actions`: how Copilot offers to go on with it, the one it recommends first. */
+  | { plan: string; actions?: string[] }
   /** A background agent, which works on after the reply. `until`: it ends once this file exists. */
   | { agent: string; steps: FakeStep[]; until?: string }
   /** Any event as it is. */
@@ -59,6 +61,8 @@ export interface FakeCopilot {
   /** Signing out fails with this message. */
   signOutFails?: string;
   models?: Array<Record<string, unknown>>;
+  /** Listing the models fails with this message. */
+  modelsFail?: string;
   auto?: Record<string, unknown>;
   own?: { providers: unknown[]; models: unknown[] };
   /** The person's settings.json. */
@@ -326,8 +330,8 @@ class FakeSession {
       } else if ("elicit" in step) {
         await this.#elicit(step.elicit, undefined, more);
       } else if ("plan" in step) {
-        const requestId = randomUUID();
-        const answer = await this.#options.interaction.onExitPlanModeRequest({ requestId, summary: "A plan", planContent: step.plan, actions: ["interactive"], recommendedAction: "interactive" }, { sessionId: this.sessionId });
+        const requestId = randomUUID(), { actions = ["interactive"] } = step;
+        const answer = await this.#options.interaction.onExitPlanModeRequest({ requestId, summary: "A plan", planContent: step.plan, actions, recommendedAction: actions[0] }, { sessionId: this.sessionId });
         this.#stage.log("plan", { answer });
       } else if ("agent" in step) {
         this.#agent(step, message);
@@ -428,7 +432,7 @@ class FakeSession {
     const server = step.server ? { mcpServerName: step.server, mcpConfigServerName: step.server, mcpToolName: step.tool, toolTitle: step.tool } : {};
     this.emit("tool.execution_start", { toolCallId, toolName: step.server ? `${step.server}-${step.tool}` : step.tool, arguments: step.args ?? {}, ...server }, more);
     const request = { toolCallId, kind: String(step.asks?.kind ?? "custom-tool"), ...step.args };
-    if (step.outside && !await this.#permission(request, { kind: "path", accessKind: "read", paths: step.outside, toolCallId }, more)) return this.#refused(toolCallId, more);
+    if (step.outside && !await this.#permission(request, { kind: "path", accessKind: "read", paths: step.outside, toolCallId, invocation: step.outsideInvocation }, more)) return this.#refused(toolCallId, more);
     if (step.asks && !await this.#permission(request, { toolCallId, ...step.asks }, more)) return this.#refused(toolCallId, more);
     const { success = true, ...result } = step.result ?? {};
     this.emit("tool.execution_complete", { toolCallId, success, result: { content: "done", contents: [], ...result } }, more);
@@ -673,6 +677,7 @@ export class CopilotClient {
         if (!account) throw new Error("Request models.list failed with message: Not authenticated. Please authenticate first.");
         if (account.revoked) throw new Error(refusal(401, "Unauthorized"));
         if (account.user?.chat_enabled === false) throw new Error(refusal(403, "Forbidden"));
+        if (this.#stage.script.modelsFail) throw new Error(this.#stage.script.modelsFail);
         return { models: this.#stage.script.models ?? MODELS, ...(this.#stage.script.auto ? { auto: this.#stage.script.auto } : {}) };
       },
     },
