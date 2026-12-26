@@ -215,8 +215,9 @@ describe("spend cap and prices through real turns", () => {
 
     const list = listPriceFor("grok-4.7")!;
     const listCost = list.inputPerMillion + list.outputPerMillion / 10;
-    const rows = (await readUsage(session.info.dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date() })).filter((row) => row.trigger.kind === "owner");
-    expect(rows.map(({ model, costUsd, costSource }) => ({ model, costUsd, costSource }))).toEqual([
+    // A turn's row reaches the file a moment after the turn has ended.
+    await expect.poll(async () => (await readUsage(session.info.dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date() }))
+      .filter((row) => row.trigger.kind === "owner").map(({ model, costUsd, costSource }) => ({ model, costUsd, costSource }))).toEqual([
       { model: "grok-4.7", costUsd: expect.closeTo(listCost, 9), costSource: "estimated" },
       { model: "grok-4.7", costUsd: expect.closeTo(listCost, 9), costSource: "estimated" },
       { model: "house-model", costUsd: withoutListPrice, costSource: withoutListPrice === null ? undefined : "estimated" },
