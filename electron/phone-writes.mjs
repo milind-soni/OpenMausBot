@@ -77,8 +77,6 @@ export const PHONE_CONFIG = Object.freeze({
   // mergeOpenCodeProviderKeys refuses a name it keeps for itself.
   opencodeGo: { set: "opencodeKeys", fields: { providerKeys: onePair } },
   computerName: { set: "computer", value: (value) => text(value) && value.trim().length <= 63 },
-  // The browser's proxy: an unauthenticated socks5://host:port or "" to clear it, so no secret travels; the phone asks first.
-  browserEngine: { set: "browser", fields: { egress: (value) => isRecord(value) && Object.keys(value).length === 1 && typeof value.proxy === "string" && (value.proxy === "" || /^socks5h?:\/\/[^\s/@]+:\d{1,5}$/.test(value.proxy)) } },
 });
 
 /** The API keys a paired phone may save, by config path. `credential`: the desktop's credential:set name for it.

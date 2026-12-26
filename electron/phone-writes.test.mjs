@@ -57,7 +57,6 @@ describe("the lists a paired phone is sent", () => {
       "threads.eventLogRetentionDays": 30, "threads.eventLogMaxBytes": null,
       attachmentsMaxBytes: 8 * 1024 ** 3, computerName: "Office PC",
       "hindsight.enabled": true,
-      "browserEngine.egress": { proxy: "socks5://10.0.0.2:1080" },
     };
     const { configPaths } = phoneWriteLists(true);
     expect([...configPaths].sort()).toEqual(Object.keys(sample).sort());
@@ -168,12 +167,4 @@ describe("AI behaviour from a paired phone", () => {
     expect(phoneKeyCredential({ decider: { key: "k", enabled: true } })).toBeNull();
     expect(isPhoneSettingsPatch({ decider: { enabled: true }, features: { continueAfterLimit: true } })).toBe(false);
   });
-});
-
-it("takes the browser proxy only as an unauthenticated socks5 address, or empty to clear it", () => {
-  expect(isPhoneSettingsPatch({ browserEngine: { egress: { proxy: "socks5://10.0.0.2:1080" } } })).toBe(true);
-  expect(isPhoneSettingsPatch({ browserEngine: { egress: { proxy: "" } } })).toBe(true);
-  for (const proxy of ["socks5://user:pass@10.0.0.2:1080", "http://10.0.0.2:8080", "socks5://host", 5]) expect(isPhoneSettingsPatch({ browserEngine: { egress: { proxy } } })).toBe(false);
-  expect(isPhoneSettingsPatch({ browserEngine: { engine: "chrome" } })).toBe(false);
-  expect(isPhoneSettingsPatch({ browserEngine: { egress: { proxy: "" } }, privacy: { usageData: true } })).toBe(false);
 });
