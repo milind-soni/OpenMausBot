@@ -3,6 +3,7 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 
 import type { Message } from "../store.ts";
+import { toolResultPrefix } from "../tool-results.ts";
 import { pageMessage, TOOL_OUTPUT_PREVIEW } from "./message-pages.ts";
 
 const step = (output: string | undefined, extra: Partial<Message> = {}): Message => ({
@@ -34,6 +35,13 @@ describe("pageMessage", () => {
     const paged = pageMessage(step(output)) as Message;
     expect(paged.tool!.output).toBe("a".repeat(TOOL_OUTPUT_PREVIEW - 1));
     expect(paged.tool).toHaveProperty("clipped", true);
+  });
+
+  it("shows the start as it was written, whatever its letters", () => {
+    for (const start of ["café ", "出力の行 ", "😀 ", "half a pair \ud83d and \ude00 "]) {
+      const output = `x${start.repeat(2_000)}`;
+      expect((pageMessage(step(output)) as Message).tool!.output).toBe(toolResultPrefix(output, TOOL_OUTPUT_PREVIEW));
+    }
   });
 
   it("holds no more of a long output in memory than the start it shows", () => {
