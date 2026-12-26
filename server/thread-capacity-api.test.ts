@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-omb.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { openSse } from "./testing/sse.ts";
 
 describe("per-bot thread capacity through an isolated HTTP fixture", () => {
@@ -624,7 +625,7 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
       await expect.poll(() => busyThreads(botId)).toEqual([]);
       evidence.push({ queueEvents: events.frames.filter((frame) => frame.kind === "bot.queued") });
     } finally { events.close(); }
-  }, 30_000);
+  }, hostTimeout(30_000));
 
   it("counts approval waits, drains FIFO when raised or a turn finishes, and preserves active work when lowered", async () => {
     await limit(1);

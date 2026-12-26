@@ -361,12 +361,13 @@ it("signs Cleo in to a notes server of her own, and only her chat gets her token
   });
   expect(page).toBe("200 Signed in. You can close this tab and return to OpenMausBot.");
   expect((await team.as(cleo, "GET", "/api/team/my-connections")).body.mcp).toEqual(expect.arrayContaining([expect.objectContaining({ name: "notes", connected: true, how: "sign-in" })]));
-  const cleos = await turn(cleo, cleoThread, "Read my notes.");
-  const token = /Bearer ([\w.-]+)/.exec(JSON.stringify((cleos.mcpConfig.mcpServers as Record<string, unknown>).notes))?.[1];
-  expect(oauth.isValid(`Bearer ${token}`)).toBe(true);
+  const cleos = await turn(cleo, cleoThread, "Read my notes.", { calls: [{ name: "read_notes", server: "notes", input: {} }] });
+  const used = notes.seenHeaders.at(-1)!.authorization!, asked = notes.seenHeaders.length;
+  expect(oauth.isValid(used)).toBe(true);
+  expect(cleos.config, "her engine never holds it").not.toContain(used.slice("Bearer ".length));
   const adas = await turn(ada, adaThread, "Read the notes.");
   expect(adas.servers).not.toContain("notes");
-  expect(adas.config).not.toContain(token!);
+  expect(notes.seenHeaders.slice(asked).filter((headers) => headers.authorization)).toEqual([]);
   expect((await team.signed("GET", "/api/cloud/team/admin")).body.people.mcp.notes).toEqual([CLEO.email]);
 }, hostTimeout(120_000));
 

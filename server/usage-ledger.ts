@@ -470,7 +470,7 @@ export function openCodeBilling(row: Pick<UsageRow, "driverKind" | "model">): Us
 }
 
 /** Billing for a turn whose chosen engine is OpenCode, from what actually ran: an image turn can run on another engine
- * (billed as that engine is), and OpenCode runs an offered default when the saved model is gone and reports it. */
+ * (billed as that engine is), and OpenCode runs another free model when a saved free one is gone and reports it. */
 export function openCodeTurnBilling(
   chosen: Pick<UsageRow, "driverKind" | "instanceId" | "model">,
   ran: { instanceId: string; turnId?: string; billing?: UsageBilling },
@@ -490,7 +490,7 @@ export type CompletedTurnShare = Omit<UsageRow, "at" | "costSource" | "model" | 
 /** The model override and billing to spread into a completed turn's row for `model`; `session`: the row is the turn's own model, which the session may have reported. */
 export type TurnBilled = (model: string, session?: boolean) => ReturnType<typeof openCodeTurnBilling>;
 
-/** The model a session says each turn runs on, by thread; OpenCode runs an offered default when the saved model is gone. */
+/** The model a session says each turn runs on, by thread; OpenCode runs another free model when a saved free one is gone. */
 export function createSessionTurnModels() {
   const models = new Map<string, SessionTurnModel>();
   return {

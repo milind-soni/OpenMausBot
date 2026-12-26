@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { contextWindowFor } from "../context-budget.ts";
 import { foldBackstop } from "../host/conversation-compaction.ts";
 import { NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import { type SendTurnInput } from "../contracts.ts";
 import { UNGATED_MCP_OUTPUT_TOKENS } from "../mcp-gate-config.ts";
 import { CLAUDE_BUNDLED_SKILL_LISTING } from "./claude-bundled-skills.ts";
@@ -600,7 +601,12 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       const { argv } = JSON.parse(readFileSync(dump, "utf8"));
       expect(argv[argv.indexOf("--autocompact") + 1]).toBe("200000");
       if (route === "bot" || route === "folder") {
-        const usage = fx.recorder.events.find(e => e.type === "thread.token-usage.updated");
+        const events = fx.recorder.events.filter(e => e.threadId === "t-custom");
+        const readings = events.filter(e => e.type === "thread.token-usage.updated");
+        const usage = readings.at(-1);
+        expect(readings[0]?.contextWindow).toBe(200_000);
+        expect(usage?.contextWindow).toBe(200_000);
+        expect(events.indexOf(usage!)).toBeLessThan(events.findIndex(e => e.type === "turn.completed"));
         const model = "claude-opus-5-6";
         const window = contextWindowFor(model, { default: model, options: [{ id: model, label: model, contextWindow: 1_000_000 }] }, usage?.contextWindow);
         expect(foldBackstop(window, 1_000_000)).toBe(190_000);
@@ -918,6 +924,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(JSON.stringify(seen.argv)).not.toContain("synthetic");
     const settingsPath = seen.argv[seen.argv.indexOf("--settings") + 1];
     if (process.platform !== "win32") expect(seen.settingsMode).toBe(0o600);
+    await flushNativeLog("t-auth-settings");
     const log = readFileSync(join(NATIVE_DIR, "t-auth-settings.ndjson"), "utf8");
     expect(log).not.toContain("synthetic-token");
     expect(log).not.toContain(settings.apiKeyHelper);

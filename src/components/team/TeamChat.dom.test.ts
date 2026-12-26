@@ -51,6 +51,8 @@ const bubble = (text: string) => [...host.querySelectorAll<HTMLElement>("[data-m
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // Tests run at a loopback address, where a page needs no network.
+  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://team.example/");
   vi.stubGlobal("fetch", () => new Promise(() => {}));
   localStorage.clear();
   setLocale("en");

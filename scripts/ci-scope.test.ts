@@ -408,6 +408,7 @@ describe("CI outputs", () => {
       "electron/cua-windows-isolation.test.mjs",
       "electron/menu.test.mjs",
       "electron/phone-key-credential.test.mjs",
+      "electron/phone-writes.test.mjs",
       "electron/updater.test.mjs",
       "scripts/generate-locale.test.mjs",
       "scripts/testing/bot-tools-ui.e2e.test.ts",
@@ -415,6 +416,7 @@ describe("CI outputs", () => {
       "scripts/testing/department-reach-ui.e2e.test.ts",
       "scripts/testing/key-readback.e2e.test.ts", "scripts/testing/new-bot-audience.e2e.test.ts",
       "scripts/testing/one-workspace-ui.e2e.test.ts",
+      "scripts/testing/phone-write-gates.test.ts",
       "scripts/testing/point-and-tell.e2e.test.ts",
       "scripts/testing/rail-profile-ui.e2e.test.ts",
       "scripts/testing/routine-model-ui.e2e.test.ts",
@@ -917,8 +919,9 @@ describe("jobs that load only part of the server", () => {
     const starts = loaded.filter((file) => /\.[cm]?[jt]sx?$/.test(file)
       && /\b(?:spawn|spawnSync|fork|execFile|execFileSync)\(\s*process\.execPath|\bnew Worker\(/.test(readFileSync(join(ROOT, file), "utf8")));
     // setup.ts loads message-db (and its search worker) only when a test file does, so the driver's tests do not.
-    expect(starts.sort()).toEqual(["server/browser/cdp/s4-identity.e2e.test.ts"]);
+    expect(starts.sort()).toEqual(["server/browser/cdp/s4-identity.e2e.test.ts", "server/cloud-sync-walk-thread.ts"]);
     expect(loaded).toContain("server/browser/cdp/testing/hold-chrome.ts");
+    expect(loaded).toContain("server/cloud-sync-walk.worker.ts");
     expect(loaded).not.toContain("server/message-search.worker.ts");
     expect(reach["browser-driver"]("server/index.ts")).toBe(false);
   });

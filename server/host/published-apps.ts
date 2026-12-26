@@ -9,6 +9,7 @@
 // conversation: only a viewer who sees everything here is shown it.
 import type { PublishedApp, PublishedAppDeleteFailure, PublishedAppDeleteRefusal } from "../../shared/published-apps.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
+import { botFileRoots } from "../message-file.ts";
 import type { PublishedPageRecord } from "../pages/store.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { dirname, resolve } from "node:path";
@@ -16,7 +17,7 @@ import type { AppPublisher } from "./app-publisher.ts";
 import type { HostedApp, IncludedHosting } from "./included-hosting.ts";
 import { deleteNetlifySite, findNetlifySites, forgetSiteRecord, within, type NetlifySite } from "./netlify-sites.ts";
 
-interface AppBot { id: string; name: string; threadId: string; tasks?: ReadonlyArray<{ threadId: string }> }
+interface AppBot { id: string; name: string; threadId: string; cwd?: string; tasks?: ReadonlyArray<{ threadId: string; cwd?: string | null }> }
 interface AppRoom { threadId: string; memberIds: readonly string[]; tasks?: ReadonlyArray<{ threadId: string }> }
 interface AppMessage { role: string; text?: string; from?: { botId?: string } }
 
@@ -24,8 +25,9 @@ export interface PublishedAppsDeps {
   bots(): readonly AppBot[];
   rooms(): readonly AppRoom[];
   messages(threadId: string): readonly AppMessage[];
-  /** The bot's own folders, the ones its turns work in. */
-  folders(bot: AppBot): readonly string[];
+  /** The folder a bot works in where neither it nor the conversation names one. */
+  workspace(botId: string): string;
+  attachments: string;
   /** The folder that is one conversation's alone: only its own turns work there. */
   ownFolder(botId: string, threadId: string): string;
   pages(): readonly PublishedPageRecord[];
@@ -86,11 +88,12 @@ export function linkPattern(url: string): RegExp {
 export function createPublishedApps(deps: PublishedAppsDeps) {
   const now = deps.now ?? Date.now;
   const scans = new Map<string, { at: number; sites: Promise<NetlifySite[]> }>();
+  const foldersOf = (bot: AppBot) => botFileRoots(bot, { senderWorkspace: deps.workspace(bot.id), attachments: deps.attachments });
 
   function sitesOf(bot: AppBot): Promise<NetlifySite[]> {
     const fresh = scans.get(bot.id);
     if (fresh && now() - fresh.at < SCAN_FRESH_MS) return fresh.sites;
-    const sites = findNetlifySites(deps.folders(bot), { home: deps.home, env: deps.env }).catch(() => []);
+    const sites = findNetlifySites(foldersOf(bot), { home: deps.home, env: deps.env }).catch(() => []);
     scans.set(bot.id, { at: now(), sites });
     return sites;
   }
@@ -125,7 +128,7 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
     if (!token) return "no_token";
     const deleted = await deleteNetlifySite(site.siteId, token, { env: deps.env, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
     if (!deleted.ok) return deleted.reason;
-    await forgetSiteRecord(site, deps.folders(bot), deps.env);
+    await forgetSiteRecord(site, foldersOf(bot), deps.env);
     scans.clear();
     return null;
   }

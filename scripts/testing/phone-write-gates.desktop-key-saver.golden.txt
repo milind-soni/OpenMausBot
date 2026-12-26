@@ -1,0 +1,82 @@
+49660 bodies; each one not listed: null
+{"name":"anthropicApiKey","value":"k","options":{"everyClaudeBot":false}}	{"anthropic":{"key":"k","everyClaudeBot":false}}
+{"name":"openaiCompatApiKey","value":"k","options":{"url":"https://llm.example.test/v1"}}	{"openaiCompat":{"key":"k","url":"https://llm.example.test/v1"}}
+{"name":"openaiCompatApiKey","value":"k","options":{"url":"https://llm.example.test"}}	{"openaiCompat":{"key":"k","url":"https://llm.example.test"}}
+{"name":"openaiCompatApiKey","value":"k","options":{"url":"HTTPS://LLM.EXAMPLE.TEST/v1"}}	{"openaiCompat":{"key":"k","url":"HTTPS://LLM.EXAMPLE.TEST/v1"}}
+{"name":"openaiCompatApiKey","value":"k","options":{"model":"m"}}	{"openaiCompat":{"key":"k","model":"m"}}
+{"name":"openaiCompatApiKey","value":"k","options":{"url":"https://llm.example.test/v1","model":"m"}}	{"openaiCompat":{"key":"k","url":"https://llm.example.test/v1","model":"m"}}
+{"name":"openaiApiKey","value":"k"}	{"openai":{"key":"k"}}
+{"name":"openaiApiKey","value":""}	{"openai":{"key":""}}
+{"name":"openaiApiKey","value":" "}	{"openai":{"key":" "}}
+{"name":"openaiApiKey","value":"https://llm.example.test/v1"}	{"openai":{"key":"https://llm.example.test/v1"}}
+{"name":"openaiApiKey","value":"http://192.168.1.5/v1"}	{"openai":{"key":"http://192.168.1.5/v1"}}
+{"name":"anthropicApiKey","value":"k"}	{"anthropic":{"key":"k"}}
+{"name":"anthropicApiKey","value":""}	{"anthropic":{"key":""}}
+{"name":"anthropicApiKey","value":" "}	{"anthropic":{"key":" "}}
+{"name":"anthropicApiKey","value":"https://llm.example.test/v1"}	{"anthropic":{"key":"https://llm.example.test/v1"}}
+{"name":"anthropicApiKey","value":"http://192.168.1.5/v1"}	{"anthropic":{"key":"http://192.168.1.5/v1"}}
+{"name":"openrouterApiKey","value":"k"}	{"openrouter":{"key":"k"}}
+{"name":"openrouterApiKey","value":""}	{"openrouter":{"key":""}}
+{"name":"openrouterApiKey","value":" "}	{"openrouter":{"key":" "}}
+{"name":"openrouterApiKey","value":"https://llm.example.test/v1"}	{"openrouter":{"key":"https://llm.example.test/v1"}}
+{"name":"openrouterApiKey","value":"http://192.168.1.5/v1"}	{"openrouter":{"key":"http://192.168.1.5/v1"}}
+{"name":"mistralApiKey","value":"k"}	{"mistral":{"key":"k"}}
+{"name":"mistralApiKey","value":""}	{"mistral":{"key":""}}
+{"name":"mistralApiKey","value":" "}	{"mistral":{"key":" "}}
+{"name":"mistralApiKey","value":"https://llm.example.test/v1"}	{"mistral":{"key":"https://llm.example.test/v1"}}
+{"name":"mistralApiKey","value":"http://192.168.1.5/v1"}	{"mistral":{"key":"http://192.168.1.5/v1"}}
+{"name":"minimaxApiKey","value":"k"}	{"minimax":{"key":"k"}}
+{"name":"minimaxApiKey","value":""}	{"minimax":{"key":""}}
+{"name":"minimaxApiKey","value":" "}	{"minimax":{"key":" "}}
+{"name":"minimaxApiKey","value":"https://llm.example.test/v1"}	{"minimax":{"key":"https://llm.example.test/v1"}}
+{"name":"minimaxApiKey","value":"http://192.168.1.5/v1"}	{"minimax":{"key":"http://192.168.1.5/v1"}}
+{"name":"cerebrasApiKey","value":"k"}	{"cerebras":{"key":"k"}}
+{"name":"cerebrasApiKey","value":""}	{"cerebras":{"key":""}}
+{"name":"cerebrasApiKey","value":" "}	{"cerebras":{"key":" "}}
+{"name":"cerebrasApiKey","value":"https://llm.example.test/v1"}	{"cerebras":{"key":"https://llm.example.test/v1"}}
+{"name":"cerebrasApiKey","value":"http://192.168.1.5/v1"}	{"cerebras":{"key":"http://192.168.1.5/v1"}}
+{"name":"groqApiKey","value":"k"}	{"groq":{"key":"k"}}
+{"name":"groqApiKey","value":""}	{"groq":{"key":""}}
+{"name":"groqApiKey","value":" "}	{"groq":{"key":" "}}
+{"name":"groqApiKey","value":"https://llm.example.test/v1"}	{"groq":{"key":"https://llm.example.test/v1"}}
+{"name":"groqApiKey","value":"http://192.168.1.5/v1"}	{"groq":{"key":"http://192.168.1.5/v1"}}
+{"name":"greenferenceApiKey","value":"k"}	{"greenference":{"key":"k"}}
+{"name":"greenferenceApiKey","value":""}	{"greenference":{"key":""}}
+{"name":"greenferenceApiKey","value":" "}	{"greenference":{"key":" "}}
+{"name":"greenferenceApiKey","value":"https://llm.example.test/v1"}	{"greenference":{"key":"https://llm.example.test/v1"}}
+{"name":"greenferenceApiKey","value":"http://192.168.1.5/v1"}	{"greenference":{"key":"http://192.168.1.5/v1"}}
+{"name":"modelgoApiKey","value":"k"}	{"modelgo":{"key":"k"}}
+{"name":"modelgoApiKey","value":""}	{"modelgo":{"key":""}}
+{"name":"modelgoApiKey","value":" "}	{"modelgo":{"key":" "}}
+{"name":"modelgoApiKey","value":"https://llm.example.test/v1"}	{"modelgo":{"key":"https://llm.example.test/v1"}}
+{"name":"modelgoApiKey","value":"http://192.168.1.5/v1"}	{"modelgo":{"key":"http://192.168.1.5/v1"}}
+{"name":"metaApiKey","value":"k"}	{"meta":{"key":"k"}}
+{"name":"metaApiKey","value":""}	{"meta":{"key":""}}
+{"name":"metaApiKey","value":" "}	{"meta":{"key":" "}}
+{"name":"metaApiKey","value":"https://llm.example.test/v1"}	{"meta":{"key":"https://llm.example.test/v1"}}
+{"name":"metaApiKey","value":"http://192.168.1.5/v1"}	{"meta":{"key":"http://192.168.1.5/v1"}}
+{"name":"deepseekApiKey","value":"k"}	{"deepseek":{"key":"k"}}
+{"name":"deepseekApiKey","value":""}	{"deepseek":{"key":""}}
+{"name":"deepseekApiKey","value":" "}	{"deepseek":{"key":" "}}
+{"name":"deepseekApiKey","value":"https://llm.example.test/v1"}	{"deepseek":{"key":"https://llm.example.test/v1"}}
+{"name":"deepseekApiKey","value":"http://192.168.1.5/v1"}	{"deepseek":{"key":"http://192.168.1.5/v1"}}
+{"name":"openaiCompatApiKey","value":"k"}	{"openaiCompat":{"key":"k"}}
+{"name":"openaiCompatApiKey","value":""}	{"openaiCompat":{"key":""}}
+{"name":"openaiCompatApiKey","value":" "}	{"openaiCompat":{"key":" "}}
+{"name":"openaiCompatApiKey","value":"https://llm.example.test/v1"}	{"openaiCompat":{"key":"https://llm.example.test/v1"}}
+{"name":"openaiCompatApiKey","value":"http://192.168.1.5/v1"}	{"openaiCompat":{"key":"http://192.168.1.5/v1"}}
+{"name":"xaiApiKey","value":"k"}	{"xai":{"key":"k"}}
+{"name":"xaiApiKey","value":""}	{"xai":{"key":""}}
+{"name":"xaiApiKey","value":" "}	{"xai":{"key":" "}}
+{"name":"xaiApiKey","value":"https://llm.example.test/v1"}	{"xai":{"key":"https://llm.example.test/v1"}}
+{"name":"xaiApiKey","value":"http://192.168.1.5/v1"}	{"xai":{"key":"http://192.168.1.5/v1"}}
+{"name":"opencodeGoApiKey","value":"k"}	{"opencodeGo":{"apiKey":"k"}}
+{"name":"opencodeGoApiKey","value":""}	{"opencodeGo":{"apiKey":""}}
+{"name":"opencodeGoApiKey","value":" "}	{"opencodeGo":{"apiKey":" "}}
+{"name":"opencodeGoApiKey","value":"https://llm.example.test/v1"}	{"opencodeGo":{"apiKey":"https://llm.example.test/v1"}}
+{"name":"opencodeGoApiKey","value":"http://192.168.1.5/v1"}	{"opencodeGo":{"apiKey":"http://192.168.1.5/v1"}}
+{"name":"hindsightApiKey","value":"k"}	{"hindsight":{"key":"k"}}
+{"name":"hindsightApiKey","value":""}	{"hindsight":{"key":""}}
+{"name":"hindsightApiKey","value":" "}	{"hindsight":{"key":" "}}
+{"name":"hindsightApiKey","value":"https://llm.example.test/v1"}	{"hindsight":{"key":"https://llm.example.test/v1"}}
+{"name":"hindsightApiKey","value":"http://192.168.1.5/v1"}	{"hindsight":{"key":"http://192.168.1.5/v1"}}

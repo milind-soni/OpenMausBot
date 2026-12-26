@@ -155,7 +155,7 @@ it("Stop ends a turn that waits for a summary, and the next message is answered"
   expect(words(f.lastPrompt())).toContain("MSG-5 carry on");
 }), 120_000);
 
-it("a message sent during a summary the turn did not need is never held up by it", () => fixture({ FAKE_CLAUDE_CONTEXT_GROWTH: "100000:10000" }, async (f) => {
+it("a message sent during a summary the turn did not need is never held up by it", () => fixture({ FAKE_CLAUDE_CONTEXT_GROWTH: "100000:9000" }, async (f) => {
   for (const text of ["MSG-1 build the landing page", "MSG-2 make the title bold", "MSG-3 and the subtitle"]) await f.send(text);
   const session = f.task().resumeCursors.claude;
   // 1/100 of 3 minutes: the summary starts after 1.8 s and runs for 6 s.
@@ -166,7 +166,7 @@ it("a message sent during a summary the turn did not need is never held up by it
   // Held up, it would have waited out the rest of the summary (about 5 s).
   expect(overtook).toBeLessThan(3_000);
   await sleep(COMPACT_MS);
-  // The abandoned fork never replaced the session the turn ran on.
+  // The abandoned fork never replaced the session the turn ran on; the summary after MSG-4's own turn is still being written.
   expect(f.task().resumeCursors.claude).toBe(session);
   expect((await f.messages()).some((m) => m.kind === "activity" && /while it was idle/.test(m.tool?.name ?? ""))).toBe(false);
 }), 120_000);

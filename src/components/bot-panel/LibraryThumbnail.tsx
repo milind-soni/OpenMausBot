@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 
 import type { TranscriptFileAttachment } from "@/lib/composer-attachments";
+import { smallMessageFileSide } from "@/lib/small-picture";
 import { requestMessageFile, type MessageAttachmentContext } from "../AttachmentPreview";
 import { FileTypeIcon } from "../FileTypeIcon";
 
-/** Bigger pictures keep their file-type icon: the Library reads each shown picture whole to draw it small. */
 const LIBRARY_THUMBNAIL_MAX_BYTES = 8 * 1024 * 1024;
 
 const PICTURE = /\.(?:avif|bmp|gif|jpe?g|png|webp)$/i;
@@ -20,7 +20,7 @@ export function LibraryThumbnail({ file, message }: { file: TranscriptFileAttach
     if (!picture) return;
     const controller = new AbortController();
     let url: string | undefined;
-    void requestMessageFile(file.path, { threadId, messageId }, controller.signal)
+    void requestMessageFile(file.path, { threadId, messageId }, controller.signal, { side: smallMessageFileSide(threadId, 32) ?? undefined })
       .then(async (response) => {
         if (Number(response.headers.get("content-length") ?? 0) > LIBRARY_THUMBNAIL_MAX_BYTES) return controller.abort();
         const blob = await response.blob();

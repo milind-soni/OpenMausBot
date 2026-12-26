@@ -212,6 +212,25 @@ it("names a bot left behind on any refusal, never deleting one whose Bot API sta
   expect(quiet.calls.filter((call) => call.endsWith("bot-api false"))).toEqual([]);
 });
 
+it("reads, sets and removes a tenant's own limits, and names a tenant that isn't there", async () => {
+  const north = { tenant: "north", limits: { monthlyUsd: 50 }, used: { dailyUsd: 1, monthlyUsd: 2, dailyTokens: 3, monthlyTokens: 4 }, reached: false };
+  const calls: unknown[] = [];
+  const admin = createAdminClient({ endpoint, token, fetch: async (url, init) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push([init?.method, String(url).slice(endpoint.length), body]);
+    if (body?.tenant === "nroth") return Response.json({ error: "unknown_tenant", message: "No bot on this server is installed for nroth." }, { status: 404 });
+    return Response.json(body ? { customer: body.limits && north } : { customers: [north] });
+  } });
+  expect(await admin.usage.limits()).toEqual([north]);
+  expect(await admin.usage.setLimits("north", { monthlyUsd: 50 })).toEqual(north);
+  expect(await admin.usage.setLimits("north", null)).toBeNull();
+  await expect(admin.usage.setLimits("nroth", { monthlyUsd: 50 })).rejects.toMatchObject({ status: 404, code: "unknown_tenant" });
+  await expect(admin.usage.setLimits("", { monthlyUsd: 50 })).rejects.toThrow();
+  const path = "/api/usage/caps/customers";
+  expect(calls).toEqual([["GET", path, undefined], ["PUT", path, { tenant: "north", limits: { monthlyUsd: 50 } }], ["PUT", path, { tenant: "north", limits: null }],
+    ["PUT", path, { tenant: "nroth", limits: { monthlyUsd: 50 } }]]);
+});
+
 it("reports what every tenant used between two days, with work for no tenant apart and nothing else of the answer", async () => {
   const group = { key: "customer:north", label: "north", turns: 3, input: 900, cachedInput: 100, output: 50, costUsd: 0.5, estimatedUsd: 0.25,
     notBilledUsd: 0.125, unpriced: 1, billableUsd: 1.5, unbillable: 2, barTokens: 850 };
