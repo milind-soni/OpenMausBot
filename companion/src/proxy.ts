@@ -22,6 +22,7 @@ import {
   isMessageFileDownload,
   isNativeConsentRoute,
 } from "./routes.ts";
+import { phoneConfigGoesToHarness, phoneWriteLists } from "../../electron/phone-writes.mjs";
 import { sendTunnelJson } from "./tunnel-gzip.ts";
 import { allowLongUpload } from "./upload-pace.ts";
 import { forwardWebSession, forwardWebSessionUpgrade, webSessionPeer, type WebSessionTarget } from "./session-route.ts";
@@ -317,10 +318,10 @@ export function createProxyHandler(options: ProxyOptions) {
   /** Each device's open `/api/events` streams, for the events the sidecar itself sends. */
   const eventStreams = new Map<string, Set<(event: string) => void>>();
   const version = options.version !== undefined && RELEASE_VERSION.test(options.version) ? options.version : undefined;
+  const writeLists = phoneWriteLists(options.saveProviderKey !== undefined);
   const endpointsFor = (deviceId: string | null) => {
     const descriptor = options.e2eDescriptor?.(deviceId) ?? null;
-    // botSettings: the harness takes the bot access and settings fields of PAIRED_DEVICE_BOT_PATCH_FIELDS from a paired phone; older desktops refuse them.
-    // botSettings: the harness takes the bot access and settings fields of PAIRED_DEVICE_BOT_PATCH_FIELDS from a paired phone; older desktops refuse them.
+    // botSettings: the harness takes a bot's access and settings fields from a paired phone; older desktops refuse them.
     // threads: the forks, title and side-question routes.
     // notices: a paired phone may read the notification history and the announcements.
     // agentCards: the burst, check-back, saved-steps, draft and put-back-files routes are open to a paired phone.
@@ -331,7 +332,7 @@ export function createProxyHandler(options: ProxyOptions) {
     // githubSignIn: the owner's GitHub sign-in routes.
     // storage: the attachments store's size and its clear.
     // automations: 1 the scheduled-call routes (no attachments from a phone); 2 making an app-event automation; 3 webhooks.
-    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1 } };
+    return { ...endpointSnapshot(options), ...(version ? { version } : {}), ...(descriptor ? { e2e: descriptor } : {}), capabilities: { botSettings: 1, threads: 1, notices: 1, agentCards: 1, botDepth: 1, ownerSettings: 1, githubSignIn: 1, storage: 1, integrations: 1, automations: 3, templates: 1, ...writeLists } };
   };
   const handle = function handle(req: IncomingMessage, res: ServerResponse, listener: ProxyListener = "lan", settings?: string): void {
     const target = requestTarget(req.url);
@@ -474,13 +475,8 @@ export function createProxyHandler(options: ProxyOptions) {
     if (device && saveProviderKey && method === "PUT" && path === "/api/config" && settings === undefined) {
       readJson(req, 2 * 1024 * 1024).then(
         async (body) => {
-          const fields = Object.keys(body), payload = JSON.stringify(body);
-          const memory = body.hindsight;
-          const switchOnly = memory && typeof memory === "object" && Object.keys(memory).length === 1 &&
-            "enabled" in memory && typeof memory.enabled === "boolean";
-          if (fields.length && fields.every(field => ["profile", "privacy", "features", "imageGen", "videoGen"].includes(field) || (field === "hindsight" && switchOnly))) {
-            return handle(req, res, listener, payload);
-          }
+          const payload = JSON.stringify(body);
+          if (phoneConfigGoesToHarness(body)) return handle(req, res, listener, payload);
           if (Buffer.byteLength(payload) > 8 * 1024) return sendJson(res, 400, { error: "body too large" });
           const reply = await saveProviderKey(body);
           sendJson(res, reply.status, scrub(reply.body));
