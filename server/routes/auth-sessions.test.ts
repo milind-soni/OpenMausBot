@@ -172,13 +172,13 @@ describe("auth session and pairing management routes", () => {
     const url = "https://maus.example/pair#code=I234-5678";
     expect(await links()).toEqual({ url, adminUrl: undefined });
     vi.stubEnv("OMB_PLATFORM_ADMIN_ORIGIN", "https://admin.example.test/");
-    expect(await links()).toEqual({ url, adminUrl: "https://admin.example.test/pair#code=I234-5678" });
+    expect(await links()).toEqual({ url, adminUrl: "https://admin.example.test/pair?connect=customers#code=I234-5678" });
     expect(await links({ scopes: ["client"] })).toEqual({ url, adminUrl: undefined });
     auth = { kind: "session", via: "bearer", scopes: ["admin", "client"], session: { id: "s-1", label: "Script" } as SessionRecord };
     const edge = { "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" };
     expect(await links({}, edge), "asked for away from the server and its admin origin").toEqual({ url, adminUrl: undefined });
     vi.stubEnv("OMB_PLATFORM_ADMIN_ORIGIN", base.replace("http:", "https:"));
-    expect(await links({}, edge), "asked for on the admin origin").toEqual({ url, adminUrl: `${base.replace("http:", "https:")}/pair#code=I234-5678` });
+    expect(await links({}, edge), "asked for on the admin origin").toEqual({ url, adminUrl: `${base.replace("http:", "https:")}/pair?connect=customers#code=I234-5678` });
     vi.stubEnv("OMB_PLATFORM_ADMIN_ORIGIN", "http://admin.internal:8798");
     auth = { kind: "loopback", scopes: ["admin", "client"] };
     expect(await links(), "never a link whose cookie a bot's program could be sent").toEqual({ url, adminUrl: undefined });

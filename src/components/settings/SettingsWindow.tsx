@@ -178,12 +178,13 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
   const headTitle = sub ? sub.short ?? sub.title : pageLabel(page, place, ctx);
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!narrow || !dialog || !isTop() || dialog.contains(document.activeElement)) return;
-    const selector = !showList ? "[data-settings-back]"
+    if (!(narrow || sub) || !dialog || !isTop() || dialog.contains(document.activeElement)) return;
+    const selector = !narrow ? "[data-settings-sub-back]"
+      : !showList ? "[data-settings-back]"
       : query.trim() && lastHit.current ? `[data-settings-hit="${CSS.escape(lastHit.current)}"], [data-settings-key-result="${CSS.escape(lastHit.current)}"]`
       : `[data-settings-page="${target.page}"]`;
     (dialog.querySelector<HTMLElement>(selector) ?? dialog).focus();
-  }, [narrow, showList, query, target.page, isTop]);
+  }, [narrow, showList, query, target.page, isTop, sub]);
   const closeButton = (
     <button type="button" onClick={close} aria-label={t("settings.close")} title={`${t("settings.close")} (${shortcutLabel("close-panel")})`}
       className={cn("ui-icon-button z-20 size-8 shrink-0 justify-self-end cursor-pointer rounded-full text-ink-secondary hover:bg-menu-hover hover:text-ink", !narrow && "absolute end-3 top-3")}>
@@ -205,12 +206,12 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
             {narrow && (
               <div className="flex shrink-0 flex-col">
                 <span aria-hidden="true" className="mx-auto mt-2 h-1 w-8 rounded-full bg-ink/15" />
-                <div className="grid h-12 grid-cols-[minmax(40px,1fr)_auto_minmax(40px,1fr)] items-center gap-1 px-2">
+                <div className="grid h-12 grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(40px,1fr)] items-center gap-1 px-2">
                   {showList ? <h2 className="col-span-2 px-2 text-[17px] font-semibold leading-[22px] text-ink">{t("settings.title")}</h2> : (
                     <>
                       <button type="button" data-settings-back="" aria-label={sub?.back ?? t("settings.backTo")} title={backFull}
                         onClick={goBack}
-                        className="flex h-10 min-w-0 max-w-full cursor-pointer items-center gap-0.5 justify-self-start rounded-full pe-2 ps-1 text-[13px] font-medium leading-5 text-ink-secondary hover:bg-menu-hover hover:text-ink touch:min-w-10">
+                        className="flex h-10 min-w-0 max-w-[45vw] cursor-pointer items-center gap-0.5 justify-self-start rounded-full pe-2 ps-1 text-[13px] font-medium leading-5 text-ink-secondary hover:bg-menu-hover hover:text-ink touch:min-w-10">
                         <ChevronLeft size={16} aria-hidden="true" className="shrink-0 rtl:-scale-x-100" />
                         <span className="truncate max-[359px]:hidden">{backFull}</span>
                       </button>

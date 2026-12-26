@@ -84,6 +84,9 @@ it("leaves the finished runs out of the list only for a client that asked, says 
   expect(rest, "nothing else about the bot differs").toEqual(restOfAll);
   for (const task of sent) expect(task).toEqual(known.find((candidate: any) => candidate.threadId === task.threadId));
   expect((await api("GET", `/api/bots/${botId}/threads/${runs[0]}`)).thread).toEqual(known.find((task: any) => task.threadId === runs[0]));
+  // The app asks for each bot on the person's own chat too, which only a Team Cloud has.
+  expect(await listed("&runs=active&own=1"), "somebody working alone gets the same list").toEqual(without);
+  expect(await api("GET", "/api/bots?messages=0&runs=active&own=1")).not.toHaveProperty("home");
   expect((await listed("&threads=page&runs=active")).tasks, "a client that pages its lists gets the page").toEqual((await listed("&threads=page")).tasks);
   // A list that lacks nothing says nothing.
   const fence = ((await api("GET", "/api/bots?messages=0&runs=active")).bots as any[]).find((bot) => bot.id === fenceBot);

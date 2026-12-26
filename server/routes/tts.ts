@@ -58,7 +58,7 @@ export function createTtsRoutes(deps: TtsRouteDeps): RouteHandler {
     }
     if (method === "POST" && path === "/api/tts/speak") {
       const body = await readBody(req);
-      const text = String(body.text ?? "").trim();
+      const text = redactSecretsInText(String(body.text ?? "").trim());
       if (!text) return json(res, 400, { error: "text required" });
       // A hard ceiling, so an arbitrary local request cannot turn the hosted voice account into an unbounded billable job.
       if (text.length > 500) return json(res, 413, userError("serverError.voice.utteranceTooLong"));
