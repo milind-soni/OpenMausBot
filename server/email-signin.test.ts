@@ -261,7 +261,7 @@ describe("sign in with your email on a hosted server", () => {
   });
 
   it("sends an admin's app only the conversation that changed, and nothing more of an admins' bot once the role is gone", async () => {
-    const APP = "?window=1&screens=off&frames=thread&runs=active&replay=merged";
+    const APP = "?window=1&screens=off&frames=thread&changes=any&runs=active&replay=merged";
     const owner = await signIn("her@example.test"), email = "anyone@agentada.test";
     const asOwner = async (method: string, path: string, body: object) => {
       const answer = await call(path, { method, body, headers: { cookie: owner } });

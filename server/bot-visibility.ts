@@ -666,7 +666,7 @@ export function frameForMember(payload: Record<string, unknown>, ctx: FrameConte
       const id = str(bot.id);
       if (!visible.bot(id)) {
         if (!seen.bots.delete(id)) return undefined;
-        return { kind: "bot.deleted", botId: id };
+        return { kind: "bot.deleted", botId: id, asOf: payload.asOf };
       }
       if (!seen.bots.has(id)) {
         seen.bots.add(id);

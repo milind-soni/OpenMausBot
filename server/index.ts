@@ -570,7 +570,7 @@ import {
 } from "./bot-visibility.ts";
 import { describeBrand, loadBrand, productName } from "./brand.ts";
 import { createEventFeed, type EventWriter } from "./routes/event-feed.ts"; import { deliverLiveCodexProgress } from "./sse-fanout.ts";
-import { createBotFrames } from "./host/bot-frames.ts";
+import { createBotFrames, takesThreadsAlone, type BotFrameForm } from "./host/bot-frames.ts";
 import { PhoneSecretBridge, PhoneSecretSubmissionRegistry } from "./phone-secret.ts";
 // Keep these two last, so loading the route table leaves module start-up order as is.
 import { gzipTunnelReplies, json, onJsonBody, parsedBodyOf, readBody } from "./harness/http.ts";
@@ -2842,6 +2842,10 @@ try {
 if (browserCleanupReferencesReconciled) browserCleanup.startPending();
 
 let threadsAwaitingTeammates = (): ReadonlySet<string> => new Set<string>(); const handoffStatus = createHandoffStatus({ dataDir: DATA_DIR, store, node: (id) => coordinator.node(id), children: (node) => coordinator.outstandingFor(node.threadId).filter((child) => child.parentId === node.id), botName: (botId) => store.bot(botId)?.name, ...(CLOUD_TEAM ? { team: { personName: (person) => teamHost.personName(person), privateTo: (threadId) => teamHost.privateTo(threadId) } } : {}), republish: (botId, threadId) => { const bot = store.bot(botId); if (bot) botFrames.send(bot, [threadId]); } });
+/** A stream id makes the cursor safe across restarts, since sequence numbers restart at 1. It rides
+ * in the SSE `id:` field, so a browser EventSource resumes through Last-Event-ID with no client code. */
+const STREAM_ID = randomUUID().slice(0, 8);
+let lastSeq = 0;
 let cacheKeepWarmStatus = (_threadId: string): KeepWarmStatus | undefined => undefined;
 const wireTask = (task: TaskRecord, botModel: ModelSelection, awaiting = threadsAwaitingTeammates()): WireTask => {
   // Snoozes heal on read against the server clock; the 0 sentinel ("until new activity") survives reads.
@@ -2864,7 +2868,7 @@ const wireBotThreads = (bot: BotRecord, onlyThreadIds?: ReadonlySet<string>): Wi
     mainThreadId: main, mainThreadChosen: main !== undefined && main === bot.mainThreadChoice,
     avatarUrl: visible.avatarUrl ?? null, ...(tasks ? { tasks: withMainThreadTitle(tasks.filter((task) => (onlyThreadIds === undefined || onlyThreadIds.has(task.threadId)) && !preparedThreads.hidden(task.threadId)).map((task) => wireTask(task, bot.modelSelection, awaiting)), main) } : {}) };
 };
-/** The whole bot. It takes the bot alone: `list.map(wireBot)` would hand a second parameter the index, and no type stops that. */ const wireBot = (bot: BotRecord): WireBot => wireBotThreads(bot);
+/** The whole bot, as answers carry it. It takes the bot alone: `list.map(wireBot)` would hand a second parameter the index, and no type stops that. */ const wireBot = (bot: BotRecord): WireBot => ({ ...wireBotThreads(bot), asOf: streamCursorText(STREAM_ID, { seq: lastSeq }) });
 
 function toolScopeForTurn(botId: string) {
   const bot = store.bot(botId);
@@ -2877,7 +2881,7 @@ function toolScopeForTurn(botId: string) {
 const wireTrustedApprovalBot = (bot: NonNullable<ReturnType<typeof store.bot>>) => {
   const { resumeCursors: _resumeCursors, tasks, approvalGrant: _approvalGrant, lastProfileRequestId: _lastProfileRequestId, lastTeamSetupReceipt: _lastTeamSetupReceipt, packageBase: _packageBase, assignedSkills: _assignedSkills, mainThreadChoice: _mainThreadChoice, mainThreadKept: _mainThreadKept, home: _home, ...rest } = bot;
   const awaiting = threadsAwaitingTeammates(), main = botMainThread(bot.id);
-  return { ...rest, approvalMode: approvalModeFor(rest), mainThreadId: main, avatarUrl: rest.avatarUrl ?? null, ...(tasks ? { tasks: withMainThreadTitle(tasks.map((task) => wireTask(task, bot.modelSelection, awaiting)), main) } : {}) };
+  return { ...rest, asOf: streamCursorText(STREAM_ID, { seq: lastSeq }), approvalMode: approvalModeFor(rest), mainThreadId: main, avatarUrl: rest.avatarUrl ?? null, ...(tasks ? { tasks: withMainThreadTitle(tasks.map((task) => wireTask(task, bot.modelSelection, awaiting)), main) } : {}) };
 };
 
 function previewSystemPrompt(bot: BotRecord) {
@@ -4515,7 +4519,7 @@ interface SseClient extends EventWriter {
   /** On a Team Cloud, who the stream is for: its config frames carry that person's own profile. */
   person?: SessionRecord;
   /** The same off a team, where a member's config frames carry their own profile and not the owner's; kept apart from `person` so nothing else about the stream changes there. */ profileSession?: SessionRecord;
-  screens: boolean; /** Takes bot frames that carry only the changed thread (`?frames=thread`). */ threadFrames: boolean;
+  screens: boolean; /** What it asked for: botFrameForm says what it gets. */ frames: BotFrameForm;
   appWindow: boolean; /** The phone behind this stream, as routes/phones.ts keys it: while it is open and not `away`, that phone gets no push. */ pushKey?: string; /** Its phone said it is off screen, not reading this stream. */ away: boolean;
   /** Revoking or expiring this session must end the stream, not just future requests. */
   sessionId?: string;
@@ -4584,34 +4588,30 @@ if (lendingMemory) {
   });
 }
 
-/** A stream id makes the cursor safe across restarts, since sequence numbers restart at 1. It rides
- * in the SSE `id:` field, so a browser EventSource resumes through Last-Event-ID with no client code. */
-const STREAM_ID = randomUUID().slice(0, 8);
 const SSE_HEARTBEAT_MS = streamHeartbeatMs(process.env.OMB_SSE_HEARTBEAT_MS);
 const openEventFeed = createEventFeed(upgrades, SSE_HEARTBEAT_MS, id => sessions.isLive(id));
-let lastSeq = 0;
 const replayBuffer = new ReplayBuffer();
 
-const wants = (client: SseClient, kind: string) => (kind !== "screen" || client.screens) && threadPages.takes(client, kind); /** A stream narrowed to what one person may see derives fields from the bot's whole thread list, so it keeps whole frames. */ const threadFramesFor = (client: SseClient) => client.threadFrames && client.viewer.kind === "all" && !visibleTo(client.viewer).filtersThreads; const botFrames = createBotFrames<BotRecord>({ broadcast, wire: wireBotThreads, wholeListeners: () => Array.from(sseClients).some((client) => !threadFramesFor(client)), lastSeq: () => lastSeq });
+const wants = (client: SseClient, kind: string) => (kind !== "screen" || client.screens) && threadPages.takes(client, kind); /** A stream narrowed to what one person may see derives fields from the bot's whole thread list, so it keeps whole frames. */ const botFrameForm = (client: SseClient): BotFrameForm => client.viewer.kind === "all" && !visibleTo(client.viewer).filtersThreads ? client.frames : "whole"; const botFrames = createBotFrames<BotRecord>({ broadcast, wire: wireBotThreads, wholeListeners: (oneThread) => Array.from(sseClients).some((client) => !takesThreadsAlone(botFrameForm(client), oneThread)), lastSeq: () => lastSeq });
 
 const streamCursor = (raw: string | string[] | undefined) => parseStreamCursor(STREAM_ID, raw);
 
 /** `adminOnly` frames are withheld from client sessions, live and on replay; a `person`'s frames reach only their streams; `whole`: BotFramesDeps. */
-function broadcast(payload: Record<string, unknown>, options: { adminOnly?: boolean; person?: string; whole?: Record<string, unknown> | null } = {}) {
+function broadcast(payload: Record<string, unknown>, options: { adminOnly?: boolean; person?: string; whole?: Record<string, unknown> | null; oneThread?: boolean } = {}) {
   // Close stale email streams before any further workspace data is delivered.
   sessions.recheckMembership();
-  const seq = ++lastSeq, kind = String(payload.kind ?? "");
-  const bodyOf = (payload: Record<string, unknown>) => {
+  const seq = ++lastSeq, kind = String(payload.kind ?? ""), id = `${STREAM_ID}:${seq}`;
+  const bodyOf = (sent: Record<string, unknown>) => {
+    const payload = kind === "bot" || kind === "bot.deleted" || kind === "thread.deleted" ? { ...sent, asOf: id } : sent;
     const json = numberedJson(payload, seq);
     // Members get config as configured-or-not and every bot without its server alias.
     const clientPayload = options.adminOnly ? null : kind === "config" ? configForAccess(payload as ReturnType<typeof configStatus>, false) : memberFramePayload(payload);
     return { json, clientJson: clientPayload === null ? null : clientPayload === payload ? json : numberedJson(clientPayload, seq), payload };
   };
-  const event: ReplayFrame = { seq, kind, ...bodyOf(payload), person: options.person, ...(options.whole === undefined ? {} : { whole: options.whole && bodyOf(options.whole) }) };
+  const event: ReplayFrame = { seq, kind, ...bodyOf(payload), person: options.person, ...(options.whole === undefined ? {} : { whole: options.whole && bodyOf(options.whole), oneThread: options.oneThread }) };
   replayBuffer.push(event); if (kind === "notify") phonePush.offer({ notification: payload.notification, seq }, (key) => pushReaches(key, payload, options)); if (kind === "notify" || kind === "bot" || kind === "runtime") phoneActivity.offer(payload, (key) => pushReaches(key, payload, options));
   const ownGroups: OwnGroupFrames | undefined = kind === "group" && sseClients.size > 1 ? new Map() : undefined;
   const projected = ownGroups && new Map<Record<string, unknown>, string>();
-  const id = `${STREAM_ID}:${seq}`;
   for (const client of Array.from(sseClients)) {
     const out = streamJson(client, event, ownGroups, projected);
     if (out !== null) client.send(kind, out, id);
@@ -4619,7 +4619,7 @@ function broadcast(payload: Record<string, unknown>, options: { adminOnly?: bool
 }
 
 function streamJson(client: SseClient, event: ReplayFrame, ownGroups?: OwnGroupFrames, projected?: Map<Record<string, unknown>, string>): string | null {
-  const { kind, seq } = event, body = event.whole === undefined || threadFramesFor(client) ? event : event.whole;
+  const { kind, seq } = event, body = event.whole === undefined || takesThreadsAlone(botFrameForm(client), event.oneThread === true) ? event : event.whole;
   const payload = body?.payload, base = client.admin ? body?.json : body?.clientJson;
   if (!base || !payload || !wants(client, kind) || !teamOwners.reaches(client.ask, payload) || !streamFor(client, event.person)) return null;
   const selected = (CLOUD_TEAM || SELF_HOSTED) && kind === "config" && body!.clientJson !== null
@@ -14019,18 +14019,18 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const client: SseClient = {
           ...writer, ...streamView(auth, viewer), ...(pushKey ? { pushKey } : {}), away: false,
           sessionId: auth.kind === "session" ? auth.session.id : undefined,
-          screens: url.searchParams.get("screens") !== "off", threadFrames: url.searchParams.get("frames") === "thread", appWindow: url.searchParams.get("window") === "1",
+          screens: url.searchParams.get("screens") !== "off", frames: url.searchParams.get("frames") !== "thread" ? "whole" : url.searchParams.get("changes") === "any" ? "any" : "thread", appWindow: url.searchParams.get("window") === "1",
         };
         active = client;
         threadPages.opened(client, url);
         const since = streamCursor(req.headers["last-event-id"]) ?? streamCursor(url.searchParams.get("since") ?? undefined);
-        const missed = since !== null && botFrames.resumable(since.seq, threadFramesFor(client))
+        const missed = since !== null && botFrames.resumable(since.seq, botFrameForm(client))
           && !(viewer.kind === "member" && audienceChangedAt > 0 && since.seq <= audienceChangedAt)
-          ? replayBuffer.resume(since, lastSeq, url.searchParams.get("replay") === "merged" && threadFramesFor(client), (frame) => streamJson(client, frame)) : null;
+          ? replayBuffer.resume(since, lastSeq, url.searchParams.get("replay") === "merged" && botFrameForm(client) !== "whole", (frame) => streamJson(client, frame)) : null;
         if (!client.send("hello", JSON.stringify({ kind: "hello", cursor: `${STREAM_ID}:${lastSeq}`, resumed: missed !== null } satisfies ServerFrame))) return;
         for (const { kind, json, at } of missed ?? []) if (!client.send(kind, json, streamCursorText(STREAM_ID, at))) return;
         sseClients.add(client);
-      }, () => { if (active) sseClients.delete(active); });
+      }, () => { if (active && sseClients.delete(active)) botFrames.closed(botFrameForm(active)); });
     }
 
     m = path.match(/^\/api\/bots\/([\w-]+)\/cards\/([\w-]+)$/);

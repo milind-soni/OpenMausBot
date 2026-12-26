@@ -190,6 +190,8 @@ export function createBotPatchQueue(options: BotPatchQueueOptions): BotPatchQueu
       const bot = await options.send(entry.botId, patch, controller.signal, entry.fallback, leaving);
       if (disposed || entry.cancelled) return;
       entry.fallback = bot;
+      // Saved, so it no longer goes over what the page heard since, which may be a later change of the same field.
+      entry.inFlight = {};
       options.onAuthoritative(bot, stateOverlay(entry.pending));
     } catch (caught) {
       if (!disposed && !entry.cancelled) {

@@ -154,7 +154,7 @@ it("the lists, the unread total and a fetch by id say what that person's snapsho
 
 it("finished automation runs: each person's list leaves out only theirs, and only who could see one can fetch it", async () => {
   const streams: Record<string, SseRecorder> = {};
-  for (const who of PEOPLE) streams[who] = await listen(who, "?frames=thread&runs=active");
+  for (const who of PEOPLE) streams[who] = await listen(who, "?frames=thread&changes=any&runs=active");
   try {
     await Promise.all(Object.values(streams).map((stream) => stream.until((frame) => frame.kind === "hello")));
     const [shared, mine] = [await run(await automation("Standup look", { resultsThreadId: null, sameConversation: false })), await run(await automation("Quiet look", { resultsThreadId: "just-me", sameConversation: false }))];
@@ -241,7 +241,7 @@ it("the app's first list asks for both, no finished runs and each bot on the per
     if (who !== "ada") for (const word of [mine, "salaries"]) expect(text.includes(word), `${who} is sent nothing of Ada's private run`).toBe(false);
   };
   const streams: Record<string, SseRecorder> = {};
-  for (const who of PEOPLE) streams[who] = await listen(who, "?frames=thread&runs=active");
+  for (const who of PEOPLE) streams[who] = await listen(who, "?frames=thread&changes=any&runs=active");
   try {
     await Promise.all(Object.values(streams).map((stream) => stream.until((frame) => frame.kind === "hello")));
     const pages: Record<string, any> = {};

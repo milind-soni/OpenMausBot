@@ -13,8 +13,10 @@ export interface ReplayFrame extends FrameBody {
   kind: string;
   /** Only this person's streams get it (a Team Cloud's room as they read it). */
   person?: string;
-  /** The same change for streams that take only whole bots, which are not sent the body above; null when it was not built. */
+  /** The same change for streams that get the whole bot for it, which are not sent the body above; null when it was not
+   * built. `oneThread`: which streams those are (BotFrameForm). */
   whole?: FrameBody | null;
+  oneThread?: boolean;
 }
 
 /** A replayed frame, and where the stream is once it has it. */
