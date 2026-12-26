@@ -77,7 +77,8 @@ function SimpleSidebarFooter({ owner, archived }: { owner: string | null; archiv
 
 function ToolsFoldButton({ collapsed, alert, onToggle }: { collapsed: boolean; alert: boolean; onToggle?: () => void }) {
   if (!onToggle) return null;
-  const label = t(collapsed ? "sidebar.section.expand" : "sidebar.section.collapse", { name: t("sidebar.tools") });
+  const fold = t(collapsed ? "sidebar.section.expand" : "sidebar.section.collapse", { name: t("sidebar.tools") });
+  const label = alert ? `${fold} · ${t("computer.routines.needsYou")}` : fold;
   const Chevron = collapsed ? ChevronRight : ChevronDown;
   return (
     <button

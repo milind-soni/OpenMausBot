@@ -319,6 +319,32 @@ describe("BotListItem", () => {
     expect(renderRow(bot({ busy: true, activity: "waiting-on-you" }))).not.toContain('data-testid="working-dot"');
   });
 
+  it.each([
+    ["Waiting for you…", { activity: "waiting-on-you" }],
+    ["Working", { busy: true }],
+    ["Ran into a problem", { messages: [{ id: "e1", role: "bot", kind: "activity", at: 2, tool: { name: "error: The site did not answer.", ok: false } }] as Bot["messages"] }],
+    ["Waiting on a teammate…", { waitingForTeammates: true }],
+    ["Unread", { unread: true }],
+    ["Working · Unread", { busy: true, unread: true }],
+  ] as const)("says %s in a collapsed row's tooltip as in its accessible name", (words, state) => {
+    const icons = renderRow(bot({ title: "Developer", ...state }), "icons");
+    expect(icons).toContain(`title="Atlas · Developer · ${words}"`);
+    expect(icons).toContain(`aria-label="Atlas · Developer · ${words}"`);
+  });
+
+  it("keeps a collapsed row's unread dot clear of the status dot, the Live call badge and the Chief's crown", () => {
+    const spot = (overrides: Partial<Bot> = {}) => renderRow(bot({ unread: true, ...overrides }), "icons")
+      .match(/class="pointer-events-none absolute size-2 rounded-full border border-panel bg-accent ([^"]*)"/)?.[1];
+    expect(spot()).toBe("right-1 top-1");
+    expect(spot({ chiefOfStaff: true })).toBe("right-1 top-1");
+
+    vi.stubGlobal("window", { ogb: { speechStop: vi.fn(async () => {}) } });
+    configureLiveMedia({ getUserMedia: () => new Promise<MediaStream>(() => {}) });
+    void startLiveCall({ botId: "atlas", threadId: "thread-atlas" });
+    expect(spot()).toBe("left-1 top-1");
+    expect(spot({ chiefOfStaff: true })).toBe("left-1 top-1/2 -translate-y-1/2");
+  });
+
   it("marks the bot this window is on a Live call with by a green phone badge", () => {
     expect(renderRow(bot())).not.toContain('data-testid="live-call-badge"');
 
