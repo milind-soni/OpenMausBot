@@ -23,6 +23,6 @@ describe("commandFor", () => {
     ["darwin", "/Users/sam/Sam's $HOME", "'/Users/sam/Sam'\\''s $HOME'"],
     ["linux", "/srv/a\\b", "'/srv/a\\b'"],
   ] as const)("writes a folder on %s as its shells read it: %s", (platform, dataDir, word) => {
-    expect(commandFor({ port: 8800, dataDir }, platform)("setup")).toBe(`openmausbot setup --port 8800 --data-dir ${word}`);
+    for (const name of ["setup", "service install --lan"]) expect(commandFor({ port: 8800, dataDir }, platform)(name)).toBe(`openmausbot ${name} --port 8800 --data-dir ${word}`);
   });
 });

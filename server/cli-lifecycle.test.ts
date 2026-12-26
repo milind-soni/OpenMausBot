@@ -77,6 +77,7 @@ function interrupt(signal: NodeJS.Signals = "SIGINT"): void {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  for (const name of ["SSH_CONNECTION", "SSH_TTY"]) vi.stubEnv(name, undefined);
   mocks.denyLogOpen = false;
   dataDir = mkdtempSync(join(process.env.HOME!, "cli-lifecycle-"));
   options = { command: "serve", port: 18451, dataDir, tailscale: false, tunnel: false, client: false, pair: false, json: false, guided: true, open: false };
@@ -303,6 +304,17 @@ describe("CLI startup lifecycle", () => {
     const log = vi.fn((line: string) => { if (line.includes(guided ? "Keep this window open" : "Sign in from a browser on this machine")) interrupt("SIGHUP"); });
     await runServe({ ...options, guided }, log);
     expect(vi.mocked(children[0]!.kill).mock.calls).toEqual([[guided ? "SIGTERM" : "SIGHUP"]]);
+  });
+
+  it("tells who started it over SSH that it stops with the connection, and what to run instead", async () => {
+    vi.stubEnv("SSH_CONNECTION", "10.0.0.2 52100 10.0.0.9 22");
+    let healthRequests = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => String(url).endsWith("/api/health")
+      ? (++healthRequests === 1 ? Response.json({}, { status: 503 }) : Response.json({ app: "openmausbot", pid: childPid }))
+      : Response.json({ environmentId: workspaceId })));
+    const log = vi.fn((line: string) => { if (line.includes("MausBot stops when you disconnect")) interrupt(); });
+    expect(await runServe({ ...options, guided: true, lan: true }, log)).toBe(0);
+    expect(log.mock.calls.map(([line]) => line).join("\n")).toMatch(/openmausbot service install --lan --port \d+ --data-dir \S+\s+keep it running when/);
   });
 
   it.each(["mismatched", "unreachable"])("never mints a phone code for a %s public endpoint", async (failure) => {

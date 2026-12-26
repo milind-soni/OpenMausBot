@@ -320,10 +320,13 @@ describe("terminal onboarding commands", () => {
     terminal(false);
     preserveEnv();
     setup.isSetupComplete.mockResolvedValue(true);
+    setup.readCliStartup.mockReturnValue({ access: "local" });
     const serve = vi.fn().mockResolvedValue(7);
-    expect(await runOnboardingCommand(command("start"), io(), serve, flow)).toBe(7);
+    const output = io();
+    expect(await runOnboardingCommand(command("start"), output, serve, flow)).toBe(7);
     expect(setup.runSetup).not.toHaveBeenCalled();
     expect(serve).toHaveBeenCalledOnce();
+    expect(output.log.mock.calls).toEqual([["\nWelcome back. Using your saved AI connection."]]);
   });
 
   it.each(["setup", "start"] as const)("refuses an unconfigured %s without a terminal", async (name) => {

@@ -29,7 +29,7 @@ import { resolveLoopbackTrust } from "./request-auth.ts";
 import { CRASH_EXIT_CODE, crashed, restartLine, restartPolicy } from "./restart.ts";
 import { writeFileAtomic } from "./atomic.ts"; import { webhookPublicUrlForEdge } from "./webhook-ingress.ts";
 import { ensureCaddy, normalizeDomainOption, startCaddy, type RunningCaddy } from "./caddy.ts";
-import { runServiceCommand } from "./service-cli.ts";
+import { runServiceCommand, wayInArgs } from "./service-cli.ts";
 import { runSentinelCli } from "./sentinel/cli.ts";
 import { runFleetCommand, type FleetInput } from "./fleet-cli.ts";
 import { startFleetAgent } from "./fleet-agent.ts";
@@ -41,7 +41,7 @@ import { api, readGivenToken, refusedAsService, SERVICE_TRUST_HELP, setServeOwne
 import { normalizePhoneOrigin, runPhoneSetup } from "./cli-phone-setup.ts";
 import { desktopOwnedRefusal, formatSessions, pairingBlock, RELAY_NOT_WITH_TUNNEL, relayPairingBlock, showRelayPairing } from "./cli-pairing.ts";
 import { cliCommand, cliPrefix, commandFor } from "./cli-invocation.ts"; import { defaultDataDir, type DataHomes } from "./data-dir.ts";
-import { inMargin, nextText, openDashboard, phoneLaterText, phoneText, runningText, sayStarted, starting, stopFirstText, stoppedText } from "./cli-running.ts";
+import { endsWithConnection, inMargin, nextText, openDashboard, phoneLaterText, phoneText, runningText, sayStarted, starting, stopFirstText, stoppedText } from "./cli-running.ts";
 import { terminalOn, type Terminal } from "./terminal/terminal.ts";
 import { checkReach, envPublicUrl, lanProblem, localLinkBase, noRouteLines, publicUrlProblem, reachLines, waitForReach, type Route } from "./cli-reach.ts";
 import { lanUrl } from "./lan-address.ts";
@@ -868,7 +868,7 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     }
     if (serviceTrust && !(options.pair && interactive)) log(`This shared server takes no pairing commands from this machine. Let people sign in with their email: ${prefix} access add you@example.com\nOr make a code with an admin's token: ${prefix} pair --token-file FILE`);
     if (interactive && !options.guided) log(`New code later   ${prefix} pair${serviceTrust ? " --token-file FILE   (an admin's token)" : ""}\nStop with Ctrl+C`);
-    if (options.guided) log(nextText(commandFor(options), { routed: Boolean(route) }, terminal));
+    if (options.guided) log(nextText(commandFor(options), { routed: Boolean(route), service: endsWithConnection() ? ["service install", ...wayInArgs(options)].join(" ") : undefined }, terminal));
     return await childExit;
   } finally {
     settle();
@@ -948,6 +948,7 @@ export async function runOnboardingCommand(
     }
     if (asked) prompts.close(options.command === "setup" ? `All set. Start with: ${commandFor(options)()}` : "All set");
     if (options.command === "setup") return 0;
+    if (saved && !interactive) io.log("\nWelcome back. Using your saved AI connection.");
     const code = await startServer({ ...launch, guided: interactive });
     if (interactive && code === 0) io.log(stoppedText(commandFor(options)(), terminal));
     return code;

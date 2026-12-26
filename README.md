@@ -551,8 +551,9 @@ openmausbot
 Or use `npx openmausbot` without a global install. First launch guides you with
 arrow-key choices: choose AI access, sign in or paste a hidden API key, choose
 a model, and optionally connect a phone. Next time, the same command reuses your
-saved setup and opens OpenMausBot on this computer. Keep the terminal open: Ctrl-C or
-closing the window stops the server, not your saved work. In a second window,
+saved setup and opens OpenMausBot on this computer. Keep the terminal open: Ctrl-C,
+closing the window or a dropped SSH connection stops the server, not your saved
+work. In a second window,
 [`openmausbot chat`](#chat-with-your-bots-in-a-terminal) talks to your bots. Use
 `--no-open` to skip opening the browser.
 

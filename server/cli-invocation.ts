@@ -34,5 +34,5 @@ function shellWord(text: string, platform: NodeJS.Platform): string {
 export function commandFor({ port, dataDir }: { port: number; dataDir: string }, platform = process.platform): (name?: string) => string {
   const at = port === 8799 ? "" : ` --port ${port}`;
   const folder = dataDir === join(homedir(), ".openmausbot") ? "" : ` --data-dir ${shellWord(dataDir, platform)}`;
-  return (name) => `${cliPrefix()}${name ? ` ${name}` : ""}${at}${!name || name === "setup" ? folder : ""}`;
+  return (name) => `${cliPrefix()}${name ? ` ${name}` : ""}${at}${!name || /^(?:setup|service install)\b/.test(name) ? folder : ""}`;
 }

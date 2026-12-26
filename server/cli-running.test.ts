@@ -2,7 +2,7 @@ import { stripVTControlCharacters } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { qrToString } from "./cli-pairing.ts";
-import { inMargin, nextText, phoneLaterText, phoneText, runningText, sayStarted, shortPath, starting, stopFirstText, stoppedText } from "./cli-running.ts";
+import { endsWithConnection, inMargin, nextText, phoneLaterText, phoneText, runningText, sayStarted, shortPath, starting, stopFirstText, stoppedText } from "./cli-running.ts";
 import { person } from "./testing/headless-workspace.ts";
 
 const NOW = new Date(2026, 11, 25, 16, 43).getTime();
@@ -112,6 +112,27 @@ describe("what a guided start shows", () => {
     io.out(nextText(command, { already: true }, terminal));
     expect(screen.text()).toContain("MausBot is already running");
     expect(screen.text()).not.toContain("Keep this window open");
+  });
+
+  it("that it ends with the connection, and what keeps it running then", () => {
+    const { screen, terminal, io } = person(96, 30);
+    io.out(nextText(command, { service: "service install --tunnel" }, terminal));
+    expect(screen.text()).toMatchInlineSnapshot(`
+      "
+            openmausbot chat                       talk to your bots in a terminal
+            openmausbot pair                       a code for another browser
+            openmausbot setup                      change your AI or add a phone; stop MausBot first
+            openmausbot service install --tunnel   keep it running when you disconnect
+
+            MausBot stops when you disconnect. Ctrl+C stops it too; your work stays saved."
+    `);
+  });
+
+  it.each([
+    [{}, false], [{ SSH_CONNECTION: "10.0.0.2 52100 10.0.0.9 22" }, true], [{ SSH_TTY: "/dev/pts/1" }, true],
+    [{ SSH_CONNECTION: "10.0.0.2 52100 10.0.0.9 22", TMUX: "/tmp/tmux-1000/default,1,0" }, false], [{ SSH_TTY: "/dev/pts/1", STY: "1.pts-0.box" }, false],
+  ])("knows a window that a dropped connection closes: %j", (env, ends) => {
+    expect(endsWithConnection(env)).toBe(ends);
   });
 
   it("what to do when setup needs it stopped", () => {

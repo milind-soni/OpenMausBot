@@ -73,9 +73,14 @@ export function inMargin(text: string, terminal: Terminal | undefined): string {
   }), terminal);
 }
 
+const overSsh = (env: NodeJS.ProcessEnv): boolean => Boolean(env.SSH_CONNECTION || env.SSH_TTY);
+
+/** Whether a dropped connection closes this window; tmux and screen keep theirs. */
+export const endsWithConnection = (env = process.env): boolean => overSsh(env) && !env.TMUX && !env.STY;
+
 /** No shell commands, credentials or remote URLs go to the OS URL opener. */
 export async function openDashboard(port: number, env = process.env): Promise<boolean> {
-  if (env.SSH_CONNECTION || env.SSH_TTY || (process.platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY)) return false;
+  if (overSsh(env) || (process.platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY)) return false;
   const url = `http://127.0.0.1:${port}`;
   const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "rundll32.exe" : "xdg-open";
   const args = process.platform === "win32" ? ["url.dll,FileProtocolHandler", url] : [url];
@@ -146,15 +151,16 @@ export const phoneLaterText = (command: string, terminal: Terminal | undefined):
   ...commands([[command, "makes one, once the address answers"]], terminal),
 ], terminal);
 
-/** What there is to do from here, last on the screen. `command` writes one the way this server was started. */
-export function nextText(command: (rest: string) => string, { routed, already }: { routed?: boolean; already?: true }, terminal: Terminal | undefined): string {
+/** What there is to do from here, last on the screen. `command` writes one the way this server was started; `service` is the one that keeps it running where this window ends with its connection. */
+export function nextText(command: (rest: string) => string, { routed, already, service }: { routed?: boolean; already?: true; service?: string | undefined }, terminal: Terminal | undefined): string {
   return textOf([
     [], ...commands([
       [command("chat"), "talk to your bots in a terminal"],
       [command("pair"), routed ? "a code for another device" : "a code for another browser"],
       [command("setup"), "change your AI or add a phone; stop MausBot first"],
+      ...(service ? [[command(service), "keep it running when you disconnect"] satisfies [string, string]] : []),
     ], terminal),
-    [], ...(already ? [] : [...sentence("Keep this window open. Ctrl+C stops MausBot; your work stays saved.", terminal), []]),
+    [], ...(already ? [] : [...sentence(`${service ? "MausBot stops when you disconnect. Ctrl+C stops it too" : "Keep this window open. Ctrl+C stops MausBot"}; your work stays saved.`, terminal), []]),
   ], terminal);
 }
 
