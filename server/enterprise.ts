@@ -13,7 +13,7 @@ import type { SessionRegistry } from "./sessions.ts";
 
 import { licenseStateProof } from "./license-proof.ts";
 import { LAST_GOOD_FILE, LICENSE_FILE, licenseFilePath, readLicenseFile, writeLastGood, type LicenseFileRead, type LicenseSource } from "./license-source.ts";
-import { graceDaysAllowed, licenseRenewalState, startRenewal, stopRenewal, type StartRenewal } from "./license-renewal.ts";
+import { graceDaysAllowed, keptRenewal, licenseRenewalState, renewalOnTime, startRenewal, stopRenewal, type RenewalStatus, type StartRenewal } from "./license-renewal.ts";
 import { SERVER_ROOT } from "./proxy-paths.ts";
 
 export interface EditionStatus {
@@ -206,16 +206,16 @@ export async function loadEnterpriseLayer(
   }
   if (!keyGiven) return oss(LAYER_WITHOUT_KEY);
   const status = await grant(reads, false, (line) => console.warn(line));
-  startRenewalHere();
+  startRenewalHere(options.dataDir ? await keptRenewal(options.dataDir) : null);
   return status;
 }
 
 /** Automatic renewal (license-renewal.ts) where licence files are read and the layer has it; it sends nothing until a
  * licence in force carries a `refresh` address. */
-function startRenewalHere() {
+function startRenewalHere(kept: RenewalStatus | null) {
   if (!loaded?.dataDir || !loaded.renewal) return;
   startRenewal({ start: loaded.renewal, dataDir: loaded.dataDir, env: loaded.env, licence: () => held && current.edition === "enterprise" ? held.key : null, refresh: (renewal) => refreshLicense(undefined, renewal),
-    held: () => held?.key ?? null });
+    held: () => held?.key ?? null, kept });
 }
 
 /** Whether server/index.ts starts the re-read: a layer, a data folder, and either a licence at start (file, environment
@@ -392,7 +392,7 @@ export function refreshLicense(log: (line: string) => void = (line) => console.w
         note(`enterprise layer disabled: ${message(error)}`, log);
         return current;
       }
-      startRenewalHere();
+      startRenewalHere(loaded.dataDir ? await keptRenewal(loaded.dataDir) : null);
     }
     // Which licence is in force, not where it was read from: the same licence kept or read again is no change.
     const before = JSON.stringify([current, held?.layer]);
@@ -545,7 +545,15 @@ export function entitled(feature: string, now: number = Date.now()): boolean {
   return !expired(now) && current.features.includes(feature);
 }
 
-export function licenseWarning(status: EditionStatus): string | null {
+/** Whether the licence in force renews itself, is on time and is saved: then neither the start log nor Settings mentions its
+ * expiry. Otherwise both do, as for a licence installed by hand. */
+function renewingQuietly(now: number): boolean {
+  const at = expiryAt();
+  return at !== null && Boolean(held?.layer.refresh) && unsaved === null && renewalOnTime(at, held!.layer.graceDays, now);
+}
+
+export function licenseWarning(status: EditionStatus, now: number = Date.now()): string | null {
+  if (renewingQuietly(now)) return null;
   if (status.edition !== "enterprise" || !status.expiresAt || status.expiresInDays === undefined) return null;
   if (status.graceEndsAt) {
     return `${keyName()} expired on ${status.expiresAt}; enterprise features keep working until ${status.graceEndsAt} — renew the key before then`;
@@ -563,10 +571,11 @@ export function describeEdition(status: EditionStatus): string {
   return `openmausbot open-source edition${status.notice ? ` (${status.notice})` : ""}`;
 }
 
-/** The edition as Settings shows it: a licence block only while an Enterprise licence is near or past expiry. */
-export function editionForSettings(status: EditionStatus) {
+/** The edition as Settings shows it: a licence block only while an Enterprise licence is near or past expiry, and not while it
+ * renews itself on time. */
+export function editionForSettings(status: EditionStatus, now: number = Date.now()) {
   const expiring = status.edition === "enterprise" && status.expiresAt && status.expiresInDays !== undefined &&
-    (status.graceEndsAt !== undefined || status.expiresInDays <= LICENSE_WARN_DAYS);
+    (status.graceEndsAt !== undefined || status.expiresInDays <= LICENSE_WARN_DAYS) && !renewingQuietly(now);
   return {
     edition: status.edition,
     features: status.features,

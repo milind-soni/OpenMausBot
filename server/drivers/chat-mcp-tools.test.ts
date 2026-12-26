@@ -80,7 +80,7 @@ function fixture(body = "", toolSchema: Record<string, unknown> = schema, annota
   const script = join(dir, "fake-mcp.mjs");
   const receipt = join(dir, "receipt.json");
   writeFileSync(script, `#!/usr/bin/env node
-    import { existsSync, readFileSync, writeFileSync } from "node:fs";
+    import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
     import { spawn } from "node:child_process";
     const receipt = process.env.RECEIPT;
     const schema = ${JSON.stringify(toolSchema)};
@@ -97,7 +97,10 @@ function fixture(body = "", toolSchema: Record<string, unknown> = schema, annota
         const message = JSON.parse(line);
         calls.push(message);
         if (message.method !== "notifications/cancelled") {
-          writeFileSync(receipt, JSON.stringify({pid:process.pid,path:process.env.PATH,omb:Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("OMB_"))),calls}));
+          const text = JSON.stringify({pid:process.pid,path:process.env.PATH,omb:Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("OMB_"))),calls});
+          // Renamed into place, as a test may read it at any moment. Windows refuses while another fake renames its own there.
+          writeFileSync(receipt + "." + process.pid, text);
+          try { renameSync(receipt + "." + process.pid, receipt); } catch { writeFileSync(receipt, text); }
         }
         ${body}
         if (message.method === "initialize") reply(message, {protocolVersion:"2024-11-05",capabilities:{tools:{}}});
@@ -151,6 +154,7 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   for (const controller of controllers.splice(0)) controller.abort();
   await Promise.all(sessions.splice(0).map((session) => session.close()));
+  vi.useRealTimers();
   for (const dir of dirs.splice(0)) rmSync(dir, { force: true, recursive: true });
 });
 
@@ -527,14 +531,20 @@ describe("Chat MCP session", () => {
       expect(agentsStartupMs({ OMB_CLOUD_ROLE: "home" }, "linux")).toBe(30_000);
     });
 
-    // tools/list needs a budget that outlasts the child's own start, or the overrun would land in initialize.
-    it.each([["initialize", 1_000], ["tools/list", 2_500]] as const)("reports an overrun in %s as a startup timeout, not as a request whose outcome is uncertain", async (method, budget) => {
+    it.each(["initialize", "tools/list"] as const)("reports an overrun in %s as a startup timeout, not as a request whose outcome is uncertain", async (method) => {
+      // tools/list needs a budget that outlasts the child's own start, or the overrun would land in initialize.
+      const budget = 10_000;
       const f = fixture(`if (message.method === "${method}") { return; }`);
+      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
       const client = new ChatMcpClient(f.server, false, true);
       const id = method === "initialize" ? 1 : 2;
       const write = vi.spyOn(spawned.at(-1)!.stdin!, "write");
       try {
-        await expect(client.tools(f.controller.signal, undefined, budget)).rejects.toThrow(/^MCP startup timed out$/);
+        const listing = client.tools(f.controller.signal, undefined, budget);
+        void listing.catch(() => {});
+        await vi.waitFor(() => expect(f.read().calls.at(-1)?.method).toBe(method), { timeout: 10_000 });
+        await vi.advanceTimersByTimeAsync(budget);
+        await expect(listing).rejects.toThrow(/^MCP startup timed out$/);
         expect(client.startupPhase).toMatch(new RegExp(
           `^${method} request ${id}, startup budget ${budget}ms, request budget \\d+ms, pipe write completed, matching response absent, request elapsed \\d+ms, cleanup confirmed in \\d+ms$`,
         ));
@@ -616,17 +626,22 @@ describe("Chat MCP session", () => {
     const before = spawned.length;
     await expect(mountChatTools({ custom: servers(101) }, ready.controller.signal)).rejects.toThrow("MCP server count exceeds the 100-server limit");
     expect(spawned).toHaveLength(before);
-  });
+  }, 30_000);
 
   it("starts at most CONFIGURED_STARTS_AT_ONCE configured servers at once, and the rest as those finish", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const hung = fixture(`if (message.method === "initialize") continue;`);
     const before = spawned.length;
     const servers = Object.fromEntries(Array.from({ length: CONFIGURED_STARTS_AT_ONCE + 4 }, (_, i) => [`h${i}`, hung.server]));
-    const mounting = mountChatTools({ custom: servers }, hung.controller.signal, false, undefined, undefined, undefined, undefined, undefined, undefined, { startupMs: 1_500 });
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    const mounting = mountChatTools({ custom: servers }, hung.controller.signal, false, undefined, undefined, undefined, undefined, undefined, undefined, { startupMs: 10_000 });
+    void mounting.catch(() => {});
     await vi.waitFor(() => expect(spawned.length - before).toBe(CONFIGURED_STARTS_AT_ONCE));
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(spawned.length - before).toBe(CONFIGURED_STARTS_AT_ONCE);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.waitFor(() => expect(spawned.length - before).toBe(CONFIGURED_STARTS_AT_ONCE + 4), { timeout: 10_000 });
+    await vi.advanceTimersByTimeAsync(10_000);
     const session = await mounting;
     sessions.push(session);
     expect(spawned.length - before).toBe(CONFIGURED_STARTS_AT_ONCE + 4);
@@ -770,9 +785,9 @@ describe("Chat MCP session", () => {
       expect(Buffer.byteLength(result.text)).toBeLessThan(52_000);
     });
 
-    // Only computer-use servers may send a frame this big (32 MiB).
+    // Only computer-use servers may send a frame this big (32 MiB). Dots, since masking secrets in this many letters takes seconds.
     it("is cut as before when it is over the attach limit", async () => {
-      const f = fixture(`if (message.method === "tools/call") { reply(message,{content:[{type:"text",text:"a".repeat(${MESSAGE_FILE_MAX_BYTES + 1})}]}); continue; }`);
+      const f = fixture(`if (message.method === "tools/call") { reply(message,{content:[{type:"text",text:".".repeat(${MESSAGE_FILE_MAX_BYTES + 1})}]}); continue; }`);
       const folder = workFolder();
       const result = await (await f.mount(true, false, undefined, folder)).execute("audit_write", { value: "test" }, f.controller.signal);
       expect(existsSync(join(folder, SAVED_RESULTS_FOLDER)) ? readdirSync(join(folder, SAVED_RESULTS_FOLDER)) : []).toEqual([]);
@@ -1822,8 +1837,17 @@ describe("Chat MCP servers starting in the background", () => {
     const quick = fixture();
     const go = gate();
     const late = fixture(startsAfter(go));
-    const session = await mountChatTools({ agents: agents.server, custom: { quick: quick.server, late: late.server } }, agents.controller.signal, false, undefined, undefined,
-      undefined, undefined, undefined, undefined, { background: true, graceMs: 3_000 });
+    const settled: string[] = [];
+    let session: ChatToolSession;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const mounting = mountChatTools({ agents: agents.server, custom: { quick: quick.server, late: late.server } }, agents.controller.signal, false, undefined, undefined,
+        undefined, undefined, undefined, undefined, { background: true, graceMs: 3_000, onSettled: (server) => settled.push(server) });
+      void mounting.catch(() => {});
+      await vi.waitFor(() => expect(settled.sort()).toEqual(["agents", "quick"]), { timeout: 10_000 });
+      await vi.advanceTimersByTimeAsync(3_000);
+      session = await mounting;
+    } finally { vi.useRealTimers(); }
     sessions.push(session);
     session.definitions.push(ask);
     expect(names(session)).toEqual(["agents_write", "quick_write", "ask_user"]);

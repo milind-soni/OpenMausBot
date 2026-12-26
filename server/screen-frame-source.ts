@@ -19,6 +19,10 @@ export function latestTurnFrame(resource: string): { frame: PrivateScreenFrame; 
   return turnFrames.get(resource);
 }
 
+export function pollWhileWatched(capture: () => unknown, watched: () => boolean, everyMs: number): ReturnType<typeof setInterval> {
+  return setInterval(() => { if (watched()) void capture(); }, everyMs);
+}
+
 /** A cached or in-flight desktop frame must never become the browser's settled picture after a surface switch. */
 export function createScreenFrameSource(input: {
   captures: { computer?: ScreenCapture; browser?: ScreenCapture };

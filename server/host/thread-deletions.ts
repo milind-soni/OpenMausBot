@@ -27,12 +27,14 @@ export function createThreadDeletions(deps: ThreadDeletionDeps) {
   const gone = new Map<string, { botId: string; at: number }>();
   /** What one delete removed, by bot, until the frames go: a delete of many conversations is one frame, not one each. */
   let pending: Map<string, string[]> | null = null;
-  const flush = () => {
+  const flush = (): void => {
     const batch = pending;
     pending = null;
     for (const [botId, threadIds] of batch ?? []) deps.broadcast({ kind: "thread.deleted", botId, threadIds });
   };
   return {
+    /** Sends what is pending now, instead of once the delete has returned. */
+    flush,
     /** The store's change. One without a bot is a room's conversation or a deleted bot's, and is left alone. The
      * frame goes once the delete that made the change has returned. */
     noted(change: { threadId: string; botId?: string }): void {

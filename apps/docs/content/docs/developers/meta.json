@@ -1,0 +1,14 @@
+{
+  "title": "Developers",
+  "root": true,
+  "pages": [
+    "index",
+    "cli",
+    "bot-api",
+    "mcp-server",
+    "sdk",
+    "custom-ai",
+    "configuration",
+    "contributing"
+  ]
+}

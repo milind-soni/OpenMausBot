@@ -8,14 +8,13 @@ import { expect, it } from "vitest";
 import { runControlOmb, verificationServerArgs, verificationServerEnvironment } from "../scripts/control-omb.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
+import { jsonLines } from "./testing/json-lines.ts";
 import { freePortBlock } from "./testing/ports.ts";
 
 const LIMITED = "Limited Claude";
 const OTHER_SIGN_IN = "Second Claude sign-in";
 const FAKE_CLI = fileURLToPath(new URL("./testing/fake-claude-cli.ts", import.meta.url));
 const FAKE_CODEX = fileURLToPath(new URL("./testing/fake-codex-app-server.ts", import.meta.url));
-const jsonLines = (path: string): any[] => existsSync(path)
-  ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
 async function withQuotaFixture(
   options: { env?: Record<string, string>; otherSignInOnly?: boolean },

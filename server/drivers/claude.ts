@@ -20,8 +20,8 @@ import { claudeBilling, claudeCallUsage } from "./claude-billing.ts";
 import { claudeAuthFailure, claudeAuthRecovery, claudeOAuthExpired, readRefusalFrame, refusedSignedOut, type RefusalRead } from "./claude-auth-recovery.ts"; import { sumNativeTurnResults, type NativeTurnResult } from "./claude-turn-result.ts"; import { AWS_CREDENTIAL_ENV_KEYS, bedrockResultError, withBedrockCredentialError } from "./claude-bedrock-aws.ts";
 import { knownContextWindow } from "../context-budget.ts";
 import { CLAUDE_MODEL_ID, STATIC_CLAUDE_MODELS, claudeModelExtras, isolatesClaudeAccount, autoCompactWindow, currentEngineCatalog, endpointContextWindowsField, endpointModelCatalog, withCliVersionGate } from "./claude-model-extras.ts";
-import { withLoopbackNoProxy } from "./own-mcp-http.ts"; import { claudeAgentsMount, claudeToolSearchOn, claudeToolSearchSetting } from "./claude-tool-search.ts"; import { claudeDisabledNativeSkillRules, unusableBuiltIns } from "./claude-unusable-tools.ts"; import { claudeNativeDenies, configureClaudeMcp } from "./claude-tool-scope.ts"; import { shellOff } from "./shell-off.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts"; import { ICLOUD_CALENDAR_READ_TOOL_NAMES } from "../../shared/icloud-calendar.ts";
-import { claudeElicitations } from "./claude-elicitation.ts"; import { claudePrestartTools, type ClaudePrestartTools } from "./claude-prestart.ts"; import { claudeStartup, withMcpClock } from "./claude-startup.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { liveContextBreakdown } from "./claude-context-usage.ts";
+import { mountsLoopback, withLoopbackNoProxy } from "./own-mcp-http.ts"; import { claudeAgentsMount, claudeToolSearchOn, claudeToolSearchSetting } from "./claude-tool-search.ts"; import { claudeDisabledNativeSkillRules, unusableBuiltIns } from "./claude-unusable-tools.ts"; import { claudeNativeDenies, configureClaudeMcp } from "./claude-tool-scope.ts"; import { shellOff } from "./shell-off.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts"; import { ICLOUD_CALENDAR_READ_TOOL_NAMES } from "../../shared/icloud-calendar.ts";
+import { claudeElicitations } from "./claude-elicitation.ts"; import { claudePrestartTools, type ClaudePrestartTools } from "./claude-prestart.ts"; import { claudeStartup, turnLaunches, withMcpClock } from "./claude-startup.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { liveContextBreakdown } from "./claude-context-usage.ts";
 import { claudeCostSnapshot, noteCostState, recordCostState, settleTurnCost, type ClaudeCostRun } from "./claude-cost-history.ts";
 export { claudeCostSnapshot, restoredCostBase, turnCostFromRunningTotal } from "./claude-cost-history.ts";
 import { classifyResumeFailure, mayReplay, rebuiltSessionNotice, recoveryPromptFor } from "../resume-recovery.ts"; import { CLAUDE_REPLAY_FLOOR, type ClaudeCliVersion, claudeCliSupports, claudeCliUpdate, parseClaudeCliVersion } from "./claude-cli-version.ts";
@@ -550,7 +550,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
      * a resumed one only when the CLI refreshed it (snapshot off); an older CLI's resume keeps what it started with. */
     const recordedPrompts = new Map<string, { session: string; prompt: string }>();
     const warmHolds = new Map<string, number>();
-    const spares = new Map<string, Promise<unknown>>(), spareTools = claudePrestartTools();
+    const spares = new Map<string, Promise<unknown>>(), spareTools = claudePrestartTools(), launches = turnLaunches((threadId, turnId) => { const turn = active.get(threadId); if (turn?.turnId === turnId) turn.stop(); });
     const sessionIdle = sessionIdlePolicy("CLAUDE");
 
     const stopSession = (session: Session) => {
@@ -695,7 +695,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const injected = config.managed || config.endpointModels ? { model: turnModel ?? null, injected: false } : applyClaudeInject({ ...turnEnvironment }, turnModel);
       const launchCli = findCliCandidates(config.cli, turnEnvironment.PATH ?? "")[0]; await ensureCliVersion(turnEnvironment);
       for (let tries = 0; tries < 2 && cliVersionChecked && cliProbedAt !== launchCli; tries++) await ensureCliVersion(turnEnvironment); // another copy's late check landed while this turn waited
-      const ownCli = cliProbedAt === launchCli, turnCliVersion = ownCli ? cliVersion : null; // still another copy's state: none of its flags, its version counts as unknown
+      const ownCli = cliProbedAt === launchCli, turnCliVersion = ownCli ? cliVersion : null, takesAutocompact = ownCli && cliHasAutocompact === true; // still another copy's state: none of its flags, its version counts as unknown
       if (shellOff(turn) && !claudeCliSupports(turnCliVersion, "--restricted")) {
         throw new Error(withWhy("This Claude Code is too old to run this turn without a shell. Update Claude Code.", turn.confinedWhy));
       }
@@ -785,7 +785,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // A strict MCP configuration makes these the CLI's only MCP servers, so the bot project's servers merge last,
       // never shadowing a harness mount. Never for a guest: its folder could declare a command.
       if (isolated && turn.cwd && !shellOff(turn)) {
-        for (const [name, server] of Object.entries(projectMcpServers(turn.cwd))) {
+        for (const [name, server] of Object.entries(await projectMcpServers(turn.cwd))) {
           if (Object.hasOwn(mcpServers, name) || name === ASK_SERVER) continue;
           mcpServers[name] = server;
           botOwned.add(name);
@@ -797,7 +797,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       allowed.push(`mcp__${ASK_SERVER}`, ...gateQueryTools(mcpServers));
       // A guest pre-allows only harness tools; anything else (the browser can open file:) asks.
       if (shellOff(turn)) allowed.splice(0, allowed.length, ...allowed.filter((name) => name === `mcp__${ASK_SERVER}` || name === "mcp__agents"));
-      const env = withEndpointFolder(environment(config.endpointModels ? undefined : turnModel), config, () => retryState.delete(threadId)); if (ownHttp) withLoopbackNoProxy(env); env.PATH = turnEnvironment.PATH; // launch the copy this turn checked, not one a newer PATH finds
+      const env = withEndpointFolder(environment(config.endpointModels ? undefined : turnModel), config, () => retryState.delete(threadId)); if (mountsLoopback(mcpServers)) withLoopbackNoProxy(env); env.PATH = turnEnvironment.PATH; // launch the copy this turn checked, not one a newer PATH finds
 
       const authSettings = isolated && !injected.injected
         ? readClaudeAuthSettings(env, input.environment) : {};
@@ -829,18 +829,18 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // Approvals and browser credentials expire at the turn boundary; native background workers and cron jobs must not outlive it.
       env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = env.CLAUDE_CODE_DISABLE_CRON = "1";
       // Never for a guest: restricted mode leaves project settings out, and a hook is a command. The MCP output limit comes after, so one the bot set there is kept.
-      const botSettings = shellOff(turn) ? {} : botSettingsFor(turn.botSettingsFile, cwd, env); limitUngatedOutput(env, mcpServers, botOwned, turn.integrations?.customResultBudgets, (botSettings.env as Record<string, unknown> | undefined)?.MAX_MCP_OUTPUT_TOKENS ?? (shellOff(turn) ? undefined : folderSettingsEnv(cwd, "MAX_MCP_OUTPUT_TOKENS", projectSettingsOnly)));
+      const botSettings = shellOff(turn) ? {} : await botSettingsFor(turn.botSettingsFile, cwd, env); limitUngatedOutput(env, mcpServers, botOwned, turn.integrations?.customResultBudgets, (botSettings.env as Record<string, unknown> | undefined)?.MAX_MCP_OUTPUT_TOKENS ?? (shellOff(turn) ? undefined : await folderSettingsEnv(cwd, "MAX_MCP_OUTPUT_TOKENS", projectSettingsOnly)));
       const settings = withBotSettings(botSettings, own);
       let endpoint = env.ANTHROPIC_BASE_URL || (settings.env as Record<string, string> | undefined)?.ANTHROPIC_BASE_URL;
       if (injected.model?.toLowerCase() === "claude-opus-5-6" && !endpoint) {
-        if (!shellOff(turn)) endpoint = folderSettingsEnv(cwd, "ANTHROPIC_BASE_URL", projectSettingsOnly);
+        if (!shellOff(turn)) endpoint = await folderSettingsEnv(cwd, "ANTHROPIC_BASE_URL", projectSettingsOnly);
         if (!isolated && !endpoint) endpoint = readClaudeAuthSettings(env).env?.ANTHROPIC_BASE_URL;
       }
       const compactWindow = autoCompactWindow({ ...env, ANTHROPIC_BASE_URL: endpoint }, injected.model);
       const contextWindow = endpoint && !env.ANTHROPIC_BASE_URL && compactWindow !== autoCompactWindow(env, injected.model)
         ? Math.min(Number(compactWindow), knownContextWindow(injected.model ?? undefined, models) ?? Infinity)
         : undefined;
-      const passedAutocompact = Boolean(compactWindow) && ownCli && cliHasAutocompact === true; if (compactWindow && passedAutocompact) extraArgs.autocompact = compactWindow;
+      const passedAutocompact = Boolean(compactWindow) && takesAutocompact; if (compactWindow && passedAutocompact) extraArgs.autocompact = compactWindow;
       const commandCwd = permissionLaunchCwd(cwd);
       const executable = launchCli ?? executableFor(turnEnvironment);
       // The query's options that the process is started with; callbacks, session and private files are added at launch.
@@ -1696,9 +1696,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           localComputerMcp: true, nativeCompaction: true,
           hooks: true, askTool: { kind: "mcp", server: ASK_SERVER, name: ASK_TOOL },
         },
-        sendTurn: (turn) => authRecovery.send(turn, sendTurn),
-        steer,
-        interruptTurn: async (threadId) => active.get(threadId)?.stop(),
+        sendTurn: (turn) => authRecovery.send(turn, (input) => launches.track(input.threadId, sendTurn(input))),
+        steer: async (threadId, text, images) => await launches.settled(threadId) ? steer(threadId, text, images) : "refused",
+        interruptTurn: async (threadId, turnId) => { if (!turnId) launches.stop(threadId); active.get(threadId)?.stop(); }, // a turn whose id is known has its process
         respondToRequest: async (threadId, requestId, decision) => {
           const elicited = sessions.get(threadId)?.elicit.answer(requestId, decision.behavior, decision.message);
           if (elicited) return elicited === "declined" || decision.behavior === "deny" ? "rejected" : decision.behavior === "allow" ? "allowed-once" : "answered";

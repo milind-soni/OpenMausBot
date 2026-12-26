@@ -13,6 +13,7 @@ import { CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
 import { OUTSIDE_REFUSAL } from "./host/outside-fence.ts";
 import { OUTSIDE_STAYS_HERE } from "./host/outside-lineage.ts";
 import { markLeftBehind } from "./testing/cloud-left-behind.ts";
+import { readHandoffs } from "./testing/handoff-rows.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { readRegistry, writeRegistry } from "./testing/registry.ts";
 
@@ -23,6 +24,7 @@ const turns = join(tmpdir(), `outside-${tag}.turns`), release = join(tmpdir(), `
   holding = join(tmpdir(), `outside-${tag}.holding`), held = join(tmpdir(), `outside-${tag}.held`);
 const engine = `const { existsSync: __has } = await import("node:fs"); process.env.FAKE_CLAUDE_MODE = __has(${JSON.stringify(failing)}) ? "exit-early" : "hang"; process.env.FAKE_CLAUDE_DUMP = ${JSON.stringify(join(turns, "turn-"))} + process.pid + ".json"; process.env.FAKE_CLAUDE_RELEASE = __has(${JSON.stringify(holding)}) ? ${JSON.stringify(held)} : ${JSON.stringify(release)}; process.env.FAKE_CLAUDE_TEXT_FILE = ${JSON.stringify(notes)}; process.env.FAKE_CLAUDE_TEXT_DUMP = ${JSON.stringify(`${notes}.dump`)};`;
 const KEY = randomBytes(16).toString("hex");
+const clock = ["--import", new URL("./testing/routine-clock-hooks.mjs", import.meta.url).href];
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const recordFiles = () => { try { return readdirSync(turns).filter((name) => name.endsWith(".json")).map((name) => join(turns, name)); } catch { return []; } };
 /** The latest turn of every engine process on record, the newest first. A file an engine is replacing this instant is read on the next look. */
@@ -39,7 +41,7 @@ async function until<V>(what: string, fn: () => Promise<V> | V, ms = hostTimeout
     const value = await fn();
     if (value) return value;
     if (Date.now() > end) throw new Error(`timed out after ${Math.round(ms / 1000)} s waiting for ${what}`);
-    await sleep(100);
+    await sleep(50);
   }
 }
 const said = (marker: string, where: "prompt" | "systemPrompt" = "prompt") => recorded().find((turn) => JSON.stringify(turn[where] ?? "").includes(marker)) ?? null;
@@ -64,6 +66,18 @@ const busyBots = async () => {
   const lists = await Promise.all([team.as(ada, "GET", "/api/bots"), fx.onCloud("GET", "/api/bots"), fx.local("GET", "/api/bots")]);
   return lists.flatMap((list, at) => ((list.body?.bots ?? []) as any[]).filter((bot) => bot.busy).map((bot) => `${bot.name} (${["Team Cloud", "personal Cloud", "desktop"][at]})`));
 };
+const teamDir = () => join(team.home, ".openmausbot");
+const LIVE_HANDOFF: ReadonlySet<string> = new Set(["queued", "running", "waiting", "resume"]);
+/** Work handed on that has not ended, on any server: it can start a turn while every bot is idle. A turn that a restart
+ * cut after it handed work on stays "waiting" for good, and starts nothing. */
+const handedOn = () => [teamDir(), join(fx.root, "cloud", ".openmausbot"), fx.desktopDataDir].flatMap((dir) => readHandoffs(dir)).filter((node) => LIVE_HANDOFF.has(node.status) && node.restart !== "cut")
+  .map((node) => `${node.status} hand-off "${node.text.slice(0, 40)}"`);
+/** The bots first: a turn that ended before that look has its hand-offs on record. */
+const unfinished = async () => [...await busyBots(), ...handedOn()];
+/** A time one minute away for the Team Cloud's routines, and that minute passing for them (testing/routine-clock-hooks.mjs). */
+let minutes = 0;
+const nextMinute = () => new Date(Date.now() + (minutes + 1) * 60_000).toISOString();
+const passMinute = () => writeFileSync(join(teamDir(), "routine-clock-ms"), String(++minutes * 60_000));
 /** What every test, and every further try of one, starts from, whatever ran before it in this process: each server
  * answering, Ada signed in, no turn still running, and no marker or recorded turn left behind. A try that failed
  * halfway leaves any of these as it was, and the next try's turns would take a marker it never wrote. */
@@ -72,23 +86,20 @@ const settle = async () => {
   if (!(await answering(team.base))) await team.relaunch();
   if ((await team.as(ada, "GET", "/api/bots?messages=0")).status !== 200) ada = await signIn();
   for (const file of [holding, failing]) rmSync(file, { force: true });
-  let left = await busyBots();
+  let left = await unfinished();
   if (left.length) {
     // Both: a turn waits for the one its engine found when it started.
     writeFileSync(release, ""); writeFileSync(held, "");
-    await until("the turns earlier work left running to end", async () => {
-      if ((left = await busyBots()).length) return false;
-      await sleep(300);
-      return (left = await busyBots()).length === 0;
-    }, hostTimeout(60_000)).catch((error: Error) => { throw new Error(`${error.message}; still busy: ${left.join(", ")}`); });
+    await until("the turns earlier work left running to end", async () => (left = await unfinished()).length === 0, hostTimeout(60_000))
+      .catch((error: Error) => { throw new Error(`${error.message}; still busy: ${left.join(", ")}`); });
   }
   for (const file of [release, held]) rmSync(file, { force: true });
   forget();
 };
 beforeAll(async () => {
   mkdirSync(turns, { recursive: true });
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-${randomBytes(8).toString("hex")}`, cloudEngine: engine, desktopEngine: engine, env: { OMB_TEST_INTERNAL_CAPABILITY_KEY: KEY },
-    team: { id: "team-acme-1", name: "Acme", engine } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-${randomBytes(8).toString("hex")}`, cloudEngine: engine, desktopEngine: engine, env: { OMB_TEST_INTERNAL_CAPABILITY_KEY: KEY, OMB_TEST_ROUTINE_CLOCK: "1" },
+    team: { id: "team-acme-1", name: "Acme", engine, execArgv: clock } });
   team = fx.team!;
   ada = await signIn();
 }, hostTimeout(180_000));
@@ -136,9 +147,15 @@ const idle = (...ids: string[]) => {
 };
 const finish = async (...ids: string[]) => {
   writeFileSync(release, ""); writeFileSync(held, "");
-  await idle(...ids);
-  await sleep(300);
+  await until("the work these bots handed on to end", async () => { await idle(...ids); return handedOn().length === 0; });
   for (const file of [release, held, holding]) rmSync(file, { force: true });
+  forget();
+};
+/** The same for the personal Cloud and the desktop: every running turn ends, and what it handed on. */
+const finishAll = async () => {
+  writeFileSync(release, "");
+  await until("every turn, and the work handed on, to end", async () => (await unfinished()).length === 0);
+  rmSync(release, { force: true });
   forget();
 };
 const linesOf = async (threadId: string) => (await team.as(ada, "GET", `/api/threads/${threadId}/messages?limit=200`)).body.messages as any[];
@@ -197,7 +214,6 @@ describe("a Team Cloud", () => {
   it("keeps a routine outside work wrote outside, with what its runs write, a bot's change and a person's Undo, until a person saves it", async () => {
     const scout = await newBot("Lineage scout");
     const mate = await newBot("Lineage mate");
-    const soon = (ms: number) => new Date(Date.now() + ms).toISOString();
     const runs = async () => (await team.as(ada, "GET", "/api/routines")).body.runs as any[];
     const { thread } = await webhookTurn(scout.id, "Lineage hook", "marker-lineage");
     const made = await internal(scout.id, thread, "/api/internal/trigger-requests", { action: "create", kind: "schedule", routine: { name: "Outside first", instructions: "lineage-first-run", schedule: { type: "interval", everyMinutes: 60 } } });
@@ -206,16 +222,18 @@ describe("a Team Cloud", () => {
     expect(confined(await turnWith("lineage-first-run"))).toBe(true);
     const runThread = (await runs()).find((run) => run.routineId === first).threadId as string;
     const made2 = await internal(scout.id, runThread, "/api/internal/trigger-requests", { action: "create", kind: "schedule", forBotId: mate.id,
-      routine: { name: "Outside second", instructions: "lineage-new-routine", schedule: { type: "once", at: soon(9_000) } } });
+      routine: { name: "Outside second", instructions: "lineage-new-routine", schedule: { type: "once", at: nextMinute() } } });
     expect(made2.body?.state).toBe("applied");
     await finish(scout.id, mate.id);
+    passMinute();
     expect(confined(await turnWith("lineage-new-routine"))).toBe(true);
     await finish(mate.id);
     // A bot changing it from a person's own conversation is not the person saving it.
     const changed = await internal(scout.id, scout.threadId, "/api/internal/trigger-requests", { action: "update", triggerId: first,
-      changes: { instructions: "lineage-after-change", schedule: { type: "once", at: soon(8_000) } } });
+      changes: { instructions: "lineage-after-change", schedule: { type: "once", at: nextMinute() } } });
     expect(changed.body?.state).toBe("applied");
     await finish(scout.id);
+    passMinute();
     expect(confined(await turnWith("lineage-after-change"))).toBe(true);
     await finish(scout.id);
     const deleted = await internal(scout.id, thread, "/api/internal/trigger-requests", { action: "delete", triggerId: first });
@@ -233,11 +251,11 @@ describe("a Team Cloud", () => {
     const { thread } = await webhookTurn(scout.id, "Starter hook", "marker-starter");
     const refused = await internal(scout.id, thread, "/api/internal/trigger-requests", { action: "run_now", triggerId: mine.id });
     expect(refused).toMatchObject({ status: 403, body: { error: OUTSIDE_STAYS_HERE } });
-    await sleep(800);
-    expect(said("routine-of-a-person")).toBeNull();
+    expect(((await team.as(ada, "GET", "/api/routines")).body.runs as any[]).filter((run) => run.routineId === mine.id)).toEqual([]);
     const changed = await internal(scout.id, thread, "/api/internal/trigger-requests", { action: "update", triggerId: mine.id, changes: { instructions: "routine-changed-from-outside" } });
     expect(changed).toMatchObject({ status: 403, body: { error: OUTSIDE_STAYS_HERE } });
     expect(((await team.as(ada, "GET", "/api/routines")).body.routines as any[]).find((one) => one.id === mine.id).prompt).toBe("routine-of-a-person");
+    expect(said("routine-of-a-person")).toBeNull();
     await finish(scout.id);
   }, hostTimeout(120_000));
 
@@ -250,14 +268,14 @@ describe("a Team Cloud", () => {
     expect(confined(await turnWith("brief-retry"))).toBe(true);
     const child = sent.body.receipts[0].threadId as string;
     expect((await team.as(ada, "POST", `/api/bots/${mate.id}/interrupt`, { threadId: child })).status).toBe(200);
-    await idle(mate.id);
-    await sleep(500);
+    await until("the stopped work to end", async () => { await idle(mate.id); return handedOn().length === 0; });
     const refused = await internal(chief.id, thread, "/api/internal/retry-thread", { toBotId: mate.id, toThreadId: mate.threadId, note: "note-into-main" }, capability);
     expect(refused).toMatchObject({ status: 403, body: { error: OUTSIDE_STAYS_HERE } });
-    await sleep(800);
-    expect(said("note-into-main")).toBeNull();
     expect((await internal(chief.id, thread, "/api/internal/retry-thread", { toBotId: mate.id, toThreadId: child, note: "note-own-work" }, capability)).status).toBe(200);
     expect(confined(await turnWith("note-own-work"))).toBe(true);
+    // A retry is written into its thread before it is answered, and this one came after the refused one.
+    expect(JSON.stringify(await linesOf(mate.threadId))).not.toContain("note-into-main");
+    expect(said("note-into-main")).toBeNull();
     await finish(chief.id, mate.id);
   }, hostTimeout(120_000));
 
@@ -285,9 +303,12 @@ describe("a Team Cloud", () => {
     forget();
     writeFileSync(failing, "");
     await deliver(hook, "marker-failure");
+    await until("the run to wait for its second start", async () => (await runOf(hook))?.retried);
+    passMinute();
     const run = await until("the run to fail", async () => { const one = await runOf(hook); return one && ["failed", "missed"].includes(one.status) ? one : null; }, hostTimeout(60_000));
     rmSync(failing, { force: true });
-    await sleep(1_000);
+    // Whoever hears of a failure has it by the time the run reads failed, and by the end of its turn.
+    await idle(mate.id);
     const bots = (await team.as(ada, "GET", "/api/bots")).body.bots as any[];
     expect(bots.find((bot) => bot.id === chief.id).tasks.map((task: any) => task.title), "no notices chat on the Chief").not.toEqual(expect.arrayContaining([expect.stringMatching(/Problems to look at|Team incidents/)]));
     expect((await internal(chief.id, chief.threadId, "/api/internal/retry-thread", { toBotId: mate.id, toThreadId: run.threadId, note: "person-chief-retry" })).status).toBe(200);
@@ -377,16 +398,15 @@ describe("a Team Cloud", () => {
     const { thread } = await webhookTurn(chief.id, "Fold hook", "marker-fold");
     const sent = await internal(chief.id, thread, "/api/internal/coordinate-bots", { botIds: [mate.id], thread: work, message: "line-for-the-work" });
     expect(sent.body.receipts[0]).toMatchObject({ outcome: "failed", detail: OUTSIDE_STAYS_HERE });
-    await sleep(800);
-    expect(JSON.stringify(await linesOf(work))).not.toContain("line-for-the-work");
     const named = await internal(chief.id, thread, "/api/internal/coordinate-bots", { botIds: [mate.id], message: "line-as-answer", answers: handed.body.receipts[0].requestId });
     expect(named.body.receipts[0].outcome).toBe("failed");
-    expect(JSON.stringify(await linesOf(work))).not.toContain("line-as-answer");
     // This hand-off answers back: once Fold mate stops, the report on it starts Fold chief's next turn a hand-off tick
     // later, past finish's idle check on a slow runner, and that turn would still be running as the next test starts.
     writeFileSync(release, "");
     await turnWith(`report on assignment ${handed.body.receipts[0].requestId}`);
     await finish(chief.id, mate.id);
+    // The work has ended, so a line that waited for its turn would be in it.
+    expect(JSON.stringify(await linesOf(work))).not.toMatch(/line-for-the-work|line-as-answer/);
   }, hostTimeout(120_000));
 
   it("refuses a confined post into a room people work in, leaving nothing there", async () => {
@@ -586,8 +606,7 @@ describe("a Team Cloud", () => {
     expect(((await internal(chief.id, chief.threadId, "/api/internal/memory", { action: "append", text: "person-note" }, capability)).body as any)?.state).not.toBe("pending");
     expect((await internal(chief.id, chief.threadId, "/api/internal/manage-room", { roomId: room.id, action: "set_bulletin", bulletin: "person-bulletin" }, capability)).status).toBe(200);
     await team.as(ada, "POST", `/api/bots/${mate.id}/interrupt`, { threadId: handed.body.receipts[0].threadId });
-    await idle(mate.id);
-    await sleep(500);
+    await until("the stopped work to end", async () => { await idle(mate.id); return handedOn().length === 0; });
     expect((await internal(chief.id, chief.threadId, "/api/internal/retry-thread", { toBotId: mate.id, toThreadId: handed.body.receipts[0].threadId, note: "person-retry" }, capability)).status).toBe(200);
     const retried = await turnWith("person-retry");
     expect(confined(retried)).toBe(false);
@@ -620,24 +639,15 @@ describe("a personal Cloud only its owner has used", () => {
     const runThread = (await runs()).find((run) => run.routineId === made.body.result.resultId).threadId as string;
     const handed = await call(runThread, "/api/internal/coordinate-bots", { botIds: [mate.id], message: "solo-brief", reply: "none" });
     expect(confined(await turnWith("solo-brief"))).toBe(false);
-    writeFileSync(release, "");
-    await sleep(2_500);
-    rmSync(release, { force: true });
-    forget();
+    await finishAll();
     expect((await cloud("POST", `/api/bots/${mate.id}/messages`, { text: "owner-line-solo", threadId: handed.body.receipts[0].threadId })).status).toBe(202);
     expect(confined(await turnWith("owner-line-solo"))).toBe(false);
-    writeFileSync(release, "");
-    await sleep(1_500);
-    rmSync(release, { force: true });
-    forget();
+    await finishAll();
     const second = await call(runThread, "/api/internal/trigger-requests", { action: "create", kind: "schedule", forBotId: mate.id,
       routine: { name: "Solo second", instructions: "solo-new-routine", schedule: { type: "once", at: new Date(Date.now() + 6_000).toISOString() } } });
     expect(second.body?.state).toBe("applied");
     expect(confined(await turnWith("solo-new-routine"))).toBe(false);
-    writeFileSync(release, "");
-    await sleep(1_500);
-    rmSync(release, { force: true });
-    forget();
+    await finishAll();
 
     // A routine an earlier version recorded as outside work's, from before this Cloud's webhooks ran at the owner's level.
     const earlier = (await cloud("POST", "/api/routines", { name: "Solo earlier", prompt: "solo-earlier-routine", botId: scout.id, resultsThreadId: null, enabled: false,
@@ -650,9 +660,7 @@ describe("a personal Cloud only its owner has used", () => {
     const ran = await turnWith("solo-earlier-routine");
     expect(confined(ran)).toBe(false);
     expect(atFull(ran)).toBe(true);
-    writeFileSync(release, "");
-    await sleep(1_500);
-    rmSync(release, { force: true });
+    await finishAll();
   }, hostTimeout(180_000));
 });
 
@@ -679,10 +687,7 @@ describe("a personal Cloud someone else has used", () => {
     // A turn of the owner's ends the work that page came from, so nothing of it runs again after the restart.
     expect((await cloud("POST", `/api/bots/${chief.id}/messages`, { text: "before-mark", threadId: theirs })).status).toBe(202);
     await turnWith("before-mark");
-    writeFileSync(release, "");
-    await sleep(1_500);
-    rmSync(release, { force: true });
-    forget();
+    await finishAll();
     markLeftBehind(join(fx.root, "cloud", ".openmausbot"), { threadIds: [theirs] });
     await fx.relaunch({ kill: false, cloud: {} });
     expect((await cloud("POST", `/api/bots/${chief.id}/messages`, { text: "their-line", threadId: theirs })).status).toBe(202);
@@ -692,8 +697,6 @@ describe("a personal Cloud someone else has used", () => {
     expect(await borderOf()).toBe(true);
 
     expect(await call(capability, theirs, "/api/internal/retry-thread", { toBotId: mate.id, toThreadId: mate.threadId, note: "note-for-owner" })).toMatchObject({ status: 403, body: { error: OUTSIDE_STAYS_HERE } });
-    await sleep(800);
-    expect(said("note-for-owner")).toBeNull();
 
     expect(await call(capability, theirs, "/api/internal/vm-exec", { command: "true" })).toMatchObject({ status: 403, body: { error: OUTSIDE_REFUSAL } });
     expect(await call(capability, theirs, "/api/internal/post-to-room", { groupId: room.id, message: "post-for-owner" })).toMatchObject({ status: 403, body: { error: OUTSIDE_STAYS_HERE } });
@@ -707,6 +710,9 @@ describe("a personal Cloud someone else has used", () => {
     const ownerCapability = await capabilityFor(chief.id, chief.threadId);
     const handed = await call(ownerCapability, chief.threadId, "/api/internal/coordinate-bots", { botIds: [mate.id], message: "owner-work" });
     expect(confined(await turnWith("owner-work"))).toBe(false);
+    // A retry is written into its thread before it is answered.
+    expect(JSON.stringify((await cloud("GET", `/api/threads/${mate.threadId}/messages?limit=200`)).body.messages)).not.toContain("note-for-owner");
+    expect(said("note-for-owner")).toBeNull();
     const work = handed.body.receipts[0].threadId as string;
     const sent = await call(capability, theirs, "/api/internal/coordinate-bots", { botIds: [mate.id], thread: work, message: "line-for-owner-work" });
     expect(sent.body.receipts[0]).toMatchObject({ outcome: "failed", detail: OUTSIDE_STAYS_HERE });
@@ -714,9 +720,7 @@ describe("a personal Cloud someone else has used", () => {
 
     writeFileSync(release, "");
     await turnWith(`report on assignment ${handed.body.receipts[0].requestId}`);
-    await sleep(2_000);
-    rmSync(release, { force: true });
-    forget();
+    await finishAll();
   }, hostTimeout(180_000));
 });
 
@@ -731,10 +735,7 @@ describe("a desktop", () => {
     const turn = await turnWith("marker-desk-skill");
     expect(atFull(turn)).toBe(true);
     expect(JSON.stringify(turn.prompt)).not.toContain("The user ran your desk-digest skill");
-    writeFileSync(release, "");
-    await sleep(1_500);
-    rmSync(release, { force: true });
-    forget();
+    await finishAll();
   }, hostTimeout(120_000));
 
   it("hands a webhook's Chief's level down as the owner's own work would", async () => {
@@ -752,8 +753,6 @@ describe("a desktop", () => {
     const sent = await fetch(`${fx.desktopBase}/api/internal/coordinate-bots?fromBotId=${chief.id}`, { method: "POST", headers: { authorization: `Bearer ${minted.token}`, "content-type": "application/json" }, body: JSON.stringify({ fromBotId: chief.id, fromThreadId: thread, botIds: [mate.id], message: "brief-desktop", reply: "none" }) });
     expect(sent.status).toBe(200);
     expect(atFull(await turnWith("brief-desktop"))).toBe(true);
-    writeFileSync(release, "");
-    await sleep(1_500);
-    rmSync(release, { force: true });
+    await finishAll();
   }, hostTimeout(120_000));
 });

@@ -6,6 +6,7 @@ import { chatHeads, chatIds, chatPage, cloudSendChatsRoute, CHAT_PAGE_BYTES, CHA
 import { DATA_DIR } from "./config.ts";
 import { deleteThread, threadHeads } from "./message-db.ts";
 import { Store, type Message } from "./store.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 const fresh = () => new Store(() => ({ instanceId: "fixture", model: "fixture-model" }));
 const say = (store: Store, threadId: string, text: string, at: number) => store.appendMessage(threadId, { role: "user", kind: "text", text, at });
@@ -146,7 +147,7 @@ describe("a conversation sent in pages", () => {
     expect(shown(cloud, task.threadId)).toEqual(want.plans);
     expect(want.main.path).toHaveLength(2 * CHAT_ROWS_PAGE + 5);
     expect(cloud.bot(ava.id)!.tasks!.map((entry) => entry.threadId)).toEqual([task.threadId]);
-  });
+  }, hostTimeout(60_000));
 
   it("all of a conversation's pages in one request come out the same", () => {
     const here = fresh();

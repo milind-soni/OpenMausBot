@@ -120,6 +120,26 @@ describe("the chat card a bot-made automation leaves", () => {
     expect(html).not.toMatch(/(Pause|Resume)<\/button>/);
   });
 
+  it("names no next run whose time has already passed", () => {
+    fixture.state.routines = [{ ...routine, nextRunAt: now - 60_000 }];
+    expect(render(scheduleCard)).not.toMatch(/First run|Next/);
+  });
+
+  it("says in a team's layout what keeps it waiting, and that a run still going is not done", async () => {
+    const config = { team: { id: "acme", name: "Acme" }, features: { teamLayout: true }, heldBots: ["bot-1"] };
+    const once = { ...routine, schedule: { type: "once", at: now - 60_000 }, nextRunAt: now - 60_000 };
+    Object.assign(fixture.state, { config });
+    expect(render(scheduleCard)).toContain(">Scout is paused<");
+    fixture.state.routines = [once];
+    expect(render(scheduleCard)).toContain(">Waiting for Scout to resume<");
+    Object.assign(fixture.state, { config: { ...config, heldBots: [] }, routines: [{ ...once, enabled: false, nextRunAt: null }] });
+    fixture.state.routineRuns = [{ id: "run-5", routineId: "routine-1", botId: "bot-1", status: "running", scheduledFor: now - 60_000, startedAt: now - 60_000, createdAt: now - 60_000 }];
+    expect(render(scheduleCard)).toContain(">Running now<");
+    fixture.api.mockRejectedValue(new TypeError("Failed to fetch"));
+    click(scheduleCard, "Undo");
+    await vi.waitFor(() => expect(document.querySelector("[role=alert]")?.textContent).toBe("That didn't work. Try again."));
+  });
+
   it("undoes through the conversation's undo route with the card's request id", () => {
     click(scheduleCard, "Undo");
     expect(fixture.api).toHaveBeenCalledWith("/api/threads/thread-1/undo", { method: "POST", body: JSON.stringify({ requestId: "request-1" }) });

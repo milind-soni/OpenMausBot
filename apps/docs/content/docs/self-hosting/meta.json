@@ -1,13 +1,17 @@
 {
-  "title": "Self-hosting",
-  "icon": "Server",
+  "title": "Self-host",
+  "root": true,
   "pages": [
     "index",
     "deploy-vps",
     "networking",
+    "this-computer",
     "data-and-backups",
+    "---More than one server---",
     "redundancy",
+    "connected-servers",
+    "---Plans---",
     "server-plan",
-    "connected-servers"
+    "sdk-setup"
   ]
 }

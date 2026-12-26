@@ -65,7 +65,7 @@ export function ChatFindBar({ threadId, onClose, inForkPanel = false }: { thread
   }, [hits]);
 
   return (
-    <div className="w-full px-3 pb-2 sm:px-5" onKeyDown={(event) => {
+    <div className="w-full px-3 pb-2 sm:px-5 in-data-team-layout:px-4 in-data-team-layout:sm:px-4" onKeyDown={(event) => {
       if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
     }}>

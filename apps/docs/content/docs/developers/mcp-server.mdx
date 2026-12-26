@@ -1,0 +1,199 @@
+---
+title: MausBot as an MCP server
+description: Let Claude Code, Codex or Cursor work with your bots.
+---
+
+Stay in Claude Code, Codex or Cursor and let it hand work to your bots. It sends the job, waits, and tells you what they said.
+
+Do this once, with MausBot open:
+
+```sh
+npm install -g openmausbot
+openmausbot login
+openmausbot token create "Claude Code" --out ~/mausbot-token
+```
+
+`login` shows a card in MausBot. If its code matches the one in your terminal, press **Allow**. Then add MausBot to your app:
+
+<Tabs items={['Claude Code', 'Codex', 'Cursor and others']}>
+<Tab value="Claude Code">
+
+```sh
+claude mcp add mausbot -e OPENMAUSBOT_TOKEN="$(cat ~/mausbot-token)" -- openmausbot mcp
+```
+
+This adds it to the project you are in. To have it in every project, write `claude mcp add --scope user mausbot …`.
+
+</Tab>
+<Tab value="Codex">
+
+```sh
+codex mcp add mausbot --env OPENMAUSBOT_TOKEN="$(cat ~/mausbot-token)" -- openmausbot mcp
+```
+
+</Tab>
+<Tab value="Cursor and others">
+
+Put this in the app’s MCP settings, with your own token. In Cursor that is `~/.cursor/mcp.json`, in Claude Desktop `claude_desktop_config.json`.
+
+```json
+{
+  "mcpServers": {
+    "mausbot": {
+      "command": "openmausbot",
+      "args": ["mcp"],
+      "env": { "OPENMAUSBOT_TOKEN": "omb_sess_…" }
+    }
+  }
+}
+```
+
+If the app can’t find `openmausbot`, write the full path that `which openmausbot` prints.
+
+</Tab>
+</Tabs>
+
+Start the app again and ask:
+
+<Prompt>Ask Vera in MausBot to check this line: the spring workshop is on 14 March and costs £40.</Prompt>
+
+You need Node.js 24 or newer, or use [the copy inside the desktop app](#use-it-without-nodejs). To go the other way and give your bots more tools, see [MCP servers](/docs/connected-apps/mcp).
+
+## Use bots on another machine
+
+For MausBot Cloud or your own server, sign in there and add its address:
+
+```sh
+openmausbot login https://maus.example.com
+openmausbot token create "Claude Code" --out ~/maus-server-token
+claude mcp add maus-server -e OPENMAUSBOT_URL=https://maus.example.com \
+  -e OPENMAUSBOT_TOKEN="$(cat ~/maus-server-token)" -- openmausbot mcp
+```
+
+## Choose what it may do
+
+The token decides. It ends after 90 days, or on the day you choose with `--expires`, up to 180 days.
+
+| Token | What the agent can do |
+|---|---|
+| None | Read your bots and conversations in the desktop app on the same computer. With `openmausbot serve` on the same computer, everything. |
+| `token create NAME --out FILE` | Also send work, stop it, and start conversations and group chats |
+| The same with `--scope admin` | Also make bots and change them |
+
+No tool here approves a request, deletes anything, changes your keys or starts a bot’s computer. You do that in the app.
+
+What the agent reads in your conversations goes to the AI that runs the agent.
+
+To end its access, run `openmausbot token list`, then `openmausbot token revoke ID`.
+
+## The tools
+
+| To read | What it gives |
+|---|---|
+| `list_bots` | Your bots, what each is doing, and its conversations |
+| `list_channels` | Your group chats and their members |
+| `get_bot_messages`, `get_channel_messages` | The latest messages of one conversation, up to 200 |
+| `search_messages` | Up to 100 places where your words appear |
+| `wait_for_conversation` | Waits until the bot and every teammate it asked are done, or someone must answer. Up to two minutes for each call. |
+| `list_available_models` | The AIs and their models |
+| `get_system_health` | Whether MausBot is running |
+
+| To give work | What it does |
+|---|---|
+| `send_bot_message`, `send_channel_message` | Sends a message. With the same `send_id`, a repeat isn’t sent twice. |
+| `interrupt_conversation` | Presses Stop |
+| `edit_bot_message` | Rewrites an earlier message. The bot answers again from there. |
+| `create_task`, `switch_task`, `rename_task` | Starts, opens or renames a conversation |
+| `create_channel` | Makes a group chat |
+| `update_channel` | Renames or moves a group chat, or sets its purpose. Changing its members or who answers needs `--scope admin`. |
+
+| With `--scope admin` | What it does |
+|---|---|
+| `create_bot` | Makes a bot |
+| `update_bot_profile` | Changes its name, title, description or department |
+| `set_bot_model` | Changes its model, while the bot is idle |
+
+The reading tools are marked read-only, so an app that asks before each tool can let them pass.
+
+## Settings
+
+These go next to the token, as environment variables.
+
+| Variable | What it does |
+|---|---|
+| `OPENMAUSBOT_TOKEN` | The token |
+| `OPENMAUSBOT_URL` | MausBot on another machine. `https://`, or `http://` on a private network. |
+| `OMB_PORT` | A fixed port on this computer. Usually not needed: it finds the running app. |
+| `OMB_DATA_DIR` | The data folder, if you moved it |
+| `OPENMAUSBOT_MCP_TIMEOUT_MS` | How long one request may take, 1000 to 120000. The default is 30000. |
+
+## If it doesn’t work
+
+| The error mentions | What to do |
+|---|---|
+| `a paired session token` | Add `OPENMAUSBOT_TOKEN`. The MCP server doesn’t use your `openmausbot login`. |
+| `the admin scope` | Make a token with `--scope admin` |
+| `Could not find a running OpenMausBot server`, or `listen-url.json` | Open MausBot on this computer. If it runs on another machine, set `OPENMAUSBOT_URL`. |
+
+### Use it without Node.js
+
+The desktop app has the MCP server inside. Point your app to it:
+
+<Tabs items={['Mac', 'Windows', 'Ubuntu']}>
+<Tab value="Mac">
+
+```json
+{
+  "mcpServers": {
+    "mausbot": {
+      "command": "/Applications/OpenMausBot.app/Contents/MacOS/OpenMausBot",
+      "args": ["/Applications/OpenMausBot.app/Contents/Resources/server/mcp-server.js"],
+      "env": { "ELECTRON_RUN_AS_NODE": "1", "OPENMAUSBOT_TOKEN": "omb_sess_…" }
+    }
+  }
+}
+```
+
+</Tab>
+<Tab value="Windows">
+
+```json
+{
+  "mcpServers": {
+    "mausbot": {
+      "command": "C:\\Users\\you\\AppData\\Local\\Programs\\OpenMausBot\\OpenMausBot.exe",
+      "args": ["C:\\Users\\you\\AppData\\Local\\Programs\\OpenMausBot\\resources\\server\\mcp-server.js"],
+      "env": { "ELECTRON_RUN_AS_NODE": "1", "OPENMAUSBOT_TOKEN": "omb_sess_…" }
+    }
+  }
+}
+```
+
+</Tab>
+<Tab value="Ubuntu">
+
+```json
+{
+  "mcpServers": {
+    "mausbot": {
+      "command": "/opt/OpenMausBot/openmausbot",
+      "args": ["/opt/OpenMausBot/resources/server/mcp-server.js"],
+      "env": { "ELECTRON_RUN_AS_NODE": "1", "OPENMAUSBOT_TOKEN": "omb_sess_…" }
+    }
+  }
+}
+```
+
+</Tab>
+</Tabs>
+
+For the token, use the `openmausbot` command that is also inside the app. On a Mac, with the app open:
+
+```sh
+app=/Applications/OpenMausBot.app/Contents
+export ELECTRON_RUN_AS_NODE=1
+"$app/MacOS/OpenMausBot" "$app/Resources/server/openmausbot.js" login
+"$app/MacOS/OpenMausBot" "$app/Resources/server/openmausbot.js" token create "Claude Desktop" --out ~/mausbot-token
+```
+
+The token is in the file `mausbot-token` in your home folder. On Windows and Ubuntu, use the two paths from the tab above, with `openmausbot.js` in place of `mcp-server.js`.

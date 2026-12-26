@@ -33,6 +33,14 @@ export function captureAnchor(capture) {
   return { x: at.x - 4, y: at.y - 4, width: 8, height: 34 };
 }
 
+/** The page reports CSS pixels; `setBounds` takes window points, so a zoomed page's numbers must be scaled up by its
+ * zoom factor (Chromium: CSS size = points / factor). Without this, a zoom above 100% makes the window shrink on every
+ * size report until it reaches the floor. */
+export function pageToWindowSize(width, height, factor) {
+  const scale = Number.isFinite(factor) && factor > 0 ? factor : 1;
+  return { width: width * scale, height: height * scale };
+}
+
 /** Where the input opens: under the anchor, its left edge on the anchor's, else above it; always inside the work area
  * of the anchor's display. `size` is the page's own size, shadow included. */
 export function cardBounds(anchor, displays, size = POINT_CARD, side = null) {
@@ -283,7 +291,8 @@ export function createPointCard({ BrowserWindow, screen, url, cloud = false, pai
       else if (channel === "point-card:size") {
         const width = Number(value?.width), height = Number(value?.height);
         if (!Number.isFinite(width) || !Number.isFinite(height)) return;
-        size = { width: Math.round(Math.min(Math.max(width, 120), POINT_CARD.maxWidth)), height: Math.round(Math.min(Math.max(height, 40), POINT_CARD.maxHeight)) };
+        const scaled = pageToWindowSize(width, height, contents.getZoomFactor?.());
+        size = { width: Math.round(Math.min(Math.max(scaled.width, 120), POINT_CARD.maxWidth)), height: Math.round(Math.min(Math.max(scaled.height, 40), POINT_CARD.maxHeight)) };
         if (paired) measuredFrame = contents.mainFrame;
         drawn = true;
         place();

@@ -343,19 +343,31 @@ export function createGithubSignIn(deps: GithubSignInDeps): GithubSignIn {
     const audience = must(audienceIn);
     const live = current(audience);
     if (live) return live;
-    if (ownSignedIn(audience)) throw new GithubSignInError(409, "GitHub is already signed in here. Sign out first to use another account.");
-    // Held from here, so a second Start while this one looks around joins it rather than starting another gh.
     const state = of(audience);
+    // Held from here, so a second Start while this one looks around joins it rather than starting another gh, and Cancel or
+    // Sign out ends it.
     const attempt: Attempt = { child: null, phase: "installing", startedAt: now(), output: "", cancelled: false };
     state.attempt = attempt;
-    state.last = undefined;
     const stillOurs = () => state.attempt === attempt && !attempt.cancelled;
     try {
+      // A saved sign-in GitHub no longer accepts makes way for a new one; one it still accepts stays, and Start is refused.
+      const refused = ownSignedIn(audience);
+      if (refused) {
+        const checked = state.known?.source === "mausbot" && !state.stale ? state.known : await checkOwn(audience, false);
+        if (checked.state !== "invalid") throw new GithubSignInError(409, "GitHub is already signed in here. Sign out first to use another account.");
+      }
       // Security: the person's own gh keeps its sign-in in the OS credential store, which a gh login touches whatever its
       // folder (gh-cli.ts). While their own sign-in works, OpenMausBot never starts one of its own.
       // Only a positive answer lets it go ahead: no gh of theirs, theirs signed out, or GitHub refusing theirs (401).
       const theirs = deps.team ? null : await personalAccount();
       if (theirs === "unreadable") throw new GithubSignInError(409, "Your own GitHub CLI's sign-in could not be checked, so nothing was changed. Try again.");
+      if (stillOurs()) {
+        state.last = undefined;
+        if (refused) {
+          rmSync(githubFolders(deps.dataDir, audience).root, { recursive: true, force: true });
+          Object.assign(state, { known: undefined, stale: false });
+        }
+      }
       if (theirs !== null && theirs !== "signed-out" && theirs.state === "signed-in") {
         state.known = theirs;
         throw new GithubSignInError(409, `GitHub is already signed in on this computer as ${theirs.login}, with your own GitHub CLI.`);

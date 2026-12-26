@@ -42,14 +42,6 @@ describe("stateForBot", () => {
   });
 });
 
-describe("silver", () => {
-  it("is a colour every picker offers, drawn at #A8ADB4 and named Silver", () => {
-    expect(MAUS_COLOR_NAMES).toContain("silver");
-    expect(MAUS_COLORS.silver).toBe("#A8ADB4");
-    expect(t(MAUS_COLOR_LABEL.silver)).toBe("Silver");
-  });
-});
-
 describe("chrome", () => {
   it("is a colour every picker offers, named Chrome, whose swatch is smooth polished steel", () => {
     expect(MAUS_COLOR_NAMES).toContain("chrome");

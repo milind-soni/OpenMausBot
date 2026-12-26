@@ -130,13 +130,20 @@ describe("control-omb ui drives the real renderer", () => {
     await ui("click", info.ui, "--name", "Open Pepper's profile");
     await openPanelMore(info.ui);
     await ui("click", info.ui, "--name", "Find in conversation");
+    // The ring leaves after 1.8 s, less than the calls below can take, so the page notes it as it appears.
+    await ui("eval", info.ui, "--js", `(() => {
+      const ringed = () => { const row = [...document.querySelectorAll('[data-mid]')].find(el => el.textContent.includes('Find the striped zebra')); const bubble = row?.querySelector('[data-chat-bubble]'); return !!bubble && row.querySelector('.ring-2') === bubble && bubble.getBoundingClientRect().width < row.lastElementChild.getBoundingClientRect().width; };
+      window.__ombBubbleRinged = false;
+      new MutationObserver(() => { window.__ombBubbleRinged ||= ringed(); }).observe(document.body, { subtree: true, childList: true, attributeFilter: ['class'] });
+      return true;
+    })()`);
     await ui("type", info.ui, "--name", "Find in this conversation", "--text", "zebra");
     const highlighted = async () => (await ui("eval", info.ui, "--js", "[...CSS.highlights.get('search-result-text') ?? []][0]?.toString() ?? null")).result;
     await expect.poll(async () => (await ui("snapshot", info.ui)).snapshot, { timeout: 10_000 }).toContain("1 of 1");
     expect((await ui("snapshot", info.ui)).snapshot).not.toContain("Show less");
     mkdirSync(evidenceDir, { recursive: true });
     await ui("screenshot", info.ui, "--out", join(evidenceDir, "search-result.png"));
-    await expect.poll(async () => (await ui("eval", info.ui, "--js", "(() => { const row = [...document.querySelectorAll('[data-mid]')].find(el => el.textContent.includes('Find the striped zebra')); const bubble = row?.querySelector('[data-chat-bubble]'); return !!bubble && row.querySelector('.ring-2') === bubble && bubble.getBoundingClientRect().width < row.lastElementChild.getBoundingClientRect().width; })()")).result, { timeout: 10_000 }).toBe(true);
+    await expect.poll(async () => (await ui("eval", info.ui, "--js", "window.__ombBubbleRinged")).result, { timeout: 10_000 }).toBe(true);
     await expect.poll(highlighted, { timeout: 10_000 }).toBe("zebra");
     await ui("type", info.ui, "--name", "Message Pepper", "--text", `${"hay ".repeat(160)}saffron`);
     await ui("press", info.ui, "--keys", "Enter");

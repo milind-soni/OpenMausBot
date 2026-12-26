@@ -20,6 +20,8 @@ import { FileTypeIcon } from "./FileTypeIcon";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { serverErrorText } from "@/lib/server-error";
+import { smallPictureSrc } from "@/lib/small-picture";
+import type { SmallPictureSide } from "../../shared/small-picture";
 import { FilePreviewButton } from "./FilePreviewButton";
 import { chipNameAction, SaveIconButton, useHtmlPreview } from "./HtmlFilePreview";
 import { ImageLoading } from "./ImageLoading"; import { OutsideWorkspaceFile } from "./OutsideWorkspacePreview"; import { openLinkedFolder } from "./RevealOriginalMenu"; import { isPlaceId } from "@/lib/place-chat"; import { serverFetch } from "@/lib/relay-server";
@@ -55,10 +57,13 @@ export function wrappedImageIndex(index: number, step: -1 | 1, count: number): n
   return (index + step + count) % count;
 }
 
-export type PreviewKeyAction = "close" | "previous" | "next" | null;
+export type PreviewKeyAction = "close" | "previous" | "next" | "zoom-in" | "zoom-out" | "zoom-reset" | null;
 
 export function previewKeyAction(key: string, count: number): PreviewKeyAction {
   if (key === "Escape") return "close";
+  if (key === "+" || key === "=") return "zoom-in";
+  if (key === "-") return "zoom-out";
+  if (key === "0") return "zoom-reset";
   if (count > 1 && key === "ArrowLeft") return "previous";
   if (count > 1 && key === "ArrowRight") return "next";
   return null;
@@ -222,13 +227,14 @@ export async function requestMessageFile(
   filePath: string,
   message: MessageAttachmentContext,
   signal: AbortSignal,
-  options?: { entry?: string; list?: boolean; mediaLink?: boolean; allowOutsideWorkspace?: boolean },
+  options?: { entry?: string; list?: boolean; mediaLink?: boolean; allowOutsideWorkspace?: boolean; side?: SmallPictureSide },
 ): Promise<Response> {
   const response = await serverFetch(`/api/threads/${encodeURIComponent(message.threadId)}/messages/${encodeURIComponent(message.messageId)}/file`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       path: filePath,
+      ...(options?.side ? { side: options.side } : {}),
       ...(options?.allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
       ...(options?.entry !== undefined ? { entry: options.entry } : options?.allowOutsideWorkspace ? {} : options?.list ? { listFolder: true } : options?.mediaLink ? { media: true } : {}),
     }),
@@ -443,6 +449,7 @@ export function AttachmentThumbnail({
   explainRefusal = false,
   whole = false,
   fullButton = false,
+  shortSide = 288,
 }: {
   image: PreviewImage;
   /** A click or Enter on the picture (`full` false), or the full-view button (`full` true); gets what was clicked, so a
@@ -455,6 +462,8 @@ export function AttachmentThumbnail({
   whole?: boolean;
   /** The corner button opens the picture filling the window. */
   fullButton?: boolean;
+  /** The longest its short side is ever drawn, in CSS pixels. */
+  shortSide?: number;
 }) {
   // Callers key this by src: resetting in an effect races a cached image's onLoad, which can fire before the effect
   // runs.
@@ -523,7 +532,7 @@ export function AttachmentThumbnail({
         >
           <img
             key={`${image.src}:${attempt}`}
-            src={image.src}
+            src={smallPictureSrc(image.src, shortSide)}
             alt={image.name}
             loading={eager ? "eager" : "lazy"}
             fetchPriority={eager ? "high" : undefined}
@@ -663,7 +672,7 @@ export function MarkdownImagePreview({
             <ImageOff size={17} /> {t("attach.oldImage")}
           </span>
         ) : visibleSource ? (
-          <AttachmentThumbnail key={image.src} image={image} onPreview={(opener, full) => { const q = queue(); if (!besideChat({ kind: "image", image: q.images[q.initialIndex] ?? image, images: q.images, initialIndex: q.initialIndex, message }, opener, full)) setDialogQueue(q); }} fullButton className="max-h-96" eager explainRefusal={localMessageImage} />
+          <AttachmentThumbnail key={image.src} image={image} onPreview={(opener, full) => { const q = queue(); if (!besideChat({ kind: "image", image: q.images[q.initialIndex] ?? image, images: q.images, initialIndex: q.initialIndex, message }, opener, full)) setDialogQueue(q); }} fullButton shortSide={384} className="max-h-96" eager explainRefusal={localMessageImage} />
         ) : (
           <ImageLoading name={name} className="aspect-[4/3] max-h-96 rounded-xl border border-hairline/40 bg-inset" />
         )}

@@ -33,6 +33,8 @@ const ada = (messages: Message[]): Bot => ({
 let root: Root;
 let container: HTMLElement;
 let speak: ReturnType<typeof vi.spyOn>;
+/** What a bot's call has said, block by block. */
+let spoken: string[] = [];
 function Page({ bot }: { bot: Bot }) {
   const [state, dispatch] = useReducer(reducer, { ...initialState, bots: [bot] });
   const value = { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
@@ -46,6 +48,11 @@ beforeEach(() => {
   speechStart.mockClear();
   speechStop.mockClear();
   speak = vi.spyOn(speaker, "speak").mockResolvedValue(undefined);
+  spoken = [];
+  vi.spyOn(speaker, "prepareText").mockImplementation(async (text) => [text]);
+  vi.spyOn(speaker, "begin").mockImplementation(() => ({
+    push: (block) => { spoken.push(block); }, end: async () => {}, prepare: async (text) => [text], identify: () => {}, cancel: () => {}, fail: () => {},
+  }));
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -55,7 +62,7 @@ afterEach(() => {
   flushSync(() => root.unmount());
   container.remove();
   endCall();
-  speak.mockRestore();
+  vi.restoreAllMocks();
 });
 
 describe("a Take turns call as a bar over the composer", () => {
@@ -85,13 +92,12 @@ describe("a Take turns call as a bar over the composer", () => {
     expect(bar()?.textContent).toContain("Listening");
   });
 
-  it("reads a new reply aloud, never older history loaded above the chat", () => {
+  it("reads a new reply aloud, never older history loaded above the chat", async () => {
     show(ada([said("m1", "Earlier"), said("m2", "Hello", "user")]));
     show(ada([said("old0", "From last week"), said("m1", "Earlier"), said("m2", "Hello", "user")]));
-    expect(speak).not.toHaveBeenCalled();
+    expect(speaker.prepareText).not.toHaveBeenCalled();
     show(ada([said("old0", "From last week"), said("m1", "Earlier"), said("m2", "Hello", "user"), said("m3", "Here's today.")]));
-    expect(speak).toHaveBeenCalledTimes(1);
-    expect(speak.mock.calls[0]![0]).toBe("Here's today.");
+    await vi.waitFor(() => expect(spoken).toEqual(["Here's today."]));
   });
 
   it("hangs up on Escape, but not when Escape closes a menu", () => {
@@ -108,6 +114,8 @@ describe("a Take turns call as a bar over the composer", () => {
     menu.remove();
   });
 });
+
+const ENDED = "The call ended by itself. Call again to keep talking.";
 
 describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target) => {
   const dispatch = vi.fn();
@@ -146,6 +154,7 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
     expect(speechStop).toHaveBeenCalled();
     expect(container.textContent).toContain("Answer on screen");
     expect(speak).not.toHaveBeenCalled();
+    expect(speaker.prepareText).not.toHaveBeenCalled();
     flushSync(() => late!({ text: "yes", partial: false }));
     render([]);
     expect(speechStart).toHaveBeenCalledOnce();
@@ -158,6 +167,7 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
     render([card()]);
     expect(speechStart).not.toHaveBeenCalled();
     expect(speak).not.toHaveBeenCalled();
+    expect(speaker.prepareText).not.toHaveBeenCalled();
     expect(container.textContent).toContain("Answer on screen");
   });
 
@@ -226,8 +236,8 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
         await expect(pending).rejects.toThrow("microphone request failed");
       }
       if (action === "resume" || action === "muted") {
-        expect(dispatch).not.toHaveBeenCalled();
         expect(currentCall()).toBeNull();
+        expect(dispatch.mock.calls).toEqual([[{ type: "error", message: ENDED }]]);
         return;
       }
       expect(currentCall()).toBe("ada");
@@ -243,7 +253,7 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
         expect(subscribedKey).toBe(key);
         flushSync(() => report("ended"));
         expect(currentCall()).toBeNull();
-        expect(dispatch).not.toHaveBeenCalled();
+        expect(dispatch.mock.calls).toEqual([[{ type: "error", message: ENDED }]]);
         return;
       }
       render([card()]);
@@ -251,6 +261,31 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
       expect(container.textContent).toContain("Answer on screen");
       expect(dispatch).not.toHaveBeenCalled();
     });
+
+  it.each([
+    ["refused", undefined, "The call didn't start. Try again."],
+    ["refused", "approval", "This Mac wasn't approved to speak here, so the call didn't start."],
+    ["refused", "connection", "The connection to My Cloud failed, so the call didn't start. Try again."],
+    ["refused", "speech-not-authorized", "Allow Speech Recognition in System Settings → Privacy & Security, then try again."],
+    ["refused", "person", null], ["refused", "told", null],
+    ["open", "person", null], ["open", undefined, ENDED], ["open", "signed-out", ENDED],
+    ["open", "microphone", "Dictation stopped unexpectedly. Check Microphone and Speech Recognition access."],
+  ] as const)("says why a call the Mac app closed ended (%s, %s)", async (state, reason, message) => {
+    const reports: Array<(status: "ended", reason?: string) => void> = [];
+    const roomSpeech = {
+      ownCloud: true, listen: vi.fn(async () => true), pause: vi.fn(async () => true), stop: vi.fn(async () => true),
+      begin: vi.fn(async () => { if (state === "refused") reports[0]!("ended", reason); return state === "open"; }),
+      subscribe: (_key: string, report: (status: "ended", reason?: string) => void) => { reports.push(report); return () => {}; },
+    };
+    window.ogb = { ...original, app: { ownPage: false, version: "test" }, roomSpeech } as typeof window.ogb;
+    render([]);
+    if (state === "open") {
+      await vi.waitFor(() => expect(roomSpeech.listen).toHaveBeenCalledOnce());
+      flushSync(() => reports[0]!("ended", reason));
+    }
+    await vi.waitFor(() => expect(currentCall()).toBeNull());
+    expect(dispatch.mock.calls).toEqual(message ? [[{ type: "error", message }]] : []);
+  });
 
   if (target === "bot") {
     it("holds the native microphone while a conversation switch is pending and resumes it when the switch fails", async () => {
@@ -289,14 +324,14 @@ describe.each(["bot", "room"])("Take turns with a pending card in a %s", (target
       expect(currentCall()).toBeNull();
       render([]);
       flushSync(() => late!({ text: "private", partial: false }));
-      expect(dispatch).not.toHaveBeenCalled();
+      expect(dispatch.mock.calls).toEqual([[{ type: "error", message: "The call ended because the conversation changed. Call again to keep talking." }]]);
       expect(speechStart).toHaveBeenCalledOnce();
     });
   }
 
   it("keeps local spoken approvals", async () => {
     render([card("Bash")]);
-    await vi.waitFor(() => expect(speak).toHaveBeenCalled());
+    await vi.waitFor(() => expect(target === "bot" ? spoken : speak.mock.calls).toHaveLength(1));
     await vi.waitFor(() => expect(bar()?.dataset.turnsCallBar).toBe("listening"));
     flushSync(() => transcripts.forEach((cb) => cb({ text: "yes", partial: false })));
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "decideRequest", behavior: "allow" }));

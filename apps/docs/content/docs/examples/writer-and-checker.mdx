@@ -1,0 +1,40 @@
+---
+title: A writer and a checker
+description: One bot writes, another catches the mistakes.
+---
+
+You read your own email five times and still send the wrong date. A second bot, whose only job is finding mistakes, sees it before your readers do.
+
+<ChatDemo scene="checked" />
+
+## Set it up
+
+<Steps>
+<Step>
+Add **Writer and editor** and **Checker** from [Templates](/docs/bots/create#start-from-a-template). They arrive as Nib and Vera, and already know how to work together.
+</Step>
+<Step>
+Attach your notes and send this to Nib.
+
+<Prompt to="Nib" face="nib">Turn these notes into a reminder email for everyone who booked. Friendly, under 100 words. Keep every date, time and price exactly as in the notes.</Prompt>
+</Step>
+<Step>
+Nib writes it, Vera compares it with your notes, and Nib fixes what Vera finds. After three rounds at most you get the text and one line about the check.
+</Step>
+</Steps>
+
+<Shot name="example-writer" alt="Nib’s finished email in the chat, with the one mistake Vera caught" />
+
+## Make it yours
+
+<Prompts>
+<Prompt>Have Vera check it against our price list as well.</Prompt>
+<Prompt>One round is enough for this one.</Prompt>
+<Prompt>Now shorten it for a text message, and have that checked too.</Prompt>
+</Prompts>
+
+## Good to know
+
+- Give Vera something to compare with: notes, a price list, the original text. Without it, Vera can’t tell right from wrong.
+- Vera uses a different AI from Nib when you have [two connected](/docs/providers), because an AI rarely catches its own mistakes.
+- To have any other bot’s work checked, turn on [Check before done](/docs/bots/approvals#have-answers-checked).

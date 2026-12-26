@@ -1,3 +1,4 @@
+import { readAdvancedMode } from "../lib/interface-mode";
 import { readLastConversation } from "../lib/last-conversation";
 import { serverFetch } from "../lib/relay-server";
 
@@ -7,45 +8,82 @@ export const MESSAGE_PAGE_SIZE = 200;
  * the sidebar, the unread divider or the team map reads an older line. */
 export const SNAPSHOT_TAIL = 20;
 
-/** Every bot and room, with one page of each conversation in `open` and a tail of the others. */
+/** Every bot and room, with one page of each conversation in `open` and a tail of the others, without the finished runs
+ * of automations (left-out-runs.ts). In Simple mode a Team Cloud is asked for each bot on the person's own chat (`own`);
+ * any other server ignores that. */
 export function chatSnapshotPath(open: ReadonlyArray<string | null | undefined>): string {
   const ids = [...new Set(open.filter(Boolean))].map((id) => encodeURIComponent(id!)).join(",");
-  return `/api/bots?messages=${MESSAGE_PAGE_SIZE}&tail=${SNAPSHOT_TAIL}${ids ? `&open=${ids}` : ""}`;
+  return `/api/bots?messages=${MESSAGE_PAGE_SIZE}&tail=${SNAPSHOT_TAIL}&runs=active&rooms=tail${readAdvancedMode() ? "" : "&own=1"}${ids ? `&open=${ids}` : ""}`;
 }
 
 /** The snapshot a fresh store asks for first: nothing selected yet, the last conversation to resume. */
 export const firstChatSnapshotPath = () => chatSnapshotPath([readLastConversation()]);
 
 type Body = Record<string, unknown>;
-let started: { path: string; body: Promise<Body | null> } | null = null;
-const FIRST_SNAPSHOT_TIMEOUT_MS = 5_000;
+type Started = { path: string; cursor: Promise<string | null>; body: Promise<Body | null> };
+let started: Started | null = null;
+const SILENCE_TIMEOUT_MS = 5_000;
+export const FIRST_SNAPSHOT_MAX_MS = 180_000;
+const LEADING_CURSOR = /^\{"cursor":"([^"\\]+)"/;
+const LEADING_CURSOR_MAX_CHARS = 200;
+
+async function readJson(body: ReadableStream<Uint8Array>, onPart: (part: string) => void): Promise<unknown> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return JSON.parse(text + decoder.decode());
+    const part = decoder.decode(value, { stream: true });
+    onPart(part);
+    text += part;
+  }
+}
 
 /** Asks for the first snapshot while the app's scripts are still loading. An answer that isn't a 200 with a JSON object
- * is dropped, and the store reads the snapshot again itself. */
+ * is dropped, as is one that sends nothing for SILENCE_TIMEOUT_MS or has not ended after FIRST_SNAPSHOT_MAX_MS, and the
+ * store reads the snapshot again itself. */
 export function startFirstSnapshot(): void {
   const path = firstChatSnapshotPath();
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<null>((resolve) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      resolve(null);
-    }, FIRST_SNAPSHOT_TIMEOUT_MS);
+    controller.signal.addEventListener("abort", () => resolve(null), { once: true });
   });
+  const restartTimer = () => {
+    clearTimeout(timer);
+    if (!controller.signal.aborted) timer = setTimeout(() => controller.abort(), SILENCE_TIMEOUT_MS);
+  };
+  restartTimer();
+  const limit = setTimeout(() => controller.abort(), FIRST_SNAPSHOT_MAX_MS);
+  let foundCursor!: (cursor: string | null) => void;
+  const cursor = new Promise<string | null>((resolve) => { foundCursor = resolve; });
   const response = serverFetch(path, { headers: { "content-type": "application/json" }, signal: controller.signal })
     .then(async (res) => {
-      if (!res.ok) return null;
-      const parsed: unknown = await res.json();
+      if (!res.ok || !res.body || controller.signal.aborted) return null;
+      restartTimer();
+      let head = "";
+      const parsed = await readJson(res.body, (part) => {
+        restartTimer();
+        if (head.length >= LEADING_CURSOR_MAX_CHARS) return;
+        head += part;
+        const leading = LEADING_CURSOR.exec(head)?.[1];
+        if (leading) foundCursor(leading);
+      });
       return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Body : null;
     })
     .catch(() => null);
-  started = { path, body: Promise.race([response, timeout]).finally(() => clearTimeout(timer)) };
+  const body = Promise.race([response, timeout]).finally(() => {
+    clearTimeout(timer);
+    clearTimeout(limit);
+  });
+  void body.then((landed) => foundCursor(typeof landed?.cursor === "string" ? landed.cursor : null));
+  started = { path, cursor, body };
 }
 
-/** The live events cursor of the started snapshot, once it lands: null when none was started, it failed, or the server
- * sent none. */
-export function firstSnapshotCursor(): Promise<string | null> | null {
-  return started ? started.body.then((body) => typeof body?.cursor === "string" ? body.cursor : null) : null;
+/** Settles once the started snapshot is in or has failed; null when none is under way. */
+export function firstSnapshotSettled(): Promise<unknown> | null {
+  return started?.body ?? null;
 }
 
 /** The started snapshot's answer when it was asked for `path`. The first call ends it either way. */
@@ -60,14 +98,15 @@ export function dropFirstSnapshot(): void {
   started = null;
 }
 
-/** Opens the live events once the started snapshot is in: from its cursor after `apply` has applied it, from nowhere
- * (a stream that asks for a snapshot) when there is none, it has no cursor, or it could not be applied. */
-export function openAfterFirstSnapshot(alive: () => boolean, apply: () => Promise<boolean>, open: (since: string | null) => void): void {
-  const cursor = firstSnapshotCursor();
-  if (!cursor) return open(null);
-  void cursor.then(async (at) => {
+/** Opens the live events from the started snapshot's cursor, which leads its answer, while the rest still comes in;
+ * `apply` applies the snapshot. Opens them from nowhere (a stream that asks for a snapshot) when there is none, it has
+ * no cursor, or it could not be applied. */
+export function openWithFirstSnapshot(alive: () => boolean, apply: () => Promise<boolean>, open: (since: string | null) => void): void {
+  if (!started) return open(null);
+  void started.cursor.then(async (at) => {
     if (!alive()) return;
     if (at === null) dropFirstSnapshot();
-    open(at !== null && await apply() ? at : null);
+    open(at);
+    if (at !== null && !await apply() && alive()) open(null);
   });
 }

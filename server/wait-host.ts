@@ -16,17 +16,19 @@ export interface WaitHostDeps {
   notify(notification: Notification | null): void;
   enqueue(input: Parameters<RoutineManager["enqueueWebhook"]>[0]): { id: string };
   enqueueEvent?(automationId: string, event: unknown, botId: string): void;
-  cloudHome: boolean;
+  /** Whether a follow-up goes on in the conversation its wait was set in. Security invariant: on a team it does in one
+   * the team can't read, one person's or two people's, since a conversation made for it would be the team's to read. */
+  staysInChat(threadId: string): boolean;
   now?: () => number;
 }
 
-/** The chat a wait's follow-up run works in: the one it was asked in, never on a Cloud home or in a room. */
+/** The chat a wait's follow-up run works in, never a room; null: it starts one of its own. */
 export function waitRunChat(
   run: Pick<RoutineRun, "botId" | "resultsThreadId">,
   directChat: (botId: string, threadId: string) => boolean,
-  cloudHome: boolean,
+  staysInChat: (threadId: string) => boolean,
 ): string | null {
-  if (cloudHome || !run.resultsThreadId) return null;
+  if (!run.resultsThreadId || !staysInChat(run.resultsThreadId)) return null;
   return directChat(run.botId, run.resultsThreadId) ? run.resultsThreadId : null;
 }
 
@@ -166,7 +168,8 @@ export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "so
         eventSource: "wait",
         ...(wait.setBy ? { waitSetBy: wait.setBy } : {}),
         ...(wait.lends ? { waitLends: true } : {}),
-        ...(deps.cloudHome ? {} : { resultsThreadId: wait.threadId }),
+        ...(wait.tenant ? { waitTenant: wait.tenant } : {}),
+        ...(deps.staysInChat(wait.threadId) ? { resultsThreadId: wait.threadId } : {}),
       });
     },
     showCard(wait) {

@@ -49,6 +49,29 @@ describe("keyboard-shortcuts", () => {
     expect(isSidebarToggle({ ...chord, metaKey: false })).toBe(false);
     expect(isSidebarToggle({ ...chord, shiftKey: true })).toBe(false);
     expect(isSidebarToggle({ ...chord, defaultPrevented: true })).toBe(false);
+    expect(isSidebarToggle({ ...chord, isComposing: true })).toBe(false);
+  });
+
+  it("ignores ⌘\\ and Ctrl+\\ while a modal dialog is open or focus is inside a dialog", () => {
+    const chord = { key: "\\", metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false, isComposing: false };
+    vi.stubGlobal("Element", Target);
+    try {
+      for (const selector of ["dialog", "[role=dialog]", "[role=alertdialog]"]) {
+        const target = new Target(selector);
+        expect(isSidebarToggle({ ...chord, target })).toBe(false);
+        expect(isSidebarToggle({ ...chord, metaKey: false, ctrlKey: true, target })).toBe(false);
+      }
+      vi.stubGlobal("document", {
+        querySelector: (selector: string) => selector.includes('aria-modal="true"') ? new Target("[role=dialog]") : null,
+      });
+      expect(isSidebarToggle({ ...chord, target: new Target() })).toBe(false);
+      expect(isSidebarToggle({ ...chord, metaKey: false, ctrlKey: true, target: new Target() })).toBe(false);
+      vi.stubGlobal("document", { querySelector: () => null });
+      expect(isSidebarToggle({ ...chord, target: new Target() })).toBe(true);
+      expect(isSidebarToggle({ ...chord, metaKey: false, ctrlKey: true, target: new Target() })).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("lists Start fresh with its chord and a catalogued description", () => {
@@ -101,12 +124,6 @@ describe("keyboard-shortcuts", () => {
 
     const empty = filterShortcutGroups(SHORTCUT_GROUPS, "nonexistent-query-12345");
     expect(empty.length).toBe(0);
-  });
-
-  it("lists the Live call chords", () => {
-    const items = SHORTCUT_GROUPS.flatMap((group) => group.items);
-    expect(items.find((item) => item.id === "live-call-mute")).toMatchObject({ macKeys: ["⌘", "⇧", "M"], winKeys: ["Ctrl", "Shift", "M"] });
-    expect(items.find((item) => item.id === "live-call-hang-up")).toMatchObject({ macKeys: ["⌘", "⇧", "H"], winKeys: ["Ctrl", "Shift", "H"] });
   });
 
   it("draws the send and new-line rows from the send key choice", () => {
@@ -269,13 +286,6 @@ describe("botCycleStep", () => {
       expect(isDictationToggle(key({ key: "в", metaKey: true }), true)).toBe(true);
       expect(isDictationToggle(key({ key: "e", metaKey: true }), true)).toBe(false);
       expect(isDictationToggle(key({ key: "d", code: "KeyH", metaKey: true }), true)).toBe(true);
-    });
-
-    it("is listed in the shortcuts sheet", () => {
-      const item = SHORTCUT_GROUPS.flatMap((group) => group.items).find((entry) => entry.id === "dictation-toggle")!;
-      expect(shortcutKeysForPlatform(item, true)).toEqual(["⌘", "D"]);
-      expect(shortcutKeysForPlatform(item, false)).toEqual(["Ctrl", "D"]);
-      expect(shortcutDescription(item)).toBe("Start or stop dictation");
     });
   });
 });

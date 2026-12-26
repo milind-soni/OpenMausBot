@@ -90,7 +90,8 @@ it.runIf(process.platform === "linux").each(["abort", "overflow", "timeout"])("s
       expect(result).toMatchObject(reason === "overflow" ? { ok: false, tooLarge: true } : { ok: false });
       await bounded(closed!, "child connection close");
     }
-    expect(alive(helper)).toBe(false);
+    // Linux closes a killed process's connections a moment before it counts as ended.
+    await expect.poll(() => alive(helper)).toBe(false);
   } finally {
     controller.abort();
     child ??= spawn.mock.results.find((result) => result.type === "return")?.value;

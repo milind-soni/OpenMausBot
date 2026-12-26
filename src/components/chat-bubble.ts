@@ -13,7 +13,7 @@ import { isPureLeakedSystemHarnessMessage } from "../../shared/system-message-gu
 /** Simple mode's message text: 15/22, the size whose cap height matches the design. */
 export const SIMPLE_BUBBLE_TEXT = "text-[15px] leading-[22px]";
 
-const SIMPLE_BUBBLE_SHAPE = `min-w-9 rounded-[18px] px-3.5 py-2.5 ${SIMPLE_BUBBLE_TEXT}`;
+const SIMPLE_BUBBLE_SHAPE = `bubble-pad min-w-9 rounded-[18px] px-3.5 py-2.5 ${SIMPLE_BUBBLE_TEXT}`;
 
 /** A bot's bubble finish: flat, with a 0.5px inset line of ink on the light skins that need one (styles.css). */
 export const BOT_BUBBLE_FINISH = "bubble-finish";
@@ -36,6 +36,8 @@ export function plainBotBubble(simple: boolean): string {
 
 /** Simple mode's transcript spaces rows 20px apart (ChatView's data-simple-rows); a row in the same group pulls up 8px, to 12px. */
 export const SIMPLE_STACKED = "-mt-2";
+/** The team layout's: 4px between the bubbles of one group. */
+export const TEAM_STACKED = "-mt-4";
 
 /** Where a Simple bubble meets its group's neighbours. */
 export interface BubbleJoin {
@@ -61,11 +63,20 @@ export function isBotTextRow(message: Message, botId: string): boolean {
   return bubbleGroup(message, botId) === "bot";
 }
 
-/** A transcript row that draws nothing: a reaction, MausBot's follow-up (drawn under its intro), or a tool step or work
- * summary while tool calls are hidden. A plan step stays: it is the plan card. */
+/** A skill change already answered or expired ("Skill updated · Allowed"): a receipt, shown with the rest of the tool
+ * activity. One the bot applied on its own stays, because Undo and Share are only on its line, and so does one that says
+ * what went wrong. */
+export function settledSkillCard(message: Message): boolean {
+  const card = message.kind === "options" ? message.card : undefined;
+  if (!card || !(card.skillRequest || card.skillBatch) || !(card.answered || card.expired === true)) return false;
+  return !card.autoApplied && !card.held && !card.skillBatch?.items.some((item) => item.status === "failed");
+}
+
+/** A transcript row that draws nothing: a reaction, MausBot's follow-up (drawn under its intro), or a tool step, work
+ * summary or settled skill card while tool calls are hidden. A plan step stays: it is the plan card. */
 export function quietRow(message: Message, showToolCalls: boolean): boolean {
   if (message.reaction || message.helperFollowup) return true;
-  if (message.kind === "digest") return !showToolCalls;
+  if (message.kind === "digest" || settledSkillCard(message)) return !showToolCalls;
   if (message.kind !== "activity" || showToolCalls) return false;
   if (isPlanStep(message) || message.dataResult || message.comm || message.threadRef || message.relay || message.handoffRefused || message.checkBack || isStatusActivity(message)) return false;
   return !(message.tool && failedTurnCause(message.tool.name) !== null);
@@ -90,13 +101,13 @@ export interface TranscriptSlot {
 
 /** Each row's joins to its neighbours: a bubble joins the nearest drawn row on either side when that row is a bubble
  * of the same group and nothing stands between them. */
-export function bubbleJoins(slots: readonly TranscriptSlot[]): BubbleJoin[] {
+function bubbleJoins(slots: readonly TranscriptSlot[], byPerson = false): BubbleJoin[] {
   const shown = slots.map((slot, index) => ({ slot, index })).filter(({ slot }) => !slot.hidden);
   const joins: BubbleJoin[] = slots.map(() => ({ above: false, below: false }));
   for (let at = 1; at < shown.length; at++) {
     const upper = shown[at - 1]!;
     const lower = shown[at]!;
-    if (!upper.slot.group || upper.slot.group !== lower.slot.group || upper.slot.breakAfter || lower.slot.breakBefore) continue;
+    if (!upper.slot.group || upper.slot.group !== lower.slot.group || upper.slot.breakAfter || lower.slot.breakBefore || (byPerson && upper.slot.person !== lower.slot.person)) continue;
     joins[upper.index]!.below = true;
     joins[lower.index]!.above = true;
   }
@@ -134,8 +145,10 @@ export function needsStamp(prev: Message | undefined, first: Message, simple: bo
 }
 
 /** How Simple mode lays out a transcript's rows: which bubbles join, and which cards tuck under their bot's bubble. */
-export function simpleRowLayout(items: readonly TranscriptItem[], { botId, showToolCalls, unreadIds }: {
+export function simpleRowLayout(items: readonly TranscriptItem[], { botId, showToolCalls, unreadIds, speaker }: {
   botId: string; showToolCalls: boolean; unreadIds: ReadonlySet<string> | null;
+  /** Names whose words a line is, null for the reader's own: lines of two people then never join. */
+  speaker?: (message: Message) => string | null;
 }): { joins: BubbleJoin[]; tucks: boolean[]; timeBelow: boolean[] } {
   const rowsOf = (item: TranscriptItem) => item.kind === "message" ? [item.message] : item.messages;
   const dividerAt = unreadIds ? items.findIndex((item) => rowsOf(item).some((row) => unreadIds.has(row.id))) : -1;
@@ -144,14 +157,14 @@ export function simpleRowLayout(items: readonly TranscriptItem[], { botId, showT
     const stamped = needsStamp(previous && rowsOf(previous).at(-1), rowsOf(item)[0]!, true) && i > 0 || i === dividerAt;
     if (item.kind === "turn" || item.kind === "run") return { group: null, hidden: !showToolCalls, breakBefore: stamped || i === 0, breakAfter: false, stamped };
     const m = item.kind === "files" ? item.messages[0]! : item.message;
-    const group = isCancelledTranscriptRow(m) ? null : bubbleGroup(m, botId);
+    const group = isCancelledTranscriptRow(m) || (speaker && m.inbox?.reason === "shared") ? null : bubbleGroup(m, botId);
     const hidden = !group && (quietRow(m, showToolCalls) || (m.role === "bot" && m.kind === "text" && !m.publishedPage && !m.template && !peerRequest(m, botId) && isPureLeakedSystemHarnessMessage(m.text) && !m.attachments?.length));
     const sender = m.role === "bot" && !peerLine(m) && !peerRequest(m, botId) ? botId : null;
-    const person = group === "user" ? m.sender?.id ?? m.sender?.name ?? null : null;
-    return { group, hidden, breakBefore: stamped || i === 0 || Boolean(m.automation), breakAfter: Boolean(m.setupOffer), stamped, sender, person, card: Boolean(m.media) };
+    const person = group !== "user" ? null : speaker ? speaker(m) : m.sender?.id ?? m.sender?.name ?? null;
+    return { group, hidden, breakBefore: stamped || i === 0 || Boolean(m.automation) || (Boolean(m.inbox) && Boolean(speaker)), breakAfter: Boolean(m.setupOffer) && !speaker, stamped, sender, person, card: Boolean(m.media) };
   });
   const belowDivider = dividerAt >= 0 && slots[dividerAt]!.hidden ? slots.findIndex((slot, i) => i > dividerAt && !slot.hidden) : -1;
   if (belowDivider >= 0) slots[belowDivider] = { ...slots[belowDivider]!, breakBefore: true, stamped: true };
-  const joins = bubbleJoins(slots);
+  const joins = bubbleJoins(slots, Boolean(speaker));
   return { joins, tucks: cardTucks(slots), timeBelow: runEnds(slots, joins) };
 }

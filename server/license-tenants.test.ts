@@ -52,7 +52,7 @@ async function server(home = temp("omb-tenants-home-")) {
   const file = join(home, "bot-api.json");
   const make = () => {
     const manager = new BotApiManager({ file });
-    const host = createPlatformHost({ home, manager, available: () => true, ready() {}, dispatch: async () => {},
+    const host = createPlatformHost({ home, manager, available: () => true, placeFree: () => true, places: () => 3, dispatch: async () => {},
       current: () => true, inspect: () => ({ status: "completed" }), cancel: async () => {} });
     registerTenantSources({ held: host.tenants });
     return { manager, host };

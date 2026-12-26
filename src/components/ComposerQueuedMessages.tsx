@@ -1,5 +1,6 @@
 import { CornerDownRight, Pencil, Trash2 } from "lucide-react";
 
+import { isTurnCommand } from "../../shared/turn-command";
 import type { SteerQueueReason } from "../../shared/wire";
 import { t } from "@/lib/i18n";
 import { replySnippet } from "@/lib/replies";
@@ -12,6 +13,15 @@ const IMAGE_TAG = /<attached-image\s/;
  * "Send now" becomes "Stop and send": the queued message drains once the turn ends, instead of a dead action. */
 export function queuedImageNeedsStop(text: string | undefined, steerImages: boolean | undefined, group = false): boolean {
   return !group && Boolean(text && IMAGE_TAG.test(text)) && steerImages !== true;
+}
+
+/** How long "Stop and send" ignores a press after it took Steer's place. */
+export const STOP_AFTER_STEER_MS = 1_000;
+
+/** The queued messages Steer takes. A command (/swarm, /setup) waits for a turn of its own where the engine runs the
+ * app's commands; when only commands wait, Steer has nothing to take and "Stop and send" is offered instead. */
+export function steerableQueued<T extends { text: string }>(items: readonly T[], commandsWait: boolean): readonly T[] {
+  return commandsWait ? items.filter((item) => !isTurnCommand(item.text)) : items;
 }
 
 function queuedMessageLabel(text: string): string {
@@ -55,6 +65,7 @@ export function doubleEnterSteersQueue(
 
 export function QueuedComposerMessages({
   items,
+  steerable = items,
   onSteer,
   steerMode = "all",
   steering = false,
@@ -66,6 +77,8 @@ export function QueuedComposerMessages({
   onSeePlans,
 }: {
   items: Array<{ queueId: string; text: string; reason?: SteerQueueReason }>;
+  /** Those Steer takes, when some keep waiting. */
+  steerable?: ReadonlyArray<{ queueId: string }>;
   oneThreadPerBot?: boolean;
   onSeePlans?: () => void;
   onSteer?: () => void;
@@ -78,7 +91,8 @@ export function QueuedComposerMessages({
 }) {
   if (!items.length) return null;
 
-  const multiple = items.length > 1;
+  const taken = steerInterrupts || !steerable.length ? items : steerable;
+  const multiple = taken.length > 1;
   const steerLabel = steering
     ? t("composer.queued.steering")
     : steerInterrupts
@@ -93,12 +107,12 @@ export function QueuedComposerMessages({
   const steerDescription = steerInterrupts
     ? multiple
       ? steerMode === "all"
-        ? t("composer.queued.steerAllInterruptHint", { count: items.length })
+        ? t("composer.queued.steerAllInterruptHint", { count: taken.length })
         : t("composer.queued.steerNextInterruptHint")
       : t("composer.queued.steerInterruptHint")
     : multiple
       ? steerMode === "all"
-        ? t("composer.queued.steerAllHint", { count: items.length })
+        ? t("composer.queued.steerAllHint", { count: taken.length })
         : t("composer.queued.steerNextHint")
       : t("composer.queued.steerHint");
 
@@ -134,7 +148,7 @@ export function QueuedComposerMessages({
             <span dir="auto" className="min-w-0 flex-1 truncate text-[14px] text-ink" title={label}>
               {label}
             </span>
-            {index === 0 && onSteer && (
+            {item.queueId === taken[0]?.queueId && onSteer && (
               <button
                 type="button"
                 onClick={onSteer}

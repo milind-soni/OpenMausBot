@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createRoomSpeechSession } from "./room-speech-session.mjs";
+import { createRoomSpeechSession, LIVE_CHECK_MS } from "./room-speech-session.mjs";
 
 function fixture(approve) {
   const page = Object.assign(new EventEmitter(), {
@@ -12,7 +12,7 @@ function fixture(approve) {
     id: "room", name: "Team", threadId: "task", members: [{ id: "bot", name: "Ana" }],
     people: [], meetingId: "meeting-one", audience: "a".repeat(64),
   };
-  const posts = [], started = [], stopped = [], notices = [];
+  const posts = [], started = [], stopped = [], notices = [], reasons = [];
   const controls = { selected: true, busy: false, confirmed: true, stop: null };
   const session = createRoomSpeechSession({
     page, approve, selected: () => controls.selected,
@@ -29,9 +29,9 @@ function fixture(approve) {
       controls.stop = stop;
       return () => { controls.stop = null; };
     },
-    notify: status => notices.push(status),
+    notify: (status, why) => { notices.push(status); reasons.push(why); },
   });
-  return { page, room, session, posts, started, stopped, controls, notices };
+  return { page, room, session, posts, started, stopped, controls, notices, reasons };
 }
 
 test("only sends the first final to the confirmed audience and does not retry busy speech", async () => {
@@ -350,4 +350,76 @@ test("navigation during approval cannot resume listening with a late grant", asy
   assert.equal(await f.session.listen(), false);
   assert.equal(f.controls.stop, null);
   assert.equal(f.posts.length, 0);
+});
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test("a call with no approved Mac sends no grant, holds no request open and asks again while the microphone is open", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const f = fixture(async () => true);
+  let reads = 0, open = 0, live = true;
+  f.controls.onRead = async () => {
+    reads++;
+    open++;
+    await Promise.resolve();
+    open--;
+    return live ? Response.json(f.room) : new Response(null, { status: 401 });
+  };
+  assert.ok(await f.session.begin("room", "task", undefined, "meeting-one"));
+  assert.ok(await f.session.listen());
+  assert.equal(open, 0);
+  const before = reads;
+  t.mock.timers.tick(LIVE_CHECK_MS);
+  await settle();
+  assert.equal(reads, before + 1);
+  await f.started[0].transcript({ text: "hello", partial: false });
+  assert.equal("grant" in JSON.parse(f.posts[0].init.body), false);
+  const idle = reads;
+  t.mock.timers.tick(LIVE_CHECK_MS);
+  await settle();
+  assert.equal(reads, idle, "nothing is asked while the microphone is closed");
+  assert.ok(await f.session.listen());
+  live = false;
+  t.mock.timers.tick(LIVE_CHECK_MS);
+  await settle();
+  assert.equal(f.notices.at(-1), "ended");
+  assert.equal(f.stopped.at(-1), f.started[1]);
+  assert.equal(await f.session.listen(), false);
+});
+
+test("a check the server never answers closes the microphone at the next one", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const f = fixture(async () => true);
+  assert.ok(await f.session.begin("room", "task", undefined, "meeting-one"));
+  assert.ok(await f.session.listen());
+  f.controls.onRead = signal => new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted"))));
+  t.mock.timers.tick(LIVE_CHECK_MS);
+  assert.deepEqual(f.notices, []);
+  t.mock.timers.tick(LIVE_CHECK_MS);
+  assert.deepEqual(f.notices, ["ended"]);
+  assert.equal(f.stopped[0], f.started[0]);
+});
+
+test("says why a call ended: the person, a refused approval, or the microphone", async () => {
+  const start = f => f.session.begin("room", "task", undefined, "meeting-one");
+  for (const refuse of [async () => null, async () => { throw new Error("cancelled"); }]) {
+    const f = fixture(refuse);
+    assert.equal(await start(f), false);
+    assert.deepEqual(f.reasons, ["approval"]);
+  }
+  const cancelled = fixture();
+  cancelled.controls.confirmed = false;
+  assert.equal(await start(cancelled), false);
+  assert.deepEqual(cancelled.reasons, ["person"]);
+  const stopped = fixture();
+  assert.ok(await start(stopped));
+  stopped.controls.stop();
+  assert.deepEqual(stopped.reasons, ["person"]);
+  for (const [error, why] of [["speech-unavailable", "speech-unavailable"], ["No such device: Ana's headset", "microphone"]]) {
+    const f = fixture();
+    assert.ok(await start(f));
+    assert.ok(await f.session.listen());
+    await f.started[0].transcript({ error });
+    assert.deepEqual(f.reasons, [why]);
+  }
 });

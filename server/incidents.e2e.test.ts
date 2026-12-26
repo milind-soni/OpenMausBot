@@ -7,10 +7,15 @@ import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { sharedLaunch } from "./testing/shared-server.ts";
 import { openSse } from "./testing/sse.ts";
 
-async function launch(boat?: string, enterprise?: { dir: string; licenseKey: string }, env: NodeJS.ProcessEnv = {}) {
-  const fixture = await launchVerificationServer({ ...process.env, ...env }, undefined, undefined, undefined, enterprise, undefined, [], boat);
+const shared = sharedLaunch(() => launchVerificationServer());
+
+async function launch(boat?: string, enterprise?: { dir: string; licenseKey: string }, env?: NodeJS.ProcessEnv) {
+  const fixture = boat || enterprise || env
+    ? await launchVerificationServer({ ...process.env, ...env }, undefined, undefined, undefined, enterprise, undefined, [], boat)
+    : await shared();
   const { url, dataDir } = fixture.info;
   const api = async (method: string, path: string, body?: unknown, token?: string, expectedStatus = 200) => {
     const response = await fetch(url + path, {
@@ -434,7 +439,7 @@ it("adds no push for answering reports that waited, about failures the person al
 }, 150_000);
 
 it("keeps a report that waited quiet through the work it hands on, when the person already heard of the failure", async () => {
-  const { api, control, file, dump, messages, useCli, incidentsThread, pushes, close } = await launch();
+  const { api, control, file, dump, messages, useCli, incidentsThread, pushes, close } = await launch(undefined, undefined, {});
   try {
     // One thread at a time per bot: a Chief busy anywhere makes a report wait.
     await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 1 } });

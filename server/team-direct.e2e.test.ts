@@ -4,7 +4,7 @@ import { launchCloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 it("keeps a direct exchange between the two people across retries, reads and member removal", async () => {
-  const fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-direct-" + randomUUID(), team: { id: "team-direct", name: "Acme" } });
+  const fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-direct-" + randomUUID(), team: { id: "team-direct", name: "Acme", alone: true } });
   try {
     const team = fx.team!;
     const a = "alex@acme.test", b = "ben@acme.test";
@@ -25,7 +25,8 @@ it("keeps a direct exchange between the two people across retries, reads and mem
     const rows = (await see(ben, a)).body.messages;
     expect(rows).toMatchObject([{ mine: false, text: message.text }]);
     expect((await see(alice, b)).body.messages).toMatchObject([{ mine: true, text: message.text }]);
-    expect((await list(ben)).body.chats).toMatchObject([{ email: a, unread: true }]);
+    expect((await list(ben)).body.chats).toMatchObject([{ email: a, unread: true, last: { text: message.text, mine: false } }]);
+    expect((await list(alice)).body.chats).toMatchObject([{ email: b, last: { text: message.text, mine: true } }]);
     expect((await list(owner)).body.chats).toEqual([]);
     for (const peer of [a, b]) expect((await see(owner, peer)).body.messages).toEqual([]);
     for (const token of [alice, ben, owner]) {

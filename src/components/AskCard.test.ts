@@ -2,6 +2,7 @@ import { createElement, type KeyboardEvent } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { inStore } from "@/testing/in-store";
 import { askPrimary, AskCard, AskChoices, AskDetail, AskHeader, AskReply, AskSettledLine, ASK_SECONDARY_BUTTON, ASK_QUIET_ANSWER, moveChoiceFocus, settledAnswer } from "./AskCard";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -100,7 +101,7 @@ describe("the card's buttons", () => {
 
 describe("AskReply", () => {
   it("is a field with a send button in the asking bot's colour, which waits for words", () => {
-    const html = renderToStaticMarkup(createElement(AskReply, { label: "Answer", placeholder: "Write your answer", color: "teal", value: "", onChange: () => {}, onSend: () => {} }));
+    const html = renderToStaticMarkup(inStore(createElement(AskReply, { label: "Answer", placeholder: "Write your answer", color: "teal", value: "", onChange: () => {}, onSend: () => {} })));
     expect(html).toContain('placeholder="Write your answer"');
     expect(html).toMatch(/<button type="submit" disabled=""[^>]*class="[^"]*bot-button/);
   });
