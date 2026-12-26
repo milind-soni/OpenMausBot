@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "This Mac can’t change this shortcut over the current connection.",
   "native.update.restartDeferred": "Restart paused. Wait for chats to finish before restarting the app to try again.",
   "routines.eventSchedule": "On event",
   "botPanel.jobs.title": "Unfinished jobs",

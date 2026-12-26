@@ -21,7 +21,7 @@ export function TalkShortcutRow({ remoteMac = false }: { remoteMac?: boolean }) 
   }, [bridge]);
   if (bridge && state === undefined) return null;
   if (!bridge || !state?.available) {
-    return remoteMac ? <SettingRow title={t("settings.recovery.unavailable", { name: t("settings.talk.title") })}>{null}</SettingRow> : null;
+    return remoteMac ? <SettingRow title={t("settings.talk.title")} subtitle={t("settings.remoteShortcut.unavailable")}>{null}</SettingRow> : null;
   }
   const label = state.keys.find((key) => key.id === state.key)?.label ?? "";
   const change = (next: { enabled?: boolean; key?: TalkKeyId }) => {

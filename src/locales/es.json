@@ -1,4 +1,5 @@
 {
+  "settings.remoteShortcut.unavailable": "Este Mac no puede cambiar este atajo con la conexión actual.",
   "native.update.restartDeferred": "Reinicio en pausa. Espera a que terminen los chats antes de reiniciar la aplicación para volver a intentarlo.",
   "room.topics": "Temas",
   "room.thread.resize": "Cambiar el tamaño del hilo",

@@ -126,7 +126,8 @@ it.each(["missing", "unavailable", "rejected"])("keeps the remote Mac row read-o
   if (condition === "unavailable") current = { ...current, available: false };
   if (condition === "rejected") bridge.state.mockRejectedValueOnce(new Error("offline"));
   await act(async () => { root.render(createElement(TalkShortcutRow, { remoteMac: true })); });
-  expect(host.textContent).toContain("Talk to MausBot from any app (unavailable)");
+  expect(host.textContent).toContain("Talk to MausBot from any app");
+  expect(host.textContent).toContain("This Mac can’t change this shortcut over the current connection.");
   expect(host.querySelector("button, select")).toBeNull();
   expect(bridge.set).not.toHaveBeenCalled();
 });

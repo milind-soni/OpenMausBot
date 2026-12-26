@@ -17,7 +17,7 @@ export function PointAndAskRow({ remoteMac = false }: { remoteMac?: boolean }) {
   }, [bridge]);
   if (bridge && state === undefined) return null;
   if (!bridge || !state?.available) {
-    return remoteMac ? <SettingRow title={t("settings.recovery.unavailable", { name: t("settings.point.title") })}>{null}</SettingRow> : null;
+    return remoteMac ? <SettingRow title={t("settings.point.title")} subtitle={t("settings.remoteShortcut.unavailable")}>{null}</SettingRow> : null;
   }
   if (!listed) return null;
   const change = () => {
