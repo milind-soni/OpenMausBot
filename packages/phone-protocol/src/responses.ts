@@ -40,12 +40,14 @@ export interface CompanionEndpointsSnapshot {
    * or unmasking stays at the computer. Absent or 1: only the Vault's secrets and logins.
    * `pause`: it pauses and wakes a bot, a department or every bot (`GET`/`POST /api/paused`) and stops the work bots are doing now
    * (`POST /api/turns/stop`) for a paired phone.
+   * `roomMeetings`: it opens a room's voice meeting to a paired phone: start, keep open, hearing, end and who has work waiting
+   * (`/api/groups/:id/meetings`, never the blockers' answers).
    * `configPaths`, `keyKinds`, `botFields`: exactly what this computer takes from a paired phone. `configPaths`: the settings of
    * `PUT /api/config`, as `section.field` (`privacy.usageData`), or the bare name of a top-level setting (`computerName`). `keyKinds`: the API keys the same route saves, by the config path
    * that holds each (`openai.key`); a key is never read back. `botFields`: the fields of `PATCH /api/bots/:id`. Absent from older
    * versions: a phone then offers only what the markers above open. */
   capabilities?: {
-    botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: number; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1; botAccess?: 1; botLifecycle?: 1; planUsage?: 1; vault?: number; pause?: 1;
+    botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: number; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1; botAccess?: 1; botLifecycle?: 1; planUsage?: 1; vault?: number; pause?: 1; roomMeetings?: 1;
     /** 1: a phone may reorder a bot's queued messages (`PATCH /api/bots/:id/queue/reorder`). */
     composer?: 1;
     configPaths?: readonly string[]; keyKinds?: readonly string[]; botFields?: readonly string[];

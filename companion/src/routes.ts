@@ -371,6 +371,13 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/groups\/[\w-]+\/tasks\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/groups\/[\w-]+\/tasks\/[\w-]+$/ },
   { method: "GET", path: /^\/api\/groups\/[\w-]+\/threads\/summary$/ },
+  // A room meeting (routes/room-meeting.ts): start one, keep it open, say the person is speaking, end it and read who
+  // has work waiting. The harness takes beat, hearing, end and open items only from whoever started it, with the client id it
+  // started with, and refuses a second meeting while one is open in the room. Answering its blockers stays
+  // with the computer.
+  { method: "POST", path: /^\/api\/groups\/[\w-]+\/meetings$/ },
+  { method: "POST", path: /^\/api\/groups\/[\w-]+\/meetings\/[\w-]+\/(?:beat|hearing|end)$/ },
+  { method: "GET", path: /^\/api\/groups\/[\w-]+\/meetings\/[\w-]+\/open-items$/ },
 
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/messages$/ },
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/goals$/ },
