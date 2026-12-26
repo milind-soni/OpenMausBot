@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BUILT_IN_BROWSER_SYSTEM_PROMPT, browserEngineStatus, clearBrowserSessionState, closeBrowserSession, runningBrowserSessionNames } from "../browser-engine.ts";
 import { CHROME_BROWSER_SYSTEM_PROMPT } from "../browser/prompt.ts";
@@ -19,7 +19,8 @@ import { TurnResources, type TurnOwner } from "../turn-resources.ts";
 import { BrowserRuntime } from "../browser-runtime.ts";
 import { LentChromeDoors, type ChromeLender } from "../browser/lent-chrome.ts";
 import { audienceBrowserSuffix } from "../browser/audience.ts";
-import { chromeLauncher } from "../browser/chrome/launcher.ts";
+import { ChromeLauncher, chromeLauncher } from "../browser/chrome/launcher.ts";
+import { ChromeEngine } from "../browser/engines.ts";
 import type { CdpSession, Params } from "../browser/cdp/connection.ts";
 import { FileChoosers } from "../browser/cdp/files.ts";
 import { uploadableFiles } from "../browser-upload.ts";
@@ -605,7 +606,82 @@ describe("how long an unused browser stays open", () => {
   });
 });
 
+describe("the bots' browser host with Brave", () => {
+  let installed: boolean | null = true;
+  const spies: Array<{ mockRestore(): void }> = [];
+  beforeEach(() => {
+    installed = true;
+    spies.push(vi.spyOn(ChromeLauncher.prototype, "braveInstalled").mockImplementation(() => installed));
+  });
+  afterEach(() => { for (const spy of spies.splice(0)) spy.mockRestore(); });
+  const choose = ({ cfg, host }: ReturnType<typeof setup>, browser: "auto" | "brave") => {
+    cfg.browserEngine = { ...cfg.browserEngine, browser };
+    host.browserEngineSwitched();
+  };
+
+  it("offers Brave where it is installed, and says when a chosen Brave is not", () => {
+    const fx = setup("chrome");
+    const brave = () => fx.host.engineSummary({ kind: "engine", version: "0.37.0", myChrome: true }).brave;
+    expect(brave()).toEqual({ chosen: false, installed: true });
+    choose(fx, "brave");
+    expect(brave()).toEqual({ chosen: true, installed: true });
+    installed = false;
+    expect(brave()).toEqual({ chosen: true, installed: false });
+    choose(fx, "auto");
+    expect(brave()).toBeUndefined();
+    installed = null;
+    choose(fx, "brave");
+    expect(brave(), "OMB_CHROME_PATH decides").toBeUndefined();
+  });
+
+  it("gives each bot and shared profile its own Brave profile, and Chrome's back after a switch", async () => {
+    const fx = setup("chrome");
+    const keys = async () => [(await fx.host.browserIntegration("scout", undefined, turn))?.spec.args, (await fx.host.browserIntegration("scout", "work"))?.spec.args];
+    expect(await keys()).toEqual([["bot:scout"], ["shared:p-work"]]);
+    choose(fx, "brave");
+    expect(await keys()).toEqual([["bot:scout@brave"], ["shared:p-work@brave"]]);
+    installed = false;
+    expect((await keys())[0], "Brave was uninstalled").toEqual(["bot:scout"]);
+    installed = true;
+    choose(fx, "auto");
+    expect(await keys()).toEqual([["bot:scout"], ["shared:p-work"]]);
+  });
+
+  it("follows a session to the browser chosen last", async () => {
+    const backend = new FakeBackend();
+    const open = vi.spyOn(LocalBackend.prototype, "open").mockImplementation((request) => backend.open(request));
+    try {
+      const resources = new TurnResources();
+      const fx = setup("chrome", { turnResources: resources });
+      const visit = async (url: string) => {
+        const browser = (await fx.host.browserIntegration("scout", undefined, turn))!;
+        await fx.host.browserRuntime.agentRpc(browser.session, browser.spec, "tools/call", { name: "agent_browser_open", arguments: { url } }, () => { resources.claim(`browser:${browser.session}`, turn); });
+        return fx.host.browserPageUrl({ id: "scout" });
+      };
+      expect(await visit("https://chrome.example/")).toBe("https://chrome.example/");
+      choose(fx, "brave");
+      expect(await visit("https://brave.example/")).toBe("https://brave.example/");
+      choose(fx, "auto");
+      expect(await visit("https://again.example/")).toBe("https://again.example/");
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it("erases a deleted bot's profile of both browsers", async () => {
+    const { host } = setup("chrome");
+    const erase = vi.spyOn(ChromeEngine.prototype, "erase").mockResolvedValue(true);
+    spies.push(erase);
+    await host.eraseDeletedBrowser({ type: "openmausbot:browser-bot-deleted", requestId: "00000000-0000-4000-8000-000000000000", botId: "gone" });
+    expect(erase.mock.calls.map(([request]) => request.id)).toEqual(expect.arrayContaining(["gone", "gone@brave"]));
+  });
+});
+
 describe("the bots' browser host by default", () => {
+  // The machine running the test may have Brave, which the status would then offer.
+  let brave: { mockRestore(): void };
+  beforeEach(() => { brave = vi.spyOn(ChromeLauncher.prototype, "braveInstalled").mockReturnValue(false); });
+  afterEach(() => brave.mockRestore());
   it("keeps agent-browser's prompt and status, and exposes idleTimeoutMinutes only when set", () => {
     const { cfg, host } = setup(undefined);
     expect(host.browserSystemPrompt(undefined)).toBe(BUILT_IN_BROWSER_SYSTEM_PROMPT);

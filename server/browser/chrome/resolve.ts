@@ -7,9 +7,10 @@ import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, resolve, win32 } from "node:path";
 
+import type { BotBrowser } from "../config.ts";
 import { chromeForTestingExecutable, chromeForTestingPin, type ChromeForTestingPin } from "./install.ts";
 
-export type ChromeSource = "installed" | "downloaded" | "named" | "agent-browser";
+export type ChromeSource = "installed" | "brave" | "downloaded" | "named" | "agent-browser";
 
 export interface FoundChrome { path: string; source: ChromeSource }
 
@@ -43,6 +44,9 @@ export interface ChromeEngine {
 }
 
 const MAC_CHROME_BINARY = "Contents/MacOS/Google Chrome";
+const MAC_BRAVE_BINARY = "Contents/MacOS/Brave Browser";
+/** Brave's own .deb and .rpm, then Arch's brave-bin. */
+const LINUX_BRAVE = ["/opt/brave.com/brave/brave", "/opt/brave-bin/brave"];
 const MAC_POLICIES = "/Library/Managed Preferences";
 const WINDOWS_POLICIES = [
   "HKLM\\SOFTWARE\\Policies\\Google\\Chrome",
@@ -106,6 +110,30 @@ export function installedMicrosoftEdge(host: ChromeHost): string | null {
   return candidates.find((candidate) => host.exists(candidate)) ?? null;
 }
 
+/** The browser itself, never Linux's launcher script: an update replaces only the binary, and the script adds the
+ * person's own flags. */
+export function installedBrave(host: ChromeHost): string | null {
+  const { join } = paths(host.platform);
+  const candidates: string[] = [];
+  if (host.platform === "darwin") {
+    const registered = host.appForBundleId("com.brave.Browser");
+    if (registered) candidates.push(join(registered, MAC_BRAVE_BINARY));
+    candidates.push(join("/Applications/Brave Browser.app", MAC_BRAVE_BINARY), join(host.home, "Applications/Brave Browser.app", MAC_BRAVE_BINARY));
+  } else if (host.platform === "win32") {
+    for (const root of [host.env.ProgramFiles, host.env["ProgramFiles(x86)"], host.env.LOCALAPPDATA]) {
+      if (root) candidates.push(join(root, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"));
+    }
+  } else if (host.platform === "linux") {
+    candidates.push(...LINUX_BRAVE);
+  }
+  return candidates.find((candidate) => host.exists(candidate)) ?? null;
+}
+
+/** An operator's environment that decides the browser over any setting. */
+export function browserNamedByOperator(env: NodeJS.ProcessEnv): boolean {
+  return env.OMB_BROWSER_LEGACY_SHELL?.trim() === "1" || Boolean(env.OMB_CHROME_PATH?.trim());
+}
+
 /** Machine and user policies: a managed machine skips Google Chrome in favor of Chrome for Testing or Edge. */
 export function chromePolicyManaged(host: ChromeHost): boolean {
   const { basename, join } = paths(host.platform);
@@ -156,9 +184,11 @@ export function engineFindsLinuxBrowser(host: ChromeHost): boolean {
 }
 
 /** `downloading`: a Chrome for Testing download is under way, so a browser agent-browser finds later does not replace it. */
-export function resolveChromePlan(host: ChromeHost, engine: ChromeEngine | null, options: { downloading?: boolean } = {}): ChromePlan {
+export function resolveChromePlan(host: ChromeHost, engine: ChromeEngine | null, options: { downloading?: boolean; browser?: BotBrowser } = {}): ChromePlan {
   const { env, platform } = host;
   if (env.OMB_BROWSER_LEGACY_SHELL?.trim() === "1") return { kind: "legacy", reason: "OMB_BROWSER_LEGACY_SHELL=1" };
+  const brave = options.browser === "brave" && !browserNamedByOperator(env) ? installedBrave(host) : null;
+  if (brave) return { kind: "chrome", chrome: { path: brave, source: "brave" }, fallback: null };
   const named = env.OMB_CHROME_PATH?.trim() || env.AGENT_BROWSER_EXECUTABLE_PATH?.trim();
   if (named) {
     if (isHeadlessShell(named)) return { kind: "legacy", reason: "the named browser is a headless shell" };

@@ -40,7 +40,7 @@ import type { BrowserSitesRef } from "../routes/browser-sites.ts";
 import { chromeLauncher } from "../browser/chrome/launcher.ts";
 import { LAUNCHER_SECCOMP_FD, browserLanguage } from "../browser/chrome/wrapper.ts";
 import type { HostKind } from "../browser/chrome/flags.ts";
-import { browserEngineKind, browserPaneWanted, cloudDisplayWanted, type BrowserEngineKind } from "../browser/config.ts";
+import { botBrowser, browserEngineKind, browserPaneWanted, cloudDisplayWanted, type BotBrowser, type BrowserEngineKind } from "../browser/config.ts";
 import { parseSocks5Proxy } from "../browser/egress/policy.ts";
 import { ChromeEngine, chromeTarget, LiveRouter, profileKey, RuntimeRouter } from "../browser/engines.ts";
 import { agentBrowserLoginFrames } from "../browser/login-frames.ts";
@@ -107,6 +107,8 @@ export function sandboxInUse(runtime: Pick<BrowserRuntime, "working">, session: 
 /** However short of room the server is, a bot's browser stays this long after its last use: a turn's next browser call is
  * seldom further apart. */
 const BROWSER_IDLE_FLOOR_MS = 60_000;
+
+const BRAVE_PROFILE = "@brave";
 
 export function createBrowserHost(deps: BrowserHostDeps) {
   const { cfg, turnResources, activeInternalGenerationByThread, mintInternalCapability, DESKTOP_MANAGED, CLOUD_HOME, PORT } = deps;
@@ -180,10 +182,19 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     egressNotice: (key) => browserEgress.takeNotice(key),
     idleMs,
     language: deps.language,
-    cloudDisplay: () => cloudDisplayWanted(cfg, host),
+    // The private display's lock-down policy covers Chrome's and Chromium's policy folders, not Brave's.
+    cloudDisplay: () => cloudDisplayWanted(cfg, host) && startedBrowser() === "auto",
     held: (session) => !turnResources.free(`browser:${session}`),
     log: (line) => console.warn(line),
   });
+  function followBotBrowser(): void {
+    for (const launcher of [chromeLauncher, chromeEngine.launcher]) launcher.useBrowser(botBrowser(cfg));
+  }
+  followBotBrowser();
+  /** What bots' browsers really run: Brave only while it is installed. */
+  function startedBrowser(): BotBrowser {
+    return chromeLauncher.startsBrave() ? "brave" : "auto";
+  }
   const lendRefusal = deps.lendRefusal ?? ((): LendRefusal => "unproven");
   const mayLend = (turn: TurnOwner) => lendRefusal(turn) === null;
   const lentChrome = deps.lentChrome;
@@ -585,7 +596,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     return agentBrowserIntegration({
       binaryPath, session, encryptionKey: browserEngineEncryptionKey(), persistent: profile !== "guest", egressPort,
       env: { ...process.env, PATH: augmentedPath(), ...(locale ? { OMB_BROWSER_LANG: locale } : {}) },
-      launcher: chromeLauncher.env(),
+      launcher: chromeLauncher.env(), browser: startedBrowser(),
       ...(cloudUrl ? { attach: { cdpUrl: cloudUrl } } : usesMyChrome(profile) ? { attach: attachCdpUrl ? { cdpUrl: attachCdpUrl } : {} } : {}),
     });
   }
@@ -598,11 +609,16 @@ export function createBrowserHost(deps: BrowserHostDeps) {
   function onChrome(profile: string | undefined): boolean {
     return browserEngineKind(cfg) === "chrome" && !usesMyChrome(browserProfileIdOf(profile)) && !usesMausBot(profile);
   }
+  /** Brave keeps a profile of its own, as Chrome's cannot be opened by an older Chromium afterwards. The desktop's pane is
+   * neither browser. */
+  function engineProfileKey(key: string): string {
+    return startedBrowser() === "brave" && !browserPaneWanted(cfg) ? key + BRAVE_PROFILE : key;
+  }
   function chromeSpec(botId: string, profile: string | undefined, audience: Audience): { session: string; spec: ReturnType<ChromeEngine["spec"]> } {
     const suffix = noted(audience);
     const session = sessionFor(botId, profile, suffix);
     const target = profile && profile !== "guest" ? browserProfilePartitionTarget(cfg, profile) : null;
-    return { session, spec: chromeEngine.spec(session, profileKey(botId + suffix, session, { guest: profile === "guest", partitionId: target ? target.partitionId + suffix : null })) };
+    return { session, spec: chromeEngine.spec(session, engineProfileKey(profileKey(botId + suffix, session, { guest: profile === "guest", partitionId: target ? target.partitionId + suffix : null }))) };
   }
   /** The profile a bot's panel shows as desktop panes, or null when its browser is not one. */
   paneLink?.resolveWith((botId, threadId) => {
@@ -741,8 +757,9 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     await chromeEngine.service.close(session);
     return true;
   }
-  /** After browserEngine.engine changed: viewers reconnect and each bot's next call starts its browser on the engine now chosen. */
+  /** After browserEngine.engine or .browser changed: viewers reconnect and each bot's next call starts its browser on the engine now chosen. */
   function browserEngineSwitched(): void {
+    followBotBrowser();
     browserLive.closeAll();
     for (const [session, spec] of usedBrowserSessions) {
       if (attachesToChrome(spec.env)) continue;
@@ -846,10 +863,12 @@ export function createBrowserHost(deps: BrowserHostDeps) {
   };
   deps.engineMemory?.useBrowsers(engineBrowsers);
   /** A deleted bot's or profile's browser on the new engine, whatever the flag says now. */
-  function eraseChromeBrowser(request: { type: string; botId?: string; partitionId?: string }): Promise<boolean> {
-    if (request.type === "openmausbot:browser-bot-deleted" && request.botId) return chromeEngine.erase({ kind: "bot", id: request.botId, partitionId: "" });
-    if (request.partitionId) return chromeEngine.erase({ kind: "profile", id: request.partitionId, partitionId: request.partitionId });
-    return Promise.resolve(true);
+  async function eraseChromeBrowser(request: { type: string; botId?: string; partitionId?: string }): Promise<boolean> {
+    const kind = request.type === "openmausbot:browser-bot-deleted" && request.botId ? "bot" as const : "profile" as const;
+    const id = kind === "bot" ? request.botId : request.partitionId;
+    if (!id) return true;
+    const erased = await Promise.all([id, id + BRAVE_PROFILE].map((each) => chromeEngine.erase({ kind, id: each, partitionId: each })));
+    return erased.every(Boolean);
   }
   /**
    * The agent-browser whose saved sessions a deletion erases: the one OpenMausBot installed, or on a Cloud home the
@@ -916,7 +935,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
   function uploadPaths(files: ReadonlyArray<{ file: string; name: string | null }>, session: string, spec: Spec): Promise<string[]> {
     if (cloudBrowser?.attached(session)) return sandboxUploadPaths(files, session);
     const chrome = chromeTarget(session, spec);
-    const folder = boxed && !chrome ? join(browserProfileDirectory(session), "omb-uploads") : join(DATA_DIR, "browser-uploads");
+    const folder = boxed && !chrome ? join(browserProfileDirectory(session, DATA_DIR, startedBrowser()), "omb-uploads") : join(DATA_DIR, "browser-uploads");
     return namedUploadPaths(files, folder, Date.now(), { everyFile: boxed || Boolean(chrome) });
   }
   /** The saved sign-ins of a bot's or a shared profile's browser, for one audience. */
@@ -942,19 +961,22 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     return { binaryPath: engine.binaryPath, session, env: browserSessionSpec(engine.binaryPath, session, profile, await browserEgress.open(session)).env, encryptionKey: browserEngineEncryptionKey() };
   }
   /** What Settings shows of the engine that runs bots' browsers here; My Chrome stays on agent-browser. */
-  function engineSummary<T extends { kind: "engine" | "unavailable"; myChrome: boolean }>(agentBrowser: T): (T | (ReturnType<ChromeEngine["summary"]> & { myChrome: boolean })) & { engine: BrowserEngineKind; mausbot?: { connected: boolean }; pane?: true; cookieImport?: true; noChrome?: true; serverSites?: boolean; proxyConfigured?: boolean; proxySaved?: boolean; idleTimeoutMinutes?: number } {
+  function engineSummary<T extends { kind: "engine" | "unavailable"; myChrome: boolean }>(agentBrowser: T): (T | (ReturnType<ChromeEngine["summary"]> & { myChrome: boolean })) & { engine: BrowserEngineKind; mausbot?: { connected: boolean }; pane?: true; cookieImport?: true; noChrome?: true; serverSites?: boolean; proxyConfigured?: boolean; proxySaved?: boolean; idleTimeoutMinutes?: number; brave?: { chosen: boolean; installed: boolean } } {
     const serverSites = sitesSwitch ? { serverSites: cfg.browserEngine?.egress?.localNetwork === true } : {};
     const engine = browserEngineKind(cfg);
     const proxyValue = cfg.browserEngine?.egress?.proxy;
     const proxySaved = typeof proxyValue === "string" && proxyValue.trim().length > 0;
     const proxyConfigured = builtInBrowserEnabled(cfg) && !hostedServer && parseSocks5Proxy(proxyValue) !== null;
     const idleTimeoutMinutes = cfg.browserEngine?.idleTimeoutMinutes;
+    const braveInstalled = chromeLauncher.braveInstalled();
+    const braveChosen = botBrowser(cfg) === "brave";
     return {
       ...(engine === "chrome" ? { ...chromeEngine.summary(), myChrome: agentBrowser.myChrome, ...lentChromeSummary(), engine } : { ...agentBrowser, engine }),
       ...(deps.mausbot?.available() ? { mausbot: { connected: deps.mausbot.connected() } } : {}),
       ...(paneLink?.available && browserPaneWanted(cfg) ? { pane: true as const } : {}),
       ...(paneLink?.available && engine === "chrome" ? { cookieImport: true as const } : {}),
       ...(engine !== "chrome" && agentBrowser.kind === "engine" && chromeLauncher.runsShellForWantOfChrome() ? { noChrome: true as const } : {}),
+      ...(braveInstalled !== null && (braveInstalled || braveChosen) ? { brave: { chosen: braveChosen, installed: braveInstalled } } : {}),
       ...serverSites,
       ...(proxyConfigured ? { proxyConfigured: true } : {}),
       ...(proxySaved ? { proxySaved: true } : {}),

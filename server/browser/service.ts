@@ -167,6 +167,8 @@ const PERSON_COOKIE_SETTLE_MS = 5_000;
 export class BrowserService {
   readonly #options: Required<Pick<BrowserServiceOptions, "callBudgetMs" | "laneWaitMs" | "takeoverMs" | "capacityWaitMs">> & BrowserServiceOptions;
   readonly #profiles = new Map<string, ProfileState>();
+  /** The profile each session drives now: it moves to another when a different browser is chosen. */
+  readonly #sessionKeys = new Map<string, string>();
   readonly #lanes = new BrowserLanes();
   readonly #holds = new SecretHolds((session, clear) => {
     const profile = this.#bySession(session);
@@ -182,6 +184,7 @@ export class BrowserService {
   }
 
   profile(target: BrowserTarget): ProfileState {
+    this.#sessionKeys.set(target.session, target.key);
     let profile = this.#profiles.get(target.key);
     if (!profile) {
       profile = new ProfileState(target, this.#options.dataDir, (state) => new ViewerHub(this.#hubHost(state)), this.#options.takeoverMs);
@@ -191,8 +194,7 @@ export class BrowserService {
   }
 
   #bySession(session: string): ProfileState | undefined {
-    for (const profile of this.#profiles.values()) if (profile.session === session) return profile;
-    return undefined;
+    return this.#profiles.get(this.#sessionKeys.get(session) ?? "");
   }
 
   profiles(): ProfileState[] {

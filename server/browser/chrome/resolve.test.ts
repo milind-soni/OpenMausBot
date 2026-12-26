@@ -4,7 +4,7 @@ const spawnSync = vi.hoisted(() => vi.fn((file: string) => ({ status: 0, stdout:
 vi.mock("node:child_process", async (original) => ({ ...await original<typeof import("node:child_process")>(), spawnSync }));
 
 import { CHROME_FOR_TESTING_VERSION, chromeForTestingExecutable, chromeForTestingPin } from "./install.ts";
-import { chromeHost, chromePolicyManaged, installedGoogleChrome, installedMicrosoftEdge, isHeadlessShell, registryData, resolveChromePlan, type ChromeHost } from "./resolve.ts";
+import { chromeHost, chromePolicyManaged, installedBrave, installedGoogleChrome, installedMicrosoftEdge, isHeadlessShell, registryData, resolveChromePlan, type ChromeHost } from "./resolve.ts";
 
 const MAC_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
@@ -184,5 +184,34 @@ describe("which Chrome the bots' browser runs", () => {
     }
     expect(spawnSync).toHaveBeenCalledTimes(2);
     expect(spawnSync.mock.calls.map((call) => call[0])).toEqual(["reg", "reg"]);
+  });
+});
+
+describe("Brave, chosen in Settings", () => {
+  const brave = { browser: "brave" } as const;
+
+  it.each([
+    ["darwin", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", {}],
+    ["linux", "/opt/brave.com/brave/brave", {}],
+    ["linux", "/opt/brave-bin/brave", {}],
+    ["win32", "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", { ProgramFiles: "C:\\Program Files" }],
+  ] as const)("runs the one installed on %s at %s, over Google Chrome", (platform, path, env) => {
+    const machine = host(platform, [path, MAC_CHROME, "/opt/google/chrome/chrome"], { env });
+    expect(resolveChromePlan(machine, managed, brave)).toEqual({ kind: "chrome", chrome: { path, source: "brave" }, fallback: null });
+    expect(resolveChromePlan(machine, managed)).not.toMatchObject({ chrome: { source: "brave" } });
+  });
+
+  it("keeps the automatic browser while Brave is not installed", () => {
+    const machine = host("darwin", [MAC_CHROME]);
+    expect(installedBrave(machine)).toBeNull();
+    expect(resolveChromePlan(machine, managed, brave)).toEqual(resolveChromePlan(machine, managed));
+  });
+
+  it("goes over the Docker image's own Chrome, and never over an operator's OMB_CHROME_PATH or legacy shell", () => {
+    const files = ["/opt/brave.com/brave/brave", "/image/chrome", "/x/chrome"];
+    const plan = (env: NodeJS.ProcessEnv) => resolveChromePlan(host("linux", files, { env }), managed, brave);
+    expect(plan({ AGENT_BROWSER_EXECUTABLE_PATH: "/image/chrome" })).toMatchObject({ chrome: { source: "brave" } });
+    expect(plan({ OMB_CHROME_PATH: "/x/chrome" })).toMatchObject({ chrome: { path: "/x/chrome", source: "named" } });
+    expect(plan({ OMB_BROWSER_LEGACY_SHELL: "1" })).toMatchObject({ kind: "legacy" });
   });
 });

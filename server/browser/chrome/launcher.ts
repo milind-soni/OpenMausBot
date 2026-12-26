@@ -9,11 +9,12 @@ import { browserEngineStatus } from "../../browser-engine.ts";
 import { attachesToChrome, ownsBrowserViewport, type BrowserLaunch } from "../../browser-runtime.ts";
 import { DATA_DIR } from "../../config.ts";
 import { augmentedPath } from "../../env-path.ts";
+import type { BotBrowser } from "../config.ts";
 import { calibrateIdentity, chromeFingerprint, loadOrCalibrateIdentity, type CalibratedIdentity } from "./calibrate.ts";
 import { needsNoSandbox, type ChromeIdentity } from "./identity.ts";
 import { installChromeForTesting, type ChromeForTestingPin, type DownloadProgress } from "./install.ts";
 import { compareVersions, versionOf } from "./profile.ts";
-import { chromeHost, installedGoogleChrome, installedMicrosoftEdge, resolveChromePlan, type ChromeEngine, type ChromeHost, type ChromePlan, type FoundChrome } from "./resolve.ts";
+import { browserNamedByOperator, chromeHost, installedBrave, installedGoogleChrome, installedMicrosoftEdge, resolveChromePlan, type ChromeEngine, type ChromeHost, type ChromePlan, type FoundChrome } from "./resolve.ts";
 import { IdentitySidecars } from "./sidecar.ts";
 import { browserLanguage, browserTimeZone, buildWindowsLauncher, checkWindowsLauncher, languageList, launcherFiles, launcherPath, primaryScreen, windowsLauncherFlagsPath, windowsLauncherPath, writeLauncher, type LauncherBox, type LauncherSettings, type Screen } from "./wrapper.ts";
 import { BROWSER_CGROUP_ENV, browserCgroupDir } from "../memory-cgroup.ts";
@@ -30,6 +31,7 @@ type LaunchSpec = { command: string; env?: Record<string, string | undefined> };
 
 const SOURCES: Record<FoundChrome["source"], string> = {
   installed: "installed",
+  brave: "chosen in Settings",
   downloaded: "downloaded",
   named: "named by OMB_CHROME_PATH or AGENT_BROWSER_EXECUTABLE_PATH",
   "agent-browser": "installed by agent-browser",
@@ -88,6 +90,7 @@ export class ChromeLauncher implements BrowserLaunch {
   private readonly sidecars: IdentitySidecars;
   private language: (() => string | undefined) | undefined;
   private box: (() => LauncherBox | null) | null = null;
+  private browser: BotBrowser = "auto";
 
   constructor(options: ChromeLauncherOptions) {
     const env = options.env ?? process.env;
@@ -125,10 +128,29 @@ export class ChromeLauncher implements BrowserLaunch {
     return box ? { box } : {};
   }
 
+  /** The browser started from now on; the caller closes those already running. */
+  useBrowser(browser: BotBrowser): void {
+    if (browser === this.browser) return;
+    this.browser = browser;
+    const reset = () => { this.state = { kind: "idle" }; };
+    reset();
+    // Both preparations write the one launcher file, so the new one waits for the one under way.
+    if (this.preparing) this.preparing = this.preparing.then(() => { reset(); this.preparing = null; return this.prepare(); });
+  }
+
+  /** Whether Brave can be chosen here; null where the environment decides the browser. */
+  braveInstalled(): boolean | null {
+    return browserNamedByOperator(this.options.env) ? null : installedBrave(this.host) !== null;
+  }
+
+  startsBrave(): boolean {
+    return this.browser === "brave" && this.braveInstalled() === true;
+  }
+
   plan(): ChromePlan {
     // Once a download has started, a browser agent-browser's PATH shows later must not switch a session's launcher.
     const downloading = this.state.kind === "preparing" || this.state.kind === "downloading";
-    return resolveChromePlan(this.host, this.options.engine ? this.options.engine() : this.managedEngine(), { downloading });
+    return resolveChromePlan(this.host, this.options.engine ? this.options.engine() : this.managedEngine(), { downloading, browser: this.browser });
   }
 
   /** agent-browser runs its own headless shell, which many sites refuse, only because no Google Chrome is installed here. */
@@ -266,7 +288,7 @@ export class ChromeLauncher implements BrowserLaunch {
   }
 
   private fresh(state: Ready): boolean {
-    if (this.launcherMissing(state)) return false;
+    if (this.launcherMissing(state) || this.startsBrave() !== (state.chrome.source === "brave")) return false;
     try { return chromeFingerprint(state.chrome.path) === state.fingerprint; } catch { return false; }
   }
 
@@ -418,6 +440,7 @@ export class ChromeLauncher implements BrowserLaunch {
 }
 
 function product(chrome: FoundChrome, identity?: ChromeIdentity): string {
+  if (chrome.source === "brave") return "Brave";
   if (identity?.userAgentMetadata.brands.some(({ brand }) => brand === "Google Chrome")) return "Google Chrome";
   if (identity?.userAgentMetadata.brands.some(({ brand }) => brand === "Microsoft Edge")) return "Microsoft Edge";
   if (chrome.source === "installed") return /msedge\.exe$/iu.test(chrome.path) ? "Microsoft Edge" : "Google Chrome";

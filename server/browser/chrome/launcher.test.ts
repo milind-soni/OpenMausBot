@@ -624,3 +624,48 @@ describe("the Chrome launcher", () => {
     expect(lines).toContainEqual(expect.stringContaining("trying Microsoft Edge"));
   });
 });
+
+describe("switching between Chrome and Brave", () => {
+  function withBrave() {
+    const machine = mac();
+    const brave = posix.join(machine.root, "Applications/Brave Browser.app/Contents/MacOS/Brave Browser");
+    const installBrave = () => {
+      mkdirSync(dirname(brave), { recursive: true });
+      writeFileSync(brave, "#!/bin/sh\n", { mode: 0o755 });
+    };
+    return { machine, brave, installBrave };
+  }
+
+  it("starts the browser chosen last, also while the other is still being prepared", async () => {
+    const { machine, brave, installBrave } = withBrave();
+    installBrave();
+    let chromeRead!: (value: ChromeIdentity) => void;
+    const calibrate = vi.fn((path: string) => path === brave ? Promise.resolve(identity("159", "Brave")) : new Promise<ChromeIdentity>((resolve) => { chromeRead = resolve; }));
+    const chrome = launcher(machine, { calibrate });
+    const first = chrome.prepare();
+    chrome.useBrowser("brave");
+    chromeRead(identity("155"));
+    await first;
+    await chrome.prepare();
+    expect(chrome.describe()).toBe("Brave 159 (chosen in Settings)");
+    expect(readFileSync(chrome.path, "utf8")).toContain(brave);
+    chrome.useBrowser("auto");
+    const back = chrome.prepare();
+    chromeRead(identity("155"));
+    await back;
+    expect(chrome.describe()).toBe("Google Chrome 155 (installed)");
+  });
+
+  it("moves to Brave once it is installed, and back to Chrome once it is gone", async () => {
+    const { machine, brave, installBrave } = withBrave();
+    const chrome = launcher(machine, { calibrate: async (path) => path === brave ? identity("159", "Brave") : identity("155") });
+    chrome.useBrowser("brave");
+    expect([chrome.braveInstalled(), chrome.startsBrave()]).toEqual([false, false]);
+    expect((await chrome.binary()).path).toBe(machine.chrome);
+    installBrave();
+    expect(chrome.startsBrave()).toBe(true);
+    expect((await chrome.binary()).path).toBe(brave);
+    rmSync(brave);
+    expect((await chrome.binary()).path).toBe(machine.chrome);
+  });
+});
