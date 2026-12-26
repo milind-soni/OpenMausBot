@@ -227,6 +227,10 @@ describe("what the app may do", () => {
     ["POST", "/api/suggested-reply"],
     ["GET", "/api/suggested-reply"],
     ["GET", "/api/bot-presets"],
+    ["DELETE", "/api/bot-presets/preset_1"],
+    ["GET", "/api/bot-defaults"],
+    ["GET", "/api/me/away-emails"],
+    ["PUT", "/api/me/away-emails"],
     ["POST", "/api/bots/bot_123/context"],
     ["POST", "/api/bots/bot_123/tasks/th_1/forks"],
     ["POST", "/api/bots/bot_123/tasks/th_1/title"],
@@ -394,7 +398,6 @@ describe("what it may not", () => {
 
   it("keeps the rest of presets, folders, rooms, app triggers and usage on the computer", () => {
     for (const [method, path] of [
-      ["DELETE", "/api/bot-presets/preset_1"],
       ["POST", "/api/groups/room-1/tasks/th_1/forks"],
       ["GET", "/api/side-question"],
       ["PUT", "/api/bots/bot_123/tasks/th_1/title"],
@@ -1015,6 +1018,16 @@ describe("what it may not", () => {
       expect(allowed("DELETE", path), path).toBe(false);
     }
   });
+});
+
+it("opens Settings › Bots' presets, New bot defaults and away emails, and nothing beside them", () => {
+  for (const [method, path] of [
+    ["POST", "/api/bot-presets/preset_1"], ["DELETE", "/api/bot-presets"], ["DELETE", "/api/bot-presets/a/b"], ["DELETE", "/api/bot-presets/../config"],
+    ["PUT", "/api/bot-defaults"], ["PATCH", "/api/bot-defaults"], ["POST", "/api/bot-defaults/skills/preview"], ["POST", "/api/bot-defaults/skills"],
+    ["DELETE", "/api/me/away-emails"], ["POST", "/api/me/away-emails"], ["GET", "/api/me/away-emails/x"],
+  ] as Array<[string, string]>) {
+    expect(allowed(method, path), `${method} ${path}`).toBe(false);
+  }
 });
 
 describe("browser control", () => {

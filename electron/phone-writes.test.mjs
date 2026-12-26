@@ -14,11 +14,29 @@ describe("the lists a paired phone is sent", () => {
       "imageGen.primary": { provider: "openai", model: "gpt-image-2" }, "imageGen.fallback": null, "imageGen.provider": null, "imageGen.maxPerTurn": 3, "imageGen.complexity": "low",
       "videoGen.provider": "xai", "videoGen.model": "grok-imagine-video-1.5", "videoGen.maxPerTurn": 4, "videoGen.dailyUsd": 10,
       "hindsight.enabled": true,
+      "profile.name": "Omar", "profile.email": "omar@example.com",
+      everyBotRules: "Answer in British English.", "newBots.effort": "high",
+      newBotDefaults: { profile: { approvalMode: "ask", computer: "vm" } },
+      "rooms.turnTimeoutMinutes": 30, "mcp.callTimeoutMinutes": 10, "threads.maxConcurrentPerBot": 3,
+      "cacheKeepWarm.enabled": true, "cacheKeepWarm.windowMinutes": 120, teammateSkills: "ask",
     };
     const { configPaths } = phoneWriteLists(true);
-    expect(configPaths).toEqual(Object.keys(sample));
+    expect([...configPaths].sort()).toEqual(Object.keys(sample).sort());
     expect(phoneWriteLists(false).configPaths).toEqual(configPaths);
     for (const path of configPaths) expect(isPhoneSettingsPatch(nested(path, sample[path])), path).toBe(true);
+  });
+
+  it("never let New bot defaults start a bot on This computer, and keep a workspace setting in its own body", () => {
+    expect(isPhoneSettingsPatch({ newBotDefaults: { profile: { computer: "local" } } })).toBe(false);
+    expect(isPhoneSettingsPatch({ newBotDefaults: { profile: { computer: null }, skills: [] } })).toBe(true);
+    expect(isPhoneSettingsPatch({ newBotDefaults: "ask" })).toBe(false);
+    expect(isPhoneSettingsPatch({ teammateSkills: null })).toBe(true);
+    expect(isPhoneSettingsPatch({ teammateSkills: "always" })).toBe(false);
+    expect(isPhoneSettingsPatch({ everyBotRules: 5 })).toBe(false);
+    expect(isPhoneSettingsPatch({ everyBotRules: "x", rooms: { turnTimeoutMinutes: 5 } })).toBe(true);
+    expect(isPhoneSettingsPatch({ everyBotRules: "x", privacy: { usageData: true } })).toBe(false);
+    expect(isPhoneSettingsPatch({ cacheKeepWarm: { enabled: "yes" } })).toBe(false);
+    expect(isPhoneSettingsPatch({ threads: { eventLogMaxBytes: 1 } })).toBe(false);
   });
 
   it("name the keys the desktop's store saves, or the ones the harness takes when there is no desktop", () => {
