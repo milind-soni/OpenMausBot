@@ -125,6 +125,15 @@ function resultChars(result: unknown): number {
 export function isSettledBrowserFailure(error: unknown): boolean {
   return (error as { settled?: unknown } | null)?.settled === true;
 }
+
+/** agent-browser 0.37 reports a Windows daemon socket timeout inside a completed MCP reply. */
+function daemonSocketTimeout(result: unknown): boolean {
+  const reply = result as { isError?: boolean; structuredContent?: { response?: { success?: boolean; error?: unknown } } } | null;
+  const response = reply?.structuredContent?.response;
+  return reply?.isError === true && response?.success === false && typeof response.error === "string" &&
+    /^Failed to (?:read|send|connect): .*\(os error 10060\)$/u.test(response.error);
+}
+
 type Pending = { resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 
 /** Neither the child's stderr nor its environment is ever returned to the agent. */
@@ -203,6 +212,7 @@ class BrowserClient {
       this.pending.delete(message.id!);
       clearTimeout(pending.timer);
       if (message.error) pending.reject(new Error(message.error.message || "Browser request failed."));
+      else if (daemonSocketTimeout(message.result)) pending.reject(new TransportError("Browser daemon connection timed out."));
       else if (Object.hasOwn(message, "result")) pending.resolve(message.result);
       else pending.reject(new TransportError("Browser response has no result."));
       this.armIdle();
@@ -537,7 +547,7 @@ export class BrowserRuntime {
       const callTool = (name: string, toolArgs: unknown, timeoutMs: number) => remote ? remote.tool(name, (toolArgs && typeof toolArgs === "object" ? toolArgs : {}) as Record<string, unknown>, timeoutMs) : entry.client.rpc("tools/call", { name, arguments: toolArgs }, timeoutMs);
       try {
         const pageUrl = () => callTool("agent_browser_get_url", {}, Math.max(1, Math.min(followUpMs(), 5_000)))
-          .then((result) => firstText(result).trim(), (error: unknown) => { if (error instanceof TransportError) throw error; return ""; });
+          .then(pageAddress, (error: unknown) => { if (error instanceof TransportError) throw error; return ""; });
         if (toolName === "agent_browser_eval" && await this.holds.refuses(session, pageUrl)) return { isError: true, content: [{ type: "text", text: SECRET_ON_PAGE }] };
         // Launch and session parameters OMB owns never reach the engine from a call.
         const request = method === "tools/call" ? this.pageSizes.callArguments(session, stripHarnessOwnedArguments(params)) : params;
@@ -713,9 +723,11 @@ export class BrowserRuntime {
       await client?.ready;
       const result = remote ? await remote.tool("agent_browser_get_url", {}, this.options.recoveryCheckMs) : await client!.rpc("tools/call", { name: "agent_browser_get_url", arguments: {} }, this.options.recoveryCheckMs);
       if (gate.closing || !gate.uncertain || gate.lostCall === null) return null;
+      const url = pageAddress(result);
+      if (!url) return null;
       gate.uncertain = false;
       gate.lostCall = null;
-      return firstText(result).trim().slice(0, 500);
+      return url.slice(0, 500);
     } catch {
       return null;
     } finally {
@@ -986,10 +998,12 @@ function toolNameOf(params: unknown): string | undefined {
   return typeof name === "string" ? name : undefined;
 }
 
-function firstText(result: unknown): string {
-  const content = (result as { content?: unknown } | null)?.content;
+function pageAddress(result: unknown): string {
+  const page = result as { isError?: unknown; content?: unknown } | null;
+  if (page?.isError === true) return "";
+  const content = page?.content;
   const part = Array.isArray(content) ? content.find((item) => typeof (item as { text?: unknown } | null)?.text === "string") : undefined;
-  return part ? (part as { text: string }).text : "";
+  return part ? (part as { text: string }).text.trim() : "";
 }
 
 function withOmbTools(result: unknown): unknown {
