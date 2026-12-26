@@ -490,6 +490,13 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/app-triggers\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/app-triggers\/[\w-]+$/ },
   { method: "POST", path: /^\/api\/app-triggers\/[\w-]+\/test$/ },
+  // Guided GitHub and Slack trigger recipes: the recipe list, and making one (a paused webhook or app-event automation
+  // the server builds from the recipe; a webhook's address answers once, as making a webhook does).
+  { method: "GET", path: /^\/api\/trigger-recipes$/ },
+  { method: "POST", path: /^\/api\/trigger-recipes$/ },
+  // The owner's private automation folders: read them, and move one automation in or out (names only, no automation changes).
+  { method: "GET", path: /^\/api\/automation-folders$/ },
+  { method: "POST", path: /^\/api\/automation-folders$/ },
   // Tokens and estimated cost by bot, and the owner's spending caps. Traces, which hold conversation text, and the
   // CSV export stay on the computer.
   { method: "GET", path: /^\/api\/usage$/ },

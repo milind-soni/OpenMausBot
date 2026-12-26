@@ -31,6 +31,7 @@ export interface CompanionEndpointsSnapshot {
    * `automations`: a level. 1: it opens scheduled calls (`/api/calendar-calls`, without attachments) to a paired phone.
    * 2: also making an app-event automation (`POST /api/app-triggers`, `GET /api/app-triggers/events`).
    * 3: also webhooks: list, make, pause or edit, test, replace the address and delete, with the desktop editor's fields only.
+   * 4: also the guided GitHub and Slack trigger recipes (`/api/trigger-recipes`) and the owner's automation folders (`/api/automation-folders`).
    * `botAccess`: it opens a bot's tool budget, the connected apps' tools, copying one bot's app access to others with undo (`/api/bots/access/bulk-apply`, `bulk-undo`) and `PUT /api/bots/:id/reports-to`.
    * `botLifecycle`: it duplicates a bot for a paired phone (`POST /api/bots/:id/duplicate`) and takes `chiefOfStaff` from it.
    * `templates`: it lists the template libraries and adds a library template as new bots (`/api/team-library`, `/api/org-library`, `/api/share/import`, `/api/teams/import`), never publishing one.
