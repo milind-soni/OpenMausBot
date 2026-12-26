@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
@@ -15,7 +15,7 @@ import type { GroupRecord } from "../store.ts";
 const ROOM_READS_FILE = "room-reads.json";
 /** The lines of a long conversation read back in one go ahead of a list. */
 const READ_STEP = 50;
-const fileSchema = z.object({ version: z.literal(1), reads: z.record(z.string(), z.record(z.string(), z.string())) });
+const fileSchema = z.object({ version: z.literal(1), epoch: z.string().optional(), reads: z.record(z.string(), z.record(z.string(), z.string())) });
 
 /** The newest thing a person or a bot said on any of these branches. */
 export function newestSaid(branches: readonly Pick<BranchEnd, "said">[]): RoomSaid | null {
@@ -98,14 +98,30 @@ export function stillHeldUnread(branch: BranchEnd, held: string | undefined): bo
 export function createRoomReads(dataDir: string, alsoForget?: (person: string) => void) {
   const file = join(dataDir, ROOM_READS_FILE);
   let reads: Record<string, Record<string, string>> = {};
+  let epoch = "empty";
+  let unavailable = false;
   try {
-    const parsed = fileSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
-    if (parsed.success) reads = parsed.data.reads;
-    else console.warn(`room reads: ${file} is not a room reads file; starting fresh`);
+    const parsed = fileSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+    reads = parsed.reads;
+    // Older writers preserve the read buckets but drop the epoch, so their manual marks invalidate pending reads.
+    if (parsed.epoch) epoch = parsed.epoch;
+    else {
+      const { ino, mtimeNs } = statSync(file, { bigint: true });
+      epoch = `legacy:${ino}:${mtimeNs}`;
+    }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`room reads: ${file} is unreadable; starting fresh`);
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      unavailable = true;
+      console.warn(`room reads: ${file} is unreadable; writes disabled`);
+    }
   }
-  const write = (next: typeof reads) => writeFileAtomic(file, `${JSON.stringify({ version: 1, reads: next })}\n`, { mode: 0o600 });
+  const requireLoaded = () => {
+    if (unavailable) throw new Error("Room reads could not be loaded");
+  };
+  const write = (next: typeof reads) => {
+    requireLoaded();
+    writeFileAtomic(file, `${JSON.stringify({ version: 1, epoch, reads: next })}\n`, { mode: 0o600 });
+  };
   const save = () => {
     try {
       write(reads);
@@ -131,7 +147,8 @@ export function createRoomReads(dataDir: string, alsoForget?: (person: string) =
       save();
     },
     unreadRevision(groupId: string | undefined, person: string, threadId: string): string | undefined {
-      return reads[revisionKey(groupId, threadId)]?.[person];
+      requireLoaded();
+      return JSON.stringify([epoch, reads[revisionKey(groupId, threadId)]?.[person]]);
     },
     markUnread(groupId: string | undefined, person: string, threadId: string, from?: string, previous?: string): void {
       const revision = revisionKey(groupId, threadId);

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, renameSync, rmdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, renameSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -337,4 +337,27 @@ it.each(["room", "bot", "dm"])("distinguishes repeated manual unread on the same
   expect(first).toBeTruthy();
   mark();
   expect(revision()).not.toBe(first);
+});
+
+it.each(["{", '{"version":2,"reads":{}}'])("preserves an unreadable cursor file during archive replay: %s", (contents) => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-reads-"));
+  const file = join(dir, "room-reads.json");
+  writeFileSync(file, contents);
+  const reads = createRoomReads(dir);
+  expect(() => reads.markRead("g", "ada", "t", "m3")).toThrow();
+  expect(readFileSync(file, "utf8")).toBe(contents);
+});
+
+it("invalidates pending reads when an older writer updates a hold without advancing its revision", () => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-reads-"));
+  const file = join(dir, "room-reads.json");
+  const reads = createRoomReads(dir);
+  reads.markUnread("g", "ada", "t", "m1");
+  const revision = reads.unreadRevision("g", "ada", "t");
+  reads.read("g", "bob", "m2", "t");
+  expect(createRoomReads(dir).unreadRevision("g", "ada", "t")).toBe(revision);
+  const legacy = JSON.parse(readFileSync(file, "utf8"));
+  legacy.reads["g/held:t"].ada = "m3";
+  writeFileSync(file, JSON.stringify({ version: 1, reads: legacy.reads }));
+  expect(createRoomReads(dir).unreadRevision("g", "ada", "t")).not.toBe(revision);
 });

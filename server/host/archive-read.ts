@@ -38,11 +38,12 @@ export function createArchiveRead(deps: ArchiveReadDeps) {
     const room = store.groupByThread(threadId);
     const bot = room ? undefined : store.botByThread(threadId);
     if (!room && !bot) return;
+    const shared = deps.team && (Boolean(room) || deps.shared(threadId));
     return {
       threadId, newest: store.newestMessageId(threadId), cursor: readCursor(threadId).lastReadMessageId,
       target: room ? { kind: "room", id: room.id } : { kind: "bot", id: bot!.id },
       viewer: deps.team && person
-        ? { kind: "team", person, recipient, items, shared: Boolean(room) || deps.shared(threadId), revision: personRooms.reads?.unreadRevision(room?.id, person, threadId) }
+        ? { kind: "team", person, recipient, items, shared, revision: shared ? personRooms.reads?.unreadRevision(room?.id, person, threadId) : undefined }
         : { kind: "sole", person, items },
     };
   }
