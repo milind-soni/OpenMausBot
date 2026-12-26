@@ -247,15 +247,16 @@ export function createInternalThreadRoutes(deps: {
       return json(res, 403, { error: "source conversation does not belong to sender" });
     }
     const threadId = closeMatch[1]!;
-    function archive(write: (patch: { archivedAt: number; archiveReadId?: string }) => unknown, at: number, closeLine?: string) {
-      let read: ArchiveCommit | undefined;
-      if (closeLine !== undefined) {
-        try {
-          read = deps.prepareArchiveRead?.(threadId, closeLine);
-        } catch {
-          console.warn("Skipping automatic archive read: preparation failed");
-        }
+    function prepareRead(closeLine: string) {
+      if (!closeLine) return undefined;
+      try {
+        return deps.prepareArchiveRead?.(threadId, closeLine);
+      } catch {
+        console.warn("Skipping automatic archive read: preparation failed");
+        return undefined;
       }
+    }
+    function archive(write: (patch: { archivedAt: number; archiveReadId?: string }) => unknown, at: number, read?: ArchiveCommit) {
       if (write({ archivedAt: at, ...(read && { archiveReadId: read.archiveReadId }) })) read?.();
     }
     const closeBody = await deps.readBody() as { archive?: unknown } | null;
@@ -300,8 +301,9 @@ export function createInternalThreadRoutes(deps: {
         from: { botId: from.id, name: from.name, color: from.color },
         tool: { name: serverLine(conversationLanguage(threadId), "server.teammates.closedBy", { bot: from.name }), ok: true },
       });
+      const read = archiveNow ? prepareRead(closeLine.id) : undefined;
       closeRoomThreadNow(store, room.id, threadId, { kind: "bot", id: from.id, name: from.name });
-      if (archiveNow) archive(patch => store.patchGroupTask(room.id, threadId, patch), Date.now(), closeLine.id);
+      if (archiveNow) archive(patch => store.patchGroupTask(room.id, threadId, patch), Date.now(), read);
       return json(res, 200, { closed: true, room: true, closedNow: true, threadId, title: task.title, ...archived() });
     }
     const owner = [from, ...reachablePeers(store.bots, from)].find((bot) => store.taskByThread(bot.id, threadId));
@@ -334,7 +336,7 @@ export function createInternalThreadRoutes(deps: {
     });
     const closedAt = Date.now();
     store.setTaskClosedBy(owner.id, threadId, { botId: from.id, name: from.name, at: closedAt });
-    if (archiveNow) archive(patch => store.patchTask(owner.id, threadId, patch), closedAt, closeLine.id);
+    if (archiveNow) archive(patch => store.patchTask(owner.id, threadId, patch), closedAt, prepareRead(closeLine.id));
     return json(res, 200, { closed: true, threadId, title: task.title, botName: owner.name, ...archived() });
   };
 }

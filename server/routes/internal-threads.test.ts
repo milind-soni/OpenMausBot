@@ -718,7 +718,7 @@ describe("a room's threads for a bot (server/routes/internal-threads.ts)", () =>
   const room = { id: "room-1", name: "Ops room", dm: false, memberIds: [lead.id, ops.id] };
   const roomTask = (threadId: string, title: string, extra: Record<string, unknown> = {}) => ({ threadId, title, createdAt: 1, ...extra });
 
-  function setup(threads: Record<string, unknown>[], body: unknown = {}, opts: { memberIds?: string[]; feeds?: boolean; dm?: boolean; messages?: Record<string, Record<string, unknown>[]> } = {}) {
+  function setup(threads: Record<string, unknown>[], body: unknown = {}, opts: { prepareArchiveRead?: Parameters<typeof createInternalThreadRoutes>[0]["prepareArchiveRead"]; memberIds?: string[]; feeds?: boolean; dm?: boolean; messages?: Record<string, Record<string, unknown>[]> } = {}) {
     const byId = new Map(threads.map((one) => [String(one.threadId), one]));
     const patches: Array<[string, Record<string, unknown>]> = [];
     const unreadCleared: string[] = [];
@@ -737,8 +737,9 @@ describe("a room's threads for a bot (server/routes/internal-threads.ts)", () =>
         patchGroupTask: (_groupId: string, threadId: string, patch: Record<string, unknown>) => { patches.push([threadId, patch]); return Object.assign(byId.get(threadId)!, patch); },
         markGroupThreadUnread: (_groupId: string, threadId: string) => { unreadCleared.push(threadId); return null; },
         messagesFor: (threadId: string) => opts.messages?.[threadId] ?? [],
-        appendMessage: (threadId: string) => { appended.push(threadId); return {}; },
+        appendMessage: (threadId: string) => { appended.push(threadId); return { id: "close" }; },
       } as never,
+      prepareArchiveRead: opts.prepareArchiveRead,
       coordinator: {} as never,
       roomFeedsBot: () => opts.feeds ?? true,
       from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
@@ -782,6 +783,20 @@ describe("a room's threads for a bot (server/routes/internal-threads.ts)", () =>
       expect((await list("room-1")).status).toBe(404);
     }
     expect((await setup([]).list("room-9")).status).toBe(404);
+  });
+
+  it("excludes the new room close notice from automatic archive reads", async () => {
+    const target = roomTask("t-mine", "Deploy notice", { openedByBotId: lead.id });
+    const seen: string[] = [];
+    const { close } = setup([target], { archive: true }, {
+      prepareArchiveRead: () => {
+        const items = "closed" in target ? ["prior", "close notice"] : ["prior"];
+        return Object.assign(() => { seen.push(...items); }, { archiveReadId: "generation" });
+      },
+    });
+    expect((await close("t-mine")).status).toBe(200);
+    expect(target).toHaveProperty("closed");
+    expect(seen).toEqual(["prior"]);
   });
 
   it("preserves room unread on a plain close", async () => {
