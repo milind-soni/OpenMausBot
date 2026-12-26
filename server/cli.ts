@@ -42,7 +42,7 @@ import { normalizePhoneOrigin, runPhoneSetup } from "./cli-phone-setup.ts";
 import { desktopOwnedRefusal, formatSessions, pairingBlock, RELAY_NOT_WITH_TUNNEL, relayPairingBlock, showRelayPairing } from "./cli-pairing.ts";
 import { cliCommand, cliPrefix, commandFor } from "./cli-invocation.ts"; import { defaultDataDir, type DataHomes } from "./data-dir.ts";
 import { endsWithConnection, inMargin, nextText, openDashboard, phoneLaterText, phoneText, runningText, sayStarted, starting, stopFirstText, stoppedText } from "./cli-running.ts";
-import { terminalOn, type Terminal } from "./terminal/terminal.ts";
+import { personsTerminal } from "./headless/bot-shell.ts"; import type { Terminal } from "./terminal/terminal.ts";
 import { checkReach, envPublicUrl, lanProblem, localLinkBase, noRouteLines, publicUrlProblem, reachLines, waitForReach, type Route } from "./cli-reach.ts";
 import { lanUrl } from "./lan-address.ts";
 import { isLoopbackHost } from "../electron/server-address.mjs";
@@ -785,7 +785,7 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal); if (options.guided || process.platform !== "win32") process.on("SIGHUP", onHangUp); process.on("exit", onGone);
 
-  const terminal = options.guided ? terminalOn(process.stdout) : undefined;
+  const terminal = options.guided ? personsTerminal(process.stdout) : undefined;
   const settle = options.guided ? starting(terminal, log) : () => undefined;
   try {
     const readyTimeoutMs = serveReadyTimeoutMs(env);
@@ -898,7 +898,7 @@ export async function runOnboardingCommand(
   startServer: (options: CliOptions) => Promise<number> = serveUntilStopped,
   flow: { prompts?: SetupIo; phoneSetup?: typeof runPhoneSetup; running?: typeof isWorkspaceRunning; open?: typeof openDashboard } = {},
 ): Promise<number> {
-  const interactive = process.stdin.isTTY === true && process.stdout.isTTY === true, terminal = terminalOn(process.stdout);
+  const interactive = process.stdin.isTTY === true && process.stdout.isTTY === true, terminal = personsTerminal(process.stdout);
   if (options.command === "setup" && !interactive) {
     io.error(`Setup needs an interactive terminal. Run ${cliCommand("setup")} in a terminal, or start unattended with ${cliCommand("serve")}.`);
     return 1;
@@ -906,7 +906,7 @@ export async function runOnboardingCommand(
   process.env.OMB_DATA_DIR = options.dataDir;
   if (await (flow.running ?? isWorkspaceRunning)(options)) {
     if (options.command === "setup") {
-      io.error(stopFirstText(commandFor(options)("setup"), `http://127.0.0.1:${options.port}`, terminalOn(process.stderr)));
+      io.error(stopFirstText(commandFor(options)("setup"), `http://127.0.0.1:${options.port}`, personsTerminal(process.stderr)));
       return 1;
     }
     if (options.local || options.tunnel || options.tailscale || options.publicUrl) {
