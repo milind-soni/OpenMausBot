@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { visibilityFromAccess, type BotAccess } from "../../shared/bot-access.ts";
 import { audienceMember, type Audience } from "../audience.ts";
-import { memberBot, routineForViewer, type Viewer, type VisibilityBot, type VisibilityGroup } from "../bot-visibility.ts";
+import { memberBot, routineForViewer, type Viewer, type StreamSeen, type VisibilityBot, type VisibilityGroup, type VisibleSet } from "../bot-visibility.ts";
 import { configureDepartmentAccess } from "../department-access.ts";
 import { personKey } from "../person-key.ts";
 import type { Routine, RoutineRun } from "../routines.ts";
@@ -13,6 +13,9 @@ import { createVisibilityHost } from "./visibility-host.ts";
 const mail = (name: string) => `${name}@acme.test`;
 const key = (name: string) => personKey({ id: "", email: mail(name) });
 const only = (...names: string[]) => ({ people: names.map(mail) });
+
+const seenBy = (visible: VisibleSet, bots: readonly VisibilityBot[], groups: readonly VisibilityGroup[]): StreamSeen =>
+  ({ bots: new Set(bots.map((bot) => bot.id).filter((id) => visible.bot(id))), groups: new Set(groups.map((group) => group.id).filter((id) => visible.group(id))) });
 
 function team() {
   const bots = [
@@ -35,18 +38,19 @@ function team() {
   });
   const streams = new Set<MemberStream>();
   const open = (viewer: Viewer): MemberStream => {
-    const visible = host.visibleTo(viewer);
-    const stream = { viewer, seen: { bots: new Set(bots.map((bot) => bot.id).filter((id) => visible.bot(id))), groups: new Set(groups.map((group) => group.id).filter((id) => visible.group(id))) } };
+    const stream = { viewer, seen: seenBy(host.visibleTo(viewer), bots, groups) };
     streams.add(stream);
     return stream;
   };
   const audienceChanged = vi.fn<(keep?: ReadonlySet<MemberStream>) => void>();
   const visibleTo = vi.fn(host.visibleTo);
   const sharingChange = createSharingChange({ streams, store: () => store as never, visibleTo, forgetVisibility: host.forgetVisibility, audienceChanged });
-  /** Who stays connected through a write to Pay. */
+  /** Who stays connected through a write to Pay whose frames reached every window before its streams are settled. */
   const kept = (write: () => void): MemberStream[] => {
     const settle = sharingChange("pay");
     write();
+    host.forgetVisibility();
+    for (const stream of streams) stream.seen = seenBy(host.visibleTo(stream.viewer), bots, groups);
     settle();
     expect(audienceChanged).toHaveBeenCalledOnce();
     const keep = audienceChanged.mock.calls[0]![0];
@@ -120,7 +124,6 @@ describe("which members' streams a bot's sharing change ends", () => {
     expect(t.kept(() => t.share({ ada: "chat" }))).toEqual([dan, again]);
     again.seen.bots.add("pay");
     expect(t.kept(() => t.share({ ada: "chat", bob: "view" })), "one was shown the bot").toEqual([]);
-    again.seen.bots.delete("pay");
     expect(t.kept(() => { t.share({ ada: "chat" }); t.member("dan"); }), "one was not there before").toEqual([]);
   });
 
@@ -217,10 +220,7 @@ describe("what a kept stream rests on", () => {
           visible.sections(sections),
         ]);
       };
-      const streams = [...names.map((name): Viewer => ({ kind: "member", email: mail(name) })), { kind: "member" } as const].map((viewer): MemberStream => {
-        const visible = host.visibleTo(viewer);
-        return { viewer, seen: { bots: new Set(botIds.filter((id) => visible.bot(id))), groups: new Set(groups.map((group) => group.id).filter((id) => visible.group(id))) } };
-      });
+      const streams = [...names.map((name): Viewer => ({ kind: "member", email: mail(name) })), { kind: "member" } as const].map((viewer): MemberStream => ({ viewer, seen: seenBy(host.visibleTo(viewer), bots, groups) }));
       let keep: ReadonlySet<MemberStream> | undefined;
       const sharingChange = createSharingChange({ streams, store: () => store as never, visibleTo: host.visibleTo, forgetVisibility: host.forgetVisibility, audienceChanged: (given) => { keep = given; } });
 
@@ -230,6 +230,7 @@ describe("what a kept stream rests on", () => {
       Object.assign(changed, sharing());
       host.forgetVisibility();
       for (const group of groups) if (group.memberIds.includes(changed.id)) host.settleRoomFloor(group);
+      for (const stream of streams) stream.seen = seenBy(host.visibleTo(stream.viewer), bots, groups);
       settle();
       const same = streams.filter((stream, index) => everythingFor(stream.viewer) === before[index]);
       expect(streams.filter((stream) => keep?.has(stream)).map((stream) => stream.viewer.email), `team ${seed}`).toEqual(same.map((stream) => stream.viewer.email));
