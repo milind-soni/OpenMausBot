@@ -1,6 +1,8 @@
+import { isPinnedSignIn } from "@/lib/pinned-sign-in";
+import { roomActivityVisible } from "@/lib/room-activity";
 import { cn } from "@/lib/cn";
 import { failedTurnCause } from "@/lib/failed-turn";
-import { isStatusActivity } from "@/lib/activity-runs";
+import { foldable, isStatusActivity } from "@/lib/activity-runs";
 import { isPlanStep } from "@/lib/task-plan";
 import { automationNote } from "@/lib/automation-note";
 import { peerLine, peerRequest } from "@/lib/peer-message";
@@ -81,6 +83,20 @@ export function quietRow(message: Message, showToolCalls: boolean): boolean {
   if (isPlanStep(message) || message.dataResult || message.comm || message.threadRef || message.relay || message.handoffRefused || message.checkBack || isStatusActivity(message)) return false;
   return !(message.tool && failedTurnCause(message.tool.name) !== null);
 }
+
+const tailAnchor = (showTools: boolean, room = false) => (message: Message) => {
+  if (message.kind === "subagent" || quietRow(message, showTools)) return false;
+  if (message.kind === "signin") return !!message.signIn && (!room || !!message.from?.botId) && !isPinnedSignIn(message);
+  if (room && message.kind === "activity" && !roomActivityVisible(message, showTools)) return false;
+  if (message.kind === "text" && message.role !== "user" && !message.attachments?.length &&
+      !message.template && !message.publishedPage && (room || !message.media) && isPureLeakedSystemHarnessMessage(message.text)) return false;
+  return !foldable(message) || isPlanStep(message);
+};
+
+export const transcriptTailAnchor = {
+  withTools: tailAnchor(true), withoutTools: tailAnchor(false),
+  roomWithTools: tailAnchor(true, true), roomWithoutTools: tailAnchor(false, true),
+};
 
 export interface TranscriptSlot {
   /** The bubble group this row joins, or null for a row that is no bubble (a card, a chip, a separator line). */

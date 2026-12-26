@@ -25,7 +25,7 @@ import { TurnPresence } from "./TurnPresence";
 import { showToolCallsEnabled } from "@/lib/feature-flags";
 import { CompactionChip, DigestChip } from "./DigestChip";
 import { roomActivityVisible } from "@/lib/room-activity";
-import { settledSkillCard } from "./chat-bubble";
+import { settledSkillCard, transcriptTailAnchor } from "./chat-bubble";
 import { StatusActivityRow } from "@/components/StatusActivityRow";
 import { botTextShowsSpeaker, laterTextOwns, runShowsSpeaker } from "@/lib/room-speaker"; import { roomAddressees } from "@/lib/room-addressees";
 import { defaultResponderName, groupResponseHint, jevRoomRoutingOn } from "@/lib/group-routing";
@@ -463,7 +463,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
   } = useTranscriptViewport({
     ownerId: group.id,
     threadId: group.threadId,
-    messages: group.messages,
+    messages: group.messages, tailAnchor: showToolCallsEnabled(state.config) ? transcriptTailAnchor.roomWithTools : transcriptTailAnchor.roomWithoutTools,
     pinOn: [group.busyBotId, group.working, composerDock.pad],
     hasMore: group.hasMore, rests: staysInView,
   });
