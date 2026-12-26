@@ -1,4 +1,6 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { constants, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -36,6 +38,22 @@ describe("projectMcpServers", () => {
   it("forwards each server's plain-object entry and drops anything else", async () => {
     const cwd = folder({ mcpServers: { notes: { command: "notes-mcp" }, remote: { url: "https://mcp.example" }, bad: "no", list: [1], gone: null } });
     expect(await projectMcpServers(cwd)).toEqual({ notes: { command: "notes-mcp" }, remote: { url: "https://mcp.example" } });
+  });
+
+  it.skipIf(process.platform === "win32")("reads the file through a link, and passes over a FIFO in its place without waiting on it", async () => {
+    const linked = join(root, "linked"), piped = join(root, "piped"), pipe = join(piped, ".mcp.json");
+    mkdirSync(linked);
+    symlinkSync(join(folder({ mcpServers: { notes: { command: "notes-mcp" } } }), ".mcp.json"), join(linked, ".mcp.json"));
+    expect(await projectMcpServers(linked)).toEqual({ notes: { command: "notes-mcp" } });
+    mkdirSync(piped);
+    execFileSync("mkfifo", [pipe]);
+    const reading = projectMcpServers(piped).then(() => "passed over");
+    try {
+      expect(await Promise.race([reading, new Promise((done) => setTimeout(done, 3_000, "waiting"))])).toBe("passed over");
+    } finally {
+      await (await open(pipe, constants.O_RDWR | constants.O_NONBLOCK)).close(); // lets a read that waits go
+      await reading;
+    }
   });
 
   it("takes nothing from a missing file, a file that is not a JSON object, or no `mcpServers` object", async () => {

@@ -38,12 +38,12 @@ async function readBotSettings(file: string, cwd: string): Promise<unknown> {
   }
 }
 
-/** A regular settings file's JSON, never through a link, or null. */
-async function readJson(path: string): Promise<unknown> {
+/** A regular file's JSON, through a link only with `links`, or null. */
+export async function readJson(path: string, { links = false } = {}): Promise<unknown> {
   let handle: FileHandle | undefined;
   try {
-    // O_NONBLOCK: a planted FIFO must not hang the open.
-    handle = await open(path, constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK));
+    // O_NONBLOCK: a planted FIFO must not hang the open, and with it one of the few threads every file read waits for.
+    handle = await open(path, constants.O_RDONLY | (process.platform === "win32" ? 0 : (links ? 0 : constants.O_NOFOLLOW) | constants.O_NONBLOCK));
     const stat = await handle.stat();
     return stat.isFile() && stat.size <= MAX_BYTES ? JSON.parse(await handle.readFile("utf8")) : null;
   } catch {
