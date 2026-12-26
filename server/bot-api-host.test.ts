@@ -22,7 +22,8 @@ vi.mock("./attachments.ts", async (original) => {
 
 import { BotApiManager } from "./bot-api.ts";
 import { ATTACHMENTS_DIR, deleteAttachment, saveImageUpload } from "./attachments.ts";
-import { BOT_API_DEFAULT_WAIT_MS, createBotApiHost, platformAdminReachable, type BotApiHostDeps, type BotApiTurnOptions } from "./bot-api-host.ts";
+import { createPlatformClient } from "../packages/mausbot-sdk/src/index.ts";
+import { BOT_API_DEFAULT_WAIT_MS, createBotApiHost, type BotApiHostDeps, type BotApiTurnOptions } from "./bot-api-host.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { Message } from "./store.ts";
 import { assertWithinBudget, resetSpendCacheForTests } from "./spend.ts";
@@ -98,7 +99,7 @@ const replies = (text: string): Script => (fake, _botId, _prompt, opts) => {
   }, 30);
 };
 
-async function harness(script: Script, options: { rootStatus?: (id: string) => string | undefined; awaitingTeammates?: (thread: string) => boolean; waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; owner?: { available(): boolean } } = {}) {
+async function harness(script: Script, options: { rootStatus?: (id: string) => string | undefined; awaitingTeammates?: (thread: string) => boolean; waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; owner?: { available(): boolean }; settling?: () => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-bot-api-host-"));
   dirs.push(dir);
   const fake = fakeStore();
@@ -121,8 +122,10 @@ async function harness(script: Script, options: { rootStatus?: (id: string) => s
       script(fake, botId, prompt, opts);
     },
     threadBusy: (botId, threadId) => fake.bots.get(botId)?.tasks.find((task) => task.threadId === threadId)?.busy === true,
-    canStart: () => !options.full,
+    canStart: () => !options.full, places: () => 3,
     canConfine: () => !options.noConfine,
+    settling: options.settling,
+    platformHome: dir,
     discard: (botId, threadId) => { const bot = fake.bots.get(botId)!; bot.tasks = bot.tasks.filter((task) => task.threadId !== threadId); },
     ...(options.included ? { included: options.included } : {}),
     hooksBaseUrl: () => "https://bots.example.test",
@@ -149,9 +152,9 @@ async function harness(script: Script, options: { rootStatus?: (id: string) => s
   /** The app's own route, called as index.ts's table would. */
   const app = async (method: string, path: string, body?: unknown, admin = true) => {
     let answered: { status: number; body: Record<string, any> } | undefined;
-    const res = { headersSent: false, writableEnded: false } as never;
+    const res = { headersSent: false, writableEnded: false, setHeader() {} } as never;
     const out = await host.routes({
-      req: {} as never, res, url: new URL(`http://x${path}`), path, method, auth: auth(admin),
+      req: { headers: { host: "127.0.0.1" }, socket: { remoteAddress: "127.0.0.1" } } as never, res, url: new URL(`http://x${path}`), path, method, auth: auth(admin),
       json: ((_res: unknown, status: number, value: Record<string, any>) => { answered = { status, body: value }; }) as never,
       readBody: (async () => body) as never,
     });
@@ -566,7 +569,7 @@ describe("the Bot API door on the webhook receiver", () => {
     const host = createBotApiHost({
       store: fake.store, manager: new BotApiManager({ file: join(dir, "bot-api.json") }), waitMs: 5_000,
       startTurn: async (_botId, _prompt, opts) => { held = release.count; setTimeout(() => { expect(release.count).toBe(1); opts.onSettled({ ok: true, text: "" }); }, 60); },
-      threadBusy: () => false, canStart: () => true, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
+      threadBusy: () => false, canStart: () => true, places: () => 3, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
       claimRequest: () => { if (refuse) throw Object.assign(new Error("This Cloud moved"), { status: 409 }); return () => { release.count += 1; }; },
     });
     const key = host.manager.enable("b1").key;
@@ -593,7 +596,7 @@ describe("the Bot API door on the webhook receiver", () => {
     const host = createBotApiHost({
       store: fake.store, manager: new BotApiManager({ file: join(dir, "bot-api.json") }), waitMs: 5_000,
       startTurn: async () => assertWithinBudget({ budgets: { monthlyUsd: 1 } }, dir, new Date(), () => true),
-      threadBusy: () => false, canStart: () => true, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
+      threadBusy: () => false, canStart: () => true, places: () => 3, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
     });
     const key = host.manager.enable("b1").key;
     const server = createServer((req, res) => { void createWebhookIngressHandler({} as WebhookManager, undefined, host.door)(req, res); });
@@ -690,7 +693,7 @@ describe("the Bot API door on the webhook receiver", () => {
     const removed: string[] = [];
     let thrown: Error = Object.assign(new Error("/home/me/.secrets/token.json: EACCES"), { status: 500 });
     const host = createBotApiHost({
-      store: fake.store, manager, waitMs: 5_000, threadBusy: () => false, canStart: () => true, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
+      store: fake.store, manager, waitMs: 5_000, threadBusy: () => false, canStart: () => true, places: () => 3, canConfine: () => true, hooksBaseUrl: () => "https://x", manageRefusal: () => null,
       startTurn: async () => { throw thrown; }, discard: (_botId, threadId) => { removed.push(threadId); },
     });
     const key = manager.enable("b1").key;
@@ -1028,7 +1031,7 @@ describe("Retry in the app on a line a caller sent", () => {
     const sent = h.fake.messages.get(threadId)!.find((line) => line.role === "user")!;
     const leaf = h.fake.store.activeLeaf(threadId);
     const refused = Object.assign(new Error("over the cap"), { status: 429 });
-    const refusing = createBotApiHost({ store: h.fake.store, manager: h.manager, startTurn: async () => { throw refused; }, threadBusy: () => false, canStart: () => true, canConfine: () => true,
+    const refusing = createBotApiHost({ store: h.fake.store, manager: h.manager, startTurn: async () => { throw refused; }, threadBusy: () => false, canStart: () => true, places: () => 3, canConfine: () => true,
       hooksBaseUrl: () => "https://bots.example.test", manageRefusal: () => null });
     await expect(refusing.retry("b1", threadId, sent)).rejects.toBe(refused);
     expect(h.fake.store.activeLeaf(threadId)).toBe(leaf);
@@ -1037,19 +1040,31 @@ describe("Retry in the app on a line a caller sent", () => {
   });
 });
 
-describe("the embedded platform's admin route", () => {
-  type Probe = Parameters<typeof platformAdminReachable>[0];
-  const request = (headers: Record<string, string>, socket: { remoteAddress?: string } = { remoteAddress: "127.0.0.1" }) => ({ headers, socket }) as unknown as Probe;
-
-  it("answers this machine directly and refuses a proxied, socket or network request unless it arrives on the named admin origin", () => {
-    expect(platformAdminReachable(request({ host: "127.0.0.1:8787" }), undefined)).toBe(true);
-    const edge = request({ host: "maus.example.test", "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" });
-    expect(platformAdminReachable(edge, undefined)).toBe(false);
-    expect(platformAdminReachable(edge, "https://admin.example.test")).toBe(false);
-    expect(platformAdminReachable(edge, "https://maus.example.test")).toBe(true);
-    expect(platformAdminReachable(edge, "not an origin")).toBe(false);
-    expect(platformAdminReachable(request({ host: "127.0.0.1:8787" }, { remoteAddress: "192.0.2.4" }), undefined)).toBe(false);
-    expect(platformAdminReachable(request({ host: "localhost" }, {}), undefined)).toBe(false);
+describe("a platform message while the bot's AI is being changed", () => {
+  it("waits, then starts on the new AI, or ends when that one can't take it", async () => {
+    let changing = false;
+    const options = { noConfine: false, settling: () => changing };
+    const h = await harness(replies("hello"), options);
+    await h.app("POST", "/api/bots/b1/bot-api", { enabled: true });
+    const { key } = (await h.app("POST", "/api/bots/b1/bot-api/platform", { action: "enable" })).body;
+    const client = createPlatformClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token: key });
+    const send = (message: string) => client.send({ subject: "ann", resource: "order", message }, { idempotencyKey: message });
+    const looks = () => new Promise((resolve) => setTimeout(resolve, 700));
+    changing = options.noConfine = true;
+    const kept = await send("kept");
+    expect(kept.status).toBe("starting");
+    await looks();
+    expect(h.turns).toEqual([]);
+    changing = options.noConfine = false;
+    await expect.poll(async () => (await client.get(kept.id)).status, { timeout: 5_000 }).toBe("completed");
+    changing = options.noConfine = true;
+    const dropped = await send("dropped");
+    changing = false;
+    await looks();
+    options.noConfine = false;
+    expect(await client.get(dropped.id)).toMatchObject({ status: "cancelled" });
+    expect(h.turns).toHaveLength(1);
+    h.host.close();
   });
 });
 

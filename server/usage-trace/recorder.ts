@@ -77,12 +77,10 @@ interface Turn {
   flushed: boolean;
 }
 
-type Expectation = { node: string; resumed?: boolean } | { parent: TraceParent };
+type Expectation = { node: string; resumed?: boolean } | { parent: TraceParent } | { tenant: string };
 
 /** A turn not seen to finish by then is closed as stopped: its engine went away without saying so. */
 const STALE_MS = 30 * 60_000;
-/** An expected start that never came (a refused dispatch, a held room member) must not adopt a later turn. */
-const EXPECT_TTL_MS = 60_000;
 
 /** Claude reports each model call; Codex a thread's running total; the OpenAI-style chat engines a turn's running total. */
 const PER_CALL = new Set(["claude"]);
@@ -126,11 +124,11 @@ function difference(now: TraceTokens, before: TraceTokens): TraceTokens | null {
 
 export type TraceRecorder = ReturnType<typeof createTraceRecorder>;
 
-export function createTraceRecorder(options: { dataDir: string; now?: () => number }) {
+export function createTraceRecorder(options: { dataDir: string; now?: () => number; began?: (turn: Pick<LiveTurnView, "threadId" | "turnId" | "parent"> & { tenant?: string }) => void }) {
   const now = options.now ?? Date.now;
   const live = new Map<string, Turn>();
   const ended = new Map<string, { turn: Turn; timer: ReturnType<typeof setTimeout> }>();
-  const expected = new Map<string, { expectation: Expectation; at: number }>();
+  const expected = new Map<string, Expectation>();
   const nodeParents = new Map<string, TraceParent>();
   const nodeTurns = new Map<string, TraceParent>();
   const threadTotals = new Map<string, TraceTokens>();
@@ -149,15 +147,13 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
     turn.openStep = null;
   };
 
-  function parentFor(threadId: string, turnId: string): TraceParent | undefined {
-    const entry = expected.get(threadId);
+  function originOf(threadId: string, turnId: string): { parent?: TraceParent; tenant?: string } {
+    const expectation = expected.get(threadId);
     expected.delete(threadId);
-    if (!entry || now() - entry.at > EXPECT_TTL_MS) return undefined;
-    const { expectation } = entry;
-    if ("parent" in expectation) return expectation.parent;
-    if (expectation.resumed) return nodeTurns.get(expectation.node);
-    if (!nodeTurns.has(expectation.node)) remember(nodeTurns, expectation.node, { threadId, turnId });
-    return nodeParents.get(expectation.node);
+    if (!expectation || "parent" in expectation || "tenant" in expectation) return expectation ?? {};
+    if (expectation.resumed) return { parent: nodeTurns.get(expectation.node) };
+    remember(nodeTurns, expectation.node, { threadId, turnId });
+    return { parent: nodeParents.get(expectation.node) };
   }
 
   function begin(event: RuntimeEvent, turnId: string): Turn {
@@ -169,10 +165,11 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
     };
     const replaced = live.get(event.threadId);
     if (replaced) close(replaced, replaced.lastEventAt, "interrupted");
-    const parent = parentFor(event.threadId, turnId);
+    const { parent, tenant } = originOf(event.threadId, turnId);
     if (parent && !(parent.threadId === turn.threadId && parent.turnId === turnId)) turn.parent = parent;
     openStep(turn, startedAt);
     live.set(event.threadId, turn);
+    options.began?.({ ...turn, tenant });
     return turn;
   }
 
@@ -439,9 +436,11 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
     timeServed,
     settle,
     liveTurns,
-    /** The next turn to start on `threadId` belongs to coordinator node `node`, or to an explicit parent turn. */
-    expect(threadId: string, expectation: Expectation): void {
-      expected.set(threadId, { expectation, at: now() });
+    /** The turn about to be sent on `threadId` belongs to coordinator node `node`, to an explicit parent turn, to a tenant
+     * whose work it goes on with, or to none of these. It may start much later or never, so every send calls this. */
+    dispatching(threadId: string, expectation?: Expectation): void {
+      if (expectation) expected.set(threadId, expectation);
+      else expected.delete(threadId);
     },
     /** Coordinator node `node` was handed off by node `parentNode`, from the turn `parent`. */
     link(node: string, parentNode: string | undefined, parent: TraceParent): void {

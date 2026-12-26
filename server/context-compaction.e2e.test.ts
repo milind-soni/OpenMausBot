@@ -327,7 +327,7 @@ async function codexSetup(fakeEnv: NodeJS.ProcessEnv) {
       expect(await folds()).toHaveLength(0);
     };
     const compact = async () => { await api(`/api/bots/${bot.id}/compact`, { threadId: thread }); await idle(); };
-    const usageRows = () => readUsage(session.info.dataDir, { from: new Date(Date.now() - 3_600_000), to: new Date(Date.now() + 3_600_000) })
+    const usageRows = async () => (await readUsage(session.info.dataDir, { from: new Date(Date.now() - 3_600_000), to: new Date(Date.now() + 3_600_000) }))
       .filter(row => row.threadId === thread && row.botId === bot.id).sort((a, b) => a.at.localeCompare(b.at));
     ready = true;
     return { session, api, cli, bot, thread, select, model, messages, task, idle, send, calls, turnTexts, folds, engineRows, cursor, longConversation, compact, authenticate, scratch, usageRows, holdCompaction, releaseCompaction,
@@ -335,7 +335,7 @@ async function codexSetup(fakeEnv: NodeJS.ProcessEnv) {
         try {
           try {
             evidence.push({ commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
-              final: { messages: await messages().catch(() => null), task: task(), usage: usageRows(), fakeCodexCalls: calls() } });
+              final: { messages: await messages().catch(() => null), task: task(), usage: await usageRows(), fakeCodexCalls: calls() } });
           } finally {
             writeFileSync(`${session.info.logPath}.context.json`, JSON.stringify(evidence, null, 2), { mode: 0o600 });
             console.info(`Codex compaction evidence: ${session.info.logPath}.context.json`);
@@ -367,8 +367,8 @@ const sameThreadAfterCompaction = async (f: Awaited<ReturnType<typeof codexSetup
   expect(f.task().lastContextModel).toBeUndefined();
   expect(f.cursor()).toBe(session);
   expect(JSON.stringify(f.task().handedMessages)).toBe(ledger);
-  await expect.poll(() => f.usageRows().length).toBe(4);
-  expect(f.usageRows()[3]).toMatchObject({ instanceId: "codex", driverKind: "codex", input: 0, output: 0, costUsd: null });
+  await expect.poll(async () => (await f.usageRows()).length).toBe(4);
+  expect((await f.usageRows())[3]).toMatchObject({ instanceId: "codex", driverKind: "codex", input: 0, output: 0, costUsd: null });
   const listed = (await f.api("/api/bots?messages=0")).bots.find((b: any) => b.id === f.bot.id).tasks.find((t: any) => t.threadId === f.thread);
   expect(listed.usage?.context).toBeUndefined();
   await f.send("FOURTH after compaction");
@@ -404,11 +404,11 @@ it("Compact now compacts a Codex conversation in place on its kept process: the 
 it("books the usage Codex reports for a compaction, and the next turn still counts its own", () => codexFixture(async f => {
   await f.longConversation();
   await f.compact();
-  await expect.poll(() => f.usageRows().length).toBe(4);
-  expect(f.usageRows()[3]).toMatchObject({ instanceId: "codex", input: 50, output: 5, cachedInput: 20 });
+  await expect.poll(async () => (await f.usageRows()).length).toBe(4);
+  expect((await f.usageRows())[3]).toMatchObject({ instanceId: "codex", input: 50, output: 5, cachedInput: 20 });
   await f.send("FOURTH after compaction");
-  await expect.poll(() => f.usageRows().length).toBe(5);
-  expect(f.usageRows()[4]).toMatchObject({ input: 7, output: 3, cachedInput: 4 });
+  await expect.poll(async () => (await f.usageRows()).length).toBe(5);
+  expect((await f.usageRows())[4]).toMatchObject({ input: 7, output: 3, cachedInput: 4 });
 }, { FAKE_CODEX_COMPACT_USAGE: JSON.stringify({ inputTokens: 50, outputTokens: 5, cachedInputTokens: 20 }) }), 90_000);
 
 it("folds, as before engines compacted themselves, when the person set where to fold", () => codexFixture(async f => {
@@ -477,11 +477,11 @@ it("folds when Codex does not compact", () => codexFixture(async f => {
 it("books a compaction Codex sends no usage notification for as a row of no tokens and no cost", () => codexFixture(async f => {
   await f.longConversation();
   await f.compact();
-  await expect.poll(() => f.usageRows().length).toBe(4);
-  expect(f.usageRows()[3]).toMatchObject({ instanceId: "codex", input: 0, output: 0, costUsd: null });
+  await expect.poll(async () => (await f.usageRows()).length).toBe(4);
+  expect((await f.usageRows())[3]).toMatchObject({ instanceId: "codex", input: 0, output: 0, costUsd: null });
   await f.send("FOURTH after compaction");
-  await expect.poll(() => f.usageRows().length).toBe(5);
-  expect(f.usageRows()[4]).toMatchObject({ input: 7, output: 3, cachedInput: 4 });
+  await expect.poll(async () => (await f.usageRows()).length).toBe(5);
+  expect((await f.usageRows())[4]).toMatchObject({ input: 7, output: 3, cachedInput: 4 });
 }, { FAKE_CODEX_COMPACT_NO_USAGE: "1" }), 90_000);
 
 it("writes nothing, and folds nothing, when the effort the thread holds was set back to the default while Codex compacted", () => codexFixture(async f => {
@@ -499,7 +499,7 @@ it("writes nothing, and folds nothing, when the effort the thread holds was set 
   expect(await f.folds()).toHaveLength(0);
   expect(f.task().usage.context).toMatchObject({ tokens: 270_003 });
   expect(f.cursor()).toBe(session);
-  await expect.poll(() => f.usageRows().length).toBe(4);
+  await expect.poll(async () => (await f.usageRows()).length).toBe(4);
 }), 90_000);
 
 it("lets a second click do nothing while the first runs, and again once it is done", () => codexFixture(async f => {

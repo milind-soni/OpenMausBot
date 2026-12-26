@@ -91,6 +91,8 @@ function whyFailed(failure: string | undefined, { botId, instanceId, instead }: 
     case "model_unknown": return `there is no such model, or your AI account can't use it. Pick another: openmausbot models${instanceId ? ` ${instanceId}` : ""}, then openmausbot set-model ${botId} --model INSTANCE/MODEL`;
     case "provider_limit": return "a limit at the AI provider was reached, or its credit ran out. Check your account there";
     case "timeout": return "the AI took too long. Send it a message again";
+    case "busy": return "the bot was busy with other conversations. Send it a message again";
+    case "spend_cap": return "a usage cap or spend limit on this server is reached. Raise it in the MausBot app, under Settings → Spending";
     default: return "the server's log has the cause";
   }
 }

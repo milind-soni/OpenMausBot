@@ -4,6 +4,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 
+import { paceUploads } from "./body-deadline.ts";
 import { IDLE_HTTP_SERVER } from "./due-timer.ts";
 import { privateConnection, reachableAddresses } from "./lan-address.ts";
 import { hostAllowed } from "./tailnet-listener.ts";
@@ -70,6 +71,7 @@ export function createLanShare(options: LanShareOptions) {
 
   function open(address: string): Promise<Server> {
     const server = createServer(IDLE_HTTP_SERVER, guarded);
+    paceUploads(server);
     options.attach(server, guarded);
     const held = new Set<Socket>();
     connections.set(server, held);

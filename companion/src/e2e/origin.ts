@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { duplexPair, type Duplex } from "node:stream";
 
 import { gzipTunnelReplies } from "../tunnel-gzip.ts";
+import { UPLOAD_PACE, watchUploadPace } from "../upload-pace.ts";
 import type { E2EContext } from "./registry.ts";
 
 const contexts = new WeakMap<object, E2EContext>();
@@ -12,19 +13,24 @@ const contexts = new WeakMap<object, E2EContext>();
 export const e2eContextOf = (socket: object | null | undefined): E2EContext | null => (socket ? contexts.get(socket) ?? null : null);
 
 /** The parts of net.Socket an http.Server and the proxy call. Idle time counts reads, which is what the server's
- * keep-alive timeout waits on. */
+ * keep-alive timeout waits on, and so does `bytesRead`, which is what an upload's pace is taken from. */
 function socketLike(socket: Duplex): Duplex {
   let idleMs = 0;
+  let bytesRead = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const arm = () => {
     if (timer) clearTimeout(timer);
     timer = idleMs > 0 ? setTimeout(() => socket.emit("timeout"), idleMs) : null;
     timer?.unref?.();
   };
-  socket.on("data", arm);
+  socket.on("data", (chunk: Buffer) => {
+    bytesRead += chunk.length;
+    arm();
+  });
   socket.on("close", () => {
     if (timer) clearTimeout(timer);
   });
+  Object.defineProperty(socket, "bytesRead", { get: () => bytesRead });
   return Object.assign(socket, {
     setTimeout(ms: number, listener?: () => void) {
       idleMs = ms;
@@ -42,18 +48,21 @@ export interface E2EOrigin {
   close(): void;
 }
 
-/** How long a stream may take to send a request's headers, and then its whole body. Node's own headersTimeout and
- * requestTimeout are checked only by a server that listens, and this one never does. */
+/** How long a stream may take to send a request's headers, and how much of its body must arrive in every `requestMs`
+ * until it is whole. Node's own headersTimeout and requestTimeout are checked only by a server that listens, and this
+ * one never does. */
 export interface E2EOriginDeadlines {
   headersMs: number;
   requestMs: number;
+  requestBytes: number;
 }
 
 /** Used when a caller does not pass its own. A stalled header or body must not hold one of the session's streams. */
-export const RELAY_STREAM_DEADLINES: E2EOriginDeadlines = { headersMs: 30_000, requestMs: 300_000 };
+export const RELAY_STREAM_DEADLINES: E2EOriginDeadlines = { headersMs: 30_000, requestMs: UPLOAD_PACE.windowMs, requestBytes: UPLOAD_PACE.bytes };
 
 /** Each stream must send complete request headers within `headersMs` of opening or of its last response, and a request's
- * whole body within `requestMs`; otherwise the stream is destroyed. */
+ * body within `requestMs`, or for somebody signed in at `requestBytes` or more in every `requestMs`; otherwise the
+ * stream is destroyed. */
 function enforceDeadlines(server: ReturnType<typeof createServer>, deadlines: E2EOriginDeadlines) {
   const timers = new WeakMap<object, { arm(): void; clear(): void; request: IncomingMessage | null }>();
   const onRequest = (req: IncomingMessage, res: ServerResponse) => {
@@ -62,16 +71,13 @@ function enforceDeadlines(server: ReturnType<typeof createServer>, deadlines: E2
     guard.request = req;
     guard.clear();
     // Only an unfinished request: a handler that never reads a GET (an event stream, a download) leaves it unconsumed.
-    const body = setTimeout(() => {
-      if (!req.complete) req.socket.destroy();
-    }, deadlines.requestMs);
-    body.unref?.();
+    const stopWatching = watchUploadPace(req, res, () => req.socket.destroy(), { windowMs: deadlines.requestMs, bytes: deadlines.requestBytes });
     const responseDone = () => {
       if (guard.request !== req || !req.complete || !res.writableFinished) return;
       guard.request = null;
       guard.arm();
     };
-    const done = () => { clearTimeout(body); responseDone(); };
+    const done = () => { stopWatching(); responseDone(); };
     req.once("end", done);
     req.once("close", done);
     res.once("finish", responseDone);

@@ -32,14 +32,14 @@ import { writeFileAtomic } from "./atomic.ts"; import { webhookPublicUrlForEdge 
 import { ensureCaddy, normalizeDomainOption, startCaddy, type RunningCaddy } from "./caddy.ts";
 import { runServiceCommand } from "./service-cli.ts";
 import { runSentinelCli } from "./sentinel/cli.ts";
-import { runConfigCli } from "./config-cli.ts";
 import { runFleetCommand, type FleetInput } from "./fleet-cli.ts";
 import { startFleetAgent } from "./fleet-agent.ts";
 import { fleetLayout } from "./fleet.ts";
 import { clearLeftoverTailscaleServe, explainTailscaleFailure, tailscaleStatus, type TailscaleStatus } from "./tailscale.ts";
 import { launchServeChild, type ServeChildHandle, type ServeTailscale } from "./cli-serve.ts";
 import { defaultSetupIo, SetupCancelled, type SetupIo } from "./cli-prompts.ts";
-import { routeCli, usage } from "./cli-usage.ts"; import { savedSessionHeaders } from "./headless/saved-servers.ts";
+import { routeCli, usage } from "./cli-usage.ts";
+import { api, readGivenToken, refusedAsService, SERVICE_TRUST_HELP, setServeOwnerToken } from "./cli-local-server.ts";
 import { normalizePhoneOrigin, phonePairingInstructions, runPhoneSetup } from "./cli-phone-setup.ts";
 import { browserSignInLines, desktopOwnedRefusal, formatSessions, pairingBlock, RELAY_NOT_WITH_TUNNEL, relayPairingBlock, showRelayPairing } from "./cli-pairing.ts";
 import { cliCommand, cliPrefix } from "./cli-invocation.ts"; import { defaultDataDir, type DataHomes } from "./data-dir.ts";
@@ -47,7 +47,7 @@ import { checkReach, envPublicUrl, lanProblem, localLinkBase, noRouteLines, publ
 import { lanUrl } from "./lan-address.ts";
 import { isLoopbackHost } from "../electron/server-address.mjs";
 import { parseDuration, uiDirectory } from "./headless/args.ts";
-import { signInFromEnv, type AppConfig } from "./config.ts";
+import type { AppConfig } from "./config.ts"; import { signInFromEnv } from "./sign-in-env.ts";
 import {
   cleanupTunnelOrigin,
   createTunnelAccount,
@@ -121,6 +121,8 @@ export interface CliOptions {
   phone?: "ios" | "android";
   /** `pair --ttl 24h`: how long the code stays open. */
   pairTtlMs?: number;
+  /** `pair` and `devices`: a file with an admin's token, for a server that does not take this machine as its owner. */
+  tokenFile?: string;
 }
 
 const COMMANDS = ["setup", "start", "serve", "pair", "sessions", "devices", "status", "login", "logout", "access", "service", "browser", "fleet", "help", "--help", "-h", "--version", "-v", "version"];
@@ -173,6 +175,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, 
         else return { error: "--phone takes ios or android" };
       }
       else if (options.command === "pair" && arg === "--ttl") options.pairTtlMs = parseDuration(value(), "--ttl", { min: 60_000 });
+      else if ((options.command === "pair" || options.command === "sessions") && arg === "--token-file") options.tokenFile = value();
       else if (arg === "--help" || arg === "-h") options.command = "help";
       else if (arg === "--no-pair") options.pair = false;
       else if (arg === "--no-open") options.open = false;
@@ -250,23 +253,6 @@ export function defaultIo(): CliIo {
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-/** On a service-trust server: the secret `serve` handed the server it started, which opens its pairing route. */
-let serveOwnerToken: string | undefined;
-
-async function api(port: number, path: string, init: { method?: string; body?: string } = {}): Promise<{ status: number; body: any }> {
-  // x-openmausbot-cli names the tool in the activity log; on loopback it grants nothing.
-  const headers: Record<string, string> = { "content-type": "application/json", "x-openmausbot-cli": "1", ...(serveOwnerToken ? { "x-openmausbot-cli-owner": serveOwnerToken } : path.startsWith("/api/auth/") ? await savedSessionHeaders(`http://127.0.0.1:${port}`) : {}) };
-  const res = await fetch(`http://127.0.0.1:${port}${path}`, { method: init.method, body: init.body, headers, signal: AbortSignal.timeout(3000) });
-  const body: unknown = await res.json().catch(() => ({}));
-  return { status: res.status, body };
-}
-
-export const SERVICE_TRUST_HELP = "This server does not treat commands on this computer as its owner (OMB_LOOPBACK_TRUST=service, or a hosted workspace), so it will not pair devices or list sessions for them. Sign in as an admin and use Settings → Devices, let people sign in with their email (openmausbot access add you@example.com), or restart the server with OMB_LOOPBACK_TRUST=owner.";
-
-function refusedAsService(status: number, body: any): boolean {
-  return status === 403 && typeof body?.error === "string" && /shared server|Sign in through the workspace portal/.test(body.error);
-}
 
 async function serverUp(port: number, pid?: number): Promise<boolean> {
   try {
@@ -367,11 +353,13 @@ async function mintPairing(port: number, options: { label?: string; client?: boo
   const invite = (reachable && typeof body.credential === "string" ? phonePairingLink({ address: reachable, token: body.credential, name: typeof body.serverName === "string" ? body.serverName : undefined }) : null) ?? (typeof body.inviteUrl === "string" ? body.inviteUrl : null);
   const local = localLinkBase(options.publicUrl ?? null, port);
   if (options.guided) return browserSignInLines(`${local.base}/pair#code=${body.code}`, body.code, body.expiresAt);
-  return relayPairingBlock(body, chatOnly, cliPrefix()) ?? pairingBlock({ code: body.code, expiresAt: body.expiresAt, chatOnly, link, localLink: `${local.base}/pair#code=${body.code}`, localPlace: local.place, inviteUrl: invite, phone: options.phone, prefix: cliPrefix() });
+  return relayPairingBlock(body, chatOnly, cliPrefix()) ?? pairingBlock({ code: body.code, expiresAt: body.expiresAt, chatOnly, link, adminLink: typeof body.adminUrl === "string" ? body.adminUrl : null, localLink: `${local.base}/pair#code=${body.code}`, localPlace: local.place, inviteUrl: invite, phone: options.phone, prefix: cliPrefix() });
 }
 
 /** Never asks anything: the running server's own address (its routes) goes in the link. */
 export async function runPair(options: CliOptions): Promise<number> {
+  const unread = readGivenToken(options.tokenFile);
+  if (unread) { console.error(unread); return 2; }
   if (!(await serverUp(options.port))) {
     console.error(`No MausBot server is running here. Start it: ${cliCommand("serve")}${options.port !== 8799 ? ` (or name its port: --port ${options.port})` : ""}`);
     return 1;
@@ -387,6 +375,8 @@ export async function runPair(options: CliOptions): Promise<number> {
 }
 
 export async function runSessions(options: CliOptions): Promise<number> {
+  const unread = readGivenToken(options.tokenFile);
+  if (unread) { console.error(unread); return 2; }
   if (!(await serverUp(options.port))) {
     console.error(`no OpenMausBot server on http://127.0.0.1:${options.port}`);
     return 1;
@@ -773,7 +763,7 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     onChild: (handle) => { current = handle; },
     onSpawnFailure: () => { plan?.account?.service.dispose(); if (plan) cleanupTunnelOrigin(plan.origin); },
     onCancelled: () => log("Startup cancelled. No server was started; your saved work is unchanged."),
-    onOwnerToken: (token) => { serveOwnerToken = token; },
+    onOwnerToken: (token) => { setServeOwnerToken(token); },
     serverUp, webhookIngressAvailable,
   });
   // A failed launch can still hold a share or an undisposed tunnel plan;
@@ -846,12 +836,12 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     } else if (!serviceTrust) {
       log(`Get a pairing code: ${prefix} pair`);
     }
-    if (serviceTrust && !(options.pair && interactive)) log(`This shared server takes no pairing commands from this machine. Let people sign in with their email: ${prefix} access add you@example.com`);
-    if (interactive && !options.guided) log(`New code later   ${prefix} pair\nStop with Ctrl+C`);
+    if (serviceTrust && !(options.pair && interactive)) log(`This shared server takes no pairing commands from this machine. Let people sign in with their email: ${prefix} access add you@example.com\nOr make a code with an admin's token: ${prefix} pair --token-file FILE`);
+    if (interactive && !options.guided) log(`New code later   ${prefix} pair${serviceTrust ? " --token-file FILE   (an admin's token)" : ""}\nStop with Ctrl+C`);
     if (options.guided) log(`\nKeep this terminal open while using your bots. Ctrl+C stops the server, not your saved work.\nNext time: ${prefix} · Change AI or phone setup: ${prefix} setup · Pair another device: ${prefix} pair`);
     return await server.exit;
   } finally {
-    serveOwnerToken = undefined;
+    setServeOwnerToken(undefined);
     await stop();
     server.disarm();
   }
@@ -938,7 +928,7 @@ export async function runOnboardingCommand(
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (argv[0] === "sentinel") return runSentinelCli(argv.slice(1));
-  if (argv[0] === "config") return runConfigCli(argv.slice(1));
+  if (argv[0] === "config") return (await import("./config-cli.ts")).runConfigCli(argv.slice(1));
   const routed = routeCli(argv); if (routed.headless) return (await import("./headless/main.ts")).runHeadless(routed.argv); argv = routed.argv;
   const options = parseArgs(argv);
   if ("error" in options) {

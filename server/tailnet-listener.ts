@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { isIP, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 
+import { paceUploads } from "./body-deadline.ts";
 import { IDLE_HTTP_SERVER } from "./due-timer.ts";
 import { bareAddress, inTailscaleRange, isNodeName, isTailnetName, tailnetHosts, tailnetInterfaceAddresses, tailnetOrigin } from "../electron/tailnet.mjs";
 
@@ -154,6 +155,7 @@ export function createTailnetShare(options: TailnetShareOptions) {
 
   function open(address: string): Promise<Server> {
     const server = createServer(IDLE_HTTP_SERVER, guarded);
+    paceUploads(server);
     options.attach(server, guarded);
     const held = new Set<Socket>();
     connections.set(server, held);

@@ -567,6 +567,9 @@ it("R8 runs a chained @mention as a root of its own, with the hop recorded", () 
   expect(mentioned.parentId).toBeUndefined();
   expect(f.db().assignments).toHaveLength(2);
   expect(f.turns().map((record: any) => record.planKey)).toEqual(["C0", "M1"]);
+  const booked = () => jsonl(join(f.dataDir, "usage", `${new Date().toISOString().slice(0, 7)}.jsonl`)).filter((row) => row.turnId);
+  await expect.poll(() => booked().length, { timeout: 15_000 }).toBe(2);
+  expect(booked().map((row) => [row.botId, row.parent])).toEqual([[f.clive.id, undefined], [mira.id, { threadId: room.threadId, turnId: booked()[0].turnId }]]);
   expect(nothingLive(f)).toEqual([]);
   expect((await f.roomView(room.id))).toMatchObject({ working: false, busyBotId: null });
 }), hostTimeout(60_000));

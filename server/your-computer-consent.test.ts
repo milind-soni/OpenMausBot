@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { botsWorking } from "./bots-working.ts";
 import { Store } from "./store.ts";
-import { askToUseYourComputer, cancelYourComputerAsks, claimWithYourComputerConsent, resolveYourComputerAsk, yourComputerCallFrom, YourComputerDeclined } from "./your-computer-consent.ts";
+import { askToUseYourComputer, cancelYourComputerAsks, claimWithYourComputerConsent, resolveYourComputerAsk, yourComputerCallFrom, yourComputerCallWaits, YourComputerDeclined } from "./your-computer-consent.ts";
 
 describe("claimWithYourComputerConsent", () => {
   const run = (levels: boolean[], answer: "allow" | "deny" = "allow") => {
@@ -54,6 +54,7 @@ describe("a room turn that asks to use the person's computer", () => {
     const bot = store.createBot({ name: "Scout" });
     const { threadId } = store.createGroup("Launch", [bot.id]);
     store.setActivity(bot.id, "working", threadId);
+    const returned = yourComputerCallWaits({ threadId, generation: "turn" });
     const asked = askToUseYourComputer({ store }, bot, { threadId, generation: "turn" }).then(() => "allowed", () => "refused");
     expect(store.roomActivities.of(bot.id, threadId).activity).toBe("waiting-on-you");
     expect(botsWorking(store)).toBe(false);
@@ -62,5 +63,6 @@ describe("a room turn that asks to use the person's computer", () => {
     expect(await asked).toBe(end === "allowed" ? "allowed" : "refused");
     expect(store.roomActivities.of(bot.id, threadId).activity).toBe("working");
     expect(botsWorking(store)).toBe(true);
+    returned();
   });
 });

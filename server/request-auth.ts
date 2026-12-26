@@ -386,7 +386,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["GET"], path: /^\/api\/events$/ },
   // reads that carry no secrets
   { methods: ["GET"], path: /^\/api\/bots$/ },
-  { methods: ["GET"], path: /^\/api\/bots\/[\w-]+$/ },
+  { methods: ["GET"], path: /^\/api\/bots\/[\w-]+(?:\/threads\/(?!unread$)[\w-]+)?$/ }, // or one of its conversations by id, as this viewer's list shows it
   { methods: ["GET"], path: /^\/api\/team-map$/ },
   // Members need instance capabilities (queueing) to steer running turns; the route itself requires only a valid session.
   { methods: ["GET"], path: /^\/api\/instances$/ },
