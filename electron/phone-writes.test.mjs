@@ -116,7 +116,7 @@ describe("the lists a paired phone is sent", () => {
 
   it("name every bot field the paired-device guard takes", () => {
     const { botFields } = phoneWriteLists(true);
-    const sample = { computer: "vm", cloudBackend: "vps", chiefOfStaff: true, memoryUpkeep: false, memoryLearnAboutMe: true, voiceNotes: true, voiceNoteEveryReply: false };
+    const sample = { computer: "vm", cloudBackend: "vps", chiefOfStaff: true, memoryUpkeep: false, memoryLearnAboutMe: true, voiceNotes: true, voiceNoteEveryReply: false, mayCallPhone: true };
     for (const field of botFields) expect(phoneBotPatchViolation({ [field]: sample[field] ?? "x" }), field).toBeNull();
     expect(botFields).toEqual(expect.arrayContaining(["unread", "approvalMode", "mainThreadChoice"]));
     expect(phoneBotPatchViolation({ soul: "x" })).toBe("soul");

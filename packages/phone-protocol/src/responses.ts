@@ -34,6 +34,8 @@ export interface CompanionEndpointsSnapshot {
    * 4: also the guided GitHub and Slack trigger recipes (`/api/trigger-recipes`) and the owner's automation folders (`/api/automation-folders`).
    * `botAccess`: it opens a bot's tool budget, the connected apps' tools, copying one bot's app access to others with undo (`/api/bots/access/bulk-apply`, `bulk-undo`) and `PUT /api/bots/:id/reports-to`.
    * `botLifecycle`: it duplicates a bot for a paired phone (`POST /api/bots/:id/duplicate`) and takes `chiefOfStaff` from it.
+   * `ring`: its bots can ring a paired phone that turned on Let bots call me (`ringToken`, `call` in `/api/push/device`'s
+   * `kinds`), and it takes the phone's answer at `POST /api/live/ring/:id`.
    * `templates`: it lists the template libraries and adds a library template as new bots (`/api/team-library`, `/api/org-library`, `/api/share/import`, `/api/teams/import`), never publishing one.
    * `planUsage`: each subscription's 5-hour and weekly window (`GET /api/plan-usage`) is open to a paired phone.
    * `vault`: a level. 2: it lists masked words and adds one (`GET /api/vault/masked`, `POST /api/vault/masked/words`); revealing
@@ -56,7 +58,7 @@ export interface CompanionEndpointsSnapshot {
    * that holds each (`openai.key`); a key is never read back. `botFields`: the fields of `PATCH /api/bots/:id`. Absent from older
    * versions: a phone then offers only what the markers above open. */
   capabilities?: {
-    botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: number; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1; botAccess?: 1; botLifecycle?: 1; planUsage?: 1; vault?: number; pause?: 1; roomMeetings?: 1; rooms?: 1; roomUnread?: 1; files?: 1; departments?: 1;
+    botSettings?: 1; threads?: 1; notices?: 1; agentCards?: 1; botDepth?: number; ownerSettings?: 1; githubSignIn?: 1; storage?: 1; integrations?: 1; automations?: number; templates?: 1; botAccess?: 1; botLifecycle?: 1; planUsage?: 1; vault?: number; pause?: 1; roomMeetings?: 1; rooms?: 1; roomUnread?: 1; files?: 1; departments?: 1; ring?: 1;
     /** 1: a phone may reorder a bot's queued messages (`PATCH /api/bots/:id/queue/reorder`). */
     composer?: 1;
     /** Built-in app connections (mailboxes, iCloud Calendar, Telegram, Google with your own app, X and Postiz keys) and MCP server edit, removal and sign-out. */

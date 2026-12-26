@@ -143,6 +143,7 @@ export const PHONE_BOT_FIELDS = Object.freeze({
   chiefOfStaff: bool, managedSections: any, acknowledgePeerScope: any,
   // One of the browser profiles already set up on the computer, or null for the default.
   browserProfile: (value) => value === null || typeof value === "string",
+  mayCallPhone: bool,
 });
 
 const KEYS_BY_SECTION = {};

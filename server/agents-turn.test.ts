@@ -103,6 +103,15 @@ describe("one conversation's agents tools", () => {
     expect(await names(CHAT)).toEqual([]);
   });
 
+  it("lists call_phone in a direct chat while the owner has a phone bots may ring, never in a room", async () => {
+    const names = async (conversation: AgentsConversation) =>
+      (JSON.parse((await everyTurn(conversation))[0]!.wire) as { tools: Array<{ name: string }> }).tools.map((tool) => tool.name).filter((tool) => tool === "call_phone");
+    const on = { ...HOST, callPhone: true };
+    expect(await names({ ...CHAT, host: on })).toEqual(["call_phone"]);
+    expect(await names({ ...ROOM, host: on })).toEqual([]);
+    expect(await names(CHAT)).toEqual([]);
+  });
+
   it("leaves out the tool groups the bot's person turned off, on every kind of turn, and only for that bot", async () => {
     const off = { ...CHAT, host: { ...HOST, meetings: true, imageGeneration: true }, bot: { ...CHAT.bot, toolsOff: ["meetings", "pages"] } };
     const turns = await everyTurn(off);
