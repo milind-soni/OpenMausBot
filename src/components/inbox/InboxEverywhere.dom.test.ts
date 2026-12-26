@@ -286,10 +286,12 @@ describe("a place's inbox in the panel", () => {
     const calm = { threadId: "eli-calm", title: "Calm work", createdAt: 1 };
     const line = { ...news, id: "line-calm", origin: { botId: "eli", threadId: "eli-calm", title: "Calm work", messageId: "line-calm" } };
     const bots = [bot({ tasks: [calm] as Bot["tasks"] })];
+    const listed = (list: "active" | "finished") => document.querySelector<HTMLElement>(`[data-inbox-${list}]`)?.textContent ?? "";
     await panel([line], bots);
-    expect(document.querySelector<HTMLElement>("[data-inbox-active]")!.textContent).toContain("Calm work");
+    expect(listed("active")).toContain("Calm work");
+    expect(listed("finished")).not.toContain("Calm work");
     await panel([{ ...line, unread: false }], bots);
-    expect(document.querySelector<HTMLElement>("[data-inbox-active]")!.textContent).not.toContain("Calm work");
-    expect(document.querySelector<HTMLElement>("[data-inbox-finished]")!.textContent).toContain("Calm work");
+    expect(listed("active")).not.toContain("Calm work");
+    expect(listed("finished")).toContain("Calm work");
   });
 });

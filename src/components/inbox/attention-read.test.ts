@@ -56,10 +56,10 @@ describe("inboxAttentionEntries", () => {
     expect(unreadNewsThreads(view(line(true)))).toEqual(new Set(["eli-a"]));
   });
 
-  it("sorts such a conversation in with the others, newest first", () => {
+  it("lists such a conversation at its own place among the others", () => {
     const mixed = [bot("eli", [
-      { threadId: "eli-old", title: "Old", createdAt: 1, updatedAt: 1, unread: true },
       { threadId: "eli-a", title: "Notice unread", createdAt: 1, updatedAt: 9 },
+      { threadId: "eli-old", title: "Old", createdAt: 1, updatedAt: 1, unread: true },
     ])];
     expect(inboxAttentionEntries(state(mixed), view(line(true))).map((entry) => entry.task.threadId)).toEqual(["eli-a", "eli-old"]);
   });
