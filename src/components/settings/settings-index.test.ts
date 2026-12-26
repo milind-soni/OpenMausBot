@@ -125,6 +125,14 @@ describe("the pages", () => {
     }
   });
 
+  it("shows People and Customers side by side to a team's admin, and neither to its members", () => {
+    for (const advanced of [true, false]) {
+      const both = (who: "a team admin" | "a team member") => ids({ ...PEOPLE[who], customers: true, advanced }).filter((id) => id === "people" || id === "customers");
+      expect(both("a team admin")).toEqual(["people", "customers"]);
+      expect(both("a team member")).toEqual([]);
+    }
+  });
+
   it("offers a team's member none of the installation's admin pages, and a team's admin all of them", () => {
     for (const page of ["ai", "desktops", "usage", "transfer", "data"] as const) {
       expect(ids(PEOPLE["a team member"])).not.toContain(page);
