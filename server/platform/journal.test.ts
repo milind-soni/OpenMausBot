@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished } from "vitest";
 import type { Change, Run } from "../../packages/mausbot-sdk/src/index.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
-import { openJournal, type Entry } from "./journal.ts";
+import { openJournal, type Entry, type Journal } from "./journal.ts";
 
 /** A journal with finished chat runs of these subjects, in this order and three changes each, some at the same moment. */
 function filled(subjects: string[]) {
@@ -54,16 +54,22 @@ it("gives a user their own changes and latest runs, with few runs or with many",
 });
 
 it("reads what one page asks for without going through everyone's runs, or all a busy user ever had", () => {
-  const { journal } = filled([...Array.from({ length: 10_000 }, (_, index) => index % 2 ? "desk" : `user-${index % 100}`), "ann"]);
+  const journals = [2_500, 20_000].map(size => filled([...Array.from({ length: size }, (_, index) => index % 2 ? "desk" : `user-${index % 100}`), "ann"]).journal);
   const [ann, desk] = ["ann", "desk"].map(subject => ({ subject, resource: "chat" }));
   for (const [name, read, found] of [
-    ["changes", () => journal.events("north", 0, ann), 3],
-    ["changes of a busy user", () => journal.events("north", 0, desk), 100],
-    ["latest runs", () => journal.recent("north", ann), 1],
-    ["open runs", () => journal.active("north", desk), 0],
+    ["changes", (journal: Journal) => journal.events("north", 0, ann), 3],
+    ["changes of a busy user", (journal: Journal) => journal.events("north", 0, desk), 100],
+    ["latest runs", (journal: Journal) => journal.recent("north", ann), 1],
+    ["open runs", (journal: Journal) => journal.active("north", desk), 0],
   ] as const) {
-    const started = performance.now();
-    for (let look = 0; look < 200; look++) expect(read()).toHaveLength(found);
-    expect(performance.now() - started, name).toBeLessThan(150);
+    // The quickest of 200 looks into each, by turns, so neither a slow machine nor a busy moment counts.
+    const quickest = [Infinity, Infinity];
+    for (let look = 0; look < 200; look++) journals.forEach((journal, at) => {
+      const started = performance.now(), rows = read(journal);
+      quickest[at] = Math.min(quickest[at]!, performance.now() - started);
+      expect(rows).toHaveLength(found);
+    });
+    // Eight times the runs take about as long; going through them would take eight times as long.
+    expect(quickest[1]! / quickest[0]!, name).toBeLessThan(3);
   }
 });
