@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { walkAll, type SyncFolder } from "./cloud-sync-store.ts";
@@ -52,6 +53,12 @@ function trashed(): string[] {
 async function start(): Promise<void> {
   sync = createCloudSync(options());
   await vi.waitFor(() => expect(noted()).toEqual([]), { timeout: 10_000 });
+}
+/** Until `room()`, an index opened from here on takes no change, as on a disk that is full to the last byte. */
+function fullDisk(): { room: () => void } {
+  const { exec } = DatabaseSync.prototype;
+  const full = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (this: DatabaseSync, sql) { exec.call(this, "PRAGMA query_only = 1"); exec.call(this, sql); });
+  return { room: () => { full.mockRestore(); sync.store.db.exec("PRAGMA query_only = 0"); } };
 }
 /** Another process stops the share, and is killed where `when` holds: before or after (`done`) a file `to` moves. */
 function stopAndDie(when: string): void {
@@ -165,6 +172,45 @@ it("loses sight of nothing when the disk fills up, and goes on at the next start
   expect(trashed()).toEqual(files);
 });
 
+it("still answers on a full disk after a restart in the middle, and finishes the stop once there is room, without another restart", async () => {
+  const files = fill(450), warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  stopAndDie("moved === 250");
+  const { room } = fullDisk();
+  sync = createCloudSync(options());
+  expect((await sync.summary()).folders).toEqual([]);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining("on their way to the trash"));
+  expect(readdirSync(trash)).toHaveLength(250);
+  room();
+  await sync.summary();
+  await vi.waitFor(() => expect(noted()).toEqual([]), { timeout: 10_000 });
+  expect(trashed().sort()).toEqual(files);
+});
+
+it("still answers on a full disk with an older version's index, and stops the share once there is room", async () => {
+  const files = fill(3);
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  sync.store.db.exec("DROP TABLE leaving");
+  sync.close();
+  const { room } = fullDisk();
+  sync = createCloudSync(options());
+  expect((await sync.summary()).folders).toMatchObject([{ id: folder.id }]);
+  await expect(sync.unregister(folder.id, false)).rejects.toThrow();
+  expect((await sync.summary()).folders).toMatchObject([{ id: folder.id }]);
+  room();
+  await sync.unregister(folder.id, false);
+  expect(trashed()).toEqual(files);
+});
+
+it("doesn't call a stop done while there is no trash to move to", async () => {
+  const files = fill(3);
+  rmSync(trash, { recursive: true });
+  await expect(sync.unregister(folder.id, false)).rejects.toMatchObject({ status: 503, body: { code: "ENOENT" } });
+  expect(files.filter((path) => existsSync(at(path)))).toEqual(files);
+  sync.close();
+  await start();
+  expect(trashed()).toEqual(files);
+});
+
 it("leaves what was restored or written there since the stop where it is, when it tries again after a restart", async () => {
   const [restored, stuck, last] = fill(3) as [string, string, string];
   vi.mocked(renameSync).mockImplementationOnce(rename).mockImplementationOnce(rename).mockImplementationOnce(() => { throw Object.assign(new Error("resource busy or locked"), { code: "EBUSY" }); });
@@ -231,6 +277,17 @@ it("keeps the copy where it is when asked to, and forgets what was recorded of i
   await sync.files(folder.id);
   await sync.unregister(folder.id, true);
   expect(rows("SELECT * FROM files")).toEqual([]);
+  sync.close();
+  await start();
+  expect(trashed()).toEqual([]);
+  expect(files.filter((path) => existsSync(at(path)))).toEqual(files);
+});
+
+it("keeps the copy also when a stop that was to move it failed before", async () => {
+  const files = fill(3);
+  vi.spyOn(sync.store, "saveFolders").mockImplementationOnce(() => { throw new Error("no space left on device"); });
+  await expect(sync.unregister(folder.id, false)).rejects.toThrow("no space left on device");
+  await sync.unregister(folder.id, true);
   sync.close();
   await start();
   expect(trashed()).toEqual([]);

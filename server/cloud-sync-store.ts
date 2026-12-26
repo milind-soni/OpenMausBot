@@ -216,8 +216,7 @@ export class CloudSyncStore {
     for (const dir of [this.syncDir(), join(this.syncDir(), "uploads"), join(this.syncDir(), "trash"), this.root, this.lentRoot()]) mkdirSync(dir, { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(join(this.syncDir(), "index.db"));
     this.db.exec(`CREATE TABLE IF NOT EXISTS files(folder TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, mtime REAL NOT NULL, sha256 TEXT NOT NULL, PRIMARY KEY(folder, path));
-      CREATE TABLE IF NOT EXISTS trash(id TEXT PRIMARY KEY, folder TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, deleted_at INTEGER NOT NULL, cloud_path TEXT);
-      CREATE TABLE IF NOT EXISTS leaving(id TEXT PRIMARY KEY, cloud_path TEXT NOT NULL, stopped_at INTEGER NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS trash(id TEXT PRIMARY KEY, folder TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, deleted_at INTEGER NOT NULL, cloud_path TEXT);`);
     const columns = (this.db.prepare("PRAGMA table_info(trash)").all() as Array<{ name: string }>).map((column) => column.name);
     if (!columns.includes("cloud_path")) this.db.exec("ALTER TABLE trash ADD COLUMN cloud_path TEXT");
   }
@@ -286,12 +285,21 @@ export class CloudSyncStore {
     return folder;
   }
 
-  /** `leaves`: its copy goes to the trash (`leave`). Noted first: a restart from here on finishes that. */
+  /** The index with its table of the folders that leave. Made when it is used, not with the others: on a full disk it can't
+   * be, and Files answers all the same. */
+  private notes(): DatabaseSync {
+    this.db.exec("CREATE TABLE IF NOT EXISTS leaving(id TEXT PRIMARY KEY, cloud_path TEXT NOT NULL, stopped_at INTEGER NOT NULL)");
+    return this.db;
+  }
+
+  /** `leaves`: its copy goes to the trash (`leave`). Noted first: a restart from here on finishes that. If not, a stop that
+   * failed before may have left a note. */
   unregister(id: string, leaves = false): SyncFolder | null {
     const folders = this.pcFolders();
     const folder = folders.find((entry) => entry.id === id) ?? null;
     if (!folder) return null;
-    if (leaves) this.db.prepare("INSERT OR REPLACE INTO leaving (id, cloud_path, stopped_at) VALUES (?, ?, ?)").run(id, folder.cloudPath, this.now());
+    if (leaves) this.notes().prepare("INSERT OR REPLACE INTO leaving (id, cloud_path, stopped_at) VALUES (?, ?, ?)").run(id, folder.cloudPath, this.now());
+    else this.notes().prepare("DELETE FROM leaving WHERE id = ?").run(id);
     this.saveFolders(folders.filter((entry) => entry.id !== id));
     if (!leaves) this.db.prepare("DELETE FROM files WHERE folder = ?").run(id);
     return folder;
@@ -323,7 +331,8 @@ export class CloudSyncStore {
         for (const { id, path } of moving) {
           try { renameSync(join(cloudPath, ...path.split("/")), this.trashFile(id)); } catch (error) {
             stayed.push(id);
-            if (!gone(error)) stuck ??= error;
+            // Not found: the file, unless it is the trash.
+            if (!gone(error) || !existsSync(this.trashFile(""))) stuck ??= error;
           }
         }
         this.dropEntries(stayed);
@@ -340,7 +349,7 @@ export class CloudSyncStore {
   leaving(): LeavingFolder[] {
     const shared = new Set(this.pcFolders().map((folder) => folder.id));
     const last = this.db.prepare("SELECT id FROM trash WHERE folder = ? ORDER BY rowid DESC LIMIT ?");
-    const noted = this.db.prepare("SELECT id, cloud_path AS cloudPath, stopped_at + 1 AS before FROM leaving").all() as unknown as LeavingFolder[];
+    const noted = this.notes().prepare("SELECT id, cloud_path AS cloudPath, stopped_at + 1 AS before FROM leaving").all() as unknown as LeavingFolder[];
     return noted.filter(({ id }) => {
       if (shared.has(id)) this.db.prepare("DELETE FROM leaving WHERE id = ?").run(id);
       else this.dropEntries((last.all(id, TRASHED_AT_ONCE) as Array<{ id: string }>).map((entry) => entry.id).filter((entry) => !existsSync(this.trashFile(entry))));

@@ -141,16 +141,27 @@ export function createCloudSync(options: { dataDir: string; root?: string; now?:
   };
 
   const leave = async (folder: LeavingFolder) => { try { await store.leave(folder); } catch (error) { unreadable(error); } };
-  for (const folder of store.leaving()) {
-    void mutate(folder.id, null, () => leave(folder)).catch((error: SyncError) => {
-      console.warn(`[files] a folder that is no longer shared is not in the trash yet, the next start tries again: ${error.body?.code ?? error.message}`);
-    });
-  }
+  let resumed = false;
+  /** Goes on with the stops a restart cut short. Files answers also when they can't be read or tidied up (a full disk): the
+   * next `summary` tries that again. */
+  const resume = () => {
+    if (resumed) return;
+    try {
+      for (const folder of store.leaving()) {
+        void mutate(folder.id, null, () => leave(folder)).catch((error: SyncError) => {
+          console.warn(`[files] a folder that is no longer shared is not in the trash yet, the next start tries again: ${error.body?.code ?? error.message}`);
+        });
+      }
+      resumed = true;
+    } catch (error) { console.warn(`[files] can't look for folders on their way to the trash yet: ${(error as Error).message}`); }
+  };
+  resume();
 
   return {
     store,
     noteChange,
     async summary() {
+      resume();
       await store.sweepTrash();
       for (const upload of uploads()) if (!pendingUploads.has(upload.id) && upload.updatedAt + UPLOAD_STALE_MS < now()) dropUpload(upload.id);
       // A change noted while the folders are read is then told again, never missed.
