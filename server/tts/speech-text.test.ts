@@ -36,8 +36,10 @@ describe("speakable", () => {
     ['Try [report](url "Say \\"(\\"") here.', "Try report here."],
     ["Open [file](<a\\>(b>) now.", "Open file now."],
     ['Still writing [notes](url "title)', 'Still writing [notes](url "title)'],
+    ["Read [song]( 'tis.mp3) and [guide](doc) next.", "Read song and guide next."],
+    ['Read [song]( "title.mp3) and [guide](doc) next.', "Read song and guide next."],
     ["Still writing [notes](a(b)", "Still writing [notes](a(b)"],
-  ])("speaks the label of a complete link in %j", (input, expected) => {
+  ])("handles parentheses in link and image destinations in %j", (input, expected) => {
     expect(speakable(input)).toBe(expected);
     expect(toUtterances(input).join(" ")).toBe(expected);
   });

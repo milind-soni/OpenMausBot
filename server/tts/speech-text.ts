@@ -97,7 +97,7 @@ function linkEnd(text: string, start: number): number | undefined {
       if (char === literalEnd) literalEnd = "";
     } else if (at === start && char === "<") {
       literalEnd = ">";
-    } else if (depth === 1 && (char === '"' || char === "'") && /\s/.test(text.charAt(at - 1))) {
+    } else if (at > start && depth === 1 && (char === '"' || char === "'") && /\s/.test(text.charAt(at - 1))) {
       literalEnd = char;
     } else if (char === "(") {
       depth++;
