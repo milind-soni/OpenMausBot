@@ -432,6 +432,29 @@ describe("a store opened with a started snapshot", () => {
       } finally { store.unmount(); }
     });
 
+    it("keeps the theme and the newest notices when more notices wait than it keeps", async () => {
+      const { store, stream } = await opened({ cursor: "new:3", bots: [bot("a")], groups: [] });
+      try {
+        stream.send({ kind: "theme", skin: "midnight" }, "run:8");
+        for (let sent = 1; sent <= 1_001; sent++) stream.send({ kind: "notify", notification: { ...notification, id: `n-${sent}` } }, `run:${sent + 8}`);
+        stream.send({ kind: "hello", resumed: false, cursor: "new:3" });
+        finish();
+        await vi.waitFor(() => expect(theme.applied).toEqual(["midnight"]));
+        const ids = store.seen().notifications.map((entry) => entry.id);
+        expect(ids).toContain("n-1001");
+        expect(ids).not.toContain("n-1");
+      } finally { store.unmount(); }
+    });
+
+    it("asks for nothing more once the app is closed", async () => {
+      const { store } = await opened(null);
+      const asked = requests.length;
+      store.unmount();
+      finish();
+      await settle();
+      expect(requests).toHaveLength(asked);
+    });
+
     describe("with finished automation runs left out of its list", () => {
       const COUNTS = { open: 1, settled: 0, archived: 0, runs: 2, settledMore: 0 };
       const shorter = { ...bot("a"), threadCounts: COUNTS } as BotAnnouncement;

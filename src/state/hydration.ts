@@ -2,7 +2,7 @@ import type { ServerFrame } from "../../shared/wire";
 
 /** Live frames held while a snapshot loads; past it they are dropped for a newer snapshot. */
 export const HELD_FRAMES_MAX = 10_000;
-const KEPT_FRAMES_MAX = 1_000;
+const KEPT_FRAMES_PER_KIND_MAX = 1_000;
 
 /** Frames whose effect no snapshot restores. */
 const ONLY_LIVE: ReadonlySet<string> = new Set<ServerFrame["kind"]>(["notify", "theme", "window-pref", "apps-catalog"]);
@@ -20,7 +20,14 @@ export function createHydration<Frame extends { kind: string }>(options: {
   let running: Promise<boolean> | null = null;
   let loadAgain = false;
   let held: Frame[] = [];
-  const forgetHeld = () => { held = held.filter((frame) => ONLY_LIVE.has(frame.kind)).slice(-KEPT_FRAMES_MAX); };
+  const forgetHeld = () => {
+    const room = new Map([...ONLY_LIVE].map((kind) => [kind, KEPT_FRAMES_PER_KIND_MAX]));
+    held = held.toReversed().filter(({ kind }) => {
+      const left = room.get(kind) ?? 0;
+      room.set(kind, left - 1);
+      return left > 0;
+    }).toReversed();
+  };
 
   const run = async (): Promise<boolean> => {
     let ok = false;

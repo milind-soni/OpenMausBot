@@ -2892,6 +2892,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
     const recheckRuns = (sent: readonly BotAnnouncement[]) => recheckOpenRuns((action) => rawDispatch(action.type === "botPatched" ? { ...action, bot: withTaskWrites(action.bot) } : action), store.getState, sent); const loadAll = async (): Promise<boolean> => {
       await firstSnapshotSettled();
+      if (!alive) return false;
       const navigationAtStart = selectionRevision.current;
       const navigationSince = stateRef.current.transcriptGeneration;
       const taskIdsAtStart = new Set([...stateRef.current.bots, ...stateRef.current.groups].flatMap(owner => owner.tasks?.map(task => task.threadId) ?? []));
