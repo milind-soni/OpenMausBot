@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   audienceWithin,
   intersectAudience,
+  isTeamsBot,
   narrowestAudience,
   frameForMember,
   memberBody,
@@ -567,5 +568,26 @@ describe("a Team Cloud's audiences", () => {
   it("a bot's reorder is no bot's route", () => {
     expect(pathSubject("/api/bots/order")).toBeNull();
     expect(pathSubject("/api/bots/order-1/tasks")).toEqual({ kind: "bot", id: "order-1" });
+  });
+
+  it("copying app access to several bots is no bot's route, and nothing else under that word goes unchecked", () => {
+    expect(pathSubject("/api/bots/access/bulk-apply")).toBeNull();
+    expect(pathSubject("/api/bots/access/bulk-undo")).toBeNull();
+    for (const path of ["/api/bots/access", "/api/bots/access/messages", "/api/bots/access/bulk-apply/x"]) expect(pathSubject(path), path).toEqual({ kind: "bot", id: "access" });
+    expect(pathSubject("/api/bots/order/messages")).toEqual({ kind: "bot", id: "order" });
+  });
+});
+
+describe("isTeamsBot", () => {
+  const owned = { createdBy: "bob@acme.test", access: { everyone: "none", people: {} } } as const;
+  it("is one person's until it is shared with someone else or filed in a department", () => {
+    expect(isTeamsBot(owned)).toBe(false);
+    expect(isTeamsBot({ ...owned, access: { everyone: "none", people: { "bob@acme.test": "edit" } } })).toBe(false);
+    expect(isTeamsBot({ ...owned, access: { everyone: "view", people: {} } })).toBe(true);
+    expect(isTeamsBot({ ...owned, access: { everyone: "none", people: { "cara@acme.test": "chat" } } })).toBe(true);
+    expect(isTeamsBot({ ...owned, section: "Finance" })).toBe(true);
+  });
+  it("is never a person's own MausBot", () => {
+    expect(isTeamsBot({ ...owned, section: "Finance", defaultBot: { person: "bob@acme.test" } })).toBe(false);
   });
 });

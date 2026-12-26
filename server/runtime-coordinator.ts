@@ -679,7 +679,7 @@ export class RuntimeCoordinator implements Coordinator {
 
   progress(threadId: string): void {
     this.ready();
-    for (const n of this.live()) if (n.status === "running" && n.assignee.destination.threadId === threadId) {
+    for (const n of this.store.all({ nonTerminal: true, assigneeThreadId: threadId })) if (n.status === "running") {
       this.runtime.progress(n.id);
       if (this.awaitingRecoveryProgress.delete(n.id)) this.recoveryChanged?.();
     }

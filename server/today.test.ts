@@ -31,7 +31,7 @@ function world() {
   const engines: Array<TodaySources["engines"][number]> = [];
   const sources = (): TodaySources => ({
     bots: store.bots, groups: store.groups, engines, parked,
-    activePath: (threadId) => store.activePath(threadId),
+    activePathBackTo: (threadId, messageIds) => store.activePathBackTo(threadId, messageIds),
     routines: { listRoutines: () => routineList, listRuns: () => runs },
   });
   const say = (threadId: string, message: Omit<Message, "id" | "at"> & { at: number }) => store.appendMessage(threadId, message);

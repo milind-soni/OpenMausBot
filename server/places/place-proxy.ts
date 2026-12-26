@@ -27,6 +27,7 @@ import { BOT_ID_KEYS, CLOUD_PLACE, idsNamed, intoPlace, isPlaceKey, outOfPlace, 
 import { desktopParent } from "../parent-port.ts";
 import { fromOwnPage } from "../request-auth.ts";
 import { userError, type UserErrorKey } from "../user-errors.ts";
+import { writeBytes } from "../write-bytes.ts";
 import { PASS, type RouteContext, type RouteHandler } from "../routes/pass.ts";
 import { placeModels } from "./place-models.ts";
 import { connectedApps, librarySkill, placeCatalogOf, routineBot, routinesOf, type PlaceCatalog } from "./place-catalogs.ts";
@@ -152,7 +153,7 @@ export function servedFileHeaders(upstream: Pick<Response, "headers">): Record<s
  * has gone. */
 async function written(res: ServerResponse, chunk: string | Uint8Array): Promise<boolean> {
   if (res.destroyed || res.writableEnded) return false;
-  if (res.write(chunk)) return true;
+  if (writeBytes(res, chunk)) return true;
   return new Promise((done) => {
     const drained = () => { res.off("close", closed); done(true); };
     const closed = () => { res.off("drain", drained); done(false); };
@@ -537,7 +538,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     learnThreads(seeded.bot, threads);
     learn(place, seeded);
     const since = url.searchParams.get("since") ?? (typeof req.headers["last-event-id"] === "string" ? req.headers["last-event-id"] : null);
-    const query = new URLSearchParams({ window: "1", frames: "thread", screens: "off", ...(since ? { since } : {}) });
+    const query = new URLSearchParams({ window: "1", frames: "thread", replay: "merged", screens: "off", ...(since ? { since } : {}) });
     let upstream: Response;
     try {
       upstream = await fetchImpl(`${own.origin}/api/events?${query}`, { redirect: "error", cache: "no-store", signal: stop.signal, headers: { ...headers, accept: "text/event-stream" } });

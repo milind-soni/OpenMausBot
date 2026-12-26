@@ -1,0 +1,118 @@
+---
+title: Run your team
+description: Invite people, set rules and limits, and see who changed what.
+---
+
+If you’re an Owner or Admin, click your name at the bottom and choose **Team**. Inviting, roles and billing open on the website, where you sign in with the same email.
+
+<Shot name="team-people" alt="Team: each person with what they used this month, then the team’s spending and limit, then Pause all bots, History and the rules" />
+
+## Invite and remove people
+
+Press **Invite people**. Each person signs in with exactly the address you invite. If the plan has no seat left, the Owner adds one first.
+
+To remove someone, click them under **People** and choose **Remove from Ada’s Pottery**. If you’re the Owner, it says **Change role or remove**. They are signed out within minutes, and what was [theirs alone](/docs/teams/who-sees-what#when-someone-leaves) is deleted. Automations they made for the team keep running.
+
+## Choose a role
+
+| | Member | Admin | Owner |
+|---|---|---|---|
+| Make bots, and use the ones shared with them | Yes | Yes | Yes |
+| Change every team bot, and who can use it | | Yes | Yes |
+| Connect the team’s AI, and apps for everyone | | Yes | Yes |
+| Invite people, set rules and limits | | Yes | Yes |
+| Change roles, seats and the plan | | | Yes |
+
+The website calls a Member **User**. No role opens another person’s private conversations.
+
+## Decide who can use a bot
+
+**Bots** lists every bot, its owner and who can use it. Click one to [share it](/docs/teams/bots#share-it) with more people or fewer.
+
+Or click somebody under **People** to give them a bot. **Hand over their 3 bots** makes a colleague the owner of all of them. The former owner keeps only what is shared with everyone or with their department.
+
+If you take a bot away from someone, the scheduled automations they made with it are switched off, not deleted. A webhook they made keeps working until you delete it.
+
+**Pause all bots** stops them all at once, until you press **Resume**. To pause one, open its settings and choose **More**. A question it asked comes back when you resume it. A request for approval doesn’t. A one-time automation that came due meanwhile runs then.
+
+## Set rules
+
+Under **What members can do** are three switches:
+
+- **Make bots**
+- **Share a bot with everyone**. When it’s off, they can still share with people they name.
+- **Add new apps**, GitHub included but not Telegram. When it’s off, they can still use the apps they have, and sign in to those you set to **Each person**.
+
+**Rules for every bot**, below them, is a text every bot follows, such as “Write in British English.”
+
+To limit which AI, models, computers and apps the team may use, click **More on the website** and open Rules there. Those limits hold for you too.
+
+## Watch and limit spending
+
+**Spending** shows about how much the team used this month. What each person used, their automations included, is beside their name under **People**, and who spent most comes first. **Bots on their own** is work that belongs to nobody in particular.
+
+Click **Limit** to set a monthly amount in dollars. When it’s reached, bots finish the answer they’re on and start nothing more, for anyone, until the next month (midnight UTC) or until you raise it. MausBot tells every Owner and Admin when that happens. Assigned work and one-time automations that waited start as soon as you raise it.
+
+The dollars are an estimate. On a ChatGPT or Grok plan you pay the same however much you use it, so limit tokens there: in Advanced mode, use **Usage caps** in **Settings** → **Spending**. You can limit one bot or one day there too.
+
+## See who changed what
+
+**History**, under **Pause all bots**, lists who made, changed, archived, shared or deleted a bot, who deleted a group chat, and who changed a rule or the limit. The website has the full list, under Usage, with what each setting was before.
+
+## For larger companies
+
+<Accordions>
+<Accordion title="Group people and bots by department">
+
+With many bots, a department saves you sharing them one by one: its people can use every bot in it, also ones added later. Turn on **Advanced mode** in **Settings** → **General**, press ＋ and choose **Add department**. Its ⋯ menu has **Add bots** and **Manage people**. **Make lead**, beside a person’s name, lets them change those bots without being an admin.
+
+</Accordion>
+<Accordion title="Reach sites that only open in your office">
+
+Bots on a Team Cloud can’t open a stock list or help desk that lives inside your office. A small program on one office computer lets them in:
+
+<Steps>
+<Step>
+Go to **Settings** → **Devices** → **Office network** and press **Add connector**.
+</Step>
+<Step>
+List the **Sites bots may reach**, such as `stock.local:443`.
+</Step>
+<Step>
+On a computer in the office with Node 22 or newer, download the program and run the command MausBot shows. The code in it works once, within 30 minutes.
+</Step>
+</Steps>
+
+Bots reach only those sites, and nothing in your office is opened to the internet. It works for a bot’s commands, not for its browser.
+
+</Accordion>
+<Accordion title="Run a second team">
+
+An agency can keep each client apart. Where the app lists your places (tabs at the top, or icons at the left edge), press ＋ and choose **New organization**. It gets its own Cloud, people, bots and apps, on the Team plan you already pay for.
+
+</Accordion>
+<Accordion title="Use your company’s AI in the desktop app">
+
+This is for companies that run OpenMaus Admin. Their people can use the company’s AI without a plan of their own.
+
+<Steps>
+<Step>
+Go to **Settings** → **Your account** → **Organization** and press **Sign in with your organization**.
+</Step>
+<Step>
+In the browser, enter your invited work address, then the code from the email. The page works for ten minutes.
+</Step>
+<Step>
+In a bot’s model menu, pick one of the models marked “Company”. Nothing switches by itself.
+</Step>
+</Steps>
+
+To leave, press **Disconnect…**. Your chats and your own AI sign-ins stay.
+
+</Accordion>
+<Accordion title="Show your own logo and bot pictures">
+
+In OpenMaus Admin, Branding takes a logo and up to 24 bot pictures: PNG, JPEG or WebP, up to 5 MB each. For everyone signed in through the company, the logo appears in the sidebar and the pictures among each bot’s avatars.
+
+</Accordion>
+</Accordions>

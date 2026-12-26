@@ -176,7 +176,7 @@ it("turns a refused tenant into a TenantLimitError that says what to do, and rem
   expect(refused).toBeInstanceOf(TenantLimitError);
   expect(refused).toBeInstanceOf(AdminError);
   expect(refused).toMatchObject({ name: "TenantLimitError", status: 409, code: "tenant_limit", limit: 25, used: 25,
-    message: "This server's licence allows 25 tenants, and 25 already have installations. Remove a tenant's installations or use a licence that allows more tenants." });
+    message: "This server's licence allows 25 tenants, and 25 already have installations. Remove a tenant's installations, or ask us for a licence that allows more: https://mausbot.com/enterprise" });
   expect(calls.slice(-2)).toEqual([["/api/bots/south0001/bot-api", "POST"], ["/api/bots/south0001", "DELETE"]]);
   expect((refused as TenantLimitError).leftBehind).toBeUndefined();
   // Switching the API off fails (someone installed the new bot meanwhile): the bot is not deleted, and the error says so.
@@ -210,4 +210,23 @@ it("names a bot left behind on any refusal, never deleting one whose Bot API sta
   const quiet = provisioning(() => Response.json({ error: "tenant_mismatch" }, { status: 409 }), { keyless: true });
   await expect(quiet.admin.bots.provision(input)).rejects.toMatchObject({ code: "tenant_mismatch", leftBehind: { botId: "north-sales" } });
   expect(quiet.calls.filter((call) => call.endsWith("bot-api false"))).toEqual([]);
+});
+
+it("reports what every tenant used between two days, with work for no tenant apart and nothing else of the answer", async () => {
+  const group = { key: "customer:north", label: "north", turns: 3, input: 900, cachedInput: 100, output: 50, costUsd: 0.5, estimatedUsd: 0.25,
+    notBilledUsd: 0.125, unpriced: 1, billableUsd: 1.5, unbillable: 2, barTokens: 850 };
+  const other = { key: "customer:", label: "", turns: 1, input: 10, cachedInput: 0, output: 5, costUsd: null, estimatedUsd: null, unpriced: 1, billableUsd: null };
+  let billing: { currency: string } | null = { currency: "EUR" };
+  const admin = createAdminClient({ endpoint, token, fetch: async (url, init) => {
+    expect(String(url)).toBe(endpoint + "/api/usage?from=2026-12-01&to=2026-12-31&groupBy=customer");
+    expect(init?.method).toBe("GET");
+    return Response.json({ from: "2026-12-01T00:00:00.000Z", to: "2026-12-31T23:59:59.999Z", groups: [group, other], total: group, billing, budget: { spentUsd: 9 }, caps: [] });
+  } });
+  const december = { from: "2026-12-01", to: "2026-12-31" };
+  expect(await admin.usage.tenants(december)).toEqual({ from: "2026-12-01T00:00:00.000Z", to: "2026-12-31T23:59:59.999Z", currency: "EUR", tenants: [
+    { tenant: "north", turns: 3, inputTokens: 900, cachedInputTokens: 100, outputTokens: 50, costUsd: 0.5, estimatedUsd: 0.25, notBilledUsd: 0.125, unpricedTurns: 1, billable: 1.5, unbillableTurns: 2 },
+    { tenant: null, turns: 1, inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, costUsd: null, estimatedUsd: 0, notBilledUsd: 0, unpricedTurns: 1, billable: null, unbillableTurns: 0 },
+  ] });
+  billing = null;
+  expect(await admin.usage.tenants(december)).toMatchObject({ currency: null });
 });

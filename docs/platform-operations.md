@@ -25,6 +25,26 @@ if (health.status === "degraded") console.warn(health.alerts)
 
 Health reflects recorded state. Worker activity means a queue poll, not proof a tool succeeded. Monitor the worker’s `report` callback, destination receipts and off-site replication separately. The endpoint returns aggregate values without prompts, arguments, receipts or record IDs. Rate-limit unauthenticated traffic at the gateway and redact authorization headers.
 
+## When a bot is busy
+
+A bot works on a number of conversations at once: **Parallel threads** under **Settings → You and your bots → Limits** in the app's Advanced mode, or a bot's own number in its settings. Without a number it is one per 2 GB of the server's memory, at least 3 and at most 16. Your own chats with the bot and its automations count too.
+
+A customer's message that finds every place taken waits, as `starting`, and starts by itself when one is free.
+
+- It waits two minutes at most, then ends as `failed` with `busy`. Nothing of it reached the AI.
+- A bot lets as many messages wait as it can start within those two minutes, judged by its last 20 answers: at least four for each place, 50 at most. One more is refused at once with 429 `busy`. For someone who has none waiting yet, only the number of people ahead counts, so a few who write a lot don't keep others out.
+- Each customer's user (`subject`) can have 5 messages waiting. Give every person their own `subject`: people who share one also share these 5, and the ten new messages a minute.
+- Messages go in the order they came. When one of a user's messages starts, their others go behind everyone waiting at that moment.
+- A backup, or a change of the bot's AI account, approvals or computer, holds the line up. It moves on by itself.
+- Pausing the tenant, replacing its keys, revoking the session a message came from, or `cancel` ends the wait as `cancelled`. So does anything your team writes in the same conversation meanwhile. A session that only runs out doesn't.
+- The text of a waiting message is held in memory only. It isn't in the journal, a backup or the app until it starts. Restarting the server ends every wait as `failed` with `busy`.
+- The bot goes on with an answer that a restart cut off. If your app reads the run in the first seconds after the restart, it still ends as `failed` with `internal`, and only the chat in the app shows the answer. Read later, the run is `running` and then `completed`.
+- Where the whole server has a limit on turns ([`OMB_TURNS_MAX_RUNNING`](self-hosting.md)), a message with a place at its bot may still wait for the server. It is `running` then, and the two minutes don't count.
+
+`recent_failures` counts messages that waited too long as well. If that happens often, raise the number.
+
+Each user (`subject`) can send a bot ten new messages a minute, and a bot takes 120 from all its users. More are refused with 429 `rate_limited`. A busy bot can therefore run up costs quickly: give it a [usage cap](usage-caps.md). Once one is reached, its messages end as `failed` with `spend_cap`.
+
 ## Back up
 
 Use Node 24 and the packaged `dist-server/platform-backup.js` from `pnpm build:server`. Run as the workspace owner. Provide a private key path and a new archive path **outside** the data directory. Protect the key separately from the archives. Provision and escrow the key once.
@@ -64,11 +84,19 @@ A workspace moved or restored without `platform-v1/runs.db` keeps its installati
 
 ## Installations on hold
 
-When the teammate who provisioned an installation, or who made the bot's Bot API key, leaves, OMB revokes the installation's credentials and puts it on the same hold a restore leaves. On an installation without a tenant, **New key** and **Acts as me** on the bot's Bot API card do the same. The history, including executing steps, is kept. Only `recover` lifts the hold; `rotate` and `disable` are refused until then.
+When the teammate who provisioned an installation, or who made the bot's Bot API key, leaves, OMB revokes the installation's credentials and puts it on the same hold a restore leaves. On an installation without a tenant, **New key** and **Acts as me** on the bot's Bot API card do the same. The history, including executing steps, is kept. Only `recover` lifts the hold; `rotate` and `disable` are refused until then. A [pause](#pause-a-tenant) is kept with the bot's settings in `bot-api.json`, not in the history. If those settings were lost, for example because only part of a backup was restored, `recover` also forgets that the customer was stopped, so pause it again afterwards.
+
+## Pause a tenant
+
+From 0.1.218, `{"action":"pause","tenant":"north"}` on the installation route switches a tenant off with nothing lost, for example while a bill is unpaid. Its backend and worker keys answer 403 `paused`, its open sessions end and it can start no new work. Pause every bot the tenant has: each installation is paused separately. Routines and messages you or your team send in the app still run, and a chat waiting for your approval continues if you allow it. A step a worker had already claimed can still report its result, a chat reply being written still finishes, and the monitor key still reads `/health`, where `worker_offline`, and after five minutes `approval_backlog`, are expected while paused. Runs, receipts and the tenant's place in the licence stay. `{"action":"resume","tenant":"north"}` switches it on again with the same keys; issue new sessions. Approvals that expired meanwhile stay expired. `rotate` leaves a paused tenant paused. An installation on hold can be paused too, but not resumed until it is recovered. While every installation a tenant has is paused or on hold, and at least one is paused, one you add or `recover` starts paused as well (`"paused": true` in the answer), so new keys don't give access back. An installation without a tenant can't be paused: it answers 409 `tenant_required`.
+
+A backup from before the pause doesn't contain it, so pause again after restoring one.
+
+**Going back to an earlier version ends every pause.** A paused customer has access again at once, and usually still has it after you update again: the earlier version drops the pause the first time it saves a change to any bot's Bot API. Before going back, run `rotate` for each paused bot and keep the new keys to yourself. After updating, pause them again.
 
 ## Tenants and the licence
 
-One tenant is free. A second tenant needs a licence key that allows more, and the SDK plan includes 25. A tenant counts while it has an installation on the server, on hold or not. All installations without a tenant together count as one tenant, so without a licence a server has either those or one named tenant. At the limit, an `enable` that would start a new tenant answers 409 with `tenant_licence_required` (one tenant without a licence) or `tenant_limit` (the licence's tenants are in use), with `limit` and `used`; the SDK throws `TenantLimitError`. Tenants already on the server keep working at or over the limit, also after the licence lapses or is renewed with fewer tenants, and after a restore, and they can have more installations. Disabling a tenant's last installation, or deleting its bot, gives up the tenant's place: at or over the limit it cannot come back until there is room, so add a replacement installation before removing the old one. An installation on hold must be recovered before it can be disabled. `GET /api/license` reports `tenants` and `tenantsUsed`.
+One tenant is free. A second tenant needs a licence that allows more: [the MausBot SDK plan](https://mausbot.com/enterprise) includes 25. A tenant counts while it has an installation on the server, on hold or not. All installations without a tenant together count as one tenant, so without a licence a server has either those or one named tenant. At the limit, an `enable` that would start a new tenant answers 409 with `tenant_licence_required` (one tenant without a licence) or `tenant_limit` (the licence's tenants are in use), with `limit` and `used`; the SDK throws `TenantLimitError`. Tenants already on the server keep working at or over the limit, also after the licence lapses or is renewed with fewer tenants, and after a restore, and they can have more installations. That keeps your customers from being cut off at once; it is not permission to keep serving them. Once the licence ends, the partner agreement allows one tenant. Disabling a tenant's last installation, or deleting its bot, gives up the tenant's place: at or over the limit it cannot come back until there is room, so add a replacement installation before removing the old one. An installation on hold must be recovered before it can be disabled; removing the customer in **Settings → Customers** doesn't need that. `GET /api/license` reports `tenants` and `tenantsUsed`. Once the server has had a licence, an admin sees both under **Settings → Overview → Licence**, with the plan and when the licence renews.
 
 ## Licence renewal
 

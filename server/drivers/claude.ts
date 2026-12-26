@@ -11,7 +11,7 @@ import { writeFileAtomicIfChanged } from "../atomic.ts";
 import { augmentedPath, findCliCandidates } from "../env-path.ts"; import { BASH_MAX_TIMEOUT_MS } from "../system-prompt.ts";
 import { boxAudienceKey, describeSpawnFailure, killCliTree } from "../procs.ts"; import { stopEngineTree, stopEngineTrees } from "../engine-stop.ts";
 import { execCliProbe } from "../cli-probe-cache.ts"; import { cliToLaunch, cliVersionProbe } from "../cli-version-probe.ts";
-import { claudeSignIn, readClaudeAccount, readClaudePlanUsage, withClaudeAccountModels, type ClaudeAccountRead } from "./claude-sign-in.ts"; import { CLAUDE_LOGIN_REFUSED, claudeRefusedLogin, claudeLogins, personalLogin } from "./claude-auth-status.ts";
+import { claudeSignIn, readClaudeAccount, readClaudePlanUsage, withClaudeAccountModels, type ClaudeAccountRead } from "./claude-sign-in.ts";
 import { CLAUDE_SESSION_TITLE, ClaudeInput, claudeSpawner, loadClaudeSdk, runClaudeOnce, withoutCanUseToolShadowedWarning, type ClaudeChild, type ClaudeQuery, type ClaudeQueryOptions, type SDKUserMessage } from "./claude-sdk.ts";
 import { ASK_SERVER, ASK_TOOL, claudeAskServer, claudeAsks, claudeCanUseTool, type Ask, type ClaudeAsks } from "./claude-asks.ts";
 import { projectMcpServers } from "./claude-project-mcp.ts";
@@ -418,7 +418,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     if (inheritsUserConfig(catalogEnv)) {
       console.error(`claude (${instanceId}): OMB_CLAUDE_INHERIT_USER_CONFIG=1 — bots inherit this machine's Claude Code MCP servers, skills, hooks and CLAUDE.md on every turn; remove it unless a bot needs a user-scope server`);
     }
-    let cliVersion: ClaudeCliVersion | null = null, cliVersionChecked = false; const refusedLogin = claudeRefusedLogin(), ownLogin = !config.managed && !config.endpointModels && !config.requireApiKey, byHome = claudeLogins();
+    let cliVersion: ClaudeCliVersion | null = null, cliVersionChecked = false;
     let models = config.managedModels ? { default: config.managedModels[0], options: config.managedModels.map(id => ({ id, label: id })) }
       : endpointModelCatalog(config.endpointModels, config.endpointContextWindows) ?? currentEngineCatalog("claude");
     const orgBlocks = createOrgModelBlocks(() => engineHomes.everyHome(catalogEnv), (blocked) => { models = withOrgBlocks(models, blocked); });
@@ -797,7 +797,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       allowed.push(`mcp__${ASK_SERVER}`, ...gateQueryTools(mcpServers));
       // A guest pre-allows only harness tools; anything else (the browser can open file:) asks.
       if (shellOff(turn)) allowed.splice(0, allowed.length, ...allowed.filter((name) => name === `mcp__${ASK_SERVER}` || name === "mcp__agents"));
-      const loginScope = engineHomes.scope(), turnLogin = loginScope ? byHome(loginScope) : refusedLogin; const env = withEndpointFolder(environment(config.endpointModels ? undefined : turnModel), config, () => retryState.delete(threadId)); if (ownHttp) withLoopbackNoProxy(env); env.PATH = turnEnvironment.PATH; // launch the copy this turn checked, not one a newer PATH finds
+      const env = withEndpointFolder(environment(config.endpointModels ? undefined : turnModel), config, () => retryState.delete(threadId)); if (ownHttp) withLoopbackNoProxy(env); env.PATH = turnEnvironment.PATH; // launch the copy this turn checked, not one a newer PATH finds
 
       const authSettings = isolated && !injected.injected
         ? readClaudeAuthSettings(env, input.environment) : {};
@@ -1109,7 +1109,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         }
         active.delete(threadId);
         session.turn = null;
-        retryState.delete(threadId); if (ownLogin && !injected.injected && claudeBilling(env, loginScope ? undefined : lastAuth.account).billing === "subscription") { if (stopReason === "auth_required") turnLogin.refuse(); else if (ok) turnLogin.renewed(); }
+        retryState.delete(threadId);
         // `claude update` cannot change code this child already loaded, and a signed-out child can keep holding the shared OAuth refresh lock: retire both before completing.
         if (stopReason === "update_required" || stopReason === "auth_required") closeSession(threadId, stopReason === "auth_required" ? "authentication required" : "update required");
         else if (session.teamToolsFailed || session.customMcpFailed) closeSession(threadId, session.teamToolsFailed ? "team tools did not connect" : "an MCP server did not connect");
@@ -1599,8 +1599,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       return "steered";
     };
 
-    const signIn = claudeSignIn({ cli: config.cli, configDir: () => config.configDir ? resolveClaudeConfigDir(config.configDir, catalogEnv) : "", environment, refused: (status, env) => refusedLogin.standsAfterTerminal(status, env, ownLogin), onAuthenticated: async () => { refusedLogin.renewed(); await refreshModels(); } });
-    const authentication = { ...signIn.calls, [personalLogin]: byHome }; let lastAuth: ClaudeAccountRead = {};
+    const signIn = claudeSignIn({ cli: config.cli, configDir: () => config.configDir ? resolveClaudeConfigDir(config.configDir, catalogEnv) : "", environment, onAuthenticated: async () => { await refreshModels(); } });
+    let lastAuth: ClaudeAccountRead = {};
     let accountRead: Promise<ClaudeAccountRead> | null = null;
 
     const snapshot = async (): Promise<ProviderSnapshot> => {
@@ -1618,7 +1618,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const read: ClaudeAccountRead = config.requireApiKey ? { authenticated: true } : await (accountRead ??= readClaudeAccount({
         cli: cliToLaunch(config.cli, cliProbedAt), executable: cliProbedAt ?? config.cli, env, hardened: botBox.hardensServerReads(),
       }).finally(() => { accountRead = null; }));
-      const auth = read.authenticated === undefined ? lastAuth : (lastAuth = refusedLogin.stands(read, read.account?.signInEndsAt, env, ownLogin) ? { authenticated: false, reason: CLAUDE_LOGIN_REFUSED } : read);
+      const auth = read.authenticated === undefined ? lastAuth : (lastAuth = read);
       return { state: "available", version, ...auth, ...claudeBilling(env, auth.account), ...(update ? { update } : {}), ...(warning ? { warning } : {}) };
     };
 
@@ -1669,7 +1669,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       refreshModels,
       ...(startupModelRefresh ? { startupModelRefresh } : {}),
       snapshot,
-      ...authentication,
+      ...signIn.calls,
       forgetAuthentication: () => { lastAuth = {}; }, readPlanUsage: () => config.requireApiKey || config.managed || config.endpointModels ? Promise.resolve(null) : readClaudePlanUsage({ cli: config.cli, env: environment(), hardened: botBox.hardensServerReads() }),
       adapter: {
         provider: DRIVER_KIND,

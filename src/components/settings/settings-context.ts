@@ -8,6 +8,7 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { railShown, usePlaces, type RailPlace } from "@/lib/places";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useLocalVoiceAvailable } from "@/lib/speech-models";
+import { teamShell } from "@/lib/team-layout";
 import { useStorageReport } from "@/lib/use-storage-report";
 import { useStoreSelector } from "@/state/store-select";
 import { workspacesAvailable } from "../WorkspacesSection";
@@ -31,12 +32,14 @@ export function useSettingsContext(): SettingsContext {
   const organization = Boolean(ogb?.organization) && !client;
   const environments = Boolean(ogb?.environments);
   const installations = workspacesAvailable(config);
+  const customers = config?.customers === true;
   const skills = skillsLibraryEnabled(config), savedSteps = savedStepsHere(config);
   const storage = useStorageReport({ enabled: admin && !client }).status === "ready";
   const ownSignIn = useStoreSelector((state) => state.instances.some((instance) => instance.readOnly && instance.ownSignIn));
   const voice = useLocalVoiceAvailable();
-  return useMemo(() => ({ desktop, here, home, cloud, team, client, admin, places: placesShown, plan, organization, environments, installations, skills, advanced, storage, savedSteps, ownSignIn, voice }),
-    [desktop, here, home, cloud, team, client, admin, placesShown, plan, organization, environments, installations, skills, advanced, storage, savedSteps, ownSignIn, voice]);
+  const teamLayout = teamShell(config, advanced);
+  return useMemo(() => ({ desktop, here, home, cloud, team, client, admin, places: placesShown, plan, organization, environments, installations, customers, skills, advanced, storage, savedSteps, ownSignIn, voice, teamLayout }),
+    [desktop, here, home, cloud, team, client, admin, placesShown, plan, organization, environments, installations, customers, skills, advanced, storage, savedSteps, ownSignIn, voice, teamLayout]);
 }
 
 /** How many places this app knows (a hidden rail's included), from main's environments list. */

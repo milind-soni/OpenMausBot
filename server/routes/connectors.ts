@@ -1,4 +1,5 @@
 import type { IncomingMessage } from "node:http";
+import type { AdminActionRow } from "../admin-activity.ts";
 import type * as Composio from "../composio.ts";
 import type { AppConfig } from "../config.ts";
 import { isGithubSignInCard } from "../host/github-sign-in-cards.ts";
@@ -26,9 +27,11 @@ export interface ConnectorRouteDeps {
   appRefusal(slug: string): string | null;
   routineHoldsConnections(change: "added" | "removed"): void;
   connectionHealth: {
-    added(kind: "app", slug: string, email: string | null): void;
+    added(kind: "app", slug: string, email: string | null): boolean;
     removed(kind: "app", slug: string): void;
   };
+  /** Security: a team's apps change in the admin activity log. Absent off a team. */
+  record?(auth: RequestAuth, row: Omit<AdminActionRow, "at" | "actor">): void;
   connectorMessage(botId: string, threadId: string, messageId: string): WireMessage | null;
   githubSignInCards: {
     route(action: string, method: string, input: { auth: RequestAuth; threadId: string; message: WireMessage }): Promise<{ status: number; body: unknown }>;
@@ -80,7 +83,9 @@ export function createConnectorRoutes(deps: ConnectorRouteDeps): RouteHandler {
       if (own) return json(res, own.status, own.body);
       const started = await composio.authorizeService(cfg, m[1]!, body.alias);
       deps.routineHoldsConnections("added");
-      deps.connectionHealth.added("app", m[1]!, auth.kind === "session" ? auth.session.email ?? null : null);
+      if (deps.connectionHealth.added("app", m[1]!, auth.kind === "session" ? auth.session.email ?? null : null)) {
+        deps.record?.(auth, { category: "config", action: "app.add", target: { kind: "app", id: m[1]! } });
+      }
       return json(res, 200, started);
     }
     m = path.match(/^\/api\/connectors\/([\w-]+)\/accounts\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})$/);
@@ -98,6 +103,7 @@ export function createConnectorRoutes(deps: ConnectorRouteDeps): RouteHandler {
       const removed = await composio.removeService(cfg, m[1]!);
       deps.routineHoldsConnections("removed");
       deps.connectionHealth.removed("app", m[1]!);
+      deps.record?.(auth, { category: "config", action: "app.remove", target: { kind: "app", id: m[1]! } });
       return json(res, 200, removed);
     }
 

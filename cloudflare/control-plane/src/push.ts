@@ -351,8 +351,7 @@ function limitStatement(env: Env, store: PushStore, ownerId: string, action: str
      VALUES (?, ?, ?, 1, ?)
      ON CONFLICT(${store.owner}, action) DO UPDATE SET
        window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END,
-       attempts = CASE WHEN window_started_at <= ? THEN 1 ELSE attempts + 1 END,
-       updated_at = excluded.updated_at
+       attempts = CASE WHEN window_started_at <= ? THEN 1 ELSE attempts + 1 END
      WHERE window_started_at <= ? OR attempts < ?`,
   ).bind(ownerId, action, now, now, cutoff, cutoff, cutoff, limit);
 }
@@ -381,8 +380,7 @@ async function takeLimits(env: Env, store: PushStore, limits: PushLimit[], now: 
       )
      ON CONFLICT(${store.owner}, action) DO UPDATE SET
        window_started_at = CASE WHEN window_started_at <= ? THEN excluded.window_started_at ELSE window_started_at END,
-       attempts = CASE WHEN window_started_at <= ? THEN 1 ELSE attempts + 1 END,
-       updated_at = excluded.updated_at`,
+       attempts = CASE WHEN window_started_at <= ? THEN 1 ELSE attempts + 1 END`,
   ).bind(
     now,
     now,
@@ -550,12 +548,7 @@ export async function sendAs<T extends { token: string }>(
   const outcome = planned.kind === "apns"
     ? await deliverApns(planned, row.environment, body.token, pushFetch, now)
     : await deliverFcm(planned.config, JSON.stringify(planned.payload), pushFetch, now);
-  if (outcome.kind === "sent") {
-    await env.DB.prepare(`UPDATE ${store.devices} SET last_sent_at = ? WHERE ${store.owner} = ? AND token_hash = ?`)
-      .bind(now, ownerId, tokenHash)
-      .run();
-    return json({ sent: true }, 202);
-  }
+  if (outcome.kind === "sent") return json({ sent: true }, 202);
   if (outcome.kind === "dead") {
     // APNs judges a token per environment and topic; a 410's timestamp spares registrations made after it. FCM judges
     // a token for its one project. Dead for every caller that registered it: the sender's table first, then the other

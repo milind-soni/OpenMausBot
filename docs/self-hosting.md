@@ -402,7 +402,7 @@ image and opening a desktop through it have not been run there yet.
 | `tailscale: HTTPS certificates are off for this tailnet, so this server listens on http://…` | Tailscale can't serve HTTPS yet, so the server listens on its own tailnet address. It works, and only your tailnet reaches it. | For an `https://` address, turn on HTTPS certificates at https://login.tailscale.com/admin/dns, then run `serve --tailscale` again. |
 | `No MausBot server is running here. Start it: … serve` | `pair` found no server on this port. | Start it, or pass the server's `--port` and `--data-dir`. |
 | `Get a pairing code: openmausbot pair` and no code | The server runs as a service or under `docker compose logs`, where codes stay out of logs. | Run that command in a terminal. |
-| "This shared server takes no pairing commands from this machine." | The server runs with `OMB_LOOPBACK_TRUST=service`. | Let people sign in with their email (`openmausbot access add you@example.com`), or pair from a signed-in admin's Settings. |
+| "This shared server takes no pairing commands from this machine." | The server runs with `OMB_LOOPBACK_TRUST=service`. | Let people sign in with their email (`openmausbot access add you@example.com`), give the command an admin's token (`openmausbot pair --token-file FILE`), or pair from a signed-in admin's Settings. |
 
 ## Reference
 
@@ -1096,7 +1096,7 @@ a Mac, macOS asks for Accessibility and Screen Recording the first time; on
 Windows there is nothing more. Folders and the terminal are added with
 **Choose what it can use**; the switch turns it off at once, and the menu bar's
 or tray's MausBot item pauses it with your Clouds. See
-`apps/docs/content/docs/computers/lend-to-your-server.mdx`. The server needs nothing turned on:
+`apps/docs/content/docs/self-hosting/this-computer.mdx`. The server needs nothing turned on:
 it takes a computer from its owner's pairings only, and a phone code or another
 person's pairing is never asked. Set `features.sharedComputers` to `false` in the
 server's config to turn this off, or to `true` to let every paired session lend
@@ -1293,12 +1293,16 @@ With `service` on a self-hosted server:
   the server refuses one anyway, `serve` says why and keeps running. Not in
   a terminal (a service), it prints no code and points at email sign-in.
 - `openmausbot pair` and `openmausbot devices`, run later from another
-  terminal, are refused like any other admin change and say so. Pair from
-  the server's Settings while signed in as an admin, or let people sign
-  in with their email (`openmausbot access add you@example.com`, which edits
-  the sign-in list on disk).
+  terminal, are refused like any other admin change and say so. Give them an
+  admin's token (`openmausbot pair --token-file FILE`), pair from the
+  server's Settings while signed in as an admin, or let people sign in with
+  their email (`openmausbot access add you@example.com`, which edits the
+  sign-in list on disk).
 - A browser on an SSH tunnel gets the sign-in page instead of the app.
 - The MCP server script works with `OPENMAUSBOT_TOKEN` set to a paired session.
+- It closes the server's routes to a bot's shell, not its files. Without the
+  bots' sandbox ([bot-box.md](bot-box.md)) that shell runs as the server's own
+  user, so it can still read the settings and add a sign-in of its own.
 
 **Slack worker relay token.** The worker's five mutation routes (POST
 `/api/bots/:id/tasks`, POST `/api/bots/:id/messages/guarded`, POST
@@ -1634,6 +1638,8 @@ engine reports none), and who asked: the email a person signed in with, the
 device label otherwise, a routine, another bot, or this computer. No message
 text is stored. **Settings → Usage → History** shows a period grouped by bot,
 model, person, day or engine, and **Export CSV** downloads one line per turn.
+From 0.1.218, a server that runs bots for customers through the SDK
+also shows [what each customer costs](platform-admin.md#what-each-customer-costs-you).
 Owners can read the same over the API:
 
 ```sh
@@ -1899,8 +1905,9 @@ tokens but no price, so the server books an **estimate** from a built-in list
 of vendor list prices (`server/model-prices.ts`, each entry with its source
 and the date it was read) and marks the row `costSource: "estimated"`. A model
 that is not in the list is unpriced and not counted; Usage says how many
-turns that was. Estimates use each vendor's standard short-context rate, so
-long prompts, cache writes and priority tiers cost more than estimated.
+turns that was, and the limit's card says it for this month. Estimates use
+each vendor's standard short-context rate, so long prompts, cache writes and
+priority tiers cost more than estimated.
 DeepSeek estimates use the standard peak rate, and DeepSeek charges half that
 rate off-peak. The DeepSeek Harness (`dsh`) ACP prompt result carries no usage.
 MausBot reads the tokens for each model call, including subagent calls, from
@@ -1911,11 +1918,22 @@ own price page lists are priced; the same model through another provider
 
 With the `billing` entitlement, **Sell prices** takes your own price per
 million tokens by model id, `driver/model`, or `default`, and History and the
-CSV export gain a **billable** column next to the provider's cost. For an
+CSV export gain a **billable** column next to the provider's cost. In the CSV
+that column is always called `billable_usd`, so that imports keep working; the
+last column, `billable_currency`, says which currency it is in. For an
 engine that reports no cost, a price you set for that exact model also
 replaces the list price in its estimate; `default` is used only for models
 the list does not know. Both are plain settings in `config.json` (`budgets`,
-`billing`) and through `PUT /api/config`.
+`billing`) and through `PUT /api/config`. `billing.currency` is a three-letter
+code such as `INR`; without it, your prices are in US dollars.
+
+Costs, the spend limit and the usage caps are in US dollars. So sell prices
+in another currency only fill the billable column: estimates keep to the list
+prices, and a model that is not in the list is unpriced and not counted. If
+you use such a model, set a [token cap](usage-caps.md) as well. The same goes
+for a `billing.currency` in `config.json` that is no such code, also a blank
+one or `null`: Settings asks for the currency, and until you save one the
+usage API and the CSV report it as `XXX`, the code for no currency.
 
 ## A bot that also runs outside the server
 
