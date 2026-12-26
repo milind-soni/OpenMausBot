@@ -4054,8 +4054,11 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
 threadsAwaitingTeammates = () => new Set([...coordinator.awaitingTeammateThreads(), ...checkWork.threads()]);
 const groupUsageReader = new GroupUsageReader(DATA_DIR, () => store.groups.length > 0); const chiefRooms = createChiefRooms({ store, updateRoom: updateChannel, published: (group) => broadcast({ kind: "group", group: publicGroupState(group) }) });
 try { groupUsageReader.refresh(); } catch {}
-const { readCursor, prepareArchiveRead } = createArchiveRead({
+const { readCursor, prepareArchiveRead, recover: recoverArchiveReads } = createArchiveRead({
   journal: archiveJournal(DATA_DIR),
+  recoverOwner: (person, id) => !severalPeople() && (!CLOUD_PERSONAL || (cloudOwnerPerson(person) && !cloudGuestDriven(id))),
+  teamViewer: teamMessages.archiveViewer,
+  shared: id => teamHost.privateTo(id) === null || conversationShares.readers(id) !== null,
   store, personRooms, team: Boolean(CLOUD_TEAM), live: id => sessions.isLive(id), soleViewer: auth => !severalPeople() && (!CLOUD_PERSONAL || cloudOwnerSession(auth)),
   inbox: teamMessages.inbox, archiveRecipient: teamMessages.archiveRecipient,
   privateTo: teamHost.privateTo, place: teamMessages.archivePlace, pending: id => coordinator.awaitingAnswer(id) || Boolean(openPersonCard(id)) || teamMessages.inbox.openAsks(id) > 0 || teamMessages.inbox.waiting(id).length > 0,
@@ -14190,6 +14193,12 @@ if (CLOUD_HOME) registerCloudPower(cloudPower = createCloudPower({ dataDir: DATA
   maintenance: () => workspaceMaintenance.active || workspaceBackupRoutes.hasActiveWork() || providerFleetReloading || providerAuthSessions.active || browserEngineInstall !== null } }));
 
 if (utilityParentPort) tellWorkChanges(store, postDesktopPrivateMessage); botLink.start(); let pausedSent = starterAwake.paused().join(); store.onChange((change) => { if (change.type === "bot.deleted") botHolds.forget("bot", change.botId); if (change.type !== "bot" && change.type !== "bot.deleted") return; const paused = starterAwake.paused().join(); if (paused !== pausedSent) { pausedSent = paused; broadcast({ kind: "config", ...configStatus() }); } });
+try {
+  const failed = recoverArchiveReads();
+  if (failed) console.warn("Could not recover archive reads:", failed);
+} catch {
+  console.warn("Archive read journal unavailable");
+}
 const listenAddress = listenHost(server); server.listen(PORT, listenAddress, async () => {
   utilityParentPort?.seal(); companyRuntimeReady(); cloudHealth?.speed.ready(); signInTrace?.recover(); void tailnetShare.start(process.env); void lanShare.start();
   console.log(listenLine(listenAddress, PORT)); publishListenUrl(server, DATA_DIR); launchListening(); startThreadRows(); // thread rows (registry-dual.ts): after listening, never on the way to it

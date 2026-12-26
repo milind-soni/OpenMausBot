@@ -13,7 +13,7 @@ const snapshot = z.object({
     z.object({ kind: z.literal("sole"), person: z.string().optional(), items: z.array(z.string()) }),
     z.object({
       kind: z.literal("team"), person: z.string(), revision: z.string().optional(),
-      recipient: z.string().optional(), items: z.array(z.string()),
+      shared: z.boolean(), recipient: z.string().optional(), items: z.array(z.string()),
     }),
   ]),
 });
@@ -68,5 +68,5 @@ export function sameArchive(id: string, saved: ArchiveSnapshot, current: Archive
     || saved.viewer.person !== current.viewer.person) return false;
   if (saved.viewer.kind === "sole") return current.viewer.kind === "sole";
   return current.viewer.kind === "team" && saved.viewer.revision === current.viewer.revision
-    && saved.viewer.recipient === current.viewer.recipient;
+    && saved.viewer.shared === current.viewer.shared && saved.viewer.recipient === current.viewer.recipient;
 }

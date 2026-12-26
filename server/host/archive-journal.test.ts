@@ -13,7 +13,7 @@ function fixture() {
 }
 const snapshot = {
   threadId: "thread", newest: "reply", cursor: "reply", target: { kind: "room" as const, id: "room" },
-  viewer: { kind: "team" as const, person: "hashed", revision: "manual", items: ["copy"] },
+  viewer: { kind: "team" as const, shared: true, person: "hashed", revision: "manual", items: ["copy"] },
 };
 
 it("persists only the read snapshot before archive and keeps a failed read for restart", () => {
@@ -60,6 +60,7 @@ it("does not replay over a later unread mark, changed audience, new reply or reo
     expect(sameArchive(key, saved, current)).toBe(true);
     for (const change of [
       { archiveReadId: "another" }, { archivedAt: undefined }, { newest: "new" }, { cursor: "edit" },
+      { viewer: { ...snapshot.viewer, shared: false } },
       { viewer: { ...snapshot.viewer, person: "other" } },
       { viewer: { ...snapshot.viewer, revision: "later" } },
       { target: { kind: "bot" as const, id: "room" } },

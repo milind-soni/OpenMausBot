@@ -6,7 +6,14 @@ import type { Store } from "../store.ts";
 import { createArchiveRead } from "./archive-read.ts";
 
 function fixture() {
-  const journal = { prepare: vi.fn(() => "generation"), finish: vi.fn() };
+  const journal = {
+    prepare: vi.fn((_value: import("./archive-journal.ts").ArchiveSnapshot) => "generation"), finish: vi.fn(),
+    recover(apply: (id: string, value: import("./archive-journal.ts").ArchiveSnapshot) => void) {
+      apply("generation", this.prepare.mock.calls[0]![0]);
+      return 0;
+    },
+  };
+  const recoverOwner = vi.fn(() => true);
   let archiveReadId: string | undefined = "generation";
   let latest = "report";
   const seen = vi.fn(), pending = vi.fn(() => false), patchTask = vi.fn();
@@ -18,13 +25,13 @@ function fixture() {
     taskByThread: () => ({ archivedAt: 123, archiveReadId }),
     patchTask,
   } as unknown as Store;
-  const { prepareArchiveRead } = createArchiveRead({
-    journal, archiveRecipient: () => undefined, inbox: { archiveItems: () => [], archiveSeen: vi.fn() },
+  const { prepareArchiveRead, recover } = createArchiveRead({
+    journal, recoverOwner, teamViewer: () => false, shared: () => false, archiveRecipient: () => undefined, inbox: { archiveItems: () => [], archiveSeen: vi.fn() },
     store, pending, place: { archiveItems: () => ["original"], archiveSeen: seen }, personRooms: { reads: null }, team: false, live: () => true,
     soleViewer: () => true, privateTo: () => null,
   });
   const commit = prepareArchiveRead({ kind: "loopback", desktopViewer: true, scopes: [] }, "task")!;
-  return { journal, invalidate: () => { archiveReadId = undefined; }, commit, pending, patchTask, seen, reply: () => { latest = "reply"; } };
+  return { recover, recoverOwner, journal, invalidate: () => { archiveReadId = undefined; }, commit, pending, patchTask, seen, reply: () => { latest = "reply"; } };
 }
 
 it("leaves an open request unread", () => {
@@ -64,7 +71,7 @@ it("marks only the archiver's room copies present before the archive save", () =
     groupTaskByThread: () => ({ archivedAt: 123, archiveReadId: "room-generation" }),
   } as unknown as Store;
   const { prepareArchiveRead } = createArchiveRead({
-    journal: { prepare: () => "room-generation", finish: vi.fn() }, archiveRecipient: () => reader, store, pending: () => false, place: { archiveItems: () => [], archiveSeen: seen }, inbox: { archiveItems, archiveSeen },
+    journal: { prepare: () => "room-generation", finish: vi.fn(), recover: () => 0 }, recoverOwner: () => false, teamViewer: () => true, shared: () => true, archiveRecipient: () => reader, store, pending: () => false, place: { archiveItems: () => [], archiveSeen: seen }, inbox: { archiveItems, archiveSeen },
     personRooms: { reads: { unreadRevision: () => revision } as never, personMarkRoom: vi.fn(() => ({}) as WireGroup), personMarkThread: () => false },
     team: true, live: () => true, soleViewer: () => false, privateTo: () => null,
   });
@@ -101,4 +108,18 @@ it("keeps the snapshot when inbox persistence fails", () => {
   expect(seen).toHaveBeenCalledWith("task", ["original"]);
   expect(journal.prepare).toHaveBeenCalledOnce();
   expect(journal.finish).not.toHaveBeenCalled();
+});
+
+it("recovers a saved archive only while the owner and message still match", () => {
+  const { recover, recoverOwner, patchTask, seen, reply } = fixture();
+  recoverOwner.mockReturnValueOnce(false);
+  recover();
+  expect(patchTask).not.toHaveBeenCalled();
+  recover();
+  expect(patchTask).toHaveBeenCalledTimes(1);
+  expect(seen).toHaveBeenCalledWith("task", ["original"]);
+  reply();
+  recover();
+  expect(patchTask).toHaveBeenCalledTimes(1);
+  expect(seen).toHaveBeenCalledOnce();
 });
