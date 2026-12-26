@@ -57,7 +57,7 @@ function fixture(extra: Partial<BotPatchRouteDeps> = {}) {
     activeVpsThreads,
     wireBot: (record: BotRecord) => record as unknown as WireBot,
     broadcast: () => {},
-    audienceChanged: () => {},
+    sharingChange: () => () => {},
     assertTeamComputerChangeIdle: () => {},
     routines: () => null,
     // A member's session may chat with this bot: the level that still can't move it or change what it may do.

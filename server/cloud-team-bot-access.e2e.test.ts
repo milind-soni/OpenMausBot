@@ -4,6 +4,8 @@
 // moves with the bot's owner, and bots set up before levels keep exactly the access they had. The engine is the
 // synthetic Claude CLI.
 import { randomBytes, randomUUID } from "node:crypto";
+import { chmodSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { sessionCookieName } from "./request-auth.ts";
@@ -37,10 +39,10 @@ async function until(done: () => Promise<boolean> | boolean, timeoutMs = 60_000)
 }
 const idle = async () => (await bots("ada")).every((bot) => !(bot as { busy?: boolean }).busy);
 
-/** One person's live stream: every frame it was sent. */
-async function listen(who: string) {
+/** One person's live stream: every frame it was sent. With a cursor it is a window that comes back after losing its connection. */
+async function listen(who: string, since?: string) {
   const controller = new AbortController();
-  const stream = await fetch(`${team.base}/api/events`, { headers: { ...fx.edge, authorization: `Bearer ${token[who]}`, accept: "text/event-stream" }, signal: controller.signal });
+  const stream = await fetch(`${team.base}/api/events${since ? `?since=${encodeURIComponent(since)}` : ""}`, { headers: { ...fx.edge, authorization: `Bearer ${token[who]}`, accept: "text/event-stream" }, signal: controller.signal });
   expect(stream.status).toBe(200);
   const reader = stream.body!.getReader();
   const decoder = new TextDecoder();
@@ -51,7 +53,8 @@ async function listen(who: string) {
     const data = part.split("\n").find((line) => line.startsWith("data: "));
     try { return data ? [JSON.parse(data.slice(6)) as Record<string, any>] : []; } catch { return []; }
   });
-  return { frames, ended: () => ended, close: async () => { controller.abort(); await done; } };
+  const cursor = () => [...text.matchAll(/^id: (.+)$/gm)].at(-1)?.[1] ?? (frames()[0]!.cursor as string);
+  return { frames, cursor, ended: () => ended, close: async () => { controller.abort(); await done; } };
 }
 
 beforeAll(async () => {
@@ -421,6 +424,127 @@ describe("a team bot shared with a level per person", () => {
       expect((await as("eve", "POST", `/api/bots/${payroll.id}/tasks`, { title: "Not yet" })).status).toBe(403);
     } finally {
       await again.close();
+    }
+  });
+
+  it("ends only the streams of the people a sharing change concerns, all of each person's, and every member's when it opens to everyone", async () => {
+    const people = (levels: Record<string, string>) => ({ everyone: "none", people: levels });
+    expect((await share("ada", helpdesk.id, { everyone: "view", people: {} })).status).toBe(200);
+    expect((await share("ada", payroll.id, people({ [BOB.email]: "view", [CARA.email]: "chat", [DAN.email]: "chat" }))).status).toBe(200);
+    const started = await as("cara", "POST", `/api/bots/${payroll.id}/tasks`, { title: "Cara and Dan" });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    const conversation = started.body.task.threadId as string;
+    const between = await as("cara", "POST", `/api/bots/${payroll.id}/tasks/${conversation}/share`, { with: { email: DAN.email } });
+    expect(between.status, JSON.stringify(between.body)).toBe(200);
+    const desk = await as("ada", "POST", "/api/groups", { memberIds: [payroll.id, mirror.id], name: "Pay desk 2", setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
+    expect(desk.status, JSON.stringify(desk.body)).toBe(201);
+    const deskThread = desk.body.group.threadId as string;
+    const reads = async (who: string, threadId: string) => (await as(who, "GET", `/api/threads/${threadId}/messages`)).status;
+
+    const windows = [["ada", "ada"], ["bob", "bob"], ["bob's phone", "bob"], ["cara", "cara"], ["dan", "dan"], ["eve", "eve"]] as const;
+    const open = new Map<string, Awaited<ReturnType<typeof listen>>>();
+    const openAll = async () => { for (const [name, who] of windows) if (open.get(name)?.ended() !== false) open.set(name, await listen(who)); };
+    let turn = 0;
+    /** The windows a change to Payroll's sharing ended; every other one was sent the event that came next. */
+    const ended = async (access: Parameters<typeof share>[2]) => {
+      await openAll();
+      expect((await share("ada", payroll.id, access)).status).toBe(200);
+      const title = `Desk ${turn += 1}`;
+      expect((await as("ada", "PATCH", `/api/bots/${helpdesk.id}`, { title })).status).toBe(200);
+      const next = (stream: Awaited<ReturnType<typeof listen>>) => stream.frames().some((frame) => frame.kind === "bot" && frame.bot?.id === helpdesk.id && frame.bot.title === title);
+      await until(() => [...open.values()].every((stream) => stream.ended() || next(stream)), 10_000);
+      return windows.map(([name]) => name).filter((name) => open.get(name)!.ended());
+    };
+    try {
+      expect(await reads("bob", deskThread)).toBe(200);
+      expect(await ended(people({ [CARA.email]: "chat", [DAN.email]: "chat" })), "Bob loses it and its room").toEqual(["bob", "bob's phone"]);
+      expect(await botOf("bob", payroll.id)).toBeUndefined();
+      expect(await reads("bob", deskThread)).toBe(404);
+
+      expect(await ended(people({ [BOB.email]: "view", [CARA.email]: "chat", [DAN.email]: "chat" })), "Bob gains it").toEqual(["bob", "bob's phone"]);
+      expect(await botOf("bob", payroll.id)).toMatchObject({ yourAccess: "view" });
+
+      expect(await ended(people({ [CARA.email]: "view", [DAN.email]: "chat" })), "Cara keeps it at another level").toEqual(["bob", "bob's phone", "cara"]);
+      expect(await botOf("cara", payroll.id)).toMatchObject({ yourAccess: "view" });
+
+      expect(await reads("dan", conversation)).toBe(200);
+      expect(await ended(people({ [CARA.email]: "view" })), "Dan loses the conversation Cara shared with them").toEqual(["dan"]);
+      expect(await reads("dan", conversation)).toBe(404);
+      expect(await reads("cara", conversation)).toBe(200);
+
+      expect(await ended({ everyone: "view", people: {} }), "it opens to everyone").toEqual(["bob", "bob's phone", "cara", "dan", "eve"]);
+      expect(await botOf("eve", payroll.id)).toMatchObject({ yourAccess: "view" });
+    } finally {
+      for (const stream of open.values()) await stream.close();
+    }
+  });
+
+  it("cuts someone taken out off in every open window at once, and a window whose connection had dropped comes back to nothing of the bot", async () => {
+    const people = (levels: Record<string, string>) => ({ everyone: "none", people: levels });
+    expect((await share("ada", payroll.id, people({ [BOB.email]: "view", [CARA.email]: "chat" }))).status).toBe(200);
+    const [laptop, phone, tablet, cara, carasPhone] = await Promise.all(["bob", "bob", "bob", "cara", "cara"].map((who) => listen(who)));
+    const back: Array<Awaited<ReturnType<typeof listen>>> = [];
+    const titled = async (id: string, title: string) => expect((await as("ada", "PATCH", `/api/bots/${id}`, { title })).status).toBe(200);
+    const heard = (stream: Awaited<ReturnType<typeof listen>>, title: string) => stream.frames().some((frame) => frame.kind === "bot" && frame.bot?.title === title);
+    try {
+      await titled(payroll.id, "Pays on the 25th");
+      await until(() => [laptop, phone, tablet, cara, carasPhone].every((stream) => heard(stream!, "Pays on the 25th")), 10_000);
+      await Promise.all([tablet!.close(), carasPhone!.close()]);
+
+      expect((await share("ada", payroll.id, people({ [CARA.email]: "chat" }))).status).toBe(200);
+      await titled(payroll.id, "Pays a day late");
+      await until(() => heard(cara!, "Pays a day late"), 10_000);
+      await until(() => laptop!.ended() && phone!.ended(), 2_000);
+      expect(cara!.ended()).toBe(false);
+      expect([laptop, phone].some((stream) => heard(stream!, "Pays a day late"))).toBe(false);
+
+      for (const stream of [laptop, phone, tablet]) back.push(await listen("bob", stream!.cursor()));
+      await titled(payroll.id, "Pays two days late");
+      await titled(helpdesk.id, "Back at the desk");
+      await until(() => back.every((stream) => heard(stream, "Back at the desk")), 10_000);
+      for (const stream of back) {
+        expect(stream.frames()[0]).toMatchObject({ kind: "hello", resumed: false });
+        expect(JSON.stringify(stream.frames())).not.toContain(payroll.id);
+        expect(JSON.stringify(stream.frames())).not.toContain("days late");
+      }
+      expect(await botOf("bob", payroll.id)).toBeUndefined();
+      expect((await as("bob", "GET", `/api/threads/${payroll.threadId}/messages`)).status).toBe(404);
+
+      const returned = await listen("cara", carasPhone!.cursor());
+      back.push(returned);
+      expect(returned.frames()[0]).toMatchObject({ kind: "hello", resumed: false });
+      expect(await botOf("cara", payroll.id)).toMatchObject({ yourAccess: "chat", title: "Pays two days late" });
+    } finally {
+      for (const stream of [laptop, phone, tablet, cara, carasPhone, ...back]) await stream!.close();
+      await share("ada", payroll.id, { everyone: "view", people: {} });
+    }
+  });
+
+  const onlyCara: Array<[string, () => ReturnType<typeof as>]> = [
+    ["sharing", () => share("ada", payroll.id, { everyone: "none", people: { [CARA.email]: "chat" } })],
+    ["visibility", () => as("ada", "PATCH", `/api/bots/${payroll.id}`, { visibility: { people: [CARA.email] } })],
+  ];
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0).each(onlyCara)("cuts someone taken out off although saving the bot's %s fails, and keeps everyone else connected", async (_written, write) => {
+    const people = (levels: Record<string, string>) => ({ everyone: "none", people: levels });
+    expect((await share("ada", payroll.id, people({ [BOB.email]: "view", [CARA.email]: "chat" }))).status).toBe(200);
+    const [laptop, phone, cara] = await Promise.all(["bob", "bob", "cara"].map((who) => listen(who)));
+    const data = join(team.home, ".openmausbot");
+    try {
+      chmodSync(data, 0o555);
+      const refused = await write();
+      chmodSync(data, 0o755);
+      expect(refused.status, JSON.stringify(refused.body)).toBe(500);
+      await until(() => laptop!.ended() && phone!.ended(), 2_000);
+      expect(await botOf("bob", payroll.id)).toBeUndefined();
+      expect((await as("bob", "GET", `/api/threads/${payroll.threadId}/messages`)).status).toBe(404);
+
+      expect((await as("ada", "PATCH", `/api/bots/${payroll.id}`, { title: "Saved again" })).status).toBe(200);
+      await until(() => cara!.frames().some((frame) => frame.kind === "bot" && frame.bot?.title === "Saved again"), 10_000);
+      expect(cara!.ended()).toBe(false);
+    } finally {
+      chmodSync(data, 0o755);
+      for (const stream of [laptop, phone, cara]) await stream!.close();
+      await share("ada", payroll.id, { everyone: "view", people: {} });
     }
   });
 
