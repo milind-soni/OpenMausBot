@@ -238,7 +238,20 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     return "working";
   }
 
+  const busyPlatformThreads = new Map<string, { settlesHere: boolean }>();
+  function noteWork(botId: string, threadId: string) {
+    const turn = busyPlatformThreads.get(threadId);
+    if (deps.threadBusy(botId, threadId)) {
+      if (!turn && deps.store.taskByThread(botId, threadId)?.botApiPlatform) busyPlatformThreads.set(threadId, { settlesHere: running.get(botId)?.has(threadId) === true });
+    } else if (turn) {
+      busyPlatformThreads.delete(threadId);
+      if (!turn.settlesHere) setImmediate(() => platform.changed(botId));
+    }
+  }
+
   function rememberReply(botId: string, threadId: string) {
+    // Some engines report a turn's end before they confirm its start; the store's last change then finds the thread busy.
+    noteWork(botId, threadId);
     const task = deps.store.taskByThread(botId, threadId);
     const root = currentRoot(task);
     if (!task?.botApi || task.botApiPlatform || !root || root.verifiedReply || outcome(root) !== "completed") return;
@@ -462,6 +475,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     },
   });
   deps.store.onChange(change => {
+    if ((change.type === "bot" || change.type === "thread.deleted") && change.botId && change.threadId) noteWork(change.botId, change.threadId);
     if (change.type !== "bot.deleted") return;
     try { manager.removeForBot(change.botId); } finally { platform.forget(change.botId); }
   });

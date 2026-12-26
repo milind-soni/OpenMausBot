@@ -48,7 +48,8 @@ function fakeStore() {
   const messages = new Map<string, Message[]>();
   const leaves = new Map<string, string>();
   let ids = 0;
-  const listeners: Array<(change: { type: string; botId: string }) => void> = [];
+  const listeners: Array<(change: { type: string; botId: string; threadId?: string }) => void> = [];
+  const tell = (change: { type: string; botId: string; threadId?: string }) => { for (const listener of listeners) listener(change); };
   const store = {
     bot: (id: string) => bots.get(id) as never,
     taskByThread: (botId: string, threadId: string) => bots.get(botId)?.tasks.find((task) => task.threadId === threadId) as never,
@@ -82,9 +83,9 @@ function fakeStore() {
     activeLeaf: (threadId: string) => leaves.get(threadId) ?? messages.get(threadId)?.at(-1)?.id ?? null,
     activePath: (threadId: string) => messages.get(threadId) ?? [],
     setActiveLeaf: (threadId: string, messageId: string) => { leaves.set(threadId, messageId); return messageId; },
-    onChange: (listener: (change: { type: string; botId: string }) => void) => { listeners.push(listener); return () => {}; },
+    onChange: (listener: (typeof listeners)[number]) => { listeners.push(listener); return () => {}; },
   };
-  return { store: store as unknown as BotApiHostDeps["store"], bots, messages, leaves, deleted: (botId: string) => { bots.delete(botId); for (const listener of listeners) listener({ type: "bot.deleted", botId }); } };
+  return { store: store as unknown as BotApiHostDeps["store"], bots, messages, leaves, tell, deleted: (botId: string) => { bots.delete(botId); tell({ type: "bot.deleted", botId }); } };
 }
 
 type Fake = ReturnType<typeof fakeStore>;
@@ -1065,6 +1066,60 @@ describe("a platform message while the bot's AI is being changed", () => {
     expect(await client.get(dropped.id)).toMatchObject({ status: "cancelled" });
     expect(h.turns).toHaveLength(1);
     h.host.close();
+  });
+});
+
+describe("a platform turn that no call started, as after a restart", () => {
+  it("wakes whoever waits for the bot, once, also when it ends before its start is confirmed", async () => {
+    const h = await harness(replies("hello"));
+    await h.app("POST", "/api/bots/b1/bot-api", { enabled: true });
+    const { key } = (await h.app("POST", "/api/bots/b1/bot-api/platform", { action: "enable" })).body;
+    let asked!: () => void;
+    const door = vi.fn(fetch).mockImplementation(async (...request) => { const answer = fetch(...request); asked?.(); return answer; });
+    const client = createPlatformClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token: key, fetch: door });
+    const run = await client.send({ subject: "ann", resource: "order", message: "Hi" }, { idempotencyKey: "first" });
+    await expect.poll(async () => (await client.get(run.id)).status, { timeout: 5_000 }).toBe("completed");
+    const { events } = await client.events();
+    const task = h.fake.bots.get("b1")!.tasks[0]!;
+    const waits = async () => {
+      const sent = new Promise<void>((resolve) => { asked = resolve; });
+      let woken = false;
+      const wait = client.events(events.at(-1)!.cursor, { wait: 20 }).then((page) => { woken = true; return page.events; });
+      await sent;
+      await client.get(run.id);
+      const wakes = async () => {
+        for (let trips = 0; trips < 50 && !woken; trips++) await client.get(run.id);
+        expect(woken).toBe(true);
+        expect(await wait).toEqual([]);
+      };
+      return { wait, wakes, woken: () => woken };
+    };
+    const changed = () => h.fake.tell({ type: "bot", botId: "b1", threadId: task.threadId });
+
+    task.busy = true;
+    changed();
+    const plain = await waits();
+    changed();
+    await client.get(run.id);
+    expect(plain.woken()).toBe(false);
+    task.busy = false;
+    changed();
+    await plain.wakes();
+
+    task.busy = true;
+    changed();
+    const early = await waits();
+    task.busy = false;
+    h.host.rememberReply("b1", task.threadId);
+    await early.wakes();
+
+    const idle = await waits();
+    changed();
+    h.host.rememberReply("b1", task.threadId);
+    await client.get(run.id);
+    expect(idle.woken()).toBe(false);
+    h.host.close();
+    await idle.wait.catch(() => undefined);
   });
 });
 
