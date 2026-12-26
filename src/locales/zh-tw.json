@@ -12558,6 +12558,7 @@
   "routines.server.part.capServerMonth": "所有機器人的每月用量上限",
   "routines.server.part.capBotDay": "此機器人的每日用量上限",
   "routines.server.part.capBotMonth": "此機器人的每月用量上限",
+  "routines.server.part.capCustomer": "此客戶的用量已達上限",
   "chat.notice.computerToolsDidNotStart": "這台電腦的工具此次未能啟動（{why}），請稍後重新傳送訊息。",
   "chat.notice.computerToolsStillNotStarting": "這台電腦的工具仍然無法啟動。",
   "chat.notice.botMemoryCap": "在系統記憶體不足期間，{bot} 使用的記憶體超過了本機對單一機器人的上限（{used} MB／上限 {cap} MB），因此系統已中止此任務以維持其他機器人正常運作。請重新傳送訊息以重新開始；若反覆發生此情況，請減少單次任務的工作量，或為這台電腦增加記憶體。",

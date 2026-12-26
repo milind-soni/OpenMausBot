@@ -157,6 +157,31 @@ for (const { tenant, turns, costUsd, unpricedTurns } of tenants) {
 
 A tenant with no turn in the period is left out. One you removed is still listed for the days it was used. [What each customer costs you](platform-admin.md#what-each-customer-costs-you) says what the figures include. An older server refuses the call with status 400.
 
+## Limit what a tenant uses
+
+From the server version after 0.1.219 and the SDK after 0.2.0-rc.4, you can give a tenant limits for all its bots together. It needs an admin token, and at least one bot installed for the tenant.
+
+```ts
+await admin.usage.setLimits("north", { dailyTokens: 500_000, monthlyUsd: 50 })
+
+for (const { tenant, limits, used, reached, resetsAt } of await admin.usage.limits()) {
+  console.log(tenant, "used", used.monthlyUsd.toFixed(2), "of", limits.monthlyUsd ?? "unlimited", "USD this month")
+  if (reached && resetsAt) console.warn(tenant, "gets no answers until", new Date(resetsAt).toISOString())
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `dailyUsd`, `monthlyUsd` | What the tenant's AI use may cost in a UTC day and month, in US dollars by the server's own figures. |
+| `dailyTokens`, `monthlyTokens` | The tokens it may use, new input plus output. |
+| `used` | The same four, as they stand now. |
+| `reached`, `resetsAt` | Whether its bots have stopped, and when they answer again: the start of the next UTC day or month, in milliseconds since 1970. |
+
+- `setLimits` replaces all limits of the tenant and answers with what they are now. Each is above 0; leave out what you don't limit. `null` in place of the limits removes them.
+- Once one is reached, every run of the tenant's bots ends at once as `failed` with `usage_limit`, and a session may read that too. Trying again helps only after `resetsAt`, or once you raise the limit.
+- [What counts and what goes on](platform-admin.md#limit-what-a-customer-uses).
+- A tenant without a bot on this server gets 404 `unknown_tenant`, and limits that are missing, 0 or not a number get 400 `invalid_limits`. An older server answers both calls with a 404 that has no code.
+
 ## Manage a fleet
 
 An enterprise Linux fleet agent and its management origin are prerequisites. Use `workspaces.create({ slug, admins, members, cap, memory })` to provision, `list()` for status and usage, and `membership(slug, email, "add")` for chat-only access by default. Configure each workspace's own origin and operator credential before provisioning its bots. `suspend` and `resume` affect the whole workspace. `retire` requests removal with data retained. Establish an independent [backup and restore procedure](platform-operations.md) first.

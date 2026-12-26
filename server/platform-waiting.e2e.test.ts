@@ -1,45 +1,14 @@
 // Several users of one embedded bot at once, on a real server whose AI is a stand-in the test answers for.
 import { randomBytes } from "node:crypto";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createAdminClient, createPlatformClient, createSessionClient, createWorkflowWorker, type Run } from "../packages/mausbot-sdk/src/index.ts";
+import { heldAi } from "./testing/held-ai.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { launchRestartableServer, type RestartableServer } from "./testing/restartable-server.ts";
 
 const PLACES = 3;
 const owner = randomBytes(32).toString("base64url");
 const patient = { timeout: hostTimeout(30_000), interval: 50 };
-
-/** An AI that holds every answer until `answer`, and remembers what it was asked. */
-async function heldAi() {
-  const asked: string[] = [];
-  const held: (() => void)[] = [];
-  const http = createServer(async (req, res) => {
-    let raw = "";
-    for await (const chunk of req) raw += chunk;
-    if (!raw) return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "stand-in" }] }));
-    asked.push(/I am user (\w+)/.exec(JSON.parse(raw).messages.at(-1).content)?.[1] ?? raw);
-    const answer = () => {
-      const chunk = (choice: object, usage?: object) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", model: "stand-in", choices: [{ index: 0, ...choice }], usage })}\n\n`;
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      res.end(chunk({ delta: { role: "assistant", content: "Hello" }, finish_reason: null }) +
-        chunk({ delta: {}, finish_reason: "stop" }, { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 }) + "data: [DONE]\n\n");
-    };
-    held.push(answer);
-    res.once("close", () => { if (held.includes(answer)) held.splice(held.indexOf(answer), 1); });
-  });
-  await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
-  return {
-    url: `http://127.0.0.1:${(http.address() as AddressInfo).port}/v1`, asked,
-    waiting: () => held.length,
-    answer: () => held.shift()?.(),
-    async close() {
-      http.closeAllConnections();
-      await new Promise<void>(resolve => http.close(() => resolve()));
-    },
-  };
-}
 
 let ai: Awaited<ReturnType<typeof heldAi>>, server: RestartableServer, admin: ReturnType<typeof createAdminClient>;
 const soon = (news: Promise<unknown>, ms: number) => Promise.race([news, new Promise(resolve => setTimeout(resolve, ms, "nothing yet"))]);

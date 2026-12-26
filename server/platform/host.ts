@@ -423,8 +423,9 @@ export function createPlatformHost(deps: PlatformDeps) {
         return db.senders(id).includes(installation) ? peer(id) : undefined;
       }
       /** The run as this caller may read it: why it failed is the operator's business, so only the backend key is told.
-       * `busy` a session may read too: it says no more than the 429 of the same name. */
-      const shown = (entry: Entry): Run => entry.failure && (!session || entry.failure === "busy") && !worker && entry.run.kind === "message" && entry.run.status === "failed"
+       * `busy` a session may read too: it says no more than the 429 of the same name. So may it `usage_limit`: its own
+       * customer has used what the operator gave it, and the chat can say so. */
+      const shown = (entry: Entry): Run => entry.failure && (!session || entry.failure === "busy" || entry.failure === "usage_limit") && !worker && entry.run.kind === "message" && entry.run.status === "failed"
         ? { ...entry.run, failure: entry.failure } : entry.run;
       function refresh(entry: Entry): Run {
         const run = entry.run;

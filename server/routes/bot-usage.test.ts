@@ -31,7 +31,7 @@ async function query(args: string, deps: Partial<Parameters<typeof createBotUsag
   const json = vi.fn();
   const route = createBotUsageRoute({ dataDir, env: {}, now: () => now, guestDriven: () => false, caps: () => undefined,
     readableFrom, crossThreadReads: () => true, knownThread: (_botId, threadId) => audiences.has(threadId), openedAt: () => undefined,
-    canReadCapTotals: () => false, onPlan: () => false, ...deps });
+    canReadCapTotals: () => false, customerCapped: () => false, onPlan: () => false, ...deps });
   const url = new URL(`http://localhost${path}${args}`);
   url.searchParams.set("scope", "bot");
   await route({ method: "GET", path, url, res: {} as ServerResponse, json, botId, threadId: "here", requireActive() {} });
@@ -75,6 +75,13 @@ it("uses enforcement's cap totals for a reply authorized to read the entire cap 
     expect.objectContaining({ scope: "bot", unit: "tokens", used: 18, remaining: 0, reached: true, resetsAt: Date.parse("2026-11-19T00:00:00Z") }),
   ]);
   expect(own.result.totals).toMatchObject({ turns: 1, costUsd: 0.01 });
+});
+
+it("says that its list of caps leaves out the one of the bot's own customer", async () => {
+  for (const canReadCapTotals of [() => true, () => false]) {
+    expect((await query("", { canReadCapTotals, customerCapped: (botId) => botId === "scout" })).result).toMatchObject({ caps: [], capsComplete: false });
+    expect((await query("", { canReadCapTotals, customerCapped: (botId) => botId === "scout" }, "other")).result).toMatchObject({ caps: [], capsComplete: true });
+  }
 });
 
 it("keeps cap output stable for hidden usage until the cap that would block work is reached", async () => {

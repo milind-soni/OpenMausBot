@@ -1090,6 +1090,20 @@ describe("a platform message while the bot's AI is being changed", () => {
   });
 });
 
+it("says whose limit stopped a platform message, the customer's own or the server's, and keeps no conversation of it", async () => {
+  let customer: true | undefined = true;
+  const h = await harness(() => { throw Object.assign(new Error("north’s monthly usage cap ($50) is reached"), { status: 409, code: "spend_cap", customer }); });
+  await h.app("POST", "/api/bots/b1/bot-api", { enabled: true });
+  const { key } = (await h.app("POST", "/api/bots/b1/bot-api/platform", { action: "enable" })).body;
+  const client = createPlatformClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token: key });
+  const send = (message: string) => client.send({ subject: "ann", resource: "order", message }, { idempotencyKey: message });
+  expect(await send("one")).toMatchObject({ status: "failed", failure: "usage_limit" });
+  customer = undefined;
+  expect(await send("two")).toMatchObject({ status: "failed", failure: "spend_cap" });
+  expect(h.fake.bots.get("b1")!.tasks).toEqual([]);
+  h.host.close();
+});
+
 it("tells a page that waits for an answer at once that the bot could not start on it", async () => {
   const h = await harness(() => {});
   await h.app("POST", "/api/bots/b1/bot-api", { enabled: true });

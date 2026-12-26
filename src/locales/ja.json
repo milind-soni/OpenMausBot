@@ -11540,6 +11540,7 @@
   "routines.server.part.capServerMonth": "すべてのボットの月間使用上限",
   "routines.server.part.capBotDay": "このボットの 1 日の使用上限",
   "routines.server.part.capBotMonth": "このボットの月間使用上限",
+  "routines.server.part.capCustomer": "この顧客の使用上限に達した",
   "approval.applied.waitFollowUp": "その後、{name} は次を行います：{followUp}",
   "chat.notice.waitDone.urlContains": "{label}：完了。{url} に「{text}」と表示されるようになりました。",
   "chat.notice.waitDone.urlMissing": "{label}：完了。{url} に「{text}」と表示されなくなりました。",

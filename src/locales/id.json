@@ -12201,6 +12201,7 @@
   "routines.server.part.capServerMonth": "batas penggunaan bulanan untuk semua bot",
   "routines.server.part.capBotDay": "batas penggunaan harian bot ini",
   "routines.server.part.capBotMonth": "batas penggunaan bulanan bot ini",
+  "routines.server.part.capCustomer": "batas penggunaan pelanggan ini sudah tercapai",
   "approval.applied.waitFollowUp": "Lalu {name} akan: {followUp}",
   "chat.notice.waitDone.urlContains": "{label}: selesai. {url} kini memuat “{text}”.",
   "chat.notice.waitDone.urlMissing": "{label}: selesai. {url} tidak lagi memuat “{text}”.",
