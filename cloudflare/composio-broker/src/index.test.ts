@@ -835,7 +835,7 @@ describe("MCP relay Session reuse", () => {
     ]);
   });
 
-  it("drops a reused Session after any other upstream failure", async () => {
+  it("looks a reused Session up again after any other refusal, but not at once after a broken connection", async () => {
     const relay = relayHarness("trs_unauthorized");
     await relay.mcp();
     relay.mcpFailures.push(401);
@@ -847,7 +847,7 @@ describe("MCP relay Session reuse", () => {
 
     relay.mcpFailures.push("throw");
     expect((await relay.mcp("mcp-1")).response.status).toBe(503);
-    expect((await relay.mcp("mcp-1")).calls).toEqual(["GET /tool_router/session/trs_unauthorized", "MCP trs_unauthorized"]);
+    expect((await relay.mcp("mcp-1")).calls).toEqual(["MCP trs_unauthorized"]);
   });
 
   it("writes last_seen_at at most once per hour", async () => {
@@ -1016,18 +1016,18 @@ describe("project auth configs", () => {
     expect(harness.authConfigReads()).toHaveLength(1);
   });
 
-  it("keeps Sessions working when the auth config read fails", async () => {
+  it("keeps Sessions working when the auth config read fails, and makes none", async () => {
     const { ensureSession } = await freshBroker();
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const harness = projectHarness(() => Response.json({ error: "auth configs unavailable" }, { status: 500 }));
     harness.sessions.set("trs_ok", session("trs_ok", "omb_stable"));
 
     await expect(ensureSession(harness.install("trs_ok"), harness.env as never, harness.ctx as never)).resolves.toMatchObject({ sessionId: "trs_ok" });
+    await expect(ensureSession(harness.install(null), harness.env as never, harness.ctx as never)).rejects.toMatchObject({ status: 503 });
     expect(harness.creations()).toEqual([]);
-    await expect(ensureSession(harness.install(null), harness.env as never, harness.ctx as never)).resolves.toMatchObject({ sessionId: "trs_new_1" });
-    expect(harness.creations()).toEqual([expect.not.objectContaining({ auth_configs: expect.anything() })]);
     expect(errors.mock.calls.map(([line]) => JSON.parse(String(line)) as { message: string })).toEqual([
       expect.objectContaining({ message: "auth config lookup failed", error: "auth configs unavailable" }),
+      { message: expect.stringContaining("the project's auth configs could not be read yet") },
     ]);
     errors.mockRestore();
   });
