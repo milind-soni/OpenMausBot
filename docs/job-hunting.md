@@ -1,0 +1,78 @@
+# Job hunting
+
+Your bots can search career sites, compare postings with your resume and prepare applications. You approve each one before it is
+sent. The [Job Applications skill](../skills/job-applications/SKILL.md) works with the built-in browser alone. This page adds two
+more browsers, both self-hosted:
+
+| Browser | Used for |
+|---|---|
+| [CamoFox](https://github.com/jo-inc/camofox-browser), based on Firefox | Filling in forms on Ashby, Lever, Greenhouse and other career sites |
+| [Obscura](https://github.com/h4ckf0r0day/obscura) | Reading job pages, with far less memory than a full browser |
+
+Some career sites don't allow automated applications. Check a site's terms first: you are responsible for what is sent in your name.
+The skill hands CAPTCHAs to you, and never sends an application you haven't seen.
+
+## Start the browsers
+
+You need Docker and about 4 GB of free memory. Choose a key once and keep it:
+
+```sh
+cd deploy/job-hunt
+echo "JOB_HUNT_KEY=$(openssl rand -hex 32)" > .env
+docker compose up -d --build
+```
+
+Put your resume in `deploy/job-hunt/files`. Forms can attach files only from there. To use another folder, add
+`JOB_HUNT_FILES=/path/to/folder` to `.env`.
+
+Both browsers listen on this computer only, and ask for the key. CamoFox's crash reports, which it sends by default, are turned off.
+
+## Connect them to your bots
+
+Open **Plugins → MCP servers → Add server** and paste this, with your key from `.env` in both places:
+
+```json
+{
+  "mcpServers": {
+    "camofox": {
+      "command": "npx",
+      "args": ["-y", "@askjo/camofox-browser-mcp@1.19.0"],
+      "env": {
+        "CAMOFOX_BASE_URL": "http://127.0.0.1:9377",
+        "CAMOFOX_ACCESS_KEY": "your key",
+        "CAMOFOX_USER_ID": "job-hunt"
+      }
+    },
+    "obscura": {
+      "type": "http",
+      "url": "http://127.0.0.1:3000/mcp",
+      "headers": { "Authorization": "Bearer your key" }
+    }
+  }
+}
+```
+
+`CAMOFOX_USER_ID` names the browser profile. Keep it the same so that sign-ins last. Under **Bot access**, give these servers only to
+the bot that does your job search: whoever uses CamoFox can use the accounts signed in there.
+
+### When MausBot runs in Docker too
+
+From the repository's root, start everything together, so that the containers can reach each other:
+
+```sh
+JOB_HUNT_DIR=./deploy/job-hunt docker compose --env-file .env --env-file deploy/job-hunt/.env \
+  -f compose.yaml -f deploy/job-hunt/compose.yaml up -d --build
+```
+
+If you set `JOB_HUNT_FILES`, make it a full path. In the JSON above, use `http://camofox:9377` and `http://obscura:3000/mcp`.
+
+## Ask for it
+
+> Look for backend roles in Berlin or remote in the EU. Shortlist the five best matches for my resume.
+
+> Prepare the application for the second one.
+
+The resume's path inside CamoFox is `/home/node/.camofox/uploads/`, followed by the file's name. Tell the bot the name once.
+
+For a daily search, make an automation: *Every weekday at 9, check these companies for new roles and send me a shortlist.* An
+automation prepares applications but doesn't send them.

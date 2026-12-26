@@ -1,0 +1,31 @@
+{
+  "id": "job-applications",
+  "name": "Job Applications",
+  "version": "1.0.0",
+  "description": "Find job postings, compare them with the person's resume, and prepare applications they approve one by one.",
+  "defaultEnabled": true,
+  "triggerTerms": [
+    "job hunt",
+    "job search",
+    "job application",
+    "job posting",
+    "job opening",
+    "job board",
+    "career site",
+    "careers page",
+    "cover letter",
+    "apply for a job",
+    "apply for jobs",
+    "apply to jobs",
+    "apply for this job",
+    "apply to this job",
+    "apply for this role",
+    "apply to this role",
+    "find me a job",
+    "find me jobs",
+    "ashbyhq.com",
+    "jobs.lever.co",
+    "greenhouse.io"
+  ],
+  "requiredCapabilities": []
+}
