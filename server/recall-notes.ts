@@ -186,7 +186,8 @@ export function matchNotes(index: NoteIndex, terms: readonly string[], notebook:
 }
 
 export function recallSlice(text: string, start: number, end: number): string {
-  return text.slice(start, end).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, "");
+  const splitsPair = (at: number) => (text.codePointAt(at - 1) ?? 0) > 0xffff;
+  return text.slice(splitsPair(start) ? start + 1 : start, splitsPair(end) ? end - 1 : end);
 }
 
 export function noteSnippet(text: string, terms: readonly string[]): string {
