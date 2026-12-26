@@ -135,7 +135,8 @@ type RequestFrom = { botId: string; name: string; color: string };
 type SetupArgs = { botId: string; threadId: string; plan: unknown; from?: RequestFrom };
 type DeletionArgs = { botId: string; threadId: string; targetBotId: string; reason: string; from?: RequestFrom };
 /** Server-only invocation lease. Never saved on a request or approval card. */
-type SubmitAuthority = { canCommit?: () => boolean };
+/** `refusal`: why whoever is behind the turn may not have this done, in words for the bot. */
+type SubmitAuthority = { canCommit?: () => boolean; refusal?: (request: TeamSetupRequest) => string | null };
 
 export class TeamSetupRequestService {
   private readonly resolving = new Set<string>();
@@ -324,6 +325,8 @@ export class TeamSetupRequestService {
   async submitDeletion(args: DeletionArgs & SubmitAuthority) { return this.submitted(this.prepareDeletion(args), args); }
 
   private async submitted(request: TeamSetupRequest, args: SubmitAuthority & { from?: RequestFrom }) {
+    const refused = args.refusal?.(request);
+    if (refused) throw new TeamSetupError(refused, 403);
     const grant = this.grant(request);
     if (grant) return { ...await this.applyImmediately(request, args.from, args.canCommit), appliedBy: grant };
     return { ...this.card(request, args.from), applied: false, state: "pending" as const };

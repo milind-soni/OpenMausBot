@@ -13,6 +13,12 @@ export async function guardTurnDispatch<T>(
   return { value, cancelled: true };
 }
 
+/** An engine says what a stopped turn used only as it winds down, and some never do. */
+export async function stoppedTurnsReported(running: () => boolean, withinMs = 5_000): Promise<void> {
+  const deadline = Date.now() + withinMs;
+  while (running() && Date.now() < deadline) await new Promise((wake) => setTimeout(wake, 25));
+}
+
 /** Turns cancelled during async startup: their late events must not settle a newer turn on the same thread. */
 export class RetiredTurnRegistry {
   readonly #turnIds = new Set<string>();

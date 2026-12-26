@@ -27,7 +27,7 @@ function fixture() {
   const deletedBots: string[] = [];
   const working = new Set<string>();
   const routines: Array<{ id: string; name: string; botId: string; home: string | null; writer: string | undefined; files: string[] }> = [];
-  const handed: Array<[string, string, string | null]> = [];
+  const handed: Array<[string, string]> = [];
   const rows: unknown[] = [];
   const vault = new VaultStore({ dataDir });
   const deps: TeamMemberLeftDeps = {
@@ -59,9 +59,8 @@ function fixture() {
     forgetSecrets: (person) => { vault.forgetPerson(person); },
     routines: () => routines,
     deleteRoutine: (id) => { routines.splice(routines.findIndex((routine) => routine.id === id), 1); },
-    handRoutine: (id, left, to) => { handed.push([id, left, to]); },
+    handRoutine: (id, left) => { handed.push([id, left]); },
     forgetOnBots: () => 0,
-    ownerOf: (botId) => (botId === "scout" ? "olive@acme.test" : botId === "ledger" ? BOB : null),
     record: (row) => { rows.push(row); },
   };
   const file = (n: number) => { writeFileSync(join(attachments, name(n)), "x"); return name(n); };
@@ -81,7 +80,7 @@ describe("createTeamMemberLeft", () => {
     expect(recorded).toEqual([bob]);
   });
 
-  it("deletes the routines in their private chats with the files only those used, and hands the shared ones they wrote over", async () => {
+  it("deletes the routines in their private chats with the files only those used, and leaves the shared ones they wrote to nobody", async () => {
     const fx = fixture();
     const own = fx.file(1), shared = fx.file(2);
     fx.routines.push(
@@ -92,9 +91,9 @@ describe("createTeamMemberLeft", () => {
     );
     const result = await createTeamMemberLeft({ ...fx.deps, openedBy: () => [] })(BOB);
     expect(fx.routines.map((routine) => routine.id)).toEqual(["standup", "tally", "theirs"]);
-    expect(fx.handed).toEqual([["standup", bob, personKey({ id: "", email: "olive@acme.test" })], ["tally", bob, null]]);
+    expect(fx.handed).toEqual([["standup", bob], ["tally", bob]]);
     expect(fx.rows).toEqual([
-      { category: "bot", action: "routine.handover", target: { kind: "routine", id: "standup", name: "Standup" }, after: { owner: "olive@acme.test" } },
+      { category: "bot", action: "routine.handover", target: { kind: "routine", id: "standup", name: "Standup" }, after: { owner: null } },
       { category: "bot", action: "routine.handover", target: { kind: "routine", id: "tally", name: "Tally" }, after: { owner: null } },
       { category: "people", action: "member.left", target: { kind: "person", name: BOB }, after: { botsHandedBack: 0, routinesHandedOver: 2 } },
     ]);

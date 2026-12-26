@@ -16,7 +16,7 @@ export const PENDING_KINDS = {
   wait: { icon: Hourglass, line: "botPanel.pending.waitUntil" },
 } as const;
 
-function usePending(bot: Bot): { items: BotPendingItem[] | "error"; reload: () => void } {
+export function usePending(bot: Bot): { items: BotPendingItem[] | "error"; reload: () => void } {
   const [items, setItems] = useState<BotPendingItem[] | "error">([]);
   const [attempt, setAttempt] = useState(0);
   // bot.busy stays true while any conversation works, so one starting or ending under another needs its own key.

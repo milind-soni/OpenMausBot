@@ -21,6 +21,7 @@ vi.mock("@/state/store", async (actual) => ({
     return { clis: answer };
   }),
 }));
+vi.mock("@/lib/shared-session", () => ({ readSharedSessionState: async () => ({ kind: "loopback" }) }));
 vi.mock("@/state/store-select", async (actual) => ({
   ...await actual<typeof import("@/state/store-select")>(),
   useStoreActions: () => ({ refreshInstances }),

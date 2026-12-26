@@ -138,3 +138,15 @@ describe("internal team-setup and bot-deletion routes", () => {
     }]);
   });
 });
+
+describe("a setup the team's rules may refuse", () => {
+  it("hands the rule to the service, which knows what the setup asks for", async () => {
+    const { deps, submit } = buildDeps({ body: { plan: { name: "Ops" } } });
+    const refusal = () => "Only admins of Acme can make bots.";
+    await callRoute(createInternalTeamSetupRoutes({ ...deps, refusal }), { method: "POST", path: "/api/internal/team-setup-requests", auth: AUTH });
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ refusal }));
+    const deletion = buildDeps({ body: { targetBotId: "bot-2", reason: "unused" } });
+    await callRoute(createInternalTeamSetupRoutes({ ...deletion.deps, refusal }), { method: "POST", path: "/api/internal/bot-deletion-requests", auth: AUTH });
+    expect(deletion.submitDeletion).toHaveBeenCalledWith(expect.objectContaining({ refusal }));
+  });
+});

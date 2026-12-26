@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, X } from "lucide-react";
 import { imeComposing } from "@/lib/send-key";
+import { useBackLayer } from "@/hooks/use-back-layer";
 import { opensPopupNow } from "@/hooks/use-modal-dialog";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -55,13 +56,14 @@ export function revealAnchor(scroller: HTMLElement | null, anchor: string | null
 
 export function SettingsWindow({ paged = false }: { paged?: boolean }) {
   const isTop = useIsTopLayer();
-  const section = useStoreSelector((state) => state.appSettingsSection), config = useStoreSelector((state) => state.config);
+  const section = useStoreSelector((state) => state.appSettingsSection), asked = useStoreSelector((state) => state.appSettingsAnchor), config = useStoreSelector((state) => state.config);
   const unreachable = useStoreSelector((state) => Boolean(state.error)), dispatch = useStoreDispatch();
   const ctx = useSettingsContext();
   const place = useSettingsPlace();
   const narrow = useMediaQuery(NARROW, false);
   const target = resolveSettingsTarget(section, ctx);
-  const [anchor, setAnchor] = useState<string | null>(target.anchor ?? null);
+  const landing = asked ?? target.anchor ?? null;
+  const [anchor, setAnchor] = useState<string | null>(landing);
   const [narrowPage, setNarrowPage] = useState(section !== "overview");
   const [query, setQuery] = useState("");
   const [sub, setSub] = useState<SettingsSub | null>(null);
@@ -73,7 +75,7 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { setAnchor(target.anchor ?? null); setNarrowPage((open) => open || section !== "overview"); }, [section, target.anchor]);
+  useEffect(() => { setAnchor(landing); setNarrowPage((open) => open || section !== "overview"); }, [section, landing]);
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       if (anchor) revealAnchor(scrollRef.current, anchor);
@@ -84,8 +86,8 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
   useEffect(() => window.ogb?.onOpenAppSettings?.(() => setQuery("")), []);
   useEffect(markOpened, []);
 
-  const hits = useMemo(() => searchSettings(query, ctx, (entry) => hitLabel({ entry, elsewhere: false, score: 0 }, place, ctx.desktop),
-    (candidate) => pageLabel(candidate, place, ctx.desktop)), [query, ctx, place]);
+  const hits = useMemo(() => searchSettings(query, ctx, (entry) => hitLabel({ entry, elsewhere: false, score: 0 }, place, ctx),
+    (candidate) => pageLabel(candidate, place, ctx)), [query, ctx, place]);
 
   const keyHits = useMemo(() => (ctx.client || !query.trim() ? [] : KEY_CATALOG.filter((entry) => !keyHidden(entry.id, config) && keyMatches(entry, query.trim().toLowerCase(), config)).slice(0, 8)), [ctx.client, query, config]);
   const lastHit = useRef<string | null>(null);
@@ -168,10 +170,12 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
   }, [dispatch, isTop]);
 
   const shell: SettingsShell = { ctx, place, page: target.page, anchor, go, narrow, setSub, setHeaderAction };
-  const missing = target.missing ? pageLabel(pageById(target.missing), place, ctx.desktop) : undefined;
+  const missing = target.missing ? pageLabel(pageById(target.missing), place, ctx) : undefined;
   const showList = narrow && !narrowPage;
+  const goBack = () => { if (sub) sub.onBack(); else setNarrowPage(false); };
+  useBackLayer(1 + (narrow && !showList ? 1 : 0) + (sub ? 1 : 0), () => { if (sub || (narrow && !showList)) goBack(); else close(); });
   const backFull = sub ? sub.back : t("settings.title");
-  const headTitle = sub ? sub.short ?? sub.title : pageLabel(page, place, ctx.desktop);
+  const headTitle = sub ? sub.short ?? sub.title : pageLabel(page, place, ctx);
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!narrow || !dialog || !isTop() || dialog.contains(document.activeElement)) return;
@@ -190,7 +194,7 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
   return (
     <SettingsLook.Provider value={true}>
       <SettingsShellContext.Provider value={shell}>
-        <div className={paged ? "absolute inset-0 z-40 flex flex-col bg-app" : "glass-popup-frame"} data-settings-sheet data-settings-paged={paged ? "" : undefined} data-settings-look="simple" style={{ ...glassPopupFrameStyle(), ["--settings-narrow-top" as string]: `${glassPopupTopInset() === GLASS_POPUP_GUTTER ? 12 : glassPopupTopInset()}px` }} onMouseDown={(event) => event.target === event.currentTarget && close()}>
+        <div className={paged ? "absolute inset-0 z-40 flex flex-col bg-app" : "glass-popup-frame"} data-settings-sheet data-settings-paged={paged ? "" : undefined} data-settings-look="simple" style={{ ...glassPopupFrameStyle(), ["--settings-narrow-top" as string]: `calc(${glassPopupTopInset() === GLASS_POPUP_GUTTER ? 12 : glassPopupTopInset()}px + env(safe-area-inset-top, 0px))` }} onMouseDown={(event) => event.target === event.currentTarget && close()}>
           {!paged && <div aria-hidden="true" className="glass-scrim pointer-events-none absolute inset-0" />}
           <div ref={dialogRef} role="dialog" data-look="settings" aria-modal="true" aria-labelledby="app-settings-title" tabIndex={-1} style={{ outline: "none" }}
             data-settings-page-open={target.page} data-settings-advanced={ctx.advanced ? "" : undefined}
@@ -205,7 +209,7 @@ export function SettingsWindow({ paged = false }: { paged?: boolean }) {
                   {showList ? <h2 className="col-span-2 px-2 text-[17px] font-semibold leading-[22px] text-ink">{t("settings.title")}</h2> : (
                     <>
                       <button type="button" data-settings-back="" aria-label={sub?.back ?? t("settings.backTo")} title={backFull}
-                        onClick={() => { if (sub) { sub.onBack(); return; } setNarrowPage(false); }}
+                        onClick={goBack}
                         className="flex h-10 min-w-0 max-w-full cursor-pointer items-center gap-0.5 justify-self-start rounded-full pe-2 ps-1 text-[13px] font-medium leading-5 text-ink-secondary hover:bg-menu-hover hover:text-ink touch:min-w-10">
                         <ChevronLeft size={16} aria-hidden="true" className="shrink-0 rtl:-scale-x-100" />
                         <span className="truncate max-[359px]:hidden">{backFull}</span>

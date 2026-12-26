@@ -8,6 +8,7 @@ import type { Socket } from "node:net";
 import { REFUSAL_TEXT } from "../../shared/browser-link.ts";
 import { ExtensionEngine } from "../browser/extension/engine.ts";
 import { ExtensionLinks, type LinkIdentity, type LiveLink } from "../browser/extension/links.ts";
+import type { OwnPages } from "../browser/extension/own-pages.ts";
 import { NOT_CONNECTED, pickChrome, WHICH_CHROME } from "../browser/extension/select.ts";
 import { lentChromeGuidance } from "../browser/lent-chrome.ts";
 import { chromeLinkAllowed, chromeLinkLends, linkLendingRefusal, type ChromeLinkFacts, type CloudLendingRefusal, type CloudLendingTurn, type LinkPlace } from "../cloud-lending.ts";
@@ -48,6 +49,8 @@ export interface ChromeLinkHostDeps {
   typingSession(turn: { threadId: string; generation: string }): string | undefined;
   /** On a Cloud home: the computer that session lends from, if any. */
   typingComputer(session: string): string | null;
+  /** This server's own pages, which its bots never use in the person's Chrome. */
+  ownPages?: OwnPages;
   /** A bot's turn stopped by a download in a tab of the person's Chrome: stop it and tell the person. */
   downloadStopped(bot: BotRecord, threadId: string): void;
   changed(): void;
@@ -144,7 +147,7 @@ export function createChromeLinkHost(deps: ChromeLinkHostDeps) {
   }
 
   const links = new ExtensionLinks({
-    placeVersion: deps.placeVersion, environmentId: deps.environmentId, local: place.desktop, live: (sessionId) => deps.sessions.isLive(sessionId), mayStay: linkHolds,
+    placeVersion: deps.placeVersion, environmentId: deps.environmentId, local: place.desktop, live: (sessionId) => deps.sessions.isLive(sessionId), mayStay: linkHolds, ownPages: deps.ownPages,
     onDownload: downloadStarted, changed: deps.changed,
   });
   /** Security: fill_login sends saved secrets in clear to the linked Chrome, which its person fully controls, so only a person
