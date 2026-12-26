@@ -348,6 +348,22 @@ describe("tool lines and several messages in one turn", () => {
     expect(mics()).toBe(2);
   });
 
+  it.each([10, ONE.length])("keep their order when the page draws them after %i characters of the next message were written", async (written) => {
+    await start();
+    await write("a", ONE);
+    event({ type: "item.completed", itemType: "assistant_text", itemId: idOf("a"), text: ONE } as Partial<RuntimeEvent>);
+    const message = saved("a", ONE);
+    noteLiveReplyMessage(THREAD, message);
+    await write("b", TWO.slice(0, written));
+    show({ messages: [...bot.messages, message, { id: `t${run}`, role: "bot", kind: "activity", turnId: "turn-1", tool: { name: "Bash", spoken: "running a command" }, at: ++seq } as Message] });
+    await write("b", TWO.slice(written));
+    await save("b", TWO);
+    await finish();
+    await hearAll();
+    expect(clips()).toEqual([...split(ONE), "running a command", ...split(TWO)]);
+    expect(mics()).toBe(2);
+  });
+
   it("go on after a message with nothing to say", async () => {
     await start();
     await write("a", "   ");

@@ -104,7 +104,7 @@ export class TurnsCallVoice {
     }
     for (const item of items) {
       if (item.itemId === undefined || item.savedAs !== undefined || heard.has(item.itemId)) continue;
-      const part = this.replyOf(item.itemId, item.turnId);
+      const part = this.parts.find((one) => one.key === item.itemId) ?? this.add("reply", { key: item.itemId, turnId: item.turnId });
       const text = settledStreamText(item.text), closable = closableLength(text, part.asked);
       if (part.final || closable === part.asked) continue;
       part.asked = closable;
@@ -119,7 +119,7 @@ export class TurnsCallVoice {
     const key = message.itemId ?? message.id;
     const begun = this.unfinished.get(key);
     if (!this.onCall() || (heard.has(key) && !begun)) return;
-    const part = this.replyOf(key, message.turnId);
+    const part = this.parts.find((one) => one.key === key) ?? this.add("reply", { key, turnId: message.turnId }, this.firstWriting());
     if (part.final && !begun) return;
     this.unfinished.delete(key);
     if (begun) part.closed = [...begun];
@@ -130,10 +130,11 @@ export class TurnsCallVoice {
     this.tell();
   }
 
-  /** What a tool is doing, after what is being said. Right behind another such line it is left out, so a run of tools
-   * never holds up the answer. */
+  /** What a tool is doing, after what was said before it. Right behind another such line it is left out, so a run of
+   * tools never holds up the answer, and so is one that comes when what follows it is already being said. */
   line(text: string, turnId?: string): void {
-    if (this.parts.at(-1)?.kind === "line") return;
+    const at = this.firstWriting(), after = this.parts[at];
+    if (this.parts[at - 1]?.kind === "line" || (after && after.closed.length > after.blocks.length)) return;
     this.say(text, "line", turnId);
   }
 
@@ -177,21 +178,24 @@ export class TurnsCallVoice {
 
   private say(text: string, kind: Kind, turnId?: string): void {
     if (!this.onCall() || !text.trim()) return;
-    const part = this.add(kind, { turnId });
+    const part = this.add(kind, { turnId }, kind === "line" ? this.firstWriting() : undefined);
     part.final = true;
     part.text = text;
     this.split(part);
     this.tell();
   }
 
-  private add(kind: Kind, more: { key?: string; turnId?: string }): Part {
-    const part: Part = { kind, ...more, text: "", asked: 0, final: false, stream: "open", split: false, splitting: false, closed: [], blocks: [], failure: null, controller: new AbortController() };
-    this.parts.push(part);
-    return part;
+  /** Where a saved row goes: the page draws rows later than words stream in, and a reply still being written comes after
+   * every row there is. */
+  private firstWriting(): number {
+    const at = this.parts.findIndex((part) => !part.final);
+    return at < 0 ? this.parts.length : at;
   }
 
-  private replyOf(key: string, turnId: string | undefined): Part {
-    return this.parts.find((part) => part.key === key) ?? this.add("reply", { key, turnId });
+  private add(kind: Kind, more: { key?: string; turnId?: string }, at = this.parts.length): Part {
+    const part: Part = { kind, ...more, text: "", asked: 0, final: false, stream: "open", split: false, splitting: false, closed: [], blocks: [], failure: null, controller: new AbortController() };
+    this.parts = this.parts.toSpliced(at, 0, part);
+    return part;
   }
 
   /** One request at a time per part, always for its newest text. */

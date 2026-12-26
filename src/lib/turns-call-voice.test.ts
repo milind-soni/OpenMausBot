@@ -9,12 +9,12 @@ const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((r
 const item = (itemId: string, text: string, more: Partial<LiveReplyItem> = {}): LiveReplyItem => ({ key: itemId, itemId, turnId: "t1", text, at: 1, done: false, ...more });
 
 /** A speaker whose blocks are over as soon as they are pushed. */
-function call(prepare: (text: string) => Promise<string[]> = async (text) => split(text)) {
+function call(prepare: (text: string) => Promise<string[]> = async (text) => split(text), end = async () => {}) {
   const said: string[] = [], failed: string[] = [], asked: string[] = [];
   const sink: TurnsVoiceSink = {
     begin: (opts) => {
       const stream: SpeechStream = {
-        push: (block) => { said.push(block); }, end: async () => {}, prepare, identify: () => {}, cancel: () => {},
+        push: (block) => { said.push(block); }, end, prepare, identify: () => {}, cancel: () => {},
         fail: (error) => { failed.push(error); opts.onError?.(error); },
       };
       return stream;
@@ -115,7 +115,8 @@ describe("TurnsCallVoice", () => {
   it("ignores what the splitter answers after a lost reply ended, so its late message repeats nothing", async () => {
     let answer = () => {};
     let held = false;
-    const { voice, said } = call(async (text) => { if (held) await new Promise<void>((resolve) => { answer = resolve; }); return split(text); });
+    const talking = Promise.withResolvers<void>();
+    const { voice, said } = call(async (text) => { if (held) await new Promise<void>((resolve) => { answer = resolve; }); return split(text); }, () => talking.promise);
     const reply = "It is all done now. And here is what comes next. This is the last of it, for now.";
     voice.streamed([item("lost-split", reply.slice(0, 40))]);
     await settle();
@@ -125,9 +126,31 @@ describe("TurnsCallVoice", () => {
     voice.turnOver();
     held = false;
     answer();
+    await settle();
+    expect(said).toEqual(split(reply).slice(0, 1));
     voice.message({ id: "m", itemId: "lost-split", turnId: "t1", text: reply });
+    talking.resolve();
     await settle();
     expect(said).toEqual(split(reply));
+  });
+
+  it("says a message that never streamed before the one being written after it", async () => {
+    const { voice, said } = call();
+    voice.streamed([item("streams", "This one")]);
+    voice.message({ id: "whole", turnId: "t1", text: "It was all said at once." });
+    voice.message({ id: "m", itemId: "streams", turnId: "t1", text: "This one was written." });
+    await settle();
+    expect(said).toEqual(["It was all said at once.", "This one was written."]);
+  });
+
+  it("leaves out a tool line that comes when the message after it is already being said", async () => {
+    const { voice, said } = call();
+    voice.streamed([item("ahead", "It is all done now. And here is what comes next.")]);
+    await settle();
+    voice.line("running a command", "t1");
+    voice.message({ id: "m", itemId: "ahead", turnId: "t1", text: "It is all done now. And here is what comes next." });
+    await settle();
+    expect(said).toEqual(["It is all done now.", "And here is what comes next."]);
   });
 
   it("goes on past a message the engine never finished, and says nothing of what it leaked", async () => {
