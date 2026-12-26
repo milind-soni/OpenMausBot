@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -86,11 +86,12 @@ function install(target: Record<string, unknown> = {}, extra: Record<string, unk
   }));
   writeFileSync(join(root, "stable.json"), stableRecord(next.version, next.refs[0]!));
   const state = () => JSON.parse(readFileSync(join(fake, "state.json"), "utf8"));
-  const run = (args: string[] = [], options: { input?: string; env?: Record<string, string>; umask?: string } = {}) => {
+  const run = (args: string[] = [], options: { input?: string; env?: Record<string, string>; umask?: string; paste?: string } = {}) => {
     const script = [join(deploy, "update.sh"), ...args];
-    const command = options.umask ? ["-c", `umask ${options.umask}; exec bash "$0" "$@"`, ...script] : script;
+    const pasted = options.paste ? ["-c", options.paste] : undefined;
+    const command = options.umask ? ["-c", `umask ${options.umask}; exec bash "$0" "$@"`, ...script] : pasted ?? script;
     const result = spawnSync("bash", command, {
-      encoding: "utf8", input: options.input ?? "", timeout: 60_000,
+      cwd: pasted ? "/" : undefined, encoding: "utf8", input: options.input ?? "", timeout: 60_000,
       env: {
         // sbin: sha256sum is /sbin/sha256sum on macOS.
         PATH: `${join(root, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: root, FAKE_DOCKER_DIR: fake,
@@ -134,7 +135,7 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
       "Waiting for it to answer and to be able to start bots…",
       "Updated from 0.1.150 to 0.1.151.",
       `The data from before the update is kept in the Docker volume ${box.copies()[0]} until the next update.`,
-      "To go back to it: ./update.sh --rollback",
+      `To go back to it: ${box.deploy}/update.sh --rollback`,
     ]);
     expect(box.copies()).toEqual([expect.stringMatching(/^deploy_data-before-update-\d{8}T\d{6}Z$/)]);
     expect(box.env()).toBe(`${ENV}OMB_IMAGE=${NEW.refs[0]}\n`);
@@ -155,6 +156,29 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
     );
     // The server was stopped, and seen to be stopped, before the copy.
     expect(calls.slice(calls.indexOf("compose stop"), calls.findIndex((call) => call.includes("--entrypoint cp"))).some((call) => call.includes("{{.State.Running}}"))).toBe(true);
+  });
+
+  it("prints commands that work as they are, from any folder", () => {
+    const box = install(), spaced = join(box.root, "my server");
+    symlinkSync(box.deploy, spaced);
+    const command = box.run(["--dir", spaced]).said.at(-1)!.replace("To go back to it: ", "");
+    expect(command).toBe(`${box.root}/my\\ server/update.sh --rollback`);
+    const back = box.run([], { paste: command, input: "yes\n" });
+    expect(back.status, back.stdout + back.stderr).toBe(0);
+    expect(back.said.at(-1)).toBe("Your server runs 0.1.150 again, with its data as it was before the update.");
+
+    // Started with sudo, and from a copy that is not in the install's folder: the same two again.
+    const other = install(), copy = join(other.root, "update.sh");
+    renameSync(join(other.deploy, "update.sh"), copy);
+    for (const [name, text] of [["id", '[ "$1" = -u ] && echo 0 || exec /usr/bin/id "$@"'], ["sudo", 'echo "$*" >>"$FAKE_DOCKER_DIR/sudo.log"; exec "$@"']]) {
+      writeFileSync(join(other.root, "bin", name!), `#!/bin/sh\n${text}\n`);
+      chmodSync(join(other.root, "bin", name!), 0o755);
+    }
+    const env = { SUDO_USER: "mira" };
+    const line = other.run([], { env, paste: `cd ${other.root} && bash update.sh --dir ${other.deploy}` }).said.at(-1)!.replace("To go back to it: ", "");
+    expect(line).toBe(`sudo bash ${copy} --dir ${other.deploy} --rollback`);
+    expect(other.run([], { paste: line, input: "yes\n" }).said.at(-1)).toBe("Your server runs 0.1.150 again, with its data as it was before the update.");
+    expect(readFileSync(join(other.fake, "sudo.log"), "utf8")).toBe(`${line.replace("sudo ", "")}\n`);
   });
 
   it("never moves an install whose bots run in the sandbox to an image without it, --allow-older or not", () => {
@@ -281,7 +305,7 @@ describe.skipIf(!posix)("deploy/update.sh", () => {
       expect.stringMatching(/^The doctor repaired the data \(see .*\)\. Starting 0\.1\.151 once more…$/),
       "Updated from 0.1.150 to 0.1.151.",
       `The data from before the update is kept in the Docker volume ${box.copies()[0]} until the next update.`,
-      "To go back to it: ./update.sh --rollback",
+      `To go back to it: ${box.deploy}/update.sh --rollback`,
     ]);
     // It kept stopping as it started, so it ran in its own container with the server stopped.
     expect(box.state().doctorRuns).toEqual(["run"]);
@@ -812,7 +836,7 @@ services:
     const done = box.run();
     expect(done.status, done.stdout + done.stderr).toBe(0);
     expect(done.stdout).not.toContain("Interrupted.");
-    expect(done.said.at(-1)).toBe("To go back to it: ./update.sh --rollback");
+    expect(done.said.at(-1)).toBe(`To go back to it: ${box.deploy}/update.sh --rollback`);
     expect(box.state().containers.omb).toMatchObject({ image: NEW.id, status: "running" });
     expect(box.command()).toBe(newCommand);
   });
@@ -843,7 +867,7 @@ services:
     const failed = box.run();
     expect(failed.status).toBe(2);
     expect(failed.stdout).toContain(`The data could not be put back from the Docker volume ${box.copies()[0]}`);
-    expect(failed.said.at(-1)).toContain("./update.sh --rollback tries again");
+    expect(failed.said.at(-1)).toContain(`${box.deploy}/update.sh --rollback tries again`);
     // Nothing half-restored, no old version started on the data the new one left, and nothing forgotten.
     const left = tree(box.data);
     expect(left).toEqual({ ...before, "started-by.txt": "0.1.150\n0.1.151\n" });
@@ -941,7 +965,7 @@ services:
     const refused = newer.run();
     expect(refused.status).toBe(5);
     expect(refused.stdout).toContain("This server runs 0.1.152, which is newer than 0.1.151.");
-    expect(refused.said.at(-1)).toContain("Nothing was changed. To go ahead anyway, with the data copied first: ./update.sh --allow-older");
+    expect(refused.said.at(-1)).toContain(`Nothing was changed. To go ahead anyway, with the data copied first: ${newer.deploy}/update.sh --allow-older`);
     expect(newer.calls().some((call) => /^(compose (stop|up)|run)/.test(call))).toBe(false);
     expect(newer.env()).toBe(ENV);
     expect(newer.journal()).toBe(false);

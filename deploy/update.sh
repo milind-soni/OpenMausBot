@@ -76,6 +76,13 @@ LAST="$STATE/last"
 LOCK="$STATE/lock"
 LOG="$STATE/update.log"
 cd "$DIR" 2>/dev/null || { printf '%s\n' "There is no folder $DIR."; exit 4; }
+# How the messages name this script: a command that works as it is printed, in any folder.
+if [ -x update.sh ]; then SELF=$(printf '%q' "$PWD/update.sh")
+else
+  case "$0" in /*) SELF=$0 ;; *) SELF="$OLDPWD/$0" ;; esac
+  SELF="bash $(printf '%q' "$SELF") --dir $(printf '%q' "$PWD")"
+fi
+if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then SELF="sudo $SELF"; fi
 # The pin is read from .env, never from the shell that happens to run this.
 unset OMB_IMAGE
 # A rootless Podman install (deploy/podman/install.sh) runs the server as its user's own systemd service, from the Quadlet
@@ -734,7 +741,7 @@ finish() {
     say "Note: this docker-compose.yml runs Caddy in the server's network, so HTTPS goes down whenever the server restarts without Caddy (a crash, docker compose restart). git pull brings the current one, then: docker compose up -d"
   fi
   say "The data from before the update is kept in the $STORE volume $J_backup until the next update."
-  say "To go back to it: ./update.sh --rollback"
+  say "To go back to it: $SELF --rollback"
 }
 
 # Puts back the settings, the data and the image from before the update, then says what happened and exits. The journal
@@ -746,7 +753,7 @@ roll_back() { # why, exit code when the old version is back
   say "$why"
   say "Putting back the version and the data from before the update…"
   if ! stop_server; then
-    say "The server could not be stopped (see $LOG), so its data was left as it is. The update's journal is kept: run ./update.sh --rollback again once $STOP_HINT works."
+    say "The server could not be stopped (see $LOG), so its data was left as it is. The update's journal is kept: run $SELF --rollback again once $STOP_HINT works."
     exit 2
   fi
   if ! docker volume inspect "$J_backup" >/dev/null 2>&1; then
@@ -761,7 +768,7 @@ roll_back() { # why, exit code when the old version is back
   # The settings go back with the data, never before it: an old version is not started on data a newer one left.
   if ! put_back "$J_backup" "$J_data" "$helper_image" >>"$LOG" 2>&1; then
     say "The data could not be put back from the $STORE volume $J_backup (see $LOG). Neither was changed: the data is as $(new_name) left it, and the volume still holds the copy. The server is stopped."
-    say "Once the cause is fixed (often disk space), ./update.sh --rollback tries again. To run the server on the data as it is instead: $START_HINT (that starts $(new_name) again)."
+    say "Once the cause is fixed (often disk space), $SELF --rollback tries again. To run the server on the data as it is instead: $START_HINT (that starts $(new_name) again)."
     exit 2
   fi
   restore_env
@@ -814,7 +821,7 @@ earlier_update() {
     update:keep)
       cp "$JOURNAL" "$LAST.tmp" && mv "$LAST.tmp" "$LAST"
       rm -f "$JOURNAL"
-      say "Left as it is. The copy from before that update stays in the $STORE volume $J_backup; ./update.sh --rollback puts it back."
+      say "Left as it is. The copy from before that update stays in the $STORE volume $J_backup; $SELF --rollback puts it back."
       ;;
     *) refuse "Nothing was changed. The unfinished update stays recorded in $JOURNAL, and the next ./update.sh asks again." ;;
   esac
@@ -874,14 +881,14 @@ resolve_target() {
         ;;
       1)
         # No version has been made stable yet: the newest release, as the server's own update check says then.
-        fetch "$NEWEST_URL" || refuse "Could not find the newest release ($NEWEST_URL). Nothing was changed. To name a version yourself: ./update.sh --version X.Y.Z"
+        fetch "$NEWEST_URL" || refuse "Could not find the newest release ($NEWEST_URL). Nothing was changed. To name a version yourself: $SELF --version X.Y.Z"
         J_version=$(printf '%s' "$BODY" | json_top tag_name)
         J_version=${J_version#v}
         is_version "$J_version" || refuse "The newest release names no version this script accepts. Nothing was changed."
         CHANNEL=newest
         J_target="$REPO:v$J_version"
         ;;
-      *) refuse "Could not read the stable channel ($STABLE_URL). Nothing was changed. To name a version yourself: ./update.sh --version X.Y.Z" ;;
+      *) refuse "Could not read the stable channel ($STABLE_URL). Nothing was changed. To name a version yourself: $SELF --version X.Y.Z" ;;
     esac
   fi
 }
@@ -1006,7 +1013,7 @@ if [ "$MODE" = check ]; then
 fi
 
 if [ -z "$J_previous" ] && [ "$REPLACE_BUILD" != yes ]; then
-  refuse "This server runs an image built on this machine (docker compose up --build), with whatever ENGINES you baked into it. To stay on your own build: git pull && docker compose up -d --build. To move to the published image instead: ./update.sh --replace-local-build"
+  refuse "This server runs an image built on this machine (docker compose up --build), with whatever ENGINES you baked into it. To stay on your own build: git pull && docker compose up -d --build. To move to the published image instead: $SELF --replace-local-build"
 fi
 
 J_backup=$(new_backup_name)
@@ -1048,7 +1055,7 @@ fi
 if [ "$ALLOW_OLDER" != yes ] && [ -n "$(older_reason)" ]; then
   abandon
   say "$(older_reason)"
-  say "Nothing was changed. To go ahead anyway, with the data copied first: ./update.sh --allow-older${WANT_VERSION:+ --version $WANT_VERSION}${WANT_IMAGE:+ --image $WANT_IMAGE}"
+  say "Nothing was changed. To go ahead anyway, with the data copied first: $SELF --allow-older${WANT_VERSION:+ --version $WANT_VERSION}${WANT_IMAGE:+ --image $WANT_IMAGE}"
   exit 5
 fi
 if [ -z "$UNIT" ] && ! OMB_IMAGE="$J_target" docker compose config 2>/dev/null | grep -qF "image: $J_target"; then
