@@ -8,6 +8,7 @@ import { encryptBrowserState } from "./browser-sites.ts";
 import {
   checkDataFormat, DATA_FORMAT, DATA_FORMAT_FILE, DataFormatError, dataFormatStepProblem, readDataFormat, stampDataFormat, type ReleasedDataFormat,
 } from "./data-format.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { LOGINS_FILE, LOGINS_KEY_FILE } from "./vault-store.ts";
 
@@ -240,7 +241,7 @@ describe("a server starting on a data folder", () => {
       `OpenMausBot startup failed: the data in ${data} was written by a newer OpenMausBot (99.0.0), in a format this version (${VERSION}) cannot read. Nothing was changed. Install OpenMausBot 99.0.0 or newer, or put back the copy of the data taken before that update.`,
     );
     expect(readdirSync(data)).toEqual([DATA_FORMAT_FILE]);
-  }, 60_000);
+  }, hostTimeout(60_000));
 
   it.runIf(WRITES_ONE)("starts, and puts a good marker back, on a marker a power loss left empty or full of NULs", async () => {
     for (const text of ["", "\0".repeat(64)]) {

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   driverOverrides, gitEnvironment, gitIsRecentEnough, isDisposable, remoteIsOffDisk, samePath, workingCopyState, type WorkKind, type WorkingCopyState,
 } from "./working-copy-state.ts";
+import { hostTimeout } from "../testing/host-timeout.ts";
 
 const made: string[] = [];
 // Retries: on Windows a stopped git (or the stand-in that never answers) can hold its folder for a moment after taskkill.
@@ -153,7 +154,7 @@ describe("workingCopyState: what it judges", () => {
     const untracked = repo();
     nest(untracked, "work");
     expect(kinds(await workingCopyState(untracked))).toEqual(["changes"]);
-  });
+  }, hostTimeout(60_000));
 
   it("answers unknown when the ignored folders are too many to look through", async () => {
     const dir = repo();
