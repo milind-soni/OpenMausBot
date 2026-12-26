@@ -23,9 +23,10 @@ interface NotificationRoutingState {
 }
 
 export function visibleNotificationThread(
-  state: NotificationRoutingState & Pick<AppState, "activeView" | "selectedId" | "forkPanel"> & Partial<Pick<AppState, "config">>,
+  state: NotificationRoutingState & Pick<AppState, "activeView" | "selectedId" | "forkPanel"> & Partial<Pick<AppState, "config" | "skillsFinder">>,
   threadId?: string,
 ): string | null {
+  if (state.skillsFinder) return null;
   if (threadId && state.forkPanel?.threadId === threadId) return threadId;
   if (state.activeView !== "chat") return null;
   const room = state.groups.find((candidate) => candidate.id === state.selectedId);

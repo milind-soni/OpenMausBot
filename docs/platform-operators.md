@@ -46,11 +46,11 @@ With the setting on, three limits remain. Do not add a site to the Caddyfile tha
 
 ## From the app
 
-From 0.1.218, an admin of the server can do this in the app too: **Settings → Customers** lists each customer (a tenant) with its bots, state, last activity and the chats answered and failed over seven days. It adds a customer and downloads its keys once, in the format of `--out`; sends a test message; replaces keys; stops a customer's access (every bot it has) and turns it on again; and removes a customer. It appears for admins only, and only where the licence includes tenants or a tenant is installed.
+From 0.1.218, an admin of the server can do this in the app too: **Settings → Customers** lists each customer (a tenant) with its bots, state, last activity and the chats answered and failed over seven days. From 0.1.219, the list keeps itself up to date while you look at it. The page adds a customer and downloads its keys once, in the format of `--out`; sends a test message; replaces keys; stops a customer's access (every bot it has) and turns it on again; and removes a customer. It appears for admins only, and only where the licence includes tenants or a tenant is installed.
 
 Reading needs an admin. Changes work only in a browser signed in with a link made on the server itself, once per browser: run `openmausbot pair` there (`sudo /opt/openmausbot/openmausbot pair` on a server made by the installer) and open its link in that browser. The installer's sign-in link is one. Sign-ins from before the update to 0.1.218 don't count: that browser needs a new link. Any other sign-in, an admin token, a member and another site are refused, because an admin token can make sign-in codes from anywhere and new keys are shown on this page. Such a browser can make keys until you sign it out in Settings → Devices, so treat it like SSH access.
 
-Open the page over https, or through an SSH tunnel with the server's own port at both ends; over plain http nothing can be changed. Where `OMB_PLATFORM_ADMIN_ORIGIN` is set, changes work only at that address, and `openmausbot pair` prints a second link to it, marked **SDK customers**. On a server with tenants, its bots cannot open, read or use this server's own pages in the Chrome you lent them. If one of their tabs there still ends up on such a page, no change is taken from anyone until it has left; take that tab back or close it, then try again in a minute.
+Open the page over https, or through an SSH tunnel with the server's own port at both ends; over plain http nothing can be changed. Where `OMB_PLATFORM_ADMIN_ORIGIN` is set, changes work only at that address, and `openmausbot pair` prints a second link to it, marked **SDK customers**. From 0.1.219, that link opens Settings → Customers after Connect. On a server with tenants, its bots cannot open, read or use this server's own pages in the Chrome you lent them. If one of their tabs there still ends up on such a page, no change is taken from anyone until it has left; take that tab back or close it, then try again in a minute.
 
 A test message runs the way the customer's messages do and shows in the bot's chats, but the customer's backend does not see it and the list does not count it. What it costs is on the Spending page, with the customer's other turns. When the bot has no free place, it [waits its turn](platform-operations.md#when-a-bot-is-busy) as one more person's message.
 
@@ -156,6 +156,31 @@ for (const { tenant, turns, costUsd, unpricedTurns } of tenants) {
 | `billable`, `unbillableTurns` | The same work at the server's sell prices, in the report's `currency`, and the turns it leaves out: no price fits the model, or the AI didn't say how much the turn used. `billable` and `currency` are `null` without sell prices. |
 
 A tenant with no turn in the period is left out. One you removed is still listed for the days it was used. [What each customer costs you](platform-admin.md#what-each-customer-costs-you) says what the figures include. An older server refuses the call with status 400.
+
+## Limit what a tenant uses
+
+From the server version after 0.1.219 and the SDK after 0.2.0-rc.4, you can give a tenant limits for all its bots together. It needs an admin token, and at least one bot installed for the tenant.
+
+```ts
+await admin.usage.setLimits("north", { dailyTokens: 500_000, monthlyUsd: 50 })
+
+for (const { tenant, limits, used, reached, resetsAt } of await admin.usage.limits()) {
+  console.log(tenant, "used", used.monthlyUsd.toFixed(2), "of", limits.monthlyUsd ?? "unlimited", "USD this month")
+  if (reached && resetsAt) console.warn(tenant, "gets no answers until", new Date(resetsAt).toISOString())
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `dailyUsd`, `monthlyUsd` | What the tenant's AI use may cost in a UTC day and month, in US dollars by the server's own figures. |
+| `dailyTokens`, `monthlyTokens` | The tokens it may use, new input plus output. |
+| `used` | The same four, as they stand now. |
+| `reached`, `resetsAt` | Whether its bots have stopped, and when they answer again: the start of the next UTC day or month, in milliseconds since 1970. |
+
+- `setLimits` replaces all limits of the tenant and answers with what they are now. Each is above 0; leave out what you don't limit. `null` in place of the limits removes them.
+- Once one is reached, every new or waiting run of the tenant's bots ends at once as `failed` with `usage_limit`, and a session may read that too. Trying again helps only after `resetsAt`, or once you raise the limit.
+- [What counts and what goes on](platform-admin.md#limit-what-a-customer-uses).
+- A tenant without a bot on this server gets 404 `unknown_tenant`, and limits that are missing, 0 or not a number get 400 `invalid_limits`. An older server answers both calls with a 404 that has no code.
 
 ## Manage a fleet
 

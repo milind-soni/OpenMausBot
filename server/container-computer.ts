@@ -456,7 +456,7 @@ function viewerUrl(password: string | null, port: number | null): string {
 
 export function cuaExecArgs(
   args: string[],
-  options: { container?: string; interactive?: boolean } = {},
+  options: { container?: string; interactive?: boolean; program?: string } = {},
 ): string[] {
   return [
     "exec",
@@ -472,7 +472,7 @@ export function cuaExecArgs(
     "-e",
     "CUA_DRIVER_RS_TELEMETRY_ENABLED=false", "-e", "CUA_DRIVER_RS_UPDATE_CHECK=false",
     options.container ?? CONTAINER,
-    CUA_EXECUTABLE,
+    options.program ?? CUA_EXECUTABLE,
     ...args,
   ];
 }

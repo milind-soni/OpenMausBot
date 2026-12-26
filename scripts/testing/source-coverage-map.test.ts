@@ -14,27 +14,30 @@ type ImportGraphModule = {
 
 const { CODE, importGraph } = (await import("../ci-import-graph.mjs")) as ImportGraphModule;
 
+// Taken off `ts` once: Vitest hands the module over behind a proxy, and these are asked for at every node.
+const { createSourceFile, forEachChild, isCallExpression, isExportDeclaration, isIdentifier, isImportDeclaration, isNamedExports, isNamedImports, isStringLiteral, isStringLiteralLike, isTypeNode, ScriptTarget, SyntaxKind } = ts;
+
 function runtimeImports(file: string, text: string): string[] {
   if (!text || !/import|export|require/.test(text)) return [];
   const imports: string[] = [];
   function visit(node: ts.Node) {
-    if (ts.isTypeNode(node)) return;
-    if (ts.isImportDeclaration(node)) {
+    if (isTypeNode(node)) return;
+    if (isImportDeclaration(node)) {
       const clause = node.importClause;
       const bindings = clause?.namedBindings;
-      if (clause?.isTypeOnly || (!clause?.name && bindings && ts.isNamedImports(bindings) && bindings.elements.length && bindings.elements.every(e => e.isTypeOnly))) return;
-      if (ts.isStringLiteral(node.moduleSpecifier)) imports.push(node.moduleSpecifier.text);
-    } else if (ts.isExportDeclaration(node)) {
+      if (clause?.isTypeOnly || (!clause?.name && bindings && isNamedImports(bindings) && bindings.elements.length && bindings.elements.every(e => e.isTypeOnly))) return;
+      if (isStringLiteral(node.moduleSpecifier)) imports.push(node.moduleSpecifier.text);
+    } else if (isExportDeclaration(node)) {
       const list = node.exportClause;
-      if (node.isTypeOnly || (list && ts.isNamedExports(list) && list.elements.length && list.elements.every(e => e.isTypeOnly))) return;
-      if (node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) imports.push(node.moduleSpecifier.text);
-    } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === "require"))) {
+      if (node.isTypeOnly || (list && isNamedExports(list) && list.elements.length && list.elements.every(e => e.isTypeOnly))) return;
+      if (node.moduleSpecifier && isStringLiteral(node.moduleSpecifier)) imports.push(node.moduleSpecifier.text);
+    } else if (isCallExpression(node) && (node.expression.kind === SyntaxKind.ImportKeyword || (isIdentifier(node.expression) && node.expression.text === "require"))) {
       const first = node.arguments[0];
-      if (first && ts.isStringLiteralLike(first)) imports.push(first.text);
+      if (first && isStringLiteralLike(first)) imports.push(first.text);
     }
-    ts.forEachChild(node, visit);
+    forEachChild(node, visit);
   }
-  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest));
+  visit(createSourceFile(file, text, ScriptTarget.Latest));
   return imports;
 }
 

@@ -9,7 +9,7 @@ import type { ProviderInstance } from "../../contracts.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { BUILT_IN_DRIVERS } from "../builtIn.ts";
-import { keychain, MistralVibeAgentDriver, removeMistralVibeSignIn, resolveMistralVibeModels, vibeSignedIn } from "./mistral-vibe.ts";
+import { keychain, MistralVibeAgentDriver, MISTRAL_VIBE_MODELS, removeMistralVibeSignIn, resolveMistralVibeModels, vibeSignedIn } from "./mistral-vibe.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-acp-cli.ts");
 const MODELS = "mistral-medium-3.5,zai-glm-5-3-flash,Mistral Large,Codestral";
@@ -168,6 +168,12 @@ describe("Mistral (Vibe) ACP driver", () => {
     expect(catalog.options.map((option) => option.id)).toEqual(MODELS.split(","));
     expect(JSON.parse(readFileSync(rpc, "utf8"))).not.toContain("session/set_config_option");
     expect(JSON.parse(readFileSync(dump, "utf8")).argv).toEqual([]);
+  });
+
+  it("ships a stock catalog matching the current vibe-acp defaults", () => {
+    expect(MISTRAL_VIBE_MODELS.default).toBe("mistral-large-4-0");
+    expect(MISTRAL_VIBE_MODELS.options.map((option) => option.id)).toContain("mistral-large-4-0");
+    expect(MISTRAL_VIBE_MODELS.options.map((option) => option.id)).not.toContain("mistral-medium-3.5");
   });
 
   it("starts nothing when the instance is created", async () => {

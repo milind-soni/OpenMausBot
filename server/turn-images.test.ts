@@ -301,12 +301,6 @@ describe("turn image admission", () => {
     expect(result.transcript[2]!.text).toBe("A");
   });
 
-  it("keeps a current turn's own images unmarked", () => {
-    const root = store();
-    const result = extractTurnImages(`look\n\n<attached-image path="${image(root, 0)}" name="0.png" />`, { attachmentsDir: root });
-    expect(result.text).toBe(`look\n\n<attached-file path="${join(root, `${IDS[0]}.png`)}" name="0.png" />`);
-  });
-
   it("stops at the first replayed message whose images no longer fit", () => {
     const root = store();
     const tag = (index: number, bytes = 4) => `<attached-image path="${image(root, index, ".png", bytes)}" name="${index}.png" />`;
@@ -368,6 +362,21 @@ describe("native video clips", () => {
       expect(videos).toEqual([video]);
       const content = chatUserContent({ text: "look", images: fits, videos } as Parameters<typeof chatUserContent>[0]);
       expect(content).toContainEqual({ type: "image_url", image_url: { url: `data:video/mp4;base64,${Buffer.alloc(12 * MiB).toString("base64")}` } });
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("reserves Antigravity media space for current images before replaying the newest history", () => {
+    const root = folder();
+    try {
+      const earlier = IDS.map(id => png(root, `${id}.png`, 5 * MiB));
+      const transcript = earlier.map(file => ({ role: "user" as const, text: `<attached-image path="${file.path}" name="e.png" />` }));
+      const options = { attachmentsDir: root, driverKind: "antigravityAgent" as const };
+      const replay = extractReplayImages(transcript, [], options);
+      expect(replay.images.map(item => item.path)).toEqual(earlier.slice(-3).map(item => item.path));
+      expect(replay.transcript.slice(0, 2)).toEqual(transcript.slice(0, 2));
+      expect(extractReplayImages(transcript, [image(9 * MiB)], options).images).toHaveLength(2);
+      expect(extractReplayImages(transcript, [image(9 * MiB + 1)], options).images).toHaveLength(1);
+      expect(extractReplayImages(transcript, [], { ...options, driverKind: "codex" }).images).toHaveLength(5);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 

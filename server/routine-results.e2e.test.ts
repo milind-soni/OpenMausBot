@@ -79,11 +79,12 @@ it("reports every run into the bot's main thread while fresh executions, approva
     expect(promoted.unread).toBe(true);
     const live = completed[0].threadId as string;
     expect((await currentBot()).mainThreadId, "writing in another thread leaves the main one alone").toBe(originalThread);
+    expect((await currentBot()).mainThreadChosen).toBe(false);
     await api("PATCH", `/api/bots/${bot.id}`, { mainThreadChoice: live });
-    expect((await currentBot()).mainThreadId).toBe(live);
+    expect(await currentBot()).toMatchObject({ mainThreadId: live, mainThreadChosen: true });
     const { run: sticky } = await api("POST", `/api/routines/${routine.id}/run`, undefined, 201);
-    expect(sticky.resultsThreadId).toBe(originalThread);
-    await expect.poll(async () => (await messages(originalThread)).some((message) => message.automation?.runId === sticky.id), { timeout: 15_000 }).toBe(true);
+    expect(sticky.resultsThreadId).toBe(live);
+    await expect.poll(async () => (await messages(live)).some((message) => message.automation?.runId === sticky.id), { timeout: 15_000 }).toBe(true);
     const { task: chosenTask } = await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Chosen reports" }, 201);
     const dedicated = chosenTask.threadId as string;
     await api("PATCH", `/api/routines/${routine.id}`, { resultsThreadId: dedicated });
@@ -97,7 +98,7 @@ it("reports every run into the bot's main thread while fresh executions, approva
     expect((await api("GET", "/api/routines")).routines.find((candidate: any) => candidate.id === routine.id).resultsThreadId).toBe(legacy.threadId);
     expect((await currentBot()).tasks.some((task: any) => task.threadId === legacy.threadId)).toBe(true);
     expect((await messages(legacy.threadId)).filter((message) => message.automation)).toHaveLength(1);
-    expect((await messages(originalThread)).filter((message) => message.automation)).toHaveLength(3);
+    expect((await messages(originalThread)).filter((message) => message.automation)).toHaveLength(2);
     await api("PATCH", `/api/routines/${routine.id}`, { resultsThreadId: dedicated });
 
     const gate = join(fixture.info.dataDir, "results-finish");
@@ -129,8 +130,9 @@ it("reports every run into the bot's main thread while fresh executions, approva
       .toMatchObject({ kind: "options", card: { tool: "Bash", requestId: approval.card.requestId }, automation: { needsYou: true, executionThreadId: active.threadId } });
     expect((await currentBot()).tasks.find((task: any) => task.threadId === active.threadId)).toMatchObject({ routineRunId: pending.id, unread: false });
 
-    await api("DELETE", `/api/bots/${bot.id}/tasks/${dedicated}`);
+    const answered = (await api("DELETE", `/api/bots/${bot.id}/tasks/${dedicated}`)).bot;
     const fallback = (await currentBot()).tasks.find((task: any) => task.threadId === active.threadId);
+    expect(answered.tasks.find((task: any) => task.threadId === active.threadId), "the page takes the answer for the newest state").toEqual(fallback);
     expect(fallback.routineRunId).toBeUndefined();
     expect(fallback.unread).toBe(true);
     expect((await runState(pending.id)).resultsThreadId).toBe(dedicated);

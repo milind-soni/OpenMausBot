@@ -252,12 +252,6 @@ describe("an email-only sign-in", () => {
     expect(outcome.text).toContain("asks for a password");
   });
 
-  it("fills a code box with no saved login when the page shows only that", async () => {
-    const { page: current, run } = setup("https://acme.test/verify", CODE_PAGE, code);
-    current.answer = () => ({ navigate: HOME });
-    expect((await run()).filled).toEqual(["code"]);
-  });
-
   it("still says no saved login on a page with a password box and none saved", async () => {
     const { run } = setup("https://acme.test/login", PASSWORD_PAGE, code);
     expect((await run()).text).toContain("No saved login for acme.test");

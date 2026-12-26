@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { SyncPathError, insideFolder, syncRoot } from "./cloud-sync-paths.ts";
-import { CloudSyncStore, syncedFolders } from "./cloud-sync-store.ts";
+import { CloudSyncStore, syncedFolders, type SyncFolder } from "./cloud-sync-store.ts";
 
 const PC = "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93";
 const OTHER = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
@@ -22,6 +22,12 @@ afterEach(() => {
   for (const store of stores.splice(0)) store.close();
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+/** What the whole list says of a folder, but for when it last changed. */
+function inWholeList(listed: SyncFolder[], id: string) {
+  const { newestMs: _, ...folder } = listed.find((entry) => entry.id === id) ?? {};
+  return "id" in folder ? folder : undefined;
+}
 
 it("puts synced folders beside the data folder unless OMB_SYNC_ROOT says otherwise", () => {
   expect(syncRoot("/data/.openmausbot", {})).toBe(join("/data", "Synced"));
@@ -62,17 +68,31 @@ it("registers a PC folder once, under that computer's own folder, and creates it
   expect(store.folder(second.id)).toBeUndefined();
 });
 
-it("offers a bot's conversation folder only once it holds a file", () => {
+it("offers a bot's conversation folder only once it holds a file", async () => {
   const { dataDir, store } = setup();
   mkdirSync(join(dataDir, "task-workspaces", "bot1", "thread1"), { recursive: true });
   mkdirSync(join(dataDir, "task-workspaces", "bot1", "thread2", "node_modules"), { recursive: true });
   writeFileSync(join(dataDir, "task-workspaces", "bot1", "thread2", "node_modules", "x.js"), "skipped");
-  expect(store.botFolders()).toEqual([]);
+  expect(await store.botFolders()).toEqual([]);
   writeFileSync(join(dataDir, "task-workspaces", "bot1", "thread1", "report.md"), "# Report");
-  expect(store.botFolders()).toEqual([{ id: "bot-bot1-thread1", kind: "bot", botId: "bot1", threadId: "thread1", cloudPath: join(dataDir, "task-workspaces", "bot1", "thread1"), newestMs: expect.any(Number) }]);
+  expect(await store.botFolders()).toEqual([{ id: "bot-bot1-thread1", kind: "bot", botId: "bot1", threadId: "thread1", cloudPath: join(dataDir, "task-workspaces", "bot1", "thread1"), newestMs: expect.any(Number) }]);
 });
 
-it("finds one folder by its id exactly as the whole list would", () => {
+it("dates a bot's folder by the newest of itself and what sits directly in it", async () => {
+  const { dataDir, store } = setup();
+  const dir = join(dataDir, "task-workspaces", "bot1", "thread1");
+  mkdirSync(join(dir, "sub"), { recursive: true });
+  for (const name of ["a.md", "b.md", join("sub", "deep.md")]) writeFileSync(join(dir, name), "x");
+  const dated = async (times: Record<string, number>) => {
+    for (const [name, seconds] of Object.entries(times)) utimesSync(join(dir, name), seconds, seconds);
+    return (await store.folders()).map((folder) => folder.newestMs);
+  };
+  expect(await dated({ "a.md": 3_000, "b.md": 2_000, [join("sub", "deep.md")]: 9_000, sub: 1_000, ".": 1_000 })).toEqual([3_000_000]);
+  expect(await dated({ sub: 4_000 })).toEqual([4_000_000]);
+  expect(await dated({ ".": 5_000 })).toEqual([5_000_000]);
+});
+
+it("finds one folder by its id exactly as the whole list would", async () => {
   const { home, dataDir, store } = setup();
   const base = join(dataDir, "task-workspaces");
   const outside = join(home, "outside");
@@ -104,25 +124,28 @@ it("finds one folder by its id exactly as the whole list would", () => {
   const pc = store.register({ computerId: PC, computerName: "Ash-PC", pcPath: "/Users/ash/PA", name: "PA" });
   store.saveFolders([pc, { ...pc, id: "bot-a-a", pcPath: "/Users/ash/B" }]);
 
-  const listed = store.folders();
+  const listed = await store.folders();
   const ids = listed.map((folder) => folder.id);
   expect(new Set(ids).size).toBeLessThan(ids.length);
   const pairs = [...names, "linked", "file", "missing"].flatMap((botId) => [...names, "secret.txt"].map((threadId) => `bot-${botId}-${threadId}`));
   const asked = [...ids, ...pairs, ...[...ids, ...pairs].map((id) => id.toUpperCase().replace("BOT-", "bot-")), ...ids.map((id) => id.replace("bot-", "BOT-")),
     "", "bot", "bot-", "bot--", "bot-a", "bot-a-", "bot-a-.", "bot-a-..", "bot-..-task-workspaces", "bot-.-a", "bot-../a-b", "bot-a-../b/a", "bot-a-b/sub", "bot-a-b/", "bot-a-\0", "bot-linked-a", outside];
-  for (const id of asked) expect(store.folder(id), id).toEqual(listed.find((folder) => folder.id === id));
+  for (const id of asked) expect(store.folder(id), id).toEqual(inWholeList(listed, id));
 });
 
-it("follows every change to the folders as the whole list does", () => {
+it("follows every change to the folders as the whole list does", async () => {
   const { home, dataDir, store } = setup();
   const at = (...parts: string[]) => join(dataDir, "task-workspaces", ...parts);
   const ids = ["bot-a-b-c", "bot-a-t", "bot-b-t", "bot-a-t2", "bot-A-t"];
   let pc = "";
-  const found = () => [...ids, pc].map((id) => {
-    const folder = store.folder(id);
-    expect(folder, id).toEqual(store.folders().find((entry) => entry.id === id));
-    return folder ? `${folder.botId ?? "pc"}/${folder.threadId ?? ""}` : null;
-  });
+  const found = async () => {
+    const listed = await store.folders();
+    return [...ids, pc].map((id) => {
+      const folder = store.folder(id);
+      expect(folder, id).toEqual(inWholeList(listed, id));
+      return folder ? `${folder.botId ?? "pc"}/${folder.threadId ?? ""}` : null;
+    });
+  };
   const steps: Array<[string, () => void, Array<string | null>]> = [
     ["nothing yet", () => {}, [null, null, null, null, null, null]],
     ["empty folders", () => { mkdirSync(at("a", "t"), { recursive: true }); mkdirSync(at("a-b", "c"), { recursive: true }); mkdirSync(at("b"), { recursive: true }); }, [null, null, null, null, null, null]],
@@ -136,10 +159,10 @@ it("follows every change to the folders as the whole list does", () => {
     ["shared from a computer", () => { pc = store.register({ computerId: PC, computerName: "PC", pcPath: "/p", name: "P" }).id; }, [null, null, null, null, null, "pc/"]],
     ["no longer shared", () => { store.unregister(pc); }, [null, null, null, null, null, null]],
   ];
-  for (const [name, change, expected] of steps) { change(); expect(found(), name).toEqual(expected); }
+  for (const [name, change, expected] of steps) { change(); expect(await found(), name).toEqual(expected); }
 });
 
-it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("finds folders it cannot read as the whole list would", () => {
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("finds folders it cannot read as the whole list would", async () => {
   const { dataDir, store } = setup();
   const shut = [["hidden", "t"], ["bot", "hidden"], ["bot", "open"]].map(([botId, threadId]) => join(dataDir, "task-workspaces", botId!, threadId!));
   for (const dir of shut) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "report.md"), "x"); }
@@ -147,8 +170,9 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("finds folde
   chmodSync(locked[0]!, 0o300);
   chmodSync(locked[1]!, 0o000);
   try {
-    expect(store.folders().map((folder) => folder.id)).toEqual(["bot-bot-hidden", "bot-bot-open"]);
-    for (const id of ["bot-hidden-t", "bot-bot-hidden", "bot-bot-open"]) expect(store.folder(id), id).toEqual(store.folders().find((folder) => folder.id === id));
+    const listed = await store.folders();
+    expect(listed.map((folder) => folder.id)).toEqual(["bot-bot-hidden", "bot-bot-open"]);
+    for (const id of ["bot-hidden-t", "bot-bot-hidden", "bot-bot-open"]) expect(store.folder(id), id).toEqual(inWholeList(listed, id));
   } finally { for (const dir of locked) chmodSync(dir, 0o700); }
 });
 
@@ -177,7 +201,7 @@ it("lists a folder with hashes, hashing again only what changed", async () => {
   expect((await store.list(folder))[0]!.sha256).toBe(first!.sha256);
   utimesSync(file, new Date(5_000), new Date(5_000));
   expect((await store.list(folder))[0]!.sha256).not.toBe(first!.sha256);
-  expect(store.bytesByKind()).toEqual({ pc: 3, bot: 0 });
+  expect(await store.bytesByKind()).toEqual({ pc: 3, bot: 0 });
 });
 
 it("keeps a removed file in the trash for 30 days", async () => {
@@ -196,10 +220,10 @@ it("keeps a removed file in the trash for 30 days", async () => {
   expect(readFileSync(store.trashEntry(entry.id)!.file, "utf8")).toBe("hello");
   expect(await store.current(folder, "a.txt")).toBeNull();
   now += 29 * 86_400_000;
-  store.sweepTrash();
+  await store.sweepTrash();
   expect(store.trash()).toHaveLength(1);
   now += 2 * 86_400_000;
-  store.sweepTrash();
+  await store.sweepTrash();
   expect(store.trash()).toEqual([]);
   expect(store.trashBytes()).toBe(0);
 });

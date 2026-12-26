@@ -66,7 +66,8 @@ describe("a Codex app-server's launch contract", () => {
     const before = codexOutsideIdentity(inputs);
     expect(before).toEqual({ config: made(codexOwnLogin(true, env)).config, cli: made(null).cli, login: made(codexOwnLogin(true, env)).login });
     expect(before.login).not.toBeNull();
-    write("account-2");
+    // Another length too: Windows can give two files written right after each other the same time.
+    write("another-account");
     expect(codexOutsideIdentity(inputs)).toEqual({ ...before, login: codexOwnLogin(true, env) });
     expect(codexOutsideIdentity(inputs).login).not.toBe(before.login);
     writeFileSync(join(home, "config.toml"), "model = \"b\"\n");

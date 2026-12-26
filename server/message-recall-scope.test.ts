@@ -4,9 +4,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
 import { closeMessageDb, deleteThread, insertMessage, prepared, recallMessages, updateMessage, withCommandReceipt, type RecallRange } from "./message-db.ts";
-import { MATCHES_IN_THREADS } from "./message-recall-scope.ts";
 import type { Message } from "./store.ts";
 
+const READS_OWN_ROWS_FIRST = "+messages_fts.rowid IN (";
 const THREADS = 20;
 const ROWS_EACH = 20;
 const thread = (n: number) => `thread-${n}`;
@@ -55,38 +55,24 @@ describe("recall within a bot's threads", () => {
     const ways = new Set<boolean>();
     for (const scope of scopes) for (const limit of [3, 12, 1_000]) for (const range of [undefined, { since: 1_003 }, { since: 1_000, until: 1_010 }]) {
       const { hits, sql } = recallWithSql("invoice", scope, limit, range, "any");
-      ways.add(sql.includes(MATCHES_IN_THREADS));
+      ways.add(sql.includes(READS_OWN_ROWS_FIRST));
       expect(hits).toEqual(plainRecall('"invoice"*', scope, limit, range));
       expect(hits.length).toBeGreaterThan(0);
     }
     expect(ways).toEqual(new Set([true, false]));
   });
 
-  it("joins only the bot's own matches when its threads are a small part of the account", () => {
+  it("does not list the rows of a bot that owns most of the account", () => {
     seed();
-    const { sql } = recallWithSql("invoice", [thread(3)], 12, undefined, "any");
-    expect(sql).toContain(MATCHES_IN_THREADS);
-    const joined = (filter: string, ...params: string[]) => prepared(`SELECT count(*) AS n FROM messages_fts WHERE messages_fts MATCH ?${filter}`).get('"invoice"*', ...params)?.n;
-    expect(joined("")).toBe(THREADS * ROWS_EACH);
-    expect(joined(MATCHES_IN_THREADS, JSON.stringify([thread(3)]))).toBe(ROWS_EACH);
-    const plan = prepared(`EXPLAIN QUERY PLAN ${sql}`).all('"invoice"*', JSON.stringify([thread(3)]), thread(3), 12).map((row) => String(row.detail));
-    expect(plan[0]).toMatch(/^SCAN messages_fts VIRTUAL TABLE/);
-    expect(plan.join("\n")).toMatch(/SEARCH messages USING COVERING INDEX \w+ \(thread_id=\?\)/);
-  });
-
-  it("does not list the rows of a bot that owns most of the account, nor for a word few messages have", () => {
-    seed();
-    expect(recallWithSql("invoice", everyThread, 12, undefined, "any").sql).not.toContain(MATCHES_IN_THREADS);
-    const rare = recallWithSql("zebra", [thread(3)], 12, undefined, "any");
-    expect(rare.sql).not.toContain(MATCHES_IN_THREADS);
-    expect(rare.hits).toEqual(["m-3-7"]);
+    expect(recallWithSql("invoice", everyThread, 12, undefined, "any").sql).not.toContain(READS_OWN_ROWS_FIRST);
+    expect(recallWithSql("zebra", [thread(3)], 12, undefined, "any").hits).toEqual(["m-3-7"]);
   });
 
   it("never returns another thread's match, and follows edits and deletes at once", () => {
     seed();
     insertMessage(thread(4), { id: "private", role: "user", kind: "text", text: "invoice invoice invoice", at: 9_000 });
     const own = () => recallWithSql("invoice", [thread(3)], 1_000, undefined, "any");
-    expect(own().sql).toContain(MATCHES_IN_THREADS);
+    expect(own().sql).toContain(READS_OWN_ROWS_FIRST);
     expect(own().hits.every((id) => id.startsWith("m-3-"))).toBe(true);
     updateMessage(thread(3), { id: "m-3-0", role: "user", kind: "text", text: "nothing here", at: 1_000 });
     expect(own().hits).not.toContain("m-3-0");

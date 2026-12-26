@@ -31,7 +31,8 @@ export function inboxAttentionEntries(state: Pick<AppState, "bots" | "pendingQue
   // A conversation counts as read once the person opened it, or read the news line that stands for it.
   const inProgress = (task: AttentionThread["task"]) => atWork(task) || task.activity === "waiting-on-you" || task.waitingForTeammates === true
     || (task.unread === true && !read.has(task.threadId));
-  return crossBotAttentionThreads(state.bots, state.pendingQueued, undefined, state.groups)
+  const { bots, groups } = withUnreadNews(state, view);
+  return crossBotAttentionThreads(bots, state.pendingQueued, undefined, groups)
     .filter((entry) => !asked.has(entry.task.threadId) && inProgress(entry.task));
 }
 
@@ -59,6 +60,29 @@ export function readNewsThreads(view: InboxView | null): Set<string> {
   }
   for (const threadId of unread) read.delete(threadId);
   return read;
+}
+
+/** The conversations with a news line still unread. */
+export function unreadNewsThreads(view: InboxView | null): Set<string> {
+  const unread = new Set<string>();
+  for (const row of view?.rows ?? []) {
+    const threadId = row.origin?.threadId;
+    if (!threadId || !(row.tab === "info" || (row.tab === "done" && row.kind === "result"))) continue;
+    if (row.unread) unread.add(threadId);
+  }
+  return unread;
+}
+
+/** The conversations as both lists read them: one whose news line is still unread is unread, whatever its own flag says. */
+export function withUnreadNews(state: Pick<AppState, "bots" | "groups">, view: InboxView | null): Pick<AppState, "bots" | "groups"> {
+  const unread = unreadNewsThreads(view);
+  if (!unread.size) return state;
+  const marked = <T extends { threadId: string; archivedAt?: number }>(tasks: T[]): T[] =>
+    tasks.map((task) => (unread.has(task.threadId) && task.archivedAt === undefined ? { ...task, unread: true } : task));
+  return {
+    bots: state.bots.map((bot) => (bot.tasks ? { ...bot, tasks: marked(bot.tasks) } : bot)),
+    groups: state.groups.map((group) => (group.tasks ? { ...group, tasks: marked(group.tasks) } : group)),
+  };
 }
 
 /** How many of those conversations still wait to be read: only news with no unread line of its own in the list, so a

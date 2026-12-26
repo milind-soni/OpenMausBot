@@ -18,6 +18,9 @@ vi.mock("@/lib/sidebar-preferences", async (importOriginal) => ({
 }));
 vi.mock("@/lib/web-panel-preferences", () => ({ useWebPanels: () => fixture.panels }));
 vi.mock("./UpdateIndicator", () => ({ UpdateIndicator: () => null }));
+vi.mock("./SidebarProfileMenu", () => ({ SidebarProfileMenu: () => null, useSimpleAccount: () => ({}) }));
+vi.mock("./SidebarPhoneButton", () => ({ SidebarPhoneButton: () => null, phoneSettingsAction: () => ({}) }));
+import { SidebarFooter } from "./SidebarFooter";
 import { SidebarAppsButton, SidebarBottomButtons, SidebarFooterNav } from "./SidebarFooterNav";
 
 type Props = { children?: ReactNode; [key: string]: unknown };
@@ -155,7 +158,7 @@ describe("sidebar footer places", () => {
     fixture.advanced = true;
     const { nodes: tree, html } = render("comfortable");
     expect(html).toContain(">Team map</span>");
-    expect(html).not.toContain("aria-haspopup");
+    expect(html.match(/aria-haspopup="[^"]+"/g)).toEqual(['aria-haspopup="dialog"']);
     const row = tree.find((node) => node.props.id === "team-map")!;
     (row.props.onClick as () => void)();
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "showTeamMap" });
@@ -304,9 +307,39 @@ describe("toolbar tools layout", () => {
     expect(render("comfortable", { toolsLayout: "toolbar" }).html).not.toContain('data-testid="routines-attention"');
   });
 
+  it("says Automations needs you wherever its dot shows", () => {
+    fixture.advanced = true;
+    fixture.state.routineRuns = [{ id: "r", routineId: "daily", status: "failed", scheduledFor: 1 }];
+    const icons = render("icons").html;
+    expect(icons).toContain('aria-label="Automations · needs you" title="Automations · needs you"');
+    expect(icons).toContain('aria-label="Team map" title="Team map"');
+    expect(render("comfortable", { toolsLayout: "toolbar" }).html).toContain('aria-label="Automations · needs you" title="Automations · needs you"');
+    const rows = render("comfortable", { toolsLayout: "rows" }).html;
+    expect(rows).toContain('aria-label="Automations · needs you"');
+    expect(rows).not.toContain('title="Automations · needs you"');
+  });
+
+  it("says the folded Tools button needs you only while its dot shows", () => {
+    fixture.advanced = true;
+    const fold = (toolsCollapsed: boolean) => {
+      const html = renderToStaticMarkup(createElement(SidebarFooter, { density: "icons", toolsCollapsed, onToggleTools: () => {} }));
+      const tag = html.match(/<button[^>]*data-sidebar-tools-fold=""[^>]*>/)![0];
+      return { alert: html.includes('data-testid="section-alert"'), name: /aria-label="([^"]*)"/.exec(tag)![1], title: /title="([^"]*)"/.exec(tag)![1] };
+    };
+    expect(fold(true)).toEqual({ alert: false, name: "Expand Tools", title: "Expand Tools" });
+    fixture.state.routineRuns = [{ id: "r", routineId: "daily", status: "failed", scheduledFor: 1 }];
+    expect(fold(true)).toEqual({ alert: true, name: "Expand Tools · needs you", title: "Expand Tools · needs you" });
+    expect(fold(false)).toEqual({ alert: false, name: "Collapse Tools", title: "Collapse Tools" });
+  });
+
   it("toolbar applies to Advanced mode's four places; Simple mode keeps them in the bottom bar instead", () => {
     fixture.advanced = true;
-    expect(render("comfortable", { toolsLayout: "toolbar" }).html.match(/data-sidebar-nav="/g)).toHaveLength(4);
+    const toolbar = () => render("comfortable", { toolsLayout: "toolbar" }).html;
+    expect(toolbar().match(/data-sidebar-nav="/g)).toHaveLength(4);
+    expect(toolbar()).toMatch(/data-sidebar-nav="skills"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"/);
+    fixture.state = { ...fixture.state, skillsFinder: {} };
+    expect(toolbar()).toMatch(/data-sidebar-nav="skills"[^>]*aria-expanded="true"/);
+    expect(toolbar()).not.toMatch(/data-sidebar-nav="skills"[^>]*aria-current/);
     fixture.advanced = false;
     expect(render("comfortable", { toolsLayout: "toolbar" }).html).toBe("");
   });

@@ -48,7 +48,11 @@ export function finishedThreads(bots: readonly Bot[], groups: readonly Group[] =
       const unread = task.unread ?? (mainThread && group.unread);
       if ((unread && !readThreads?.has(task.threadId)) || task.archivedAt) continue;
       if (roomThreadWorking(group, task.threadId)) continue;
-      if (!everStarted({ ...task, lastReadMessageId: task.lastReadMessageId ?? (mainThread ? group.lastReadMessageId : undefined) })) continue;
+      // A bot opens a room's thread together with its first line, at times within one millisecond, so anything said in it counts
+      // too. A bot's own chat, above, keeps the plain rule: its greeting always carries the time the chat was made.
+      const started = task.lastThreadOrderAt !== undefined
+        || everStarted({ ...task, lastReadMessageId: task.lastReadMessageId ?? (mainThread ? group.lastReadMessageId : undefined) });
+      if (!started) continue;
       const speaker = roomThreadSpeakerId(group, task.threadId);
       const waiting = Boolean(speaker) && bots.find((bot) => bot.id === speaker)?.activity === "waiting-on-you";
       if (waiting || task.activity === "waiting-on-you") continue;

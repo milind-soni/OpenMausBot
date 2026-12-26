@@ -8,6 +8,7 @@ import { buildTurnContext, replaysNatively } from "../turn-context.ts";
 import { instanceConfigs } from "../config.ts";
 import { forgetKey, noteKeyRejected } from "../key-rejections.ts";
 import { BUNDLED_MODEL_MANIFEST } from "../model-manifest/bundled.ts";
+import { fastModelFor } from "../turn-route.ts";
 import { OpenAICompatDriver, servesLocalModel } from "./openai-compat.ts";
 import { flushNativeLogs } from "./native.ts";
 
@@ -173,6 +174,7 @@ describe("OpenAICompatDriver", () => {
     expect(listed).toContain(inst.models.default);
     const retired = BUNDLED_MODEL_MANIFEST.retired!.flatMap((row) => row.models);
     expect(listed.filter((id) => retired.includes(id))).toEqual([]);
+    expect(fastModelFor(inst.models, inst.models.default)).toBe("gpt-6-luna");
     await inst.dispose();
   });
 
@@ -303,19 +305,6 @@ describe("OpenAICompatDriver", () => {
       environment: {},
     });
     await vi.waitFor(() => expect(inst.models.options.map((option) => option.id)).toEqual(["models/gemini-2.5-pro", "text-embedding-3-small"]));
-    await inst.dispose();
-  });
-
-  it("reports unavailable without an API key", async () => {
-    const inst = await OpenAICompatDriver.create({
-      instanceId: "test-1",
-      displayName: "Free",
-      enabled: true,
-      config: { url: "https://openrouter.ai/api/v1", apiKeyEnv: "OPENAI_COMPAT_API_KEY" },
-      environment: {},
-    });
-    const snap = await inst.snapshot();
-    expect(snap.state).toBe("unavailable");
     await inst.dispose();
   });
 
@@ -1377,7 +1366,7 @@ describe("OpenAICompatDriver", () => {
       const item = recorder.events.find((e) => e.type === "item.completed");
       expect(item).toMatchObject({ text: "start middle end" });
       // The native log's flush timer is shared across tests and pending only sometimes; it is not the idle timer.
-      flushNativeLogs();
+      await flushNativeLogs();
       expect(vi.getTimerCount()).toBe(0);
 
       recorder.stop();

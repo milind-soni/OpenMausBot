@@ -159,10 +159,13 @@ export function createConversationSharing(deps: ConversationShareDeps): { routes
   };
 
   /** Someone left the team: a conversation shared between them and one other person becomes the other's own, and the
-   * lines they saved to team memory stay without them. */
+   * lines they saved to team memory stay without them. Security invariant: a share ends only once its conversation is
+   * saved as the other person's. Without a share, one still under the person who left is deleted as their private chat. */
   function personLeft(person: string): void {
-    for (const { threadId, to } of deps.shares.personLeft(person)) {
-      deps.handTo(threadId, to);
+    const ending = deps.shares.endingWith(person);
+    for (const { threadId, to } of ending) deps.handTo(threadId, to);
+    deps.shares.forget(ending.map(({ threadId }) => threadId));
+    for (const { threadId } of ending) {
       const botId = deps.botOf(threadId);
       if (botId) deps.audienceChanged(botId, threadId);
     }

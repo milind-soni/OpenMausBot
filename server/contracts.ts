@@ -582,6 +582,8 @@ export interface ModelCatalog {
     needsCliUpdate?: string;
     /** A newer model of the same line exists: the picker leaves it out of its suggested models. */
     older?: true;
+    /** The vendor's small model where its name doesn't say so, and the level short replies run at on it. */
+    quick?: { variant: string };
     imageInput?: false;
     local?: LocalModelFacts;
   }>;
@@ -729,6 +731,8 @@ export interface ProviderInstance {
    * when this sign-in has none to report. Rejects when the read could not finish. Security: through the CLI only, never
    * by reading its stored login. */
   readonly readPlanUsage?: () => Promise<unknown>;
+  /** Whether the plan lists this model at no charge, so it keeps running once the plan's allowance is used up. */
+  readonly freeOfPlanLimit?: (model: string) => boolean;
   readonly adapter: ProviderAdapter;
   snapshot(): Promise<ProviderSnapshot>;
   /** Cheap one-shot text call (titles, summaries); the signal is a best-effort cap. */

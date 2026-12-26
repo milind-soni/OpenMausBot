@@ -1060,6 +1060,8 @@ describe("notification routing", () => {
       groups,
       forkPanel: null,
     })).toBeNull();
+    const covered = { activeView: "chat" as const, selectedId: "room-1", bots, groups, skillsFinder: {}, forkPanel: { kind: "group", ownerId: "room-1", threadId: "fork-thread" } as AppState["forkPanel"] };
+    expect([visibleNotificationThread(covered), visibleNotificationThread(covered, "fork-thread")], "both are behind the Skills window").toEqual([null, null]);
   });
 });
 
@@ -2362,6 +2364,18 @@ describe("thread ordering stamps", () => {
     const expected = laterReply ? state.bots[0].messages.at(-1)!.at : 25;
     state = reducer(state, { type: "optimisticMessageRemoved", threadId: "first", sendId: "send" });
     expect(state.bots[0].tasks?.[0]?.lastThreadOrderAt).toBe(expected);
+  });
+
+  it.each(["bot", "group"] as const)("leaves an empty %s thread as it was when its first send fails", owner => {
+    const task = { threadId: "first", createdAt: 1, updatedAt: 1 };
+    const bot = { id: "b", threadId: "first", messages: [], tasks: [task] } as never as Bot;
+    const group = { id: "g", threadId: "first", createdAt: 1, messages: [], tasks: [task] } as never as Group;
+    let state = { ...initialState, bots: owner === "bot" ? [bot] : [], groups: owner === "group" ? [group] : [] };
+    state = reducer(state, owner === "bot"
+      ? { type: "send", botId: "b", text: "Pending", sendId: "send" }
+      : { type: "sendGroup", groupId: "g", text: "Pending", sendId: "send" });
+    state = reducer(state, { type: "optimisticMessageRemoved", threadId: "first", sendId: "send" });
+    expect((owner === "bot" ? state.bots[0] : state.groups[0]).tasks?.[0]).toEqual(task);
   });
 
   it("restores a channel stamp when rollback history is incomplete", () => {

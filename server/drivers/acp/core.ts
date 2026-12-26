@@ -120,7 +120,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
     instanceId: string, fresh?: boolean, allowEnv?: readonly string[],
   ): ModelCatalog | Promise<ModelCatalog>; resolveModelVariants?: AcpModelVariantResolver<AcpConfig>;
   /** Some managed agents are not probed at app startup; their Refresh is the only lookup. */
-  resolveModelsOnCreate?: boolean;
+  resolveModelsOnCreate?: boolean; /** Models the provider withdrew: a list an older build saved with one as its default gives way to `models`. */ withdrawnModels?: readonly string[];
   /** Lifetime of the account whose last-good models may stand in for a failed read. */
   modelCatalogContext?(environment: Record<string, string | undefined>): CatalogContext;
   modelConfigMtimeMs?(environment: Record<string, string | undefined>): number | undefined;
@@ -147,9 +147,9 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   /** Select the model through a session config option instead of argv (opencode's ACP subcommand
    *  takes no -m). The agent must confirm it before the prompt. */
   selectModel?: AcpModelSelection;
-  /** With `selectModel`: the model a turn runs when it asked for none or for one this session does
-   * not offer; null keeps the strict behaviour. */
-  fallbackModel?(sessionConfig: unknown, catalogDefault: string): string | null;
+  /** With `selectModel`: the model a turn runs when it asked for none or for one (`wanted`) this session
+   * does not offer; null keeps the strict behaviour. */
+  fallbackModel?(sessionConfig: unknown, catalogDefault: string, wanted?: string): string | null;
   /** Env var the runtime reads its new-session default model from, set at spawn so session/new runs
    * it. The runtime takes any id unchecked, so it is set only for a model this account offered. Not
    * part of the spawn contract. */
@@ -245,7 +245,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   classifyError?(error: unknown): ProviderErrorCode | undefined;
   /** A session/prompt error saying the agent never reached its model; startup recovery then holds the ACK for it. */
   promptUnreachedModel?(error: unknown): boolean;
-  /** How far a usage limit the engine reports reaches: its whole account, or one allowance its models share (OpenCode's free models, its Go subscription, one provider's key), with the models that allowance holds. */ limitFacts?(text: string, model?: string): { limit: "engine" | "model"; limitModels?: string[] };
+  /** How far a usage limit the engine reports reaches: its whole account, or one allowance its models share (OpenCode's free models, its Go subscription, one provider's key), with the models that allowance holds. */ limitFacts?(text: string, model?: string): { limit: "engine" | "model"; limitModels?: string[] }; /** ProviderInstance.freeOfPlanLimit. */ freeOfPlanLimit?(model: string): boolean;
   /** Plain words for an account failure (bad key, no credit, a used-up
    * quota, no subscription) in place of the provider's raw RPC text. */
   describeAccountError?(code: AccountErrorCode, model?: string): string | undefined;
@@ -344,7 +344,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         instanceId,
         prepare: modelContext && (() => { const env = childEnv(); return { env, context: modelContext(env) }; }),
         fixed: support.models,
-        startFromSaved: Boolean(support.resolveModels) && support.resolveModelsOnCreate === false,
+        startFromSaved: Boolean(support.resolveModels) && support.resolveModelsOnCreate === false, withdrawn: support.withdrawnModels,
         resolve: support.resolveModels && ((fresh, env = childEnv()) => support.resolveModels!(env, config, instanceId, fresh, spawnAllowEnv(input.environment, env, support.credentialEnv))),
         explain: (error) => acpDiscoveryProblem(error, support.classifyError) });
       const refreshModels = (fresh?: boolean) => catalog.refresh(fresh); const targetedVariants = createTargetedModelVariantDiscovery({ resolve: support.resolveModelVariants, environment: () => childEnv(), config, instanceId, catalog, agentDefault: support.selectModel?.agentDefault });
@@ -918,13 +918,13 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         const launchEnv = support.sessionModelEnv && launchModel
           ? { ...spawnEnv, [support.sessionModelEnv]: launchModel }
           : spawnEnv;
-        let launchedThisTurn = false;
+        let launchedThisTurn = false, ownProcess = false; // ownProcess: this turn started the process, not only a session in one that already ran
         // The folder and the tool selection ride session/new, so threads differing only there can share a process (in the bot box, only one bot's); never two audiences of a Team Cloud, whose engine homes differ.
         const hostKey = support.shareProcess && inheritedScopeFingerprint === null ? JSON.stringify([...processContract, launchModel ?? null, engineHomes.scope(), sharedBoxScope(cwd)]) : null;
         const launchSession = (extra: string[] = []) => {
           const opened = openSession(threadId, launch, [...(launch.args ?? []), ...extra, ...spawnArgs], launchEnv, cwd, contractKey, hostKey);
           opened.launchModel = launchModel; opened.effort = cliTurn.effort;
-          launchedThisTurn = true; if (opened.host.opened === 1) clock.spawned(Date.now());
+          launchedThisTurn = true; ownProcess = opened.host.opened === 1; if (ownProcess) clock.spawned(Date.now());
           return opened;
         };
         const sessionKey = JSON.stringify([mcpServers, turn.toolScope ?? null, inheritedScopeFingerprint]);
@@ -1200,7 +1200,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 // Committed before the setter runs: a failed switch still reports the session and respawns a stale process.
                 const pick = pickSessionModel(support, {
                   configId: support.selectModel.configId, session, requested: turn, turn: cliTurn, variant, reportedModel,
-                  catalog: catalog.models, launchedThisTurn,
+                  catalog: catalog.models, ownProcess,
                 });
                 if (pick.accountModels) catalog.accountModels = pick.accountModels;
                 staleProcess = pick.staleProcess; modelsMissing = !offeredModels(session.sessionConfigResult, support.selectModel.configId).length;
@@ -1329,8 +1329,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               let loopStop = toolCallLoopStopped(e);
               if (loopStop && !state.stopped && session.sessionId && session.child.exitCode === null && !session.closing) { const steerFailure = await toolCallLoopSteerFailure(current.steering, () => asks.size > 0); if (state.settled || session.current !== current) return; if (steerFailure !== undefined && !state.stopped) { e = steerFailure; loopStop = toolCallLoopStopped(e); } else if (!state.stopped && !toolCallLoopContinued(turn) && !asks.size) { flushAssistantText(); return void retryTurn(toolCallLoopFollowUp(turn, session.sessionId)); } }
               const untouched = retryOf === undefined && !state.producedItem && !state.text && !current.runningTools.size && !asks.size && !state.stopped && !session.closing;
-              if (untouched && (standIn || modelsMissing) && !state.promptSent && modelRefused(e)) { // a stale saved list: read it, then once more; a cold process that listed no models: respawn once
-                return void retryTurn({ ...turn, startupRecovery: undefined }, standIn ? startup.done() : undefined, standIn ? "stale-models" : "models-missing");
+              if (untouched && (standIn || modelsMissing || staleProcess) && !state.promptSent && modelRefused(e)) { // a stale saved list: read it, then once more; a process older than the list, or a cold one that listed no models: respawn once
+                return void retryTurn({ ...turn, startupRecovery: undefined }, standIn ? startup.done() : undefined, modelsMissing && !standIn ? "models-missing" : "stale-models");
               }
               if (untouched && retryUnderToolLimit(e, { key: toolLimitKey, model: resolvedModel, engine: DRIVER_KIND,
                 retry: () => retryTurn({ ...turn, startupRecovery: undefined, sessionReset: undefined, resumeCursor: session.sessionId ?? turn.resumeCursor }),
@@ -1462,7 +1462,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         get modelsUnreadable() { return catalog.unreadable; },
         refreshModels: support.resolveModels ? () => refreshModels(true) : undefined, ...(targetedVariants.discover ? { discoverModelVariants: targetedVariants.discover } : {}),
         ...(startupModelRefresh ? { startupModelRefresh } : {}),
-        ...(support.deviceSignIn && deviceSignIn ? deviceAuthInstanceSurface(deviceSignIn, support.deviceSignIn) : {}), ...(support.browserSignIn && browserSignIn ? acpBrowserAuthInstanceSurface(browserSignIn, support.browserSignIn) : {}), ...(support.readPlanUsage ? { readPlanUsage: () => { const env = childEnv(); return support.readPlanUsage!(env, config, instanceId, spawnAllowEnv(input.environment, env, support.credentialEnv)); } } : {}),
+        ...(support.deviceSignIn && deviceSignIn ? deviceAuthInstanceSurface(deviceSignIn, support.deviceSignIn) : {}), ...(support.browserSignIn && browserSignIn ? acpBrowserAuthInstanceSurface(browserSignIn, support.browserSignIn) : {}), ...(support.readPlanUsage ? { readPlanUsage: () => { const env = childEnv(); return support.readPlanUsage!(env, config, instanceId, spawnAllowEnv(input.environment, env, support.credentialEnv)); } } : {}), ...(support.freeOfPlanLimit ? { freeOfPlanLimit: support.freeOfPlanLimit } : {}),
         snapshot,
         adapter: {
           provider: DRIVER_KIND,

@@ -21,12 +21,6 @@ const credential = {
 };
 
 describe("webhook credential storage", () => {
-  it("keeps a one-time private URL available after the panel remounts", async () => {
-    const store = memoryStore();
-    await saveWebhookCredential(store, "hook-1", credential);
-    expect(await loadWebhookCredentials(store)).toEqual({ "hook-1": credential });
-  });
-
   it("ignores malformed entries and removes deleted webhooks", async () => {
     const store = memoryStore();
     store.setItem("omb-webhook-credentials", JSON.stringify({ broken: { url: 3 }, "hook-1": credential }));

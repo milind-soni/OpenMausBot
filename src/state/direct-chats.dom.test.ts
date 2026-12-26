@@ -93,4 +93,10 @@ it("says a colleague's new words, whatever is on screen but their own chat", asy
   focused.mockReturnValue(false);
   await read(from("bob@acme.test", 7));
   expect(titles(), "the same chat behind another window").toEqual(["Bob Chen"]);
+  focused.mockReturnValue(true);
+  for (const [at, cover] of [{ pluginsOpen: true }, { skillsFinder: {} }].entries()) {
+    state = { activeView: "direct", directPeer: "bob@acme.test", ...cover };
+    await read(from("bob@acme.test", 8 + at));
+    expect(titles(), JSON.stringify(cover)).toEqual(["Bob Chen"]);
+  }
 });

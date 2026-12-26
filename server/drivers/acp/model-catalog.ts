@@ -1,5 +1,6 @@
 import type { ModelCatalog, ModelListProblem, ModelVariantOption } from "../../contracts.ts";
 import { carryModelReadMarks, modelReadFailed, readStartupModelCacheEntry, unconfirmedModelCatalog, writeStartupModelCache } from "../../startup-model-catalog.ts";
+import { buildStamp } from "../../environment.ts";
 import { discoveryCutShort } from "./custom-model-catalog.ts";
 
 export type CatalogContext = { readonly superseded: boolean; readonly cache: object };
@@ -35,6 +36,9 @@ export function acpModelCatalog(input: {
   prepare?: () => PreparedRead;
   fixed: ModelCatalog;
   startFromSaved: boolean;
+  /** Models the provider withdrew. A list an older build saved with one as its default gives way to `fixed`; any other
+   * saved list is the account's own and stays. */
+  withdrawn?: readonly string[];
   resolve?: (fresh: boolean, env?: PreparedRead["env"]) => ModelCatalog | Promise<ModelCatalog>;
   /** Names why a read failed; without it a failure is "failed". */
   explain?: (error: unknown) => ModelListProblem;
@@ -43,11 +47,12 @@ export function acpModelCatalog(input: {
   let context = input.prepare?.().context;
   const startupCache = context?.cache;
   const saved = resolve ? readStartupModelCacheEntry(instanceId) : null;
-  let models = input.startFromSaved ? saved?.catalog ?? input.fixed : input.fixed;
+  const savedStandsIn = saved && (saved.build === buildStamp() || !input.withdrawn?.includes(saved.catalog.default)) ? saved : null;
+  let models = input.startFromSaved ? savedStandsIn?.catalog ?? input.fixed : input.fixed;
   // A previous run's checkedAt only lets the file stand in. This process confirms the ids when its own read returns them.
   let readFromEngine = false;
   let confirmedAt: number | null = null;
-  let accountModels: ReadonlySet<string> | null = saved?.checkedAt ? idsOf(saved.catalog) : null;
+  let accountModels: ReadonlySet<string> | null = savedStandsIn?.checkedAt ? idsOf(savedStandsIn.catalog) : null;
   let current: { fresh: boolean; beganAt: number; cache?: object; done: Promise<void> } | null = null;
   let lastBeganAt: number | undefined;
   let problem: ModelListProblem | undefined;

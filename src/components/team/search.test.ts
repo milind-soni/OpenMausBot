@@ -75,10 +75,12 @@ describe("a found line", () => {
       bot("mine", "MausBot", { mainThreadId: "home", tasks: [own("home", "Main")] as Bot["tasks"] }),
     ];
     const groups = [group("g", "Launch week", { tasks: [{ threadId: "badges", title: "Print the badges", createdAt: 1 }] as Group["tasks"] })];
-    const from = (owner: string, threadId: string, snippet = "I drafted it") =>
-      conversationOf({ ...(owner === "g" ? { groupId: owner } : { botId: owner }), threadId, snippet } as Parameters<typeof conversationOf>[0], bots, groups);
+    const from = (owner: string, threadId: string, snippet = "I drafted it", task?: string) =>
+      conversationOf({ ...(owner === "g" ? { groupId: owner } : { botId: owner }), threadId, snippet, task } as Parameters<typeof conversationOf>[0], bots, groups);
     expect([from("t", "main"), from("t", "plan"), from("t", "asked"), from("g", "badges")]).toEqual(["Shared chat", "Rollback plan", "Which alerts can we delete, and which…", "Print the badges"]);
     expect([from("t", "blank"), from("mine", "home"), from("t", "gone")]).toEqual([undefined, undefined, undefined]);
+    // A finished automation run is not in the bot's list: the server's name for it stands.
+    expect([from("t", "run", "I drafted it", "Weekly numbers"), from("t", "run", "I drafted it", "New thread"), from("t", "plan", "I drafted it", "Old name")]).toEqual(["Weekly numbers", undefined, "Rollback plan"]);
     expect([from("t", "asked", "Which alerts can we delete, and which not?"), from("g", "badges", "Print the badges Forty of them.")]).toEqual([undefined, undefined]);
   });
 

@@ -54,11 +54,11 @@ type Heard = ReadonlyMap<string, number>;
 
 /** Has the system say what colleagues wrote since `heard`, except in the chat the person is looking at. */
 function sayNews(news: readonly DirectChat[], heard: Heard, { state, dispatch }: StoreRef): void {
-  const { activeView, pluginsOpen, directPeer } = state();
+  const { activeView, pluginsOpen, skillsFinder, directPeer } = state(), covered = pluginsOpen || Boolean(skillsFinder);
   for (const { email, at, unread, last } of news) {
     if (!unread || !last || last.mine || at <= (heard.get(email) ?? 0)) continue;
     const from = currentTeamPeople()?.people.find((person) => person.email === email) ?? { email, name: nameFromEmail(email) };
-    showDirectNotification(from, last.text, activeView === "direct" && !pluginsOpen && directPeer === email, () => dispatch({ type: "showDirect", peer: email }));
+    showDirectNotification(from, last.text, activeView === "direct" && !covered && directPeer === email, () => dispatch({ type: "showDirect", peer: email }));
   }
 }
 

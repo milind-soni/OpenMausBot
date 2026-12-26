@@ -11,6 +11,7 @@ import { claudeLimitMessage } from "./claude-limits.ts";
 import { flushNativeLog } from "./native.ts";
 import { formatQuestionAnswers } from "../../shared/ask-question.ts";
 import { CONTROL_PLANE_FIXTURE, askAnswers, dumpedPid, fakeAsks, useClaudeTurns } from "../testing/claude-driver-turns.ts";
+import { jsonLines } from "../testing/json-lines.ts";
 describe("ClaudeDriver turns (fake CLI)", () => {
   const fx = useClaudeTurns();
 
@@ -840,8 +841,8 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const opened = await fx.recorder.until((e) => e.type === "request.opened");
     expect(opened).toMatchObject({ requestId: "elicitation:elicit-1", requestType: "permission", tool: "mcp__github", summary: "github: Allow access to your repos?", requiresExplicitApproval: true });
     await expect(fx.instance.adapter.respondToRequest("t-elicit", "elicitation:elicit-1", { behavior: "allow" })).resolves.toBe("allowed-once");
-    await vi.waitFor(() => expect(existsSync(log)).toBe(true));
-    expect(JSON.parse(readFileSync(log, "utf8"))).toEqual({ type: "control_response", response: { subtype: "success", request_id: "elicit-1", response: { action: "accept", content: {} } } });
+    await vi.waitFor(() => expect(jsonLines(log)).toHaveLength(1));
+    expect(jsonLines(log)[0]).toEqual({ type: "control_response", response: { subtype: "success", request_id: "elicit-1", response: { action: "accept", content: {} } } });
     await fx.recorder.until((e) => e.type === "request.resolved" && e.requestId === "elicitation:elicit-1");
     await expect(fx.instance.adapter.respondToRequest("t-elicit", "elicitation:elicit-1", { behavior: "allow" })).resolves.toBe("unavailable");
     await fx.instance.adapter.interruptTurn("t-elicit");
@@ -871,7 +872,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await expect(abandoned).resolves.toBeNull();
     // The CLI answers the abandoned read first, then these two.
     for (let read = 0; read < 2; read++) await expect(fx.instance.adapter.contextBreakdown!(threadId)).resolves.toMatchObject({ tokens: 4100, window: 200000 });
-    flushNativeLog(threadId);
+    await flushNativeLog(threadId);
     const nativeLog = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8");
     expect(nativeLog).toContain('"type":"result"');
     expect(nativeLog).not.toMatch(/control_re(quest|sponse)|context-usage|get_context_usage/);
@@ -918,6 +919,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       },
     });
 
+    await flushNativeLog("t-native-images");
     const nativeLog = readFileSync(join(NATIVE_DIR, "t-native-images.ndjson"), "utf8");
     expect(nativeLog).not.toContain(png.toString("base64"));
     expect(nativeLog).not.toContain(jpeg.toString("base64"));

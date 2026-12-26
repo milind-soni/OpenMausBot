@@ -538,6 +538,20 @@ profile. Nothing of it is handed to an admin. Each conversation keeps its starte
 record that still names it (a usage trace, an activity row) stays theirs and no admin reads it there. An export of their
 own chats before they go is not built.
 
+A conversation shared between them and one other person is handed to the other first, and the request can be sent again
+after any failure: a share ends only once its conversation is saved as the other person's. When
+`conversation-shares.json` can't be read, every such request answers 500 and deletes no conversation, bot or file of
+theirs. Their sessions and the Bot API keys they made have ended by then, they are off every bot's sharing and
+ownership, what they wrote for a shared place is handed over (below), and the routines in their private chats are
+paused. So are those in a chat they shared with one teammate, and they have to be turned on again afterwards. The file
+is kept, as `conversation-shares.json.unreadable` once something new is shared, and one that breaks after it as
+`conversation-shares.json.unreadable-<id>`. Stop the server, repair or restore each of these files under the name it
+then has, and start it again: what was shared since is kept, and the next request finishes once none is left.
+
+When the disk can't be written either, those two are not final until a further request saves them: a key is refused at
+once but works again after a restart, and a routine stays on (the log names it). Once the disk can be written again,
+check that a request has answered `ok`: only then have the keys ended for good.
+
 What they did for the team stays, without them. A routine they wrote for a shared place (a bot, a group chat) keeps
 running as nobody's (`routinesHandedOver`): its asks go to the Admins, and it changes no bot's setup, until somebody who
 may edit it saves it as theirs. It never becomes another person's by itself, as its words would then run with what that
@@ -1084,7 +1098,8 @@ allow, folders), where it runs, its department, whom it answers to or directs, c
   theirs to view; its instructions still need Can chat on every bot in it. A message another app relays for a person
   (the guarded route's `onBehalfOf`) needs that person to be able to chat; one that names nobody needs everyone to be
   able to. The live stream sends each person their own `yourAccess` with every bot frame, withdraws a bot that stops
-  being shown (`bot.deleted`, and their stream ends to start fresh) and sends one that becomes shown whole.
+  being shown (`bot.deleted`, and their stream ends to start fresh) and sends one that becomes shown whole. The streams
+  of members a sharing change alters nothing for stay open.
 - **Asking a bot changes no more than doing it yourself** (`server/profile-edit-right.ts`). A bot's own tools that
   change a bot's setup (instructions, model, skills, webhooks and app events, its main thread, folders, a Chief's team
   setup and rooms, taking a page down) need the same level of everyone whose words the turn works on

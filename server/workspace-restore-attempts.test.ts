@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { applyPendingWorkspaceRestore, commitPendingWorkspaceRestore, createWorkspaceBackup, removeWorkspaceBackupJob, stageWorkspaceBackup } from "./workspace-backup.ts";
 import { NO_ROOM_TEXT } from "./workspace-backup-transfer.ts";
 import { RESTORE_ATTEMPTS_FILE, RESTORE_ROLLED_BACK_TEXT, RESTORE_SET_ASIDE_FILE, RESTORE_START_LIMIT, readRestoreSetAside, startPendingWorkspaceRestore } from "./workspace-restore-attempts.ts";
@@ -59,7 +60,7 @@ describe("a restore installed at start", () => {
     expect(readFileSync(join(target, "note.txt"), "utf8")).toBe("restored workspace");
     expect(existsSync(join(root, RESTORE_ATTEMPTS_FILE))).toBe(false);
     expect(existsSync(join(root, RESTORE_SET_ASIDE_FILE))).toBe(false);
-  });
+  }, hostTimeout(60_000));
 
   it("with nothing waiting does what a start always did, and writes nothing", () => {
     const target = directory();

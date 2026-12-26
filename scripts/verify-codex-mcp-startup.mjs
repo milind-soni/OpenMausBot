@@ -94,7 +94,7 @@ requires_openai_auth=false
     const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId, 60000);
     assert.equal(done.ok, true, JSON.stringify(recorder.events.filter((event) => event.turnId === turnId)));
     cursor = recorder.events.find((event) => event.turnId === turnId && event.type === "session.started").sessionId;
-    flushNativeLogs();
+    await flushNativeLogs();
     const log = readFileSync(join(root, "omb", "native", `${threadId}.ndjson`), "utf8").trim().split("\n").map(JSON.parse);
     const threadRow = log.findLast((row) => row.dir === "out" && ["thread/start", "thread/resume"].includes(row.msg.method));
     const launch = log.slice(log.indexOf(threadRow));

@@ -944,7 +944,7 @@ function ChatMarkdownComponent({ text, sourceStart, message, mentionPeers = NO_M
   const draw = ({ text: partText, source, finished, pieces, repair }: MarkdownPart): ReactNode => {
     if (finished) {
       return <StreamSourceContext value={null}>{parse(source, partText, false, () => {
-        const split = splitStreamPieces(partText);
+        const split = partText.includes(MARKDOWN_IMAGE) ? null : splitStreamPieces(partText);
         const joined = split && drawStreamPieces(split, false, piece, itemScope);
         return joined ? <>{joined}</> : null;
       })}</StreamSourceContext>;

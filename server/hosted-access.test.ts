@@ -1,6 +1,6 @@
 // The HTTPS backchannel is injected, never redirected to a real portal.
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -17,11 +17,15 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let PORT: number;
 const HOST = "acme.example.test";
 const EMAIL = "member@example.test";
+/** The server asks the portal about its open sessions again every ten seconds; the fixture layer takes these nine off. */
+const SKIPPED_MS = 9_000;
 const INSTANCES = { fixture: { driver: "hosted-access-test-shadow" }, claude: {
   driver: "claudeAgent", config: { cli: join(ROOT, "server/testing/fake-claude-cli.ts") },
 } };
 let home: string;
 let stateFile: string;
+/** While this file is there, the clock of a server whose license expires is a minute ahead. */
+let minuteLater: string;
 let child: ChildProcess;
 let log = "";
 let pairedToken: string;
@@ -90,13 +94,14 @@ async function restart(env: NodeJS.ProcessEnv = {}) {
   child.stdout?.on("data", (chunk) => log += chunk); child.stderr?.on("data", (chunk) => log += chunk);
   await expect.poll(async () => {
     try { return (await call("/api/health", { local: true })).status; } catch { return 0; }
-  }, { timeout: 20_000 }).toBe(200);
+  }, { timeout: hostTimeout(20_000) }).toBe(200);
 }
 
 beforeAll(async () => {
   PORT = await freePortBlock([0, 1]);
   home = mkdtempSync(join(tmpdir(), "omb-hosted-server-"));
   stateFile = join(home, "portal-fixture.json"); state();
+  minuteLater = join(home, "minute-later");
   const data = join(home, ".openmausbot");
   const layer = join(home, "enterprise");
   mkdirSync(join(layer, "server"), { recursive: true });
@@ -106,11 +111,18 @@ beforeAll(async () => {
   pairedToken = sessions.issue({ label: "Pre-existing QR device", scopes: ["admin", "client"] }).token;
   writeFileSync(join(data, "config.json"), JSON.stringify({ signIn: { admins: [EMAIL] }, instances: INSTANCES }));
   writeFileSync(join(layer, "server", "index.ts"), `
-    import { readFileSync } from 'node:fs';
+    import { existsSync, readFileSync } from 'node:fs';
     import { createWorkspaceAccess as create } from ${JSON.stringify(pathToFileURL(join(ROOT, "enterprise/server/workspace-access.ts")).href)};
+    const { setInterval } = globalThis, { now } = Date;
+    globalThis.setInterval = (run, ms, ...args) => {
+      if (!String(run).includes('revalidate')) return setInterval(run, ms, ...args);
+      console.log('asks the portal again ${SKIPPED_MS} ms early');
+      return setInterval(run, ms - ${SKIPPED_MS}, ...args);
+    };
     export function register() {
       const { license } = JSON.parse(readFileSync(${JSON.stringify(stateFile)}, 'utf8'));
       if (license.invalid) throw new Error('invalid fixture license');
+      if (license.expiresInMs !== undefined) Date.now = () => now() + (existsSync(${JSON.stringify(minuteLater)}) ? 60_000 : 0);
       return { customer: 'Fixture', features: license.features ?? ['admin'], expiresAt: license.expiresInMs === undefined ? null : new Date(Date.now() + license.expiresInMs).toISOString() };
     }
     export function createWorkspaceAccess(options) {
@@ -207,6 +219,7 @@ describe("hosted bridge in the full server", () => {
     }
   });
   it("closes an existing quiet event stream within fifteen seconds of remote revocation", async () => {
+    expect(log).toContain(`asks the portal again ${SKIPPED_MS} ms early`);
     state();
     const cookie = await login();
     const response = await new Promise<IncomingMessage>((resolve, reject) => {
@@ -222,9 +235,9 @@ describe("hosted bridge in the full server", () => {
     const ended = new Promise<void>((resolve) => response.on("end", resolve));
     state(null);
     await Promise.all([ended, socketEnded]);
-    expect(Date.now() - revokedAt).toBeLessThan(15_000);
+    expect(Date.now() - revokedAt + SKIPPED_MS).toBeLessThan(15_000);
     expect((await call("/api/auth/session", { cookie })).status).toBe(401);
-  }, 17_000);
+  }, hostTimeout(17_000));
   it("grants only new local Full tasks under the explicit hosted policy and preserves defaults and existing tasks", async () => {
     state();
     await restart({ OMB_ADMIN_MEMBERSHIP: "portal" });
@@ -261,7 +274,7 @@ describe("hosted bridge in the full server", () => {
       existingTasks = created.body.bot.tasks;
       policyEvidence.push({ newTask: created.body.task, botDefaults: { approvalMode: created.body.bot.approvalMode, autoApprove: created.body.bot.autoApprove, alwaysAllow: created.body.bot.alwaysAllow } });
     }
-  }, 30_000);
+  }, hostTimeout(30_000));
   it("fails closed if a configured deployment loses its enterprise hook, with local owner access retained", async () => {
     await restart({ OMB_ENTERPRISE_DIR: join(home, "absent-layer"), OMB_ADMIN_MEMBERSHIP: "portal", OMB_SHARED_WORKSPACE_FULL_ACCESS: "1" });
     await policyHealth(false);
@@ -273,7 +286,7 @@ describe("hosted bridge in the full server", () => {
     expect((await call("/api/auth/session", { token: pairedToken })).status).toBe(503);
     expect((await call("/api/auth/email/verify", { method: "POST" })).status).toBe(403);
     expect((await call("/api/auth/session", { local: true })).body.kind).toBe("loopback");
-  }, 25_000);
+  }, hostTimeout(25_000));
   it("uses explicit portal membership without local allow-list synchronization and still revokes quiet streams", async () => {
     await waitForExit(child, { signal: "SIGTERM" });
     state();
@@ -282,7 +295,7 @@ describe("hosted bridge in the full server", () => {
     child.stderr?.on("data", (chunk) => log += chunk);
     await expect.poll(async () => {
       try { return (await call("/api/health", { local: true })).status; } catch { return 0; }
-    }, { timeout: 20_000 }).toBe(200);
+    }, { timeout: hostTimeout(20_000) }).toBe(200);
     const readiness = await call("/api/health/hosted");
     expect(readiness.status).toBe(200);
     expect(readiness.body).toEqual({ ok: true, service: "openmausbot", membershipAuthority: "portal", workspace: "acme", ...HOSTED_CONTRACT_METADATA });
@@ -304,9 +317,9 @@ describe("hosted bridge in the full server", () => {
     expect(response.statusCode).toBe(200); response.resume();
     const ended = new Promise<void>(resolve => response.on("end", resolve));
     const revokedAt = Date.now(); state(null); await ended;
-    expect(Date.now() - revokedAt).toBeLessThan(15_000);
+    expect(Date.now() - revokedAt + SKIPPED_MS).toBeLessThan(15_000);
     expect((await call("/api/auth/session", { cookie: memberCookie })).status).toBe(401);
-  }, 30_000);
+  }, hostTimeout(30_000));
   it.each([
     ["standalone", { OMB_ADMIN_URL: undefined, OMB_ADMIN_WORKSPACE: undefined, OMB_ADMIN_MEMBERSHIP: undefined }],
     ["incomplete hosted configuration", { OMB_ADMIN_URL: undefined, OMB_ADMIN_MEMBERSHIP: "portal" }],
@@ -321,7 +334,7 @@ describe("hosted bridge in the full server", () => {
     expect(readiness.contractVersion).toBeUndefined();
     expect(readiness.body).toEqual({ error: "Hosted workspace readiness is unavailable." });
     expect((await call("/api/health")).status).toBe(200);
-  }, 25_000);
+  }, hostTimeout(25_000));
   it.each([
     ["invalid license", { invalid: true }, {}],
     ["missing admin entitlement", { features: [] }, {}],
@@ -333,25 +346,27 @@ describe("hosted bridge in the full server", () => {
     expect((await call("/api/health")).status).toBe(200);
     await policyHealth(false);
     await refuseFullTask();
-  }, 25_000);
+  }, hostTimeout(25_000));
   it("withdraws hosted readiness the moment the running server's license grace period ends", async () => {
-    // Expired 14 days ago less eight seconds: inside the 14-day grace, which ends mid-test.
-    state("admin", false, { expiresInMs: 8_000 - 14 * 24 * 60 * 60_000 });
+    // Expired 14 days ago less a minute: inside the 14-day grace, which ends when the server's clock moves on by that minute.
+    rmSync(minuteLater, { force: true });
+    state("admin", false, { expiresInMs: 60_000 - 14 * 24 * 60 * 60_000 });
     await restart({ OMB_ADMIN_MEMBERSHIP: "portal", OMB_SHARED_WORKSPACE_FULL_ACCESS: "1" });
     expect((await call("/api/health/hosted")).status).toBe(200);
     await policyHealth(true);
+    writeFileSync(minuteLater, "");
     await expect.poll(async () => (await call("/api/health/hosted")).status, { timeout: 10_000, interval: 100 }).toBe(503);
     expect((await call("/api/health")).status).toBe(200);
     await policyHealth(false);
     await refuseFullTask();
-  }, 30_000);
+  }, hostTimeout(30_000));
   it("never activates the shared Full policy in a desktop-managed process", async () => {
     state();
     await policyBot();
     await restart({ OMB_ADMIN_MEMBERSHIP: "portal", OMB_SHARED_WORKSPACE_FULL_ACCESS: "1", OMB_DESKTOP_PARENT: "1" });
     await policyHealth(false);
     await refuseFullTask();
-  }, 25_000);
+  }, hostTimeout(25_000));
   it("offers the Slack management link for real agents to hosted admins and members, without sharing credentials", async () => {
     state();
     await restart({ OMB_ADMIN_MEMBERSHIP: "portal" });
@@ -381,7 +396,7 @@ describe("hosted bridge in the full server", () => {
     await restart({ OMB_ADMIN_MEMBERSHIP: "local" });
     expect((await call(path, { local: true })).body).toEqual({ available: false });
     policyEvidence.push({ slackManagement: management.body, memberStatus: asMember.status, localMembershipAvailable: false });
-  }, 30_000);
+  }, hostTimeout(30_000));
   it("treats a session-less local caller as a service by default: the Slack worker's calls work, admin changes need a session", async () => {
     state();
     await restart({ OMB_ADMIN_MEMBERSHIP: "portal", OMB_SHARED_WORKSPACE_FULL_ACCESS: "1", OMB_LOOPBACK_TRUST: undefined });
@@ -441,5 +456,5 @@ describe("hosted bridge in the full server", () => {
     expect(config.budgets.monthlyUsd).toBeUndefined();
     expect(config.membership).toEqual({ authority: "portal", pairingCodes: false, peopleUrl: "https://admin.example.test/people?workspace=acme" });
     policyEvidence.push({ loopbackTrust: "service", refused: refused.map(([method, path]) => `${method} ${path}`), membership: config.membership });
-  }, 30_000);
+  }, hostTimeout(30_000));
 });

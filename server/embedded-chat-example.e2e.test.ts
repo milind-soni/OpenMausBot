@@ -7,7 +7,7 @@ import { createServer, request, type Server } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { transformSync } from "esbuild";
+import { buildSync } from "esbuild";
 import { Window } from "happy-dom";
 import { afterEach, expect, it } from "vitest";
 import { launchVerificationServer } from "../scripts/control-omb.ts";
@@ -29,11 +29,8 @@ function installExample(): string {
   cleanups.push(() => removeTempDir(dir));
   cpSync(join(root, "examples", "embedded-chat"), dir, { recursive: true });
   const sdk = join(dir, "node_modules", "@mausbot", "sdk"), source = join(root, "packages", "mausbot-sdk");
-  mkdirSync(join(sdk, "dist"), { recursive: true });
   cpSync(join(source, "package.json"), join(sdk, "package.json"));
-  for (const file of readdirSync(join(source, "src")).filter((name) => /^\w+\.ts$/.test(name))) {
-    writeFileSync(join(sdk, "dist", file.replace(/ts$/, "js")), transformSync(readFileSync(join(source, "src", file), "utf8"), { loader: "ts" }).code);
-  }
+  buildSync({ entryPoints: [join(source, "src", "index.ts")], outfile: join(sdk, "dist", "index.js"), bundle: true, format: "esm", platform: "node" });
   return dir;
 }
 
@@ -56,7 +53,7 @@ function start(dir: string, keysFiles: string[], env: Record<string, string> = {
   return { child, said, address };
 }
 
-/** The AI provider: repeats what it was asked, holds its answer while `hold` is set and refuses the key while `refuse` is. */
+/** The AI provider: repeats what it was asked for 110 tokens, holds its answer while `hold` is set and refuses the key while `refuse` is. */
 async function scriptedProvider() {
   const state = { hold: false, refuse: false, asked: [] as string[] };
   const server = createServer(async (req, res) => {
@@ -69,7 +66,7 @@ async function scriptedProvider() {
     if (state.refuse) return void res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "Incorrect API key provided" } }));
     const content = `You said: ${JSON.stringify(messages.at(-1)!.content)}`;
     res.writeHead(200, { "content-type": "text/event-stream" });
-    res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+    res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason: "stop" }], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } })}\n\ndata: [DONE]\n\n`);
   });
   return { state, url: await listen(server) };
 }
@@ -101,7 +98,7 @@ async function relay(target: string) {
   return { state, url: await listen(server) };
 }
 
-it("answers each user from their own session, survives expiry, a reload, a lost answer and a failure, and shows no key", async () => {
+it("answers each user from their own session, survives expiry, a reload, a lost answer, a failure and a limit, and shows no key", async () => {
   const dir = installExample();
   const { state: provider, url: providerUrl } = await scriptedProvider();
   const fixture = await launchVerificationServer();
@@ -196,6 +193,18 @@ it("answers each user from their own session, survives expiry, a reload, a lost 
   expect(await settled(asha)).toMatchObject({ status: "answered", fresh: true });
   expect(provider.asked.at(-1)).toContain("Are you back?");
   expect(provider.asked.at(-1)).not.toContain("What is the budget?");
+
+  // At the customer's limit the question is stopped, and asked again once the limit is raised, it goes on in the same conversation.
+  const limit = async (limits: object | null) => expect((await fetch(fixture.info.url + "/api/usage/caps/customers", { method: "PUT", headers: { origin: fixture.info.url, "content-type": "application/json" }, body: JSON.stringify({ tenant: "north", limits }) })).status).toBe(200);
+  const third = randomUUID(), asked = provider.asked.length;
+  await limit({ monthlyTokens: 1 });
+  for (let tries = 0; tries < 2; tries += 1) expect((await send(asha, "Which colour?", third)).body.turns.at(-1)).toMatchObject({ id: third, status: "usage_limit", fresh: false });
+  await expect.poll(() => said.text, poll).toMatch(/could not answer \(run [\w-]+\): usage_limit/);
+  expect(provider.asked).toHaveLength(asked);
+  await limit(null);
+  await send(asha, "Which colour?", third);
+  expect(await settled(asha)).toMatchObject({ id: third, status: "answered", fresh: false });
+  expect(provider.asked.at(-1)).toContain("Are you back?");
 
   // Signing out ends the session on the bot's server too.
   const last = between.state.grants.findLast(({ subject }) => subject === "user-asha")!;
@@ -371,6 +380,34 @@ it("says that the bot is busy and asks again under the right key, whether the qu
   expect(sent.map(({ key }) => key)).toEqual([first, id, id, expect.not.stringMatching(id)]);
   // The bot got none of the others, so each goes on from the first answer.
   expect(sent.map(({ parentId }) => parentId)).toEqual([undefined, "run-1", "run-1", "run-1"]);
+}, hostTimeout(60_000));
+
+it("shows that the customer's limit is reached, and goes on from a question it stopped only where that is in the conversation", async () => {
+  const { state, as, at } = await startOwn(false);
+  const tab = await openPage(at, "north 7");
+  await expect.poll(tab.says, poll).toContain("Ask a question");
+  const north = as("north 7"), sent = () => state.calls.filter(({ call }) => call === "north /runs").map(({ parentId }) => parentId);
+  const ask = async (question: string) => {
+    const { status, body } = await north("/api/chat", { record: "41", id: `the-${question}`, question });
+    expect(status).toBe(200);
+    return body.turns.map((turn: Turn) => [turn.status, turn.fresh]);
+  };
+  const stopped = { status: "failed", failure: "usage_limit" };
+  state.run = stopped;
+  tab.ask("first");
+  await expect.poll(tab.says, poll).toContain("The assistant has reached its usage limit. Please try again later.");
+  tab.tryAgain();
+  await expect.poll(() => sent().length, poll).toBe(2);
+  await expect.poll(async () => (await north("/api/chat?record=41")).body.turns.at(-1).status, poll).toBe("usage_limit");
+  await ask("second");
+  state.run = { status: "completed", reply: "18,000" };
+  await ask("third");
+  state.run = stopped;
+  await ask("fourth");
+  await ask("fourth");
+  state.run = { status: "completed", reply: "Red" };
+  expect(await ask("fifth")).toEqual([["usage_limit", false], ["usage_limit", false], ["answered", false], ["usage_limit", false], ["answered", false]]);
+  expect(sent()).toEqual([undefined, undefined, undefined, undefined, "run-4", "run-5", "run-6"]);
 }, hostTimeout(60_000));
 
 it("takes a new question once an earlier one is answered, also when no page waits for that answer", async () => {

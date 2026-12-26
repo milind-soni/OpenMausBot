@@ -75,12 +75,12 @@ describe("ACP post-turn persistence errors", () => {
     }
   });
 
-  it("reports a failed receipt removal without undoing the completed reply", () => {
+  it("reports a failed receipt removal without undoing the completed reply", async () => {
     const threadId = trackThread();
     vi.spyOn(promptSplit, "removePromptSplitReceipt").mockImplementationOnce(() => { throw new Error("EACCES"); });
     persistPromptSplitReceipt({ driverKind: "fixture", threadId, source: "fixture", failure: undefined,
       pendingSplitReceipt: null, continuationSplitKey: "k", usage: { compacted: true, last: null, peak: null } });
-    flushNativeLog(threadId);
+    await flushNativeLog(threadId);
     expect(readFileSync(join(NATIVE_DIR, threadId + ".ndjson"), "utf8")).toContain("EACCES");
   });
 
@@ -108,7 +108,7 @@ describe("ACP post-turn persistence errors", () => {
     );
     expect(reply).toMatchObject({ text: "hello from fake acp" });
 
-    flushNativeLog(threadId);
+    await flushNativeLog(threadId);
     const records = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8")
       .trim()
       .split("\n")
@@ -196,7 +196,7 @@ describe("ACP post-turn persistence errors", () => {
     );
     expect(reply).toMatchObject({ text: "hello from fake acp" });
 
-    flushNativeLog(threadId);
+    await flushNativeLog(threadId);
     const records = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8")
       .trim()
       .split("\n")

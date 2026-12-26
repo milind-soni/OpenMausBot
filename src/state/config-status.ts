@@ -185,6 +185,8 @@ export interface ConfigStatus {
   };
   /** Live calls (OpenAI GPT-Live): configured-or-not, never the key. */
   live?: LiveSettings;
+  /** The owner has a phone bots may ring and Live calls are set up: shows a bot's May call your phone switch. */
+  phoneRing?: boolean;
   /** Keys kept inside another setting (voice, decisions, pictures, live calls), by their desktop credential name. */
   savedKeys?: Partial<Record<NestedKeyName, SavedKey>>;
   imageGen?: {
@@ -302,6 +304,9 @@ export interface BrowserEngineSummary {
   proxySaved?: boolean;
   /** Team Cloud only: whether this caller may change the shared SOCKS5 upstream. */
   proxyEditable?: boolean;
+  /** Whether Brave is chosen for bots and installed there (browserEngine.browser); absent where it is neither, or where
+   * the server's environment names the browser. */
+  brave?: { chosen: boolean; installed: boolean };
   /** Idle close timeout in minutes (0 keeps browsers open; unset means 10 min on desktop or 3 min on Cloud). */
   idleTimeoutMinutes?: number;
 }

@@ -7,7 +7,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { ENTRY_PAGES } from "./shared/entry-pages.ts";
 import { DurationSequencer } from "./scripts/testing/duration-sequencer.ts";
 import { hostE2eOnly, portableE2eFiles } from "./scripts/testing/host-e2e.ts";
-import { hostTimeout } from "./server/testing/host-timeout.ts";
+import { hostTimeout, WAIT_TIMEOUT_MS } from "./server/testing/host-timeout.ts";
 
 // The About dialog's version, inlined at build time: the preload bridge is
 // absent in dev.
@@ -85,6 +85,7 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, ...(hostE2eOnly() ? portableE2eFiles(root, include) : []),
       ...(process.env.OMB_VITEST_SKIP ?? "").split(/\s+/).filter(Boolean)],
     setupFiles: ["server/testing/setup.ts", "src/testing/all-locales.ts"],
+    globalSetup: process.env.OMB_TEST_SERVER_BUNDLE === "1" ? ["server/testing/build-server-bundle.ts"] : [],
     // One file at a time by default: the suite spawns fake provider CLIs and real
     // harness servers, which a laptop feels. CI sets its runner's count (scripts/ci-scope.mjs).
     fileParallelism: workers > 1,
@@ -100,6 +101,7 @@ export default defineConfig({
     // Doubled on Windows, whose runners are about 1.45x slower.
     testTimeout: hostTimeout(20_000),
     hookTimeout: hostTimeout(30_000),
+    expect: { poll: { timeout: WAIT_TIMEOUT_MS } },
   },
   resolve: {
     alias: {

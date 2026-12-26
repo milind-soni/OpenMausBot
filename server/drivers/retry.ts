@@ -59,7 +59,7 @@ export const USAGE_LIMIT = /\busage limit\b|\breached your (?:specified )?(?:API
  * data: {service: "session", errorName: "provider.no-route"}}`. */
 export const MODEL_NO_ROUTE = /\bunsupported package for\b|\bprovider\.no-route\b/i;
 /** The same failure in the plain words a person is shown, which stay as final as the raw ones. */
-const MODEL_NO_ROUTE_PLAIN = /\bcan't use (?:the|this bot's) model\b|\bhas shut down the model\b/i;
+export const MODEL_NO_ROUTE_PLAIN = /\bcan't use (?:the|this bot's) model\b|\bhas shut down the model\b/i;
 
 const STATUS_404 = /\b404\b/;
 const TRANSIENT_ENTITY_NOT_FOUND_PHRASE = /\brequested entity was not found\b/i;
@@ -132,7 +132,13 @@ const messageOf = (err: FailureInput): string => {
  * stays nested. */
 const HTTP_STATUS = /\(status (\d{3})\b[^)]*\)|\bHTTP (\d{3})\b|\bAPI Error:? (\d{3})\b/i;
 
-function terminalPatternText(text: string): string {
+/** A link in a provider's message is where to read more, not what failed: Groq's per-minute limit ends with
+ * "Upgrade to Dev Tier today at https://console.groq.com/settings/billing". A raw JSON body may write "/" as "\/", and a
+ * line break after the link as "\n", which would join the next word. */
+const LINK = /\bhttps?:(?:\\?\/){2}(?:[^\s"'`<>()[\]\\]|\\\/)+(?:\\[nrt])*/gi;
+
+function terminalPatternText(message: string): string {
+  const text = message.replace(LINK, "");
   const statusOffsets = new Set<number>();
   for (const match of text.matchAll(/\(status (\d{3})\b|\bHTTP (\d{3})\b|\bAPI Error:? (\d{3})\b/gi)) {
     statusOffsets.add(match.index + match[0].search(/\d{3}/));

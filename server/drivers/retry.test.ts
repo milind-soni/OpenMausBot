@@ -27,6 +27,21 @@ describe("classifyError", () => {
     expect(classifyError({ text })).toEqual({ transient: false, reason });
   });
 
+  it("does not read a link as the failure: Groq's per-minute limit links to its billing page", () => {
+    const limited = "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_fixture` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 5511, Requested 6414. Please try again in 29.4375s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing";
+    for (const text of [limited, `Groq HTTP 429: ${limited}`, `HTTP 429: {"error":{"message":"${limited}","type":"tokens","code":"rate_limit_exceeded"}}`,
+      'HTTP 429: {"detail":"Rate limit reached, see https:\\/\\/console.groq.com\\/settings\\/billing"}']) {
+      expect(classifyError({ text }), text).toEqual({ transient: true, reason: "rate_limited" });
+    }
+    for (const text of [
+      "HTTP 429: You exceeded your current quota, please check your plan and billing details. See https://example.com/docs/errors",
+      'HTTP 429: {"error":{"message":"See https://example.com/docs","status":"quota exceeded"}}',
+      'HTTP 429: {"detail":"See https://example.com/docs\\n(quota exceeded)"}',
+      'HTTP 429: {"detail":"See https://example.com/billing\\nQuota exceeded"}',
+      "HTTP 429: See https://example.com/docs(quota exceeded)",
+    ]) expect(classifyError({ text }), text).toEqual({ transient: false, reason: "quota" });
+  });
+
   it("does not retry a provider safety block even inside a 503 or rate-limit error", () => {
     for (const text of ["HTTP 503: blocked by our safety systems", "429: safety monitoring paused this task"]) {
       expect(classifyError({ text })).toEqual({ transient: false, reason: "provider_safety" });

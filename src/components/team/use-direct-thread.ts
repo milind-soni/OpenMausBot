@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { randomUuid } from "@/lib/random-uuid";
 import { api, ApiError } from "@/state/api";
 import { DIRECT_PATH, useDirectUpdates } from "@/state/direct-chats";
+import { useStoreSelector } from "@/state/store-select";
 import type { DirectPage } from "../../../shared/direct-messages";
 
 /** What a person is writing to a teammate. `unknown`: it was refused because that teammate has never been here. */
@@ -63,9 +64,11 @@ export function useDirectThread(peer: string, draft: DirectDraft | undefined, up
     } catch { setFailed(true); }
     finally { setOlder(false); }
   };
+  // Under the Skills window the conversation is not on screen: what comes in there is read once the window is closed.
+  const covered = useStoreSelector((state) => Boolean(state.skillsFinder));
   const acknowledge = () => {
     const last = page?.messages.at(-1);
-    if (!last || !pinned.current || document.hidden || last.id <= read.current || !page?.messages.some(m => !m.mine)) return;
+    if (covered || !last || !pinned.current || document.hidden || last.id <= read.current || !page?.messages.some(m => !m.mine)) return;
     read.current = last.id;
     void post({ peer, through: last.id }).catch(() => { read.current = 0; });
   };
@@ -78,6 +81,7 @@ export function useDirectThread(peer: string, draft: DirectDraft | undefined, up
     } else if (pinned.current) el.scrollTop = el.scrollHeight;
     acknowledge();
   }, [page]);
+  useEffect(() => { acknowledge(); }, [covered]);
   const scrolled = () => {
     const el = log.current;
     if (!el) return;

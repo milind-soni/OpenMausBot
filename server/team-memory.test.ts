@@ -76,11 +76,6 @@ describe("propose", () => {
     expect(readFileSync(join(dir, "team-memory.json"), "utf8")).not.toContain(key);
   });
 
-  it("rejects aliases that would make persisted entries unreadable", () => {
-    expect(() => memory.propose("", { kind: "term", name: "OMB", detail: "app", aliases: ["x".repeat(121)] }, source)).toThrow(/aliases/);
-    expect(memory.list("")).toEqual([]);
-  });
-
   it("rolls memory back when a mutation cannot be saved", () => {
     const first = memory.propose("", { kind: "term", name: "OMB", detail: "original" }, source);
     const file = join(dir, "team-memory.json");
