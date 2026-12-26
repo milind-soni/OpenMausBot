@@ -6,6 +6,9 @@ daemon; it now writes to NUL, as the Unix daemon writes to /dev/null.
 A launcher set as the browser's executable is started by its plain path, which
 cmd.exe and .NET programs accept, a batch file through cmd.exe, and never opens
 a console window.
+A Chrome that has not opened its debugging port within 30 seconds is stopped
+and started again. The daemon waited for as long as that Chrome ran, and no
+later command was answered.
 A read timeout (os error 10060) is retried for read-only commands, as the same
 timeout is on macOS and Linux.
 
@@ -115,15 +118,76 @@ index b1f26100..3dff45d1 100644
      #[cfg(windows)]
      fn test_get_port_for_session() {
 diff --git a/cli/src/native/cdp/chrome.rs b/cli/src/native/cdp/chrome.rs
-index bf572f93..1dbe519b 100644
+index bf572f93..66385727 100644
 --- a/cli/src/native/cdp/chrome.rs
 +++ b/cli/src/native/cdp/chrome.rs
-@@ -1,3 +1,4 @@
-+// Modified by OpenMausBot: a Windows test that Chrome gets no console window.
+@@ -1,3 +1,5 @@
++// Modified by OpenMausBot: a Chrome that never opens DevTools no longer holds
++// the daemon, and a Windows test that Chrome gets no console window.
  #[cfg(windows)]
  use super::windows_process::Child;
  use std::io::{BufRead, BufReader, Write};
-@@ -1980,6 +1981,40 @@ mod tests {
+@@ -1082,30 +1084,41 @@ fn wait_for_devtools_active_port(
+ }
+ 
+ fn wait_for_ws_url_until(
+-    reader: impl BufRead,
++    reader: impl BufRead + Send + 'static,
+     deadline: std::time::Instant,
+ ) -> Result<String, String> {
+     let prefix = "DevTools listening on ";
+     let mut stderr_lines: Vec<String> = Vec::new();
+ 
+-    for line in reader.lines() {
+-        if std::time::Instant::now() > deadline {
+-            return Err(chrome_launch_error(
+-                "Timeout waiting for Chrome DevTools URL",
+-                &stderr_lines,
+-            ));
+-        }
+-        let line = line.map_err(|e| format!("Failed to read Chrome stderr: {}", e))?;
+-        if let Some(url) = line.strip_prefix(prefix) {
+-            return Ok(url.trim().to_string());
++    // A read of the pipe has no timeout: a Chrome that runs and says nothing
++    // held the launch, and with it every later command, for as long as it ran.
++    // The thread ends with that Chrome, which the caller stops.
++    let (sender, lines) = std::sync::mpsc::channel();
++    std::thread::spawn(move || reader.lines().try_for_each(|line| sender.send(line)));
++    // The wait for DevToolsActivePort may have used up the time; what Chrome
++    // has written so far is still worth reporting.
++    let deadline = deadline.max(std::time::Instant::now() + Duration::from_millis(250));
++
++    let ended = loop {
++        let left = deadline.saturating_duration_since(std::time::Instant::now());
++        if left.is_zero() {
++            break "Timeout waiting for Chrome DevTools URL";
++        }
++        match lines.recv_timeout(left) {
++            Ok(line) => {
++                let line = line.map_err(|e| format!("Failed to read Chrome stderr: {}", e))?;
++                if let Some(url) = line.strip_prefix(prefix) {
++                    return Ok(url.trim().to_string());
++                }
++                stderr_lines.push(line);
++            }
++            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
++            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
++                break "Chrome exited before providing DevTools URL";
++            }
+         }
+-        stderr_lines.push(line);
+-    }
+-
+-    Err(chrome_launch_error(
+-        "Chrome exited before providing DevTools URL",
+-        &stderr_lines,
+-    ))
++    };
++    Err(chrome_launch_error(ended, &stderr_lines))
+ }
+ 
+ fn chrome_launch_error(message: &str, stderr_lines: &[String]) -> String {
+@@ -1980,6 +1993,53 @@ mod tests {
      use super::*;
      use crate::test_utils::EnvGuard;
  
@@ -159,6 +223,19 @@ index bf572f93..1dbe519b 100644
 +        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
 +        assert!(child.wait().unwrap().success(), "{said}");
 +        assert!(said.contains(RAN), "{said}");
++    }
++
++    /// Chrome runs, never opens DevTools and never closes its stderr.
++    #[test]
++    fn test_silent_chrome_ends_the_wait_for_devtools() {
++        let (reader, mut chrome) = std::io::pipe().unwrap();
++        writeln!(chrome, "ERROR: still starting").unwrap();
++        let begun = std::time::Instant::now();
++        let error = wait_for_ws_url_until(BufReader::new(reader), begun).unwrap_err();
++        assert!(begun.elapsed() < Duration::from_secs(10));
++        assert!(error.contains("Timeout waiting for Chrome"), "{error}");
++        assert!(error.contains("still starting"), "{error}");
++        drop(chrome);
 +    }
 +
      #[test]

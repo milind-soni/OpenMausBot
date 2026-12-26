@@ -19,7 +19,7 @@ export const WINDOWS_VENDOR_SOURCE = {
   bytes: 5130128,
   sha256: "79e611b28cecdaa934323cbd405ed4264345ce59fb4cd0f8335d73b34152b356",
 };
-export const WINDOWS_VENDOR_PATCH_SHA256 = "a59ae18dfabb8c7a384c11055b48948cb1cd5cdefe96774bde971ec8188044dc";
+export const WINDOWS_VENDOR_PATCH_SHA256 = "756278b93decd0004756ceb625a196405a60da9d22e91e975e094bf21d00e193";
 export const WINDOWS_VENDOR_RUST = "1.97.1";
 export const WINDOWS_VENDOR_PNPM = "11.1.3";
 const repository = fileURLToPath(new URL("../", import.meta.url));
@@ -111,7 +111,7 @@ export async function buildWindowsBrowserVendor(output) {
     const provenance = {
       schemaVersion: 1, version: WINDOWS_VENDOR_VERSION, target: WINDOWS_VENDOR_TARGET,
       source: WINDOWS_VENDOR_SOURCE,
-      patch: { sha256: WINDOWS_VENDOR_PATCH_SHA256, scope: "Windows only: the daemon's stderr, how a browser launcher starts, console-free Chrome children and read timeouts" },
+      patch: { sha256: WINDOWS_VENDOR_PATCH_SHA256, scope: "Windows only: the daemon's stderr, how a browser launcher starts, console-free Chrome children, a Chrome that never opens DevTools and read timeouts" },
       toolchain: { rust, cargo, pnpm, node: process.version, mingw, linker },
       cargoLockSha256: digest(readFileSync(join(source, "cli/Cargo.lock"))),
       pnpmLockSha256: digest(readFileSync(join(source, "pnpm-lock.yaml"))),
