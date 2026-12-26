@@ -5,8 +5,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppState, Bot, Group, InstanceInfo, Message } from "@/state/store";
 
+const mode = vi.hoisted(() => ({ advanced: true }));
+
 vi.mock("@/lib/interface-mode", async (original) => ({
-  ...await original<typeof import("@/lib/interface-mode")>(), useAdvancedMode: () => true,
+  ...await original<typeof import("@/lib/interface-mode")>(), useAdvancedMode: () => mode.advanced,
 }));
 vi.mock("./DesktopCapabilities", async (original) => ({
   ...await original<typeof import("./DesktopCapabilities")>(),
@@ -21,6 +23,7 @@ const { ChatView } = await import("./ChatView");
 const { GroupView } = await import("./GroupView");
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { clearReplyDraft, replyDraft } = await import("@/lib/drafts");
+const { t } = await import("@/lib/i18n");
 
 const messages: Message[] = [
   { id: "request", role: "user", kind: "text", at: 1, text: "Can you check the build?" },
@@ -41,6 +44,7 @@ const instances = [{ instanceId: "test", driverKind: "codex", displayName: "Test
 let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => {
+  mode.advanced = true;
   vi.stubGlobal("fetch", () => new Promise(() => {}));
   host = document.createElement("div");
   document.body.append(host);
@@ -98,6 +102,7 @@ describe.each(["bot", "group"] as const)("a %s conversation", (kind) => {
       await vi.waitFor(() => expect(writes).toHaveBeenCalledWith(message.text));
       expect(more.getAttribute("aria-expanded")).toBe("false");
       expect(document.activeElement).toBe(more);
+      await vi.waitFor(() => expect(row.querySelector("[role=status]")?.textContent).toBe(t("chat.copyMessageDone")));
 
       const bubble = row.querySelector("[data-chat-bubble]")!;
       flushSync(() => bubble.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
@@ -106,5 +111,42 @@ describe.each(["bot", "group"] as const)("a %s conversation", (kind) => {
       click(menuItems(row).find((item) => item.textContent === "Reply")!);
       expect(replyDraft("fork")).toBe(message.id);
     }
+  });
+
+  it.each([
+    { name: "side-panel overflow", advanced: true, side: true, context: false },
+    { name: "Advanced context menu", advanced: true, side: false, context: true },
+    { name: "Simple overflow", advanced: false, side: true, context: false },
+  ])("shows and clears failure feedback from $name", async ({ advanced, side, context }) => {
+    mode.advanced = advanced;
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("Clipboard denied"));
+    if (typeof document.execCommand === "function") vi.spyOn(document, "execCommand").mockReturnValue(false);
+    draw(kind, side);
+    for (const message of messages) {
+      const row = rowFor(message);
+      hover(row);
+      const more = row.querySelector<HTMLButtonElement>("[data-message-actions] > button[aria-haspopup=menu]")!;
+      if (context) {
+        const bubble = row.querySelector("[data-chat-bubble]")!;
+        flushSync(() => bubble.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+      } else {
+        click(more);
+      }
+      click(menuItems(row).find((item) => item.textContent === "Copy message")!);
+      expect(more.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(more);
+      await vi.waitFor(() => {
+        expect(more.title).toBe(t("chat.copyMessageFailed"));
+        expect(more.querySelector("svg")?.classList.contains("text-danger")).toBe(true);
+        expect(row.querySelector("[role=status]")?.textContent).toBe(t("chat.copyMessageFailed"));
+      });
+    }
+    await vi.waitFor(() => {
+      for (const message of messages) {
+        const row = rowFor(message);
+        expect(row.querySelector("[role=status]")?.textContent).toBe("");
+        expect(row.querySelector("[aria-haspopup=menu]")?.getAttribute("title")).toBe(t("chat.messageActions"));
+      }
+    }, { timeout: 2500 });
   });
 });
