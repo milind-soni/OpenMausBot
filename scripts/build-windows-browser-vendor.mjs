@@ -10,16 +10,16 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { executableTarget } from "./prepare-cloudflared.mjs";
 import { bundleInventory, releaseBytes } from "./prepare-browser.mjs";
 
-export const WINDOWS_VENDOR_VERSION = "0.36.0-omb.3";
+export const WINDOWS_VENDOR_VERSION = "0.45.0-omb.1";
 export const WINDOWS_VENDOR_TARGET = "x86_64-pc-windows-gnu";
 export const WINDOWS_VENDOR_SOURCE = {
-  commit: "eb05921bad874cd2a1b4fa5d1149f1ed26576cae",
-  asset: "agent-browser-eb05921bad874cd2a1b4fa5d1149f1ed26576cae.tar.gz",
-  url: "https://codeload.github.com/vercel-labs/agent-browser/tar.gz/eb05921bad874cd2a1b4fa5d1149f1ed26576cae",
-  bytes: 1904718,
-  sha256: "ed24a72a5260d9c1ea454cd849c44159bac570a6939ac645e4c5bdb98a421646",
+  commit: "f0a98351ec920bd826b22c98dacf8414f04b9832",
+  asset: "agent-browser-f0a98351ec920bd826b22c98dacf8414f04b9832.tar.gz",
+  url: "https://codeload.github.com/vercel-labs/agent-browser/tar.gz/f0a98351ec920bd826b22c98dacf8414f04b9832",
+  bytes: 5130128,
+  sha256: "79e611b28cecdaa934323cbd405ed4264345ce59fb4cd0f8335d73b34152b356",
 };
-export const WINDOWS_VENDOR_PATCH_SHA256 = "6851d5c6bd196aaadbf9da640fa5614b6eb776d16ec51807507a749bbb1eb529";
+export const WINDOWS_VENDOR_PATCH_SHA256 = "2084b537da8fd61d60e9ac1ceb5f0d90ac48d00e8d17157a4b22a77a17289046";
 export const WINDOWS_VENDOR_RUST = "1.97.1";
 export const WINDOWS_VENDOR_PNPM = "11.1.3";
 const repository = fileURLToPath(new URL("../", import.meta.url));
@@ -111,7 +111,7 @@ export async function buildWindowsBrowserVendor(output) {
     const provenance = {
       schemaVersion: 1, version: WINDOWS_VENDOR_VERSION, target: WINDOWS_VENDOR_TARGET,
       source: WINDOWS_VENDOR_SOURCE,
-      patch: { upstream: "https://github.com/vercel-labs/agent-browser/pull/1781", commit: "81a98c349d04195396ffae6898bd375ad64280de", sha256: WINDOWS_VENDOR_PATCH_SHA256, scope: "Windows handle inheritance, console-free Chrome children and published daemon ports; no MCP reader rewrite" },
+      patch: { sha256: WINDOWS_VENDOR_PATCH_SHA256, scope: "Windows only: the daemon's stderr, a browser launcher's path, console-free Chrome children and read timeouts" },
       toolchain: { rust, cargo, pnpm, node: process.version, mingw, linker },
       cargoLockSha256: digest(readFileSync(join(source, "cli/Cargo.lock"))),
       pnpmLockSha256: digest(readFileSync(join(source, "pnpm-lock.yaml"))),
