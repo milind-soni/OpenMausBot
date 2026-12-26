@@ -2027,8 +2027,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }),
     [],
   );
-  /** What the server said, with what this page is still saving on top. */
-  const withUnsaved = (bot: BotAnnouncement) => withTaskWrites({ ...bot, ...botPatchQueue.overlayFor(bot.id) });
+  /** What the server said, with what this page is still saving on top. */ const withUnsaved = (bot: BotAnnouncement) => withTaskWrites({ ...bot, ...botPatchQueue.overlayFor(bot.id) });
 
   useEffect(() => {
     // StrictMode runs this cleanup once against the same memoized queue; revive undoes it.
@@ -2911,8 +2910,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         readChatSnapshot(store.getState, readLastConversation() ?? undefined).then(({ cursor: asOf, home, bots, groups, sections, departmentMeta, computerControl, botQueuedMessages }) => {
           if (!alive) return;
           rawDispatch({
-            type: "hydrate", asOf,
-            bots,
+            type: "hydrate", asOf, bots,
             groups: groups ?? [],
             sections: sections ?? [], departmentMeta,
             computerControl: computerControl ?? {},

@@ -2844,8 +2844,7 @@ if (browserCleanupReferencesReconciled) browserCleanup.startPending();
 let threadsAwaitingTeammates = (): ReadonlySet<string> => new Set<string>(); const handoffStatus = createHandoffStatus({ dataDir: DATA_DIR, store, node: (id) => coordinator.node(id), children: (node) => coordinator.outstandingFor(node.threadId).filter((child) => child.parentId === node.id), botName: (botId) => store.bot(botId)?.name, ...(CLOUD_TEAM ? { team: { personName: (person) => teamHost.personName(person), privateTo: (threadId) => teamHost.privateTo(threadId) } } : {}), republish: (botId, threadId) => { const bot = store.bot(botId); if (bot) botFrames.send(bot, [threadId]); } });
 /** A stream id makes the cursor safe across restarts, since sequence numbers restart at 1. It rides
  * in the SSE `id:` field, so a browser EventSource resumes through Last-Event-ID with no client code. */
-const STREAM_ID = randomUUID().slice(0, 8);
-let lastSeq = 0;
+const STREAM_ID = randomUUID().slice(0, 8); let lastSeq = 0;
 let cacheKeepWarmStatus = (_threadId: string): KeepWarmStatus | undefined => undefined;
 const wireTask = (task: TaskRecord, botModel: ModelSelection, awaiting = threadsAwaitingTeammates()): WireTask => {
   // Snoozes heal on read against the server clock; the 0 sentinel ("until new activity") survives reads.
@@ -4602,8 +4601,7 @@ function broadcast(payload: Record<string, unknown>, options: { adminOnly?: bool
   sessions.recheckMembership();
   const seq = ++lastSeq, kind = String(payload.kind ?? ""), id = `${STREAM_ID}:${seq}`;
   const bodyOf = (sent: Record<string, unknown>) => {
-    const payload = kind === "bot" || kind === "bot.deleted" || kind === "thread.deleted" ? { ...sent, asOf: id } : sent;
-    const json = numberedJson(payload, seq);
+    const payload = kind === "bot" || kind === "bot.deleted" || kind === "thread.deleted" ? { ...sent, asOf: id } : sent, json = numberedJson(payload, seq);
     // Members get config as configured-or-not and every bot without its server alias.
     const clientPayload = options.adminOnly ? null : kind === "config" ? configForAccess(payload as ReturnType<typeof configStatus>, false) : memberFramePayload(payload);
     return { json, clientJson: clientPayload === null ? null : clientPayload === payload ? json : numberedJson(clientPayload, seq), payload };
