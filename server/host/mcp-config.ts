@@ -256,11 +256,11 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
         let target = parsed.server;
         let oauth = mcpOAuth;
         const personal = deps.teamConnections.personMcp().includes(name);
-        if (personal && isRemoteMcpServer(target) && !target.oauth && Object.keys(target.headers).length > 0) {
-          const own = person?.(target.url);
-          if (!own) return { status: 403, ...userError("serverError.mcp.testSignInFirst") };
-          oauth = own.oauth;
-          target = { ...target, headers: own.key ? { [own.key.header]: own.key.value } : {} };
+        if (personal && isRemoteMcpServer(target)) {
+          const own = person?.(target.url), takesKey = !target.oauth && Object.keys(target.headers).length > 0;
+          if (!own && takesKey) return { status: 403, ...userError("serverError.mcp.testSignInFirst") };
+          if (own) oauth = own.oauth;
+          if (own?.key || takesKey) target = { ...target, headers: own?.key ? { [own.key.header]: own.key.value } : {} };
         } else if (!personal && isRemoteMcpServer(target)) {
           target = { ...target, headers: { ...target.headers, ...postizKeyHeaders(cfg.postiz, name, target) } };
         }

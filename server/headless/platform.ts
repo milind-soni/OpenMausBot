@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { isatty } from "node:tty";
 
+import { platformKeysText } from "../../shared/platform-keys.ts";
 import { EXIT, flag, HeadlessError, usageError } from "./args.ts";
 import type { HeadlessClient } from "./client.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
@@ -17,7 +18,7 @@ import { hostCommand } from "./output.ts";
 import { tryBot, tryLines, type TryResult } from "./platform-try.ts";
 
 type Rec = Record<string, any>;
-type Issued = { id: string; tenant: string; endpoint: string; key: string; workerKey: string; monitorKey: string };
+type Issued = { id: string; tenant: string; endpoint: string; key: string; workerKey: string; monitorKey: string; paused?: true };
 type Keys = { stdout: true; path: "-" } | { stdout: false; path: string; partial: string; fd: number; force: boolean };
 
 const BOT_ID = /^[\w-]{8,128}$/;
@@ -86,8 +87,7 @@ function dropKeys(keys: Keys): void {
 /** The issued keys, written where `openKeys` settled. If that fails now, after the server issued them, they go to a new
  * private file in the temporary folder and the error names it; if even that fails, it says how to issue new ones. */
 function writeKeys(keys: Keys, botId: string, issued: Issued): void {
-  const text = JSON.stringify({ botId, id: issued.id, tenant: issued.tenant, endpoint: issued.endpoint,
-    key: issued.key, workerKey: issued.workerKey, monitorKey: issued.monitorKey }, null, 2) + "\n";
+  const text = platformKeysText({ botId, ...issued });
   const again = `issue new ones with: openmausbot platform rotate ${botId} --tenant ${issued.tenant} --out FILE`;
   if (keys.stdout) {
     try { writeAll(1, text); } catch (error) {
@@ -331,7 +331,7 @@ export async function platformVerb(ctx: VerbContext): Promise<VerbOutcome> {
   }
   writeKeys(keys, botId, issued);
   const engine: Awaited<ReturnType<typeof engineOf>> = action === "provision" || action === "install" ? await engineOf(client, botId) : { ready: true };
-  const tried = action === "provision" && ctx.flags["no-test"] !== true ? await sendTest(ctx, client, issued, keys) : undefined;
+  const tried = action === "provision" && ctx.flags["no-test"] !== true && !issued.paused ? await sendTest(ctx, client, issued, keys) : undefined;
   // Only a model the caller named: the server's own default is its business.
   const unlisted = action === "provision" && flag(ctx.flags, "model") && tried?.status !== "completed" ? engine.unlisted : undefined;
   const done = action === "provision" ? `Created ${created} (${botId}) and installed it for tenant ${tenant}.`
@@ -342,6 +342,7 @@ export async function platformVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const human = [done, `Installation ${issued.id} at ${issued.endpoint}`,
     ...(keys.stdout ? [] : [`The keys are in ${keys.path}, which only you can read. They are not shown again.`]),
     ...(unlisted ? [`warning: ${unlisted}`] : []),
+    ...(issued.paused ? [`warning: ${botId} is paused, so these keys don't work yet. Turn tenant ${tenant} on in Settings → Customers.`] : []),
     // A reply shows the engine works, whatever its last check said.
     ...(engine.ready || tried?.status === "completed" ? [] : [`warning: ${botId} runs on ${engine.instanceId}, which is not ready here (${engine.why}). Its platform calls fail until it is: openmausbot engine list${engine.instead ? `. This server's Claude key works for another engine, so use that: openmausbot set-model ${botId} --model ${engine.instead}` : ""}`]),
     ...(tried ? tryLines(tried, { botId, endpoint: issued.endpoint, ...(engine.instanceId ? { instanceId: engine.instanceId } : {}), ...(engine.instead ? { instead: engine.instead } : {}) }) : [])]

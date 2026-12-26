@@ -32,7 +32,7 @@ export interface SkillBurgerRouteDeps {
   /** Every bot here, whose own burgers are listed and whose names a new one must not take. */
   botIds(): readonly string[];
   /** One line from the bot's small text model, or null when none answers. */
-  summarize?(botId: string, prompt: string): Promise<string | null | undefined>;
+  summarize?(botId: string, prompt: string, auth: RequestAuth): Promise<string | null | undefined>;
   /** What this person may do with a bot: a Team Cloud member edits a bot's own burgers only where they can edit the bot. */
   levelOf?(auth: RequestAuth, botId: string): "none" | "view" | "chat" | "edit";
   /** The person making the request (a Team Cloud member's key), or null for this computer's own owner. */
@@ -165,8 +165,8 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       const run = decisionRunKey(threadId, messages);
       const words = botWords(messages);
       const [reply, decided] = await Promise.all([
-        deps.summarize(botId, summaryPrompt(ask, layers)).catch(() => null),
-        draft && words ? deps.summarize(botId, decisionsPrompt(ask, draft.workflow.steps.map((step, index) => ({ id: step.id, label: step.label, output: outputOf(draft.layers[index]) })), words)).catch(() => null) : null,
+        deps.summarize(botId, summaryPrompt(ask, layers), auth).catch(() => null),
+        draft && words ? deps.summarize(botId, decisionsPrompt(ask, draft.workflow.steps.map((step, index) => ({ id: step.id, label: step.label, output: outputOf(draft.layers[index]) })), words), auth).catch(() => null) : null,
       ]);
       const decisions = parseDecisions(decided);
       if (draft && decisions) decisionsFor.remember(run, draft.workflow, decisions);

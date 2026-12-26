@@ -35,6 +35,19 @@ it("asks for the connected apps once, and answers a refused session's later read
   expect(api).toHaveBeenCalledTimes(1);
 });
 
+it("asks for an admin's route only in a session that is one, or that cannot tell", async () => {
+  const sessions = [{ kind: "session", scopes: ["client"] }, { kind: "session", scopes: ["admin", "client"] }, { kind: "loopback" }, null];
+  const asked = [];
+  for (const state of sessions) {
+    vi.resetModules();
+    vi.doMock("./shared-session", () => ({ readSharedSessionState: async () => state }));
+    const { asAdmin } = await import("./admin-scope");
+    asked.push(await asAdmin("/api/live/call", async () => "answer", "refused"));
+  }
+  vi.doUnmock("./shared-session");
+  expect(asked).toEqual(["refused", "answer", "answer", "answer"]);
+});
+
 it("answers a refused route's later reads without asking, and leaves other routes alone", async () => {
   const { unlessRefused } = await import("./admin-scope");
   const request = vi.fn().mockRejectedValue(refusal());

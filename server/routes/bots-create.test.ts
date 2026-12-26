@@ -20,7 +20,7 @@ beforeEach(() => {
   rmSync(DATA_DIR, { recursive: true, force: true });
 });
 
-function fixture(options: { newBotComputer?: BotCreateRouteDeps["newBotComputer"]; cfg?: Partial<AppConfig> } = {}) {
+function fixture(options: { newBotComputer?: BotCreateRouteDeps["newBotComputer"]; cfg?: Partial<AppConfig>; makeRefusal?: BotCreateRouteDeps["makeRefusal"] } = {}) {
   const store = new Store(() => sonnet);
   const asked: ModelSelection[] = [];
   const deps = {
@@ -42,6 +42,7 @@ function fixture(options: { newBotComputer?: BotCreateRouteDeps["newBotComputer"
     checkedModelSelection: (raw: unknown) => ({ ok: true, selection: raw as ModelSelection }),
     cloudOwnerSession: () => false,
     wireBot: (record: BotRecord) => record as unknown as WireBot,
+    ...(options.makeRefusal ? { makeRefusal: options.makeRefusal } : {}),
     ...(options.newBotComputer ? { newBotComputer: (selection: ModelSelection) => { asked.push(selection); return options.newBotComputer!(selection); } } : {}),
   } as unknown as BotCreateRouteDeps;
   const handler = createBotCreateRoutes(deps);
@@ -68,6 +69,17 @@ function fixture(options: { newBotComputer?: BotCreateRouteDeps["newBotComputer"
   };
   return { create, post, asked, store };
 }
+
+describe("who may make a bot", () => {
+  it("answers with the team's rule when it keeps this person from it, and makes nothing", async () => {
+    const refused = { error: "Only admins of Acme can make bots. Ask Ada to make one for you.", code: "team_rule" as const, rule: "makeBots" as const };
+    const fx = fixture({ makeRefusal: () => refused });
+    const before = fx.store.bots.length;
+    expect(await fx.post({ name: "Ada" })).toEqual({ status: 403, body: refused });
+    expect(fx.store.bots.length).toBe(before);
+    expect((await fixture({ makeRefusal: () => null }).create({ name: "Ada" })).name).toBe("Ada");
+  });
+});
 
 describe("where a new bot works", () => {
   it("is This computer on the desktop app when nothing names a place, asked for the bot's own model", async () => {

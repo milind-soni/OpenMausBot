@@ -22,6 +22,22 @@ describe("simple row layout around routine messages", () => {
   });
 });
 
+describe("lines that reached the person's inbox", () => {
+  it("never join in a team's own layout, so each keeps the room its caption stands in", () => {
+    const line = (id: string): TranscriptItem => ({ kind: "message", message: { id, role: "bot", kind: "text", text: id, at: 1, inbox: { kind: "message", from: { name: "Scout" } } } });
+    const joins = simpleRowLayout([line("a"), line("b")], { botId: "pepper", showToolCalls: false, unreadIds: null, speaker: () => null }).joins;
+    expect(joins).toEqual([{ above: false, below: false }, { above: false, below: false }]);
+  });
+
+  it("leave the bubbles around one that says something was shared as they are, in a team's own layout", () => {
+    const said = (id: string, inbox?: Message["inbox"]): TranscriptItem => ({ kind: "message", message: { id, role: "bot", kind: "text", text: id, at: 1, inbox } });
+    const items = [said("a"), said("b", { kind: "notice", reason: "shared", from: { name: "Cleo" } }), said("c")];
+    const inLayout = simpleRowLayout(items, { botId: "pepper", showToolCalls: false, unreadIds: null, speaker: () => null });
+    expect(inLayout.joins).toEqual([{ above: false, below: false }, { above: false, below: false }, { above: false, below: false }]);
+    expect(inLayout.tucks[1]).toBe(false);
+  });
+});
+
 describe("a run of one sender's bubbles", () => {
   it("gives each bubble in the run a 6px tail at its bottom corner on its own side, and keeps the top corners round", () => {
     for (const join of [{ above: false, below: true }, { above: true, below: true }, { above: true, below: false }]) {
@@ -77,5 +93,15 @@ describe("the time under a run's last bubble", () => {
   it("keeps one time for a run of plain bubbles", () => {
     const layout = simpleRowLayout([one(text("b1", 1)), one(text("b2", 2))], { botId: "pepper", showToolCalls: false, unreadIds: null });
     expect(layout.timeBelow).toEqual([false, true]);
+  });
+});
+
+describe("a run of bubbles in a chat of several people", () => {
+  it("ends where the speaker changes, only when speakers are told apart", () => {
+    const line = (id: string, sender: string): TranscriptItem => ({ kind: "message", message: { id, role: "user", kind: "text", text: id, at: 1, sender: { name: sender, id: sender } } });
+    const items = [line("a", "dan"), line("b", "dan"), line("c", "ada")];
+    const layout = (speaker?: (message: Message) => string | null) => simpleRowLayout(items, { botId: "pepper", showToolCalls: false, unreadIds: null, speaker }).joins;
+    expect(layout((message) => message.sender?.name ?? null)).toEqual([{ above: false, below: true }, { above: true, below: false }, { above: false, below: false }]);
+    expect(layout()[1]).toEqual({ above: true, below: true });
   });
 });

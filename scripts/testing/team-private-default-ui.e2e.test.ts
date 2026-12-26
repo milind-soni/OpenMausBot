@@ -147,7 +147,7 @@ async function openAs(who: Who, size: readonly [string, string], query = "") {
     team = fx.team!;
     for (const who of Object.keys(PEOPLE) as Who[]) tokens[who] = (await team.pair({ email: address(who), role: PEOPLE[who] })).token!;
     const onboarding = { completedAt: new Date().toISOString(), version: WELCOME_VERSION, hintsSeen: [...TOUR_STEPS.map((step) => step.id), ...SPOTLIGHTS, "cloud-welcome-done", "cloud-setup-hidden"] };
-    expect((await team.as(tokens.olive, "PATCH", "/api/config", { onboarding, language: "en" })).status).toBe(200);
+    expect((await team.as(tokens.olive, "PATCH", "/api/config", { onboarding, language: "en", features: { teamLayout: false } })).status).toBe(200);
     for (const who of Object.keys(PEOPLE) as Who[]) {
       await team.as(tokens[who], "PUT", "/api/me/welcome", { welcomed: true });
       const own = (await botsOf(who)).find((bot) => bot.defaultBot?.person === address(who))!;

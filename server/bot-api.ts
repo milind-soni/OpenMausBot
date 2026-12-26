@@ -35,6 +35,8 @@ const recordSchema = z.object({
     mintedBy: z.string().optional(),
     /** Credentials revoked without an explicit disable: the journal is kept and only `recover` reopens it. */
     held: z.literal(true).optional(),
+    /** Switched off by an admin with its credentials and journal kept: they work again when it is switched on. */
+    paused: z.literal(true).optional(),
   }).optional(),
   /** Whose key it is, on a Team Cloud: it goes when they leave. */
   mintedBy: z.string().optional(),
@@ -261,6 +263,11 @@ export class BotApiManager {
     return this.bots.flatMap(record => record.platform ? [record.platform.tenant ?? null] : []);
   }
 
+  /** Every installation in bot-api.json, held ones included. */
+  installations() {
+    return this.bots.flatMap(({ botId, platform }) => platform ? [{ botId, platform }] : []);
+  }
+
   platform(botId: string) {
     const record = this.bots.find(candidate => candidate.botId === botId);
     return record?.actsAsOwner ? undefined : record?.platform;
@@ -268,7 +275,7 @@ export class BotApiManager {
 
   /** `adopt`: the ID of an installation only the journal still holds, which `rotate` gives new credentials. */
   configurePlatform(botId: string, action: "enable" | "rotate" | "disable", mintedBy?: string, tenant?: string,
-    activate?: (credential: NonNullable<StoredBotApi["platform"]>) => void, adopt?: string) {
+    activate?: (credential: NonNullable<StoredBotApi["platform"]>) => void, adopt?: string, paused = false) {
     this.assertWritable();
     const record = this.bots.find(candidate => candidate.botId === botId);
     if (!record || record.actsAsOwner || (action === "rotate" && !record.platform && !adopt)) {
@@ -284,7 +291,8 @@ export class BotApiManager {
     // A pre-existing Bot API key must never regain access when the tenant installation ends.
     if (tenant && key) record.keyHash = hashBotApiKey(newKey());
     record.platform = key ? { id: previous?.id ?? adopt ?? randomUUID(), keyHash: hashBotApiKey(key), mintedBy, tenant,
-      workerHash: workerKey && hashBotApiKey(workerKey), monitorHash: monitorKey && hashBotApiKey(monitorKey) } : undefined;
+      workerHash: workerKey && hashBotApiKey(workerKey), monitorHash: monitorKey && hashBotApiKey(monitorKey),
+      ...(previous?.paused || paused ? { paused: true as const } : {}) } : undefined;
     let saved = false;
     try {
       this.save();
@@ -298,6 +306,20 @@ export class BotApiManager {
       throw error;
     }
     return { id: record.platform?.id, key, workerKey, monitorKey, tenant };
+  }
+
+  /** False when the bot has no installation. */
+  pausePlatform(botId: string, paused: boolean): boolean {
+    const platform = this.platform(botId);
+    if (!platform) return false;
+    this.assertWritable();
+    const before = platform.paused;
+    if (paused) platform.paused = true; else delete platform.paused;
+    try { this.save(); } catch (error) {
+      if (before) platform.paused = before; else delete platform.paused;
+      throw error;
+    }
+    return true;
   }
 
   /** Constant-time: a wrong key costs the same as a right one, whatever it shares with it. */

@@ -3,9 +3,11 @@
   "root": true,
   "pages": [
     "index",
+    "bots",
     "who-sees-what",
+    "apps",
     "work",
-    "slack",
-    "admin"
+    "admin",
+    "slack"
   ]
 }
