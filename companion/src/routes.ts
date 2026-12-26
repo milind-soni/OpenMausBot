@@ -65,6 +65,18 @@ export const LOCAL_VM_SCREENSHOT_ROUTE = {
   path: /^\/api\/bots\/[\w-]+\/local-computer\/screenshot$/,
 } as const;
 
+/** A bot's cloud or VPS computer: start, sleep, reset (remove), and the cloud computer's restart or replace. */
+export const CLOUD_COMPUTER_LIFECYCLE_ROUTE = {
+  method: "POST",
+  path: /^\/api\/bots\/[\w-]+\/computer\/(?:provision|sleep|remove|recovery)$/,
+} as const;
+
+/** A set-aside cloud computer: a live link to its desktop, or taking it back as the bot's own. */
+export const SET_ASIDE_COMPUTER_ROUTE = {
+  method: "POST",
+  path: /^\/api\/computers\/boxes\/[\w-]{1,80}\/(?:open|take-back)$/,
+} as const;
+
 export function isCloudDesktopJoin(method: string, path: string): boolean {
   return method === CLOUD_DESKTOP_JOIN_ROUTE.method && CLOUD_DESKTOP_JOIN_ROUTE.path.test(path);
 }
@@ -78,7 +90,9 @@ export function isCloudDesktopAccess(method: string, path: string): boolean {
   return isCloudDesktopJoin(method, path)
     || (method === CLOUD_DESKTOP_CONTROL_ROUTE.method && CLOUD_DESKTOP_CONTROL_ROUTE.path.test(path))
     || (method === LOCAL_VM_SCREENSHOT_ROUTE.method && LOCAL_VM_SCREENSHOT_ROUTE.path.test(path))
-    || (method === LOCAL_VM_JOIN_ROUTE.method && LOCAL_VM_JOIN_ROUTE.path.test(path));
+    || (method === LOCAL_VM_JOIN_ROUTE.method && LOCAL_VM_JOIN_ROUTE.path.test(path))
+    || (method === CLOUD_COMPUTER_LIFECYCLE_ROUTE.method && CLOUD_COMPUTER_LIFECYCLE_ROUTE.path.test(path))
+    || (method === SET_ASIDE_COMPUTER_ROUTE.method && SET_ASIDE_COMPUTER_ROUTE.path.test(path));
 }
 
 /** Watching and driving are one permission: seeing a logged-in session is
@@ -315,12 +329,10 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // The VPS servers' computers and their state, read-only. Adding a server needs an SSH key and removing a computer runs
   // docker over SSH, so both stay on the computer.
   { method: "GET", path: /^\/api\/computers\/vps$/ },
-  // A bot's cloud or VPS computer: start, sleep, reset (remove) and the cloud computer's restart or replace (phone-parity
-  // F9). The phone asks first in the desktop's words; the harness refuses a team computer, a busy lifecycle and a turn
-  // that is running. The Local VM's lifecycle stays on the computer.
-  { method: "POST", path: /^\/api\/bots\/[\w-]+\/computer\/(?:provision|sleep|remove|recovery)$/ },
-  // A set-aside cloud computer (Cloud): open its viewer, or take it back as the bot's own (the body names it to confirm).
-  { method: "POST", path: /^\/api\/computers\/boxes\/[\w-]{1,80}\/(?:open|take-back)$/ },
+  // Both behind the device's computer-access grant. The phone asks first in the desktop's words; the harness refuses a
+  // team computer, a busy lifecycle and a turn that is running. The Local VM's lifecycle stays on the computer.
+  CLOUD_COMPUTER_LIFECYCLE_ROUTE,
+  SET_ASIDE_COMPUTER_ROUTE,
   // Remote teammates: list, check, remove, and add one with its address and the other server's bot key. Security: the
   // key goes only to the address typed with it, and the phone asks first in the desktop's words; no answer carries it.
   { method: "GET", path: /^\/api\/remote-teammates$/ },
