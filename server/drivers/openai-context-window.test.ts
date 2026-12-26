@@ -17,6 +17,37 @@ it.each(["context_length", "context_window", "max_model_len", "max_context_lengt
   expect(advertisedContextWindow({ meta: { n_ctx_train: 131072 } })).toBeUndefined();
 });
 
+it.each(["context_window", "context_length"])("accepts metadata.%s but ignores invalid token counts", key => {
+  expect(advertisedContextWindow({ metadata: { [key]: 262144 } })).toBe(262144);
+  for (const value of [undefined, null, 0, -1, 3.2, "262144", true, NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(advertisedContextWindow({ metadata: { [key]: value } })).toBeUndefined();
+    expect(advertisedContextWindow({ context_length: 32768, metadata: { [key]: value } })).toBe(32768);
+  }
+});
+
+it("keeps a nested context window separate from its output budget", () => {
+  expect(advertisedContextWindow({ metadata: { context_window: 1_000_000, max_output_tokens: 128_000 } })).toBe(1_000_000);
+  expect(advertisedContextWindow({ metadata: { max_output_tokens: 128_000 } })).toBeUndefined();
+});
+
+it("keeps the smallest valid context capacity across top-level, provider and nested metadata", () => {
+  const row = { context_length: 262144, top_provider: { context_length: 32768 }, metadata: { context_window: 131072, context_length: 65536 } };
+  expect(advertisedContextWindow(row)).toBe(32768);
+  expect(advertisedContextWindow({ ...row, context_length: 16384 })).toBe(16384);
+  expect(advertisedContextWindow({ ...row, metadata: { context_window: 8192, context_length: 65536 } })).toBe(8192);
+  expect(advertisedContextWindow({ ...row, metadata: { context_window: 65536, context_length: 4096 } })).toBe(4096);
+  expect(advertisedContextWindow({ metadata: { context_window: -1, context_length: 65536 } })).toBe(65536);
+  expect(advertisedContextWindow({ metadata: { context_window: 8192, context_length: "65536" } })).toBe(8192);
+});
+
+it("ignores absent or malformed context metadata without losing an advertised window", () => {
+  expect(advertisedContextWindow({})).toBeUndefined();
+  for (const metadata of [undefined, null, false, 262144, "262144", [], [{ context_window: 262144 }], {}]) {
+    expect(advertisedContextWindow({ metadata })).toBeUndefined();
+    expect(advertisedContextWindow({ context_length: 32768, metadata })).toBe(32768);
+  }
+});
+
 async function instance(rows: unknown[]) {
   vi.stubGlobal("fetch", vi.fn(async input => {
     if (String(input).endsWith("/models")) return new Response(JSON.stringify({ data: rows }));
@@ -28,10 +59,15 @@ async function instance(rows: unknown[]) {
   return inst;
 }
 
-it("carries discovered capacity into compaction and reported turn usage", async () => {
-  const inst = await instance([{ id: MODEL, context_length: 262144 }, { id: "small", max_model_len: 8192 }]);
+it.each([
+  { context_length: 262144 },
+  { metadata: { context_window: 262144 } },
+  { metadata: { context_length: 262144 } },
+])("carries discovered capacity %j into compaction and reported turn usage", async capacity => {
+  const inst = await instance([{ id: MODEL, ...capacity }, { id: "small", max_model_len: 8192 }]);
   const recorder = recordEvents(inst.adapter);
   try {
+    expect(inst.models.options.find(option => option.id === MODEL)).toHaveProperty("contextWindow", 262144);
     const window = contextWindowFor(MODEL, inst.models);
     expect(window).toBe(262144);
     expect(compactBudget(window)).toBe(Math.floor(window * 0.8));

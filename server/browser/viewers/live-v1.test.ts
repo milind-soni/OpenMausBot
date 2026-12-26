@@ -1,10 +1,11 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { BROWSER_HELD_ELSEWHERE } from "../../../shared/browser-held.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
+import { LONG_TABS, slowStream } from "../../testing/slow-stream.ts";
 import type { HoldLimits } from "../hold.ts";
 import { BrowserService } from "../service.ts";
 import { FakeBackend, FakeChrome } from "../testing/fake-chrome.ts";
@@ -37,6 +38,22 @@ function setup({ holdLimits }: { holdLimits?: HoldLimits } = {}) {
 }
 
 describe("the v1 live view on the new browser", () => {
+  it("goes on once a slow viewer has taken long titles outside ASCII", async () => {
+    const { live, service } = setup();
+    const stream = await slowStream();
+    cleanups.push(stream.close);
+    let output!: Parameters<BrowserService["attachViewer"]>[2];
+    const attach = service.attachViewer.bind(service);
+    vi.spyOn(service, "attachViewer").mockImplementationOnce((target, options, to) => attach(target, options, output = to));
+    await live.open({ botId: "bot", session: "a", owner: "local-owner", isCurrent: () => true, res: stream.res });
+    await stream.fill(() => output({ type: "tabs", tabs: LONG_TABS } as Parameters<typeof output>[0]));
+    await stream.read();
+    await vi.waitFor(() => {
+      output({ type: "url", url: "https://example.com/after" });
+      expect(stream.text()).toContain("https://example.com/after");
+    }, 5_000);
+  }, 15_000);
+
   it("sends the events and fields the agent-browser engine sent, for a phone's whole session", async () => {
     const { live, backend } = setup();
     const records = await runV1Session({
@@ -48,6 +65,36 @@ describe("the v1 live view on the new browser", () => {
     expect(shapes(normalized)).toEqual(shapes(V1_GOLDEN as unknown as Array<Record<string, unknown>>));
     expect(v1Differences(normalized).filter((problem) => !problem.includes("picture"))).toEqual([]);
     expect(backend.chrome.sent.some((sent) => sent.method === "Input.insertText" && sent.params.text === "hi")).toBe(true);
+  });
+
+  it("sends heartbeats while Chrome starts and stops when the waiting viewer leaves", async () => {
+    const { live, service } = setup();
+    const sse = new SseRecorder();
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const attach = service.attachViewer.bind(service);
+    let lateViewer!: Awaited<ReturnType<BrowserService["attachViewer"]>>;
+    vi.spyOn(service, "attachViewer").mockImplementationOnce(async (...args) => {
+      await pending;
+      lateViewer = await attach(...args);
+      vi.spyOn(lateViewer, "close");
+      return lateViewer;
+    });
+    vi.useFakeTimers();
+    try {
+      const opening = live.open({ botId: "bot", session: "a", owner: "owner", isCurrent: () => true, res: sse.response });
+      await vi.advanceTimersByTimeAsync(26_000);
+      expect(sse.events.map(event => event.type)).toEqual(["heartbeat", "waiting", "heartbeat", "heartbeat"]);
+      sse.destroy();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(sse.events).toHaveLength(4);
+      vi.useRealTimers();
+      release();
+      await opening;
+      expect(lateViewer.close).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("holds a slow start's waiting event to the one the agent-browser engine sends while its browser is busy", () => {

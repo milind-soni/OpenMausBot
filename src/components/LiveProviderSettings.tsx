@@ -1,6 +1,5 @@
 import { useState } from "react";
 
-import { desktopCapabilitiesNow } from "@/lib/desktop";
 import { t } from "@/lib/i18n";
 import { api } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -18,8 +17,8 @@ export function LiveProviderSettings({ locked = false, onSaving }: { locked?: bo
   const dispatch = useStoreDispatch();
   const live: LiveSettings = config?.live ?? { configured: false, voice: "", readTypedReplies: true, idleMinutes: 5 };
   const provider: LiveProvider = live.provider ?? "openai";
-  const desktop = desktopCapabilitiesNow();
-  const offerCodex = (desktop.host.platform === "darwin" || desktop.host.platform === "win32") && desktop.dictation.reasonCode !== "remote-server" && !config?.cloudHome;
+  // Codex CLI on the server negotiates SDP; the caller's mic/speakers stay on desktop, web, or phone.
+  const offerCodex = !config?.cloudHome && !config?.hostedWorkspace;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

@@ -204,6 +204,9 @@ it("the Owner's export carries the team's chats and nothing of a member's alone,
   await expect.poll(async () => (await rows(ada, support.threadId)).some((row) => row.text === `Shared ${SHARED}.`), { timeout: 60_000 }).toBe(true);
   await expect.poll(settled, { timeout: 20_000 }).toBe(true);
 
+  // Settled: nothing keeps the backup waiting, and the page is told so.
+  const quiet = await team.as(ada, "GET", "/api/workspace-backup/status");
+  expect(quiet.body, JSON.stringify(quiet.body)).toMatchObject({ busy: false, reasons: [] });
   const made = await team.as(ada, "POST", "/api/workspace-backup/export", { password: PASSWORD });
   expect(made.status, JSON.stringify(made.body)).toBe(200);
   const download = await fetch(`${team.base}/api/workspace-backup/download/${made.body.id}`, { headers: { ...fx.edge, authorization: `Bearer ${ada}` } });

@@ -9,6 +9,7 @@ import { writeFileAtomic } from "./atomic.ts";
 import type { InstanceConfigMap, ModelCatalog, ProviderInstance, RuntimeEvent, TextGenerationOptions } from "./contracts.ts";
 import type { ProviderRegistry } from "./harness/registry.ts";
 import type { ServiceCredential } from "./included-services.ts";
+import { TRIAL_CREDIT_NAME } from "../shared/trial-credit.ts";
 import { TRIAL_CREDIT_REFUSED, trialCreditEnds, trialCreditFailure, trialCreditRefusal, type TrialCreditEnd } from "./trial-credit.ts";
 
 export const CLOUD_CREDIT_INSTANCE = "trial-credit";
@@ -20,6 +21,9 @@ const CREDIT_KEY_ENV = "OPENMAUSBOT_TRIAL_CREDIT_KEY";
 /** OpenAI-compatible model ids, OpenRouter's provider/model[:variant] among them; an id only ever goes in a request body. */
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
 const MAX_MODELS = 20;
+/** Each step pays from the credit for everything its conversation still holds, so a conversation is summarized as early as
+ * on a 200k model, also on one that could take a million. */
+const CREDIT_CONTEXT_WINDOW = 200_000;
 /** The models it lists are asked for again this often while it cannot answer, at most. */
 const RETRY_MS = [15_000, 30_000, 60_000, 120_000, 300_000, 600_000] as const;
 /** Listed for a credit refused before it ever listed a model, so it can say why; nothing is ever sent to it. */
@@ -45,7 +49,7 @@ export function parseCreditModels(body: unknown): CreditModel[] {
 export function cloudCreditInstanceConfig(credential: ServiceCredential, models: readonly CreditModel[]): InstanceConfigMap {
   return {
     [CLOUD_CREDIT_INSTANCE]: {
-      driver: "openai-compat", displayName: "Trial credit · Claude", icon: CLOUD_CREDIT_ICON,
+      driver: "openai-compat", displayName: TRIAL_CREDIT_NAME, icon: CLOUD_CREDIT_ICON,
       config: { url: credential.api, apiKeyEnv: CREDIT_KEY_ENV, provider: "", model: models[0]!.id, managedModels: models.map(model => model.id) },
       environment: { [CREDIT_KEY_ENV]: credential.token },
     },
@@ -149,7 +153,7 @@ export class CloudCreditProvider {
   private async load(): Promise<void> {
     const credential = this.options.credential;
     if (!credential || !this.models.length || this.closed) return;
-    const catalog: ModelCatalog = { default: this.models[0]!.id, options: this.models.map(model => ({ id: model.id, label: model.label })) };
+    const catalog: ModelCatalog = { default: this.models[0]!.id, options: this.models.map(model => ({ id: model.id, label: model.label, contextWindow: CREDIT_CONTEXT_WINDOW })) };
     await this.options.registry.load(cloudCreditInstanceConfig(credential, this.models), instance => this.decorate(instance, catalog));
     this.loaded = true;
     this.options.onChange?.([CLOUD_CREDIT_INSTANCE]);

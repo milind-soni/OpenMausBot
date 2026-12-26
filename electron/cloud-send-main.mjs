@@ -6,9 +6,11 @@ import { createLoginHandoffClient } from "./cloud-logins.mjs";
 import { BOT_MOVE_LINE, MOVE_LINE, TEAM_MOVE_LINE, resultKey } from "./cloud-send-parts.mjs";
 import { createCloudSend, sendNotice } from "./cloud-send.mjs";
 import { patience as waitsFor } from "./patient-fetch.mjs";
+import { pageOf as windowPage } from "./place-page.mjs";
 
 const SESSION_LABEL = "Send to My Cloud";
 const MOVE_LABEL = "Move to My Cloud";
+const COPY_LABEL = "Copy to My Cloud";
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const sentence = (value) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 300) : null);
 
@@ -63,7 +65,7 @@ export async function openOwnerSession(target, fetchImpl, { label = SESSION_LABE
  *   home: () => { origin: string, grant: () => Promise<{ origin: string, code: string }> } | null,
  *   cookieFetch: typeof fetch,
  *   reconnect: (origin: string) => Promise<boolean>,
- *   power: { asleep(): boolean },
+ *   power: { asleep(): boolean, hold?(): void },
  *   file: () => string,
  *   window: () => { isDestroyed(): boolean, webContents: { send(channel: string, value: unknown): void, mainFrame: { url: string } } } | null,
  *   localOrigin: () => string,
@@ -80,15 +82,17 @@ export async function openOwnerSession(target, fetchImpl, { label = SESSION_LABE
  * `teamMove`: a bot moving from My Cloud into a team (team-move-main.mjs), whose line My Cloud's page shows.
  * `botMove`: some of this computer's bots moving to My Cloud (bot-move-main.mjs), whose line this computer's page shows.
  * `moveSession`: the one session every pass of the move uses (move-session.mjs); without it each pass opens its own.
+ * `copy`: the copy of this computer's bots to My Cloud (cloud-copy.mjs), whose line this computer's page shows;
+ * `copySession`: the one session its passes and checks use, as the move's.
  */
 export function installCloudSend({ ipcMain, cloudPage, server, local, home, cookieFetch, reconnect, power, file, window, localOrigin,
-  fetch: fetchImpl = globalThis.fetch, engineWaitMs, patience, space, move = () => null, teamMove = () => null, botMove = () => null, moveSession = null, t }) {
+  fetch: fetchImpl = globalThis.fetch, engineWaitMs, patience, space, move = () => null, teamMove = () => null, botMove = () => null, moveSession = null, copy = () => null, copySession = null, t }) {
   const handoff = createLoginHandoffClient();
   const pageOf = () => {
     const win = window();
     if (!win || win.isDestroyed()) return null;
     try {
-      const origin = new URL(win.webContents.mainFrame.url).origin;
+      const origin = new URL(windowPage(win).mainFrame.url).origin;
       return origin === localOrigin() ? "local" : origin === home()?.origin ? "cloud" : null;
     } catch { return null; }
   };
@@ -96,10 +100,11 @@ export function installCloudSend({ ipcMain, cloudPage, server, local, home, cook
   /** The notice either page gets, with the one-time move's line when there is one. */
   const notice = (snapshot) => {
     const line = moving(), team = pageOf() === "cloud" ? teamMove()?.view() ?? null : null, bots = pageOf() === "local" ? botMove()?.view() ?? null : null;
-    return { ...sendNotice(snapshot), ...(line ? { move: line } : {}), ...(team ? { teamMove: team } : {}), ...(bots ? { botMove: bots } : {}) };
+    const copied = pageOf() === "local" ? copy()?.view() ?? null : null;
+    return { ...sendNotice(snapshot), ...(line ? { move: line } : {}), ...(team ? { teamMove: team } : {}), ...(bots ? { botMove: bots } : {}), ...(copied ? { copy: copied } : {}) };
   };
   const deliver = (snapshot) => {
-    if (pageOf()) window().webContents.send("cloud-send:notice-changed", notice(snapshot));
+    if (pageOf()) windowPage(window()).send("cloud-send:notice-changed", notice(snapshot));
   };
   const read = async (route) => {
     const target = home();
@@ -119,6 +124,7 @@ export function installCloudSend({ ipcMain, cloudPage, server, local, home, cook
       open: (options) => {
         const target = home();
         if (!target) return Promise.reject(new Error("This computer has no My Cloud yet."));
+        if (options?.copy) return copySession ? copySession.open(target) : openOwnerSession(target, fetchImpl, { label: COPY_LABEL, background: false });
         if (options?.move && moveSession) return moveSession.open(target);
         return openOwnerSession(target, fetchImpl, options?.move ? { label: MOVE_LABEL, background: false } : {});
       },
@@ -163,8 +169,15 @@ export function installCloudSend({ ipcMain, cloudPage, server, local, home, cook
      * stops, and the check of what arrived. `files: false` leaves the bots' files. */
     move: (options) => send.send({ reason: "move", final: options?.final === true, ...(options?.scope ? { scope: options.scope } : {}), ...(options?.files === false ? { files: false } : {}) }),
     check: (options) => send.check(options),
+    /** A copy of everything to My Cloud, which changes nothing on this computer (cloud-send.mjs), and its check. */
+    copyPass: () => send.send({ reason: "copy" }),
+    copyCheck: (options) => send.check({ ...options, copy: true }),
     /** Each automation the move carried, and whether it was on here when it went. */
     switches: () => send.switches(),
+    /** What is switched off under "Also on My Cloud" or was removed there, by key: a copy leaves these. */
+    forCopy: () => send.forCopy(),
+    /** When a move last planned a pass to that Cloud (0: never): from then its record of both sides is a move's. */
+    movedAt: (origin) => send.forCopy(origin).moved,
     snapshot: () => send.snapshot(),
     /** The move's line changed: both pages get it again. */
     publish: () => deliver(send.snapshot()),

@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 
-import { DESCRIPTION_MAX, isSkillName, parseSkillMd, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX } from "../shared/skill-md.ts";
+import { DESCRIPTION_MAX, isSkillName, isTruthyFrontmatterFlag, parseSkillMd, readSkillFrontmatter, replaceSkillFrontmatterName, SKILL_FILE_MAX_BYTES, SKILL_FRONTMATTER, SKILL_NAME_MAX, SKILL_VERSION_MAX } from "../shared/skill-md.ts";
 import {
   ALL_BOTS_SCOPE,
   normalizeSkillScope,
@@ -27,13 +27,14 @@ import {
   writeSkillFolder,
   type SkillFolderFile,
 } from "./skill-folder.ts";
+import { librarySkillDirectory, readSkillLibraryIndex, skillsLibraryRoot } from "./skill-library.ts";
 import { entryExistsWithoutFollowing } from "./skill-storage.ts";
 import { skillUsageFor } from "./skill-usage.ts";
 import { listSkills, readSkillFile, scanSkillText, type SkillListing } from "./skills.ts";
 import { ownSkillFiles } from "./skill-side-files.ts";
 import { buildScriptSkillMd, ensureSkillFrontmatter, slugifySkillName } from "./workspace-skills-archive.ts";
+import { librarySnapshotItems } from "./workspace-skills-library.ts";
 import {
-  computerLocationSpecs,
   listRelativeFiles,
   readFolderFilesFromDisk,
   scanComputerLocations,
@@ -41,7 +42,7 @@ import {
   type ScannedDiskSkill,
 } from "./workspace-skills-scan.ts";
 
-export { computerLocationSpecs, readFolderFilesFromDisk, scanComputerLocations };
+export { scanComputerLocations };
 
 const scopeSchema = z.object({
   allBots: z.boolean().default(true),
@@ -53,6 +54,7 @@ const scopeSchema = z.object({
 const workspaceEntrySchema = z.object({
   name: z.string(),
   description: z.string(),
+  version: z.string().min(1).max(SKILL_VERSION_MAX).optional(),
   source: z.string(),
   sourceKind: z.enum(["claudeCode", "hermes", "codex", "openclaw", "agents", "cursor", "github", "local", "created", "linked", "bot"]).default("local"),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -63,9 +65,11 @@ const workspaceEntrySchema = z.object({
   scope: scopeSchema.default({ allBots: true, departments: [], bots: [] }),
   botOff: z.array(z.string()).default([]),
   warnings: z.array(z.string()).default([]),
+  // An older version drops this field and keeps the skill as a loose one.
+  plugin: z.object({ name: z.string(), version: z.string().optional() }).optional().catch(undefined),
 });
 
-type WorkspaceEntry = z.infer<typeof workspaceEntrySchema>;
+export type WorkspaceEntry = z.infer<typeof workspaceEntrySchema>;
 const workspaceIndexSchema = z.record(z.string(), workspaceEntrySchema);
 
 const linkedFolderSchema = z.object({
@@ -91,6 +95,7 @@ export interface WorkspaceBotSummary {
   name: string;
   section?: string;
   hidden?: boolean;
+  assignedSkills?: readonly string[];
 }
 
 export function workspaceSkillsRoot(dataDir: string = DATA_DIR): string {
@@ -118,16 +123,19 @@ function sha256Hex(text: string): string {
 }
 
 export function readWorkspaceIndex(dataDir: string = DATA_DIR): Record<string, WorkspaceEntry> {
+  const index: Record<string, WorkspaceEntry> = Object.create(null);
   try {
     const parsed = workspaceIndexSchema.safeParse(JSON.parse(readFileSync(indexPath(dataDir), "utf8")));
-    if (!parsed.success) return {};
-    return Object.fromEntries(Object.entries(parsed.data).filter(([name]) => isSkillName(name)));
+    if (parsed.success) {
+      for (const [name, entry] of Object.entries(parsed.data)) if (isSkillName(name)) index[name] = entry;
+    }
   } catch {
-    return {};
+    return index;
   }
+  return index;
 }
 
-function writeWorkspaceIndex(index: Record<string, WorkspaceEntry>, dataDir: string = DATA_DIR): void {
+export function writeWorkspaceIndex(index: Record<string, WorkspaceEntry>, dataDir: string = DATA_DIR): void {
   const root = workspaceSkillsRoot(dataDir);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   writeFileAtomic(indexPath(dataDir), `${JSON.stringify(index, null, 2)}\n`, { mode: 0o600 });
@@ -208,7 +216,7 @@ function scanLinkedFolderItems(dataDir: string): { folders: LinkedSkillFolder[];
   return { folders, skills, diskById };
 }
 
-function workspaceItemFromEntry(entry: WorkspaceEntry, dataDir: string, usage?: { uses: number; lastUsedAt?: number }): WorkspaceSkillItem {
+export function workspaceItemFromEntry(entry: WorkspaceEntry, dataDir: string, usage?: { uses: number; lastUsedAt?: number }): WorkspaceSkillItem {
   const dir = workspaceSkillDir(entry.name, dataDir);
   const files = entry.files.length ? ["SKILL.md", ...entry.files] : listRelativeFiles(dir);
   return {
@@ -227,6 +235,7 @@ function workspaceItemFromEntry(entry: WorkspaceEntry, dataDir: string, usage?: 
     files: files.includes("SKILL.md") ? files : ["SKILL.md", ...files],
     diskPath: dir,
     importedAt: entry.importedAt,
+    ...(entry.plugin ? { plugin: entry.plugin } : {}),
     ...(usage ? { usageCount: usage.uses, lastUsedAt: usage.lastUsedAt } : {}),
   };
 }
@@ -249,6 +258,7 @@ export function listWorkspaceSkillsSnapshot(
   const wsItems = Object.values(wsIndex)
     .map((entry) => workspaceItemFromEntry(entry, dataDir, usage[entry.name]))
     .sort((a, b) => a.name.localeCompare(b.name));
+  const libraryItems = librarySnapshotItems(bots, dataDir, usage);
 
   const botItems: WorkspaceSkillItem[] = [];
   for (const bot of bots) {
@@ -282,7 +292,7 @@ export function listWorkspaceSkillsSnapshot(
     : { locations: [], skills: [] };
 
   return {
-    skills: [...wsItems, ...botItems, ...linked.skills, ...computer.skills],
+    skills: [...wsItems, ...libraryItems, ...botItems, ...linked.skills, ...computer.skills],
     computerLocations: computer.locations,
     linkedFolders: linked.folders,
     ...(options.devices ? { devices: options.devices } : {}),
@@ -305,14 +315,12 @@ function uniqueWorkspaceName(name: string, index: Record<string, WorkspaceEntry>
 }
 
 function rewriteSkillNameInFrontmatter(text: string, nextName: string): string {
-  const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  const replaced = replaceSkillFrontmatterName(text, nextName);
+  if (replaced !== null) return replaced;
+  const fm = SKILL_FRONTMATTER.exec(text);
   if (!fm) return ensureSkillFrontmatter(text, nextName);
-  const fields = fm[1]!;
-  if (/^[ \t]*name[ \t]*:/m.test(fields)) {
-    const updated = fields.replace(/^([ \t]*name[ \t]*:[ \t]*)([^\r\n]*)/m, `$1${nextName}`);
-    return `${text.slice(0, fm.index)}---\n${updated}\n---${text.slice(fm.index + fm[0].length)}`;
-  }
-  return `${text.slice(0, fm.index)}---\nname: ${nextName}\n${fields}\n---${text.slice(fm.index + fm[0].length)}`;
+  const eol = fm[1]!.endsWith("\r\n") ? "\r\n" : "\n";
+  return `${fm[1]}name: ${nextName}${eol}${fm[2]}${fm[3]}${text.slice(fm[0].length)}`;
 }
 
 export function createWorkspaceSkill(input: {
@@ -348,6 +356,7 @@ export function installWorkspaceSkillFolder(input: {
   scope?: Partial<SkillScope>;
   autoEnableClean?: boolean;
   renameOnCollision?: boolean;
+  plugin?: { name: string; version?: string };
   dataDir?: string;
 }): WorkspaceSkillItem | { error: string } {
   const dataDir = input.dataDir ?? DATA_DIR;
@@ -380,6 +389,7 @@ export function installWorkspaceSkillFolder(input: {
     const entry: WorkspaceEntry = {
       name,
       description: prepared.parsed.description,
+      ...(prepared.parsed.version ? { version: prepared.parsed.version } : {}),
       source: input.source,
       sourceKind: input.sourceKind,
       sha256: sha256Hex(skillMd),
@@ -389,6 +399,7 @@ export function installWorkspaceSkillFolder(input: {
       enabled: (input.autoEnableClean ?? true) && warnings.length === 0,
       scope: normalizeSkillScope(input.scope ?? ALL_BOTS_SCOPE),
       botOff: [],
+      ...(input.plugin ? { plugin: input.plugin } : {}),
       warnings,
     };
     index[name] = entry;
@@ -492,6 +503,7 @@ export function duplicateWorkspaceSkill(
       sha256: sha256Hex(nextMd),
       scope: targetScope ? normalizeSkillScope(targetScope) : normalizeSkillScope(entry.scope),
       botOff: [],
+      plugin: undefined,
       importedAt: new Date().toISOString(),
     };
     index[nextName] = nextEntry;
@@ -510,6 +522,35 @@ export function deleteWorkspaceSkill(name: string, dataDir: string = DATA_DIR): 
   writeWorkspaceIndex(index, dataDir);
   rmSync(workspaceSkillDir(name, dataDir), { recursive: true, force: true });
   return { ok: true };
+}
+
+const pluginSkillNames = (index: Record<string, WorkspaceEntry>, plugin: string): string[] =>
+  Object.keys(index).filter((name) => index[name]!.plugin?.name === plugin);
+
+export function isPluginInstalled(plugin: string, dataDir: string = DATA_DIR): boolean {
+  return pluginSkillNames(readWorkspaceIndex(dataDir), plugin).length > 0;
+}
+
+/** Every skill a plugin brought, off or back on for one bot. A skill that is off for every bot stays off. */
+export function togglePluginForBot(plugin: string, botId: string, enabled: boolean, dataDir: string = DATA_DIR): boolean {
+  const index = readWorkspaceIndex(dataDir);
+  const names = pluginSkillNames(index, plugin);
+  for (const name of names) {
+    const others = index[name]!.botOff.filter((id) => id !== botId);
+    index[name]!.botOff = enabled ? others : [...others, botId].sort();
+  }
+  if (names.length) writeWorkspaceIndex(index, dataDir);
+  return names.length > 0;
+}
+
+/** Removes the skills the plugin brought, and no others. */
+export function deletePlugin(plugin: string, dataDir: string = DATA_DIR): boolean {
+  const index = readWorkspaceIndex(dataDir);
+  const names = pluginSkillNames(index, plugin);
+  for (const name of names) delete index[name];
+  if (names.length) writeWorkspaceIndex(index, dataDir);
+  for (const name of names) rmSync(workspaceSkillDir(name, dataDir), { recursive: true, force: true });
+  return names.length > 0;
 }
 
 function safeRelativeFilePath(filePath: string): string | null {
@@ -533,6 +574,12 @@ export function readSkillItemFile(
     const name = id.slice(3);
     if (!isSkillName(name)) return null;
     const full = join(workspaceSkillDir(name, dataDir), rel);
+    return readFileNoFollow(full, SKILL_FOLDER_LIMITS.fileBytes)?.toString("utf8") ?? null;
+  }
+  if (id.startsWith("library:")) {
+    const name = id.slice(8);
+    if (!isSkillName(name)) return null;
+    const full = join(librarySkillDirectory(skillsLibraryRoot(dataDir), name), rel);
     return readFileNoFollow(full, SKILL_FOLDER_LIMITS.fileBytes)?.toString("utf8") ?? null;
   }
   if (id.startsWith("bot:")) {
@@ -586,6 +633,8 @@ export function writeWorkspaceSkillFile(
     if ("error" in parsed) return parsed;
     writeFileAtomic(join(dir, "SKILL.md"), normalized, { mode: 0o600 });
     entry.description = parsed.description;
+    if (parsed.version) entry.version = parsed.version;
+    else delete entry.version;
     entry.sha256 = sha256Hex(normalized);
     entry.warnings = scanSkillText(normalized);
   } else {
@@ -659,6 +708,15 @@ export function copyExternalSkillToWorkspace(
     folderPath = item.diskPath;
     sourceLabel = item.source;
     sourceKind = item.sourceKind;
+  } else if (sourceId.startsWith("library:")) {
+    const name = sourceId.slice(8);
+    if (!isSkillName(name)) return { error: "Invalid library skill." };
+    const root = skillsLibraryRoot(dataDir);
+    const entry = readSkillLibraryIndex(root)[name];
+    if (!entry) return { error: "That library skill was not found." };
+    folderPath = librarySkillDirectory(root, name);
+    sourceLabel = entry.source;
+    sourceKind = entry.github ? "github" : "local";
   } else if (sourceId.startsWith("linked:")) {
     const linked = scanLinkedFolderItems(dataDir);
     const disk = linked.diskById.get(sourceId);
@@ -768,6 +826,13 @@ export interface WorkspaceSkillBot {
   deviceIds?: readonly string[];
 }
 
+/** `disable-model-invocation: true` in the skill's SKILL.md: only a person runs it, as `/name`. */
+// Read on its own, not through parseSkillMd: a linked SKILL.md may leave out the name and description the scanner fills in.
+const modelOff = (file: string): { disableModelInvocation?: true } => {
+  const text = readFileNoFollow(file, SKILL_FILE_MAX_BYTES)?.toString("utf8");
+  return text && isTruthyFrontmatterFlag(readSkillFrontmatter(text)?.fields["disable-model-invocation"]) ? { disableModelInvocation: true } : {};
+};
+
 export function workspaceSkillsForBot(
   bot: WorkspaceSkillBot,
   shadowed: ReadonlySet<string>,
@@ -785,7 +850,7 @@ export function workspaceSkillsForBot(
     const file = join(folder, "SKILL.md");
     if (!existsSync(file)) continue;
     seen.add(name);
-    out.push({ name, description: entry.description, folder, file });
+    out.push({ name, description: entry.description, folder, file, ...modelOff(file) });
   }
 
   const linked = scanLinkedFolderItems(dataDir);
@@ -793,7 +858,8 @@ export function workspaceSkillsForBot(
     if (seen.has(skill.name) || !skill.enabled || !skill.diskPath) continue;
     if (!skillAppliesToBot(skill.scope, bot, skill.botOff, bot.deviceIds)) continue;
     seen.add(skill.name);
-    out.push({ name: skill.name, description: skill.description, folder: skill.diskPath, file: join(skill.diskPath, "SKILL.md") });
+    const file = join(skill.diskPath, "SKILL.md");
+    out.push({ name: skill.name, description: skill.description, folder: skill.diskPath, file, ...modelOff(file) });
   }
   return out;
 }
@@ -827,6 +893,7 @@ export function workspaceSkillListingsForBot(
       origin: "all-bots",
       ...(scope.allBots ? { allBots: true as const } : {}),
       workspaceId: `ws:${name}`,
+      ...modelOff(join(workspaceSkillDir(name, dataDir), "SKILL.md")),
     });
   }
 
@@ -849,6 +916,7 @@ export function workspaceSkillListingsForBot(
       origin: "all-bots",
       ...(skill.scope.allBots ? { allBots: true as const } : {}),
       workspaceId: skill.id,
+      ...(skill.diskPath ? modelOff(join(skill.diskPath, "SKILL.md")) : {}),
     });
   }
   return out;

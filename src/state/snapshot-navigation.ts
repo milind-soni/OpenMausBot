@@ -1,5 +1,84 @@
-import { branchLeafFrom } from "../../shared/conversation-branch";
-import type { AppState, Bot, Group, Message } from "./store";
+import { branchLeafFrom, branchPath } from "../../shared/conversation-branch";
+import { botShowsUnread } from "@/lib/bot-unread";
+import type { Action, AppState, Bot, Group, Message, Task } from "./store";
+
+/** Opens another chat or page: the person's choice, or a notification they pressed. Not `showChat`, which a page that is
+ * no longer there sends by itself. */
+function opensElsewhere(action: Action): boolean {
+  switch (action.type) {
+    case "botAdded":
+      return !action.preserveSelection;
+    case "select": case "newTask": case "switchTask": case "newGroupTask": case "switchGroupTask":
+    case "showRoutines": case "showTeamMap": case "showFiles": case "showWebPanel":
+    case "showPublishedApps": case "showSkillBurgers": case "showTeamFiles": case "showTeam": case "showTeamBots":
+    case "showDirect": case "showAnnouncements":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** The Skills window lies over the chats and pages. One opened behind it counts in `left`, for the window to make way; a
+ * chat that only changed there (deleted elsewhere, say) does not. */
+export function openedBehindSkills(state: AppState, action: Action): AppState {
+  if (!state.skillsFinder || !opensElsewhere(action)) return state;
+  return { ...state, skillsFinder: { ...state.skillsFinder, left: (state.skillsFinder.left ?? 0) + 1 } };
+}
+
+export function advancesSelection(action: Action, state: AppState): boolean {
+  switch (action.type) {
+    case "toggleComputer":
+      return action.open ?? !state.computerOpen;
+    case "toggleInspector":
+      return action.open ?? !state.inspectorOpen;
+    case "toggleActivity":
+      return action.open ?? !state.activityOpen;
+    case "toggleSettings":
+      if (action.botId !== undefined && !state.bots.some(bot => bot.id === action.botId && !bot.hidden)) return false;
+      return action.open ?? (action.botId !== undefined || !state.settingsOpen);
+    case "openDataResult": case "openSignIn":
+      return action.botId !== undefined && state.bots.some(bot => bot.id === action.botId);
+    case "showChat": case "showSkills": case "openForkPanel":
+      return true;
+    default:
+      return opensElsewhere(action);
+  }
+}
+
+export function switchedBot(previous: Bot, snapshot: Bot): Bot {
+  return {
+    ...previous, ...snapshot,
+    computer: snapshot.computer, toolScope: snapshot.toolScope, managedSections: snapshot.managedSections,
+    vpsAlias: snapshot.vpsAlias, liveVoice: snapshot.liveVoice, liveOverride: snapshot.liveOverride, newThreadModel: snapshot.newThreadModel,
+    threadCounts: snapshot.threadCounts, messages: snapshot.messages ?? [], hasMore: snapshot.hasMore,
+    awaitingThreadSnapshot: false, switchingTo: undefined,
+  };
+}
+
+export function replaySwitchEvents(state: AppState, snapshot: Bot, frames: AppState["backgroundThreadEvents"][string], reduce: (state: AppState, action: Action) => AppState): AppState {
+  const snapshotPath = new Set(branchPath(snapshot.messages ?? [], snapshot.activeLeafId).map((message) => message.id));
+  let replayedBranch = false;
+  for (const frame of frames) {
+    if (frame.type === "threadActive") replayedBranch = true;
+    if (frame.type === "messageAdded" && snapshotPath.delete(frame.message.id) && replayedBranch
+      && frame.message.parentId && frame.message.parentId === state.bots.find((bot) => bot.id === snapshot.id)?.activeLeafId) {
+      state = reduce(state, { type: "threadActive", threadId: frame.threadId, activeLeafId: frame.message.id });
+    } else state = reduce(state, frame);
+  }
+  return state;
+}
+
+export function reconcileSwitchRead(bot: Bot, atStart: Task | undefined, current: Task | undefined, shown: boolean): Bot {
+  const changed = atStart && current && (current.unread !== atStart.unread || current.heldUnread !== atStart.heldUnread ||
+    current.lastReadMessageId !== atStart.lastReadMessageId);
+  if (!changed && !shown) return bot;
+  const tasks = bot.tasks?.map((task) => {
+    if (task.threadId !== bot.threadId) return task;
+    if (!changed) return { ...task, unread: false };
+    return { ...task, unread: current.unread, heldUnread: current.heldUnread, lastReadMessageId: current.lastReadMessageId };
+  });
+  return { ...bot, tasks, unread: botShowsUnread({ tasks }) };
+}
 
 export function switchBotBranch(state: AppState, botId: string, threadId: string, messageId: string): AppState {
   const panel = state.forkPanel;
@@ -19,25 +98,25 @@ export function visibleMessages(bot: Pick<Bot, "messages" | "activeLeafId">): Me
   if (!leafId) return bot.messages;
   const cached = branches.get(bot.messages);
   if (cached?.leafId === leafId) return cached.path;
-  const byId = new Map(bot.messages.map((m) => [m.id, m]));
-  if (!byId.has(leafId)) return bot.messages;
-  const path: Message[] = [];
-  let cur = byId.get(leafId);
-  while (cur) {
-    path.push(cur);
-    cur = cur.parentId ? byId.get(cur.parentId) : undefined;
-  }
-  path.reverse();
+  const path = branchPath(bot.messages, leafId);
+  if (!path.length) return bot.messages;
   branches.set(bot.messages, { leafId, path });
   return path;
 }
 
+type Listed = Pick<Bot, "id" | "hidden">;
+
+/** Where the page goes when it has no conversation to stay on: `home`, the person's own MausBot on a Team Cloud, else the
+ * first bot that is not archived. */
+export const homeSelection = (bots: readonly Listed[], home: string | undefined): string =>
+  (bots.find((bot) => bot.id === home && !bot.hidden) ?? bots.find((bot) => !bot.hidden) ?? bots[0])?.id ?? "";
+
 /** The conversation a snapshot opens on: the one already open when the snapshot still has it, else the one to resume,
- * else the first bot. */
-export function hydratedSelectedId(selectedId: string, bots: readonly Pick<Bot, "id" | "hidden">[], groups: readonly Pick<Group, "id">[], resumeId: string | undefined): string {
+ * else `home`. */
+export function hydratedSelectedId(selectedId: string, bots: readonly Listed[], groups: readonly Pick<Group, "id">[], resumeId: string | undefined, home?: string): string {
   const known = (id: string) => bots.some((b) => b.id === id) || groups.some((g) => g.id === id);
   const resumed = resumeId && (bots.some((b) => b.id === resumeId && !b.hidden) || groups.some((g) => g.id === resumeId)) ? resumeId : "";
-  return selectedId && known(selectedId) ? selectedId : resumed || (bots[0]?.id ?? "");
+  return selectedId && known(selectedId) ? selectedId : resumed || homeSelection(bots, home);
 }
 
 export function navigatedSince(

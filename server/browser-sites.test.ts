@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
 
 import { browserRestoreKey } from "./browser-engine.ts";
-import { connectCdp, decryptBrowserState, encryptBrowserState, listSignedInSites, signOutOfSites, signedInSites, type BrowserSitesTarget, type CdpEvent } from "./browser-sites.ts";
+import { cleanupBrowserStateTempDir, connectCdp, decryptBrowserState, encryptBrowserState, listSignedInSites, signOutOfSites, signedInSites, type BrowserSitesTarget, type CdpEvent } from "./browser-sites.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const KEY = "a".repeat(64);
@@ -295,5 +295,26 @@ describe("the DevTools connection", () => {
     await gone;
     expect(events).toEqual([{ method: "Target.attachedToTarget", params: { sessionId: "child", targetInfo: { type: "iframe" } }, sessionId: "page" }]);
     await expect(cdp.send("Browser.getVersion")).rejects.toThrow();
+  });
+
+  it("cleans up browser state temp dirs with Windows retries and swallows removal failures", async () => {
+    const calls: Array<{ dir: string; options: unknown }> = [];
+    await cleanupBrowserStateTempDir("/tmp/omb-state-1", (async (dir, options) => {
+      calls.push({ dir: String(dir), options });
+    }) as typeof import("node:fs/promises").rm);
+    expect(calls).toEqual([{
+      dir: "/tmp/omb-state-1",
+      options: { recursive: true, force: true, maxRetries: 5, retryDelay: 100 },
+    }]);
+
+    const warnings: Array<{ message: string; error: unknown }> = [];
+    await expect(cleanupBrowserStateTempDir(
+      "/tmp/omb-state-2",
+      (async () => { throw new Error("EBUSY"); }) as typeof import("node:fs/promises").rm,
+      (message, error) => warnings.push({ message, error }),
+    )).resolves.toBeUndefined();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]!.message).toContain("/tmp/omb-state-2");
+    expect((warnings[0]!.error as Error).message).toBe("EBUSY");
   });
 });

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 
 import type { LayerKind } from "../../../shared/skill-burger/layers";
 import { cn } from "@/lib/cn";
@@ -47,8 +47,31 @@ export function Sheen({ children, text }: { children: ReactNode; text: string })
   );
 }
 
-/** The Skill Burger in the chat: a small pill with the run's app marks, its count and one action. Its steps open above it
- * only when someone taps it, never on their own; the pill grows a little as marks are added, smoothly. */
+const LATEST_EXCHANGE = '[role="log"] [data-mid]:not([data-earlier])';
+
+/** A `:has()` on the chat for this would restyle the whole transcript on every row added to it. */
+function useExchangeHover(pill: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    const node = pill.current;
+    const chat = node?.closest("main");
+    if (!node || !chat) return;
+    const mark = (hovered: boolean) => node.toggleAttribute("data-exchange-hover", hovered);
+    const over = (event: MouseEvent) => mark(event.target instanceof Element && event.target.closest(LATEST_EXCHANGE) !== null);
+    const leave = () => mark(false);
+    // Browsers send no event for a pointer that already rests there.
+    mark(chat.querySelector(`${LATEST_EXCHANGE}:hover`) !== null);
+    chat.addEventListener("mouseover", over, { passive: true });
+    chat.addEventListener("mouseleave", leave);
+    return () => {
+      chat.removeEventListener("mouseover", over);
+      chat.removeEventListener("mouseleave", leave);
+    };
+  }, [pill]);
+}
+
+/** The Skill Burger in the chat: the run's app marks, its count and one action as quiet grey words, full ink while the
+ * pill or the latest exchange is hovered (hierarchy.css). Its steps open above it only when someone taps it, never on
+ * their own; the pill grows a little as marks are added, smoothly. */
 export function BurgerPill({ marks, label, tone = "normal", open, controls, toggleLabel, onToggle, action }: {
   marks: readonly PillMark[];
   label: ReactNode;
@@ -59,7 +82,9 @@ export function BurgerPill({ marks, label, tone = "normal", open, controls, togg
   onToggle: () => void;
   action?: ReactNode;
 }) {
+  const pill = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
+  useExchangeHover(pill);
   const [width, setWidth] = useState<number | undefined>(undefined);
   useLayoutEffect(() => {
     const node = inner.current;
@@ -73,8 +98,9 @@ export function BurgerPill({ marks, label, tone = "normal", open, controls, togg
   const newest = marks.length ? markKey(marks[marks.length - 1]!) : "";
   return (
     <div
+      ref={pill}
       data-burger-pill=""
-      className="burger-pill h-9 max-w-full overflow-hidden rounded-full bg-raised shadow-sm transition-[width] duration-200 ease-out motion-reduce:transition-none"
+      className="burger-pill h-9 max-w-full overflow-hidden rounded-full transition-[width] duration-200 ease-out motion-reduce:transition-none"
       style={width === undefined ? undefined : { width }}
     >
       <div ref={inner} className="flex h-9 w-max items-center gap-1 pe-1">
@@ -92,7 +118,7 @@ export function BurgerPill({ marks, label, tone = "normal", open, controls, togg
               <span
                 key={markKey(mark)}
                 className={cn(
-                  "flex size-6 items-center justify-center rounded-full bg-card ring-2 ring-[var(--color-raised)]",
+                  "flex size-6 items-center justify-center rounded-full bg-card ring-2 ring-[var(--color-app)]",
                   index > 0 && "-ms-2",
                   markKey(mark) === newest && "burger-mark-in",
                 )}
@@ -101,7 +127,7 @@ export function BurgerPill({ marks, label, tone = "normal", open, controls, togg
               </span>
             ))}
           </span>
-          <span className={cn("min-w-0 whitespace-pre", tone === "danger" ? "text-danger" : "text-ink")}>{label}</span>
+          <span data-burger-quiet={tone === "danger" ? undefined : ""} className={cn("min-w-0 whitespace-pre", tone === "danger" ? "text-danger" : "text-ink-secondary")}>{label}</span>
         </button>
         {action}
       </div>
@@ -111,4 +137,4 @@ export function BurgerPill({ marks, label, tone = "normal", open, controls, togg
 
 /** The pill's one action: Add, Add the path, or Undo. */
 export const PILL_ACTION =
-  "flex h-7 shrink-0 items-center gap-1 rounded-full bg-ink/[0.06] px-3 text-[12px] font-medium text-accent-text outline-none transition-colors hover:bg-ink/[0.1] focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-default disabled:bg-transparent disabled:text-ink-tertiary motion-reduce:transition-none";
+  "burger-action flex h-7 shrink-0 items-center gap-1 rounded-full px-3 text-[12px] font-medium text-ink-secondary outline-none transition-colors hover:bg-ink/[0.06] focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-default disabled:bg-transparent disabled:text-ink-tertiary motion-reduce:transition-none";

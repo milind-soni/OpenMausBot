@@ -674,6 +674,15 @@ export class ProviderRegistry {
     this.lastAuth.set(instanceId, { authenticated: true, read: ++this.readsBegun });
   }
 
+  async refreshAfterRenewal(instanceId: InstanceId): Promise<void> {
+    const instance = this.get(instanceId);
+    if (!instance) return;
+    instance.forgetAuthentication?.();
+    this.sawSignedIn(instanceId);
+    this.forgetSnapshots();
+    await this.read(instance);
+  }
+
   private saveStatus(): void {
     this.status?.save(this.instances().flatMap(({ instanceId, driverKind }) => {
       const snapshot = this.lastSnapshots.get(instanceId) ?? this.seeds.get(instanceId);
@@ -712,6 +721,7 @@ export class ProviderRegistry {
           };
         }
         const inst = entry.live;
+        if (inst.prepareModelList) await inst.prepareModelList();
         const cli = this.cliByInstance.get(inst.instanceId);
         const snapshot = withWslNotice(await statusOf(inst), cli);
         return {
@@ -734,6 +744,7 @@ export class ProviderRegistry {
             nativeImageInput: inst.adapter.capabilities.nativeImageInput === true,
             effortLevels: inst.adapter.capabilities.effortLevels,
             modelVariants: inst.adapter.capabilities.modelVariants === true,
+            guestTurns: inst.adapter.capabilities.guestTurns === "confined",
             queueing: inst.adapter.capabilities.queueing === true,
             steerImages: inst.adapter.capabilities.steerImages === true,
             localComputerMcp: inst.adapter.capabilities.localComputerMcp === true

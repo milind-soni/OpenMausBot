@@ -5,6 +5,7 @@ import type { SendReceipt, WorldSnapshot } from "../scorers/snapshot.ts";
 import { makeClient, waitUntil } from "./api.ts";
 import type { ApiClient } from "./api-types.ts";
 import { installLibrarySkill, setLibrarySkillEveryBot } from "../../server/skill-library.ts";
+import { jsonLines } from "../../server/testing/json-lines.ts";
 
 export interface WorldContext {
   sends: SendReceipt[];
@@ -71,8 +72,7 @@ export abstract class BaseWorld {
    * overrides this to derive the same row shape from real thread messages,
    * so it may return a promise. */
   protected evidence(): Array<Record<string, any>> | Promise<Array<Record<string, any>>> {
-    if (!existsSync(this.evidencePath)) return [];
-    return readFileSync(this.evidencePath, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    return jsonLines(this.evidencePath);
   }
 
   protected botState(botKey: string): Promise<any> {

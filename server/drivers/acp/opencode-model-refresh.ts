@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -5,6 +6,8 @@ import { openCodeModelId } from "../../../shared/opencode-model-id.ts";
 import { writeFileAtomic } from "../../atomic.ts";
 import { DATA_DIR } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
+import { modelReadHasFailed, modelReadIsUnconfirmed, notedStartupModelCheckedAt, readStartupModelCacheEntry, startupRefreshNow } from "../../startup-model-catalog.ts";
+import { modelReadBeganAt } from "./model-catalog.ts";
 import { declareOpenCodeModels } from "./opencode-typed-model.ts";
 
 export interface LiveModelList {
@@ -37,10 +40,13 @@ const REFRESH_CHECK_MS = 10 * 60_000;
 const FETCH_TIMEOUT_MS = 10_000;
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_MODELS = 2_000;
+const MAX_CACHED_CREDENTIALS = 32;
+const requestOrder = Symbol("requestOrder");
+let nextRequest = 0;
 
 interface Stored {
-  /** Each provider's last listing that answered. */
-  providers: Record<string, { checkedAt: number; models: string[] }>;
+  /** Last successful listing by provider, endpoint and effective credential. */
+  providers: Record<string, { checkedAt: number; models: string[]; [requestOrder]?: number }>;
   /** When each OpenCode instance last read its models past OpenCode's own catalog cache. */
   refreshedAt: Record<string, number>;
 }
@@ -54,10 +60,11 @@ function load(): Stored {
   memo = { providers: {}, refreshedAt: {} };
   try {
     const raw = record(JSON.parse(readFileSync(storePath(), "utf8")));
-    for (const [provider, value] of Object.entries(record(raw.providers))) {
+    for (const [listing, value] of Object.entries(record(raw.providers)).slice(-MAX_CACHED_CREDENTIALS)) {
+      if (!/^[a-f0-9]{64}$/u.test(listing)) continue;
       const entry = record(value);
       const models = Array.isArray(entry.models) ? entry.models.filter((id): id is string => typeof id === "string") : [];
-      if (typeof entry.checkedAt === "number" && models.length) memo.providers[provider] = { checkedAt: entry.checkedAt, models };
+      if (typeof entry.checkedAt === "number" && models.length) memo.providers[listing] = { checkedAt: entry.checkedAt, models };
     }
     for (const [instanceId, at] of Object.entries(record(raw.refreshedAt))) {
       if (typeof at === "number" && Number.isFinite(at)) memo.refreshedAt[instanceId] = at;
@@ -71,6 +78,10 @@ function save(): void {
     mkdirSync(dirname(storePath()), { recursive: true });
     writeFileAtomic(storePath(), JSON.stringify(load()), { durable: false });
   } catch {}
+}
+
+function listingId(list: LiveModelList, key: string): string {
+  return createHash("sha256").update(JSON.stringify([list.provider, list.url, key])).digest("hex");
 }
 
 export function openCodeCatalogRefreshedAt(instanceId: string): number {
@@ -113,23 +124,30 @@ async function readListing(list: LiveModelList, key: string, fetcher: typeof fet
 /** Reads the listing of every provider whose key `env` holds. A listing that fails keeps the last one that answered. */
 export async function refreshLiveModelLists(
   env: Record<string, string | undefined>,
-  options: { lists?: readonly LiveModelList[]; fetch?: typeof fetch; now?: () => number } = {},
+  options: { lists?: readonly LiveModelList[]; fetch?: typeof fetch; now?: () => number; owns?: () => boolean } = {},
 ): Promise<void> {
   const store = load();
   let changed = false;
   await Promise.all((options.lists ?? OPENCODE_LIVE_MODEL_LISTS).map(async (list) => {
     const key = env[list.env]?.trim();
     if (!key) return;
+    const id = listingId(list, key);
+    const request = ++nextRequest;
     try {
       const models = await readListing(list, key, options.fetch ?? fetch);
       if (!models.length) throw new Error("the listing names no model");
-      store.providers[list.provider] = { checkedAt: (options.now ?? Date.now)(), models };
+      if (store !== memo || options.owns?.() === false || env[list.env]?.trim() !== key) return;
+      if ((store.providers[id]?.[requestOrder] ?? 0) > request) return;
+      const checkedAt = (options.now ?? Date.now)();
+      delete store.providers[id];
+      store.providers[id] = { checkedAt, models, [requestOrder]: request };
+      for (const oldest of Object.keys(store.providers).slice(0, -MAX_CACHED_CREDENTIALS)) delete store.providers[oldest];
       changed = true;
-    } catch (error) {
-      console.warn(`[opencode] could not read ${list.provider}'s model list (${error instanceof Error ? error.message : String(error)}); keeping the last one`);
+    } catch {
+      console.warn(`[opencode] could not read ${list.provider}'s model list; keeping the last one`);
     }
   }));
-  if (changed) save();
+  if (changed && store === memo) save();
 }
 
 /** Declares to OpenCode the last listed models of every provider whose key `env` holds. */
@@ -139,8 +157,9 @@ export function declareLiveOpenCodeModels(
 ): void {
   const store = load();
   declareOpenCodeModels(env, Object.fromEntries(lists.flatMap((list) => {
-    const models = store.providers[list.provider]?.models;
-    return env[list.env]?.trim() && models?.length ? [[list.provider, models]] : [];
+    const key = env[list.env]?.trim();
+    const models = key ? store.providers[listingId(list, key)]?.models : undefined;
+    return models?.length ? [[list.provider, models]] : [];
   })));
 }
 
@@ -157,18 +176,146 @@ export interface OpenCodeModelSources {
 export interface OpenCodeRefreshSchedule extends OpenCodeModelSources {
   everyMs?: number;
   checkMs?: number;
+  /** mtime of the engine's model config. A newer file re-reads the catalog without waiting out `everyMs`. */
+  configMtimeMs?: () => number | undefined;
 }
 
-/** Reads the instance's models again past every cache once they are `everyMs` old: checked once its start-up read is
- * done and every `checkMs` after, on the wall clock, which keeps counting while a Cloud is suspended. */
-export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: string, schedule: OpenCodeRefreshSchedule = {}): void {
+const CONFIG_REFRESH_RETRY_MS = 60_000;
+
+type ConfigCatalogRead = { done: Promise<void>; coversThrough: number };
+
+function catalogConfirmed(instance: ProviderInstance): boolean {
+  const models = instance.models;
+  return instance.modelsUnconfirmed !== true && !modelReadHasFailed(models) && !modelReadIsUnconfirmed(models);
+}
+
+/** Reads the instance's models again past every cache once they are `everyMs` old, and when `configMtimeMs` is newer
+ * than the list already saved. Checked once its start-up read is done and every `checkMs` after, on the wall clock,
+ * which keeps counting while a Cloud is suspended. Returns the check a model list runs, so an unchanged file does not
+ * discover again. */
+export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: string, schedule: OpenCodeRefreshSchedule = {}): () => Promise<void> {
   const now = schedule.now ?? Date.now;
+  const everyMs = schedule.everyMs ?? OPENCODE_MODEL_REFRESH_MS;
   let disposed = false;
-  const refreshWhenDue = () => {
-    if (!disposed && now() - openCodeCatalogRefreshedAt(instanceId) >= (schedule.everyMs ?? OPENCODE_MODEL_REFRESH_MS)) {
-      void instance.refreshModels?.().catch(() => {});
-    }
+  let catalogCoveredThrough: number | null = null;
+  let coveredConfigMtime: number | null = null;
+  let inflight: ConfigCatalogRead | null = null;
+  let retryAt = 0;
+  let startupAwaited = false;
+  let startupPending: Promise<void> | null = null;
+  let startupCoverage = Number.NEGATIVE_INFINITY;
+
+  const mtime = () => schedule.configMtimeMs?.() ?? Number.NEGATIVE_INFINITY;
+
+  let diskCheckedAt: number | null | undefined;
+  const savedCheckedAt = () => {
+    const noted = notedStartupModelCheckedAt(instanceId);
+    if (noted === undefined && diskCheckedAt === undefined) diskCheckedAt = readStartupModelCacheEntry(instanceId)?.checkedAt ?? null;
+    const checkedAt = noted !== undefined ? noted : diskCheckedAt;
+    return typeof checkedAt === "number" && checkedAt > 0 ? checkedAt : null;
   };
+
+  const includeSavedReadTime = () => {
+    const saved = savedCheckedAt();
+    if (saved !== null && (catalogCoveredThrough === null || saved > catalogCoveredThrough)) catalogCoveredThrough = saved;
+  };
+
+  const readCoverageThrough = (configMtime: number) => {
+    const readStart = modelReadBeganAt(instanceId);
+    return readStart !== undefined && readStart < configMtime ? readStart : configMtime;
+  };
+
+  const refreshCatalog = (configMtimeAtStart: number): ConfigCatalogRead => {
+    const entry = { coversThrough: configMtimeAtStart, done: Promise.resolve() };
+    entry.done = (async () => {
+      let confirmed = false;
+      try {
+        const calledAt = Date.now();
+        const priorReadStart = modelReadBeganAt(instanceId);
+        const pending = instance.refreshModels?.();
+        const readStart = modelReadBeganAt(instanceId);
+        const startedHere = readStart !== undefined && readStart !== priorReadStart && readStart >= calledAt;
+        entry.coversThrough = readCoverageThrough(configMtimeAtStart);
+        await pending;
+        confirmed = catalogConfirmed(instance);
+        // A later save can have an earlier mtime than a future-dated file.
+        if (confirmed && startedHere) coveredConfigMtime = mtime() === configMtimeAtStart ? configMtimeAtStart : null;
+      } catch {}
+      if (inflight === entry) inflight = null;
+      if (confirmed) {
+        if (catalogCoveredThrough === null || entry.coversThrough > catalogCoveredThrough) catalogCoveredThrough = entry.coversThrough;
+        retryAt = 0;
+      } else retryAt = now() + CONFIG_REFRESH_RETRY_MS;
+    })();
+    inflight = entry;
+    return entry;
+  };
+
+  const followUpIfEdited = async (running: ConfigCatalogRead, allowFollowUp: boolean): Promise<void> => {
+    await running.done;
+    if (allowFollowUp && running.coversThrough < mtime() && !disposed) return refreshIfEdited(false, running.coversThrough);
+  };
+
+  const refreshIfEdited = async (allowFollowUp = true, priorReadThrough?: number): Promise<void> => {
+    if (disposed) return;
+    const edited = mtime();
+    if (!Number.isFinite(edited)) return;
+    const running = inflight;
+    if (running) return followUpIfEdited(running, allowFollowUp);
+    if (coveredConfigMtime !== null && edited === coveredConfigMtime) return;
+    includeSavedReadTime();
+    // A save dated on the read's own stamp can still be newer than the mtime that read began with.
+    const changedSinceRead = priorReadThrough !== undefined && edited > priorReadThrough;
+    if (catalogCoveredThrough !== null && edited <= catalogCoveredThrough && !changedSinceRead && !(startupPending && edited > startupCoverage)) return;
+    if (startupPending) {
+      const readThrough = priorReadThrough ?? startupCoverage;
+      await startupPending;
+      if (disposed) return;
+      return refreshIfEdited(allowFollowUp, readThrough);
+    }
+    if (now() < retryAt) return;
+    if (!startupAwaited && instance.startupModelRefresh) {
+      // The start-up read is not in `inflight`: judge it by when it began. A list inside that read waits on the
+      // gate the refresh itself waits on, so a queued refresh starts before this await.
+      startupAwaited = true;
+      const startupReadThrough = readCoverageThrough(edited);
+      startupCoverage = startupReadThrough;
+      const pending = startupRefreshNow(instance.startupModelRefresh).catch(() => {});
+      startupPending = pending;
+      try {
+        await pending;
+      } finally {
+        if (startupPending === pending) startupPending = null;
+      }
+      if (disposed) return;
+      // The start-up read may have saved a newer list. A save during it is newer than `edited`, and the completion
+      // may already be reading that mtime: join that read instead of returning the list it began with.
+      includeSavedReadTime();
+      const seenNow = mtime();
+      const started = inflight;
+      if (started) return followUpIfEdited(started, allowFollowUp);
+      if (coveredConfigMtime !== null && seenNow === coveredConfigMtime) return;
+      // A save dated on this read's own stamp can still be newer than the mtime the wait began with.
+      const changedSinceStartup = startupReadThrough < seenNow;
+      if (catalogCoveredThrough !== null && !(seenNow > catalogCoveredThrough) && !changedSinceStartup) return;
+      if (!catalogConfirmed(instance)) retryAt = now() + CONFIG_REFRESH_RETRY_MS;
+      if (now() < retryAt) return;
+      if (changedSinceStartup && allowFollowUp) return refreshIfEdited(false, startupReadThrough);
+    }
+    if (now() < retryAt) return;
+    return followUpIfEdited(refreshCatalog(mtime()), allowFollowUp);
+  };
+
+  const refreshWhenDue = () => {
+    if (disposed) return;
+    if (now() - openCodeCatalogRefreshedAt(instanceId) >= everyMs) {
+      if (inflight) return;
+      void refreshCatalog(mtime());
+      return;
+    }
+    void refreshIfEdited();
+  };
+
   const timer = setInterval(refreshWhenDue, schedule.checkMs ?? REFRESH_CHECK_MS);
   timer.unref?.();
   void (instance.startupModelRefresh ?? Promise.resolve()).then(refreshWhenDue, refreshWhenDue);
@@ -178,4 +325,5 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
     clearInterval(timer);
     await dispose();
   };
+  return refreshIfEdited;
 }

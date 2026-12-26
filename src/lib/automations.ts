@@ -22,6 +22,9 @@ export interface Automation {
   botId: string;
   instructions: string;
   enabled: boolean;
+  readOnly?: boolean;
+  /** The server would refuse this person a change or a delete. */
+  mayChange?: false;
   schedule?: RoutineSchedule;
   eventTypes?: string[];
   /** kind "app": what it watches, its problem and what it skipped. */
@@ -54,7 +57,7 @@ export function automationsFrom(sources: { routines: readonly Routine[]; webhook
   return [
     ...sources.routines.map((routine): Automation => ({
       kind: "schedule", id: routine.id, name: routine.name, botId: routine.botId, instructions: routine.prompt, enabled: routine.enabled,
-      schedule: routine.schedule, nextRunAt: routine.enabled ? routine.nextRunAt : null, runs: runsOf(routine.id),
+      ...(routine.readOnly ? { readOnly: true } : {}), ...(routine.mayChange === false ? { mayChange: false as const } : {}), schedule: routine.schedule, nextRunAt: routine.enabled ? routine.nextRunAt : null, runs: runsOf(routine.id),
       ...(routine.checkedAt !== undefined ? { checkedAt: routine.checkedAt } : {}), ...(routine.checkTrouble ? { checkTrouble: routine.checkTrouble, ...(routine.checkTroubleCode ? { checkTroubleCode: routine.checkTroubleCode } : {}) } : {}),
       ...(routine.access === "read-and-draft" ? { readsAndDrafts: true } : {}), ...(routine.noStartStreak ? { noStartStreak: routine.noStartStreak } : {}),
       ...(routine.useLentComputer ? { useLentComputer: true as const } : {}),
@@ -141,12 +144,13 @@ const atClock = (time: string) => {
 };
 const dayName = (day: number, style: "long" | "short") => new Date(2026, 0, 4 + day).toLocaleDateString(locale(), { weekday: style });
 
-/** "Every weekday at 9 AM", "Every Monday at 5 PM", "Every 30 minutes", "On Monday, October 19 at 9 AM". */
-export function plainWhen(schedule: RoutineSchedule): string {
+/** "Every weekday at 9 AM", "Every Monday at 5 PM", "Every 30 minutes", "On Monday, October 19 at 9 AM", or in the short style "On Mon, Oct 19 at 9 AM". */
+export function plainWhen(schedule: RoutineSchedule, style: "long" | "short" = "long"): string {
   if (schedule.type === "limit_reset") return limitResetWhen(schedule);
   if (schedule.type === "once") {
-    return t("automations.when.once", { date: new Date(schedule.at).toLocaleDateString(locale(), { weekday: "long", month: "long", day: "numeric" }), time: clock(schedule.at, true) });
+    return t("automations.when.once", { date: new Date(schedule.at).toLocaleDateString(locale(), { weekday: style, month: style, day: "numeric" }), time: clock(schedule.at, true) });
   }
+  if (schedule.type === "event") return t("routines.eventSchedule");
   if (schedule.type === "cron") {
     // "Every 2 minutes" is a cron step: an interval runs at most every 5 minutes, so a bot asked for less writes this.
     const minutes = /^\*\/([1-5]?\d) \* \* \* \*$/.exec(schedule.expression.trim())?.[1];
@@ -240,6 +244,8 @@ export type AutomationFix = "answer" | "sign-in" | "usage" | "edit" | "run" | "r
 export interface AutomationStatus {
   /** Done: a one-time automation whose time has passed. It has nothing left to turn on; Edit gives it a new time. */
   state: "working" | "paused" | "needs-you" | "done";
+  /** Done, but its last run failed, was missed or was stopped: the word is "Didn't finish", never "Done". */
+  unfinished?: true;
   /** Needs you: one plain sentence, and the one button that fixes it. */
   reason?: string;
   fix?: AutomationFix;
@@ -273,7 +279,11 @@ export function runAwaitingAnswer(runs: readonly RoutineRun[]): RoutineRun | und
  * person, its app needs reconnecting, failed for a reason only the person can fix, or failed twice running. A run that
  * failed and then recovered is Working. */
 export function automationStatus(automation: Pick<Automation, "enabled" | "runs"> & Partial<Pick<Automation, "schedule" | "appTrigger" | "checkTrouble" | "checkTroubleCode" | "scriptRun">>, now = Date.now()): AutomationStatus {
-  if (!automation.enabled) return isDone(automation, now) ? { state: "done" } : { state: "paused" };
+  if (!automation.enabled) {
+    if (!isDone(automation, now)) return { state: "paused" };
+    const last = latestRun(automation);
+    return last && (isProblem(last) || last.status === "cancelled") ? { state: "done", unfinished: true } : { state: "done" };
+  }
   const app = automation.appTrigger && appProblem(automation.appTrigger);
   if (app) return { state: "needs-you", ...app };
   if (automation.checkTrouble) return { state: "needs-you", reason: routineLineText(automation.checkTroubleCode, automation.checkTrouble), fix: SIGNED_OUT.test(automation.checkTrouble) ? "reconnect" : "run" };
@@ -296,9 +306,11 @@ export const isDone = (automation: Partial<Pick<Automation, "schedule" | "script
   (automation.schedule?.type === "once" && automation.schedule.at <= now) ||
   (automation.schedule?.type === "limit_reset" && automation.schedule.repeat === "once" && automation.schedule.at !== null && automation.schedule.at <= now);
 
-export const STATUS_WORD: Record<AutomationStatus["state"], LocaleKey> = {
+const STATUS_WORD: Record<AutomationStatus["state"], LocaleKey> = {
   working: "automations.status.working", paused: "automations.status.paused", "needs-you": "automations.status.needsYou", done: "automations.status.done",
 };
+/** The one status word a card shows: "On", "Paused", "Needs you", "Done" or "Didn't finish". */
+export const statusWord = (status: AutomationStatus): string => t(status.unfinished ? "automations.status.unfinished" : STATUS_WORD[status.state]);
 
 const RANK = { "needs-you": 0, working: 1, paused: 2, done: 3 } as const;
 
@@ -312,26 +324,29 @@ export function orderAutomations<T extends Automation>(automations: readonly T[]
     .map(({ automation }) => automation);
 }
 
+/** Its time has come and it has not started: it waits for its bot, and has no next time to tell. */
+export const isDue = (automation: Pick<Automation, "nextRunAt">, now = Date.now()): boolean => automation.nextRunAt != null && automation.nextRunAt <= now;
+
 /** Before an automation has ever run, what a person wants to know is when it first will: "First run Monday 9:00 AM". */
 export function firstRunLine(automation: Automation, now = Date.now()): string | null {
-  if (automation.nextRunAt == null || automation.appTrigger || automation.checkedAt !== undefined) return null;
+  if (automation.nextRunAt == null || isDue(automation, now) || automation.appTrigger || automation.checkedAt !== undefined) return null;
   if (automationStatus(automation, now).state !== "working" || automation.runs.some((run) => run.status !== "queued")) return null;
   return t("automations.firstRun", { when: nextWhen(automation.nextRunAt, now) });
 }
 
-/** The grey line under a sentence: "On · last ran today 9:02 AM · next Monday 9:00 AM", or "First run Monday 9:00 AM". */
-export function statusLine(automation: Automation, now = Date.now()): string {
+/** The grey line under a sentence: "On · last ran today 9:02 AM · next Monday 9:00 AM", or "First run Monday 9:00 AM".
+ * `word: false` leaves the status word out, for a card that shows it as a chip. */
+export function statusLine(automation: Automation, now = Date.now(), word = true): string {
   const first = firstRunLine(automation, now);
   if (first) return automation.readsAndDrafts ? `${first} · ${t("automations.readsAndDrafts")}` : first;
-  const status = automationStatus(automation, now);
   const latest = latestRun(automation);
-  const parts = [t(STATUS_WORD[status.state])];
+  const parts = word ? [statusWord(automationStatus(automation, now))] : [];
   if (latest?.status === "running") parts.push(t("automations.runningNow"));
   else if (automation.checkedAt !== undefined && (!latest || automation.checkedAt >= (latest.finishedAt ?? runTime(latest)))) parts.push(t("automations.checkedNothingNew", { when: lastWhen(automation.checkedAt, now) }));
   else if (latest) parts.push(`${t("automations.lastRan", { when: lastWhen(runTime(latest), now) })}${partlyDone(latest) ? " !" : isProblem(latest) ? " ✗" : ""}`);
   else if (!automation.appTrigger) parts.push(t("automations.notRunYet"));
   if (automation.appTrigger) parts.push(...appStatusParts(automation.appTrigger, Boolean(latest)), ...[skippedToday(automation.appTrigger, now) ?? []].flat());
-  if (automation.nextRunAt != null) parts.push(t("automations.next", { when: nextWhen(automation.nextRunAt, now) }));
+  if (automation.nextRunAt != null && !isDue(automation, now)) parts.push(t("automations.next", { when: nextWhen(automation.nextRunAt, now) }));
   if (automation.script) parts.push(t("automations.script.tag"));
   if (automation.readsAndDrafts) parts.push(t("automations.readsAndDrafts"));
   else if (automation.enabled && automation.schedule?.type === "limit_reset") parts.push(t("automations.limit.timeUnknown"));

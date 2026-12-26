@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Bot, Group, Message } from "@/state/store";
-import { botPreview, groupPreview, lastPreviewable, serverCardText, waitingHandoffPreview, waitingPreview } from "./sidebar-preview";
+import { botPreview, groupPreview, lastLine, lastPreviewable, serverCardText, waitingHandoffPreview, waitingPreview } from "./sidebar-preview";
 import { NEEDS_YOU_WINDOW_MS } from "../../shared/today";
 import { setLocale } from "@/lib/i18n";
 import { WAIT_MESSAGES, waitSourceRefusal } from "../../server/routes/waits";
@@ -81,6 +81,26 @@ describe("sidebar previews", () => {
     expect(botPreview(bot, [bracketed, step("Read")], [], false)).toBe("Following up on a wait");
   });
 
+  it("shows a teammate's list the newest thing said in a group, by first name", () => {
+    const group = (said?: Group["said"]) => ({ id: "g", name: "Launch", memberIds: ["ada"], messages: [message({ role: "user", text: "Old line" })], said }) as unknown as Group;
+    const line = (said?: Group["said"]) => groupPreview(group(said), [bot], [], false, "p_bob");
+    expect(line({ text: "Dates are **fixed**", at: 1, id: "p_ann", name: "Ann Reyes" })).toBe("Ann: Dates are fixed");
+    expect(line({ text: "Thanks", at: 1, id: "p_bob", name: "Bob Chen" })).toBe("You: Thanks");
+    expect(line({ text: "Here is the plan", at: 1, botId: bot.id, name: "Old name" })).toBe(`${bot.name}: Here is the plan`);
+    expect(line({ text: "", at: 1, id: "p_ann", name: "Ann Reyes" })).toBe("Ann: An attachment");
+    expect(line()).toBe("");
+  });
+
+  it("shows a teammate's list that a bot stopped for an answer in a group, not work that rests on one person", () => {
+    const line = (task: object, viewer: string | null = "p_bob") => groupPreview({ id: "g", threadId: "g1", name: "Launch", memberIds: [bot.id], messages: [], said: { text: "Go", at: 1, id: "p_ann", name: "Ann" },
+      tasks: [{ threadId: "t1", title: "t1", createdAt: 1, activity: "waiting-on-you", ...task }] } as unknown as Group, [bot], [], false, viewer);
+    expect(line({ working: true, busyBotId: bot.id })).toBe("Waiting for you…");
+    expect(line({ working: false, busyBotId: null })).toBe("Ann: Go");
+    expect(line({ working: true, busyBotId: bot.id }, null)).not.toBe("Waiting for you…");
+    const working = (viewer: string | null) => groupPreview({ id: "g", threadId: "g1", name: "Launch", memberIds: [], messages: [], working: true } as unknown as Group, [bot], [], false, viewer);
+    expect([working("p_bob"), working(null)]).toEqual(["Working…", "The team is working…"]);
+  });
+
   it("says nothing under a room nobody has written in", () => {
     expect(groupPreview({ id: "g", name: "Corporate", memberIds: ["ada"], messages: [] } as unknown as Group, [bot], [], false)).toBe("");
   });
@@ -135,6 +155,73 @@ describe("a server card in the sidebar", () => {
     try {
       expect(serverCardText({ ...card, serverCard: true } as Message)).toBe("**Seu resumo** · quinta-feira, 22 de outubro");
       expect(serverCardText(card)).toBeUndefined();
+    } finally {
+      setLocale("en");
+    }
+  });
+});
+
+describe("a room's preview when its newest line is a card", () => {
+  const from = { botId: "ada", name: "Ada", color: "green" } as Message["from"];
+  const group = (messages: Message[]) => ({ id: "g", name: "Room", memberIds: ["ada"], messages }) as unknown as Group;
+  const card = (fields: object) => message({ kind: "options", from, card: { title: "", options: ["Allow", "Deny"], ...fields } } as Partial<Message>);
+
+  it("names the card a bot posted, as the bot's own row does", () => {
+    const approval = card({ title: "Send on your behalf?", requestId: "r1", tool: "COMPOSIO_PROXY_EXECUTE" });
+    const question = card({ title: "Which day should I book?", requestId: "r2", requestType: "question" });
+    const earlier = message({ text: "Earlier.", from });
+    expect(groupPreview(group([earlier, approval]), [bot], [], false)).toBe("Ada: Send on your behalf?");
+    expect(groupPreview(group([earlier, question]), [bot], [], false)).toBe("Ada: Which day should I book?");
+  });
+
+  it("says how a settled approval card ended", () => {
+    const approved = card({ title: "Send on your behalf?", requestId: "r3", tool: "COMPOSIO_PROXY_EXECUTE", answered: "allow" });
+    expect(groupPreview(group([approved]), [bot], [], false)).toBe(`Ada: ${lastLine(bot, [approved], [], false)}`);
+    expect(groupPreview(group([approved]), [bot], [], false)).not.toBe("Ada: ");
+  });
+
+  it("names the card in Simple mode when a step that went fine follows it", () => {
+    const question = card({ title: "Which day should I book?", requestId: "r4", requestType: "question" });
+    const step = message({ kind: "activity", from, tool: { name: "Read", ok: true } } as Partial<Message>);
+    expect(groupPreview(group([question, step]), [bot], [], false)).toBe("Ada: Which day should I book?");
+  });
+});
+
+describe("a server notice in the sidebar", () => {
+  const from = { botId: "ada", name: "Ada", color: "green" } as Message["from"];
+  const group = (messages: Message[]) => ({ id: "g", name: "Room", memberIds: ["ada"], messages }) as unknown as Group;
+  // The server keeps the English on the row and sends the code the chat translates by.
+  const waitDone = (fields: object = {}) => message({
+    text: 'Wait "Build" is done: the file report.pdf exists.',
+    textCode: "chat.notice.waitDone.fileExists", textParams: { label: "Build", path: "report.pdf" }, ...fields,
+  } as Partial<Message>);
+
+  it("previews a notice in the reader's language, as the chat does", () => {
+    setLocale("zh");
+    try {
+      expect(lastLine(bot, [message({ role: "user", text: "等报告" }), waitDone()], [], true)).toBe("Build：完成。report.pdf 已经在那里了。");
+      expect(botPreview(bot, [waitDone()], [], true)).toBe("Build：完成。report.pdf 已经在那里了。");
+    } finally {
+      setLocale("en");
+    }
+  });
+
+  it("previews a notice in a room's row in the reader's language too", () => {
+    setLocale("pt-br");
+    try {
+      expect(groupPreview(group([waitDone({ from })]), [bot], [], true)).toBe("Ada: Espera concluída: Build. report.pdf agora existe.");
+    } finally {
+      setLocale("en");
+    }
+  });
+
+  it("keeps the stored text in English, for a line without a code, and for a code this build does not know", () => {
+    expect(lastLine(bot, [waitDone()], [], true)).toBe('Wait "Build" is done: the file report.pdf exists.');
+    setLocale("zh");
+    try {
+      expect(lastLine(bot, [message({ text: "Plain reply." })], [], true)).toBe("Plain reply.");
+      expect(lastLine(bot, [waitDone({ textCode: "chat.notice.notInThisBuild" })], [], true)).toBe('Wait "Build" is done: the file report.pdf exists.');
+      expect(groupPreview(group([message({ text: "Done.", from })]), [bot], [], true)).toBe("Ada: Done.");
     } finally {
       setLocale("en");
     }

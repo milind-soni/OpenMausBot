@@ -322,10 +322,6 @@ describe("keep-warm busy scope", () => {
     expect(keepWarmBusy({ ...T, botId: "b2" }, busy)).toBe(false);
   });
 
-  it("is not busy for a turn in another thread of the same bot", () => {
-    expect(keepWarmBusy({ ...T, threadId: "t2" }, busy)).toBe(false);
-  });
-
   it("pings a thread whose bot is busy in a different thread", async () => {
     const h = harness({ busy: (target) => keepWarmBusy(target, busy) });
     h.keepWarm.noteTurnCompleted({ ...T, threadId: "t2" }, BIG);

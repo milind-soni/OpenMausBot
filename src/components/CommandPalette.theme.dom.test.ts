@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Bot } from "@/state/store";
+import { api, type Bot } from "@/state/store";
 
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
@@ -98,4 +98,19 @@ it("leaves the command out when the search does not name it", () => {
   const input = open("midnight");
   type(input, "juniper");
   expect(command()).toBeUndefined();
+});
+
+it("distinguishes failed message lookup from no matches and retries the same search", async () => {
+  const input = open("daylight");
+  vi.mocked(api).mockRejectedValueOnce(new Error("offline"));
+  type(input, "unmatched");
+  const dialog = input.closest('[role="dialog"]')!;
+  expect(dialog.textContent).not.toContain("Nothing matches");
+  await vi.waitFor(() => expect(dialog.textContent).toContain("Try again"));
+  const retry = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Try again")!;
+  retry.focus();
+  flushSync(() => retry.click());
+  expect(document.activeElement).toBe(input);
+  await vi.waitFor(() => expect(dialog.textContent).toContain("Nothing matches"));
+  expect(input.value).toBe("unmatched");
 });

@@ -6,23 +6,26 @@
 // still comes back once, and no second job starts. A question Mira asks the person in their own chat with her Clive may
 // answer for them there, as her Chief; a bot that is not her Chief may not. It proves where things land, not a model's
 // judgement.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { jsonLines } from "./testing/json-lines.ts";
 import { ownTurnText } from "./testing/room-handoff-agent.ts";
 import { spareServers } from "./testing/spare-server.ts";
 
 const SETTLED = "Your downstream room requests have settled.";
 const REPORT_FROM_MIRA = "[From @Mira (bot) · report on assignment";
 const QUESTION_FROM_MIRA = "[From @Mira (bot) · question on assignment";
+// Mira's question is a typed NEEDS INPUT line, which carries no type of its own: below Full access it waits on the person,
+// not on Clive.
+const ASKED = "which repository?";
+
 
 type Row = Record<string, any>;
-const jsonl = (path: string): any[] => existsSync(path)
-  ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
 function assignments(dataDir: string): Row[] {
   const path = join(dataDir, "runtime.db");
@@ -70,9 +73,9 @@ async function scenario(test: (f: any) => Promise<void>) {
     };
     const roots = () => assignments(dataDir).filter((row) => !row.parentId && row.assignee?.botId === clive.id);
     const children = () => assignments(dataDir).filter((row) => row.parentId);
-    const turns = (botId: string): any[] => jsonl(`${planPath}.evidence.jsonl`).filter((turn) => turn.botId === botId);
+    const turns = (botId: string): any[] => jsonLines(`${planPath}.evidence.jsonl`).filter((turn) => turn.botId === botId);
     const keys = (botId: string) => turns(botId).map((turn) => turn.planKey);
-    const turn = (key: string) => jsonl(`${planPath}.evidence.jsonl`).find((candidate) => candidate.planKey === key);
+    const turn = (key: string) => jsonLines(`${planPath}.evidence.jsonl`).find((candidate) => candidate.planKey === key);
     const told = (key: string): string => { const record = turn(key); return `${record?.system ?? ""}\n${ownTurnText(record?.prompt)}`; };
     /** All a turn was given, its launch instructions and notes included. */
     const given = (key: string): string => { const record = turn(key); return `${record?.system ?? ""}\n${JSON.stringify(record?.prompt ?? "")}`; };
@@ -92,7 +95,7 @@ async function scenario(test: (f: any) => Promise<void>) {
     } catch (error) {
       const names: Record<string, string> = { [clive.id]: "Clive", [mira.id]: "Mira" };
       console.error(`teammate follow-ups fixture state:\n${JSON.stringify({
-        turns: jsonl(`${planPath}.evidence.jsonl`).map((record) => ({ bot: names[record.botId] ?? record.botId, planKey: record.planKey, unplanned: record.unplanned,
+        turns: jsonLines(`${planPath}.evidence.jsonl`).map((record) => ({ bot: names[record.botId] ?? record.botId, planKey: record.planKey, unplanned: record.unplanned,
           threadId: record.threadId, own: ownTurnText(record.prompt).slice(0, 500) })),
         assignments: assignments(dataDir).map(({ id, parentId, status, outcome, executions, result, question, assignee }) =>
           ({ id, parentId, status, outcome, executions, result, question, threadId: assignee?.destination?.threadId })),
@@ -114,7 +117,7 @@ it("Q1 takes Clive's later reply to Mira's thread as the answer to the question 
     { key: "C1", match: [SETTLED, REPORT_FROM_MIRA], reply: "Q1-FINAL: the release is tagged." });
   f.script(f.mira.id,
     { key: "M2", match: ["Q1-BRIEF", "@Clive answered"], reply: "Q1-RESULT: tagged v1.2.0 in the main repository." },
-    { key: "M1", match: ["Q1-BRIEF"], reply: "I can tag it once I know where.\nNEEDS INPUT: which repository?" });
+    { key: "M1", match: ["Q1-BRIEF"], reply: `I can tag it once I know where.\nNEEDS INPUT: ${ASKED}` });
   await f.say(f.clive.id, f.job, "Q1-JOB: have Mira tag the release.");
   await expect.poll(() => f.children()[0]?.status, { timeout: 30_000 }).toBe("needs_input");
   await expect.poll(async () => await f.said(f.job, "C-ASKED") === 1 && f.roots()[0]?.status === "waiting", { timeout: 30_000 }).toBe(true);
@@ -126,7 +129,7 @@ it("Q1 takes Clive's later reply to Mira's thread as the answer to the question 
   expect(f.turns(f.mira.id).map((record: any) => record.threadId)).toEqual([work, work]);
   const [sent] = f.replies("C-REPLY");
   expect(sent.receipts).toEqual([expect.objectContaining({ outcome: "injected", threadId: work, requestId: f.children()[0].id,
-    detail: expect.stringContaining('answered its question "which repository?"') })]);
+    detail: expect.stringContaining(`answered its question "${ASKED}"`) })]);
   await expect.poll(async () => await f.said(f.job, "Q1-FINAL"), { timeout: 30_000 }).toBe(1);
   expect(f.children(), "the reply started no second job").toHaveLength(1);
   expect(f.children()[0]).toMatchObject({ status: "completed", executions: 2, result: "Q1-RESULT: tagged v1.2.0 in the main repository." });

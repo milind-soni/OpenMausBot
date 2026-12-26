@@ -53,7 +53,7 @@ export function lightModelFor(engine: LightModelEngine, refused: ReadonlySet<str
     case "claudeAgent": return text(first(engine.models, refused, HAIKU));
     case "grok": return text(first(engine.models, refused, MINI, FAST));
     case "codex": return background(codexLight(engine, refused));
-    case "antigravityAgent": return background(first(engine.models, refused, FLASH_LITE, FLASH));
+    case "antigravityAgent": return background(first(engine.models, refused, FLASH_LITE, FLASH, (option) => option.id === "gemini-4-hydrogen"));
     case "grokBuild": return background(first(engine.models, refused, MINI, FAST));
     case "grokAgent": return background(first(engine.models, refused, MINI, FAST));
     default: return null;

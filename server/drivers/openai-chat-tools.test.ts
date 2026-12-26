@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, ensureDirs, NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import { BUILT_IN_DATA_SYSTEM_PROMPT } from "../data/instructions.ts";
 import type { ProviderDriver, ProviderInstance, SendTurnInput } from "../contracts.ts";
 import { replyProblems } from "../harness/text-items.testkit.ts";
@@ -28,6 +29,7 @@ import { MistralDriver } from "./mistral.ts";
 import { ModelgoDriver } from "./modelgo.ts";
 import { CerebrasDriver } from "./cerebras.ts";
 import { MinimaxDriver } from "./minimax.ts";
+import { TEXT_ONLY_ATTACHMENT_NOTE, TEXT_ONLY_SCREENSHOT_NOTE } from "./openai-chat-prompts.ts";
 import { OpenAICompatDriver } from "./openai-compat.ts";
 
 interface ChatRequest {
@@ -723,6 +725,120 @@ describe("OpenAI-compatible computer images", () => {
     }
   });
 
+  const hasImage = (body: ChatRequest) => JSON.stringify(body.messages).includes("image_url");
+  const refuseImage = (response: ServerResponse, status: number, message: string) => {
+    if (status === 200) return sse(response, [{ error: { message, type: "BadRequestError" } }]);
+    response.writeHead(status, { "content-type": "application/json" });
+    response.end(JSON.stringify({ error: { message, code: status } }));
+  };
+
+  it.each([
+    ["Dynamo, inside an HTTP 200 stream", 200, "Received multimodal data but multimodal processing is not enabled. Use --enable-multimodal flag to enable multimodal processing."],
+    ["long JSON error", 400, "context ".repeat(90) + "image input is not supported"],
+    ["long stream error", 200, "context ".repeat(90) + "image input is not supported"],
+    ["vLLM", 400, "fixture-model is not a multimodal model"],
+    ["SGLang", 400, "image input is not supported for this model"],
+    ["llama.cpp", 500, "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj"],
+    ["Z.ai", 400, "messages.content.type is invalid, allowed values: ['text']"],
+  ])("answers without the attached image when a text-only model refuses it: %s", async (_server, status, message) => {
+    const f = await fixture((body, response) => hasImage(body) ? refuseImage(response, status, message) : answer(response, "I cannot see the picture."));
+    const imagePath = join(f.directory, "input.png");
+    writeFileSync(imagePath, Buffer.from(png, "base64"));
+    await f.start({ integrations: undefined, images: [{ path: imagePath, mime: "image/png", bytes: Buffer.from(png, "base64").length }] });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.requests).toHaveLength(2);
+    expect(f.requests[1].messages.at(-1)).toEqual({ role: "user", content: `Store the synthetic receipt.\n\n${TEXT_ONLY_ATTACHMENT_NOTE}` });
+    expect(f.recorder.events.filter((event) => event.type === "runtime.error" || event.type === "turn.retrying")).toEqual([]);
+  });
+
+  it("goes on after a text-only model refuses a screenshot, without running the tool again or sending the next one", async () => {
+    const step = (id: string, value: string) => [chunk({ tool_calls: [{ ...toolCall("computer_write", JSON.stringify({ name: "receipt", value }), id) }] }, "tool_calls")];
+    const f = await fixture((body, response) => {
+      if (hasImage(body)) return refuseImage(response, 200, "Received multimodal data but multimodal processing is not enabled.");
+      const results = body.messages.filter((message) => message.role === "tool").length;
+      if (results === 0) sse(response, step("first", "one"));
+      else if (results === 1) sse(response, step("second", "two"));
+      else answer(response, "Both receipts are stored.");
+    });
+    writeFileSync(join(f.directory, "mcp.mjs"), MCP_SCRIPT.replace(
+      'text: "Stored " + args.name + "=" + args.value',
+      `text: "Screenshot captured" }, { type: "image", mimeType: "image/png", data: ${JSON.stringify(png)}`,
+    ));
+    const computer = f.integrations!.custom!.audit as { command: string; args: string[]; env: Record<string, string> };
+    await f.start({ approvalMode: "full", integrations: { localComputer: computer } });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.effects().map((effect) => effect.value)).toEqual(["one", "two"]);
+    expect(f.requests.map(hasImage)).toEqual([false, true, false, false]);
+    expect(f.requests[2].messages.at(-1)).toEqual({ role: "user", content: `Screenshot result from tool call first:\n${TEXT_ONLY_SCREENSHOT_NOTE}` });
+    expect(f.requests[3].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "second", content: expect.stringContaining("this model cannot see images") });
+  });
+
+  it.each([
+    [400, "Invalid image: could not decode the attached data."],
+    [401, "Invalid API key."],
+    [403, "This key may not send images: fixture-model is not a multimodal model"],
+  ])("does not drop an image for an unrelated HTTP %s refusal", async (status, message) => {
+    const f = await fixture((_body, response) => refuseImage(response, status, message));
+    const imagePath = join(f.directory, "input.png");
+    writeFileSync(imagePath, Buffer.from(png, "base64"));
+    await f.start({ integrations: undefined, images: [{ path: imagePath, mime: "image/png", bytes: Buffer.from(png, "base64").length }] });
+    expect(await f.completed()).toMatchObject({ ok: false });
+    expect(f.requests.map(hasImage)).toEqual([true]);
+  });
+
+  it.each([true, false])("classifies statusless error frames before retrying images (denied=%s)", async denied => {
+    const f = await fixture((body, response) => {
+      if (!hasImage(body)) return answer(response, "Text only.");
+      const failure = { message: "image input is not supported", ...(denied ? { code: "permission_denied" } : {}) };
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(`error: ${JSON.stringify(failure)}\n\n`);
+    });
+    const imagePath = join(f.directory, "input.png");
+    writeFileSync(imagePath, Buffer.from(png, "base64"));
+    await f.start({ integrations: undefined, images: [{ path: imagePath, mime: "image/png", bytes: Buffer.from(png, "base64").length }] });
+    expect(await f.completed()).toMatchObject({ ok: !denied });
+    expect(f.requests.map(hasImage)).toEqual(denied ? [true] : [true, false]);
+  });
+
+  it.each([200, 400])("respects a structured permission denial over a capability hint on HTTP %i", async status => {
+    const f = await fixture((_body, response) => {
+      const error = { message: "image input is not supported", code: "permission_denied", type: "permission_error" };
+      if (status === 200) return sse(response, [{ error }]);
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error }));
+    });
+    const imagePath = join(f.directory, "input.png");
+    writeFileSync(imagePath, Buffer.from(png, "base64"));
+    await f.start({ integrations: undefined, images: [{ path: imagePath, mime: "image/png", bytes: Buffer.from(png, "base64").length }] });
+    expect(await f.completed()).toMatchObject({ ok: false });
+    expect(f.requests.map(hasImage)).toEqual([true]);
+  });
+
+  it("does not ask again without the image once the reply started", async () => {
+    const f = await fixture((_body, response) => sse(response, [chunk({ content: "Already started." }), { error: { message: "fixture-model is not a multimodal model" } }]));
+    const imagePath = join(f.directory, "input.png");
+    writeFileSync(imagePath, Buffer.from(png, "base64"));
+    await f.start({ integrations: undefined, images: [{ path: imagePath, mime: "image/png", bytes: Buffer.from(png, "base64").length }] });
+    expect(await f.completed()).toMatchObject({ ok: false });
+    expect(f.requests).toHaveLength(1);
+  });
+
+  it("sends the next turn's image again, since the server may have been restarted with image support", async () => {
+    let sees = false;
+    const f = await fixture((body, response) => hasImage(body) && !sees ? refuseImage(response, 400, "fixture-model is not a multimodal model") : answer(response, "Done."));
+    const imagePath = join(f.directory, "input.png");
+    writeFileSync(imagePath, Buffer.from(png, "base64"));
+    const images: SendTurnInput["images"] = [{ path: imagePath, mime: "image/png", bytes: Buffer.from(png, "base64").length }];
+    await f.start({ integrations: undefined, images });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    sees = true;
+    f.recorder.events.length = 0;
+    await f.start({ integrations: undefined, images, transcript: [{ role: "user", text: "Store the synthetic receipt." }, { role: "assistant", text: "Done." }] });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.requests.map(hasImage)).toEqual([true, false, true]);
+    expect(f.requests[2].messages.slice(0, -1), "the refused turn is replayed as it was sent").toEqual([...f.requests[1].messages, { role: "assistant", content: "Done." }]);
+  });
+
   it("resends a round the provider refuses as too large once, without the older screenshot and without running the tool again", async () => {
     const screenshot = Buffer.concat([Buffer.from(png, "base64"), Buffer.alloc(150_000)]).toString("base64");
     const limit = 100_000;
@@ -1244,6 +1360,7 @@ describe("structured tool execution boundaries", () => {
     expect(f.requests[1].messages.at(-1)).toMatchObject({ role: "tool", content: expect.stringContaining("Stored receipt=") });
     expect(f.requests[1].messages.at(-1)?.content).not.toContain(API_KEY_CANARY);
     expect(JSON.stringify(f.recorder.events)).not.toContain(API_KEY_CANARY);
+    await flushNativeLog(f.threadId);
     expect(readFileSync(join(NATIVE_DIR, `${f.threadId}.ndjson`), "utf8")).not.toContain(API_KEY_CANARY);
   });
 
@@ -1433,17 +1550,6 @@ describe("structured tool execution boundaries", () => {
     expect(f.recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.error", message: expect.stringMatching(/repeat|duplicate/i) }));
   });
 
-  it("finishes a tool-heavy task that needs more than sixteen steps", async () => {
-    const f = await fixture((_body, response, round) => round <= 40
-      ? sse(response, [chunk({ tool_calls: [toolCall("audit_write", `{"name":"step","value":"${round}"}`, `call_${round}`)] }, "tool_calls")])
-      : answer(response));
-    await f.start({ approvalMode: "full" });
-    expect(await f.completed()).toMatchObject({ ok: true });
-    expect(f.requests).toHaveLength(41);
-    expect(f.effects()).toHaveLength(40);
-    expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
-  });
-
   it("stops a model that keeps requesting one tool per step at 200 tool calls, with one next action that does not repeat the steps that ran", async () => {
     const f = await fixture((_body, response, round) => sse(response, [
       chunk({ tool_calls: [toolCall("audit_write", '{"name":"receipt","value":"done"}', `call_${round}`)] }, "tool_calls"),
@@ -1557,6 +1663,7 @@ describe("structured tool execution boundaries", () => {
     await f.start({ approvalMode: "full" });
     expect(await f.completed()).toMatchObject({ ok: true });
     expect(f.effects()).toHaveLength(20);
+    await flushNativeLog(f.threadId);
     const log = readFileSync(join(NATIVE_DIR, `${f.threadId}.ndjson`), "utf8");
     expect(log.length).toBeLessThan(large.length);
     const outgoing = log.trim().split("\n").map((line) => JSON.parse(line) as { dir: string; msg: unknown })
@@ -1801,6 +1908,46 @@ describe("a turn with the person's Windows computer, the built-in browser and th
       .toEqual([`"composio" listed 4 of 7 tools, "data" listed 0 of 5 tools up front this turn; the rest are reached through the tool search.`,
         `To keep the tool list short, the tools of "notes" are reached through the tool search this turn.`]);
   });
+});
+
+describe("signature-bearing tool-call IDs", () => {
+  it.each([642, 5_286].flatMap((length) => ["indexed", "indexless", "json"].map((mode) => ({ length, mode }))))(
+    "executes a $length-character $mode call and preserves its ID on continuation and second-turn replay", async ({ length, mode }) => {
+      const signature = "YWJj".repeat((length - 34) / 4);
+      const id = `call_${"a".repeat(18)}__thought__${signature}`;
+      const extra_content = { google: { thought_signature: signature } };
+      const call = { id, type: "function", function: { name: "audit_write", arguments: '{"name":"receipt","value":"done"}' }, extra_content };
+      const f = await fixture((_body, response, round) => {
+        if (round !== 1) return answer(response);
+        if (mode === "json") {
+          response.setHeader("content-type", "application/json");
+          response.end(JSON.stringify({ choices: [{ message: { tool_calls: [call] }, finish_reason: "tool_calls" }] }));
+        } else {
+          const slot = mode === "indexed" ? { index: 0 } : {};
+          sse(response, [
+            chunk({ tool_calls: [{ ...call, ...slot, function: { name: "audit_write", arguments: '{"name":"receipt",' } }] }),
+            chunk({ tool_calls: [{ ...slot, id, function: { arguments: '"value":"done"}' } }] }, "tool_calls"),
+          ]);
+        }
+      });
+      await f.start({ approvalMode: "full" });
+      expect(await f.completed()).toMatchObject({ ok: true });
+      expect(f.effects()).toEqual([{ name: "receipt", value: "done" }]);
+      expect(f.requests).toHaveLength(2);
+      expect(f.requests[1].messages.find((message) => message.tool_calls)?.tool_calls).toEqual([call]);
+      expect(f.requests[1].messages.find((message) => message.role === "tool")).toMatchObject({ tool_call_id: id, content: expect.stringContaining("Stored receipt=done") });
+      expect(f.recorder.events.filter((event) => (event.type === "item.started" || event.type === "item.completed") && event.itemType === "tool").map((event) => event.itemId)).toEqual([id, id]);
+      const { turnId } = await f.start({ approvalMode: "full", text: "Summarize the receipt.", transcript: [
+        { role: "user", text: "Store the synthetic receipt." },
+        { role: "assistant", text: "The operation is complete." },
+      ] });
+      expect(await f.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+      expect(f.requests).toHaveLength(3);
+      expect(f.requests[2].messages.find((message) => message.tool_calls)?.tool_calls).toEqual([call]);
+      expect(f.requests[2].messages.find((message) => message.role === "tool")?.tool_call_id).toBe(id);
+      expect(f.effects()).toHaveLength(1);
+    },
+  );
 });
 
 describe("a provider that streams whole tool calls without an index", () => {

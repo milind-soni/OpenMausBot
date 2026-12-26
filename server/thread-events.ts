@@ -3,8 +3,6 @@ import { join, resolve } from "node:path";
 import type { RuntimeEvent } from "./contracts.ts";
 import type { InspectorEntry, InspectorPage, NativeRecord } from "../shared/inspector.ts";
 
-export type { InspectorEntry, InspectorPage, NativeRecord } from "../shared/inspector.ts";
-
 const DEFAULT_LIMIT = 300;
 const MAX_LIMIT = 2000;
 const READ_CHUNK = 64 * 1024;
@@ -80,7 +78,10 @@ function parseRecent<T>(text: string, includeFirst: boolean, limit: number, vali
   return out.slice(-limit);
 }
 
-export function readRecentLines<T>(file: string, limit: number, valid: RecordGuard<T>): { lines: T[]; total: number } {
+/** Reads the last `limit` valid records of an NDJSON log, backward from the end within `MAX_TAIL_BYTES`.
+ * `options.total: false` skips the whole-file line count, which is what Activity wants: it reads just the
+ * tail, while the Inspector's pager keeps exact totals. */
+export function readRecentLines<T>(file: string, limit: number, valid: RecordGuard<T>, options: { total?: boolean } = {}): { lines: T[]; total: number } {
   let fd: number;
   try {
     fd = openSync(file, "r");
@@ -89,27 +90,36 @@ export function readRecentLines<T>(file: string, limit: number, valid: RecordGua
   }
   try {
     const stat = fstatSync(fd);
-    const total = countLines(fd, file, stat);
+    const total = options.total === false ? 0 : countLines(fd, file, stat);
     let position = stat.size;
-    let bytes = Buffer.alloc(0);
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let newlines = 0;
     let lines: T[] = [];
-    while (position > 0 && bytes.length < MAX_TAIL_BYTES) {
-      const remaining = MAX_TAIL_BYTES - bytes.length;
+    while (position > 0 && size < MAX_TAIL_BYTES) {
+      const remaining = MAX_TAIL_BYTES - size;
       const start = Math.max(0, position - Math.min(READ_CHUNK, remaining));
       const length = position - start;
       const chunk = Buffer.allocUnsafe(length);
-      const read = readSync(fd, chunk, 0, length, start);
+      let read = 0;
+      while (read < length) {
+        const next = readSync(fd, chunk, read, length - read, start + read);
+        if (next <= 0) break;
+        read += next;
+      }
       if (read <= 0) break;
-      bytes = Buffer.concat([chunk.subarray(0, read), bytes]);
+      const part = chunk.subarray(0, read);
+      chunks.unshift(part);
+      size += read;
       position = start;
-      const text = bytes.toString("utf8");
-      if (position === 0 || text.split("\n").length - 1 >= limit) {
-        lines = parseRecent(text, position === 0, limit, valid);
+      for (let at = part.indexOf(0x0a); at !== -1; at = part.indexOf(0x0a, at + 1)) newlines++;
+      if (position === 0 || newlines >= limit) {
+        lines = parseRecent(Buffer.concat(chunks).toString("utf8"), position === 0, limit, valid);
         if (lines.length >= limit || position === 0) break;
       }
     }
-    if (lines.length === 0 && bytes.length > 0) {
-      lines = parseRecent(bytes.toString("utf8"), position === 0, limit, valid);
+    if (lines.length === 0 && size > 0) {
+      lines = parseRecent(Buffer.concat(chunks).toString("utf8"), position === 0, limit, valid);
     }
     return { lines, total };
   } finally {
@@ -198,7 +208,13 @@ export function isRuntimeEvent(value: unknown): value is RuntimeEvent {
     case "item.started":
       return (value.itemType === "tool" || value.itemType === "reasoning") && stringOrMissing(value.title);
     case "item.updated":
-      return (value.itemType === "tool" || value.itemType === "reasoning") && numberOrNullOrMissing(value.tokens);
+      return (
+        (value.itemType === "tool" || value.itemType === "reasoning") &&
+        numberOrNullOrMissing(value.tokens) &&
+        stringOrMissing(value.title) &&
+        stringOrMissing(value.summary) &&
+        stringOrMissing(value.input)
+      );
     case "item.completed":
       return value.itemType === "assistant_text" ? typeof value.text === "string" : value.itemType === "tool" && typeof value.ok === "boolean";
     case "content.delta":

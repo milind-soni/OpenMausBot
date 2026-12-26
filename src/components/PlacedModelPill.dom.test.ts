@@ -23,7 +23,7 @@ vi.mock("@/lib/limit-resets", async (importOriginal) => ({ ...(await importOrigi
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, setAdvancedMode: () => {} }));
 vi.mock("./Avatar", () => ({ BotAvatar: () => null }));
 
-const { PlacedBotPanel, PlacedModelPill } = await import("./PlacedBotMenu");
+const { PlacedModelPill } = await import("./PlacedBotMenu");
 const { resetPlaceModelsForTest } = await import("@/lib/place-models");
 const { UsageBars } = await import("./EngineUsage");
 
@@ -75,6 +75,23 @@ beforeEach(() => {
 afterEach(() => {
   flushSync(() => root.unmount());
   host.remove();
+});
+
+it("keeps the keyboard focus in the menu when the full list opens and folds", async () => {
+  fixture.advanced = true;
+  const older = engine("claude", "claudeAgent", "Claude", [{ id: "cloud-opus", label: "Cloud Opus" }, { id: "cloud-old", label: "Cloud Old", older: true }]);
+  fixture.api.mockImplementation(async () => ({ instances: [older] }));
+  render(scout(), true);
+  await settle();
+  await open();
+  expect(row("Cloud Old")).toBeUndefined();
+  row("Show all").focus();
+  flushSync(() => row("Show all").click());
+  expect(row("Cloud Old")).toBeDefined();
+  expect(document.activeElement).toBe(row("Show suggested"));
+  flushSync(() => row("Show suggested").click());
+  expect(row("Cloud Old")).toBeUndefined();
+  expect(document.activeElement).toBe(row("Show all"));
 });
 
 describe.each([["Simple", false], ["Advanced", true]])("a My Cloud bot's model button in %s mode", (_mode, advanced) => {
@@ -188,9 +205,77 @@ describe("a My Cloud bot's model button", () => {
     flushSync(() => menu()!.querySelector<HTMLButtonElement>("[data-follow-bot-model]")!.click());
     expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", updateBotDefault: false, selection: { instanceId: "codex", model: "cloud-gpt" } }));
     await open();
-    flushSync(() => menu()!.querySelector<HTMLButtonElement>("[data-simple-thinking-toggle]")!.click());
     flushSync(() => [...menu()!.querySelectorAll<HTMLButtonElement>("[data-effort-pill]")].find((button) => button.textContent === "High")!.click());
     expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ selection: { instanceId: "claude", model: "cloud-opus", effort: "high" } }));
+  });
+
+  it("sets a thinking variant on My Cloud's OpenCode model", async () => {
+    const variantEngine = { ...engine("opencodeGo", "opencodeGo", "OpenCode", [{ id: "cloud-deepseek", label: "Cloud DeepSeek",
+      variants: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] }]), capabilities: { modelVariants: true } };
+    fixture.api.mockImplementation(async (path: string) => {
+      if (path === "/api/places/cloud/models") return { instances: [structuredClone(variantEngine)] };
+      throw new Error(`unexpected ${path}`);
+    });
+    render(scout({ modelSelection: { instanceId: "opencodeGo", model: "cloud-deepseek" } }));
+    await settle();
+    await open();
+    flushSync(() => [...menu()!.querySelectorAll<HTMLButtonElement>("[data-variant-pill]")]
+      .find((button) => button.dataset.variantPill === "high")!.click());
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
+      selection: { instanceId: "opencodeGo", model: "cloud-deepseek", variant: "high" },
+    }));
+  });
+
+  it("keeps the reset for a saved variant the place no longer offers", async () => {
+    const variantEngine = { ...engine("opencodeGo", "opencodeGo", "OpenCode", [{ id: "cloud-deepseek", label: "Cloud DeepSeek",
+      variants: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] }]), capabilities: { modelVariants: true } };
+    fixture.api.mockImplementation(async (path: string) => {
+      if (path === "/api/places/cloud/models") return { instances: [structuredClone(variantEngine)] };
+      throw new Error(`unexpected ${path}`);
+    });
+    render(scout({ modelSelection: { instanceId: "opencodeGo", model: "cloud-deepseek", variant: "gone" } }));
+    await settle();
+    await open();
+    flushSync(() => menu()!.querySelector<HTMLButtonElement>("[data-effort-auto]")!.click());
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
+      selection: { instanceId: "opencodeGo", model: "cloud-deepseek" },
+    }));
+  });
+
+  it("shows a saved variant the place no longer offers in the Advanced selector, with the session choice clearable", async () => {
+    fixture.advanced = true;
+    const variantEngine = { ...engine("opencodeGo", "opencodeGo", "OpenCode", [{ id: "cloud-deepseek", label: "Cloud DeepSeek" }]), capabilities: { modelVariants: true } };
+    fixture.api.mockImplementation(async (path: string) => {
+      if (path === "/api/places/cloud/models") return { instances: [structuredClone(variantEngine)] };
+      throw new Error(`unexpected ${path}`);
+    });
+    render(scout({ modelSelection: { instanceId: "opencodeGo", model: "cloud-deepseek", variant: "gone" } }));
+    await settle();
+    await open();
+    const select = menu()!.querySelector<HTMLSelectElement>('select[aria-label="Reasoning variant"]')!;
+    expect(select).not.toBeNull();
+    expect(select.value).toBe("gone");
+    expect([...select.options].some((option) => option.value === "gone" && option.disabled)).toBe(true);
+    select.value = "";
+    flushSync(() => select.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
+      selection: { instanceId: "opencodeGo", model: "cloud-deepseek" },
+    }));
+  });
+
+  it("dots a signed-out engine of the place in Advanced only where the bot open here is set to run on it", async () => {
+    fixture.advanced = true;
+    const out = cloudEngines.map((entry) => ({ ...entry, snapshot: { state: "available" as const, authenticated: false } }));
+    fixture.api.mockImplementation(async () => ({ instances: structuredClone(out) }));
+    const dotted = () => [...menu()!.querySelectorAll("button[aria-pressed]")].filter((button) => button.querySelector(".bg-warning.ring-menu")).map((button) => button.getAttribute("aria-label"));
+    fixture.bots = [scout()];
+    render();
+    await settle();
+    await open();
+    expect(dotted()).toEqual(["Claude"]);
+    fixture.bots = [scout({ fallback: [{ instanceId: "codex", model: "cloud-gpt" }] })];
+    render(scout({ fallback: [{ instanceId: "codex", model: "cloud-gpt" }] }));
+    expect(dotted(), "its backup counts too").toEqual(["Claude", "OpenAI"]);
   });
 
   it("offers only the same kind of engine under Custom approvals, where another kind needs My Cloud's own confirmation", async () => {
@@ -206,20 +291,5 @@ describe("a My Cloud bot's model button", () => {
     expect(host.innerHTML).not.toBe("");
     flushSync(() => root.render(createElement(UsageBars, { engine: "cloud:claude" })));
     expect(host.innerHTML).toBe("");
-  });
-});
-
-describe("a My Cloud bot's panel", () => {
-  const placedPanel = (overlay?: boolean) => {
-    flushSync(() => root.render(createElement(PlacedBotPanel, { bot: scout(), overlay })));
-    return host.querySelector<HTMLElement>("[data-placed-panel]")!;
-  };
-
-  it("stands beside the chat at Simple's 370 by default, and floats over the chat's edge when told to", () => {
-    expect(placedPanel().className).toContain("[--side-panel-w:370px]");
-    expect(placedPanel().className).toContain("md:static");
-    const floating = placedPanel(true).className;
-    expect(floating).toContain("md:right-0");
-    expect(floating).not.toContain("md:static");
   });
 });

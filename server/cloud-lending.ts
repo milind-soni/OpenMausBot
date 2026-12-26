@@ -11,7 +11,8 @@ import type { WorkOrigin } from "./peer-provenance.ts";
 import type { RoutineRunTrigger } from "./routines.ts";
 
 type Card = { requestId?: string; answered?: string; answeredText?: string; dismissed?: boolean; autoApplied?: boolean; answeredBy?: { kind: string; person?: string } };
-type Line = { id: string; role: string; peerAsk?: unknown; sender?: { id?: string }; card?: Card };
+/** `ownerRoutineId`: the server's own tag on a routine run's prompt line, set only when that run was the owner's (index.ts). */
+type Line = { id: string; role: string; peerAsk?: unknown; sender?: { id?: string }; card?: Card; automated?: boolean; ownerRoutineId?: string };
 
 export type CheckBackWake = { id: string; ownerLine: string };
 
@@ -40,7 +41,17 @@ export interface CloudLendingTurn {
   openedForOwner?: boolean;
   ownerPerson: (person: string | undefined) => boolean;
   cardAnswerer: (card: Card) => string | undefined;
-  routineRun: () => { triggerSource: RoutineRunTrigger; ownerStarted: boolean; ownerAuthored: boolean } | null;
+  routineRun: () => RoutineRunOwnership | null;
+  /** A routine still the owner's own: an earlier run's prompt line tagged with it (`ownerRoutineId`) is theirs too. */
+  ownersRoutine?: (routineId: string) => boolean;
+}
+
+export type RoutineRunOwnership = { triggerSource: RoutineRunTrigger; ownerStarted: boolean; ownerAuthored: boolean };
+
+/** A routine's run acts for the owner: one they wrote, never a webhook's or the API's, and by hand only when they started it. */
+export function ownersRoutineRun(automation: RoutineRunTrigger | undefined, run: RoutineRunOwnership | null): boolean {
+  return automation !== undefined && automation !== "webhook" && automation !== "api" && run !== null && run.triggerSource !== "webhook" &&
+    run.ownerAuthored && (run.triggerSource !== "manual" || run.ownerStarted);
 }
 
 const personOf = (line: Line | undefined) => line?.role === "user" && !line.peerAsk ? line.sender?.id : undefined;
@@ -102,6 +113,33 @@ export function teamLendingRefusal(team: string): string {
   return `${team}'s bots never use anyone's own computer; they use ${team}'s cloud computer.`;
 }
 
+/** Where MausBot's browser link may lend the person's Chrome: never a team Cloud or a hosted workspace. */
+export type LinkPlace = "team" | "hosted" | "lends";
+
+/** What decides whether a place lends Chrome at all. `oneOwner`: a server only its one owner signs in to. */
+export interface ChromeLinkFacts { place: LinkPlace; desktop: boolean; personalCloud: boolean; oneOwner: boolean; sharedComputers: boolean }
+
+/** This computer, the person's own Cloud, and a server with one owner or with shared computers on lend Chrome. */
+export function chromeLinkLends(facts: ChromeLinkFacts): boolean {
+  return facts.place === "lends" && (facts.desktop || facts.personalCloud || facts.oneOwner || facts.sharedComputers);
+}
+
+/** A session may open a link: on a personal Cloud only its owner's; elsewhere the one owner's, or anyone's while shared
+ * computers are on. */
+export function chromeLinkAllowed(facts: ChromeLinkFacts, session: { admin: boolean; ownLender: boolean }): boolean {
+  if (!chromeLinkLends(facts)) return false;
+  if (facts.personalCloud) return session.admin;
+  return session.ownLender || facts.sharedComputers;
+}
+
+/** Security invariant: a turn uses the person's Chrome only under the rule every lent computer has (its own provable line or
+ * work handed on for it, this turn generation, a conversation nobody else wrote in or answered a card in, a routine the
+ * person wrote), with `turn.ownerPerson` naming the link's person; a team Cloud or a hosted workspace never. */
+export function linkLendingRefusal(place: LinkPlace, turn: CloudLendingTurn | null): CloudLendingRefusal | "not-here" | null {
+  if (place !== "lends") return "not-here";
+  return turn ? judgeCloudTurn(turn, true) : "unproven";
+}
+
 /** Who may use the lent computer. */
 export function cloudHomeLendingRefusal(turn: CloudLendingTurn): CloudLendingRefusal | null {
   return judgeCloudTurn(turn, true);
@@ -126,9 +164,7 @@ function judgeCloudTurn(turn: CloudLendingTurn, handOffsCount: boolean): CloudLe
     if (request.automation === undefined) {
       owner = turn.ownerPerson(personOf(turn.thread[index]));
     } else {
-      const run = turn.routineRun();
-      owner = request.automation !== "webhook" && request.automation !== "api" && Boolean(run) && run!.triggerSource !== "webhook" &&
-        run!.ownerAuthored && (run!.triggerSource !== "manual" || run!.ownerStarted);
+      owner = ownersRoutineRun(request.automation, turn.routineRun());
     }
   }
   if (!owner) return "not-owner";
@@ -137,7 +173,7 @@ function judgeCloudTurn(turn: CloudLendingTurn, handOffsCount: boolean): CloudLe
   if ((turn.botOpened && !(handOffsCount && turn.openedForOwner)) || turn.reportsFromOthers) return "someone-else";
   // No line (sent, queued, steered or handed in) and no card answer by anyone else, ever; a routine's own prompt names nobody.
   const clean = ownerOnlyConversation(turn.thread, turn.ownerPerson, turn.cardAnswerer,
-    request.automation !== undefined ? request.messageId : undefined);
+    request.automation !== undefined ? request.messageId : undefined, turn.ownersRoutine);
   return clean ? null : "someone-else";
 }
 
@@ -147,10 +183,21 @@ export function ownerOnlyConversation(
   ownerPerson: (person: string | undefined) => boolean,
   cardAnswerer: (card: Card) => string | undefined,
   exempt?: string,
+  ownersRoutine?: (routineId: string) => boolean,
 ): boolean {
+  const owned = new Map<string, boolean>();
   return thread.every(line =>
-    (line.role !== "user" || line.id === exempt || ownerPerson(personOf(line))) &&
+    (line.role !== "user" || line.id === exempt || ownerPerson(personOf(line)) || ownersRoutineLine(line, ownersRoutine, owned)) &&
     (!answeredByPerson(line.card) || ownerPerson(cardAnswerer(line.card!))));
+}
+
+/** An earlier run's prompt line of a routine still the owner's, which the server tagged when that run was theirs; each
+ * routine is looked up once per conversation (`owned`), as a kept conversation holds one such line per run. */
+function ownersRoutineLine(line: Line, ownersRoutine: ((routineId: string) => boolean) | undefined, owned: Map<string, boolean>): boolean {
+  const routineId = line.ownerRoutineId;
+  if (!routineId || !line.automated || line.sender || line.peerAsk || !ownersRoutine) return false;
+  if (!owned.has(routineId)) owned.set(routineId, ownersRoutine(routineId));
+  return owned.get(routineId) === true;
 }
 
 /** The harness's own settlements (dismissed, unavailable, a bot's change applied on its own, or a question a bot decided)

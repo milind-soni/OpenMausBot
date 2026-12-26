@@ -11,6 +11,9 @@ import type { WorkStatus } from "@/lib/room-work";
 import { AttentionFace, attentionOwnerName, isOpenThread, openThreadRow, threadRowDetail, type AttentionThread, type BotFace, type OpenThread } from "../SidebarBotActivity";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { formatUpdatedAt, threadRecency, threadUpdatedLabel } from "../SidebarThreadRow";
+import { ThreadRenameField } from "../room-feed/ThreadRenameField";
+import { attentionThreadKey, useAttentionThreadRename } from "../thread-rename";
+import { useThreadRenameMenu } from "../ThreadContextMenu";
 
 export const FINISHED_LIMIT = 10;
 
@@ -45,7 +48,11 @@ export function finishedThreads(bots: readonly Bot[], groups: readonly Group[] =
       const unread = task.unread ?? (mainThread && group.unread);
       if ((unread && !readThreads?.has(task.threadId)) || task.archivedAt) continue;
       if (roomThreadWorking(group, task.threadId)) continue;
-      if (!everStarted({ ...task, lastReadMessageId: task.lastReadMessageId ?? (mainThread ? group.lastReadMessageId : undefined) })) continue;
+      // A bot opens a room's thread together with its first line, at times within one millisecond, so anything said in it counts
+      // too. A bot's own chat, above, keeps the plain rule: its greeting always carries the time the chat was made.
+      const started = task.lastThreadOrderAt !== undefined
+        || everStarted({ ...task, lastReadMessageId: task.lastReadMessageId ?? (mainThread ? group.lastReadMessageId : undefined) });
+      if (!started) continue;
       const speaker = roomThreadSpeakerId(group, task.threadId);
       const waiting = Boolean(speaker) && bots.find((bot) => bot.id === speaker)?.activity === "waiting-on-you";
       if (waiting || task.activity === "waiting-on-you") continue;
@@ -63,7 +70,7 @@ export function readRowStatus(row: FinishedThread, work?: WorkStatus | null): st
   return work?.label ?? t("inbox.settled.read");
 }
 
-export function FinishedThreads({ rows, faces, now, current, onOpen, work }: {
+export function FinishedThreads({ rows, faces, now, current, onOpen, work, className = "mx-1.5 mb-2" }: {
   /** Each work thread's status, by thread (use-room-work.ts). */
   work?: ReadonlyMap<string, WorkStatus>;
   /** From finishedThreads: the read conversations, without the ones the pinned section at the top already shows. */
@@ -75,34 +82,49 @@ export function FinishedThreads({ rows, faces, now, current, onOpen, work }: {
   /** The conversation the chat window has open, marked like a selected sidebar row. */
   current?: OpenThread;
   onOpen(row: FinishedThread): void;
+  className?: string;
 }) {
+  const rename = useAttentionThreadRename();
+  const list = useThreadRenameMenu(rows, {
+    keyOf: attentionThreadKey,
+    titleOf: (row) => localizedTaskTitle(row.task.title),
+    canRename: (row) => Boolean(rename?.canRename(row)),
+  });
   if (!rows.length) return null;
   return (
-    <section data-inbox-finished aria-label={t("inbox.settled.readTitle")} className="border-t border-hairline/40 px-1.5 py-1.5">
-      <div className="flex items-center gap-1 px-2 py-0.5">
-        <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink-secondary">{t("inbox.settled.readTitle")}</span>
-      </div>
+    <section data-inbox-finished aria-label={t("inbox.settled.readTitle")} className={cn(className, "rounded-2xl bg-success/[0.07] p-1")}>
       {rows.map((row) => {
+        const key = attentionThreadKey(row);
         const name = attentionOwnerName(row);
         const at = threadRecency(row.task);
         const title = localizedTaskTitle(row.task.title);
         const status = readRowStatus(row, work?.get(row.task.threadId));
         const label = t("attention.item", { title, name, status });
         const open = isOpenThread(row, current);
+        if (list.renamingKey === key && rename) {
+          return (
+            <div key={key} className={cn("flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] text-ink", open && openThreadRow)}>
+              <AttentionFace entry={row} faces={faces} Icon={CheckCircle2} iconClass="text-ink-tertiary" />
+              <ThreadRenameField title={row.task.title} className="flex-1"
+                onDone={(next, refocus) => list.finishRename(row, next, refocus, (title) => rename.onRename(row, title))} />
+            </div>
+          );
+        }
         return (
-          <button key={`${row.kind}-${row.kind === "bot" ? row.botId : row.groupId}-${row.task.threadId}`} type="button" aria-label={label} title={label}
+          <button key={key} {...list.rowProps(row)} type="button" aria-label={label} title={label}
             aria-current={open ? "page" : undefined} data-open-thread={open || undefined} onClick={() => onOpen(row)}
             className={cn("flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] text-ink hover:bg-menu-hover", open && openThreadRow)}>
             <AttentionFace entry={row} faces={faces} Icon={CheckCircle2} iconClass="text-ink-tertiary" />
             <span className="min-w-0 flex-1">
               <span className="block truncate">{title}</span>
-              <span className="block truncate text-[11px] text-ink-secondary">
+              <span className="block truncate text-[12px] leading-4 text-ink-secondary">
                 {threadRowDetail(name, row.task, status)} · <time data-finished-when dateTime={new Date(at).toISOString()} title={formatUpdatedAt(at)}>{threadUpdatedLabel(at, now)}</time>
               </span>
             </span>
           </button>
         );
       })}
+      {list.menu}
     </section>
   );
 }

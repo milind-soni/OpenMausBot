@@ -16,7 +16,7 @@ import { workerPort } from "./testing/worker-port.ts";
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SERVER_DIR, "..");
 const PORT = workerPort(18800, 10_000);
-const WEBHOOK_PORT = workerPort(39000, 10_000);
+const WEBHOOK_PORT = workerPort(28800, 3_900);
 const BASE = `http://127.0.0.1:${PORT}`;
 const REMOTE_HOST = "mini.tail1234.ts.net:8799";
 const PUBLIC_URL = "https://mini.tail1234.ts.net";
@@ -215,12 +215,14 @@ describe("before pairing", () => {
     expect(child.exitCode).toBeNull();
   });
 
-  it("describes itself to anyone, but serves nothing else off-machine", async () => {
+  it("describes itself to anyone, without its OS, but serves nothing else off-machine", async () => {
     const descriptor = await call("/.well-known/openmausbot/environment", { headers: remote("10.0.0.1") });
     expect(descriptor.status).toBe(200);
+    expect(descriptor.headers["cache-control"]).toBe("private, no-store");
     expect(descriptor.body.environmentId).toMatch(/^[0-9a-f-]{36}$/);
     expect(descriptor.body.label).toBe("cab mini");
     expect(descriptor.body.version).toBe("9.9.9-test");
+    expect(descriptor.body).not.toHaveProperty("platform");
     // Exact, so a new pre-pairing field has to be added here on purpose.
     expect(descriptor.body.capabilities).toEqual({
       remoteSessions: true,
@@ -253,6 +255,7 @@ describe("before pairing", () => {
 
   it("keeps the owner's loopback path untouched", async () => {
     expect((await call("/api/bots")).status).toBe(200);
+    expect((await call("/.well-known/openmausbot/environment")).body).toMatchObject({ label: "cab mini", version: "9.9.9-test", platform: process.platform });
     const me = await call("/api/auth/session");
     expect(me.body).toMatchObject({ kind: "loopback", scopes: ["admin", "client"] });
     const ticket = await call("/api/auth/stream-ticket", { method: "POST" });
@@ -331,6 +334,7 @@ describe("pairing", () => {
 
     const bearer = remote("10.0.0.3", { authorization: `Bearer ${paired.body.token}` });
     expect((await call("/api/bots", { headers: bearer })).status).toBe(200);
+    expect((await call("/.well-known/openmausbot/environment", { headers: bearer })).body).toMatchObject({ version: "9.9.9-test", platform: process.platform });
     const me = await call("/api/auth/session", { headers: bearer });
     expect(me.body).toMatchObject({ kind: "session", via: "bearer", label: "Safari on Mac", scopes: ["admin", "client"] });
 

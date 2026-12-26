@@ -80,13 +80,16 @@ export interface PeerLimitResendDeps<Opts, Outcome> {
   startTurn(botId: string, text: string, opts: Opts): Promise<unknown>;
 }
 
+/** Reply text alone does not stop the resend: writing it acted on nothing outside the thread. */
+const REPLY_TEXT_RESENDS = { replyText: false };
+
 /** A hand-off's outcome with the note ended() or bound() gave, if any. */
 export function withLimitNote<O extends { text: string }>(outcome: O, note: string | undefined): O {
   return note ? { ...outcome, text: outcome.text ? `${outcome.text}\n\n${note}` : note } : outcome;
 }
 
 /**
- * Resends a bot-to-bot turn once to the bot's backup AI when its own AI hit a usage limit before anything ran. The
+ * Resends a bot-to-bot turn once to the bot's backup AI when its own AI hit a usage limit before any tool call or file. The
  * resend keeps the turn's options as they were (sender, provenance, the hand-off it answers), so it never gains authority.
  */
 export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcome extends { ok: boolean; text: string }>(deps: PeerLimitResendDeps<Opts, Outcome>) {
@@ -131,8 +134,9 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
   }
 
   /**
-   * At the turn's end, before its hand-off hears the outcome: keeps it for a resend only for a usage limit met before anything
-   * ran. A limit met after the turn had done something returns the note its hand-off's outcome carries instead.
+   * At the turn's end, before its hand-off hears the outcome: keeps it for a resend only for a usage limit met before any tool
+   * call or file (reply text alone still resends). A limit met after the turn had done something returns the note its
+   * hand-off's outcome carries instead.
    */
   function ended(event: EndedTurn, generation: string, capped: boolean): string | undefined {
     const turn = running.get(event.threadId);
@@ -144,7 +148,7 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
     const stop = event.ok || capped || !store.botByThread(event.threadId) || !deps.quotaSwitchEnabled() ? undefined : deps.turnStops.read(event.threadId, event.turnId);
     const scope = stop && turnLimitScope(event, stop.flags, deps.turnStops.failureCause(event));
     if (!scope || scope === "signed-out") return;
-    if (!nothingRan(store.activePath(event.threadId), turn.since, event.turnId, stop?.error)) return partlyRanNote(turn.botId, event.threadId, scope);
+    if (!nothingRan(store.activePath(event.threadId), turn.since, event.turnId, stop?.error, REPLY_TEXT_RESENDS)) return partlyRanNote(turn.botId, event.threadId, scope);
     claimed.set(event.threadId, { ...turn, scope, turnId: event.turnId, stopError: stop?.error });
     // The thread settled before the dispatch named this turn: resend now, once its hand-off has held the outcome.
     if (settled) setImmediate(() => resend(event.threadId));
@@ -197,7 +201,7 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
       if (!current || deps.generation(threadId) !== turn.generation || deps.blocked(turn.botId, threadId)
         || (turn.latestUser && store.activePath(threadId).findLast(m => m.role === "user" && m.kind === "text")?.id !== turn.latestUser)
         // A file the turn made lands after its end was judged: anything it left by now still means no resend.
-        || !nothingRan(store.activePath(threadId), turn.since, turn.turnId, turn.stopError)) return giveUp();
+        || !nothingRan(store.activePath(threadId), turn.since, turn.turnId, turn.stopError, REPLY_TEXT_RESENDS)) return giveUp();
       const from = current.modelSelection, instance = registry.get(from.instanceId), backup = nextBackup(current, turn.scope, true);
       if (!backup) return giveUp();
       const checked = deps.checkedTaskModelSwitch(current, backup, false, false, true);

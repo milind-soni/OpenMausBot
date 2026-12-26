@@ -59,7 +59,7 @@ describe("closing a side panel beside the chat", () => {
     expect(left!.style.width).toBe("320px");
     const [keyframes, options] = animate.mock.calls[0]!;
     expect(keyframes).toEqual([{ transform: "translateX(0)", opacity: 1 }, { transform: "translateX(320px)", opacity: 0 }]);
-    expect(options).toEqual(expect.objectContaining({ duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }));
+    expect(options).toEqual(expect.objectContaining({ duration: 200, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }));
     expect(keyframes.flatMap(Object.keys), "nothing that lays the page out again").not.toContain("marginInlineEnd");
     finish();
     await Promise.resolve();
@@ -197,6 +197,80 @@ describe("closing a side panel beside the chat", () => {
     expect(aside.id).toBe("bot-panel");
     expect(aside.hasAttribute("data-side-panel-leaving")).toBe(false);
     expect(animate).not.toHaveBeenCalled();
+  });
+});
+
+describe("a panel that fills a phone's window, in the team layout", () => {
+  let narrow: boolean, resized: Set<() => void>;
+  let root: ReturnType<typeof createRoot>;
+  function Panel({ name }: { name: string }) {
+    const ref = useRef<HTMLElement>(null);
+    useSidePanelLeave(ref);
+    return createElement("aside", { ref, id: name, tabIndex: -1 });
+  }
+  /** The app's row: the chat, a part React keeps out of reach by itself, then the panels. */
+  const App = ({ panels }: { panels: string[] }) => createElement("div", { id: "row" },
+    createElement("main", { id: "chat" }, createElement("button", { id: "opener" })), createElement("nav", { id: "closed", inert: true }),
+    ...panels.map((name) => createElement(Panel, { key: name, name })));
+  const show = (...panels: string[]) => act(async () => root.render(createElement(App, { panels })));
+  const covered = () => [...document.querySelectorAll("[inert]")].map((node) => node.id);
+  const resize = (to: boolean) => act(async () => { narrow = to; for (const listener of resized) listener(); });
+
+  beforeEach(async () => {
+    narrow = true;
+    resized = new Set();
+    vi.stubGlobal("matchMedia", () => ({ get matches() { return narrow; }, addEventListener: (_: string, listener: () => void) => resized.add(listener), removeEventListener: (_: string, listener: () => void) => resized.delete(listener) }));
+    document.documentElement.dataset.teamLayout = "";
+    row.innerHTML = '<button id="list" data-under-panels=""></button><div id="app"></div>';
+    root = createRoot(row.querySelector("#app")!);
+    await show();
+    document.querySelector<HTMLElement>("#opener")!.focus();
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    delete document.documentElement.dataset.teamLayout;
+    vi.unstubAllGlobals();
+  });
+
+  it("takes what it covers out of reach, and gives it and the focus back when it closes", async () => {
+    await show("bot");
+    expect(covered()).toEqual(["list", "chat", "closed"]);
+    document.querySelector<HTMLElement>("#bot")!.focus();
+    await show();
+    expect(covered(), "what was out of reach before stays so").toEqual(["closed"]);
+    expect(document.activeElement?.id).toBe("opener");
+  });
+
+  it("gives the chat back when the window widens, and takes the focus out of it when the window narrows", async () => {
+    await show("bot");
+    await resize(false);
+    expect(covered()).toEqual(["closed"]);
+    document.querySelector<HTMLElement>("#opener")!.focus();
+    await resize(true);
+    expect(covered()).toEqual(["list", "chat", "closed"]);
+    expect(document.activeElement?.id).toBe("bot");
+  });
+
+  it("keeps the chat out of reach until the last panel over it is gone", async () => {
+    await show("bot", "work");
+    expect(covered()).toEqual(["list", "chat", "closed", "bot"]);
+    await show("work");
+    expect(covered()).toEqual(["list", "chat", "closed"]);
+    await show();
+    expect(covered()).toEqual(["closed"]);
+  });
+
+  it("covers a chat that is drawn anew under it", async () => {
+    await show("bot");
+    await act(async () => { document.querySelector("#row")!.prepend(Object.assign(document.createElement("main"), { id: "next" })); await new Promise((done) => setTimeout(done, 0)); });
+    expect(covered()).toContain("next");
+    document.querySelector("#next")!.remove();
+  });
+
+  it("changes nothing while the team keeps the layout off", async () => {
+    delete document.documentElement.dataset.teamLayout;
+    await show("bot");
+    expect(covered()).toEqual(["closed"]);
   });
 });
 

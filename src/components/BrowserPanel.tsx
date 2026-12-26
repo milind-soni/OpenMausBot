@@ -5,9 +5,9 @@ import { t } from "@/lib/i18n";
 import { usePageVisible } from "@/lib/page-visible";
 import { api, type Bot } from "@/state/store";
 import { sameFields, useStoreSelector } from "@/state/store-select";
-import { BrowserProfilesManager } from "./BrowserProfilesManager";
+import { BrowserProfilesManager, mausbotStatusText } from "./BrowserProfilesManager";
 import { ChromeRow, type BrowserNav, type BrowserTab } from "./browser/ChromeRow";
-import { ExtensionsMenu, extensionsOf, type BrowserExtension } from "./browser/ExtensionsMenu";
+import { ExtensionsMenu, extensionsOf, PinnedExtensions, type BrowserExtension } from "./browser/ExtensionsMenu";
 import { MoreMenu } from "./browser/MoreMenu";
 import { PasskeyNotice } from "./browser/PasskeyNotice";
 import { useBrowserPageSize } from "./browser/page-size";
@@ -28,6 +28,7 @@ import { AnnotateLayer } from "./browser/AnnotateLayer";
 import { givePick, pagePickFrom, useAnnotationTarget } from "./browser/annotation-target";
 import { randomUuid } from "@/lib/random-uuid";
 import type { PagePick } from "../../shared/browser-pick";
+import { BrowserChoice } from "./browser/BrowserChoice";
 
 const BrowserDesktop = lazy(() => import("./browser/BrowserDesktop").then((module) => ({ default: module.BrowserDesktop })));
 
@@ -374,6 +375,8 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
     setError("");
   }, [shown]);
   const typingReady = connected && you;
+  // The pinned icons need the list, so it comes whenever this view holds the browser, not only when the menu opens.
+  useEffect(() => { if (stream && connected && you) clientRef.current?.send({ type: "extensions" }); }, [stream, connected, you]);
   const obscured = useNativeViewObscured(showProfiles || showTyping || showImport, paneMode);
   const profile = config?.browserProfiles?.find((candidate) => candidate.id === bot.browserProfile);
   const annotatable = shown && connected && !pageNotFromFrames.current && !asleep && !gone && !starting && !heldElsewhere;
@@ -504,12 +507,17 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
       onFullscreen={toggleFullscreen}
       onMaximize={toggleMaximize}
       onProfiles={() => { browserControl.current?.handBack(); setShowProfiles(true); }}
-      menu={<>{stream ? <ExtensionsMenu
+      menu={<>{stream ? <>{you ? <PinnedExtensions
+        ready={connected}
+        extensions={extensions}
+        onOpen={(id) => interact({ type: "openExtension", id, popup: true })}
+      /> : null}<ExtensionsMenu
         ready={connected && you}
         extensions={extensions}
         onList={() => clientRef.current?.send({ type: "extensions" })}
-        onOpen={(id) => clientRef.current?.send({ type: "openExtension", id })}
-      /> : null}<MoreMenu
+        onOpen={(id) => interact({ type: "openExtension", id })}
+        onPin={(id, pinned) => interact({ type: "pinExtension", id, pinned })}
+      /></> : null}<MoreMenu
         stream={stream}
         ready={connected && you}
         typing={typingReady}
@@ -548,7 +556,26 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
   </div>;
 }
 
-export function BrowserPanel({ bot, signIn, page }: { bot: Bot; signIn?: BrowserSignIn; page?: BrowserPage }) {
+/** A bot on My Chrome (MausBot) works in the person's own Chrome: there is no page here to watch, only where it is. */
+function MausBotChrome({ bot }: { bot: Bot }) {
+  const mausbot = useStoreSelector((state) => state.config?.browserEngine?.mausbot);
+  const [profiles, setProfiles] = useState(false);
+  return <div className="flex min-h-0 flex-1 flex-col items-start gap-3 overflow-y-auto rounded-xl bg-card p-5">
+    <div className="flex items-center gap-2 text-[15px] font-medium text-ink"><Globe size={16} className="shrink-0 text-ink-secondary" />{t("settings.profiles.myChromeMausBot")}</div>
+    <p className="text-[13px] leading-relaxed text-ink-secondary">{t("browser.panel.mausbotWorks", { name: bot.name })}</p>
+    <p role="status" className="text-[13px] leading-relaxed text-ink-secondary">{mausbotStatusText(mausbot)}</p>
+    <button type="button" className="ui-button ui-button-md rounded-full" aria-expanded={profiles} onClick={() => setProfiles((open) => !open)}>{t("browser.panel.mausbotProfile")}</button>
+    {profiles && <div className="w-full"><BrowserProfilesManager bot={bot} onProfileChanged={() => setProfiles(false)} /></div>}
+  </div>;
+}
+
+/** `choice`: the browser the bot uses (its own, or the person's Chrome through MausBot) above it, as the bot's Browser tab
+ * shows it. */
+export function BrowserPanel({ choice, ...props }: { bot: Bot; signIn?: BrowserSignIn; page?: BrowserPage; choice?: boolean }) {
+  return choice ? <><BrowserChoice bot={props.bot} /><BrowserPanelBody {...props} /></> : <BrowserPanelBody {...props} />;
+}
+
+function BrowserPanelBody({ bot, signIn, page }: { bot: Bot; signIn?: BrowserSignIn; page?: BrowserPage }) {
   const config = useStoreSelector((state) => state.config);
   const engine = config?.browserEngine;
   const [requested, setRequested] = useState(false);
@@ -563,6 +590,7 @@ export function BrowserPanel({ bot, signIn, page }: { bot: Bot; signIn?: Browser
     finally { setRequested(false); }
   };
   if (bot.browser === false) return <div className="p-5 text-[13px] text-ink-secondary">{t("browser.panel.enableBot")}</div>;
+  if (config?.browserProfiles?.some((profile) => profile.id === bot.browserProfile && profile.browser === "mausbot")) return <MausBotChrome bot={bot} />;
   if (engine?.kind === "engine" && !installing && !engine.installError) return <LiveBrowser key={bot.id} bot={bot} signIn={signIn} page={page} />;
   return <div className="flex min-h-0 flex-1 flex-col items-start justify-center gap-3 rounded-xl bg-card p-5">
     <div className="text-[15px] font-medium text-ink">{engine?.kind === "engine" ? t("browser.panel.installIncomplete") : t("browser.panel.engineNotInstalled")}</div>

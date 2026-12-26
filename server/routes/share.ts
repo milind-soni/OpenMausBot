@@ -9,7 +9,7 @@ import { readShareFolder, SHARE_FOLDER_MAX_BYTES, type ShareFolder, type ShareFo
 import type { WireBot, WireGroup } from "../../shared/wire.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import { PackageImportError, importPackageDocument, importTeamManifest, type PackageImportDeps, type PackageImportResult } from "../package-import.ts";
-import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
+import { fromPairedDevice, ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import type { Routine } from "../routines.ts";
 import { fetchGithubTemplate, GithubTemplateError } from "../share-github.ts";
 import { publishToRepo, readRepoFolder, repoFolder, repoFolderOf, repoName, type GithubConnection } from "../share-github-repo.ts";
@@ -182,9 +182,9 @@ export function createShareRoutes(deps: ShareRouteDeps): RouteHandler {
     const record = host.record(id);
     return Boolean(record) && (record!.botId === undefined || deps.bots(auth).some((bot) => bot.id === record!.botId));
   };
-  const readers = (auth: RequestAuth): ImportReaders => ({
+  const readers = (auth: RequestAuth, paired: boolean): ImportReaders => ({
     localFolders: deps.localFolders, fetchTemplate: deps.fetchTemplate, library: deps.library?.templates ?? null,
-    ...(deps.github ? { github: () => deps.github!(deps.personOf?.(auth) ?? null) } : {}),
+    ...(!paired && deps.github ? { github: () => deps.github!(deps.personOf?.(auth) ?? null) } : {}),
   });
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (method === "GET" && path === "/api/share/library") {
@@ -225,8 +225,10 @@ export function createShareRoutes(deps: ShareRouteDeps): RouteHandler {
     if (method === "POST" && path === "/api/share/import") {
       const source = importSource(await readBody(req, SHARE_FOLDER_MAX_BYTES * 2));
       if (typeof source === "string") return json(res, 400, { error: source });
+      // Security: a paired phone adds a library template or a GitHub link, never a folder of this computer or files it sends.
+      if (fromPairedDevice(req, auth) && ("path" in source || "files" in source)) return json(res, 403, { error: "Choose a folder on your computer." });
       try {
-        const folder = await readImport(source, readers(auth));
+        const folder = await readImport(source, readers(auth, fromPairedDevice(req, auth)));
         if (url.searchParams.get("preview") === "1") return json(res, 200, { details: host.preview(folder) });
         return json(res, 201, addTemplate(folder, await deps.importDeps(auth), deps));
       } catch (error) {
@@ -299,6 +301,10 @@ export interface ShareToolContext {
   post(text: string, card: TemplateCard): string | null;
   /** On a Team Cloud, whether the person this turn acts for is an owner or admin there; true anywhere else. */
   actsForAdmin?: boolean;
+  /** On a Team Cloud, whether everyone this turn works for may see the bot; absent anywhere else. */
+  sees?(botId: string): boolean;
+  /** Why whoever this turn acts for may not have a bot made here, in words for the bot; null when they may. */
+  makeRefusal?: string | null;
   /** The person whose own GitHub this turn may use (in their own chat), when each person on the team connects it. */
   githubPerson?: string | null;
   /** The name the team's library records for whoever this turn acts for. */
@@ -340,7 +346,8 @@ export function createShareToolRoute(deps: Omit<ShareRouteDeps, "bots"> & { bots
     if (department && (!ctx.bot.chiefOfStaff || !section)) return reply(403, "Only a department's Chief of Staff can share the department. Share yourself instead, or ask the person to use the department's Share.");
     try {
       if (body.action === "export") {
-        const target = department ? { scope: "department" as const, section, bots: deps.bots() } : { scope: "bot" as const, bot: ctx.bot };
+        const target = department ? { scope: "department" as const, section, bots: deps.bots().filter((bot) => bot.id === ctx.bot.id || ctx.sees?.(bot.id) !== false) }
+          : { scope: "bot" as const, bot: ctx.bot };
         const made = host.export(target, deps.routines(), ctx.bot);
         shown(ctx, made.card);
         const counts = made.card.counts;
@@ -351,6 +358,7 @@ export function createShareToolRoute(deps: Omit<ShareRouteDeps, "bots"> & { bots
         ].join("\n"));
       }
       if (body.action === "publish") {
+        if (ctx.actsForAdmin === false) return reply(403, "Only the team's owner or an admin can publish its templates. Tell the person.");
         const record = host.latest(ctx.bot.id, department ? "department" : "bot");
         if (!record) return reply(404, "There is no template to publish yet. Call share with action export first.");
         const card = await host.publish(record.id);
@@ -364,6 +372,7 @@ export function createShareToolRoute(deps: Omit<ShareRouteDeps, "bots"> & { bots
         const path = typeof body.path === "string" ? body.path.trim() : "";
         const given = link || path;
         if (!given || (link && path)) return reply(400, "Pass the url or the path the person gave you.");
+        if (ctx.makeRefusal) return reply(403, ctx.makeRefusal);
         if (!ctx.personMessage || !ctx.personMessage.includes(given)) {
           return reply(403, "Import only what the person linked in their own message just now. Ask them to paste the link or folder path in the chat.");
         }

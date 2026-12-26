@@ -7,7 +7,7 @@ import type { DigestFiles, DigestTool, HookCoverage, TurnDigest } from "../share
 import { redactSecretsInText } from "../shared/redact.ts";
 import { toolIdentity } from "../shared/tool-name.ts";
 import { toolResultPrefix } from "./tool-results.ts";
-export type { DigestFiles, DigestTool, HookCoverage, TurnDigest } from "../shared/digest.ts";
+export type { TurnDigest } from "../shared/digest.ts";
 
 /** Evidence is observed, never inferred from a provider's brand. */
 export function coverageForDriver(_driverKind: string | undefined, fullResults = false, observedTools = false): HookCoverage {
@@ -29,6 +29,7 @@ export function digestCompletedLate(activities: readonly Message[], turnId: stri
 
 export const MAX_TOOLS = 8;
 export const MAX_FILES = 20;
+export const MAX_PATH_BYTES = 512;
 export const MAX_MEMORY = 20;
 export const REPLY_CHARS = 200;
 export const ERROR_CHARS = 300;
@@ -95,8 +96,13 @@ export function buildTurnDigest(input: DigestInput): TurnDigest {
 function boundFiles(files: DigestFiles): DigestFiles {
   let budget = MAX_FILES;
   let truncated = files.truncated ?? 0;
+  let shortened = false;
   const take = (list: string[]) => {
-    const kept = list.slice(0, Math.max(0, budget)).map(path => fitBytes(path, 512));
+    const kept = list.slice(0, Math.max(0, budget)).map((path) => {
+      const fit = fitBytes(path, MAX_PATH_BYTES);
+      shortened ||= fit !== path;
+      return fit;
+    });
     truncated += list.length - kept.length;
     budget -= kept.length;
     return kept;
@@ -104,7 +110,7 @@ function boundFiles(files: DigestFiles): DigestFiles {
   const changed = take(files.changed);
   const added = take(files.added);
   const deleted = take(files.deleted);
-  return { changed, added, deleted, ...(truncated > 0 ? { truncated } : {}) };
+  return { changed, added, deleted, ...(truncated > 0 ? { truncated } : {}), ...(files.kept && truncated === 0 && !shortened ? { kept: true } : {}) };
 }
 
 function firstSentence(reply: string): string {
@@ -144,9 +150,11 @@ export function digestTools(d: Pick<TurnDigest, "tools" | "toolsDropped">): stri
   return `${tools}${d.toolsDropped ? ` +${d.toolsDropped} more` : ""}`;
 }
 
-/** Never multi-line, so it sits in a transcript replay or a room window like any speaker line. */
-export function digestPromptLine(d: TurnDigest, botName: string): string {
-  const body = renderDigest(d).replace(/^\[digest\]\s*/, "").replace(/\s+/g, " ").trim();
+/** Never multi-line, so it sits in a transcript replay or a room window like any speaker line. `outside`: in a conversation
+ * someone holds through the bot's API it says that a turn failed and not why, because they can have the bot repeat it, and
+ * the cause holds the AI provider's own words, which can name a key, an account or a path. */
+export function digestPromptLine(d: TurnDigest, botName: string, outside = false): string {
+  const body = renderDigest(outside && d.error ? { ...d, error: "the cause is not shown here" } : d).replace(/^\[digest\]\s*/, "").replace(/\s+/g, " ").trim();
   return `[What ${botName} did in an earlier turn: ${body}]`;
 }
 

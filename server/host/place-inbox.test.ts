@@ -41,6 +41,7 @@ function setup(over: Partial<PlaceInboxDeps> = {}, dataDir = mkdtempSync(join(tm
     botByThread: (threadId: string) => (threadId.startsWith("eli") || threadId === "guest-chat" ? bots.eli : threadId.startsWith("mira") ? bots.mira : undefined),
     taskByThread: (_botId: string, threadId: string) => (titles[threadId] ? { threadId, title: titles[threadId], ...(closed.has(threadId) ? { closedBy: { botId: "eli", name: "Eli", at: 1 } } : {}) } : undefined),
     groupByThread: (threadId: string) => rooms[threadId],
+    groupTaskByThread: (groupId: string, threadId: string) => rooms[threadId]?.id === groupId ? { threadId, ...(closed.has(threadId) ? { closedBy: { kind: "bot", id: "eli", name: "Eli" } } : {}) } : undefined,
     appendMessage: (threadId: string, line: Omit<Said, "id" | "at">) => {
       const posted = { ...line, id: `m${++serial}`, at: clock };
       said.set(threadId, [...(said.get(threadId) ?? []), posted]);
@@ -52,7 +53,8 @@ function setup(over: Partial<PlaceInboxDeps> = {}, dataDir = mkdtempSync(join(tm
     patchTask: () => undefined, patchGroup: () => undefined,
     messagesFor: (threadId: string) => said.get(threadId) ?? [],
     newestMessageId: (threadId: string) => said.get(threadId)?.at(-1)?.id,
-    activePath: (threadId: string) => said.get(threadId) ?? [],
+    activePathBackTo: (threadId: string) => said.get(threadId) ?? [],
+    message: (threadId: string, id: string) => said.get(threadId)?.find((one) => one.id === id),
     onChange: (listener: (change: { type: string; threadId: string }) => void) => { listeners.push(listener); return () => undefined; },
   };
   const inbox = createPlaceInbox({

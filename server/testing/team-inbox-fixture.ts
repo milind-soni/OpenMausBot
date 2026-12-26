@@ -24,7 +24,7 @@ export const session = (email: string) => ({ kind: "session", scopes: ["client"]
 type Task = { threadId: string; title: string; archivedAt?: number; activity?: string; routineRunId?: string };
 type Bot = Partial<Omit<BotRecord, "tasks">> & { id: string; name: string; threadId: string; tasks: Task[] };
 
-export function teamInbox(options: { team?: boolean; place?: boolean; named?: TeamMessagesDeps["named"]; representative?: TeamMessagesDeps["inbox"]["representative"]; noChiefFor?: string[]; handed?: Record<string, string>; confined?: string[]; departmentMembers?: Record<string, ReadonlyArray<{ email: string }>>; viewOnly?: string[]; roomPeople?: string[] } = {}) {
+export function teamInbox(options: { team?: boolean; place?: boolean; named?: TeamMessagesDeps["named"]; representative?: TeamMessagesDeps["inbox"]["representative"]; noChiefFor?: string[]; makesOwnBots?: boolean; handed?: Record<string, string>; confined?: string[]; departmentMembers?: Record<string, ReadonlyArray<{ email: string }>>; viewOnly?: string[]; hidden?: (email: string, botId: string) => boolean; roomPeople?: string[] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "omb-team-inbox-"));
   const listeners = new Set<(change: StoreChange) => void>();
   const emit = (change: StoreChange) => { for (const listener of listeners) listener(change); };
@@ -107,7 +107,7 @@ export function teamInbox(options: { team?: boolean; place?: boolean; named?: Te
     audienceOf,
     starters: { get: (threadId) => starters.get(threadId), set: (threadId, person) => { starters.set(threadId, person); } },
     sees: (person) => ({
-      bot: () => true,
+      bot: (botId) => !options.hidden?.(person.email, botId),
       level: () => ((options.viewOnly ?? []).includes(person.email) ? "view" : "chat"),
       thread: (threadId) => {
         const audience = audienceOf(threadId);
@@ -126,6 +126,9 @@ export function teamInbox(options: { team?: boolean; place?: boolean; named?: Te
       },
       continueTurn: (botId, threadId, text, from, relay) => { continued.push({ botId, threadId, text, from, relay }); },
       changed: (threadId) => { changed.push(threadId); },
+      ...(options.makesOwnBots ? { ensureOwnBot: (email: string) => {
+        bots.push({ id: `own-${email}`, name: "MausBot", color: "silver", threadId: `own-main-${email}`, defaultBot: { person: email }, tasks: [{ threadId: `own-main-${email}`, title: "MausBot" }] });
+      } } : {}),
       handedFrom: (threadId) => options.handed?.[threadId] ?? null,
       notes: (botId) => ({ reporter: "The Q4 report draft is due on Nov 3.", scout: "Cleo's notes.", "bens-mausbot": "Notes only Ben sees." })[botId] ?? "",
       ...(options.representative ? { representative: options.representative } : {}),

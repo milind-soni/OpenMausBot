@@ -5,8 +5,6 @@ import { t } from "./i18n";
 import { runNote, SERVER_UPDATE_DEADLINE_MS } from "./server-update";
 import { updaterMessage, useUpdaterState } from "./updater";
 
-export type { UpdateAllRow, UpdateAllView };
-
 /** A machine in the confirm dialog: what updates on it, or why it is skipped (with the command to run there, if any). */
 export interface UpdateAllLine {
   deviceId: string;

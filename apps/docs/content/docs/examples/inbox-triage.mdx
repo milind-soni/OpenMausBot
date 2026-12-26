@@ -1,0 +1,40 @@
+---
+title: A calmer inbox
+description: Sort new mail, draft the replies, and send only what you approve.
+---
+
+You open your inbox to answer one email and lose an hour. Let a bot sort the new mail and write the replies. What’s left for you is reading three drafts and pressing **Send**.
+
+<ChatDemo scene="triage" />
+
+## Set it up
+
+<Steps>
+<Step>
+[Connect Gmail](/docs/connected-apps). Outlook and other mailboxes work too.
+</Step>
+<Step>
+Send this to any bot. **Email triage** in [Templates](/docs/bots/create#start-from-a-template) is made for it.
+
+<Prompt to="Postie" face="inbox">Go through my unread mail. Sort it into needs a reply, worth knowing, and noise, with one line for each email and only a count for the noise. Draft a reply to everything that needs one, in my tone. Don’t send, delete or archive anything.</Prompt>
+</Step>
+<Step>
+Read the drafts. **Send** one, **Edit** it, or say what to change: “Shorter, and offer Friday instead.”
+</Step>
+</Steps>
+
+<Shot name="example-triage" alt="Postie’s sorted inbox in the chat: three emails that need a reply, five worth knowing, and a draft for Tom" />
+
+## Make it yours
+
+<Prompts>
+<Prompt>Tom and Priya always come first.</Prompt>
+<Prompt>When someone asks about prices, answer from prices.pdf in your folder.</Prompt>
+<Prompt>Who have I not answered in over a week?</Prompt>
+<Prompt>Do this every weekday at 8:30. If nothing needs a reply, stay quiet.</Prompt>
+</Prompts>
+
+## Good to know
+
+- To see every email before it leaves, turn on [Ask every time](/docs/bots/approvals#check-before-anything-is-sent) for this bot.
+- Correct it once. “Sign off with Ada, not Best regards” goes into its [memory](/docs/bots/memory) for next time.

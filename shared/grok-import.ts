@@ -23,12 +23,15 @@ const MAX_ROUTINES = 50;
 const BOT_COLORS = ["green", "blue", "red", "orange", "purple", "cyan", "pink", "yellow", "teal", "coral"] as const;
 /** Failed brace matches before a reply stops being searched: each one scans to the end of the text. */
 const MAX_UNBALANCED = 50;
+/** Whether a {…} opens an export document, before its first Bot: a JSON member right after the brace, and its format line
+ * or its list of Bots. Curly quotes count as straight ones, as the repair reads them; a brace in prose is not a document. */
+const opensExport = (head: string) => {
+  const straight = head.replace(/[“”]/g, '"');
+  return /^\{\s*"/.test(straight) && (straight.includes(`"${GROK_EXPORT_FORMAT}"`)
+    || straight.includes(`"${OLD_EXPORT_FORMAT}"`) || /"bots"\s*:\s*\[/.test(straight));
+};
 
-export const GROK_EXPORT_PROMPT = `I'm moving to another assistant and need a complete, machine-readable copy of your setup. Do not change, pause or delete anything.
-
-Write one JSON document with exactly this shape, then save it as grok-bot-export-<your name>.json (your name in lowercase, spaces as hyphens): in my Downloads folder if you can write to my computer, otherwise in your workspace, and attach it to your reply. If you cannot attach files, put the whole document in a single \`\`\`json code block instead.
-
-{
+const EXPORT_SHAPE = `{
   "format": "${GROK_EXPORT_FORMAT}",
   "version": 1,
   "bots": [
@@ -57,12 +60,33 @@ Write one JSON document with exactly this shape, then save it as grok-bot-export
       "apps": [{"name": "connected app or MCP server name", "mcp_url": "remote MCP URL if any, else empty"}]
     }
   ]
-}
+}`;
 
-Rules: include EVERY routine you own (paused ones too) and EVERY skill enabled for you, with full text, not summaries. Write the handover note yourself, from what you know of your work. If you cannot read something (a routine's schedule, a skill's text), leave it out and tell me in your reply what you left out; never guess or fill it in from memory. Never include passwords, API keys, tokens, webhook keys, cookies or card numbers: leave those out entirely. Output valid JSON only (no comments).
-Never write a file larger than 3.5 MB. If one document would pass that, split it first: send several documents, each complete and valid in this same shape with the same bot name, each holding the part the others do not, and each under 3.5 MB. They are imported together.
+const NO_SECRETS = "Never include passwords, API keys, tokens, webhook keys, cookies or card numbers: leave those out entirely. Output valid JSON only (no comments).";
+
+const SPLIT_LARGE = `Never write a file larger than 3.5 MB. If one document would pass that, split it first: send several documents, each complete and valid in this same shape with the same bot name, each holding the part the others do not, and each under 3.5 MB. Save each part as its own file, with -part-2, -part-3 and so on after the name in the later parts' file names, so no part replaces another. They are imported together.
 Put title, description and instructions in the first document only: the later documents carry the same bot name with those three fields empty, so no text is repeated or lost.
 `;
+
+export const GROK_EXPORT_PROMPT = `I'm moving to another assistant and need a complete, machine-readable copy of your setup. Do not change, pause or delete anything.
+
+Write one JSON document with exactly this shape, then save it as grok-bot-export-<your name>.json (your name in lowercase, spaces as hyphens): in my Downloads folder if you can write to my computer, otherwise in your workspace, and attach it to your reply. If you cannot attach files, put the whole document in a single \`\`\`json code block instead, or, when it is split into parts (see below), each part in its own \`\`\`json code block, at most 3.5 MB of them in one reply: when they don't fit, end the reply there, say how many parts are left, and send the next ones each time I write to you. Then tell me to save every reply that holds a part as its own file and choose all of those files together when I bring them back, so the parts come over as one Bot.
+
+${EXPORT_SHAPE}
+
+Rules: include EVERY routine you own (paused ones too) and EVERY skill enabled for you, with full text, not summaries. Write the handover note yourself, from what you know of your work. If you cannot read something (a routine's schedule, a skill's text), leave it out and tell me in your reply what you left out; never guess or fill it in from memory. ${NO_SECRETS}
+${SPLIT_LARGE}`;
+
+/** Sent to one Bot instead of GROK_EXPORT_PROMPT to every Bot: it writes the same file for itself and each other Bot in the
+ * account it can read, and names the Bots it could not read, which then get GROK_EXPORT_PROMPT. */
+export const GROK_EXPORT_ALL_PROMPT = `I'm moving to another assistant and need a complete, machine-readable copy of the setup of every Bot in my account: yours and each other Bot's you can read. Do not change, pause or delete anything.
+
+For each Bot, write one JSON document with exactly the shape below, holding only that Bot, where "you" and "your" mean that Bot. Save each one as grok-bot-export-<that Bot's name>.json (the name in lowercase, spaces as hyphens; when two Bots would get the same file name, add the first 8 characters of each one's id after its name, in the document and in the file name): in my Downloads folder if you can write to my computer, otherwise in your workspace, and attach them all to your reply. If you cannot attach files, put each document in its own \`\`\`json code block instead, at most 3.5 MB of them in one reply, with all of one Bot's documents in the same reply: when they don't fit, end the reply there and send the rest in your next replies, so I can paste each reply on its own. A Bot whose documents together pass 3.5 MB fits in no reply: write no code blocks for it and name it at the end of your reply, so I can send it the message for one Bot.
+
+${EXPORT_SHAPE}
+
+Rules: for each Bot, include EVERY routine it owns (paused ones too) and EVERY skill enabled for it, with full text, not summaries. Write each Bot's handover note yourself, from what you can read of its work. If you cannot read something (a routine's schedule, a skill's text), leave it out and tell me in your reply what you left out and for which Bot; never guess or fill it in from memory. If you cannot read a Bot's setup at all, write nothing for it, and end your reply with the names of those Bots, so I can send each of them the message for one Bot. ${NO_SECRETS}
+${SPLIT_LARGE}`;
 
 export type GrokImportErrorCode = "notExport" | "cutOff" | "tooLarge" | "credentials" | "newerVersion" | "unusable";
 
@@ -164,30 +188,57 @@ function looseJson(text: string): unknown {
   return undefined;
 }
 
-/** Every top-level {…} in a chat reply, by brace matching that respects JSON strings. */
-function bracedObjects(text: string): string[] {
-  const found: string[] = [];
-  let unbalanced = 0;
+/** Where the {…} that opens at `at` closes, by brace matching that respects JSON strings; -1 when it never does. */
+function closingBrace(text: string, at: number): number {
+  let depth = 0, quoted = false;
+  for (let i = at; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === "\\") i += 1;
+      else if (ch === '"') quoted = false;
+    } else if (ch === '"') quoted = true;
+    else if (ch === "{") depth += 1;
+    else if (ch === "}" && --depth === 0) return i;
+  }
+  return -1;
+}
+
+const repairQuotes = (text: string) => text.replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+const exportIn = (text: string) => {
+  const value = looseJson(text);
+  return isExportDocument(value) ? value : undefined;
+};
+
+/** Every export document in a chat reply, and whether one opens and never closes: the whole ones beside it would otherwise
+ * come over and that Bot be lost without a word. A document a chat window gave curly quotes is read with them made
+ * straight, on its own, so the repair can neither break an ASCII document beside it nor close an unfinished one. */
+function exportsIn(text: string): { documents: Array<Record<string, unknown>>; cutOff: boolean } {
+  const documents: Array<Record<string, unknown>> = [];
+  const repaired = repairQuotes(text);
+  let unbalanced = 0, cutOff = false;
   for (let at = text.indexOf("{"); at >= 0 && unbalanced < MAX_UNBALANCED;) {
-    let depth = 0, quoted = false, end = -1;
-    for (let i = at; i < text.length && end < 0; i += 1) {
-      const ch = text[i];
-      if (quoted) {
-        if (ch === "\\") i += 1;
-        else if (ch === '"') quoted = false;
-      } else if (ch === '"') quoted = true;
-      else if (ch === "{") depth += 1;
-      else if (ch === "}" && --depth === 0) end = i;
-    }
-    if (end < 0) {
-      unbalanced += 1;
-      at = text.indexOf("{", at + 1);
-    } else {
-      found.push(text.slice(at, end + 1));
+    const end = closingBrace(text, at);
+    const asWritten = end < 0 ? undefined : exportIn(text.slice(at, end + 1));
+    if (asWritten) {
+      documents.push(asWritten);
       at = text.indexOf("{", end + 1);
+      continue;
+    }
+    const next = text.indexOf("{", at + 1);
+    const opens = opensExport(text.slice(at, next < 0 ? undefined : next));
+    const repairedEnd = opens && repaired !== text ? closingBrace(repaired, at) : -1;
+    const fixed = repairedEnd < 0 ? undefined : exportIn(repaired.slice(at, repairedEnd + 1));
+    if (fixed) {
+      documents.push(fixed);
+      at = text.indexOf("{", repairedEnd + 1);
+    } else if (end >= 0) at = text.indexOf("{", end + 1);
+    else {
+      cutOff ||= opens;
+      unbalanced += 1;
+      at = next;
     }
   }
-  return found;
+  return { documents, cutOff };
 }
 
 const isExportDocument = (value: unknown): value is Record<string, unknown> =>
@@ -196,18 +247,18 @@ const looksLikeBot = (value: unknown): value is Record<string, unknown> =>
   isRecord(value) && Boolean(str(value.name)) && ["instructions", "memories", "user_facts", "skills", "routines", "apps", "handover"].some((key) => key in value);
 
 /** Inside a reply only export-shaped objects count: an example list of routines is not a Bot. A file that is nothing but
- * JSON may also be a bare Bot or a bare list of Bots. Repairs run only once the text as written has found nothing. */
+ * JSON may also be a bare Bot or a bare list of Bots, its quotes repaired only when it doesn't read as written. */
 function documentsIn(text: string): Array<Record<string, unknown>> {
-  const repaired = text.replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+  const repaired = repairQuotes(text);
   for (const version of repaired === text ? [text] : [text, repaired]) {
     const whole = looseJson(version.trim());
     if (isExportDocument(whole)) return [whole];
     if (looksLikeBot(whole)) return [{ bots: [whole] }];
     if (Array.isArray(whole) && whole.length && whole.every(looksLikeBot)) return [{ bots: whole }];
-    const documents = bracedObjects(version).map(looseJson).filter(isExportDocument);
-    if (documents.length) return documents;
   }
-  return [];
+  const { documents, cutOff } = exportsIn(text);
+  if (documents.length && cutOff) throw new GrokImportError("cutOff");
+  return documents;
 }
 
 function readApp(app: unknown): GrokApp[] {

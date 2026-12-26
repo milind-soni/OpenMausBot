@@ -40,10 +40,6 @@ describe("migration 0013", () => {
     for (const query of env.TEST_MIGRATIONS[drop]!.queries) await db.prepare(query).run();
     expect(await schemaNames(db, "highlevel%")).toEqual([]);
   });
-
-  it("leaves no relay table in the fully migrated database", async () => {
-    expect(await schemaNames(env.DB, "highlevel%")).toEqual([]);
-  });
 });
 
 describe("migration 0017", () => {

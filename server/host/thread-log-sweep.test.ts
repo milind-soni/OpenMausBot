@@ -10,6 +10,13 @@ import {
   sweepThreadLogs, threadLogCap, threadLogCutEnabled, threadLogSweepMode, trimLog, type ThreadState,
 } from "./thread-log-sweep.ts";
 
+// The wait before a sweep looks again for a running turn is recorded, not sat through.
+const waits = vi.hoisted(() => [] as number[]);
+vi.mock("node:timers/promises", async (original) => ({
+  ...(await original<typeof import("node:timers/promises")>()),
+  setTimeout: async (ms: number) => void waits.push(ms),
+}));
+
 const NOW = Date.parse("2026-11-23T12:00:00Z");
 const DAY = 24 * 60 * 60_000;
 const PAD = "x".repeat(400);
@@ -232,7 +239,8 @@ describe("sweepThreadLogs", () => {
     let checks = 0;
     const later = await sweepThreadLogs({ dataDir, mode: "on", cap: BIG_CAP, threads: threads({ t1: false }), turnsRunning: () => checks++ < 1, turnWaitMs: 60_000, now: () => NOW });
     expect(later.trimmed).toBe(1);
-  }, 30_000);
+    expect(waits.splice(0)).toEqual([15_000]);
+  });
 
   it("stops before its next file when a move or backup starts", async () => {
     const events = writeEvents("t1", 6_000);

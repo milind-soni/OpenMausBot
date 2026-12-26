@@ -1,11 +1,11 @@
 // The TTS provider is a loopback Chatterbox stub, so no external service is reached.
 import { execFile } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { expect, it } from "vitest";
-import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
+import { afterAll, expect, it } from "vitest";
+import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-omb.ts";
 import { request } from "../scripts/mcp-server.ts";
 import { lastNonReceipt } from "../src/lib/receipts.ts";
 import { listSystemVoices } from "./tts/system-voices.ts";
@@ -14,18 +14,14 @@ const execFileAsync = promisify(execFile);
 
 const MP3 = Buffer.from("ID3 fake mp3 for the voice note fixture");
 
+const launch = (env: NodeJS.ProcessEnv) => launchVerificationServer({ ...process.env, ...env }, undefined, undefined, undefined, undefined, { scripted: true });
+let shared: VerificationServer | undefined;
+afterAll(() => shared?.close());
+
+/** Every test has bots, a provider and a Voice setting of its own on one server, which a failed test takes with it; the
+ * test that breaks an append has a server of its own. */
 async function withVoiceFixture(test: (f: any) => Promise<void>, options?: { failFirstAudioAppend?: boolean }) {
-  const session = await launchVerificationServer(
-    {
-      ...process.env,
-      ...(options?.failFirstAudioAppend ? { OMB_TEST_FAIL_AUDIO_APPEND_ONCE: "1" } : {}),
-    },
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    { scripted: true },
-  );
+  const session = options?.failFirstAudioAppend ? await launch({ OMB_TEST_FAIL_AUDIO_APPEND_ONCE: "1" }) : shared ??= await launch({});
   const cli = (...args: string[]) => runControlOmb(args, { env: { OPENMAUSBOT_URL: session.info.url } }) as Promise<any>;
   const api = (path: string, body?: unknown, method = "POST") =>
     request(path, body === undefined ? {} : { method, body: JSON.stringify(body) }, session.info.url) as Promise<any>;
@@ -33,23 +29,31 @@ async function withVoiceFixture(test: (f: any) => Promise<void>, options?: { fai
   const seen: Array<{ input: string; voice: string }> = [];
   const dataDir = session.info.dataDir;
   const planPath = join(dataDir, "room-plan.json");
+  const mp3Files = () => {
+    const dir = join(dataDir, "attachments");
+    return existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".mp3")) : [];
+  };
+  const earlier = new Set(mp3Files());
+  let passed = false;
   try {
+    await api("/api/config", { tts: { everyReply: false } }, "PUT");
     await test({
       session,
       cli,
       api,
       seen,
-      dataDir,
+      gateDir: mkdtempSync(join(dataDir, "gates-")),
       attachmentsDir: () => join(dataDir, "attachments"),
-      mp3Files: () => {
-        const dir = join(dataDir, "attachments");
-        return existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".mp3")) : [];
-      },
+      mp3Files: () => mp3Files().filter((name) => !earlier.has(name)),
       savePlan: (plan: Record<string, unknown>) => writeFileSync(planPath, JSON.stringify(plan)),
       evidence: () => existsSync(planPath + ".evidence.jsonl")
         ? readFileSync(planPath + ".evidence.jsonl", "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
         : [],
       messages: async (threadId: string) => (await api("/api/threads/" + threadId + "/messages")).messages,
+      roomMessages: async (roomId: string) => {
+        const room = (await api("/api/bots")).groups.find((group: any) => group.id === roomId);
+        return (await Promise.all((room?.tasks ?? []).map(async (task: any) => (await api("/api/threads/" + task.threadId + "/messages")).messages))).flat();
+      },
       serveTts: async (options?: { holdUntil?: string; audio?: { mime: string; bytes: Buffer } }) => {
         const server = createServer((req, res) => {
           let raw = "";
@@ -83,9 +87,13 @@ async function withVoiceFixture(test: (f: any) => Promise<void>, options?: { fai
         return "http://127.0.0.1:" + address.port;
       },
     });
+    passed = true;
   } finally {
     ttsServer?.close();
-    await session.close();
+    if (session !== shared || !passed) {
+      if (session === shared) shared = undefined;
+      await session.close();
+    }
   }
 }
 
@@ -261,7 +269,7 @@ it("attaches a parked voice note to a room post and delivers it exactly once", a
   expect(post.response.result.isError).toBeFalsy();
   expect(post.response.result.content[0].text).toContain("with the voice note attached");
 
-  const roomMessages = await f.messages(room.activeTaskId);
+  const roomMessages = await f.roomMessages(room.id);
   const posted = roomMessages.find((m: any) => m.text === "Deploy status: green.");
   expect(posted).toBeTruthy();
   const audio = (posted.attachments ?? []).find((a: any) => a.kind === "audio");
@@ -293,7 +301,7 @@ it("refuses a room post that asks to attach a voice note this turn never recorde
   const post = f.evidence().find((entry: any) => entry.botId === bot.id).evidence.find((entry: any) => entry.step?.tool === "post_to_room");
   expect(post.response.result.isError).toBe(true);
   expect(post.response.result.content[0].text).toContain("call send_voice_note");
-  const roomMessages = await f.messages(room.activeTaskId);
+  const roomMessages = await f.roomMessages(room.id);
   expect(roomMessages.some((m: any) => m.text === "Nothing to hear here.")).toBe(false);
   expect(f.mp3Files()).toEqual([]);
 }), 60_000);
@@ -328,7 +336,7 @@ it("keeps the parked note when the room-post append fails, so a retry can attach
   expect(retried.result.content[0].text).toContain("with the voice note attached");
 
   // Different text, so the room's duplicate-post budget does not swallow the retry.
-  const roomMessages = await f.messages(room.activeTaskId);
+  const roomMessages = await f.roomMessages(room.id);
   expect(roomMessages.some((m: any) => m.text === "Deploy status: green.")).toBe(false);
   const posted = roomMessages.find((m: any) => m.text === "Deploy status: green, retried.");
   expect(posted).toBeTruthy();
@@ -347,7 +355,7 @@ it("keeps a failed turn's voice note above its failure row, and a stopped turn's
   const replying = (await f.cli("new-bot", "--name", "Failing reply bot")).bot;
   const quiet = (await f.cli("new-bot", "--name", "Failing quiet bot")).bot;
   const stopped = (await f.cli("new-bot", "--name", "Stopped note bot")).bot;
-  const gate = join(f.dataDir, "stopped-note-gate");
+  const gate = join(f.gateDir, "stopped-note-gate");
   const replyNote = "Status: the first half of the export is done.";
   const quietNote = "Status: nothing is exported yet.";
   f.savePlan({
@@ -393,7 +401,7 @@ it("keeps a failed turn's voice note above its failure row, and a stopped turn's
 }), 120_000);
 
 it("leaves no file and no later-turn attachment when the turn dies mid-synthesis", async () => withVoiceFixture(async (f) => {
-  const hold = join(f.dataDir, "tts-hold");
+  const hold = join(f.gateDir, "tts-hold");
   const baseUrl = await f.serveTts({ holdUntil: hold });
   await f.api("/api/config", { tts: { provider: "chatterbox", baseUrl, voice: "voice-a" } }, "PUT");
   const bot = (await f.cli("new-bot", "--name", "Racing note bot")).bot;
@@ -441,7 +449,7 @@ it("speaks every reply when the Voice setting is on: failed turns too with how t
   const own = (await f.cli("new-bot", "--name", "Own note bot")).bot;
   const failing = (await f.cli("new-bot", "--name", "Failing bot")).bot;
   const stopped = (await f.cli("new-bot", "--name", "Stopped bot")).bot;
-  const gate = join(f.dataDir, "every-reply-gate");
+  const gate = join(f.gateDir, "every-reply-gate");
   f.savePlan({
     [muted.id]: { steps: [], reply: "Muted reply." },
     [plain.id]: { steps: [], reply: "The **report** is ready." },

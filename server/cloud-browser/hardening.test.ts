@@ -619,28 +619,37 @@ describe("files of a sandbox that takes no direct connections", () => {
     fake.emit(profileKey("scout"), "Browser.downloadWillBegin", { guid, suggestedFilename: name, url: "https://files.example/x" });
     fake.emit(profileKey("scout"), "Browser.downloadProgress", { guid, totalBytes: bytes.length, receivedBytes: bytes.length, state: "completed" });
   };
+  /** A browser, and the end of the download it brings over: removing the sandbox's copy is the last of several requests,
+   * and the note for the bot follows its answer at once. */
+  const bringing = () => {
+    const ops = providerOps(() => ({}) as AppConfig);
+    let end = () => {};
+    const brought = new Promise<void>((resolve) => { end = resolve; });
+    const removeDownload: typeof ops.removeDownload = (...of) => ops.removeDownload(...of).finally(() => { setImmediate(end); });
+    return { cloud: browser({ folder: () => folder, ops: () => ({ ...ops, removeDownload }) }), brought };
+  };
   const fileCalls = () => fake.requests.filter((one) => one.path.endsWith("/files")).map((one) => one.method);
   const tooLarge = (name: string, size: string) => `${name} (${size}) is too large to copy: this browser's sandbox takes no direct connections, so a file moves to it in one piece of at most about 1.5 MiB.`;
 
   it("brings a download over through the provider's JSON file read, byte for byte, and removes it from the sandbox", async () => {
-    const cloud = browser({ folder: () => folder });
+    const { cloud, brought } = bringing();
     urlOf(await cloud.open(request()));
     const bytes = Buffer.from(Array.from({ length: 70_000 }, (_, i) => i % 256));
     finish("0f3e2a1b-guid", "report.pdf", bytes);
-    await vi.waitFor(() => expect(existsSync(join(folder, "downloads", "report.pdf"))).toBe(true));
+    await brought;
     expect(readFileSync(join(folder, "downloads", "report.pdf"))).toEqual(bytes);
-    await vi.waitFor(() => expect(fake.files.has(downloadPath("0f3e2a1b-guid"))).toBe(false));
-    // The note is written once the sandbox's delete has answered, a beat after the fake drops the file.
-    await vi.waitFor(() => expect(cloud.takeNotes("bot-scout")).toEqual([`Downloaded "report.pdf" into your working folder as ${join("downloads", "report.pdf")} (${bytes.length} bytes).`]));
+    expect(fake.files.has(downloadPath("0f3e2a1b-guid"))).toBe(false);
+    expect(cloud.takeNotes("bot-scout")).toEqual([`Downloaded "report.pdf" into your working folder as ${join("downloads", "report.pdf")} (${bytes.length} bytes).`]);
     expect(fileCalls()).toEqual(["GET"]);
   });
 
   it("says plainly that a download over 5 MiB can't be brought over, and neither keeps it nor tries it again", async () => {
-    const cloud = browser({ folder: () => folder });
+    const { cloud, brought } = bringing();
     urlOf(await cloud.open(request()));
     finish("big-guid", "video.mp4", Buffer.alloc(INLINE_READ_MAX_BYTES + 1));
-    await vi.waitFor(() => expect(cloud.takeNotes("bot-scout")).toEqual([`"video.mp4" was downloaded in the browser but could not be brought to your working folder: ${downloadPath("big-guid")} is too large to copy: this browser's sandbox takes no direct connections, so a file moves from it in one piece of at most 5 MiB.`]));
-    await vi.waitFor(() => expect(fake.files.has(downloadPath("big-guid")), "removed from the sandbox").toBe(false));
+    await brought;
+    expect(cloud.takeNotes("bot-scout")).toEqual([`"video.mp4" was downloaded in the browser but could not be brought to your working folder: ${downloadPath("big-guid")} is too large to copy: this browser's sandbox takes no direct connections, so a file moves from it in one piece of at most 5 MiB.`]);
+    expect(fake.files.has(downloadPath("big-guid")), "removed from the sandbox").toBe(false);
     const before = fake.requests.length;
     await cloud.close("bot-scout");
     expect(fake.requests.slice(before).filter((one) => one.path.includes("/files")), "not tried again at close").toEqual([]);
@@ -650,10 +659,14 @@ describe("files of a sandbox that takes no direct connections", () => {
 
   it("a failure that may pass is kept and tried again at close, as before", async () => {
     let available = false;
-    const cloud = browser({ folder: () => (available ? folder : null) });
+    let ask = () => {};
+    const askedForFolder = new Promise<void>((resolve) => { ask = resolve; });
+    // The note is written in the same step as this answer.
+    const cloud = browser({ folder: () => { ask(); return available ? folder : null; } });
     urlOf(await cloud.open(request()));
     finish("retry-guid", "data.csv", Buffer.from("a,b\n1,2\n"));
-    await vi.waitFor(() => expect(cloud.takeNotes("bot-scout")).toEqual([expect.stringContaining("It is kept in the browser sandbox for a day and is tried again when this browser closes.")]));
+    await askedForFolder;
+    expect(cloud.takeNotes("bot-scout")).toEqual([expect.stringContaining("It is kept in the browser sandbox for a day and is tried again when this browser closes.")]);
     available = true;
     await cloud.close("bot-scout");
     expect(readFileSync(join(folder, "downloads", "data.csv"), "utf8")).toBe("a,b\n1,2\n");
@@ -691,10 +704,11 @@ describe("files of a sandbox that takes no direct connections", () => {
 
   it("while the relay does not open the JSON file calls to it, a download is refused plainly once and never tried again", async () => {
     fake.jsonFiles = false;
-    const cloud = browser({ folder: () => folder });
+    const { cloud, brought } = bringing();
     urlOf(await cloud.open(request()));
     finish("closed-guid", "report.pdf", Buffer.from("x"));
-    await vi.waitFor(() => expect(cloud.takeNotes("bot-scout")).toEqual([`"report.pdf" was downloaded in the browser but could not be brought to your working folder: ${downloadPath("closed-guid")} could not be copied from this browser's sandbox (it answered 404): the sandbox takes no direct connections, and its files can't be copied another way here.`]));
+    await brought;
+    expect(cloud.takeNotes("bot-scout")).toEqual([`"report.pdf" was downloaded in the browser but could not be brought to your working folder: ${downloadPath("closed-guid")} could not be copied from this browser's sandbox (it answered 404): the sandbox takes no direct connections, and its files can't be copied another way here.`]);
     const before = fake.requests.length;
     await cloud.close("bot-scout");
     expect(fake.requests.slice(before).filter((one) => one.path.includes("/files")), "not tried again at close").toEqual([]);
@@ -706,10 +720,11 @@ describe("files of a sandbox that takes no direct connections", () => {
 
   it("a sandbox that takes direct connections copies through its links only, as before", async () => {
     fake.inbound = "open";
-    const cloud = browser({ folder: () => folder });
+    const { cloud, brought } = bringing();
     urlOf(await cloud.open(request()));
     finish("link-guid", "a.txt", Buffer.from("x"));
-    await vi.waitFor(() => expect(existsSync(join(folder, "downloads", "a.txt"))).toBe(true));
+    await brought;
+    expect(existsSync(join(folder, "downloads", "a.txt"))).toBe(true);
     mkdirSync(join(folder, "in"), { recursive: true });
     writeFileSync(join(folder, "in", "b.txt"), "y");
     await cloud.upload("bot-scout", join(folder, "in", "b.txt"), null, 1);

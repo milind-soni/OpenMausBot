@@ -21,9 +21,8 @@
 // the person and leaves no words in another conversation; an engine that can't be held to that refuses it.
 //
 // What is sent: work that came in from one place never goes on to another, where it would arrive as this place's own.
-// Where the person's places work together (`lineage`, owner-lineage.ts; off, sending is as it always was), only work
-// whose lineage started with the person is sent, and briefs and results cross with the secrets in them masked, which the
-// words themselves then say. Still open: what comes back (results, files, a far member's line in a room) is read by the person's own
+// Only work whose lineage started with the person is sent (`lineage`, owner-lineage.ts), and briefs and results cross
+// with the secrets in them masked, which the words themselves then say. Still open: what comes back (results, files, a far member's line in a room) is read by the person's own
 // turns at their level, and a grant is read when each turn starts. Turning the link off on the computer ends all of it.
 import type { CoordinateBotsCall, Coordinator, CoordinatorHost, HandoffView, HostTurnResult } from "../coordinator.ts";
 import type { PassedFile } from "../host/handoff-files.ts";
@@ -129,8 +128,8 @@ export interface BotLinkDeps {
   tellWithinMs?: number;
   /** The person paused this bot, or the plan keeps it asleep: it takes no work now. */
   paused?(bot: LocalBot): boolean;
-  /** What is kept from crossing where the person's places work together (owner-lineage.ts). Absent, or off: nothing is. */
-  lineage?: Pick<OwnerLineage, "on" | "recorded">;
+  /** What is kept from crossing because someone but the person started it (owner-lineage.ts). Absent: nothing is. */
+  lineage?: Pick<OwnerLineage, "recorded">;
   /** A place was linked, or linked again. */
   linked?(peer: string): void;
 }
@@ -230,11 +229,10 @@ export function createBotLink(deps: BotLinkDeps) {
     alive.unref?.();
   }
 
-  const masks = () => deps.lineage?.on() === true;
-  /** Words as they cross. Where the person's places work together, secrets in them are masked first and the words say
-   * so; then they are cut to what a frame carries (a frame over its size is dropped whole by the place that reads it). */
+  /** Words as they cross: secrets in them are masked first and the words say so; then they are cut to what a frame
+   * carries (a frame over its size is dropped whole by the place that reads it). */
   const crossing = (text: string, max: number, says = true): string => {
-    const masked = masks() ? redactSecretsInText(text) : text;
+    const masked = redactSecretsInText(text);
     return masked === text || !says ? masked.slice(0, max) : `${masked.slice(0, max - MASKED.length - 2)}\n\n${MASKED}`;
   };
   /** The place work running here under `rootId` came from, by this place's own records; undefined for its own work. */
@@ -586,7 +584,7 @@ export function createBotLink(deps: BotLinkDeps) {
       const threadId = `${linked}:${call.thread === "new" ? `${context.generation}:${receipts.length}` : context.address.threadId}`;
       try {
         // Masked here, before the runtime cuts the brief to its own size: a secret cut in half is no longer known as one.
-        const brief = masks() ? redactSecretsInText(call.message) : call.message, doneWhen = call.doneWhen && masks() ? redactSecretsInText(call.doneWhen) : call.doneWhen;
+        const brief = redactSecretsInText(call.message), doneWhen = call.doneWhen ? redactSecretsInText(call.doneWhen) : call.doneWhen;
         const masked = brief !== call.message || doneWhen !== call.doneWhen ? ` ${MASKED_TOLD}` : "";
         const { node, duplicate } = coordinator.enqueue(context.address, context.generation, context.parentId, { botId: linked, threadId }, brief, {
           mode, reply: call.reply === "none" ? "none" : "resume", thread: call.thread === "new" ? "new" : "standing", rework: call.rework, ...(doneWhen ? { doneWhen } : {}) });

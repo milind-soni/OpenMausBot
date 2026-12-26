@@ -35,6 +35,16 @@ describe("summarizeInsights", () => {
     expect(insights.totals).toMatchObject({ costUsd: null, unpriced: 1 });
   });
 
+  it("keeps to the viewer's clock where it is off by three quarters of an hour or changes by half an hour", () => {
+    const hoursOf = (timeZone: string, day: string, times: string[]) =>
+      summarizeInsights(times.map((at) => row(at)), { from: day, to: day }, timeZone).buckets.filter((bucket) => bucket.turns).map((bucket) => [bucket.start, bucket.turns]);
+    expect(hoursOf("Asia/Kathmandu", "2026-12-25", ["2026-12-24T18:14:59Z", "2026-12-24T18:15:00Z", "2026-12-24T19:14:59Z", "2026-12-24T19:15:00Z"]))
+      .toEqual([["2026-12-25T00", 2], ["2026-12-25T01", 1]]);
+    // Lord Howe Island's clocks went from 2:00 to 2:30 that night.
+    expect(hoursOf("Australia/Lord_Howe", "2026-10-04", ["2026-10-03T15:16:00Z", "2026-10-03T15:29:59Z", "2026-10-03T15:30:00Z", "2026-10-03T15:59:59Z", "2026-10-03T16:00:00Z"]))
+      .toEqual([["2026-10-04T01", 2], ["2026-10-04T02", 2], ["2026-10-04T03", 1]]);
+  });
+
   it("separates billed spend from subscription-covered plan value without floating-point residue", () => {
     const purePlan = summarizeInsights([
       row("2026-11-03T10:00:00Z", { costUsd: 0.1, billing: "subscription" }),
@@ -69,6 +79,94 @@ describe("summarizeInsights", () => {
       billedCostUsd: 0.5,
       planCostUsd: 0,
     });
+  });
+
+  it("keeps local token and cache totals while excluding local estimates from billed and plan spend", () => {
+    const local = summarizeInsights([
+      row("2026-11-03T10:00:00Z", { instanceId: "qwen", driverKind: "openai-compat", model: "qwen-local", billing: "local", costUsd: 0.4 }),
+      row("2026-11-03T11:00:00Z", { instanceId: "hosted", driverKind: "openai-compat", model: "hosted", billing: "metered", costUsd: 0.6 }),
+      row("2026-11-03T12:00:00Z", { instanceId: "claude", billing: "subscription", costUsd: 0.2 }),
+    ], { from: "2026-11-03", to: "2026-11-03" }, "UTC", () => true);
+    expect(local.totals).toMatchObject({ turns: 3, input: 1_800, cachedInput: 1_200, output: 600, costUsd: 1.2, billedCostUsd: 0.6, planCostUsd: 0.2, localCostUsd: 0.4 });
+    expect(local.models.find((entry) => entry.label === "qwen-local")).toMatchObject({
+      turns: 1, input: 600, cachedInput: 400, output: 200, costUsd: 0.4, billedCostUsd: 0, planCostUsd: 0, localCostUsd: 0.4,
+    });
+    expect(local.buckets[10]).toMatchObject({ costUsd: 0.4, billedCostUsd: 0, planCostUsd: 0, localCostUsd: 0.4 });
+    expect(local.buckets[11]).toMatchObject({ costUsd: 0.6, billedCostUsd: 0.6, planCostUsd: 0, localCostUsd: 0 });
+    expect(local.buckets[12]).toMatchObject({ costUsd: 0.2, billedCostUsd: 0, planCostUsd: 0.2, localCostUsd: 0 });
+
+    const meteredAndPlan = summarizeInsights([
+      row("2026-11-03T10:00:00Z", { instanceId: "hosted", driverKind: "openai-compat", model: "hosted", billing: "metered", costUsd: 0.1 }),
+      row("2026-11-03T11:00:00Z", { instanceId: "claude", billing: "subscription", costUsd: 0.2 }),
+    ], { from: "2026-11-03", to: "2026-11-03" }, "UTC", () => true);
+    expect(meteredAndPlan.totals).toMatchObject({ billedCostUsd: 0.1, planCostUsd: 0.2, localCostUsd: 0 });
+  });
+
+  it("deduplicates turn-level counts across split model rows sharing a turnId while summing tokens and cost", () => {
+    const insights = summarizeInsights([
+      row("2026-11-03T10:00:00Z", {
+        threadId: "t1", turnId: "turn-1", model: "claude-sonnet-5-5",
+        input: 12, cachedInput: 2, output: 5, costUsd: 0.01, tools: 3,
+        startedAt: "2026-11-03T10:00:00.000Z", endedAt: "2026-11-03T10:00:05.000Z", outcome: { status: "error" },
+      }),
+      row("2026-11-03T10:00:00Z", {
+        threadId: "t1", turnId: "turn-1", model: "claude-haiku-5-5",
+        input: 120, cachedInput: 20, output: 20, costUsd: 0.02, tools: 3,
+        startedAt: "2026-11-03T10:00:00.000Z", endedAt: "2026-11-03T10:00:05.000Z", outcome: { status: "error" },
+      }),
+      row("2026-11-03T11:00:00Z", { threadId: "t1", input: 50, cachedInput: 0, output: 10, costUsd: 0.03 }),
+    ], { from: "2026-11-03", to: "2026-11-03" }, "UTC");
+    expect(insights.totals).toMatchObject({
+      turns: 2, errors: 1, tools: 3, durationMs: 5_000, timedTurns: 1,
+      input: 160, cachedInput: 22, output: 35,
+    });
+    expect(insights.totals.costUsd).toBeCloseTo(0.06, 12);
+    expect(insights.buckets[10]).toMatchObject({ turns: 1, errors: 1, durationMs: 5_000, timedTurns: 1 });
+    expect(insights.buckets[10]!.costUsd).toBeCloseTo(0.03, 12);
+    expect(insights.hours[2]![10]).toBe(1);
+    expect(insights.bots[0]).toMatchObject({ turns: 2, errors: 1, durationMs: 5_000, timedTurns: 1 });
+    expect(insights.models.find((entry) => entry.label === "claude-sonnet-5-5")).toMatchObject({ turns: 2, input: 60, output: 15, costUsd: expect.closeTo(0.04, 12) });
+    expect(insights.models.find((entry) => entry.label === "claude-haiku-5-5")).toMatchObject({ turns: 1, input: 100, output: 20, costUsd: 0.02 });
+  });
+});
+
+describe("insights by customer", () => {
+  const day = { from: "2026-11-03", to: "2026-11-03" };
+  const at = "2026-11-03T10:00:00Z";
+
+  it("is left out on a server without tenants, and empty on one whose tenants did nothing", () => {
+    expect(summarizeInsights([row(at)], day, "UTC")).not.toHaveProperty("customers");
+    expect(summarizeInsights([], day, "UTC", undefined, { customers: true }).customers).toEqual([]);
+  });
+
+  it("still names a customer removed since, and keeps work for none of them apart", () => {
+    const { customers } = summarizeInsights([row(at, { tenant: "north" }), row(at, { tenant: "north" }), row(at)], day, "UTC");
+    expect(customers!.map((entry) => [entry.key, entry.label, entry.turns, entry.costUsd])).toEqual([["customer:north", "north", 2, 1], ["customer:", "", 1, 0.5]]);
+  });
+
+  it("marks the billed dollars that are estimates and counts the turns no amount covers", () => {
+    const prices = { "gpt-5": { inputPerMillion: 1_000, outputPerMillion: 0 } };
+    const rows = [
+      row(at, { tenant: "north", model: "gpt-5", billing: "metered", costUsd: 2, costSource: "estimated" }),
+      row(at, { tenant: "north", model: "gpt-5", billing: "metered", costUsd: null }),
+      row(at, { tenant: "north", billing: "subscription", costUsd: 4, costSource: "estimated" }),
+    ];
+    const priced = summarizeInsights(rows, day, "UTC", undefined, { billing: { prices, currency: "EUR" } });
+    expect(priced.currency).toBe("EUR");
+    expect(priced.customers![0]).toMatchObject({ billedCostUsd: 2, estimatedCostUsd: 2, planCostUsd: 4, unpriced: 1, billable: 2, unbillable: 1 });
+    const unpriced = summarizeInsights(rows, day, "UTC");
+    expect(unpriced).not.toHaveProperty("currency");
+    expect(unpriced.customers![0]).not.toHaveProperty("billable");
+    expect(unpriced.customers![0]).not.toHaveProperty("unbillable");
+  });
+
+  it("counts a stopped turn that reported nothing as one turn with no known cost, which the sell prices don't cover", () => {
+    const silent = { tenant: "north", input: 0, output: 0, cachedInput: 0, costUsd: null };
+    const rows = [row(at, { ...silent, turnId: "stopped" }), row(at, { ...silent, turnId: "stopped", model: "another-model" }), row(at, { tenant: "north", turnId: "ordinary" })];
+    const insights = summarizeInsights(rows, day, "UTC", undefined, { billing: { prices: { default: { inputPerMillion: 1_000, outputPerMillion: 0 } }, currency: "EUR" } });
+    expect(insights.customers![0]).toMatchObject({ turns: 2, unpriced: 1, unbillable: 1 });
+    expect(insights.totals).toMatchObject({ turns: 2, unpriced: 1 });
+    expect(insights.buckets.reduce((sum, bucket) => sum + bucket.unpriced, 0)).toBe(1);
   });
 });
 

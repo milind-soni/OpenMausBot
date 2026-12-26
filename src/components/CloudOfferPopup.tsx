@@ -1,3 +1,4 @@
+import { cloudEntry } from "@/lib/cloud-entry";
 import { useEffect } from "react";
 import { Check, X } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -52,7 +53,7 @@ export function CloudOfferPopup({ view, onBuy, onDismiss, onNever }: { view: Clo
   return (
     <div className="ui-scrim fixed inset-0 z-50 flex items-center justify-center p-4 motion-reduce:animate-none">
       <div role="dialog" aria-modal="true" aria-labelledby={TITLE} data-cloud-offer-popup="" tabIndex={-1}
-        className="ui-modal animate-pop-in relative outline-none flex w-[min(380px,calc(100vw-32px))] flex-col items-center border-0 px-6 pb-3 pt-8 text-center text-ink motion-reduce:animate-none">
+        className="ui-modal animate-pop-in relative max-h-full overflow-y-auto overscroll-contain outline-none flex w-[min(380px,calc(100vw-32px))] flex-col items-center border-0 px-6 pb-3 pt-8 text-center text-ink motion-reduce:animate-none">
         <div aria-hidden="true"><MausAvatar color="chrome" size={52} state="idle" animated={false} /></div>
         <h2 id={TITLE} className="mt-5 text-[19px] font-semibold leading-6 tracking-[-0.012em]">{t("cloudOffer.title")}</h2>
         <ul className="mt-3 flex flex-col gap-1.5 self-stretch text-start text-[14px] leading-5 text-ink-secondary">
@@ -60,11 +61,11 @@ export function CloudOfferPopup({ view, onBuy, onDismiss, onNever }: { view: Clo
             <Check size={14} className="mt-[3px] shrink-0 text-ink-secondary" aria-hidden="true" />{t(point)}
           </li>)}
         </ul>
-        {(view.price || view.credit) && <div data-cloud-offer-price="" className="mt-3 self-stretch text-start text-[12px] leading-4 text-ink-secondary">
-          {view.price && <p>{view.price}</p>}
+        {(view.price || view.credit) && <div data-cloud-offer-price="" className="mt-4 self-stretch rounded-[10px] bg-ink/[0.04] px-3 py-2 text-start text-[13px] leading-[18px] text-ink-secondary">
+          {view.price && <p className="font-medium text-ink">{view.price}</p>}
           {view.credit && <p className={cn(view.price && "mt-0.5")}>{t("cloudOffer.credit")}</p>}
         </div>}
-        <button type="button" onClick={onBuy} className={cn(PRIMARY_BUTTON, "mt-5 w-full")}>{t("cloudOffer.buy")}</button>
+        <button type="button" ref={onNever ? cloudEntry.popup : cloudEntry.update} onClick={onBuy} className={cn(PRIMARY_BUTTON, "mt-5 w-full")}>{t("pro.seePlans")}</button>
         <div className="mt-1 flex flex-col items-center"><NotNowButton onClick={onDismiss} />{onNever && <NeverAgainButton onClick={onNever} />}</div>
         <button type="button" onClick={onDismiss} aria-label={t("common.close")} className="ui-icon-button absolute end-3 top-3"><X size={16} /></button>
       </div>

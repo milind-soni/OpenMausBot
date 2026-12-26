@@ -19,7 +19,7 @@ import { formatNetworkSite, NETWORK_SITES_MAX, parseNetworkSite, siteMatches, ty
 import { writeFileAtomic } from "./atomic.ts";
 import type { NetworkRoute } from "./network-route.ts";
 
-export { networkRoute, setNetworkLinks, type NetworkRoute } from "./network-route.ts";
+export { networkRoute, setNetworkLinks } from "./network-route.ts";
 
 export const NETWORK_CONNECTORS_FILE = "network-connectors.json";
 export const CONNECTOR_SECRET_HEADER = "x-omb-connector-secret";

@@ -52,10 +52,12 @@ export function bulkRetitleOutcome(outcome: BulkRetitleResult): string {
 
 export function bulkDeleteBody(rows: readonly SelectableRow[], selected: Selection, freshConversation: boolean): string {
   const pinned = rows.filter((row) => selected.has(row.threadId) && row.pinned === true).length;
+  const runs = rows.filter((row) => selected.has(row.threadId) && row.routineRunId).length;
   const everything = rows.length > 0 && rows.every((row) => selected.has(row.threadId));
   return [
     t("task.bulk.confirmBody"),
     pinned > 0 ? t("task.bulk.pinnedNote", { count: pinned }) : null,
+    runs > 0 ? t("task.bulk.runsNote", { count: runs }) : null,
     freshConversation && everything ? t("task.bulk.freshNote") : null,
   ].filter(Boolean).join(" ");
 }

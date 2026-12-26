@@ -87,9 +87,9 @@ describe("the run limit", () => {
     expect(runLimitAt(own, 5 * MINUTE)).toBe(10 * MINUTE);
   });
 
-  it("gives a room goal's run, which stays running across its members' turns, twelve hours", () => {
+  it.each(["room-goal", "room-message"] as const)("gives a %s run, which stays running across its members' turns, twelve hours", (target) => {
     expect(ROUTINE_GOAL_RUN_LIMIT_MINUTES).toBe(720);
-    const row = run({ target: "room-goal" }), clock = new RunClock();
+    const row = run({ target }), clock = new RunClock();
     clock.from(row, "workedMs", 0);
     expect(passes(row, clock, MINUTE, 12 * HOUR - MINUTE)).toBeNull();
     expect(row.workedMs).toBe(12 * HOUR - MINUTE);

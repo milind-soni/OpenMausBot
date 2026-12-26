@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { effectivePhoneApps, nextPhoneApps, phoneAppChips, phoneAppRows, phoneNames, phonePlatformLabel, phoneRemovePath, type PublicPhone } from "./phones";
+import { effectivePhoneApps, nextPhoneApps, phoneAppChips, phoneAppRows, phoneNames, phoneRemovePath, type PublicPhone } from "./phones";
 
 function phone(name: string, capabilities: PublicPhone["registration"]["capabilities"]): PublicPhone {
   return {
@@ -15,16 +15,16 @@ function phone(name: string, capabilities: PublicPhone["registration"]["capabili
 }
 
 describe("phone apps card decisions", () => {
-  it("lists six rows and marks none on the phone when no phone is registered", () => {
+  it("lists eight rows and marks none on the phone when no phone is registered", () => {
     const rows = phoneAppRows({}, []);
-    expect(rows.map((r) => r.cap)).toEqual(["calendar", "reminders", "contacts", "location", "home", "messages"]);
+    expect(rows.map((r) => r.cap)).toEqual(["calendar", "reminders", "contacts", "location", "home", "messages", "alarms", "shortcuts"]);
     expect(rows.every((r) => !r.onPhone && r.grant === "write")).toBe(true);
     expect(phoneAppRows({ phoneApps: {} }, []).every((r) => r.grant === null)).toBe(true);
   });
 
   it("defaults every bot to every grant, the Chief or not; an explicit list wins", () => {
     const chief = { chiefOfStaff: true, phoneApps: undefined };
-    expect(Object.keys(effectivePhoneApps({}))).toHaveLength(6);
+    expect(Object.keys(effectivePhoneApps({}))).toHaveLength(8);
     expect(effectivePhoneApps({}).home).toBe("write");
     expect(effectivePhoneApps(chief)).toEqual(effectivePhoneApps({}));
     expect(effectivePhoneApps({ phoneApps: {} })).toEqual({});
@@ -55,11 +55,6 @@ describe("phone list helpers", () => {
   it("lists allowed apps in capability order", () => {
     expect(phoneAppChips(phone("P", { messages: "x", calendar: "y", home: "z" }))).toEqual(["calendar", "home", "messages"]);
     expect(phoneAppChips(phone("P", {}))).toEqual([]);
-  });
-
-  it("labels platforms", () => {
-    expect(phonePlatformLabel("ios")).toBe("iPhone");
-    expect(phonePlatformLabel("android")).toBe("Android");
   });
 
   it("encodes the key in the remove path", () => {

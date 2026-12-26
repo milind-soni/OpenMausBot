@@ -8,7 +8,7 @@ import { applyIncludedPagesMessage, pagesHomeSignature } from "./access.ts";
 import { PageBundleError, readPageBundle, skippedNote } from "./bundle.ts";
 import * as bundle from "./bundle.ts";
 import { PagesStore, PublishedPagesStore } from "./store.ts";
-import { createPublishedPages } from "./service.ts";
+import { anotherBotsPage, createPublishedPages } from "./service.ts";
 import { createPagesInternalRoutes, createPublishedPageRoutes, type AppPages } from "../routes/published-pages.ts";
 import { PASS } from "../routes/table.ts";
 
@@ -47,11 +47,11 @@ function setup(options: { home?: boolean; quota?: number; selfHosted?: boolean; 
     ...(options.liveRoots ? { liveRoots: options.liveRoots } : {}), ...(options.paused ? { paused: options.paused } : {}),
     patch: (threadId, messageId, text, card) => { const shown = cards.find((each) => each.id === messageId && each.threadId === threadId); if (shown) Object.assign(shown, { text, card }); } });
   const post = (threadId: string) => (text: string, card: PublishedPageCard) => { const id = `m${++ids}`; cards.push({ threadId, id, text, card }); return id; };
-  const publish = (input: { path: string; title?: string; pageId?: string; botId?: string; threadId?: string; live?: boolean; visibility?: "public" | "owner";
+  const publish = (input: { path: string; title?: string; pageId?: string; botId?: string; threadId?: string; live?: boolean; visibility?: "public" | "owner"; refusal?: (page: { botId: string }) => string | null;
     call?: { assertActive?: () => void; signal?: AbortSignal } }) => pages.publisher.publish({
     botId: input.botId ?? "bot-1", threadId: input.threadId ?? "thread-1", path: input.path, title: input.title ?? "Bake sale",
     ...(input.pageId ? { pageId: input.pageId } : {}), ...(input.live !== undefined ? { live: input.live } : {}),
-    ...(input.visibility ? { visibility: input.visibility } : {}), ...(input.call ? { call: input.call } : {}), roots: [work], post: post(input.threadId ?? "thread-1") });
+    ...(input.visibility ? { visibility: input.visibility } : {}), ...(input.call ? { call: input.call } : {}), ...(input.refusal ? { refusal: input.refusal } : {}), roots: [work], post: post(input.threadId ?? "thread-1") });
   return { service, pages, work, data, cards, publish };
 }
 const ownerUrl = (pageId: string) => `https://cloud.example.test/api/published-pages/${pageId}/`;
@@ -126,7 +126,33 @@ describe("publishing a page", () => {
     expect(f.cards.map((card) => card.card.url)).toEqual(Array(3).fill(`https://${page}.mausbot.page/`));
   });
 
-  it("moves existing cards to the replacement link when a page was unpublished elsewhere", async () => {
+  it("refuses another bot's page id for update, owner-only switch and unpublish where several people ask the bots", async () => {
+    const f = setup();
+    let severalPeople = true;
+    const refusal = (page: { botId: string }) => anotherBotsPage(page, "bot-2", severalPeople);
+    signIn();
+    writeSite(join(f.work, "site"));
+    await f.publish({ path: "site", botId: "bot-1" });
+    const [page] = [...f.service.pages.keys()] as [string];
+    writeSite(join(f.work, "other"), { "index.html": "<p>Other</p>" });
+    expect((await f.publish({ path: "other", pageId: page, botId: "bot-2", refusal })).status).toBe(403);
+    expect(f.service.pages.get(page)!.files.get("index.html")).toBe(SITE["index.html"]);
+    expect((await f.publish({ path: "other", pageId: page, botId: "bot-2", visibility: "owner", refusal })).status).toBe(403);
+    expect(f.pages.files.has(page)).toBe(false);
+    expect(await f.pages.publisher.unpublish({ pageId: page, botId: "bot-2", refusal })).toMatchObject({ status: 403 });
+    expect(f.service.pages.has(page)).toBe(true);
+    // One person's own bots work on each other's pages.
+    severalPeople = false;
+    expect((await f.publish({ path: "other", pageId: page, botId: "bot-2", refusal })).status).toBe(200);
+    expect(f.service.pages.get(page)!.files.get("index.html")).toBe("<p>Other</p>");
+    expect(await f.pages.publisher.unpublish({ pageId: page, botId: "bot-2", refusal })).toMatchObject({ status: 200 });
+    expect(f.service.pages.has(page)).toBe(false);
+  });
+
+  it.each([
+    { received: "arrives", loseResponse: false },
+    { received: "is lost", loseResponse: true },
+  ])("moves existing cards to the replacement link when the upload response $received", async ({ loseResponse }) => {
     const f = setup();
     signIn();
     writeSite(join(f.work, "site"));
@@ -134,11 +160,25 @@ describe("publishing a page", () => {
     await f.publish({ path: "site", threadId: "thread-2" });
     const [first] = [...f.service.pages.keys()];
     f.service.pages.delete(first!);
+    const uploadCount = f.service.uploads.length;
+    if (loseResponse) {
+      const fetch = f.service.fetch;
+      f.service.fetch = async (input, init) => {
+        const response = await fetch(input, init);
+        if (init?.method === "PUT") throw new TypeError("response lost");
+        return response;
+      };
+      const pending = await f.publish({ path: "site" });
+      expect(pending).toMatchObject({ status: 503, card: { uncertain: true } });
+      expect(new PagesStore(f.data).get(pending.card!.pageId!)?.cards).toHaveLength(3);
+      f.service.fetch = fetch;
+    }
     const again = await f.publish({ path: "site" });
     expect(again.status).toBe(200);
     expect([...f.service.pages.keys()]).toHaveLength(1);
     expect([...f.service.pages.keys()][0]).not.toBe(first);
     const replacement = again.card!;
+    expect(f.service.uploads.slice(uploadCount)).toEqual([replacement.pageId]);
     expect(f.cards.every(({ card }) => card.pageId === replacement.pageId && card.url === replacement.url)).toBe(true);
     expect(new PagesStore(f.data).get(replacement.pageId!)?.cards).toEqual(
       f.cards.map(({ threadId, id }) => ({ threadId, messageId: id })),
@@ -147,7 +187,7 @@ describe("publishing a page", () => {
     expect(f.cards.every(({ card }) => card.state === "unpublished")).toBe(true);
   });
 
-  it("recovers a lost PUT response by updating the remembered page instead of creating another", async () => {
+  it("confirms the first upload across a reopen without uploading the report twice", async () => {
     const f = setup();
     signIn();
     writeSite(join(f.work, "site"));
@@ -162,10 +202,73 @@ describe("publishing a page", () => {
     expect(outcome).toMatchObject({ status: 503, card: { pageId, uncertain: true } });
     expect(new PublishedPagesStore(join(f.data, "published-pages.json")).get(pageId!)).toMatchObject({ uncertain: true });
     f.service.fetch = fetch;
-    expect(await f.publish({ path: "site" })).toMatchObject({ status: 200, card: { pageId } });
+    const reopened = createPublishedPages({ dataDir: f.data, cloudHome: null, patch: () => {}, fetch });
+    expect(await reopened.publisher.publish({ path: "site", title: "Bake sale", botId: "bot-1", threadId: "thread-1", roots: [f.work], post: () => null }))
+      .toMatchObject({ status: 200, text: expect.stringContaining("is already published"), card: { pageId } });
     expect(f.service.pages.size).toBe(1);
     expect(f.service.minted.map((each) => each.action)).toEqual(["create", "update"]);
+    expect(f.service.views).toEqual([pageId]);
+    expect(f.service.uploads).toEqual([pageId]);
     expect(new PublishedPagesStore(join(f.data, "published-pages.json")).get(pageId!)?.uncertain).toBeUndefined();
+  });
+
+  it("keeps a reserved page unresolved when its public link cannot confirm the first upload", async () => {
+    const f = setup();
+    signIn();
+    writeSite(join(f.work, "report"));
+    const fetch = f.service.fetch;
+    f.service.fetch = async (input, init) => {
+      if (init?.method === "PUT") throw new TypeError("response lost before a known commit");
+      return fetch(input, init);
+    };
+    const original = await f.publish({ path: "report" });
+    const pageId = original.card?.pageId;
+    expect(original).toMatchObject({ status: 503, card: { uncertain: true } });
+    f.service.fetch = fetch;
+    expect(await f.publish({ path: "report" })).toMatchObject({ status: 503, card: { pageId, uncertain: true } });
+    expect(f.service.views).toEqual([pageId]);
+    expect(f.service.uploads).toEqual([]);
+    expect(f.service.minted.map(({ action }) => action)).toEqual(["create", "update"]);
+  });
+
+  it("resumes a lost owner-to-public response even when the replay names the original owner page", async () => {
+    const f = setup();
+    signIn();
+    writeSite(join(f.work, "report"));
+    const owner = await f.publish({ path: "report", visibility: "owner" });
+    const input = { path: "report", visibility: "public" as const, pageId: owner.card!.pageId };
+    const fetch = f.service.fetch;
+    f.service.fetch = async (request, init) => {
+      const response = await fetch(request, init);
+      if (init?.method === "PUT") throw new TypeError("response lost");
+      return response;
+    };
+    const first = await f.publish(input);
+    expect(first).toMatchObject({ status: 503, card: { uncertain: true } });
+    f.service.fetch = fetch;
+    expect(await f.publish(input)).toMatchObject({ status: 200, card: { pageId: first.card?.pageId } });
+    expect(f.pages.store.list().map(({ pageId }) => pageId)).toEqual([first.card?.pageId]);
+    expect(f.service.uploads).toEqual([first.card?.pageId]);
+  });
+
+  it("updates the same page if a new report differs from the confirmed pending upload", async () => {
+    const f = setup();
+    signIn();
+    const site = writeSite(join(f.work, "report"));
+    const fetch = f.service.fetch;
+    f.service.fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      if (init?.method === "PUT") throw new TypeError("response lost");
+      return response;
+    };
+    const first = await f.publish({ path: "report" });
+    expect(first.status).toBe(503);
+    const pageId = first.card!.pageId!;
+    writeFileSync(join(site, "index.html"), "<h1>New report</h1>");
+    f.service.fetch = fetch;
+    expect(await f.publish({ path: "report" })).toMatchObject({ status: 200, card: { pageId } });
+    expect(f.service.pages.get(pageId)?.files.get("index.html")).toBe("<h1>New report</h1>");
+    expect(f.service.uploads).toEqual([pageId, pageId]);
   });
 
   it.each([402, 410, 413])("drops a new pending record when the Worker confirms rejection with %s", async (status) => {
@@ -317,6 +420,27 @@ describe("an owner-only published page", () => {
     expect(f.pages.files.read(record!.pageId, "data.csv")?.toString()).toBe("day,hits\nmon,3\n");
     expect(new PublishedPagesStore(join(f.data, "owner-pages.json")).get(record!.pageId)).toMatchObject({ url, visibility: "owner" });
     expect(new PublishedPagesStore(join(f.data, "published-pages.json")).list()).toEqual([]);
+  });
+
+  it("stays up for someone who may not take it down, by its id or its path", async () => {
+    const f = setup();
+    writeSite(join(f.work, "report"));
+    await f.publish({ path: "report", visibility: "owner" });
+    const [record] = f.pages.store.list();
+    const seen: string[] = [], refusal = (page: { pageId: string }) => { seen.push(page.pageId); return "Not yours."; };
+    for (const which of [{ pageId: record!.pageId }, { path: "report", botId: record!.botId, roots: [f.work] }]) expect(await f.pages.publisher.unpublish({ ...which, refusal })).toEqual({ status: 403, text: "Not yours." });
+    expect([seen, f.pages.store.list()]).toEqual([[record!.pageId, record!.pageId], [record]]);
+  });
+
+  it("is not replaced through another bot by someone who may not take it down", async () => {
+    const f = setup();
+    writeSite(join(f.work, "report"));
+    await f.publish({ path: "report", visibility: "owner" });
+    const pageId = f.pages.store.list()[0]!.pageId, before = f.pages.store.list();
+    const replace = (from: { botId?: string; threadId?: string }) => f.publish({ path: "report", title: "Other", pageId, refusal: () => "Not yours.", ...from });
+    expect(await replace({ botId: "bot-2" })).toEqual({ status: 403, text: "Not yours." });
+    expect(f.pages.store.list()).toEqual(before);
+    expect(await replace({ threadId: "thread-2" })).toMatchObject({ status: 200, card: { pageId, title: "Other" } });
   });
 
   it("keeps its link when published again, and takes its files away with Unpublish", async () => {

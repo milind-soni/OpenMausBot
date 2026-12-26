@@ -9,7 +9,7 @@ import { createSignInSettle, type SignInSettleDeps } from "./sign-in-settle.ts";
 const BOT = { id: "dachs", name: "Dachs", color: "teal", browser: true } as unknown as BotRecord;
 
 /** One conversation's rows behind both halves: the request that makes the card and the settle that ends it. */
-function world(options: { place?: "browser" | "vm" | null; page?: string | null; rows?: Message[]; start?: number } = {}) {
+const world = (options: { place?: "browser" | "vm" | null; page?: string | null; rows?: Message[]; leftBranch?: Message[]; start?: number; savedLogins?: boolean; fillTried?: boolean } = {}) => {
   let rows: Message[] = options.rows ?? [];
   let ids = rows.length;
   let clock = options.start ?? 1_000_000;
@@ -17,8 +17,11 @@ function world(options: { place?: "browser" | "vm" | null; page?: string | null;
   const answered: Array<{ messageId: string; text: string }> = [];
   const helped: ComputerHelpRef[] = [];
   const handedBack: string[] = [];
+  /** What boot reads of the conversation: the cards it looked for. */
+  const readBackTo: string[][] = [];
   const store = {
     activePath: () => rows,
+    activePathBackTo: (_threadId: string, ids: string[]) => { readBackTo.push(ids); return rows; },
     bot: () => BOT,
     appendMessage: (_threadId: string, message: Partial<Message>) => { const full = { id: `m${++ids}`, at: clock, ...message } as Message; rows = [...rows, full]; return full; },
     patchMessage: (_threadId: string, id: string, patch: Partial<Message>) => { rows = rows.map((row) => (row.id === id ? { ...row, ...patch } : row)); return null; },
@@ -42,8 +45,10 @@ function world(options: { place?: "browser" | "vm" | null; page?: string | null;
     supersede: (threadId, prior) => { store.patchMessage(threadId, prior.id, { signIn: { ...prior.signIn!, superseded: true } }); },
     requestHelp: (_bot, _threadId, _place, _reason, ref) => { helped.push(ref); },
     expire: (botId, threadId, messageId) => { settle.expire(botId, threadId, messageId); },
-    threadsWithCards: () => ["work"],
+    signInCards: () => new Map([["work", [...options.leftBranch ?? [], ...rows].filter((row) => row.kind === "signin")]]),
     botOf: () => BOT.id,
+    savedLoginFor: options.savedLogins === undefined ? undefined : (async () => options.savedLogins === true),
+    fillLoginTried: options.fillTried === undefined ? undefined : (() => options.fillTried === true),
     now: () => clock,
     setTimer: (run, ms) => { const timer = { at: clock + ms, run, cancelled: false }; timers.push(timer); return { cancel: () => { timer.cancelled = true; } }; },
   };
@@ -52,7 +57,7 @@ function world(options: { place?: "browser" | "vm" | null; page?: string | null;
     clock += ms;
     for (const timer of timers.filter((one) => !one.cancelled && one.at <= clock)) { timer.cancelled = true; timer.run(); }
   };
-  return { requests, settle, rows: () => rows, answered, helped, handedBack, advance };
+  return { requests, settle, rows: () => rows, answered, helped, handedBack, readBackTo, advance };
 }
 
 const ask = { instruction: "Sign in to GitHub on the open page.", kind: "sign_in", target: "browser" };
@@ -162,6 +167,30 @@ describe("a bot hands one step to the person", () => {
     expect(after.rows().map((row) => signInOutcome(row.signIn!))).toEqual(["expired", "expired"]);
   });
 
+  it("reads no conversation at boot that has no open handoff", async () => {
+    const before = world();
+    await before.requests.request(BOT, "work", ask);
+    before.settle.settle("dachs", "work", "m1", "done");
+    const siteSignIn = { id: "site", at: 1_000_000, role: "bot", kind: "signin", signIn: { url: "https://github.com/", site: "github.com", place: "browser" } } as Message;
+    const after = world({ rows: [...before.rows(), siteSignIn] });
+    after.requests.boot();
+    expect(after.readBackTo).toEqual([]);
+    expect(after.requests.pending()).toBe(0);
+  });
+
+  it("times at boot only the handoffs on the branch the person sees", async () => {
+    const before = world();
+    await before.requests.request(BOT, "work", ask);
+    await before.requests.request(BOT, "work", { ...ask, instruction: "Solve the CAPTCHA." });
+    const [left, shown] = before.rows();
+    const after = world({ rows: [shown!], leftBranch: [left!] });
+    after.requests.boot();
+    expect(after.readBackTo).toEqual([[left!.id, shown!.id]]);
+    expect(after.requests.pending()).toBe(1);
+    after.advance(HANDOFF_EXPIRY_MS);
+    expect(after.rows().map((row) => [row.id, signInOutcome(row.signIn!)])).toEqual([[shown!.id, "expired"]]);
+  });
+
   it("is not settled by a later step that merely mentions its site", async () => {
     const w = world();
     await w.requests.request(BOT, "work", ask);
@@ -169,5 +198,40 @@ describe("a bot hands one step to the person", () => {
     rows.push({ id: "step", at: 2_000_000, role: "bot", kind: "activity", tool: { name: "agent_browser_open", ok: true, input: "https://github.com/" } } as Message);
     w.settle.verified("dachs", "work");
     expect(signInOutcome(w.rows()[0]!.signIn!)).toBeNull();
+  });
+});
+
+describe("a site sign-in with a saved login is bounced to fill_login first", () => {
+  it("refuses the ask with a pointer to fill_login, and makes no card", async () => {
+    const w = world({ savedLogins: true });
+    const refused = await w.requests.request(BOT, "work", ask);
+    expect(refused).toMatchObject({ status: 409 });
+    expect((refused as { error: string }).error).toContain("fill_login");
+    expect(w.rows()).toEqual([]);
+    expect(w.helped).toEqual([]);
+  });
+
+  it("still makes the card when the fill was already tried, when a reason is given, or when no login matches", async () => {
+    const tried = world({ savedLogins: true, fillTried: true });
+    await expect(tried.requests.request(BOT, "work", ask)).resolves.toMatchObject({ messageId: "m1" });
+    const reasoned = world({ savedLogins: true });
+    await expect(reasoned.requests.request(BOT, "work", { ...ask, reason: "the saved password was rejected" })).resolves.toMatchObject({ messageId: "m1" });
+    const none = world({ savedLogins: false });
+    await expect(none.requests.request(BOT, "work", ask)).resolves.toMatchObject({ messageId: "m1" });
+  });
+
+  it("releases the guard for 30 minutes after noteFillLogin for that bot and conversation", async () => {
+    const w = world({ savedLogins: true });
+    w.requests.noteFillLogin(BOT.id, "elsewhere");
+    await expect(w.requests.request(BOT, "work", ask)).resolves.toMatchObject({ status: 409 });
+    w.requests.noteFillLogin(BOT.id, "work");
+    await expect(w.requests.request(BOT, "work", ask)).resolves.toMatchObject({ messageId: "m1" });
+    w.advance(30 * 60_000 + 1);
+    await expect(w.requests.request(BOT, "work", { ...ask, instruction: "Sign in again." })).resolves.toMatchObject({ status: 409 });
+  });
+
+  it("leaves other needs alone: a CAPTCHA ask is never bounced", async () => {
+    const w = world({ savedLogins: true });
+    await expect(w.requests.request(BOT, "work", { ...ask, instruction: "Solve the CAPTCHA.", kind: "captcha" })).resolves.toMatchObject({ messageId: "m1" });
   });
 });

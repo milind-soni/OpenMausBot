@@ -6,6 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spillToolResult } from "../tool-result-spill.ts";
 import { FIRST_PASS_MS, MAX_AGE_MS, STAMP_FILE, schedulePasses, startToolResultsSweep, sweepLine, sweepToolResults, toolResultsSweepMode } from "./tool-results-sweep.ts";
 
+// The wait before a sweep looks again for a running turn is recorded, not sat through.
+const waits = vi.hoisted(() => [] as number[]);
+vi.mock("node:timers/promises", async (original) => ({
+  ...(await original<typeof import("node:timers/promises")>()),
+  setTimeout: async (ms: number) => void waits.push(ms),
+}));
+
 const NOW = Date.parse("2026-11-23T12:00:00Z");
 let base: string, root: string;
 beforeEach(() => {
@@ -117,7 +124,8 @@ describe("the tool results' sweep", () => {
     let checks = 0;
     const later = await sweepToolResults({ root, mode: "on", turnsRunning: () => checks++ < 1, turnWaitMs: 60_000, now: () => NOW });
     expect(later.files).toBe(2);
-  }, 30_000);
+    expect(waits.splice(0)).toEqual([15_000]);
+  });
 
   it("schedules a pass soon after start, or when due by the last whole pass", async () => {
     vi.useFakeTimers();

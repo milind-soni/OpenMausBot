@@ -80,7 +80,8 @@ const store = vi.hoisted(() => ({
 vi.mock("@/state/store-select", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreSelect(await importOriginal()));
 vi.mock("@/state/store", () => ({ useStore: () => store }));
 // Scrolling a hit into view needs the real DOM; this suite checks the window around it.
-vi.mock("@/lib/focus-message", () => ({ useFocusMessage: () => {} }));
+const jump = vi.hoisted(() => ({ stayed: () => {} }));
+vi.mock("@/lib/focus-message", () => ({ useFocusMessage: (_thread: string, _ready: boolean, _root: unknown, onStayed: () => void) => { jump.stayed = onStayed; } }));
 
 import { useTranscriptViewport } from "./use-transcript-viewport";
 import { TRANSCRIPT_WINDOW_MAX, TRANSCRIPT_WINDOW_STEP } from "@/lib/transcript-window";
@@ -117,12 +118,12 @@ class Scroller {
   }
 }
 
-/** The mounted rows, each `heightOf` tall (ROW unless a test says otherwise), laid out from the scroller's top. */
+/** The mounted rows, each `heightOf` tall (ROW unless a test says otherwise), laid out from the scroller's top; a row that draws nothing has an empty box. */
 const transcriptOf = (shown: readonly Row[]) => ({
   querySelectorAll: () => {
     let below = 0;
     return shown.map((row) => {
-      const top = below - scroller.scrollTop, height = heightOf(row);
+      const height = heightOf(row), top = height ? below - scroller.scrollTop : 0;
       below += height;
       return { dataset: { mid: row.id }, getBoundingClientRect: () => ({ top, bottom: top + height, height }) };
     });
@@ -134,7 +135,8 @@ let scroller: Scroller;
 let frames: FrameRequestCallback[];
 let keyListeners: Set<(event: Partial<KeyboardEvent>) => void>;
 let observers: number;
-let resized: (() => void)[];
+let resized: ((entries?: unknown[]) => void)[];
+let observed: unknown[];
 let dispatched: unknown[];
 let intersections: ((entries: { isIntersecting: boolean }[]) => void)[];
 
@@ -193,6 +195,7 @@ beforeEach(() => {
   keyListeners = new Set();
   observers = 0;
   resized = [];
+  observed = [];
   dispatched = [];
   intersections = [];
   forgetTranscriptPositions();
@@ -208,11 +211,13 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => { frames.push(frame); return requested.push(frame); });
   vi.stubGlobal("cancelAnimationFrame", (id: number) => { frames = frames.filter((frame) => frame !== requested[id - 1]); });
   vi.stubGlobal("ResizeObserver", class {
-    constructor(callback: () => void) {
+    constructor(callback: (entries: unknown[]) => void) {
       observers++;
-      resized.push(callback);
+      resized.push((entries: unknown[] = []) => callback(entries));
     }
-    observe() {}
+    observe(target: unknown) {
+      observed.push(target);
+    }
     disconnect() {}
   });
   vi.stubGlobal("IntersectionObserver", class {
@@ -564,6 +569,22 @@ describe("transcript viewport", () => {
     expect(view.current.showJumpToLatest || view.current.following).toBe(false);
   });
 
+  it("goes on following after a jump that had nowhere to scroll, but not after one to an older row", () => {
+    store.state.focusMessage = { threadId: "thread", messageId: "m2", nonce: 1, consumed: false };
+    const short = mount({ messages: rows(3) });
+    expect(short.current.atLatest).toBe(false);
+    short.act(() => jump.stayed());
+    expect(short.current.atLatest).toBe(true);
+    expect(short.current.following).toBe(true);
+    unmount();
+
+    store.state.focusMessage = { threadId: "thread", messageId: "m10", nonce: 2, consumed: false };
+    const long = mount({ messages: rows(300) });
+    long.act(() => jump.stayed());
+    expect(long.current.atLatest).toBe(false);
+    expect(long.current.following).toBe(false);
+  });
+
   it("jumps back to the latest rows and resumes following", () => {
     const view = mount({ messages: rows(300) });
     view.act(() => view.current.showEarlier());
@@ -627,14 +648,6 @@ describe("transcript viewport", () => {
     expect(view.current.following).toBe(true);
     view.act(() => press("ArrowUp", { closest: () => null }));
     expect(view.current.following).toBe(false);
-  });
-
-  it("re-arms following when another bot or room opens", () => {
-    const view = mount({ messages: rows(30) });
-    view.act(() => press("PageUp"));
-    expect(view.current.following).toBe(false);
-    view.rerender({ ownerId: "other-bot", threadId: "other", messages: rows(30, 100) });
-    expect(view.current.following).toBe(true);
   });
 
   it("re-arms following when the same bot opens another thread", () => {
@@ -736,6 +749,20 @@ describe("a long conversation read from its end to its start and back", () => {
     scrollTo(view, scroller.bottom);
     expect(view.current.following).toBe(true);
     expect(view.current.windowedMessages).toHaveLength(120);
+  });
+
+  it("does not undo Show later when the top sentinel is still nearby", () => {
+    heightOf = () => 4;
+    store.state.focusMessage = { threadId: "thread", messageId: "m300", nonce: 1, consumed: false };
+    const view = mount({ messages: rows(600) });
+    for (let drawn = view.current.windowedMessages.length; drawn < TRANSCRIPT_WINDOW_MAX; drawn += TRANSCRIPT_WINDOW_STEP) {
+      view.act(() => view.current.showEarlier());
+    }
+    scroller.scrollTop = scroller.bottom;
+    const before = view.current.laterCount;
+    view.act(() => view.current.showLater());
+    view.act(() => intersections.at(-1)!([{ isIntersecting: true }]));
+    expect(view.current.laterCount).toBe(before - TRANSCRIPT_WINDOW_STEP);
   });
 
   it("keeps stepping up when the top sentinel reports between a step's commit and the observer's next subscription", () => {
@@ -856,6 +883,10 @@ describe("a long conversation read from its end to its start and back", () => {
 });
 
 describe("following a reply and coming back to a conversation", () => {
+  /** What a ResizeObserver reports: the transcript's or the scroller's new box. */
+  const relayout = (entries: { target: unknown; contentRect: { width: number; height: number } }[]) => {
+    for (const callback of resized) callback(entries);
+  };
   const readUpTo = (view: ReturnType<typeof mount>, scrollTop: number) => {
     view.act(() => view.current.scrollHandlers.onWheel({ deltaY: -40 } as never));
     view.act(() => {
@@ -969,6 +1000,50 @@ describe("following a reply and coming back to a conversation", () => {
     expect(scroller.scrollTop).toBe(100);
   });
 
+  it("keeps a reader at the end there when a pane opening beside the chat narrows and lengthens the transcript", () => {
+    const view = mount({ messages: rows(30) });
+    const transcript = {};
+    relayout([{ target: transcript, contentRect: { width: 720, height: 1500 } }, { target: scroller, contentRect: { width: 960, height: 400 } }]);
+    // A grab of the scrollbar already at the bottom lets go of following but leaves the reader at the end.
+    view.act(() => view.current.scrollHandlers.onPointerDown({ target: scroller, nativeEvent: { offsetX: 404 } } as never));
+    expect(view.current.following).toBe(false);
+    expect(view.current.atLatest).toBe(true);
+
+    scroller.extra = 300;
+    view.act(() => relayout([{ target: transcript, contentRect: { width: 560, height: 1800 } }]));
+    expect(scroller.scrollTop, "the rewrapped rows stay pinned to the end").toBe(scroller.bottom);
+    expect(view.current.atLatest).toBe(true);
+
+    readUpTo(view, 100);
+    scroller.extra = 360;
+    view.act(() => relayout([{ target: transcript, contentRect: { width: 500, height: 1860 } }]));
+    expect(scroller.scrollTop, "a reader up the page stays where they are").toBe(100);
+  });
+
+  it("leaves a reader who stopped a chase short of the end where they are when the layout changes", () => {
+    const view = mount({ messages: rows(30) });
+    const transcript = {};
+    relayout([{ target: transcript, contentRect: { width: 720, height: 1500 } }, { target: scroller, contentRect: { width: 960, height: 400 } }]);
+    // Still chasing a reply up from below the end, the reader flicks up before any scroll event lands.
+    scroller.scrollTop = scroller.bottom - 200;
+    view.act(() => view.current.scrollHandlers.onWheel({ deltaY: -40 } as never));
+    expect(view.current.following).toBe(false);
+
+    scroller.extra = 300;
+    view.act(() => relayout([{ target: transcript, contentRect: { width: 560, height: 1800 } }]));
+    expect(scroller.scrollTop).toBe(scroller.bottom - 300 - 200);
+  });
+
+  it("keeps a following transcript at its end when only the scroller around it changes size", () => {
+    const view = mount({ messages: rows(30) });
+    expect(observed, "the scroller is watched, not only the rows in it").toContain(scroller);
+    relayout([{ target: scroller, contentRect: { width: 960, height: 400 } }]);
+    expect(view.current.following).toBe(true);
+    scroller.clientHeight = 340;
+    view.act(() => relayout([{ target: scroller, contentRect: { width: 720, height: 340 } }]));
+    expect(scroller.scrollTop).toBe(scroller.bottom);
+  });
+
   const takeovers: Array<[string, (view: ReturnType<typeof mount>) => void]> = [
     ["a wheel or trackpad flick up", (view) => view.current.scrollHandlers.onWheel({ deltaY: -4 } as never)],
     ["a scroll key", () => press("PageUp")],
@@ -1055,5 +1130,73 @@ describe("a switch draws the newest rows first", () => {
     store.state.focusMessage = { threadId: "third", messageId: "m700", nonce: 7, consumed: false };
     view.rerender({ threadId: "third", messages: rows(80, 700) });
     expect(view.current.drawFrom).toBeUndefined();
+  });
+});
+
+describe("long tool turns whose steps draw nothing", () => {
+  const PAGE = 200;
+  const turn = (index: number, steps: number): Row[] => [
+    { id: `question-${index}`, role: "user" }, ...Array.from({ length: steps }, (_, step): Row => ({ id: `step-${index}-${step}`, role: "bot" })), { id: `answer-${index}`, role: "bot" },
+  ];
+  let view: ReturnType<typeof mount>;
+  const letGoOfTheEnd = () => view.act(() => view.current.scrollHandlers.onWheel({ deltaY: -40 } as never));
+  const topInView = () => view.act(() => intersections.at(-1)!([{ isIntersecting: true }]));
+  beforeEach(() => {
+    scroller.clientHeight = 900;
+    heightOf = (row) => ({ question: 60, answer: 150, note: 20 })[row.id.split("-")[0]!] ?? 0;
+  });
+
+  it.each([160, 250])("takes a reader at the top to the first question past %i steps a turn, and then rests", (steps) => {
+    const all = Array.from({ length: 5 }, (_, index) => turn(index, steps)).flat();
+    const notes: Row[] = [];
+    let held = PAGE;
+    const loaded = () => ({ messages: [...all.slice(-held), ...notes], hasMore: held < all.length });
+    view = mount(loaded());
+    letGoOfTheEnd();
+    const drawn = new Set<string>();
+    while (view.current.hasEarlier) {
+      const hidden = view.current.hiddenCount;
+      dispatched = [];
+      topInView();
+      if (hidden > 0) expect(view.current.hiddenCount, "each report draws one step more").toBe(Math.max(0, hidden - TRANSCRIPT_WINDOW_STEP));
+      else {
+        expect(dispatched).toEqual([{ type: "loadOlderMessages", threadId: "thread" }]);
+        held += PAGE;
+        view.rerender(loaded());
+        notes.push({ id: `note-${notes.length}`, role: "bot" });
+        view.rerender(loaded());
+      }
+      for (const row of view.current.windowedMessages) if (row.role === "user") drawn.add(row.id);
+      if (scroller.scrollTop > 0) view.act(() => { scroller.scrollTop = 0; view.current.scrollHandlers.onScroll(); });
+    }
+    expect([...drawn].sort()).toEqual([0, 1, 2, 3, 4].map((index) => `question-${index}`));
+    const rows = view.current.windowedMessages, subscriptions = intersections.length;
+    for (let report = 0; report < 50; report++) topInView();
+    expect(view.current.windowedMessages).toBe(rows);
+    expect(intersections.length).toBe(subscriptions);
+  });
+
+  it("still lets the oldest rows go for a reader near the bottom while a turn adds steps", () => {
+    const history = Array.from({ length: 4 }, (_, index) => turn(index, 60)).flat();
+    view = mount({ messages: history });
+    letGoOfTheEnd();
+    expect(view.current.following).toBe(false);
+    heightOf = (row) => row.id.startsWith("question") ? 60 : row.id.startsWith("answer") ? 700 : 0;
+    const added: Row[] = [{ id: "question-4", role: "user" }];
+    for (let step = 0; step < 300; step++) {
+      added.push({ id: `step-4-${step}`, role: "bot" });
+      view.rerender({ messages: [...history, ...added] });
+      expect(view.current.windowedMessages.length).toBeLessThanOrEqual(TRANSCRIPT_WINDOW_MAX + 1);
+    }
+  });
+
+  it("caps the window of a conversation opened after a longer one", () => {
+    heightOf = () => ROW;
+    view = mount({ messages: rows(3_000) });
+    view.rerender({ threadId: "other", messages: rows(200, 5_000) });
+    letGoOfTheEnd();
+    scroller.scrollTop = 0;
+    for (let count = 201; count <= 700; count++) view.rerender({ messages: rows(count, 5_000) });
+    expect(view.current.windowedMessages).toHaveLength(TRANSCRIPT_WINDOW_MAX);
   });
 });

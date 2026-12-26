@@ -7,6 +7,8 @@ import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import type { Place } from "@/lib/place";
 import { placeHasIssue, worksOnSimpleLabel } from "@/lib/place-view";
+import { placeOfBot } from "@/lib/place-models";
+import { ownServerName } from "@/lib/places-together";
 import type { Bot } from "@/state/store";
 import { BotAvatar } from "../Avatar";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
@@ -65,15 +67,31 @@ export function usePlaceChoices(bot: Bot) {
     ...(current === "off" ? [{ value: current, label: OFF_LABEL(), disabled: true }] : []),
   ];
   const liveSurface = bot.tasks?.find((task) => task.threadId === bot.threadId)?.surface;
+  const placed = placedPlaceChoices(bot, current);
+  if (placed) return { options: placed.options, current, usingNow: liveSurface && liveSurface !== current ? placed.label(liveSurface) : null };
   const usingNow = liveSurface && liveSurface !== current ? placeLabel(liveSurface) : null;
   return { options, current, usingNow };
 }
 
-export function WherePage({ bot, derived }: { bot: Bot; derived: Derived }) {
+/** Where a bot of another place open in place may work, said without anything of this computer's: a browser, or letting
+ * it choose. Any other place it works now shows, and is changed on its place's page, which knows what that place has. */
+function placedPlaceChoices(bot: Bot, current: PlaceChoice): { options: PlaceOption[]; label: (place: Place) => string } | null {
+  const where = placeOfBot(bot.id, ownServerName(bot.id));
+  if (!where) return null;
+  const label = (place: Place) => (place === "local" ? t("together.inPlace.ownComputer", { place: where.title }) : worksOnSimpleLabel(place, "other"));
+  const offered: Place[] = ["browser"];
+  return { label, options: [
+    { value: "auto", label: t("computer.simple.dest.letItChoose") },
+    ...offered.map((place) => ({ value: place, label: label(place) })),
+    ...(current !== "auto" && !offered.includes(current as Place) ? [{ value: current, label: label(current as Place), disabled: true }] : []),
+  ] };
+}
+
+/** Choosing where the bot works; `warning` is the question asked before this computer is handed over unasked. */
+export function usePlaceChooser(bot: Bot, { patch, approvalMode }: Derived) {
   const dispatch = useStoreDispatch();
   const { options, current, usingNow } = usePlaceChoices(bot);
   const [localAutoWarning, setLocalAutoWarning] = useState<{ botId: string; patch: BotPatch } | null>(null);
-  const { patch, approvalMode } = derived;
   const choosePlace = (value: PlaceChoice) => {
     if (value === current || value === "off") return;
     if (value === "local" && approvalMode === "auto") {
@@ -82,7 +100,23 @@ export function WherePage({ bot, derived }: { bot: Bot; derived: Derived }) {
     }
     patch(value === "browser" ? { computer: "browser", browser: true } : { computer: value === "auto" ? null : value });
   };
+  const warning = (
+    <LocalComputerAutoWarning
+      open={localAutoWarning !== null}
+      onCancel={() => setLocalAutoWarning(null)}
+      onConfirm={() => {
+        const target = localAutoWarning;
+        setLocalAutoWarning(null);
+        if (!target) return;
+        dispatch({ type: "updateBot", botId: target.botId, patch: target.patch });
+      }}
+    />
+  );
+  return { options, current, usingNow, choosePlace, warning };
+}
 
+export function WherePage({ bot, derived }: { bot: Bot; derived: Derived }) {
+  const { options, current, usingNow, choosePlace, warning } = usePlaceChooser(bot, derived);
   return (
     <>
       <Card>
@@ -100,18 +134,9 @@ export function WherePage({ bot, derived }: { bot: Bot; derived: Derived }) {
           ))}
         </div>
       </Card>
-      <CloudPreference bot={bot} patch={patch} />
+      <CloudPreference bot={bot} patch={derived.patch} />
       {usingNow && <p data-panel-using-now className="mx-1 text-[13px] text-ink-secondary">{t("computer.simple.usingNow", { place: usingNow })}</p>}
-      <LocalComputerAutoWarning
-        open={localAutoWarning !== null}
-        onCancel={() => setLocalAutoWarning(null)}
-        onConfirm={() => {
-          const target = localAutoWarning;
-          setLocalAutoWarning(null);
-          if (!target) return;
-          dispatch({ type: "updateBot", botId: target.botId, patch: target.patch });
-        }}
-      />
+      {warning}
     </>
   );
 }

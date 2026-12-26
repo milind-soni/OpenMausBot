@@ -5,16 +5,17 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-omb.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { openSse } from "./testing/sse.ts";
 
 describe("per-bot thread capacity through an isolated HTTP fixture", () => {
   let fixture: VerificationServer;
   let model: string;
-  let evidence: unknown[];
+  const evidence: unknown[] = [];
   const sockets: Socket[] = [];
   const projectDirs: string[] = [];
 
@@ -88,11 +89,11 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
     return answers;
   };
 
-  beforeEach(async () => {
-    evidence = [];
+  // One server for all: every test has bots, threads and gates of its own and sets the limit it needs.
+  beforeAll(async () => {
     // The gated fake goes into the configuration before the first start: set through the API afterwards, the server set
-    // Claude up a second time.
-    fixture = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined,
+    // Claude up a second time. The clock makes a routine that waits for a slot look again every 250 ms, not every 10 s.
+    fixture = await launchVerificationServer({ ...process.env, OMB_TEST_LIMIT_CLOCK: "1" }, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined,
       (config, dataDir) => {
         const wrapper = join(dataDir, "capacity-claude.mjs");
         writeFileSync(wrapper, [
@@ -110,17 +111,24 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
       });
     const instance = (await api("GET", "/api/instances")).body.instances.find((candidate: any) => candidate.instanceId === "claude");
     model = instance.models.options[0].id;
-    await limit(3);
   }, 30_000);
 
-  afterEach(async () => {
-    for (const socket of sockets.splice(0)) socket.destroy();
+  afterAll(async () => {
     if (!fixture) return;
     const evidencePath = `${fixture.info.logPath}.capacity.json`;
     writeFileSync(evidencePath, JSON.stringify({ fixture: fixture.info, requests: evidence }, null, 2));
     console.info(JSON.stringify({ ...fixture.info, evidencePath }));
     await fixture.close();
     for (const project of projectDirs.splice(0)) await removeTempDir(project);
+  });
+
+  beforeEach(async ({ task }) => {
+    evidence.push({ test: task.name });
+    await limit(3);
+  });
+
+  afterEach(() => {
+    for (const socket of sockets.splice(0)) socket.destroy();
   });
 
   it("keeps a saved limit, runs ten real turns after raising the limit, and safely queues and cancels overflow", async () => {
@@ -186,6 +194,38 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
     expect(existsSync(threadFile(threads[11], "json"))).toBe(false);
   }, 60_000);
 
+  it("holds one bot to its own limit while another follows Settings, and starts its queue when that limit is raised", async () => {
+    const own = await botWithThreads(3);
+    const others = await botWithThreads(4);
+    for (const maxThreads of [0, 17, 1.5, "2", true]) {
+      expect((await api("PATCH", `/api/bots/${own.botId}`, { maxThreads })).status).toBe(400);
+    }
+    expect((await botState(own.botId)).maxThreads).toBeUndefined();
+    expect((await api("PATCH", `/api/bots/${own.botId}`, { maxThreads: 1 })).status).toBe(200);
+    expect((await botState(own.botId)).maxThreads).toBe(1);
+
+    expect((await send(own.botId, own.threads[1], "OWN_ACTIVE")).body.queued).toBeUndefined();
+    await dump(own.threads[1]);
+    const waiting = await send(own.botId, own.threads[2], "OWN_WAITS");
+    expect(waiting.body).toMatchObject({ queued: true, reason: "capacity", threadId: own.threads[2] });
+    expect(existsSync(threadFile(own.threads[2], "json"))).toBe(false);
+
+    const first = await Promise.all(others.threads.slice(0, 3).map((threadId, i) => send(others.botId, threadId, `OTHER_${i}`)));
+    expect(first.every((result) => result.status === 202 && !result.body.queued)).toBe(true);
+    expect((await send(others.botId, others.threads[3], "OTHER_FOURTH")).body).toMatchObject({ queued: true, reason: "capacity" });
+
+    expect((await api("PATCH", `/api/bots/${own.botId}`, { maxThreads: 2 })).status).toBe(200);
+    await dump(own.threads[2]);
+    await expect.poll(() => busyThreads(own.botId)).toHaveLength(2);
+    expect(existsSync(threadFile(others.threads[3], "json")), "another bot's queue waits for its own slot").toBe(false);
+
+    expect((await api("PATCH", `/api/bots/${own.botId}`, { maxThreads: null })).status).toBe(200);
+    expect((await botState(own.botId)).maxThreads).toBeUndefined();
+    for (const threadId of [...own.threads, ...others.threads]) finish(threadId);
+    await expect.poll(() => busyThreads(own.botId), { timeout: 10_000 }).toEqual([]);
+    await expect.poll(() => busyThreads(others.botId), { timeout: 10_000 }).toEqual([]);
+  }, 60_000);
+
   it("dispatches routines into a free slot without waiting for whole-bot idle", async () => {
     await limit(2);
     const { botId, threads } = await botWithThreads(2);
@@ -197,7 +237,7 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
       prompt: "Write the scheduled digest.",
       target: "bot",
       botId,
-      runOn: "maus",
+      runOn: "maus", sameConversation: false,
       enabled: true,
       schedule: { type: "daily", time: "23:00" },
     });
@@ -215,7 +255,8 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
       expect(await busyThreads(botId)).toHaveLength(2);
       expect((await botState(botId)).busy).toBe(true);
       const second = (await api("POST", `/api/routines/${routineId}/run`)).body.run;
-      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      // A dispatch pass that found every slot taken marks the run deferred; it is still queued after that pass.
+      await expect.poll(async () => (await runState(second.id))?.deferredAt, { timeout: 15_000 }).toEqual(expect.any(Number));
       expect((await runState(second.id))?.status).toBe("queued");
       finish(threads[0]);
       await expect.poll(async () => (await runState(second.id))?.status, { timeout: 15_000 }).toBe("running");
@@ -464,7 +505,7 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
       prompt: "Hold the delegator turn.",
       target: "bot",
       botId: source.botId,
-      runOn: "maus",
+      runOn: "maus", sameConversation: false,
       enabled: true,
       schedule: { type: "daily", time: "23:00" },
     });
@@ -592,7 +633,7 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
       await expect.poll(() => busyThreads(botId)).toEqual([]);
       evidence.push({ queueEvents: events.frames.filter((frame) => frame.kind === "bot.queued") });
     } finally { events.close(); }
-  }, 30_000);
+  }, hostTimeout(30_000));
 
   it("counts approval waits, drains FIFO when raised or a turn finishes, and preserves active work when lowered", async () => {
     await limit(1);

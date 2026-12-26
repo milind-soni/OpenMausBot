@@ -1,17 +1,15 @@
 import { api, desktopApprovalBridge, persistBotUpdate, persistTaskApproval, type Bot } from "@/state/store";
 import type { Routine } from "./routines";
 import type { BotCreationDraft } from "./bot-creation-draft";
-import { imageAttachmentFromFile } from "./composer-attachments";
+import { uploadAvatarPicture } from "./avatar-picture";
 import type { BotVisibility } from "../../shared/wire";
-import { botAvatarUrlFromStoredPath } from "../../shared/bot-avatar";
 import { t } from "@/lib/i18n";
 
 export async function preparedBotTemplate(draft: BotCreationDraft) {
   const template = draft.export();
   if (template.profile.avatarUrl?.startsWith("blob:")) {
     if (!draft.avatarFile) throw new Error(t("newBot.avatar.chooseAgain"));
-    const uploaded = await imageAttachmentFromFile(draft.avatarFile);
-    const avatarUrl = uploaded && botAvatarUrlFromStoredPath(uploaded.path);
+    const avatarUrl = await uploadAvatarPicture(draft.avatarFile);
     if (!avatarUrl) throw new Error(t("newBot.avatar.storeFailed"));
     template.profile.avatarUrl = avatarUrl;
   }
@@ -28,15 +26,20 @@ export async function createConfiguredBot(
   reportsTo?: string,
 ): Promise<{ bot: Bot; warnings: string[]; paused?: true }> {
   const template = await preparedBotTemplate(draft);
-  const { chiefOfStaff, managedSections, toolScope, modelSelection, ...profile } = template.profile;
+  const { chiefOfStaff, managedSections, toolScope, connectorTools, phoneApps, modelSelection, ...profile } = template.profile;
   if (!profile.name?.trim()) throw new Error(t("newBot.nameRequired"));
   const preset = draft.preset;
   const chosenAi = modelSelection?.instanceId && modelSelection.model ? { modelSelection, requireAvailableModel: true } : {};
+  const settings = {
+    ...(Object.hasOwn(template.profile, "toolScope") ? { toolScope } : {}),
+    ...(connectorTools ? { connectorTools } : {}),
+    ...(phoneApps ? { phoneApps } : {}),
+  };
   const response = await request<{ bot: Bot; paused?: true }>("/api/bots", {
     method: "POST", body: JSON.stringify({ name: profile.name, title: profile.title,
       description: profile.description, ...chosenAi, section: profile.section,
       useDefaults: false, ...(visibility !== undefined ? { visibility } : {}), ...(reportsTo ? { reportsTo } : {}),
-      ...(Object.hasOwn(template.profile, "toolScope") ? { settings: { toolScope } } : {}),
+      ...(Object.keys(settings).length ? { settings } : {}),
       ...(preset ? { preset: preset.id } : {}) }),
   });
   let bot = response.bot;

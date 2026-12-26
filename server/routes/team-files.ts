@@ -8,6 +8,7 @@
 //   POST /api/team-files/delete {path}            an admin anything; a member what they uploaded
 // Security: every path goes through teamFilePath (no `..`, no control characters) and the folder never follows a link;
 // a file is served as an attachment unless it is text or a common picture, and text is never served as HTML.
+import { closeSync, fstatSync } from "node:fs";
 import { pipeline } from "node:stream/promises";
 
 import type { RequestAuth } from "../request-auth.ts";
@@ -51,6 +52,7 @@ export function createTeamFilesRoutes(deps: TeamFilesRouteDeps): RouteHandler {
       ...(last.person ? { person: deps.personName(last.person) ?? "" } : {}),
       ...(last.bot ? { bot: deps.botName(last.bot) ?? "" } : {}),
       ...(last.from ? { from: last.from } : {}),
+      ...(last.path !== entry.path ? { inside: true as const } : {}),
     };
     return { ...rest, ...(named ? { last: named } : {}), canDelete: files.mayRemove(entry.path, actor), mine: owner === actor.person };
   };
@@ -76,6 +78,11 @@ export function createTeamFilesRoutes(deps: TeamFilesRouteDeps): RouteHandler {
         const file = teamFilePath(url.searchParams.get("path") ?? "");
         if (!file) return json(res, 400, { error: "That isn't a file in team files.", code: "bad_path" });
         const opened = files.open(file);
+        const version = url.searchParams.get("version");
+        if (version !== null && version !== [opened.size, Math.round(fstatSync(opened.fd).mtimeMs)].join("-")) {
+          closeSync(opened.fd);
+          return json(res, 409, { error: "This file changed since it was submitted.", code: "file_changed" });
+        }
         const served = teamFileType(opened.name);
         const download = url.searchParams.get("download") === "1" || !served.preview;
         res.writeHead(200, {

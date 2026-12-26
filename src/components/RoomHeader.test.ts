@@ -179,3 +179,13 @@ describe("the Simple header's buttons", () => {
     for (const button of buttons) expect(button).toContain('style="-webkit-app-region:no-drag"');
   });
 });
+
+it.each([false, true])("shows the browser picker only for active Team Cloud rooms (advanced %s)", advanced => {
+  fixture.advanced = advanced;
+  const active = room({ busyBotId: bots[0]!.id });
+  const button = 'aria-label="Browser"';
+  expect(header(view(active))).not.toContain(button);
+  fixture.state = { bots, config: { team: { id: "team", name: "Team" }, rooms: { turnTimeoutMinutes: 5 } } as unknown as AppState["config"] };
+  expect(header(view(active))).toContain(button);
+  expect(header(view(room()))).not.toContain(button);
+});

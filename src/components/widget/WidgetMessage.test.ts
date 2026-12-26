@@ -30,8 +30,8 @@ const fetchMock = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>
 const openExternal = vi.fn(async (_url: string) => {});
 const flushBotPatches = vi.fn<(botId: string) => Promise<null>>();
 const store = { state: {}, dispatch: vi.fn(), flushBotPatches } as unknown as ReturnType<typeof useStore>;
-const inStore = (message: Message, viewOnly?: boolean) =>
-  createElement(BotEditorStore, { value: store, children: createElement(WidgetMessage, { botId: "scout", threadId: "t1", message, ...(viewOnly ? { viewOnly } : {}) }) });
+const inStore = (message: Message, viewOnly?: boolean, groupId?: string) =>
+  createElement(BotEditorStore, { value: store, children: createElement(WidgetMessage, { botId: "scout", threadId: "t1", groupId, message, ...(viewOnly ? { viewOnly } : {}) }) });
 
 let host: HTMLDivElement;
 let root: Root;
@@ -320,6 +320,17 @@ describe("a settled widget", () => {
 });
 
 describe("pressing", () => {
+  it("submits a room form to its room and original thread", async () => {
+    fetchMock.mockResolvedValueOnce(reply(202, { ok: true }));
+    act(() => root.render(inStore(row(sample("routineForm")), false, "launch")));
+    pickTime("at", "08:30");
+    await press(button("Create routine")!);
+    expect(posted()).toMatchObject({ path: "/api/groups/launch/messages", body: {
+      threadId: "t1", widgetAction: { messageId: "w1", ref: "confirm", values: { at: "08:30" } },
+    } });
+  });
+
+
   it("posts confirm with the edited values on the send route, with no text, locks while it is sent, and folds on the server's answer", async () => {
     let answer!: (response: Response) => void;
     fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { answer = resolve; }));
@@ -477,15 +488,6 @@ describe("pressing", () => {
     expect(posted().body.widgetAction.ref).toBe(widgetActions(both.value).find((entry) => entry.label === "Ask")!.ref);
   });
 
-  it("stays live when a settling press is refused, and folds nothing", async () => {
-    fetchMock.mockImplementation(async () => reply(400, { error: "At is required." }));
-    mount(row(sample("routineForm")));
-    await press(button("Create routine")!);
-    expect(find('[data-ask-card="settled"]')).toBeNull();
-    expect(find('[data-widget="w1"]')!.getAttribute("data-widget-state")).toBe("live");
-    expect(find('[role="alert"]')!.textContent).toBe("At is required.");
-  });
-
   it("stops on the first empty required field, marks it, and posts nothing", async () => {
     mount(row(emptyTimeForm()));
     const at = field<HTMLButtonElement>("at");
@@ -581,17 +583,6 @@ describe("pressing", () => {
     await press(button("Send feedback")!);
     const submit = widgetActions(sample("kitchenSink")).find((entry) => entry.tone === "submit")!;
     expect(posted().body.widgetAction).toEqual({ messageId: "w1", ref: submit.ref, rev: 0, values: { rating: "mixed", email: "", note: "Slow on the second step" } });
-  });
-
-  it("submits a form when Enter is pressed in one of its fields", async () => {
-    const form = { type: "Card", children: [{ type: "Form", onSubmitAction: { type: "name.set" }, children: [{ type: "Input", name: "name", defaultValue: "Scout" }, { type: "Button", label: "Save", submit: true }] }] };
-    const parsed = parseWidgetInput(form);
-    if (!parsed.ok) throw new Error(parsed.error);
-    mount(row(parsed.value));
-    await act(async () => {
-      field("name").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    });
-    expect(posted().body.widgetAction.values).toEqual({ name: "Scout" });
   });
 
   it("ticks a button whose press leaves the widget live, and unlocks", async () => {

@@ -1,16 +1,24 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { rememberCommandRefusal } from "../command-allowlist.ts";
-import { streamCursorSeq, streamHeartbeatMs } from "./event-stream-cursor.ts";
+import { subscribeHeartbeat } from "../sse-fanout.ts";
+import { parseStreamCursor, streamCursorText, streamHeartbeatMs } from "./event-stream-cursor.ts";
 
 describe("the event stream's cursor", () => {
   it("reads the sequence number of this run's cursor, from a header or a list of them", () => {
-    expect(streamCursorSeq("abc12345", "abc12345:42")).toBe(42);
-    expect(streamCursorSeq("abc12345", ["abc12345:0", "abc12345:9"])).toBe(0);
+    expect(parseStreamCursor("abc12345", "abc12345:42")).toEqual({ seq: 42 });
+    expect(parseStreamCursor("abc12345", ["abc12345:0", "abc12345:9"])).toEqual({ seq: 0 });
+  });
+
+  it("reads back what it writes, a place inside a merged replay too", () => {
+    for (const cursor of [{ seq: 0 }, { seq: 42 }, { seq: 42, run: { end: 90, upTo: 88 } }]) {
+      expect(parseStreamCursor("abc12345", streamCursorText("abc12345", cursor))).toEqual(cursor);
+    }
   });
 
   it("is null for another run's cursor, a missing one and a malformed one", () => {
-    for (const raw of [undefined, "", "other000:42", "abc12345", "abc12345:-1", "abc12345:1.5", "abc12345:x", "abc12345:9007199254740993"]) {
-      expect(streamCursorSeq("abc12345", raw), String(raw)).toBeNull();
+    for (const raw of [undefined, "", "other000:42", "abc12345", "abc12345:", "abc12345:-1", "abc12345:1.5", "abc12345:x", "abc12345:1e3", "abc12345:0x10", "abc12345:+5", "abc12345: 5", "abc12345:1:9e1:5", "abc12345:9007199254740993",
+      "abc12345:1:9", "abc12345:1:9:", "abc12345:1:9:x", "abc12345:1:9:5:6", "abc12345:9:20:9", "abc12345:9:20:20", "abc12345:9:8:10"]) {
+      expect(parseStreamCursor("abc12345", raw), String(raw)).toBeNull();
     }
   });
 });
@@ -19,6 +27,23 @@ describe("the event stream's heartbeat", () => {
   it("is the configured positive number of milliseconds, else fifteen seconds", () => {
     expect(streamHeartbeatMs("250")).toBe(250);
     for (const raw of [undefined, "", "0", "-5", "soon", "Infinity"]) expect(streamHeartbeatMs(raw), String(raw)).toBe(15_000);
+  });
+
+  it.each(["0.5", "2147483648", "31536000000", "1e100"])("uses the default for an interval Node cannot schedule: %s", (raw) => {
+    const interval = vi.spyOn(globalThis, "setInterval");
+    const stop = subscribeHeartbeat(streamHeartbeatMs(raw), () => {});
+    try {
+      expect(interval).toHaveBeenCalledWith(expect.any(Function), 15_000);
+    } finally {
+      stop();
+      interval.mockRestore();
+    }
+  });
+
+  it("retains representable timer boundaries and rounds fractional milliseconds down", () => {
+    expect(streamHeartbeatMs("1")).toBe(1);
+    expect(streamHeartbeatMs("2147483647")).toBe(2_147_483_647);
+    expect(streamHeartbeatMs("250.9")).toBe(250);
   });
 });
 

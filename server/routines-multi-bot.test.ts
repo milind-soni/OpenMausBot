@@ -128,7 +128,7 @@ describe("routine bots", () => {
     const several = h.manager.create(base);
     expect(() => h.manager.update(several.id, { script })).toThrow(/for one bot/);
     expect(h.manager.routineById(several.id)?.script).toBeUndefined();
-    const scripted = h.manager.create({ ...base, botIds: undefined, script });
+    const scripted = h.manager.create({ ...base, botIds: undefined, sameConversation: false, script });
     expect(() => h.manager.update(scripted.id, { botIds: ["bot-a", "bot-b"] })).toThrow(/for one bot/);
     expect(h.manager.routineById(scripted.id)?.botIds).toBeUndefined();
   });

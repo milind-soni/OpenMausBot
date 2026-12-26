@@ -18,12 +18,12 @@ type FinishedTask = Pick<TaskRecord, "openedBy" | "closedBy" | "pinned" | "proje
  * The standing work thread does for its opener's result. A one-shot thread does for any hand-off that ran there, also
  * one a room selection resumed that another bot opened, unless it was kept: pinned, filed in a folder, or written in by
  * a person. A thread start_thread opened, one a post_to_thread reached, the pair conversation, a burst's part, a room
- * lane and a thread a bot opened on itself never do. */
+ * lane and a thread a bot opened on itself never do, except a helper (`openedBy.helper`). */
 export function closesOnResult(task: FinishedTask | undefined, openerBotId: string, ownerBotId: string): boolean {
   const openedBy = task?.openedBy;
   if (!task || !openedBy || task.closedBy) return false;
   if (openedBy.kind === "work") return openedBy.botId === openerBotId;
-  return openedBy.oneShot === true && openedBy.kind === undefined && ownerBotId !== openerBotId && !openedBy.burstId && !openedBy.roomLane
+  return openedBy.oneShot === true && openedBy.kind === undefined && (ownerBotId !== openerBotId || openedBy.helper === true) && !openedBy.burstId && !openedBy.roomLane
     && task.pinned !== true && task.projectId === undefined && task.askedAt === undefined;
 }
 
