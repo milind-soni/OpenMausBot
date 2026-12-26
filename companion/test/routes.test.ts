@@ -809,9 +809,8 @@ describe("what it may not", () => {
     expect(allowed("GET", "/api/bots/bot_123/computer")).toBe(false);
     expect(allowed("GET", "/api/bots/bot_123/computer/control")).toBe(false);
     expect(allowed("GET", "/api/bots/bot_123/computer/viewer-close")).toBe(false);
-    expect(allowed("POST", "/api/bots/bot_123/computer/provision")).toBe(false);
-    expect(allowed("POST", "/api/bots/bot_123/computer/sleep")).toBe(false);
     expect(allowed("POST", "/api/bots/bot_123/computer/exec")).toBe(false);
+    expect(allowed("GET", "/api/bots/bot_123/computer/provision")).toBe(false);
   });
 
   it("previews a Local VM without reaching its lifecycle", () => {
@@ -1279,6 +1278,34 @@ it("sets up the built-in app connections with a password, but never reuses a sav
     ["POST", "/api/x/status"],
     ["GET", "/api/telegram/../config"],
   ]) {
+    expect(allowed(method, path), `${method} ${path}`).toBe(false);
+  }
+});
+
+it("starts, sleeps, resets and recovers a bot's cloud or VPS computer, but never a Local VM's lifecycle", () => {
+  for (const action of ["provision", "sleep", "remove", "recovery"]) {
+    expect(ask("POST", `/api/bots/bot_123/computer/${action}`, false)?.status).toBe(401);
+    expect(allowed("POST", `/api/bots/bot_123/computer/${action}`)).toBe(true);
+    expect(allowed("GET", `/api/bots/bot_123/computer/${action}`)).toBe(false);
+  }
+  for (const [method, path] of [["POST", "/api/bots/bot_123/local-computer/remove"], ["POST", "/api/bots/bot_123/local-computer/start"], ["POST", "/api/local-computer/start"], ["POST", "/api/bots/bot_123/computer/remove/x"]]) {
+    expect(allowed(method, path), `${method} ${path}`).toBe(false);
+  }
+});
+
+it("opens or takes back a set-aside cloud computer and manages remote teammates", () => {
+  for (const [method, path] of [
+    ["POST", "/api/computers/boxes/box_1/open"],
+    ["POST", "/api/computers/boxes/box_1/take-back"],
+    ["GET", "/api/remote-teammates"],
+    ["POST", "/api/remote-teammates"],
+    ["POST", "/api/remote-teammates/0f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a/check"],
+    ["DELETE", "/api/remote-teammates/0f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a"],
+  ]) {
+    expect(ask(method, path, false)?.status, `${method} ${path}`).toBe(401);
+    expect(allowed(method, path), `${method} ${path}`).toBe(true);
+  }
+  for (const [method, path] of [["GET", "/api/computers/boxes/box_1/open"], ["DELETE", "/api/computers/boxes/box_1"], ["PUT", "/api/remote-teammates"], ["DELETE", "/api/remote-teammates/not-a-uuid"], ["GET", "/api/remote-teammates/0f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a"]]) {
     expect(allowed(method, path), `${method} ${path}`).toBe(false);
   }
 });

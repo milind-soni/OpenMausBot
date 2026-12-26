@@ -77,6 +77,8 @@ export const PHONE_CONFIG = Object.freeze({
   // mergeOpenCodeProviderKeys refuses a name it keeps for itself.
   opencodeGo: { set: "opencodeKeys", fields: { providerKeys: onePair } },
   computerName: { set: "computer", value: (value) => text(value) && value.trim().length <= 63 },
+  // The browser's proxy: an unauthenticated socks5://host:port or "" to clear it, so no secret travels; the phone asks first.
+  browserEngine: { set: "browser", fields: { egress: (value) => isRecord(value) && Object.keys(value).length === 1 && typeof value.proxy === "string" && (value.proxy === "" || /^socks5h?:\/\/[^\s/@]+:\d{1,5}$/.test(value.proxy)) } },
 });
 
 /** The API keys a paired phone may save, by config path. `credential`: the desktop's credential:set name for it.
@@ -131,7 +133,7 @@ export const PHONE_BOT_FIELDS = Object.freeze({
   cloudBackend: oneOf("box", "vps"),
   visibility: any, checkWork: any, memoryModel: any, cacheKeepWarm: any, maxThreads: any, mainThreadChoice: any,
   // A bot's access and permissions, as the owner sets them in its panel; the harness validates each value.
-  connectorTools: any, toolsOff: any, phoneApps: any, browserProfile: any, teamFilesEdit: any, vpsAlias: any, autoStartVps: any,
+  connectorTools: any, toolsOff: any, phoneApps: any, teamFilesEdit: any, vpsAlias: any, autoStartVps: any,
   outbound: any, imageModelSelection: any,
   // A bot's memory upkeep and whether it learns facts into About me.
   memoryUpkeep: bool, memoryLearnAboutMe: bool,
@@ -139,6 +141,8 @@ export const PHONE_BOT_FIELDS = Object.freeze({
   // Chief of Staff and the other departments it is in charge of (the Team map's lines): the bot route checks the names and
   // asks for acknowledgePeerScope before a Chief takes on a new department.
   chiefOfStaff: bool, managedSections: any, acknowledgePeerScope: any,
+  // One of the browser profiles already set up on the computer, or null for the default.
+  browserProfile: (value) => value === null || typeof value === "string",
 });
 
 const KEYS_BY_SECTION = {};
