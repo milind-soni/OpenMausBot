@@ -128,6 +128,35 @@ key named **MCP Client** under **Settings → API Keys**, where revoking it ends
 the connection. The key lasts one year, then the card asks you to sign in
 again. See [BubblaV's OpenMausBot guide](https://docs.bubblav.com/user-guide/integrations/openmausbot).
 
+### Notion MCP, Lovable and Zernio
+
+The **Notion MCP**, **Lovable** and **Zernio** cards connect directly to each
+service's official hosted MCP endpoint with browser sign-in, without Composio
+or an API key. **Notion MCP** is labelled separately from the Composio **Notion**
+tile so the two are easy to tell apart. After sign-in and tool discovery they
+enable the connection, and **Disconnect**, **Bot access**, search and the
+**Connected** filter work as they do for Whop. Existing custom entries at those
+exact endpoints are recognized rather than replaced. For a recognized entry
+configured with a saved `Authorization` header, **Disconnect** disables that
+entry and clears any OAuth session without deleting that header — remove the
+header in **Plugins → MCP servers** and revoke it at the provider to end its
+validity. Zernio also appears under **Social**, beside Postiz.
+
+| Card | Official endpoint | What bots can reach |
+| --- | --- | --- |
+| **Notion MCP** | `https://mcp.notion.com/mcp` | Pages, databases and comments in the Notion content you authorize |
+| **Lovable** | `https://mcp.lovable.dev` | Lovable projects: build, change, preview drafts and publish apps |
+| **Zernio** | `https://mcp.zernio.com/v2/mcp` | Social posts, DMs, comments, ads and analytics on the accounts you authorize |
+
+A connected bot acts with your own access. Notion keeps its own permissions;
+Lovable acts across all your projects and can spend credits or publish apps,
+and its Business and Enterprise plans must allow third-party MCP clients;
+Zernio can publish posts, reply to messages, manage ads and read analytics.
+Choose which bots get each connection under **Bot access**. See the
+[Notion MCP guide](https://developers.notion.com/guides/mcp/overview), the
+[Lovable MCP guide](https://docs.lovable.dev/integrations/lovable-mcp-server),
+and the [Zernio MCP guide](https://docs.zernio.com/mcp) for their tool sets
+and account controls.
 ### Hindsight
 
 Hindsight is not an MCP server in MausBot. It uses Hindsight's HTTP API only, set

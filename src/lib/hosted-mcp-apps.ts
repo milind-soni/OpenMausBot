@@ -1,4 +1,4 @@
-import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
+import { Blocks, Clapperboard, CreditCard, Mail, NotebookText, PhoneCall, RadioTower, Share2, Smartphone, WandSparkles, type LucideIcon } from "lucide-react";
 
 import adplugLogo from "@/assets/adplug/logo.png";
 import bubblavLogo from "@/assets/bubblav/logo.png";
@@ -248,6 +248,34 @@ export const HOSTED_MCP_APPS = [
     notice: "adplugHubspot.notice",
     keywords: "hubspot crm contacts companies deals pipelines lifecycle stages lists segments workflows marketing emails reports leads sales revenue portals agency clients",
   },
+  {
+    id: "notion-mcp",
+    label: "Notion MCP",
+    url: "https://mcp.notion.com/mcp",
+    icon: { glyph: NotebookText },
+    description: "notion.description",
+    notice: "notion.notice",
+    keywords: "notion mcp pages databases docs documents wiki notes comments knowledge base productivity direct",
+  },
+  {
+    id: "lovable",
+    label: "Lovable",
+    url: "https://mcp.lovable.dev",
+    icon: { glyph: WandSparkles },
+    description: "lovable.description",
+    notice: "lovable.notice",
+    keywords: "lovable ai app builder apps websites full-stack fullstack code build publish deploy projects prototypes mcp",
+  },
+  {
+    id: "zernio",
+    label: "Zernio",
+    url: "https://mcp.zernio.com/v2/mcp",
+    icon: { glyph: Share2 },
+    category: "Social",
+    description: "zernio.description",
+    notice: "zernio.notice",
+    keywords: "zernio social media posts scheduling publish dm dms inbox comments ads campaigns analytics whatsapp instagram linkedin x twitter facebook tiktok threads bluesky youtube pinterest mcp",
+  },
 ] as const satisfies readonly HostedMcpApp[];
 
 /** A row of the table, with its own literal id. */
@@ -286,10 +314,14 @@ export const HOSTED_KEY_HEADER = "Authorization";
 
 type HostedEntry = ServerAddress & { name?: string; enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: readonly string[] };
 
+function holdsHostedHeader(server: HostedEntry): boolean {
+  return server.headerKeys?.some(name => name.toLowerCase() === HOSTED_KEY_HEADER.toLowerCase()) === true;
+}
+
 function activeEntry(app: HostedApp, server: HostedEntry): boolean {
-  return server.enabled && ("key" in app
-    ? server.headerKeys?.some(name => name.toLowerCase() === HOSTED_KEY_HEADER.toLowerCase()) === true
-    : server.auth === "signed-in");
+  if (!server.enabled) return false;
+  if ("key" in app) return holdsHostedHeader(server);
+  return server.auth === "signed-in" || (server.auth !== "needs-sign-in" && holdsHostedHeader(server));
 }
 
 export function hostedEntry<T extends HostedEntry>(app: HostedApp, servers: readonly T[], signingIn?: string | null): T | undefined {
@@ -299,7 +331,8 @@ export function hostedEntry<T extends HostedEntry>(app: HostedApp, servers: read
 }
 
 /** The one rule for "connected", shared by the cards, the Connected filter and the count: the server is on and signed
- * in, or for a key app, on and holding its key. */
+ * in, or on and holding a saved Authorization header while no sign-in is pending; for a key app, on and holding its
+ * key. */
 export function hostedConnections(
   servers: readonly HostedEntry[],
 ): HostedConnections {

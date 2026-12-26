@@ -708,6 +708,16 @@ describe("Apps pop-up", () => {
     expect(html).not.toContain("data-hosted-app=");
   });
 
+  it("shares Postiz's Social category with Zernio without duplicating the filter when the catalog is empty", () => {
+    fixture.overrides.set(CARDS, []);
+    const { nodes: tree } = render();
+    const categories = tree.filter((node) => node.props["data-apps-category"]).map((node) => node.props["data-apps-category"]);
+    expect(categories.filter((name) => String(name).toLowerCase() === "social")).toEqual(["Social"]);
+    tree.find((node) => node.props["data-apps-category"] === "Social")!.props.onClick!();
+    const { html } = render();
+    expect([...html.matchAll(/data-hosted-app="([^"]*)"/g)].map((match) => match[1])).toEqual(["zernio"]);
+  });
+
   it("drops an app from Suggested once it is connected, and leaves the section out when nothing is left", () => {
     fixture.overrides.set(SUGGESTIONS, { cards: [card("slack")], pick: "available" });
     expect(headings(render().html)).not.toContain("Suggested for you");

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { RESERVED_MCP_NAMES } from "../../shared/mcp-name";
 import { GOOGLE_SERVICES } from "../../shared/google-mcp";
+import en from "@/locales/en.json";
 import { HOSTED_MCP_APPS, hostedConnections, hostedEntry, hostedMcpApp, hostedServerName, ownMcpServer, type HostedApp } from "./hosted-mcp-apps";
 
 describe("hosted MCP apps", () => {
@@ -49,12 +50,16 @@ describe("hosted MCP apps", () => {
   type Extra = { enabled: boolean; auth?: "signed-in" | "needs-sign-in"; headerKeys?: string[] };
   const connectedWith = (app: HostedApp, extra: Extra) => hostedConnections([{ type: "http", url: app.url, ...extra }])[app.id];
 
-  it.each(HOSTED_MCP_APPS.filter((app) => !("key" in app)))("$label is connected only while its server is on and signed in", (app) => {
+  it.each(HOSTED_MCP_APPS.filter((app) => !("key" in app)))("$label is connected only while its server is on and signed in, or holds a saved header with no sign-in pending", (app) => {
     expect(connectedWith(app, { enabled: true, auth: "signed-in" })).toBe(true);
     expect(connectedWith(app, { enabled: true })).toBe(false);
     expect(connectedWith(app, { enabled: true, auth: "needs-sign-in" })).toBe(false);
     expect(connectedWith(app, { enabled: false, auth: "signed-in" })).toBe(false);
-    expect(connectedWith(app, { enabled: true, headerKeys: ["Authorization"] })).toBe(false);
+    expect(connectedWith(app, { enabled: true, headerKeys: ["Authorization"] })).toBe(true);
+    expect(connectedWith(app, { enabled: true, headerKeys: ["authorization"] })).toBe(true);
+    expect(connectedWith(app, { enabled: true, headerKeys: ["X-Api-Key"] })).toBe(false);
+    expect(connectedWith(app, { enabled: true, auth: "needs-sign-in", headerKeys: ["Authorization"] })).toBe(false);
+    expect(connectedWith(app, { enabled: false, headerKeys: ["Authorization"] })).toBe(false);
   });
 
   it.each(HOSTED_MCP_APPS.filter((app) => "key" in app))("$label is connected only while its server is on and holds its key", (app) => {
@@ -77,6 +82,22 @@ describe("hosted MCP apps", () => {
     expect("key" in app).toBe(false);
     expect(RESERVED_MCP_NAMES.has("composio")).toBe(true);
     expect(RESERVED_MCP_NAMES.has(app.id)).toBe(false);
+  });
+
+  it("offers direct browser sign-in cards for Notion MCP, Lovable and Zernio", () => {
+    const expected = [
+      { id: "notion-mcp", label: "Notion MCP", url: "https://mcp.notion.com/mcp" },
+      { id: "lovable", label: "Lovable", url: "https://mcp.lovable.dev" },
+      { id: "zernio", label: "Zernio", url: "https://mcp.zernio.com/v2/mcp", category: "Social" },
+    ] as const;
+    for (const wanted of expected) {
+      const app = HOSTED_MCP_APPS.find((candidate) => candidate.id === wanted.id)!;
+      expect(app).toMatchObject(wanted);
+      expect("key" in app).toBe(false);
+      expect(en[app.description]).toBeTruthy();
+      expect(en[app.notice]).toBeTruthy();
+    }
+    expect(hostedMcpApp({ type: "http", url: "https://mcp.zernio.com/mcp" })).toBeUndefined();
   });
 
   it("counts each app on its own server", () => {
