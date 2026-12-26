@@ -1,3 +1,4 @@
 { "vendorRun": "51951632407", "runs": [
-  { "engine": "candidate", "suites": ["slow", "suspended", "signins", "sameturn", "restarts"] }
+  { "engine": "candidate", "suites": ["update", "goingback", "eight"] },
+  { "engine": "0.36.0-omb.1", "suites": ["eight"] }
 ] }
