@@ -7,7 +7,7 @@ import { Monitor, Square, Webhook } from "lucide-react";
 import { WorkingDots } from "@/components/WorkingIndicator";
 import { ChatBusyContext, CopyButton, MESSAGE_ROW, MessageActions, messageActionClass, ReplyAction } from "@/components/MessageActions";
 import { ReactAction, ReactionChips } from "@/components/Reactions";
-import { shareWorkItems, replyAndCopy, useBotMessageMenu, userMessageMenu } from "@/components/message-menu";
+import { QuickActionsInMenuContext, shareWorkItems, replyAndCopy, useBotMessageMenu, userMessageMenu } from "@/components/message-menu";
 import { forkMessageItem, ForkLinks, useForkedMessages } from "@/components/ForkMessage";
 import { VersionSwitch } from "@/components/VersionSwitch";
 import { savesToTeamMemory, TEAM_MEMORY_ITEM, TeamMemorySavesContext } from "@/components/conversation-share/conversation-share";
@@ -228,6 +228,7 @@ const Bubble = memo(function Bubble({
   const attachments = user && !webhookView ? splitTranscriptAttachments(cited?.display ?? shownText) : null;
   const visibleText = webhookView?.task ?? attachments?.display ?? shownText;
   const hasAttachments = Boolean(cited?.citations.length || (attachments && (attachments.images.length || attachments.files.length)));
+  const quickInMenu = use(QuickActionsInMenuContext) || simple;
   const shareWork = shareWorkItems(Boolean(team), message.kind === "text" ? (user ? visibleText : text) : ""), quick = (words: string) => replyAndCopy(() => onReply?.(message), words).filter((item) => onReply || item.key !== "reply");
   const attachmentsOnly = !webhookView && !replyTarget && !visibleText.trim() &&
     (user ? hasAttachments : generatedPaths.length + linkedFiles.length > 0);
@@ -256,10 +257,10 @@ const Bubble = memo(function Bubble({
   const togglePin = () =>
     dispatch({ type: "updateTask", botId, threadId, patch: { pinnedMessageId: pinned ? "" : message.id } });
   const botActions = !user && (
-    <MessageActions side="bot" time={shell ? formatTime(message.at) : undefined} forceOpen={viewRaw || speaking} menu={simple ? [...quick(text), ...botMenu, ...shareWork, ...forkAction] : [...botMenu, ...shareWork, ...forkAction]} contextItems={simple ? undefined : quick(text)}>
-      {!simple && onReply && <ReplyAction onReply={() => onReply(message)} />}
+    <MessageActions side="bot" time={shell ? formatTime(message.at) : undefined} forceOpen={viewRaw || speaking} menu={[...(quickInMenu ? quick(text) : []), ...botMenu, ...shareWork, ...forkAction]} contextItems={quickInMenu ? undefined : quick(text)}>
+      {!quickInMenu && onReply && <ReplyAction onReply={() => onReply(message)} />}
       {canReact && !peer && <ReactAction threadId={threadId} message={message} />}
-      {!simple && text && <CopyButton text={text} className={messageActionClass} />}
+      {!quickInMenu && text && <CopyButton text={text} className={messageActionClass} />}
       {text && viewRaw && <RawToggleAction active onToggle={() => setViewRaw(false)} className={messageActionClass} />}
       {text && (speaking || (message.kind === "text" && !peer && speakReady(tts, voiceId, localVoice))) && <SpeakButton text={text} botId={botId} messageId={message.id} voiceId={voiceId} playbackRate={playbackRate} tts={tts} localVoice={localVoice} className={cn(messageActionClass, speaking && "text-accent")} />}
     </MessageActions>
@@ -273,9 +274,9 @@ const Bubble = memo(function Bubble({
       <div className={cn("relative flex w-full items-center gap-1.5 has-[[data-force-open]]:max-md:pb-9 has-[[data-force-open]]:touch:pb-9", mine ? "justify-end" : "justify-start")}>
         {user && (
           <MessageActions
-            side={mine ? "user" : "bot"} className={mine ? undefined : "order-1"} time={shell ? formatTime(message.at) : undefined} contextItems={simple ? undefined : quick(visibleText)}
+            side={mine ? "user" : "bot"} className={mine ? undefined : "order-1"} time={shell ? formatTime(message.at) : undefined} contextItems={quickInMenu ? undefined : quick(visibleText)}
             menu={[
-              ...(simple ? quick(visibleText) : []),
+              ...(quickInMenu ? quick(visibleText) : []),
               ...userMessageMenu({
                 messageId: message.id, save: botMenu.filter((item) => item.key === TEAM_MEMORY_ITEM),
                 onEdit: onStartEdit && !speaker && message.kind === "text" && !webhookView && !hasAttachments && !message.id.startsWith("optimistic-")
@@ -285,8 +286,8 @@ const Bubble = memo(function Bubble({
               ...shareWork, ...forkAction,
             ]}
           >
-            {!simple && onReply && <ReplyAction onReply={() => onReply(message)} />}
-            {!simple && Boolean(visibleText.trim()) && <CopyButton text={visibleText} className={messageActionClass} />}
+            {!quickInMenu && onReply && <ReplyAction onReply={() => onReply(message)} />}
+            {!quickInMenu && Boolean(visibleText.trim()) && <CopyButton text={visibleText} className={messageActionClass} />}
           </MessageActions>
         )}
         <div
