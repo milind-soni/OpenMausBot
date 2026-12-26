@@ -35,6 +35,10 @@ const FINISHED: Record<Status, boolean> = {
 };
 const states = (finished: boolean) => "('" + Object.entries(FINISHED).filter(([, over]) => over === finished).map(([state]) => state).join("','") + "')";
 const OVER = states(true), OPEN = states(false);
+/** An installation's runs that may be cleared: finished, and none that an unfinished one goes on from. When that one never starts,
+ * its sender names the same `parentId` or `sourceRunId` again. */
+const CLEARABLE = "FROM runs INDEXED BY recent WHERE id NOT IN (SELECT coalesce(parent,json_extract(data,'$.run.delegation.sourceRunId'),'')" +
+  " FROM runs INDEXED BY active WHERE installation=? AND state IN " + OPEN + ") AND state IN " + OVER + " AND installation=?";
 
 export function openJournal(home: string, notify: (installation: string, run: Run) => void) {
   const directory = join(home, "platform-v1");
@@ -77,10 +81,9 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
 
   const stored = (installation: string) => Number(db.prepare("SELECT count(*) n FROM runs WHERE installation=?").get(installation)?.n);
 
-  /** Clears finished runs that last changed by `until`, the oldest first. */
+  /** Clears runs that last changed by `until`, the oldest first. */
   function clear(installation: string, until: number, most: number) {
-    db.prepare("DELETE FROM runs WHERE rowid IN (SELECT rowid FROM runs INDEXED BY recent WHERE installation=? AND updated<=? AND state IN " +
-      OVER + " ORDER BY updated,rowid LIMIT ?)").run(installation, until, most);
+    db.prepare("DELETE FROM runs WHERE rowid IN (SELECT rowid " + CLEARABLE + " AND updated<=? ORDER BY updated,rowid LIMIT ?)").run(installation, installation, until, most);
   }
 
   const decode = (row: { data: unknown }) => JSON.parse(String(row.data)) as Entry;
@@ -196,20 +199,20 @@ export function openJournal(home: string, notify: (installation: string, run: Ru
       const open = db.prepare("SELECT count(*) n FROM runs INDEXED BY active WHERE installation=? AND state IN " + OPEN).get(installation);
       if (Number(open?.n) >= RUNS_OPEN) return 60;
       if (stored(installation) < RUNS_KEPT) return undefined;
-      const oldest = db.prepare("SELECT updated FROM runs INDEXED BY recent WHERE installation=? AND state IN " + OVER + " ORDER BY updated LIMIT 1").get(installation);
+      const oldest = db.prepare("SELECT updated " + CLEARABLE + " ORDER BY updated LIMIT 1").get(installation, installation);
       const early = Number(oldest?.updated ?? now) + KEPT_AT_LEAST_MS - now;
       return early > 0 ? Math.ceil(early / 1000) : undefined;
     },
-    /** Stores a new run. Runs past their time make way for it and, past the number kept, the oldest. */
+    /** Stores a new run. Then runs past their time make way for it and, past the number kept, the oldest: not the one it goes on from. */
     create(installation: string, request: string, digest: string, entry: Entry) {
       const { run } = entry;
       commit(() => {
-        clear(installation, run.createdAt - KEPT_AT_MOST_MS, CLEARED_AT_ONCE);
-        const over = stored(installation) + 1 - RUNS_KEPT;
-        if (over > 0) clear(installation, run.createdAt - KEPT_AT_LEAST_MS, Math.min(over, CLEARED_AT_ONCE));
         db.prepare("INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?)").run(run.id, installation, run.subject, run.resource,
           request, digest, run.status, run.updatedAt, run.kind === "message" ? run.parentId ?? null : null, JSON.stringify(entry));
         record(installation, run);
+        clear(installation, run.createdAt - KEPT_AT_MOST_MS, CLEARED_AT_ONCE);
+        const over = stored(installation) - RUNS_KEPT;
+        if (over > 0) clear(installation, run.createdAt - KEPT_AT_LEAST_MS, Math.min(over, CLEARED_AT_ONCE));
       });
       notify(installation, run);
     },
