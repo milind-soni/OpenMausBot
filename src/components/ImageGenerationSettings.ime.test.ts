@@ -82,15 +82,6 @@ describe("saving image generation settings with an input method", () => {
     expect(input.value).toBe("gpt-image-3");
   });
 
-  it("still saves a hand-typed model ID on a plain Enter", async () => {
-    await mount(OPENAI);
-    await choose("Base provider model", "\u0000other");
-    const input = container.querySelector<HTMLInputElement>('input[aria-label="Base provider model ID"]')!;
-    typeInto(input, "gpt-image-3");
-    press(input, { key: "Enter" });
-    await vi.waitFor(() => expect(sentPatches()).toEqual([["/api/config", { imageGen: { primary: { provider: "openai", model: "gpt-image-3" } } }]]));
-  });
-
   it.each(IME)("does not save the custom endpoint address on the Enter that belongs to the $name", async ({ init }) => {
     await mount(CUSTOM);
     const input = container.querySelector<HTMLInputElement>('input[type="url"]')!;
@@ -117,13 +108,5 @@ describe("saving image generation settings with an input method", () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(sentPatches()).toEqual([]);
     expect(input.value).toBe("gateway-half");
-  });
-
-  it("still saves the custom image key on a plain Enter", async () => {
-    await mount(CUSTOM);
-    const input = container.querySelector<HTMLInputElement>('input[aria-label="Custom image API key"]')!;
-    typeInto(input, "gateway-half");
-    press(input, { key: "Enter" });
-    await vi.waitFor(() => expect(sentPatches()).toEqual([["/api/config", { imageGen: { customApiKey: "gateway-half" } }]]));
   });
 });

@@ -480,15 +480,23 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
     if (bot.browser === false || bot.browserProfile) entry.browser = { enabled: bot.browser !== false, ...(bot.browserProfile ? { profile: bot.browserProfile } : {}) };
     if (!everyTool(bot.toolScope)) entry.tools = bot.toolScope;
     const listing: Rec[] = (await client.json<Rec>(`/api/bots/${enc(bot.id)}/skills`)).skills ?? [];
-    if (listing.length) entry.skills = [];
+    const exportedSkills: Rec[] = [];
     for (const skill of listing) {
-      const text = clean(String((await client.json<Rec>(`/api/bots/${enc(bot.id)}/skills/${enc(skill.name)}`)).text ?? ""), `bot "${bot.name}" skill ${skill.name}`);
+      let text: string;
+      try {
+        text = clean(String((await client.json<Rec>(`/api/bots/${enc(bot.id)}/skills/${enc(skill.name)}`)).text ?? ""), `bot "${bot.name}" skill ${skill.name}`);
+      } catch (error) {
+        if ((error as { status?: unknown } | null)?.status !== 404) throw error;
+        skipped.push(`skill "${skill.name}" for "${bot.name}": the server can't read its text (changed after review, or gone)`);
+        continue;
+      }
       const relativePath = skillFilePath(skillDirs[index]!, skill.name);
       mkdirSync(dirname(join(dir, relativePath)), { recursive: true });
       writeFileSync(join(dir, relativePath), text);
-      entry.skills.push({ file: relativePath, ...(skill.enabled ? {} : { enabled: false }) });
+      exportedSkills.push({ file: relativePath, ...(skill.enabled ? {} : { enabled: false }) });
       skills += 1;
     }
+    if (exportedSkills.length) entry.skills = exportedSkills;
     botEntries.push(entry);
   }
   const byId = new Map((fleet.bots ?? []).map((bot: Rec) => [bot.id, bot.name]));
@@ -511,7 +519,7 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
     engines[name] = { key: { env: "SET_ME" }, ...(kind === "openai-compatible" && config.openaiCompat?.url ? { baseUrl: config.openaiCompat.url } : {}),
       ...(kind === "claude" && config.anthropic?.everyClaudeBot === false ? { everyClaudeBot: false } : {}) };
   }
-  const document = { version: 1, ...(Object.keys(engines).length ? { engines } : {}), ...(teamEntries.length ? { teams: teamEntries } : {}),
+  const document = { version: 1, ...(skipped.length ? { notExported: skipped } : {}), ...(Object.keys(engines).length ? { engines } : {}), ...(teamEntries.length ? { teams: teamEntries } : {}),
     bots: botEntries, ...(roomEntries.length ? { rooms: roomEntries } : {}), ...(routineEntries.length ? { routines: routineEntries } : {}) };
   if (!botEntries.length) throw new HeadlessError("no bots to export", EXIT.failed);
   const serialized = /\.json$/i.test(out)

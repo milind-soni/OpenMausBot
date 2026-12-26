@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { CLAUDE_IMAGE_LIMIT, FOLD_BACKUP_SUFFIX, transcriptPath } from "./claude-transcript-images.ts";
 import { describe, expect, it, vi } from "vitest";
 import { NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import { recordEvents } from "../testing/events.ts";
 import { BACKGROUND_CALL_TIMEOUT_MS } from "./claude-background.ts";
 import { ClaudeDriver } from "./claude.ts";
@@ -83,8 +84,11 @@ describe("ClaudeDriver turns (fake CLI)", () => {
         ...(images ? { images: Array.from({ length: images }, () => ({ path: imagePath, mime: "image/png", bytes: 4 })) } : {}) });
       await fx.recorder.until((e) => e.type === "turn.completed" && e.turnId === sent.turnId);
     };
-    const closes = () => readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8").split("\n").filter(Boolean)
-      .map((line) => { try { return JSON.parse(line).msg?.close; } catch { return undefined; } }).filter(Boolean);
+    const closes = async () => {
+      await flushNativeLog(threadId);
+      return readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8").split("\n").filter(Boolean)
+        .map((line) => { try { return JSON.parse(line).msg?.close; } catch { return undefined; } }).filter(Boolean);
+    };
     return { file, write, turn, closes };
   };
 
@@ -93,12 +97,12 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     t.write(19);
     // 19 held + none new: still the warm process
     await t.turn("two");
-    expect(t.closes()).toEqual([]);
+    expect(await t.closes()).toEqual([]);
     // 16 held + 5 new: over, so a fresh process resumes a transcript that leaves room for this turn's own
     t.write(16);
     const before = readFileSync(t.file, "utf8");
     await t.turn("three", 5);
-    expect(t.closes()).toEqual(["images over the request limit"]);
+    expect(await t.closes()).toEqual(["images over the request limit"]);
     const kept = readFileSync(t.file, "utf8");
     expect(kept.split('"type":"image"').length - 1).toBe(CLAUDE_IMAGE_LIMIT - 5);
     // the transcript as it was stays beside it
@@ -110,7 +114,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     t.write(25);
     const before = readFileSync(t.file);
     await t.turn("two", 5);
-    expect(t.closes()).toEqual([]);
+    expect(await t.closes()).toEqual([]);
     expect(readFileSync(t.file).equals(before)).toBe(true);
     expect(existsSync(`${t.file}${FOLD_BACKUP_SUFFIX}`)).toBe(false);
   }, 20_000);

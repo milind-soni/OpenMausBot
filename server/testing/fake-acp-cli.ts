@@ -71,6 +71,8 @@
 //   FAKE_ACP_MODELS  model ids: opencode-shaped configOptions and set_config_option (-32602 for others);
 //     a new session starts on AGY_ACP_DEFAULT_MODEL when set, taken unchecked as agy_acp_server 1.1.1 does
 //   FAKE_ACP_MODELS_FILE  the same list, read once at startup, as `opencode acp` never re-reads a login
+//   FAKE_ACP_LOADED_MODEL  the model a loaded session is on, also one its list lacks, as OpenCode 2.4.5 names the model
+//     a session ran on whatever it offers now
 //   FAKE_ACP_MODELS_REFRESH_FROM  `models --refresh` copies this file over FAKE_ACP_MODELS_FILE, as OpenCode 1.19.4
 //     refetches its models.dev cache only then; OPENCODE_CONFIG_CONTENT's provider models join any model list
 //   FAKE_ACP_MODELS_LIST=v2  OpenCode 2: `models` answers empty with exit 0, `models --verbose` and `models --refresh` exit 1;
@@ -145,7 +147,7 @@
 //     notification {sessionId, promptId: the prompt's _meta.promptId, stopReason: FAKE_ACP_COMPLETE_STOP (end_turn),
 //     agentResult: FAKE_ACP_COMPLETE_RESULT (null)}, then answers per FAKE_ACP_COMPLETE_REPLY: "after" (default) at once
 //     with that stopReason and usage, "never", "late" after FAKE_ACP_COMPLETE_REPLY_MS (3500) with "late words" and usage,
-//     "late-bare" the same reply with no words, or "rate-limit-error" (JSON-RPC -32003). FAKE_ACP_COMPLETE_NAMES (own) lists the prompts the notifications name:
+//     "late-bare" the same reply with no words as the next prompt arrives, or "rate-limit-error" (JSON-RPC -32003). FAKE_ACP_COMPLETE_NAMES (own) lists the prompts the notifications name:
 //     own, none (no promptId), task (a background task's task-completed-… id), other-session.
 //   FAKE_ACP_START_FAILURE  this line on stderr at startup, then exit 1 before reading anything, as grok 1.0.x does when it
 //     cannot start its threads
@@ -968,11 +970,13 @@ function advertiseHermesCommands(sessionId: string) {
 
 let gatedTurn: { run: string; steers: string[]; pending: unknown[]; lateSteers: unknown[] } | null = null;
 let gatedRuns = 0;
+let lateReply: (() => void) | undefined;
 /** A prompt that says "working. " and waits for FAKE_ACP_GATE_FILE. devin-steer: a prompt during it joins the run and is
  * answered with the first one, with the same usage and run id, as Devin does. opencode-steer: only `_session/steering` joins it. */
 function grokCompletePrompt(msg: any) {
   const sessionId = msg.params?.sessionId, own = msg.params?._meta?.promptId, stopReason = process.env.FAKE_ACP_COMPLETE_STOP ?? "end_turn";
   const say = (text: string) => out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
+  lateReply?.();
   say("answered");
   const named: Record<string, { sessionId: unknown; promptId?: unknown }> = {
     own: { sessionId, promptId: own }, none: { sessionId }, task: { sessionId, promptId: "task-completed-00000000-0000-4000-8000-000000000002" },
@@ -985,10 +989,11 @@ function grokCompletePrompt(msg: any) {
   switch (process.env.FAKE_ACP_COMPLETE_REPLY ?? "after") {
     case "after": result(msg.id, { stopReason, _meta: usage }); break;
     case "never": hangKeepAlive = setInterval(() => {}, 1_000); break;
-    case "late": case "late-bare": setTimeout(() => {
-      if (process.env.FAKE_ACP_COMPLETE_REPLY === "late") say(" late words");
+    case "late": setTimeout(() => {
+      say(" late words");
       result(msg.id, { stopReason, _meta: usage });
     }, Number(process.env.FAKE_ACP_COMPLETE_REPLY_MS ?? 3_500)); break;
+    case "late-bare": lateReply = () => result(msg.id, { stopReason, _meta: usage }); break;
     case "rate-limit-error": out({ jsonrpc: "2.0", id: msg.id, error: { code: -32003, message: "Rate limited", data: { message: process.env.FAKE_ACP_COMPLETE_RESULT ?? "Rate limited" } } }); break;
   }
 }
@@ -1325,6 +1330,7 @@ function handle(msg: any) {
         writeFileSync(`${process.env.FAKE_ACP_DUMP}.mcp.json`, JSON.stringify(msg.params?.mcpServers ?? []));
       }
       if (!cachedLiveLoad) { sessionMcp = acceptedMcp(msg.params?.mcpServers ?? []); holdSessionMcp(); }
+      if (process.env.FAKE_ACP_LOADED_MODEL) currentModel = process.env.FAKE_ACP_LOADED_MODEL;
       const opts = configOptions();
       const mdls = sessionModels();
       liveSession = typeof msg.params?.sessionId === "string" ? msg.params.sessionId : liveSession;

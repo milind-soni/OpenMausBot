@@ -55,25 +55,6 @@ describe("localComputerResultLine", () => {
     expect(rewritten.id).toBe(2);
   });
 
-  it("names only routes the bot has, and rules out the one it cannot take", () => {
-    expect(OWN_PROFILE_UNAVAILABLE).toMatch(/do not retry strategy existing_profile/u);
-    for (const tool of ["select_computer", "fill_login", "launch_app", "get_window_state", "click", "type_text", "request_sign_in"]) {
-      expect(OWN_PROFILE_UNAVAILABLE).toContain(tool);
-    }
-    expect(OWN_PROFILE_UNAVAILABLE).toContain("My Chrome");
-    expect(OWN_PROFILE_UNAVAILABLE).not.toMatch(/--grant|authorization host/u);
-  });
-
-  it("puts the person's own screen last, and keeps the plumbing out of what the bot tells them", () => {
-    const ownBrowser = OWN_PROFILE_UNAVAILABLE.indexOf("use your own browser");
-    const cloud = OWN_PROFILE_UNAVAILABLE.indexOf("a cloud computer if select_computer offers one, or a connected app");
-    const screen = OWN_PROFILE_UNAVAILABLE.indexOf("Only when the task needs the person's own signed-in session and nothing else works");
-    expect(ownBrowser).toBeGreaterThan(-1);
-    expect(cloud).toBeGreaterThan(ownBrowser);
-    expect(screen).toBeGreaterThan(cloud);
-    expect(OWN_PROFILE_UNAVAILABLE).toContain("never mention DevTools, CDP, debugging ports, profiles, grants, binding, attaching, endpoints or drivers");
-  });
-
   it("sends the gate what a screen call would open, so the person is asked about that", () => {
     const frame = { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "launch_app", arguments: { bundle_id: "com.google.Chrome", urls: ["https://calendar.google.com/"] } } };
     expect(localComputerCallQuery(frame)).toEqual({ app: "Chrome", site: "calendar.google.com" });

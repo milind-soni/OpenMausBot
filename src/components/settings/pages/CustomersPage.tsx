@@ -1,20 +1,22 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import type { Customer, CustomerChanged, CustomersView } from "../../../../shared/customers";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { Customer, CustomerChanged } from "../../../../shared/customers";
 import { useSettledView } from "@/hooks/use-settled-view";
 import { DOCS_URL, SDK_PLAN_URL } from "@/lib/app-links";
-import { activityLine, customerAccess, customerName, dotted, twinOf, withPlainNames, type ShownCustomers } from "@/lib/customers";
+import { activityLine, customerAccess, customerName, dotted, twinOf, type ShownCustomers } from "@/lib/customers";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { localizedRelativeTime } from "@/lib/relative-time";
-import { api } from "@/state/api";
 import { AddCustomerDialog } from "../../customers/AddCustomerDialog";
 import { AccessWord, CustomerBotIcon, CustomerDetail } from "../../customers/CustomerDetail";
 import { showNewKeys } from "../../customers/KeysDialog";
+import { focusNext, useCustomers } from "../../customers/use-customers";
 import { CommandLine, LearnMore, SettingRow, SettingsEmptyRow, SettingsGroup, SettingsLinkRow, SettingsRows } from "../../SettingsPrimitives";
+import { UndoToast, useUndoToast } from "../../UndoToast";
 import { SettingsSkeletonCard, SettingsUnreachable } from "../SettingsStates";
 import { useSettingsShell } from "../settings-shell";
 
 const GUIDE_URL = `${DOCS_URL}/platform-operators.md#from-the-app`;
+const COMMAND_URL = `${DOCS_URL}/platform-operators.md#on-the-server-itself`;
 const SANDBOX_URL = `${DOCS_URL}/platform-operators.md#keep-bots-away-from-your-customers-keys`;
 const NOTE = "rounded-xl border border-hairline/40 bg-card px-4 py-3 text-[13px] leading-[18px] text-ink";
 
@@ -24,7 +26,8 @@ function LookOnly({ view }: { view: ShownCustomers }) {
   return (
     <div data-customers-locked={locked} role="note" className={cn(NOTE, "flex flex-col gap-2")}>
       {locked === "admin_origin_required" && adminOrigin ? <p>{t("customers.locked.origin")} <LearnMore href={adminOrigin} label={adminOrigin} /></p>
-        : locked === "confirm_on_server" && command ? <p>{t("customers.locked.run")}</p>
+        // The desktop app takes the link itself; opened in a browser, it would sign that browser in instead.
+        : locked === "confirm_on_server" && command ? <p>{window.ogb?.workspaces?.add ? t("customers.locked.runApp", { action: t("connect.otherTitle") }) : t("customers.locked.run")}</p>
           : <p>{t(locked === "own_page_required" ? "customers.locked.ownPage" : locked === "https_required" ? "customers.locked.https" : "customers.locked.confirm")} <LearnMore href={GUIDE_URL} /></p>}
       {command && <>{locked === "admin_origin_required" && <p>{t("customers.locked.originRun")}</p>}<CommandLine command={command} copyLabel={t("customers.locked.copy")} /></>}
     </div>
@@ -57,27 +60,40 @@ function Places({ view }: { view: ShownCustomers }) {
 
 export function CustomersPage() {
   const { place, go, setSub, setHeaderAction } = useSettingsShell();
-  const [view, setView] = useState<CustomersView | "failed" | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const { view, load, show } = useCustomers(open);
   const [adding, setAdding] = useState(false);
   const [restored, setRestored] = useState(0);
-
-  const load = useCallback(() => void api<CustomersView>("/api/customers").then((next) => setView(withPlainNames(next))).catch(() => setView((now) => now && now !== "failed" ? now : "failed")), []);
-  useEffect(load, [load]);
 
   const shown = view && view !== "failed" && view.shown ? view : null;
   const current = shown?.customers.find((customer): customer is Customer & { id: string } => customer.id !== null && customer.id === open) ?? null;
   const back = useCallback(() => { setOpen(null); load(); }, [load]);
   const currentId = current?.id ?? null;
+  // One that is gone stays closed, also when a later list has its ID again.
+  useEffect(() => { if (shown && !currentId) setOpen(null); }, [shown, currentId]);
   useEffect(() => {
     if (!currentId) return;
     document.querySelector("[data-settings-scroll]")?.scrollTo?.({ top: 0 });
     setSub?.({ title: currentId, back: t("customers.title"), onBack: back });
     return () => setSub?.(null);
   }, [setSub, currentId, back]);
+  // Back in the list, the keyboard goes on at the row it came from.
+  const left = useRef<string | null>(null);
+  useEffect(() => {
+    const from = left.current, at = document.activeElement;
+    left.current = currentId;
+    if (!currentId && from && (!at || at === document.body || at.matches("[data-settings-sub-back]"))) focusNext(from);
+  }, [currentId]);
 
-  // Coming back with the Back button closes the open step.
-  const settled = useSettledView(shown !== null, () => { setAdding(false); setRestored((times) => times + 1); });
+  // Coming back with the Back button closes the open step. The second begins when there is something to press.
+  const settledView = useSettledView(shown !== null && !shown.locked, () => { setAdding(false); setRestored((times) => times + 1); });
+  const [toast, showToast] = useUndoToast();
+  /** A press this page doesn't take yet is never made up for later: the person is asked to press again. */
+  const settled = useCallback(() => {
+    const takes = settledView();
+    showToast(takes ? null : { text: t("customers.pressAgain") });
+    return takes;
+  }, [settledView, showToast]);
 
   const canAdd = shown !== null && !shown.locked && shown.used < shown.limit;
   const add = useMemo(() => <button type="button" data-add-customer-open="" className="ui-button ui-button-primary ui-button-sm shrink-0" onClick={() => { if (settled()) setAdding(true); }}>{t("customers.add")}</button>, [settled]);
@@ -89,7 +105,7 @@ export function CustomersPage() {
   }, [setHeaderAction, canAdd, listed, add]);
 
   const changed = (customer: string, next: CustomerChanged) => {
-    setView(withPlainNames(next.view));
+    show(next.view);
     showNewKeys(customer, next);
   };
 
@@ -102,10 +118,13 @@ export function CustomersPage() {
       : <SettingsGroup label={shown?.licensed ? t("customers.count", { used: shown.used, limit: shown.limit }) : undefined} block="customers" footnote={shown ? <Places view={shown} /> : undefined}>
         <SettingsRows icons={listed}>
           {listed ? shown!.customers.map((customer) => <CustomerRow key={customer.id ?? (customer.nameLost ? "lost" : "unlinked")} customer={customer} twin={customer.id === null ? null : twinOf(customer.id, shown!.customers)} onOpen={setOpen} />)
-            : <SettingsEmptyRow><span className="flex flex-1 flex-wrap items-center justify-between gap-3"><span className="min-w-[min(100%,14rem)] flex-1">{t("customers.empty")}</span>{canAdd && add}</span></SettingsEmptyRow>}
+            : shown ? <SettingsEmptyRow><span className="flex flex-1 flex-wrap items-center justify-between gap-3"><span className="min-w-[min(100%,14rem)] flex-1">{t("customers.empty")}</span>{canAdd && add}</span></SettingsEmptyRow>
+              // Without a licence the server takes no customer from here once its only one is gone.
+              : <SettingsEmptyRow><span data-customers-none="">{t("customers.none")} <LearnMore href={COMMAND_URL} /></span></SettingsEmptyRow>}
         </SettingsRows>
       </SettingsGroup>}
     {adding && shown && <AddCustomerDialog view={shown} settled={settled} load={load} onClose={() => setAdding(false)} onSetUpAi={() => { setAdding(false); go("ai"); }}
       onAdded={(added, customer) => { setAdding(false); setOpen(customer); changed(customer, added); }} />}
+    <UndoToast toast={toast} onDone={() => showToast(null)} />
   </>;
 }

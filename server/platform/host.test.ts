@@ -13,14 +13,27 @@ import { z } from "zod";
 import { BotApiManager } from "../bot-api.ts";
 import { randomBytes } from "node:crypto";
 import { backupPlatform, readPlatformBackup } from "./snapshot.ts";
-import { createPlatformHost } from "./host.ts";
+import { createPlatformHost, SESSIONS_PER_BOT } from "./host.ts";
+import { WATCHERS_PER_BOT, WATCH_RETRY_S } from "./watchers.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
+
+// A flushed commit waits for the disk, and on a busy Windows runner that wait is most of a test that makes hundreds.
+const journals = vi.hoisted(() => ({ flush: true }));
+vi.mock("node:sqlite", async (importOriginal) => {
+  const sqlite = await importOriginal<typeof import("node:sqlite")>();
+  return { ...sqlite, DatabaseSync: class extends sqlite.DatabaseSync {
+    constructor(...args: ConstructorParameters<typeof sqlite.DatabaseSync>) {
+      super(...args);
+      if (!journals.flush) this.exec("PRAGMA synchronous=OFF");
+    }
+  } };
+});
 
 const scope = { subject: "u42", resource: "order-77" };
 const action = { name: "order.note", version: "rev3", input: { note: "ready", count: 2 } };
 const key = (idempotencyKey: string) => ({ idempotencyKey });
 const cleanup: (() => Promise<void>)[] = [];
-afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
+afterEach(async () => { journals.flush = true; for (const close of cleanup.splice(0)) await close(); });
 
 async function fixture(tenant?: string, keyMinter?: string) {
   const home = mkdtempSync(join(tmpdir(), "omb-platform-"));
@@ -117,6 +130,55 @@ it("recovers an event wait, deduplicates deliveries, serializes claims and recon
   expect((await client.events()).events.map(e => e.status)).toEqual(["waiting", "review", "approved", "executing", "completed"]);
   expect(f.dispatch).not.toHaveBeenCalled();
 });
+
+it("tells the backend and its worker about approved work at once while chat pages hold every place of the bot", async () => {
+  const f = await fixture("north");
+  const run = await f.client.propose(f.proposal, key("note"));
+  const { user: reviewer } = await f.session();
+  const { cursor } = await f.worker.work();
+  const pages = await Promise.all(Array.from({ length: Math.ceil(WATCHERS_PER_BOT / 100) }, () =>
+    f.client.createSession({ subject: "visitor", resource: "chat", permissions: ["read"] })));
+  const leave = new AbortController();
+  const ask = (index: number, wait: number) => fetch(`${f.endpoint}/events?wait=${wait}`, { signal: leave.signal,
+    headers: { authorization: `Bearer ${pages[index % pages.length]!.token}`, "x-omb-tenant": "north" } });
+  const open: Promise<unknown>[] = [];
+  while (open.length < WATCHERS_PER_BOT) {
+    // An operating system drops part of a burst of new connections and takes it seconds later.
+    for (let some = 0; some < 64; some++) open.push(ask(open.length, 20).catch(() => "left"));
+    await vi.waitFor(() => expect(f.waits()).toBe(open.length), { timeout: 10_000, interval: 5 });
+  }
+  const refused = await ask(0, 20);
+  expect([refused.status, refused.headers.get("retry-after"), await refused.json()]).toEqual([429, String(WATCH_RETRY_S), { error: "watch_limit" }]);
+  expect(await (await ask(0, 0)).json()).toEqual({ events: [] });
+
+  const told = Promise.all([f.worker.work({ after: cursor, wait: 20 }), f.client.events(cursor, { wait: 20 })]);
+  await vi.waitFor(() => expect(f.waits()).toBe(open.length + 3), { interval: 5 });
+  await reviewer.decide(run.id, "approve", "rev3");
+  expect(await told).toMatchObject([{ runs: [{ id: run.id, status: "approved" }] }, { events: [{ runId: run.id, status: "approved" }] }]);
+  leave.abort();
+  expect(new Set(await Promise.all(open))).toEqual(new Set(["left"]));
+}, 30_000);
+
+it("keeps so many sessions of a bot, and opens another once one is revoked", async () => {
+  const f = await fixture("north");
+  const open = () => f.client.createSession({ ...scope, permissions: ["read"] });
+  const { id } = await open();
+  for (let made = 1; made < SESSIONS_PER_BOT;) made += (await Promise.all(Array.from({ length: Math.min(64, SESSIONS_PER_BOT - made) }, open))).length;
+  await expect(open()).rejects.toMatchObject({ status: 429, code: "session_limit" });
+  await f.client.revokeSession(id);
+  expect(await open()).toMatchObject({ ...scope, permissions: ["read"] });
+}, 30_000);
+
+it("opens sessions at a quiet bot while four busy ones hold as many as they get", async () => {
+  const f = await fixture("north");
+  const open = (client: typeof f.client) => client.createSession({ ...scope, permissions: ["read"] });
+  for (const bot of ["busy-1", "busy-2", "busy-3", "busy-4"]) {
+    f.manager.enable(bot);
+    const client = createPlatformClient({ endpoint: f.endpoint.replace(/bot$/, bot), tenant: "north", token: f.host.configure(bot, "enable", "admin", "north").key! });
+    for (let refused = false; !refused;) refused = (await Promise.allSettled(Array.from({ length: 64 }, () => open(client)))).some(made => made.status === "rejected");
+  }
+  expect(await open(f.client)).toMatchObject(scope);
+}, 60_000);
 
 it("advances scheduled reviews, expires unused approvals and enforces the live session and entitlement", async () => {
   const f = await fixture();
@@ -381,6 +443,7 @@ it("recovers an installation whose workspace moved without its journal", async (
 });
 
 it("replays 100 unique jobs without an AI turn and resumes from a change cursor", async () => {
+  journals.flush = false;
   const f = await fixture();
   const { client } = f;
   const ids = new Set<string>();

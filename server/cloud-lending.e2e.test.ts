@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { createComputerSharing } from "../electron/computer-sharing.mjs";
 import { cloudPairingSignature } from "./cloud-home.ts";
 import { WATCHER_OPTIONS_CARD_BOT_ID } from "../shared/options-card.ts";
@@ -16,7 +16,14 @@ import { hostTimeout } from "./testing/host-timeout.ts";
 import { markLeftBehind } from "./testing/cloud-left-behind.ts";
 import { freePortBlock } from "./testing/ports.ts";
 
+// The desktop's side runs in this process: it calls My Cloud again half a second after a failed call, not five.
+vi.mock("node:timers/promises", async (load) => {
+  const real = await load<typeof import("node:timers/promises")>();
+  return { ...real, setTimeout: ((ms, ...rest) => real.setTimeout(ms === 5_000 ? 500 : ms, ...rest)) as typeof real.setTimeout };
+});
+
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
+const compileCache = process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {};
 const HOST = "omb-t-0123456789ab.fly.dev";
 const secret = randomBytes(32).toString("base64url");
 let home = "";
@@ -95,7 +102,7 @@ async function agentsFor(start: () => Promise<void>, botId: string, threadId?: s
 
 async function proxyFor(start: () => Promise<void>, botId: string, threadId?: Parameters<typeof agentsFor>[2]) {
   const agents = await agentsFor(start, botId, threadId);
-  const proxy = spawn(agents.command, agents.args, { env: { PATH: process.env.PATH, HOME: home, ...agents.env }, stdio: ["pipe", "pipe", "pipe"] });
+  const proxy = spawn(agents.command, agents.args, { env: { PATH: process.env.PATH, HOME: home, ...compileCache, ...agents.env }, stdio: ["pipe", "pipe", "pipe"] });
   proxies.push(proxy);
   const replies = new Map<number, (value: any) => void>();
   createInterface({ input: proxy.stdout! }).on("line", line => { const msg = JSON.parse(line); replies.get(msg.id)?.(msg.result); replies.delete(msg.id); });
@@ -151,19 +158,29 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   owner = await adminPairing();
 }, hostTimeout(30_000));
 
+// A test whose restart failed leaves no server behind it; the tests after it get one of their own.
+beforeEach(async () => {
+  if (child.exitCode !== null || child.signalCode !== null) await boot();
+});
+
 let port = 0;
 async function boot() {
+  log = "";
   const dataDir = join(home, ".openmausbot");
+  // A server ended outright, as every one is on Windows, leaves its lease on the folder. The next one refuses to start
+  // where a busy machine cannot tell it in time that the owner is gone.
+  rmSync(join(dataDir, "openmausbot-server.lease"), { force: true });
   const offlinePrelude = `data:text/javascript,${encodeURIComponent('const real = globalThis.fetch; globalThis.fetch = async (url, init) => String(url).startsWith("http://127.0.0.1:") ? real(url, init) : new Response("offline fixture", { status: 503 });')}`;
   // The memory gate's seam (testing/memory-gate-hooks.mjs): this machine's memory is host-memory.json's, on every OS.
   const memoryGate = pathToFileURL(join(SERVER_DIR, "testing", "memory-gate-hooks.mjs")).href;
-  child = spawn(process.execPath, ["--import", offlinePrelude, "--import", memoryGate, join(SERVER_DIR, "index.ts")], {
+  const routineClock = pathToFileURL(join(SERVER_DIR, "testing", "routine-clock-hooks.mjs")).href;
+  child = spawn(process.execPath, ["--import", offlinePrelude, "--import", memoryGate, "--import", routineClock, join(SERVER_DIR, "index.ts")], {
     cwd: join(SERVER_DIR, ".."),
     env: {
-      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
+      ...compileCache,
       PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       // The seam takes only a fixture whose home is its data folder.
-      HOME: dataDir, USERPROFILE: dataDir, OMB_DATA_DIR: dataDir, OMB_TEST_MEMORY_GATE: "1", OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1),
+      HOME: dataDir, USERPROFILE: dataDir, OMB_DATA_DIR: dataDir, OMB_TEST_MEMORY_GATE: "1", OMB_TEST_ROUTINE_CLOCK: "1", OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1),
       OMB_CLOUD_ROLE: "home", OMB_CLOUD_MACHINE_ID: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93", OMB_CLOUD_ADMIN_URL: "https://cloud.example.test",
       OMB_CLOUD_BOOTSTRAP_SECRET: secret, OMB_PUBLIC_URL: `https://${HOST}`,
     },
@@ -175,7 +192,10 @@ async function boot() {
   for (;;) {
     if (child.exitCode !== null) throw new Error(`the Cloud home exited:\n${log}`);
     try { if ((await fetch(`${base}/api/health`)).ok) break; } catch {}
-    if (Date.now() > deadline) throw new Error(`the Cloud home did not start:\n${log}`);
+    if (Date.now() > deadline) {
+      await waitForExit(child, { signal: "SIGKILL" });
+      throw new Error(`the Cloud home did not start:\n${log}`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }
@@ -617,10 +637,12 @@ it("paused, the PC still hears a bot that needs it: one card in the chat, the ap
     screen: () => ({ ready: true, lent: true, reason: null, fix: null }),
     prompt: async (_env: unknown, ask: { id: string }) => { prompts.push(ask.id); return null; },
     fetch: async (url: string, init: RequestInit) => {
-      const response = await fetch(url, { ...init, headers: { ...init.headers as Record<string, string>, authorization: `Bearer ${owner}`, host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", origin: `https://${HOST}` } });
-      if (response.ok && url.endsWith("/api/shared-computers/asks") && typeof init.body === "string" && JSON.parse(init.body).paused === true) {
-        pausedReported = true;
-      }
+      const report = url.endsWith("/api/shared-computers/asks") && typeof init.body === "string" ? JSON.parse(init.body) : null;
+      // Until the pause is taken in, the app says it has heard nothing: the server answers that at once, any other report
+      // after 20 s without news.
+      const body = report?.paused === true && !pausedReported ? JSON.stringify({ ...report, heard: -1 }) : init.body;
+      const response = await fetch(url, { ...init, body, headers: { ...init.headers as Record<string, string>, authorization: `Bearer ${owner}`, host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", origin: `https://${HOST}` } });
+      if (response.ok && report?.paused === true) pausedReported = true;
       return response;
     },
     linkHeaders: () => ({ authorization: `Bearer ${owner}`, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" }),
@@ -714,11 +736,12 @@ it("a routine the bot changes in the owner's own chat keeps the lent computer on
   const morning = made(await call("create_trigger", { when: "schedule", name: "Morning plan", instructions: "Read plan.md from my computer.", schedule: { type: "interval", every_minutes: 60 } }));
   expect(morning).not.toBe("");
   // Its next run starts on its schedule, with nobody pressing Run now, and has the computer. The turns already started are
-  // taken before the run is set, so a fast schedule can't start it first.
+  // taken before the run is set, and its minute passes on the scheduler's clock once the person's own turn has stopped.
   const scheduled = await runOf(morning, async () => {
-    applied(await call("manage_trigger", { trigger_id: morning, action: "update", changes: { instructions: "Read plan.md from my computer, as I said it may today.", schedule: { type: "once", at: new Date(Date.now() + 8_000).toISOString() } } }));
+    applied(await call("manage_trigger", { trigger_id: morning, action: "update", changes: { instructions: "Read plan.md from my computer, as I said it may today.", schedule: { type: "once", at: new Date(Date.now() + 60_000).toISOString() } } }));
     expect(authors().routines[morning]).toMatch(/^[a-f0-9]{64}$/u);
     await stop();
+    writeFileSync(join(home, ".openmausbot", "routine-clock-ms"), "60000");
   });
   expect(scheduled.trigger).toBe("schedule");
   expect(lent(await scheduled.call("list_shared_computers")).computers).toHaveLength(1);

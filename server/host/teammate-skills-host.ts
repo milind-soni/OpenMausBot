@@ -237,7 +237,7 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
       const target = store.bot(change.botId);
       const current = target ? deps.skill(target, change.name) : undefined;
       return !current || current.kind === "fixed" || current.enabled !== (change.action === "enable") || current.text === null
-        || skillContentSha256({ kind: current.kind, text: current.text }) !== change.contentSha256;
+        || skillContentSha256({ ...current, text: current.text }) !== change.contentSha256;
     });
     if (!changes.length || moved) return { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };
     const undone = turnAll(steps(changes, true));

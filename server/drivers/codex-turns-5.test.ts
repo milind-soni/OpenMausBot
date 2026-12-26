@@ -250,8 +250,8 @@ describe("CodexDriver turns (fake app-server)", () => {
       const done = await fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
       return { turnId, done, events: fx.recorder.events.filter((event) => event.turnId === turnId) };
     };
-    const closes = (threadId: string): Array<{ close: string; contractChanged?: string[] }> => {
-      flushNativeLog(threadId);
+    const closes = async (threadId: string): Promise<Array<{ close: string; contractChanged?: string[] }>> => {
+      await flushNativeLog(threadId);
       return readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8").trim().split("\n").map((line) => JSON.parse(line))
         .filter((entry) => entry.source === "codex.session").map((entry) => entry.msg);
     };
@@ -349,7 +349,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       expect(processIsAlive(pid)).toBe(false);
       expect(methods("thread/resume")).toHaveLength(1);
       expect(second.events.some((event) => event.type === "turn.retrying" || event.type === "runtime.error")).toBe(false);
-      const [closed] = closes(threadId);
+      const [closed] = await closes(threadId);
       expect(closed.close).toBe("spawn contract changed");
       expect(closed.contractChanged).toContain(changed);
       expect(JSON.stringify(closed)).not.toContain("bearer-secret");
@@ -367,7 +367,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       expect(seen().pid).not.toBe(pid);
       expect(processIsAlive(pid)).toBe(false);
       expect(methods("thread/resume")[0]!.params.threadId).toBe("codex-thread-earlier");
-      expect(closes("t-own")[0]!.close).toBe("another native session");
+      expect((await closes("t-own"))[0]!.close).toBe("another native session");
       expect(processIsAlive(other)).toBe(true);
     });
 
@@ -389,7 +389,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       expect(methods("thread/resume")[0]!.params.developerInstructions).toBe(`Bot rules.${codexSandboxSuffix}\n\nNew native rules.`);
       expect(second.events.filter((event) => event.type === "turn.started")).toHaveLength(1);
       expect(second.events.some((event) => event.type === "turn.retrying" || event.type === "runtime.error")).toBe(false);
-      expect(closes("t-config")).toEqual([{ close: "configuration changed", contractChanged: ["config:developer_instructions"] }]);
+      expect(await closes("t-config")).toEqual([{ close: "configuration changed", contractChanged: ["config:developer_instructions"] }]);
     });
 
     it("starts again when config.toml changed, even while the last turn ran", async () => {
@@ -401,7 +401,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       writeFileSync(join(home, "config.toml"), "model_reasoning_summary = \"auto\"\n");
       await runTurn({ threadId: "t-toml", text: "two", resumeCursor: "codex-thread-1" });
       expect(seen().pid).not.toBe(pid);
-      expect(closes("t-toml")).toEqual([{ close: "spawn contract changed", contractChanged: ["config"] }]);
+      expect(await closes("t-toml")).toEqual([{ close: "spawn contract changed", contractChanged: ["config"] }]);
     });
 
     it("resumes in a new process when the kept one died while idle", async () => {
@@ -409,7 +409,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       await runTurn({ threadId: "t-died", text: "one" });
       const { pid } = seen();
       process.kill(pid, "SIGKILL");
-      await expect.poll(() => closes("t-died").map((entry) => entry.close)).toEqual(["exited while idle"]);
+      await expect.poll(async () => (await closes("t-died")).map((entry) => entry.close)).toEqual(["exited while idle"]);
       const second = await runTurn({ threadId: "t-died", text: "two", resumeCursor: "codex-thread-1" });
       expect(second.done).toMatchObject({ ok: true, usage: { input: 7, output: 3, cachedInput: 4 } });
       expect(seen().pid).not.toBe(pid);

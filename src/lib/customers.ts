@@ -24,9 +24,16 @@ export function plainName(name: string): string {
   return RIGHT_TO_LEFT.test(plain) ? `\u2068${plain}\u2069` : plain;
 }
 
+/** Two bots of a customer with the same name carry their IDs, so that nobody replaces the keys of the wrong one: the start
+ * of them, unless that is the same too. */
+function namedBots(bots: readonly CustomerBot[]): CustomerBot[] {
+  const names = bots.map((bot) => plainName(bot.name)), starts = bots.map((bot) => bot.botId.slice(0, 8));
+  const idOf = (at: number) => new Set(starts).size === bots.length ? starts[at] : bots[at]!.botId;
+  return bots.map((bot, at) => ({ ...bot, name: names.filter((name) => name === names[at]).length > 1 ? `${names[at]} (${idOf(at)})` : names[at]! }));
+}
+
 export function withPlainNames(view: CustomersView): CustomersView {
-  if (!view.shown) return view;
-  return { ...view, customers: view.customers.map((customer) => ({ ...customer, bots: customer.bots.map((bot) => ({ ...bot, name: plainName(bot.name) })) })) };
+  return view.shown ? { ...view, customers: view.customers.map((customer) => ({ ...customer, bots: namedBots(customer.bots) })) } : view;
 }
 
 /** Another customer whose ID differs from `id` only in capital letters. */
@@ -68,7 +75,7 @@ export function activityLine(bots: readonly CustomerBot[], now = Date.now()): st
 
 const FAILURES: Record<string, LocaleKey> = {
   engine_auth: "customers.failure.auth", engine_missing: "customers.failure.missing", model_unknown: "customers.failure.model",
-  provider_limit: "customers.failure.limit", spend_cap: "customers.failure.limit", timeout: "customers.failure.timeout", busy: "customers.failure.busy",
+  provider_limit: "customers.failure.limit", spend_cap: "customers.failure.limit", usage_limit: "customers.failure.limit", timeout: "customers.failure.timeout", busy: "customers.failure.busy",
 };
 
 /** Why a chat failed: a RunFailure code of the SDK in words. */
@@ -87,7 +94,7 @@ const REFUSALS: Record<string, LocaleKey> = {
   tenant_limit: "settings.licence.customersFull", tenant_licence_required: "settings.licence.customersFree",
   no_such_customer: "customers.error.gone", recovery_required: "customers.bot.hold", server_only: "customers.bot.detached",
   delete_bot_first: "customers.error.detached", reconcile_before_disable: "customers.error.running", customer_off: "customers.error.off",
-  busy: "customers.error.busy", spend_cap: "customers.failure.limit", too_many_tests: "customers.error.tests",
+  busy: "customers.error.busy", spend_cap: "customers.failure.limit", too_many_tests: "customers.error.tests", no_such_test: "customers.error.testLost",
   instructions_too_long: "customers.error.instructions", unavailable: "customers.bot.unavailable", missing_journal: "customers.bot.noHistory",
   nothing_to_change: "customers.error.gone", admin_origin_required: "customers.error.gone", not_used_here: "customers.error.gone", forbidden: "customers.error.gone",
   own_page_required: "customers.locked.ownPage", https_required: "customers.locked.https", confirm_on_server: "customers.locked.confirm",

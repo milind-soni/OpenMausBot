@@ -79,6 +79,8 @@ const fixtureEnv = {
   OMB_DATA_DIR: join(home, ".openmausbot"),
   OMB_PORT: String(port),
   OMB_WEBHOOK_PORT: String(webhookPort),
+  // Not an installation in use, so the server's daily count of those leaves it out.
+  OMB_SMOKE_TEST: "1",
   // Not a genuine key: enough to make the server look for its enterprise layer.
   OMB_LICENSE_KEY: "omb1.not.real",
   ...(browserBundle ? {
@@ -282,8 +284,9 @@ if (listening) {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ password: "packaged-fixture-password-only" }), signal: AbortSignal.timeout(30_000),
     });
-    assert.equal(response.status, 200, "Packaged backup worker did not export successfully");
-    const archive = await response.json();
+    const answer = await response.text();
+    assert.equal(response.status, 200, `Packaged backup worker did not export successfully: ${answer}`);
+    const archive = JSON.parse(answer);
     assert.equal(archive.summary.format, "openmaus.workspace-backup");
     const download = await fetch(`http://127.0.0.1:${port}/api/workspace-backup/download/${archive.id}`);
     assert.equal(download.status, 200);

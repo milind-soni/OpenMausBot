@@ -1,7 +1,8 @@
 // Skills-library skills as Skill Finder items: read-only, scoped to the bots, departments and every-bot grant that give them.
 import { normalizeSkillScope, skillInScopeForBot, type WorkspaceSkillItem } from "../shared/workspace-skills.ts";
 import { readDepartmentSkills } from "./department-skills.ts";
-import { libraryChiefChoices, libraryGrantFor, librarySkillDirectory, listLibrarySkills, skillsLibraryRoot } from "./skill-library.ts";
+import { chiefTurnsOn, libraryChiefChoices } from "./library-chief-choices.ts";
+import { libraryGrantFor, librarySkillDirectory, listLibrarySkills, skillsLibraryRoot } from "./skill-library.ts";
 import type { WorkspaceBotSummary } from "./workspace-skills.ts";
 
 export function librarySnapshotItems(
@@ -23,7 +24,7 @@ export function librarySnapshotItems(
 
   return listings.map((entry) => {
     const assignedBots = grants
-      .filter(({ bot, chief }) => bot.assignedSkills?.includes(entry.name) || chief.get(entry.name) === true)
+      .filter(({ bot, chief }) => bot.assignedSkills?.includes(entry.name) || chiefTurnsOn(chief.get(entry.name)))
       .map(({ bot }) => bot.id);
     const scope = normalizeSkillScope({
       allBots: entry.everyBot,

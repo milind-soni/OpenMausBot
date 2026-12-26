@@ -13,7 +13,7 @@ const NO_SUCH_BOT = { status: 404, body: { error: "no such bot" } };
 it("lets a member's phone read a visible bot's Data, and nothing of a bot they can't see", async () => {
   // DuckDB and the chart renderer join the fixture's native tree (a fake 1Password SDK) before the Team Cloud starts: its
   // first config broadcast loads DuckDB, and a link made after that came too late.
-  const fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-${randomBytes(8).toString("hex")}`, team: { id: "team-phone-data", name: "Acme", native: ["@duckdb", "@resvg"] } });
+  const fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-${randomBytes(8).toString("hex")}`, team: { id: "team-phone-data", name: "Acme", alone: true, native: ["@duckdb", "@resvg"] } });
   try {
     const team = fx.team!;
     const owner = (await team.pair({ email: "olive@acme.test", role: "owner" })).token!;

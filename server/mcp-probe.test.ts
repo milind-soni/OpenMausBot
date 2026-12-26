@@ -424,11 +424,18 @@ describe("remote MCP probe", () => {
     it("stays connected when the check is held past its bound", async () => {
       const oauth = await startFakeOAuth();
       const fake = await startFakeHttpMcp({ tools: [buy], callDelayMs: 8_000, wwwAuthenticate: oauth.challenge });
+      const bound = new AbortController();
+      const timeout = AbortSignal.timeout.bind(AbortSignal);
+      const clock = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => ms === 5_000 ? bound.signal : timeout(ms));
       try {
         const started = Date.now();
-        await expect(probeMcpServer(anonymous(fake.url), 30_000)).resolves.toEqual({ ok: true, tools: [buy] });
+        const probe = probeMcpServer(anonymous(fake.url), 30_000);
+        await untilReal(() => fake.delayedCalls === 1);
+        bound.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+        await expect(probe).resolves.toEqual({ ok: true, tools: [buy] });
         expect(Date.now() - started).toBeLessThan(7_000);
       } finally {
+        clock.mockRestore();
         await fake.close();
         await oauth.close();
       }
