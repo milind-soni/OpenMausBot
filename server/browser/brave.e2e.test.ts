@@ -28,7 +28,7 @@ describe.skipIf(!brave)("the bots' browser on the installed Brave", () => {
       engine.launcher.useBrowser("brave");
       const url = fx.page("/job", `<!doctype html><title>job</title><input id="n"><button onclick="document.cookie='signed=in; max-age=600'; document.querySelector('#o').textContent='Hello '+document.querySelector('#n').value">Go</button><p id="o"></p><script>document.querySelector('#o').textContent = document.cookie</script>`);
       await call("agent_browser_open", { url });
-      expect(engine.launcher.describe()).toMatch(/^Brave \d+ \(chosen in Settings\)$/);
+      expect(engine.launcher.describe()).toMatch(/^Brave \d+ \(chosen in Settings or by OMB_BOT_BROWSER\)$/);
       await call("agent_browser_fill", { selector: "#n", text: "Ada" });
       expect(await call("agent_browser_click", { selector: "button" })).toContain("Hello Ada");
       await engine.service.close(target.session);
