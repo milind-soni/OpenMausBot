@@ -15,22 +15,23 @@ The skill tells the bot to leave CAPTCHAs to you.
 
 ## Start the browsers
 
-You need Docker and about 4 GB of free memory. Choose a key once and keep it:
+You need Docker and about 4 GB of free memory. Each browser gets a key of its own, made once and kept:
 
 ```sh
 cd deploy/job-hunt
-[ -s .env ] || { key=$(openssl rand -hex 32) && rm -f .env && (umask 077 && echo "JOB_HUNT_KEY=$key" > .env); }
+[ -s .env ] || { a=$(openssl rand -hex 32) && b=$(openssl rand -hex 32) && rm -f .env &&
+  (umask 077 && printf 'CAMOFOX_KEY=%s\nOBSCURA_KEY=%s\n' "$a" "$b" > .env); }
 docker compose up -d --build
 ```
 
 Put your resume in `deploy/job-hunt/files`. Forms can attach files only from there. To use another folder, add
 `JOB_HUNT_FILES=/path/to/folder` to `.env`.
 
-Both browsers listen on this computer only, and ask for the key. CamoFox's crash reports, which it sends by default, are turned off.
+Both browsers listen on this computer only, and each asks for its key. CamoFox's crash reports, which it sends by default, are turned off.
 
 ## Connect them to your bots
 
-Open **Plugins → MCP servers → Add server** and paste this, with your key from `.env` in both places:
+Open **Plugins → MCP servers → Add server** and paste this, with your keys from `.env`:
 
 ```json
 {
@@ -40,14 +41,14 @@ Open **Plugins → MCP servers → Add server** and paste this, with your key fr
       "args": ["-y", "@askjo/camofox-browser-mcp@1.19.0"],
       "env": {
         "CAMOFOX_BASE_URL": "http://127.0.0.1:9377",
-        "CAMOFOX_ACCESS_KEY": "your key",
+        "CAMOFOX_ACCESS_KEY": "your CAMOFOX_KEY",
         "CAMOFOX_USER_ID": "job-hunt"
       }
     },
     "obscura": {
       "type": "http",
       "url": "http://127.0.0.1:3000/mcp",
-      "headers": { "Authorization": "Bearer your key" }
+      "headers": { "Authorization": "Bearer your OBSCURA_KEY" }
     }
   }
 }
@@ -70,17 +71,16 @@ built-in browser without CamoFox.
 
 ### When MausBot runs in Docker too
 
-Use this instead of the command above: everything starts together, so that the containers can reach each other. Create
-`deploy/job-hunt/.env` as above, or keep the one you have. If the browsers already run on their own, stop them with `docker compose down` in
-`deploy/job-hunt`; their sign-ins are kept. Then, from the repository's root:
+Start MausBot first. Then use this in `deploy/job-hunt` instead of `docker compose up` above, so that the containers can reach
+each other:
 
 ```sh
-touch .env
-JOB_HUNT_DIR=./deploy/job-hunt docker compose --env-file .env --env-file deploy/job-hunt/.env \
-  -f compose.yaml -f deploy/job-hunt/compose.yaml up -d --build
+docker compose -f compose.yaml -f compose.server.yaml up -d --build
 ```
 
-If you set `JOB_HUNT_FILES`, make it a full path. In the JSON above, use `http://camofox:9377` and `http://obscura:3000/mcp`.
+It works the same for a server set up by the installer, and doesn't change MausBot's own containers. In the JSON above, use
+`http://camofox:9377` and `http://obscura:3000/mcp`. If you changed MausBot's Compose project name, set `MAUSBOT_NETWORK` in this
+folder's `.env` to its network, which `docker network ls` shows.
 
 ## Ask for it
 
