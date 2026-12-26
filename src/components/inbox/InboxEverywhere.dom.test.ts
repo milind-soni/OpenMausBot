@@ -283,7 +283,7 @@ describe("a place's inbox in the panel", () => {
 
   it("moves an idle conversation whose news was unread from Active to Finished once the line is read", async () => {
     setAdvancedMode(true);
-    const calm = { threadId: "eli-calm", title: "Calm work", createdAt: 1 };
+    const calm = { threadId: "eli-calm", title: "Calm work", createdAt: 1, updatedAt: 2 };
     const line = { ...news, id: "line-calm", origin: { botId: "eli", threadId: "eli-calm", title: "Calm work", messageId: "line-calm" } };
     const bots = [bot({ tasks: [calm] as Bot["tasks"] })];
     const listed = (list: "active" | "finished") => document.querySelector<HTMLElement>(`[data-inbox-${list}]`)?.textContent ?? "";
