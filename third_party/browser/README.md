@@ -22,9 +22,11 @@ The desktop application ships two separate components:
   - A launcher set as the browser's executable, as OpenMausBot sets one, is
     started by its plain path, also when it is a batch file. cmd.exe and .NET
     programs refuse the `\\?\` form of a path. It opens no console window.
-  - A Chrome that has not opened its debugging port within 30 seconds is
-    stopped and started again. The daemon waited for as long as that Chrome
-    ran, and no later command was answered. (Upstream 0.45.1 has a broader fix,
+  - A Chrome that has not opened its debugging port within 25 seconds is
+    stopped, and the command that started it says so while its client still
+    listens; the next command starts Chrome again. The daemon waited for as
+    long as that Chrome ran, and no later command was answered. (Upstream
+    0.45.1 has a broader fix,
     [PR2911](https://github.com/vercel-labs/agent-browser/pull/2911).)
   - A read timeout (os error 10060) is retried for read-only commands, as the
     same timeout is on macOS and Linux.

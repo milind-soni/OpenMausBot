@@ -379,9 +379,10 @@ Windows only:
 - It starts Chrome through OpenMausBot's launcher, the small program as well as
   the batch file. The official build passes a path that neither accepts, so no
   bot's browser opens with it.
-- A Chrome that has not opened its debugging port within 30 seconds, as on a
-  computer that is still busy starting, is stopped and started again. The
-  engine waited for as long as that Chrome ran and answered nothing more.
+- A Chrome that has not opened its debugging port within 25 seconds, as on a
+  computer that is still busy starting, is stopped, and the call says so; the
+  next call starts Chrome again. The engine waited for as long as that Chrome
+  ran and answered nothing more.
 - A read timeout is retried for read-only commands, as on macOS and Linux.
 
 Do not replace it with the official Windows binary until a release includes
