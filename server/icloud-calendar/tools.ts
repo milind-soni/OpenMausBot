@@ -176,8 +176,12 @@ export async function callICloudCalendarTool(service: ICloudCalendarService, nam
     if (to <= from) return error("time_max must be after time_min.");
     if (to.getTime() - from.getTime() > MAX_RANGE_DAYS * DAY_MS) return error(`Ask for at most ${MAX_RANGE_DAYS} days at a time.`);
     const limit = (args.limit as number | undefined) ?? 100;
-    const events = (await service.events(args.calendar_id as string, from, to, signal)).sort((a, b) => startInstant(a.start) - startInstant(b.start));
-    return text({ time_min: from.toISOString(), time_max: to.toISOString(), events: events.slice(0, limit), ...(events.length > limit ? { more: events.length - limit } : {}) });
+    const events = await service.events(args.calendar_id as string, from, to, signal);
+    const earliest = events.map((event) => ({ event, at: startInstant(event.start) }))
+      .sort((a, b) => a.at - b.at)
+      .slice(0, limit)
+      .map(({ event }) => event);
+    return text({ time_min: from.toISOString(), time_max: to.toISOString(), events: earliest, ...(events.length > limit ? { more: events.length - limit } : {}) });
   } catch (failure) {
     if (failure instanceof CalDavError) return error(failure.code === "signin" ? ICLOUD_CALENDAR_SIGN_IN_TEXT : failure.code === "unavailable" ? ICLOUD_CALENDAR_NOT_CONNECTED_TEXT : failure.message);
     throw failure;
